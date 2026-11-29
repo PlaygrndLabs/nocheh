@@ -83,7 +83,7 @@ add is not left either. The first start writes a new runtime configuration revis
 which starts one guard epoch.
 
 Where Nocheh began to act on adds stays in the database through the rollback.
-Deploy 2b-1 from a revision with the record-once fix (#222). A 2b-1 build
+Deploy 2b-1 from a revision with the record-once fix. A 2b-1 build
 without it may leave updates it took in unrecorded, and when you deploy 2b-2
 again, Nocheh acts on their adds and removals: it may leave, tell or card them.
 

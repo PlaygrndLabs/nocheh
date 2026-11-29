@@ -3,7 +3,7 @@
 Status: accepted. Date: 2026-09-07.
 
 Implement the owner's requested dashboard in separate verified commits, following
-[the implementation plan](../dashboard-cli-plan.md). Reuse the pinned Hermes web
+the implementation plan. Reuse the pinned Hermes web
 dashboard extension API and official Honcho data CLI where compatible.
 
 Nocheh `.env` remains authoritative for deployment, guard, route and Telegram

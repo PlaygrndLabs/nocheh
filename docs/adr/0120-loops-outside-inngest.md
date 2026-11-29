@@ -10,7 +10,7 @@ Accepted implementation decision. Extends
 <context>
 The owner's 2026-10-09 review requires Inngest to run the full Nocheh
 workflow, with Hermes and Honcho as parts of it and without changing Hermes'
-internal workflow. The [operations review](../operations-review-plan.md) listed
+internal workflow. The operations review listed
 the periodic paths that still ran outside Inngest and asked for each to be
 classified as an Inngest function, an Inngest cron, or a required out-of-band
 safety path, and for the superseded single-database worker to be removed.

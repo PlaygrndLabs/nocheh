@@ -2,7 +2,7 @@
 
 **Recommendation: provide configurable independent enforcement as a separate service with a plugin interface and clear decision/effect logs, while preserving authorized memory access, answer quality, and useful autonomy.** Retain the guarded archive and expand autonomy only when the corresponding boundaries pass security, quality, and usability acceptance. The next investment should make enforcement comprehensive across credentials, network access, memory, and delivery, while preserving Hermes as a replaceable runtime.
 
-This is an architectural recommendation, not a finding that Muse is measurably safer than Nocheh. There is no comparable assessment of both systems in the evidence below. On 2026-09-10 the owner authorized phased implementation and automatic commits under [ADR-0037](../adr/0037-external-security-plugin-service.md). See the [security plan](../security-service-plan.md) for actual implementation and activation status; the research recommendations below are not claims of completed behavior.
+This is an architectural recommendation, not a finding that Muse is measurably safer than Nocheh. There is no comparable assessment of both systems in the evidence below. On 2026-09-10 the owner authorized phased implementation and automatic commits under [ADR-0037](../adr/0037-external-security-plugin-service.md). The research recommendations below are not claims of completed behavior.
 
 ## Memory and accuracy constraint
 

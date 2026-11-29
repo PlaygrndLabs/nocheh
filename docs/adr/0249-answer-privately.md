@@ -280,7 +280,7 @@ skills or the owner's default).
   [cards](../../services/telegram/test_approval_cards.py),
   [sends](../../services/telegram/test_sends.py)); the pass, the role, the
   tools, the first line and the title in Hermes
-  ([turns](../../services/hermes/test_brain_turns.py),
+  ([turns](../../services/hermes/test_agent_turns.py),
   [persona](../../services/hermes/test_persona.py),
   [turn process](../../services/hermes/test_turn_process.py)); the texts
   ([prompts](../../test/prompts.test.ts)); and the full tester's

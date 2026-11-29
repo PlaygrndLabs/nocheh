@@ -36,5 +36,5 @@ regressions block activation. No claim of identical model accuracy follows from
 passing a finite test suite. Local Compose is the acceptance target; existing
 provider/Honcho activation requirements remain separate.
 
-Implement and commit each phase of [the security plan](../security-service-plan.md)
+Implement and commit each phase of the security plan
 and continue automatically. Historical decisions remain unchanged.

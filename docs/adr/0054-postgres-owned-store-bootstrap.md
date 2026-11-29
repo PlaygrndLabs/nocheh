@@ -25,7 +25,7 @@ services from starting.
 
 <supersession>
 This changes the original-only layout's setup-only service placement described in
-[the execution plan](../original-only-archive-plan.md). The legacy layout continues
+the execution plan. The legacy layout continues
 to follow [ADR-0049](0049-application-database-bootstrap.md). Historical ADRs
 remain unchanged.
 </supersession>

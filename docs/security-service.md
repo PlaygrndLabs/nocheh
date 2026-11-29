@@ -4,7 +4,6 @@ The versioned `nocheh.security` service brokers isolated assistant requests.
 Its policy library also runs inside the trusted archive executor, using the same
 database and precedence. Thus an unavailable optional UI or broker does not remove
 effect authorization. An isolated model has no direct provider fallback.
-See [phase status and acceptance evidence](security-service-plan.md).
 
 From the repository root:
 

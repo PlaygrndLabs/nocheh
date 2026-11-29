@@ -1,10 +1,5 @@
 # ADR catalog
 
-Current setup: [0075 — Clean development setup](0075-clean-development-setup.md).
-Honcho service default: [0076](0076-honcho-enabled-local-default.md).
-Exhausted-pilot acceptance budget: [0077](0077-exhausted-pilot-honcho-acceptance-budget.md).
-Owner Honcho budget control: [0078](0078-owner-honcho-budget-control.md).
-
 This is the complete chronological index. Start with the
 [current decision map and historical summary](README.md) unless you need to audit
 an individual decision or supersession chain.

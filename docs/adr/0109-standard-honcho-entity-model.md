@@ -84,5 +84,5 @@ by timer. Neither recommends rebuilding workspaces when permissions change.
   Nocheh's archive, so a later owner-approved re-ingest remains possible.
 - Specifications that name per-audience workspaces and generations need
   revision when this ADR is accepted. See the
-  [migration plan](../honcho-standard-memory-plan.md).
+  migration plan.
 </consequences>

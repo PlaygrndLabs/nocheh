@@ -141,9 +141,7 @@ configuring the dedicated embedding key and a model provider, start with:
 
 Honcho memory is on by default: when the Honcho service is enabled
 (`NOCHEH_HONCHO_ENABLED=true`), the store attaches it once at startup without
-ingesting earlier history. It does not wait for the
-[Honcho acceptance procedure](guarded-memory-plan.md); that procedure remains
-available as an optional live check and does not gate attachment. Once the owner
+ingesting earlier history. It does not wait for a live acceptance check. Once the owner
 attaches or detaches memory, the startup default no longer changes it. The optional Hermes-versus-Honcho comparison harness
 has been retired; it was not a production acceptance gate.
 

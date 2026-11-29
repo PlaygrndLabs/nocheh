@@ -69,5 +69,4 @@ cold-start/reconnect behavior and ambiguous sends across restart.
 On 2026-09-06, an actual Compose PostgreSQL stop/start also passed: a synthetic
 event remained fsynced throughout the outage, recovered automatically as one
 unchanged archive record, and retained its suppressed historical dispatch.
-Live Telegram results are tracked in
-[MVP acceptance status](mvp-acceptance-status.md).
+Live Telegram checks follow [release acceptance](release-acceptance.md).

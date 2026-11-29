@@ -37,6 +37,6 @@ shared validation and concurrency controls. Existing production constraints rema
 subscription models, optional off/on/auto guarding, explicit trust, immutable
 originals, no auto-trading, and no release before the remaining live gates pass.
 
-The [seven-phase implementation plan](../runtime-platform-plan.md) defines acceptance.
+The seven-phase implementation plan defines acceptance.
 Commit each verified phase separately and continue automatically. TASK.md records
 actual status. Local Compose remains the target; VPS and a second harness are deferred.

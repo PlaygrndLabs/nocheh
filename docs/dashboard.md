@@ -652,7 +652,7 @@ right now”, counted on System › Health
 
 Local Compose now uses the saved guarded version when guarding is on. A synthetic
 live test verified import, edit, scoped retrieval and native Hermes
-archive recall. See [task history](task-history.md) for that recorded checkpoint and [TASK.md](../TASK.md) for current Honcho and release checks.
+archive recall. [TASK.md](../TASK.md) has current Honcho and release checks.
 
 ## System monitoring
 

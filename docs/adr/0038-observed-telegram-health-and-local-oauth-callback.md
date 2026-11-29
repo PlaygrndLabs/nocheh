@@ -45,4 +45,4 @@ Self-hosted Inngest is a candidate for durable workflow execution and step histo
 It is not activated by this repair. Moving execution requires explicit step,
 retry, outbox and delivery-receipt ownership; publishing success-shaped shadow runs
 would not demonstrate that Inngest owns the work. The proposed migration is in
-[workflow-monitoring-plan.md](../workflow-monitoring-plan.md).
+workflow-monitoring-plan.md.

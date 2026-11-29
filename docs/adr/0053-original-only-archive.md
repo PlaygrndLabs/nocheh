@@ -40,7 +40,7 @@ remain applicable. Historical ADR files remain unchanged.
 The owner authorized a clean content reset after the implementation passes an
 isolated rehearsal, preserving setup, external logins, and spending accounting.
 The exact reset scope, order, and fresh live gates are in the
-[execution plan](../original-only-archive-plan.md). No old-data migration is needed
+execution plan. No old-data migration is needed
 for that installation; portable import compatibility and inactive restore remain
 required. This ADR is not evidence of code completion or a performed reset.
 </execution>

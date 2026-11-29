@@ -150,7 +150,7 @@ checks the step's rule end to end. Builds on the privacy canary of
   [bot](../../services/telegram/test_service.py)); the full-tester
   scenario in [telegram_scenarios.py](../../tools/acceptance/telegram_scenarios.py);
   and the canary gate ([scenarios](../../tools/acceptance/product_scenarios.py),
-  [sweep](../../test/test_canary_sweep.py), [canary](../../test/test_scripted_brain.py),
+  [sweep](../../test/test_canary_sweep.py), [canary](../../test/test_scripted_agent.py),
   [Notion](../../test/store-notion.test.ts), [mini app](../../test/mini-app.test.ts),
   [task routes](../../test/knowledge-broker.test.ts)).
 </consequences>

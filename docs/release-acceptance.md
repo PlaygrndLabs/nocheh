@@ -10,7 +10,7 @@ its own Telegram and provider configuration. No VPS is required.
 
 <evidence_reuse>
 
-Use the [MVP acceptance register](mvp-acceptance-status.md) before planning live
+Check saved evidence before planning live
 checks. Do not rerun every real test after each change. The detailed private
 index is `data/acceptance/results/mvp-live-test-register.json`; referenced reports
 retain event IDs, receipts, dates, available runtime revisions/configuration,

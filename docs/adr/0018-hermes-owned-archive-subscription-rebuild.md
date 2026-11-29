@@ -55,7 +55,7 @@ Reasoning via CLIProxyAPI does not remove Honcho's embedding dependency.
 - Preserve portable source data so future Honcho, graph, or other memory adoption
   can replay it without recollecting conversations.
 
-The full acceptance checklist is in [the rebuild plan](../rebuild-plan.md).
+The full acceptance checklist is in the rebuild plan.
 
 ## References
 

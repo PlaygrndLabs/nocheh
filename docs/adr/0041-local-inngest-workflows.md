@@ -40,7 +40,7 @@ parsing, cadence, occurrence accounting and history remain Hermes-owned.
 It extends ADR-0023/0032 recovery coverage and ADR-0038 workflow monitoring.
 Existing accepted ADR text is preserved. Product requirements are consolidated in
 [SPECS.md](../../SPECS.md); the sequence is in the
-[execution plan](../workflow-monitoring-plan.md).
+execution plan.
 
 The owner authorized phased local cutover after acceptance, with the host recovery
 path, Nocheh summaries and detailed Inngest inspection. This does not authorize

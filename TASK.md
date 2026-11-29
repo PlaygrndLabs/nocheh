@@ -3,10 +3,7 @@
 <about>
 
 This page holds current status, open items and next steps only. [SPECS.md](SPECS.md) defines
-the product, [ADRs](docs/adr/README.md) explain decisions, and [task history](docs/task-history.md)
-summarizes finished work. The full dated log that this page held until 2026-11-22 is in
-[Git history](https://github.com/PlaygrndLabs/nocheh/blob/7c07980160dd7ce0700a413b76375aa85bf0e685/TASK.md).
-Live-test results are in [MVP acceptance status](docs/mvp-acceptance-status.md).
+the product and [ADRs](docs/adr/README.md) explain decisions.
 
 </about>
 

@@ -28,7 +28,7 @@ Works with [ADR-0286](0286-memory-walls.md) (memory walls).
 - Honcho queues a gate-bypassing dream for each person after every copy into a wall
   (`scope_backfill`) and a card refresh plus a dream after a removal (`scope_removal`). Nocheh
   copies into walls often (every new wall, every session joining one), so these would multiply
-  cost and crowd the learning queue that PR #311 just unclogged. Peer cards are off, so a card
+  cost and crowd the learning queue that a recent fix just unclogged. Peer cards are off, so a card
   refresh has nothing to do.
 
 ## Decision
