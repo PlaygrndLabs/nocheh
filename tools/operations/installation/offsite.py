@@ -16,6 +16,7 @@ import shutil
 import struct
 import tarfile
 import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -39,6 +40,9 @@ PART = 16 * 1024 * 1024
 # scrypt costs about 32 MiB of memory and well under a second; the salt is new for every copy.
 KDF = {'name': 'scrypt', 'n': 2 ** 15, 'r': 8, 'p': 1}
 EMPTY_SHA256 = hashlib.sha256(b'').hexdigest()
+# A network drop is tried again after these waits, in seconds. A copy uploads in many requests over minutes, so one
+# dropped connection should not end it. POST is not tried again: starting or finishing an upload twice is not safe.
+RETRY_WAITS = (5, 15, 45)
 
 
 class OffsiteError(ValueError):
@@ -279,14 +283,17 @@ class Storage:
         url = self.url(key, query)
         payload = hashlib.sha256(body).hexdigest() if body else EMPTY_SHA256
         all_headers = signed_headers(method, url, headers or {}, payload, self.config['access_key'], self.config['secret_key'], self.config['region'])
-        request = urllib.request.Request(url, data=body if method in ('PUT', 'POST') else None, method=method, headers=all_headers)
-        try:
-            response = self.opener.open(request, timeout=300)
-        except urllib.error.HTTPError as error:
-            code = re.search(rb'<Code>([A-Za-z]+)</Code>', error.read(4096) or b'')
-            raise OffsiteError('offsite_storage_' + (code.group(1).decode() if code else str(error.code))) from None
-        except (urllib.error.URLError, OSError):
-            raise OffsiteError('offsite_storage_unreachable') from None
+        waits = RETRY_WAITS if method != 'POST' else ()
+        for attempt in range(len(waits) + 1):
+            request = urllib.request.Request(url, data=body if method in ('PUT', 'POST') else None, method=method, headers=all_headers)
+            try:
+                response = self.opener.open(request, timeout=300); break
+            except urllib.error.HTTPError as error:
+                code = re.search(rb'<Code>([A-Za-z]+)</Code>', error.read(4096) or b'')
+                raise OffsiteError('offsite_storage_' + (code.group(1).decode() if code else str(error.code))) from None
+            except (urllib.error.URLError, OSError):
+                if attempt == len(waits): raise OffsiteError('offsite_storage_unreachable') from None
+                time.sleep(waits[attempt])
         if stream: return response
         with response: return response.read()
 

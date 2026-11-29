@@ -70,3 +70,10 @@ copy is the magic line, the header `{"cipher":"none"}` and the plain tar
 stream, still checked against its manifest when opened; the storage can read it.
 The settings page warns while no passphrase is set, and the job result says
 when a copy was not encrypted. Opening a plain copy never asks for a passphrase.
+
+Amended on 2026-11-28, after the first real copy (about 430 MB) lost its
+connection mid-upload: a storage request that fails with a network error
+(no answer, reset, time-out) is tried again after 5, 15 and 45 seconds before
+the copy fails. Answers from the storage, such as a refusal, are not retried.
+POST requests (starting and finishing a multipart upload) are not retried,
+because doing them twice is not safe. The schedule still tries each backup once.
