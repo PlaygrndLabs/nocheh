@@ -508,7 +508,6 @@ function ProjectChats({project, context}: {project: Project; context: ProjectCon
   const command = useCommand();
   const chats = useChats();
   const {projects, own} = useProjects();
-  const [adding, setAdding] = useState('');
   const members = context.conversations;
   // The list row names the project's served groups; the context's own row does not.
   const listed = {...project, groups: projects.find(p => p.id === project.id)?.groups ?? []};
@@ -522,7 +521,7 @@ function ProjectChats({project, context}: {project: Project; context: ProjectCon
   };
 
   // Adding a group is confirmed first: the groups already here, what that means for private answers, its task list.
-  const add = async () => {
+  const add = async (adding: string) => {
     const other = elsewhere(adding),
       name = chats.name(adding);
     let take = false;
@@ -547,10 +546,7 @@ function ProjectChats({project, context}: {project: Project; context: ProjectCon
       ...(take ? {tasks: 'move'} : {}),
       expected_revision: ownOf(adding)?.revision ?? 0,
     });
-    if (result) {
-      feedback.toast(`${chats.name(adding)} added.`);
-      setAdding('');
-    }
+    if (result) feedback.toast(`${chats.name(adding)} added.`);
   };
 
   // A group taken out of a project joins none, which answers "Which project does this group join?" too. It asks first:
@@ -611,24 +607,23 @@ function ProjectChats({project, context}: {project: Project; context: ProjectCon
         </p>
       )}
       {project.state === 'active' && (
-        <div className="mt-3 space-y-2">
+        <div className="mt-3">
+          {/* Picking a group asks first, in the dialog that explains what joining means; each row says where the group
+              is now, so a move is never a surprise. */}
           <ChatPicker
             label="Add a group"
-            value={adding ? [adding] : []}
-            onChange={ids => setAdding(ids.at(-1) ?? '')}
+            value={[]}
+            onChange={() => undefined}
+            onPick={space => void add(space)}
+            detail={chat => {
+              const other = elsewhere(chat.space_id);
+              return other ? 'In ' + other : 'No project';
+            }}
             exclude={members.map(member => member.space_id)}
             disabled={command.busy}
             wholeGroups
-            hint={
-              adding && elsewhere(adding)
-                ? `It is in ${elsewhere(adding)} now; adding it here moves it.`
-                : 'A group belongs to one project at a time, with its topics, and sees and changes its task list. ' +
-                  relatedGroupsHint
-            }
+            compact
           />
-          <Button variant="primary" busy={command.busy} disabled={!adding} onClick={() => void add()}>
-            Add
-          </Button>
         </div>
       )}
       {command.error && (

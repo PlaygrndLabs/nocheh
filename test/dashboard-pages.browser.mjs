@@ -1797,8 +1797,8 @@ test('a project ticks the groups that share memory, and a group joins one only a
   // by its Telegram ID too, and chosen from the list: an id is never typed in (ADR-0252).
   await search.fill('-10073');
   assert.equal(await drawer.getByRole('button', {name: /Use the ID/}).count(), 0);
-  await drawer.getByRole('option', {name: /Weekend notes/}).click();
-  await drawer.getByRole('button', {name: 'Add', exact: true}).click();
+  // Each row says where the group is now, and picking one asks at once: there is no separate Add button.
+  await drawer.getByRole('option', {name: /Weekend notes.*No project/}).click();
   const ask = page.getByRole('dialog', {name: /^Add .+ to Aurora field guide\?$/});
   await ask.getByText('Already in Aurora field guide: Aurora planning.').waitFor();
   const text = await ask.textContent();
@@ -1856,8 +1856,7 @@ test('a project ticks the groups that share memory, and a group joins one only a
   await moving.goto(origin + '/#memory?view=projects&project=' + 'ab'.repeat(32));
   const movingDrawer = moving.getByRole('dialog', {name: 'Aurora field guide'});
   await movingDrawer.getByPlaceholder('Search by name or Telegram ID').fill('Weekend');
-  await movingDrawer.getByRole('option', {name: /Weekend notes/}).click();
-  await movingDrawer.getByRole('button', {name: 'Add', exact: true}).click();
+  await movingDrawer.getByRole('option', {name: /Weekend notes.*In Garden redesign/}).click();
   const moveHere = moving.getByRole('dialog', {name: /^Move .+\?$/});
   await moveHere.getByText('It is in Garden redesign now.', {exact: false}).waitFor();
   await moveHere

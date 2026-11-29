@@ -3,11 +3,19 @@
  * project takes (a topic always follows its group's project, ADR-0247). What a chat is comes from the chat directory
  * (ADR-0252): a chat is chosen from the list, never typed as an id.
  */
-import {useDeferredValue, useId, useState} from 'react';
+import {useDeferredValue, useId, useState, type ReactNode} from 'react';
 import {Check, X} from 'lucide-react';
 import {useResource} from '../../lib/resource';
 import {useChatDirectory} from '../../lib/chat-directory';
-import {chatName, isGroupChat, kindLabel, unknownChat, type Chat, type Directory} from '../../lib/chats-model';
+import {
+  chatName,
+  currentAppId,
+  isGroupChat,
+  kindLabel,
+  unknownChat,
+  type Chat,
+  type Directory,
+} from '../../lib/chats-model';
 import {cn} from '../../lib/utils';
 import {Input} from '../../ui/core';
 import {otherPrivate} from '../messages/chat-names';
@@ -24,6 +32,8 @@ export function ChatPicker({
   wholeGroups,
   noOthersPrivate,
   compact,
+  onPick,
+  detail,
 }: {
   label: string;
   value: string[];
@@ -38,6 +48,10 @@ export function ChatPicker({
   noOthersPrivate?: boolean;
   /** The list of chats opens under the search box while it is in use, instead of always taking room on the page. */
   compact?: boolean;
+  /** Act on a chat as soon as it is picked, instead of keeping it as a choice: the list closes and the search clears. */
+  onPick?: (space: string) => void;
+  /** What a row says on its right; by default what kind of chat it is, and nothing where only whole groups are listed. */
+  detail?: (chat: Chat) => ReactNode;
 }) {
   const id = useId();
   const [query, setQuery] = useState('');
@@ -61,6 +75,12 @@ export function ChatPicker({
     return chat ? display(chat) : all.settled(space) ? display(unknownChat(space)) : 'Loading…';
   };
   const toggle = (space: string) => {
+    if (onPick) {
+      setOpen(false);
+      setQuery('');
+      onPick(space);
+      return;
+    }
     if (value.includes(space)) onChange(value.filter(item => item !== space));
     else onChange(multiple ? [...value, space] : [space]);
     if (!multiple) setOpen(false);
@@ -141,9 +161,20 @@ export function ChatPicker({
                       >
                         <span className="min-w-0 flex-1 truncate" dir="auto">
                           {display(row)}
+                          {/* A chat with no name is told apart by its Telegram ID, which the search finds too. */}
+                          {!row.name?.trim() && currentAppId(row) && (
+                            <span className="ml-2 text-xs text-muted">{currentAppId(row)}</span>
+                          )}
                         </span>
-                        <span className="shrink-0 text-xs text-muted">{kindLabel(row)}</span>
-                        <Check className={cn('size-4 shrink-0 text-accent-text', !chosen && 'invisible')} aria-hidden />
+                        <span className="shrink-0 text-xs text-muted">
+                          {detail ? detail(row) : wholeGroups ? null : kindLabel(row)}
+                        </span>
+                        {!onPick && (
+                          <Check
+                            className={cn('size-4 shrink-0 text-accent-text', !chosen && 'invisible')}
+                            aria-hidden
+                          />
+                        )}
                       </button>
                     </li>
                   );
