@@ -33,7 +33,6 @@ import {ago, dateTime} from '../../lib/system-format';
 import {
   Button,
   Card,
-  CardHeader,
   Dot,
   Empty,
   Field,
@@ -41,12 +40,12 @@ import {
   LoadError,
   LoadingRows,
   Notice,
-  SettingRow,
   Switch,
   Table,
   Td,
   Textarea,
   Th,
+  ToggleCard,
 } from '../../ui/core';
 import {LinkButton} from '../../ui/link-button';
 import {SetupStep, SetupText, SetupWindow, setupStatus} from '../../ui/setup';
@@ -221,92 +220,73 @@ export function MachineSettings() {
           Nocheh’s machine service isn’t set up on this computer, so no job can work on a machine. Run ./bin/nocheh up
           to start it.
         </Notice>
-      ) : (
-        !data.enabled && (
-          <Notice tone="warn" title="Machine control is off">
-            No job can work on your machines until you turn it on.
-          </Notice>
-        )
-      )}
-      <Card aria-labelledby="machines-title">
-        <CardHeader
-          id="machines-title"
-          title="Machines"
-          description="Your own machines, such as a VM, that jobs you approve can work on over SSH. Nocheh makes each machine’s key and keeps it; the assistant never sees it."
-        />
-        <div className="mt-3 border-t border-line">
-          <SettingRow
-            title="Machine control"
-            htmlFor="machine-control"
-            description="Off: no job can work on a machine. Cards waiting for approval are withdrawn, and running machine jobs stop and their programs end."
-          >
-            <div className="flex sm:justify-end">
-              <Switch
-                id="machine-control"
-                label="Machine control"
-                checked={data.enabled}
-                disabled={busy === 'switch'}
-                onChange={next => void setEnabled(next)}
-              />
-            </div>
-          </SettingRow>
-          {problem && (
-            <div className="border-t border-line px-5 py-4">
-              <Notice tone="bad">{problem}</Notice>
-            </div>
-          )}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-5 py-3">
-            <h3 className="text-sm font-medium">Your machines</h3>
-            <Button size="sm" variant="primary" disabled={!data.available} onClick={() => setAdding(true)}>
-              <Plus aria-hidden /> Add machine
-            </Button>
+      ) : null}
+      <ToggleCard
+        id="machine-control"
+        title="Machines"
+        label="Machine control"
+        description="Your own machines, such as a VM, that jobs you approve can work on over SSH. The assistant never sees their keys."
+        offText="Off: no job can work on your machines until you turn it on."
+        checked={data.enabled}
+        disabled={busy === 'switch'}
+        onChange={next => void setEnabled(next)}
+      >
+        {problem && (
+          <div className="border-b border-line px-5 py-4">
+            <Notice tone="bad">{problem}</Notice>
           </div>
-          {!data.machines.length ? (
-            <Empty icon={Server} title="No machines yet" className="border-t border-line">
-              Add a machine, put its public key on it, then press Test. A job you ask for in your private chat or a
-              project’s group can then work on it after you approve its plan.
-            </Empty>
-          ) : (
-            <Table aria-label="Machines" className="border-t border-line max-sm:block [&>tbody]:max-sm:block">
-              <thead className="max-sm:sr-only">
-                <tr>
-                  <Th scope="col">Machine</Th>
-                  <Th scope="col">State</Th>
-                  <Th scope="col">Use</Th>
-                  <Th scope="col">
-                    <span className="sr-only">Actions</span>
-                  </Th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.machines.map(machine => (
-                  <MachineRow
-                    key={machine.id}
-                    machine={machine}
-                    available={data.available}
-                    busy={busy}
-                    keyShown={shownKey === machine.id}
-                    onEnable={next => void setMachine(machine, next)}
-                    onTest={() => void test(machine)}
-                    onCopy={() => void copyCommand(machine)}
-                    onHideKey={() => setShownKey(null)}
-                    onEdit={() => setEditing(machine)}
-                    onTrust={() => void trust(machine)}
-                    onRemove={() => void remove(machine)}
-                  />
-                ))}
-              </tbody>
-            </Table>
-          )}
-          <p className="px-5 py-3 text-xs text-muted">
-            {loginHint} Every command a job runs is in System ›{' '}
-            <a className="underline" href={href('system', {view: 'machines'})}>
-              Machine log
-            </a>
-            .
-          </p>
+        )}
+        <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3">
+          <h3 className="text-sm font-medium">Your machines</h3>
+          <Button size="sm" variant="primary" disabled={!data.available} onClick={() => setAdding(true)}>
+            <Plus aria-hidden /> Add machine
+          </Button>
         </div>
-      </Card>
+        {!data.machines.length ? (
+          <Empty icon={Server} title="No machines yet" className="border-t border-line">
+            Add a machine, put its public key on it, then press Test. A job you ask for in your private chat or a
+            project’s group can then work on it after you approve its plan.
+          </Empty>
+        ) : (
+          <Table aria-label="Machines" className="border-t border-line max-sm:block [&>tbody]:max-sm:block">
+            <thead className="max-sm:sr-only">
+              <tr>
+                <Th scope="col">Machine</Th>
+                <Th scope="col">State</Th>
+                <Th scope="col">Use</Th>
+                <Th scope="col">
+                  <span className="sr-only">Actions</span>
+                </Th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.machines.map(machine => (
+                <MachineRow
+                  key={machine.id}
+                  machine={machine}
+                  available={data.available}
+                  busy={busy}
+                  keyShown={shownKey === machine.id}
+                  onEnable={next => void setMachine(machine, next)}
+                  onTest={() => void test(machine)}
+                  onCopy={() => void copyCommand(machine)}
+                  onHideKey={() => setShownKey(null)}
+                  onEdit={() => setEditing(machine)}
+                  onTrust={() => void trust(machine)}
+                  onRemove={() => void remove(machine)}
+                />
+              ))}
+            </tbody>
+          </Table>
+        )}
+        <p className="px-5 py-3 text-xs text-muted">
+          {loginHint} Every command a job runs is in System ›{' '}
+          <a className="underline" href={href('system', {view: 'machines'})}>
+            Machine log
+          </a>
+          .
+        </p>
+      </ToggleCard>
       <AddMachine open={adding} onClose={() => setAdding(false)} taken={data.machines.map(machine => machine.name)} />
       {editing && (
         <EditMachine

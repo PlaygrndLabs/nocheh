@@ -7,7 +7,7 @@
 import {useState} from 'react';
 import {useResource} from '../../lib/resource';
 import {useSettings} from '../../lib/settings';
-import {Button, Card, CardHeader, Field, Input, Notice, Switch} from '../../ui/core';
+import {Button, Card, CardHeader, Field, Input, Notice, Switch, ToggleCard} from '../../ui/core';
 import {Dialog, useFeedback} from '../../ui/overlay';
 import {Unsaved} from '../settings/telegram';
 import {useCommand} from './shared';
@@ -28,42 +28,27 @@ const day = (value: string) => new Date(value).toLocaleDateString(undefined, {da
 export function RetireOldFactsCard() {
   const s = useSettings();
   const field = s.field(retireKey);
+  if (!field) return null;
   return (
-    <Card>
-      <CardHeader
-        title="Honcho clean-up"
-        description="Built into Honcho, off until you turn it on. A hidden fact is not deleted: replies stop using it, and you can bring it back from Hidden facts."
-        className="pb-3"
-      />
-      {/* Its own row: the card sits in the narrow column, where a setting row's wide control would crush the text. */}
-      {field && (
-        <div className="flex items-start justify-between gap-4 border-t border-line px-5 py-4">
-          <div className="min-w-0">
-            <label htmlFor="memory-retire-old-facts" className="block text-sm font-medium">
-              Hide replaced facts
-              <Unsaved show={s.changed(retireKey)} />
-            </label>
-            <p className="mt-0.5 text-[13px] text-muted">
-              Honcho rereads what it learned and hides a fact when a newer one replaces it. For example, “lives in
-              Paris” is hidden once it learns “moved to Berlin”. It runs by itself, at most every 8 hours, while new
-              facts come in.
-            </p>
-            <p className="mt-1 text-[13px] text-muted">
-              Costs extra: each run uses up to about 22 memory-model calls, counted in the memory thinking limit.
-            </p>
-          </div>
-          <div className="shrink-0 pt-0.5">
-            <Switch
-              id="memory-retire-old-facts"
-              label="Hide replaced facts"
-              checked={s.value(retireKey) === 'true'}
-              disabled={s.busy}
-              onChange={on => s.set(retireKey, on ? 'true' : 'false')}
-            />
-          </div>
-        </div>
-      )}
-    </Card>
+    <ToggleCard
+      id="memory-retire-old-facts"
+      title="Hide replaced facts"
+      label="Hide replaced facts"
+      badge={<Unsaved show={s.changed(retireKey)} />}
+      description={
+        <>
+          Honcho’s own clean-up. It rereads what it learned and hides a fact once a newer one replaces it, such as
+          “lives in Paris” after “moved to Berlin”. A hidden fact is not deleted; bring it back from Hidden facts.
+          <span className="mt-1 block">
+            Costs extra: up to about 22 memory-model calls a run, at most every 8 hours, counted in the memory thinking
+            limit.
+          </span>
+        </>
+      }
+      checked={s.value(retireKey) === 'true'}
+      disabled={s.busy}
+      onChange={on => s.set(retireKey, on ? 'true' : 'false')}
+    />
   );
 }
 

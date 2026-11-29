@@ -65,7 +65,7 @@ const settings: Setting[] = [
   ['Secret check', 'privacy', null, text('Hide secrets from the assistant'), 'guard passwords keys'],
   ['How long to keep records', 'privacy', 'records', text('How long to keep records'), 'retention history logs'],
   ['Automatic backups', 'privacy', 'records', text('Automatic backups'), 'backup time keep'],
-  ['Off-site copies', 'privacy', 'offsite', text('Send off-site copies'), 'backup cloud r2 backblaze encrypted'],
+  ['Off-site copies', 'privacy', 'offsite', id('offsite-enabled'), 'backup cloud r2 backblaze encrypted'],
   ['Acting for you', 'assistant', null, text('Acting for you'), 'autonomy approvals'],
   ['Role in your private chat', 'assistant', null, id('role-default'), 'persona skills instructions'],
   ['Role in groups', 'assistant', null, id('role-default:groups'), 'persona skills instructions'],

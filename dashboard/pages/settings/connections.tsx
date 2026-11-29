@@ -1,8 +1,8 @@
 /**
  * Connections › Yours: the owner's own Notion, used only in the owner's private chat (ADR-0271).
- * The owner signs in to Notion here, then turns it on and
- * chooses which Notion calls ask first. The sign-in stays with the other keys
- * and is never shown again. On/off and approvals save from the top of the page.
+ * The card's switch comes first; the owner signs in to Notion inside it, then turns it on and chooses which Notion
+ * calls ask first. The sign-in stays with the other keys and is never shown again. On/off and approvals save from the
+ * top of the page.
  * A project's own Notion uses the same card in Memory › Projects (ADR-0268).
  */
 import {useEffect, useRef, useState} from 'react';
@@ -14,7 +14,6 @@ import {
   Badge,
   Button,
   Card,
-  CardHeader,
   Facts,
   Details,
   Input,
@@ -23,7 +22,7 @@ import {
   Notice,
   Select,
   SettingRow,
-  Switch,
+  ToggleCard,
 } from '../../ui/core';
 import {useFeedback} from '../../ui/overlay';
 import {errorWords, when} from '../memory/shared';
@@ -97,8 +96,8 @@ function useNotionReturn(onDone: (message: string, failed?: boolean) => void) {
       () => {
         onDone(
           project
-            ? 'The project’s Notion is connected. Turn it on in the project’s Notion card in Memory › Projects and save.'
-            : 'Notion is connected. Turn it on below and save.',
+            ? 'The project’s Notion is connected. Turn it on in the project’s Notion card in Memory › Projects.'
+            : 'Notion is connected. Turn it on and save.',
         );
         void refreshResources();
       },
@@ -208,7 +207,7 @@ export function NotionConnection({
     run('token', async () => {
       await apiPost('/connections/notion/token', {...target, token});
       setToken('');
-      feedback.toast('Notion token saved. Turn Notion on below and save.');
+      feedback.toast(project ? 'Notion token saved. Now turn it on.' : 'Notion token saved. Turn it on and save.');
       await refreshResources();
     });
   const disconnect = async () => {
@@ -238,141 +237,147 @@ export function NotionConnection({
     );
   const status = signIn.data;
   const suffix = project ? '-' + project.id.slice(0, 8) : '',
-    titleId = 'notion-title' + suffix,
     enabledId = 'notion-enabled' + suffix,
     approvalId = 'notion-approval' + suffix;
   return (
-    <Card aria-labelledby={titleId}>
-      <CardHeader
-        id={titleId}
-        title={project ? 'Notion for this project' : 'Your Notion'}
+    <ToggleCard
+      id={enabledId}
+      title={project ? 'Notion for this project' : 'Your Notion'}
+      label={project ? 'Use this project’s Notion' : 'Use Notion'}
+      description={
+        project
+          ? `Used in ${project.name}’s groups and in your private chat. Other groups and members’ private chats never reach it.`
+          : 'Used only in your private chat and in jobs you approve there. Groups and members never reach it.'
+      }
+      offText={
+        status.connected
+          ? 'Off: Nocheh keeps the sign-in but makes no Notion calls.'
+          : 'Connect Notion below, then turn it on.'
+      }
+      badge={
+        status.connected ? (
+          <Badge tone="good" dot>
+            Connected{status.workspace ? ' to ' + status.workspace : ''}
+          </Badge>
+        ) : status.reconnect ? (
+          <Badge tone="warn" dot>
+            Sign in again
+          </Badge>
+        ) : (
+          <Badge dot>Not connected</Badge>
+        )
+      }
+      checked={value.enabled}
+      disabled={!status.connected && !value.enabled}
+      onChange={enabled => edit({enabled})}
+      // Without a sign-in the switch can't be turned on, so the card shows how to connect.
+      open={!status.connected}
+    >
+      {shownProblem && (
+        <div className="px-5 pt-4">
+          <Notice tone="bad">{shownProblem}</Notice>
+        </div>
+      )}
+      <SettingRow
+        title="Notion sign-in"
         description={
-          project
-            ? `A Notion this project’s groups use, through Notion’s own MCP server: everyone who talks to Nocheh in ${project.name}’s groups can have it searched and read, and your private chat can use it too. Changes ask you as set below. Other groups and other people’s private chats never reach it.`
-            : 'Your own Notion, used only in your private chat and in background jobs you approve there. Nocheh can search, read and change it through Notion’s own MCP server. Groups and members never reach it; a project can have its own Notion, in the Projects tab. Nocheh’s own task list stays the main one.'
-        }
-        action={
           status.connected ? (
-            <Badge tone="good" dot>
-              Connected{status.workspace ? ' to ' + status.workspace : ''}
-            </Badge>
+            <>
+              <Facts
+                rows={[
+                  ['Account', status.account_name],
+                  ['Email', status.account_email],
+                  ['Workspace', status.workspace],
+                  [
+                    'Signed in',
+                    (status.connected_at ? when(new Date(status.connected_at * 1000).toISOString()) : '') +
+                      (status.method === 'token' ? ' with an MCP token' : ''),
+                  ],
+                ]}
+              />
+              <span className="mt-1.5 block">Notion decides which pages Nocheh can see.</span>
+            </>
           ) : status.reconnect ? (
-            <Badge tone="warn" dot>
-              Sign in again
-            </Badge>
+            'Notion ended the sign-in. Connect again to keep using it.'
           ) : (
-            <Badge dot>Not connected</Badge>
+            'Notion opens in this tab. Pick the workspace and pages Nocheh may use, then press Allow.'
           )
         }
-      />
-      <div className="mt-3 border-t border-line">
-        {shownProblem && (
-          <div className="px-5 pt-4">
-            <Notice tone="bad">{shownProblem}</Notice>
-          </div>
-        )}
-        <SettingRow
-          title="Notion sign-in"
-          description={
-            status.connected ? (
-              <>
-                <Facts
-                  rows={[
-                    ['Account', status.account_name],
-                    ['Email', status.account_email],
-                    ['Workspace', status.workspace],
-                    [
-                      'Signed in',
-                      (status.connected_at ? when(new Date(status.connected_at * 1000).toISOString()) : '') +
-                        (status.method === 'token' ? ' with an MCP token' : ''),
-                    ],
-                  ]}
-                />
-                <span className="mt-1.5 block">Notion decides which pages Nocheh can see.</span>
-              </>
-            ) : status.reconnect ? (
-              'Notion ended the sign-in. Connect again to keep using it.'
-            ) : (
-              'Notion opens in this tab. Pick the workspace and the pages Nocheh may use, then press Allow.'
-            )
-          }
-        >
-          <div className="flex flex-wrap gap-2 sm:justify-end">
-            <Button
-              variant={status.connected ? 'secondary' : 'primary'}
-              busy={busy === 'connect'}
-              disabled={!!busy}
-              onClick={() => void connect()}
-            >
-              <ExternalLink aria-hidden /> {status.connected ? 'Connect again' : 'Connect Notion'}
+      >
+        <div className="flex flex-wrap gap-2 sm:justify-end">
+          <Button
+            variant={status.connected ? 'secondary' : 'primary'}
+            busy={busy === 'connect'}
+            disabled={!!busy}
+            onClick={() => void connect()}
+          >
+            <ExternalLink aria-hidden /> {status.connected ? 'Connect again' : 'Connect Notion'}
+          </Button>
+          {(status.connected || status.reconnect) && (
+            <Button variant="ghost" busy={busy === 'disconnect'} disabled={!!busy} onClick={() => void disconnect()}>
+              <Unplug aria-hidden /> Disconnect
             </Button>
-            {(status.connected || status.reconnect) && (
-              <Button variant="ghost" busy={busy === 'disconnect'} disabled={!!busy} onClick={() => void disconnect()}>
-                <Unplug aria-hidden /> Disconnect
+          )}
+        </div>
+      </SettingRow>
+      {!status.connected && (
+        <div className="border-t border-line px-5 py-4">
+          <Details summary="On a Notion Business plan? Paste an MCP token instead">
+            <form
+              className="flex flex-wrap gap-2"
+              onSubmit={event => {
+                event.preventDefault();
+                void saveToken();
+              }}
+            >
+              <Input
+                type="password"
+                aria-label="Notion MCP token"
+                autoComplete="off"
+                placeholder="Token from Notion’s developer portal"
+                value={token}
+                maxLength={4096}
+                className="min-w-0 flex-1 basis-64"
+                onChange={event => setToken(event.target.value)}
+              />
+              <Button type="submit" busy={busy === 'token'} disabled={!token.trim() || !!busy}>
+                Save token
               </Button>
-            )}
-          </div>
-        </SettingRow>
-        {!status.connected && (
-          <div className="border-t border-line px-5 py-4">
-            <Details summary="On a Notion Business plan? Paste an MCP token instead">
-              <form
-                className="flex flex-wrap gap-2"
-                onSubmit={event => {
-                  event.preventDefault();
-                  void saveToken();
-                }}
-              >
-                <Input
-                  type="password"
-                  aria-label="Notion MCP token"
-                  autoComplete="off"
-                  placeholder="Token from Notion’s developer portal"
-                  value={token}
-                  maxLength={4096}
-                  className="min-w-0 flex-1 basis-64"
-                  onChange={event => setToken(event.target.value)}
-                />
-                <Button type="submit" busy={busy === 'token'} disabled={!token.trim() || !!busy}>
-                  Save token
-                </Button>
-              </form>
-            </Details>
-          </div>
-        )}
-        <SettingRow
-          title="Use Notion"
-          htmlFor={enabledId}
-          description={
-            status.connected ? 'Off keeps the sign-in but stops every Notion call.' : 'Connect Notion first.'
-          }
-        >
-          <Switch
-            id={enabledId}
-            label={project ? 'Use this project’s Notion' : 'Use Notion'}
-            checked={value.enabled}
-            disabled={!status.connected && !value.enabled}
-            onChange={enabled => edit({enabled})}
-          />
-        </SettingRow>
+            </form>
+          </Details>
+        </div>
+      )}
+      {value.enabled && (
         <SettingRow
           title="Ask me first"
           htmlFor={approvalId}
           description={
+            <>
+              Which Notion calls wait for your yes in your private chat and the Inbox.
+              {value.approval === 'nothing' && <span className="mt-1 block text-warn">{nothingAsksWarning}</span>}
+            </>
+          }
+          more={
             project ? (
               <>
-                A call that asks shows you the exact Notion change in your private chat and the Inbox before it runs.
-                Anyone who talks to Nocheh in this project’s groups can ask for one, so Nothing asks me isn’t offered
-                here, and a read of a page outside Notion asks like a change. Deny rules still win.
+                <p>
+                  Anyone who talks to Nocheh in this project’s groups can ask for a call, so Nothing asks me isn’t
+                  offered here.
+                </p>
+                <p>A read of a page outside Notion asks like a change. Deny rules still win.</p>
               </>
             ) : (
               <>
-                A call that asks shows you the exact Notion change in your private chat and the Inbox before it runs. A
-                read of a page outside your Notion, such as a public notion.site page, asks like a change; with Nothing
-                asks me it asks only when you didn’t send that address yourself, and in a background job it always asks.
-                A background job reads without asking only if its card said so when you approved it, and only while this
-                setting allows it; its changes always ask. Scheduled tasks always ask. Deny rules still win.
-                {value.approval === 'nothing' && <span className="mt-1 block text-warn">{nothingAsksWarning}</span>}
+                <p>
+                  A read of a page outside your Notion, such as a public notion.site page, asks like a change. With
+                  Nothing asks me, it asks only when you didn’t send that address yourself, and always in a background
+                  job.
+                </p>
+                <p>
+                  A background job reads without asking only if its card said so and this setting allows it. Its changes
+                  always ask.
+                </p>
+                <p>Scheduled tasks always ask. Deny rules still win.</p>
               </>
             )
           }
@@ -391,7 +396,7 @@ export function NotionConnection({
               ))}
           </Select>
         </SettingRow>
-      </div>
-    </Card>
+      )}
+    </ToggleCard>
   );
 }

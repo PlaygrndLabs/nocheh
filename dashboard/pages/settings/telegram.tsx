@@ -2,7 +2,19 @@ import {useSubTab} from '../../lib/navigation';
 import {useResource} from '../../lib/resource';
 import {useSettings} from '../../lib/settings';
 import {href} from '../../lib/routes';
-import {Badge, Card, CardHeader, Facts, Input, Notice, SecretInput, Segmented, SettingRow, Switch} from '../../ui/core';
+import {
+  Badge,
+  Card,
+  CardHeader,
+  Facts,
+  Input,
+  Notice,
+  SecretInput,
+  Segmented,
+  SettingRow,
+  Switch,
+  ToggleCard,
+} from '../../ui/core';
 import {LinkButton} from '../../ui/link-button';
 import {SubPanel, SubTabs} from '../../ui/page';
 import {FindIdButton, FoundPeople, useFindTelegramId} from './telegram-id';
@@ -116,113 +128,101 @@ export function TelegramSettings() {
         </Notice>
       )}
       <SubPanel id="connection" current={tab}>
-        <Card>
-          <CardHeader title="Connection" description="The bot Nocheh uses and who owns it." className="pb-3" />
-          <div className="border-t border-line">
-            <SettingRow
-              title={
+        <ToggleCard
+          id="telegram-enabled"
+          title="Telegram"
+          label="Telegram"
+          badge={<Unsaved show={s.changed('TELEGRAM_ENABLED')} />}
+          description="Nocheh receives and answers messages through your bot."
+          checked={enabled}
+          disabled={s.busy}
+          onChange={on => s.set('TELEGRAM_ENABLED', on ? 'true' : 'false')}
+          // The bot token and Find my ID are set up while Telegram is off, so they stay in view.
+          open
+        >
+          <SettingRow
+            title={
+              <>
+                Bot token
+                <Unsaved show={s.changed('TELEGRAM_BOT_TOKEN')} />
+              </>
+            }
+            description={
+              token?.configured ? (
                 <>
-                  Telegram
-                  <Unsaved show={s.changed('TELEGRAM_ENABLED')} />
+                  <Facts rows={[['Bot', bot && !s.changed('TELEGRAM_BOT_TOKEN') ? '@' + bot : '']]} />
+                  <span className={bot ? 'mt-1.5 block' : undefined}>
+                    A token is saved. Paste a new one only to replace it.
+                  </span>
                 </>
-              }
-              description="Receive and answer messages."
-              htmlFor="telegram-enabled"
-            >
-              <div className="flex sm:justify-end">
-                <Switch
-                  id="telegram-enabled"
-                  label="Telegram"
-                  checked={enabled}
-                  disabled={s.busy}
-                  onChange={on => s.set('TELEGRAM_ENABLED', on ? 'true' : 'false')}
-                />
-              </div>
-            </SettingRow>
-            <SettingRow
-              title={
+              ) : (
+                'From @BotFather in Telegram.'
+              )
+            }
+            htmlFor="telegram-token"
+          >
+            <SecretInput
+              id="telegram-token"
+              value={s.value('TELEGRAM_BOT_TOKEN')}
+              saved={token?.configured}
+              placeholder="Paste the bot token"
+              disabled={s.busy}
+              onChange={e => s.set('TELEGRAM_BOT_TOKEN', e.target.value.trim())}
+            />
+          </SettingRow>
+          <SettingRow
+            title={
+              <>
+                Your Telegram user ID
+                <Unsaved show={s.changed('TELEGRAM_OWNER_ID')} />
+              </>
+            }
+            description={
+              ownerFixed ? (
                 <>
-                  Bot token
-                  <Unsaved show={s.changed('TELEGRAM_BOT_TOKEN')} />
+                  {known ? `This is ${known.name}${known.username ? ' (' + known.username + ')' : ''}. ` : ''}Only you
+                  can manage Nocheh. To change it, run <code className="text-xs">{changeOwner}</code> on the computer
+                  that runs Nocheh.
                 </>
-              }
-              description={
-                token?.configured ? (
-                  <>
-                    <Facts rows={[['Bot', bot && !s.changed('TELEGRAM_BOT_TOKEN') ? '@' + bot : '']]} />
-                    <span className={bot ? 'mt-1.5 block' : undefined}>
-                      A token is saved. Paste a new one only to replace it.
-                    </span>
-                  </>
-                ) : (
-                  'From @BotFather in Telegram.'
-                )
-              }
-              htmlFor="telegram-token"
-            >
-              <SecretInput
-                id="telegram-token"
-                value={s.value('TELEGRAM_BOT_TOKEN')}
-                saved={token?.configured}
-                placeholder="Paste the bot token"
+              ) : known ? (
+                `This is ${known.name}${known.username ? ' (' + known.username + ')' : ''}. Only you can manage Nocheh.`
+              ) : savedOn ? (
+                'The number for your own Telegram account. To look it up here, turn Telegram off and save. Only you can manage Nocheh.'
+              ) : findable ? (
+                'The number for your own Telegram account. Send your bot any message in Telegram, then press Find my ID. Only you can manage Nocheh.'
+              ) : (
+                'The number for your own Telegram account. Save the bot token first, then you can find it here. Only you can manage Nocheh.'
+              )
+            }
+            htmlFor="telegram-owner"
+          >
+            <div className="flex gap-2">
+              <Input
+                id="telegram-owner"
+                inputMode="numeric"
+                value={owner}
+                placeholder="123456789"
                 disabled={s.busy}
-                onChange={e => s.set('TELEGRAM_BOT_TOKEN', e.target.value.trim())}
+                readOnly={ownerFixed}
+                onChange={e => s.set('TELEGRAM_OWNER_ID', e.target.value.trim())}
               />
-            </SettingRow>
-            <SettingRow
-              title={
-                <>
-                  Your Telegram user ID
-                  <Unsaved show={s.changed('TELEGRAM_OWNER_ID')} />
-                </>
-              }
-              description={
-                ownerFixed ? (
-                  <>
-                    {known ? `This is ${known.name}${known.username ? ' (' + known.username + ')' : ''}. ` : ''}Only you
-                    can manage Nocheh. To change it, run <code className="text-xs">{changeOwner}</code> on the computer
-                    that runs Nocheh.
-                  </>
-                ) : known ? (
-                  `This is ${known.name}${known.username ? ' (' + known.username + ')' : ''}. Only you can manage Nocheh.`
-                ) : savedOn ? (
-                  'The number for your own Telegram account. To look it up here, turn Telegram off and save. Only you can manage Nocheh.'
-                ) : findable ? (
-                  'The number for your own Telegram account. Send your bot any message in Telegram, then press Find my ID. Only you can manage Nocheh.'
-                ) : (
-                  'The number for your own Telegram account. Save the bot token first, then you can find it here. Only you can manage Nocheh.'
-                )
-              }
-              htmlFor="telegram-owner"
-            >
-              <div className="flex gap-2">
-                <Input
-                  id="telegram-owner"
-                  inputMode="numeric"
-                  value={owner}
-                  placeholder="123456789"
-                  disabled={s.busy}
-                  readOnly={ownerFixed}
-                  onChange={e => s.set('TELEGRAM_OWNER_ID', e.target.value.trim())}
-                />
-                {!savedOn && !ownerFixed && (
-                  <FindIdButton disabled={s.busy || !findable} busy={finder.busy} onClick={() => void finder.find()} />
-                )}
-              </div>
-            </SettingRow>
-            {!savedOn && !ownerFixed && (
-              <FoundPeople
-                found={finder.found}
-                problem={finder.problem}
-                current={owner}
-                saved={s.saved('TELEGRAM_OWNER_ID')}
-                telegramOn={enabled}
-                disabled={s.busy}
-                onUse={id => s.set('TELEGRAM_OWNER_ID', id)}
-              />
-            )}
-          </div>
-        </Card>
+              {!savedOn && !ownerFixed && (
+                <FindIdButton disabled={s.busy || !findable} busy={finder.busy} onClick={() => void finder.find()} />
+              )}
+            </div>
+          </SettingRow>
+          {!savedOn && !ownerFixed && (
+            <FoundPeople
+              found={finder.found}
+              problem={finder.problem}
+              current={owner}
+              saved={s.saved('TELEGRAM_OWNER_ID')}
+              telegramOn={enabled}
+              disabled={s.busy}
+              onUse={id => s.set('TELEGRAM_OWNER_ID', id)}
+            />
+          )}
+        </ToggleCard>
       </SubPanel>
       <SubPanel id="activity" current={tab}>
         <Card>

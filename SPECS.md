@@ -466,6 +466,7 @@ acceptance evidence, and proposals live in [TASK.md](TASK.md).
 
 - Memory access is managed from the dashboard. The dashboard is simple and usable everywhere: each page and flow is designed from what the owner needs to do, not from an earlier implementation.
 - The dashboard avoids scrolling as much as possible and uses tables instead, everywhere.
+- Everything the owner turns on and off as a whole, such as off-site copies or a connection like Notion, uses one shared on/off card: its on/off switch comes first, at the top of the card, and its other settings show inside it, under the switch, while it is on. Settings needed before it can be turned on, such as a sign-in, show while it is off too.
 - Memory › Assistant notes lists a chat's past conversations in a table, a page at a time, latest first: each row is named by its title or, without one, its first message, and shows where it ran and when it last went on. A conversation with no messages and a background memory review are not listed. Working notes are a table too: each note with where it came from.
 - A note's words on Memory › Assistant notes are shown without the ids of Nocheh's own records, such as a message's id or a conversation number; the note's original messages show as links beside it. A notes review keeps the ids of the messages a note comes from, which is what links them, and writes no other id into a note.
 - A notes review leaves no empty conversation behind: its own conversation is deleted when the review ends, and one that holds anything is hidden from every list.

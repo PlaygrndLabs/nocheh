@@ -400,10 +400,11 @@ export function Segmented<T extends string>({
   );
 }
 
-/** One row of a settings card: what it is on the left, its control on the right. */
+/** One row of a settings card: what it is on the left, its control on the right. `more` is rarely needed detail, folded. */
 export function SettingRow({
   title,
   description,
+  more,
   htmlFor,
   children,
   className,
@@ -411,6 +412,7 @@ export function SettingRow({
 }: {
   title: React.ReactNode;
   description?: React.ReactNode;
+  more?: React.ReactNode;
   htmlFor?: string;
   children: React.ReactNode;
   className?: string;
@@ -430,9 +432,72 @@ export function SettingRow({
           {title}
         </label>
         {description && <p className="mt-0.5 text-[13px] text-muted">{description}</p>}
+        {more && (
+          <Details summary="More" className="mt-1.5">
+            <div className="-mt-1.5 space-y-1 text-[13px] text-muted">{more}</div>
+          </Details>
+        )}
       </div>
       <div className={cn('min-w-0', !stack && 'sm:w-72 sm:shrink-0')}>{children}</div>
     </div>
+  );
+}
+
+/**
+ * A card for one thing that is on or off, such as a connection or off-site copies. Its switch comes first, at the
+ * top right, and the card's other settings show under it only while it is on. `open` shows them while it is off too,
+ * for a setup that has to happen before it can be turned on. `offText` says what off means.
+ */
+export function ToggleCard({
+  id,
+  title,
+  label,
+  description,
+  offText,
+  badge,
+  checked,
+  onChange,
+  disabled,
+  open,
+  className,
+  children,
+}: {
+  /** The switch's id; the title's is this with `-title`. */
+  id: string;
+  title: React.ReactNode;
+  /** The switch's name for screen readers and tests, such as "Use Notion". */
+  label: string;
+  description?: React.ReactNode;
+  offText?: React.ReactNode;
+  /** Beside the title: a status badge or a Not saved mark. */
+  badge?: React.ReactNode;
+  checked: boolean;
+  onChange: (value: boolean) => void;
+  disabled?: boolean;
+  open?: boolean;
+  className?: string;
+  children?: React.ReactNode;
+}) {
+  const shown = (checked || open) && !!children;
+  return (
+    <Card aria-labelledby={id + '-title'} className={className}>
+      <div data-setting-row className="flex items-start justify-between gap-4 px-5 py-4">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <h2 id={id + '-title'} className="text-[15px] font-semibold">
+              {title}
+            </h2>
+            {badge}
+          </div>
+          {description && <p className="mt-0.5 text-[13px] text-muted">{description}</p>}
+          {!checked && offText && <p className="mt-0.5 text-[13px] text-muted">{offText}</p>}
+        </div>
+        <div className="shrink-0 pt-0.5">
+          <Switch id={id} label={label} checked={checked} disabled={disabled} onChange={onChange} />
+        </div>
+      </div>
+      {shown && <div className="border-t border-line">{children}</div>}
+    </Card>
   );
 }
 

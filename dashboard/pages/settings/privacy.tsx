@@ -4,7 +4,18 @@ import {apiPost, type ApiError} from '../../lib/api';
 import {useSubTab} from '../../lib/navigation';
 import {adoptSavedSettings, useSettings, type SettingsView} from '../../lib/settings';
 import {operationError} from '../../lib/system-format';
-import {Button, Card, CardHeader, Input, Notice, SecretInput, Segmented, Select, SettingRow} from '../../ui/core';
+import {
+  Button,
+  Card,
+  CardHeader,
+  Input,
+  Notice,
+  SecretInput,
+  Segmented,
+  Select,
+  SettingRow,
+  ToggleCard,
+} from '../../ui/core';
 import {useFeedback} from '../../ui/overlay';
 import {CopyLine, SetupStep, SetupText, SetupWindow, setupStatus} from '../../ui/setup';
 import {SubPanel, SubTabs} from '../../ui/page';
@@ -196,7 +207,14 @@ function OffsiteSettings() {
       ? !!token.trim() && (!askAccount || /^[0-9a-f]{32}$/.test(account))
       : !!keyId.trim() && !!key.trim();
 
-  const text = (key: string, title: string, description: string, placeholder: string, secret = false) => (
+  const text = (
+    key: string,
+    title: string,
+    description: string,
+    placeholder: string,
+    secret = false,
+    more?: React.ReactNode,
+  ) => (
     <SettingRow
       htmlFor={key}
       title={
@@ -206,6 +224,7 @@ function OffsiteSettings() {
         </>
       }
       description={description}
+      more={more}
     >
       {secret ? (
         <SecretInput
@@ -408,217 +427,193 @@ function OffsiteSettings() {
       </SetupWindow>
     ) : null;
   return (
-    <Card>
+    <ToggleCard
+      id="offsite-enabled"
+      title="Off-site copies"
+      label="Off-site copies"
+      badge={<Unsaved show={s.changed('NOCHEH_OFFSITE')} />}
+      description="After each automatic backup, a copy goes to your own storage. With a passphrase, it is encrypted on this machine first."
+      offText="Off: backups stay only on this machine."
+      checked={on}
+      disabled={s.busy}
+      onChange={next => s.set('NOCHEH_OFFSITE', next ? 's3' : 'off')}
+    >
       {setupDialog}
-      <CardHeader
-        title="Off-site copies"
-        description="After each automatic backup, a copy goes to your own storage. With a passphrase, it is encrypted on this machine first, so the storage only holds scrambled data."
-        className="pb-3"
-      />
-      <div className="border-t border-line">
+      <SettingRow
+        title={
+          <>
+            Storage
+            <Unsaved show={s.changed('NOCHEH_OFFSITE_PROVIDER')} />
+          </>
+        }
+        description={
+          provider === 'cloudflare'
+            ? 'Cloudflare R2: free up to 10 GB. Nocheh sets it up from one token.'
+            : provider === 'backblaze'
+              ? 'Backblaze B2: free up to 10 GB. Nocheh reads the rest from one key.'
+              : 'Any other S3-compatible storage. You fill in its address and keys.'
+        }
+      >
+        <div className="flex sm:justify-end">
+          <Segmented
+            label="Storage"
+            size="sm"
+            value={provider}
+            disabled={s.busy || busy}
+            onChange={pick}
+            options={[
+              {value: 'cloudflare', label: 'Cloudflare'},
+              {value: 'backblaze', label: 'Backblaze'},
+              {value: 'other', label: 'Other S3'},
+            ]}
+          />
+        </div>
+      </SettingRow>
+      {((problem && !setupOpen) || done) && (
+        <div className="border-t border-line px-5 py-4">
+          {problem
+            ? problemNotice
+            : done && (
+                <Notice tone="good" title={'Connected to bucket ' + done.bucket + '.'}>
+                  {done.lock_days
+                    ? `Each copy is locked for ${done.lock_days} days, so nobody can delete it early, not even with this machine’s key. `
+                    : ''}
+                  {done.setup_token_deleted === false && (
+                    <>
+                      Nocheh couldn’t delete the setup token. Delete “nocheh-offsite-setup” in{' '}
+                      <OutLink href={cloudflareTokensPage}>Cloudflare’s API tokens</OutLink>.{' '}
+                    </>
+                  )}
+                  {s.saved('NOCHEH_OFFSITE') === 's3'
+                    ? 'New copies go there from now on.'
+                    : 'Now choose a passphrase below if you want one, and save.'}
+                </Notice>
+              )}
+        </div>
+      )}
+      {provider !== 'other' && connected && (
         <SettingRow
-          title={
-            <>
-              Send off-site copies
-              <Unsaved show={s.changed('NOCHEH_OFFSITE')} />
-            </>
+          title={provider === 'cloudflare' ? 'Cloudflare R2' : 'Backblaze B2'}
+          description={
+            `Connected. Copies go to bucket ${s.saved('NOCHEH_OFFSITE_BUCKET')}.` +
+            (provider === 'cloudflare'
+              ? ' Nocheh keeps a key for this bucket only, and each copy is locked for 7 days.'
+              : '')
           }
-          description={on ? 'On: a copy of each new automatic backup.' : 'Off: backups stay only on this machine.'}
         >
           <div className="flex sm:justify-end">
-            <Segmented
-              label="Send off-site copies"
-              value={on ? 's3' : 'off'}
+            <Button
+              size="sm"
               disabled={s.busy}
-              onChange={value => s.set('NOCHEH_OFFSITE', value)}
-              options={[
-                {value: 's3', label: 'On', tone: 'good'},
-                {value: 'off', label: 'Off'},
-              ]}
-            />
+              onClick={() => {
+                forgetAccount();
+                setProblem(null);
+                setDone(null);
+                // Connecting again happens in the setup window; the connected storage stays until that works.
+                setSetupOpen(true);
+              }}
+            >
+              Connect again
+            </Button>
           </div>
         </SettingRow>
-        {on && (
+      )}
+      {showForm && (
+        <SettingRow
+          title={provider === 'cloudflare' ? 'Cloudflare R2' : 'Backblaze B2'}
+          description={
+            provider === 'cloudflare'
+              ? 'Not connected yet. Nocheh makes the bucket and its key from one setup token.'
+              : 'Not connected yet. Nocheh reads the bucket and its address from one key.'
+          }
+        >
+          <div className="flex sm:justify-end">
+            <Button size="sm" variant="primary" disabled={s.busy} onClick={() => setSetupOpen(true)}>
+              {provider === 'cloudflare' ? 'Connect Cloudflare' : 'Connect Backblaze'}
+            </Button>
+          </div>
+        </SettingRow>
+      )}
+      {provider === 'other' && (
+        <>
+          {text(
+            'NOCHEH_OFFSITE_ENDPOINT',
+            'Storage address',
+            'The https S3 address of your storage, such as https://s3.eu-central-1.example.com',
+            'https://…',
+          )}
+          {text('NOCHEH_OFFSITE_BUCKET', 'Bucket', 'Make an empty bucket just for these copies.', 'nocheh-backups')}
+          {text('NOCHEH_OFFSITE_REGION', 'Region', 'The region your storage names, or auto.', 'auto')}
+          {text(
+            'NOCHEH_OFFSITE_ACCESS_KEY_ID',
+            'Access key ID',
+            'From a key that can read and write this bucket only.',
+            'Access key ID',
+          )}
+          {text(
+            'NOCHEH_OFFSITE_SECRET_ACCESS_KEY',
+            'Secret access key',
+            'Kept on this machine and never shown again.',
+            'Secret access key',
+            true,
+          )}
+        </>
+      )}
+      {text(
+        'NOCHEH_OFFSITE_PASSPHRASE',
+        'Passphrase',
+        'Optional. With one, copies are encrypted. Write it down away from this machine: without it, no encrypted copy can be opened, not even by us.',
+        'Optional: a phrase you will not forget',
+        true,
+        <p>
+          Any length, without quotes or backslashes; a longer one is harder to guess. Changing it applies to new copies
+          only.
+        </p>,
+      )}
+      {!configured('NOCHEH_OFFSITE_PASSPHRASE') && !s.value('NOCHEH_OFFSITE_PASSPHRASE') && (
+        <div className="border-t border-line px-5 py-4">
+          <Notice tone="warn" title="Copies are not encrypted.">
+            Without a passphrase, anyone who gets into this storage account can read your messages and files.
+          </Notice>
+        </div>
+      )}
+      <SettingRow
+        htmlFor="NOCHEH_OFFSITE_KEEP"
+        title={
           <>
-            <SettingRow
-              title={
-                <>
-                  Storage
-                  <Unsaved show={s.changed('NOCHEH_OFFSITE_PROVIDER')} />
-                </>
-              }
-              description={
-                provider === 'cloudflare'
-                  ? 'Cloudflare R2: free up to 10 GB. Nocheh sets it up from one token.'
-                  : provider === 'backblaze'
-                    ? 'Backblaze B2: free up to 10 GB. Nocheh reads the rest from one key.'
-                    : 'Any other S3-compatible storage. You fill in its address and keys.'
-              }
-            >
-              <div className="flex sm:justify-end">
-                <Segmented
-                  label="Storage"
-                  size="sm"
-                  value={provider}
-                  disabled={s.busy || busy}
-                  onChange={pick}
-                  options={[
-                    {value: 'cloudflare', label: 'Cloudflare'},
-                    {value: 'backblaze', label: 'Backblaze'},
-                    {value: 'other', label: 'Other S3'},
-                  ]}
-                />
-              </div>
-            </SettingRow>
-            {((problem && !setupOpen) || done) && (
-              <div className="border-t border-line px-5 py-4">
-                {problem
-                  ? problemNotice
-                  : done && (
-                      <Notice tone="good" title={'Connected to bucket ' + done.bucket + '.'}>
-                        {done.lock_days
-                          ? `Each copy is locked for ${done.lock_days} days, so nobody can delete it early, not even with this machine’s key. `
-                          : ''}
-                        {done.setup_token_deleted === false && (
-                          <>
-                            Nocheh couldn’t delete the setup token. Delete “nocheh-offsite-setup” in{' '}
-                            <OutLink href={cloudflareTokensPage}>Cloudflare’s API tokens</OutLink>.{' '}
-                          </>
-                        )}
-                        {s.saved('NOCHEH_OFFSITE') === 's3'
-                          ? 'New copies go there from now on.'
-                          : 'Now choose a passphrase below if you want one, and save.'}
-                      </Notice>
-                    )}
-              </div>
-            )}
-            {provider !== 'other' && connected && (
-              <SettingRow
-                title={provider === 'cloudflare' ? 'Cloudflare R2' : 'Backblaze B2'}
-                description={
-                  `Connected. Copies go to bucket ${s.saved('NOCHEH_OFFSITE_BUCKET')}.` +
-                  (provider === 'cloudflare'
-                    ? ' Nocheh keeps a key for this bucket only, and each copy is locked for 7 days.'
-                    : '')
-                }
-              >
-                <div className="flex sm:justify-end">
-                  <Button
-                    size="sm"
-                    disabled={s.busy}
-                    onClick={() => {
-                      forgetAccount();
-                      setProblem(null);
-                      setDone(null);
-                      // Connecting again happens in the setup window; the connected storage stays until that works.
-                      setSetupOpen(true);
-                    }}
-                  >
-                    Connect again
-                  </Button>
-                </div>
-              </SettingRow>
-            )}
-            {showForm && (
-              <SettingRow
-                title={provider === 'cloudflare' ? 'Cloudflare R2' : 'Backblaze B2'}
-                description={
-                  provider === 'cloudflare'
-                    ? 'Not connected yet. Nocheh makes the bucket and its key from one setup token.'
-                    : 'Not connected yet. Nocheh reads the bucket and its address from one key.'
-                }
-              >
-                <div className="flex sm:justify-end">
-                  <Button size="sm" variant="primary" disabled={s.busy} onClick={() => setSetupOpen(true)}>
-                    {provider === 'cloudflare' ? 'Connect Cloudflare' : 'Connect Backblaze'}
-                  </Button>
-                </div>
-              </SettingRow>
-            )}
-            {provider === 'other' && (
-              <>
-                {text(
-                  'NOCHEH_OFFSITE_ENDPOINT',
-                  'Storage address',
-                  'The https S3 address of your storage, such as https://s3.eu-central-1.example.com',
-                  'https://…',
-                )}
-                {text(
-                  'NOCHEH_OFFSITE_BUCKET',
-                  'Bucket',
-                  'Make an empty bucket just for these copies.',
-                  'nocheh-backups',
-                )}
-                {text('NOCHEH_OFFSITE_REGION', 'Region', 'The region your storage names, or auto.', 'auto')}
-                {text(
-                  'NOCHEH_OFFSITE_ACCESS_KEY_ID',
-                  'Access key ID',
-                  'From a key that can read and write this bucket only.',
-                  'Access key ID',
-                )}
-                {text(
-                  'NOCHEH_OFFSITE_SECRET_ACCESS_KEY',
-                  'Secret access key',
-                  'Kept on this machine and never shown again.',
-                  'Secret access key',
-                  true,
-                )}
-              </>
-            )}
-            {text(
-              'NOCHEH_OFFSITE_PASSPHRASE',
-              'Passphrase',
-              'Optional, any length, without quotes or backslashes. With one, copies are encrypted, and a longer one is harder to guess. Write it down somewhere safe away from this machine: without it, no encrypted copy can be opened, not even by us. Changing it applies to new copies only.',
-              'Optional: a phrase you will not forget',
-              true,
-            )}
-            {!configured('NOCHEH_OFFSITE_PASSPHRASE') && !s.value('NOCHEH_OFFSITE_PASSPHRASE') && (
-              <div className="border-t border-line px-5 py-4">
-                <Notice tone="warn" title="Copies are not encrypted.">
-                  Without a passphrase, anyone who gets into this storage account can read your messages and files.
-                </Notice>
-              </div>
-            )}
-            <SettingRow
-              htmlFor="NOCHEH_OFFSITE_KEEP"
-              title={
-                <>
-                  Keep
-                  <Unsaved show={s.changed('NOCHEH_OFFSITE_KEEP')} />
-                </>
-              }
-              description="Older copies are deleted after each new one. Copies still locked by the storage stay until their lock ends."
-            >
-              <div className="flex gap-2 sm:justify-end">
-                <Select
-                  id="NOCHEH_OFFSITE_KEEP"
-                  aria-label="Off-site copies to keep"
-                  value={customKeep ? 'custom' : keep}
-                  disabled={s.busy}
-                  onChange={e => s.set('NOCHEH_OFFSITE_KEEP', e.target.value === 'custom' ? '10' : e.target.value)}
-                >
-                  <option value="3">Last 3</option>
-                  <option value="7">Last 7</option>
-                  <option value="14">Last 14</option>
-                  <option value="30">Last 30</option>
-                  <option value="custom">Other…</option>
-                </Select>
-                {customKeep && (
-                  <Input
-                    aria-label="Off-site copies to keep, number"
-                    className="w-20"
-                    inputMode="numeric"
-                    value={keep}
-                    disabled={s.busy}
-                    onChange={e => s.set('NOCHEH_OFFSITE_KEEP', e.target.value.replace(/\D/g, '').slice(0, 3))}
-                  />
-                )}
-              </div>
-            </SettingRow>
+            Keep
+            <Unsaved show={s.changed('NOCHEH_OFFSITE_KEEP')} />
           </>
-        )}
-      </div>
-    </Card>
+        }
+        description="Older copies are deleted after each new one. Copies still locked by the storage stay until their lock ends."
+      >
+        <div className="flex gap-2 sm:justify-end">
+          <Select
+            id="NOCHEH_OFFSITE_KEEP"
+            aria-label="Off-site copies to keep"
+            value={customKeep ? 'custom' : keep}
+            disabled={s.busy}
+            onChange={e => s.set('NOCHEH_OFFSITE_KEEP', e.target.value === 'custom' ? '10' : e.target.value)}
+          >
+            <option value="3">Last 3</option>
+            <option value="7">Last 7</option>
+            <option value="14">Last 14</option>
+            <option value="30">Last 30</option>
+            <option value="custom">Other…</option>
+          </Select>
+          {customKeep && (
+            <Input
+              aria-label="Off-site copies to keep, number"
+              className="w-20"
+              inputMode="numeric"
+              value={keep}
+              disabled={s.busy}
+              onChange={e => s.set('NOCHEH_OFFSITE_KEEP', e.target.value.replace(/\D/g, '').slice(0, 3))}
+            />
+          )}
+        </div>
+      </SettingRow>
+    </ToggleCard>
   );
 }
 
@@ -631,106 +626,83 @@ function BackupSettings() {
   const customKeep = !keepPresets.includes(keep);
   const changed = (...keys: string[]) => keys.some(key => s.changed(key));
   return (
-    <Card>
-      <CardHeader
-        title="Automatic backups"
-        description="A full backup on this machine every day, like Back up now in System › Backups. Saving new messages pauses for a moment while it runs."
-        className="pb-3"
-      />
-      <div className="border-t border-line">
-        <SettingRow
-          title={
-            <>
-              Back up every day
-              <Unsaved show={changed('NOCHEH_BACKUP_SCHEDULE')} />
-            </>
-          }
-          description={on ? 'On: one backup a day at the time below.' : 'Off: backups run only when you start them.'}
-        >
-          <div className="flex sm:justify-end">
-            <Segmented
-              label="Back up every day"
-              value={on ? 'daily' : 'off'}
-              disabled={s.busy}
-              onChange={value => s.set('NOCHEH_BACKUP_SCHEDULE', value)}
-              options={[
-                {value: 'daily', label: 'On', tone: 'good'},
-                {value: 'off', label: 'Off'},
-              ]}
-            />
-          </div>
-        </SettingRow>
-        {on && (
+    <ToggleCard
+      id="backup-enabled"
+      title="Automatic backups"
+      label="Automatic backups"
+      badge={<Unsaved show={changed('NOCHEH_BACKUP_SCHEDULE')} />}
+      description="A full backup on this machine every day. Saving new messages pauses for a moment while it runs."
+      offText="Off: backups run only when you start them in System › Backups."
+      checked={on}
+      disabled={s.busy}
+      onChange={next => s.set('NOCHEH_BACKUP_SCHEDULE', next ? 'daily' : 'off')}
+    >
+      <SettingRow
+        htmlFor="NOCHEH_BACKUP_TIME"
+        title={
           <>
-            <SettingRow
-              htmlFor="NOCHEH_BACKUP_TIME"
-              title={
-                <>
-                  Time
-                  <Unsaved show={changed('NOCHEH_BACKUP_TIME')} />
-                </>
-              }
-              description={
-                <>
-                  Pick a quiet hour in your time zone{zone ? ` (${zoneName(zone)})` : ''}, set in{' '}
-                  <a className="underline" href={href('settings', {view: 'general'})}>
-                    Settings › General
-                  </a>
-                  . If the machine is off then, the backup runs when it is back.
-                </>
-              }
-            >
-              <div className="flex flex-wrap gap-2 sm:justify-end">
-                <Input
-                  id="NOCHEH_BACKUP_TIME"
-                  type="time"
-                  className="w-28"
-                  value={s.value('NOCHEH_BACKUP_TIME') || '04:00'}
-                  disabled={s.busy}
-                  onChange={e => e.target.value && s.set('NOCHEH_BACKUP_TIME', e.target.value.slice(0, 5))}
-                />
-              </div>
-            </SettingRow>
-            <SettingRow
-              htmlFor="NOCHEH_BACKUP_KEEP"
-              title={
-                <>
-                  Keep
-                  <Unsaved show={changed('NOCHEH_BACKUP_KEEP')} />
-                </>
-              }
-              description="Older automatic backups are deleted. Backups you start yourself are never deleted."
-            >
-              <div className="flex gap-2 sm:justify-end">
-                <Select
-                  id="NOCHEH_BACKUP_KEEP"
-                  aria-label="Automatic backups to keep"
-                  value={customKeep ? 'custom' : keep}
-                  disabled={s.busy}
-                  onChange={e => s.set('NOCHEH_BACKUP_KEEP', e.target.value === 'custom' ? '10' : e.target.value)}
-                >
-                  <option value="3">Last 3</option>
-                  <option value="7">Last 7</option>
-                  <option value="14">Last 14</option>
-                  <option value="30">Last 30</option>
-                  <option value="custom">Other…</option>
-                </Select>
-                {customKeep && (
-                  <Input
-                    aria-label="Automatic backups to keep, number"
-                    className="w-20"
-                    inputMode="numeric"
-                    value={keep}
-                    disabled={s.busy}
-                    onChange={e => s.set('NOCHEH_BACKUP_KEEP', e.target.value.replace(/\D/g, '').slice(0, 3))}
-                  />
-                )}
-              </div>
-            </SettingRow>
+            Time
+            <Unsaved show={changed('NOCHEH_BACKUP_TIME')} />
           </>
-        )}
-      </div>
-    </Card>
+        }
+        description={
+          <>
+            Pick a quiet hour in your time zone{zone ? ` (${zoneName(zone)})` : ''}, set in{' '}
+            <a className="underline" href={href('settings', {view: 'general'})}>
+              Settings › General
+            </a>
+            . If the machine is off then, the backup runs when it is back.
+          </>
+        }
+      >
+        <div className="flex flex-wrap gap-2 sm:justify-end">
+          <Input
+            id="NOCHEH_BACKUP_TIME"
+            type="time"
+            className="w-28"
+            value={s.value('NOCHEH_BACKUP_TIME') || '04:00'}
+            disabled={s.busy}
+            onChange={e => e.target.value && s.set('NOCHEH_BACKUP_TIME', e.target.value.slice(0, 5))}
+          />
+        </div>
+      </SettingRow>
+      <SettingRow
+        htmlFor="NOCHEH_BACKUP_KEEP"
+        title={
+          <>
+            Keep
+            <Unsaved show={changed('NOCHEH_BACKUP_KEEP')} />
+          </>
+        }
+        description="Older automatic backups are deleted. Backups you start yourself are never deleted."
+      >
+        <div className="flex gap-2 sm:justify-end">
+          <Select
+            id="NOCHEH_BACKUP_KEEP"
+            aria-label="Automatic backups to keep"
+            value={customKeep ? 'custom' : keep}
+            disabled={s.busy}
+            onChange={e => s.set('NOCHEH_BACKUP_KEEP', e.target.value === 'custom' ? '10' : e.target.value)}
+          >
+            <option value="3">Last 3</option>
+            <option value="7">Last 7</option>
+            <option value="14">Last 14</option>
+            <option value="30">Last 30</option>
+            <option value="custom">Other…</option>
+          </Select>
+          {customKeep && (
+            <Input
+              aria-label="Automatic backups to keep, number"
+              className="w-20"
+              inputMode="numeric"
+              value={keep}
+              disabled={s.busy}
+              onChange={e => s.set('NOCHEH_BACKUP_KEEP', e.target.value.replace(/\D/g, '').slice(0, 3))}
+            />
+          )}
+        </div>
+      </SettingRow>
+    </ToggleCard>
   );
 }
 

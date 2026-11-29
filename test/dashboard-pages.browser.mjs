@@ -1035,7 +1035,11 @@ test('task statuses, priorities and columns are edited in Settings', async () =>
 
 test('off-site storage connects from one Cloudflare token or a Backblaze key, then saves with the passphrase', async () => {
   const {page, problems} = await open('settings?view=privacy&tab=offsite');
-  await page.getByRole('radiogroup', {name: 'Send off-site copies'}).getByRole('radio', {name: 'On'}).click();
+  // Off-site copies is one card: its switch comes first, and its settings show only once it is on.
+  const sending = page.getByRole('switch', {name: 'Off-site copies'});
+  assert.equal(await page.getByRole('radiogroup', {name: 'Storage'}).count(), 0);
+  await page.getByText('Off: backups stay only on this machine.').waitFor();
+  await sending.click();
   const storage = page.getByRole('radiogroup', {name: 'Storage'});
   assert.equal(await storage.getByRole('radio', {name: 'Cloudflare'}).getAttribute('aria-checked'), 'true');
   // Cloudflare is set up in a window with two numbered steps and a status line.
@@ -1085,14 +1089,12 @@ test('off-site storage connects from one Cloudflare token or a Backblaze key, th
   assert.equal(await plain.count(), 0, 'the warning goes once a passphrase is typed');
   await bar.getByRole('button', {name: 'Save'}).click();
   await bar.getByText('No unsaved changes').waitFor();
-  // A saved passphrase shows as masked dots with a green Saved mark, and On shows a green dot.
+  // A saved passphrase shows as masked dots with a green Saved mark, and the switch stays on.
   const passphrase = page.locator('#NOCHEH_OFFSITE_PASSPHRASE');
   assert.equal(await passphrase.inputValue(), '');
   assert.equal(await passphrase.getAttribute('placeholder'), '••••••••••••');
   await passphrase.locator('xpath=..').getByText('Saved', {exact: true}).waitFor();
-  const sending = page.getByRole('radiogroup', {name: 'Send off-site copies'});
-  assert.equal(await sending.getByRole('radio', {name: 'On'}).locator('.bg-good').count(), 1);
-  assert.equal(await sending.getByRole('radio', {name: 'Off'}).locator('.bg-good').count(), 0);
+  assert.equal(await sending.getAttribute('aria-checked'), 'true');
   // Backblaze fills everything from a key limited to one bucket. Choosing it alone saves nothing.
   await storage.getByRole('radio', {name: 'Backblaze'}).click();
   assert.equal(await bar.getByText('No unsaved changes').count(), 1);
@@ -1129,11 +1131,14 @@ test('Notion is connected through its sign-in, turned on with an approval choice
   await card.getByRole('button', {name: 'Connect Notion'}).click();
   await page.getByRole('status').filter({hasText: 'Notion is connected.'}).waitFor();
   await card.getByText('Connected to Synthetic workspace').waitFor();
-  await card.getByText('Sample Owner', {exact: true}).waitFor();
-  await card.getByText('owner@example.com', {exact: true}).waitFor();
   assert.equal(new URL(page.url()).search, '');
   assert.match(page.url(), /#connections$/);
+  // The switch comes first: while it is off, the sign-in and Ask me first stay folded away.
+  await card.getByText('Off: Nocheh keeps the sign-in but makes no Notion calls.').waitFor();
+  assert.equal(await card.getByLabel('Ask me first').count(), 0);
   await card.getByRole('switch', {name: 'Use Notion'}).click();
+  await card.getByText('Sample Owner', {exact: true}).waitFor();
+  await card.getByText('owner@example.com', {exact: true}).waitFor();
   await card.getByLabel('Ask me first').selectOption({label: 'Everything asks me'});
   const bar = page.getByRole('region', {name: 'Save changes'});
   await bar.getByRole('button', {name: 'Save'}).click();
@@ -1199,10 +1204,6 @@ test('a project has its own Notion: its sign-in and switch are apart from yours,
   const drawer = page.getByRole('dialog', {name: 'Aurora field guide'});
   const card = drawer.getByRole('region', {name: 'Notion for this project'});
   await card.getByText('Not connected').waitFor();
-  assert.deepEqual(await card.getByLabel('Ask me first').locator('option').allTextContents(), [
-    'Reads run, changes ask me',
-    'Everything asks me',
-  ]);
   await card.getByRole('button', {name: 'Connect Notion'}).click();
   await page.getByRole('status').filter({hasText: 'The project’s Notion is connected.'}).waitFor();
   assert.match(page.url(), /#connections$/);
@@ -1212,6 +1213,10 @@ test('a project has its own Notion: its sign-in and switch are apart from yours,
   // In the drawer each change saves at once: the page's Save is behind it.
   await card.getByRole('switch', {name: 'Use this project’s Notion'}).click();
   await card.getByRole('switch', {name: 'Use this project’s Notion', checked: true}).waitFor();
+  assert.deepEqual(await card.getByLabel('Ask me first').locator('option').allTextContents(), [
+    'Reads run, changes ask me',
+    'Everything asks me',
+  ]);
   await card.getByLabel('Ask me first').selectOption({label: 'Everything asks me'});
   await page.waitForResponse(
     response => response.url().endsWith('/api/nocheh/notion') && response.request().method() === 'POST',
@@ -1454,13 +1459,15 @@ test('a machine is added with its public key, tested, edited, turned off and rem
   await offMachine.getByRole('button', {name: 'Cancel'}).click();
   assert.equal(await row('build-vm').getByRole('switch', {name: 'Use build-vm'}).getAttribute('aria-checked'), 'true');
 
-  // The one switch for everything asks first, and the page says it is off until it is on again.
+  // The one switch for everything asks first; while it is off the card says so and folds the machines away.
   await card.getByRole('switch', {name: 'Machine control'}).click();
   await page.getByRole('dialog', {name: 'Turn off machine control?'}).getByRole('button', {name: 'Turn off'}).click();
-  await page.getByRole('status').filter({hasText: 'No job can work on your machines until you turn it on.'}).waitFor();
+  await card.getByText('Off: no job can work on your machines until you turn it on.').waitFor();
+  await list.waitFor({state: 'detached'});
   await card.getByRole('switch', {name: 'Machine control'}).click();
   await page.getByRole('status').filter({hasText: 'Machine control is on.'}).waitFor();
-  await page.getByText('No job can work on your machines until you turn it on.').waitFor({state: 'detached'});
+  await card.getByText('Off: no job can work on your machines until you turn it on.').waitFor({state: 'detached'});
+  await list.waitFor();
 
   // A new host key is trusted only after a confirm and the next Test; Remove asks too.
   await row('lab-vm-2').getByRole('button', {name: 'Trust a new host key'}).click();
