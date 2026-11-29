@@ -3,7 +3,7 @@ import {boundReader,type Reader} from '../access.js';
 import {canonical,digest} from '../archive.js';
 import {conversationScope,ownerChat,settleTelegramChat,telegramAccount} from '../assistant-policy.js';
 import {chats} from '../chats.js';
-import {freshMembers,members} from '../members.js';
+import {freshMembers,members,type Member} from '../members.js';
 import {appBindingOf,telegramChat,telegramScopes,telegramTarget} from '../frontdoor/telegram.js';
 import {isProxyAccount} from '../chats-telegram-updates.js';
 import {HttpError} from '../http.js';
@@ -65,17 +65,20 @@ const withdrawnCodes=[...renewedCodes,'conversation_not_selected','source_retire
  * Who sent a group message and when, as one line for the model. Names come
  * from the guarded representation, the time from the captured original, and
  * no numeric Telegram ID is ever included. The owner's own message ends with
- * a separate `[the owner]` tag, from the captured sender ID. A name loses its
- * brackets, and the runtime shows a look-alike line in message text as text,
- * so no one else can write it (ADR-0222).
+ * a separate `[the owner]` tag, from the captured sender ID; the sender of the
+ * message a group turn answers, when a member, ends with `[a member]` instead, so
+ * the model never doubts someone Nocheh admitted (an earlier fixed "not allowed"
+ * reply came before they were added). A name loses its brackets, and the runtime
+ * shows a look-alike line in message text as text, so no one else can write it
+ * (ADR-0222).
  */
-export function speakerLine(original:any,representation:any,owner?:string|null):string|null {
+export function speakerLine(original:any,representation:any,owner?:string|null,member=false):string|null {
   const sender=representation?.message?.from??{},date=original?.message?.date,from=original?.message?.from?.id;
   const part=(value:unknown)=>typeof value==='string'?value.replace(/[\[\]\p{Cc}]+/gu,' ').trim():'';
   const name=[part(sender.first_name),part(sender.last_name)].filter(Boolean).join(' ').slice(0,64).trim()||'Participant';
   const username=typeof sender.username==='string'&&/^[A-Za-z0-9_]{1,32}$/.test(sender.username)?' (@'+sender.username+')':'';
   const sent=Number.isSafeInteger(date)&&date>0?', sent '+new Date(date*1000).toISOString().slice(0,16).replace('T',' ')+' UTC':'';
-  const own=!!owner&&from!==undefined&&from!==null&&String(from)===owner?' [the owner]':'';
+  const own=!!owner&&from!==undefined&&from!==null&&String(from)===owner?' [the owner]':member?' [a member]':'';
   return '[Group message from '+name+username+sent+']'+own;
 }
 
@@ -735,6 +738,7 @@ export class TelegramDispatchRepository {
       if(addressing&&other)addressing={direct:addressing.direct||other.direct,handles:[...new Set([...addressing.handles,...other.handles])].sort().slice(0,20)};
     }
     // A group message nobody addressed to the bot stays archived without a turn; the next turn sees it as recent.
+    let groupMember:Member|null=null;
     if(!scope.owner&&scope.member===undefined) {
       const identity=await this.identity().catch(()=>null);
       // Until the bot knows its own name and @username, a mention of either cannot be recognized; skipping the message
@@ -742,8 +746,8 @@ export class TelegramDispatchRepository {
       if(!groupTurn(this.groupReplies,addressing,text,identity))return identity?'not_addressed':observation('waiting','admission',0,Date.now()+10000,'prerequisite');
       // A member's addressed turn counts against their daily message cap; the owner's never does (step 3). Over it, they get
       // the owner's fixed reply, at most once a UTC day per group, and no turn.
-      const member=scope.user_id===this.access.policy().owner_id?null:members().memberOf(telegramAccount(scope.user_id));
-      if(member&&await this.overDailyCap(member.id,source.id)) {
+      groupMember=scope.user_id===this.access.policy().owner_id?null:members().memberOf(telegramAccount(scope.user_id));
+      if(groupMember&&await this.overDailyCap(groupMember.id,source.id)) {
         const message=payload.message,texts=await ownerPrompts(this.control);
         try{await this.groupRefusal({event_id:source.id,chat_id:original.scope,message_id:String(message.message_id),user_id:scope.user_id},message,'daily_limit',
           texts['telegram.member_daily_limit']??memberDailyLimitReply);}catch{/* Best effort: the message stays archived either way. */}
@@ -754,7 +758,7 @@ export class TelegramDispatchRepository {
     const reply=refusal??await this.actions.controlReply(source),control=reply===null?null:await this.prepared.prepare(principal,reply,this.detect);
     const untranscribed=await this.untranscribedEarlier(source,space);
     const personal=scope.owner||scope.member!==undefined;
-    const speaker=personal?null:speakerLine(payload,selected.event.payload,this.access.policy().owner_id),recent=personal?[]:await this.recentGroup(source,space,principal);
+    const speaker=personal?null:speakerLine(payload,selected.event.payload,this.access.policy().owner_id,!!groupMember),recent=personal?[]:await this.recentGroup(source,space,principal);
     // Where a forwarded message came from, in Nocheh's own words, before its text (ADR-0250).
     const forwarded=forwardLine(forwardOrigin(payload?.message,selected.event.payload?.message),scope.owner);
     // A command's fixed reply runs no model, so it needs no reply block.

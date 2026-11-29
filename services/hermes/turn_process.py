@@ -87,9 +87,9 @@ async def run_process(root, scope, body, model, credentials, session_id, emit=No
 
 
 # The words that open this module's own group frame, a private answer's first line, a forwarded message's line, the
-# owner tag of a speaker line, or a replied-to message's lines, as frame() compares them. Retiring a message withholds
+# owner or member tag of a speaker line, or a replied-to message's lines, as frame() compares them. Retiring a message withholds
 # what these lines quote from stored history (retired_history.py), so message text never writes one.
-FRAME_WORDS=('groupmessagefrom','recentmessagesinthisgroup','endofrecentmessages','privateanswer','forwarded','theowner',
+FRAME_WORDS=('groupmessagefrom','recentmessagesinthisgroup','endofrecentmessages','privateanswer','forwarded','theowner','amember',
              'replyingto','inreplyto','endofreplied','localtime')
 OWNER_TAG=re.compile(r'\[the owner\]',re.I)
 

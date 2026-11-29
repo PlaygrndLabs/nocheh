@@ -96,8 +96,10 @@ test('Answer privately is offered under the owner’s group answer, tapped only 
       'a retried reply offers the same button');
 
     // No button for a member's answer, a group in no project, a project with only this group, an archived project, or the private chat.
-    const none=async(chat:string,text:string,from=123)=>{const event=await say(chat,text,from);assert.ok(replyTo(event),chat+' '+text);assert.equal(replyTo(event).button,undefined,text);};
-    await none(GP1,'Nocheh, what is next?',9);
+    const none=async(chat:string,text:string,from=123)=>{const event=await say(chat,text,from);assert.ok(replyTo(event),chat+' '+text);assert.equal(replyTo(event).button,undefined,text);return event;};
+    const memberAsk=await none(GP1,'Nocheh, what is next?',9);
+    // The member's turn says they are a member, so an earlier fixed "not allowed" reply never makes the agent doubt them.
+    assert.match(started.find(turn=>turn.event_id===memberAsk).speaker,/^\[Group message from [^\]]+\] \[a member\]$/);
     await none(GP4,'Nocheh, anything new?');
     await stores.control.query(`INSERT INTO project_assignments(space_id,project_id,mode,revision) VALUES($1,$2,'assigned',1) ON CONFLICT(space_id) DO UPDATE SET project_id=$2`,[GP4,P2]);
     await none(GP4,'Nocheh, and in P2?');
