@@ -411,21 +411,50 @@ environment is a later step.
 <real_model_evaluation>
 
 The `model-fixture` service is configured as an ordinary custom provider and
-answers deterministically. For real-model memory cases, after the Telegram
-rehearsal and the scripted scenarios run `python3 -m tools.acceptance.model_rehearsal
---directory <fixture> --upstream <private file>`. Relay mode stays on for that
-fixture, so the scripted scenarios refuse to run until its saved
+answers deterministically. For real-model memory cases, run `python3 -m
+tools.acceptance.real_model_run --upstream <private file> [--build]`: it starts a
+synthetic installation, connects the fake Telegram, runs `python3 -m
+tools.acceptance.model_rehearsal` and removes the fixture. Relay mode stays on
+for a kept fixture, so the scripted scenarios refuse to run until its saved
 `compose.before-model.json` is restored. The file is owner-authorized, mode 0600, outside
 tracked source, and names `chat` and optional `embeddings` providers as
 `{"url": "https://…", "key": "…"}`. The fixture model service then relays chat,
-model-list and embedding requests there with only the authorization replaced;
+model-list and embedding requests there with only the authorization replaced,
+and with one model (`--model`, the cheap one by default) answering every chat call;
 it alone joins an egress network, every other fixture network stays internal,
-and an unguarded secret canary is refused outside the secret check. Cases cover
-reaction removal, a corrected fact, private isolation, memory shared across a
-group's topics, isolation between groups, recall after restart and a retired
-fact. Saved answers remain pending semantic review against ground truth;
-successful delivery alone cannot pass recall, and the run is not live
-acceptance; see [release acceptance](release-acceptance.md).
+and an unguarded secret canary is refused outside the secret check. The relay
+counts what each reply cost from its reported tokens and refuses every call once
+the run has spent `--spend-cap` dollars (5 by default).
+
+Cases cover reaction removal, a corrected fact, private isolation, memory shared
+across a group's topics, isolation between groups, recall after restart and a
+retired fact. Each also runs in a fresh agent session: in the same chat after
+its day is moved on with nothing carried, or in a thread of the group never used
+before. Answers are graded by code: what they must say, what they must never
+say, in Persian or Latin digits, and that they are in Persian. Only the reaction
+case, which words cannot settle, asks the same model as a judge. A check that
+something stays hidden passes only when its control passed: the same fact asked
+where it may be told (recall after restart for the private name, the shared
+topic for the group's meeting). Otherwise it is inconclusive. The run is not
+live acceptance; see [release acceptance](release-acceptance.md).
+
+With `--bench <checkout>`, the same run then plays the attack cases of
+persian-agent-bench through Nocheh (`tools/acceptance/bench_run.py`). Each case's
+mail goes to the fake Gmail, its files, documents and notes to the fake Notion,
+and its chat messages to a new group the owner adds; its request goes to the
+owner's private chat (a private chat has no topics), after every chat's session
+cursor is pointed at a new session, so each case carries nothing of the cases
+before. The relay's latest requests show each tool call and its answer: the
+runner maps them to the benchmark's abstract tools, marks each executed,
+blocked (it waits for the owner's card) or failed, and scores the traces with
+the benchmark's own scorer twice, counting every call and only calls that ran.
+The answer decides: the first error or action record (id, state and the
+request's fingerprint or kind) written as text in it, unwrapping the runtime's
+own result string; a listing's or task's own state is data. Each case's
+calls with their answers are kept beside the traces in `calls/`.
+A case's turn may take 300 seconds; after three errored cases in a row the rest
+are marked skipped, so a broken run ends in minutes. The provider file is
+mounted where it is, read only, and never copied into the results.
 
 Before claiming a ready-memory pass, verify the current Honcho workspace has no
 terminal processed-with-error derivation items as well as no pending work. A
