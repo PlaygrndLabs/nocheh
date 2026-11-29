@@ -4,7 +4,7 @@ import {canonical,digest} from '../src/archive.js';
 import {installChatsForTest} from '../src/chats.js';
 import {HttpError} from '../src/http.js';
 import {promptKeys,promptProblem,scheduleNoticeLines,scheduleNoticeTexts} from '../src/prompts.js';
-import {ScheduleNotices,ownerTime,scheduleButton} from '../src/stores/schedule-notices.js';
+import {ScheduleNotices,namedProjects,ownerTime,scheduleButton} from '../src/stores/schedule-notices.js';
 import {silentResult} from '../src/stores/telegram-actions.js';
 import {fixtureAgent,type FakeCall} from './fixture-agent.js';
 import {seededDirectory} from './fixture-seeded-chats.js';
@@ -80,6 +80,30 @@ test('the message shows the saved instruction; one saved paused after outside co
     await notices(changed).announce({...schedule,prompt:'Post the prices',enabled:false,reads:['tools'],changed:true,version:'v2'});
     assert.match(changed[0]!.text,/^⏰ Schedule changed: Morning brief\n/);assert.ok(changed[0]!.text.includes(lines.read_tools));
     assert.notEqual(changed[0]!.id,sent[0]!.id);
+  } finally {restore();}
+});
+
+test('the message names projects instead of their ids; a member\'s names only the projects they read',async()=>{
+  const LUMEN='6'.repeat(64),OTHER='7'.repeat(64),TASK='8'.repeat(64),names=new Map([[LUMEN,'Lumen'],[OTHER,'Harbor']]);
+  // An id in its own brackets goes when the project is named already, else it is the name; a bare id is the name.
+  assert.equal(namedProjects(`List open tasks in the Lumen project (scope id ${LUMEN}) each morning.`,names),'List open tasks in the Lumen project each morning.');
+  assert.equal(namedProjects(`Tasks (project ID: ${OTHER.toUpperCase()}) and scope ${LUMEN}.`,names),'Tasks (Harbor) and scope Lumen.');
+  // An id that is no project's stays.
+  assert.equal(namedProjects(`Remind me of task ${TASK} (id ${TASK}).`,names),`Remind me of task ${TASK} (id ${TASK}).`);
+  const restore=installChatsForTest(seededDirectory(policy));
+  try {
+    const store={query:async(sql:string,values:unknown[]=[])=>sql==='SELECT id,name FROM projects'?{rows:[{id:LUMEN,name:'Lumen'}]}:control.query(sql,values)} as any;
+    const sent:Record<string,any>[]=[];
+    await notices(sent,async()=>({}),store).announce({...schedule,prompt:`List open tasks in the Lumen project (scope id ${LUMEN}).`});
+    assert.match(sent[0]!.text,/\n📝 Does: List open tasks in the Lumen project\.\n/);assert.ok(!sent[0]!.text.includes(LUMEN));
+    // A member who reads no group of that project sees its id, never its name.
+    const listed=[{id:JOB,profile:PROFILE,scope:'777',name:'Brief',schedule:'0 8 * * *',timezone:'UTC',enabled:true,next_run_at:null}];
+    const member:FakeCall=async(_,input)=>input.operation==='list'?{schedules:listed}:{ok:true};
+    const memberStore={query:async(sql:string,values:unknown[]=[])=>/AS member FROM chats/.test(sql)&&values[0]==='777'?{rows:[{chat:'777',member:'m1'}]}:store.query(sql,values)} as any;
+    const memberSent:Record<string,any>[]=[],call=(async(operation:string,input:Record<string,unknown>)=>{memberSent.push({operation,...input});return {state:'done'};}) as any;
+    await new ScheduleNotices(memberStore,policy,call,fixtureAgent(async(operation,input)=>operation==='schedules.manage'?member(operation,input):{}),async()=>`Tasks of ${LUMEN}`)
+      .press('p',STORE,JOB,'c'.repeat(64),'777');
+    assert.ok(memberSent[0]!.text.includes('📝 Does: Tasks of '+LUMEN),memberSent[0]!.text);
   } finally {restore();}
 });
 

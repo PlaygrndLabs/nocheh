@@ -12,6 +12,7 @@ import {HttpError,object,string} from '../http.js';
 import {fillTemplate,ownerPrompts,scheduleNoticeLines,type ScheduleNoticeText} from '../prompts.js';
 import type {RuntimeCall} from '../runtime.js';
 import {memberReads} from './member-reads.js';
+import {memberTaskViews} from './member-task-views.js';
 import {issueScheduleGrant,scheduleKey} from './schedules.js';
 
 /*
@@ -67,6 +68,21 @@ function instruction(value:unknown):string|null {
   const text=value.replace(/\r\n?/g,'\n').replace(/\n{3,}/g,'\n\n').trim(),shown=points(text,PROMPT_POINTS);
   return shown.length<text.length?shown.trimEnd()+'…':shown;
 }
+/** A project id the agent wrote into an instruction, with the words it may have put before it: "scope id", "project ID:". */
+const PROJECT_ID=String.raw`(?:\b(?:(?:project|scope|list|board)\s+)?id\b\s*:?\s*)?\b([a-f0-9]{64})\b`;
+/**
+ * An instruction with each project id in it shown as that project's name (`names`, by id): an id in brackets of its own
+ * goes when the instruction already names the project, and is the name in brackets when it does not. Other ids stay as
+ * they are. The saved instruction keeps its ids, which its runs use.
+ */
+export function namedProjects(text:string,names:ReadonlyMap<string,string>):string {
+  if(!names.size)return text;
+  const bracketed=new RegExp(String.raw`[ \t]*\(\s*${PROJECT_ID}\s*\)`,'gi'),bare=new RegExp(PROJECT_ID,'gi');
+  const name=(id:string)=>names.get(id.toLowerCase());
+  const outside=text.replace(bracketed,(found,id)=>name(id)?'':found).replace(bare,(found,id)=>name(id)??found).toLowerCase();
+  return text.replace(bracketed,(found,id)=>{const named=name(id);return !named?found:outside.includes(named.toLowerCase())?'':` (${named})`;})
+    .replace(bare,(found,id)=>name(id)??found);
+}
 /** The outside content a turn read, in the owner's words: "a web page and a file". */
 function readsText(lines:Record<ScheduleNoticeText,string>,reads:unknown[]):string {
   const known:Record<string,ScheduleNoticeText>={forward:'read_forward',file:'read_file',reply:'read_reply',web:'read_web',tools:'read_tools',notion:'read_tools',archive:'read_archive'};
@@ -83,6 +99,19 @@ export class ScheduleNotices {
     return scheduleNoticeLines((await ownerPrompts(this.control))['schedules.notice_texts']);
   }
   private static id(profile:string,job:string){return digest('schedule-notice:'+profile+':'+job);}
+  /** The names of the projects `chat` may name: every project for the owner's private chat, and for a member's own only
+   *  those of the groups they read. */
+  private async projectNames(chat:string):Promise<Map<string,string>> {
+    const owner=ownerChat(this.policy());
+    if(chat===owner)return new Map((await this.control.query<{id:string;name:string}>('SELECT id,name FROM projects')).rows.map(row=>[row.id,row.name]));
+    const reads=await memberReads(this.control,chat,owner);
+    return new Map(reads?(await memberTaskViews(this.control,reads.groups.map(group=>group.chat))).map(view=>[view.project,view.name]):[]);
+  }
+  /** A saved instruction as the message shows it: project ids as names (namedProjects). */
+  private async shown(chat:string,prompt:unknown):Promise<unknown> {
+    if(typeof prompt!=='string'||!/[a-f0-9]{64}/i.test(prompt))return prompt;
+    return namedProjects(prompt,await this.projectNames(chat).catch(()=>new Map()));
+  }
 
   /**
    * The message's text from the schedule's fields: its name, how often and in which zone it runs, its next run and what
@@ -111,7 +140,7 @@ export class ScheduleNotices {
     if(!owner||scope!==owner&&!member||!target)return {state:'skipped'};
     if(!PROFILE.test(profile))throw new HttpError(400,'invalid_schedule_identity');
     // A schedule's first message keeps its id; a later one, about a change saved paused, is its own message (ADR-0294).
-    const lines=await this.lines(),text=this.text(lines,{...body,saved_paused:body.enabled===false}),
+    const lines=await this.lines(),text=this.text(lines,{...body,prompt:await this.shown(scope,body.prompt),saved_paused:body.enabled===false}),
       id=body.changed===true?digest('schedule-notice:'+profile+':'+job+':'+string(body.version,128)):ScheduleNotices.id(profile,job);
     await this.control.query('UPDATE workflow_schedules SET notice_id=$2 WHERE id=$1',[scheduleKey(profile,job),id]);
     const notice={id,...target,text,send_class:'notice'};
@@ -151,7 +180,7 @@ export class ScheduleNotices {
       await issueScheduleGrant(this.control,{profile,job_id:job,operation,person,request_id:request,scope:String(found.scope)});
       const result=await manage({operation,profile,job_id:job,request_id:request});
       const now=choice!=='d'&&result.schedule&&typeof result.schedule==='object'?result.schedule as Record<string,unknown>:found;
-      text=this.text(lines,{...now,prompt:await this.instruction(profile,job).catch(()=>null)});
+      text=this.text(lines,{...now,prompt:await this.shown(owner??'',await this.instruction(profile,job).catch(()=>null))});
       reply=choice==='p'?lines.paused:choice==='s'?lines.started:lines.deleted;
     }catch(error){if(!(error instanceof HttpError)||error.status>=500&&error.code!=='agent_rejected')throw error;return lines.changed;}
     // The message shows the answer and loses its buttons; an edit that fails changes nothing else. The latest message

@@ -289,20 +289,26 @@ class SendAndCheckTests(unittest.TestCase):
     def test_a_dropped_connection_is_tried_again(self):
         self.backup(JOBS[0], 1, payload=bytes(range(256)) * 20000)
         real, dropped, waits = offsite.urllib.request.OpenerDirector.open, [], []
+        # time.sleep is the one shared function: only this thread's waits are the upload's; another test's thread sleeps.
+        here, sleep = threading.current_thread(), offsite.time.sleep
+
+        def wait(seconds):
+            if threading.current_thread() is here: waits.append(seconds)
+            else: sleep(seconds)
 
         def flaky(director, request, *args, **kwargs):
             # The second upload piece loses its connection twice, then goes through.
             if 'partNumber=2' in request.full_url and len(dropped) < 2:
                 dropped.append(request.full_url); raise ConnectionResetError('connection reset by peer')
             return real(director, request, *args, **kwargs)
-        with patch.object(offsite, 'PART', 1024 * 1024), patch.object(offsite.time, 'sleep', waits.append), \
+        with patch.object(offsite, 'PART', 1024 * 1024), patch.object(offsite.time, 'sleep', wait), \
                 patch.object(offsite.urllib.request.OpenerDirector, 'open', flaky):
             result = offsite.send(self.state, self.values)
         self.assertEqual(result['status'], 'offsite_sent'); self.assertEqual(len(dropped), 2); self.assertEqual(waits, [5, 15])
         self.assertEqual(offsite.check(self.state, self.values)['status'], 'offsite_checked')
         # A connection that never comes back still fails, after every wait.
         waits.clear()
-        with patch.object(offsite.time, 'sleep', waits.append), \
+        with patch.object(offsite.time, 'sleep', wait), \
                 patch.object(offsite.urllib.request.OpenerDirector, 'open', lambda *a, **k: (_ for _ in ()).throw(OSError('down'))):
             with self.assertRaisesRegex(offsite.OffsiteError, 'offsite_storage_unreachable'): offsite.send(self.state, self.values)
         self.assertEqual(waits, [5, 15, 45])
