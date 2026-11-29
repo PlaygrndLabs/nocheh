@@ -49,7 +49,9 @@ Nocheh is in development mode and not yet released. Everything below is built an
   Settings › General or by asking, and every part follows it, daily backups included
   ([ADR-0312](docs/adr/0312-one-owner-time-zone-in-settings-general.md)). An open repeating task reminds at
   every repeat until it is done, with no extra task copies
-  ([ADR-0322](docs/adr/0322-an-open-repeating-task-reminds-at-every-repeat.md)).
+  ([ADR-0322](docs/adr/0322-an-open-repeating-task-reminds-at-every-repeat.md)). The Schedules page reads when each schedule
+  runs in words, shows its state, and filters by state, chat and name; a member's private chat there carries their
+  People name.
 - Connections: a service connects to a project (shared) or a person (private). Notion per
   project or owner ([ADR-0268](docs/adr/0268-notion-per-project-or-person.md)), GitHub per project with live read-only lookups
   ([ADR-0269](docs/adr/0269-github-per-project.md), [ADR-0270](docs/adr/0270-github-live-lookups.md)), a Connections page ([ADR-0271](docs/adr/0271-connections-page.md)), the owner's Gmail read

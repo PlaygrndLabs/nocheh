@@ -902,13 +902,18 @@ const server=createServer((req,res)=>{void(async()=>{
   if(route==='/data/'+voiceId+'/guarded')return json(res,200,{projections:[]});
   if(route==='/data/'+id+'/guarded')return json(res,200,{projections:[{id:'b'.repeat(64),source_id:id,kind:'events',state:'ready',active_revision:revision,author:revision>1?'owner':'automatic',content:{text:guarded,payload:{text:guarded}}}]});
   if(route==='/data/'+id+'/guarded/history')return json(res,200,url.searchParams.has('revision')?{revision:1,content:{text:source.event.text}}:{revisions:[{revision:1,author:'automatic',created_at:new Date().toISOString()}],next:null});
-  // Schedules (ADR-0266): one set by asking in the private chat, one paused group schedule from the command line.
+  // Schedules (ADR-0266): one set by asking in the private chat, one paused group schedule from the command line, a
+  // member's finished one-time schedule and one Nocheh did not save.
   if(route==='/schedules')return json(res,200,{schedules:[
     {id:'a1b2c3d4e5f6',profile:'nocheh-'+'1'.repeat(24),scope:'42',name:'Morning brief',schedule:'0 8 * * 1-5',timezone:'Europe/Berlin',enabled:true,state:'scheduled',
       next_run_at:new Date(Date.now()+36e5).toISOString(),last_run_at:new Date(Date.now()-864e5).toISOString(),last_status:'success',last_error:null,last_delivery_error:null,
       running:false,pending:false,set_in_chat:true,owner_chat:true,chat_title:null},
     {id:'0f9e8d7c6b5a',profile:'nocheh-'+'2'.repeat(24),scope:'-10042',name:'Weekly review',schedule:'0 17 * * 5',timezone:null,enabled:false,state:'paused',
-      next_run_at:null,last_run_at:null,last_status:null,last_error:null,last_delivery_error:null,running:false,pending:false,set_in_chat:false,owner_chat:false,chat_title:'Fixture group'}]});
+      next_run_at:null,last_run_at:null,last_status:null,last_error:null,last_delivery_error:null,running:false,pending:false,set_in_chat:false,owner_chat:false,chat_title:'Fixture group'},
+    {id:'1a2b3c4d5e6f',profile:'nocheh-'+'3'.repeat(24),scope:'73',name:'Water the plants',schedule:'once in 10m',timezone:'Europe/Berlin',enabled:false,state:'completed',saved:false,
+      next_run_at:null,last_run_at:new Date(Date.now()-66e4).toISOString(),last_status:'success',last_error:null,last_delivery_error:null,running:false,pending:false,set_in_chat:true,owner_chat:false,member_chat:true,chat_title:'Mira Chen'},
+    {id:'6f5e4d3c2b1a',profile:'nocheh-'+'1'.repeat(24),scope:'42',name:'Open tasks',schedule:'0 9 * * 1-5',timezone:'Asia/Tokyo',enabled:false,state:'not_saved',saved:false,
+      next_run_at:null,last_run_at:new Date(Date.now()-36e5).toISOString(),last_status:'success',last_error:'not_saved',last_delivery_error:null,running:false,pending:false,set_in_chat:true,owner_chat:true,chat_title:null}]});
   if(route==='/schedules/runs'){const at=(hours:number,seconds:number)=>({started_at:new Date(Date.now()-hours*36e5).toISOString(),finished_at:new Date(Date.now()-hours*36e5+seconds*1000).toISOString()});
    return json(res,200,{runs:url.searchParams.get('job_id')!=='a1b2c3d4e5f6'?[]:[
     {id:'aaaaaaaaaaa1',...at(1,32),trigger:'run_now',result:'nothing_new',error_code:null},

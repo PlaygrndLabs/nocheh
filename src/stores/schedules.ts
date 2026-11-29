@@ -17,6 +17,7 @@ import {ownerTimeZone,setOwnerTimeZone,timeZone} from './task-settings.js';
 import {keepNotes} from './notes-epochs.js';
 import {outsideReads,type OutsideRead} from './turn-reads.js';
 import {activeAgent} from '../agent/agents.js';
+import {accountPeopleNames} from './entities.js';
 import {memberReads} from './member-reads.js';
 
 export const scheduleStorageSchema=`
@@ -549,19 +550,21 @@ export async function chatSchedules(control:Pick<pg.Pool,'query'>,chat:string):P
 }
 
 /** The Schedules pages' list (ADR-0266): each schedule with its chat as the owner sees it, the owner's private chat first
- *  and then groups and members' private chats by their title (a member's by the member's name, member_chat); a chat
- *  with no title shows none. Other answers pass through. */
+ *  and then groups and members' private chats by their title (a member's by their People name, else the name Telegram
+ *  showed, member_chat); a chat with no title shows none. Other answers pass through. */
 export async function scheduleChats(control:pg.Pool,owner:string|null|undefined,value:Record<string,unknown>):Promise<Record<string,unknown>> {
   if(!Array.isArray(value.schedules))return value;
   const scopes=[...new Set(value.schedules.map((item:any)=>String(item?.scope??'')))];
   // A member's private chat (members' schedules) is named by the member's name, as the Members page shows it.
-  const rows=(await control.query(`SELECT c.id,c.title,c.kind,a.member_id,coalesce(a.display_name,a.username) AS member_name FROM chats c
+  const rows=(await control.query(`SELECT c.id,c.title,c.kind,a.id AS account_id,a.member_id,coalesce(a.display_name,a.username) AS member_name FROM chats c
       LEFT JOIN chat_accounts a ON c.kind='private' AND a.id=c.account_id AND a.member_id IS NOT NULL WHERE c.id=ANY($1::text[])`,[scopes])).rows;
   const chats=new Map(rows.map(row=>[String(row.id),row]));
+  // The People name the owner set is the member's name everywhere (ADR-0274); else the one Telegram showed.
+  const named=await accountPeopleNames(control,rows.filter(row=>row.member_id).map(row=>String(row.account_id)));
   const schedules=value.schedules.map((item:any)=>{
     const row=chats.get(String(item?.scope)),member=item?.scope!==owner&&!!row?.member_id;
     return {...item,owner_chat:item?.scope===owner,member_chat:member,
-      chat_title:item?.scope===owner?null:member?(row?.member_name as string|null)??null:(row?.title as string|null)??null};
+      chat_title:item?.scope===owner?null:member?named.get(String(row.account_id))??(row?.member_name as string|null)??null:(row?.title as string|null)??null};
   });
   schedules.sort((a:any,b:any)=>Number(b.owner_chat)-Number(a.owner_chat)||String(a.chat_title??'').localeCompare(String(b.chat_title??''))||String(a.name).localeCompare(String(b.name)));
   return {...value,schedules};

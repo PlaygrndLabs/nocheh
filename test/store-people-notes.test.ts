@@ -10,6 +10,9 @@ import {honchoEngine} from '../src/memory/honcho.js';
 import {connectStores,initializeStoreDatabases} from '../src/stores/connections.js';
 import {ensureAccount,ensureConnection} from '../src/stores/chats.js';
 import {accountPeopleNames,ownerEntityId,ownerPublicName} from '../src/stores/entities.js';
+import {scheduleChats} from '../src/stores/schedules.js';
+import {chatIdFor} from '../src/chats.js';
+import {memberIdFor} from '../src/members.js';
 import {fixtureServices} from './fixture-agent.js';
 
 // ADR-0274: the name the owner sets in People is the person's name everywhere; the owner's private note is never.
@@ -85,6 +88,14 @@ test('a People name reaches groups and memory; the owner\'s private note reaches
     // Everyone reads the People name: a member's Telegram account, task assignees and reminders read it.
     const account=await ensureAccount(stores.control,await ensureConnection(stores.control,'telegram'),{external:String(bob),display_name:'Bob'});
     assert.equal((await accountPeopleNames(stores.control,[account])).get(account),NAME);
+    // The Schedules page names a member's private chat by it too, not by the name Telegram showed.
+    const connection=await ensureConnection(stores.control,'telegram'),privateChat=chatIdFor('telegram',String(bob));
+    await stores.control.query('INSERT INTO members(id) VALUES($1) ON CONFLICT DO NOTHING',[memberIdFor(account)]);
+    await stores.control.query('UPDATE chat_accounts SET member_id=$2 WHERE id=$1',[account,memberIdFor(account)]);
+    await stores.control.query(`INSERT INTO chats(id,connection_id,kind,account_id,title,state) VALUES($1,$2,'private',$3,'Bob','active') ON CONFLICT (id) DO UPDATE SET account_id=excluded.account_id`,
+      [privateChat,connection,account]);
+    const listedChats=await scheduleChats(stores.control,'123',{schedules:[{id:'a1b2c3d4e5f6',name:'Brief',scope:privateChat}]}) as {schedules:any[]};
+    assert.deepEqual([listedChats.schedules[0].member_chat,listedChats.schedules[0].chat_title],[true,NAME]);
 
     // Bob writes again: group memory names him by the People name, and the note reaches no write and no engine call.
     const second=await say(bob,'Bob','The launch moves to Monday.');

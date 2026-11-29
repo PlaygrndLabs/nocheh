@@ -4211,6 +4211,46 @@ test('the owner’s one time zone is set in Settings › General, and Schedules 
   assert.deepEqual(problems, []);
   await page.close();
 });
+test('Schedules reads when each runs in words and filters by state, chat and name', async () => {
+  const {page, problems} = await open('schedules');
+  const table = page.getByRole('table', {name: 'Schedules'});
+  const row = name => table.getByRole('row').filter({hasText: name});
+  await row('Morning brief')
+    .getByText(/^Weekdays at 8:00\sAM$/)
+    .last()
+    .waitFor();
+  await row('Weekly review')
+    .getByText(/^Fridays at 5:00\sPM$/)
+    .last()
+    .waitFor();
+  await row('Water the plants').getByText('Once', {exact: true}).last().waitFor();
+  await row('Water the plants').getByText('Private chat of Mira Chen').last().waitFor();
+  await row('Open tasks').getByText('Not saved').last().waitFor();
+  await row('Open tasks').getByText('Ask again in its chat').last().waitFor();
+  // A schedule that is not saved shows first, a finished one last.
+  const names = await table.locator('tbody tr > td:first-child > div:first-child').allTextContents();
+  assert.deepEqual(names, ['Open tasks', 'Morning brief', 'Weekly review', 'Water the plants']);
+  const states = page.getByRole('radiogroup', {name: 'State'});
+  await states.getByRole('radio', {name: /^Paused/}).click();
+  await page.waitForURL(/#schedules\?state=paused$/);
+  await page.getByText('Showing 1 of 4 schedules.').waitFor();
+  assert.equal(await table.locator('tbody tr').count(), 1);
+  await row('Weekly review').waitFor();
+  await states.getByRole('radio', {name: /^All/}).click();
+  await page.getByLabel('Chat', {exact: true}).selectOption({label: 'Your private chat'});
+  await page.getByText('Showing 2 of 4 schedules.').waitFor();
+  assert.equal(await table.locator('tbody tr').count(), 2);
+  await page.getByLabel('Search schedules').fill('morning');
+  await page.getByText('Showing 1 of 4 schedules.').waitFor();
+  assert.equal(await table.locator('tbody tr').count(), 1);
+  await page.getByLabel('Search schedules').fill('nothing like it');
+  await page.getByRole('button', {name: 'Show all schedules'}).click();
+  await row('Water the plants').waitFor();
+  assert.equal(await table.locator('tbody tr').count(), 4);
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
 test('the members’ app lists the member’s own schedules in Settings, which they pause, resume, run now and delete', async () => {
   await resetMembers();
   const {page, problems, answers} = await openMember(201);
