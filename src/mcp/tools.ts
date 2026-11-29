@@ -659,7 +659,7 @@ export const mcpTools:readonly McpTool[]=[
     'by. A task added in a group or topic is labelled with it; set group null when the person asks for no group. '+
     'action=update needs id and the expected_revision from the latest list or get, plus the fields to change; lists such as tags, people, assignees, '+
     'blocked_by, related, attachments and reminders replace the whole list, null clears a field, state done finishes a task (a repeating task then makes '+
-    'its next one), archived true archives it and trashed true moves it to the trash. action=comment adds text as a comment. '+
+    'its next one; until then each of its reminders comes again at every repeat), archived true archives it and trashed true moves it to the trash. action=comment adds text as a comment. '+
     'reminders are times like 2030-01-04T09:00 in settings.time_zone and each goes to whoever set it: the owner\'s to the owner\'s private chat, a '+
     'member\'s to that member\'s own private chat with Nocheh (to the owner instead when it cannot reach them there). In a group, a list changes only reminders '+
     'people set; the owner\'s reminders stay even when left out. Each person keeps up to 10 of their own on a task. repeat is '+

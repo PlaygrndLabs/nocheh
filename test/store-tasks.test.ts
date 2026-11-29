@@ -324,7 +324,10 @@ test('tasks carry statuses, priority, dates, repeats, subtasks, links, columns, 
     // Sent as a reminder, which memory keeps but does not learn (ADR-0256).
     assert.deepEqual(notices.at(-1),{id:notices[0].id,chat_id:'123',send_class:'reminder',text:`⏰ Water the plants\n📅 ${new Date(shift(8)+'T12:00:00Z').toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short',year:'numeric',timeZone:'UTC'})}`});
     assert.equal(await s.tasks.remind(),0,'a sent reminder is not sent again');
-    assert.deepEqual((await s.tasks.get(owner,following.id)).reminders.map((item:any)=>item.state),['sent']);
+    // It is still open and repeats weekly, so it gets its next reminder a week on, at the same time of day (ADR-0322).
+    const next7=(await s.tasks.get(owner,following.id)).reminders;
+    assert.deepEqual(next7.map((item:any)=>item.state),['sent','pending']);
+    assert.equal(Date.parse(next7[1].at)-Date.parse(next7[0].at),7*864e5);
     assert.deepEqual((await s.tasks.get(owner,quiet.id)).reminders.map((item:any)=>item.state),['skipped']);
 
     // Archive hides finished work; trash hides a task and everything under it until it is restored or deleted for good.
@@ -349,6 +352,67 @@ test('tasks carry statuses, priority, dates, repeats, subtasks, links, columns, 
     await assert.rejects(edit(synced,{external:{'Bad Name':'x'}}),{code:'invalid_task_external'});
     assert.equal((await s.tasks.list(owner,{sort:'manual'})).tasks[0].id,now.id);
     await assert.rejects(s.tasks.chatUpdate(member,now.id,{expected_revision:synced.revision,external:{}}),{code:'unknown_task_field'},'the assistant cannot set outside IDs');
+  }finally{restore();await stores.close();await rm(root,{recursive:true,force:true});}
+});
+
+test('an open repeating task reminds at every repeat until it is done, with no extra task copies',
+ {skip:process.env.NOCHEH_STORES_FIXTURE!=='1',timeout:180000},async()=>{
+  const config:pg.PoolConfig={host:process.env.PGHOST!,user:'nocheh',database:'nocheh',password:process.env.PGPASSWORD!};
+  const check=new pg.Client(config);await check.connect();try{assert.equal((await check.query("SELECT current_setting('cluster_name') AS name")).rows[0].name,'nocheh-stores-fixture');}finally{await check.end();}
+  const passwords={archive:digest('archive-fixture'),derived:digest('derived-fixture'),control:digest('control-fixture')};await initializeStoreDatabases(config,passwords);
+  const stores=connectStores(config,passwords),root=await mkdtemp(join(tmpdir(),'nocheh-tasks-')),key='tasks-repeat:'+Date.now(),group='-'+Date.now();
+  const owner:Reader={admin:true,scope:null};
+  const notices:any[]=[];
+  const restore=asMembers(installChatsForTest(legacyDirectory([group],{owner:'123',served:[group]})));
+  const s=fixtureServices(stores,{dataDir:root,detectorVersion:'fixture',serviceToken:digest(key),policy:()=>({enabled:true,owner_id:'123',group_ids:[group]}),
+    runtime:async(operation,input)=>{
+      if(operation==='guard.detect')return {literals:[]};
+      if(operation==='telegram.notice'){notices.push(input);return {state:'done'};}
+      throw Error('runtime_not_expected');
+    },memoryEngine:honchoEngine(async()=>{throw Error('no memory provider');})});
+  let op=0;const next=()=>key+':'+(++op);
+  const add=(body:Record<string,unknown>)=>s.tasks.create(owner,{operation_id:next(),...body});
+  const edit=async(id:string,body:Record<string,unknown>)=>s.tasks.update(owner,id,{operation_id:next(),expected_revision:(await s.tasks.get(owner,id)).revision,...body});
+  const rows=async(task:string)=>(await stores.control.query(`SELECT id,remind_at,state,repeat_of FROM owner_task_reminders WHERE task_id=$1 ORDER BY remind_at,id`,[task])).rows;
+  const move=(id:string,by:string)=>stores.control.query(`UPDATE owner_task_reminders SET remind_at=now()-$2::interval WHERE id=$1`,[id,by]);
+  const day=864e5;
+  try {
+    await s.guards.reconcile();await s.guards.setMode('on');
+    await stores.control.query('DELETE FROM owner_tasks');await stores.control.query("UPDATE owner_task_settings SET settings='{}'::jsonb");
+    await s.tasks.saveTimeZone(owner,{time_zone:'Asia/Tokyo'});
+    const today=(await stores.control.query(`SELECT to_char(now() AT TIME ZONE 'Asia/Tokyo','YYYY-MM-DD') AS day`)).rows[0].day as string;
+    const pay=await add({title:'Pay the rent',due_on:today,repeat:{every:1,unit:'day'},reminders:[new Date(Date.now()+120000).toISOString()]});
+    // Its reminder went out a day late, after a long sleep: it is sent once, and the next one is the first daily time
+    // still ahead, so two never come at once.
+    const [first]=await rows(pay.id);await move(first.id,'25 hours');
+    assert.equal(await s.tasks.remind(),1);assert.equal(notices.length,1);
+    let kept=await rows(pay.id);
+    assert.deepEqual(kept.map(item=>[item.state,item.repeat_of]),[['sent',null],['pending',first.id]]);
+    assert.equal(kept[1].remind_at.getTime()-kept[0].remind_at.getTime(),2*day,'the same time of day, the day after tomorrow\'s missed one');
+    assert.equal(await s.tasks.remind(),0);assert.equal((await rows(pay.id)).length,2,'one next reminder, made once');
+    // It comes due while the task is still open: sent, and the one after it is a day on. No task copy is made.
+    await move(kept[1].id,'1 minute');
+    assert.equal(await s.tasks.remind(),1);assert.equal(notices.length,2);
+    kept=await rows(pay.id);
+    assert.deepEqual(kept.map(item=>[item.state,item.repeat_of]),[['sent',null],['sent',first.id],['pending',kept[1].id]]);
+    assert.equal(kept[2].remind_at.getTime()-kept[1].remind_at.getTime(),day);
+    assert.equal((await stores.control.query('SELECT count(*)::int AS n FROM owner_tasks')).rows[0].n,1);
+    // Finished late: the next task takes only the reminder it was given, moved on to the first daily time still ahead;
+    // the one Nocheh added stays behind and is skipped when it comes due.
+    const copy=(await edit(pay.id,{state:'done'})).repeated_to as string;
+    const moved=await rows(copy);
+    assert.deepEqual(moved.map(item=>[item.state,item.repeat_of]),[['pending',null]]);
+    assert.equal(moved[0].remind_at.getTime()-kept[0].remind_at.getTime(),2*day);
+    await move(kept[2].id,'1 minute');
+    assert.equal(await s.tasks.remind(),1,'skipped');assert.equal(notices.length,2);
+    assert.deepEqual((await rows(pay.id)).map(item=>item.state),['sent','sent','skipped']);
+    // The next task reminds again until it is done; once it no longer repeats, the reminder Nocheh added is skipped.
+    await move(moved[0].id,'1 minute');
+    assert.equal(await s.tasks.remind(),1);assert.equal(notices.length,3);
+    const again=await rows(copy);assert.deepEqual(again.map(item=>item.state),['sent','pending']);
+    await edit(copy,{repeat:null});await move(again[1].id,'1 minute');
+    assert.equal(await s.tasks.remind(),1,'skipped');assert.equal(notices.length,3);
+    assert.deepEqual((await rows(copy)).map(item=>item.state),['sent','skipped']);
   }finally{restore();await stores.close();await rm(root,{recursive:true,force:true});}
 });
 
@@ -635,7 +699,7 @@ test('a reminder says who set it and where; people\'s reminders due together go 
     assert.deepEqual((await reminders(yard)).map(item=>item.at),(await reminders(sweep.id)).map(item=>item.at),'moved by no days');
     await backdate(sweep.id);await backdate(yard);notices.length=0;
     assert.equal(await s.tasks.remind(),2,'one skipped, one sent');
-    assert.deepEqual(notices.map(item=>item.id),(await stores.control.query('SELECT id FROM owner_task_reminders WHERE task_id=$1',[yard])).rows.map(item=>item.id));
+    assert.deepEqual(notices.map(item=>item.id),(await stores.control.query('SELECT id FROM owner_task_reminders WHERE task_id=$1 AND repeat_of IS NULL',[yard])).rows.map(item=>item.id));
     assert.ok(!notices[0].text.includes('Closed by'));
     assert.deepEqual((await reminders(sweep.id)).map(item=>item.state),['skipped']);
 

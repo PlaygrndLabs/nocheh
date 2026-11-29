@@ -26,7 +26,7 @@ import {memberLane,skippedLine,skippedReference,type MemberSend,type ReminderSki
 import {currentChats} from './chats.js';
 import {peopleNames} from './people-names.js';
 import {accountPeopleNames} from './entities.js';
-import {addDays,daysBetween,nextRepeat,readRepeat,readTaskSettings,setOwnerTimeZone,stateOf,storedTaskSettings,type StatusCategory,type TaskSettings} from './task-settings.js';
+import {addDays,daysBetween,nextRepeat,readRepeat,readTaskSettings,setOwnerTimeZone,stateOf,storedTaskSettings,type Repeat,type StatusCategory,type TaskSettings} from './task-settings.js';
 
 export const taskSchema=`
 -- Dev mode: a list made before statuses existed is replaced, not converted.
@@ -142,6 +142,10 @@ ALTER TABLE owner_task_reminders DROP CONSTRAINT IF EXISTS owner_task_reminders_
 ALTER TABLE owner_task_reminders ADD CONSTRAINT owner_task_reminders_via_check CHECK(set_via IN ('chat','app')
  AND (set_via='chat' OR set_by='person' AND set_by_account_id IS NOT NULL AND set_in_chat_id IS NULL AND set_in_group_id IS NULL)
  AND (deliver_chat IS NULL OR ${chatIdSql('deliver_chat')}) AND (notice_digest IS NULL OR notice_digest ~ '^[a-f0-9]{64}$'));
+-- A reminder Nocheh added because an open repeating task reminded (ADR-0322) names the reminder it follows; the task's
+-- next one, made when it is finished, never takes these.
+ALTER TABLE owner_task_reminders ADD COLUMN IF NOT EXISTS repeat_of text CHECK(repeat_of IS NULL OR repeat_of ~ '^[a-f0-9]{64}$');
+CREATE INDEX IF NOT EXISTS owner_task_reminders_repeat_of ON owner_task_reminders(repeat_of) WHERE repeat_of IS NOT NULL;
 CREATE INDEX IF NOT EXISTS owner_task_reminders_people ON owner_task_reminders(set_in_group_id,remind_at) WHERE set_by='person' AND state='pending';
 CREATE INDEX IF NOT EXISTS owner_task_reminders_batch ON owner_task_reminders(batch_id) WHERE batch_id IS NOT NULL;
 -- People's reminders due together in one group, sent as one message (ADR-0255): the text is kept, so a resend after a
@@ -1611,15 +1615,59 @@ export class TaskRepository {
     await db.query('INSERT INTO owner_task_people(task_id,entity_id,role) SELECT $2,entity_id,role FROM owner_task_people WHERE task_id=$1 ON CONFLICT DO NOTHING',[id,copy]);
     await db.query('INSERT INTO owner_task_links(task_id,other_id,kind) SELECT $2,other_id,kind FROM owner_task_links WHERE task_id=$1 AND other_id<>$2 ON CONFLICT DO NOTHING',[id,copy]);
     await db.query('INSERT INTO owner_task_attachments(task_id,position,kind,event_id,url,title) SELECT $2,position,kind,event_id,url,title FROM owner_task_attachments WHERE task_id=$1 ON CONFLICT DO NOTHING',[id,copy]);
-    // Each reminder keeps who set it and where; a person's keeps an id of its own (ADR-0255).
-    if(anchor)await db.query(`INSERT INTO owner_task_reminders(id,task_id,remind_at,set_by,set_by_account_id,set_by_name,set_in_chat_id,set_in_group_id,set_via)
-      SELECT encode(sha256(convert_to($2||':'||(remind_at+$3*interval '1 day')::text||CASE WHEN set_by='person' THEN ':'||coalesce(set_by_account_id,'name:'||set_by_name,'') ELSE '' END,'UTF8')),'hex'),$2,
-      remind_at+$3*interval '1 day',set_by,set_by_account_id,set_by_name,set_in_chat_id,set_in_group_id,set_via FROM owner_task_reminders
-      WHERE task_id=$1 AND remind_at+$3*interval '1 day'>now() ON CONFLICT DO NOTHING`,[id,copy,shift]);
+    // Each reminder it was given moves with it and keeps who set it and where; a person's keeps an id of its own
+    // (ADR-0255). The ones Nocheh added while it was open stay behind (repeatReminders). A moved time already past goes
+    // to the next repeat time still ahead, so the next one always reminds (ADR-0322).
+    const given=(await db.query(`SELECT id,remind_at+$2*interval '1 day' AS moved,remind_at+$2*interval '1 day'>now() AS ahead,
+      CASE WHEN set_by='person' THEN ':'||coalesce(set_by_account_id,'name:'||set_by_name,'') ELSE '' END AS who
+      FROM owner_task_reminders WHERE task_id=$1 AND repeat_of IS NULL ORDER BY remind_at,id`,[id,shift])).rows;
+    for(const item of given){
+      const at=item.ahead?new Date(item.moved).toISOString():await this.following(db,settings.time_zone,rule,item.moved);
+      if(at)await db.query(`INSERT INTO owner_task_reminders(id,task_id,remind_at,set_by,set_by_account_id,set_by_name,set_in_chat_id,set_in_group_id,set_via)
+        SELECT $3,$2,$4,set_by,set_by_account_id,set_by_name,set_in_chat_id,set_in_group_id,set_via FROM owner_task_reminders WHERE id=$1 ON CONFLICT DO NOTHING`,
+        [item.id,copy,digest(copy+':'+at+item.who),at]);
+    }
     await db.query(`INSERT INTO owner_task_writers(task_id,field,by,account_id,name,chat_id,group_id,via,at) SELECT $2,field,by,account_id,name,chat_id,group_id,via,at
       FROM owner_task_writers WHERE task_id=$1 AND field<>'closed' ON CONFLICT DO NOTHING`,[id,copy]);
     await db.query('UPDATE owner_tasks SET repeated_to=$2 WHERE id=$1',[id,copy]);
     await this.record(db,copy,{kind:'nocheh'},'repeat',{repeated_from:id});
+  }
+
+  /**
+   * The first time after now, at a reminder's time of day in the owner's time zone, on a day its task repeats on after
+   * the reminder's own day (ADR-0322). Null only for a reminder so old that no repeat day near today is found.
+   */
+  private async following(db:Pick<pg.Pool,'query'>,zone:string,rule:Repeat,at:Date|string):Promise<string|null> {
+    const {day,today}=(await db.query(`SELECT to_char($1::timestamptz AT TIME ZONE $2,'YYYY-MM-DD') AS day,
+      to_char(now() AT TIME ZONE $2,'YYYY-MM-DD') AS today`,[at,zone])).rows[0];
+    // Three repeat days in a row from yesterday on: the third is tomorrow or later, so one of them is after now.
+    const shifts:number[]=[],from=addDays(today,-1);
+    for(let next=nextRepeat(day,rule),step=0;shifts.length<3&&step<20000;next=nextRepeat(next,rule),step++)if(next>=from)shifts.push(daysBetween(day,next));
+    if(!shifts.length)return null;
+    const local=`(($1::timestamptz AT TIME ZONE $2)+s*interval '1 day') AT TIME ZONE $2`;
+    const found=(await db.query(`SELECT min(${local}) AS at FROM unnest($3::int[]) s WHERE ${local}>now()`,[at,zone,shifts])).rows[0].at;
+    return found?new Date(found).toISOString():null;
+  }
+  /**
+   * An open repeating task reminds at every repeat until it is done (ADR-0322): each reminder that comes due on one gets
+   * a next one, set by the same person in the same place, at the same time of day on the first repeat day still ahead,
+   * unless that person already has one on the task at that minute. No task copy is made.
+   */
+  private async repeatReminders():Promise<void> {
+    const due=(await this.control.query(`SELECT r.id,r.remind_at,t.repeat FROM owner_task_reminders r JOIN owner_tasks t ON t.id=r.task_id
+      WHERE r.state IN ('pending','sending') AND r.remind_at<=now() AND t.state='open' AND t.archived_at IS NULL AND t.deleted_at IS NULL
+      AND t.repeat IS NOT NULL AND t.repeated_to IS NULL AND NOT EXISTS (SELECT 1 FROM owner_task_reminders n WHERE n.repeat_of=r.id)
+      ORDER BY r.remind_at,r.id LIMIT 200`)).rows;
+    if(!due.length)return;
+    const zone=(await this.current(this.control)).settings.time_zone;
+    for(const item of due){
+      const at=await this.following(this.control,zone,readRepeat(item.repeat)!,item.remind_at);
+      if(at)await this.control.query(`INSERT INTO owner_task_reminders(id,task_id,remind_at,set_by,set_by_account_id,set_by_name,set_in_chat_id,set_in_group_id,set_via,repeat_of)
+        SELECT $3,r.task_id,$2,r.set_by,r.set_by_account_id,r.set_by_name,r.set_in_chat_id,r.set_in_group_id,r.set_via,r.id FROM owner_task_reminders r WHERE r.id=$1
+        AND NOT EXISTS (SELECT 1 FROM owner_task_reminders s WHERE s.task_id=r.task_id AND s.state<>'skipped' AND s.set_by=r.set_by
+          AND coalesce(s.set_by_account_id,s.set_by_name,'')=coalesce(r.set_by_account_id,r.set_by_name,'')
+          AND date_trunc('minute',s.remind_at)=date_trunc('minute',$2::timestamptz)) ON CONFLICT(id) DO NOTHING`,[item.id,at,digest('reminder-repeat:'+item.id)]);
+    }
   }
 
   /** People, links, reminders and attachments: each list given replaces the old one, except the reminders a person's
@@ -1718,9 +1766,13 @@ export class TaskRepository {
   async remind():Promise<number> {
     const owner=this.delivery?.owner();
     if(!this.delivery||!owner)return 0;
+    // A reminder Nocheh added for a repeat (ADR-0322) is skipped once its task is finished, archived, in the trash or no
+    // longer repeats, whoever closed it: the task's next one holds its own.
+    let handled=(await this.control.query(`UPDATE owner_task_reminders r SET state='skipped' FROM owner_tasks t WHERE t.id=r.task_id AND r.repeat_of IS NOT NULL
+      AND r.state='pending' AND r.remind_at<=now() AND (t.state<>'open' OR t.archived_at IS NOT NULL OR t.deleted_at IS NOT NULL OR t.repeat IS NULL)`)).rowCount??0;
     // The owner's reminder on a task that is finished, archived or in the trash needs no reminder, unless a person
     // closed it; then too when its repeat holds the owner's reminder at the same minute, so one time never comes twice.
-    let handled=(await this.control.query(`UPDATE owner_task_reminders r SET state='skipped' FROM owner_tasks t WHERE t.id=r.task_id AND r.set_by='owner' AND r.state='pending'
+    handled+=(await this.control.query(`UPDATE owner_task_reminders r SET state='skipped' FROM owner_tasks t WHERE t.id=r.task_id AND r.set_by='owner' AND r.state='pending'
       AND r.remind_at<=now() AND (t.state<>'open' OR t.archived_at IS NOT NULL OR t.deleted_at IS NOT NULL)
       AND (NOT EXISTS (SELECT 1 FROM owner_task_writers w WHERE w.task_id=t.id AND w.field='closed' AND w.by='person')
        OR EXISTS (SELECT 1 FROM owner_task_reminders c WHERE c.task_id=t.repeated_to AND c.set_by='owner'
@@ -1728,6 +1780,8 @@ export class TaskRepository {
     // A person's reminder is skipped only when its task closed before it came due: waiting for its turn changes nothing.
     handled+=(await this.control.query(`UPDATE owner_task_reminders r SET state='skipped' FROM owner_tasks t WHERE t.id=r.task_id AND r.set_by='person' AND r.state='pending'
       AND r.remind_at<=now() AND (t.state<>'open' AND coalesce(t.done_at,'-infinity')<=r.remind_at OR t.archived_at<=r.remind_at OR t.deleted_at<=r.remind_at)`)).rowCount??0;
+    // Then each due reminder on an open repeating task gets its next one, before any is sent.
+    await this.repeatReminders();
     const chats=await currentChats();
     // The owner's private chat where it is in Telegram now (ADR-0252); a chat the directory does not know yet waits.
     let target:{chat_id:string;topic?:number};try{target=telegramTarget(owner,chats);}catch{return handled;}
