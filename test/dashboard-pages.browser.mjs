@@ -1184,6 +1184,9 @@ test('your Gmail takes your Google keys, signs in through Google and disconnects
   await card.getByRole('button', {name: 'Disconnect'}).click();
   await page.getByRole('dialog', {name: 'Disconnect Gmail?'}).getByRole('button', {name: 'Disconnect'}).click();
   await card.getByText('Not connected').waitFor();
+  // With the keys still saved, the button says what the error messages say: Connect Gmail.
+  await card.getByRole('button', {name: 'Connect Gmail'}).click();
+  await page.getByRole('dialog', {name: 'Connect Gmail'}).getByRole('button', {name: 'Change keys'}).waitFor();
   problems.splice(0, problems.length, ...problems.filter(problem => !/400/.test(problem)));
   assert.deepEqual(problems, []);
   await page.close();

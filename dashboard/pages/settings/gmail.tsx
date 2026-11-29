@@ -173,7 +173,8 @@ export function GmailConnection() {
                   <a className="underline" href={personalPage} target="_blank" rel="noreferrer">
                     Google’s Personal mode page
                   </a>
-                  .
+                  . Check the account picture at the top right: Personal mode keys work only for the account that made
+                  them. With another account, Google later says “Error 403: client_user_mismatch”.
                 </li>
                 <li>Keep the project it offers, and pick Web application as the application type.</li>
                 <li>Under Authorized redirect URIs, add this address:</li>
@@ -323,7 +324,7 @@ export function GmailConnection() {
           >
             <div className="flex sm:justify-end">
               <Button variant="primary" onClick={() => setSetupOpen(true)}>
-                Set up Gmail
+                {data.client ? 'Connect Gmail' : 'Set up Gmail'}
               </Button>
             </div>
           </SettingRow>
