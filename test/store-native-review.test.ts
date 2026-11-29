@@ -937,3 +937,34 @@ test('a quote answering a message in another chat is never judged by this chat\'
     }
   } finally {people();await stores.close();await rm(root,{recursive:true,force:true});}
 });
+
+test('an uncertain notes review counts as uncertain only while its review still is and no later workflow took it over',
+  {skip:process.env.NOCHEH_STORES_FIXTURE!=='1',timeout:120000},async()=>{
+  const config:pg.PoolConfig={host:process.env.PGHOST!,user:'nocheh',database:'nocheh',password:process.env.PGPASSWORD!};
+  const passwords:StorePasswords={archive:digest('archive-fixture'),derived:digest('derived-fixture'),control:digest('control-fixture')};
+  await initializeStoreDatabases(config,passwords);
+  const stores=connectStores(config,passwords),tag='uncertain-count:'+Date.now();
+  const id=(name:string)=>digest(tag+':'+name);
+  const job=async(name:string,state:string)=>stores.control.query(`INSERT INTO native_review_jobs(id,source_reference,input_reference,binding,state,attempts)
+    VALUES($1,'{}','{}','{}',$2,1)`,[id(name),state]);
+  const workflow=async(name:string,generation:number,state:string)=>{
+    const db=await stores.control.connect();
+    try{const workflowId=await requestWorkflow(db,'memory_review','native:'+id(name),generation);
+      await db.query("UPDATE workflow_registry SET state=$2,waiting_reason=CASE WHEN $2='ambiguous' THEN 'native_review_unconfirmed' END WHERE id=$1",[workflowId,state]);return workflowId;}
+    finally{db.release();}
+  };
+  const observed=async(workflowId:string)=>(await stores.control.query('SELECT state FROM workflow_observations WHERE id=$1',[workflowId])).rows[0].state;
+  try {
+    // Closed uncertain, then resumed and finished under a later workflow (the 2026-10-28 redo).
+    await job('finished','done');const finished=await workflow('finished',1,'ambiguous'),later=await workflow('finished',2,'completed');
+    // Closed uncertain, then removed as superseded by its source's next review.
+    const removed=await workflow('removed',1,'ambiguous');
+    // Still uncertain: counted once, by its newest workflow.
+    await job('open','ambiguous');const open=await workflow('open',1,'ambiguous');
+    await job('twice','ambiguous');const first=await workflow('twice',1,'ambiguous'),second=await workflow('twice',2,'ambiguous');
+    // Resumed and waiting again under a later workflow.
+    await job('resumed','pending');const resumed=await workflow('resumed',1,'ambiguous'),waiting=await workflow('resumed',2,'queued');
+    assert.deepEqual(await Promise.all([finished,later,removed,open,first,second,resumed,waiting].map(observed)),
+      ['completed','completed','skipped','ambiguous','skipped','ambiguous','skipped','queued']);
+  } finally {await stores.close();}
+});

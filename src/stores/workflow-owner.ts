@@ -9,7 +9,9 @@ import {workflowDetail,workflowView} from '../workflows/owner.js';
 /** All relations in this view are control metadata. Source references are links, never SQL joins to content.
  *  The owner's ask about a member (`ask:<id>`, step 4b) closes on its own and tells the owner, so the page offers no
  *  Cancel or Retry for it: neither would reach its record (owner_member_asks).
- *  An unclear operation or send that was closed (ADR-0218) counts as done when the owner said it ran, else as skipped. */
+ *  An unclear operation or send that was closed (ADR-0218) counts as done when the owner said it ran, else as skipped.
+ *  An uncertain notes review's workflow counts as uncertain only while its review still is and no later workflow took
+ *  it over: done when the review finished later, else skipped (ADR-0324). */
 export const storageWorkflowOwnerSchema=`
 CREATE OR REPLACE VIEW workflow_observations AS
 SELECT w.id,w.family,w.job_id,w.version,w.generation,w.state AS registry_state,w.revision,w.dispatch,
@@ -20,6 +22,9 @@ SELECT w.id,w.family,w.job_id,w.version,w.generation,w.state AS registry_state,w
    WHEN w.family IN ('memory_review','honcho') AND w.job_id ~ '^source:[a-f0-9]{64}$' THEN substring(w.job_id FROM 8) END) AS source_event_id,
  CASE WHEN t.state='ambiguous' AND t.resolution IS NOT NULL THEN CASE t.resolution WHEN 'ran' THEN 'completed' ELSE 'skipped' END
  WHEN a.state='ambiguous' AND a.resolution IS NOT NULL THEN CASE a.resolution WHEN 'ran' THEN 'completed' ELSE 'skipped' END
+ WHEN w.family='memory_review' AND w.state='ambiguous' AND w.job_id LIKE 'native:%' AND (j.state IS DISTINCT FROM 'ambiguous'
+   OR EXISTS(SELECT 1 FROM workflow_registry later WHERE later.family=w.family AND later.job_id=w.job_id AND later.generation>w.generation))
+   THEN CASE WHEN j.state='done' THEN 'completed' ELSE 'skipped' END
  WHEN w.state IN ('completed','failed','skipped','cancelled','ambiguous','denied') THEN w.state
 WHEN k.id IS NOT NULL THEN CASE k.state WHEN 'applied' THEN 'completed' WHEN 'undone' THEN 'skipped' WHEN 'stale' THEN 'skipped' WHEN 'review' THEN 'waiting' WHEN 'queued' THEN w.state ELSE k.state END
 WHEN d.event_id IS NOT NULL THEN CASE d.state WHEN 'done' THEN 'completed' WHEN 'suppressed' THEN 'skipped' WHEN 'failed' THEN 'retryable_failed' WHEN 'pending' THEN w.state ELSE d.state END

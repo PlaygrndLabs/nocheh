@@ -193,6 +193,26 @@ class ReviewBudgetTests(unittest.TestCase):
         self.assertEqual(seen,[False,False,True])
         self.assertIs(loop._review_input_budget_exhausted,original)
 
+    def test_a_review_stopped_at_its_budget_after_a_tool_result_is_told_apart(self):
+        # Hermes stops a review at its input budget between calls, so the last call's writes landed, and then reports
+        # the open tool round as pending_tool_result. Only a run past its budget is such a stop; any other failure,
+        # or an interrupted run, still fails the review (ADR-0324).
+        from agent import background_review as native
+        def spawn(parent,messages,**options):
+            def target():
+                fork,_,_=native.build_cache_parity_fork(parent);fork.run_conversation('review')
+            return target,'native prompt'
+        stop={'completed':False,'failed':True,'interrupted':False,'turn_exit_reason':'pending_tool_result'}
+        for result,used,expected in ((stop,(1000,46000,1000),'budget_stopped'),(stop,(1000,20000,1000),None),
+                                     ({**stop,'interrupted':True},(1000,46000,1000),None),
+                                     ({**stop,'turn_exit_reason':'repeated_outer_errors'},(1000,46000,1000),None)):
+            fork=SimpleNamespace(valid_tool_names={'memory'},run_conversation=lambda *_,value=result:value,_review_input_token_budget=48000,
+                                 session_input_tokens=used[0],session_cache_read_tokens=used[1],session_cache_write_tokens=used[2])
+            with patch.object(native,'build_cache_parity_fork',return_value=(fork,None,False)),patch.object(native,'spawn_background_review_thread',side_effect=spawn):
+                if expected:self.assertEqual(native_review(object(),'source'),{'state':expected})
+                else:
+                    with self.assertRaises(RuntimeError):native_review(object(),'source')
+
 
 class FullNotesReviewTests(unittest.TestCase):
     def review(self,steps,prompt_tokens):
@@ -276,5 +296,20 @@ class FullNotesReviewTests(unittest.TestCase):
         self.assertEqual([r.get('success') for r in results],[False,False,True],results)
         self.assertNotEqual(saved,before);self.assertIn(NEW,saved)
 
+
+    def test_a_review_stopped_at_its_budget_after_saving_a_note_is_done(self):
+        # One call uses the whole budget: the note is saved, then Hermes stops before the summary. The review is done,
+        # so it is not left uncertain; one stopped before any note changed fails and may run again (ADR-0324).
+        add=[{'action':'remove','old_text':'Stale note 0:'},{'action':'add','content':NEW}]
+        result,results,before,saved,profile=self.review([add],50000)
+        self.assertEqual(result['state'],'done',result)
+        self.assertEqual(result['usage']['calls'],1)
+        self.assertIn(NEW,saved);self.assertNotEqual(saved,before)
+        self.assertEqual((profile/'reviews'/('a'*64)).read_text(),'done')
+        result,_,before,saved,profile=self.review([[{'action':'add','content':NEW}]],50000)
+        self.assertEqual(result['state'],'failed',result)
+        self.assertEqual(result['failure_reason'],'empty_answer')
+        self.assertEqual(saved,before)
+        self.assertEqual((profile/'reviews'/('a'*64)).read_text(),'failed')
 
 NEW='The owner moved the launch to Friday.'

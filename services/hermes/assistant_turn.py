@@ -524,6 +524,10 @@ def main():
                     except Exception:
                         if notes_snapshot(home)==before:save_receipt(receipt,'failed')
                         raise
+                    # A review stopped at its input budget after its writes landed is done; one that changed nothing
+                    # failed and may run again (ADR-0324).
+                    if result.get('state')=='budget_stopped':
+                        result={**result,'state':'done' if notes_snapshot(home)!=before else 'failed'}
                     if result.get('state')=='done':
                         save_receipt(receipt,'done')
                     elif notes_snapshot(home)==before:

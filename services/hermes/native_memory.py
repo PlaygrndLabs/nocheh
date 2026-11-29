@@ -210,19 +210,8 @@ def native_review(agent, content, runs=None, focus=None):
     original = native.build_cache_parity_fork
     # The caller's list also feeds Nocheh's usage tracker, failed forks included.
     results = runs if runs is not None else []
-
-    def checked_fork(*args, **kwargs):
-        fork, runtime, routed = original(*args, **kwargs)
-        if not fork.valid_tool_names.issubset({'memory'}):
-            raise RuntimeError('unexpected_review_tool')
-        run = fork.run_conversation
-
-        def checked(*args, **kwargs):
-            result = run(*args, **kwargs)
-            results.append(result)
-            return result
-        fork.run_conversation = checked
-        return fork, runtime, routed
+    # Runs that Hermes stopped at the review's input budget, right after a tool result.
+    stopped = []
 
     # Hermes counts a review's input budget in uncached tokens, which prompt caching keeps
     # near zero. Count every prompt token, cached or not, as before caching.
@@ -235,6 +224,25 @@ def native_review(agent, content, runs=None, focus=None):
             return False
         used = sum(getattr(fork, name, 0) or 0 for name in ('session_input_tokens', 'session_cache_read_tokens', 'session_cache_write_tokens'))
         return used >= budget
+
+    def checked_fork(*args, **kwargs):
+        fork, runtime, routed = original(*args, **kwargs)
+        if not fork.valid_tool_names.issubset({'memory'}):
+            raise RuntimeError('unexpected_review_tool')
+        run = fork.run_conversation
+
+        def checked(*args, **kwargs):
+            result = run(*args, **kwargs)
+            results.append(result)
+            # Hermes stops a review at its budget between calls, so the last call's writes have landed; its finalizer
+            # then reports the open tool round as pending_tool_result. Hermes's own forks call this "budget_exhausted",
+            # not an error, with the fork's counter as the witness (agent/plugin_session_fork._outcome).
+            if (isinstance(result, dict) and result.get('failed') and not result.get('interrupted')
+                    and result.get('turn_exit_reason') == 'pending_tool_result' and whole_prompt_budget(fork)):
+                stopped.append(result)
+            return result
+        fork.run_conversation = checked
+        return fork, runtime, routed
 
     native.build_cache_parity_fork = checked_fork
     loop._review_input_budget_exhausted = whole_prompt_budget
@@ -251,9 +259,11 @@ def native_review(agent, content, runs=None, focus=None):
             focus=focus or DEFAULTS['memory.notes_review'],
             task_cfg={'enabled': True, 'extra_tools': [], 'max_input_tokens': 48000}, explicit=True)
         target()
-        if not results or any(r.get('failed') or r.get('interrupted') or not r.get('completed') for r in results):
+        if not results or any((r.get('failed') or r.get('interrupted') or not r.get('completed')) and not any(r is s for s in stopped)
+                              for r in results):
             raise RuntimeError('native_review_failed')
-        return {'state': 'done', **review_ops(results)}
+        # The caller tells from the notes whether a stopped review wrote anything (ADR-0324).
+        return {'state': 'budget_stopped' if stopped else 'done', **review_ops(results)}
     finally:
         native.build_cache_parity_fork = original
         loop._review_input_budget_exhausted = original_budget
