@@ -160,7 +160,11 @@ A later turn in the same conversation whose note copied its text is withheld
 the same way, with that note. A fact learned from it no longer opens, and a stored recall or opened fact that
 rests on it is withheld
 ([ADR-0261](adr/0261-recalled-facts-and-search-hits-name-their-source.md)).
-**Undo hiding** restores future use. The original,
+Nocheh's direct replies to the message come ticked, so one press hides them
+with it; untick any to keep it in use. Replies that only quote the message are
+offered unticked
+([ADR-0329](adr/0329-hiding-a-message-hides-its-direct-replies.md)).
+**Undo hiding** restores future use, with the direct replies that are hidden. The original,
 attachments, transcripts, and owner action history remain inspectable. A reply
 already sent cannot be retracted, and an uncertain send remains uncertain until
 its delivery receipt is resolved. Hiding records an owner decision,

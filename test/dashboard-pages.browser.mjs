@@ -3986,6 +3986,25 @@ const panelSection = (page, title) =>
   page.getByRole('dialog').locator('section', {has: page.getByRole('heading', {name: title, exact: true})});
 const linksTo = async (scope, id) => scope.locator(`a[href="#messages?source=${id}"]`).count();
 
+test('hiding a message hides its direct reply too by default, and Undo brings both back', async () => {
+  const {page, problems} = await open('messages?source=' + sourceIds.tour);
+  const hide = panelSection(page, 'Hide from the assistant');
+  const reply = hide.getByRole('checkbox');
+  await reply.waitFor();
+  assert.equal(await reply.isChecked(), true, 'a direct reply comes ticked');
+  // Unticking keeps the reply in use; ticking again picks it back.
+  await reply.uncheck();
+  await hide.getByRole('button', {name: 'Hide from assistant', exact: true}).waitFor();
+  await reply.check();
+  await hide.getByRole('button', {name: 'Hide with 1 reply', exact: true}).click();
+  await page.getByText('Hidden from the assistant. 1 reply hidden too.', {exact: true}).waitFor();
+  await hide.getByRole('button', {name: 'Undo hiding, with 1 reply', exact: true}).click();
+  await page.getByText('The assistant may use this message again. 1 reply back too.', {exact: true}).waitFor();
+  await hide.getByRole('button', {name: 'Hide with 1 reply', exact: true}).waitFor();
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
 test('a message shows what it replies to, its replies and the facts long-term memory learned from it', async () => {
   const {page, problems} = await open('messages?source=' + sourceIds.tour);
   const thread = panelSection(page, 'Thread');

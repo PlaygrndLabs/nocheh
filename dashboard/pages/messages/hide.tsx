@@ -2,7 +2,9 @@
  * Hide a message from the assistant, or bring it back. Hiding is the owner's
  * reversible decision, or Nocheh's when Telegram said the message is gone: the original stays kept and a reply already sent in
  * Telegram is not recalled. Delivered replies that answered or quote the
- * message are offered, never hidden implicitly.
+ * message are offered: direct replies come ticked, so one press hides what the
+ * assistant said about it too (ADR-0329); quotes stay unticked. Undo brings the
+ * hidden direct replies back with the message.
  */
 import {useState} from 'react';
 import {Eye, EyeOff, Undo2} from 'lucide-react';
@@ -28,7 +30,8 @@ export function HideControl({id}: {id: string}) {
   const resource = useResource<Retirement>(path, 15000);
   const feedback = useFeedback();
   const command = useCommand();
-  const [chosen, setChosen] = useState<string[]>([]);
+  /** The owner's ticks; an untouched reply falls back to its default. */
+  const [ticks, setTicks] = useState<Record<string, boolean>>({});
 
   if (resource.error.includes('telegram_message_not_found')) return null;
   if (!resource.data && resource.error)
@@ -36,21 +39,24 @@ export function HideControl({id}: {id: string}) {
   if (!resource.data) return <Skeleton className="h-16 w-full" />;
   const state = resource.data;
   const offered = (state.related_replies ?? []).filter(reply => !reply.retired);
-  const selected = offered.filter(reply => chosen.includes(reply.event_id));
+  // While the message is in use its direct replies come ticked; replies left in use after a hide stay unticked.
+  const ticked = (reply: Related) => ticks[reply.event_id] ?? (!state.retired && reply.relation === 'reply');
+  const selected = offered.filter(ticked);
+  const hiddenReplies = (state.related_replies ?? []).filter(reply => reply.retired && reply.relation === 'reply');
   const plural = (n: number) => `${n} ${n === 1 ? 'reply' : 'replies'}`;
 
   /** Each selected reply is its own decision with its own revision check. */
-  async function hideReplies(): Promise<number> {
+  async function setReplies(replies: Related[], retired: boolean): Promise<number> {
     let done = 0;
-    for (const reply of selected) {
+    for (const reply of replies) {
       const result = await command.run('replies', `/sources/${reply.event_id}/retirement`, {
-        retired: true,
+        retired,
         expected_revision: reply.revision,
       });
       if (!result) break;
       done++;
     }
-    setChosen([]);
+    setTicks({});
     return done;
   }
 
@@ -58,22 +64,23 @@ export function HideControl({id}: {id: string}) {
   async function hide() {
     const result = await command.run('toggle', path, {retired: true, expected_revision: state.revision});
     if (!result) return;
-    const replies = selected.length ? await hideReplies() : 0;
+    const replies = selected.length ? await setReplies(selected, true) : 0;
     feedback.toast(`Hidden from the assistant.${replies ? ` ${plural(replies)} hidden too.` : ''}`);
   }
 
   async function bringBack() {
     const result = await command.run('toggle', path, {retired: false, expected_revision: state.revision});
-    if (result) feedback.toast('The assistant may use this message again.');
+    if (!result) return;
+    const replies = hiddenReplies.length ? await setReplies(hiddenReplies, false) : 0;
+    feedback.toast(`The assistant may use this message again.${replies ? ` ${plural(replies)} back too.` : ''}`);
   }
 
   async function hideSelected() {
-    const replies = await hideReplies();
+    const replies = await setReplies(selected, true);
     if (replies) feedback.toast(`${plural(replies)} hidden from the assistant.`);
   }
 
-  const toggle = (reply: string) =>
-    setChosen(current => (current.includes(reply) ? current.filter(value => value !== reply) : [...current, reply]));
+  const toggle = (reply: Related) => setTicks(current => ({...current, [reply.event_id]: !ticked(reply)}));
 
   return (
     <div className="space-y-3">
@@ -96,7 +103,8 @@ export function HideControl({id}: {id: string}) {
               disabled={!!command.busy}
               onClick={() => void bringBack()}
             >
-              <Undo2 aria-hidden /> Undo hiding
+              <Undo2 aria-hidden />
+              {hiddenReplies.length ? `Undo hiding, with ${plural(hiddenReplies.length)}` : 'Undo hiding'}
             </Button>
           ) : (
             <Button
@@ -123,7 +131,11 @@ export function HideControl({id}: {id: string}) {
           <legend className="px-1 text-[13px] font-medium">
             {state.retired ? 'Assistant replies still in use' : 'Also hide these assistant replies?'}
           </legend>
-          <p className="text-xs text-muted">They are separate messages and stay in use unless you tick them.</p>
+          <p className="text-xs text-muted">
+            {state.retired
+              ? 'They are separate messages and stay in use unless you tick them.'
+              : 'Direct replies are ticked, so the assistant can’t learn this message from them. Untick any to keep it in use.'}
+          </p>
           {offered.map(reply => (
             <label
               key={reply.event_id}
@@ -132,9 +144,9 @@ export function HideControl({id}: {id: string}) {
               <input
                 type="checkbox"
                 className="mt-1 size-4 accent-accent"
-                checked={chosen.includes(reply.event_id)}
+                checked={ticked(reply)}
                 disabled={!!command.busy}
-                onChange={() => toggle(reply.event_id)}
+                onChange={() => toggle(reply)}
               />
               <span className="min-w-0 text-[13px]">
                 <span className="font-medium">
