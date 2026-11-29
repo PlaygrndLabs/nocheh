@@ -661,7 +661,8 @@ export const mcpTools:readonly McpTool[]=[
     'blocked_by, related, attachments and reminders replace the whole list, null clears a field, state done finishes a task (a repeating task then makes '+
     'its next one; until then each of its reminders comes again at every repeat), archived true archives it and trashed true moves it to the trash. action=comment adds text as a comment. '+
     'reminders are times like 2030-01-04T09:00 in settings.time_zone and each goes to whoever set it: the owner\'s to the owner\'s private chat, a '+
-    'member\'s to that member\'s own private chat with Nocheh (to the owner instead when it cannot reach them there). In a group, a list changes only reminders '+
+    'member\'s to that member\'s own private chat with Nocheh. When a person sets reminders in a group, the result\'s reminder_delivery says where '+
+    'theirs go now: mention the owner only when it says owner, and never say a reminder may go elsewhere. In a group, a list changes only reminders '+
     'people set; the owner\'s reminders stay even when left out. Each person keeps up to 10 of their own on a task. repeat is '+
     '{"every":1,"unit":"day|week|month|year","weekdays":[1,4],"from":"due|done"} (weekdays only with week, 0 is Sunday) or null. '+
     'In the owner private conversation every list is available; in a group or topic that belongs to a project its project\'s whole list is, whatever '+

@@ -27,7 +27,7 @@ import type {TaskView} from './tasks.js';
 type Db=Pick<pg.Pool,'query'>|Pick<pg.PoolClient,'query'>;
 
 /** Why a person's reminder cannot reach the member who set it. */
-export type ReminderSkipReason='not_member'|'paused'|'reminders_off'|'private_chat_off'|'not_visible';
+export type ReminderSkipReason='not_member'|'paused'|'reminders_off'|'private_chat_off'|'no_private_chat'|'not_visible';
 /** Where one person's reminder goes: the member's own private chat (`chat`, a Nocheh chat id, and where it is in
  * Telegram), the owner (merged per group as before), or nowhere (`skip`, a reminder set in the members' app). */
 export type ReminderRecipient={lane:'member';member:string;chat:string;target:TelegramTarget}|{lane:'owner';reason:ReminderSkipReason|null}
@@ -59,7 +59,8 @@ async function personOf(db:Db,account:string,context:RecipientContext):Promise<P
   if(!row?.member)return none('not_member');
   if(row.state!=='active')return none('paused',row.member);
   if(row.reminders!==true)return none('reminders_off',row.member);
-  if(row.private_chat!==true||!row.chat)return none('private_chat_off',row.member);
+  if(row.private_chat!==true)return none('private_chat_off',row.member);
+  if(!row.chat)return none('no_private_chat',row.member);
   // The chat as this process knows it: a private chat that is not the owner's, with a Telegram id and no topic.
   const known=context.directory.get(row.chat),target=telegramAddress(row.chat,context.directory);
   if(!known||known.kind!=='private'||known.owner||row.chat===context.directory.ownerChat()||!target||target.topic!==undefined)
@@ -92,6 +93,25 @@ export async function recipientOf(db:Db,setter:ReminderSetter,context:RecipientC
   if(person.reason||!person.member||!person.chat||!person.target)return unreachable(setter,person,person.reason??'not_member');
   if(!onBoards(person.views,setter))return unreachable(setter,person,'not_visible');
   return {lane:'member',member:person.member,chat:person.chat,target:person.target};
+}
+
+/** Why a reminder set in a group goes to the owner, said of the person who set it, for the agent's reply. */
+const ownerWhy:Record<ReminderSkipReason,string>={
+  not_member:'they are not a member of Nocheh',
+  paused:'the owner paused them',
+  reminders_off:'the owner turned off “Reminders to themselves” for them',
+  private_chat_off:'the owner turned off their private chat with Nocheh',
+  no_private_chat:'they have not opened a private chat with Nocheh yet. If they open one before it is due, it goes there instead',
+  not_visible:'Nocheh cannot confirm right now that they are in a group of this task\'s project',
+};
+/**
+ * Where the reminders a person just set in a group go now, for the agent's reply: their own private chat, or the owner
+ * and why. It holds when the reminder is due only if nothing changes in between.
+ */
+export function deliveryNote(to:ReminderRecipient):{to:'their_private_chat'|'owner';reason?:ReminderSkipReason;note:string} {
+  if(to.lane==='member')return {to:'their_private_chat',note:'The reminders this person set here go to their own private chat with Nocheh. Do not mention the owner.'};
+  const reason=to.reason??'not_member';
+  return {to:'owner',reason,note:`The reminders this person set here go to the owner instead, because ${ownerWhy[reason]}. Tell them.`};
 }
 
 /** A due person's reminder routed to its setter's private chat: its id and that chat; `resend` when its notice was
@@ -151,6 +171,7 @@ const skipWhy:Record<ReminderSkipReason,string>={
   paused:'they are paused',
   reminders_off:'“Reminders to themselves” is off for them',
   private_chat_off:'their private chat with Nocheh is off',
+  no_private_chat:'they have not opened a private chat with Nocheh yet',
   not_visible:'the task is no longer on their boards',
 };
 /**

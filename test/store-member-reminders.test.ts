@@ -139,8 +139,11 @@ test('reminders go to whoever set them: the member\'s own chat after core says y
     // 3. Set by Mira in GP1 (a group turn): it goes to her too, not to the owner, and not merged.
     await reset();
     const band=await add({title:'Hire the band',scope:P1,group:GP1});
-    await s.tasks.chatUpdate(await turn(GP1,MEMBER_GP),band.id,{expected_revision:band.revision,reminders:[soon(10)]});
+    const set=await s.tasks.chatUpdate(await turn(GP1,MEMBER_GP),band.id,{expected_revision:band.revision,reminders:[soon(10)]}) as any;
     assert.deepEqual((await rows(band.id)).map(row=>[row.set_via,row.set_in_chat_id]),[['chat',GP1]]);
+    // The answer says where it goes now, so the agent never hedges about the owner.
+    assert.deepEqual([set.reminder_delivery?.to,set.reminder_delivery?.reason],['their_private_chat',undefined]);
+    assert.match(set.reminder_delivery.note,/own private chat with Nocheh\. Do not mention the owner\.$/);
     await due(band.id);
     assert.equal(await s.tasks.remind(),1);
     assert.deepEqual([to(MEMBER_GP_CHAT).length,to(OWNER).length],[1,0]);
@@ -160,6 +163,29 @@ test('reminders go to whoever set them: the member\'s own chat after core says y
       assert.match(String(to(OWNER)[0]!.text),/^\u{1f464} Set by ⁨“Mira”⁩.* in group /u,why);
       assert.equal((await rows(task.id))[0].deliver_chat,null,why);
     }
+    // When she cannot be reached as she sets it, the answer says it goes to the owner, and why.
+    const told=async(why:string)=>{
+      const task=await add({title:'Told '+why,scope:P1,group:GP1});
+      return ((await s.tasks.chatUpdate(await turn(GP1,MEMBER_GP),task.id,{expected_revision:task.revision,reminders:[soon(10)]})) as any).reminder_delivery;
+    };
+    await reset();await db.query('UPDATE members SET private_chat=false WHERE id=$1',[MEMBER_GP_ID]);
+    let note=await told('chat off');
+    assert.deepEqual([note.to,note.reason],['owner','private_chat_off']);
+    assert.match(note.note,/go to the owner instead, because the owner turned off their private chat with Nocheh\. Tell them\.$/);
+    // She has not opened a private chat with Nocheh: the owner, until she opens one.
+    await reset();await db.query('UPDATE chats SET account_id=NULL WHERE id=$1',[MEMBER_GP_CHAT]);
+    try {
+      note=await told('no chat');
+      assert.deepEqual([note.to,note.reason],['owner','no_private_chat']);
+      assert.match(note.note,/they have not opened a private chat with Nocheh yet\. If they open one before it is due, it goes there instead\./);
+    } finally {await db.query('UPDATE chats SET account_id=$2 WHERE id=$1',[MEMBER_GP_CHAT,MEMBER_GP_ACCOUNT]);}
+    // The owner's own reminder in a group, and a change with no reminders, say nothing about it.
+    await reset();
+    const quietly=await add({title:'Owner sets it',scope:P1,group:GP1});
+    const byOwner=await s.tasks.chatUpdate(await turn(GP1,OWNER),quietly.id,{expected_revision:quietly.revision,reminders:[soon(10)]}) as any;
+    assert.equal(byOwner.reminder_delivery,undefined);
+    const renamed=await s.tasks.chatUpdate(await turn(GP1,MEMBER_GP),quietly.id,{expected_revision:byOwner.revision,title:'Owner set it'}) as any;
+    assert.equal(renamed.reminder_delivery,undefined);
     await reset();
     const guest=await add({title:'Guest task',scope:P1,group:GP1});
     await db.query(`INSERT INTO owner_task_reminders(id,task_id,remind_at,set_by,set_by_account_id,set_by_name,set_in_chat_id,set_in_group_id)
@@ -312,6 +338,8 @@ test('reminders go to whoever set them: the member\'s own chat after core says y
     await fromApp(unconfirmed.id,{reminders:[soon(10)]},mira);
     await s.tasks.chatUpdate(await turn(GP1,MEMBER_GP),fromGroup.id,{expected_revision:fromGroup.revision,reminders:[soon(10)]});
     await db.query(old,[MEMBER_GP_ACCOUNT]);await due(unconfirmed.id);await due(fromGroup.id);
+    // Setting it in GP1 asked about her groups already; the pass comes later than MEMBER_APP_RECHECK_MINUTES, so it asks again.
+    forgetMemberAppRechecks();statusAsks.length=0;
     assert.equal(await s.tasks.remind(),2);
     assert.ok(statusAsks.length>0,'Telegram was asked');
     assert.deepEqual([to(MEMBER_GP_CHAT).length,to(OWNER).length],[0,1]);

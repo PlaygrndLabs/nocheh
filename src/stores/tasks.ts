@@ -22,7 +22,7 @@ import {memberReminderText,mergedReminder,nameKeys,reminderText,setByLine,unitCu
   type Writer} from '../task-reminder-text.js';
 import {MEMBER_RECHECK_HOURS,recheckMemberAppGroups} from './member-reads.js';
 import {reloadMembers} from './members.js';
-import {memberLane,skippedLine,skippedReference,type MemberSend,type ReminderSkip} from './task-reminder-delivery.js';
+import {deliveryNote,memberLane,recipientOf,skippedLine,skippedReference,type MemberSend,type ReminderSkip} from './task-reminder-delivery.js';
 import {currentChats} from './chats.js';
 import {peopleNames} from './people-names.js';
 import {accountPeopleNames} from './entities.js';
@@ -957,13 +957,13 @@ export class TaskRepository {
     const own=!!turn.group&&given.group===undefined&&(given.parent===undefined||given.parent===null||given.parent==='');
     const value={...given,...(project?{scope:project}:{}),...(own?{group:turn.group}:{})};
     const operation=digest('chat:'+source.reference.id+':'+canonical(value));
-    return this.marked(turn,await this.held(turn,'add',null,operation,value,await this.insert(operation,value,this.chatContext(turn))));
+    return this.marked(turn,await this.whereRemindersGo(turn,value,await this.held(turn,'add',null,operation,value,await this.insert(operation,value,this.chatContext(turn)))));
   }
   async chatUpdate(principal:Reader,id:string,input:unknown) {
     const turn=this.writable(await this.chatTurn(principal)),body=exact(input,['expected_revision',...editable,'archived','trashed']);
     if(turn.project&&body.scope!==undefined&&body.scope!==turn.project)throw new HttpError(403,'task_scope_denied');
     const operation=digest('chat:'+turn.source.reference.id+':'+id+':'+canonical(body));
-    return this.marked(turn,await this.held(turn,'update',id,operation,body,await this.change(operation,id,body,this.chatContext(turn))));
+    return this.marked(turn,await this.whereRemindersGo(turn,body,await this.held(turn,'update',id,operation,body,await this.change(operation,id,body,this.chatContext(turn)))));
   }
   async chatComment(principal:Reader,id:string,input:unknown) {
     const turn=this.writable(await this.chatTurn(principal)),body=exact(input,['text']);
@@ -1020,6 +1020,25 @@ export class TaskRepository {
       UNION SELECT DISTINCT task_id,'comments' FROM owner_task_comments WHERE task_id=ANY($1::text[]) AND author->>'kind'='member'`,[ids])).rows;
     for(const row of rows)found.set(row.task_id,(found.get(row.task_id)??new Set()).add(row.field));
     return found;
+  }
+  /**
+   * A task a person (not the owner) added or changed in a group with reminders of their own on it says where those go
+   * now (`reminder_delivery`, recipientOf as the reminder pass resolves it, Telegram asked again as there), so the agent
+   * mentions the owner only when they go to the owner. Anything this cannot tell adds nothing.
+   */
+  private async whereRemindersGo(turn:Turn,body:Record<string,unknown>,answer:any) {
+    if(turn.actor?.kind!=='member'||!turn.group||!Array.isArray(body.reminders)||!body.reminders.length)return answer;
+    if(!answer||typeof answer!=='object'||typeof answer.id!=='string'||!hex.test(answer.id)||typeof answer.title!=='string')return answer;
+    try {
+      const account=turn.account??null,task=(await this.control.query<{project:string|null;group:string|null}>(`SELECT t.project_id AS project,
+          t.group_id AS group FROM owner_tasks t WHERE t.id=$1 AND EXISTS (SELECT 1 FROM owner_task_reminders r WHERE r.task_id=t.id AND r.state='pending'
+          AND r.set_by='person' AND r.set_via='chat' AND r.set_by_account_id IS NOT DISTINCT FROM $2)`,[answer.id,account])).rows[0];
+      if(!task)return answer;
+      const chats=directory(),owner=chats.ownerChat(),call=this.delivery?.call;
+      const to=await recipientOf(this.control,{set_by:'person',account,via:'chat',project:task.project,group:task.group},{owner,directory:chats,
+        freshHours:MEMBER_RECHECK_HOURS,...(call?{recheck:async(member:string)=>{if((await recheckMemberAppGroups(this.control,call,member,{owner})).moved)await reloadMembers();}}:{})});
+      return {...answer,reminder_delivery:deliveryNote(to)};
+    }catch{return answer;}
   }
   /** An "Answer privately" answer and a member's private chat only read; they add, change and comment on none. */
   private writable(turn:Turn):Turn {
