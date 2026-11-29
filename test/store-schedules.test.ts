@@ -153,11 +153,12 @@ test('schedule definitions and fires are recoverable control operations with dur
     // A version from before grants has no body hash; its definition record gives it, so a press still works.
     await stores.control.query('UPDATE schedule_versions SET body_hash=NULL,set_by=NULL WHERE schedule_id=$1',[schedule]);
     await grant('resume','press-legacy');definition={...definition,enabled:true,execution_version:'v1-legacy'};await publish({grant:'press-legacy'});
-    // What it says changes only by asking: a new execution version revokes the admitted run.
+    // What it says changes only by asking: a new execution version revokes the admitted run, and only that run. It moves
+    // no guard epoch, so replies running in other chats meanwhile go on (ADR-0326).
     definition={...definition,prompt:'Owner revised prompt',enabled:true,execution_version:'v2'};
     await assert.rejects(publish(),{status:403,code:'schedule_definition_not_allowed'});
     await asked();
-    assert.equal((await row(committed.event_id)).state,'cancelled');assert.ok((await s.guards.state()).epoch>epoch);
+    assert.equal((await row(committed.event_id)).state,'cancelled');assert.equal((await s.guards.state()).epoch,epoch,'a schedule change keeps the epoch');
     await assert.rejects(s.schedules.capture(owner,{...first,id:'obsolete'}),{code:'schedule_definition_changed'});
     await clock();assert.equal((await s.schedules.capture(owner,await input('missed',{fire_reason:'missed',scheduled_for:due(4)}))).state,'cancelled');
     // Catch-up is off; a Run now needs its press's request id and grant, fires while paused and is the presser's.

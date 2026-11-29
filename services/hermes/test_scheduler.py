@@ -451,6 +451,30 @@ class SchedulerTests(unittest.TestCase):
         self.assertEqual((row['saved'],row['state'],row['next_run_at']),(False,'not_saved',None))
         self.calls.clear();self.scheduler.sync();self.assertEqual(self.calls,[])
 
+    def test_a_turn_change_saved_before_its_pass_changed_is_registered_by_the_loop(self):
+        """Live test 2026-11-29: Nocheh saved a pause, then the broker found the turn's pass stale as it relayed the answer
+        (409). The change is not lost: the loop posts the same body again, Nocheh answers it as a duplicate, and the
+        schedule shows as paused, not as not saved (ADR-0326)."""
+        from cron import jobs as native
+        from .native_cron import owner_schedules
+        home,job=self.asked();turn_capture(job['id'],home,home.name,'42',self.turn)
+        for code in ('audience_context_changed','runtime_turn_changed'):
+            with store(home):native.update_job(job['id'],{'enabled':not inspect(home)[0]['enabled'],'state':'paused'})
+            def stale(path,body,timeout=None):self.calls.append((path,body));raise refused(code,409)
+            self.calls.clear()
+            with self.assertRaises(HTTPError):turn_capture(job['id'],home,home.name,'42',stale)
+            stored=inspect(home)[0]
+            self.assertTrue(stored['nocheh_posting'],code);self.assertIsNone(stored['last_error'],code)
+            (_,sent),=self.calls;self.calls.clear()
+            self.scheduler.call=lambda route,body:(self.calls.append((route,body)),{'id':'s'*64,'event_id':'v'*64,'duplicate':True})[1]
+            self.scheduler.sync();self.scheduler.call=self.call
+            (route,body),=self.calls
+            self.assertEqual((route,body),('definition',{key:value for key,value in sent.items() if key!='notice'}))
+            stored=inspect(home)[0]
+            self.assertEqual((stored['nocheh_registered'],stored['nocheh_posting'],stored['last_error']),(True,None,None),code)
+            row,=owner_schedules(self.admin,{'operation':'list'},self.call)['schedules']
+            self.assertTrue(row['saved'],code);self.assertNotEqual(row['state'],'not_saved',code)
+
     def test_a_turn_change_during_a_fire_is_not_taken_as_the_schedulers_own(self):
         job=self.create();self.migrate();home=self.due(job);version=inspect(home)[0]['nocheh_definition_version']
         original=self.scheduler.call

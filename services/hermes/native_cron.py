@@ -91,13 +91,18 @@ def mark_saved(native,job,profile):
         'nocheh_posting':None,**({'last_error':None} if job.get('last_error')=='not_saved' else {})})
 
 
+# A turn's pass checked again as the broker relays Nocheh's answer: the answer is lost, and Nocheh may have saved the
+# change before it (ADR-0326), so the loop posts it again.
+CONTEXT_CHANGED=('guard_context_changed','guard_transition_pending','workflow_owner_changed','audience_context_changed','runtime_turn_changed')
+
+
 def transient(error):
     """Whether a post's outcome is unknown or may change on its own: no answer (a timeout or a lost connection), a server
-    error, or a guard or owner change."""
+    error, or a guard, turn or owner change."""
     from http.client import HTTPException
     status,code=refusal(error)
     if status is None:return isinstance(error,(OSError,HTTPException))
-    return status>=500 or status==429 or code in ('guard_context_changed','guard_transition_pending','workflow_owner_changed')
+    return status>=500 or status==429 or code in CONTEXT_CHANGED
 
 
 def not_saved(native,job):
