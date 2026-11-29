@@ -29,7 +29,7 @@ import {otherPrivate,readSet,readSetGroups} from '../spaces.js';
 import {memberChatClosed,memberReads,recheckMemberGroups} from './member-reads.js';
 import {reloadMembers} from './members.js';
 import {privateAnswerId,type PrivateAnswer,type PrivateAnswerOutcome,type PrivateAnswerRepository} from './private-answers.js';
-import {closedTurnStates as closed,currentTurn,dispatchPayload,joinedTurn,terminalTurnStates as terminal,turnFence,turnResultCodes as codes,type TurnInput as Input} from './telegram-turn.js';
+import {closedTurnStates as closed,currentTurn,dispatchPayload,terminalTurnStates as terminal,turnFence,turnResultCodes as codes,type TurnInput as Input} from './telegram-turn.js';
 import {forwardLine,forwardOrigin} from '../forwarded.js';
 import {ownerTimeZone} from './task-settings.js';
 import type {Tag,TagBy} from '../source-tags.js';
@@ -201,8 +201,7 @@ export class TelegramDispatchRepository {
     // one-time key closes, every copy at once (ADR-0305). A retry gets a key of its own.
     await closeSubject(this.control,'turn',row.event_id,result.state==='done'?'delivered':'not_delivered');
     if(row.input_reference&&['done','cancelled','suppressed'].includes(result.state))try {const input=await this.input(row.input_reference);
-      // A message that joined the running turn is answered by that turn's reply (ADR-0301).
-      if(result.state!=='done'&&!joinedTurn(result))await this.unanswered(input);
+      if(result.state!=='done')await this.unanswered(input);
       // A private answer that went out is recorded once, with the send of its /start; nothing else is suggested from it.
       else if(input.principal.answer!==undefined)await this.answers?.answered(input.principal.answer,String(input.body.source_key));
       // Never from a member's private chat or an ask about a member: nothing there is learned or suggested (step 4).
@@ -301,9 +300,8 @@ export class TelegramDispatchRepository {
     // A turn whose key was closed ends here, however it ended: it is not sent and not run again under a new key (ADR-0307).
     if(withdrawn==='one_time_key_closed'&&state!=='done')return await this.storeResult(row,{state:'cancelled'});
     if(state!=='done') {
-      // Without a current pass the bot cannot be asked; an unrenewed presence lapses on its own. A message that joined the
-      // running turn in its chat is answered by that turn's reply, so it gets 👍 too (ADR-0301).
-      if(credential)await finishPresence(this.call,replyTarget(input,attempt,credential),joinedTurn(receipt)?'answered':unansweredFinish(state));
+      // Without a current pass the bot cannot be asked; an unrenewed presence lapses on its own.
+      if(credential)await finishPresence(this.call,replyTarget(input,attempt,credential),unansweredFinish(state));
       // The agent never sends anything, so a turn it lost to a restart runs again under a new attempt.
       return await this.storeResult(row,state==='ambiguous'?{...receipt,state:'failed',error_code:'assistant_runtime_unavailable'}:receipt);
     }

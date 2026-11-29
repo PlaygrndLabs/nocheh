@@ -1,6 +1,5 @@
 """Common isolated Hermes turn bootstrap for Telegram and browser transports."""
 import asyncio
-import contextlib
 import fcntl
 import json
 import math
@@ -33,7 +32,7 @@ def scheduled_preferences(profile,body):
     return values
 
 
-async def run_process(root, scope, body, model, credentials, session_id, emit=None, cancelled=None, prepared_profile=None, progress=None, steering=None):
+async def run_process(root, scope, body, model, credentials, session_id, emit=None, cancelled=None, prepared_profile=None, progress=None):
     from .assistant_gateway import prepare_profile
     from .scopes import Scopes
     import base64
@@ -77,7 +76,7 @@ async def run_process(root, scope, body, model, credentials, session_id, emit=No
                     await asyncio.to_thread(report_conversation_reads, body['archive_credential'], reads)
             result=None;read_back={};memory=[]
             try:
-                result=await _run_process(profile, scope, body, model, credentials, session_id, emit, cancelled, progress, watch and watch['sources'], read_back, steering, memory=memory)
+                result=await _run_process(profile, scope, body, model, credentials, session_id, emit, cancelled, progress, watch and watch['sources'], read_back, memory=memory)
                 return result
             finally:
                 # Also after a cancelled or failed turn: its notes may have changed before it stopped. They rest on the
@@ -266,8 +265,7 @@ def local_time(body):
 
 
 def message_text(body, scope, answer=None):
-    """The turn's message as the model reads it, with Nocheh's own lines around it, and the text its memory query uses.
-    A message that joins a running turn (steering.py) reaches the agent the same way."""
+    """The turn's message as the model reads it, with Nocheh's own lines around it, and the text its memory query uses."""
     text = body.get('text') or ''
     if body.get('transcripts'):
         text += '\n\n[Derived voice transcript; original audio is separately archived]\n' + '\n'.join(body['transcripts'])
@@ -324,7 +322,7 @@ def message_text(body, scope, answer=None):
     return text, memory_query
 
 
-async def _run_process(profile, scope, body, model, credentials, session_id, emit, cancelled, progress=None, note_sources=None, read_back=None, steering=None, memory=None):
+async def _run_process(profile, scope, body, model, credentials, session_id, emit, cancelled, progress=None, note_sources=None, read_back=None, memory=None):
     if cancelled and cancelled.is_set(): return {'state':'cancelled','text':'','session_id':session_id}
     # A background job run lasts until its job's hard deadline: its box commands end then, and the process a minute
     # later if nothing stopped it before. Every other turn has the usual reply time.
@@ -357,9 +355,6 @@ async def _run_process(profile, scope, body, model, credentials, session_id, emi
                'note_sources':note_sources or {}}
     if body.get('channel')=='scheduler':
         request['preferences']=scheduled_preferences(profile,body)
-    if steering is not None:
-        # Later messages in this chat may join the turn while it runs (steering.py): its stdin stays open for them.
-        request['steer']=True
     if background:
         # A job run: its iteration backstop, its time budget and what its cost notice needs come from the job,
         # and it reports its progress while it works. A box run's tools run in the job's sealed box, a machine run's
@@ -402,11 +397,7 @@ async def _run_process(profile, scope, body, model, credentials, session_id, emi
             await asyncio.sleep(.1)
     watcher = asyncio.create_task(stop_when_cancelled())
     async def collect():
-        if steering is None:
-            process.stdin.write(canonical(request));await process.stdin.drain();process.stdin.close()
-        else:
-            process.stdin.write(canonical(request)+b'\n');await process.stdin.drain()
-            steering.attach(process.stdin.write)
+        process.stdin.write(canonical(request));await process.stdin.drain();process.stdin.close()
         result = None;size = 0
         async for line in process.stdout:
             size += len(line)
@@ -464,9 +455,6 @@ async def _run_process(profile, scope, body, model, credentials, session_id, emi
         raise
     finally:
         watcher.cancel()
-        if steering is not None:
-            steering.write=None
-            with contextlib.suppress(Exception): process.stdin.close()
         if process.returncode is None: process.kill();await process.wait()
         try: await watcher
         except asyncio.CancelledError: pass

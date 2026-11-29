@@ -19,7 +19,7 @@ Nocheh is in development mode and not yet released. Everything below is built an
   durable workflows; data tools reach the agent over Nocheh's MCP server.
 - Chats: groups reply only when addressed and capture every message and file from everyone
   ([ADR-0264](docs/adr/0264-groups-are-read-whole-from-everyone.md)); held messages are all answered; reactions show progress. A message
-  sent while the agent works joins its running turn ([ADR-0301](docs/adr/0301-a-message-joins-the-running-turn-in-its-chat.md)). A message Telegram says is gone when Nocheh
+  sent while the agent works waits and gets its own reply ([ADR-0321](docs/adr/0321-a-message-waits-for-the-running-turn.md)). A message Telegram says is gone when Nocheh
   replies, reacts or edits is hidden with Nocheh's reply, with Undo ([ADR-0319](docs/adr/0319-hide-a-message-telegram-says-is-gone.md)).
 - Members: owner-added members use their joined groups and their own private chat; in a group
   Nocheh answers from that group only; the mini app is English only (members steps 1 to 5,
@@ -104,8 +104,8 @@ Checks and follow-ups:
   one live check on the owner's install with the setting on: a typed command runs, and the same command after a
   forward in that day's conversation shows its card with the reason line.
 - Development startup order: a full tester run of `project_groups_stay_apart` alone.
-- Talk while it works ([ADR-0301](docs/adr/0301-a-message-joins-the-running-turn-in-its-chat.md)): the tester covers it
-  (`message_joins_running_turn`); left is one check with the real model, two messages in a row while the agent uses a tool.
+- A message waits for the running turn ([ADR-0321](docs/adr/0321-a-message-waits-for-the-running-turn.md)): the tester
+  covers it (`message_waits_for_running_turn`); left is one live check, two messages in a row while the agent works.
 - A project's tasks are one list ([ADR-0276](docs/adr/0276-a-projects-tasks-are-one-list.md)): a full tester run of
   `project_groups_stay_apart`, `member_private_chat_reads_joined_groups`, `member_app_tasks`,
   `member_app_drops_a_left_group` and `member_app_never_leaks`.
