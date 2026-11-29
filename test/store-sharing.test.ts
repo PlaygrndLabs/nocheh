@@ -1,4 +1,4 @@
-import {test} from 'node:test';
+import {mock,test} from 'node:test';
 import type {AssistantPolicy} from '../src/assistant-policy.js';
 import assert from 'node:assert/strict';
 import type {IncomingMessage} from 'node:http';
@@ -99,10 +99,13 @@ test('sharing publishes exact prepared text with private provenance, revocation 
 
     const filteredRule=await request('/v1/sharing/rules',{name:key+':filter',sources:[origin],destination:group,enabled:true,mode:'filtered',instructions:'Share only project knowledge',expected_revision:0,operation_id:key+':filter-rule'});
     actor=await principal(group,destination.id);
+    // The filter's durable result is keyed by a 10-minute time bucket. Hold the clock still so both questions fall in one bucket.
+    const now=Date.now(),clock=mock.method(Date,'now',()=>now);
     const filtered=await services.shared.context(actor,'copperbridge');assert.equal(filtered.filter_status,'passed');assert.equal(calls,1);
     assert.equal(filterQueries.at(-1),'copperbridge','a group question reaches the filter as its search words');
     const item=filtered.sources.find(s=>s.kind==='privacy_filtered_inference')!;assert.ok(item);assert.ok(!JSON.stringify(item).includes(original.id));
     assert.equal((await services.shared.context(actor,'copperbridge')).filter_status,'passed');assert.equal(calls,1,'same durable result reused');
+    clock.mock.restore();
     assert.equal((await services.shared.read(actor,item.id)).text,'copperbridge Planning summary');
     await stores.control.query('UPDATE sharing_releases SET expires_at=now()-interval \'1 second\' WHERE id=$1',[item.id]);
     await assert.rejects(services.shared.read(actor,item.id),{code:'shared_source_not_found'});
@@ -184,7 +187,7 @@ test('sharing publishes exact prepared text with private provenance, revocation 
     } finally {services.sharing.covers=covers;}
     await assert.rejects(services.shared.read(await principal(group,destination.id),olderRelease.id),{code:'sharing_source_not_selected'});
     assert.ok(!(await services.shared.context(await principal(group,destination.id),'')).sources.some(item=>item.id===olderRelease.id));
-  } finally {restore();await stores.close();await rm(root,{recursive:true,force:true});}
+  } finally {mock.restoreAll();restore();await stores.close();await rm(root,{recursive:true,force:true});}
 });
 
 for(const family of families)test(`a group answer uses only that group: groups in one project share nothing, and only the owner's own rule lets another group in (${family.name})`,
