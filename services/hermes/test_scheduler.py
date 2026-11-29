@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 from .native_admin import Administration
-from .native_cron import manage,inspect,store,turn_capture
+from .native_cron import manage,inspect,store,turn_capture,revision as native_revision
 from .scheduler import Scheduler,now
 from .scopes import Scopes
 from .key_fixture import keyed
@@ -122,7 +122,32 @@ class SchedulerTests(unittest.TestCase):
         self.assertEqual(self.request('/api/cron/jobs/'+job['id'],'DELETE',{'request_id':'delete-one'}),{'ok':True})
         self.assertEqual(self.calls[-1][1]['grant'],'delete-one','the removal carries the request id of Nocheh\'s grant')
         self.assertEqual(self.request(),[])
-        self.assertEqual(inspect(home)[0]['state'],'completed')
+        # Nocheh recorded the removal, so the job leaves Hermes's store: the agent's own list no longer shows it.
+        self.assertEqual(inspect(home),[])
+        with store(home):self.assertEqual(native.list_jobs(include_disabled=True),[])
+
+    def test_a_deleted_schedule_leaves_the_agents_own_list(self):
+        # Deleted with a press: Hermes's own schedule tool, as the agent calls it in a reply, no longer lists it as paused.
+        from cron import jobs as native
+        from .native_cron import owner_schedules
+        home,job=self.asked();turn_capture(job['id'],home,home.name,'42',self.turn)
+        _,kept=self.asked(name='Kept');turn_capture(kept['id'],home,home.name,'42',self.turn)
+        self.assertEqual(owner_schedules(self.admin,{'operation':'delete','profile':home.name,'job_id':job['id'],'request_id':'press-delete'},self.call),{'ok':True})
+        self.assertEqual(self.calls[-1][1]['definition']['removed'],True,'Nocheh records the removal first')
+        with store(home):self.assertEqual([row['id'] for row in native.list_jobs(include_disabled=True)],[kept['id']])
+        self.assertEqual(self.scheduler.advance({'logical_profile':home.name,'job_id':job['id'],'cursor':'x'*64,'owner_epoch':2})['state'],'skipped',
+                         'its workflow ends, as one removed in a reply does')
+
+    def test_a_removed_job_left_in_the_store_is_dropped_by_the_loop(self):
+        # A schedule deleted before removals left the store stays there, removed and paused: the loop drops it, with no
+        # call to Nocheh, which already holds its removal.
+        from cron import jobs as native
+        home,job=self.asked();turn_capture(job['id'],home,home.name,'42',self.turn)
+        with store(home):
+            stored=native.update_job(job['id'],{'enabled':False,'state':'paused','nocheh_removed':True})
+            native.update_job(job['id'],{'nocheh_synced_revision':native_revision(stored,home.name),'nocheh_workflow_synced':True})
+        self.calls.clear();self.scheduler.sync()
+        self.assertEqual((self.calls,inspect(home)),([],[]))
 
     def test_native_cron_only_reads_and_a_refused_capture_stays_inert(self):
         self.assertEqual(self.request(),[]);self.assertFalse(list(self.root.rglob('jobs.json')))
@@ -227,7 +252,7 @@ class SchedulerTests(unittest.TestCase):
         from .native_cron import profiles
         _,home,_=next(profiles(self.admin))
         with store(home):
-            job=native.create_job(prompt='Brief me',schedule='0 8 * * *',name='Morning brief',deliver='telegram',timezone='Asia/Tokyo',**fields)
+            job=native.create_job(**{'prompt':'Brief me','schedule':'0 8 * * *','name':'Morning brief','deliver':'telegram','timezone':'Asia/Tokyo',**fields})
         return home,job
 
     def test_a_schedule_set_by_asking_is_recorded_by_its_turn_and_the_loop_posts_only_checkpoints(self):
@@ -360,6 +385,20 @@ class SchedulerTests(unittest.TestCase):
         self.assertIsNone(stored['nocheh_posting'])
         self.calls.clear();self.scheduler.sync();self.assertEqual(self.calls,[],'answered: not posted again')
 
+    def test_a_lost_removal_leaves_the_store_once_nocheh_answers(self):
+        from .native_cron import owner_schedules
+        home,job=self.asked();turn_capture(job['id'],home,home.name,'42',self.turn)
+        def lost(route,body):
+            if route=='definition':raise TimeoutError('timed out')
+            return self.call(route,body)
+        with self.assertRaises(TimeoutError):
+            owner_schedules(self.admin,{'operation':'delete','profile':home.name,'job_id':job['id'],'request_id':'press-delete'},lost)
+        self.assertTrue(inspect(home)[0]['nocheh_posting'],'kept while its removal is posted again')
+        # The loop posts it again and Nocheh answers; the next pass drops it.
+        self.calls.clear();self.scheduler.sync()
+        self.assertEqual([(route,body['grant']) for route,body in self.calls],[('definition','press-delete')])
+        self.scheduler.sync();self.assertEqual(inspect(home),[])
+
     def test_a_lost_removal_nocheh_refuses_for_good_shows_again_so_it_can_be_deleted(self):
         from .native_cron import owner_schedules
         home,job=self.asked();turn_capture(job['id'],home,home.name,'42',self.turn)
@@ -372,7 +411,7 @@ class SchedulerTests(unittest.TestCase):
         self.assertEqual(self.scheduler.advance(self.workflow({'hermes_home':str(home),'id':job['id']}))['state'],'completed','a removed job ends its workflow')
         # Refused while the first post may still be committing: posted again on a later pass.
         self.scheduler.call=lambda route,body:(_ for _ in ()).throw(refused('schedule_definition_not_allowed'))
-        self.scheduler.sync();self.assertTrue(inspect(home)[0]['nocheh_posting'])
+        self.scheduler.sync();self.assertTrue(inspect(home)[0]['nocheh_posting'],'a removal still being posted stays in the store')
         # Once that window has passed, the refusal is final: the job shows again, not running, and says why.
         from cron import jobs as native
         with store(home):

@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime,timezone,timedelta
 from pathlib import Path
 from services.durable import canonical,digest
-from .native_cron import archive,store,inspect,profiles,definition,revision,workflow_cursor,sync_job,refusal,mark_saved,not_saved,transient
+from .native_cron import archive,store,inspect,profiles,definition,revision,workflow_cursor,sync_job,refusal,mark_saved,not_saved,transient,drop_removed
 from .native_memory import save_receipt
 
 
@@ -199,10 +199,12 @@ class Scheduler:
     def sync_one(self,native,job,home,bound):
         """Checkpoints only (ADR-0290): a job Nocheh registered and nobody changed since. A new or changed job is
         recorded by the turn that set it (schedule_gate) or an owner or member press; until then it is inert, but for one
-        whose answer was lost (resume)."""
+        whose answer was lost (resume). A removal Nocheh recorded leaves the store (drop_removed), also one left there
+        before removals did."""
         if not job.get('nocheh_registered'):
             if job.get('nocheh_posting'):self.resume(native,job,home)
             return
+        if drop_removed(native,job):return
         current=revision(job,home.name)
         if not job.get('nocheh_synced_revision'):job=native.update_job(job['id'],{'nocheh_synced_revision':current})
         elif job['nocheh_synced_revision']!=current:

@@ -249,9 +249,9 @@ def manage(admin,path,method,query,body,headers,call=None):
             # Hermes keeps a finished job terminal; only a live job is paused on removal.
             if job.get('state') not in ('completed','error'):removal['state']='paused'
             recorded=job.get('nocheh_registered') or job.get('nocheh_synced_revision')
-            job=native.update_job(job_id,removal)
             # One Nocheh never recorded (set in a turn it refused) has nothing there to remove; it is gone here.
-            if not recorded:return {'ok':True}
+            if not recorded:native.remove_job(job_id);return {'ok':True}
+            job=native.update_job(job_id,removal)
         if not job.get('nocheh_registered'):
             # A refused or failed archive write leaves the native definition intact but inert: the scheduler never
             # executes a definition Nocheh did not capture.
@@ -264,7 +264,18 @@ def manage(admin,path,method,query,body,headers,call=None):
             not_saved(native,next((stored for stored in inspect(home) if stored['id']==job_id),job))
             if refusal(error)[0]==403:raise ValueError('cron_change_refused') from None
             raise
-        return {'ok':True} if method=='DELETE' else annotate(job,home,name,bound)
+        if method=='DELETE':
+            # Nocheh recorded the removal: the job leaves Hermes's store too, so the agent's own schedule list no longer
+            # shows it (as paused) and its name is free again.
+            drop_removed(native,job);return {'ok':True}
+        return annotate(job,home,name,bound)
+
+
+def drop_removed(native,job):
+    """A removed job leaves Hermes's store once Nocheh holds its removal, as a removal in a turn does. One whose removal
+    is still being posted again (a lost answer) stays until Nocheh answers. Returns whether it left."""
+    if not job.get('nocheh_removed') or job.get('nocheh_posting'):return False
+    return bool(native.remove_job(job['id']))
 
 
 SCHEDULE_ACTIONS={'pause':('POST','/pause'),'resume':('POST','/resume'),'run':('POST','/trigger'),'delete':('DELETE','')}
