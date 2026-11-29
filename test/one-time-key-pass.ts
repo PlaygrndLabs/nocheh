@@ -12,12 +12,12 @@ export const passKind=(policy:Partial<Policy>):KeyKind=>policy.kind??(policy.pur
   policy.memberRead!==undefined?'member_ask':'turn');
 /**
  * A signed pass that is a one-time key: turnToken with key claims. Unless the policy names them, its person is the member
- * or lane it names, else the owner, and its kind follows its purpose (passKind). Without a row (openKey) storage and the
+ * it names, else the owner, and its kind follows its purpose (passKind). Without a row (openKey) storage and the
  * broker refuse it as an unknown key.
  */
 export function keyPass(secret:string,scope:string|null,expires:number,event=syntheticEvent,policy:Partial<Policy>={}):string {
   const {person,kind:_kind,...rest}=policy;
-  return turnToken(secret,scope,expires,event,{...keyClaims(person??policy.member??policy.lane??'owner',passKind(policy)),...rest} as Policy);
+  return turnToken(secret,scope,expires,event,{...keyClaims(person??policy.member??'owner',passKind(policy)),...rest} as Policy);
 }
 /** The claims a pass carries, as Hermes reads them. */
 export function passClaims(pass:string):Record<string,any> {return JSON.parse(Buffer.from(pass.split('.')[1]!,'base64url').toString());}

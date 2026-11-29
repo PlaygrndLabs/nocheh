@@ -47,8 +47,8 @@ DROP = object()
 
 def keyed(claims):
     """A pass's claims with the one-time key Nocheh signs for them (ADR-0305), unless the test set them: its own id, the
-    person (the member, the lane's member, else the owner), a reply's kind and the agent. A claim set to DROP is left out."""
-    person = claims.get('member') or claims.get('lane') or 'owner'
+    person (the member, else the owner), a reply's kind and the agent. A claim set to DROP is left out."""
+    person = claims.get('member') or 'owner'
     value = {'jti': 'e' * 32, 'person': person, 'key_kind': 'member_ask' if claims.get('member_read') is not None else 'turn', 'agent': 'hermes', **claims}
     return {key: item for key, item in value.items() if item is not DROP}
 
@@ -279,11 +279,6 @@ class ServiceTests(unittest.TestCase):
                 self.service.reply({**body, 'archive_credential': value})
             with self.subTest(why, route='presence'), self.assertRaises(ValueError):
                 self.service.presence({**body, 'archive_credential': value})
-        # A lane's pass is that member's.
-        group = self.turn(13, GROUP, text='x')
-        with self.assertRaises(ValueError):
-            self.service.reply({**group, 'archive_credential': credential(group['event_id'], GROUP, GROUP, lane=MEMBER, person='owner', app=binding(GROUP))})
-        self.assertEqual(self.sent(), [])
         # A follow-up's key sends its reply too.
         self.assertEqual(self.service.reply({**body, 'archive_credential': mine(key_kind='follow_up')})['state'], 'done')
 
@@ -362,10 +357,10 @@ class ServiceTests(unittest.TestCase):
                                                       members=[MEMBER_CHAT, (MEMBER_NEW, MEMBER_NEW_TG)])
 
     def member_turn(self, number, chat=MEMBER_CHAT, space=None, **claims):
-        """A member's turn in their own private chat, with a member pass bound to it (and the member's lane)."""
+        """A member's turn in their own private chat, with a member pass bound to it."""
         body = self.turn(number, chat, text='Hi')
         space = space or chat
-        claims = {'member': MEMBER, 'lane': MEMBER, **claims}
+        claims = {'member': MEMBER, **claims}
         return {**body, 'archive_credential': credential(body['event_id'], space, space, app=binding(chat),
                                                          **{key: value for key, value in claims.items() if value is not None})}
 
@@ -376,10 +371,10 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(self.service.reply(self.member_turn(31, MEMBER_NEW_TG, MEMBER_NEW))['state'], 'done')
         event = digest(f'telegram:{BOT_ID}:update:32')
         refused = {
-            'a plain pass for the member chat': self.member_turn(32, member=None, lane=None),
+            'a plain pass for the member chat': self.member_turn(32, member=None),
             'a member pass as the owner': {**self.member_turn(32), 'archive_credential': credential(event, None, MEMBER_CHAT, member=MEMBER, app=binding(MEMBER_CHAT))},
-            'another member\'s lane': self.member_turn(32, lane='e' * 64),
-            'a malformed member': self.member_turn(32, member='D' * 64, lane=None),
+            'another member\'s key': self.member_turn(32, person='e' * 64),
+            'a malformed member': self.member_turn(32, member='D' * 64),
             'a member and an answer': self.member_turn(32, answer='a' * 32),
             'a member and an ask about a member': self.member_turn(32, member_read='a' * 32),
             'reads carried in the pass': self.member_turn(32, reads=[GROUP]),
@@ -483,18 +478,6 @@ class ServiceTests(unittest.TestCase):
             with self.assertRaises(ValueError): self.service.notice({**reminder, 'id': 'c' * 64})
             self.assertEqual(len(asked), 1)
         self.assertEqual([str(row['chat_id']) for row in self.sent()], [MEMBER_CHAT])
-
-    def test_a_lane_rides_only_on_a_group_pass_or_its_members_own_pass(self):
-        self.member_policy()
-        group = self.turn(33, GROUP, text='x')
-        self.assertEqual(self.service.reply({**group, 'archive_credential': credential(group['event_id'], GROUP, GROUP, lane=MEMBER, app=binding(GROUP))})['state'], 'done')
-        owner = self.turn(34, text='x')
-        for why, extra in {'on the owner\'s pass': {'lane': MEMBER}, 'malformed': {'lane': 'x'}}.items():
-            with self.subTest(why), self.assertRaises(ValueError):
-                self.service.reply({**owner, 'archive_credential': credential(owner['event_id'], None, OWNER, app=binding(OWNER), **extra)})
-        with self.assertRaises(ValueError):
-            self.service.reply({**owner, 'archive_credential': credential(owner['event_id'], OWNER, OWNER, answer='a' * 32, lane=MEMBER, app=binding(OWNER))})
-        self.assertEqual(len(self.sent()), 1)
 
     def test_an_ask_about_a_member_is_answered_only_in_the_owners_chat_under_its_own_class(self):
         from services.telegram import gateway

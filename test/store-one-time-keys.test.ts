@@ -98,14 +98,12 @@ test('a one-time key is minted with its row, reused for the same reply, checked 
     const fresh=digest(key+':fresh');
     await assert.rejects(audience.turn(token,owner,fresh,later(),{kind:'turn',subject:fresh,attempt:1,person:null}),{status:409,code:'one_time_key_person_required'});
     await assert.rejects(audience.turn(token,owner,fresh,later(),{kind:'turn',subject:fresh,attempt:1,person:'a'.repeat(64)}),{status:409,code:'one_time_key_person_mismatch'});
-    await assert.rejects(audience.turn(token,{scope:'-42',space:'-42',lane:'b'.repeat(64)},fresh,later(),{kind:'turn',subject:fresh,attempt:1,person:'owner'}),
-      {status:409,code:'one_time_key_person_mismatch'},'a lane is its member\'s');
     await assert.rejects(audience.turn(token,owner,fresh,later(),{kind:'turn',subject:fresh,attempt:1,person:'owner',agent:'other-agent'}),{status:409,code:'one_time_key_agent_changed'});
     await assert.rejects(audience.turn(token,{...owner,purpose:'filter'},fresh,later(),{kind:'turn',subject:fresh,attempt:1,person:'owner'}),{status:409,code:'one_time_key_kind_mismatch'});
     assert.equal((await stores.control.query('SELECT count(*)::int AS n FROM one_time_keys WHERE subject=$1',[fresh])).rows[0].n,0,'nothing refused leaves a row');
     // A member's group turn is that member's.
-    const member='b'.repeat(64),grouped=passClaims(await audience.turn(token,{scope:'-42',space:'-42',lane:member},fresh,later(),{kind:'turn',subject:fresh,attempt:1,person:member}));
-    assert.deepEqual([grouped.person,grouped.lane],[member,member]);
+    const member='b'.repeat(64),grouped=passClaims(await audience.turn(token,{scope:'-42',space:'-42'},fresh,later(),{kind:'turn',subject:fresh,attempt:1,person:member}));
+    assert.equal(grouped.person,member);
     // A key minted for one person is not opened for another.
     await assert.rejects(audience.turn(token,{scope:'-42',space:'-42'},fresh,later(),{kind:'turn',subject:fresh,attempt:1,person:'owner'}),{status:409,code:'one_time_key_conflict'});
 

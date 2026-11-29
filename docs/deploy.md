@@ -133,7 +133,7 @@ said there.
 1. Rebuild and run every image from the same revision with `./bin/nocheh up` or
    `update`; `deploy local` alone replaces only `nocheh-app`. `nocheh-app`, the
    security broker, `nocheh-telegram` and Hermes all check the new pass claims
-   (`member`, `member_read`, `lane`), the bot answers the new
+   (`member`, `member_read`), the bot answers the new
    `telegram.member_status` op and accepts the `member_read` send class, so they
    must all run this revision.
 2. Start the app first. Its start adds `members.private_chat` (on), the

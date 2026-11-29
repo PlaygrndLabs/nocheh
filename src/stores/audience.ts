@@ -42,14 +42,12 @@ export class AudienceRepository {
    * - `member`: a member in their own private chat, with its reads and memberChat bound to that very chat;
    * - `memberRead` (the claim member_read): the owner's ask about a member, in the owner's private chat, with the asked
    *   member's chat bound and no group to read.
-   * A private chat that is not the owner's gets a pass only as its own member's. `lane` (a member id) is signed on a
-   * member's private pass (their own id) and on a group pass a member's message started; never on the owner's, an
-   * answer's or an ask's, and a lane that fits none of these is left out, as it grants nothing.
+   * A private chat that is not the owner's gets a pass only as its own member's.
    * Every pass is a one-time key (ADR-0305): it names `key.person`, who must fit the pass (a member's own chat is that
-   * member's, a lane its member's, the owner's chat, an answer, an ask, a review and a filter the owner's), and the agent
+   * member's, the owner's chat, an answer, an ask, a review and a filter the owner's), and the agent
    * plugged in now; its row is written before it is signed. No person, no pass (409 one_time_key_person_required).
    */
-  async turn(secret:string,principal:Pick<Reader,'scope'|'space'|'purpose'|'logical_profile'|'answer'|'reads'|'member'|'memberRead'|'memberChat'>&{lane?:string},
+  async turn(secret:string,principal:Pick<Reader,'scope'|'space'|'purpose'|'logical_profile'|'answer'|'reads'|'member'|'memberRead'|'memberChat'>,
     eventId:string,expires:number,key:KeyRequest,own?:GuardBinding):Promise<string> {
     if(!principal.space)throw new HttpError(400,'conversation_required');
     const bound=boundReader(principal);
@@ -68,13 +66,11 @@ export class AudienceRepository {
       throw new HttpError(409,memberChatClosed);
     // Nobody else's pass is ever for a private chat that is not the owner's (fail closed, step 4).
     if(member===undefined&&(otherPrivate(principal.scope)||otherPrivate(principal.space)))throw new HttpError(409,memberChatClosed);
-    const lane=principal.lane!==undefined&&memberClaimId.test(principal.lane)&&(member!==undefined?principal.lane===member:
-      bound===null&&principal.scope!==null&&chats().groupOf(principal.scope)!==null)?principal.lane:undefined;
     // Whose key it is (ADR-0305): somebody it can be named for, who fits the pass, for the agent plugged in now.
     const person=key.person;
     if(person===null)throw new HttpError(409,'one_time_key_person_required');
     const owners=principal.scope===null||bound==='answer'||bound==='memberRead'||principal.purpose==='memory-review'||principal.purpose==='filter';
-    if(member!==undefined&&person!==member||lane!==undefined&&person!==lane||owners&&person!=='owner'||
+    if(member!==undefined&&person!==member||owners&&person!=='owner'||
       person!=='owner'&&!memberClaimId.test(person))throw new HttpError(409,'one_time_key_person_mismatch');
     if((principal.purpose==='memory-review')!==(key.kind==='review')||(principal.purpose==='filter')!==(key.kind==='filter')||
       (memberRead!==undefined)!==(key.kind==='member_ask')||(key.kind==='scheduled'||key.kind==='background')&&!principal.logical_profile)
@@ -96,7 +92,7 @@ export class AudienceRepository {
     return turnToken(secret,principal.scope,expires,eventId,{space:principal.space,revision:binding.epoch,
       guard_epoch:binding.epoch,generation:binding.generation,...(principal.purpose?{purpose:principal.purpose}:{}),...(principal.logical_profile?{logical_profile:principal.logical_profile}:{}),
       ...(project?.state==='active'?{project:project.id}:{}),...(answer!==undefined?{answer}:{}),...(member!==undefined?{member}:{}),
-      ...(memberRead!==undefined?{memberRead}:{}),...(lane!==undefined?{lane}:{}),...(app?{app}:{}),
+      ...(memberRead!==undefined?{memberRead}:{}),...(app?{app}:{}),
       agent:activeAgent,person,jti,kind:key.kind});
   }
 }

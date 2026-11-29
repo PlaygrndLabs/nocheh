@@ -55,7 +55,7 @@ def served():
 
 
 def member_claims(chat=MEMBER_CHAT, member=MEMBER, **extra):
-    claims = {'scope': chat, 'space': chat, 'app': {'app': 'telegram', 'chat': chat, 'topic': None}, 'member': member, 'lane': member,
+    claims = {'scope': chat, 'space': chat, 'app': {'app': 'telegram', 'chat': chat, 'topic': None}, 'member': member,
               'event_id': 'a' * 64, 'expires': time.time() * 1000 + 600000, 'audience': 'nocheh-assistant',
               'generation': GENERATION, 'guard_epoch': 5, 'revision': 1, **extra}
     return {key: value for key, value in claims.items() if value is not None}
@@ -105,8 +105,8 @@ class MemberScopeTests(unittest.TestCase):
         event = 'a' * 64
         self.assertEqual(check_claims(signed(member_claims()), scope, event)['member'], MEMBER)
         self.assertEqual(scope.member, MEMBER, 'the revision keeps the member')
-        refused = {'another member': member_claims(member=OTHER, lane=OTHER), 'another lane': member_claims(lane=OTHER),
-                   'a malformed member': member_claims(member='D' * 64, lane=None), 'no member': member_claims(member=None, lane=None),
+        refused = {'another member': member_claims(member=OTHER),
+                   'a malformed member': member_claims(member='D' * 64), 'no member': member_claims(member=None),
                    'an answer too': member_claims(answer='a' * 32), 'an ask about a member': member_claims(member_read='a' * 32),
                    'reads': member_claims(reads=['-20']), 'a member chat': member_claims(memberChat=MEMBER_CHAT),
                    'as the owner': member_claims(scope=None)}
@@ -117,15 +117,11 @@ class MemberScopeTests(unittest.TestCase):
         group = Scope('-20', '4567', False, Scopes.profile('-20'), '-20')
         for other in (owner, group, replace(scope, member='')):
             with self.subTest(scope=other), self.assertRaises(ValueError):check_claims(signed(member_claims()), other, event)
-        # A lane only orders a group's turns or its own member's; the owner's own pass and an answer's carry none.
-        group_claims = {**member_claims('-20', member=None), 'lane': MEMBER}
-        self.assertEqual(check_claims(signed(group_claims), group, event)['lane'], MEMBER)
-        with self.assertRaises(ValueError):check_claims(signed({**group_claims, 'lane': 'x'}), group, event)
+        # A member's group pass names no member and is that member's key; the owner's own pass is the owner's.
+        group_claims = member_claims('-20', member=None)
+        self.assertEqual(check_claims(signed({**group_claims, 'person': MEMBER}), group, event)['scope'], '-20')
         owner_claims = {**member_claims(OWNER, member=None), 'scope': None}
         check_claims(signed(owner_claims), owner, event)
-        with self.assertRaises(ValueError):check_claims(signed({**owner_claims, 'lane': MEMBER}), owner, event)
-        answer_claims = {**member_claims(OWNER, member=None), 'answer': 'a' * 32}
-        with self.assertRaises(ValueError):check_claims(signed({**answer_claims, 'lane': MEMBER}), owner, event)
 
     def test_the_served_list_takes_the_mark_only_on_a_members_own_private_chat(self):
         row = lambda **change: {'id': MEMBER_CHAT, 'app': 'telegram', 'kind': 'private', 'parent_id': None, 'topic_key': None, 'state': 'off',
@@ -248,52 +244,11 @@ def turn_body(number, chat, claims):
             'archive_credential': signed({'scope': chat, 'event_id': event, 'expires': time.time() * 1000 + 600000, 'audience': 'nocheh-assistant', **claims})}
 
 
-class MemberLaneTests(unittest.TestCase):
+class MemberQueueTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory();self.addCleanup(folder.cleanup);self.root = Path(folder.name)
         environment = patch.dict(os.environ, {'AGENT_KEY': SECRET, 'HERMES_HOME': os.environ.get('HERMES_HOME') or str(self.root / 'home')})
         environment.start();self.addCleanup(environment.stop)
-
-    def test_a_members_turns_run_one_at_a_time_across_their_chats_and_others_do_not_wait(self):
-        gates, started = {}, []
-        async def turn(root, scope, body, model, credentials, cancelled=None):
-            text = body['text'];started.append(text)
-            while not gates.setdefault(text, threading.Event()).is_set():await asyncio.sleep(.005)
-            return {'state': 'done', 'text': 'Reply to ' + text, 'session_id': 'nocheh-' + text}
-        def resolve(body, claims):
-            chat = body['scope']
-            return Scope(chat, '4567', claims.get('scope') is None, Scopes.profile(chat), chat, member=claims.get('member') or '')
-        agent = AgentTurns(self.root, self.root / 'spool', SimpleNamespace(enabled=True, resolve=resolve), 'synthetic-model', lambda: 'credentials', turn=turn, capacity=3)
-        agent.open();self.addCleanup(agent.stop)
-        def wait(body):
-            for _ in range(1000):
-                state = agent.resume({'channel': 'telegram', 'event_id': body['event_id'], 'attempt': 1, 'observe_only': True})
-                if state['state'] in CLOSED:return state
-                time.sleep(.01)
-            self.fail('turn did not close')
-        def until(condition):
-            for _ in range(1000):
-                if condition():return
-                time.sleep(.005)
-            self.fail('condition not reached')
-        # The member's group turn runs; their private turn waits for it, though its chat and a slot are free.
-        group = turn_body(1, '-20', {'lane': MEMBER})
-        private = turn_body(2, MEMBER_CHAT, {'member': MEMBER, 'lane': MEMBER})
-        other = turn_body(3, OTHER_CHAT, {'member': OTHER, 'lane': OTHER})
-        owner = turn_body(4, OWNER, {'scope': None})
-        agent.start(group);until(lambda: '1' in started)
-        agent.start(private)
-        gates['3'] = threading.Event();gates['3'].set();agent.start(other)
-        self.assertEqual(wait(other)['state'], 'done', "another member's turn does not wait")
-        gates['4'] = threading.Event();gates['4'].set();agent.start(owner)
-        self.assertEqual(wait(owner)['state'], 'done', "the owner's turn has no lane and does not wait")
-        time.sleep(.05)
-        self.assertNotIn('2', started, "the member's private turn waits for their group turn")
-        gates['1'].set();self.assertEqual(wait(group)['state'], 'done')
-        gates.setdefault('2', threading.Event()).set()
-        self.assertEqual(wait(private)['reply']['text'], 'Reply to 2')
-        self.assertLess(started.index('1'), started.index('2'))
-        self.assertEqual(agent.lanes, {}, 'idle chats and members leave no lane behind')
 
     def agent(self, turn, capacity=3):
         def resolve(body, claims):
@@ -310,33 +265,34 @@ class MemberLaneTests(unittest.TestCase):
             time.sleep(.01)
         self.fail('turn did not close')
 
-    def test_a_members_queued_group_turn_does_not_hold_the_group_while_their_private_turn_runs(self):
+    def test_a_members_private_chat_and_each_group_are_their_own_queues(self):
+        # As Hermes keeps one queue per session (ADR-0327): while a member's private turn runs, their turns in two groups
+        # run too; their second private message waits for the first and gets its own reply after it.
         gates, started = {}, []
         async def turn(root, scope, body, model, credentials, cancelled=None):
             text = body['text'];started.append(text)
             while not gates.setdefault(text, threading.Event()).is_set():await asyncio.sleep(.005)
             return {'state': 'done', 'text': 'Reply to ' + text, 'session_id': 'nocheh-' + text}
-        agent = self.agent(turn)
-        private = turn_body(1, MEMBER_CHAT, {'member': MEMBER, 'lane': MEMBER})
-        group = turn_body(2, '-20', {'lane': MEMBER})
-        owner = turn_body(3, '-20', {})
-        other = turn_body(4, '-20', {'lane': OTHER})
+        agent = self.agent(turn, capacity=4)
+        private, again = turn_body(1, MEMBER_CHAT, {'member': MEMBER}), turn_body(2, MEMBER_CHAT, {'member': MEMBER})
+        groups = [turn_body(3, '-20', {}), turn_body(4, '-30', {})]
         agent.start(private)
         for _ in range(1000):
             if '1' in started:break
             time.sleep(.005)
-        agent.start(group);time.sleep(.05)
-        # The member's group turn waits for their private turn, and holds the group meanwhile for nobody.
-        for body in (owner, other):
+        agent.start(again)
+        for body in groups:
             gates[body['text']] = threading.Event();gates[body['text']].set();agent.start(body)
-            self.assertEqual(self.wait(agent, body)['state'], 'done', 'a turn in the group does not wait for the member')
-        self.assertNotIn('2', started, "the member's group turn waits for their private turn")
-        gates['1'].set();self.assertEqual(self.wait(agent, private)['state'], 'done')
-        gates.setdefault('2', threading.Event()).set();self.assertEqual(self.wait(agent, group)['reply']['text'], 'Reply to 2')
-        self.assertEqual(agent.lanes, {}, 'idle chats and members leave no lane behind')
+            self.assertEqual(self.wait(agent, body)['state'], 'done', "the member's group turn does not wait for their private chat")
+        self.assertNotIn('2', started, 'the second private message waits for the first')
+        gates['1'].set();self.assertEqual(self.wait(agent, private)['reply']['text'], 'Reply to 1')
+        gates.setdefault('2', threading.Event()).set();self.assertEqual(self.wait(agent, again)['reply']['text'], 'Reply to 2')
+        self.assertEqual(started[:2], ['1', '3'])
+        self.assertLess(started.index('1'), started.index('2'))
+        self.assertEqual(agent.lanes, {}, 'idle chats leave no lane behind')
 
-    def test_a_members_group_turn_with_a_free_lane_keeps_its_place_in_the_group(self):
-        # The owner's group turn reads its scope slowly; the member's later turn there, whose own lane is free, still runs second.
+    def test_a_members_group_turn_keeps_its_place_in_the_group(self):
+        # The owner's group turn reads its scope slowly; the member's later turn there still runs second.
         gate, started = threading.Event(), []
         async def turn(root, scope, body, model, credentials, cancelled=None):
             started.append(body['text'])
@@ -347,17 +303,17 @@ class MemberLaneTests(unittest.TestCase):
             chat = body['scope']
             return Scope(chat, '4567', claims.get('scope') is None, Scopes.profile(chat), chat, member=claims.get('member') or '')
         agent.scopes = SimpleNamespace(enabled=True, resolve=resolve)
-        owner, member = turn_body(1, '-20', {}), turn_body(2, '-20', {'lane': MEMBER})
+        owner, member = turn_body(1, '-20', {}), turn_body(2, '-20', {})
         agent.start(owner);agent.start(member);time.sleep(.05)
         self.assertEqual(started, [], "the member's turn waits for the owner's earlier one")
         gate.set()
         for body in (owner, member):self.assertEqual(self.wait(agent, body)['state'], 'done')
         self.assertEqual(started, ['1', '2'])
-        self.assertEqual((agent.lanes, agent.order.lines), ({}, {}), 'idle chats and members leave no lane or place behind')
+        self.assertEqual((agent.lanes, agent.order.lines), ({}, {}), 'idle chats leave no lane or place behind')
 
     def test_crossed_member_and_group_turns_all_finish(self):
-        # Two members each in two groups and their own chats, the owner in both groups, in an order that crosses every lane
-        # and space, with fewer slots than turns: all finish, nothing waits on itself.
+        # Two members each in two groups and their own chats, the owner in both groups, in an order that crosses every
+        # chat, with fewer slots than turns: all finish, nothing waits on itself.
         running, peak = [0], [0]
         async def turn(root, scope, body, model, credentials, cancelled=None):
             running[0] += 1;peak[0] = max(peak[0], running[0])
@@ -365,13 +321,13 @@ class MemberLaneTests(unittest.TestCase):
             running[0] -= 1
             return {'state': 'done', 'text': 'Reply to ' + body['text'], 'session_id': 'nocheh-' + body['text']}
         agent = self.agent(turn, capacity=2)
-        plan = [('-20', {'lane': MEMBER}), ('-30', {'lane': OTHER}), (MEMBER_CHAT, {'member': MEMBER, 'lane': MEMBER}), ('-30', {'lane': MEMBER}),
-                ('-20', {'lane': OTHER}), ('-20', {}), (OTHER_CHAT, {'member': OTHER, 'lane': OTHER}), ('-30', {}), (OWNER, {'scope': None})]
+        plan = [('-20', {}), ('-30', {}), (MEMBER_CHAT, {'member': MEMBER}), ('-30', {}),
+                ('-20', {}), ('-20', {}), (OTHER_CHAT, {'member': OTHER}), ('-30', {}), (OWNER, {'scope': None})]
         bodies = [turn_body(number, chat, claims) for number, (chat, claims) in enumerate(plan * 3, 1)]
         for body in bodies:agent.start(body)
         self.assertEqual([self.wait(agent, body)['state'] for body in bodies], ['done'] * len(bodies))
         self.assertLessEqual(peak[0], 2)
-        self.assertEqual(agent.lanes, {}, 'idle chats and members leave no lane behind')
+        self.assertEqual(agent.lanes, {}, 'idle chats leave no lane behind')
 
 
 

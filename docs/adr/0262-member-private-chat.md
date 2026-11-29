@@ -273,6 +273,8 @@ stays a destination only behind the owner's card).
 
 ## Turn order
 
+Replaced by [ADR-0327](0327-each-chat-is-its-own-queue.md): each chat is its own queue and no pass carries a lane.
+
 - Hermes runs a member's turns one at a time: `lane:<member id>` first, then
   the space's lane, then capacity. A member's private pass carries their own
   lane, and a group pass started by a member's message carries theirs. The

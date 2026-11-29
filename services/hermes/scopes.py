@@ -31,15 +31,15 @@ KEY_KINDS=('turn','follow_up','member_ask','scheduled','background','review','fi
 
 def check_key(claims,kinds):
     """A pass's one-time key (ADR-0305): its own id, the person it is for, its kind, one of `kinds` (what the caller
-    runs), and this agent. The person fits the pass: a member's pass and a lane are that member's; the owner's own turn
+    runs), and this agent. The person fits the pass: a member's pass is that member's; the owner's own turn
     (no scope), an answer, an ask about a member, a review and a filter are the owner's. Raises ValueError otherwise.
     Nocheh checks the key's row on every call the pass makes; this only keeps a pass from running as another kind."""
     jti,person,kind=claims.get('jti'),claims.get('person'),claims.get('key_kind')
     if not isinstance(jti,str) or not re.fullmatch(r'[a-f0-9]{32}',jti):raise ValueError()
     if person!='owner' and (not isinstance(person,str) or not re.fullmatch(r'[a-f0-9]{64}',person)):raise ValueError()
     if kind not in KEY_KINDS or kind not in kinds or claims.get('agent')!=AGENT_NAME:raise ValueError()
-    member,lane,member_read=claims.get('member'),claims.get('lane'),claims.get('member_read')
-    if member is not None and person!=member or lane is not None and person!=lane:raise ValueError()
+    member,member_read=claims.get('member'),claims.get('member_read')
+    if member is not None and person!=member:raise ValueError()
     if (claims.get('scope') is None or claims.get('answer') is not None or member_read is not None) and person!='owner':raise ValueError()
     purpose=claims.get('purpose','assistant')
     if (purpose=='memory-review')!=(kind=='review') or (purpose=='filter')!=(kind=='filter') or (purpose!='assistant' and person!='owner'):raise ValueError()
@@ -50,7 +50,7 @@ def check_key(claims,kinds):
 def check_claims(credential,scope,event_id,kinds):
     """A turn pass's claims, checked against the turn they must bind. Hermes does not check the signature, so the master key
     can leave it (ADR-0289): Nocheh's own services check it on every call the pass makes, and a forged pass reaches nothing there. Here
-    the claims choose only this turn's local profile, lane and tools, so every one must match its binding exactly. Every pass is
+    the claims choose only this turn's local profile and tools, so every one must match its binding exactly. Every pass is
     a one-time key of one of `kinds` (check_key, ADR-0305)."""
     try:
         prefix,body,signature=credential.split('.')
@@ -72,11 +72,6 @@ def check_claims(credential,scope,event_id,kinds):
                                         not re.fullmatch(r'[a-f0-9]{32}',member_read)):raise ValueError()
         if any(key in claims for key in ('reads','member_chat','memberChat','memberRead','keyKind')):raise ValueError()
         if answer is not None and member is not None:raise ValueError()
-        # A lane (a member id) only orders turns: one at a time per member. It is never on the owner's own pass, an
-        # answer's or an ask's, and on a member's pass it is that member.
-        lane=claims.get('lane')
-        if lane is not None and (not isinstance(lane,str) or not re.fullmatch(r'[a-f0-9]{64}',lane) or claims.get('scope') is None or
-                                 answer is not None or member_read is not None or member is not None and lane!=member):raise ValueError()
         if prefix!='turn' or claims.get('event_id')!=event_id or claims.get('audience')!='nocheh-assistant' or claims.get('scope')!=(None if scope.owner and answer is None and member_read is None else scope.chat_id) or not time.time()*1000<claims['expires']<=time.time()*1000+3600000:
             raise ValueError()
         if claims.get('space') is not None:

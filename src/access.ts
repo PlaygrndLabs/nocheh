@@ -55,7 +55,7 @@ export const keyIdPattern=/^[a-f0-9]{32}$/;
 export type MachineReads={readonly job:string;readonly chat:string;readonly from:string|null;readonly to:string|null;readonly until:string;readonly notion:readonly string[]};
 /** The id of an "Answer privately" record: also the button's data after `np` and the private chat's /start parameter. */
 export const answerId=/^[a-f0-9]{32}$/;
-/** A member id (members.id) and a lane (the member id of a member's turn, step 4): 64 hex. */
+/** A member id (members.id): 64 hex. */
 export const memberClaimId=/^[a-f0-9]{64}$/;
 /** The id of an owner's ask about a member (owner_member_asks.id, step 4b): 32 hex. */
 export const memberReadId=/^[a-f0-9]{32}$/;
@@ -93,15 +93,14 @@ const equal=(a:string,b:string)=>{const x=Buffer.from(a),y=Buffer.from(b);return
 export const defaultAgent=activeAgent;
 const agentName=/^[a-z][a-z0-9-]{0,31}$/;
 /**
- * A turn pass. `member` (a member's own private chat), `lane` (a member's turn, in a group or their private chat: the
- * member id, for Hermes to run one turn at a time per member; storage parses it and drops it) and `memberRead` (signed
+ * A turn pass. `member` (a member's own private chat) and `memberRead` (signed
  * as the claim member_read: the owner's ask about a member) are step 4's claims; verifiedReader says where each is
  * allowed. Every pass is a one-time key (ADR-0305): `person`, `jti` and `kind` (signed as key_kind) are required by
  * verifiedReader, which refuses a pass without them; they are optional here only for code that never reaches a server.
  * Only AudienceRepository.turn mints passes, each with its key row.
  */
 export function turnToken(secret:string,scope:string|null,expires:number,eventId:string,policy?:{space:string;revision:number;guard_epoch?:number;generation?:string;logical_profile?:string;purpose?:'assistant'|'memory-review'|'filter';project?:string;agent?:string;answer?:string;app?:AppBinding;
-  member?:string;lane?:string;memberRead?:string;person?:string;jti?:string;kind?:KeyKind}):string {
+  member?:string;memberRead?:string;person?:string;jti?:string;kind?:KeyKind}):string {
   const {memberRead,kind,...claims}=policy??{};
   const body=Buffer.from(JSON.stringify({scope,expires,event_id:eventId,audience:'nocheh-assistant',agent:defaultAgent,...claims,
     ...(memberRead===undefined?{}:{member_read:memberRead}),...(kind===undefined?{}:{key_kind:kind})})).toString('base64url');
@@ -178,19 +177,16 @@ function verifiedReader(req:IncomingMessage,secret:string,now:number,missed:()=>
       !ownersPrivateChat(scope,missed)||!('space' in policy)||policy.space!==scope))throw Error();
     // A pass is at most one bound reader.
     if([claims.answer,claims.member,claims.member_read].filter(claim=>claim!==undefined).length>1)throw Error();
-    // A lane is the member id of a member's turn, for Hermes's per-member order. Checked for shape and then dropped: it
-    // never reaches a Reader and grants nothing.
-    if(claims.lane!==undefined&&(typeof claims.lane!=='string'||!memberClaimId.test(claims.lane)))throw Error();
     // What an answer, a member or an ask may read comes from the server, never from the pass; a claim spelled the
     // Reader's way is no claim and is refused rather than ignored.
     if(claims.reads!==undefined||claims.member_chat!==undefined||claims.memberChat!==undefined||claims.memberRead!==undefined||
       claims.machine_reads!==undefined||claims.machineReads!==undefined)throw Error();
-    // The key's person fits the pass: a member's own chat is that member's, a lane is its member's, and the owner's
+    // The key's person fits the pass: a member's own chat is that member's, and the owner's
     // chat, an answer and an ask are the owner's. Its kind fits the pass's purpose (ADR-0305).
     // The claims are checked above, so each present one is a string.
     const bound=boundReader({...('answer' in claims?{answer:String(claims.answer)}:{}),...('member' in claims?{member:String(claims.member)}:{}),
       ...('member_read' in claims?{memberRead:String(claims.member_read)}:{})});
-    if(claims.member!==undefined&&person!==claims.member||claims.lane!==undefined&&person!==claims.lane||
+    if(claims.member!==undefined&&person!==claims.member||
       (scope===null||bound==='answer'||bound==='memberRead')&&person!=='owner')throw Error();
     if((claims.purpose==='memory-review')!==(kind==='review')||(claims.purpose==='filter')!==(kind==='filter')||
       (claims.member_read!==undefined)!==(kind==='member_ask')||(kind==='scheduled'||kind==='background')&&claims.logical_profile===undefined)throw Error();

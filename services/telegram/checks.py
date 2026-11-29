@@ -214,12 +214,11 @@ def verify_turn_credential(credential, event_id, chat_id, topic, policy):
     refused (ADR-0249). A member's pass (step 4) names that member and reads as their own private chat, which the
     served list marks member_private: its scope and space are that chat, never a topic, never the owner's. The owner's ask
     about a member (member_read, step 4b) reads as the owner's private chat, as an answer does. A pass names at most one
-    of these. A lane (a member id, so the agent runs one turn at a time per member) grants nothing; it is taken only on a
-    member's own pass, for that member, and on a group pass.
+    of these.
 
     Every pass is a one-time key for one reply (ADR-0305): its own id, the person it is for and the agent it was made for.
     Only a reply's key reaches Telegram: a message's turn, a follow-up after actions, or the owner's ask about a member
-    (and an ask's key is never anything else). The person fits the pass: a member's pass and a lane are that member's, the
+    (and an ask's key is never anything else). The person fits the pass: a member's pass is that member's, the
     owner's own turn, an answer and an ask the owner's. Core closes the key once the reply is delivered, after this service
     wrote its receipt; from then on every delivery check with it is refused."""
     try:
@@ -231,7 +230,7 @@ def verify_turn_credential(credential, event_id, chat_id, topic, policy):
                 not time.time()*1000<claims['expires']<=time.time()*1000+3600000):raise ValueError()
         if claims.get('app')!={'app':'telegram','chat':str(chat_id),'topic':None if topic is None else str(topic)}:raise ValueError()
         scope,space,answer=claims.get('scope'),claims.get('space'),claims.get('answer')
-        member,member_read,lane=claims.get('member'),claims.get('member_read'),claims.get('lane')
+        member,member_read=claims.get('member'),claims.get('member_read')
         if not isinstance(space,str) or type(claims.get('revision')) is not int or claims['revision']<1:raise ValueError()
         # Storage binds what a member may read on the server; a pass never carries it, under any spelling.
         if any(key in claims for key in ('reads','member_chat','memberChat','memberRead','keyKind')):raise ValueError()
@@ -242,10 +241,8 @@ def verify_turn_credential(credential, event_id, chat_id, topic, policy):
         # Which agent is plugged in is core's to check; here its name has only to be one.
         if kind not in REPLY_KEYS or not isinstance(agent,str) or not re.fullmatch(r'[a-z][a-z0-9-]{0,31}',agent):raise ValueError()
         if (member_read is not None)!=(kind=='member_ask') or claims.get('purpose','assistant')!='assistant':raise ValueError()
-        if (member is not None and person!=member or lane is not None and person!=lane or
+        if (member is not None and person!=member or
                 (scope is None or answer is not None or member_read is not None) and person!='owner'):raise ValueError()
-        if lane is not None and (not isinstance(lane,str) or not re.fullmatch(r'[a-f0-9]{64}',lane) or scope is None or
-                                 answer is not None or member_read is not None or member is not None and lane!=member):raise ValueError()
         epoch=claims.get('guard_epoch')
         # A topic first used a moment ago, or a group's new Telegram id, is only in a list read after the app recorded it.
         served=policy.current(epoch if type(epoch) is int else None,60.0,lambda served:served.binding(space)==claims['app'])

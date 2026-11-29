@@ -182,23 +182,23 @@ test('a member\'s private chat: admission, its groups, the daily cap, its passes
     finally{await stores.control.query(`UPDATE members SET state='active' WHERE id=$1`,[MEMBER_NG_ID]);}
 
     // An active member with private chat on: every message is a turn, with no addressing, after their stale groups are
-    // asked again. The pass is a member pass for their own chat, with their lane, and no project.
+    // asked again. The pass is a member pass for their own chat, their key, and no project.
     await confirmed(MEMBER_NG_ACCOUNT,NG2,2);const calls=asked.length;
     const mine=await dispatch(MEMBER_NG,MEMBER_NG,'what is new in my groups?');
     assert.equal(mine.turn,true);assert.equal(asked.length,calls+1,'NG2 is asked again first');
-    assert.deepEqual({scope:mine.claims!.scope,space:mine.claims!.space,member:mine.claims!.member,lane:mine.claims!.lane,project:mine.claims!.project,
+    assert.deepEqual({scope:mine.claims!.scope,space:mine.claims!.space,member:mine.claims!.member,person:mine.claims!.person,project:mine.claims!.project,
       answer:mine.claims!.answer,member_read:mine.claims!.member_read},
-      {scope:MEMBER_NG_CHAT,space:MEMBER_NG_CHAT,member:MEMBER_NG_ID,lane:MEMBER_NG_ID,project:undefined,answer:undefined,member_read:undefined});
+      {scope:MEMBER_NG_CHAT,space:MEMBER_NG_CHAT,member:MEMBER_NG_ID,person:MEMBER_NG_ID,project:undefined,answer:undefined,member_read:undefined});
     // In the old-shaped family too. GP1, never confirmed so not read, is asked as well, and Telegram's 'in' brings it back.
     assert.deepEqual(await groupsOf(MEMBER_GP_CHAT),[]);
     assert.deepEqual([(await dispatch(MEMBER_GP,MEMBER_GP,'anything for me?')).claims?.member,await groupsOf(MEMBER_GP_CHAT)],[MEMBER_GP_ID,[GP1]]);
-    // Their group turns carry their lane but never a member claim; the owner's carry neither.
+    // Their group turns are their key but never carry a member claim; the owner's are the owner's.
     const group=await dispatch(NG1_TG,MEMBER_NG,'Nocheh, what is open?','supergroup');
-    assert.deepEqual([group.turn,group.claims!.scope,group.claims!.lane,group.claims!.member],[true,NG1,MEMBER_NG_ID,undefined]);
+    assert.deepEqual([group.turn,group.claims!.scope,group.claims!.person,group.claims!.member],[true,NG1,MEMBER_NG_ID,undefined]);
     const owners=await dispatch(NG1_TG,OWNER,'Nocheh, and for me?','supergroup');
-    assert.deepEqual([owners.turn,owners.claims!.lane,owners.claims!.member],[true,undefined,undefined]);
+    assert.deepEqual([owners.turn,owners.claims!.person,owners.claims!.member],[true,'owner',undefined]);
     const ownChat=await dispatch(OWNER,OWNER,'hello');
-    assert.deepEqual([ownChat.turn,ownChat.claims!.scope,ownChat.claims!.lane,ownChat.claims!.member],[true,null,undefined,undefined]);
+    assert.deepEqual([ownChat.turn,ownChat.claims!.scope,ownChat.claims!.person,ownChat.claims!.member],[true,null,'owner',undefined]);
 
     // The reply block (ADR-0261) in a member's private chat is built as that member reads (ADR-0262): Nocheh's answer in
     // their own chat, with its text, and a message of a group they read; never the owner's private chat nor another
@@ -282,11 +282,9 @@ test('a member\'s private chat: admission, its groups, the daily cap, its passes
       ['an owner pass in a member chat',{scope:null,space:MEMBER_NG_CHAT}]] as const)
       await assert.rejects(audience.turn(secret,principal as Reader,mine.id,later,{kind:'turn',subject:mine.id,attempt:'refused',person:'owner'}),{status:409,code:memberChatClosed},why);
     const signed=claimsOf(await audience.turn(secret,{scope:MEMBER_NG_CHAT,space:MEMBER_NG_CHAT,member:MEMBER_NG_ID,memberChat:MEMBER_NG_CHAT,
-      reads:readSet({home:MEMBER_NG_CHAT,whole:[NG1]}),lane:'f'.repeat(64)},mine.id,later,{kind:'turn',subject:mine.id,attempt:'member',person:MEMBER_NG_ID}));
-    assert.deepEqual([signed.member,signed.lane],[MEMBER_NG_ID,undefined],'a lane that is not the member\'s own is left out');
-    const groupPass=claimsOf(await audience.turn(secret,{scope:GP1,space:GP1,lane:MEMBER_GP_ID},mine.id,later,{kind:'turn',subject:mine.id,attempt:'group',person:MEMBER_GP_ID}));
-    assert.deepEqual([groupPass.lane,groupPass.member],[MEMBER_GP_ID,undefined]);
-    const ownerPass=claimsOf(await audience.turn(secret,{scope:null,space:OWNER,lane:MEMBER_GP_ID},mine.id,later,{kind:'turn',subject:mine.id,attempt:'owner',person:'owner'}));
-    assert.equal(ownerPass.lane,undefined,'the owner\'s pass carries no lane');
+      reads:readSet({home:MEMBER_NG_CHAT,whole:[NG1]})},mine.id,later,{kind:'turn',subject:mine.id,attempt:'member',person:MEMBER_NG_ID}));
+    assert.deepEqual([signed.member,signed.person],[MEMBER_NG_ID,MEMBER_NG_ID]);
+    const groupPass=claimsOf(await audience.turn(secret,{scope:GP1,space:GP1},mine.id,later,{kind:'turn',subject:mine.id,attempt:'group',person:MEMBER_GP_ID}));
+    assert.deepEqual([groupPass.person,groupPass.member],[MEMBER_GP_ID,undefined]);
   }finally{restore();await stores.close();await rm(root,{recursive:true,force:true});}
 });

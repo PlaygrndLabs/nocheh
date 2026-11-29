@@ -255,24 +255,11 @@ export class TelegramDispatchRepository {
    * of this attempt (ADR-0305), the same at every check of it. */
   private async credential(input:Input,attempt:number):Promise<string> {
     if(this.token.length<24)throw new HttpError(503,'service_credential_required');
-    const lane=this.lane(input),event=input.principal.turnEvent!;
-    const credential=await this.prepared.audience.turn(this.token,lane?{...input.principal,lane}:input.principal,event,Date.now()+600000,
+    const event=input.principal.turnEvent!;
+    const credential=await this.prepared.audience.turn(this.token,input.principal,event,Date.now()+600000,
       {kind:'turn',subject:event,attempt,person:this.person(input)});
     await currentTurn(this,input);
     return credential;
-  }
-  /**
-   * The member a turn's lane names (step 4), so the agent runs one turn at a time per member: in their own private chat,
-   * the member bound to it; in a group, the member whose message started the turn, while they are one. The owner's
-   * turns, an answer's and an ask's have none. The lane grants nothing; storage drops it.
-   */
-  private lane(input:Input):string|undefined {
-    const principal=input.principal;
-    if(principal.member!==undefined)return principal.member;
-    if(boundReader(principal)!==null||principal.scope===null||chats().groupOf(principal.scope)===null)return undefined;
-    const from=(input.body.payload as {message?:{from?:{id?:unknown}}}|undefined)?.message?.from?.id,policy=this.access.policy();
-    if(typeof from!=='number'&&typeof from!=='string'||String(from)===policy.owner_id)return undefined;
-    return members().memberOf(telegramAccount(String(from)))?.id;
   }
   /**
    * Whose one-time key the turn's pass is (ADR-0305): the member of their own private chat; the owner for the owner's

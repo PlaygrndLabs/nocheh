@@ -148,13 +148,10 @@ class AgentTurns:
 
     @staticmethod
     def _lines(body):
-        """The lanes a turn may join, read before its pass is verified: its member's, if its pass carries a lane, and its
-        space, which the scope read takes from the request (the Telegram chat if a request names none). Only for order:
-        a wrong guess can cost order, never safety, and every place is given up when its turn joins a lane or ends."""
-        try:lane=Scopes.claims(body['archive_credential']).get('lane')
-        except Exception:lane=None
-        space=body.get('space') if isinstance(body.get('space'),str) else str(body.get('scope'))
-        return ('lane:'+lane,space) if isinstance(lane,str) else (space,)
+        """The lane a turn joins, read before its pass is verified: its space, which the scope read takes from the request
+        (the Telegram chat if a request names none). Only for order: a wrong guess can cost order, never safety, and the
+        place is given up when its turn joins its lane or ends."""
+        return (body.get('space') if isinstance(body.get('space'),str) else str(body.get('scope')),)
 
     def _arrived(self,run,body):
         """A launched turn takes its place in arrival order, in the lines of the lanes it may join, so a slow turn holds up
@@ -206,28 +203,21 @@ class AgentTurns:
         if (member_read is not None)!=isinstance(ask,dict) or member_read is not None and ask.get('ask')!=member_read:raise ValueError('invalid_member_read')
         if answer or member_read is not None:scope=replace(scope,owner=False)
         scope=Scopes.apply_revision(scope,claims)
-        # Turns in one conversation keep their arrival order: each joins its first lane only after every earlier turn that
-        # may share a lane with it joined its own (or is over), whatever order their worker threads and scope reads finished
-        # in. Different chats and topics run side by side, up to the capacity. A member's turns, in their own private chat and in groups, run
-        # one at a time: their pass's lane names them (step 4). The owner's turns, an answer's and an ask's carry none.
-        # Always the member's lane first, then the space's, then capacity. A member's group turn that waits for their
-        # running private turn therefore holds no group, so the owner's and other members' turns there go on; Nocheh
-        # still sends a group's replies in arrival order. One order for every turn, so no two turns wait on each other.
-        lane,space=claims.get('lane'),scope.space or scope.chat_id
-        # A message sent while an earlier turn works waits for it and gets its own reply, as Hermes's own queue mode does
-        # (ADR-0321): nothing joins a running turn.
-        async with self._lane('lane:'+lane if lane else space,arrival):
-            async with self._lane(space) if lane else contextlib.nullcontext():
-                async with self.capacity:
-                    if cancelled.is_set():return {'state':'cancelled'}
-                    return await self._run(scope,body,progress,cancelled)
+        # Turns in one conversation keep their arrival order: each joins its lane only after every earlier turn there joined
+        # it (or is over), whatever order their worker threads and scope reads finished in. Each private chat, group and
+        # topic is its own queue, a member's too, as Hermes keeps one queue per session (ADR-0327); different ones run
+        # side by side, up to the capacity. A message sent while an earlier turn works waits for it and gets its own
+        # reply, as Hermes's own queue mode does (ADR-0321): nothing joins a running turn.
+        async with self._lane(scope.space or scope.chat_id,arrival):
+            async with self.capacity:
+                if cancelled.is_set():return {'state':'cancelled'}
+                return await self._run(scope,body,progress,cancelled)
 
     @contextlib.asynccontextmanager
     async def _lane(self,key,arrival=None):
-        """One turn at a time under `key`, in the order turns join it; an idle key leaves nothing behind. Space keys are Nocheh
-        chat ids and member keys start with `lane:`, so the two never meet. A turn's first lane takes its `arrival`: the turn
-        joins once every earlier arrival in its lines has joined its own, and the next may join only after it has, as no
-        await separates joining from giving up its place."""
+        """One turn at a time under `key` (a Nocheh chat id), in the order turns join it; an idle key leaves nothing behind.
+        A turn's lane takes its `arrival`: the turn joins once every earlier arrival in its line has joined, and the next
+        may join only after it has, as no await separates joining from giving up its place."""
         if arrival:await arrival[0].first(arrival[1])
         line=self.lanes.setdefault(key,collections.deque())
         turn=asyncio.get_running_loop().create_future()

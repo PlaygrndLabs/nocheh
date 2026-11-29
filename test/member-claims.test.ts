@@ -18,7 +18,7 @@ import {BOB_ACCOUNT,BOB_CHAT,GP1,GP1_TOPIC,GP4,GP_GROUP_IDS,MEMBER_GP_ACCOUNT,ME
   MEMBER_GP_OFF_ID,MEMBER_NG_ACCOUNT,MEMBER_NG_CHAT,MEMBER_NG_ID,MEMBER_NG_OFF_CHAT,MEMBER_NG_OFF_ID,NG1,NG1_TOPIC,NG2,NG_GROUP_IDS,OWNER,OWNER_ACCOUNT,
   UNSERVED,fixtureChats,fixtureDirectory,fixtureMemberDirectory} from './fixture-groups.js';
 
-// Step 4 (member private chat) and 4b (the owner asks about a member): the member, lane and member_read claims, the
+// Step 4 (member private chat) and 4b (the owner asks about a member): the member and member_read claims, the
 // server-only memberChat, and the helpers that tell a member's private chat apart. Both fixture families.
 const served=[...GP_GROUP_IDS,...NG_GROUP_IDS];
 installChatsForTest(fixtureDirectory(served));
@@ -27,15 +27,15 @@ const secret='synthetic-service-token-only-for-tests',event='e'.repeat(64),later
 const member='d'.repeat(64),ask='c'.repeat(32),answer='a'.repeat(32);
 const request=(token:string)=>({headers:{authorization:'Bearer '+token}}) as unknown as IncomingMessage;
 const signed=(prefix:'turn'|'scope',claims:Record<string,unknown>)=>{
-  // The one-time key a pass is (ADR-0305): its person is the member or lane it names, else the owner, so each refusal
+  // The one-time key a pass is (ADR-0305): its person is the member it names, else the owner, so each refusal
   // below is for the claim it is about.
-  const key=prefix==='turn'?{agent:'hermes',person:claims.member??claims.lane??'owner',jti:keyClaims().jti,key_kind:claims.member_read!==undefined?'member_ask':'turn'}:{};
+  const key=prefix==='turn'?{agent:'hermes',person:claims.member??'owner',jti:keyClaims().jti,key_kind:claims.member_read!==undefined?'member_ask':'turn'}:{};
   const body=Buffer.from(JSON.stringify({expires:later(),audience:prefix==='turn'?'nocheh-assistant':'nocheh-archive',...key,...claims})).toString('base64url');
   return `${prefix}.${body}.${createHmac('sha256',secret).update(body).digest('base64url')}`;
 };
 /** A signed pass for `policy`, keyed for the person it names (ADR-0305). */
-const turnToken=(key:string,scope:string|null,expires:number,id:string,policy?:{space:string;revision:number;guard_epoch?:number;member?:string;lane?:string;memberRead?:string})=>
-  keyPass(key,scope,expires,id,{...policy,person:policy?.member??policy?.lane??'owner',kind:policy?.memberRead!==undefined?'member_ask':'turn'});
+const turnToken=(key:string,scope:string|null,expires:number,id:string,policy?:{space:string;revision:number;guard_epoch?:number;member?:string;memberRead?:string})=>
+  keyPass(key,scope,expires,id,{...policy,person:policy?.member??'owner',kind:policy?.memberRead!==undefined?'member_ask':'turn'});
 /** A reader without its key's fields, which differ for every pass. */
 const bare=(value:Reader)=>{const {person:_person,jti:_jti,keyKind:_kind,...rest}=value;return rest;};
 const refused=(token:string,why:string)=>assert.throws(()=>reader(request(token),secret),{code:'invalid_scope_token'},why);
@@ -59,21 +59,6 @@ test('a member claim is read only from a turn pass for a private chat that is no
     'a chat with no row':{scope:'9999',space:'9999',revision:1},'a desktop import':{scope:'desktop:personal_chat:9',space:'desktop:personal_chat:9',revision:1},
   }))refused(signed('turn',{event_id:event,member,...claims}),why);
   refused(signed('scope',{scope:MEMBER_GP_CHAT,member}),'a scope pass');
-});
-
-test('a lane is checked for shape and dropped: it never reaches the reader and grants nothing',()=>{
-  // A member's group pass and private pass may carry their lane; the reader is the same as without it.
-  const group=reader(request(turnToken(secret,GP1,later(),event,{space:GP1,revision:1,lane:member})),secret);
-  assert.deepEqual(bare(group),bare(reader(request(turnToken(secret,GP1,later(),event,{space:GP1,revision:1})),secret)));
-  assert.equal('lane' in group,false);assert.equal(boundReader(group),null);
-  const own=reader(request(turnToken(secret,MEMBER_NG_CHAT,later(),event,{space:MEMBER_NG_CHAT,revision:1,member,lane:member})),secret);
-  assert.equal('lane' in own,false);assert.equal(own.member,member);
-  // A group pass with a lane reads only its group: a lane naming a member never makes it a member pass.
-  assert.equal(group.scope,GP1);assert.equal(group.member,undefined);
-  for(const value of ['D'.repeat(64),'d'.repeat(63),'',1,{}])refused(at(GP1,{lane:value}),String(value));
-  refused(signed('scope',{scope:GP1,lane:member}),'a scope pass carries no lane');
-  // A group pass naming a member is refused, lane or not.
-  refused(at(GP1,{member,lane:member}),'member in a group');
 });
 
 test('a member_read claim is read only from a turn pass for the owner\'s private chat, as an answer is',()=>{

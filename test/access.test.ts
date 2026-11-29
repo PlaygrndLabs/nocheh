@@ -144,8 +144,8 @@ test('every pass is a one-time key naming its person, its own id, its kind and t
   const member='b'.repeat(64),read='c'.repeat(32);
   const owner=reader(request(keyPass(secret,null,later(),event,{space:OWNER,revision:1})),secret);
   assert.equal(owner.person,'owner');assert.equal(owner.keyKind,'turn');assert.equal(owner.agent,'hermes');assert.ok(keyIdPattern.test(owner.jti!));
-  // A member's turn in a group names that member, and its lane, if any, is theirs.
-  const group=reader(request(keyPass(secret,GP1,later(),event,{space:GP1,revision:1,person:member,lane:member})),secret);
+  // A member's turn in a group names that member.
+  const group=reader(request(keyPass(secret,GP1,later(),event,{space:GP1,revision:1,person:member})),secret);
   assert.equal(group.person,member);
   // A pass without any of the key's claims, with another agent, or with a key spelled the Reader's way, is no pass.
   const base={scope:GP1,event_id:event,space:GP1,revision:1};
@@ -156,9 +156,8 @@ test('every pass is a one-time key naming its person, its own id, its kind and t
     'no agent':{agent:undefined},'another agent':{agent:'other-agent'},
     'a Reader-spelled kind':{keyKind:'turn'},
   }))assert.throws(()=>reader(request(signed('turn',{...base,...claims})),secret),{code:'invalid_scope_token'},why);
-  // Its person fits the pass: a lane is its member's, and the owner's chat, an answer and an ask are the owner's.
+  // Its person fits the pass: the owner's chat, an answer and an ask are the owner's.
   for(const [why,claims] of Object.entries({
-    'a lane of another member':{lane:member,person:'owner'},
     'the owner\'s chat as a member':{scope:null,space:OWNER,person:member},
     'an answer as a member':{scope:OWNER,space:OWNER,answer,person:member},
     'an ask as a member':{scope:OWNER,space:OWNER,member_read:read,key_kind:'member_ask',person:member},

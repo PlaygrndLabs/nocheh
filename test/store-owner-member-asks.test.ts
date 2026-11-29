@@ -136,7 +136,7 @@ test('an ask about a member is recorded only from the owner\'s own words, once, 
     assert.equal(notices.length,1,'the owner hears it once');
     await stores.control.query('UPDATE members SET private_chat=true WHERE id=$1',[MEMBER_GP_ID]);
 
-    // An open chat is read: one read-only turn under a pass that names the ask and no lane, reading as the owner's chat
+    // An open chat is read: one read-only turn under a pass that names the ask, reading as the owner's chat
     // and never as the owner; its answer goes to the owner's chat once, as a separate member_read message that names its
     // source first.
     const again=await owner({text:'What did Mira Test say about the bus?'});
@@ -150,7 +150,7 @@ test('an ask about a member is recorded only from the owner\'s own words, once, 
     assert.equal(refused,0,'the bot took the key');
     assert.equal(starts.length,1,'one turn');
     const started=starts[0],claims=JSON.parse(Buffer.from(String(started.archive_credential).split('.')[1]!,'base64url').toString());
-    assert.deepEqual([claims.member_read,claims.scope,claims.space,claims.lane,claims.member,claims.answer],[open.id,OWNER,OWNER,undefined,undefined,undefined]);
+    assert.deepEqual([claims.member_read,claims.scope,claims.space,claims.person,claims.member,claims.answer],[open.id,OWNER,OWNER,'owner',undefined,undefined]);
     assert.deepEqual([started.member_read.ask,started.chat],[open.id,OWNER]);
     assert.equal(replies.length,1);
     assert.equal(replies[0]!.dispatch_key,answered.send_key);

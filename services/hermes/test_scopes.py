@@ -149,15 +149,12 @@ class ScopeTests(unittest.TestCase):
         refused=[keyed(base,jti=None),keyed(base,person=None),keyed(base,key_kind=None),keyed(base,agent=None),
                  keyed(base,jti='E'*32),keyed(base,jti='e'*31),keyed(base,person='member'),keyed(base,person='C'*64),keyed(base,person=5),
                  keyed(base,key_kind='reply'),keyed(base,agent='another-agent'),keyed(base,keyKind='turn'),
-                 # A lane is its member's: the person is that member.
-                 keyed({**base,'lane':'b'*64},person='c'*64),keyed({**base,'lane':'b'*64},person='owner'),
                  # Only an ask about a member is a member_ask key, and an ask's key is never another kind.
                  keyed(base,key_kind='member_ask'),
                  # A review's and a filter's key go with their purpose, and only with it.
                  keyed(base,key_kind='review'),keyed({**base,'purpose':'filter'},key_kind='turn')]
         for index,claims in enumerate(refused):
             with self.subTest(index=index),self.assertRaises(ValueError):check_claims(passed(claims),group,event,KEY_KINDS)
-        self.assertEqual(check_claims(passed(keyed({**base,'lane':'b'*64})),group,event,('turn',))['person'],'b'*64)
         # Each caller runs its own kinds: a follow-up's key is not a turn's, a run's is not a reply's.
         follow=passed(keyed(base,key_kind='follow_up'))
         with self.assertRaises(ValueError):check_claims(follow,group,event,('turn',))
