@@ -4684,9 +4684,9 @@ test('People says a name the owner set is shown to everyone, and keeps a private
   // The phone copy under the name is in the page too, hidden: the last is the one on a wide screen.
   await mira.getByText('Shown', {exact: true}).last().waitFor();
   assert.equal(await devon.getByText('Shown').count(), 0);
-  // The owner's own person comes first with a You badge, and says others hear "the owner" until a name is saved (ADR-0318).
+  // The owner's own person comes first with a You badge, and says others hear the name Telegram gave (ADR-0328).
   await devon.getByText('You', {exact: true}).waitFor();
-  await devon.getByText('Others hear “the owner” until you save a name.', {exact: false}).last().waitFor();
+  await devon.getByText('Others hear this name.', {exact: false}).last().waitFor();
   assert.equal(await mira.getByText('You', {exact: true}).count(), 0);
   assert.match(await people.locator('tbody tr').first().innerText(), /Devon/);
   await notice.getByRole('button', {name: 'Got it'}).click();

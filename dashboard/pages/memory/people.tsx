@@ -225,7 +225,7 @@ export function People() {
   );
 }
 
-/** Where a person's name comes from, and for the owner what others hear without a name they set (ADR-0318). */
+/** Where a person's name comes from, and for the owner that others hear it (ADR-0318, ADR-0328). */
 function NameSource({entity}: {entity: Entity}) {
   if (entity.people_name)
     return (
@@ -233,7 +233,7 @@ function NameSource({entity}: {entity: Entity}) {
         <Eye aria-hidden className="size-3" /> Shown
       </Badge>
     );
-  if (entity.owner) return <>From Telegram. Others hear “the owner” until you save a name.</>;
+  if (entity.owner) return <>From Telegram. Others hear this name.</>;
   return <>From Telegram</>;
 }
 

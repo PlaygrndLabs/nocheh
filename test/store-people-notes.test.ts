@@ -61,6 +61,12 @@ test('a People name reaches groups and memory; the owner\'s private note reaches
     assert.equal(await ownerEntityId(stores.control,'123'),mine.id);assert.equal(await ownerEntityId(stores.control,null),null);
     const self=(await s.entities.inspect(owner,mine.id) as any).entity;
     assert.deepEqual([self.owner,self.people_name],[true,undefined],'the drawer knows it is the owner, with a name taken from Telegram');
+    // Without a chosen name, others hear the name the owner's People entry shows, Telegram's (ADR-0328).
+    assert.equal(await ownerPublicName(stores.control,'123'),'Owner');
+    // An entry still named by its automatic fallback holds the account's id, so it names nobody.
+    await stores.control.query('UPDATE memory_entities SET name=$2 WHERE id=$1',[mine.id,'telegram actor 123']);
+    assert.equal(await ownerPublicName(stores.control,'123'),null);
+    await stores.control.query('UPDATE memory_entities SET name=$2 WHERE id=$1',[mine.id,mine.name]);
     // Saving the Telegram name as it is makes it the owner's chosen name, which others hear (ADR-0318).
     await s.entities.rename(owner,mine.id,{name:mine.name,expected_revision:mine.revision,operation_id:key+':keep'});
     assert.equal((await s.entities.inspect(owner,mine.id) as any).entity.people_name,true);

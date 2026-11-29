@@ -134,12 +134,16 @@ export async function ownerEntityId(control:Pick<pg.Pool,'query'>,ownerId:string
   }
   return null;
 }
-/** The owner's People name (ADR-0318): the name the owner chose for their own Telegram account on the People page, or
- * null when there is none. Nocheh names the owner by it to everyone else. */
+/** The owner's People name (ADR-0318, ADR-0328): the name the owner chose for their own Telegram account on the People
+ * page, else the name their People entry shows (Telegram's), or null when there is neither: no entry, or only the
+ * automatic fallback, which holds the account's id. Nocheh names the owner by it to everyone else. */
 export async function ownerPublicName(control:Pick<pg.Pool,'query'>,ownerId:string|null):Promise<string|null> {
   if(!ownerId)return null;
-  const identity=telegramActor(ownerId);
-  return (await identityPeopleNames(control,[identity])).get(identity.id)??null;
+  const identity=telegramActor(ownerId),chosen=(await identityPeopleNames(control,[identity])).get(identity.id);
+  if(chosen)return chosen;
+  const entity=await ownerEntityId(control,ownerId);
+  const name=entity?String((await control.query('SELECT name FROM memory_entities WHERE id=$1',[entity])).rows[0]?.name??'').trim():'';
+  return !name||name===automaticName(identity)?null:name;
 }
 const entityId=(value:unknown):string=>{const id=string(value,64);if(!/^[a-f0-9]{64}$/.test(id))throw new HttpError(400,'invalid_entity_id');return id;};
 export function attributedSpeaker(attribution:'direct'|'reported'|'inferred',subject:string,supplied:string|undefined,trusted:string|undefined):string|undefined {
