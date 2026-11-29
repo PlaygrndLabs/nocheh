@@ -102,8 +102,9 @@ export class ContextualLearningRepository {
       ${queued} AS queued
       FROM interpretation_jobs j JOIN memory_generations g ON g.id=j.workspace AND g.installation_generation=$3 AND g.state<>'retired'
       WHERE j.source_reference->>'id'=$1 ORDER BY j.workspace,j.audience,j.created_at DESC,j.id DESC`,[source.id,JSON.stringify(binding),binding.generation])).rows
-      // A never-started job still in the queue rebinds itself when its turn comes.
-      .filter(job=>!job.current&&(job.state==='pending'&&!job.queued||job.state==='failed'&&!terminalRenewalCodes.has(job.error_code)));
+      // A never-started job still in the queue rebinds itself when its turn comes. A job a restart cut off mid-run stays
+      // `running` with no open workflow, so it is asked again too (ADR-0325).
+      .filter(job=>!job.current&&((job.state==='pending'||job.state==='running')&&!job.queued||job.state==='failed'&&!terminalRenewalCodes.has(job.error_code)));
     const ids:string[]=[];
     for(const job of stale)try{const asked=await this.request(source,job.workspace,job.audience);if(asked)ids.push(asked);}
     catch(error){if(!(error instanceof HttpError&&['learning_consent_required','learning_workspace_scope_mismatch','memory_context_retired'].includes(error.code)))throw error;}

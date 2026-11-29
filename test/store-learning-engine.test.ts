@@ -251,6 +251,11 @@ test('silent Honcho learning uses authorized relationship evidence and recovers 
     assert.deepEqual(await learning.renew(nod),[]);
     await stores.control.query("UPDATE interpretation_jobs SET state='failed',error_code='learning_query_limit' WHERE id=$1",[renewed]);await bump();
     const [resized]=await learning.renew(nod);assert.ok(resized&&resized!==renewed,'a query too large for an earlier version is prepared again');
+    // A job a restart cut off mid-run stays `running` after its workflow closed; it is asked again too, once no workflow of it is open (ADR-0325).
+    await stores.control.query("UPDATE interpretation_jobs SET state='running',attempts=1 WHERE id=$1",[resized]);await bump();
+    assert.deepEqual(await learning.renew(nod),[],'a running job whose workflow is open is left to run');
+    await stores.control.query("UPDATE workflow_registry SET state='skipped' WHERE family='memory_review' AND job_id=$1",['interpret:'+resized]);
+    const [orphaned]=await learning.renew(nod);assert.ok(orphaned&&orphaned!==resized,'a job left running by a restart is asked again');
     assert.deepEqual(await learning.renew(thumbs),[],'finished learning is not asked again');
     assert.deepEqual(await learning.renew(wave),[],'an unusable saved result stays closed');
     // A queued job that an epoch reaches before it starts keeps its id and place when its inputs are unchanged.
