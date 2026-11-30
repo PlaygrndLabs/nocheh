@@ -34,7 +34,7 @@ const close=async(server:Server)=>{server.closeAllConnections();await new Promis
 test('the data tools keep their names, closed schemas and engine-neutral words',()=>{
   // The agent sees each one as mcp__nocheh__<name>, one for one with the plugin tool nocheh_<name> it replaces (ADR-0233).
   assert.deepEqual(mcpTools.map(item=>item.name),['archive_search','archive_read','archive_page','memory_search','memory_recall','action_request','background_job',
-    'telegram_destinations','shell','browser','mcp','ask_member_chat','owner_read','tasks','notion','github','my_time_zone','gmail','action_status','knowledge_inspect','knowledge_propose','knowledge_status']);
+    'telegram_destinations','shell','browser','mcp','ask_member_chat','owner_read','tasks','notion','github','my_time_zone','gmail','sheets','action_status','knowledge_inspect','knowledge_propose','knowledge_status']);
   for(const item of mcpTools) {
     assert.equal(item.inputSchema.type,'object',item.name);assert.equal(item.inputSchema.additionalProperties,false,item.name);
     // No memory engine's name and no old plugin tool name reaches the agent.
@@ -534,6 +534,26 @@ test('the Gmail tool asks for one lookup at a time and says plainly where it is 
   assert.deepEqual(seen.calls[0]!.body,{kind:'mcp',arguments:{connection:'gmail',tool:'search_mail',input:{query:'from:someone@example.com'}}});
   const refused=fake(()=>new Status(403,{error:'gmail_not_here'}));
   assert.deepEqual(await run('gmail',{operation:'call',tool:'read_message',input:{id:'abcdef12'}},refused.context),{error:'gmail_not_usable_here'});
+});
+
+test('the Google Sheets tool lists the connections usable here and names the one a call uses',async()=>{
+  // ADR-0332: connections and their sheets are listed by a read; a call names a project's, or leaves it out for this chat's own.
+  const listed={connections:[{connection:'a1'.repeat(32),name:'Google Sheets of the project Made-up',access:'picked',sheets:[]}]};
+  const seen=fake(call=>call.path==='/v1/sheets/connections'?listed:{id:ID,state:'proposed'});
+  assert.deepEqual(await run('sheets',{operation:'connections'},seen.context),listed);
+  assert.deepEqual([seen.calls[0]!.method,seen.calls[0]!.body],['GET',undefined]);
+  const cells={sheet:'Made-up-sheet-id_0123456789abcdef',tab:'Orders',cells:[{cell:'B2',from:'10',to:'12'}]};
+  await run('sheets',{operation:'call',connection:'a1'.repeat(32),tool:'update_cells',input:cells},seen.context);
+  await run('sheets',{operation:'call',connection:'own',tool:'read_sheet',input:{sheet:cells.sheet}},seen.context);
+  assert.deepEqual(seen.calls.slice(1).map(call=>(call.body as {arguments:unknown}).arguments),[
+    {connection:'sheets',project:'a1'.repeat(32),tool:'update_cells',input:cells},{connection:'sheets',tool:'read_sheet',input:{sheet:cells.sheet}}]);
+  assert.deepEqual(await run('sheets',{operation:'call',tool:'read_sheet',input:{sheet:cells.sheet}},fake(()=>new Status(403,{error:'sheet_not_on_list'})).context),
+    {error:'sheet_not_on_list',note:'That sheet is not on this connection\'s list. The owner adds it on the dashboard Connections page.'});
+  assert.deepEqual(await run('sheets',{operation:'call',tool:'read_sheet',input:{sheet:cells.sheet}},fake(()=>new Status(403,{error:'sheets_not_here'})).context),
+    {error:'sheets_not_usable_here'});
+  // A change the owner's rule for this person allows waits for its answer in this turn, though it is still proposed.
+  const value={...view('Synthetic change'),kind:'mcp'},answers:unknown[]=[{id:ID,state:'proposed',allowed:true},value,{id:ID,state:'done'}];
+  assert.equal(await tool('sheets').run({operation:'call',tool:'update_cells',input:cells},fake(()=>answers.shift()).context),inParts(value));
 });
 
 test('a Notion answer matches the first part and keeps its id on a slow poll',async()=>{

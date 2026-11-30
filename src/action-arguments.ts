@@ -3,6 +3,7 @@ import {HttpError,object,string} from './http.js';
 import {browserRuleKey,toolRuleKey} from './link-check.js';
 import {githubArguments} from './github-arguments.js';
 import {gmailArguments} from './gmail-arguments.js';
+import {sheetsArguments,sheetsChange} from './sheets-arguments.js';
 
 /** Whether a web address's host is written plainly, so the card, a chat rule, the executor and any other parser all read
  * the same one (ADR-0214): no backslash, percent escape, user name, port spelling or non-ASCII name. */
@@ -31,6 +32,8 @@ export function actionArguments(kind:unknown,value:unknown,stored=false) {
     if(args.connection==='github')return githubArguments(args);
     // The owner's own Gmail: three fixed reads (ADR-0272).
     if(args.connection==='gmail')return gmailArguments(args);
+    // Google Sheets, the owner's own or a project's: two reads and two changes on one sheet (ADR-0332).
+    if(args.connection==='sheets')return sheetsArguments(args);
     if(args.connection!=='notion'||args.url!==undefined)throw new HttpError(400,'invalid_mcp_action');
     if(args.project!==undefined&&(typeof args.project!=='string'||!/^[a-f0-9]{64}$/.test(args.project)))throw new HttpError(400,'invalid_mcp_action');
     const project=args.project===undefined?{}:{project:args.project as string};
@@ -63,11 +66,19 @@ export function actionArguments(kind:unknown,value:unknown,stored=false) {
   throw new HttpError(400,'unsupported_controlled_tool');
 }
 
+/** The rule key of a change to one Google Sheet asked by `asker`, 'owner' or a member's account id (ADR-0332). */
+export const sheetsRuleKey=(args:{project?:string;input:Record<string,unknown>},asker:string)=>
+  'nocheh_sheets:'+(args.project??'own')+':'+String(args.input.sheet)+':'+asker;
+export const sheetsRule=(key:string|null)=>!!key&&key.startsWith('nocheh_sheets:');
+
 /** What a chat rule allows, in Hermes's approval rule_key format: one site for a web read, or one document on a shared
  * site; one exact command for a shell command; one tool of another server, for short input (ADR-0214, ADR-0263). A web
  * read or a tool call that carries data, a connected service and Telegram have no rule and are decided one by one. */
-export function ruleKey(kind:string,args:any):string|null {
+export function ruleKey(kind:string,args:any,asker:string|null=null):string|null {
   if(kind==='browser')return browserRuleKey(args.url);
+  // A change to a Google Sheet: one sheet of one connection, for the person who asked, so each person has their own rule
+  // (ADR-0332). A read needs none. Without a known asker it has no rule.
+  if(kind==='mcp'&&args.connection==='sheets')return sheetsChange(args.tool)&&asker?sheetsRuleKey(args,asker):null;
   if(kind==='shell')return 'nocheh_shell:'+digest(args.command);
   if(kind==='mcp')return toolRuleKey(args);
   return null;

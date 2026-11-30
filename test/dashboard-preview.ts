@@ -13,6 +13,8 @@ import {OwnerLock} from '../src/owner-lock.js';
 import {tmpdir} from 'node:os';
 import {TaskRepository,taskQuery,taskSchema} from '../src/stores/tasks.js';
 import {NotionRepository,notionSchema,notionTarget} from '../src/stores/notion.js';
+import {SheetsRepository,sheetsSchema,sheetsTarget} from '../src/stores/sheets.js';
+import {sheetOf} from '../src/sheets-arguments.js';
 import {ChatToolSettingsRepository,chatToolSchema} from '../src/stores/chat-tools.js';
 import {controlPolicySchema} from '../src/stores/policy-schema.js';
 import {controlEntitySchema} from '../src/stores/entity-schema.js';
@@ -198,7 +200,7 @@ const pool=new pg.Pool(),sessions=new DashboardSessions(),ownerLock=new OwnerLoc
 await initialize(pool);
 await ownerLock.create('preview-password');
 // The real task store on the preview's disposable database; no chat turn ever reaches it here.
-await pool.query('DROP TABLE IF EXISTS owner_task_requests,owner_task_operations,owner_task_people,owner_task_links,owner_task_reminder_batches,owner_task_writers,owner_task_reminders,owner_task_comments,owner_task_activity,owner_task_attachments,owner_tasks,owner_task_settings,owner_notion,connections,chat_tool_settings');await pool.query(controlPolicySchema);await pool.query(controlEntitySchema);await pool.query(taskSchema);await pool.query(notionSchema);await pool.query(chatToolSchema);
+await pool.query('DROP TABLE IF EXISTS owner_task_requests,owner_task_operations,owner_task_people,owner_task_links,owner_task_reminder_batches,owner_task_writers,owner_task_reminders,owner_task_comments,owner_task_activity,owner_task_attachments,owner_tasks,owner_task_settings,owner_notion,connections,chat_tool_settings,sheet_links,sheet_connections');await pool.query(controlPolicySchema);await pool.query(controlEntitySchema);await pool.query(taskSchema);await pool.query(notionSchema);await pool.query(chatToolSchema);
 // A reminder's "Set by" line reads the owner's reminder lines and the people Telegram showed: empty here, so the built-in
 // lines and the name kept with the reminder are used.
 await pool.query(promptSchema);await pool.query(chatSchema);await pool.query(chatRecordSchema);
@@ -224,6 +226,14 @@ const notionSignIn=(project:unknown)=>notionSignIns.get(typeof project==='string
 const setNotionSignIn=(project:unknown,value:NotionSignIn)=>{notionSignIns.set(typeof project==='string'?project:'',value);return value;};
 // The owner's own Gmail (ADR-0272): the saved client and the sign-in, never a secret.
 let gmail:{client:string|null;connected:boolean;email:string|null;connected_at:number|null;reconnect:boolean}={client:null,connected:false,email:null,connected_at:null,reconnect:false};
+// Google Sheets (ADR-0332): the lists on the preview's database; the sign-ins as the management service keeps them, '' for the
+// owner's own, which rides on the Gmail sign-in, else a project's. A Sheets sign-in returns through Gmail's address.
+await pool.query(sheetsSchema);
+const sheets=new SheetsRepository(pool),sheetsSignIns=new Map<string,{connected:boolean;email:string|null;connected_at:number|null}>();
+let sheetsPending:string|null=null;
+const sheetsSignIn=(project:string)=>{const own=project==='',held=sheetsSignIns.get(project);
+  return {client:!!gmail.client,connected:own?gmail.connected&&!!held?.connected:!!held?.connected,...(own?{gmail:gmail.connected}:{}),
+    email:held?.email??null,connected_at:held?.connected_at??null,reconnect:false};};
 // GitHub: the preview stands in for GitHub's create and install pages and returns at once; made-up repositories, and the
 // copies live only in this preview.
 const githubListed=[{name:'example-org/gadgets',branch:'main',private:false,size_kb:900},{name:'example-org/widgets',branch:'main',private:true,size_kb:21000}];
@@ -1010,6 +1020,9 @@ const server=createServer((req,res)=>{void(async()=>{
   if(route==='/chat-tools')return json(res,200,await chatTools.get(taskOwner,url.searchParams.get('space')??'*'));
   if(route==='/connections/notion')return json(res,200,notionSignIn(url.searchParams.get('project')??''));
   if(route==='/connections/gmail')return json(res,200,gmail);
+  if(route==='/connections/sheets')return json(res,200,sheetsSignIn(url.searchParams.get('project')??''));
+  if(route==='/sheets')return json(res,200,await sheets.get(taskOwner,sheetsTarget(url.searchParams.get('project')??undefined)));
+  if(route==='/sheets/all')return json(res,200,await sheets.all(taskOwner));
   if(route==='/connections/github')return json(res,200,githubStatus());
   if(route==='/github-projects')return json(res,200,{repos:[...githubLinks].sort().map(([repo,project_id])=>({repo,project_id}))});
   if(route==='/tasks')return json(res,200,await tasks.list(taskOwner,taskQuery(url.searchParams)));
@@ -1090,7 +1103,16 @@ const server=createServer((req,res)=>{void(async()=>{
   if(route==='/connections/gmail/start'){if(!gmail.client)throw new HttpError(400,'gmail_client_missing');if(body.redirect!==new URL(String(body.redirect)).origin+'/?connect=gmail')throw new HttpError(400,'invalid_gmail_redirect');
     return json(res,200,{url:body.redirect+'&code=fixture-code&state=fixture-state'});}
   if(route==='/connections/gmail/finish'){if(body.state!=='fixture-state')throw new HttpError(400,'gmail_sign_in_expired');
-    gmail={...gmail,connected:true,email:'owner@example.com',connected_at:Math.floor(Date.now()/1000),reconnect:false};return json(res,200,gmail);}
+    const connected_at=Math.floor(Date.now()/1000),project=sheetsPending;sheetsPending=null;
+    if(project!==null)sheetsSignIns.set(project,{connected:true,email:'owner@example.com',connected_at});
+    if(project)return json(res,200,{for:'sheets',project,...sheetsSignIn(project)});
+    gmail={...gmail,connected:true,email:'owner@example.com',connected_at,reconnect:false};return json(res,200,{for:project===''?'sheets':'gmail',...gmail});}
+  if(route==='/connections/sheets/start'){if(!gmail.client)throw new HttpError(400,'gmail_client_missing');if(body.redirect!==new URL(String(body.redirect)).origin+'/?connect=gmail')throw new HttpError(400,'invalid_gmail_redirect');
+    sheetsPending=typeof body.project==='string'?body.project:'';return json(res,200,{url:body.redirect+'&code=fixture-code&state=fixture-state'});}
+  if(route==='/connections/sheets/check'){const sheet=sheetOf(body.link);if(!sheet)throw new HttpError(400,'invalid_sheet_link');return json(res,200,{sheet,name:'Sample budget '+sheet.slice(0,4)});}
+  if(route==='/connections/sheets/disconnect'){sheetsSignIns.delete(String(body.project??''));return json(res,200,sheetsSignIn(String(body.project??'')));}
+  if(route==='/sheets')return json(res,200,await sheets.save(taskOwner,body));
+  if(route==='/sheets/links')return json(res,200,await sheets.link(taskOwner,body));
   if(route==='/connections/gmail/disconnect'){gmail={...gmail,connected:false,email:null,connected_at:null,reconnect:false};return json(res,200,gmail);}
   if(route==='/github-projects'){
     if(typeof body.repo!=='string'||!/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(body.repo)||!(body.project===null||typeof body.project==='string'))throw new HttpError(400,'invalid_github_repo');

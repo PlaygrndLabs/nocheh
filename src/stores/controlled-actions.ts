@@ -5,13 +5,15 @@ import {notionAuthority} from './notion.js';
 import {githubAuthority} from './github-lookups.js';
 import {lookupTurn} from './scheduled-lookups.js';
 import {gmailAuthority} from './gmail-lookups.js';
+import {sheetChangeReads,sheetName,sheetsAuthority,sheetsTarget} from './sheets.js';
+import {sheetsChange} from '../sheets-arguments.js';
 import {activeChatProject} from './projects.js';
 import {chatToolAllowed} from './chat-tools.js';
 import {ownerApprovedJob,relaunchedRun} from './background-jobs.js';
 import type pg from 'pg';
 import {admin,boundReader,boundReaderReadOnly,type Reader} from '../access.js';
 import {canonical,digest} from '../archive.js';
-import {actionArguments,ruleKey} from '../action-arguments.js';
+import {actionArguments,ruleKey,sheetsRule} from '../action-arguments.js';
 import {freeRead,sameAddress,sendsNoData,type FreeRead} from '../link-check.js';
 import {freeReadsLeft,turnMessageLinks,turnPages} from './free-reads.js';
 import {outsideReads} from './turn-reads.js';
@@ -48,6 +50,8 @@ const summaryOf=(value:unknown)=>{
  * file here for a session of 12 hours or for 30 days, an exact command or another server's tool for 30 days. Telegram and
  * Notion keep their own decisions. */
 export const ruleMinutes:Record<string,Partial<Record<'here'|'always',number>>>={browser:{here:720,always:43200},shell:{always:43200},mcp:{always:43200}};
+/** A Google Sheet change's rule lasts as a site's does: here for 12 hours, or 30 days (ADR-0332). */
+export const sheetRuleMinutes:Partial<Record<'here'|'always',number>>={here:720,always:43200};
 const ruleUses=1000;
 /** Whether a standing permission still covers an operation: an exact grant its fingerprint and epoch, a chat rule its
  * site or command, kind, chat or topic, profile and installation generation, never a job's operation (ADR-0214). */
@@ -59,11 +63,12 @@ export const covers=(grant:any,row:any)=>grant.grain==='chat'?row.job_id===null&
 export type GroupAsker={owner:true;account:null}|{owner:false;account:string};
 /** Whether an operation is one a group's permission for web pages and outside tools covers: a web page read, or an
  *  outside MCP tool that is not a connection the owner set up (Notion stays the owner's own). A command never is. */
-/** Whether a request is a lookup a member's own private chat may make: a call on Notion or GitHub (ADR-0278). Where and
- *  what it may read is checked as for every call; it runs only with no card, or is refused. */
+/** Whether a request is a lookup a member's own private chat may make: a call on Notion, GitHub or a project's Google
+ *  Sheets (ADR-0278, ADR-0332). Where and what it may read is checked as for every call; it runs only with no card, or is
+ *  refused. */
 const memberConnectorCall=(value:unknown)=>{
   const body=value&&typeof value==='object'?value as Record<string,unknown>:{},args=body.arguments&&typeof body.arguments==='object'?body.arguments as Record<string,unknown>:{};
-  return body.kind==='mcp'&&(args.connection==='notion'||args.connection==='github');
+  return body.kind==='mcp'&&(args.connection==='notion'||args.connection==='github'||args.connection==='sheets');
 };
 export const groupToolKind=(kind:unknown,args:object)=>(kind==='browser'||kind==='mcp')&&!('connection' in args);
 /**
@@ -149,12 +154,25 @@ export class ControlledActionRepository {
       const project=await activeChatProject(this.control,principal.space??principal.scope);
       if(project)raw=actionArguments(body.kind,{...raw,project});
     }
+    // A Google Sheets call works the same way: left out, the owner's private chat uses the owner's own and a group its
+    // project's. The sheet's name on its connection's list is put in by storage, for the card, never taken from the asker
+    // (ADR-0332).
+    if('connection' in raw&&raw.connection==='sheets') {
+      const {name:_given,...call}=raw as Record<string,any>;
+      if(!('project' in call)&&principal.scope!==null) {
+        const project=await activeChatProject(this.control,principal.space??principal.scope);
+        if(project)call.project=project;
+      }
+      const name=await sheetName(this.control,sheetsTarget(call.project),String(call.input?.sheet??''));
+      raw=actionArguments(body.kind,name?{...call,name}:call);
+    }
     // A GitHub lookup only where its repository may be looked up (ADR-0270).
     // A Gmail lookup only in the owner's private chat (ADR-0272).
     // A schedule's running run reads Notion and GitHub as a live turn does, with no card; its changes still ask (ADR-0278).
     const where=await lookupTurn(this.control,principal,turn),scheduled=where.scheduled===true;
     if('connection' in raw)await (raw.connection==='github'?githubAuthority(this.control,principal,where,raw,false):
-      raw.connection==='gmail'?gmailAuthority(principal,where,false):notionAuthority(this.control,principal,where,raw,false));
+      raw.connection==='gmail'?gmailAuthority(principal,where,false):raw.connection==='sheets'?sheetsAuthority(this.control,principal,where,raw,false):
+      notionAuthority(this.control,principal,where,raw,false));
     let telegram=false,asker:GroupAsker|null=null;
     if(source.store==='archive') {
       const original=await this.access.archive.verify(source),intake=(await this.control.query('SELECT transport,state FROM source_intakes WHERE event_id=$1',[source.id])).rows[0];
@@ -194,13 +212,20 @@ export class ControlledActionRepository {
       // without a card, by rule or by "Do what I ask"; past that, no rule covers its next one and it asks (ADR-0263).
       const outward=body.kind==='browser'||body.kind==='mcp'&&!('connection' in args);
       const left=outward&&source.store==='archive'?await freeReadsLeft(db,source.id):null;
+      // A Google Sheet change asked in a live turn has a rule key for the person who asked: the owner in their private chat
+      // or the owner or member who asked in a group, never a member's private chat. Content from outside the chat that
+      // reached the turn leaves it with none, so no rule covers it and its card offers none (ADR-0332).
+      const sheetChange=body.kind==='mcp'&&(args as {connection?:string}).connection==='sheets'&&sheetsChange((args as {tool?:string}).tool);
+      const sheetReads=sheetChange&&source.store==='archive'&&!turn.job&&!followUp?await sheetChangeReads(db,this.access.stores.archive,source.id,this.access.policy().owner_id):[];
+      const sheetAsker=!sheetChange||sheetReads.length?null:principal.scope===null?'owner':asker?asker.owner?'owner':asker.account:null;
       // A repeat of the same request keeps the summary it was first asked with, so its card never changes.
       // A member's request keeps their account, so the claim checks them again before it runs (step 3).
       // The asking key's person and agent are kept too (ADR-0305): its claim and its follow-up are for them.
       await db.query(`INSERT INTO controlled_actions(id,event_id,source_reference,proposal_reference,binding,guard_revision,scope,space_id,profile,logical_profile,kind,fingerprint,arguments_hash,job_id,match_key,summary_reference,asker_account,person,agent)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) ON CONFLICT DO NOTHING`,
         [id,source.id,source,proposal,binding,representation.revision,turn.scope,principal.space,turn.profile,turn.logical_profile,body.kind,fingerprint,digest(canonical(args)),turn.job??null,
-          turn.job||followUp||left&&left.all<=0?null:ruleKey(body.kind as string,args),summary,asker&&!asker.owner?asker.account:null,principal.person??null,principal.agent??null]);
+          turn.job||followUp||left&&left.all<=0?null:ruleKey(body.kind as string,args,sheetAsker),summary,asker&&!asker.owner?asker.account:null,principal.person??null,principal.agent??null]);
+      if(sheetReads.length)await db.query("UPDATE controlled_actions SET outside_reads=$2 WHERE id=$1 AND state='proposed'",[id,sheetReads]);
       const row=(await db.query('SELECT * FROM controlled_actions WHERE id=$1',[id])).rows[0];
       if(row.fingerprint!==fingerprint)throw new HttpError(409,'action_proposal_changed');
       const grant=(await this.grants(row,db))[0];let decision=await evaluate(db,this.effect(row),row.state==='approved'?'exact_owner_approval':grant?.id);
@@ -225,6 +250,8 @@ export class ControlledActionRepository {
       // A GitHub lookup reads only, so one asked where it may run, in a live turn, runs (ADR-0270).
       const notion=!connected?null:args.connection==='github'?await githubAuthority(db,principal,where,args,live&&!turn.job||scheduled,true):
         args.connection==='gmail'?gmailAuthority(principal,where,live&&!turn.job||scheduled):
+        // A Google Sheet read runs where its connection may be used; a change asks, unless a rule covers it (ADR-0332).
+        args.connection==='sheets'?await sheetsAuthority(db,principal,where,args,live&&!turn.job||scheduled,true):
         await notionAuthority(db,principal,where,args,scheduled||(turn.job?fresh&&await ownerApprovedJob(db,ownerIds(this.access.policy()),source,turn,true):live),provided);
       // "Do what I ask" runs a command the owner asks for in their private chat. A web read, or another server's list of
       // tools, runs only when no model built its address: a link the owner gave, one on a page opened for this message, or
@@ -262,7 +289,8 @@ export class ControlledActionRepository {
         const lines=groupToolsLines((await ownerPrompts(db))['telegram.group_tools_texts']);
         return {id,state:'approved',fingerprint,allowed:true,message:telegram&&await followUpLeft(db,source.id)?lines.allowed_follow_up:lines.allowed};
       }
-      if(autonomy&&decision.outcome==='allow')return {id,state:'approved',fingerprint,allowed:true,message:autonomy===notion?((args as {connection?:string}).connection==='github'?'A GitHub lookup; it runs now.':(args as {connection?:string}).connection==='gmail'?'A Gmail lookup; it runs now.':'Allowed by the owner\'s Notion setting; it will run now.'):
+      if(autonomy&&decision.outcome==='allow')return {id,state:'approved',fingerprint,allowed:true,message:autonomy===notion?((args as {connection?:string}).connection==='github'?'A GitHub lookup; it runs now.':(args as {connection?:string}).connection==='gmail'?'A Gmail lookup; it runs now.':
+        (args as {connection?:string}).connection==='sheets'?'A Google Sheets read; it runs now.':'Allowed by the owner\'s Notion setting; it will run now.'):
         // Only a Telegram chat gets the follow-up turn, at most three per asking message (ADR-0212); a browser turn reads the operation itself.
         telegram&&await followUpLeft(db,source.id)?'Approved by your own request under the owner freedom setting; it runs now. Its answer will follow here as a reply; do not wait for it, say only that it is running.':
         'Approved by your own request under the owner freedom setting; it will run now.'};
@@ -398,7 +426,7 @@ export class ControlledActionRepository {
       if(!row)throw new HttpError(404,'action_not_found');
       if(body.fingerprint!==row.fingerprint||body.expected_revision!==undefined&&body.expected_revision!==row.revision)throw new HttpError(409,'action_changed');
       if(!['proposed','approved'].includes(row.state))throw new HttpError(409,'action_already_started_or_closed');
-      const minutes=body.allow===undefined?null:ruleMinutes[row.kind]?.[body.allow as 'here'|'always'];
+      const minutes=body.allow===undefined?null:(sheetsRule(row.match_key)?sheetRuleMinutes:ruleMinutes[row.kind])?.[body.allow as 'here'|'always'];
       if(minutes!==null&&(!minutes||!row.match_key||row.job_id))throw new HttpError(400,'rule_not_available');
       if(body.decision==='approve'){await this.fence(db,row.binding);await this.arguments(row);}
       const state=body.decision==='approve'?'approved':'rejected';

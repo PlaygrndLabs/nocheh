@@ -24,7 +24,7 @@ REPLY_TOOLS={'memory','session_search','skills_list','skill_view',*('mcp__nocheh
 JOB_TOOLS=(REPLY_TOOLS-{'mcp__nocheh__background_job'})|{'todo_list'}
 JOB_BOX_TOOLS=(JOB_TOOLS-{'memory','mcp__nocheh__shell','mcp__nocheh__browser'})|{'terminal','process_manage','read_file','write_file','patch','search_files','execute_code'}
 # A machine step reads only what its card showed (machine jobs' reads): these data tools, no notes recall or owner views.
-JOB_MACHINE_TOOLS=(JOB_BOX_TOOLS-{'execute_code'})-{'mcp__nocheh__'+name for name in ('memory_recall','telegram_destinations','owner_read','tasks','github','gmail',
+JOB_MACHINE_TOOLS=(JOB_BOX_TOOLS-{'execute_code'})-{'mcp__nocheh__'+name for name in ('memory_recall','telegram_destinations','owner_read','tasks','github','gmail','sheets',
     'knowledge_inspect','knowledge_propose','knowledge_status','ask_member_chat','mcp')}
 
 

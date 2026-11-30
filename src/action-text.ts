@@ -316,6 +316,9 @@ export function operationTitle(kind:string,args:Record<string,any>,words:Operati
     if(slug==='github')return `GitHub · ${name.replaceAll('_',' ')} · ${shown(String(args.input?.repo??''))}`;
     // A Gmail lookup names what it reads (ADR-0272): Gmail · search mail · its words.
     if(slug==='gmail')return `Gmail · ${name.replaceAll('_',' ')} · ${shown(String(args.input?.query??args.input?.id??''))}`;
+    // A Google Sheets call names its sheet as its connection's list does, else by its id, and a project's says so
+    // (ADR-0332): Project Google Sheets · update cells · Orders.
+    if(slug==='sheets')return `${typeof args.project==='string'?'Project ':''}Google Sheets · ${name.replaceAll('_',' ')} · ${shown(String(args.name??args.input?.sheet??''))}`;
     // A project's Notion says so, so the owner never takes it for their own (ADR-0268).
     const app=slug?shown((typeof args.project==='string'?'Project ':'')+service(slug)):site(address)||shown(address);
     return `${app} · ${args.operation==='list'?plain(words.kind_tools):slug?tool(name,slug):shown(name)}`;
@@ -329,8 +332,18 @@ export function operationTitle(kind:string,args:Record<string,any>,words:Operati
 function words(kind:string,args:Record<string,any>,folded:boolean):string {
   if(kind==='shell'&&typeof args.command==='string')return mark('p',shown(args.command,true));
   if(kind==='browser'&&typeof args.url==='string')return location(args.url);
+  if(kind==='mcp'&&args.connection==='sheets')return fields(sheetInput(args.input),folded);
   if(kind==='mcp')return [typeof args.url==='string'?location(args.url):'',args.operation==='list'?'':fields(args.input,folded)].filter(Boolean).join('\n\n');
   return exactJson(args);
+}
+
+/** A Google Sheet change's input as its card shows it: each cell under its own name with the value it shows now and the
+ * one it gets, so the owner sees both (ADR-0332). Any other input as it is. */
+function sheetInput(input:unknown):unknown {
+  const given=isObject(input)?input:null;
+  if(!given||!Array.isArray(given.cells))return input;
+  const cells=Object.fromEntries(given.cells.map((cell:any)=>[String(cell?.cell),{now:cell?.from,new:cell?.to}]));
+  return {sheet:given.sheet,tab:given.tab,cells};
 }
 
 /** What the asker says an operation does, as one line: as written, or quoted with its hidden characters
@@ -361,7 +374,8 @@ export function operationCard(template:string,operation:OperationText,origin:str
  * With a summary from the asker, the arguments fold under it into one quote that opens on a tap, unless
  * they are code, which Telegram cannot put in a quote. */
 export function operationText(kind:string,args:Record<string,any>,names:OperationWords,note:string|null=null):OperationText|null {
-  const title=operationTitle(kind,args,names),line=said(note),twins=alike(args),json=twins?mark('p',ascii(canonical(args))):exactJson(args);
+  // A sheet's cells are shown under their names, so two names that read alike, such as AI1 and A11, show its JSON too.
+  const title=operationTitle(kind,args,names),line=said(note),twins=alike(args)||kind==='mcp'&&args.connection==='sheets'&&alike(sheetInput(args.input)),json=twins?mark('p',ascii(canonical(args))):exactJson(args);
   // The label is put in by code, so a saved template still says whose words the summary are.
   const summary=line&&[plain(names.ai_says).replace(/\s+/g,' ').trim(),line].filter(Boolean).join(' ');
   const length=(text:string)=>text.replace(marked,'$2').length;

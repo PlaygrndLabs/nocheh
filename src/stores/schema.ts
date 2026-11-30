@@ -38,6 +38,7 @@ import {memoryAccessSchema} from './memory-access-schema.js';
 import {ownerAutonomySchema} from './owner-autonomy.js';
 import {taskSchema} from './tasks.js';
 import {notionSchema} from './notion.js';
+import {sheetsSchema} from './sheets.js';
 import {chatToolSchema} from './chat-tools.js';
 import {promptSchema} from '../prompts.js';
 import {telegramChatSchema} from './telegram-chats.js';
@@ -175,6 +176,7 @@ ${memoryAccessSchema}
 ${ownerAutonomySchema}
 ${taskSchema}
 ${notionSchema}
+${sheetsSchema}
 ${chatToolSchema}
 ${promptSchema}
 ${telegramChatSchema}

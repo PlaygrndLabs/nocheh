@@ -175,6 +175,11 @@ def execute(state,action,request=https_request,run=subprocess.run,container_name
         from tools.operations.connections import gmail
         try:return gmail.lookup(state,args)
         except ValueError as error:return {'exit_code':1,'error':str(error)}
+    if action['kind']=='mcp' and args.get('connection')=='sheets':
+        # A read or change of a Google Sheet, with the owner's own or the project's Google sign-in (ADR-0332).
+        from tools.operations.connections import sheets
+        try:return sheets.lookup(state,args)
+        except ValueError as error:return {'exit_code':1,'error':str(error)}
     if action['kind']=='mcp':
         try:return mcp_call(args,request,state)
         except ValueError as error:
@@ -205,7 +210,7 @@ def child_environment(environ=os.environ):
     """What the isolated helper gets: only what it needs to run. In the tester's fixture installation, also where the
     fake connected services are (connections/fixture.py), so a call there never falls back to the real service."""
     keys=('PATH','HOME','LANG','DOCKER_HOST','DOCKER_CONTEXT','DOCKER_CONFIG','NOCHEH_TOOLS_IMAGE')
-    if environ.get('NOCHEH_INSTALLATION_FIXTURE')=='1':keys+=('NOCHEH_INSTALLATION_FIXTURE','NOCHEH_GITHUB_URL','NOCHEH_NOTION_URL','NOCHEH_GMAIL_URL')
+    if environ.get('NOCHEH_INSTALLATION_FIXTURE')=='1':keys+=('NOCHEH_INSTALLATION_FIXTURE','NOCHEH_GITHUB_URL','NOCHEH_NOTION_URL','NOCHEH_GMAIL_URL','NOCHEH_SHEETS_URL')
     return {key:environ[key] for key in keys if key in environ}
 
 

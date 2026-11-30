@@ -22,8 +22,9 @@ import {albumMembers} from './albums.js';
  */
 
 /** The read tokens a runtime reports, as Hermes's notes record them (services/hermes/note_sources.py READS), less the
- *  ones a command never counts: a command's own output ('commands'). */
-export const turnReadTokens=['forward','file','recent','reply','archive','web','notion','tools','past','other'] as const;
+ *  ones a command never counts: a command's own output ('commands'). A Google Sheet read is its own token, so a sheet change
+ *  after it can still be covered by a chat rule while a command still counts it (ADR-0332). */
+export const turnReadTokens=['forward','file','recent','reply','archive','web','notion','tools','sheets','past','other'] as const;
 export type TurnRead=typeof turnReadTokens[number];
 /** Why a command asked first: a read token, or 'unchecked' for a conversation its runtime did not report. */
 export type OutsideRead=TurnRead|'unchecked';
@@ -37,6 +38,14 @@ CREATE TABLE IF NOT EXISTS turn_reads (
  created_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY(event_id,origin,read)
 );
+-- Google Sheets reads joined the tokens (ADR-0332). Widened once, so a later bootstrap neither locks turn_reads nor checks it again.
+DO $$BEGIN
+ IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='turn_reads'::regclass AND conname='turn_reads_read_check'
+   AND pg_get_constraintdef(oid) LIKE '%''sheets''%') THEN
+  ALTER TABLE turn_reads DROP CONSTRAINT IF EXISTS turn_reads_read_check;
+  ALTER TABLE turn_reads ADD CONSTRAINT turn_reads_read_check CHECK(read IN ('none',${turnReadTokens.map(token=>`'${token}'`).join(',')}));
+ END IF;
+END$$;
 `;
 
 /** Records what a turn's runtime reports, for the turn's own message. A conversation report with nothing outside is kept

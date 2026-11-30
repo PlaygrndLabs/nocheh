@@ -49,6 +49,6 @@ test('a runtime\'s conversation report takes only known read tokens',()=>{
   assert.deepEqual(conversationReads({reads:['forward','web']}),['forward','web']);
   assert.equal(isTurnRead('commands'),false,'a command\'s own output is not an outside read');
   for(const token of turnReadTokens)assert.equal(isTurnRead(token),true);
-  for(const body of [{},{reads:'forward'},{reads:['forward','unknown']},{reads:[1]},{reads:[],extra:true},{reads:Array(21).fill('web')},null,[]])
+  for(const body of [{},{reads:'forward'},{reads:['forward','unknown']},{reads:[1]},{reads:[],extra:true},{reads:Array(turnReadTokens.length*2+1).fill('web')},null,[]])
     assert.throws(()=>conversationReads(body),(error:unknown)=>error instanceof HttpError&&error.status===400,JSON.stringify(body));
 });

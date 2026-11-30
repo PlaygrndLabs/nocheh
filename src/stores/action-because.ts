@@ -14,9 +14,9 @@ export type Because=
   /** The owner, or a member for their own post, approved its card. */
   |{kind:'approved'}
   /** A chat rule or an exact allowance the owner gave on an earlier card. */
-  |{kind:'rule';what:'site'|'file'|'command'|'tool'|'exact';target:string|null;chat:string|null;until:string|null}
-  /** The owner's own setting for a connection: Gmail and GitHub lookups read, Notion as its setting says. */
-  |{kind:'setting';connection:'gmail'|'github'|'notion'}
+  |{kind:'rule';what:'site'|'file'|'command'|'tool'|'sheet'|'exact';target:string|null;chat:string|null;until:string|null}
+  /** The owner's own setting for a connection: Gmail, GitHub and Google Sheets lookups read, Notion as its setting says. */
+  |{kind:'setting';connection:'gmail'|'github'|'notion'|'sheets'}
   /** A member's group permission for web pages and outside tools. */
   |{kind:'group_tools';who:'owner'|'member';name:string|null}
   /** A schedule's run, with the words that set it when Nocheh has them. */
@@ -38,9 +38,11 @@ function words(payload:any):string|null {
   return points.length<=WORDS?line:points.slice(0,WORDS-1).join('').trimEnd()+'…';
 }
 
-/** What a chat rule covers, from its key (ADR-0214, ADR-0263): a site, one shared file, an exact command or one tool. */
-export function ruleTarget(key:string):{what:'site'|'file'|'command'|'tool';target:string|null} {
+/** What a chat rule covers, from its key (ADR-0214, ADR-0263, ADR-0332): a site, one shared file, an exact command, one
+ *  tool, or one person's changes to one Google Sheet, named by its id. */
+export function ruleTarget(key:string):{what:'site'|'file'|'command'|'tool'|'sheet';target:string|null} {
   if(key.startsWith('nocheh_browser:')){const target=key.slice(15);return {what:target.includes('/')?'file':'site',target};}
+  if(key.startsWith('nocheh_sheets:'))return {what:'sheet',target:key.split(':')[2]||null};
   if(key.startsWith('nocheh_mcp:'))return {what:'tool',target:key.slice(11).split(':')[0]||null};
   return {what:'command',target:null};
 }
@@ -97,6 +99,7 @@ export class ActionBecause {
     if(rule==='owner_scheduled_chat'||rule==='member_scheduled_chat'||row.send_class==='scheduled_run')return this.scheduleOf(row.event_id).then(found=>found??{kind:'schedule',name:null,words:null});
     if(rule.startsWith('gmail_read:'))return {kind:'setting',connection:'gmail'};
     if(rule.startsWith('github_read:'))return {kind:'setting',connection:'github'};
+    if(rule.startsWith('sheets_read:'))return {kind:'setting',connection:'sheets'};
     if(rule.startsWith('notion_setting:'))return {kind:'setting',connection:'notion'};
     if(rule==='group_tools'||row.authority==='group_tools') {
       const asker=await this.asker(row.event_id,row.asker_account);

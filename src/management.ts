@@ -385,6 +385,12 @@ export async function startManagement() {
       if(req.method==='GET'&&route==='/connections/gmail')return json(res,200,await python({operation:'gmail.status'}));
       const gmail=route.match(/^\/connections\/gmail\/(client|start|finish|disconnect)$/);
       if(req.method==='POST'&&gmail)return exclusive('gmail-connection',async()=>json(res,200,await python({operation:'gmail.'+gmail[1],request:object(await readJson(req))})));
+      // Google Sheets sign-ins with the same Google keys (ADR-0332): the owner's own, or a project's named by `project`. A
+      // sign-in returns through Gmail's address, whose finish knows which one it was. Check reads a linked sheet's title.
+      if(req.method==='GET'&&route==='/connections/sheets')return json(res,200,await python({operation:'sheets.status',request:{project:url.searchParams.get('project')}}));
+      const sheets=route.match(/^\/connections\/sheets\/(start|check|disconnect)$/);
+      if(req.method==='POST'&&sheets)return sheets[1]==='check'?json(res,200,await python({operation:'sheets.check',request:object(await readJson(req))})):
+        exclusive('gmail-connection',async()=>json(res,200,await python({operation:'sheets.'+sheets[1],request:object(await readJson(req))})));
       // Nocheh's GitHub App and the copies background jobs may read (ADR-0209, ADR-0210). The app's key never comes
       // back. A copy, a list and the hourly check run one at a time. Connecting, Remove and Disconnect never wait for
       // them: github.py's short file lock and the store order them with a copy that is still running.

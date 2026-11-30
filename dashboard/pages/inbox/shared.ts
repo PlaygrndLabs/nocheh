@@ -38,17 +38,17 @@ export type Because =
   | {kind: 'approved'}
   | {
       kind: 'rule';
-      what: 'site' | 'file' | 'command' | 'tool' | 'exact';
+      what: 'site' | 'file' | 'command' | 'tool' | 'sheet' | 'exact';
       target: string | null;
       chat: string | null;
       until: string | null;
     }
-  | {kind: 'setting'; connection: 'gmail' | 'github' | 'notion'}
+  | {kind: 'setting'; connection: 'gmail' | 'github' | 'notion' | 'sheets'}
   | {kind: 'group_tools'; who: 'owner' | 'member'; name: string | null}
   | {kind: 'schedule'; name: string | null; words: string | null}
   | {kind: 'job'; title: string | null};
 const quoted = (text: string) => '“' + text + '”';
-const connectionNames = {gmail: 'Gmail', github: 'GitHub', notion: 'Notion'} as const;
+const connectionNames = {gmail: 'Gmail', github: 'GitHub', notion: 'Notion', sheets: 'Google Sheets'} as const;
 /** One plain line saying why an action ran, or who asked: "You said “read example.com”", "Your rule: example.com in Sales". */
 export function becauseText(because: Because | null | undefined, chat: (id: string) => string): string {
   if (!because) return '';
@@ -66,6 +66,7 @@ export function becauseText(because: Because | null | undefined, chat: (id: stri
         return `Your rule: this file on ${because.target?.split('/')[0] ?? 'a shared site'}${where}`;
       if (because.what === 'tool') return `Your rule: this tool on ${because.target ?? 'its server'}${where}`;
       if (because.what === 'command') return `Your rule: this command${where}`;
+      if (because.what === 'sheet') return `Your rule: this person’s changes to this sheet${where}`;
       return 'Allowed on an earlier card';
     }
     case 'setting':
@@ -163,6 +164,8 @@ export function actionSummary(action: Pick<Action, 'kind' | 'arguments'>): strin
   if (action.kind === 'telegram_message') return typeof args.text === 'string' ? args.text : '';
   if (action.kind === 'shell') return typeof args.command === 'string' ? args.command : '';
   if (action.kind === 'browser') return typeof args.url === 'string' ? args.url : '';
+  if (action.kind === 'mcp' && args.connection === 'sheets')
+    return `${String(args.tool ?? 'A call').replaceAll('_', ' ')} in Google Sheets ${args.name ?? args.input?.sheet ?? ''}`.trim();
   if (action.kind === 'mcp')
     return args.operation === 'list'
       ? `List the tools at ${args.url ?? 'a connected service'}`
@@ -181,6 +184,12 @@ export function permissionSummary(permission: Permission): string {
     const covered = permission.match_key.slice('nocheh_browser:'.length);
     return (covered.includes('/') ? 'Any page of the shared file ' : 'Any page on ') + covered;
   }
+  // A sheet's rule covers the changes one person asks for in one chat or topic (ADR-0332).
+  if (permission.grain === 'chat' && permission.match_key?.startsWith('nocheh_sheets:'))
+    return (
+      'Changes by the same person to the Google Sheet ' +
+      (permission.arguments?.name ?? permission.arguments?.input?.sheet ?? '')
+    );
   if (permission.grain === 'chat' && permission.kind === 'mcp')
     return 'Calls with short input: ' + actionSummary(permission);
   return actionSummary(permission);

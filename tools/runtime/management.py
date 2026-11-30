@@ -215,6 +215,21 @@ def dispatch(body):
         if operation == 'gmail.start': return gmail.start(state, request.get('redirect'))
         if operation == 'gmail.finish': return gmail.finish(state, request.get('code'), request.get('state'))
         if operation == 'gmail.disconnect': return gmail.disconnect(state)
+    if operation.startswith('sheets.'):
+        # Google Sheets sign-ins (ADR-0332): the owner's own Google sign-in with the Sheets permission, or a project's own,
+        # named by `project`. No answer ever carries a token.
+        from tools.operations.connections import gmail, sheets
+        request = body.get('request') or {}
+        project = None if request.get('project') in (None, '', 'own') else request.get('project')
+        if project is not None: gmail.sheets_name(project)
+        if operation == 'sheets.status':
+            if project is not None: return gmail.project_status(state, project)
+            own = gmail.status(state)
+            return {'client': bool(own['client']), 'connected': own['sheets'], 'gmail': own['connected'], 'email': own['email'],
+                    'connected_at': own['connected_at'], 'reconnect': own['reconnect']}
+        if operation == 'sheets.start': return gmail.start(state, request.get('redirect'), sheets=True, project=project)
+        if operation == 'sheets.check': return sheets.check(state, request.get('link'), project=project)
+        if operation == 'sheets.disconnect' and project is not None: return gmail.project_disconnect(state, project)
     if operation.startswith('github.'):
         # Nocheh's GitHub App and the copies box jobs may read; no answer ever carries the app's key.
         from tools.operations.connections import github

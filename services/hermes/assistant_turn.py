@@ -18,7 +18,7 @@ from services.chats import CHAT_APPS
 # Nocheh's data tools come from its MCP endpoint through Hermes's own MCP client, which names each one mcp__nocheh__<tool>.
 DATA_TOOLS={'mcp__nocheh__archive_search','mcp__nocheh__archive_read','mcp__nocheh__archive_page','mcp__nocheh__memory_search',
             'mcp__nocheh__memory_recall','mcp__nocheh__action_request','mcp__nocheh__background_job','mcp__nocheh__telegram_destinations',
-            'mcp__nocheh__shell','mcp__nocheh__browser','mcp__nocheh__mcp','mcp__nocheh__owner_read','mcp__nocheh__tasks','mcp__nocheh__notion','mcp__nocheh__github','mcp__nocheh__gmail',
+            'mcp__nocheh__shell','mcp__nocheh__browser','mcp__nocheh__mcp','mcp__nocheh__owner_read','mcp__nocheh__tasks','mcp__nocheh__notion','mcp__nocheh__github','mcp__nocheh__gmail','mcp__nocheh__sheets',
             'mcp__nocheh__action_status','mcp__nocheh__knowledge_inspect','mcp__nocheh__knowledge_propose','mcp__nocheh__knowledge_status',
             'mcp__nocheh__ask_member_chat'}
 ALLOWED_TOOLS={'memory','session_search','skills_list','skill_view'}|DATA_TOOLS
@@ -29,9 +29,9 @@ ANSWER_TOOLS={'session_search','skills_list','skill_view'}|ANSWER_DATA_TOOLS
 ANSWER_TOOLSETS=['session_search','mcp-nocheh','skills']
 # A member's own private chat (step 4, ADR-0262) reads as an answer does: these tools exactly, tasks only listed and
 # read, and no native memory, so it writes no notes (saved notes wait for a later step). It also reads its projects'
-# Notion and GitHub, and their results (ADR-0278); Nocheh runs only reads that need no card. With Personal assistant on,
+# Notion, GitHub and Google Sheets, and their results (ADR-0278, ADR-0332); Nocheh runs only reads that need no card. With Personal assistant on,
 # the member's own message may set their time zone for new schedules (members' time zones).
-MEMBER_DATA_TOOLS=ANSWER_DATA_TOOLS|{'mcp__nocheh__notion','mcp__nocheh__github','mcp__nocheh__action_status','mcp__nocheh__my_time_zone'}
+MEMBER_DATA_TOOLS=ANSWER_DATA_TOOLS|{'mcp__nocheh__notion','mcp__nocheh__github','mcp__nocheh__sheets','mcp__nocheh__action_status','mcp__nocheh__my_time_zone'}
 MEMBER_TOOLS=ANSWER_TOOLS|MEMBER_DATA_TOOLS
 MEMBER_TOOLSETS=ANSWER_TOOLSETS
 # The owner's ask about a member (step 4b) only reads that member's own chat: the archive read tools alone, no memory,

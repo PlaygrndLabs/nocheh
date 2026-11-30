@@ -59,4 +59,6 @@ test('a chat rule key reads as what it covers',()=>{
   assert.deepEqual(ruleTarget('nocheh_browser:docs.example.com/d/abc'),{what:'file',target:'docs.example.com/d/abc'});
   assert.deepEqual(ruleTarget('nocheh_mcp:tools.example.com:'+'f'.repeat(64)),{what:'tool',target:'tools.example.com'});
   assert.deepEqual(ruleTarget('nocheh_shell:'+'f'.repeat(64)),{what:'command',target:null});
+  // A sheet's rule names its sheet; the person it covers stays in the key (ADR-0332).
+  assert.deepEqual(ruleTarget('nocheh_sheets:own:Made-up-sheet-id_0123456789abcdef:owner'),{what:'sheet',target:'Made-up-sheet-id_0123456789abcdef'});
 });

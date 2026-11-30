@@ -467,7 +467,7 @@ class MachineStepTests(unittest.TestCase):
         # A machine step reads only what its card showed: no notes recall, owner views, tasks, GitHub, Gmail, member asks or
         # outside MCP endpoints (ADR-0306).
         self.assertEqual(BOX_TOOLS-MACHINE_TOOLS,{'execute_code',*('mcp__nocheh__'+name for name in ('memory_recall','telegram_destinations','owner_read','tasks',
-            'github','gmail','knowledge_inspect','knowledge_propose','knowledge_status','ask_member_chat','mcp'))})
+            'github','gmail','sheets','knowledge_inspect','knowledge_propose','knowledge_status','ask_member_chat','mcp'))})
         with tempfile.TemporaryDirectory() as folder,machine_env():
             profile=Path(folder);atomic_yaml(profile/'config.yaml',resolved({},'synthetic'))
             (profile/'plugins').mkdir();(profile/'plugins'/'nocheh').symlink_to(Path(job_box.__file__).parent,target_is_directory=True)

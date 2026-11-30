@@ -30,7 +30,7 @@ TARGETS=(('memory','MEMORY.md'),('user','USER.md'))
 # A note keeps at most this many origins, its writer first; the rest are counted, and a count reads as unknown.
 ORIGINS=10
 CITES=20
-READS=('forward','file','recent','reply','archive','memory','tasks','web','notion','tools','commands','past','other')
+READS=('forward','file','recent','reply','archive','memory','tasks','web','notion','tools','sheets','commands','past','other')
 CHANNELS=(*CHAT_APPS,'browser','scheduler','background')
 FROM=('owner','nocheh','person','forward','file','mixed','turn','turn_read','unknown','unavailable')
 UNAVAILABLE={'from':'unavailable','label':'source not available right now'}
@@ -54,7 +54,7 @@ TOKENS=(re.compile(r'\d{6,}'),re.compile(r'[^\s@<>()"\']+@[^\s@<>()"\']+\.[^\s@<
 # list is Nocheh's own record, so they are not outside reads; any other tool is. Long-term memory recall and the
 # project's tasks are outside reads only when they hold other people's words (recall_read, task_read).
 TOOL_READS={'mcp__nocheh__archive_search':'archive','mcp__nocheh__archive_read':'archive','mcp__nocheh__archive_page':'archive',
-            'mcp__nocheh__memory_search':'archive','mcp__nocheh__browser':'web','mcp__nocheh__notion':'notion','mcp__nocheh__github':'tools','mcp__nocheh__gmail':'tools','mcp__nocheh__mcp':'tools',
+            'mcp__nocheh__memory_search':'archive','mcp__nocheh__browser':'web','mcp__nocheh__notion':'notion','mcp__nocheh__github':'tools','mcp__nocheh__gmail':'tools','mcp__nocheh__sheets':'sheets','mcp__nocheh__mcp':'tools',
             'mcp__nocheh__shell':'commands','session_search':'past'}
 NOT_READS=frozenset({'memory','todo_list'})
 # Every chat of a project reads its whole task list, but with "Share group chats" off a group does not share what it

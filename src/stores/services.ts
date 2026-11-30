@@ -1,6 +1,7 @@
 import {boundReader,type Reader} from '../access.js';
 import {OwnerAutonomyRepository} from './owner-autonomy.js';
 import {NotionRepository} from './notion.js';
+import {SheetsRepository} from './sheets.js';
 import {ChatToolSettingsRepository} from './chat-tools.js';
 import {TaskRepository,type TaskActor,type TaskView} from './tasks.js';
 import {readSetGroups,readSetOf,recallScope,servedGroups} from '../spaces.js';
@@ -138,7 +139,7 @@ export function storageServices(stores:StorePools,options:{dataDir:string;detect
   const telegramActions=new TelegramActionRepository(stores,access,derived,guards,prepared,turns,options.runtime,detect);
   const memoryAccess=new MemoryAccessRepository(stores,access,derived,guards,prepared,entities,projects,telegramActions,detect);
   const memoryMap=new MemoryMapRepository(stores,memoryAccess);
-  const ownerAutonomy=new OwnerAutonomyRepository(stores.control),notion=new NotionRepository(stores.control),prompts=new PromptRepository(stores.control,options.agent);
+  const ownerAutonomy=new OwnerAutonomyRepository(stores.control),notion=new NotionRepository(stores.control),sheets=new SheetsRepository(stores.control),prompts=new PromptRepository(stores.control,options.agent);
   const chatTools=new ChatToolSettingsRepository(stores.control,()=>ownerChat(options.policy()));
   const telegramTopics=new TelegramTopicRepository(stores.control);
   const telegramChats=new TelegramChatRepository(stores.control,options.runtime,chats);
@@ -247,7 +248,7 @@ export function storageServices(stores:StorePools,options:{dataDir:string;detect
   // The owner's Members routes (step 3, src/stores/member-api.ts).
   const members:MemberRepository=new Members(stores.control,options.policy);
   const keys=new KeyRepository(stores.control,options.policy,jobs);
-  return {agent:options.agent,actionBecause,chats,chatAdds,scheduleNotices,members,keys,jobs,machines,ownerAutonomy,notion,chatTools,tasks,prompts,telegramChats,telegramTopics,stores,archive,operations,derived,guards,selections,attachments,reprocessing,preparation,voices,prepared,turns,access,retirements,reactions,sources,projects,entities,sharing,learned,contexts,provenance,
+  return {agent:options.agent,actionBecause,chats,chatAdds,scheduleNotices,members,keys,jobs,machines,ownerAutonomy,notion,sheets,chatTools,tasks,prompts,telegramChats,telegramTopics,stores,archive,operations,derived,guards,selections,attachments,reprocessing,preparation,voices,prepared,turns,access,retirements,reactions,sources,projects,entities,sharing,learned,contexts,provenance,
     configuration:new RuntimeConfigurationRepository(stores.control),
     browserCapture:new BrowserCaptureRepository(options.dataDir,options.policy),
     browserDelivery,

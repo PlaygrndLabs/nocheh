@@ -482,6 +482,32 @@ async function gmail(args:Value,context:ToolContext) {
   }
 }
 
+/** Google Sheets on a connection the owner set up (ADR-0332): the owner's own or a project's. */
+async function sheets(args:Value,context:ToolContext) {
+  try {
+    // The connections this chat may use and the sheets each opens.
+    if(args.operation==='connections')return text(await request(context,'/v1/sheets/connections'));
+    // Left out, a call uses this chat's own connection: the owner's in the owner's private chat, the project's in a group.
+    const project=typeof args.connection==='string'&&args.connection!=='own'?{project:args.connection}:{};
+    const body={connection:'sheets',...project,tool:args.tool??null,input:args.input||{}};
+    const proposed=record(await request(context,'/v1/tools/propose',summarized({kind:'mcp',arguments:body},args)));
+    // A change the owner's rule allows stays proposed until its run claims the rule.
+    if(proposed.state!=='approved'&&proposed.allowed!==true)return text(proposed);
+    // A read, or a change the owner's rule for this person allows, runs now; wait briefly so the answer comes back in this turn.
+    const value=await waitInTurn(context,String(proposed.id));
+    if(value)return inParts(value);
+    return text({id:proposed.id,state:'running',note:'Still running; read it later with mcp__nocheh__action_status.'});
+  }catch(error) {
+    if(error instanceof Refused) {
+      const found=code(error);
+      return text(error.status===403&&found==='tool_disabled_by_owner'?DISABLED:
+        error.status===403&&found==='sheet_not_on_list'?{error:found,note:'That sheet is not on this connection\'s list. The owner adds it on the dashboard Connections page.'}:
+        {error:({400:'invalid_sheets_call',403:'sheets_not_usable_here'} as Record<number,string>)[error.status]??'sheets_unavailable'});
+    }
+    return text({error:'sheets_unavailable'});
+  }
+}
+
 async function actionStatus(args:Value,context:ToolContext) {
   try {
     const id=args.id||'',part=own(args,'part')?args.part:1;
@@ -726,6 +752,19 @@ export const mcpTools:readonly McpTool[]=[
     'read every part with mcp__nocheh__action_status before relying on it.',
     inputSchema:shape({operation:{type:'string',enum:['call']},tool:{type:'string',enum:['search_mail','read_message','read_thread']},
       input:{type:'object'},summary:SUMMARY},['operation']),run:gmail},
+  {name:'sheets',description:'Read and change Google Sheets live, on a connection the owner set up: the owner\'s own, used only in the owner\'s private '+
+    'conversation, or a project\'s, used in that project\'s groups and in the owner\'s private conversation. In a member\'s private conversation, a '+
+    'project\'s sheets only read, from each project holding a group they are in. Never in a background job. operation=connections lists the connections '+
+    'usable here with the sheets each opens; leave connection out to use this chat\'s own, or pass one to choose. A sheet is its id or its '+
+    'docs.google.com link. operation=call runs one tool with input: read_sheet {sheet} lists its tabs and sizes; read_range {sheet, range} reads values '+
+    'as shown, such as Orders!A1:F40; update_cells {sheet, tab, cells:[{cell, from, to}]} changes up to 50 cells, each named like B7, from the value it '+
+    'shows now, as you just read it, to its new one; add_rows {sheet, tab, rows:[[values]]} adds up to 20 rows under the tab\'s table. Read before '+
+    'you change. Values are text as typed in the sheet; a value is never a formula. Reads run now; a change waits for the owner\'s card unless the '+
+    'owner allowed this person\'s changes to that sheet here; the result says which. A change fails when a cell changed since you read it '+
+    '(sheet_changed) or holds a formula (sheet_cell_has_formula): read again and say so. A long result comes in parts; read every part with '+
+    'mcp__nocheh__action_status before relying on it.',
+    inputSchema:shape({operation:{type:'string',enum:['connections','call']},connection:{type:'string',maxLength:64},
+      tool:{type:'string',enum:['read_sheet','read_range','update_cells','add_rows']},input:{type:'object'},summary:SUMMARY},['operation']),run:sheets},
   {name:'action_status',description:'Read a proposed action, a Telegram message or a controlled operation, with its state and result in your authorized scope. '+
     'Without an id it lists this chat\'s recent Telegram message requests and operations, such as Notion calls, with their states; read one by its id for its text or result. '+
     'A long result comes in parts: the answer gives part and parts, and part reads another one. '+

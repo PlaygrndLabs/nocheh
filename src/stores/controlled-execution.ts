@@ -10,6 +10,7 @@ import {covers,type ControlledActionRepository} from './controlled-actions.js';
 import {notionRunRefusal} from './notion.js';
 import {githubRunRefusal} from './github-lookups.js';
 import {gmailRunRefusal} from './gmail-lookups.js';
+import {sheetsRunRefusal} from './sheets.js';
 import {chatToolAllowed} from './chat-tools.js';
 import {ownerChat,ownerIds} from '../assistant-policy.js';
 import {freshMembers} from '../members.js';
@@ -115,10 +116,12 @@ export class ControlledExecutionRepository {
       // Turning its Notion off stops a Notion call that was approved but has not run yet. It must still come from where its
       // connection may be used: the owner's own from the owner's private chat or a job the owner asked for and approved
       // there (ADR-0225), a project's from the owner's private chat or a group still in that project (ADR-0268).
-      // A GitHub lookup still from where its repository may be looked up (ADR-0270).
+      // A GitHub lookup still from where its repository may be looked up (ADR-0270). A Google Sheets call still from where
+      // its connection may be used, on a sheet its connection still opens (ADR-0332).
       const refused=!('connection' in (args as object))?null:(args as {connection?:string}).connection==='github'?
         await githubRunRefusal(db,row,ownerIds(this.actions.access.policy()),args as {input?:unknown}):
-        (args as {connection?:string}).connection==='gmail'?await gmailRunRefusal(db,row,ownerIds(this.actions.access.policy())):await notionRunRefusal(db,row,ownerIds(this.actions.access.policy()),args as {project?:unknown});
+        (args as {connection?:string}).connection==='gmail'?await gmailRunRefusal(db,row,ownerIds(this.actions.access.policy())):
+        (args as {connection?:string}).connection==='sheets'?await sheetsRunRefusal(db,row,ownerIds(this.actions.access.policy()),args as {project?:unknown;tool?:unknown;input?:unknown}):await notionRunRefusal(db,row,ownerIds(this.actions.access.policy()),args as {project?:unknown});
       if(refused){const result=await this.blocked(db,row,refused);await db.query('COMMIT');this.closed(row.id);return result;}
       // Stop also stops what a job's Notion setting let run without a card but has not run yet (ADR-0203).
       // A call the owner approved on its own card stays approved.

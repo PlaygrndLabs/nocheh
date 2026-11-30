@@ -344,11 +344,11 @@ const answerRoutes:readonly [string,RegExp][]=[
  * route answers it with nothing shared or granted. With Personal assistant on, its own live turn may also ask whether
  * it may set schedules (members' schedules), and report each schedule Hermes's own tool set, changed or removed there
  * (ADR-0290), which the store records only under that turn's grant. It may list and
- * ask for reads of its projects' Notion and GitHub, and read their results (ADR-0278): the store runs only those that
- * need no card and refuses the rest. With Personal assistant on, its own live turn may set the member's time zone.
+ * ask for reads of its projects' Notion, GitHub and Google Sheets, and read their results (ADR-0278, ADR-0332): the store
+ * runs only those that need no card and refuses the rest. With Personal assistant on, its own live turn may set the member's time zone.
  */
 const memberRoutes:readonly [string,RegExp][]=[
-  ['GET',/^\/v1\/(?:search|archive\/page|imports\/pending|events\/[a-f0-9]{64}|artifacts\/[a-f0-9]{64}\/bytes|memory\/check|memory\/context|owner\/tasks(?:\/[a-f0-9]{64})?|security\/binding|turn-files\/[a-f0-9]{64}|notion\/connections|github\/repos|tools\/actions\/[a-f0-9]{64})$/],
+  ['GET',/^\/v1\/(?:search|archive\/page|imports\/pending|events\/[a-f0-9]{64}|artifacts\/[a-f0-9]{64}\/bytes|memory\/check|memory\/context|owner\/tasks(?:\/[a-f0-9]{64})?|security\/binding|turn-files\/[a-f0-9]{64}|notion\/connections|github\/repos|sheets\/connections|tools\/actions\/[a-f0-9]{64})$/],
   ['POST',/^\/(?:mcp|v1\/(?:context\/prepare|memory\/longterm\/(?:search|context)|guard|chat\/completions|schedules\/(?:turn(?:\/definition)?|time-zone)|tools\/propose)|anthropic\/v1\/messages)$/],
 ];
 /**
@@ -376,5 +376,5 @@ export const privateAnswerTaskActions:ReadonlySet<string>=new Set(['list','get']
  * the results of those reads (ADR-0278); the owner's ask about a member reads only the archive, which holds that member's
  * chat. Neither gets a notes or memory-writing tool. */
 export const boundReaderTools:Readonly<Record<BoundReader,ReadonlySet<string>>>={answer:privateAnswerTools,
-  member:new Set([...privateAnswerTools,'notion','github','action_status','my_time_zone']),
+  member:new Set([...privateAnswerTools,'notion','github','sheets','action_status','my_time_zone']),
   memberRead:new Set(['archive_search','archive_read','archive_page'])};

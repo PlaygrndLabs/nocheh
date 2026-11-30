@@ -45,7 +45,7 @@ flowchart LR
 | Members | Everyone besides you who may talk to Nocheh, with their switches and the daily message cap ([Telegram › Members](telegram.md#members)). |
 | Messages | Every original message with its masked copy, files, transcripts, reactions and thread. **Hide from assistant** and Undo. Other people's private chats sit under **Members' chats**. **Import** brings in Telegram Desktop exports. |
 | Memory | **Facts**, **People** and **Projects**; **Assistant notes** per chat; **Long-term memory** (Honcho today) with its budget and the facts it learned. |
-| Connections | **Yours** (your Notion, Gmail and GitHub repositories), **Projects** and **GitHub app** ([ADR-0271](adr/0271-connections-page.md)). |
+| Connections | **Yours** (your Notion, Gmail, Google Sheets and GitHub repositories), **Projects** and **GitHub app** ([ADR-0271](adr/0271-connections-page.md), [ADR-0332](adr/0332-google-sheets-for-you-or-a-project.md)). |
 | Usage | Model calls, tokens and cost by part and model, and reply speed by stage. |
 | System | **Health** (a red count in the menu shows what needs a look), **Background work**, **Sent to apps**, **Machine log**, **Backups**, **Databases** (read only). |
 | Settings | General (your time zone), Telegram, Models, Speed, Privacy & data, Assistant, Tasks, Machines and Advanced. |

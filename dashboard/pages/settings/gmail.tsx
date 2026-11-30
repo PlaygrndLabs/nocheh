@@ -12,6 +12,7 @@ import {Badge, Button, Card, CardHeader, Facts, Input, LoadError, LoadingRows, N
 import {useFeedback} from '../../ui/overlay';
 import {CopyLine, SetupStep, SetupText, SetupWindow, setupStatus} from '../../ui/setup';
 import {errorWords, when} from '../memory/shared';
+import {sheetsFailures} from './sheets';
 
 type GmailStatus = {
   client: string | null;
@@ -36,10 +37,12 @@ const failures: Record<string, string> = {
     'Open the dashboard on this computer (localhost) or at its https address, then connect Gmail.',
   gmail_unavailable: 'Google could not be reached. Try again in a minute.',
 };
-const failureWords = (e: unknown) => failures[(e as ApiError)?.message ?? ''] ?? errorWords(e);
+const failureWords = (e: unknown) =>
+  failures[(e as ApiError)?.message ?? ''] ?? sheetsFailures[(e as ApiError)?.message ?? ''] ?? errorWords(e);
 const returnAddress = () => window.location.origin + '/?connect=gmail';
 
-/** Google sends the browser back to `/?connect=gmail&code=…&state=…`; finish the sign-in and clean the address. */
+/** Google sends the browser back to `/?connect=gmail&code=…&state=…`; finish the sign-in and clean the address. A Google
+ *  Sheets sign-in, yours or a project's, comes back the same way, and its answer says which it was (ADR-0332). */
 function useGmailReturn(onDone: (message: string, failed?: boolean) => void) {
   const handled = useRef(false);
   useEffect(() => {
@@ -51,14 +54,20 @@ function useGmailReturn(onDone: (message: string, failed?: boolean) => void) {
       state = params.get('state');
     if (!code || !state) {
       onDone(
-        params.get('error') === 'access_denied' ? 'Gmail sign-in was cancelled.' : 'Gmail sign-in did not finish.',
+        params.get('error') === 'access_denied' ? 'Google sign-in was cancelled.' : 'Google sign-in did not finish.',
         true,
       );
       return;
     }
-    apiPost('/connections/gmail/finish', {code, state}).then(
-      () => {
-        onDone('Gmail is connected. Ask Nocheh about your mail in your private chat.');
+    apiPost<{for?: string; project?: string}>('/connections/gmail/finish', {code, state}).then(
+      result => {
+        onDone(
+          result?.for !== 'sheets'
+            ? 'Gmail is connected. Ask Nocheh about your mail in your private chat.'
+            : result.project
+              ? 'Google Sheets is connected for the project. Pick its sheets in Memory › Projects.'
+              : 'Google Sheets is connected. Pick your sheets in Your Google Sheets.',
+        );
         void refreshResources();
       },
       e => onDone(failureWords(e), true),

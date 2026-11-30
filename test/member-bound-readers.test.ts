@@ -82,7 +82,7 @@ test('each bound reader reaches only its own read routes, refused with its own c
   for(const path of ['/v1/owner/tasks','/v1/owner/tasks/'+'b'.repeat(64),'/v1/imports/pending','/v1/memory/context'])assert.ok(privateAnswerRoute('GET',path,'member'),path);
   for(const path of ['/v1/memory/longterm/search','/v1/memory/longterm/context'])assert.ok(privateAnswerRoute('POST',path,'member'),path);
   // Its projects' Notion and GitHub (ADR-0278): their lists, a lookup and its result; the store refuses all but reads with no card.
-  for(const path of ['/v1/notion/connections','/v1/github/repos','/v1/tools/actions/'+'b'.repeat(64)])assert.ok(privateAnswerRoute('GET',path,'member'),path);
+  for(const path of ['/v1/notion/connections','/v1/github/repos','/v1/sheets/connections','/v1/tools/actions/'+'b'.repeat(64)])assert.ok(privateAnswerRoute('GET',path,'member'),path);
   assert.ok(privateAnswerRoute('POST','/v1/tools/propose','member'));
   assert.ok(privateAnswerRoute('POST','/v1/schedules/time-zone','member'),'its own time zone (members\' time zones)');
   for(const kind of ['answer','memberRead'] as const)assert.equal(privateAnswerRoute('POST','/v1/schedules/time-zone',kind),false,kind);
@@ -94,7 +94,7 @@ test('each bound reader reaches only its own read routes, refused with its own c
   }
   for(const [method,path] of [['GET','/v1/schedules/turn/definition'],['POST','/v1/schedules/turn/other'],['POST','/v1/schedules/turn/definition/x']] as const)
     assert.equal(privateAnswerRoute(method,path,'member'),false,method+' '+path);
-  for(const kind of ['answer','memberRead'] as const)for(const [method,path] of [['GET','/v1/notion/connections'],['GET','/v1/github/repos'],
+  for(const kind of ['answer','memberRead'] as const)for(const [method,path] of [['GET','/v1/notion/connections'],['GET','/v1/github/repos'],['GET','/v1/sheets/connections'],
     ['GET','/v1/tools/actions/'+'b'.repeat(64)],['POST','/v1/tools/propose']] as const)assert.equal(privateAnswerRoute(method,path,kind),false,kind+' '+path);
   for(const [method,path] of [['GET','/v1/tools/actions'],['POST','/v1/tools/decide'],['GET','/v1/notion/connections/x']] as const)
     assert.equal(privateAnswerRoute(method,path,'member'),false,method+' '+path);
@@ -115,9 +115,9 @@ test('each bound reader reaches only its own read routes, refused with its own c
   assert.doesNotThrow(()=>assertPrivateAnswerRoute({scope:GP1,space:GP1,admin:false},'POST','/v1/owner/tasks'));
 });
 
-test('a member reads with the read tools, tasks and its projects\' Notion and GitHub; the owner\'s ask reads the archive alone; no notes or memory tool',()=>{
+test('a member reads with the read tools, tasks and its projects\' Notion, GitHub and Google Sheets; the owner\'s ask reads the archive alone; no notes or memory tool',()=>{
   assert.equal(boundReaderTools.answer,privateAnswerTools);
-  assert.deepEqual([...boundReaderTools.member].sort(),['action_status','archive_page','archive_read','archive_search','github','memory_search','my_time_zone','notion','tasks']);
+  assert.deepEqual([...boundReaderTools.member].sort(),['action_status','archive_page','archive_read','archive_search','github','memory_search','my_time_zone','notion','sheets','tasks']);
   assert.deepEqual([...boundReaderTools.memberRead].sort(),['archive_page','archive_read','archive_search']);
   for(const set of Object.values(boundReaderTools))for(const tool of ['notes','memory','knowledge','telegram','jobs','browser','web_search'])assert.equal(set.has(tool),false,tool);
 });

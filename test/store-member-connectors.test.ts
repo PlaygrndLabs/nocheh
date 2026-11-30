@@ -12,6 +12,7 @@ import {connectStores,initializeStoreDatabases} from '../src/stores/connections.
 import {githubReposHere,githubRunRefusal} from '../src/stores/github-lookups.js';
 import {memberChatProjects} from '../src/stores/member-reads.js';
 import {notionConnectionsHere,notionRunRefusal} from '../src/stores/notion.js';
+import {sheetsHere,sheetsRunRefusal} from '../src/stores/sheets.js';
 import {fixtureServices} from './fixture-agent.js';
 import {GP1,GP2,GP_GROUP_IDS,MEMBER_GP,MEMBER_GP_ACCOUNT,MEMBER_GP_CHAT,MEMBER_GP_ID,NG1,NG_GROUP_IDS,OWNER,P1,fixtureChats,fixtureMemberDirectory,
   groupsPolicy,seedChats,seedGroups,seedMembers} from './fixture-groups.js';
@@ -21,7 +22,7 @@ import {GP1,GP2,GP_GROUP_IDS,MEMBER_GP,MEMBER_GP_ACCOUNT,MEMBER_GP_CHAT,MEMBER_G
  * holds a group the member reads, whether or not the project shares its group chats; only reads that need no card, and
  * never another project's, the owner's own, or anything once the member leaves the group. Checked again before it runs.
  */
-test('a member\'s private chat reads its projects\' Notion and GitHub, with no card, and nothing else',
+test('a member\'s private chat reads its projects\' Notion, GitHub and Google Sheets, with no card, and nothing else',
  {skip:process.env.NOCHEH_STORES_FIXTURE!=='1',timeout:300000},async()=>{
   const config:pg.PoolConfig={host:process.env.PGHOST!,user:'nocheh',database:'nocheh',password:process.env.PGPASSWORD!};
   const check=new pg.Client(config);await check.connect();try{assert.equal((await check.query("SELECT current_setting('cluster_name') AS name")).rows[0].name,'nocheh-stores-fixture');}finally{await check.end();}
@@ -79,6 +80,22 @@ test('a member\'s private chat reads its projects\' Notion and GitHub, with no c
     assert.deepEqual(await notionConnectionsHere(stores.control,read.reader,turn),[{connection:P1,name:'Notion of the project P1'}]);
     assert.deepEqual(await githubReposHere(stores.control,read.reader,turn),{repos:[{repo:widgets,project:'P1'}]});
 
+    // P1's Google Sheets only read here, with no card (ADR-0332); never a change, another project's or the owner's own.
+    const sheet='Made-up-sheet-id_0123456789abcdef',sheetRead={connection:'sheets',project:P1,tool:'read_sheet',input:{sheet}};
+    for(const connection of [P1,other,'own'])await s.sheets.link(owner,{connection,sheet,name:'Made-up budget'});
+    const sheetAsk=await ask('What is in our budget?',sheetRead);
+    assert.equal(sheetAsk.result.state,'approved');
+    assert.deepEqual(await sheetsHere(stores.control,sheetAsk.reader,await s.turns.binding(sheetAsk.reader)),
+      {connections:[{connection:P1,name:'Google Sheets of the project P1',access:'picked',sheets:[{sheet,name:'Made-up budget'}],read_only:true}]});
+    const sheetsBefore=await kept();
+    await assert.rejects(ask('Set B2',{...sheetRead,tool:'update_cells',input:{sheet,tab:'T',cells:[{cell:'B2',from:'',to:'1'}]}}),{code:'sheets_not_here'});
+    await assert.rejects(ask('Read theirs',{...sheetRead,project:other}),{code:'sheets_not_here'});
+    await assert.rejects(ask('Read the owner\'s',{connection:'sheets',tool:'read_sheet',input:{sheet}}),{code:'sheets_not_here'});
+    assert.equal(await kept(),sheetsBefore);
+    const sheetAsked=await row(sheetAsk.result.id);
+    assert.equal(await sheetsRunRefusal(stores.control,sheetAsked,OWNER,sheetRead),null);
+    assert.equal(await sheetsRunRefusal(stores.control,sheetAsked,OWNER,{...sheetRead,tool:'add_rows'}),'sheets_not_here');
+
     // Never a change, nor a read that would ask, and nothing of them is kept; never another project's or the owner's own.
     const before=await kept();
     await assert.rejects(ask('Add a page',create),readOnly);
@@ -103,6 +120,7 @@ test('a member\'s private chat reads its projects\' Notion and GitHub, with no c
     await stores.control.query("UPDATE chat_memberships SET state='left' WHERE account_id=$1 AND chat_id=$2",[MEMBER_GP_ACCOUNT,GP1]);
     assert.equal(await notionRunRefusal(stores.control,asked,OWNER,search(P1)),'notion_not_here','she left GP1');
     assert.equal(await githubRunRefusal(stores.control,looked,OWNER,look(widgets)),'github_not_here');
+    assert.equal(await sheetsRunRefusal(stores.control,sheetAsked,OWNER,sheetRead),'sheets_not_here');
     await assert.rejects(ask('Search again',search(P1)),{code:'notion_not_here'});
     await stores.control.query("UPDATE chat_memberships SET state='in' WHERE account_id=$1 AND chat_id=$2",[MEMBER_GP_ACCOUNT,GP1]);
     await stores.control.query('UPDATE members SET private_chat=false WHERE id=$1',[MEMBER_GP_ID]);

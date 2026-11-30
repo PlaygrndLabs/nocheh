@@ -1,4 +1,4 @@
-"""The owner's own Gmail, read only (ADR-0272).
+"""The owner's own Gmail, read only (ADR-0272), and the Google sign-ins Google Sheets uses (ADR-0332).
 
 Reading mail is a Google "restricted" scope. The owner makes a Google Cloud project in Personal mode, which
 needs no review and keeps its sign-in, and pastes its OAuth client here. The dashboard then starts a sign-in:
@@ -6,6 +6,10 @@ OAuth with PKCE and offline access, Google sending the browser back to the dashb
 The client and the sign-in are kept in the installation's admin folder, admin/connections/gmail.json, readable
 only by the management and executor services; no view returns the secret or a token. Lookups are a few fixed
 reads: search mail, read a message, read a thread. The store decides where they may run.
+
+The same client signs in for Google Sheets: the owner's own sign-in can also hold the Sheets permission, and each
+project has its own Sheets sign-in, google-sheets-project-<project id>.json. Every sign-in returns to the same
+dashboard address, and the waiting sign-in remembers which one it is for.
 """
 import base64
 import hashlib
@@ -30,6 +34,10 @@ API = '/'.join(('https://gmail.googleapis.com/gmail/v1', 'users', MAILBOX))
 # The tester's fake Google, used only in a fixture installation and only at this exact address.
 FIXTURE_GMAIL_URL = fixture_service.HOST + '/gmail'
 SCOPE = 'https://www.googleapis.com/auth/gmail.readonly'
+SHEETS_SCOPE = 'https://www.googleapis.com/auth/spreadsheets'
+# A project's Sheets sign-in reads no mail, so its account's address comes from Google's own sign-in answer.
+PROJECT_SCOPES = ('openid', 'email', SHEETS_SCOPE)
+PROJECT = re.compile(r'[a-f0-9]{64}')
 PENDING_SECONDS = 600
 CLIENT_ID = re.compile(r'[0-9]{1,40}-[a-z0-9]{1,64}\.apps\.googleusercontent\.com')
 MESSAGE_ID = re.compile(r'[A-Za-z0-9_-]{6,64}')
@@ -43,6 +51,18 @@ def path(state): return secret_file.path(state, NAME)
 def locked(state): return secret_file.locked(state, NAME)
 def read(state): return secret_file.read(state, NAME)
 def write(state, value): return secret_file.write(state, NAME, value)
+
+
+def sheets_name(project):
+    """The sign-in file of a project's Google Sheets."""
+    if not isinstance(project, str) or not PROJECT.fullmatch(project): raise ValueError('invalid_sheets_connection')
+    return 'google-sheets-project-' + project
+
+
+def scopes_of(grant):
+    """The permissions a sign-in holds. One saved before Sheets holds Gmail's alone."""
+    saved = grant.get('scopes')
+    return [scope for scope in saved if isinstance(scope, str)] if isinstance(saved, list) else [SCOPE]
 
 
 def fixture(): return fixture_service.on('NOCHEH_GMAIL_URL', FIXTURE_GMAIL_URL)
@@ -77,7 +97,15 @@ def get(url, token):
 def status(state):
     saved = read(state); client = saved.get('client') or {}; grant = saved.get('grant') or {}
     return {'client': client.get('id'), 'connected': bool(grant.get('access_token')), 'email': grant.get('email'),
-            'connected_at': grant.get('connected_at'), 'reconnect': bool(grant.get('reconnect'))}
+            'connected_at': grant.get('connected_at'), 'reconnect': bool(grant.get('reconnect')),
+            'sheets': bool(grant.get('access_token')) and SHEETS_SCOPE in scopes_of(grant)}
+
+
+def project_status(state, project):
+    """A project's Google Sheets sign-in, as the dashboard shows it; never a token."""
+    grant = secret_file.read(state, sheets_name(project)).get('grant') or {}
+    return {'client': bool((read(state).get('client') or {}).get('id')), 'connected': bool(grant.get('access_token')),
+            'email': grant.get('email'), 'connected_at': grant.get('connected_at'), 'reconnect': bool(grant.get('reconnect'))}
 
 
 def save_client(state, client_id, client_secret):
@@ -103,19 +131,36 @@ def redirect(address):
     return address
 
 
-def start(state, address):
+def start(state, address, sheets=False, project=None):
+    """A sign-in: the owner's own, for Gmail and, when asked or already held, Google Sheets; or a project's, for Google
+    Sheets alone. One waits at a time; a new one replaces it."""
     address = redirect(address)
+    if project is not None: sheets_name(project)
     with locked(state):
         saved = read(state); client = saved.get('client') or {}
         if not client.get('id'): raise ValueError('gmail_client_missing')
+        if project is None:
+            held = SHEETS_SCOPE in scopes_of(saved.get('grant') or {}) and bool((saved.get('grant') or {}).get('access_token'))
+            scopes = [SCOPE] + ([SHEETS_SCOPE] if sheets or held else [])
+        else: scopes = list(PROJECT_SCOPES)
         verifier = secrets.token_urlsafe(48); nonce = secrets.token_urlsafe(24)
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b'=').decode()
-        saved['pending'] = {'state': nonce, 'verifier': verifier, 'redirect': address, 'expires': time.time() + PENDING_SECONDS}
+        saved['pending'] = {'state': nonce, 'verifier': verifier, 'redirect': address, 'expires': time.time() + PENDING_SECONDS,
+                            'scopes': scopes, 'project': project}
         write(state, saved)
-    query = urllib.parse.urlencode({'response_type': 'code', 'client_id': client['id'], 'redirect_uri': address, 'scope': SCOPE,
+    query = urllib.parse.urlencode({'response_type': 'code', 'client_id': client['id'], 'redirect_uri': address, 'scope': ' '.join(scopes),
                                     'state': nonce, 'code_challenge': challenge, 'code_challenge_method': 'S256',
                                     'access_type': 'offline', 'prompt': 'consent'})
     return {'url': AUTHORIZE + '?' + query}
+
+
+def id_token_email(token):
+    """The account's address in Google's own sign-in answer, read from the token endpoint's reply itself."""
+    try:
+        part = str(token.get('id_token', '')).split('.')[1]
+        email = json.loads(base64.urlsafe_b64decode(part + '=' * (-len(part) % 4))).get('email')
+    except (IndexError, ValueError, TypeError, AttributeError): return None
+    return email[:320] if isinstance(email, str) else None
 
 
 def fresh(token, refresh=None):
@@ -138,16 +183,27 @@ def finish(state, code, nonce, post=post, get=get):
             raise ValueError('gmail_sign_in_refused') from None
         except OSError:
             raise ValueError('gmail_unavailable') from None
-        # Google lets the person untick a permission on its consent page; without mail reading there is nothing to use.
-        if SCOPE not in str(token.get('scope', '')).split(): raise ValueError('gmail_scope_missing')
-        grant = fresh(token)
+        # Google lets the person untick a permission on its consent page; without the one asked for there is nothing to use.
+        granted = str(token.get('scope', '')).split(); asked = pending.get('scopes') or [SCOPE]; project = pending.get('project')
+        if SHEETS_SCOPE in asked and SHEETS_SCOPE not in granted: raise ValueError('sheets_scope_missing')
+        if SCOPE in asked and SCOPE not in granted: raise ValueError('gmail_scope_missing')
+        grant = {**fresh(token), 'scopes': [scope for scope in asked if scope in granted]}
+        if project is not None:
+            # A project's Google Sheets sign-in: its own file, which only this project's sheets use.
+            name = sheets_name(project)
+            with secret_file.locked(state, name):
+                kept = secret_file.read(state, name)
+                kept['grant'] = {**grant, 'email': id_token_email(token), 'connected_at': int(time.time())}
+                secret_file.write(state, name, kept)
+            saved.pop('pending'); write(state, saved)
+            return {'for': 'sheets', 'project': project, **project_status(state, project)}
         try: email = get(api_url() + '/profile', grant['access_token']).get('emailAddress')
         except urllib.error.HTTPError as error: raise ValueError(api_error(error)) from None
         except OSError: raise ValueError('gmail_unavailable') from None
         saved.pop('pending')
         saved['grant'] = {**grant, 'email': email if isinstance(email, str) else None, 'connected_at': int(time.time())}
         write(state, saved)
-    return status(state)
+    return {'for': 'sheets' if SHEETS_SCOPE in asked else 'gmail', **status(state)}
 
 
 def disconnect(state, post=post):
@@ -160,12 +216,28 @@ def disconnect(state, post=post):
     return status(state)
 
 
-def bearer(state, post=post, now=time.time):
-    """A current access token, refreshed when it is about to expire. Raises a plain code when Google needs signing in again."""
-    with locked(state):
-        saved = read(state); grant = saved.get('grant') or {}; client = saved.get('client') or {}
+def project_disconnect(state, project, post=post):
+    """Forget a project's Google Sheets sign-in and ask Google to end it."""
+    name = sheets_name(project)
+    with secret_file.locked(state, name):
+        saved = secret_file.read(state, name); grant = saved.pop('grant', None); secret_file.write(state, name, saved)
+    if grant and grant.get('refresh_token'):
+        try: post(revoke_url(), {'token': grant['refresh_token']})
+        except Exception: pass
+    return project_status(state, project)
+
+
+def bearer(state, post=post, now=time.time, project=None, sheets=False):
+    """A current access token, refreshed when it is about to expire. Raises a plain code when Google needs signing in again.
+    `sheets` asks for one that holds the Sheets permission: the owner's own, or `project`'s Sheets sign-in."""
+    name = NAME if project is None else sheets_name(project); prefix = 'sheets' if sheets else 'gmail'
+    with secret_file.locked(state, name):
+        saved = secret_file.read(state, name); grant = saved.get('grant') or {}
+        client = (saved if project is None else read(state)).get('client') or {}
         if not grant.get('access_token'):
-            raise ValueError('gmail_reconnect_needed' if grant.get('reconnect') else 'gmail_not_connected')
+            raise ValueError(prefix + ('_reconnect_needed' if grant.get('reconnect') else '_not_connected'))
+        # The owner's own sign-in made before Sheets, or with Sheets unticked, reads mail alone.
+        if sheets and SHEETS_SCOPE not in scopes_of(grant): raise ValueError('sheets_not_allowed')
         if grant['expires_at'] - 300 > now(): return grant['access_token']
         try:
             token = post(token_url(), {'grant_type': 'refresh_token', 'refresh_token': grant['refresh_token'],
@@ -177,12 +249,12 @@ def bearer(state, post=post, now=time.time):
             if error.code in (400, 401) and body.get('error') in ('invalid_grant', 'invalid_client', 'unauthorized_client'):
                 # Terminal: forget the tokens and ask the owner to connect again; never retry.
                 saved['grant'] = {key: grant.get(key) for key in ('email', 'connected_at')} | {'reconnect': True}
-                write(state, saved)
-                raise ValueError('gmail_reconnect_needed') from None
-            raise ValueError('gmail_unavailable') from None
+                secret_file.write(state, name, saved)
+                raise ValueError(prefix + '_reconnect_needed') from None
+            raise ValueError(prefix + '_unavailable') from None
         except OSError:
-            raise ValueError('gmail_unavailable') from None
-        grant.update(fresh(token, grant['refresh_token'])); saved['grant'] = grant; write(state, saved)
+            raise ValueError(prefix + '_unavailable') from None
+        grant.update(fresh(token, grant['refresh_token'])); saved['grant'] = grant; secret_file.write(state, name, saved)
         return grant['access_token']
 
 

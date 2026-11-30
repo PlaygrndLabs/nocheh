@@ -285,3 +285,18 @@ test('chat labels read a character\'s prototype and a name\'s skeleton from the 
   assert.equal(skeletonOf('p\u0430ypal'),skeletonOf('paypal'));assert.notEqual(skeletonOf('paypal'),skeletonOf('paypa1x'));
   assert.equal(skeletonOf('\ufb01le'),skeletonOf('file'),'a ligature reads as its letters');
 });
+
+test('a Google Sheet change\'s card names its sheet and shows each cell\'s value now and its new one',()=>{
+  // ADR-0332: the name comes from the connection's list, else the id; a project's says so. Text that reads as a number is
+  // quoted, as on every card, so it never passes for another kind of value.
+  const sheet='Made-up-sheet-id_0123456789abcdef';
+  const cells=card('mcp',{connection:'sheets',project:'a1'.repeat(32),tool:'update_cells',name:'Made-up budget',
+    input:{sheet,tab:'Orders',cells:[{cell:'B2',from:'10',to:'12'},{cell:'C3',from:'',to:'Paid'}]}});
+  assert.equal(cells.text,'⚙️ Project Google Sheets · update cells · Made-up budget\n\nsheet: '+sheet+'\ntab: Orders\ncells › B2 › now: "10"\ncells › B2 › new: "12"\n'+
+    'cells › C3 › now: ""\ncells › C3 › new: Paid');
+  assert.equal(card('mcp',{connection:'sheets',tool:'add_rows',input:{sheet,tab:'Orders',rows:[['Pens','3'],['Ink','=1+1']]}}).text,
+    '⚙️ Google Sheets · add rows · '+sheet+'\n\nsheet: '+sheet+'\ntab: Orders\n\nrows › 1\n1. Pens\n2. "3"\n\nrows › 2\n1. Ink\n2. =1+1');
+  // Cells whose names read alike, such as AI1 and A11, show as exact JSON, so neither passes for the other.
+  assert.match(card('mcp',{connection:'sheets',tool:'update_cells',input:{sheet,tab:'T',cells:[{cell:'AI1',from:'a',to:'b'},{cell:'A11',from:'c',to:'d'}]}}).text,
+    /"cell":"AI1"/);
+});

@@ -108,7 +108,7 @@ class ToolTests(unittest.TestCase):
     def test_the_isolated_helper_gets_the_fake_services_only_in_a_fixture(self):
         from tools.operations.security.tool_execution import child_environment
         fakes={'NOCHEH_GITHUB_URL':'http://model-fixture:8317/github','NOCHEH_NOTION_URL':'http://model-fixture:8317/notion',
-               'NOCHEH_GMAIL_URL':'http://model-fixture:8317/gmail'}
+               'NOCHEH_GMAIL_URL':'http://model-fixture:8317/gmail','NOCHEH_SHEETS_URL':'http://model-fixture:8317/sheets'}
         given={'PATH':'/usr/bin','SECRET_KEY':'kept-out',**fakes}
         self.assertEqual(child_environment(given),{'PATH':'/usr/bin'})
         self.assertEqual(child_environment({**given,'NOCHEH_INSTALLATION_FIXTURE':'1'}),{'PATH':'/usr/bin','NOCHEH_INSTALLATION_FIXTURE':'1',**fakes})

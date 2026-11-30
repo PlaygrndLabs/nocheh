@@ -2,7 +2,7 @@
  * Connections: outside services, by whom they belong to (ADR-0271). Yours are the owner's own accounts, used only in the
  * owner's private chat and what the owner approves there. Projects lists each project's own connections, used in that
  * project's groups. GitHub app is Nocheh's one GitHub app, whose repositories are each yours or one project's.
- * Every tab stays on the page, so a Notion or GitHub sign-in that returns is finished whichever tab is open.
+ * Every tab stays on the page, so a Notion, GitHub or Google sign-in that returns is finished whichever tab is open.
  */
 import {useView} from '../lib/navigation';
 import {pageTabs, tabIds} from '../lib/page-tabs';
@@ -13,6 +13,7 @@ import {Page, Tabs} from '../ui/page';
 import {ConnectionSettings, notionAccount} from './settings/connections';
 import {GithubConnection} from './settings/github';
 import {GmailConnection} from './settings/gmail';
+import {ProjectSheets, SheetsConnection} from './settings/sheets';
 
 const views = tabIds('connections');
 const labels = pageTabs.connections;
@@ -82,7 +83,7 @@ function ProjectConnections() {
       <CardHeader
         id="project-connections-title"
         title="Projects’ connections"
-        description="Each project’s own Notion and GitHub. Everyone who talks to Nocheh in a project’s groups can use them, and so can your private chat. Groups in no project and other projects never reach them. Open a project to change its connections."
+        description="Each project’s own Notion, GitHub and Google Sheets. Everyone who talks to Nocheh in a project’s groups can use them, and so can your private chat. Groups in no project and other projects never reach them. Open a project to change its connections."
       />
       <div className="mt-3 border-t border-line">
         {listed.length ? (
@@ -92,6 +93,7 @@ function ProjectConnections() {
                 <Th scope="col">Project</Th>
                 <Th scope="col">Notion</Th>
                 <Th scope="col">GitHub</Th>
+                <Th scope="col">Google Sheets</Th>
                 <Th scope="col">
                   <span className="sr-only">Open</span>
                 </Th>
@@ -108,6 +110,9 @@ function ProjectConnections() {
                     </Td>
                     <Td className="text-[13px]">
                       {own.length ? own.join(', ') : <span className="text-muted">None</span>}
+                    </Td>
+                    <Td>
+                      <ProjectSheets project={project.id} />
                     </Td>
                     <Td className="py-1.5 text-right whitespace-nowrap">
                       <LinkButton size="sm" href={'#memory?view=projects&project=' + encodeURIComponent(project.id)}>
@@ -182,6 +187,7 @@ export default function Connections() {
       <Panel id="yours" current={view}>
         <ConnectionSettings />
         <GmailConnection />
+        <SheetsConnection />
         <YourRepositories />
       </Panel>
       <Panel id="projects" current={view}>

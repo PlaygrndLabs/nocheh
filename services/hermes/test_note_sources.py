@@ -540,7 +540,7 @@ class GateTests(unittest.TestCase):
 
     def test_a_tool_result_counts_unless_it_is_a_commands_own_output_or_an_answer_about_a_request(self):
         for name,expected in (('mcp__nocheh__archive_search','archive'),('mcp__nocheh__memory_search','archive'),('mcp__nocheh__browser','web'),
-                              ('mcp__nocheh__notion','notion'),('mcp__nocheh__gmail','tools'),('mcp__nocheh__mcp','tools'),('session_search','past'),
+                              ('mcp__nocheh__notion','notion'),('mcp__nocheh__gmail','tools'),('mcp__nocheh__sheets','sheets'),('mcp__nocheh__mcp','tools'),('session_search','past'),
                               ('some_new_tool','other'),('mcp__nocheh__shell',None),('mcp__nocheh__action_request',None),
                               ('mcp__nocheh__my_time_zone',None),('memory',None),('mcp__nocheh__memory_recall',None),('mcp__nocheh__tasks','archive')):
             with self.subTest(name=name):self.assertEqual(sources.gate_read(name,'result'),expected)

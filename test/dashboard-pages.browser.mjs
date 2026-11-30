@@ -1197,6 +1197,69 @@ test('your Gmail takes your Google keys, signs in through Google and disconnects
   await page.close();
 });
 
+test('Google Sheets connect for you or a project, each with its own picked sheets or all sheets', async () => {
+  // ADR-0332: your own on Connections › Yours, a project's in its drawer; both sign in with your Google keys.
+  const {page, problems} = await open('connections');
+  await page.evaluate(() =>
+    fetch('/api/nocheh/connections/gmail/client', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json', 'X-Nocheh-CSRF': window.__NOCHEH_CSRF__ ?? ''},
+      body: JSON.stringify({
+        client_id: '123456789012-abcdef.apps.googleusercontent.com',
+        client_secret: 'synthetic-secret',
+      }),
+    }),
+  );
+  await page.reload();
+  const card = page.getByRole('region', {name: 'Your Google Sheets'});
+  await card.getByText('Not connected').waitFor();
+  await card.getByRole('radio', {name: 'Picked sheets', checked: true}).waitFor();
+  await card.getByText('No sheet is on the list yet.').waitFor();
+  assert.equal(await card.getByRole('button', {name: 'Add'}).isDisabled(), true);
+  await card.getByRole('button', {name: 'Connect Google Sheets'}).click();
+  await page.getByRole('status').filter({hasText: 'Google Sheets is connected.'}).waitFor();
+  assert.equal(new URL(page.url()).search, '');
+  // A pasted link is checked with this sign-in and listed by the sheet's own name.
+  await card.getByLabel('Sheet link').fill('not a link');
+  await card.getByRole('button', {name: 'Add'}).click();
+  await card.getByText('That isn’t a Google Sheets link.', {exact: false}).waitFor();
+  await card
+    .getByLabel('Sheet link')
+    .fill('https://docs.google.com/spreadsheets/d/Made-up-sheet-id_0123456789abcdef/edit#gid=0');
+  await card.getByRole('button', {name: 'Add'}).click();
+  const listed = card.getByRole('list', {name: 'Your sheets'});
+  await listed.getByRole('button', {name: 'Remove Sample budget Made'}).waitFor();
+  // All sheets asks first, then saves at once.
+  await card.getByRole('radio', {name: 'All sheets'}).click();
+  await page.getByRole('dialog', {name: 'Open all sheets?'}).getByRole('button', {name: 'Open all sheets'}).click();
+  await card.getByRole('radio', {name: 'All sheets', checked: true}).waitFor();
+  await page.reload();
+  await card.getByRole('radio', {name: 'All sheets', checked: true}).waitFor();
+  await listed.getByRole('button', {name: 'Remove Sample budget Made'}).click();
+  await card.getByText('No sheet is named here yet.').waitFor();
+  // A project's has its own sign-in and list, and shows on the Projects tab.
+  const project = 'memory?view=projects&project=' + 'ab'.repeat(32);
+  await page.goto(origin + '/#' + project);
+  const drawer = page.getByRole('dialog', {name: 'Aurora field guide'});
+  const sheets = drawer.getByRole('region', {name: 'Google Sheets for this project'});
+  await sheets.getByText('Not connected').waitFor();
+  await sheets.getByRole('radio', {name: 'Picked sheets', checked: true}).waitFor();
+  await sheets.getByRole('button', {name: 'Connect Google Sheets'}).click();
+  await page.getByRole('status').filter({hasText: 'Google Sheets is connected for the project.'}).waitFor();
+  await page.goto(origin + '/#connections?view=projects');
+  const row = page
+    .getByRole('table', {name: 'Projects’ connections'})
+    .getByRole('row')
+    .filter({hasText: 'Aurora field guide'});
+  await row.getByText('0 sheets').waitFor();
+  await page.goto(origin + '/#' + project);
+  await sheets.getByRole('button', {name: 'Disconnect'}).click();
+  await page.getByRole('dialog', {name: 'Disconnect Google Sheets?'}).getByRole('button', {name: 'Disconnect'}).click();
+  await sheets.getByText('Not connected').waitFor();
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
 test('a project has its own Notion: its sign-in and switch are apart from yours, and Nothing asks me is not offered', async () => {
   // ADR-0268: the project's Notion card in Memory › Projects signs in on its own and comes back to Connections.
   const project = 'memory?view=projects&project=' + 'ab'.repeat(32);
