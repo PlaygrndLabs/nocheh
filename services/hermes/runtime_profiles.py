@@ -57,7 +57,8 @@ class ProfileCatalog:
                 not isinstance(space, str) or served.chat_of(space) != chat or space != chat and owner):
                 raise ValueError()
             logical, preference = entry['logical_profile'], entry['preference_profile']
-            default = Scopes.profile(space)
+            # A topic uses its group's profile (ADR-0330).
+            default = Scopes.profile(chat)
             if logical != default and (not owner or not re.fullmatch(r'profile-[a-f0-9]{48}', logical)):
                 raise ValueError()
             if preference != logical or type(entry['policy_revision']) is not int or entry['policy_revision'] < 1:
@@ -74,15 +75,9 @@ class ProfileCatalog:
     def resolve(self, name=None):
         selected = name or ''
         if selected and not NAME.fullmatch(selected): raise ValueError('profile_scope_denied')
-        body = {'profile': selected}
-        if selected:
-            marker = self.path(selected) / 'space.json'
-            # A topic marker is only a lookup hint. The control service must
-            # resolve it against current policy and the current native identity.
-            if marker.is_file() and not marker.is_symlink() and marker.stat().st_size <= 4096:
-                space = json.loads(marker.read_text()).get('space')
-                if isinstance(space, str) and self.policy.current().parent(space): body['space'] = space
-        entry = self.request('/v1/runtime/profiles/resolve', body)
+        # A topic has no profile of its own: it uses its group's (ADR-0330), so a name alone finds every profile.
+        if selected: self.path(selected)
+        entry = self.request('/v1/runtime/profiles/resolve', {'profile': selected})
         self.validate(entry)
         return entry
 

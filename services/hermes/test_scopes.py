@@ -329,7 +329,7 @@ class ScopeTests(unittest.TestCase):
                 for db in databases:db.close()
                 restore()
 
-    def test_topics_and_revisions_have_distinct_native_memory(self):
+    def test_topics_share_their_groups_profile_and_revisions_have_distinct_native_memory(self):
         update=self.update(-20,123,'supergroup');update['message'].update(message_thread_id=42,is_topic_message=True)
         topic=self.resolve(update,'-20')
         self.assertEqual(topic.space,'-20/topic/42')
@@ -340,7 +340,17 @@ class ScopeTests(unittest.TestCase):
         first=Scopes.apply_revision(topic,{'revision':1});second=Scopes.apply_revision(topic,{'revision':2})
         self.assertNotEqual(first.profile,second.profile)
         group=self.resolve(self.update(-20,123),'-20')
-        self.assertNotEqual(first.profile,Scopes.apply_revision(group,{'revision':1}).profile)
+        # A group and its topics share one profile (ADR-0330); another group, epoch or installation has its own.
+        claims={'generation':'11111111-1111-1111-1111-111111111111','guard_epoch':5,'revision':1}
+        shared=Scopes.apply_revision(topic,claims)
+        self.assertEqual(shared.profile,Scopes.apply_revision(group,claims).profile)
+        # test/topic-profiles.test.ts pins the same name for runtimeProfile with the same claims.
+        self.assertEqual(shared.profile,'nocheh-2c2278b1906f1420408ca451')
+        self.assertEqual(shared.space,'-20/topic/42','the turn keeps its topic for its reads and replies')
+        other=self.resolve(self.update(-30,123),'-30')
+        for different in (Scopes.apply_revision(other,claims),Scopes.apply_revision(topic,{**claims,'guard_epoch':6}),
+                          Scopes.apply_revision(topic,{**claims,'generation':'22222222-2222-2222-2222-222222222222'})):
+            self.assertNotEqual(shared.profile,different.profile)
         owner=self.resolve(self.update(123,123,'private'),'123')
         self.assertEqual(Scopes.apply_revision(owner,{'revision':1}).profile,Scopes.apply_revision(owner,{'revision':2}).profile)
 

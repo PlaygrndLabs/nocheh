@@ -19,9 +19,10 @@ class ControlFixture:
 
     def entry(self, space='42', custom=None):
         chat = space.split('/topic/')[0]; owner = chat == '42'
-        logical = custom['id'] if custom else Scopes.profile(space)
+        # A topic uses its group's profile (runtime-profile.ts, ADR-0330).
+        logical = custom['id'] if custom else Scopes.profile(chat)
         claims = {'generation': self.generation, 'guard_epoch': self.epoch, 'revision': self.epoch, 'logical_profile': logical}
-        bound = Scopes.apply_revision(Scope(chat, '42', owner, Scopes.profile(space), space, self.epoch), claims)
+        bound = Scopes.apply_revision(Scope(chat, '42', owner, Scopes.profile(chat), space, self.epoch), claims)
         # Control lists a chat's own profile under its chat's readable name (runtime-profiles.ts).
         readable = {'42': ('private-chat', 'Private chat'), '-10': ('group-garden-club-a1b2c3', 'Garden club')}.get(space, (logical, ''))
         return {'name': custom['name'] if custom else readable[0], 'display_name': '' if custom else readable[1], 'logical_profile': logical,
@@ -36,7 +37,6 @@ class ControlFixture:
         if route.endswith('/resolve'):
             selected = body['profile']
             if selected in ('', 'default', 'current'): return entries[0]
-            if '/topic/' in body.get('space', ''): entries.append(self.entry(body['space']))
             for entry in entries:
                 if selected in (entry['name'], entry['logical_profile'], entry['native_profile']):
                     if body.get('space', entry['space']) != entry['space']: raise ValueError('profile_scope_denied')
@@ -150,9 +150,13 @@ class RuntimeProfileTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'profile_not_found'): self.app.profile(identity)
 
     def test_catalog_validation_topics_and_symlinks(self):
-        entry = self.control.entry('-10/topic/7'); home = self.catalog.path(entry['native_profile']); home.mkdir(parents=True)
-        (home / 'space.json').write_text(json.dumps({'space': '-10/topic/7'}))
-        self.assertEqual(self.app.binding(home.name).space, '-10/topic/7')
+        # A topic uses its group's profile (ADR-0330): its entry validates and names the group's profiles.
+        entry, group = self.control.entry('-10/topic/7'), self.control.entry('-10')
+        self.assertEqual(self.catalog.validate(entry).profile, group['native_profile'])
+        self.assertEqual((entry['logical_profile'], entry['preference_profile']), (group['logical_profile'], group['preference_profile']))
+        home = self.catalog.path(entry['native_profile']); home.mkdir(parents=True)
+        (home / 'space.json').write_text(json.dumps({'space': '-10', 'chat': '-10'}))
+        self.assertEqual(self.app.binding(home.name).space, '-10')
         for forged in ({**entry, 'owner': True}, {**entry, 'scope': '-999'}, {**entry, 'native_profile': Scopes.profile('42')},
                        {**entry, 'preference_profile': Scopes.profile('42')}, {**entry, 'generation': 'old'}):
             with self.assertRaisesRegex(ValueError, 'profile_scope_denied'): self.catalog.validate(forged)

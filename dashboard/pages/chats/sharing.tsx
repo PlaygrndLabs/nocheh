@@ -173,7 +173,7 @@ export function SharingView({telegram}: {telegram: Telegram}) {
               }
               description={
                 telegram.topicMemory === 'topic'
-                  ? 'Each topic remembers only its own messages.'
+                  ? 'Each topic recalls only its own messages. Assistant notes are shared across the group.'
                   : 'A group’s main chat and all its topics share one memory.'
               }
             >

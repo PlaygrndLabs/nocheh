@@ -47,8 +47,8 @@ export function MemoryCard({chat, telegram, context}: {chat: Chat; telegram: Tel
     recall =
       (telegram.topicMemory === 'topic'
         ? chat.kind === 'topic'
-          ? 'Remembers only this topic’s messages.'
-          : 'Each topic remembers only its own messages.'
+          ? 'Recalls only this topic’s messages. Assistant notes are shared across the group.'
+          : 'Each topic recalls only its own messages. Assistant notes are shared across the group.'
         : 'The whole group shares one memory: its main chat and every topic.') +
       ' It never sees your private chat or other groups, except what you share below.';
 

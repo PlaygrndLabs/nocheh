@@ -390,7 +390,7 @@ export function TelegramSettings() {
               }
               description={
                 s.value('TELEGRAM_TOPIC_MEMORY') === 'topic'
-                  ? 'Each topic of a group remembers only its own messages.'
+                  ? 'Each topic of a group recalls only its own messages. Assistant notes are shared across the group.'
                   : 'All topics of a group share one memory.'
               }
             >
