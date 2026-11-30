@@ -228,6 +228,33 @@ class MiniAppSettingsTests(unittest.TestCase):
             # The bot label names only a bot this workspace polls (ADR-0245).
             self.assertEqual(environment['NOCHEH_POLLED_BOT_ID'], '5550001' if environment.get('TELEGRAM_ENABLED') == 'true' else '')
 
+    def test_the_dashboard_from_outside_needs_all_three_settings_and_works_without_apply(self):
+        import os
+        from tools.runtime.management import dispatch
+        from tools.operations.installation.settings import service_revision
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder); initialize(state); self.telegram(state)
+            revision = save(state, {'NOCHEH_MINI_APP_URL': 'https://mini.example.com', 'CLOUDFLARE_TUNNEL_TOKEN': 'e' * 64},
+                            view(state)['revision'])['revision']
+            good = {'NOCHEH_DASHBOARD_OUTSIDE_URL': 'https://dashboard.example.com', 'NOCHEH_ACCESS_TEAM': 'my-team',
+                    'NOCHEH_ACCESS_AUD': 'a1' * 32}
+            for changes in ({'NOCHEH_DASHBOARD_OUTSIDE_URL': 'https://dashboard.example.com'},
+                            {**good, 'NOCHEH_ACCESS_AUD': ''},
+                            {**good, 'NOCHEH_DASHBOARD_OUTSIDE_URL': 'http://dashboard.example.com'},
+                            {**good, 'NOCHEH_DASHBOARD_OUTSIDE_URL': 'https://dashboard.example.com:8443'},
+                            {**good, 'NOCHEH_DASHBOARD_OUTSIDE_URL': 'https://mini.example.com'},
+                            {**good, 'NOCHEH_ACCESS_TEAM': 'my-team.cloudflareaccess.com'},
+                            {**good, 'NOCHEH_ACCESS_AUD': 'A1' * 32},
+                            {**good, 'NOCHEH_MINI_APP_URL': '', 'CLOUDFLARE_TUNNEL_TOKEN': ''}):
+                with self.assertRaises(ValueError, msg=str(changes)): save(state, changes, revision)
+            before = service_revision(load(state))
+            save(state, good, revision)
+            # Read by the dashboard at each check, so saving it never asks for Apply.
+            self.assertEqual(service_revision(load(state)), before)
+            with patch.dict(os.environ, {'NOCHEH_STATE_DIR': str(state)}):
+                self.assertEqual(dispatch({'operation': 'dashboard.outside'}),
+                                 {'url': 'https://dashboard.example.com', 'team': 'my-team', 'aud': 'a1' * 32})
+
     def test_the_dashboard_checks_phone_sign_ins_with_the_bot_id_and_owner_never_the_token(self):
         import os
         from tools.runtime.management import dispatch

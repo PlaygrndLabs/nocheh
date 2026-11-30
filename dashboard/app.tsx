@@ -491,7 +491,9 @@ function Login({mode}: {mode: 'create' | 'sign_in'}) {
               ? 'Use at most 200 characters.'
               : value?.error === 'owner_password_already_set'
                 ? 'A password was just created. Reload the page and sign in.'
-                : 'Nocheh could not be reached. Try again in a minute.',
+                : value?.error === 'password_create_at_home'
+                  ? 'Create the password on the Nocheh computer first, then sign in here.'
+                  : 'Nocheh could not be reached. Try again in a minute.',
     );
   };
   return (

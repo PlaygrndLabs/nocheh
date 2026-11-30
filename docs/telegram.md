@@ -145,6 +145,20 @@ credentials, reached through a Cloudflare tunnel, so no port opens on your compu
 Apply starts the mini app and the tunnel and sets the menu buttons: yours opens your mini app,
 every other private chat opens the members' page. Clearing both fields and applying stops them.
 
+### Dashboard from anywhere
+
+The same tunnel can also take you to the whole dashboard, at home and outside, at an address of
+its own. Cloudflare Access asks for a code sent to your email first, so no one else reaches the
+Nocheh password ([ADR-0332](adr/0332-the-dashboard-from-outside-behind-cloudflare-access.md)).
+
+1. Create your Nocheh password on the Nocheh computer first. It can't be created from outside.
+2. Add a second public hostname to the tunnel, such as `dashboard` on your domain, with service type HTTP and the URL
+   the card shows (`nocheh-dashboard:` and the dashboard's port).
+3. In Cloudflare Zero Trust › Access › Applications, add a self-hosted application for that address. Give it one
+   policy that allows only your email, with the one-time code login. Copy its Application Audience (AUD) Tag.
+4. In **Settings › Telegram › Mini app › Dashboard from anywhere**, enter the address, your team name (from Zero Trust ›
+   Settings, the part before `.cloudflareaccess.com`) and the tag. Save. It works within a minute, with no Apply.
+
 ## Approvals and sends
 
 The assistant may propose a message to another chat; it cannot approve one. Approve on the card
