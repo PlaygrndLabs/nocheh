@@ -71,7 +71,7 @@ test('a pin carries the same chat\'s message it names, found as a reply\'s targe
     reply.relations.find(relation=>relation.kind==='reply_to')!.target,'the pinned message is the object a reply to it names');
   assert.equal(pinnedSource(pin.object,{message:{message_id:9,chat,text:'not a pin'}}),null);
   assert.equal(pinnedSource({...pin.object,kind:'reaction_change'},{message:{pinned_message:{message_id:7}}}),null,'only a message pins');
-  assert.equal(pinnedSource(object('browser'),{message:{pinned_message:{message_id:7}}}),null,'only a chat app\'s message');
+  assert.equal(pinnedSource(object('slack'),{message:{pinned_message:{message_id:7}}}),null,'only a message that came through a front door');
   // A WhatsApp message is read the same way, under its own platform.
   const whatsapp=legacySource(event('pin',object('whatsapp'),'g:1',{channel:'whatsapp',kind:'whatsapp_update',bot_id:'fixture',source_id:'9',
     payload:{message:{message_id:9,chat:{id:'g:1',type:'group'},from:{id:'pn:15550001'},pinned_message:{message_id:7,date:1,chat:{id:'g:1'}}}}}));

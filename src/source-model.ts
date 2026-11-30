@@ -2,7 +2,7 @@ import type pg from 'pg';
 import {canonical, digest, type Envelope} from './archive.js';
 import {HttpError, object, string} from './http.js';
 import {telegramTopicId} from './spaces.js';
-import {chatUpdateKind,isChatApp} from './chat-wire.js';
+import {chatUpdateKind,isDoorApp} from './chat-wire.js';
 
 /** External identity belongs to the source, never to an importer or local audience. */
 export interface SourceIdentity {
@@ -122,7 +122,7 @@ const sameChat=(source:SourceIdentity,id:string):SourceIdentity=>({...source,ext
  *  Telegram gives it there, beside the holder's own archived message. */
 const shownSource=(object:SourceIdentity,shown:unknown):SourceIdentity|null=>{
   const id=external(record(shown).message_id);
-  return id&&isChatApp(object.platform)&&object.kind==='message'?sameChat(object,id):null;
+  return id&&isDoorApp(object.platform)&&object.kind==='message'?sameChat(object,id):null;
 };
 /**
  * The message a live Telegram pin carries, as the archive names it, found the way a reply's target is (legacySource):
@@ -143,15 +143,15 @@ export function embeddedSource(object:SourceIdentity,message:unknown,shown:unkno
   return chat!==undefined&&chat===external(record(record(message).chat).id)?shownSource(object,shown):null;
 }
 
-/** Frozen v1 projections for existing captures; originals and event hashes are untouched. A chat app's live message
- *  is read the same way whatever the app: every front door writes the one chat message shape (src/chat-wire.ts), under
+/** Frozen v1 projections for existing captures; originals and event hashes are untouched. A message that came through
+ *  a front door is read the same way whatever the app: each writes the one chat message shape (src/chat-wire.ts), under
  *  the app's own platform name. Only Telegram has desktop exports. */
 export function legacySource(value:Envelope):SourceDescriptor {
   const platform=value.channel??'telegram',body=record(value.payload);
   const fallback:SourceDescriptor={version:1,adapter:'nocheh.legacy',adapter_version:'1',
     object:{platform,namespace:'legacy-observations',kind:'event',external_id:digest(value.key)},
     operation:'observation',completeness:'unknown',relations:[],provenance:{connector_id:value.bot_id}};
-  if(isChatApp(platform)) {
+  if(isDoorApp(platform)) {
     const raw=body.message??body.edited_message??body.channel_post??body.edited_channel_post;
     if(!raw||typeof raw!=='object'||Array.isArray(raw))return fallback;
     const message=record(raw),desktop=platform==='telegram'&&(value.bot_id==='desktop-export'||value.kind.startsWith('telegram_desktop_'));

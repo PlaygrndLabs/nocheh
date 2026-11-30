@@ -6,6 +6,11 @@
 export const chatApps=['telegram','whatsapp','slack'] as const;
 export type ChatApp=typeof chatApps[number];
 export const isChatApp=(value:unknown):value is ChatApp=>typeof value==='string'&&(chatApps as readonly string[]).includes(value);
+/** The chat apps with a front door: their messages come from Nocheh's own bot there, in the one chat message shape with
+ * their files, and need no source descriptor of their own. Slack has none yet, so its originals still bring one. */
+export const doorApps=['telegram','whatsapp'] as const satisfies readonly ChatApp[];
+export type DoorApp=typeof doorApps[number];
+export const isDoorApp=(value:unknown):value is DoorApp=>typeof value==='string'&&(doorApps as readonly string[]).includes(value);
 /**
  * The archive kinds of a chat app's messages: one it received (`<app>_update`) and one Nocheh sent and the app
  * delivered (`<app>_delivered_message`). Every front door writes its app's messages in the one chat message shape the

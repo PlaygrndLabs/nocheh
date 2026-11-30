@@ -6,7 +6,7 @@ import {storeBytes} from '../storage.js';
 import {enterFamily,leaveFamily,releaseOperation,type ExecutionAuthority} from '../workflows/store.js';
 import {ArchiveRepository,type FileReference} from './archive.js';
 import type {StorePools} from './connections.js';
-import {isChatApp,type ChatApp} from '../chat-wire.js';
+import {isDoorApp,type ChatApp} from '../chat-wire.js';
 
 /** Telegram's Bot API refuses to download a file over 20 MB. */
 export const TELEGRAM_BOT_DOWNLOAD_LIMIT=20*1024*1024;
@@ -70,8 +70,8 @@ export class AttachmentRepository {
         }
         const job=(await client.query('SELECT * FROM attachment_retrievals WHERE artifact_id=$1',[manifest.id])).rows[0];
         if(job.error_code===ATTACHMENT_TOO_LARGE)continue;
-        // A live chat app's file is fetched through that app's front door; anything else waits for its bytes.
-        if(intake?.transport==='import'||manifest.origin==='import'||!isChatApp(manifest.channel)||manifest.source_ref.startsWith('desktop:')) {
+        // A live file is fetched through its app's front door; anything else waits for its bytes.
+        if(intake?.transport==='import'||manifest.origin==='import'||!isDoorApp(manifest.channel)||manifest.source_ref.startsWith('desktop:')) {
           await client.query("UPDATE attachment_retrievals SET state='pending',error_code='import_bytes_pending' WHERE artifact_id=$1",[manifest.id]);continue;
         }
         if(manifest.channel==='telegram'&&Number(manifest.metadata?.file_size)>TELEGRAM_BOT_DOWNLOAD_LIMIT) {

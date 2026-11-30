@@ -3,7 +3,8 @@ import type pg from 'pg';
 import { HttpError, object, string } from './http.js';
 import { eventSpace } from './spaces.js';
 import {chatFamily,requestWorkflow} from './workflows/store.js';
-import {chatUpdateSql,isChatApp,isChatMessage} from './chats.js';
+import {chatUpdateSql,isChatMessage} from './chats.js';
+import {isDoorApp} from './chat-wire.js';
 import {projectSource, sourceDescriptor, sourceLabel, type SourceDescriptor} from './source-model.js';
 
 export const digest = (value: string | Uint8Array): string => createHash('sha256').update(value).digest('hex');
@@ -81,7 +82,7 @@ export interface Envelope {
 }
 function validateEnvelopeSource(value:{channel?:unknown;source?:unknown;source_id?:unknown}):void {
   const channel=value.channel===undefined?'telegram':sourceLabel(value.channel);
-  if(!isChatApp(channel)&&!['browser','scheduler'].includes(channel)&&value.source===undefined)throw new HttpError(400,'source_descriptor_required');
+  if(!isDoorApp(channel)&&!['browser','scheduler'].includes(channel)&&value.source===undefined)throw new HttpError(400,'source_descriptor_required');
   if(value.source!==undefined)sourceDescriptor(value.source,channel,String(value.source_id));
 }
 export function envelope(value: unknown): Envelope {
@@ -90,7 +91,7 @@ export function envelope(value: unknown): Envelope {
   validateEnvelopeSource(v);
   if (v.version !== 1 || !['live','import','generated'].includes(String(v.origin))) throw new HttpError(400, 'invalid_envelope');
   for (const key of ['key','kind','scope','source_id','revision']) if (!string(v[key],1024)) throw new HttpError(400,'empty_identity');
-  if (!string(v.bot_id,1024) && (v.channel === undefined || isChatApp(v.channel))) throw new HttpError(400,'empty_identity');
+  if (!string(v.bot_id,1024) && (v.channel === undefined || isDoorApp(v.channel))) throw new HttpError(400,'empty_identity');
   if (v.text !== null) string(v.text, 2000000);
   if (v.occurred_at !== null) string(v.occurred_at, 100);
   object(v.payload);
@@ -151,8 +152,8 @@ export async function ingest(pool: pg.Pool, value: Envelope, dispatch=true): Pro
       if(value.source)await client.query('UPDATE events SET source_descriptor=$2 WHERE id=$1',[id,Buffer.from(canonical(value.source))]);
       await projectSource(client,id,value);
       await client.query('INSERT INTO event_spaces(event_id,space_id) VALUES($1,$2)',[id,eventSpace(value.scope,value.payload,value.channel)]);
-      // Every chat app's front door writes the one chat message shape, files included (chatUpdateKind).
-      for (const ref of value.channel === undefined || isChatApp(value.channel) ? attachmentRefs(value.payload) : []) {
+      // Every front door writes the one chat message shape, files included (chatUpdateKind).
+      for (const ref of value.channel === undefined || isDoorApp(value.channel) ? attachmentRefs(value.payload) : []) {
         await client.query('INSERT INTO artifacts(id,event_id,kind,source_ref,metadata) VALUES($1,$2,$3,$4,$5)',
           [digest(`${id}:${ref.ref}`),id,ref.kind,ref.ref,JSON.stringify(ref.metadata)]);
       }

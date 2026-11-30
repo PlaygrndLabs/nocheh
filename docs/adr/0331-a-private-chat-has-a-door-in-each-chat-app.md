@@ -43,7 +43,9 @@ This is step 1 of WhatsApp: the core accepts any chat app; nothing a person sees
 5. **One message shape.** Every front door writes its app's messages in the Telegram update shape under
    `channel=<app>`, `kind=<app>_update` and `<app>_delivered_message`. `isChatMessage`, `isChatKind`, `chatUpdateSql`
    and `chatKindsSql` replace the Telegram-only filters in dispatch, continuations, member asks, chat records, files,
-   memory, recall, schedules, knowledge and the dashboard's archive views. Source objects use `platform=<app>`.
+   memory, recall, schedules, knowledge and the dashboard's archive views. Source objects use `platform=<app>`. Only
+   the apps with a front door (`doorApps`: Telegram and WhatsApp) skip a source descriptor and have their files
+   fetched; Slack originals still bring their own descriptor.
 6. **Front doors behind one adapter.** `frontDoors` routes each front-door operation by its input's `app` (Telegram when
    absent) and strips it. An app with no door refuses with `front_door_unavailable`. Workflows keep the family name
    `telegram` (`chatFamily`) for every chat app.

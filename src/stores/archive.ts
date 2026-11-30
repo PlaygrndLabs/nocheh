@@ -1,6 +1,6 @@
 import type pg from 'pg';
 import {attachmentRefs,canonical,digest,envelope,type Envelope} from '../archive.js';
-import {isChatApp} from '../chat-wire.js';
+import {isDoorApp} from '../chat-wire.js';
 import {projectSource} from '../source-model.js';
 import {observedSource} from '../observed-source.js';
 import {HttpError} from '../http.js';
@@ -40,7 +40,7 @@ export class ArchiveRepository {
     const {value,id,inputHash}=sourceIdentity(input),channel=value.channel;
     if(imported&&(imported.received_at!==undefined&&!Number.isFinite(Date.parse(imported.received_at))||imported.manifests.length>1000))throw new HttpError(400,'invalid_original_import');
     // Every chat app's front door writes media in the one chat message shape, so its files are found alike.
-    const observed:OriginalManifest[]=channel===undefined||isChatApp(channel)?attachmentRefs(value.payload).map(r=>({id:digest(`${id}:${r.ref}`),source_ref:r.ref,kind:r.kind,metadata:r.metadata})):browserManifests(id,value);
+    const observed:OriginalManifest[]=channel===undefined||isDoorApp(channel)?attachmentRefs(value.payload).map(r=>({id:digest(`${id}:${r.ref}`),source_ref:r.ref,kind:r.kind,metadata:r.metadata})):browserManifests(id,value);
     const refs:OriginalManifest[]=imported?[...imported.manifests]:observed;
     if(imported)for(const original of observed) {
       const supplied=refs.find(ref=>ref.id===original.id);
