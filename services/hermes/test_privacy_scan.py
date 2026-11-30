@@ -1,4 +1,6 @@
 import io
+import os
+import subprocess
 import tempfile
 import unittest
 from contextlib import redirect_stderr
@@ -24,6 +26,22 @@ class PrivacyScanTests(unittest.TestCase):
         compiled = self.compiled('regex:\\bthe Lab\\b\n')
         hits = privacy_scan.findings('one\nrun on the lab tonight', 'notes.md', compiled)
         self.assertEqual(hits, ['notes.md:2: private word on list line 1'])
+
+    def test_commits_outside_utc_are_refused(self):
+        compiled = self.compiled('Juniper\n')
+        with tempfile.TemporaryDirectory() as folder:
+            def commit(message, date):
+                env = {**os.environ, 'GIT_AUTHOR_NAME': 'A', 'GIT_AUTHOR_EMAIL': 'a@example.test', 'GIT_COMMITTER_NAME': 'A',
+                       'GIT_COMMITTER_EMAIL': 'a@example.test', 'GIT_AUTHOR_DATE': date, 'GIT_COMMITTER_DATE': date}
+                subprocess.run(['git', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', message],
+                               cwd=folder, env=env, check=True, capture_output=True)
+            subprocess.run(['git', 'init', '-q'], cwd=folder, check=True, capture_output=True)
+            commit('one', '2026-01-01T10:00:00+00:00')
+            commit('two', '2026-01-01T11:00:00+02:00')
+            with patch.object(privacy_scan, 'ROOT', Path(folder)):
+                hits = privacy_scan.scan_range('HEAD', compiled)
+        self.assertEqual(len(hits), 1)
+        self.assertIn('date: not in UTC', hits[0])
 
     def test_refuses_to_run_without_a_word_list(self):
         with patch.dict('os.environ', {'NOCHEH_PRIVATE_TERMS_FILE': '/nonexistent/terms'}), \

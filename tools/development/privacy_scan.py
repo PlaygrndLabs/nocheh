@@ -1,4 +1,4 @@
-"""Refuse to publish the owner's private details: names, provider gateway, hosting, devices, domains.
+"""Refuse to publish the owner's private details: names, provider gateway, hosting, devices, domains, time zone.
 
 The words to refuse live in a private file outside Git, one per line; `regex:` starts a regular
 expression. Plain words match whole words, ignoring case. The file is looked for in
@@ -53,6 +53,9 @@ def scan_range(span, compiled):
         short = commit[:10]
         hits += findings(git('log', '-1', '--format=%B', commit), f'{short} message', compiled)
         hits += findings(git('log', '-1', '--format=%an <%ae>%n%cn <%ce>', commit), f'{short} author', compiled)
+        # A commit's date carries the clock offset of the machine that made it, which tells where it was made.
+        if any(offset != '+0000' for offset in git('log', '-1', '--format=%ad %cd', '--date=raw', commit).split()[1::2]):
+            hits.append(f'{short} date: not in UTC; commit again with TZ=UTC set')
         current = None
         for line in git('show', '--format=', '--unified=0', '--no-color', commit).splitlines():
             if line.startswith('+++ '): current = line[6:] if line.startswith('+++ b/') else line[4:]

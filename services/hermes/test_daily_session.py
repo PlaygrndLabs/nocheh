@@ -21,40 +21,40 @@ class DayRuleTests(unittest.TestCase):
 
     def test_the_day_turns_at_four_in_the_chats_time_zone(self):
         # 03:59 and 04:00 in Tokyo (UTC+9).
-        self.assertEqual(day_of(at('2026-11-24 23:59'),TOKYO),'2026-11-24')
-        self.assertEqual(day_of(at('2026-11-25 00:00'),TOKYO),'2026-11-25')
+        self.assertEqual(day_of(at('2026-11-24 18:59'),TOKYO),'2026-11-24')
+        self.assertEqual(day_of(at('2026-11-24 19:00'),TOKYO),'2026-11-25')
         self.assertEqual(day_of(at('2026-11-25 03:59'),timezone.utc),'2026-11-24')
 
     def test_an_unknown_or_missing_time_zone_is_utc(self):
         for value in (None,'','Not/AZone',7,'x'*65):self.assertIs(zone(value),timezone.utc)
 
     def test_a_chats_first_session_keeps_its_fixed_id(self):
-        self.assertEqual(choose(None,LOGICAL,at('2026-11-25 06:00'),TOKYO),('nocheh-'+LOGICAL,None,'2026-11-25'))
+        self.assertEqual(choose(None,LOGICAL,at('2026-11-25 01:00'),TOKYO),('nocheh-'+LOGICAL,None,'2026-11-25'))
 
     def test_the_same_day_continues_the_session(self):
-        cursor={'session_id':'nocheh-x','day':'2026-11-25','last_active':at('2026-11-25 01:00')}
-        self.assertEqual(choose(cursor,LOGICAL,at('2026-11-25 19:00'),TOKYO),('nocheh-x',None,'2026-11-25'))
+        cursor={'session_id':'nocheh-x','day':'2026-11-25','last_active':at('2026-11-24 20:00')}
+        self.assertEqual(choose(cursor,LOGICAL,at('2026-11-25 14:00'),TOKYO),('nocheh-x',None,'2026-11-25'))
 
     def test_a_new_day_starts_a_session_named_by_its_day(self):
-        cursor={'session_id':'nocheh-x','day':'2026-11-24','last_active':at('2026-11-24 18:00')}
-        self.assertEqual(choose(cursor,LOGICAL,at('2026-11-25 05:00'),TOKYO),('nocheh-'+LOGICAL+'-20261125','nocheh-x','2026-11-25'))
+        cursor={'session_id':'nocheh-x','day':'2026-11-24','last_active':at('2026-11-24 13:00')}
+        self.assertEqual(choose(cursor,LOGICAL,at('2026-11-25 00:00'),TOKYO),('nocheh-'+LOGICAL+'-20261125','nocheh-x','2026-11-25'))
 
     def test_a_conversation_going_at_four_waits_for_half_an_hour_of_quiet(self):
-        cursor={'session_id':'nocheh-x','day':'2026-11-24','last_active':at('2026-11-25 00:10')}
-        self.assertEqual(choose(cursor,LOGICAL,at('2026-11-25 00:20'),TOKYO)[1],None)
-        self.assertEqual(choose(cursor,LOGICAL,at('2026-11-25 00:40'),TOKYO)[1],'nocheh-x')
+        cursor={'session_id':'nocheh-x','day':'2026-11-24','last_active':at('2026-11-24 19:10')}
+        self.assertEqual(choose(cursor,LOGICAL,at('2026-11-24 19:20'),TOKYO)[1],None)
+        self.assertEqual(choose(cursor,LOGICAL,at('2026-11-24 19:40'),TOKYO)[1],'nocheh-x')
 
     def test_a_follow_up_after_an_approval_stays_in_the_session_that_asked(self):
-        cursor={'session_id':'nocheh-x','day':'2026-11-24','last_active':at('2026-11-24 10:00')}
-        self.assertEqual(choose(cursor,LOGICAL,at('2026-11-25 09:00'),TOKYO,follow_up=True),('nocheh-x',None,'2026-11-24'))
+        cursor={'session_id':'nocheh-x','day':'2026-11-24','last_active':at('2026-11-24 05:00')}
+        self.assertEqual(choose(cursor,LOGICAL,at('2026-11-25 04:00'),TOKYO,follow_up=True),('nocheh-x',None,'2026-11-24'))
 
     def test_a_cursor_from_before_daily_sessions_counts_as_todays(self):
         cursor=cursor_value({'session_id':'nocheh-x'})
-        self.assertEqual(choose(cursor,LOGICAL,at('2026-11-25 09:00'),TOKYO),('nocheh-x',None,'2026-11-25'))
+        self.assertEqual(choose(cursor,LOGICAL,at('2026-11-25 04:00'),TOKYO),('nocheh-x',None,'2026-11-25'))
 
     def test_a_retried_turn_lands_in_the_same_new_session(self):
-        cursor={'session_id':'nocheh-x','day':'2026-11-24','last_active':at('2026-11-24 10:00')}
-        self.assertEqual(choose(cursor,LOGICAL,at('2026-11-25 09:00'),TOKYO),choose(cursor,LOGICAL,at('2026-11-25 09:05'),TOKYO))
+        cursor={'session_id':'nocheh-x','day':'2026-11-24','last_active':at('2026-11-24 05:00')}
+        self.assertEqual(choose(cursor,LOGICAL,at('2026-11-25 04:00'),TOKYO),choose(cursor,LOGICAL,at('2026-11-25 04:05'),TOKYO))
 
     def test_malformed_cursor_fields_read_as_none(self):
         self.assertIsNone(cursor_value({'day':'2026-11-24'}))
