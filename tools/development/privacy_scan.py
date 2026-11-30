@@ -1,12 +1,13 @@
 """Refuse to publish the owner's private details: names, provider gateway, hosting, devices, domains, time zone.
 
 The words to refuse live in a private file outside Git, one per line; `regex:` starts a regular
-expression. Plain words match whole words, ignoring case. The file is looked for in
+expression. Plain words match whole words, ignoring case. Commit authors and committers are not checked:
+contributors may commit under their real names and emails. The file is looked for in
 $NOCHEH_PRIVATE_TERMS_FILE, then data/privacy-terms.txt. Without it the scan fails, so a push
 can't pass unchecked.
 
     python3 -m tools.development.privacy_scan              # commits not yet on origin/main
-    python3 -m tools.development.privacy_scan --range A..B # authors, commit messages and added lines
+    python3 -m tools.development.privacy_scan --range A..B # commit messages, dates and added lines
     python3 -m tools.development.privacy_scan --tree       # every tracked file at HEAD
 """
 from tools.paths import ROOT
@@ -52,7 +53,6 @@ def scan_range(span, compiled):
     for commit in git('rev-list', *span.split()).split():
         short = commit[:10]
         hits += findings(git('log', '-1', '--format=%B', commit), f'{short} message', compiled)
-        hits += findings(git('log', '-1', '--format=%an <%ae>%n%cn <%ce>', commit), f'{short} author', compiled)
         # A commit's date carries the clock offset of the machine that made it, which tells where it was made.
         if any(offset != '+0000' for offset in git('log', '-1', '--format=%ad %cd', '--date=raw', commit).split()[1::2]):
             hits.append(f'{short} date: not in UTC; commit again with TZ=UTC set')

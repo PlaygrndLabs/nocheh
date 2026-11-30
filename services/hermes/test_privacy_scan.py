@@ -27,12 +27,14 @@ class PrivacyScanTests(unittest.TestCase):
         hits = privacy_scan.findings('one\nrun on the lab tonight', 'notes.md', compiled)
         self.assertEqual(hits, ['notes.md:2: private word on list line 1'])
 
-    def test_commits_outside_utc_are_refused(self):
+    def test_commit_dates_must_be_utc_but_real_names_may_author(self):
         compiled = self.compiled('Juniper\n')
         with tempfile.TemporaryDirectory() as folder:
             def commit(message, date):
-                env = {**os.environ, 'GIT_AUTHOR_NAME': 'A', 'GIT_AUTHOR_EMAIL': 'a@example.test', 'GIT_COMMITTER_NAME': 'A',
-                       'GIT_COMMITTER_EMAIL': 'a@example.test', 'GIT_AUTHOR_DATE': date, 'GIT_COMMITTER_DATE': date}
+                # A contributor's real name and email on a commit are fine, even when they are on the word list.
+                env = {**os.environ, 'GIT_AUTHOR_NAME': 'Juniper Doe', 'GIT_AUTHOR_EMAIL': 'juniper@example.test',
+                       'GIT_COMMITTER_NAME': 'Juniper Doe', 'GIT_COMMITTER_EMAIL': 'juniper@example.test',
+                       'GIT_AUTHOR_DATE': date, 'GIT_COMMITTER_DATE': date}
                 subprocess.run(['git', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', message],
                                cwd=folder, env=env, check=True, capture_output=True)
             subprocess.run(['git', 'init', '-q'], cwd=folder, check=True, capture_output=True)
