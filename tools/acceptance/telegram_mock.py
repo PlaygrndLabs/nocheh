@@ -100,11 +100,22 @@ LAUNCH_CHAT_TYPES=('sender','private','group','supergroup','channel')
 
 
 def launch_public_key(seed_hex):
-    """The public half (64 hex characters) of an Ed25519 launch key given as its 32-byte seed in hex."""
-    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
-    key=Ed25519PrivateKey.from_private_bytes(bytes.fromhex(seed_hex))
-    return key.public_key().public_bytes(Encoding.Raw,PublicFormat.Raw).hex()
+    """The public half (64 hex characters) of an Ed25519 launch key given as its 32-byte seed in hex, as RFC 8032 5.1.5
+    derives it. Plain Python: the tester runs it on the host, which need not have the cryptography package; only the fake
+    Telegram, in its container, signs."""
+    p=2**255-19;d=-121665*pow(121666,p-2,p)%p
+    def add(a,b):
+        t=d*a[0]*b[0]*a[1]*b[1]%p
+        return (a[0]*b[1]+b[0]*a[1])*pow(1+t,p-2,p)%p,(a[1]*b[1]+a[0]*b[0])*pow(1-t,p-2,p)%p
+    y=4*pow(5,p-2,p)%p;xx=(y*y-1)*pow(d*y*y+1,p-2,p)%p;x=pow(xx,(p+3)//8,p)
+    if (x*x-xx)%p:x=x*pow(2,(p-1)//4,p)%p
+    point,total=(p-x if x%2 else x,y),(0,1)
+    digest=hashlib.sha512(bytes.fromhex(seed_hex)).digest()
+    scalar=int.from_bytes(digest[:32],'little')&(2**254-8)|2**254
+    while scalar:
+        if scalar&1:total=add(total,point)
+        point,scalar=add(point,point),scalar>>1
+    return (total[1]|(total[0]&1)<<255).to_bytes(32,'little').hex()
 
 
 def new_launch_key():

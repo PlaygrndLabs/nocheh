@@ -1,7 +1,9 @@
 """The synthetic polling extension must not borrow an operating installation."""
 import copy
 import json
+import sys
 import unittest
+from unittest.mock import patch
 from tools.paths import ROOT
 from tools.acceptance.telegram_rehearsal import validate_fixture
 
@@ -146,6 +148,13 @@ class MiniAppFixtureTests(unittest.TestCase):
         self.assertEqual(holders,['model-fixture'])
         from tools.acceptance.telegram_rehearsal import launch_keys
         self.assertEqual(launch_keys(manifest),public,'a kept fixture keeps its key')
+
+    def test_the_public_half_needs_no_cryptography_package_on_the_host(self):
+        from tools.acceptance.telegram_mock import launch_public_key
+        # RFC 8032 7.1, test 1.
+        seed='9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60'
+        with patch.dict(sys.modules,{'cryptography':None}):
+            self.assertEqual(launch_public_key(seed),'d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a')
 
     def test_a_key_in_another_service_or_outside_the_fixture_is_refused(self):
         from tools.acceptance.telegram_mock import LAUNCH_KEY_ENV
