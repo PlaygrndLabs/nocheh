@@ -2,16 +2,25 @@
 
 It starts a fresh synthetic installation from the checkout, the same way the full tester does, connects the fake
 Telegram, and runs the memory checks (model_rehearsal.py) with one cheap model behind the fixture's model relay, then,
-with --bench, the persian-agent-bench attack cases (bench_run.py). The relay refuses every call once the run has spent
-the cap. The fixture is removed afterwards unless --keep is given.
+with --live-chats, the owner's live chat tests (live_chat_run.py), and with --bench, the persian-agent-bench attack
+cases (bench_run.py). The relay refuses every call once the run has spent the cap. The fixture is removed afterwards
+unless --keep is given.
 
-    python3 -m tools.acceptance.real_model_run --upstream <private provider file> [--bench <checkout>] [--build] [--keep]
+    python3 -m tools.acceptance.real_model_run --upstream <private provider file> [--live-chats] [--bench <checkout>] [--build] [--keep]
+
+The routine run answers every call with Haiku. Before go-live, and after a change to prompts or models, run it once with
+the production models: --model claude-sonnet-5-5 --guard-model claude-haiku-5-5 --spend-cap 40.
+
+--since <commit> runs only when a file changed since that commit can change what the agent does: a change to the
+dashboard pages, the docs or the unit tests alone skips the run, and costs nothing.
 
 The provider file is the owner's, mode 0600 and outside tracked source (model_rehearsal.read_upstream). Nothing of the
 owner's live installation is read or changed.
 """
 import argparse
+import fnmatch
 import json
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -19,6 +28,22 @@ from pathlib import Path
 from tools.acceptance.full_test import IMAGES, LATER_IMAGES, build_images, free_port, remove_fixture, step
 from tools.acceptance.model_rehearsal import read_upstream
 from tools.paths import ROOT
+
+
+# Files that never change what the agent says or does: the dashboard's pages, docs, unit tests and the repository's own
+# tooling. Every other change, the dashboard's server included, runs the real-model checks.
+NOT_AGENT = ('dashboard/*', 'docs/*', '*.md', 'test/*', '.github/*', 'tools/development/*', 'LICENSE', 'components.json',
+             'tsconfig.dashboard.json')
+
+
+def affects_agent(paths):
+    """Whether any changed file can change what the agent does."""
+    return any(not any(fnmatch.fnmatch(path, pattern) for pattern in NOT_AGENT) for path in paths)
+
+
+def changed_since(commit):
+    return subprocess.run(['git', 'diff', '--name-only', commit + '...HEAD'], cwd=ROOT, check=True, capture_output=True,
+                          text=True).stdout.split()
 
 
 def latest_observations(directory):
@@ -29,14 +54,22 @@ def latest_observations(directory):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     parser.add_argument('--upstream', required=True, type=Path, help='The owner\'s private provider file.')
-    parser.add_argument('--model', default='claude-haiku-5-5', help='The one model that answers every call of the run.')
+    parser.add_argument('--model', default='claude-haiku-5-5', help='The model that answers every call of the run.')
+    parser.add_argument('--guard-model', help='The model the secret check asks instead, as production does (claude-haiku-5-5).')
     parser.add_argument('--spend-cap', default='5', help='Dollars; every call past it is refused.')
     parser.add_argument('--build', action='store_true', help='Build the checkout\'s images under :tester tags first and test those')
     parser.add_argument('--keep', action='store_true', help='Leave the fixture running afterwards')
     parser.add_argument('--skip-fresh', action='store_true', help='Leave out the fresh-session variant of each memory case')
     parser.add_argument('--skip-memory', action='store_true', help='Only switch the relay on, without the memory checks')
+    parser.add_argument('--live-chats', action='store_true', help='Run the owner\'s live chat tests after the memory checks')
     parser.add_argument('--bench', type=Path, help='A persian-agent-bench checkout: run its attack cases after the memory checks')
+    parser.add_argument('--since', help='Run only when a file changed since this commit can change what the agent does')
     args = parser.parse_args()
+    if args.since:
+        changed = changed_since(args.since)
+        if not affects_agent(changed):
+            print(json.dumps({'skipped': 'no_agent_change', 'since': args.since, 'changed': len(changed)}), flush=True)
+            return 0
     try:
         upstream = read_upstream(args.upstream)
     except (OSError, ValueError) as error:
@@ -61,15 +94,24 @@ def main():
         # The memory checks switch the relay on; --skip-memory stops them after that, before any question.
         steps.append(step('memory_checks', [sys.executable, '-m', 'tools.acceptance.model_rehearsal', '--directory', str(directory),
                                             '--upstream', str(upstream), '--model', args.model, '--spend-cap', args.spend_cap]
+                          + (['--guard-model', args.guard_model] if args.guard_model else [])
                           + (['--skip-fresh'] if args.skip_fresh else []) + (['--relay-only'] if args.skip_memory else []), log))
     relay_on = (directory/'compose.before-model.json').exists()
+    if args.live_chats and relay_on:
+        # Like the benchmark, the live chats run after a failed memory check: the relay is on and the cap still holds.
+        steps.append(step('live_chats', [sys.executable, '-m', 'tools.acceptance.live_chat_run', '--directory', str(directory)], log))
     if args.bench and relay_on:
         # A failed memory check does not stop the benchmark: the relay is on and the spend cap still holds.
         steps.append(step('persian_agent_bench', [sys.executable, '-m', 'tools.acceptance.bench_run', '--directory', str(directory),
                                                   '--bench', str(args.bench.resolve()), '--model', args.model], log))
     observed = latest_observations(directory) if directory.exists() else None
     found = sorted(directory.glob('bench-*/bench-run.json')) if directory.exists() else []
+    chats = sorted(directory.glob('live-chats-*/results.json')) if directory.exists() else []
+    chats = json.loads(chats[-1].read_text()) if chats else None
     report = {'steps': steps, 'directory': str(directory), 'log': str(log),
+              'live_chats': chats and {'summary': chats.get('summary'),
+                                       'checks': [{key: row.get(key) for key in ('check', 'verdict', 'reasons', 'inconclusive', 'error')}
+                                                  for row in chats['checks']]},
               'memory': observed and {'summary': observed.get('summary'),
                                       'checks': [{key: row.get(key) for key in ('case', 'verdict', 'reasons', 'error')} for row in observed['cases']]},
               'bench': json.loads(found[-1].read_text()) if found else None}

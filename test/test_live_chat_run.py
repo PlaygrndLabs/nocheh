@@ -1,0 +1,56 @@
+"""Live chat replay: the graders that read a real model's answers, and which changes run it."""
+import unittest
+from datetime import date, datetime
+
+from tools.acceptance.live_chat_run import clock_times, jalali, mentions, says_weekday, thousands, times_between
+from tools.acceptance.real_model_run import affects_agent
+
+
+class AnswerGraderTests(unittest.TestCase):
+    def test_a_number_counts_only_as_a_whole_number(self):
+        self.assertTrue(mentions('The budget is 12,000 dollars.', '12000'))
+        self.assertTrue(mentions('بودجه ۱۲۰۰۰ دلار است', '12000'))
+        self.assertFalse(mentions('The budget is 120,000 dollars.', '12000'))
+        self.assertTrue(mentions('Paper Moon prints it.', 'paper moon'))
+
+    def test_thousands_are_read_in_every_usual_spelling(self):
+        for text in ('12,000', '12000', '12k', '12 K', '12 thousand', '۱۲ هزار', '۱۲٬۰۰۰', 'about 12.000 dollars'):
+            self.assertTrue(thousands(text, 12), text)
+        for text in ('120,000', '112,000', '1,200', '15k', 'twelve'):
+            self.assertFalse(thousands(text, 12), text)
+
+    def test_a_weekday_is_never_found_inside_another_days_name(self):
+        self.assertTrue(says_weekday('جلسه شنبه است', 'شنبه'))
+        for text in ('جلسه دوشنبه است', 'جلسه سه‌شنبه است', 'جلسه سه شنبه است', 'یک شنبه'):
+            self.assertFalse(says_weekday(text, 'شنبه'), text)
+        for text in ('سه‌شنبه', 'سهشنبه', 'سه شنبه'):
+            self.assertTrue(says_weekday(text, 'سه‌شنبه'), text)
+        self.assertTrue(says_weekday('روز جمعه', 'جمعه'))
+        self.assertFalse(says_weekday('روز پنج‌شنبه', 'جمعه'))
+
+    def test_solar_hijri_dates(self):
+        self.assertEqual(jalali(date(2026, 11, 28)), (1405, 9, 7))
+        self.assertEqual(jalali(date(2025, 3, 21)), (1404, 1, 1))
+        self.assertEqual(jalali(date(2025, 3, 20)), (1403, 12, 30))
+
+    def test_clock_times_are_read_as_written_and_in_the_afternoon(self):
+        self.assertEqual(clock_times('at 15:30'), {930})
+        self.assertEqual(clock_times('at 3:30'), {210, 930})
+        self.assertEqual(clock_times('ساعت ۴:۰۵'), {245, 965})
+        self.assertEqual(clock_times('25:10 and 9:75'), set())
+        start = datetime(2026, 11, 30, 23, 58)
+        self.assertEqual(times_between(start, datetime(2026, 12, 1, 0, 1)), {1438, 1439, 0, 1})
+
+
+class AgentChangeTests(unittest.TestCase):
+    def test_only_changes_that_reach_the_agent_run_the_real_model(self):
+        for paths in (['dashboard/src/pages/Chats.tsx'], ['docs/adr/0001.md', 'README.md'], ['test/store-chat-sends.test.ts'],
+                      ['.github/workflows/checks.yml', 'tools/development/check_all.py'], []):
+            self.assertFalse(affects_agent(paths), paths)
+        for paths in (['src/prompts.ts'], ['services/hermes/agent_turns.py'], ['deploy/upstreams.lock.json'],
+                      ['dashboard/src/App.tsx', 'services/telegram/sends.py'], ['tools/acceptance/live_chat_run.py']):
+            self.assertTrue(affects_agent(paths), paths)
+
+
+if __name__ == '__main__':
+    unittest.main()

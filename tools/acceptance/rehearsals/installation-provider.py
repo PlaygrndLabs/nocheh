@@ -593,7 +593,8 @@ def provider():
     upstream = os.environ.get('NOCHEH_FIXTURE_UPSTREAM')
     if upstream:
         model = os.environ.get('NOCHEH_FIXTURE_UPSTREAM_MODEL') or None
-        relay(app, json.loads(open(upstream).read()), counts, canary, model=model, price=PRICES.get(model),
+        relay(app, json.loads(open(upstream).read()), counts, canary, model=model,
+              guard_model=os.environ.get('NOCHEH_FIXTURE_UPSTREAM_GUARD_MODEL') or None,
               cap=float(os.environ.get('NOCHEH_FIXTURE_SPEND_CAP') or 0) or None)
     else:
         # Registered before Honcho's mock router so tool-bearing agent turns that
@@ -614,15 +615,25 @@ def provider():
                 await asyncio.sleep(delay)
             return agent.render(body, scripted)
 
-    if not upstream:
-        @app.post('/v1/audio/transcriptions')
-        async def transcriptions(request: Request):
-            # The upload is multipart; only its bytes matter here.
-            audio = await request.body()
-            counts['transcriptions'] += 1
-            if canary.encode() in audio:
-                counts['raw_canary_outside_detector'] += 1
-            return JSONResponse({'text': 'Synthetic voice VOICEMARK77: water the garden on Friday.'})
+    # Speech-to-text stays fake in both modes: what the next recording says, which a real-model run sets beforehand.
+    voice = {'text': 'Synthetic voice VOICEMARK77: water the garden on Friday.'}
+
+    @app.post('/v1/audio/transcriptions')
+    async def transcriptions(request: Request):
+        # The upload is multipart; only its bytes matter here.
+        audio = await request.body()
+        counts['transcriptions'] += 1
+        if canary.encode() in audio:
+            counts['raw_canary_outside_detector'] += 1
+        return JSONResponse({'text': voice['text']})
+
+    @app.post('/fixture/transcript')
+    async def transcript(request: Request):
+        text = (await request.json()).get('text')
+        if not isinstance(text, str) or not 0 < len(text) <= 2000:
+            return JSONResponse({'error': {'message': 'invalid_fixture_transcript'}}, status_code=400)
+        voice['text'] = text
+        return {'ok': True}
 
     @app.get('/fixture/agent')
     def agent_events():
@@ -669,7 +680,8 @@ def provider():
 
 # Dollars per million tokens of the chat models a capped run may use; prompts above `long_above` tokens cost the long
 # rates. A model not listed has no price, so a capped run on it is refused before it starts.
-PRICES = {'claude-haiku-5-5': {'input': 0.10, 'output': 0.50, 'long_input': 0.50, 'long_output': 2.50, 'long_above': 100000}}
+PRICES = {'claude-haiku-5-5': {'input': 0.10, 'output': 0.50, 'long_input': 0.50, 'long_output': 2.50, 'long_above': 100000},
+          'claude-sonnet-5-5': {'input': 2.00, 'output': 10.00}}
 # How many of the latest agent requests the relay keeps for /fixture/relay.
 RELAY_KEPT = 60
 # The memory search model's price per million tokens, for the spend count.
@@ -711,13 +723,14 @@ def cost_of(kind, sent, received, price):
     return (tokens_in * price['long_input' if long else 'input'] + tokens_out * price['long_output' if long else 'output']) / 1e6
 
 
-def relay(app, upstream, counts, canary, client=None, model=None, price=None, cap=None):
+def relay(app, upstream, counts, canary, client=None, model=None, guard_model=None, cap=None):
     """Forward the OpenAI-compatible routes to the configured providers.
 
-    Only the authorization changes, and with `model` the chat model every caller asks for, so one cheap model answers
-    all of Nocheh. The canary check still proves that every request except the secret detector reaches the model
-    already guarded. With `cap`, the spend so far is counted from each reply and every request past the cap is refused,
-    so a run never costs more than the owner allowed.
+    Only the authorization changes, and with `model` the chat model every caller asks for, so one model answers all of
+    Nocheh; with `guard_model` too, the secret check asks that one instead, as production does. The canary check still
+    proves that every request except the secret detector reaches the model already guarded. With `cap`, the spend so
+    far is counted from each reply at its model's price and every request past the cap is refused, so a run never costs
+    more than the owner allowed.
     """
     import httpx
     from fastapi import Request
@@ -726,7 +739,7 @@ def relay(app, upstream, counts, canary, client=None, model=None, price=None, ca
     client = client or httpx.AsyncClient(timeout=httpx.Timeout(300, connect=20))
     # The latest agent requests, numbered: the benchmark runner reads a turn's tool calls and their results from them.
     seen = {'count': 0, 'requests': []}
-    if cap is not None and not price:
+    if cap is not None and any(name not in PRICES for name in {model, guard_model or model}):
         raise ValueError('fixture_spend_cap_needs_a_price')
     counts.setdefault('spend_dollars', 0.0)
 
@@ -740,7 +753,8 @@ def relay(app, upstream, counts, canary, client=None, model=None, price=None, ca
                 return JSONResponse({'error': {'message': 'invalid_fixture_json'}}, status_code=400)
             text = json.dumps(parsed, ensure_ascii=False)
             first = next((m.get('content') for m in parsed.get('messages', []) if isinstance(m, dict)), '') if kind == 'chat' else ''
-            if isinstance(first, str) and first.startswith('Find secret values in the supplied data.'):
+            detector = isinstance(first, str) and first.startswith('Find secret values in the supplied data.')
+            if detector:
                 counts['detector'] += 1
             elif canary in text:
                 counts['raw_canary_outside_detector'] += 1
@@ -752,7 +766,7 @@ def relay(app, upstream, counts, canary, client=None, model=None, price=None, ca
                 seen['count'] += 1
                 seen['requests'] = seen['requests'][-(RELAY_KEPT-1):] + [{'n': seen['count'], 'messages': parsed.get('messages')}]
             if kind == 'chat' and model and isinstance(parsed, dict):
-                parsed['model'] = model
+                parsed['model'] = guard_model if detector and guard_model else model
                 body = json.dumps(parsed).encode()
             if cap is not None and counts['spend_dollars'] >= cap:
                 counts['spend_refused'] = counts.get('spend_refused', 0) + 1
@@ -773,6 +787,7 @@ def relay(app, upstream, counts, canary, client=None, model=None, price=None, ca
             async for chunk in response.aiter_bytes():
                 received.append(chunk)
                 yield chunk
+            price = PRICES.get(parsed.get('model')) if request.method == 'POST' and kind == 'chat' else PRICES.get(model)
             if request.method == 'POST' and price:
                 counts['spend_dollars'] = round(counts['spend_dollars'] + cost_of(kind, body, b''.join(received), price), 6)
         return StreamingResponse(passed_on(), status_code=response.status_code,

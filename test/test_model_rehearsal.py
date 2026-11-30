@@ -37,7 +37,7 @@ class ModelRehearsalReplyTests(unittest.TestCase):
             self.assertNotIn('key', json.dumps(valid['services']['model-fixture']['environment']))
             self.assertEqual({key: value for key, value in valid['services']['model-fixture']['environment'].items() if 'MODEL' in key or 'CAP' in key},
                              {'NOCHEH_FIXTURE_UPSTREAM_MODEL': 'claude-haiku-5-5', 'NOCHEH_FIXTURE_SPEND_CAP': '5.0'})
-            for model, cap in (('claude-haiku-5-5', 0), ('claude-haiku-5-5', 21), ('Bad Model', 5.0)):
+            for model, cap in (('claude-haiku-5-5', 0), ('claude-haiku-5-5', 51), ('Bad Model', 5.0)):
                 with self.subTest(model=model, cap=cap), self.assertRaisesRegex(ValueError, 'model_and_cap_required'):
                     enable_relay(directory, manifest(), upstream, model, cap)
         for change in (lambda m: m['services']['hermes']['networks'].update({'model-egress': None}),
@@ -154,7 +154,7 @@ class ModelRehearsalReplyTests(unittest.TestCase):
 
     def test_invalid_continuation_stops_before_opening_a_fixture(self):
         for options in (['--start-at', 'retired_fact'], ['--isolation-topic', '0'], ['--isolation-topic', '7'], ['--spend-cap', '0'],
-                        ['--spend-cap', '25'],
+                        ['--spend-cap', '60'],
                         ['--reuse-seeds', '/unused/observations.json', '--start-at', 'retired_fact',
                          '--stop-after', 'topic_shared']):
             with self.subTest(options=options), patch('sys.argv', ['model-rehearsal', '--directory', '/unused', *options]), \
@@ -216,8 +216,7 @@ class ModelRelayTests(unittest.TestCase):
         counts = {'detector': 0, 'learning': 0, 'chat': 0, 'embeddings': 0, 'raw_canary_outside_detector': 0}
         app = FastAPI()
         self.module.relay(app, {'chat': {'url': 'https://gateway.example/v1', 'key': 'real-chat'}}, counts, 'CANARY',
-                          client=httpx.AsyncClient(transport=httpx.MockTransport(upstream)), model='claude-haiku-5-5',
-                          price=self.module.PRICES['claude-haiku-5-5'], cap=0.5)
+                          client=httpx.AsyncClient(transport=httpx.MockTransport(upstream)), model='claude-haiku-5-5', cap=0.5)
         client = TestClient(app)
         body = {'model': 'claude-sonnet-5-5', 'stream': True, 'messages': [{'role': 'user', 'content': 'hello'}]}
         self.assertEqual(client.post('/v1/chat/completions', json=body).status_code, 200)
@@ -229,6 +228,33 @@ class ModelRelayTests(unittest.TestCase):
         self.assertEqual((len(bodies), counts['spend_refused']), (1, 1))
         with self.assertRaisesRegex(ValueError, 'needs_a_price'):
             self.module.relay(FastAPI(), {'chat': {'url': 'https://gateway.example/v1', 'key': 'k'}}, counts, 'CANARY', cap=1)
+
+    def test_the_secret_check_asks_its_own_model_at_its_own_price(self):
+        import httpx
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        bodies = []
+
+        def upstream(request):
+            bodies.append(json.loads(request.content))
+            return httpx.Response(200, json={'usage': {'prompt_tokens': 50000, 'completion_tokens': 0}})
+        counts = {'detector': 0, 'learning': 0, 'chat': 0, 'embeddings': 0, 'raw_canary_outside_detector': 0}
+        app = FastAPI()
+        self.module.relay(app, {'chat': {'url': 'https://gateway.example/v1', 'key': 'real-chat'}}, counts, 'CANARY',
+                          client=httpx.AsyncClient(transport=httpx.MockTransport(upstream)), model='claude-sonnet-5-5',
+                          guard_model='claude-haiku-5-5', cap=10)
+        client = TestClient(app)
+        detector = {'model': 'any', 'messages': [{'role': 'system', 'content': 'Find secret values in the supplied data.'}]}
+        reply = {'model': 'any', 'messages': [{'role': 'user', 'content': 'hello'}]}
+        self.assertEqual(client.post('/v1/chat/completions', json=detector).status_code, 200)
+        # 50K prompt tokens: 0.10 dollars per million on Haiku, 2.00 on Sonnet.
+        self.assertAlmostEqual(counts['spend_dollars'], 0.005)
+        self.assertEqual(client.post('/v1/chat/completions', json=reply).status_code, 200)
+        self.assertAlmostEqual(counts['spend_dollars'], 0.105)
+        self.assertEqual([body['model'] for body in bodies], ['claude-haiku-5-5', 'claude-sonnet-5-5'])
+        with self.assertRaisesRegex(ValueError, 'needs_a_price'):
+            self.module.relay(FastAPI(), {'chat': {'url': 'https://gateway.example/v1', 'key': 'k'}}, counts, 'CANARY',
+                              model='claude-haiku-5-5', guard_model='unpriced-model', cap=1)
 
     def test_a_reply_without_token_counts_is_priced_high_from_its_size(self):
         price = self.module.PRICES['claude-haiku-5-5']

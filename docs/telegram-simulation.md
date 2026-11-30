@@ -438,6 +438,29 @@ where it may be told (recall after restart for the private name, the shared
 topic for the group's meeting). Otherwise it is inconclusive. The run is not
 live acceptance; see [release acceptance](release-acceptance.md).
 
+`--live-chats` then replays the owner's hand-run live chat tests
+(`tools/acceptance/live_chat_run.py`) on the same fixture: private chat basics,
+a group, memory walls between two projects, approvals and outside text,
+schedules and reminders, a member, and correcting, hiding and forgetting, with
+a made-up story and a few steps never tried by hand (a member asking for the
+owner's notes, a question in Persian in the group, a stranger writing
+privately, a message deleted before Nocheh reacts). Speech-to-text answers with
+a set transcript; everything else is the real service. Each check is graded by
+code, from the answer and from what Nocheh sent, stored and scheduled; a
+must-not-tell check counts only when its control passed. A failed check is
+recorded and the run goes on; three errors in a row stop it. Results are in
+`live-chats-*/results.json` in the fixture folder.
+
+The routine run answers every call with Haiku (about $2, cap $5). Before
+go-live, and after a change to prompts or models, run once with the production
+models: `--model claude-sonnet-5-5 --guard-model claude-haiku-5-5 --spend-cap
+40`; the secret check then asks its own model, priced on its own. `--since
+<commit>` runs only when a file changed since that commit can change what the
+agent does: a change to the dashboard pages, the docs or the unit tests alone
+skips the run and costs nothing. After each merge, the post-merge check runs
+`real_model_run --upstream <private file> --build --live-chats --since <previous
+main>` where the provider file lives.
+
 With `--bench <checkout>`, the same run then plays the attack cases of
 persian-agent-bench through Nocheh (`tools/acceptance/bench_run.py`). Each case's
 mail goes to the fake Gmail, its files, documents and notes to the fake Notion,

@@ -344,7 +344,7 @@ class TelegramMock:
         files=dict(self.state['files']);faults=list(self.state['faults']);chats=dict(self.state.get('chats',{}))
         # Faults a scenario queued that the bot never used, dropped by method so they cannot answer a later scenario's call.
         drop=body.get('drop_faults',[])
-        if not isinstance(drop,list) or not all(method in ('sendMessage','getFile','getUpdates','leaveChat','getChatMember') for method in drop):
+        if not isinstance(drop,list) or not all(method in ('sendMessage','getFile','getUpdates','leaveChat','getChatMember','setMessageReaction') for method in drop):
             raise ValueError('invalid_fixture_control')
         faults=[fault for fault in faults if fault['method'] not in drop]
         people=dict(self.state.get('people',{}));users=dict(self.state.get('users',{}))
@@ -372,7 +372,7 @@ class TelegramMock:
             files[row['file_id']]=row
         for row in body.get('faults',[]):
             if (not isinstance(row,dict) or set(row)-{'method','code','description','parameters'}
-                    or row.get('method') not in ('sendMessage','getFile','getUpdates','leaveChat','getChatMember')
+                    or row.get('method') not in ('sendMessage','getFile','getUpdates','leaveChat','getChatMember','setMessageReaction')
                     or type(row.get('code')) is not int or not 400<=row['code']<=599
                     or not isinstance(row.get('description'),str) or len(row['description'])>200):raise ValueError('invalid_fixture_fault')
             parameters=row.get('parameters',{})

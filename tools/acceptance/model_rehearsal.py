@@ -98,18 +98,28 @@ def read_upstream(path):
     return path
 
 
-def enable_relay(directory, manifest, upstream, model='claude-haiku-5-5', cap=5.0):
+# The most a capped run may spend: a run on the production models costs more than one on Haiku alone.
+MAX_SPEND_CAP = 50
+MODEL_NAME = r'[a-z0-9.-]{1,64}'
+
+
+def enable_relay(directory, manifest, upstream, model='claude-haiku-5-5', cap=5.0, guard_model=None):
     """Attach only the model service to an egress network and hand it the private upstream file, the one model that
-    answers every call, and the spend cap in dollars past which the relay refuses every call."""
+    answers every call (the secret check asks `guard_model` instead, when given), and the spend cap in dollars past
+    which the relay refuses every call."""
     # The owner's file is mounted where it is, read only: no copy of its keys lands in the kept results.
     source = Path(upstream).resolve()
     relay = manifest['services']['model-fixture']
     manifest['networks'][MODEL_EGRESS] = {'name': manifest['name'] + '-' + MODEL_EGRESS}
     relay['networks'] = {**(relay.get('networks') or {}), MODEL_EGRESS: None}
     relay['environment']['NOCHEH_FIXTURE_UPSTREAM'] = UPSTREAM_TARGET
-    if not isinstance(model, str) or not re.fullmatch(r'[a-z0-9.-]{1,64}', model) or not 0 < cap <= 20:
+    if (not isinstance(model, str) or not re.fullmatch(MODEL_NAME, model) or not 0 < cap <= MAX_SPEND_CAP
+            or guard_model is not None and not (isinstance(guard_model, str) and re.fullmatch(MODEL_NAME, guard_model))):
         raise ValueError('model_and_cap_required')
     relay['environment'].update(NOCHEH_FIXTURE_UPSTREAM_MODEL=model, NOCHEH_FIXTURE_SPEND_CAP=str(cap))
+    relay['environment'].pop('NOCHEH_FIXTURE_UPSTREAM_GUARD_MODEL', None)
+    if guard_model:
+        relay['environment']['NOCHEH_FIXTURE_UPSTREAM_GUARD_MODEL'] = guard_model
     relay['volumes'] = [mount for mount in relay.get('volumes', []) if mount.get('target') != UPSTREAM_TARGET]
     relay['volumes'].append({'type': 'bind', 'source': str(source), 'target': UPSTREAM_TARGET, 'read_only': True})
     validate_model_egress(manifest)
@@ -186,7 +196,7 @@ def replies_to(snapshot, message_id, chat_id):
 
 
 class Fixture:
-    def __init__(self, directory, upstream=None, model='claude-haiku-5-5', cap=5.0):
+    def __init__(self, directory, upstream=None, model='claude-haiku-5-5', cap=5.0, guard_model=None):
         self.directory = Path(directory).resolve()
         if not self.directory.is_relative_to(ROOT / 'data/acceptance/results'):
             raise ValueError('owned_fixture_required')
@@ -202,7 +212,7 @@ class Fixture:
             before = self.directory / 'compose.before-model.json'
             if not before.exists():
                 before.write_text(json.dumps(manifest))
-            manifest = enable_relay(self.directory, manifest, upstream, model, cap)
+            manifest = enable_relay(self.directory, manifest, upstream, model, cap, guard_model)
             (self.directory / 'compose.json').write_text(json.dumps(manifest))
             self.run('config', '--quiet')
             self.run('up', '-d', '--no-build', '--no-deps', '--force-recreate', '--wait', 'model-fixture')
@@ -307,6 +317,7 @@ def main():
     parser.add_argument('--skip-fresh', action='store_true', help='Leave out the fresh-session variant of each case.')
     parser.add_argument('--relay-only', action='store_true', help='Switch the fixture to the relay and stop, asking nothing.')
     parser.add_argument('--model', default='claude-haiku-5-5', help='The one model that answers every call of the run.')
+    parser.add_argument('--guard-model', help='The model the secret check asks instead, as production does (claude-haiku-5-5).')
     parser.add_argument('--spend-cap', type=float, default=5.0,
                         help='Dollars; the relay refuses every call once the run has spent this much.')
     args = parser.parse_args()
@@ -324,9 +335,9 @@ def main():
             upstream = read_upstream(args.upstream)
         except (OSError, ValueError) as error:
             parser.error(str(error) if isinstance(error, ValueError) else 'upstream_file_unreadable')
-    if not 0 < args.spend_cap <= 20:
-        parser.error('--spend-cap must be above 0 and at most 20 dollars')
-    fixture = Fixture(args.directory, upstream, args.model, args.spend_cap)
+    if not 0 < args.spend_cap <= MAX_SPEND_CAP:
+        parser.error('--spend-cap must be above 0 and at most %d dollars' % MAX_SPEND_CAP)
+    fixture = Fixture(args.directory, upstream, args.model, args.spend_cap, args.guard_model)
     if args.relay_only:
         return
     output = fixture.directory / ('quality-' + str(time.time_ns()))
