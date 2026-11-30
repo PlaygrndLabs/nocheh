@@ -1,4 +1,4 @@
-import {telegramAccount,type AssistantPolicy} from './assistant-policy.js';
+import {groupAccount,telegramAccount,type AssistantPolicy} from './assistant-policy.js';
 import {chats,type ChatDirectory} from './chats.js';
 import {members,type MemberPermission} from './members.js';
 
@@ -14,14 +14,14 @@ import {members,type MemberPermission} from './members.js';
 export type Destination={kind:'owner'}|{kind:'group';group:string}|{kind:'person';account:string;groups:readonly string[]};
 
 /**
- * Whether a person (a raw app user id), not the owner, reaches `group` as a member, for a decision made without a live
+ * Whether a person (a raw account id in the app `group` lives in), not the owner, reaches `group` as a member, for a decision made without a live
  * message from that group: a running job, a post into another group, a card's presser. members().reaches: the group is
  * served, the member active with talk on, the group's switch on or never set, the permission on when one is named, and
  * Telegram's newest row for one of their accounts there says 'in' (no row, or 'left', is not reached). Callers check the
  * owner first.
  */
 export function allowedIn(group:string,user:string,permission:MemberPermission|null=null,directory:ChatDirectory=chats()):boolean {
-  return members().reaches(telegramAccount(user),group,permission,directory);
+  return members().reaches(groupAccount(group,user,directory),group,permission,directory);
 }
 
 /** Every member account that reaches a served group, with the served groups it reaches, sorted (members().accounts). */

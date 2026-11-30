@@ -1,3 +1,4 @@
+import {chatDeliveredKinds} from './chat-wire.js';
 /**
  * What kind of message Nocheh sent: a neutral class stamped where the send is decided and kept in the delivered
  * message's payload. Replies, follow-ups, private answers, job reports, scheduled results and approved posts are
@@ -17,4 +18,4 @@ export const unconsentableSendClasses:ReadonlySet<SendClass>=new Set<SendClass>(
 /** The class a stored value names, or null for anything else. */
 export const sendClassOf=(value:unknown):SendClass|null=>typeof value==='string'&&(sendClasses as readonly string[]).includes(value)?value as SendClass:null;
 /** The archive kinds of messages Nocheh delivered: its words, never a person's. */
-export const deliveredKinds:ReadonlySet<string>=new Set(['telegram_delivered_message','browser_delivered_message']);
+export const deliveredKinds:ReadonlySet<string>=new Set([...chatDeliveredKinds,'browser_delivered_message']);

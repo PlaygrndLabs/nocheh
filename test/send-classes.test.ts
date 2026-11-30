@@ -14,7 +14,7 @@ test('Nocheh\'s sends carry one of twelve neutral classes, and only cards, card 
   assert.ok([...unconsentableSendClasses].every(name=>unlearnedSendClasses.has(name)));
   for(const name of sendClasses)assert.equal(sendClassOf(name),name);
   for(const value of ['other','Reply',' reply','',null,undefined,1,{},['reply'],'constructor','__proto__'])assert.equal(sendClassOf(value),null,String(value));
-  assert.deepEqual([...deliveredKinds].sort(),['browser_delivered_message','telegram_delivered_message']);
+  assert.deepEqual([...deliveredKinds].sort(),['browser_delivered_message','slack_delivered_message','telegram_delivered_message','whatsapp_delivered_message']);
 });
 
 test('the Telegram adapter stamps the same classes, and every route default is one of them',()=>{

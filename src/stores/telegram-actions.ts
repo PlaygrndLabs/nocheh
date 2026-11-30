@@ -5,8 +5,8 @@ import {admin,type Reader} from '../access.js';
 import {activeAgent} from '../agent/agents.js';
 import {canonical,digest} from '../archive.js';
 import {HttpError,object,string} from '../http.js';
-import {assertActingReader,conversationScope,ownerChat,readOnlyReader,telegramAccount,type AssistantPolicy} from '../assistant-policy.js';
-import {chats,type ChatDirectory} from '../chats.js';
+import {assertActingReader,conversationScope,groupAccount,isOwnerInChat,ownerChat,readOnlyReader,type AssistantPolicy} from '../assistant-policy.js';
+import {chats,isChatApp,type ChatApp,type ChatDirectory} from '../chats.js';
 import {freshMembers,members} from '../members.js';
 import {telegramDestination} from '../chats-telegram.js';
 import {fillLine,labelName,placeLabel,quotedName} from '../chat-labels.js';
@@ -148,7 +148,7 @@ export class TelegramActionRepository {
       if(original.origin!=='live'||intake?.transport==='import'||intake?.state==='pending')throw new HttpError(403,'external_effect_requires_live_turn');
       channel=original.channel;
       // Only the owner or a member who talks to Nocheh in a group may post there without the owner.
-      if(channel==='telegram')requester=await this.requester(source.id,original.scope);
+      if(isChatApp(channel))requester=await this.requester(source.id,original.scope,channel);
     }
     return this.propose(principal,turn,binding,source,input,'approved_post',channel,requester);
   }
@@ -225,11 +225,11 @@ export class TelegramActionRepository {
       ORDER BY scope,job_id,updated_at DESC,event_id DESC LIMIT 20`)).rows;
     for(const row of rows)await this.scheduleFailed(row.event_id);
   }
-  /** The person who wrote a live group turn, when they may talk to Nocheh there (the owner or a member who talks there);
-   *  null for the owner's private chat. */
-  private async requester(event:string,scope:string):Promise<string|null> {
+  /** The person who wrote a live group turn (a raw account id in the app the group lives in), when they may talk to
+   *  Nocheh there (the owner or a member who talks there); null for the owner's private chat. */
+  private async requester(event:string,scope:string,app:ChatApp):Promise<string|null> {
     const row=(await this.stores.archive.query('SELECT payload FROM events WHERE id=$1',[event])).rows[0];
-    const sender=row?conversationScope(this.access.policy(),JSON.parse(row.payload.toString()),scope):null;
+    const sender=row?conversationScope(this.access.policy(),JSON.parse(row.payload.toString()),scope,app):null;
     return sender&&!sender.owner&&sender.member===undefined?sender.user_id:null;
   }
   /** Groups this person may post to through Nocheh, by their chat ids: the owner every served group, first; a member the
@@ -237,9 +237,9 @@ export class TelegramActionRepository {
    * served group they reach with that permission: Telegram's newest row says they are in it (step 3), so a group they
    * were never seen in goes to the owner's card. */
   private allowedGroups(user:string,asked:string|null):string[] {
-    const policy=this.access.policy(),directory=chats(),account=telegramAccount(user),from=directory.groupOf(asked);
-    const posts=from!==null&&members().may(account,from,'post',directory);
-    return directory.all().filter(chat=>chat.kind==='group'&&directory.served(chat.id)&&(user===policy.owner_id||
+    const policy=this.access.policy(),directory=chats(),account=groupAccount(asked,user,directory),from=directory.groupOf(asked);
+    const posts=from!==null&&members().may(account,from,'post',directory),owner=isOwnerInChat(policy,asked,user,directory);
+    return directory.all().filter(chat=>chat.kind==='group'&&directory.served(chat.id)&&(owner||
       (chat.id===from?members().talks(account,chat.id,directory):posts&&allowedIn(chat.id,user,'post',directory)))).map(chat=>chat.id);
   }
   /** Whether the member whose live turn asked for a send (asker_account) may still have it go out (step 3): they still
@@ -263,7 +263,7 @@ export class TelegramActionRepository {
   private groupRequest(principal:Reader,turn:{owner?:boolean;job?:string|null},destination:string,requester:string|null) {
     if(!requester||turn.owner||turn.job||!principal.scope||!principal.space||principal.purpose&&principal.purpose!=='assistant')return null;
     const policy=this.access.policy();
-    if(requester===policy.owner_id&&destination===ownerChat(policy))return 'owner_private_request';
+    if(isOwnerInChat(policy,principal.scope,requester)&&destination===ownerChat(policy))return 'owner_private_request';
     // With separate topic memory a topic is its own audience; otherwise the whole group is.
     return (policy.topic_memory==='topic'?destination===principal.space:chatOf(destination)===principal.scope)?'same_group_request':null;
   }
@@ -274,10 +274,11 @@ export class TelegramActionRepository {
   async reviewer(id:string):Promise<{user:string;space:string}|null> {
     const row=(await this.stores.control.query('SELECT source_reference,scope,space_id,destination FROM telegram_action_requests WHERE id=$1',[id])).rows[0];
     const source=row?.source_reference;if(source?.store!=='archive'||!row.space_id)return null;
+    // A member reviews their own card in Telegram; elsewhere (until cards come to other apps) the owner reviews it.
     const original=await this.access.archive.verify(source);if(original.origin!=='live'||original.channel!=='telegram')return null;
-    const user=await this.requester(source.id,original.scope),target=chatOf(String(row.destination));
+    const user=await this.requester(source.id,original.scope,'telegram'),target=chatOf(String(row.destination));
     // A same-audience post never waits, so a pending one here crosses groups or separate topics.
-    if(!user||user===this.access.policy().owner_id||String(row.destination)===row.space_id||!this.allowedGroups(user,row.scope).includes(target))return null;
+    if(!user||isOwnerInChat(this.access.policy(),row.scope,user)||String(row.destination)===row.space_id||!this.allowedGroups(user,row.scope).includes(target))return null;
     return {user,space:row.space_id};
   }
   /** The groups a live group turn's writer may post to (allowedGroups), with their names, for exact destinations. A group
@@ -290,9 +291,10 @@ export class TelegramActionRepository {
     const source=await this.prepared.root(principal,await this.guards.state());
     if(source.store!=='archive')throw new HttpError(403,'external_effect_requires_live_turn');
     const original=await this.access.archive.verify(source);
-    if(original.origin!=='live'||original.channel!=='telegram')throw new HttpError(403,'external_effect_requires_live_turn');
-    const requester=await this.requester(source.id,original.scope),groups=requester?this.allowedGroups(requester,principal.scope):[];
-    const owner=requester===this.access.policy().owner_id;
+    const app=original.channel;
+    if(original.origin!=='live'||!isChatApp(app))throw new HttpError(403,'external_effect_requires_live_turn');
+    const requester=await this.requester(source.id,original.scope,app),groups=requester?this.allowedGroups(requester,principal.scope):[];
+    const owner=isOwnerInChat(this.access.policy(),principal.scope,requester);
     const rows=new Map((await this.stores.control.query(`SELECT c.id,c.kind,c.app_type,
         coalesce(c.title,CASE WHEN d.refreshed_state='available' THEN d.refreshed_title END) AS title,
         coalesce(d.username,CASE WHEN d.refreshed_state='available' THEN d.refreshed_username END) AS username,p.name AS project
@@ -312,13 +314,13 @@ export class TelegramActionRepository {
     // by asking. A turn with no live Telegram message (a job, a schedule, the web chat) has no 'current': a bad request as
     // before, never a claim that its chat is not served.
     const requested=string(input.destination,200),text=string(input.text,3500),directory=await currentChats();
-    if(!text.trim()||requested==='current'&&channel!=='telegram')throw new HttpError(400,'invalid_action');
+    if(!text.trim()||requested==='current'&&!isChatApp(channel))throw new HttpError(400,'invalid_action');
     const destination=requested==='current'?principal.space??turn.scope:telegramDestination(requested,directory);
     if(!destination||!sendsTo(this.access.policy(),{destination,scope:principal.scope,send_class:sendClass},directory))throw new HttpError(403,'destination_not_served');
     // The member whose live group turn asked, kept on the request and checked again before it is sent (step 3); never the
     // owner, who is asked about first. Their post into another group needs their permission to post there, refused here
     // before anything is recorded; a post in the same group is part of talking.
-    const asker=requester&&principal.scope&&requester!==this.access.policy().owner_id?telegramAccount(requester):null;
+    const asker=requester&&principal.scope&&!isOwnerInChat(this.access.policy(),principal.scope,requester)?groupAccount(principal.scope,requester):null;
     if(asker&&otherGroup(principal.scope!,destination,directory)&&!members().may(asker,principal.scope,'post',directory))throw new HttpError(403,'member_post_not_allowed');
     const id=digest(canonical([protocol,source,binding,destination,text]));
     const proposal=await this.derived.record({operation_id:'telegram-proposal:'+id,source,kind:'action_request',content:Buffer.from(text),

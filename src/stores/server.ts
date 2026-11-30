@@ -4,7 +4,7 @@ import {createServer} from 'node:http';
 import {randomUUID} from 'node:crypto';
 import {join} from 'node:path';
 import {admin,agentLogin,boundReader,currentReader} from '../access.js';
-import {ownerChat,telegramDeliveryAllowed} from '../assistant-policy.js';
+import {ownerChat,chatDeliveryAllowed} from '../assistant-policy.js';
 import {telegramAddress} from '../frontdoor/telegram.js';
 import {canonical,digest,envelope} from '../archive.js';
 import type {Settings} from '../config.js';
@@ -58,6 +58,7 @@ import type {hostTransport} from '../workflows/host-transport.js';
 import {MEMBER_APP_CORE_PREFIX} from '../member-app-wire.js';
 import {backgroundOperation,internalChats,noteSources,notesCarryAnswer,retiredSources,runtimeProfiles,schedulerOperation,serveAgent} from './agent-routes.js';
 import {conversationReads,isTurnRead,recordTurnReads} from './turn-reads.js';
+import {chatKindsSql,isChatKind} from '../chats.js';
 
 /** No legacy pool, schema initialization, cross-store SQL or fallback route. */
 export function storageServer(s:StorageServices,config:Settings,call:RuntimeCall,status:()=>unknown=()=>({}),transport?:ReturnType<typeof hostTransport>,capabilities:Readonly<Record<string,boolean>>={}) {
@@ -479,7 +480,7 @@ export function storageServer(s:StorageServices,config:Settings,call:RuntimeCall
       // Schedule fires and job runs are control operations, never archived; the admitted run is their authority.
       if(!principal.admin&&principal.turnEvent&&!source)return json(res,200,{valid:await s.scheduled.deliveryAllowed(principal)||await s.jobs.runs.deliveryAllowed(principal)});
       const retired=principal.turnEvent?await s.retirements.isRetired((await s.archive.captured(principal.turnEvent)).reference):false;
-      return json(res,200,{valid:principal.admin||!retired&&telegramDeliveryAllowed(s.access.policy(),principal,source)});
+      return json(res,200,{valid:principal.admin||!retired&&chatDeliveryAllowed(s.access.policy(),principal,source)});
     }
     // The owner's dashboard's facts and originals (ADR-0261 step 4): owner only, each answered in the owner's words.
     if(req.method==='GET'&&path==='/v1/memory/longterm/coverage')return json(res,200,await s.memoryDashboard.coverage(principal));
@@ -609,11 +610,11 @@ export function storageServer(s:StorageServices,config:Settings,call:RuntimeCall
       }
       if(path==='/v1/data') {
         const after=url.searchParams.get('after')??'',filters=await privateScopes(archiveFilters(url.searchParams));if(after&&!/^[a-f0-9]{64}$/.test(after))throw new HttpError(400,'invalid_cursor');
-        const candidates=(await s.stores.archive.query("SELECT e.id,e.channel,e.scope,e.source_id,e.revision,e.kind,e.origin,e.occurred_at,e.received_at,e.original_text,e.payload,(SELECT array_agg(a.kind ORDER BY a.id) FROM artifacts a WHERE a.event_id=e.id) AS artifact_kinds FROM events e WHERE ($1='' OR (e.received_at,e.id)<(SELECT received_at,id FROM events WHERE id=$1)) AND e.origin<>'generated' AND e.kind<>'telegram_wire' AND ($2='' OR e.scope=$2) AND ($3='' OR $3='incoming' AND e.kind IN ('telegram_update','browser_input') OR $3='assistant' AND e.kind LIKE '%_delivered_message') AND ($5::text[] IS NULL OR (e.scope=ANY($5::text[]))=$6) ORDER BY e.received_at DESC,e.id DESC LIMIT $4",[after,filters.scope,filters.kind,filters.reply?201:51,...privateChatsParams(filters)])).rows;
+        const candidates=(await s.stores.archive.query("SELECT e.id,e.channel,e.scope,e.source_id,e.revision,e.kind,e.origin,e.occurred_at,e.received_at,e.original_text,e.payload,(SELECT array_agg(a.kind ORDER BY a.id) FROM artifacts a WHERE a.event_id=e.id) AS artifact_kinds FROM events e WHERE ($1='' OR (e.received_at,e.id)<(SELECT received_at,id FROM events WHERE id=$1)) AND e.origin<>'generated' AND e.kind<>'telegram_wire' AND ($2='' OR e.scope=$2) AND ($3='' OR $3='incoming' AND e.kind IN ("+chatKindsSql()+",'browser_input') OR $3='assistant' AND e.kind LIKE '%_delivered_message') AND ($5::text[] IS NULL OR (e.scope=ANY($5::text[]))=$6) ORDER BY e.received_at DESC,e.id DESC LIMIT $4",[after,filters.scope,filters.kind,filters.reply?201:51,...privateChatsParams(filters)])).rows;
         const states=candidates.length?(await s.stores.control.query(`SELECT event_id,state AS assistant_state,runtime_stage AS assistant_stage,
           error_code AS assistant_error,attempts AS assistant_attempts FROM dispatches WHERE event_id=ANY($1::text[])`,[candidates.map(row=>row.id)])).rows:[];
         const stateById=new Map(states.map(state=>[state.event_id,state]));
-        const reviews=await actionReviews(s.stores.control,candidates.filter(row=>row.kind==='telegram_update').map(row=>row.id),'separated');
+        const reviews=await actionReviews(s.stores.control,candidates.filter(row=>isChatKind(row.kind)).map(row=>row.id),'separated');
         const matched=candidates.filter(row=>matchesArchiveFilters(row,stateById.get(row.id)?.assistant_state,filters,reviews.get(row.id)?.state));
         // The dashboard asks for a page that fits one screen; the cursor is the last message returned, whatever the size.
         const size=limit(url.searchParams.get('limit'),50,50),page=matched.slice(0,size);

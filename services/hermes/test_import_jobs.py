@@ -141,7 +141,7 @@ class ImportJobTests(unittest.TestCase):
     def test_an_export_joins_only_the_owners_chat_or_a_group_nocheh_serves_now(self):
         # Groups are served once the owner adds Nocheh there (ADR-0253): the app's served list names them, by every
         # Telegram ID they have had, and it is read only when a mapping names a group.
-        served = {'epoch': 3, 'owner_chat': '42', 'owner_account': {'app': 'telegram', 'external': '42'}, 'chats': [
+        served = {'epoch': 3, 'owner_chat': '42', 'owner_accounts': [{'app': 'telegram', 'external': '42'}], 'chats': [
             {'id': '42', 'app': 'telegram', 'kind': 'private', 'parent_id': None, 'topic_key': None, 'state': 'active',
              'app_ids': [{'external': '42', 'state': 'current'}]},
             {'id': 'a' * 64, 'app': 'telegram', 'kind': 'group', 'parent_id': None, 'topic_key': None, 'state': 'active',

@@ -95,7 +95,10 @@ CREATE TABLE IF NOT EXISTS chat_ids (
  changed_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY(connection_id,external_id)
 );
-CREATE UNIQUE INDEX IF NOT EXISTS chat_ids_current ON chat_ids(chat_id) WHERE state='current';
+-- One current id per chat in each app (one connection per app): a person's private chat has a door in each app it is
+-- reached through; a group's ids are all in its own app (ADR-0331).
+DROP INDEX IF EXISTS chat_ids_current;
+CREATE UNIQUE INDEX IF NOT EXISTS chat_ids_current_door ON chat_ids(chat_id,connection_id) WHERE state='current';
 CREATE INDEX IF NOT EXISTS chat_ids_chat ON chat_ids(chat_id);
 CREATE TABLE IF NOT EXISTS chat_memberships (
  chat_id text NOT NULL REFERENCES chats(id),
@@ -115,6 +118,14 @@ DO $$BEGIN
    AND pg_get_constraintdef(oid) LIKE '%''checked''%') THEN
   ALTER TABLE chat_memberships DROP CONSTRAINT IF EXISTS chat_memberships_source_check;
   ALTER TABLE chat_memberships ADD CONSTRAINT chat_memberships_source_check CHECK(source IN (${list(membershipSources)}));
+ END IF;
+END$$;
+-- WhatsApp joined the chat apps. Widened once, so a later bootstrap neither locks chat_connections nor checks its rows again.
+DO $$BEGIN
+ IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='chat_connections'::regclass AND conname='chat_connections_app_check'
+   AND pg_get_constraintdef(oid) LIKE '%''whatsapp''%') THEN
+  ALTER TABLE chat_connections DROP CONSTRAINT IF EXISTS chat_connections_app_check;
+  ALTER TABLE chat_connections ADD CONSTRAINT chat_connections_app_check CHECK(app IN (${list(chatApps)}));
  END IF;
 END$$;
 ALTER TABLE chats ADD COLUMN IF NOT EXISTS state_bot text CHECK(state_bot IS NULL OR ${appId('state_bot')});

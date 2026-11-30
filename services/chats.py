@@ -2,10 +2,12 @@
 
 GET {ARCHIVE_URL}/internal/chats, behind the service token, lists every served chat with its topics and the owner's
 private chat (and each member's own private chat that is open now, marked `member_private` and never served, step 4),
-by their Nocheh chat ids, each with its ids in its app (the current one and older ones, such as a group's
-id before Telegram upgraded it), and the owner's account in the app. A service asks this list what a chat is, whether it
-is served and where it is in Telegram now; it never reads a chat's kind, parent or topic from the shape of an id, and it
-never compares a Nocheh chat id with a Telegram id. A list that cannot be read serves nothing (ADR-0242, fail closed).
+by their Nocheh chat ids, each with its ids in its apps (the current one and older ones, such as a group's
+id before Telegram upgraded it), and the owner's account in each app. A chat lives in its home app; a person's private
+chat may also have a door in other apps (the same person there, one Nocheh chat), and a group or topic never does. A
+service asks this list what a chat is, whether it is served and where it is in its app now; it never reads a chat's
+kind, parent or topic from the shape of an id, and it never compares a Nocheh chat id with an app id. A list that
+cannot be read serves nothing (ADR-0242, fail closed).
 """
 from __future__ import annotations
 
@@ -15,6 +17,8 @@ import threading
 import time
 import urllib.request
 
+# The chat apps (src/chat-wire.ts chatApps). Each is also the channel of a turn that answers a message there.
+CHAT_APPS = ('telegram', 'whatsapp', 'slack')
 KINDS = ('private', 'group', 'topic')
 # Every state the app may list (src/chat-wire.ts chatStates). Only 'active' is served, and a topic follows its chat's
 # state, whatever its own row holds.
@@ -32,15 +36,21 @@ class Served:
     """One read of the served list. Unknown ids are not served, have no address and resolve to nothing."""
 
     def __init__(self, payload):
-        if not isinstance(payload, dict) or set(payload) - {'epoch', 'owner_chat', 'owner_account', 'chats'}: raise ValueError('invalid_served_chats')
-        epoch, owner, account, chats = payload.get('epoch', 0), payload.get('owner_chat'), payload.get('owner_account'), payload.get('chats', [])
+        if not isinstance(payload, dict) or set(payload) - {'epoch', 'owner_chat', 'owner_accounts', 'chats'}: raise ValueError('invalid_served_chats')
+        epoch, owner, accounts, chats = payload.get('epoch', 0), payload.get('owner_chat'), payload.get('owner_accounts', []), payload.get('chats', [])
         if type(epoch) is not int or epoch < 0 or not isinstance(chats, list) or len(chats) > 10000: raise ValueError('invalid_served_chats')
         # A list read from the app, or the empty one a failed read leaves (`empty(False)`): nothing is served either way,
         # but a caller that must not take a failed read for an answer can tell them apart.
         self.available = True
         self.epoch, self.owner_chat = epoch, None if owner is None else _text(owner)
-        if account is not None and (not isinstance(account, dict) or set(account) != {'app', 'external'}): raise ValueError('invalid_served_chats')
-        self.owner_account = None if account is None else {'app': _text(account['app'], 32), 'external': _text(account['external'])}
+        # The owner's account in each app it has one in (Telegram: the owner's user id), at most one per app.
+        if not isinstance(accounts, list) or len(accounts) > 16: raise ValueError('invalid_served_chats')
+        self.owner_accounts = {}
+        for account in accounts:
+            if not isinstance(account, dict) or set(account) != {'app', 'external'}: raise ValueError('invalid_served_chats')
+            app = _text(account['app'], 32)
+            if app in self.owner_accounts: raise ValueError('invalid_served_chats')
+            self.owner_accounts[app] = _text(account['external'])
         self.chats, self._external, self._topics = {}, {}, {}
         for chat in chats:
             if not isinstance(chat, dict): raise ValueError('invalid_served_chats')
@@ -63,13 +73,15 @@ class Served:
             if not isinstance(ids, list) or row['kind'] == 'topic' and ids: raise ValueError('invalid_served_chats')
             for entry in ids:
                 if not isinstance(entry, dict) or entry.get('state') not in ('current', 'old'): raise ValueError('invalid_served_chats')
-                external = _text(entry.get('external'))
-                if (row['app'], external) in self._external: raise ValueError('invalid_served_chats')
-                self._external[(row['app'], external)] = row['id']
-                row['app_ids'].append({'external': external, 'state': entry['state']})
-            # The current id first, as the app lists it.
-            row['app_ids'].sort(key=lambda entry: entry['state'] != 'current')
-            if row['kind'] != 'topic' and sum(entry['state'] == 'current' for entry in row['app_ids']) > 1: raise ValueError('invalid_served_chats')
+                app, external = _text(entry.get('app', row['app']), 32), _text(entry.get('external'))
+                # Only a private chat has doors in other apps.
+                if app != row['app'] and row['kind'] != 'private' or (app, external) in self._external: raise ValueError('invalid_served_chats')
+                self._external[(app, external)] = row['id']
+                row['app_ids'].append({'app': app, 'external': external, 'state': entry['state']})
+            # The current ids first, the home app's first, as the app lists them.
+            row['app_ids'].sort(key=lambda entry: (entry['state'] != 'current', entry['app'] != row['app']))
+            current = [entry['app'] for entry in row['app_ids'] if entry['state'] == 'current']
+            if len(current) != len(set(current)): raise ValueError('invalid_served_chats')
             self.chats[row['id']] = row
         for row in self.chats.values():
             if row['kind'] == 'topic':
@@ -80,7 +92,7 @@ class Served:
     @classmethod
     def empty(cls, available=True):
         """Nothing is served: what a service holds until its first successful read, or after a failed one (unavailable)."""
-        served = cls({'epoch': 0, 'owner_chat': None, 'owner_account': None, 'chats': []})
+        served = cls({'epoch': 0, 'owner_chat': None, 'owner_accounts': [], 'chats': []})
         served.available = available
         return served
 
@@ -107,7 +119,7 @@ class Served:
         for topic, parent, key in topics:
             chats.append({'id': topic, 'app': app, 'kind': 'topic', 'parent_id': parent, 'topic_key': str(key), 'state': 'active', 'app_ids': []})
         account = owner_account if owner_account is not None else owner_chat
-        return cls({'epoch': epoch, 'owner_chat': owner_chat, 'owner_account': None if account is None else {'app': app, 'external': account},
+        return cls({'epoch': epoch, 'owner_chat': owner_chat, 'owner_accounts': [] if account is None else [{'app': app, 'external': account}],
                     'chats': chats})
 
     # ── what a chat is ──────────────────────────────────────────────────────────────────────────
@@ -165,22 +177,25 @@ class Served:
 
     # ── where it is in the app ──────────────────────────────────────────────────────────────────
 
-    def address(self, chat_id):
-        """(app id now, topic key or None) of a chat or topic; None for an id the list does not hold."""
+    def address(self, chat_id, app=None):
+        """(app id now, topic key or None) of a chat or topic in its home app, or in `app` (a private chat's door there);
+        None for an id the list does not hold or a chat with no door in that app. A topic is only in its chat's home app."""
         row, chat = self.chat(chat_id), self.chat(self.chat_of(chat_id))
         if not row or not chat: return None
-        current = next((entry['external'] for entry in chat['app_ids'] if entry['state'] == 'current'), None)
+        app = chat['app'] if app is None else app
+        if row['kind'] == 'topic' and app != chat['app']: return None
+        current = next((entry['external'] for entry in chat['app_ids'] if entry['state'] == 'current' and entry['app'] == app), None)
         return None if current is None else (current, row['topic_key'])
 
-    def binding(self, chat_id):
-        """The app binding a turn pass carries for this chat or topic: {app, chat, topic}."""
-        address, row = self.address(chat_id), self.chat(chat_id)
-        return None if address is None else {'app': row['app'], 'chat': address[0], 'topic': address[1]}
+    def binding(self, chat_id, app=None):
+        """The app binding a turn pass carries for this chat or topic, in its home app or `app`: {app, chat, topic}."""
+        address, row = self.address(chat_id, app), self.chat(self.chat_of(chat_id))
+        return None if address is None else {'app': row['app'] if app is None else app, 'chat': address[0], 'topic': address[1]}
 
-    def app_ids(self, chat_id):
-        """Every app id the chat (or a topic's chat) has had, current first."""
+    def app_ids(self, chat_id, app=None):
+        """Every app id the chat (or a topic's chat) has had, current first; only `app`'s when given."""
         chat = self.chat(self.chat_of(chat_id))
-        return [entry['external'] for entry in chat['app_ids']] if chat else []
+        return [entry['external'] for entry in chat['app_ids'] if app is None or entry['app'] == app] if chat else []
 
     def resolve(self, external, topic=None, app='telegram'):
         """The Nocheh chat an app id names (current or old), or that chat's topic with this key; None when the list holds
@@ -189,18 +204,22 @@ class Served:
         if chat is None or topic is None or topic == '': return chat
         return self._topics.get((chat, str(topic)))
 
-    def owner_external(self):
-        """The owner's private chat's app id now, or None."""
-        address = self.address(self.owner_chat) if self.owner_chat else None
+    def owner_external(self, app):
+        """The owner's private chat's id in `app` now (its door there), or None."""
+        address = self.address(self.owner_chat, app) if self.owner_chat else None
         return address[0] if address else None
 
-    def owner_user(self):
-        """The owner's account in the app (Telegram: the owner's user id), or None."""
-        return self.owner_account['external'] if self.owner_account else None
+    def owner_user(self, app=None):
+        """The owner's account in `app` (Telegram: the owner's user id), or None. With no app: in the owner's private
+        chat's home app, where the owner's jobs and reviews run."""
+        if app is None:
+            home = self.chat(self.owner_chat)
+            app = home['app'] if home else next(iter(self.owner_accounts), None)
+        return self.owner_accounts.get(app)
 
-    def served_externals(self):
-        """Every app id, current and old, of every served group."""
-        return sorted(external for group in self.groups() for external in self.app_ids(group))
+    def served_externals(self, app):
+        """Every app id, current and old, of every served group of `app`."""
+        return sorted(external for group in self.groups() for external in self.app_ids(group, app))
 
 
 class ServedList:

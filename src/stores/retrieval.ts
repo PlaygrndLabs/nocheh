@@ -21,8 +21,8 @@ import {archiveTranscriptPreviews} from './archive-transcript-previews.js';
 import {agentCopies,messageSender} from './archive-row-details.js';
 import {BOX_PAGE_BUDGET,PAGE_BUDGET,cursor,pageDate,pageEntry,pageItem} from '../conversation-page.js';
 import {archiveScopes,otherPrivate,parentSpace,readSetGroups,recallScope,sourceChat} from '../spaces.js';
-import {chats} from '../chats.js';
-import {ownerChat} from '../assistant-policy.js';
+import {chatKindsSql,chats,isChatKind} from '../chats.js';
+import {ownerChat,ownerIn} from '../assistant-policy.js';
 import {albumMembers} from './albums.js';
 import {unavailableTag,zonedDay,type Tag,type TagDetails} from '../source-tags.js';
 import {bindingMoved,ownerReader,type SourceTagRepository,type TagOptions} from './source-tags.js';
@@ -239,7 +239,7 @@ export class SourceRepository {
     // The owner's detail view shows the same reply state as the message lists.
     const ownerState=principal.admin?{...(await this.stores.control.query(`SELECT state AS assistant_state,runtime_stage AS assistant_stage,error_code AS assistant_error,
       attempts AS assistant_attempts FROM dispatches WHERE event_id=$1`,[id])).rows[0] as Record<string,unknown>|undefined,
-      ...(await actionReviews(this.stores.control,row.kind==='telegram_update'?[id]:[],'separated').then(reviews=>reviews.has(id)?{action_review:reviews.get(id)}:{})),
+      ...(await actionReviews(this.stores.control,isChatKind(row.kind)?[id]:[],'separated').then(reviews=>reviews.has(id)?{action_review:reviews.get(id)}:{})),
       agent_copy:(await agentCopies(this.stores.derived,[id])).get(id),reaction_preview:reactionPreview(row.kind,JSON.parse(row.payload.toString())),
       sender:messageSender(row.kind,JSON.parse(row.payload.toString()))}:{};
     const current_reactions=await this.currentReactionSources(principal,reference,binding);
@@ -314,7 +314,7 @@ export class SourceRepository {
       hops.push(target);current=target.id;withheld=SourceRepository.elsewhere((await this.originals([target.id])).get(target.id));
     }
     // The message a reply of Nocheh's answers, from the reply's own record, through its own access check.
-    const answersId=sourceFacts({channel:self.channel,kind:self.kind,payload:self.payload},this.access.policy().owner_id).answers;
+    const answersId=sourceFacts({channel:self.channel,kind:self.kind,payload:self.payload},app=>ownerIn(this.access.policy(),app)).answers;
     const answered=answersId?await this.access.archive.captured(answersId).then(found=>found.reference).catch(()=>null):null;
     const answers=answered&&(await readable([answered])).get(answered.id)===true?answered:null;
     // The messages that reply to it: each once, by its first readable copy; never an export's reply into another chat.
@@ -588,7 +588,7 @@ export class SourceRepository {
   async size(principal:Reader,input:{chat:string;from:string;to:string}) {
     const {chat,scopes,from,to}=await this.conversation(principal,input);
     const totals=(await this.stores.archive.query(`SELECT count(*)::integer AS records,
-      count(*) FILTER (WHERE r.kind IN ('telegram_update','telegram_desktop_message','browser_input'))::integer AS messages,
+      count(*) FILTER (WHERE r.kind IN (${chatKindsSql()},'telegram_desktop_message','browser_input'))::integer AS messages,
       coalesce(sum(octet_length(t.original_text)),0)::bigint AS characters,min(r.at) AS first,max(r.at) AS last
       FROM (SELECT e.id,e.kind,e.at ${pageRecords}) r JOIN events t ON t.id=r.id`,[scopes,from,to])).rows[0];
     // A photo is kept in several sizes, so files are counted by the message that has them.

@@ -1,4 +1,5 @@
 import {HttpError} from '../http.js';
+import {chatApps} from '../chat-wire.js';
 
 /**
  * The agent socket (ADR-0234). An agent is the AI that answers: it reads a turn, works with its own built-in tools
@@ -14,8 +15,9 @@ import {HttpError} from '../http.js';
  * - reply: the text a turn answers with. Nocheh delivers it; the agent sends nothing to any platform.
  */
 
-export const turnChannels=['telegram','browser','scheduler','background'] as const;
-/** Where a turn comes from: a Telegram message or follow-up, the dashboard chat, a scheduled task or a background job. */
+export const turnChannels=[...chatApps,'browser','scheduler','background'] as const;
+/** Where a turn comes from: a chat app's message or follow-up (its app), the dashboard chat, a scheduled task or a
+ * background job. */
 export type TurnChannel=typeof turnChannels[number];
 export type TurnRef={readonly channel:TurnChannel;readonly event_id:string;readonly attempt:number|string};
 /** `not_found` means the agent never received the turn, so the same ref may be started. `waiting` means a scheduled
@@ -32,7 +34,7 @@ export type TurnReceipt={readonly state:TurnState;readonly stage?:string;readonl
 export type TurnEvents={readonly events:readonly {readonly sequence:number;readonly state:string;readonly stage:string;readonly at:number}[];readonly [detail:string]:unknown};
 /**
  * What a turn starts with.
- * - telegram: the message and what Nocheh prepared for it: `source_key`, `scope`, `payload`, `text`, `transcripts`,
+ * - a chat app (telegram, whatsapp): the message and what Nocheh prepared for it: `source_key`, `scope`, `payload`, `text`, `transcripts`,
  *   `files`, `control_reply`, `guard_mode`, the pass `archive_credential`, and when they apply `speaker`, `forwarded`, `recent_group`,
  *   `group_addressing`, `untranscribed_voice`, `files_too_large`, `album_events`, or `continuation` for a follow-up.
  * - browser, scheduler, background: `owner_epoch`. The agent asks Nocheh for the rest through the run routes

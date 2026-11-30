@@ -7,7 +7,7 @@ import {join} from 'node:path';
 import type pg from 'pg';
 import {type Reader} from '../src/access.js';
 import {keyPass} from './one-time-key-pass.js';
-import {telegramDeliveryAllowed} from '../src/assistant-policy.js';
+import {chatDeliveryAllowed} from '../src/assistant-policy.js';
 import {HttpError} from '../src/http.js';
 import {brokerServer,type TurnBinding} from '../src/security/broker.js';
 import {serveMcp} from '../src/mcp/server.js';
@@ -162,17 +162,17 @@ test('a private answer is delivered only into the owner\'s own private chat, fro
     payload:Buffer.from(JSON.stringify({update_id:1,message:{message_id:1,date:1,chat,from:{id:from,is_bot:false},text:'/start '+answer}}))});
   const ownerChat=update({id:Number(OWNER),type:'private'},Number(OWNER)),groupChat=update({id:Number(GP1),type:'supergroup'},Number(OWNER));
   const bound={scope:OWNER,answer,reads};
-  assert.equal(telegramDeliveryAllowed(policy,bound,ownerChat),true);
-  assert.equal(telegramDeliveryAllowed(policy,{scope:OWNER,answer},ownerChat),false,'never without its read set');
-  assert.equal(telegramDeliveryAllowed(policy,{scope:GP1,answer,reads},groupChat),false,'never into a group');
-  assert.equal(telegramDeliveryAllowed(policy,bound,groupChat),false);
-  assert.equal(telegramDeliveryAllowed(policy,{scope:'456',answer,reads},update({id:456,type:'private'},456)),false,'never anyone else\'s private chat');
-  assert.equal(telegramDeliveryAllowed(policy,bound,{...ownerChat,channel:'browser'}),false);
-  assert.equal(telegramDeliveryAllowed(policy,bound,null),false);
+  assert.equal(chatDeliveryAllowed(policy,bound,ownerChat),true);
+  assert.equal(chatDeliveryAllowed(policy,{scope:OWNER,answer},ownerChat),false,'never without its read set');
+  assert.equal(chatDeliveryAllowed(policy,{scope:GP1,answer,reads},groupChat),false,'never into a group');
+  assert.equal(chatDeliveryAllowed(policy,bound,groupChat),false);
+  assert.equal(chatDeliveryAllowed(policy,{scope:'456',answer,reads},update({id:456,type:'private'},456)),false,'never anyone else\'s private chat');
+  assert.equal(chatDeliveryAllowed(policy,bound,{...ownerChat,channel:'browser'}),false);
+  assert.equal(chatDeliveryAllowed(policy,bound,null),false);
   // Everyone else delivers as before: the owner's pass in the private chat, a group's pass in its group.
-  assert.equal(telegramDeliveryAllowed(policy,{scope:null},ownerChat),true);
-  assert.equal(telegramDeliveryAllowed(policy,{scope:OWNER},ownerChat),false,'a scoped pass without an answer is never the owner');
-  assert.equal(telegramDeliveryAllowed(policy,{scope:GP1},groupChat),true);
+  assert.equal(chatDeliveryAllowed(policy,{scope:null},ownerChat),true);
+  assert.equal(chatDeliveryAllowed(policy,{scope:OWNER},ownerChat),false,'a scoped pass without an answer is never the owner');
+  assert.equal(chatDeliveryAllowed(policy,{scope:GP1},groupChat),true);
 });
 
 test('each private answer runs in its own runtime profile, the one Hermes derives from the same claims',()=>{

@@ -68,7 +68,7 @@ export async function controlReply(pool:pg.Pool,policy:AssistantPolicy,eventId:s
   if(typeof text!=='string')return null;
   const command=text.trim().match(/^\/(actions|action|approve|deny|permissions|revoke)(?:\s+([a-f0-9]{64}))?$/);
   if(!command)return null;
-  if(!conversationScope(policy,payload,event.scope)?.owner)return 'Only the owner can review or approve actions in their private DM.';
+  if(!conversationScope(policy,payload,event.scope,'telegram')?.owner)return 'Only the owner can review or approve actions in their private DM.';
   if(forwardOrigin(payload.message))return forwardedCommand;
   const owner={scope:null,admin:true};
   if(command[1]==='permissions') {

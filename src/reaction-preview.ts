@@ -1,3 +1,4 @@
+import {isChatKind} from './chat-wire.js';
 export interface ReactionPreview {change:string;actor:string|null;target:string}
 
 const object=(value:unknown):Record<string,unknown>=>value&&typeof value==='object'&&!Array.isArray(value)?value as Record<string,unknown>:{};
@@ -14,7 +15,7 @@ const reactions=(value:unknown):string[]|null=>Array.isArray(value)&&value.lengt
 
 /** An owner-facing summary of the observed update, without inferring reaction meaning or current state. */
 export function reactionPreview(kind:string,payload:unknown):ReactionPreview|null {
-  if(kind!=='telegram_update')return null;
+  if(!isChatKind(kind))return null;
   const body=object(payload),individual=body.message_reaction!==undefined;
   if(!individual&&body.message_reaction_count===undefined)return null;
   const update=object(individual?body.message_reaction:body.message_reaction_count);

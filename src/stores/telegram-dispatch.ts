@@ -1,17 +1,17 @@
 import {albumMembers,albumSettleMs} from './albums.js';
 import {boundReader,type Reader} from '../access.js';
 import {canonical,digest} from '../archive.js';
-import {conversationScope,ownerChat,settleTelegramChat,telegramAccount} from '../assistant-policy.js';
-import {chats} from '../chats.js';
+import {appAccount,appChat,conversationScope,isOwnerIn,ownerChat,ownerIn,settleChat} from '../assistant-policy.js';
+import {chats,chatUpdateSql,isChatApp,isChatMessage,type ChatApp} from '../chats.js';
 import {freshMembers,members,type Member} from '../members.js';
-import {appBindingOf,telegramChat,telegramScopes,telegramTarget} from '../frontdoor/telegram.js';
+import {appBindingOf,chatScopes,telegramTarget} from '../frontdoor/telegram.js';
 import {isProxyAccount} from '../chats-telegram-updates.js';
 import {HttpError} from '../http.js';
 import type {RuntimeCall} from '../runtime.js';
 import type {Agent,TurnReceipt} from '../agent/agent.js';
 import {groupReplies as replySettings,groupTurn,identityCache,type GroupReplies} from '../telegram-addressing.js';
 import {observation,type Observation} from '../workflows/pipeline.js';
-import {enterFamily,leaveFamily,releaseOperation,type ExecutionAuthority} from '../workflows/store.js';
+import {chatFamily,enterFamily,leaveFamily,releaseOperation,type ExecutionAuthority} from '../workflows/store.js';
 import type {ArchiveRepository,SourceReference} from './archive.js';
 import type {SourceRepository} from './retrieval.js';
 import type {SourceAccessRepository} from './access.js';
@@ -34,7 +34,7 @@ import {forwardLine,forwardOrigin} from '../forwarded.js';
 import {ownerTimeZone} from './task-settings.js';
 import type {Tag,TagBy} from '../source-tags.js';
 import {closeSubject} from './one-time-keys.js';
-import {botReady,cancelReply,deliveredReceipt,finishPresence,replyOutcome,replyTarget,sendReply,showPresence,unansweredFinish,withdrawReply,type ReplyButton} from './telegram-reply.js';
+import {botReady,cancelReply,turnApp,deliveredReceipt,finishPresence,replyOutcome,replyTarget,sendReply,showPresence,unansweredFinish,withdrawReply,type ReplyButton} from './telegram-reply.js';
 
 export const telegramDispatchSchema=`
 CREATE TABLE IF NOT EXISTS dispatches (
@@ -160,16 +160,24 @@ export class TelegramDispatchRepository {
     readonly memoryAccess:MemoryAccessRepository,readonly call:RuntimeCall,readonly agent:Agent,readonly token:string,readonly detect:(text:string)=>Promise<unknown>,
     readonly groupReplies:GroupReplies=replySettings(process.env),readonly answers?:PrivateAnswerRepository){}
   private get control(){return this.access.stores.control;}
-  /** The bot's own username and display name, which address it in groups. */
-  private readonly identity=identityCache(()=>this.call('telegram.identity',{},5000));
+  /** The bot's own username and display name in each app, which address it in groups there. */
+  private readonly identities=new Map<ChatApp,ReturnType<typeof identityCache>>();
+  private identity(app:ChatApp) {
+    let cached=this.identities.get(app);
+    if(!cached)this.identities.set(app,cached=identityCache(()=>this.call('telegram.identity',{app},5000)));
+    return cached();
+  }
   /** Native cancellation is best effort; the durable receipt remains authoritative. */
   async cancelRetired(ids:string[]):Promise<void> {
     if(!ids.length)return;
     const rows=(await this.control.query("SELECT event_id,attempts FROM dispatches WHERE event_id=ANY($1::text[]) AND state='running' AND attempts>0",[ids])).rows;
+    const apps=new Map((await this.archive.pool.query('SELECT id,channel FROM events WHERE id=ANY($1::text[])',[rows.map(row=>row.event_id)])).rows
+      .map(row=>[row.id as string,row.channel as string]));
     for(const row of rows) {
-      try{await this.agent.cancelTurn({channel:'telegram',event_id:row.event_id,attempt:row.attempts});}
+      const app=apps.get(row.event_id);if(!isChatApp(app))continue;
+      try{await this.agent.cancelTurn({channel:app,event_id:row.event_id,attempt:row.attempts});}
       catch{/* The running workflow retries observation and cancellation under the revoked guard epoch. */}
-      await cancelReply(this.call,row.event_id,row.attempts);
+      await cancelReply(this.call,app,row.event_id,row.attempts);
     }
   }
   private observation(row:any):Observation {
@@ -270,10 +278,10 @@ export class TelegramDispatchRepository {
     const principal=input.principal;
     if(principal.member!==undefined)return principal.member;
     if(principal.scope===null||boundReader(principal)!==null)return 'owner';
-    const from=(input.body.payload as {message?:{from?:{id?:unknown}}}|undefined)?.message?.from?.id,policy=this.access.policy();
+    const from=(input.body.payload as {message?:{from?:{id?:unknown}}}|undefined)?.message?.from?.id,policy=this.access.policy(),app=turnApp(input);
     if(typeof from!=='number'&&typeof from!=='string')return null;
-    if(String(from)===policy.owner_id)return 'owner';
-    return members().memberOf(telegramAccount(String(from)))?.id??null;
+    if(isOwnerIn(policy,app,String(from)))return 'owner';
+    return members().memberOf(appAccount(app,String(from)))?.id??null;
   }
   /**
    * The agent closed the turn. A done turn's reply goes out through Nocheh's bot (ADR-0235), after any earlier reply in
@@ -299,7 +307,7 @@ export class TelegramDispatchRepository {
     if(!credential) {
       // An earlier check may have handed the reply to the bot, so the bot's receipt decides: a sent reply is never sent
       // again under a new attempt, nor recorded as withdrawn.
-      const sent=await withdrawReply(this.call,row.event_id,attempt);
+      const sent=await withdrawReply(this.call,turnApp(input),row.event_id,attempt);
       if(!sent||sent.state==='running')return await this.receive(row,{state:'running',stage:'delivery'});
       if(replyOutcome(sent))return await this.storeResult(row,deliveredReceipt(receipt,sent));
       return await this.storeResult(row,renewedCodes.includes(withdrawn!)?{...receipt,state:'failed',error_code:'space_policy_changed'}:{state:'cancelled'});
@@ -326,8 +334,9 @@ export class TelegramDispatchRepository {
     const sender=String((input.body.payload as {message?:{from?:{id?:unknown}}})?.message?.from?.id??'');
     // A reply that is only archive citations renders to nothing, and the bot sends no message to carry a button.
     const visible=receipt.reply?.text?.replace(/\s*【nocheh:event:[a-f0-9]{64}】/g,'').trim();
+    // Answer privately opens through a Telegram link to the owner's private chat: Telegram groups only for now.
     if(!this.answers||input.body.control_reply!=null||input.principal.scope===null||input.principal.answer!==undefined||!space||!event||
-      !policy.owner_id||sender!==policy.owner_id||!visible||this.token.length<24)return null;
+      turnApp(input)!=='telegram'||!policy.owner_id||sender!==policy.owner_id||!visible||this.token.length<24)return null;
     try {
       const place=await this.answers.offerable(space);if(!place)return null;
       const row=await this.answers.offer({id:privateAnswerId(this.token,event),question_event:event,from_chat_id:space,project_id:place.project_id,asker_account_id:sender});
@@ -373,7 +382,7 @@ export class TelegramDispatchRepository {
     const own=(await this.archive.pool.query(`SELECT scope,convert_from(payload,'UTF8')::jsonb->>'update_id' AS update_id FROM events WHERE id=$1`,[source.id])).rows[0];
     if(!own||!/^\d{1,19}$/.test(String(own.update_id)))return false;
     const earlier=(await this.archive.pool.query(`SELECT id FROM (SELECT id,convert_from(payload,'UTF8')::jsonb->>'update_id' AS update_id FROM events
-      WHERE scope=ANY($1::text[]) AND id<>$2 AND channel='telegram' AND kind='telegram_update' AND origin='live' AND received_at>now()-interval '10 minutes') recent
+      WHERE scope=ANY($1::text[]) AND id<>$2 AND ${chatUpdateSql('events')} AND origin='live' AND received_at>now()-interval '10 minutes') recent
       WHERE update_id ~ '^[0-9]{1,19}$' AND update_id::numeric<$3::numeric ORDER BY update_id::numeric DESC LIMIT 20`,
       [this.scopes(space,own.scope),source.id,own.update_id])).rows.map(row=>row.id as string);
     if(!earlier.length)return false;
@@ -394,7 +403,7 @@ export class TelegramDispatchRepository {
     const own=(await this.archive.pool.query(`SELECT scope,convert_from(payload,'UTF8')::jsonb->>'update_id' AS update_id FROM events WHERE id=$1`,[source.id])).rows[0];
     if(!own||!/^\d{1,19}$/.test(String(own.update_id)))return 0;
     const earlier=(await this.archive.pool.query(`SELECT id FROM (SELECT e.id,convert_from(e.payload,'UTF8')::jsonb->>'update_id' AS update_id FROM events e
-      WHERE e.scope=ANY($1::text[]) AND e.id<>$2 AND e.channel='telegram' AND e.kind='telegram_update' AND e.origin='live' AND e.received_at>now()-interval '1 day'
+      WHERE e.scope=ANY($1::text[]) AND e.id<>$2 AND ${chatUpdateSql('e')} AND e.origin='live' AND e.received_at>now()-interval '1 day'
       AND EXISTS(SELECT 1 FROM artifacts a WHERE a.event_id=e.id AND a.kind IN ('voice','audio','video_note'))) recent
       WHERE update_id ~ '^[0-9]{1,19}$' AND update_id::numeric<$3::numeric ORDER BY update_id::numeric DESC LIMIT 20`,
       [this.scopes(space,own.scope),source.id,own.update_id])).rows.map(row=>row.id as string);
@@ -420,10 +429,10 @@ export class TelegramDispatchRepository {
    * its text, looked up for all of them at once (SourceRepository.repliedTo).
    */
   private async recentGroup(source:SourceReference,space:string,principal:Reader):Promise<RecentItem[]> {
-    const own=(await this.archive.pool.query('SELECT scope,received_at FROM events WHERE id=$1',[source.id])).rows[0];
+    const own=(await this.archive.pool.query('SELECT scope,received_at,channel FROM events WHERE id=$1',[source.id])).rows[0];
     if(!own)return [];
-    // Under every Telegram id the chat has had, so a group Telegram upgraded keeps the lines from before (ADR-0252).
-    const rows=(await this.archive.pool.query(`SELECT id,payload FROM events WHERE scope=ANY($1::text[]) AND id<>$2 AND channel='telegram' AND kind='telegram_update' AND origin='live'
+    // Under every id the chat has had, so a group Telegram upgraded keeps the lines from before (ADR-0252).
+    const rows=(await this.archive.pool.query(`SELECT id,payload FROM events WHERE scope=ANY($1::text[]) AND id<>$2 AND ${chatUpdateSql('events')} AND origin='live'
       AND received_at<=$3 AND received_at>$3::timestamptz-interval '24 hours' AND convert_from(payload,'UTF8')::jsonb ? 'message'
       ORDER BY received_at DESC,id DESC LIMIT 100`,[this.scopes(space,own.scope),source.id,own.received_at])).rows;
     if(!rows.length)return [];
@@ -439,7 +448,7 @@ export class TelegramDispatchRepository {
       try {
         if(await this.access.space((await this.archive.captured(row.id)).reference)!==space)continue;
         const guarded=await this.sources.read(principal,row.id),text=typeof guarded.event.text==='string'&&guarded.event.text?guarded.event.text.slice(0,1000):'[A message without text]';
-        const original=JSON.parse(row.payload.toString()),speaker=speakerLine(original,guarded.event.payload,this.access.policy().owner_id);
+        const original=JSON.parse(row.payload.toString()),speaker=speakerLine(original,guarded.event.payload,ownerIn(this.access.policy(),own.channel));
         // A forward among them says where it came from too, as the message a turn answers does (ADR-0250).
         const forwarded=forwardLine(forwardOrigin(original?.message,guarded.event.payload?.message),false);
         if(speaker){recent.push({id:row.id,speaker,text,...(forwarded?{forwarded}:{})});originals.set(row.id,original);}
@@ -494,14 +503,14 @@ export class TelegramDispatchRepository {
    * anyone but the owner who writes privately gets the owner's private fixed reply, at
    * most once a day. Anyone else stays quiet, also in a group that is off or that Nocheh
    * is leaving: the chat directory says which groups are active (ADR-0253). */
-  private async refuse(id:string,key:string,chat:string,payload:any) {
+  private async refuse(id:string,key:string,chat:string,payload:any,app:ChatApp) {
     const policy=this.access.policy(),message=payload?.message,sender=message?.from,personal=message?.chat?.type==='private';
-    if(!policy.enabled||!message||!sender?.id||sender.is_bot===true||String(sender.id)===policy.owner_id)return;
+    if(!policy.enabled||!message||!sender?.id||sender.is_bot===true||isOwnerIn(policy,app,String(sender.id)))return;
     // A message in a channel's or group's own name, or from a proxy account, is nobody's: no reply (step 3).
     if(message.sender_chat!=null||isProxyAccount(String(sender.id)))return;
-    const directory=chats(),group=personal?null:directory.resolve('telegram',chat);
+    const directory=chats(),group=personal?null:appChat(app,chat,directory);
     if(personal?String(sender.id)!==chat:!['group','supergroup'].includes(message.chat?.type)||directory.kind(group)!=='group'||!directory.served(group))return;
-    const texts=await ownerPrompts(this.control),common={event_id:id,chat_id:chat,message_id:String(message.message_id),user_id:String(sender.id)};
+    const texts=await ownerPrompts(this.control),common={app,event_id:id,chat_id:chat,message_id:String(message.message_id),user_id:String(sender.id)};
     if(personal) {
       try{await this.call('telegram.refusal',{...common,private:true,reply:texts['telegram.not_allowed_private']??notAllowedPrivateReply},15000);}
       catch{/* Best effort: the message stays archived either way. */}
@@ -510,14 +519,14 @@ export class TelegramDispatchRepository {
     // Only a message that addresses Nocheh gets the reply, whatever the group's reply setting.
     const botId=/^telegram:(\d+):update:/.exec(key)?.[1]??'',text=typeof message.text==='string'?message.text:typeof message.caption==='string'?message.caption:null;
     try {
-      if(!groupTurn(this.groupReplies,groupAddressing(payload,botId),text,await this.identity(),true))return;
+      if(!groupTurn(this.groupReplies,groupAddressing(payload,botId),text,await this.identity(app),true))return;
       // The owner by their People name, or "the owner" without one (ADR-0318).
       await this.groupRefusal(common,message,'not_allowed',withOwnerName(texts['telegram.not_allowed']??notAllowedReply,await ownerPublicName(this.control,policy.owner_id).catch(()=>null)));
     } catch {/* Best effort: the message stays archived either way. */}
   }
   /** The bot's fixed reply in a group, in the message's topic, sent at most once a UTC day per person, group and kind
    *  (`once`): not allowed there, or over the member daily message cap. */
-  private async groupRefusal(common:{event_id:string;chat_id:string;message_id:string;user_id:string},message:any,once:'not_allowed'|'daily_limit',reply:string) {
+  private async groupRefusal(common:{app:ChatApp;event_id:string;chat_id:string;message_id:string;user_id:string},message:any,once:'not_allowed'|'daily_limit',reply:string) {
     await this.call('telegram.refusal',{...common,once,
       ...(message.is_topic_message===true&&Number.isSafeInteger(message.message_thread_id)?{topic:String(message.message_thread_id)}:{}),reply},15000);
   }
@@ -570,14 +579,14 @@ export class TelegramDispatchRepository {
   }
   /** The chat a chat or topic belongs to (a topic's parent), asked of the directory. */
   private chatOf(space:string):string {return chats().parentOf(space)??space;}
-  /** The archive scopes that hold a chat's originals: every Telegram id it has had, and `own`, the scope at hand. */
-  private scopes(space:string|undefined,own:string):string[] {return telegramScopes(space?this.chatOf(space):null,own);}
+  /** The archive scopes that hold a chat's originals: every id it has had in each app, and `own`, the scope at hand. */
+  private scopes(space:string|undefined,own:string):string[] {return chatScopes(space?this.chatOf(space):null,own);}
   /** A group's name, from the guarded copy of its latest archived message that the answer may read, else a fixed name;
    * never its numeric ID or a name its secret check would hide. */
   private async groupName(chat:string,principal:Reader,binding:GuardBinding):Promise<string> {
-    const scopes=telegramScopes(chat);if(!scopes.length)return 'a Telegram group';
-    const rows=(await this.archive.pool.query(`SELECT id FROM events WHERE scope=ANY($1::text[]) AND channel='telegram'
-      AND kind IN ('telegram_update','telegram_delivered_message') ORDER BY received_at DESC,id DESC LIMIT 20`,[scopes])).rows;
+    const scopes=chatScopes(chat);if(!scopes.length)return 'a Telegram group';
+    const rows=(await this.archive.pool.query(`SELECT id FROM events WHERE scope=ANY($1::text[]) AND ${chatUpdateSql('events',true)}
+      ORDER BY received_at DESC,id DESC LIMIT 20`,[scopes])).rows;
     for(const row of rows) {
       try {
         if(!await this.access.canRead(principal,(await this.archive.captured(row.id)).reference,binding))continue;
@@ -612,7 +621,7 @@ export class TelegramDispatchRepository {
    * after a first line that says where it was asked and what it may read. A /start that cannot be answered returns the
    * owner's fixed reply for it instead, and no model runs.
    */
-  private async answer(source:SourceReference,original:{source_key:string;scope:string},payload:any,chat:string,space:string,id:string,attempt:number):
+  private async answer(source:SourceReference,original:{source_key:string;scope:string;channel:ChatApp},payload:any,chat:string,space:string,id:string,attempt:number):
     Promise<string|{reference:DerivativeReference;input:Input}> {
     const texts=privateAnswerLines((await ownerPrompts(this.control))['telegram.private_answer_texts']);
     if(!this.answers)return texts.changed;
@@ -641,12 +650,12 @@ export class TelegramDispatchRepository {
     for(const part of others.length?await this.albumParts(asked,row.from_chat_id,others)??[]:[])album.push([part,await this.sources.read(principal,part)]);
     const {transcripts,files,parents,tooLarge,text}=await this.contents(album,binding,false);
     const questionPayload=JSON.parse((await this.archive.pool.query('SELECT payload FROM events WHERE id=$1',[row.question_event])).rows[0].payload.toString());
-    const speaker=speakerLine(questionPayload,question.event.payload,this.access.policy().owner_id),recent=await this.recentGroup(asked,row.from_chat_id,principal);
+    const speaker=speakerLine(questionPayload,question.event.payload,ownerIn(this.access.policy(),'telegram')),recent=await this.recentGroup(asked,row.from_chat_id,principal);
     const forwarded=forwardLine(forwardOrigin(questionPayload?.message,question.event.payload?.message),false);
     const reply=await this.replyOf(principal,row.question_event,questionPayload,question);
     const privateAnswer={...await this.answerFrame(row,principal,binding),question_event:row.question_event};
-    const app=appBindingOf(space);
-    const body={channel:'telegram',event_id:source.id,source_key:original.source_key,scope:original.scope,chat,space,...(app?{app}:{}),
+    const app=appBindingOf(space,original.channel);
+    const body={channel:original.channel,event_id:source.id,source_key:original.source_key,scope:original.scope,chat,space,...(app?{app}:{}),
       payload:dispatchPayload(payload,selected.event.payload,text),text,transcripts,files,attempt,control_reply:null,guard_mode:binding.mode,
       private_answer:privateAnswer,...(tooLarge?{files_too_large:tooLarge}:{}),...(speaker?{speaker}:{}),...(forwarded?{forwarded}:{}),...(reply?{reply}:{}),...(recent.length?{recent_group:recent}:{})};
     const input={binding,principal,body};
@@ -657,23 +666,26 @@ export class TelegramDispatchRepository {
     return {reference,input};
   }
   private async build(source:SourceReference,attempt:number,others:string[]=[]):Promise<{reference:DerivativeReference;input:Input}|Observation|'not_addressed'|'member_daily_limit'> {
-    const original=(await this.archive.pool.query('SELECT source_key,payload,scope FROM events WHERE id=$1',[source.id])).rows[0];
+    const original=(await this.archive.pool.query('SELECT source_key,payload,scope,channel,bot_id FROM events WHERE id=$1',[source.id])).rows[0];
+    // The app the message came in through: the turn answers there, through the same door (ADR-0252).
+    const app=original.channel as ChatApp;
+    if(!isChatApp(app))return observation('skipped','admission');
     // A refusal is final, so a chat this process has not loaded yet (recorded a moment ago) is looked up again first.
-    await settleTelegramChat({channel:'telegram',scope:String(original.scope)});
+    await settleChat({channel:app,scope:String(original.scope)});
     const payload=JSON.parse(original.payload.toString());
-    let scope=conversationScope(this.access.policy(),payload,original.scope);
+    let scope=conversationScope(this.access.policy(),payload,original.scope,app);
     // So is a member this process has not loaded yet (added or switched on a moment ago, step 3).
-    if(!scope){await freshMembers();scope=conversationScope(this.access.policy(),payload,original.scope);}
+    if(!scope){await freshMembers();scope=conversationScope(this.access.policy(),payload,original.scope,app);}
     if(!scope) {
-      await this.refuse(source.id,original.source_key,original.scope,payload);
+      await this.refuse(source.id,original.source_key,original.scope,payload,app);
       // Someone's own message that Nocheh may not answer them, as opposed to an
       // edit, a reaction, a bot, or the owner writing in a chat they didn't select.
-      const sender=payload?.message?.from,refused=!!sender?.id&&sender.is_bot!==true&&String(sender.id)!==this.access.policy().owner_id;
+      const sender=payload?.message?.from,refused=!!sender?.id&&sender.is_bot!==true&&!isOwnerIn(this.access.policy(),app,String(sender.id));
       return observation('skipped','admission',0,Date.now(),refused?'not_allowed':null);
     }
     // The Nocheh chat the update came from, and the chat or topic it was said in (ADR-0252): asked of the directory, never
     // read out of an id. Until the directory knows both, and the topic is the chat's own, the turn waits for it.
-    const chat=telegramChat(String(original.scope)),space=await this.access.space(source);
+    const chat=appChat(app,String(original.scope)),space=await this.access.space(source);
     if(!space||!chat||space!==chat&&chats().parentOf(space)!==chat)return observation('waiting','admission',0,Date.now()+30000,'prerequisite');
     // A member's turn is in their private chat itself, never in one of its topics (a member pass is for the chat only).
     if(scope.member!==undefined&&(space!==chat||chat!==scope.chat_id))return observation('skipped','admission',0,Date.now(),null);
@@ -684,7 +696,7 @@ export class TelegramDispatchRepository {
     if(!parts)return observation('waiting','admission',0,Date.now()+1000,'prerequisite');
     // A /start <id> in the owner's private chat opens a private answer: its whole turn is built under that answer's own
     // pass, never as the owner (ADR-0249). One that cannot be answered gets a fixed reply in the owner's own turn.
-    const start=scope.owner?privateStart(payload):null;let refusal:string|null=null;
+    const start=scope.owner&&app==='telegram'?privateStart(payload):null;let refusal:string|null=null;
     if(start) {
       const answer=await this.answer(source,original,payload,chat,space,start,attempt);
       if(typeof answer!=='string')return answer;
@@ -698,14 +710,14 @@ export class TelegramDispatchRepository {
     if(scope.member!==undefined) {
       if(await this.overDailyCap(scope.member,source.id)) {
         const texts=await ownerPrompts(this.control);
-        try{await this.call('telegram.refusal',{event_id:source.id,chat_id:original.scope,message_id:String(payload.message.message_id),user_id:scope.user_id,
+        try{await this.call('telegram.refusal',{app,event_id:source.id,chat_id:original.scope,message_id:String(payload.message.message_id),user_id:scope.user_id,
           private:true,once:'daily_limit',reply:texts['telegram.member_private_daily_limit']??memberPrivateDailyLimitReply},15000);}
         catch{/* Best effort: the message stays archived either way. */}
         return 'member_daily_limit';
       }
       const bound=await this.memberPrincipal(principal,scope.member);
       if(!bound) {
-        await this.refuse(source.id,original.source_key,original.scope,payload);
+        await this.refuse(source.id,original.source_key,original.scope,payload,app);
         return observation('skipped','admission',0,Date.now(),'not_allowed');
       }
       principal=bound;
@@ -717,7 +729,8 @@ export class TelegramDispatchRepository {
     const album:[string,typeof selected][]=[[source.id,selected]];
     for(const id of parts)album.push([id,await this.sources.read(principal,id)]);
     const {transcripts,files,parents,tooLarge,text}=await this.contents(album,binding,true);
-    const botId=/^telegram:(\d+):update:/.exec(original.source_key)?.[1]??'';
+    // The bot's own id in the app, as the front door captured the message under it.
+    const botId=String(original.bot_id??'');
     let addressing=groupAddressing(payload,botId);
     for(const id of parts) {
       // Any part of an album that addresses the bot addresses the album.
@@ -727,16 +740,16 @@ export class TelegramDispatchRepository {
     // A group message nobody addressed to the bot stays archived without a turn; the next turn sees it as recent.
     let groupMember:Member|null=null;
     if(!scope.owner&&scope.member===undefined) {
-      const identity=await this.identity().catch(()=>null);
+      const identity=await this.identity(app).catch(()=>null);
       // Until the bot knows its own name and @username, a mention of either cannot be recognized; skipping the message
       // for good on that guess would lose it, so the decision waits for the bot.
       if(!groupTurn(this.groupReplies,addressing,text,identity))return identity?'not_addressed':observation('waiting','admission',0,Date.now()+10000,'prerequisite');
       // A member's addressed turn counts against their daily message cap; the owner's never does (step 3). Over it, they get
       // the owner's fixed reply, at most once a UTC day per group, and no turn.
-      groupMember=scope.user_id===this.access.policy().owner_id?null:members().memberOf(telegramAccount(scope.user_id));
+      groupMember=isOwnerIn(this.access.policy(),app,scope.user_id)?null:members().memberOf(appAccount(app,scope.user_id));
       if(groupMember&&await this.overDailyCap(groupMember.id,source.id)) {
         const message=payload.message,texts=await ownerPrompts(this.control);
-        try{await this.groupRefusal({event_id:source.id,chat_id:original.scope,message_id:String(message.message_id),user_id:scope.user_id},message,'daily_limit',
+        try{await this.groupRefusal({app,event_id:source.id,chat_id:original.scope,message_id:String(message.message_id),user_id:scope.user_id},message,'daily_limit',
           texts['telegram.member_daily_limit']??memberDailyLimitReply);}catch{/* Best effort: the message stays archived either way. */}
         return 'member_daily_limit';
       }
@@ -745,15 +758,15 @@ export class TelegramDispatchRepository {
     const reply=refusal??await this.actions.controlReply(source),control=reply===null?null:await this.prepared.prepare(principal,reply,this.detect);
     const untranscribed=await this.untranscribedEarlier(source,space);
     const personal=scope.owner||scope.member!==undefined;
-    const speaker=personal?null:speakerLine(payload,selected.event.payload,this.access.policy().owner_id,!!groupMember),recent=personal?[]:await this.recentGroup(source,space,principal);
+    const speaker=personal?null:speakerLine(payload,selected.event.payload,ownerIn(this.access.policy(),app),!!groupMember),recent=personal?[]:await this.recentGroup(source,space,principal);
     // Where a forwarded message came from, in Nocheh's own words, before its text (ADR-0250).
     const forwarded=forwardLine(forwardOrigin(payload?.message,selected.event.payload?.message),scope.owner);
     // A command's fixed reply runs no model, so it needs no reply block.
     const replied=control===null?await this.replyOf(principal,source.id,payload,selected):null;
-    const app=appBindingOf(space);
-    // The chat's day turns in this time zone: its Hermes session is one per day (ADR-0288).
+    const door=appBindingOf(space,app);
+    // The chat's day turns in this time zone: its Hermes session is one per day (ADR-0288), whichever app it came through.
     const dayZone=await this.dayZone(scope.member);
-    const body={channel:'telegram',event_id:source.id,source_key:original.source_key,scope:original.scope,chat,space,...(app?{app}:{}),
+    const body={channel:app,event_id:source.id,source_key:original.source_key,scope:original.scope,chat,space,...(door?{app:door}:{}),
       payload:dispatchPayload(payload,selected.event.payload,text),text,transcripts,files,attempt,control_reply:control,guard_mode:binding.mode,day_zone:dayZone,
       ...(untranscribed?{untranscribed_voice:untranscribed}:{}),...(tooLarge?{files_too_large:tooLarge}:{}),...(addressing?{group_addressing:addressing}:{}),...(speaker?{speaker}:{}),...(forwarded?{forwarded}:{}),...(replied?{reply:replied}:{}),...(recent.length?{recent_group:recent}:{}),...(parts.length?{album_events:parts}:{})};
     const input={binding,principal,body};await this.prepared.allow(principal,{text,transcripts,files,control_reply:control,speaker,forwarded,reply:replied,recent_group:recent});await currentTurn(this,input);
@@ -793,12 +806,14 @@ export class TelegramDispatchRepository {
     if(!/^[a-f0-9]{64}$/.test(id))return observation('failed','admission');
     const db=await this.control.connect();let held=false,locked=false;
     try {
-      held=await enterFamily(db,'telegram',authority.owner,authority.epoch);if(!held)return observation('waiting','admission',0,Date.now()+30000,'owner_paused');
+      held=await enterFamily(db,chatFamily,authority.owner,authority.epoch);if(!held)return observation('waiting','admission',0,Date.now()+30000,'owner_paused');
       locked=(await db.query('SELECT pg_try_advisory_lock(hashtextextended($1,803364)) AS held',[id])).rows[0].held;
       if(!locked)return observation('waiting','assistant',0,Date.now()+2000,'receipt_pending');
       const captured=await this.archive.captured(id),intake=(await db.query('SELECT transport,state FROM source_intakes WHERE event_id=$1',[id])).rows[0];
-      if(captured.origin!=='live'||captured.channel!=='telegram'||captured.kind!=='telegram_update'||intake?.transport!=='capture'||intake?.state!=='ready')
+      if(captured.origin!=='live'||!isChatMessage(captured)||intake?.transport!=='capture'||intake?.state!=='ready')
         return observation('skipped','admission');
+      // A turn's channel is the app its message came in through.
+      const app=captured.channel as ChatApp;
       await db.query('INSERT INTO dispatches(event_id,source_reference) VALUES($1,$2) ON CONFLICT DO NOTHING',[id,captured.reference]);
       let row=await this.row(id);if(terminal.has(row.state))return this.observation(row);
       if(await this.access.retirements?.isRetired(captured.reference)&&row.state!=='running') {
@@ -819,7 +834,7 @@ export class TelegramDispatchRepository {
         // A fixed owner reply needs no agent: it is the turn's answer as it stands.
         const fixed=controlReply(input);if(fixed)return await this.settle(row,input,fixed);
         let observed:TurnReceipt;
-        try{observed=await this.agent.observeTurn({channel:'telegram',event_id:id,attempt:row.attempts});}
+        try{observed=await this.agent.observeTurn({channel:app,event_id:id,attempt:row.attempts});}
         catch{return await this.receive(row,{state:'running'});}
         await this.launched(row,observed);
         if(closed.has(String(observed.state)))return await this.settle(row,input,observed);
@@ -837,7 +852,7 @@ export class TelegramDispatchRepository {
           }
           if(renewed)return await this.receive(row,observed);
           if(observed.state==='not_found')return await this.storeResult(row,{state:'cancelled'});
-          try{const cancelled=await this.agent.cancelTurn({channel:'telegram',event_id:id,attempt:row.attempts});
+          try{const cancelled=await this.agent.cancelTurn({channel:app,event_id:id,attempt:row.attempts});
             return await this.receive(row,error.code==='one_time_key_closed'&&['failed','ambiguous'].includes(String(cancelled.state))?{state:'cancelled'}:cancelled);}
           catch{return await this.receive(row,{state:'running'});}
         }
@@ -895,15 +910,16 @@ export class TelegramDispatchRepository {
       const fixed=controlReply(input);if(fixed)return await this.settle(row,input,fixed);
       credential??=await this.credential(input,row.attempts);
       // The same ref starts once the bot can send its reply; until then it waits, as it did while Hermes held the bot.
-      if(!await botReady(this.call))return await this.receive(row,{state:'running'},10000);
+      if(!await botReady(this.call,app))return await this.receive(row,{state:'running'},10000);
       // Typing and 👀 show while the agent works; Nocheh renews them at each check.
       await showPresence(this.call,replyTarget(input,row.attempts,credential));
       let result:TurnReceipt;
-      try{result=await this.agent.startTurn({channel:'telegram',event_id:id,attempt:row.attempts},{...input.body,archive_credential:credential});}
+      try{result=await this.agent.startTurn({channel:app,event_id:id,attempt:row.attempts},{...input.body,archive_credential:credential});}
       catch{return await this.receive(row,{state:'running'});}
       await this.launched(row,result);
       if(closed.has(String(result.state)))return await this.settle(row,input,result);
       return await this.receive(row,result);
-    } finally {await releaseOperation(db,async()=>{if(locked)await db.query('SELECT pg_advisory_unlock(hashtextextended($1,803364))',[id]);if(held)await leaveFamily(db,'telegram');});}
+    } finally {await releaseOperation(db,async()=>{if(locked)await db.query('SELECT pg_advisory_unlock(hashtextextended($1,803364))',[id]);if(held)await leaveFamily(db,chatFamily);});}
   }
 }
+

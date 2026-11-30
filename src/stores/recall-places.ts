@@ -6,7 +6,7 @@
  * chat by name, so a label shows nothing new; it only stops a group's note from reading as the owner's own.
  */
 import type pg from 'pg';
-import {chats} from '../chats.js';
+import {chatKindsSql,chats} from '../chats.js';
 import {graphGroupLabel} from '../graph-labels.js';
 import {ownerChat,type AssistantPolicy} from '../assistant-policy.js';
 
@@ -71,11 +71,11 @@ export async function recallNames(stores:Pools,spaces:string[],options:{shownOnl
   }catch{}
   try {
     // A captured message names its group as the chat list does; it wins over the chat row. The archive keeps each
-    // original under the Telegram id the group had then, so every one it has had is read, and the latest message wins.
-    const pairs=groups.flatMap(group=>directory.rawScopes([group],'telegram').map(scope=>[group,scope] as const)),latest=new Map<string,any>();
+    // original under the app id the group had then, so every one it has had is read, and the latest message wins.
+    const pairs=groups.flatMap(group=>directory.rawScopes([group]).map(scope=>[group,scope] as const)),latest=new Map<string,any>();
     for(const row of (await stores.archive.query(`SELECT c.chat,c.scope,e.payload,e.received_at,e.id FROM unnest($1::text[],$2::text[]) AS c(chat,scope)
       CROSS JOIN LATERAL (
-      SELECT payload,received_at,id FROM events WHERE scope=c.scope AND channel='telegram' AND kind IN ('telegram_update','telegram_delivered_message')
+      SELECT payload,received_at,id FROM events WHERE scope=c.scope AND kind IN (${chatKindsSql(true)})
         AND CASE WHEN pg_input_is_valid(convert_from(payload,'UTF8'),'jsonb')
           THEN convert_from(payload,'UTF8')::jsonb ?| ARRAY['message','edited_message','channel_post','edited_channel_post'] ELSE false END
       ORDER BY received_at DESC,id DESC LIMIT 1) e`,[pairs.map(pair=>pair[0]),pairs.map(pair=>pair[1])])).rows) {
@@ -87,14 +87,14 @@ export async function recallNames(stores:Pools,spaces:string[],options:{shownOnl
     // Only the group's latest 500 messages under each of its Telegram ids are read; a topic named nowhere there keeps its
     // row's name or none. The directory gives the topic's group and its key, Telegram's thread id.
     const triples=topics.flatMap(topic=>{const key=directory.get(topic)?.topic_key;
-      return key?directory.rawScopes([topic],'telegram').map(scope=>[topic,scope,key] as const):[];}),best=new Map<string,any>();
+      return key?directory.rawScopes([topic]).map(scope=>[topic,scope,key] as const):[];}),best=new Map<string,any>();
     for(const row of (await stores.archive.query(`SELECT c.chat,t.name,t.edited,t.received_at,t.id FROM unnest($1::text[],$2::text[],$3::text[]) AS c(chat,scope,topic)
       CROSS JOIN LATERAL (
       SELECT name,edited,received_at,id FROM (SELECT received_at,id,m ? 'forum_topic_edited' AS edited,coalesce(m#>>'{forum_topic_edited,name}',m#>>'{forum_topic_created,name}',
           CASE WHEN m#>>'{reply_to_message,message_id}'=c.topic THEN m#>>'{reply_to_message,forum_topic_created,name}' END) AS name
         FROM (SELECT received_at,id,coalesce(p->'message',p->'edited_message',p) AS m FROM (
           SELECT received_at,id,CASE WHEN pg_input_is_valid(convert_from(payload,'UTF8'),'jsonb') THEN convert_from(payload,'UTF8')::jsonb ELSE '{}'::jsonb END AS p
-          FROM events WHERE scope=c.scope AND channel='telegram' AND kind IN ('telegram_update','telegram_delivered_message')
+          FROM events WHERE scope=c.scope AND kind IN (${chatKindsSql(true)})
           ORDER BY received_at DESC,id DESC LIMIT 500) recent) messages
         WHERE m->>'message_thread_id'=c.topic) named
       WHERE name IS NOT NULL ORDER BY edited DESC,received_at DESC,id DESC LIMIT 1) t`,

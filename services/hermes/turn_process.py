@@ -10,6 +10,7 @@ import sys
 import time
 import unicodedata
 from pathlib import Path
+from services.chats import CHAT_APPS
 from services.durable import canonical
 
 
@@ -69,7 +70,7 @@ async def run_process(root, scope, body, model, credentials, session_id, emit=No
             # What the conversation holds besides the owner's typed words, reported before the model starts, so "Do what
             # I ask" knows whether a command in this turn may run with no card (ADR-0293). An owner's live turn only; one
             # left unreported asks first.
-            if scope.owner and not scope.answer and not scope.member_read and body.get('channel','telegram') in ('telegram','browser'):
+            if scope.owner and not scope.answer and not scope.member_read and body.get('channel','telegram') in (*CHAT_APPS,'browser'):
                 reads=await asyncio.to_thread(note_sources.conversation_reads, database_path(profile), session_id, body, profile)
                 if reads is not None:
                     from .assistant_gateway import report_conversation_reads
@@ -368,7 +369,7 @@ async def _run_process(profile, scope, body, model, credentials, session_id, emi
         from .isolated_profile import prepare
         from .profile_config import inherited_config,read,preferences
         prepare(profile)
-        if (scope.owner or scope.member) and not background and body.get('channel','telegram')=='telegram':
+        if (scope.owner or scope.member) and not background and body.get('channel','telegram') in CHAT_APPS:
             # The owner's chat schedule store, or a member's own chat's, which the sealed reply may get to set schedules
             # (ADR-0266, members' schedules). The launcher mounts it only when storage says the reply may.
             schedule_store(Path(profile).parent,scope.chat_id)

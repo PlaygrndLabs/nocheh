@@ -1,6 +1,7 @@
 import { HttpError, object } from '../http.js';
 import { runtimeOperations, type RuntimeAdapter, type RuntimeOperation } from '../runtime.js';
-import { chats, type AppBinding, type ChatDirectory } from '../chats.js';
+import { chats, type AppBinding, type ChatApp, type ChatDirectory } from '../chats.js';
+import { chatAddress } from './doors.js';
 
 /*
  * The front door's translation between Nocheh's chats and Telegram's own ids (ADR-0252), in one place. Storage names a
@@ -13,14 +14,11 @@ import { chats, type AppBinding, type ChatDirectory } from '../chats.js';
 /** Where a Nocheh chat or topic is in Telegram now: its current chat id and the topic there, a number as Telegram
  *  writes a message_thread_id. */
 export interface TelegramTarget {chat_id: string; topic?: number}
-/** The chat's current Telegram id and topic, or null for an unknown chat, one with no Telegram id, or a topic key
- *  Telegram could not have given. */
+/** The chat's current Telegram id and topic (a private chat's Telegram door), or null for an unknown chat, one with no
+ *  Telegram id, or a topic key Telegram could not have given. */
 export function telegramAddress(chat: string | null | undefined, directory: ChatDirectory = chats()): TelegramTarget | null {
-  const address = directory.appIds(chat);
-  if (!address || address.app !== 'telegram') return null;
-  if (address.topic === null) return {chat_id: address.chat};
-  const topic = Number(address.topic);
-  return Number.isSafeInteger(topic) && topic > 0 && String(topic) === address.topic ? {chat_id: address.chat, topic} : null;
+  const address = chatAddress(chat, 'telegram', directory);
+  return address ? {chat_id: address.chat_id, ...(address.topic !== undefined ? {topic: address.topic} : {})} : null;
 }
 /** The same, for a send that must not go anywhere else: an unknown chat refuses the send. */
 export function telegramTarget(chat: string | null | undefined, directory: ChatDirectory = chats()): TelegramTarget {
@@ -28,9 +26,10 @@ export function telegramTarget(chat: string | null | undefined, directory: ChatD
   if (!target) throw new HttpError(409, 'chat_not_found');
   return target;
 }
-/** The app binding a turn pass carries for a chat or topic (ADR-0252): its current app id and topic key, or null. */
-export function appBindingOf(space: string | null | undefined, directory: ChatDirectory = chats()): AppBinding | null {
-  const address = directory.appIds(space);
+/** The app binding a turn pass carries for a chat or topic (ADR-0252): its current id and topic key in the app its
+ *  message came in through (its home app when absent), or null. */
+export function appBindingOf(space: string | null | undefined, app?: ChatApp, directory: ChatDirectory = chats()): AppBinding | null {
+  const address = directory.appIds(space, app);
   return address ? {app: address.app, chat: address.chat, topic: address.topic} : null;
 }
 /** The Nocheh chat a Telegram chat id names (current or old), or that chat's topic; null when no chat row names it. */
@@ -43,6 +42,12 @@ export function telegramChat(chatId: unknown, topic?: string | number | null, di
  * and nothing more. */
 export function telegramScopes(chat: string | null | undefined, own?: string | null, directory: ChatDirectory = chats()): string[] {
   return [...new Set([...(chat ? directory.rawScopes([chat], 'telegram') : []), ...(own ? [own] : [])])].sort();
+}
+/** Every id a chat has had in every app (a private chat's doors too), a topic counting as its chat, plus `own`: the
+ * archive's events.scope values that hold its originals. Ids of different apps never look alike (src/chat-app-ids.ts),
+ * so read with a chat app channel filter they name this chat's messages only. */
+export function chatScopes(chat: string | null | undefined, own?: string | null, directory: ChatDirectory = chats()): string[] {
+  return [...new Set([...(chat ? directory.rawScopes([chat]) : []), ...(own ? [own] : [])])].sort();
 }
 
 type Options = {url: string; token: string; fetch?: typeof fetch};

@@ -23,6 +23,7 @@ import unicodedata
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from services.chats import CHAT_APPS
 
 SIDECAR='nocheh-note-sources.json'
 TARGETS=(('memory','MEMORY.md'),('user','USER.md'))
@@ -30,7 +31,7 @@ TARGETS=(('memory','MEMORY.md'),('user','USER.md'))
 ORIGINS=10
 CITES=20
 READS=('forward','file','recent','reply','archive','memory','tasks','web','notion','tools','commands','past','other')
-CHANNELS=('telegram','browser','scheduler','background')
+CHANNELS=(*CHAT_APPS,'browser','scheduler','background')
 FROM=('owner','nocheh','person','forward','file','mixed','turn','turn_read','unknown','unavailable')
 UNAVAILABLE={'from':'unavailable','label':'source not available right now'}
 LOOKUP_BATCH=50

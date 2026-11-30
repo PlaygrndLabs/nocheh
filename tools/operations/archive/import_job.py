@@ -33,7 +33,7 @@ def check_mapping(mapping, owner, api):
     if not isinstance(mapping, dict) or any(not isinstance(key, str) or not isinstance(value, str) for key, value in mapping.items()):
         raise ValueError('scope_mapping_denied')
     groups = {value for value in mapping.values() if not owner or value != owner}
-    if groups and not groups <= set(served_chats(api).served_externals()): raise ValueError('scope_mapping_denied')
+    if groups and not groups <= set(served_chats(api).served_externals('telegram')): raise ValueError('scope_mapping_denied')
 
 
 def unpack(directory):

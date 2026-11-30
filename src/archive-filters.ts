@@ -1,4 +1,5 @@
 import {HttpError} from './http.js';
+import {isChatKind} from './chat-wire.js';
 
 /**
  * `private_chats` (step 4) splits the private chats of people other than the owner (members' chats, and the chats of
@@ -22,11 +23,11 @@ export function archiveFilters(input:{get(name:string):string|null}):ArchiveFilt
 }
 
 export function matchesArchiveFilters(row:{kind?:string;scope?:string},state:string|undefined,filters:ArchiveFilters,actionState?:string){
- const incoming=row.kind==='telegram_update'||row.kind==='browser_input',assistant=row.kind?.endsWith('_delivered_message')===true;
+ const incoming=isChatKind(row.kind)||row.kind==='browser_input',assistant=row.kind?.endsWith('_delivered_message')===true;
  return (!filters.kind||filters.kind==='incoming'&&incoming||filters.kind==='assistant'&&assistant)
   &&(!filters.scope||row.scope===filters.scope)
   &&(!filters.private_chats||!!filters.private_scopes&&filters.private_scopes.includes(row.scope??'')===(filters.private_chats==='only'))
-  &&(!filters.reply||row.kind==='telegram_update'&&(filters.reply==='approval_pending'?actionState==='proposed':filters.reply==='not_started'?!state:state===filters.reply));
+  &&(!filters.reply||isChatKind(row.kind)&&(filters.reply==='approval_pending'?actionState==='proposed':filters.reply==='not_started'?!state:state===filters.reply));
 }
 
 /** The SQL parameters of the private-chat split for `(<p1>::text[] IS NULL OR (scope=ANY(<p1>))=<p2>)`; a split whose

@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import type {Reader} from '../src/access.js';
-import {telegramDeliveryAllowed} from '../src/assistant-policy.js';
+import {chatDeliveryAllowed} from '../src/assistant-policy.js';
 import {fillTemplate,memberReadFrame,memberReadLines,memberReadTexts,promptKeys} from '../src/prompts.js';
 import {readSet} from '../src/spaces.js';
 import {askAttempt,askingEnded,askSendKey} from '../src/stores/owner-member-ask-turns.js';
@@ -98,17 +98,17 @@ test('an ask\'s answer is delivered only into the owner\'s own private chat, wit
     payload:Buffer.from(JSON.stringify(update({text:'What did Sam Rivers say?'},chat,from)))});
   const ownerChat=source({id:Number(OWNER),type:'private'},Number(OWNER)),groupChat=source({id:Number(GP1),type:'supergroup'},Number(OWNER));
   const bound={scope:OWNER,memberRead:ask,reads:readSet({home:OWNER}),memberChat:'456'};
-  assert.equal(telegramDeliveryAllowed(policy,bound,ownerChat),true);
-  assert.equal(telegramDeliveryAllowed(policy,{scope:OWNER,memberRead:ask,reads:readSet({home:OWNER})},ownerChat),false,'never without the member\'s chat bound');
-  assert.equal(telegramDeliveryAllowed(policy,{scope:OWNER,memberRead:ask,memberChat:'456'},ownerChat),false,'never without its bound read set');
-  assert.equal(telegramDeliveryAllowed(policy,{...bound,scope:GP1},groupChat),false,'never into a group');
-  assert.equal(telegramDeliveryAllowed(policy,bound,groupChat),false);
-  assert.equal(telegramDeliveryAllowed(policy,bound,{...ownerChat,channel:'browser'}),false);
-  assert.equal(telegramDeliveryAllowed(policy,bound,{...ownerChat,origin:'import'}),false);
-  assert.equal(telegramDeliveryAllowed(policy,bound,null),false);
-  assert.equal(telegramDeliveryAllowed(policy,{...bound,scope:null},ownerChat),false,'never as the owner');
+  assert.equal(chatDeliveryAllowed(policy,bound,ownerChat),true);
+  assert.equal(chatDeliveryAllowed(policy,{scope:OWNER,memberRead:ask,reads:readSet({home:OWNER})},ownerChat),false,'never without the member\'s chat bound');
+  assert.equal(chatDeliveryAllowed(policy,{scope:OWNER,memberRead:ask,memberChat:'456'},ownerChat),false,'never without its bound read set');
+  assert.equal(chatDeliveryAllowed(policy,{...bound,scope:GP1},groupChat),false,'never into a group');
+  assert.equal(chatDeliveryAllowed(policy,bound,groupChat),false);
+  assert.equal(chatDeliveryAllowed(policy,bound,{...ownerChat,channel:'browser'}),false);
+  assert.equal(chatDeliveryAllowed(policy,bound,{...ownerChat,origin:'import'}),false);
+  assert.equal(chatDeliveryAllowed(policy,bound,null),false);
+  assert.equal(chatDeliveryAllowed(policy,{...bound,scope:null},ownerChat),false,'never as the owner');
   // The owner's own pass is unchanged.
-  assert.equal(telegramDeliveryAllowed(policy,{scope:null},ownerChat),true);
+  assert.equal(chatDeliveryAllowed(policy,{scope:null},ownerChat),true);
 });
 
 test('the ask\'s frame and fixed texts are the owner\'s to edit, with the member in each',()=>{

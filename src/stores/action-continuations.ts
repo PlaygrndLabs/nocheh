@@ -8,7 +8,8 @@ import type {Agent,TurnReceipt} from '../agent/agent.js';
 import type {RuntimeCall} from '../runtime.js';
 import {actionContinued,fillTemplate,ownerPrompts} from '../prompts.js';
 import {observation,type Observation} from '../workflows/pipeline.js';
-import {enterFamily,leaveFamily,releaseOperation,type ExecutionAuthority} from '../workflows/store.js';
+import {chatFamily,enterFamily,leaveFamily,releaseOperation,type ExecutionAuthority} from '../workflows/store.js';
+import {isChatApp,isChatMessage,type ChatApp} from '../chats.js';
 import type {ArchiveRepository} from './archive.js';
 import type {SourceAccessRepository} from './access.js';
 import type {DerivedRepository,DerivativeReference} from './derived.js';
@@ -18,7 +19,7 @@ import type {RuntimeTurnRepository} from './turns.js';
 import {closedTurnStates,currentTurn,dispatchPayload,terminalTurnStates,turnFence,turnResultCodes,type TurnInput} from './telegram-turn.js';
 import {closeSubject} from './one-time-keys.js';
 import {members} from '../members.js';
-import {botReady,cancelReply,deliveredReceipt,finishPresence,replyOutcome,replyTarget,sendReply,showPresence,unansweredFinish,withdrawReply} from './telegram-reply.js';
+import {botReady,cancelReply,deliveredReceipt,finishPresence,replyOutcome,replyTarget,sendReply,showPresence,turnApp,unansweredFinish,withdrawReply} from './telegram-reply.js';
 
 /** One row per controlled action that ended in a live conversation; the DB trigger writes it in the same commit as the end state. */
 export const actionContinuationSchema=`
@@ -91,11 +92,13 @@ export class ActionContinuationRepository {
   async cancelRetired(ids:string[]):Promise<void> {
     if(!ids.length)return;
     const rows=(await this.control.query("SELECT action_id,event_id,attempts FROM action_continuations WHERE event_id=ANY($1::text[]) AND state='running' AND attempts>0",[ids])).rows;
+    const apps=new Map((await this.archive.pool.query('SELECT id,channel FROM events WHERE id=ANY($1::text[])',[rows.map(row=>row.event_id)])).rows
+      .map(row=>[row.id as string,row.channel as string]));
     for(const row of rows) {
-      const attempt=continuationAttempt(row.action_id,row.attempts);
-      try{await this.agent.cancelTurn({channel:'telegram',event_id:row.event_id,attempt});}
+      const attempt=continuationAttempt(row.action_id,row.attempts),app=apps.get(row.event_id);if(!isChatApp(app))continue;
+      try{await this.agent.cancelTurn({channel:app,event_id:row.event_id,attempt});}
       catch{/* The running workflow observes it again and cancels it under the revoked guard epoch. */}
-      await cancelReply(this.call,row.event_id,attempt);
+      await cancelReply(this.call,app,row.event_id,attempt);
     }
   }
   private observation(row:any):Observation {
@@ -179,7 +182,7 @@ export class ActionContinuationRepository {
     if(!credential) {
       // An earlier check may have handed the reply to the bot, so the bot's receipt decides: a sent reply is never sent
       // again under a new attempt, nor recorded as withdrawn.
-      const sent=await withdrawReply(this.call,row.event_id,attempt);
+      const sent=await withdrawReply(this.call,turnApp(input),row.event_id,attempt);
       if(!sent||sent.state==='running')return await this.receive(row,{state:'running'});
       if(replyOutcome(sent))return await this.storeResult(row,deliveredReceipt(receipt,sent));
       return await this.storeResult(row,renewedCodes.includes(withdrawn!)?{...receipt,state:'failed',error_code:'space_policy_changed'}:{state:'cancelled'});
@@ -199,7 +202,7 @@ export class ActionContinuationRepository {
     if(!/^[a-f0-9]{64}$/.test(id))return observation('failed','admission');
     const db=await this.control.connect();let held=false,locked=false;
     try {
-      held=await enterFamily(db,'telegram',authority.owner,authority.epoch);if(!held)return observation('waiting','admission',0,Date.now()+30000,'owner_paused');
+      held=await enterFamily(db,chatFamily,authority.owner,authority.epoch);if(!held)return observation('waiting','admission',0,Date.now()+30000,'owner_paused');
       locked=(await db.query("SELECT pg_try_advisory_lock(hashtextextended('continue:'||$1,803364)) AS held",[id])).rows[0].held;
       if(!locked)return observation('waiting','assistant',0,Date.now()+2000,'receipt_pending');
       let row=await this.row(id);
@@ -207,9 +210,10 @@ export class ActionContinuationRepository {
       if(closedRows.has(row.state)||row.state==='failed'&&row.attempts>=maxAttempts)return this.observation(row);
       const action=(await db.query('SELECT * FROM controlled_actions WHERE id=$1',[id])).rows[0];
       const captured=await this.archive.captured(row.event_id),intake=(await db.query('SELECT transport,state FROM source_intakes WHERE event_id=$1',[row.event_id])).rows[0];
-      // Only a live Telegram message has a chat to answer in; a browser run reads its operations itself.
-      if(captured.origin!=='live'||captured.channel!=='telegram'||captured.kind!=='telegram_update'||intake?.transport!=='capture'||intake?.state!=='ready')
+      // Only a live chat app message has a chat to answer in; a browser run reads its operations itself.
+      if(captured.origin!=='live'||!isChatMessage(captured)||intake?.transport!=='capture'||intake?.state!=='ready')
         return this.close(id,'skipped','not_telegram_turn');
+      const app=captured.channel as ChatApp;
       if(await this.access.retirements?.isRetired(captured.reference)&&row.state!=='running')return this.close(id,'cancelled','source_retired');
       if(row.state==='running'&&row.attempts) {
         const saved=await this.derived.checkpoint(`action-continuation-result:${id}:${row.attempts}`);
@@ -223,7 +227,7 @@ export class ActionContinuationRepository {
       if(row.state==='running') {
         const attempt=continuationAttempt(id,row.attempts);let observed:TurnReceipt;
         input=await this.input(row.input_reference);
-        try{observed=await this.agent.observeTurn({channel:'telegram',event_id:row.event_id,attempt});}
+        try{observed=await this.agent.observeTurn({channel:app,event_id:row.event_id,attempt});}
         catch{return await this.receive(row,{state:'running'});}
         if(closedTurnStates.has(String(observed.state)))return await this.settle(row,input,observed);
         try{credential=await this.credential(input,row);}catch(error){
@@ -238,7 +242,7 @@ export class ActionContinuationRepository {
           }
           if(renewed)return await this.receive(row,observed);
           if(observed.state==='not_found')return await this.storeResult(row,{state:'cancelled'});
-          try{const cancelled=await this.agent.cancelTurn({channel:'telegram',event_id:row.event_id,attempt});
+          try{const cancelled=await this.agent.cancelTurn({channel:app,event_id:row.event_id,attempt});
             return await this.receive(row,error.code==='one_time_key_closed'&&['failed','ambiguous'].includes(String(cancelled.state))?{state:'cancelled'}:cancelled);}
           catch{return await this.receive(row,{state:'running'});}
         }
@@ -249,9 +253,9 @@ export class ActionContinuationRepository {
         // Only explicit absence or a never-started native request launches the same attempt again.
       } else {
         if(!this.access.policy().enabled)return observation('waiting','admission',0,Date.now()+60000,'owner_paused');
-        const original=(await this.archive.pool.query('SELECT source_key,payload,scope FROM events WHERE id=$1',[row.event_id])).rows[0];
+        const original=(await this.archive.pool.query('SELECT source_key,payload,scope,channel FROM events WHERE id=$1',[row.event_id])).rows[0];
         const payload=JSON.parse(original.payload.toString());let scope:ReturnType<typeof conversationScope>=null;
-        try{scope=conversationScope(this.access.policy(),payload,original.scope);}catch(error){if(!(error instanceof HttpError)||error.code!=='source_scope_mismatch')throw error;}
+        try{scope=conversationScope(this.access.policy(),payload,original.scope,original.channel);}catch(error){if(!(error instanceof HttpError)||error.code!=='source_scope_mismatch')throw error;}
         // A member's own private chat never continues an action: it starts none (step 4).
         if(!scope||scope.member!==undefined)return this.close(id,'suppressed','conversation_not_selected');
         if(ownerRejected(action,scope.owner))return this.close(id,'skipped','owner_rejected');
@@ -311,8 +315,8 @@ export class ActionContinuationRepository {
         const text=continuationText((await ownerPrompts(this.control))['telegram.action_continued']??actionContinued,members),attempts=row.attempts+1;
         // The asking message's routing, so the answer is a reply to it in its topic; no fixed reply and no group admission.
         // Its chat, topic and app binding as a reply's turn names them, which Hermes and the bot check against its pass (ADR-0252).
-        const app=appBindingOf(space);
-        const body={channel:'telegram',event_id:row.event_id,source_key:original.source_key,scope:original.scope,chat:scope.chat_id,space,...(app?{app}:{}),
+        const door=appBindingOf(space,app);
+        const body={channel:app,event_id:row.event_id,source_key:original.source_key,scope:original.scope,chat:scope.chat_id,space,...(door?{app:door}:{}),
           payload:dispatchPayload(payload,null,text),
           text,transcripts:[],files:[],attempt:continuationAttempt(id,attempts),continuation:id,guard_mode:binding.mode};
         input={binding,principal,body};await this.prepared.allow(principal,{text});await currentTurn(this,input);
@@ -330,13 +334,13 @@ export class ActionContinuationRepository {
       }
       credential??=await this.credential(input,row);
       const attempt=continuationAttempt(id,row.attempts);
-      if(!await botReady(this.call))return await this.receive(row,{state:'running'});
+      if(!await botReady(this.call,app))return await this.receive(row,{state:'running'});
       await showPresence(this.call,replyTarget(input,attempt,credential));
       let result:TurnReceipt;
-      try{result=await this.agent.startTurn({channel:'telegram',event_id:row.event_id,attempt},{...input.body,archive_credential:credential});}
+      try{result=await this.agent.startTurn({channel:app,event_id:row.event_id,attempt},{...input.body,archive_credential:credential});}
       catch{result={state:'running'};}
       if(closedTurnStates.has(String(result.state)))return await this.settle(row,input,result);
       return await this.receive(row,result);
-    } finally {await releaseOperation(db,async()=>{if(locked)await db.query("SELECT pg_advisory_unlock(hashtextextended('continue:'||$1,803364))",[id]);if(held)await leaveFamily(db,'telegram');});}
+    } finally {await releaseOperation(db,async()=>{if(locked)await db.query("SELECT pg_advisory_unlock(hashtextextended('continue:'||$1,803364))",[id]);if(held)await leaveFamily(db,chatFamily);});}
   }
 }

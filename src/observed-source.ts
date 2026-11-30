@@ -1,6 +1,7 @@
 import {canonical,digest,type Envelope} from './archive.js';
 import {desktopChannelTypes,desktopTopicId,legacyChat,telegramTopicId} from './chats-telegram.js';
 import {eventSpace} from './spaces.js';
+import {chatDeliveredKind,chatUpdateKind,isChatMessage,type ChatApp} from './chat-wire.js';
 import {legacySource,sourceDescriptor,sourceObjectId,type SourceDescriptor,type SourceIdentity,type SourceRelation} from './source-model.js';
 
 const record=(v:unknown):Record<string,any>=>v&&typeof v==='object'&&!Array.isArray(v)?v as Record<string,any>:{};
@@ -13,10 +14,14 @@ export interface ObservedReaction {
   added:Record<string,unknown>[]|null;removed:Record<string,unknown>[]|null;
   counts:{type:Record<string,unknown>;total_count:number}[]|null;
 }
-const messageIdentity=(chat:string,id:string):SourceIdentity=>({platform:'telegram',namespace:canonical(['bot-api','chat',chat]),kind:'message',external_id:id});
+/** A live chat app message, by its chat and the id the app gives it there. Every app's front door is read as a bot's
+ *  live view ('bot-api'), under the app's own platform name. */
+const messageIdentity=(chat:string,id:string,platform:ChatApp='telegram'):SourceIdentity=>({platform,namespace:canonical(['bot-api','chat',chat]),kind:'message',external_id:id});
 /** The archive's object for a live Bot API message, by its chat and the id Telegram gives it there. */
 export const telegramMessageObject=(chat:string,id:string):string=>sourceObjectId(messageIdentity(chat,id));
-const conversation=(id:string):SourceIdentity=>({platform:'telegram',namespace:'bot-api',kind:'conversation',external_id:id});
+/** The archive's object for a live message of a chat app, by its chat and the id the app gives it there. */
+export const chatMessageObject=(app:ChatApp,chat:string,id:string):string=>sourceObjectId(messageIdentity(chat,id,app));
+const conversation=(id:string,platform:ChatApp='telegram'):SourceIdentity=>({platform,namespace:'bot-api',kind:'conversation',external_id:id});
 function reactionList(value:unknown):Record<string,unknown>[]|null {
   if(!Array.isArray(value)||value.length>100)return null;
   // Unknown reaction types remain original observations, with no assigned meaning.
@@ -91,7 +96,8 @@ export function observedSource(value:Envelope):SourceDescriptor {
   if(value.source)return value.source;
   const fallback=legacySource(value),body=record(value.payload);
   if((value.channel??'telegram')==='telegram'&&value.kind.startsWith('telegram_desktop_'))return desktopSource(value,fallback);
-  if((value.channel??'telegram')!=='telegram'||!['telegram_update','telegram_delivered_message'].includes(value.kind))return fallback;
+  if(!isChatMessage(value,true))return fallback;
+  const platform=(value.channel??'telegram') as ChatApp;
   const change=record(body.message_reaction??body.message_reaction_count),chatId=external(record(change.chat).id),target=external(change.message_id);
   if(chatId&&target) {
     const aggregate=body.message_reaction_count!==undefined;
@@ -102,12 +108,12 @@ export function observedSource(value:Envelope):SourceDescriptor {
       reactionList([v?.type])&&Number.isSafeInteger(v?.total_count)&&v.total_count>=0)?rawCounts:null;
     const reaction:ObservedReaction={mode:aggregate?'aggregate':'individual',date:external(change.date)??null,
       sequence:external(body.update_id)??null,before,after,added:difference(after,before),removed:difference(before,after),counts};
-    const relations:SourceRelation[]=[{kind:'contained_in',target:conversation(chatId)},{kind:'reaction_to',target:messageIdentity(chatId,target)}];
+    const relations:SourceRelation[]=[{kind:'contained_in',target:conversation(chatId,platform)},{kind:'reaction_to',target:messageIdentity(chatId,target,platform)}];
     const user=external(record(change.user).id),actorChat=external(record(change.actor_chat).id);
-    if(user)relations.push({kind:'authored_by',target:{platform:'telegram',namespace:'bot-api',kind:'actor',external_id:user}});
-    else if(actorChat)relations.push({kind:'authored_by',target:conversation(actorChat)});
-    const descriptor:SourceDescriptor={version:1,adapter:'telegram.bot-api',adapter_version:'2',
-      object:{platform:'telegram',namespace:canonical(['bot-api','updates',value.bot_id]),kind:aggregate?'reaction_counts':'reaction_change',
+    if(user)relations.push({kind:'authored_by',target:{platform,namespace:'bot-api',kind:'actor',external_id:user}});
+    else if(actorChat)relations.push({kind:'authored_by',target:conversation(actorChat,platform)});
+    const descriptor:SourceDescriptor={version:1,adapter:platform+'.bot-api',adapter_version:'2',
+      object:{platform,namespace:canonical(['bot-api','updates',value.bot_id]),kind:aggregate?'reaction_counts':'reaction_change',
         external_id:external(body.update_id)??digest(value.key)},operation:aggregate?'reaction_counts':'reaction_change',completeness:'partial',relations,
       metadata:{audience:{chat_id:chatId,topic_state:'unknown'},reaction},provenance:{connector_id:value.bot_id}};
     // Malformed or future payloads are always captured; unsupported normalization cannot block the spool.
@@ -115,11 +121,11 @@ export function observedSource(value:Envelope):SourceDescriptor {
   }
   const message=record(body.message??body.edited_message??body.channel_post??body.edited_channel_post),chat=external(record(message.chat).id),id=external(message.message_id);
   if(!chat||!id)return fallback;
-  const base=value.kind==='telegram_delivered_message'?legacySource({...value,kind:'telegram_update',source_id:id}):fallback;
+  const base=value.kind===chatDeliveredKind(platform)?legacySource({...value,kind:chatUpdateKind(platform),source_id:id}):fallback;
   const relations=[...base.relations];
   const foreign=record(message.external_reply),foreignChat=external(record(foreign.chat).id),foreignId=external(foreign.message_id);
-  if(foreignChat&&foreignId&&!relations.some(r=>r.kind==='reply_to'&&canonical(r.target)===canonical(messageIdentity(foreignChat,foreignId))))
-    relations.push({kind:'reply_to',target:messageIdentity(foreignChat,foreignId),metadata:{external:true}});
+  if(foreignChat&&foreignId&&!relations.some(r=>r.kind==='reply_to'&&canonical(r.target)===canonical(messageIdentity(foreignChat,foreignId,platform))))
+    relations.push({kind:'reply_to',target:messageIdentity(foreignChat,foreignId,platform),metadata:{external:true}});
   const descriptor:SourceDescriptor={...base,adapter_version:'3',relations,
     metadata:{...base.metadata,audience:telegramMessageAudience(message,chat)},completeness:'full'};
   try{return sourceDescriptor(descriptor);}catch{return fallback;}

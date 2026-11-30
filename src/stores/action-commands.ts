@@ -1,7 +1,7 @@
 import {canonical,digest} from '../archive.js';
 import {conversationScope,ownerChat,telegramAccount} from '../assistant-policy.js';
 import {memberAssistant} from '../spaces.js';
-import {chatShortId,chats,type ChatDirectory} from '../chats.js';
+import {chatShortId,chats,isChatMessage,type ChatApp,type ChatDirectory} from '../chats.js';
 import {telegramLink,telegramUsername} from '../chats-telegram.js';
 import {fillLine,labelName,nameKey,quotedName} from '../chat-labels.js';
 import {allowedAccounts} from '../destinations.js';
@@ -884,12 +884,12 @@ export class ActionCommandRepository {
   }
   async controlReply(source:SourceReference):Promise<string|null> {
     const original=await this.access.archive.verify(source);
-    if(original.kind!=='telegram_update'||original.origin!=='live')return null;
+    if(!isChatMessage(original)||original.origin!=='live')return null;
     const intake=(await this.access.stores.control.query('SELECT transport,state FROM source_intakes WHERE event_id=$1',[source.id])).rows[0];
     if(intake?.transport==='import'||intake?.state==='pending')return null;
     const row=(await this.access.stores.archive.query('SELECT payload FROM events WHERE id=$1',[source.id])).rows[0],payload=JSON.parse(row.payload.toString()),text=payload.message?.text;
     const command=typeof text==='string'?text.trim().match(/^\/(actions|action|approve|deny|permissions|revoke)(?:\s+([a-f0-9]{64}))?$/):null;if(!command)return null;
-    if(!conversationScope(this.access.policy(),payload,original.scope)?.owner)return 'Only the owner can review or approve actions in their private DM.';
+    if(!conversationScope(this.access.policy(),payload,original.scope,original.channel as ChatApp)?.owner)return 'Only the owner can review or approve actions in their private DM.';
     // A forwarded command never runs, even one the owner wrote earlier: a forward carries words from elsewhere (ADR-0250).
     if(forwardOrigin(payload.message))return forwardedCommand;
     const owner={admin:true,scope:null},operation_id='telegram-command:'+source.id;let controlled=false;

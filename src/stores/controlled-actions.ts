@@ -28,6 +28,7 @@ import type {SourceReference} from './archive.js';
 import type {OperationReference} from './operations.js';
 import {closedAs,ownerResolutions,type ControlledAuthority} from './controlled-action-schema.js';
 import {assertActingReader,messageSender,ownerChat,ownerIds} from '../assistant-policy.js';
+import {isChatApp,type ChatApp} from '../chats.js';
 import {members} from '../members.js';
 import {groupToolsLines,ownerPrompts} from '../prompts.js';
 
@@ -158,11 +159,11 @@ export class ControlledActionRepository {
     if(source.store==='archive') {
       const original=await this.access.archive.verify(source),intake=(await this.control.query('SELECT transport,state FROM source_intakes WHERE event_id=$1',[source.id])).rows[0];
       if(original.origin!=='live'||intake?.transport==='import'||intake?.state==='pending')throw new HttpError(403,'external_effect_requires_live_turn');
-      telegram=original.channel==='telegram';
+      telegram=isChatApp(original.channel);
       // Who asked in a group's live turn (step 3); a job's run asks for no one.
       if(telegram&&principal.scope!==null&&!turn.job&&!memberRead) {
         const event=(await this.access.stores.archive.query('SELECT payload FROM events WHERE id=$1',[source.id])).rows[0];
-        asker=event?messageSender(this.access.policy(),JSON.parse(event.payload.toString()),original.scope):null;
+        asker=event?messageSender(this.access.policy(),JSON.parse(event.payload.toString()),original.scope,original.channel as ChatApp):null;
       }
     }
     // A member whose web pages and outside tools are off is refused before anything is recorded or checked for secrets;

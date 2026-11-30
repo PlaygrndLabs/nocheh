@@ -332,7 +332,7 @@ class TelegramService:
         # An ask about a member is answered under its own class, and only in the owner's private chat; its pass sends
         # nothing else, and no other pass sends that class (step 4b).
         if claims.get('member_read') is not None or body.get('send_class') == MEMBER_READ:
-            if claims.get('member_read') is None or body.get('send_class') not in (None, MEMBER_READ) or chat != served.owner_external() or topic is not None:
+            if claims.get('member_read') is None or body.get('send_class') not in (None, MEMBER_READ) or chat != served.owner_external('telegram') or topic is not None:
                 raise ValueError('invalid_reply')
             body = {**body, 'send_class': MEMBER_READ}
         if self.loop is None:
@@ -484,9 +484,9 @@ class TelegramService:
         from telegram import InlineKeyboardButton, InlineKeyboardMarkup
         chat,topic=str(body.get('chat_id','')),str(body.get('topic') or '')
         # The owner's private chat, or a served group and one of its topics, where each is in Telegram now (ADR-0252).
-        known=lambda served:chat==served.owner_external() or served.resolve(chat,topic or None) is not None
+        known=lambda served:chat==served.owner_external('telegram') or served.resolve(chat,topic or None) is not None
         served=await asyncio.to_thread(self.policy.current,None,5.0,known)
-        owner=bool(chat) and chat==served.owner_external()
+        owner=bool(chat) and chat==served.owner_external('telegram')
         group=None if owner else served.group(served.resolve(chat))
         # A press answer, and only that, may also go to a member's own private chat open now: the presser alone sees it, as a
         # short popup under the press, such as on their schedule message's Pause or Delete (members' schedules).
@@ -611,7 +611,7 @@ class TelegramService:
             raise ValueError('invalid_refusal')
         reply=body.get('reply')
         if not isinstance(reply,str) or not reply.strip() or len(reply)>1000:raise ValueError('invalid_refusal')
-        if user==served.owner_user():return {'state':'skipped'}
+        if user==served.owner_user('telegram'):return {'state':'skipped'}
         if not self.connected():return {'state':'not_started','error_code':'telegram_not_connected'}
         # One reply a day: someone who keeps writing can't make the bot keep answering. In a group, one for each kind, in
         # the group whichever topic they write in.
@@ -678,7 +678,7 @@ class TelegramService:
         (check_notice_policy). Every other chat is refused before anything is sent."""
         chat=str(body.get('chat_id') or '')
         # The owner's private chat, where it is in Telegram now (ADR-0252); without one, nothing goes anywhere.
-        owner=(await asyncio.to_thread(self.policy.current)).owner_external()
+        owner=(await asyncio.to_thread(self.policy.current)).owner_external('telegram')
         if not HEX.fullmatch(str(body.get('id',''))) or not owner or not chat:raise ValueError('notice_chat_not_allowed')
         member=chat!=owner
         # A member's chat takes only a task reminder, with no topic, buttons or edit: anything else is refused at once.
@@ -738,7 +738,7 @@ class TelegramService:
             local=served.resolve(chat)
             return local is not None and served.member_private(local) and not served.is_owner(local) and served.kind(local)=='private'
         served=await asyncio.to_thread(self.policy.current,None,60.0,member_private)
-        return member_private(served) and served.owner_external()!=chat
+        return member_private(served) and served.owner_external('telegram')!=chat
 
     def leave(self, body):
         return self.call(self.leave_chat(body))

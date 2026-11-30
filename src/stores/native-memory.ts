@@ -7,7 +7,7 @@ import {inspectRequest} from '../guard.js';
 import {engineErrors,engineId,engineSummary,type EngineWrite,type MemoryEngine} from '../memory/engine.js';
 import {archiveScopes,groupWithTopics,parentSpace,readSetIds,readSetParam,readSetSql,recallCondition,servedGroups,validateSpace} from '../spaces.js';
 import {ownerChat} from '../assistant-policy.js';
-import {chats} from '../chats.js';
+import {chatKindsSql,chats} from '../chats.js';
 import {forwardOrigin,type Forward} from '../forwarded.js';
 import {deliveredKinds} from '../send-classes.js';
 import {ownVoice} from '../source-facts.js';
@@ -804,7 +804,7 @@ export class NativeMemoryRepository {
     // The served chats' originals, under every id each has had (ADR-0252): the owner's private chat and the served groups.
     const owner=this.owner,scopes=archiveScopes([...(owner?[owner]:[]),...servedGroups()]);
     const saved=(await this.contexts.access.stores.archive.query(`SELECT count(*)::int AS count FROM events WHERE origin='live' AND scope=ANY($1::text[])
-      AND kind=ANY('{telegram_update,telegram_delivered_message,browser_input,browser_delivered_message}'::text[])`,[scopes])).rows[0].count as number;
+      AND kind IN (${chatKindsSql(true)},'browser_input','browser_delivered_message')`,[scopes])).rows[0].count as number;
     let failed:number|null=null;
     if(workspace&&this.engine.failedLearning)try{failed=await this.engine.failedLearning(workspace.id);}catch{}
     const {ids:_ids,...relearn}=workspace?await this.scope(workspace.id,audiences):{ids:[],conversations:0,sessions:0,messages:0,interpretations:0};
@@ -1257,7 +1257,7 @@ export class NativeMemoryRepository {
     catch(error){if(!(error instanceof HttpError&&error.code==='source_not_found'&&principal.keyKind==='scheduled'))throw error;}
     const space=principal.space;if(!space)return null;
     const rows=(await this.contexts.access.stores.archive.query(`SELECT id,revision,payload_hash FROM events WHERE scope=ANY($1::text[])
-      AND channel='telegram' AND kind='telegram_update' ORDER BY capture_sequence DESC LIMIT 50`,[archiveScopes([space])])).rows;
+      AND kind IN (${chatKindsSql()}) ORDER BY capture_sequence DESC LIMIT 50`,[archiveScopes([space])])).rows;
     for(const row of rows) {
       const reference:SourceReference={store:'archive',kind:'event',id:row.id,revision:row.revision,input_hash:row.payload_hash};
       // A group's newest message may be in another topic: only one the run's own chat or topic holds.

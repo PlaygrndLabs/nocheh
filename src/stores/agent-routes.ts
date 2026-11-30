@@ -1,5 +1,6 @@
 import type {IncomingMessage,ServerResponse} from 'node:http';
 import {isAgentLogin,type AgentLogin,type Reader} from '../access.js';
+import {ownerAccounts} from '../assistant-policy.js';
 import {servedChats} from '../chats.js';
 import type {Settings} from '../config.js';
 import {HttpError,json,object,readJson} from '../http.js';
@@ -29,8 +30,8 @@ export function agentRoute(method:string|undefined,url:URL):boolean {
  * from the owner's account, and each member's own private chat open now, marked member_private (and member_assistant
  * when their Personal assistant is on). */
 export async function internalChats(s:StorageServices){
-  const owner=s.access.policy().owner_id,directory=await currentChats();
-  return servedChats(directory,owner?{app:'telegram',external:owner}:null,id=>memberPrivate(id,directory),id=>memberAssistant(id,directory));
+  const directory=await currentChats();
+  return servedChats(directory,ownerAccounts(s.access.policy(),directory),id=>memberPrivate(id,directory),id=>memberAssistant(id,directory));
 }
 /** Hermes withholds retired turns from its own native history before each turn. */
 export async function retiredSources(s:StorageServices,req:IncomingMessage){

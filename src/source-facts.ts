@@ -1,4 +1,5 @@
-import {accountIdFor} from './chats.js';
+import {accountIdFor,chatApps,isChatApp,isChatMessage,type ChatApp} from './chats.js';
+import {appIds} from './chat-app-ids.js';
 import {isBotAccount,isTelegramAccount} from './chats-telegram.js';
 import {forwardFacts,type Forward} from './forwarded.js';
 import {sendClassOf,unlearnedSendClasses,type SendClass} from './send-classes.js';
@@ -81,32 +82,37 @@ export const addedOption=(option:Record<string,any>):boolean=>given(option.added
 
 /** A message's sender as othersIn compares it, by equality alone: the person's account Telegram names in `from`, or
  *  null for a post in a chat's name, a bot or an account it cannot tell (`account` given: what sender() read). */
-function senderOf(message:Record<string,any>,account=record(message.sender_chat)?null:sender(record(message.from),null).account):string|null {
+function senderOf(message:Record<string,any>,account=record(message.sender_chat)||record(message.from)?.is_bot===true?null:anyAccount(record(message.from)?.id)):string|null {
   return account===null?null:String(record(message.from)?.id);
 }
-/** A Telegram sender: the owner's account, another person's, or a bot's. */
-function sender(user:Record<string,any>|null,owner:string|null):Pick<SourceFacts,'author'|'account'|'name'> {
+/** A person's id in some chat app, as it was written (apps' ids never look alike), or null. */
+const anyAccount=(id:unknown):string|null=>{
+  const value=typeof id==='number'||typeof id==='string'?String(id):'';
+  return chatApps.some(app=>appIds[app].isAccount(value))?value:null;
+};
+/** A chat app sender: the owner's account, another person's, or a bot's. `owner` is the owner's id in `app`. */
+function sender(user:Record<string,any>|null,owner:string|null,app:ChatApp='telegram'):Pick<SourceFacts,'author'|'account'|'name'> {
   if(!user)return {author:'unknown',account:null,name:null};
   const account=typeof user.id==='number'||typeof user.id==='string'?String(user.id):'';
   const name=[text(user.first_name),text(user.last_name)].filter(Boolean).join(' ')||null;
   if(user.is_bot===true)return {author:'bot',account:null,name};
-  if(!isTelegramAccount(account))return {author:'unknown',account:null,name};
-  return {author:owner!==null&&account===owner?'owner':'person',account:accountIdFor('telegram',account),name};
+  if(!appIds[app].isAccount(account))return {author:'unknown',account:null,name};
+  return {author:owner!==null&&account===owner?'owner':'person',account:accountIdFor(app,account),name};
 }
 
 /** A live Telegram update: a message, an edit, a reaction, or something else. `ownChat`: it is in the owner's own private
  *  chat with Nocheh. */
-function telegram(payload:unknown,owner:string|null,ownChat:boolean):SourceFacts {
+function telegram(payload:unknown,owner:string|null,ownChat:boolean,app:ChatApp='telegram'):SourceFacts {
   const update=record(payload);if(!update)return none;
   const reaction=record(update.message_reaction);
   // A reaction made in a chat's own name (actor_chat) is never the owner's, as a post in a chat's name is not.
-  if(reaction)return {...none,act:'reaction',...(record(reaction.actor_chat)?{author:'anonymous'}:sender(record(reaction.user),owner))};
+  if(reaction)return {...none,act:'reaction',...(record(reaction.actor_chat)?{author:'anonymous'}:sender(record(reaction.user),owner,app))};
   if(update.message_reaction_count!==undefined)return {...none,act:'reaction'};
   const channel=record(update.channel_post??update.edited_channel_post),message=record(update.message??update.edited_message)??channel;
   if(!message)return none;
   const act=update.edited_message!==undefined||update.edited_channel_post!==undefined?'edit':'message';
   // An anonymous admin and a post in a channel's or group's name (sender_chat) are never the owner (ADR-0251).
-  const who=channel||record(message.sender_chat)?{author:'anonymous' as const,account:null,name:text(record(message.sender_chat)?.title)}:sender(record(message.from),owner);
+  const who=channel||record(message.sender_chat)?{author:'anonymous' as const,account:null,name:text(record(message.sender_chat)?.title)}:sender(record(message.from),owner,app);
   const raw=senderOf(message,who.account);
   // Only a new message that is not a forward shows its checklist for the first time; a forward, even of the sender's own,
   // shows one that may have been shared since.
@@ -370,15 +376,17 @@ function browser(kind:string,payload:unknown):SourceFacts {
   return none;
 }
 
-/** The facts of one archived event. `owner` is the owner's Telegram account (policy.owner_id). */
-export function sourceFacts(input:FactsInput,owner:string|null):SourceFacts {
+/** The facts of one archived event. `owner` is the owner's account in each app (ownerIn), or the owner's Telegram
+ *  account (policy.owner_id) alone. */
+export function sourceFacts(input:FactsInput,owner:string|null|((app:ChatApp)=>string|null)):SourceFacts {
   let facts:SourceFacts=none;
-  if(input.channel==='telegram'&&input.kind==='telegram_update')facts=telegram(input.payload,owner,input.owner_chat===true);
-  else if(input.channel==='telegram'&&input.kind==='telegram_delivered_message') {
+  const app=isChatApp(input.channel)?input.channel:null,ownerOf=(of:ChatApp)=>typeof owner==='function'?owner(of):of==='telegram'?owner:null;
+  if(app&&isChatMessage(input))facts=telegram(input.payload,ownerOf(app),input.owner_chat===true,app);
+  else if(app&&isChatMessage(input,true)) {
     const body=record(input.payload);
     facts={...none,author:'nocheh',act:'delivered',send_class:sendClassOf(body?.send_class),answers:fullId(body?.answers)};
   }
-  else if(input.channel==='telegram'&&input.kind.startsWith('telegram_desktop_'))facts=desktop(input.kind,input.payload,input.authors,owner);
+  else if(input.channel==='telegram'&&input.kind.startsWith('telegram_desktop_'))facts=desktop(input.kind,input.payload,input.authors,ownerOf('telegram'));
   else if(input.channel==='browser')facts=browser(input.kind,input.payload);
   if(facts.author==='nocheh'||facts.act==='reaction'||facts.act==='other')return facts;
   // What its files say: a transcript of the sender's own voice, of an audio file, or text read from a file or an image.

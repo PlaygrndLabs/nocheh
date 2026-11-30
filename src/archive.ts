@@ -2,7 +2,9 @@ import { createHash } from 'node:crypto';
 import type pg from 'pg';
 import { HttpError, object, string } from './http.js';
 import { eventSpace } from './spaces.js';
-import {requestWorkflow} from './workflows/store.js';
+import {chatFamily,requestWorkflow} from './workflows/store.js';
+import {chatUpdateSql,isChatMessage} from './chats.js';
+import {isDoorApp} from './chat-wire.js';
 import {projectSource, sourceDescriptor, sourceLabel, type SourceDescriptor} from './source-model.js';
 
 export const digest = (value: string | Uint8Array): string => createHash('sha256').update(value).digest('hex');
@@ -80,7 +82,7 @@ export interface Envelope {
 }
 function validateEnvelopeSource(value:{channel?:unknown;source?:unknown;source_id?:unknown}):void {
   const channel=value.channel===undefined?'telegram':sourceLabel(value.channel);
-  if(!['telegram','browser','scheduler'].includes(channel)&&value.source===undefined)throw new HttpError(400,'source_descriptor_required');
+  if(!isDoorApp(channel)&&!['browser','scheduler'].includes(channel)&&value.source===undefined)throw new HttpError(400,'source_descriptor_required');
   if(value.source!==undefined)sourceDescriptor(value.source,channel,String(value.source_id));
 }
 export function envelope(value: unknown): Envelope {
@@ -89,7 +91,7 @@ export function envelope(value: unknown): Envelope {
   validateEnvelopeSource(v);
   if (v.version !== 1 || !['live','import','generated'].includes(String(v.origin))) throw new HttpError(400, 'invalid_envelope');
   for (const key of ['key','kind','scope','source_id','revision']) if (!string(v[key],1024)) throw new HttpError(400,'empty_identity');
-  if (!string(v.bot_id,1024) && (v.channel === undefined || v.channel === 'telegram')) throw new HttpError(400,'empty_identity');
+  if (!string(v.bot_id,1024) && (v.channel === undefined || isDoorApp(v.channel))) throw new HttpError(400,'empty_identity');
   if (v.text !== null) string(v.text, 2000000);
   if (v.occurred_at !== null) string(v.occurred_at, 100);
   object(v.payload);
@@ -150,15 +152,16 @@ export async function ingest(pool: pg.Pool, value: Envelope, dispatch=true): Pro
       if(value.source)await client.query('UPDATE events SET source_descriptor=$2 WHERE id=$1',[id,Buffer.from(canonical(value.source))]);
       await projectSource(client,id,value);
       await client.query('INSERT INTO event_spaces(event_id,space_id) VALUES($1,$2)',[id,eventSpace(value.scope,value.payload,value.channel)]);
-      for (const ref of value.channel === undefined || value.channel === 'telegram' ? attachmentRefs(value.payload) : []) {
+      // Every front door writes the one chat message shape, files included (chatUpdateKind).
+      for (const ref of value.channel === undefined || isDoorApp(value.channel) ? attachmentRefs(value.payload) : []) {
         await client.query('INSERT INTO artifacts(id,event_id,kind,source_ref,metadata) VALUES($1,$2,$3,$4,$5)',
           [digest(`${id}:${ref.ref}`),id,ref.kind,ref.ref,JSON.stringify(ref.metadata)]);
       }
-      await client.query('INSERT INTO dispatches(event_id,state) VALUES($1,$2)',
-        [id, dispatch && (value.channel === undefined || value.channel === 'telegram') && value.origin === 'live' && value.kind === 'telegram_update' ? 'pending' : 'suppressed']);
+      // A live message any chat app received may get a reply. Replies of every app run in the chat workflow family.
+      const replies=dispatch&&value.origin==='live'&&isChatMessage(value);
+      await client.query('INSERT INTO dispatches(event_id,state) VALUES($1,$2)',[id, replies ? 'pending' : 'suppressed']);
       await requestWorkflow(client,'preparation',id);
-      if(dispatch && (value.channel===undefined||value.channel==='telegram')&&value.origin==='live'&&value.kind==='telegram_update')
-        await requestWorkflow(client,'telegram',id);
+      if(replies)await requestWorkflow(client,chatFamily,id);
     }
     await client.query('COMMIT'); return {id, duplicate: !added.rowCount};
   } catch(error) { await client.query('ROLLBACK'); throw error; } finally { client.release(); }
@@ -181,11 +184,11 @@ export async function archiveStatus(pool:pg.Pool) {
     (SELECT count(*)::integer FROM guard_sources g WHERE g.event_id=e.id AND g.state<>'ready') AS guard_waiting,
     (SELECT g.error_code FROM guard_sources g WHERE g.event_id=e.id AND g.error_code IS NOT NULL ORDER BY g.created_at DESC LIMIT 1) AS guard_error,
     (SELECT t.error_code FROM transcription_jobs t JOIN artifacts a ON a.id=t.artifact_id WHERE a.event_id=e.id AND t.error_code IS NOT NULL LIMIT 1) AS transcription_error
-    FROM events e JOIN dispatches d ON d.event_id=e.id WHERE e.origin='live' AND e.kind='telegram_update'
+    FROM events e JOIN dispatches d ON d.event_id=e.id WHERE e.origin='live' AND ${chatUpdateSql('e')}
     ORDER BY e.received_at DESC,e.id DESC LIMIT 50`);
   const preparation=await pool.query('SELECT state,count(*)::integer AS count FROM guard_sources GROUP BY state');
   const telegram=await pool.query(`SELECT d.state,count(*)::integer AS count FROM dispatches d JOIN events e ON e.id=d.event_id
-    WHERE e.origin='live' AND e.kind='telegram_update' GROUP BY d.state`);
+    WHERE e.origin='live' AND ${chatUpdateSql('e')} GROUP BY d.state`);
   return {events:Number(events.rows[0]?.count),artifacts:artifacts.rows,dispatches:dispatches.rows,transcriptions:transcriptions.rows,actions:actions.rows,dispatch_failures:dispatchFailures.rows,spool_failures:failures.rows,managed_runs:managedRuns,
     workflows:workflows.rows,preparation:preparation.rows,telegram:telegram.rows};
 }

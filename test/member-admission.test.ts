@@ -21,39 +21,39 @@ const dm=(chat:string,user:string,extra:Record<string,unknown>={})=>({update_id:
 test('a member is admitted in their own private chat while active with private chat on, whatever their group talk; nobody else is',()=>{
   const restore=installMembersForTest(fixtureMemberDirectory());
   try {
-    assert.deepEqual(conversationScope(policy,dm(MEMBER_GP,MEMBER_GP),MEMBER_GP),{owner:false,chat_id:MEMBER_GP_CHAT,user_id:MEMBER_GP,member:MEMBER_GP_ID});
-    assert.deepEqual(conversationScope(policy,dm(MEMBER_NG,MEMBER_NG),MEMBER_NG),{owner:false,chat_id:MEMBER_NG_CHAT,user_id:MEMBER_NG,member:MEMBER_NG_ID});
+    assert.deepEqual(conversationScope(policy,dm(MEMBER_GP,MEMBER_GP),MEMBER_GP,'telegram'),{owner:false,chat_id:MEMBER_GP_CHAT,user_id:MEMBER_GP,member:MEMBER_GP_ID});
+    assert.deepEqual(conversationScope(policy,dm(MEMBER_NG,MEMBER_NG),MEMBER_NG,'telegram'),{owner:false,chat_id:MEMBER_NG_CHAT,user_id:MEMBER_NG,member:MEMBER_NG_ID});
     assert.equal(memberPrivate(MEMBER_GP_CHAT),true);assert.equal(memberPrivate(MEMBER_NG_CHAT),true);
     // Private chat off, a stranger, and someone else's chat: the fixed reply's path (null).
     for(const [why,chat,user] of [['private chat off (old-shaped)',MEMBER_GP_OFF,MEMBER_GP_OFF],['private chat off (digest)',MEMBER_NG_OFF,MEMBER_NG_OFF],
       ['a stranger',BOB,BOB],['a member writing as someone else\'s chat',MEMBER_GP,MEMBER_NG],['a chat with no row','9876','9876']] as const)
-      assert.equal(conversationScope(policy,dm(chat,user),chat),null,why);
+      assert.equal(conversationScope(policy,dm(chat,user),chat,'telegram'),null,why);
     assert.equal(memberPrivate(MEMBER_GP_OFF_CHAT),false);assert.equal(memberPrivate(MEMBER_NG_OFF_CHAT),false);assert.equal(memberPrivate(BOB_CHAT),false);
     // A bot, edits and a chat that is not where the update says it is are never admitted.
-    assert.equal(conversationScope(policy,{update_id:1,message:{...dm(MEMBER_GP,MEMBER_GP).message,from:{id:Number(MEMBER_GP),is_bot:true}}},MEMBER_GP),null);
-    assert.equal(conversationScope(policy,{update_id:1,edited_message:dm(MEMBER_GP,MEMBER_GP).message},MEMBER_GP),null);
-    assert.throws(()=>conversationScope(policy,dm(MEMBER_GP,MEMBER_GP),MEMBER_NG),{code:'source_scope_mismatch'});
+    assert.equal(conversationScope(policy,{update_id:1,message:{...dm(MEMBER_GP,MEMBER_GP).message,from:{id:Number(MEMBER_GP),is_bot:true}}},MEMBER_GP,'telegram'),null);
+    assert.equal(conversationScope(policy,{update_id:1,edited_message:dm(MEMBER_GP,MEMBER_GP).message},MEMBER_GP,'telegram'),null);
+    assert.throws(()=>conversationScope(policy,dm(MEMBER_GP,MEMBER_GP),MEMBER_NG,'telegram'),{code:'source_scope_mismatch'});
     // The owner's own chat stays the owner's, and the owner is never a member.
-    assert.equal(conversationScope(policy,dm(OWNER,OWNER),OWNER)?.owner,true);
-    assert.equal(conversationScope(policy,dm(OWNER,OWNER),OWNER)?.member,undefined);
+    assert.equal(conversationScope(policy,dm(OWNER,OWNER),OWNER,'telegram')?.owner,true);
+    assert.equal(conversationScope(policy,dm(OWNER,OWNER),OWNER,'telegram')?.member,undefined);
     // Nocheh off answers nobody.
-    assert.equal(conversationScope({...policy,enabled:false},dm(MEMBER_GP,MEMBER_GP),MEMBER_GP),null);
+    assert.equal(conversationScope({...policy,enabled:false},dm(MEMBER_GP,MEMBER_GP),MEMBER_GP,'telegram'),null);
   }finally{restore();}
   for(const [why,changes] of [['paused',{state:'paused' as const}],['private chat off',{private_chat:false}]] as const) {
     const off=installMembersForTest(fixtureMemberDirectory({[MEMBER_GP_ID]:changes}));
-    try{assert.equal(conversationScope(policy,dm(MEMBER_GP,MEMBER_GP),MEMBER_GP),null,why);}finally{off();}
+    try{assert.equal(conversationScope(policy,dm(MEMBER_GP,MEMBER_GP),MEMBER_GP,'telegram'),null,why);}finally{off();}
   }
   // Removed: no members row any more.
   const fixture=fixtureMembers();
   const removed=installMembersForTest(memberDirectory({...fixture,members:fixture.members.filter(row=>row.id!==MEMBER_NG_ID),
     accounts:fixture.accounts.filter(row=>row.member_id!==MEMBER_NG_ID),chats:fixture.chats.filter(row=>row.member_id!==MEMBER_NG_ID)}));
-  try{assert.equal(conversationScope(policy,dm(MEMBER_NG,MEMBER_NG),MEMBER_NG),null,'removed');}finally{removed();}
+  try{assert.equal(conversationScope(policy,dm(MEMBER_NG,MEMBER_NG),MEMBER_NG,'telegram'),null,'removed');}finally{removed();}
   // Group talk off and every group switched off still leave the private chat open (design: group talk does not count).
   const quiet=installMembersForTest(memberDirectory({...fixtureMembers({[MEMBER_NG_ID]:{group_talk:false}}),
     chats:[{member_id:MEMBER_NG_ID,chat_id:NG1,enabled:false},{member_id:MEMBER_NG_ID,chat_id:NG2,enabled:false}]}));
   try {
-    assert.equal(conversationScope(policy,dm(MEMBER_NG,MEMBER_NG),MEMBER_NG)?.member,MEMBER_NG_ID);
-    assert.equal(conversationScope(policy,{update_id:1,message:{message_id:8,chat:{id:Number(NG1_TG),type:'supergroup'},from:{id:Number(MEMBER_NG),is_bot:false},text:'hi'}},NG1_TG),
+    assert.equal(conversationScope(policy,dm(MEMBER_NG,MEMBER_NG),MEMBER_NG,'telegram')?.member,MEMBER_NG_ID);
+    assert.equal(conversationScope(policy,{update_id:1,message:{message_id:8,chat:{id:Number(NG1_TG),type:'supergroup'},from:{id:Number(MEMBER_NG),is_bot:false},text:'hi'}},NG1_TG,'telegram'),
       null,'but not in their groups');
   }finally{quiet();}
 });
@@ -71,7 +71,7 @@ test('a bound reader, and any turn in a private chat that is not the owner\'s, m
 test('the served list marks each open member private chat, never as served, and only when the member directory is asked',()=>{
   const restore=installMembersForTest(fixtureMemberDirectory());
   try {
-    const directory=fixtureDirectory(served),owner={app:'telegram' as const,external:OWNER};
+    const directory=fixtureDirectory(served),owner=[{app:'telegram' as const,external:OWNER}];
     const marked=(list:ReturnType<typeof servedChats>)=>list.chats.filter(chat=>chat.member_private).map(chat=>chat.id).sort();
     const list=servedChats(directory,owner,id=>memberPrivate(id,directory));
     assert.deepEqual(marked(list),[MEMBER_GP_CHAT,MEMBER_NG_CHAT].sort());

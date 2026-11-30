@@ -1,10 +1,10 @@
 import {createHash} from 'node:crypto';
 import {HttpError} from './http.js';
 import {legacyChatSource} from './chats-telegram.js';
-import {chatApps,chatIdStates,chatKinds,chatStates,type AppBinding,type ChatApp,type ChatAppLabel,type ChatIdState,type ChatKind,
+import {chatApps,chatDeliveredKind,chatDeliveredKinds,chatUpdateKinds,isChatKind,chatIdStates,chatKinds,chatStates,chatUpdateKind,isChatApp,isChatMessage,type AppBinding,type ChatApp,type ChatAppLabel,type ChatIdState,type ChatKind,
   type ChatState,type ConversationChatFields,type ServedChats} from './chat-wire.js';
 
-export {chatApps,chatIdStates,chatKinds,chatStates};
+export {chatApps,chatDeliveredKind,chatDeliveredKinds,chatUpdateKinds,isChatKind,chatIdStates,chatKinds,chatStates,chatUpdateKind,isChatApp,isChatMessage};
 export type {AppBinding,ChatApp,ChatAppLabel,ChatIdState,ChatKind,ChatState,ConversationChatFields,ServedChats};
 
 /*
@@ -23,7 +23,7 @@ const sha256=(value:string)=>createHash('sha256').update(value).digest('hex');
  * digest(canonical([...])) without this module importing the archive. */
 const canonicalList=(values:readonly string[])=>`[${values.map(value=>JSON.stringify(value)).join(',')}]`;
 const externalPattern=/^[A-Za-z0-9._:-]{1,128}$/,topicPattern=/^[A-Za-z0-9._-]{1,64}$/,digestPattern=/^[a-f0-9]{64}$/;
-const isApp=(value:unknown):value is ChatApp=>typeof value==='string'&&(chatApps as readonly string[]).includes(value);
+const isApp=isChatApp;
 
 /** A topic's key in its app: a Telegram forum topic's thread id as text ('7'). A number must be a positive integer. */
 export function topicKey(value:unknown):string {
@@ -33,7 +33,7 @@ export function topicKey(value:unknown):string {
 }
 /**
  * The id of a chat first seen after step 2b: digest(canonical(['chat', app, ...external, 'topic', key])). It holds no
- * bot, so replacing the bot keeps every chat. Telegram names a chat by one id; Slack by [team, channel]. A chat keeps
+ * bot, so replacing the bot keeps every chat. Telegram and WhatsApp name a chat by one id; Slack by [team, channel]. A chat keeps
  * the id made from the first app id it was seen under; a later id (a Telegram upgrade) is another chat_ids row. Only a
  * Telegram forum topic is a topic: a Slack thread is never a chat of its own, so a Slack id takes no topic.
  */
@@ -64,6 +64,14 @@ export const chatShortId=(id:string):string=>sha256(canonicalList(['chat-label-v
 const chatIdSource=`[a-f0-9]{64}|${legacyChatSource}`;
 export const chatIdPattern=new RegExp(`^(?:${chatIdSource})$`);
 export const isChatId=(value:unknown):value is string=>typeof value==='string'&&chatIdPattern.test(value);
+const sqlAlias=(alias:string)=>{if(!/^[A-Za-z_][A-Za-z0-9_]*$/.test(alias))throw Error('invalid_sql_alias');return alias;};
+/** SQL test that the events row `alias` is a message a chat app received (isChatMessage); with `delivered`, one Nocheh
+ * sent there too. */
+export const chatUpdateSql=(alias:string,delivered=false)=>{const a=sqlAlias(alias),apps=chatApps.map(app=>`'${app}'`).join(',');
+  return `(${a}.channel IN (${apps}) AND ${a}.kind IN (${a}.channel||'_update'${delivered?`,${a}.channel||'_delivered_message'`:''}))`;};
+/** The chat message kinds as an SQL list for `kind IN (...)`: every app's received kind, and with `delivered` its
+ * delivered kind too. The values are this file's own constants, never input. */
+export const chatKindsSql=(delivered=false)=>[...chatUpdateKinds,...delivered?chatDeliveredKinds:[]].map(kind=>`'${kind}'`).join(',');
 const sqlColumn=(column:string)=>{if(!/^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?$/.test(column))throw Error('invalid_sql_column');return column;};
 /** SQL CHECK that `column` holds a Nocheh chat id, exactly as isChatId decides it. */
 export const chatIdSql=(column:string)=>`${sqlColumn(column)} ~ '^(?:${chatIdSource})$'`;
@@ -72,6 +80,7 @@ export const chatIdListSql=(column:string)=>`array_to_string(${sqlColumn(column)
 
 /** One chat as the directory holds it. */
 export interface Chat {
+  /** app is the chat's home app: where it was first seen, and where Nocheh starts messages to it. */
   readonly id:string;readonly app:ChatApp;readonly kind:ChatKind;
   /** A topic's chat; null for a private chat or a group. */
   readonly parent_id:string|null;
@@ -85,7 +94,8 @@ export interface Chat {
   readonly app_type:string|null;
   /** The owner's private chat, or one of its topics. */
   readonly owner:boolean;
-  /** The chat's app ids, current first, then old ones. A topic has none of its own: see appIds(). */
+  /** The chat's app ids, current first, then old ones, its home app's first in each. Only a private chat has ids in
+   * another app (its doors there). A topic has none of its own: see appIds(). */
   readonly app_ids:readonly ChatAppLabel[];
 }
 /** Where a chat lives in its app: the current app id of the chat (a topic's parent's), the topic key, and older ids. */
@@ -96,7 +106,8 @@ export interface ChatRow {
   id:string;app:ChatApp;kind:ChatKind;parent_id:string|null;topic_key:string|null;state:ChatState;
   title?:string|null;is_forum?:boolean|null;account_id?:string|null;app_type?:string|null;
 }
-/** A chat_ids row, its connection resolved to its app. Groups and private chats have them; topics do not. */
+/** A chat_ids row, its connection resolved to its app. Groups and private chats have them; topics do not. A row of
+ * another app than its chat's names a private chat's door there. */
 export interface ChatIdRow {app:ChatApp;external_id:string;chat_id:string;state:ChatIdState}
 /** Everything a directory is built from. owner_chat is policy.owner_chat; epoch and revision are what it was loaded at
  * (the guard epoch and chat_directory_state.revision), 0 for fixtures. */
@@ -132,9 +143,13 @@ export interface ChatDirectory {
   isOwner(id:string|null|undefined):boolean;
   /** The chat, or a topic's parent, is active. */
   served(id:string|null|undefined):boolean;
-  /** Where to send to a chat in its app, for sends and the turn pass's app binding; null for an unknown id or a chat
-   * with no current app id. */
-  appIds(id:string|null|undefined):ChatAddress|null;
+  /** Where to send to a chat, for sends and the turn pass's app binding: through its home app (the app it was first
+   * seen in), or through `app` when given. A person's private chat can have a door in each app the person was linked
+   * in (one Nocheh chat, so one profile and one daily session); a group or topic only in its own. null for an unknown
+   * id or a chat with no current id in that app. */
+  appIds(id:string|null|undefined,app?:ChatApp):ChatAddress|null;
+  /** The apps a chat has a current id in, its home app first. */
+  doors(id:string|null|undefined):readonly ChatApp[];
   /** The chat an app names (by its current or an old id), or that chat's topic; null when no row names it. */
   resolve(app:ChatApp,external:string,topic?:string|number|null):string|null;
   /** The known chats among `ids`, each with its topics: an SQL id list for `column = ANY($n::text[])`. Unknown ids
@@ -167,11 +182,13 @@ class SnapshotDirectory implements ChatDirectory {
     const labels=new Map<string,ChatAppLabel[]>();
     for(const row of snapshot.ids) {
       const chat=rows.get(row.chat_id);
-      if(!chat||chat.kind==='topic'||chat.app!==row.app||!externalPattern.test(row.external_id)||!(chatIdStates as readonly string[]).includes(row.state))throw invalid('chat_ids_row');
+      // A private chat may also have a door in another app (the same person there); a group lives in one app.
+      if(!chat||chat.kind==='topic'||!isApp(row.app)||chat.app!==row.app&&chat.kind!=='private'||!externalPattern.test(row.external_id)||
+        !(chatIdStates as readonly string[]).includes(row.state))throw invalid('chat_ids_row');
       const at=key(row.app,row.external_id);if(this.byApp.has(at))throw invalid('chat_ids_duplicate');
       this.byApp.set(at,row.chat_id);
       const list=labels.get(row.chat_id)??[];
-      if(row.state==='current'&&list.some(label=>label.state==='current'))throw invalid('chat_ids_current');
+      if(row.state==='current'&&list.some(label=>label.state==='current'&&label.app===row.app))throw invalid('chat_ids_current');
       list.push({app:row.app,external:row.external_id,state:row.state});labels.set(row.chat_id,list);
     }
     const ownerRow=snapshot.owner_chat===null?undefined:rows.get(snapshot.owner_chat);
@@ -185,8 +202,9 @@ class SnapshotDirectory implements ChatDirectory {
     }
     for(const list of this.topics.values())list.sort();
     for(const row of rows.values()) {
-      const own=labels.get(row.id)??[];
-      const app_ids=Object.freeze([...own.filter(label=>label.state==='current'),...own.filter(label=>label.state==='old').sort((a,b)=>a.external<b.external?-1:1)]
+      const own=labels.get(row.id)??[],order=(a:ChatAppLabel,b:ChatAppLabel)=>(a.app===row.app?0:1)-(b.app===row.app?0:1)||(a.app<b.app?-1:a.app>b.app?1:0)||
+        (a.external<b.external?-1:1);
+      const app_ids=Object.freeze([...own.filter(label=>label.state==='current').sort(order),...own.filter(label=>label.state==='old').sort(order)]
         .map(label=>Object.freeze(label)));
       this.chats.set(row.id,Object.freeze({id:row.id,app:row.app,kind:row.kind,parent_id:row.parent_id,topic_key:row.topic_key,state:row.state,
         title:row.title??null,is_forum:row.is_forum===true,account_id:row.account_id??null,app_type:row.app_type??null,
@@ -226,12 +244,20 @@ class SnapshotDirectory implements ChatDirectory {
     const chat=this.get(id);if(!chat)return false;
     return (chat.kind==='topic'?this.chats.get(chat.parent_id!)!:chat).state==='active';
   }
-  appIds(id:string|null|undefined):ChatAddress|null {
+  appIds(id:string|null|undefined,app?:ChatApp):ChatAddress|null {
     const chat=this.get(id);if(!chat)return null;
-    const base=chat.kind==='topic'?this.chats.get(chat.parent_id!)!:chat,current=base.app_ids.find(label=>label.state==='current');
+    const base=chat.kind==='topic'?this.chats.get(chat.parent_id!)!:chat,door=app??base.app;
+    // A topic lives in its chat's home app only.
+    if(chat.kind==='topic'&&door!==base.app)return null;
+    const current=base.app_ids.find(label=>label.state==='current'&&label.app===door);
     if(!current)return null;
-    return Object.freeze({app:base.app,chat:current.external,topic:chat.kind==='topic'?chat.topic_key:null,
-      old:Object.freeze(base.app_ids.filter(label=>label.state==='old').map(label=>label.external))});
+    return Object.freeze({app:door,chat:current.external,topic:chat.kind==='topic'?chat.topic_key:null,
+      old:Object.freeze(base.app_ids.filter(label=>label.state==='old'&&label.app===door).map(label=>label.external))});
+  }
+  doors(id:string|null|undefined):readonly ChatApp[] {
+    const chat=this.get(id);if(!chat)return [];
+    if(chat.kind==='topic')return this.appIds(id)?[chat.app]:[];
+    return [...new Set(chat.app_ids.filter(label=>label.state==='current').map(label=>label.app))];
   }
   resolve(app:ChatApp,external:string,topic?:string|number|null){
     if(!isApp(app)||typeof external!=='string')return null;
@@ -308,14 +334,14 @@ export function conversationFields(directory:ChatDirectory,id:string):Conversati
  * each member's own private chat that is open now is listed too, marked member_private, never as served (step 4); with
  * `memberAssistant` too, one whose member has Personal assistant on is marked member_assistant as well.
  */
-export function servedChats(directory:ChatDirectory,ownerAccount:{app:ChatApp;external:string}|null,memberPrivate?:(id:string)=>boolean,
+export function servedChats(directory:ChatDirectory,ownerAccounts:readonly {app:ChatApp;external:string}[],memberPrivate?:(id:string)=>boolean,
   memberAssistant?:(id:string)=>boolean):ServedChats {
   const owner=directory.ownerChat();
   const member=(chat:Chat)=>!!memberPrivate&&chat.kind==='private'&&!chat.owner&&!directory.served(chat.id)&&memberPrivate(chat.id);
   const assistant=(chat:Chat)=>member(chat)&&!!memberAssistant&&memberAssistant(chat.id);
-  return {epoch:directory.epoch,owner_chat:owner,owner_account:ownerAccount?{app:ownerAccount.app,external:ownerAccount.external}:null,
+  return {epoch:directory.epoch,owner_chat:owner,owner_accounts:ownerAccounts.map(account=>({app:account.app,external:account.external})),
     chats:directory.all().filter(chat=>directory.served(chat.id)||chat.id===owner||chat.parent_id!==null&&chat.parent_id===owner||member(chat))
       .map(chat=>({id:chat.id,app:chat.app,kind:chat.kind,parent_id:chat.parent_id,topic_key:chat.topic_key,state:chat.state,
-        app_ids:chat.app_ids.map(label=>({external:label.external,state:label.state})),...(member(chat)?{member_private:true as const}:{}),
+        app_ids:chat.app_ids.map(label=>({app:label.app,external:label.external,state:label.state})),...(member(chat)?{member_private:true as const}:{}),
         ...(assistant(chat)?{member_assistant:true as const}:{})}))};
 }

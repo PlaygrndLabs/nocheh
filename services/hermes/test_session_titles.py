@@ -70,12 +70,12 @@ class SessionTitleTests(unittest.TestCase):
 
     def test_hermes_leaves_a_telegram_session_for_its_chat_name(self):
         from agent import turn_context
-        from .assistant_turn import untitled_telegram
+        from .assistant_turn import untitled_chat_apps
         from .native_store import writer
         original=turn_context._UNTITLED_PLATFORMS
         self.addCleanup(setattr,turn_context,'_UNTITLED_PLATFORMS',original)
-        untitled_telegram();untitled_telegram()
-        self.assertEqual(turn_context._UNTITLED_PLATFORMS,original|{'telegram'},'browser and job sessions keep Hermes titles')
+        untitled_chat_apps();untitled_chat_apps()
+        self.assertEqual(turn_context._UNTITLED_PLATFORMS,original|{'telegram','whatsapp','slack'},'browser and job sessions keep Hermes titles')
         self.session('nocheh-turn')
         with writer(self.profile) as db:
             agent=type('Agent',(),{'_session_db':db,'persistence':db,'session_id':'nocheh-turn','platform':'telegram','_session_db_created':True})()

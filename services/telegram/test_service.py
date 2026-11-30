@@ -594,7 +594,7 @@ class ServiceTests(unittest.TestCase):
             def __enter__(self): return self
             def __exit__(self, *_): return False
             def read(self, _size):
-                return json.dumps({'epoch': self.served.epoch, 'owner_chat': self.served.owner_chat, 'owner_account': self.served.owner_account,
+                return json.dumps({'epoch': self.served.epoch, 'owner_chat': self.served.owner_chat, 'owner_accounts': [{'app': app, 'external': external} for app, external in self.served.owner_accounts.items()],
                                    'chats': list(self.served.chats.values())}).encode()
         def opener(request, timeout):
             reads.append(request.full_url)
@@ -680,20 +680,20 @@ class PolicyTests(unittest.TestCase):
         def opener(request, timeout):
             reads.append(request.full_url)
             if len(reads) == 3: raise OSError('down')
-            return Response({'epoch': len(reads), 'owner_chat': OWNER, 'owner_account': {'app': 'telegram', 'external': OWNER},
+            return Response({'epoch': len(reads), 'owner_chat': OWNER, 'owner_accounts': [{'app': 'telegram', 'external': OWNER}],
                              'chats': [{'id': OWNER, 'app': 'telegram', 'kind': 'private', 'parent_id': None, 'topic_key': None, 'state': 'active',
                                         'app_ids': [{'external': OWNER, 'state': 'current'}]}]})
         listed = ServedList('http://app.test', SECRET, opener=opener, clock=lambda: now[0])
-        self.assertEqual(listed.get().owner_external(), OWNER)
+        self.assertEqual(listed.get().owner_external('telegram'), OWNER)
         self.assertEqual(reads, ['http://app.test/internal/chats'])
         self.assertEqual(listed.get(epoch=1).epoch, 1, 'the same epoch reads nothing again')
         now[0] = 1.5
         self.assertEqual(listed.get(epoch=2).epoch, 2, 'a newer epoch reads the list again')
         now[0] = 9.0
-        self.assertIsNone(listed.get().owner_external(), 'a failed read serves nothing')
+        self.assertIsNone(listed.get().owner_external('telegram'), 'a failed read serves nothing')
         now[0] = 9.5
         self.assertEqual(len(reads), 3, 'a failed read is tried again at most once a second')
-        self.assertIsNone(listed.get().owner_external())
+        self.assertIsNone(listed.get().owner_external('telegram'))
         now[0] = 10.5
         self.assertEqual(listed.get().epoch, 4)
         for bad in ({'chats': [{'id': 'x'}]}, {'epoch': -1}, {'chats': [{'id': 't', 'app': 'telegram', 'kind': 'topic', 'parent_id': 'missing', 'topic_key': '1',

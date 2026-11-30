@@ -18,6 +18,7 @@ import {outsideReads,type OutsideRead} from './turn-reads.js';
 import {activeAgent} from '../agent/agents.js';
 import {accountPeopleNames} from './entities.js';
 import {memberReads} from './member-reads.js';
+import {isChatMessage} from '../chat-wire.js';
 
 export const scheduleStorageSchema=`
 CREATE TABLE IF NOT EXISTS schedule_versions (
@@ -473,7 +474,7 @@ export async function scheduleTurn(s:ScheduleTurnServices,principal:Reader):Prom
     limits={limit:Number(row.limit),count:await chatSchedules(s.stores.control,chat)};zone=row.time_zone;
   }
   const {source}=member?await s.knowledge.liveGroupTurn(principal):await s.knowledge.ownerTurn(principal);
-  if(source.channel!=='telegram'||source.kind!=='telegram_update'||source.origin!=='live')return refused;
+  if(!isChatMessage(source)||source.origin!=='live')return refused;
   const original=(await s.stores.archive.query('SELECT payload FROM events WHERE id=$1',[source.reference.id])).rows[0];
   let message:unknown=null;
   try{message=original?(JSON.parse(original.payload.toString()) as {message?:unknown}).message:null;}catch{message=null;}

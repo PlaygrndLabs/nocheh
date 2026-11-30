@@ -1,8 +1,9 @@
 import type pg from 'pg';
 import {admin,type Reader} from '../access.js';
 import {digest} from '../archive.js';
-import {ownerChat,type AssistantPolicy} from '../assistant-policy.js';
-import {accountIdFor,chatDirectory,chatIdFor,chats,connectionIdFor,installChats,isChatId,setChatLoader,topicKey,type ChatApp,type ChatDirectory,
+import {ownerChat,ownerIn,type AssistantPolicy} from '../assistant-policy.js';
+import {appIds} from '../chat-app-ids.js';
+import {accountIdFor,chatDirectory,chatIdFor,chats,chatUpdateSql,connectionIdFor,installChats,isChatId,isChatMessage,setChatLoader,topicKey,type ChatApp,type ChatDirectory,
   type ChatIdRow,type ChatLoader,type ChatRow,type ChatState} from '../chats.js';
 import {isTelegramChat,legacyChat,legacyChatValue} from '../chats-telegram.js';
 import {telegramUpdateFacts,type TelegramBotStatus,type TelegramChatFacts,type TelegramPerson} from '../chats-telegram-updates.js';
@@ -61,8 +62,9 @@ CREATE TABLE IF NOT EXISTS chat_recorded_events (
 
 type Db=Pick<pg.PoolClient,'query'>;
 const appId=/^[A-Za-z0-9._:-]{1,128}$/;
-/** The Telegram originals that name a chat: updates (messages, member changes, reactions) and Nocheh's own replies. */
-const recordedKinds=new Set(['telegram_update','telegram_delivered_message']);
+/** The chat app originals that name a chat: updates (messages, member changes, reactions) and Nocheh's own replies. */
+const recorded=(source:{channel:string;kind:string;scope:string}):source is {channel:ChatApp;kind:string;scope:string}=>
+  isChatMessage(source,true)&&appIds[source.channel as ChatApp].isChat(source.scope);
 
 /** Adds a chat or chat id, or changes a chat's state: the directory snapshot is stale until reloaded. */
 export const bumpChatRevision=(db:Db)=>db.query('UPDATE chat_directory_state SET revision=revision+1 WHERE singleton');
@@ -106,12 +108,14 @@ export async function ensureAccount(db:Db,connection:string,person:Pick<Telegram
  * chat already names keeps that one. Returns how many chats it named.
  */
 export async function namePrivateChats(db:Db,chat?:string):Promise<number> {
-  const rows=(await db.query(`SELECT c.id,i.connection_id,i.external_id FROM chats c JOIN chat_connections n ON n.id=c.connection_id AND n.app='telegram'
-    JOIN chat_ids i ON i.chat_id=c.id AND i.state='current' WHERE c.kind='private' AND c.account_id IS NULL AND ($1::text IS NULL OR c.id=$1)
+  // A private chat's person is its home app's: the chat_ids row of the connection it was first seen in.
+  const rows=(await db.query(`SELECT c.id,i.connection_id,i.external_id,n.app FROM chats c JOIN chat_connections n ON n.id=c.connection_id
+    JOIN chat_ids i ON i.chat_id=c.id AND i.connection_id=c.connection_id AND i.state='current' WHERE c.kind='private' AND c.account_id IS NULL AND ($1::text IS NULL OR c.id=$1)
     ORDER BY c.id`,[chat??null])).rows;
   let named=0;
   for(const row of rows) {
-    const account=await ensureAccount(db,row.connection_id,{external:row.external_id});
+    if(!appIds[row.app as ChatApp]?.isAccount(row.external_id))continue;
+    const account=await ensureAccount(db,row.connection_id,{external:row.external_id},row.app);
     named+=(await db.query(`UPDATE chats SET account_id=$2,updated_at=now() WHERE id=$1 AND account_id IS NULL
       AND NOT EXISTS(SELECT 1 FROM chats o WHERE o.kind='private' AND o.account_id=$2)`,[row.id,account])).rowCount??0;
   }
@@ -194,7 +198,7 @@ export class ChatRepository {
   constructor(readonly stores:{archive:pg.Pool;control:pg.Pool},readonly policy:()=>AssistantPolicy){this.commands=new OwnerCommands(stores.control);}
 
   /**
-   * Records what a captured Telegram original says, in the capture's own control transaction (next to the reaction
+   * Records what a captured chat app original says, in the capture's own control transaction (next to the reaction
    * state), once, Nocheh being added or removed included (see adopt): the capture reconciliation hands every original off again on each sweep, and a replay that wrote the
    * rows again would lock them for the sweep's whole batch, clashing with live captures and the membership backfill,
    * and write an older update's names over newer ones. A failure here never fails the capture: it is rolled back alone,
@@ -203,7 +207,7 @@ export class ChatRepository {
    * (step 3), so the caller can reload the directories once the capture commits (reloadChats).
    */
   async capture(db:pg.PoolClient,source:CapturedSource,transport:'capture'|'import'='capture'):Promise<boolean> {
-    if(source.channel!=='telegram'||!recordedKinds.has(source.kind)||!isTelegramChat(source.scope))return false;
+    if(!recorded(source))return false;
     await db.query('SAVEPOINT chat_records');
     try {
       const first=(await db.query('INSERT INTO chat_recorded_events(event_id) VALUES($1) ON CONFLICT DO NOTHING RETURNING event_id',[source.reference.id])).rowCount;
@@ -229,10 +233,12 @@ export class ChatRepository {
       FROM events e WHERE e.id=$1`,[source.reference.id])).rows[0];
     if(!event)return {chats:false,members:false};
     let payload:unknown={};try{payload=JSON.parse(Buffer.from(event.payload).toString('utf8'));}catch{}
+    // Every front door writes its app's messages in one shape (src/chat-wire.ts); the app's own ids are read as its own.
+    const app=source.channel as ChatApp;
     const bot=typeof event.bot_id==='string'&&appId.test(event.bot_id)?event.bot_id:null,imported=transport==='import';
-    const facts=telegramUpdateFacts(payload,source.scope,bot),live=source.origin==='live'&&source.kind==='telegram_update';
+    const facts=telegramUpdateFacts(payload,source.scope,bot,app),live=source.origin==='live'&&isChatMessage(source);
     const order:UpdateOrder|null=live&&facts.update_id!==null?{seq:facts.update_id,bot,at:event.received_at as Date}:null,policy=this.policy();
-    const connection=await ensureConnection(db,'telegram',live&&!imported?bot:null);
+    const connection=await ensureConnection(db,app,live&&!imported?bot:null);
     // Whether Nocheh acts on this update (adopts an add or removal, folds an upgrade): a live one taken in after adoption
     // began. One an older build took in but never recorded (startAdoption) is history: recorded, never acted on.
     const acts=live&&!imported&&(!!facts.migration||!!facts.bot_status)&&await adopting(db,String(event.capture_sequence));
@@ -240,9 +246,9 @@ export class ChatRepository {
     const at=event.received_at as Date;
     // An upgrade first, so the new id's own messages continue the same chat.
     if(live&&facts.migration)changed=await this.migrate(db,connection,facts.migration.from,facts.migration.to,acts,at)||changed;
-    for(const person of facts.people)await ensureAccount(db,connection,person,'telegram',at);
+    for(const person of facts.people)await ensureAccount(db,connection,person,app,at);
     let chat=await chatOfApp(db,connection,source.scope);
-    if(!chat&&facts.chat){chat=await this.create(db,connection,facts.chat,policy,at,imported);changed=true;}
+    if(!chat&&facts.chat){chat=await this.create(db,connection,facts.chat,policy,at,imported,app);changed=true;}
     if(!chat){if(changed)await bumpChatRevision(db);return {chats:changed,members};}
     // A private chat a reset restored or an owner record brought names no person until this installation's bot hears from it.
     if(live&&!imported&&chat.kind==='private'&&chat.current)changed=await namePrivateChats(db,chat.id)>0||changed;
@@ -251,20 +257,20 @@ export class ChatRepository {
     else if(seen)await present(db,chat.id,null,{seen_at:seen});
     // Nocheh added or removed: only a live update about the group's current id, never an import, history or a private chat.
     if(order!==null&&acts&&facts.bot_status&&chat.kind==='group'&&chat.current)
-      changed=await this.adopt(db,chat.id,source.scope,source.reference.id,facts.bot_status,order,policy)||changed;
+      changed=await this.adopt(db,chat.id,source.scope,source.reference.id,facts.bot_status,order,policy,app)||changed;
     // A forum topic: the archive's own reading of the message first, as every reader of it does.
     const key=typeof event.topic==='string'&&event.topic?event.topic:facts.topic?.key;
     if(key&&chat.kind!=='topic') {
       let topic:string;try{topic=topicKey(key);}catch{topic='';}
       if(topic) {
         let id=(await db.query('SELECT id FROM chats WHERE parent_id=$1 AND topic_key=$2',[chat.id,topic])).rows[0]?.id as string|undefined;
-        if(!id){id=await this.createTopic(db,connection,chat,source.scope,topic,facts.topic?.key===topic?facts.topic.name:null,'observed',imported);changed=true;}
+        if(!id){id=await this.createTopic(db,connection,chat,source.scope,topic,facts.topic?.key===topic?facts.topic.name:null,'observed',imported,app);changed=true;}
         changed=await present(db,id,order,{title:facts.topic?.key===topic?facts.topic.name:null,closed:facts.topic?.key===topic?facts.topic.closed:null,seen_at:seen})||changed;
       }
     }
     // Who is in a group: only from live updates, each applied once and in update order.
     if(order!==null&&chat.kind==='group')for(const membership of facts.memberships) {
-      const account=await ensureAccount(db,connection,membership.person,'telegram',at);
+      const account=await ensureAccount(db,connection,membership.person,app,at);
       members=await membershipFrom(db,chat.id,account,membership.state,membership.source,order)||members;
     }
     if(changed)await bumpChatRevision(db);
@@ -277,10 +283,13 @@ export class ChatRepository {
    * stays silent and is never left on its own; an add in the same update then applies. Of private chats only the
    * owner's is served. No update ordered this state (state_at stays null), so the next bot-status update applies.
    */
-  private async create(db:Db,connection:string,facts:TelegramChatFacts,policy:AssistantPolicy,at:Date,imported=false) {
-    const id=imported?legacyChat(facts.external)?.id??chatIdFor('telegram',facts.external):chatIdFor('telegram',facts.external);
-    const state:ChatState=facts.kind==='private'&&!!policy.owner_id&&facts.external===policy.owner_id?'active':'off';
-    const account=facts.kind==='private'?await ensureAccount(db,connection,{external:facts.external,display_name:facts.title},'telegram',at):null;
+  private async create(db:Db,connection:string,facts:TelegramChatFacts,policy:AssistantPolicy,at:Date,imported=false,app:ChatApp='telegram') {
+    const id=imported&&app==='telegram'?legacyChat(facts.external)?.id??chatIdFor(app,facts.external):chatIdFor(app,facts.external);
+    // Only the owner's private chat is served; in another app the owner is known once their door there is linked, and
+    // then this chat already exists (the door names the owner's own private chat).
+    const owner=ownerIn(policy,app);
+    const state:ChatState=facts.kind==='private'&&!!policy.owner_id&&owner!==null&&facts.external===owner?'active':'off';
+    const account=facts.kind==='private'?await ensureAccount(db,connection,{external:facts.external,display_name:facts.title},app,at):null;
     await db.query(`INSERT INTO chats(id,connection_id,kind,app_type,account_id,title,title_source,is_forum,state,state_changed_at)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,now()) ON CONFLICT DO NOTHING`,
       [id,connection,facts.kind,facts.app_type,account,facts.title,facts.title?'observed':null,facts.is_forum===true,state]);
@@ -292,8 +301,8 @@ export class ChatRepository {
    * A topic first seen now, of `parent` (whose app id is `external`). It follows its parent's state. An imported topic
    * of a chat that keeps its old stored value as its id keeps its old value too (see record).
    */
-  private async createTopic(db:Db,connection:string,parent:{id:string;state:ChatState},external:string,key:string,title:string|null,source:'observed'|'owner',imported=false) {
-    const id=imported&&parent.id===external?legacyChatValue(external,Number(key)):chatIdFor('telegram',external,key);
+  private async createTopic(db:Db,connection:string,parent:{id:string;state:ChatState},external:string,key:string,title:string|null,source:'observed'|'owner',imported=false,app:ChatApp='telegram') {
+    const id=imported&&parent.id===external?legacyChatValue(external,Number(key)):chatIdFor(app,external,key);
     await db.query(`INSERT INTO chats(id,connection_id,kind,parent_id,topic_key,title,title_source,state) VALUES($1,$2,'topic',$3,$4,$5,$6,$7)
       ON CONFLICT DO NOTHING`,[id,connection,parent.id,key,title,title?source:source==='owner'?'owner':null,parent.state]);
     return (await db.query('SELECT id FROM chats WHERE parent_id=$1 AND topic_key=$2',[parent.id,key])).rows[0].id as string;
@@ -314,14 +323,14 @@ export class ChatRepository {
    * chat_state_events row; `member` says the adder is a member (their account is linked to one, step 3). Never the guard
    * epoch: the directory revision tells every process.
    */
-  private async adopt(db:Db,chat:string,external:string,event:string,status:TelegramBotStatus,order:UpdateOrder,policy:AssistantPolicy):Promise<boolean> {
+  private async adopt(db:Db,chat:string,external:string,event:string,status:TelegramBotStatus,order:UpdateOrder,policy:AssistantPolicy,app:ChatApp):Promise<boolean> {
     if(status.was_in===status.now_in)return false;
     const row=(await db.query(`SELECT c.state,${newerState('c','u')} AS newer,EXISTS(SELECT 1 FROM chat_ids i WHERE i.chat_id=c.id AND i.state='old'
         AND i.reason='migrated' AND i.changed_at>u.state_at-interval '10 minutes') AS upgraded,${fresh('c','u.state_at')} AS fresh
       FROM chats c,(SELECT $2::numeric AS state_seq,$3::text AS state_bot,$4::timestamptz AS state_at) u WHERE c.id=$1 FOR UPDATE OF c`,[chat,order.seq,order.bot,order.at])).rows[0];
     if(!row?.newer)return false;
-    const previous=row.state as ChatState,owner=policy.owner_id,by=status.by;
-    const role=status.anonymous?'anonymous':owner&&by?.external===owner?'owner':'other',account=by?accountIdFor('telegram',by.external):null;
+    const previous=row.state as ChatState,owner=ownerIn(policy,app),by=status.by;
+    const role=status.anonymous?'anonymous':owner&&by?.external===owner?'owner':'other',account=by?accountIdFor(app,by.external):null;
     let state:ChatState=previous,kind:'added'|'removed'|null=null,action:'card'|'leave'|'tell'|'none'='none';
     if(status.now_in) {
       const echo=previous==='active'||row.upgraded&&['off','pending','could_not_leave'].includes(previous)&&!(previous==='off'&&row.fresh&&role==='owner');
@@ -552,7 +561,7 @@ export class ChatRepository {
   }
 
   /**
-   * Memberships from the archive, for updates taken in before chats recorded them: one batch of live Telegram
+   * Memberships from the archive, for updates taken in before chats recorded them: one batch of live chat app
    * updates at a time, in capture order, resumable from chat_seed_state. An update capture already recorded is skipped,
    * so the batch after an app start, which holds the updates taken in since the last one, writes nothing they wrote.
    * Each is applied in its own place in the chat's history (newerUpdate), so the order they are read in does not matter
@@ -564,21 +573,22 @@ export class ChatRepository {
       await db.query('BEGIN');
       const state=(await db.query('SELECT archive_sequence,members_sequence FROM chat_seed_state WHERE singleton FOR UPDATE')).rows[0];
       if(!state||Number(state.members_sequence)>=Number(state.archive_sequence)){await db.query('COMMIT');return 0;}
-      const rows=(await this.stores.archive.query(`SELECT id,capture_sequence,scope,payload,received_at,bot_id FROM events
-        WHERE capture_sequence>$1 AND capture_sequence<=$2 AND channel='telegram' AND origin='live' AND kind='telegram_update'
+      const rows=(await this.stores.archive.query(`SELECT id,capture_sequence,scope,payload,received_at,bot_id,channel FROM events
+        WHERE capture_sequence>$1 AND capture_sequence<=$2 AND ${chatUpdateSql('events')} AND origin='live'
         ORDER BY capture_sequence LIMIT $3`,[state.members_sequence,state.archive_sequence,limit])).rows;
       const recorded=new Set((await db.query('SELECT event_id FROM chat_recorded_events WHERE event_id=ANY($1::text[])',[rows.map(row=>row.id)])).rows
         .map(row=>row.event_id as string));
-      const connection=await ensureConnection(db);
       for(const row of rows) {
-        if(recorded.has(row.id)||!isTelegramChat(row.scope))continue;
+        const app=row.channel as ChatApp;
+        if(recorded.has(row.id)||!appIds[app]?.isChat(row.scope))continue;
         let payload:unknown={};try{payload=JSON.parse(Buffer.from(row.payload).toString('utf8'));}catch{}
-        const facts=telegramUpdateFacts(payload,row.scope);
+        const facts=telegramUpdateFacts(payload,row.scope,null,app);
         if(facts.update_id===null||!facts.memberships.length)continue;
+        const connection=await ensureConnection(db,app);
         const chat=await chatOfApp(db,connection,row.scope);if(chat?.kind!=='group')continue;
         const order={seq:facts.update_id,bot:typeof row.bot_id==='string'&&appId.test(row.bot_id)?row.bot_id:null,at:row.received_at as Date};
         for(const membership of facts.memberships)
-          members=await membershipFrom(db,chat.id,await ensureAccount(db,connection,membership.person,'telegram',order.at),membership.state,membership.source,order)||members;
+          members=await membershipFrom(db,chat.id,await ensureAccount(db,connection,membership.person,app,order.at),membership.state,membership.source,order)||members;
       }
       const next=rows.length===limit?rows.at(-1)!.capture_sequence:state.archive_sequence;
       await db.query('UPDATE chat_seed_state SET members_sequence=$1 WHERE singleton',[next]);
@@ -816,7 +826,7 @@ export function servedPolicy(base:()=>AssistantPolicy):()=>AssistantPolicy {
     const directory=chats(),value=base();
     if(cached?.directory===directory&&cached.base===value)return cached.policy;
     const served=directory.all().filter(chat=>chat.kind==='group'&&chat.state==='active').map(chat=>chat.id);
-    const policy={...value,owner_chat:directory.ownerChat()??ownerChat(value),group_ids:directory.rawScopes(served,'telegram')};
+    const policy={...value,owner_chat:directory.ownerChat()??ownerChat(value),group_ids:directory.rawScopes(served)};
     cached={directory,base:value,policy};return policy;
   };
 }

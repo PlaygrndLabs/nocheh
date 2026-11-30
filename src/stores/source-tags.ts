@@ -14,6 +14,7 @@ import type {GuardBinding} from './guards.js';
 import {bindingMoved,countMemoryStep,type NoteSourceRepository} from './note-sources.js';
 import {recallNames} from './recall-places.js';
 import {ownerTimeZone} from './task-settings.js';
+import {isChatApp} from '../chat-wire.js';
 
 type Pools={archive:Pick<pg.Pool,'query'>;derived:Pick<pg.Pool,'query'>;control:Pick<pg.Pool,'query'>};
 /** How tags are asked for: a minute or a day; `historical` for evidence already learned, whose reaction may have changed
@@ -162,7 +163,7 @@ export class SourceTagRepository {
       if(!found)throw new HttpError(404,'source_not_found');
       const {moment,at}=sourceMoment(row);
       return {id,class:found.class,facts:found.facts,sender:telegramSenderName(row.kind,payload),
-        forward:row.channel==='telegram'?shownForward(telegramMessage(original),telegramMessage(payload)):null,
+        forward:isChatApp(row.channel)?shownForward(telegramMessage(original),telegramMessage(payload)):null,
         file_name:shownFileName(row.kind,payload),saved:saved.get(id)??null,
         chat:described.get(id)?.chat??sourceChat({channel:row.channel,scope:row.scope}),web:row.channel==='browser',
         exported:row.kind.startsWith('telegram_desktop_'),moment,at};

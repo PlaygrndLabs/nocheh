@@ -32,7 +32,7 @@ test('owner runtime status names the plugged-in agent, reports Telegram polling 
     assert.equal(body.status.telegram_details.last_poll_at,'2026-09-25T11:44:49Z');
     assert.equal((body.status as unknown as {service:string}).service,'hermes');
     assert.deepEqual((body as unknown as {capabilities:unknown}).capabilities,capabilities);
-    assert.deepEqual((body as unknown as {agent:unknown}).agent,{id:'hermes',name:'Fixture agent',capabilities:{telegram:true,browser:true,scheduler:true,background:true,
+    assert.deepEqual((body as unknown as {agent:unknown}).agent,{id:'hermes',name:'Fixture agent',capabilities:{telegram:true,whatsapp:false,slack:false,browser:true,scheduler:true,background:true,
       settings:true,persona:true,prompts:true,notes:true,recall:true,review:true,schedules:true,schedule_list:true}});
     // An agent that does not answer is reported, not hidden.
     const down=storageServer({agent:{...agent,status:async()=>{throw Error('down');}},access} as unknown as StorageServices,config,async()=>({}));

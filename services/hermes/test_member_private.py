@@ -128,7 +128,7 @@ class MemberScopeTests(unittest.TestCase):
                                 'app_ids': [{'external': MEMBER_CHAT, 'state': 'current'}], 'member_private': True, **change}
         group = {'id': '-20', 'app': 'telegram', 'kind': 'group', 'parent_id': None, 'topic_key': None, 'state': 'active',
                  'app_ids': [{'external': '-20', 'state': 'current'}]}
-        listed = Served({'epoch': 1, 'owner_chat': OWNER, 'owner_account': None, 'chats': [row(), group]})
+        listed = Served({'epoch': 1, 'owner_chat': OWNER, 'owner_accounts': [], 'chats': [row(), group]})
         self.assertTrue(listed.member_private(MEMBER_CHAT))
         self.assertFalse(listed.served(MEMBER_CHAT) or listed.group(MEMBER_CHAT) or listed.is_owner(MEMBER_CHAT))
         self.assertEqual(listed.groups(), ['-20'], 'never listed as served')
@@ -138,7 +138,7 @@ class MemberScopeTests(unittest.TestCase):
                'a topic': {'id': 'f' * 64, 'app': 'telegram', 'kind': 'topic', 'parent_id': '-20', 'topic_key': '3', 'state': 'active', 'app_ids': [], 'member_private': True}}
         for why, chat in bad.items():
             with self.subTest(why), self.assertRaises(ValueError):
-                Served({'epoch': 1, 'owner_chat': OWNER, 'owner_account': None, 'chats': [group, chat]})
+                Served({'epoch': 1, 'owner_chat': OWNER, 'owner_accounts': [], 'chats': [group, chat]})
 
     def test_a_members_profile_keeps_its_mark_reads_no_chat_role_and_carries_only_its_own_conversation(self):
         scope = Scopes.apply_revision(self.resolve(update(4567, 4567), MEMBER_CHAT, scope=MEMBER_CHAT, member=MEMBER), member_claims())

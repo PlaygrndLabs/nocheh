@@ -53,7 +53,7 @@ export async function dispatchCommitted(pool:pg.Pool,config:Settings,agent:Agent
     let payload:unknown,scope:ReturnType<typeof conversationScope>;
     try {
       payload=JSON.parse(event.payload.toString()) as unknown;
-      scope=conversationScope(config.assistant,payload,event.scope);
+      scope=conversationScope(config.assistant,payload,event.scope,'telegram');
     } catch {
       await client.query("UPDATE dispatches SET state='suppressed',error_code='invalid_source_message',updated_at=now() WHERE event_id=$1",[event.id]);
       return;

@@ -7,7 +7,8 @@ import {HttpError} from '../http.js';
 import {ArchiveRepository,type CapturedSource} from './archive.js';
 import {captureEvidence,GeneratedCaptureRepository} from './generated-capture.js';
 import type {Envelope} from '../archive.js';
-import {requestWorkflow} from '../workflows/store.js';
+import {chatFamily,requestWorkflow} from '../workflows/store.js';
+import {isChatMessage} from '../chats.js';
 import {ReactionStateRepository} from './reaction-state.js';
 import {reloadChats,type ChatRepository} from './chats.js';
 
@@ -43,7 +44,7 @@ export class CaptureCoordinator {
     if(source.kind!=='telegram_wire')await requestWorkflow(client,'preparation',source.reference.id);
     if(intake.transport==='capture'&&source.origin==='live'&&source.kind!=='telegram_wire') {
       await requestWorkflow(client,'memory_review','source:'+source.reference.id);
-      if(source.channel==='telegram'&&source.kind==='telegram_update')await requestWorkflow(client,'telegram',source.reference.id);
+      if(isChatMessage(source))await requestWorkflow(client,chatFamily,source.reference.id);
     }
     for(const id of source.artifact_ids)await client.query(`INSERT INTO attachment_retrievals(artifact_id,event_id)
       VALUES($1,$2) ON CONFLICT DO NOTHING`,[id,source.reference.id]);
