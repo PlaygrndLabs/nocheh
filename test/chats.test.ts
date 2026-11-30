@@ -180,8 +180,8 @@ test('the dashboard and the Python services get their chat fields from the direc
   assert.deepEqual(conversationFields(directory,OWNER),{kind:'private',parent_space:null,topic_key:null,app_ids:[{app:'telegram',external:OWNER,state:'current'}],
     is_forum:false,state:'active',owner:true,short_id:chatShortId(OWNER)});
   assert.deepEqual(conversationFields(directory,'-1001000000077'),{kind:'unknown',parent_space:null,topic_key:null,app_ids:[],is_forum:null,state:null,owner:false,short_id:chatShortId('-1001000000077')});
-  const list=servedChats(fixtureDirectory(),{app:'telegram',external:OWNER});
-  assert.equal(list.owner_chat,OWNER);assert.deepEqual(list.owner_account,{app:'telegram',external:OWNER});
+  const list=servedChats(fixtureDirectory(),[{app:'telegram',external:OWNER}]);
+  assert.equal(list.owner_chat,OWNER);assert.deepEqual(list.owner_accounts,[{app:'telegram',external:OWNER}]);
   assert.deepEqual(list.chats.map(chat=>chat.id).sort(),[OWNER,GP1,GP1_TOPIC,GP_GROUP_IDS[1],GP_GROUP_IDS[2],GP4].sort(),'served chats and the owner chat only');
   assert.deepEqual(list.chats.find(chat=>chat.id===GP1_TOPIC),{id:GP1_TOPIC,app:'telegram',kind:'topic',parent_id:GP1,topic_key:'7',state:'active',app_ids:[]});
 });

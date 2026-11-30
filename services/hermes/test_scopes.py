@@ -79,6 +79,37 @@ class ScopeTests(unittest.TestCase):
         listed=Scopes({'enabled':True,'group_access':{'-30':{'granted':[],'denied':['456']}}},Served.of('123',groups=['-30']))
         self.assertIsNotNone(self.resolve(self.update(-30,456),'-30',listed))
 
+    def test_the_owner_chat_has_a_door_in_each_app_and_a_group_lives_in_one(self):
+        # Synthetic WhatsApp ids. The owner's private chat is one chat with a door in Telegram and one in WhatsApp.
+        owner,stranger,external,group='pn:15550000001','pn:15550000002','g:120363000000000001','c'*64
+        served=Served({'epoch':1,'owner_chat':'123','owner_accounts':[{'app':'telegram','external':'123'},{'app':'whatsapp','external':owner}],'chats':[
+            {'id':'123','app':'telegram','kind':'private','parent_id':None,'topic_key':None,'state':'active',
+             'app_ids':[{'app':'whatsapp','external':owner,'state':'current'},{'external':'123','state':'current'}]},
+            {'id':group,'app':'whatsapp','kind':'group','parent_id':None,'topic_key':None,'state':'active',
+             'app_ids':[{'external':external,'state':'current'}]}]})
+        self.assertEqual((served.resolve(owner,app='whatsapp'),served.resolve('123'),served.resolve(owner)),('123','123',None))
+        self.assertEqual([entry['app'] for entry in served.chat('123')['app_ids']],['telegram','whatsapp'],'the home app first')
+        self.assertEqual(served.binding('123'),{'app':'telegram','chat':'123','topic':None})
+        self.assertEqual(served.binding('123','whatsapp'),{'app':'whatsapp','chat':owner,'topic':None})
+        self.assertIsNone(served.binding(group,'telegram'),'a group has no door in another app')
+        self.assertEqual((served.owner_user('whatsapp'),served.owner_external('whatsapp'),served.owner_user()),(owner,owner,'123'))
+        self.assertEqual((served.served_externals('whatsapp'),served.served_externals('telegram')),([external],[]))
+        with self.assertRaises(ValueError,msg='a group\'s ids are all in its app'):
+            Served({'epoch':1,'owner_chat':None,'owner_accounts':[],'chats':[{'id':group,'app':'whatsapp','kind':'group','parent_id':None,
+                'topic_key':None,'state':'active','app_ids':[{'app':'telegram','external':'-20','state':'current'}]}]})
+        scopes=Scopes({'enabled':True},served)
+        def whatsapp(chat,kind,user,nocheh,scope,channel='whatsapp'):
+            update={'update_id':1,'message':{'message_id':1,'chat':{'id':chat,'type':kind},'from':{'id':user,'is_bot':False}}}
+            app={'app':'whatsapp','chat':chat,'topic':None}
+            return scopes.resolve({'scope':chat,'payload':update,'chat':nocheh,'space':nocheh,'app':app,'channel':channel},{'scope':scope,'space':nocheh,'app':app})
+        mine=whatsapp(owner,'private',owner,'123',None)
+        self.assertEqual((mine.chat_id,mine.user_id,mine.owner,mine.app),('123',owner,True,('whatsapp',owner,None)))
+        self.assertEqual(mine.profile,self.scopes.resolve(*turn(self.update(123,123,'private'),self.scopes)).profile,'one profile for both doors')
+        in_group=whatsapp(external,'group',stranger,group,group)
+        self.assertEqual((in_group.chat_id,in_group.owner,in_group.app),(group,False,('whatsapp',external,None)))
+        for channel in ('telegram','sms'):
+            with self.assertRaises(ValueError,msg=channel):whatsapp(owner,'private',owner,'123',None,channel)
+
     def test_native_profile_routes_and_capability_must_agree(self):
         a=self.resolve(self.update(-20,123),'-20');b=self.resolve(self.update(-30,456),'-30')
         owner=self.resolve(self.update(123,123,'private'),'123')
@@ -246,7 +277,7 @@ class ScopeTests(unittest.TestCase):
             def read(self,_size):return json.dumps(self.value).encode()
         def opener(request,timeout):
             reads.append(request.full_url);served=lists[min(len(reads)-1,1)]
-            return Response({'epoch':served.epoch,'owner_chat':served.owner_chat,'owner_account':served.owner_account,
+            return Response({'epoch':served.epoch,'owner_chat':served.owner_chat,'owner_accounts':[{'app':app,'external':external} for app,external in served.owner_accounts.items()],
                              'chats':[{key:value for key,value in row.items()} for row in served.chats.values()]})
         scopes=Scopes({'enabled':True},ServedList('http://app.test','synthetic-token',opener,clock=lambda:now[0]))
         self.assertEqual(self.resolve(self.update(-20,123),'-20',scopes).space,'-20')
@@ -281,12 +312,12 @@ class ScopeTests(unittest.TestCase):
               {'id':'f'*64,'app':'telegram','kind':'topic','parent_id':'-20','topic_key':'9','state':'pending','app_ids':[]},
               *({'id':state,'app':'telegram','kind':'group','parent_id':None,'topic_key':None,'state':state,'app_ids':[{'external':'-'+str(i+40),'state':'current'}]}
                 for i,state in enumerate(chats.STATES) if state!='active')]
-        served=Served({'epoch':3,'owner_chat':None,'owner_account':None,'chats':rows})
+        served=Served({'epoch':3,'owner_chat':None,'owner_accounts':[],'chats':rows})
         self.assertTrue(served.available)
         self.assertEqual(served.groups(),['-20'])
         self.assertEqual((served.group('f'*64),served.resolve('-20','9')),('-20','f'*64))
         for state in chats.STATES[1:]:self.assertFalse(served.served(state),state)
-        with self.assertRaises(ValueError):Served({'epoch':3,'owner_chat':None,'owner_account':None,'chats':[{**rows[0],'state':'unknown'}]})
+        with self.assertRaises(ValueError):Served({'epoch':3,'owner_chat':None,'owner_accounts':[],'chats':[{**rows[0],'state':'unknown'}]})
 
     def test_a_telegram_turn_is_bound_to_where_its_chat_is_and_a_job_is_not(self):
         secret='synthetic-service-token';event='a'*64

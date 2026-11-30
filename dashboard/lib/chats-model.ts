@@ -72,7 +72,7 @@ export const appIds = (chat: Chat | null | undefined, app: ChatApp = 'telegram')
 /** The id the app uses for a chat now, or null when it has none. */
 export const currentAppId = (chat: Chat | null | undefined, app: ChatApp = 'telegram'): string | null =>
   chat?.app_ids?.find(label => label.app === app && label.state === 'current')?.external ?? null;
-const appNames: Record<ChatApp, string> = {telegram: 'Telegram', slack: 'Slack'};
+const appNames: Record<ChatApp, string> = {telegram: 'Telegram', whatsapp: 'WhatsApp', slack: 'Slack'};
 /** "Telegram ID -1001…", and "earlier -4…" for a group Telegram upgraded; null for a chat with no app id. */
 export function appIdLabel(chat: Chat | null | undefined): string | null {
   const labels = chat?.app_ids ?? [];

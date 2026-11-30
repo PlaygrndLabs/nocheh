@@ -1,9 +1,9 @@
 import type pg from 'pg';
 import {randomBytes} from 'node:crypto';
 import {memberReadId,type Reader} from '../access.js';
-import {conversationScope,type AssistantPolicy} from '../assistant-policy.js';
+import {conversationScope,isOwnerIn,type AssistantPolicy} from '../assistant-policy.js';
 import {labelName,nameKey} from '../chat-labels.js';
-import {chats} from '../chats.js';
+import {chats,isChatMessage,type ChatApp} from '../chats.js';
 import {telegramUsername} from '../chats-telegram.js';
 import {HttpError,object,string} from '../http.js';
 import {freshMembers,type Member} from '../members.js';
@@ -117,11 +117,11 @@ const sameName=(asked:string,name:string)=>{
  * refused rather than guessed. A name only in the tool's arguments, a quote, a forward or a tool's output records
  * nothing: only the message's own text and caption are read.
  */
-export function askGuard(policy:AssistantPolicy,payload:unknown,scope:string,people:readonly AskableMember[],asked:string):{member:AskableMember}|{refused:AskRefusal} {
+export function askGuard(policy:AssistantPolicy,payload:unknown,scope:string,people:readonly AskableMember[],asked:string,app:ChatApp='telegram'):{member:AskableMember}|{refused:AskRefusal} {
   let selected:ReturnType<typeof conversationScope>=null;
-  try{selected=conversationScope(policy,payload,scope);}catch{selected=null;}
+  try{selected=conversationScope(policy,payload,scope,app);}catch{selected=null;}
   const message=(payload as {message?:unknown}|null)?.message;
-  if(!selected?.owner||!message||typeof message!=='object'||String((message as {from?:{id?:unknown}}).from?.id)!==policy.owner_id||
+  if(!selected?.owner||!message||typeof message!=='object'||!isOwnerIn(policy,app,String((message as {from?:{id?:unknown}}).from?.id))||
     (message as {sender_chat?:unknown}).sender_chat!=null)return {refused:'member_ask_not_owner'};
   if(forwardedMessage(message as Record<string,unknown>))return {refused:'member_ask_forwarded'};
   const found=people.filter(person=>person.names.some(name=>sameName(asked,name)));
@@ -163,12 +163,12 @@ export class OwnerMemberAskRepository {
     if(Object.keys(body).some(key=>!['member','question'].includes(key)))throw new HttpError(400,'invalid_member_ask');
     const asked=string(body.member,200),question=string(body.question,OWNER_MEMBER_ASK_QUESTION_LIMIT).trim();
     if(!asked.trim()||!question)throw new HttpError(400,'invalid_member_ask');
-    // Only the owner's own Telegram message: the answer goes to the owner's Telegram chat.
-    if(source.channel!=='telegram'||source.kind!=='telegram_update'||source.origin!=='live')throw new HttpError(403,'member_ask_not_owner');
+    // Only the owner's own chat app message: the answer goes back to the owner's private chat through the same app.
+    if(!isChatMessage(source)||source.origin!=='live')throw new HttpError(403,'member_ask_not_owner');
     const original=(await this.archive.query('SELECT payload,scope FROM events WHERE id=$1',[source.reference.id])).rows[0];
     if(!original)throw new HttpError(403,'member_ask_not_owner');
     const {people,members}=await this.askable();
-    const guard=askGuard(this.policy(),JSON.parse(original.payload.toString()),String(original.scope),people,asked);
+    const guard=askGuard(this.policy(),JSON.parse(original.payload.toString()),String(original.scope),people,asked,source.channel as ChatApp);
     if('refused' in guard)throw new HttpError(guard.refused==='member_not_found'?404:guard.refused==='member_name_ambiguous'?409:403,guard.refused);
     const member=members.get(guard.member.id)!;
     // Their own private chat with Nocheh must be open now, and be the only one: a member paused, removed or with private

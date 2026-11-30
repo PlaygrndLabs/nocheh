@@ -8,7 +8,7 @@ import {memberTaskViews as memberTaskViewsOf} from './member-task-views.js';
 import {PromptRepository} from '../prompts.js';
 import {TelegramChatRepository} from './telegram-chats.js';
 import {TelegramTopicRepository} from './telegram-topics.js';
-import {ownerChat,settleTelegramChat,type AssistantPolicy} from '../assistant-policy.js';
+import {appAccount,isOwnerIn,ownerChat,settleChat,type AssistantPolicy} from '../assistant-policy.js';
 import type {RuntimeCall} from '../runtime.js';
 import {groupReplies,type GroupReplies} from '../telegram-addressing.js';
 import type {Agent} from '../agent/agent.js';
@@ -77,7 +77,7 @@ import {OwnerMemberAskTurns} from './owner-member-ask-turns.js';
 import {ChatRepository} from './chats.js';
 import {ChatAdds} from './chat-adds.js';
 import {ScheduleNotices} from './schedule-notices.js';
-import {accountIdFor,chats as chatDirectory} from '../chats.js';
+import {chats as chatDirectory,type ChatApp} from '../chats.js';
 import {freshMembers} from '../members.js';
 import type {MemberRepository} from './member-api.js';
 import {Members} from './members.js';
@@ -101,7 +101,7 @@ export function storageServices(stores:StorePools,options:{dataDir:string;detect
       const captured=await archive.captured(principal.turnEvent!),source=captured.reference;
       // The turn's chat as another process recorded it a moment ago (a served group's new Telegram id after an upgrade):
       // this process, the security service included, reads it once its chat directory has looked again (ADR-0252).
-      await settleTelegramChat(captured);
+      await settleChat(captured);
       if(!await access.canRead(principal,source,binding))throw new HttpError(403,'turn_source_denied');return source;
     } catch(error) {if(!(error instanceof HttpError)||error.code!=='source_not_found')throw error;}
     const operation=(await stores.control.query("SELECT * FROM content_operations WHERE id=$1 AND kind IN ('scheduled_trigger','background_run')",[principal.turnEvent])).rows[0];
@@ -164,11 +164,11 @@ export function storageServices(stores:StorePools,options:{dataDir:string;detect
   // whose tasks are read only gets a read-only turn, which lists and reads but adds, changes, comments on and sets
   // reminders on nothing.
   const sender=async(event:string,chat:string):Promise<{actor:TaskActor;account:string|null;readOnly?:true}>=>{
-    const row=(await stores.archive.query('SELECT payload FROM events WHERE id=$1',[event])).rows[0];
+    const row=(await stores.archive.query('SELECT payload,channel FROM events WHERE id=$1',[event])).rows[0],app=row.channel as ChatApp;
     let from:any=null;try{const payload=JSON.parse(row.payload.toString());from=(payload.message??payload.edited_message)?.from;}catch{}
-    if(from&&String(from.id)===options.policy().owner_id)return {actor:{kind:'owner'},account:null};
+    if(from&&isOwnerIn(options.policy(),app,String(from.id)))return {actor:{kind:'owner'},account:null};
     const name=[from?.first_name,from?.last_name].filter(part=>typeof part==='string').join(' ').replace(/\s+/g,' ').trim().slice(0,100);
-    let account:string|null=null;try{account=from?.id===undefined||from?.id===null?null:accountIdFor('telegram',String(from.id));}catch{}
+    const account=from?.id===undefined||from?.id===null?null:appAccount(app,String(from.id));
     const directory=await freshMembers();
     if(!account||!directory.talks(account,chat,chatDirectory()))throw new HttpError(403,'member_access_changed');
     return {actor:name?{kind:'member',name}:{kind:'member'},account,...(directory.tasks(account)==='read'?{readOnly:true as const}:{})};
@@ -183,10 +183,10 @@ export function storageServices(stores:StorePools,options:{dataDir:string;detect
   };
   // Who wrote in a member's private chat: that member, by their Telegram name, with their account (read only anyway).
   const privateSender=async(event:string):Promise<{actor:TaskActor;account:string|null}>=>{
-    const row=(await stores.archive.query('SELECT payload FROM events WHERE id=$1',[event])).rows[0];
+    const row=(await stores.archive.query('SELECT payload,channel FROM events WHERE id=$1',[event])).rows[0];
     let from:any=null;try{const payload=JSON.parse(row.payload.toString());from=(payload.message??payload.edited_message)?.from;}catch{}
     const name=[from?.first_name,from?.last_name].filter(part=>typeof part==='string').join(' ').replace(/\s+/g,' ').trim().slice(0,100);
-    let account:string|null=null;try{account=from?.id===undefined||from?.id===null?null:accountIdFor('telegram',String(from.id));}catch{}
+    const account=from?.id===undefined||from?.id===null?null:appAccount(row.channel,String(from.id));
     return {actor:name?{kind:'member',name}:{kind:'member'},account};
   };
   // Send records for Health; a reminder Telegram refused or never confirmed is recorded here too (ADR-0255).

@@ -2,8 +2,8 @@ import {randomBytes} from 'node:crypto';
 import type pg from 'pg';
 import {admin,type Reader} from '../access.js';
 import {canonical,digest} from '../archive.js';
-import {assertActingReader,conversationScope,ownerChat,ownerIds,telegramAccount,type OwnerIds} from '../assistant-policy.js';
-import {chats} from '../chats.js';
+import {assertActingReader,conversationScope,groupAccount,isOwnerIn,ownerChat,ownerIds,type OwnerIds} from '../assistant-policy.js';
+import {chats,isChatApp} from '../chats.js';
 import {allowedIn,servedDestination} from '../destinations.js';
 import {members} from '../members.js';
 import {activeAgent} from '../agent/agents.js';
@@ -123,8 +123,8 @@ ALTER TABLE background_jobs ADD COLUMN IF NOT EXISTS agent text CHECK(agent IS N
 ${memberJobSchema}`;
 
 /** Who a job is for when its row names nobody (ADR-0305): the owner for the owner's own job, else its requester's member
- * while they are one; null once nobody can be named. */
-const requesterPerson=(requester:string|null):string|null=>requester===null?'owner':members().memberOf(telegramAccount(requester))?.id??null;
+ * while they are one; null once nobody can be named. A requester is a raw account id in the app its group lives in. */
+const requesterPerson=(requester:string|null,scope:string):string|null=>requester===null?'owner':members().memberOf(groupAccount(scope,requester))?.id??null;
 
 const protocol='background-job-v1';
 // Hermes's backstop on the tool and thinking steps of one run; time and cost end a run long before it.
@@ -419,12 +419,13 @@ export class BackgroundJobRepository {
     const binding=await this.guards.state(),source=await this.prepared.root(principal,binding);
     if(source.store!=='archive')throw new HttpError(403,'job_not_permitted');
     const original=await this.access.archive.verify(source),intake=(await this.control.query('SELECT transport,state FROM source_intakes WHERE event_id=$1',[source.id])).rows[0];
-    if(original.origin!=='live'||original.channel!=='telegram'||intake?.transport==='import'||intake?.state==='pending')throw new HttpError(403,'job_not_permitted');
+    const app=original.channel;
+    if(original.origin!=='live'||!isChatApp(app)||intake?.transport==='import'||intake?.state==='pending')throw new HttpError(403,'job_not_permitted');
     const payload=JSON.parse((await this.access.stores.archive.query('SELECT payload FROM events WHERE id=$1',[source.id])).rows[0].payload.toString());
-    const sender=conversationScope(this.access.policy(),payload,original.scope);
+    const sender=conversationScope(this.access.policy(),payload,original.scope,app);
     // A member's own private chat starts no job (step 4): it only reads and talks.
     if(!sender||sender.member!==undefined)throw new HttpError(403,'job_not_permitted');
-    return {turn,binding,source:source as SourceReference,requester:sender.owner||sender.user_id===this.access.policy().owner_id?null:sender.user_id};
+    return {turn,binding,source:source as SourceReference,requester:sender.owner||isOwnerIn(this.access.policy(),app,sender.user_id)?null:sender.user_id};
   }
   private period(body:Record<string,unknown>){
     const from=body.from===undefined?'':string(body.from,40),to=body.to===undefined?'':string(body.to,40);
@@ -472,11 +473,11 @@ export class BackgroundJobRepository {
     if(reordering(title)||reordering(instruction))throw new HttpError(400,'job_hidden_characters');
     const {turn,binding,source,requester}=await this.liveTurn(principal),{from,to}=this.period(body);
     // The asking key's person is the requester's (ADR-0305); a key for anyone else asks for nothing.
-    const person=requesterPerson(requester);
+    const person=requesterPerson(requester,turn.scope);
     if(!person)throw new HttpError(409,'one_time_key_person_required');
     if(principal.person!==undefined&&principal.person!==person)throw new HttpError(409,'one_time_key_person_mismatch');
     // A member's small jobs, with no daily count: their jobs permission where they asked (step 3). The owner, first, never needs one.
-    if(requester&&!members().may(telegramAccount(requester),turn.scope,'jobs'))throw new HttpError(403,'job_not_permitted');
+    if(requester&&!members().may(groupAccount(turn.scope,requester),turn.scope,'jobs'))throw new HttpError(403,'job_not_permitted');
     // A job asked in the owner's private chat or one of its topics is the owner's chat's (ADR-0252: by its row).
     const owner=ownerChat(this.access.policy())!,space=principal.space!,scope=(parentSpace(space)??space)===owner?owner:turn.scope,box=body.box===true;
     // A machine only for the owner's own request, in their private chat or an active project's group; refused before anything is spent.
@@ -847,10 +848,10 @@ export class BackgroundJobRepository {
     const binding=earlier&&await carriesForward(this.control,earlier,current)?earlier:current,db=await this.control.connect();
     try {
       await db.query('BEGIN');
-      const job=(await db.query('SELECT state,cancel_requested,person,agent,requester FROM background_jobs WHERE id=$1 FOR UPDATE',[row.id])).rows[0];
+      const job=(await db.query('SELECT state,cancel_requested,person,agent,requester,scope FROM background_jobs WHERE id=$1 FOR UPDATE',[row.id])).rows[0];
       if(!job||job.cancel_requested||!['approved','running'].includes(job.state)){await db.query('ROLLBACK');return;}
       // The run is for the job's person and agent (ADR-0305); its claim refuses a run nobody can be named for.
-      const person=job.person??requesterPerson(job.requester),agent=job.agent??activeAgent;
+      const person=job.person??requesterPerson(job.requester,job.scope),agent=job.agent??activeAgent;
       const owner=(await db.query("SELECT epoch FROM workflow_owners WHERE family='background'")).rows[0];
       await db.query('INSERT INTO background_runs(event_id,job_id,attempt) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[operation.id,row.id,attempt]);
       await db.query(`INSERT INTO managed_runs(event_id,channel,source_reference,scope,space_id,logical_profile,conversation_id,binding,owner_epoch,job_id,person,agent)

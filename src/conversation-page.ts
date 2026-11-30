@@ -3,6 +3,7 @@ import {messageSender} from './stores/archive-row-details.js';
 import {reactionPreview} from './reaction-preview.js';
 import {sourceContentTypes} from './source-content.js';
 import {repliesElsewhere} from './observed-source.js';
+import {isChatKind} from './chat-wire.js';
 
 /** How a conversation is read in order: one page of messages, oldest first. */
 export const PAGE_TEXT=1500,FILE_TEXT=1000,PAGE_BUDGET=30000;
@@ -36,7 +37,7 @@ export function pageEntry(kind:string,payload:unknown):PageEntry|null {
   if(kind==='browser_input')return 'message';
   if(kind==='telegram_desktop_message')return 'message';
   if(kind.startsWith('telegram_desktop_'))return 'service';
-  if(kind!=='telegram_update')return null;
+  if(!isChatKind(kind))return null;
   if(value.message||value.channel_post)return 'message';
   if(value.edited_message||value.edited_channel_post)return 'edit';
   if(value.message_reaction||value.message_reaction_count)return 'reaction';

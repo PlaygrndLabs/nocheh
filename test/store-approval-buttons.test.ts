@@ -269,7 +269,7 @@ test('allowed members post freely in their own group; everything else waits for 
     await s.preparation.run(stranger.id,async()=>{throw Error('unexpected download');},'fixture',s.detect,await epoch('preparation'));
     assert.equal((await s.telegram.run(stranger.id,await epoch('telegram'))).state,'skipped');
     // Nocheh decided the message addressed the bot, so the bot gets only what it sends.
-    assert.deepEqual({...refusals.at(-1),event_id:undefined},{event_id:undefined,chat_id:group,message_id:refusals.at(-1)!.message_id,topic:'17',user_id:'8',
+    assert.deepEqual({...refusals.at(-1),event_id:undefined},{app:'telegram',event_id:undefined,chat_id:group,message_id:refusals.at(-1)!.message_id,topic:'17',user_id:'8',
       once:'not_allowed',reply:'Sorry, in this group I only work with the owner and the owner\'s members.'});
     await stores.control.query(`UPDATE owner_prompts SET texts='{"telegram.not_allowed":"Only members, please."}'::jsonb WHERE singleton`);
     const edited=await message('stranger-again',{text:'Nocheh?'},8,++updates);

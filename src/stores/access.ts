@@ -11,7 +11,7 @@ import {OwnerCommands} from './owner-commands.js';
 import type {SourceRetirementRepository} from './source-retirement.js';
 import type {ReactionStateRepository} from './reaction-state.js';
 import {bindAnswerReads} from './private-answers.js';
-import {chats} from '../chats.js';
+import {chats,isChatApp,isChatMessage} from '../chats.js';
 import {deliveredKinds,sendClassOf,unconsentableSendClasses,unlearnedSendClasses,type SendClass} from '../send-classes.js';
 import {memberAskReads,memberChatClosed,memberReads} from './member-reads.js';
 import {sharedProjectGroups,withSharedGroups} from './project-groups.js';
@@ -55,7 +55,7 @@ export class SourceAccessRepository {
    */
   async canRead(principal:Reader,reference:SourceReference,binding:GuardBinding,options:{historical?:boolean}={}):Promise<boolean> {
     await this.guards.assertCurrent(binding);const source=await this.archive.verify(reference);
-    if(!principal.admin&&source.channel==='telegram'){
+    if(!principal.admin&&isChatApp(source.channel)){
       if(await this.retirements?.isRetired(reference))return false;
       if(!options.historical&&this.reactions&&!await this.reactions.isCurrent(reference))return false;
     }
@@ -64,7 +64,7 @@ export class SourceAccessRepository {
     // A run of a job on the owner's machine reads only what its card showed, the owner's pass included (machine jobs' reads).
     if(!principal.admin&&principal.machineReads&&!(await this.onCard(principal.machineReads,[source])).has(reference.id))return false;
     if(principal.admin||principal.scope===null){await this.guards.assertCurrent(binding);return true;}
-    if(!['telegram','browser'].includes(source.channel))return false;
+    if(!isChatApp(source.channel)&&source.channel!=='browser')return false;
     // A bound reader reads what bindReads resolved for this request (ADR-0249, ADR-0262): an answer the groups frozen in
     // its record and of its own private chat only its own turn's message (the /start that opened it); a member their
     // joined groups and all of their own private chat; the owner's ask about a member that member's chat and the owner's
@@ -178,7 +178,7 @@ export class SourceAccessRepository {
     }
     open=open.filter(item=>result.get(item.reference.id)!==false);
     if(!principal.admin) {
-      const telegram=open.filter(item=>item.source.channel==='telegram').map(item=>item.reference.id);
+      const telegram=open.filter(item=>isChatApp(item.source.channel)).map(item=>item.reference.id);
       const [retired,stale]=await Promise.all([this.retirements?.retiredAmong(telegram)??new Set<string>(),
         !options.historical&&this.reactions?this.reactions.staleAmong(telegram):new Set<string>()]);
       for(const id of telegram)if(retired.has(id)||stale.has(id))deny(id);
@@ -197,7 +197,7 @@ export class SourceAccessRepository {
     const kind=boundReader(principal),reads=kind?principal.reads:undefined,mine=boundChat(principal),shared=sharedReads(principal);
     const placed:{reference:SourceReference;source:CapturedSource;chat:string;own:boolean;inMine:boolean}[]=[];
     for(const item of open) {
-      if(!['telegram','browser'].includes(item.source.channel)||kind&&!reads){deny(item.reference.id);continue;}
+      if(!isChatApp(item.source.channel)&&item.source.channel!=='browser'||kind&&!reads){deny(item.reference.id);continue;}
       const chat=sourceChat(item.source),own=ownTurn(kind)&&item.reference.id===principal.turnEvent&&chat!==null&&chat===principal.scope,
         inMine=mine!==null&&chat===mine;
       if(chat===null||(kind?!own&&!inMine&&!readSetGroups(reads!).includes(chat):shared?!readSetGroups(shared).includes(chat):chat!==principal.scope)){deny(item.reference.id);continue;}
@@ -217,7 +217,7 @@ export class SourceAccessRepository {
   }
   async canLearn(reference:SourceReference,binding:GuardBinding,options:{historical?:boolean}={}):Promise<boolean> {
     await this.guards.assertCurrent(binding);const source=await this.archive.verify(reference);
-    if(source.channel==='telegram'){
+    if(isChatApp(source.channel)){
       if(await this.retirements?.isRetired(reference))return false;
       if(!options.historical&&this.reactions&&!await this.reactions.isCurrent(reference))return false;
     }
@@ -237,7 +237,7 @@ export class SourceAccessRepository {
       if(!['browser_input','browser_delivered_message'].includes(source.kind)||!served)return false;
       const space=await this.space(reference);await this.guards.assertCurrent(binding);return space!==null;
     }
-    if(source.channel!=='telegram'||!['telegram_update','telegram_delivered_message'].includes(source.kind))return false;
+    if(!isChatMessage(source,true))return false;
     if(!served)return false;
     const observed=(await this.relationships.describe(reference)).audience;
     // A reaction to an unseen forum message waits for context, never learns at group scope.

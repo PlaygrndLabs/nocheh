@@ -51,7 +51,7 @@ class Listing:
     def __enter__(self): return self
     def __exit__(self, *_): return False
     def read(self, _size):
-        return json.dumps({'epoch': 0, 'owner_chat': self.served.owner_chat, 'owner_account': self.served.owner_account,
+        return json.dumps({'epoch': 0, 'owner_chat': self.served.owner_chat, 'owner_accounts': [{'app': app, 'external': external} for app, external in self.served.owner_accounts.items()],
                            'chats': list(self.served.chats.values())}).encode()
 
 

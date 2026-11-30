@@ -528,7 +528,9 @@ test('a group turn sees the unaddressed group messages since the last turn, neve
     await say('Who wants lunch?',stranger);assert.equal(sends.filter(item=>item.operation==='telegram.refusal').length,0,'unaddressed: no refusal');
     await say('Nocheh, who are you?',stranger);
     const refusals=sends.filter(item=>item.operation==='telegram.refusal');assert.equal(refusals.length,1);
-    assert.deepEqual(Object.keys(refusals[0]!.input).sort(),['chat_id','event_id','message_id','once','reply','user_id'],'the bot gets only what it sends, and how often');
+    // The app names the front door, which takes it off (frontDoors), so the bot gets only what it sends, and how often.
+    assert.deepEqual(Object.keys(refusals[0]!.input).sort(),['app','chat_id','event_id','message_id','once','reply','user_id'],'the bot gets only what it sends, and how often');
+    assert.equal(refusals[0]!.input.app,'telegram');
     assert.equal(started.length,6,'a refused message runs no turn');
   }finally{await stores.close();await rm(root,{recursive:true,force:true});}
 });

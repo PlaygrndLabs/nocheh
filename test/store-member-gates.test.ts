@@ -247,7 +247,7 @@ test('members are checked before every effect in their groups, the owner first, 
     const before=refusals.length,over=await dispatch(GP1,MEMBER_GP,'Nocheh, one more?');
     assert.deepEqual([over.state,over.error_code,over.turn],['suppressed','member_daily_limit',false]);
     assert.equal(refusals.length,before+1);
-    assert.deepEqual({...refusals.at(-1),event_id:undefined,message_id:undefined},{event_id:undefined,message_id:undefined,chat_id:GP1,user_id:MEMBER_GP,once:'daily_limit',reply:memberDailyLimitReply});
+    assert.deepEqual({...refusals.at(-1),event_id:undefined,message_id:undefined},{app:'telegram',event_id:undefined,message_id:undefined,chat_id:GP1,user_id:MEMBER_GP,once:'daily_limit',reply:memberDailyLimitReply});
     for(let n=0;n<3;n++)assert.equal((await dispatch(GP1,OWNER,'Nocheh, owner here '+n)).turn,true,'the owner is never counted');
     assert.equal((await dispatch(NG1_TG,MEMBER_NG,'Nocheh, from NG1')).turn,true,'each member has their own count');
     use(fixtureMemberDirectory());

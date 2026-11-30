@@ -6,6 +6,7 @@ import {storeBytes} from '../storage.js';
 import {enterFamily,leaveFamily,releaseOperation,type ExecutionAuthority} from '../workflows/store.js';
 import {ArchiveRepository,type FileReference} from './archive.js';
 import type {StorePools} from './connections.js';
+import {isChatApp,type ChatApp} from '../chat-wire.js';
 
 /** Telegram's Bot API refuses to download a file over 20 MB. */
 export const TELEGRAM_BOT_DOWNLOAD_LIMIT=20*1024*1024;
@@ -46,7 +47,7 @@ export class AttachmentRepository {
       [eventId,ATTACHMENT_TOO_LARGE])).rows.map(r=>r.artifact_id));
   }
   /** Safe read-only provider retry. A persisted manifest is checked before download. */
-  async fetch(eventId:string,fetchFile:(ref:string)=>Promise<Buffer>,authority:ExecutionAuthority):Promise<void> {
+  async fetch(eventId:string,fetchFile:(ref:string,app:ChatApp)=>Promise<Buffer>,authority:ExecutionAuthority):Promise<void> {
     await this.archive.captured(eventId);
     const client=await this.stores.control.connect();let fenced=false,locked=false;
     try {
@@ -69,7 +70,8 @@ export class AttachmentRepository {
         }
         const job=(await client.query('SELECT * FROM attachment_retrievals WHERE artifact_id=$1',[manifest.id])).rows[0];
         if(job.error_code===ATTACHMENT_TOO_LARGE)continue;
-        if(intake?.transport==='import'||manifest.origin==='import'||manifest.channel!=='telegram'||manifest.source_ref.startsWith('desktop:')) {
+        // A live chat app's file is fetched through that app's front door; anything else waits for its bytes.
+        if(intake?.transport==='import'||manifest.origin==='import'||!isChatApp(manifest.channel)||manifest.source_ref.startsWith('desktop:')) {
           await client.query("UPDATE attachment_retrievals SET state='pending',error_code='import_bytes_pending' WHERE artifact_id=$1",[manifest.id]);continue;
         }
         if(manifest.channel==='telegram'&&Number(manifest.metadata?.file_size)>TELEGRAM_BOT_DOWNLOAD_LIMIT) {
@@ -77,7 +79,7 @@ export class AttachmentRepository {
         }
         if(downloaded>=10||job.next_attempt>new Date())continue;downloaded++;
         await client.query("UPDATE attachment_retrievals SET state='running',attempts=attempts+1,error_code=NULL WHERE artifact_id=$1",[manifest.id]);
-        try {await this.commit(manifest.id,await fetchFile(manifest.source_ref));}
+        try {await this.commit(manifest.id,await fetchFile(manifest.source_ref,manifest.channel));}
         catch(error) {
           if(error instanceof HttpError&&[ATTACHMENT_TOO_LARGE,'attachment_size_limit'].includes(error.code)) {
             await client.query("UPDATE attachment_retrievals SET state='done',error_code=$2 WHERE artifact_id=$1",[manifest.id,ATTACHMENT_TOO_LARGE]);continue;

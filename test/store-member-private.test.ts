@@ -249,7 +249,7 @@ test('a member\'s private chat: admission, its groups, the daily cap, its passes
     assert.equal((await dispatch(MEMBER_NG,MEMBER_NG,'two')).turn,true);
     const count=refusals.length,over=await dispatch(MEMBER_NG,MEMBER_NG,'three');
     assert.deepEqual([over.state,over.error_code,over.turn,refusals.length],['suppressed','member_daily_limit',false,count+1]);
-    assert.deepEqual({...refusals.at(-1),event_id:undefined,message_id:undefined},{event_id:undefined,message_id:undefined,chat_id:MEMBER_NG,user_id:MEMBER_NG,
+    assert.deepEqual({...refusals.at(-1),event_id:undefined,message_id:undefined},{app:'telegram',event_id:undefined,message_id:undefined,chat_id:MEMBER_NG,user_id:MEMBER_NG,
       private:true,once:'daily_limit',reply:memberPrivateDailyLimitReply});
     await stores.control.query(`UPDATE owner_prompts SET texts='{"telegram.member_private_daily_limit":"Enough for today."}'::jsonb WHERE singleton`);
     await dispatch(MEMBER_NG,MEMBER_NG,'four');assert.equal(refusals.at(-1)!.reply,'Enough for today.','the owner\'s own wording');

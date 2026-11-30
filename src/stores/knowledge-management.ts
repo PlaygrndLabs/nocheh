@@ -3,7 +3,7 @@ import {admin,boundReader,type Reader} from '../access.js';
 import {canonical,digest} from '../archive.js';
 import {HttpError,object,string} from '../http.js';
 import {groupSpace,parentSpace,servedGroups,validateSpace} from '../spaces.js';
-import {chats} from '../chats.js';
+import {chats,isChatKind} from '../chats.js';
 import {learningResult} from '../interpretations.js';
 import {requestWorkflow} from '../workflows/store.js';
 import type {StorePools} from './connections.js';
@@ -103,7 +103,7 @@ export class KnowledgeManagementRepository {
   if(!turn.owner||turn.job||turn.reference?.store!=='archive')throw new HttpError(403,'owner_private_turn_required');
   const source=await this.s.access.archive.verify(turn.reference);
   const intake=(await this.stores.control.query('SELECT transport,state FROM source_intakes WHERE event_id=$1',[source.reference.id])).rows[0];
-  if(source.origin!=='live'||!['telegram_update','browser_input'].includes(source.kind)||intake?.transport!=='capture'||intake?.state!=='ready'||
+  if(source.origin!=='live'||!(isChatKind(source.kind)||source.kind==='browser_input')||intake?.transport!=='capture'||intake?.state!=='ready'||
    turn.scope!==ownerChat(this.s.access.policy()))throw new HttpError(403,'owner_private_turn_required');
   return {turn,source,binding:await this.s.guards.state()};
  }
@@ -149,7 +149,7 @@ export class KnowledgeManagementRepository {
   if(turn.owner||turn.job||turn.reference?.store!=='archive')throw new HttpError(403,'group_turn_required');
   const source=await this.s.access.archive.verify(turn.reference);
   const intake=(await this.stores.control.query('SELECT transport,state FROM source_intakes WHERE event_id=$1',[source.reference.id])).rows[0];
-  if(source.origin!=='live'||source.kind!=='telegram_update'||intake?.transport!=='capture'||intake?.state!=='ready')throw new HttpError(403,'group_turn_required');
+  if(source.origin!=='live'||!isChatKind(source.kind)||intake?.transport!=='capture'||intake?.state!=='ready')throw new HttpError(403,'group_turn_required');
   return {turn,source};
  }
 

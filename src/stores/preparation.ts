@@ -1,4 +1,5 @@
 import type pg from 'pg';
+import type {ChatApp} from '../chat-wire.js';
 import {digest} from '../archive.js';
 import {guardChecks} from '../config.js';
 import {HttpError} from '../http.js';
@@ -52,7 +53,7 @@ export class PreparationRepository {
   }
 
   /** One existing workflow step; no timer or competing retry owner is added. */
-  async run(eventId:string,fetchFile:(ref:string)=>Promise<Buffer>,detectorVersion:string,detect:(text:string,background?:boolean)=>Promise<unknown>,authority:ExecutionAuthority):Promise<Observation> {
+  async run(eventId:string,fetchFile:(ref:string,app:ChatApp)=>Promise<Buffer>,detectorVersion:string,detect:(text:string,background?:boolean)=>Promise<unknown>,authority:ExecutionAuthority):Promise<Observation> {
     const client=await this.stores.control.connect();let fenced=false,locked=false,slot=-1;
     try {
       fenced=await enterFamily(client,'preparation',authority.owner,authority.epoch);

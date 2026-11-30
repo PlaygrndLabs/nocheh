@@ -55,7 +55,7 @@ class Poller:
         service.status = 'connected'
         if self.menu is None or self.menu.done():
             # Every Telegram id a served group has had, from the app's served list (ADR-0252).
-            groups = (await asyncio.to_thread(service.policy.current)).served_externals()
+            groups = (await asyncio.to_thread(service.policy.current)).served_externals('telegram')
             self.menu = asyncio.ensure_future(clear_command_menu(bot, groups))
 
     async def run(self):

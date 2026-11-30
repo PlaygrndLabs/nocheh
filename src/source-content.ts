@@ -1,3 +1,4 @@
+import {isChatKind} from './chat-wire.js';
 /** A display hint derived from original evidence; never a transcript or interpretation. */
 export const contentLabels:Record<string,string>={
  voice:'Voice message',audio:'Audio',video_note:'Video message',video:'Video',photo:'Photo',
@@ -14,7 +15,7 @@ export function sourceContentTypes(kind:string,payload:unknown,artifactKinds:str
  const body=message??value;
  for(const key of Object.keys(contentLabels))if(body[key]!=null)types.add(key);
  for(const key of artifactKinds)types.add(key in contentLabels?key:'file');
- if(kind==='telegram_update'&&!types.size&&body?.message_id==null&&value.message_reaction!=null)types.add('reaction');
+ if(isChatKind(kind)&&!types.size&&body?.message_id==null&&value.message_reaction!=null)types.add('reaction');
  return [...types];
 }
 

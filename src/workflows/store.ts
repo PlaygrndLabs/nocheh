@@ -4,6 +4,9 @@ import {HttpError} from '../http.js';
 
 export const families=['preparation','telegram','imports','memory_review','honcho','browser','schedules','actions','tools','organization','background'] as const;
 export type WorkflowFamily=typeof families[number];
+/** The family that answers live messages, of every chat app: named 'telegram' from when Telegram was the only one, and
+ * kept, since workflow ids and stored rows carry it. */
+export const chatFamily='telegram' satisfies WorkflowFamily;
 export type ExecutionAuthority={owner:'inngest';epoch:number};
 export const closedStates=['completed','failed','skipped','cancelled','ambiguous','denied'] as const;
 export type WorkflowState='queued'|'waiting'|'running'|'retryable_failed'|typeof closedStates[number];

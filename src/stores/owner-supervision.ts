@@ -1,7 +1,7 @@
 import {admin,type Reader} from '../access.js';
 import {digest} from '../archive.js';
 import type {AssistantPolicy} from '../assistant-policy.js';
-import {conversationFields,type ChatDirectory} from '../chats.js';
+import {chatKindsSql,conversationFields,type ChatDirectory} from '../chats.js';
 import {telegramUsername} from '../chats-telegram.js';
 import {HttpError} from '../http.js';
 import {validateSpace} from '../spaces.js';
@@ -162,12 +162,12 @@ export class OwnerSupervisionRepository {
     if(!policy.enabled||!policy.owner_id)return new Set();
     const {directory,items}=await this.snapshot();
     const candidates=items.filter(item=>(item.kind==='private'||item.kind==='group')&&!item.configured&&!directory.served(item.space_id)&&
-      !directory.isOwner(item.space_id)&&directory.get(item.space_id)?.app==='telegram');
-    const scopes=directory.rawScopes(candidates.map(item=>item.space_id),'telegram');
+      !directory.isOwner(item.space_id)&&!!directory.get(item.space_id));
+    const scopes=directory.rawScopes(candidates.map(item=>item.space_id));
     if(!candidates.length)return new Set();
     // Only chats every original of which came live: an import is something the owner brought in.
     const live=new Map((await this.stores.archive.query(`SELECT scope,bool_and(origin='live') AS live FROM events
-      WHERE channel='telegram' AND kind IN ('telegram_update','telegram_delivered_message') AND scope=ANY($1::text[]) GROUP BY scope`,[scopes])).rows
+      WHERE kind IN (${chatKindsSql(true)}) AND scope=ANY($1::text[]) GROUP BY scope`,[scopes])).rows
       .map(row=>[String(row.scope),row.live===true]));
     return new Set(candidates.filter(item=>{
       const found=directory.get(item.space_id)!.app_ids.map(label=>live.get(label.external)).filter(value=>value!==undefined);

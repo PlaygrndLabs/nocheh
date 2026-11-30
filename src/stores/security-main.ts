@@ -1,6 +1,7 @@
 import {settings} from '../config.js';
 import {hermesAdapter} from '../hermes-adapter.js';
 import {telegramAdapter} from '../frontdoor/telegram.js';
+import {frontDoors} from '../frontdoor/doors.js';
 import {memoryEngine} from '../memory/engines.js';
 import {combinedAdapter,runtimeCall} from '../runtime.js';
 import {agentWithPrompts,withPrompts} from '../prompts.js';
@@ -14,7 +15,7 @@ import {storageGuardService} from './guard-service.js';
 import {servedPolicy,startChatDirectory} from './chats.js';
 import {assertStorageActive,assertGuardConfiguration,restoredInactive,storageHealth,storageHeartbeat} from './lifecycle.js';
 
-const config=settings(),stores=runtimeStores(),call=withPrompts(runtimeCall(combinedAdapter(telegramAdapter({url:config.telegramUrl,token:config.token}),hermesAdapter({url:config.hermesUrl,token:config.agentKey}))),stores.control);
+const config=settings(),stores=runtimeStores(),call=withPrompts(runtimeCall(combinedAdapter(frontDoors({telegram:telegramAdapter({url:config.telegramUrl,token:config.token})}),hermesAdapter({url:config.hermesUrl,token:config.agentKey}))),stores.control);
 // In development nothing reads before the store setup of this build has finished (dev-schema.ts).
 await schemaReady(stores.control);
 const services=storageServices(stores,{dataDir:config.dataDir,detectorVersion:config.detectorVersion,serviceToken:config.token,

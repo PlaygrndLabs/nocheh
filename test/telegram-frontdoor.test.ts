@@ -94,7 +94,7 @@ test('a reply goes to the asking message in its topic, with the agent\'s and the
     const event='e'.repeat(64),input={binding:{} as any,principal:{admin:false,scope:GP1,space:GP1_TOPIC,turnEvent:event} as any,
       body:{event_id:event,payload:{update_id:9,message:{message_id:41,chat:{id:Number(GP1),type:'supergroup'}}}}};
     // The chat's Telegram id now and the topic's key there, from the chat directory (ADR-0252).
-    assert.deepEqual(replyTarget(input,'c1-x','pass'),{id:digest(event+':c1-x'),event_id:event,attempt:'c1-x',chat_id:GP1,message_id:'41',topic:Number(GP1_TOPIC_KEY),archive_credential:'pass'});
+    assert.deepEqual(replyTarget(input,'c1-x','pass'),{app:'telegram',id:digest(event+':c1-x'),event_id:event,attempt:'c1-x',chat_id:GP1,message_id:'41',topic:Number(GP1_TOPIC_KEY),archive_credential:'pass'});
     assert.equal(deliveryId(event,2),digest(event+':2'));
     assert.equal(replyTarget({...input,principal:{...input.principal,space:GP1}},1,'p').topic,undefined);
     // A chat first seen after step 2b, and one Telegram upgraded: the reply goes to the Telegram id each has now.
@@ -119,13 +119,13 @@ test('the front door translates between chat ids and Telegram\'s own ids in one 
   // New chats by their digest; an upgraded group goes to its Telegram id now.
   assert.deepEqual(telegramTarget(NG1_TOPIC,directory),{chat_id:NG1_TG,topic:Number(NG1_TOPIC_KEY)});
   assert.deepEqual(telegramTarget(NG2,directory),{chat_id:NG2_TG});
-  assert.deepEqual(appBindingOf(NG1_TOPIC,directory),{app:'telegram',chat:NG1_TG,topic:NG1_TOPIC_KEY});
-  assert.deepEqual(appBindingOf(GP1,directory),{app:'telegram',chat:GP1,topic:null});
+  assert.deepEqual(appBindingOf(NG1_TOPIC,undefined,directory),{app:'telegram',chat:NG1_TG,topic:NG1_TOPIC_KEY});
+  assert.deepEqual(appBindingOf(GP1,undefined,directory),{app:'telegram',chat:GP1,topic:null});
   // Unknown ids fail closed: no address, a refused send, no binding.
   for(const unknown of ['-1009999999999',GP1+'/topic/99','',null,undefined]) {
     assert.equal(telegramAddress(unknown,directory),null,String(unknown));
     assert.throws(()=>telegramTarget(unknown,directory),{code:'chat_not_found'},String(unknown));
-    assert.equal(appBindingOf(unknown,directory),null,String(unknown));
+    assert.equal(appBindingOf(unknown,undefined,directory),null,String(unknown));
   }
   // Incoming: a Telegram id (current or old, as a string or a number) names its chat, a thread its topic.
   assert.equal(telegramChat(GP1,null,directory),GP1);

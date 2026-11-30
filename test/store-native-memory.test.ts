@@ -49,7 +49,7 @@ test('reply context reads Honcho on arrival, limits other audiences to their own
   // A scheduled run's event is not in the archive (ADR-0266): it reads its chat's context through the newest message there.
   const anchor={store:'archive',kind:'event',id:digest('anchor'),revision:'1',input_hash:digest('anchor-hash')},anchored:string[]=[];
   let archived:any[]=[];const spaceOf:Record<string,string>={[anchor.id]:'123',[digest('topic-message')]:'-100/topic/3'};
-  const archive={query:async(sql:string,values:any[])=>{assert.match(sql,/kind='telegram_update' ORDER BY capture_sequence DESC/);anchored.push(...values[0]);return {rows:archived};}};
+  const archive={query:async(sql:string,values:any[])=>{assert.match(sql,/kind IN \('telegram_update','whatsapp_update','slack_update'\) ORDER BY capture_sequence DESC/);anchored.push(...values[0]);return {rows:archived};}};
   const contexts={access:{stores:{control,archive},policy:()=>({owner_id:'123'}),space:async(reference:any)=>spaceOf[reference.id]??null,
     archive:{captured:async(id:string)=>{if(id===digest('scheduled-run'))throw new HttpError(404,'source_not_found');return {reference:root};}}},
     entities:{context:async()=>({session_id:key,speaker:{id:'speaker',kind:'person'},project:null,mentioned_projects:[],mentioned_people:[]})},

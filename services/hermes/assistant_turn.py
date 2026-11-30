@@ -13,6 +13,7 @@ import re
 import sys
 import time
 from pathlib import Path
+from services.chats import CHAT_APPS
 
 # Nocheh's data tools come from its MCP endpoint through Hermes's own MCP client, which names each one mcp__nocheh__<tool>.
 DATA_TOOLS={'mcp__nocheh__archive_search','mcp__nocheh__archive_read','mcp__nocheh__archive_page','mcp__nocheh__memory_search',
@@ -76,7 +77,7 @@ def schedule_turn(body,profile,review=False,background=False,box=False,machine=F
     message is the owner's or that member's own (not forwarded) and, for a member, that they have Personal assistant on.
     Fails closed."""
     # Exactly one of the two: the owner's own turn, or a member's own (never a member flag on an owner's turn).
-    if ((body.get('owner') is True)==bool(member) or body.get('channel','telegram')!='telegram' or review or background or box or machine
+    if ((body.get('owner') is True)==bool(member) or body.get('channel','telegram') not in CHAT_APPS or review or background or box or machine
             or answer or member_read or os.environ.get('NOCHEH_ISOLATED_TURN')!='1'):return False
     # /profile is a scratch tmpfs where Hermes may make its own cron folder; a schedule written there is lost with the
     # turn. Only the launcher's word says the chat's store is mounted (ADR-0266).
@@ -187,11 +188,11 @@ def retired_content_question(text):
 RETIRED_CONTENT_UNAVAILABLE="I can't access the retired message's content, so I can't tell what it was about."
 
 
-def untitled_telegram():
-    """Hermes titles a session after its first message. A Telegram session holds a whole chat, so
+def untitled_chat_apps():
+    """Hermes titles a session after its first message. A chat app's session holds a whole chat, so
     Nocheh names it after the chat once the turn ends (assistant_gateway.title_session)."""
     from agent import turn_context
-    turn_context._UNTITLED_PLATFORMS=turn_context._UNTITLED_PLATFORMS|{'telegram'}
+    turn_context._UNTITLED_PLATFORMS=turn_context._UNTITLED_PLATFORMS|set(CHAT_APPS)
 
 
 def restrict_session_search():
@@ -352,19 +353,20 @@ def run(body, emit=None, relay=None):
     from services.hermes.compatibility_patch import install as native_gate
     from run_agent import AIAgent
     from . import native_store
-    install();native_gate();restrict_session_search();untitled_telegram()
+    install();native_gate();restrict_session_search();untitled_chat_apps()
     review = body.get('review') is True
     background = body.get('channel')=='background' and not review
-    # A private answer (ADR-0249): never the owner, only in a Telegram turn, never a review or a job.
+    # A private answer (ADR-0249): never the owner, only in a chat app's turn, never a review or a job.
+    chat_turn = body.get('channel','telegram') in CHAT_APPS
     answer = body.get('private_answer') is True
-    if answer and (body['owner'] or review or body.get('channel','telegram')!='telegram'):raise ValueError('invalid_private_answer')
-    # A member's own private chat (step 4): never the owner nor an answer, only in a Telegram turn, never a review or a job.
+    if answer and (body['owner'] or review or not chat_turn):raise ValueError('invalid_private_answer')
+    # A member's own private chat (step 4): never the owner nor an answer, only in a chat app's turn, never a review or a job.
     member = body.get('member') is True
     # A run of one of the member's own schedules there is a member's turn too (members' schedules).
-    if member and (body['owner'] or answer or review or body.get('channel','telegram') not in ('telegram','scheduler')):raise ValueError('invalid_member_turn')
+    if member and (body['owner'] or answer or review or not chat_turn and body.get('channel')!='scheduler'):raise ValueError('invalid_member_turn')
     # The owner's ask about a member (step 4b): the same, and never a private answer or a member's turn too.
     member_read = body.get('member_read') is True
-    if member_read and (body['owner'] or answer or member or review or body.get('channel','telegram')!='telegram'):raise ValueError('invalid_member_read')
+    if member_read and (body['owner'] or answer or member or review or not chat_turn):raise ValueError('invalid_member_read')
     iterations = background_limits(body) if background else None
     bind_process_credential(body['archive_credential'])
     if body.get('review') is not True:bind_process_deadline(body['turn_deadline_epoch'],background=background)

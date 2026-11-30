@@ -4,7 +4,9 @@
  * nothing; the chat records store (src/stores/chats.ts) turns these facts into chats, chat_ids, accounts and
  * memberships. Telegram's own id formats stay in src/chats-telegram.ts.
  */
-import {isTelegramAccount,isTelegramChat,telegramTopicId} from './chats-telegram.js';
+import {telegramTopicId} from './chats-telegram.js';
+import {appIds,type AppIds} from './chat-app-ids.js';
+import type {ChatApp} from './chat-wire.js';
 
 /**
  * Accounts that post on someone else's behalf, so they are never a person in the chat: an anonymous group admin
@@ -57,15 +59,15 @@ export interface TelegramUpdateFacts {
  */
 export interface TelegramBotStatus {was_in:boolean;now_in:boolean;by:TelegramPerson|null;anonymous:boolean;self:boolean}
 
-function person(value:unknown):TelegramPerson|null {
+function personOf(value:unknown,ids:AppIds,app:ChatApp):TelegramPerson|null {
   const actor=record(value),id=external(actor.id);
-  if(!isTelegramAccount(id))return null;
+  if(!ids.isAccount(id))return null;
   const name=[clean(actor.first_name),clean(actor.last_name)].filter(Boolean).join(' ')||null;
-  return {external:id,bot:actor.is_bot===true||proxyAccounts.has(id),display_name:name,username:clean(actor.username,64)?.replace(/^@+/,'')||null};
+  return {external:id,bot:actor.is_bot===true||app==='telegram'&&proxyAccounts.has(id),display_name:name,username:clean(actor.username,64)?.replace(/^@+/,'')||null};
 }
-function chat(value:unknown):TelegramChatFacts|null {
+function chatOf(value:unknown,ids:AppIds):TelegramChatFacts|null {
   const item=record(value),id=external(item.id),type=clean(item.type,32);
-  if(!isTelegramChat(id)||!type||!appTypes.has(type))return null;
+  if(!ids.isChat(id)||!type||!appTypes.has(type)||ids!==appIds.telegram&&(type==='private')!==ids.isPrivate(id))return null;
   const name=[clean(item.first_name),clean(item.last_name)].filter(Boolean).join(' ')||null;
   return {external:id,kind:type==='private'?'private':'group',app_type:type,title:type==='private'?name:clean(item.title,256),
     is_forum:typeof item.is_forum==='boolean'?item.is_forum:null,username:clean(item.username,64)?.replace(/^@+/,'')||null};
@@ -88,13 +90,15 @@ function topicName(message:Record<string,any>,key:string):string|null {
 }
 
 /**
- * The facts in one Telegram update whose archive scope is `scope` (the chat's Telegram id). An update about another
+ * The facts in one update of a chat app (`app`, Telegram by default) whose archive scope is `scope` (the chat's id in that
+ * app): every front door writes its app's updates in the Telegram update shape (chatUpdateKind), with its own ids. An update about another
  * chat, or one with no chat, has no chat facts. Membership is only what Telegram shows: a person who sent a message is
  * in, new_chat_members are in, left_chat_member is out, and a chat_member update says either. `bot` is the Telegram id
  * of the bot that received the update (the archive row's bot_id): a my_chat_member update about another bot, or one
  * whose statuses Telegram did not name, has no bot status.
  */
-export function telegramUpdateFacts(payload:unknown,scope:string,bot:string|null=null):TelegramUpdateFacts {
+export function telegramUpdateFacts(payload:unknown,scope:string,bot:string|null=null,app:ChatApp='telegram'):TelegramUpdateFacts {
+  const ids=appIds[app],person=(value:unknown)=>personOf(value,ids,app),chat=(value:unknown)=>chatOf(value,ids);
   const update=record(payload),message=record(update.message??update.edited_message??update.channel_post??update.edited_channel_post);
   const memberUpdate=record(update.chat_member);
   const source=Object.keys(message).length?message.chat:update.chat_member?.chat??update.my_chat_member?.chat??update.message_reaction?.chat??
@@ -115,8 +119,9 @@ export function telegramUpdateFacts(payload:unknown,scope:string,bot:string|null
     for(const value of Array.isArray(message.new_chat_members)?message.new_chat_members.slice(0,100):[])member(seen(person(value)),'in','event');
     member(seen(person(message.left_chat_member)),'left','event');
     const to=external(message.migrate_to_chat_id),from=external(message.migrate_from_chat_id);
-    if(isTelegramChat(to)&&to!==scope)facts.migration={from:scope,to};
-    else if(isTelegramChat(from)&&from!==scope)facts.migration={from,to:scope};
+    // Only Telegram upgrades a group to another id.
+    if(app==='telegram'&&ids.isChat(to)&&to!==scope)facts.migration={from:scope,to};
+    else if(app==='telegram'&&ids.isChat(from)&&from!==scope)facts.migration={from,to:scope};
   }
   if(Object.keys(memberUpdate).length) {
     const update=record(memberUpdate.new_chat_member),state=present(update);seen(person(memberUpdate.from));

@@ -1,6 +1,6 @@
 import type pg from 'pg';
-import {notesSender,ownerChat,type AssistantPolicy} from '../assistant-policy.js';
-import {chats} from '../chats.js';
+import {notesSender,ownerChat,ownerIn,type AssistantPolicy} from '../assistant-policy.js';
+import {chatApps,chats} from '../chats.js';
 import {HttpError} from '../http.js';
 import {approvalLines,ownerPrompts,reminderLines,sourceLines} from '../prompts.js';
 import {sourceChat} from '../spaces.js';
@@ -26,7 +26,7 @@ const replies=(message:Record<string,any>|null|undefined)=>!!record(message?.rep
 const answers=(message:Record<string,any>|null|undefined)=>replies(message)||(message?.reply_to_message_id!==undefined&&message?.reply_to_message_id!==null);
 
 /** The channels a turn that writes notes runs on; the scheduler's and background jobs' are jobs. */
-export const turnChannels=['telegram','browser','scheduler','background'] as const;
+export const turnChannels=[...chatApps,'browser','scheduler','background'] as const;
 /** One origin as Hermes's parent records it (services/hermes/note_sources.py): a notes review by its id, a turn by the
  *  message it answered, its channel, its day and what it read, or nobody known. */
 export type StoredOrigin={by:'review';review:string}|
@@ -157,7 +157,7 @@ export class NoteSourceRepository {
         file_name:artifacts.get(item.artifact_id)?.file_name??null}));
       const chat=ownChat===null?null:sourceChat({channel:event.channel,scope:event.scope});
       found.set(event.id,sourceFacts({channel:event.channel,kind:event.kind,payload,derivatives,authors:Array.isArray(event.authors)?event.authors:[],
-        owner_chat:chat!==null&&chat===ownChat},owner));
+        owner_chat:chat!==null&&chat===ownChat},owner===null?null:app=>ownerIn(policy,app)));
     }
     return found;
   }

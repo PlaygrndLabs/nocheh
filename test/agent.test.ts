@@ -20,8 +20,8 @@ const id='a'.repeat(64);
 
 test('Hermes runs every other channel on its run routes with one identity per turn',async()=>{
   const {plugged,seen}=hermes(({path})=>Response.json(path.endsWith('/events')?{events:[{sequence:4,state:'running',stage:'assistant',at:1}]}:{state:'running'}));
-  assert.deepEqual(plugged.channels,['telegram','scheduler','background'],'no browser while the dashboard chat page is off');
-  for(const channel of plugged.channels.filter(channel=>channel!=='telegram')) {
+  assert.deepEqual(plugged.channels,['telegram','whatsapp','scheduler','background'],'no browser while the dashboard chat page is off');
+  for(const channel of plugged.channels.filter(channel=>channel!=='telegram'&&channel!=='whatsapp')) {
     seen.length=0;const ref={channel,event_id:id,attempt:7};
     await plugged.startTurn(ref,{scope:'-20',text:'original 😃\r\n  ',channel:'other',attempt:1});
     await plugged.observeTurn(ref);await plugged.turnEvents(ref,3);await plugged.cancelTurn(ref);
@@ -44,6 +44,10 @@ test('Telegram turns run on the turn routes and must return their reply, which N
   for(const invalid of [{state:'done'},{state:'done',reply:{text:'Hello'}},{state:'done',reply:'Hello'},{state:'sent'}]) {
     answer=invalid;await assert.rejects(plugged.observeTurn(ref),{code:agentErrors.invalid,status:502});
   }
+  // A WhatsApp message is a chat app's turn too: the same routes, and Nocheh sends its reply.
+  seen.length=0;answer={state:'done',reply:{text:'Hi',session_id:'s2'}};
+  assert.deepEqual((await plugged.startTurn({channel:'whatsapp',event_id:id,attempt:1},{text:'hi'})).reply,{text:'Hi',session_id:'s2'});
+  assert.deepEqual([seen[0]?.path,seen[0]?.body],['/internal/turn/start',{text:'hi',channel:'whatsapp',event_id:id,attempt:1}]);
   // Other channels still run on the run routes.
   seen.length=0;answer={state:'queued'};await plugged.startTurn({channel:'scheduler',event_id:id,attempt:1},{owner_epoch:2});
   assert.equal(seen[0]?.path,'/internal/run/start');
@@ -91,15 +95,16 @@ test('a replacement agent offers only what it has, and Nocheh refuses the rest w
   const minimal:Agent={id:'fixture',name:'Fixture',channels:['browser'],
     startTurn:async ref=>{turns.push(ref.event_id);return {state:'queued'};},observeTurn:async()=>({state:'not_found'}),
     cancelTurn:async()=>({state:'cancelled'}),turnEvents:async()=>({events:[]}),status:async()=>({ok:true})};
-  assert.deepEqual(agentSummary(minimal),{id:'fixture',name:'Fixture',capabilities:{telegram:false,browser:true,scheduler:false,background:false,
+  assert.deepEqual(agentSummary(minimal),{id:'fixture',name:'Fixture',capabilities:{telegram:false,whatsapp:false,slack:false,browser:true,scheduler:false,background:false,
     settings:false,persona:false,prompts:false,notes:false,recall:false,review:false,schedules:false,schedule_list:false}});
   for(const name of ['readSettings','writePersona','recallNotes','reviewNotes','advanceSchedules','manageSchedules'] as const)
     assert.throws(()=>agentOperation(minimal,name),{code:agentErrors.unsupported,status:409});
   assert.equal(turnChannel(minimal,'browser'),'browser');
   for(const channel of ['telegram','sms',undefined])assert.throws(()=>turnChannel(minimal,channel),{code:agentErrors.unsupported});
   const full=hermes(()=>Response.json({state:'done'})).plugged;
-  // Every channel and operation but the browser: the dashboard chat page is off until Nocheh has its own chat page.
-  assert.deepEqual(Object.entries(agentSummary(full).capabilities).filter(([,offered])=>!offered).map(([name])=>name),['browser']);
+  // Every channel and operation but Slack, which has no front door yet, and the browser: the dashboard chat page is off
+  // until Nocheh has its own chat page.
+  assert.deepEqual(Object.entries(agentSummary(full).capabilities).filter(([,offered])=>!offered).map(([name])=>name),['slack','browser']);
   assert.throws(()=>turnChannel(full,'browser'),{code:agentErrors.unsupported,status:409});
   assert.equal(typeof agentOperation(full,'readNotes'),'function');
 });

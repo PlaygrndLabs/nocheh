@@ -55,8 +55,8 @@ export async function currentTurn(deps:{archive:ArchiveRepository;access:SourceA
   await deps.turns.binding(input.principal);
   const source=(await deps.archive.captured(input.principal.turnEvent!)).reference;
   if(await deps.access.retirements?.isRetired(source))throw new HttpError(403,'source_retired');
-  const original=(await deps.archive.pool.query('SELECT payload,scope FROM events WHERE id=$1',[input.principal.turnEvent])).rows[0];
-  if(!original||!conversationScope(deps.access.policy(),JSON.parse(original.payload.toString()),original.scope))throw new HttpError(403,'conversation_not_selected');
+  const original=(await deps.archive.pool.query('SELECT payload,scope,channel FROM events WHERE id=$1',[input.principal.turnEvent])).rows[0];
+  if(!original||!conversationScope(deps.access.policy(),JSON.parse(original.payload.toString()),original.scope,original.channel))throw new HttpError(403,'conversation_not_selected');
   await deps.guards.assertCurrent(input.binding);
 }
 

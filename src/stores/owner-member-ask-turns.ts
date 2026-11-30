@@ -9,7 +9,7 @@ import type {RuntimeCall} from '../runtime.js';
 import {fillTemplate,memberReadFrame,memberReadLines,ownerPrompts} from '../prompts.js';
 import {readSetIds} from '../spaces.js';
 import {observation,type Observation} from '../workflows/pipeline.js';
-import {enterFamily,leaveFamily,releaseOperation,type ExecutionAuthority} from '../workflows/store.js';
+import {chatFamily,enterFamily,leaveFamily,releaseOperation,type ExecutionAuthority} from '../workflows/store.js';
 import type {ArchiveRepository} from './archive.js';
 import type {SourceAccessRepository} from './access.js';
 import type {DerivedRepository,DerivativeReference} from './derived.js';
@@ -19,7 +19,8 @@ import type {PreparedContextRepository} from './prepared-context.js';
 import type {RuntimeTurnRepository} from './turns.js';
 import {closedTurnStates,currentTurn,dispatchPayload,terminalTurnStates,turnFence,type TurnInput} from './telegram-turn.js';
 import {closeSubject} from './one-time-keys.js';
-import {botReady,cancelReply,finishPresence,replyTarget,sendReply,showPresence,unansweredFinish} from './telegram-reply.js';
+import {botReady,cancelReply,finishPresence,replyTarget,sendReply,showPresence,turnApp,unansweredFinish} from './telegram-reply.js';
+import {isChatApp,type ChatApp} from '../chats.js';
 
 const protocol='owner-member-ask-v1';
 /** Two runs at most: a turn that fails before it answers runs once more, then the owner hears it was not answered. */
@@ -157,7 +158,7 @@ export class OwnerMemberAskTurns {
     try{credential=await this.credential(input,row.attempts);}catch(error){
       if(!(error instanceof HttpError)||![409,403].includes(error.status))throw error;
       // Never sent once the ask or its chat closed: the reply is withdrawn and the owner hears why.
-      await cancelReply(this.call,row.owner_event,attempt);
+      await cancelReply(this.call,turnApp(input),row.owner_event,attempt);
       return this.closed(row,closedCodes.has(error.code)?error.code:'member_chat_closed');
     }
     if(state!=='done'||!receipt.reply?.text?.trim()) {
@@ -186,25 +187,28 @@ export class OwnerMemberAskTurns {
     if(!memberReadId.test(id))return observation('failed','admission');
     const db=await this.control.connect();let held=false,locked=false;
     try {
-      held=await enterFamily(db,'telegram',authority.owner,authority.epoch);if(!held)return observation('waiting','admission',0,Date.now()+30000,'owner_paused');
+      held=await enterFamily(db,chatFamily,authority.owner,authority.epoch);if(!held)return observation('waiting','admission',0,Date.now()+30000,'owner_paused');
       locked=(await db.query("SELECT pg_try_advisory_lock(hashtextextended('member-ask:'||$1,803364)) AS held",[id])).rows[0].held;
       if(!locked)return observation('waiting','assistant',0,Date.now()+2000,'receipt_pending');
       let row=await this.asks.row(id);
       if(!row)return observation('skipped','admission');
+      // The ask answers in the app the owner asked through.
+      const app=(await this.archive.captured(row.owner_event)).channel as ChatApp;
+      if(!isChatApp(app))return observation('skipped','admission');
       if(!['queued','running'].includes(row.state))return this.observation(row);
       if(row.next_attempt>new Date())return this.observation(row);
       let input:TurnInput,credential:string|undefined;
       if(row.state==='running'&&row.attempts>0&&row.input_reference) {
         const attempt=askAttempt(id,row.attempts);let observed:TurnReceipt;
         input=await this.input(row.input_reference as DerivativeReference);
-        try{observed=await this.agent.observeTurn({channel:'telegram',event_id:row.owner_event,attempt});}
+        try{observed=await this.agent.observeTurn({channel:app,event_id:row.owner_event,attempt});}
         catch{return observation('running','assistant',row.attempts,Date.now()+1000,'receipt_pending');}
         if(closedTurnStates.has(String(observed.state)))return await this.settle(row,input,observed);
         try{credential=await this.credential(input,row.attempts);}catch(error){
           if(!(error instanceof HttpError)||![409,403].includes(error.status))throw error;
           // The ask or its chat closed while the turn ran: it is stopped and never answered.
-          try{await this.agent.cancelTurn({channel:'telegram',event_id:row.owner_event,attempt});}catch{/* Its reply is withdrawn below. */}
-          await cancelReply(this.call,row.owner_event,attempt);
+          try{await this.agent.cancelTurn({channel:app,event_id:row.owner_event,attempt});}catch{/* Its reply is withdrawn below. */}
+          await cancelReply(this.call,app,row.owner_event,attempt);
           return this.closed(row,closedCodes.has(error.code)?error.code:'member_chat_closed');
         }
         if(!['not_found','queued'].includes(String(observed.state))) {
@@ -244,9 +248,9 @@ export class OwnerMemberAskTurns {
         const original=(await this.archive.pool.query('SELECT source_key,payload,scope FROM events WHERE id=$1',[row.owner_event])).rows[0];
         const payload=JSON.parse(original.payload.toString()),label=await this.label(row),prompts=await ownerPrompts(this.control);
         const text=fillTemplate(prompts['telegram.member_read']??memberReadFrame,{member:label})+'\n\n'+row.question;
-        const attempts=row.attempts+1,app=appBindingOf(owner);
+        const attempts=row.attempts+1,door=appBindingOf(owner,app);
         // The asking message's routing, so the answer is a reply to it; no fixed reply, and no speaker or group lines.
-        const body={channel:'telegram',event_id:row.owner_event,source_key:original.source_key,scope:original.scope,chat:owner,space:owner,...(app?{app}:{}),
+        const body={channel:app,event_id:row.owner_event,source_key:original.source_key,scope:original.scope,chat:owner,space:owner,...(door?{app:door}:{}),
           payload:dispatchPayload(payload,null,text),text,transcripts:[],files:[],attempt:askAttempt(id,attempts),member_read:{ask:id,member:label},
           guard_mode:binding.mode};
         input={binding,principal,body};await this.prepared.allow(principal,{text,member_read:body.member_read});
@@ -274,13 +278,13 @@ export class OwnerMemberAskTurns {
         return this.closed(row,closedCodes.has(error.code)?error.code:'member_chat_closed');
       }
       const attempt=askAttempt(id,row.attempts);
-      if(!await botReady(this.call))return observation('running','admission',row.attempts,Date.now()+10000,'receipt_pending');
+      if(!await botReady(this.call,app))return observation('running','admission',row.attempts,Date.now()+10000,'receipt_pending');
       await showPresence(this.call,replyTarget(input,attempt,credential));
       let result:TurnReceipt;
-      try{result=await this.agent.startTurn({channel:'telegram',event_id:row.owner_event,attempt},{...input.body,archive_credential:credential});}
+      try{result=await this.agent.startTurn({channel:app,event_id:row.owner_event,attempt},{...input.body,archive_credential:credential});}
       catch{result={state:'running'};}
       if(closedTurnStates.has(String(result.state)))return await this.settle(row,input,result);
       return observation('running','assistant',row.attempts,Date.now()+1000,'receipt_pending');
-    } finally {await releaseOperation(db,async()=>{if(locked)await db.query("SELECT pg_advisory_unlock(hashtextextended('member-ask:'||$1,803364))",[id]);if(held)await leaveFamily(db,'telegram');});}
+    } finally {await releaseOperation(db,async()=>{if(locked)await db.query("SELECT pg_advisory_unlock(hashtextextended('member-ask:'||$1,803364))",[id]);if(held)await leaveFamily(db,chatFamily);});}
   }
 }

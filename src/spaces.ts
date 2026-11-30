@@ -1,6 +1,6 @@
 import type pg from 'pg';
 import { HttpError, object, string } from './http.js';
-import { chats, isChatId, type ChatDirectory } from './chats.js';
+import { chats, isChatApp, isChatId, type ChatDirectory } from './chats.js';
 import { members as memberDirectoryNow, type MemberDirectory } from './members.js';
 import { desktopTopicId, legacyChatValue, telegramTopicId } from './chats-telegram.js';
 import type { ObservedAudience } from './observed-source.js';
@@ -182,17 +182,17 @@ export const readSetSql=(column:string,param:number|string)=>{
 };
 
 /**
- * The Nocheh chat an archive original belongs to (ADR-0252): a Telegram original's chat by its raw id, current or
- * old, through chat_ids; a browser or scheduler original's scope is the chat's own id. Null when no chat row names it,
- * which reads nothing.
+ * The Nocheh chat an archive original belongs to (ADR-0252): a chat app original's chat by its raw id in that app,
+ * current or old, through chat_ids; a browser or scheduler original's scope is the chat's own id. Null when no chat row
+ * names it, which reads nothing.
  */
 export function sourceChat(source:{channel:string;scope:string}):string|null {
-  if(source.channel==='telegram')return chats().resolve('telegram',source.scope);
+  if(isChatApp(source.channel))return chats().resolve(source.channel,source.scope);
   if(source.channel==='browser'||source.channel==='scheduler')return chats().get(source.scope)?.id??null;
   return null;
 }
 /**
- * The Nocheh chat or topic of an original's observed audience (its {chat_id, topic_state, topic_id}): on Telegram the
+ * The Nocheh chat or topic of an original's observed audience (its {chat_id, topic_state, topic_id}): in a chat app the
  * raw chat id and thread id, through chat_ids and the topic's row; on the browser and the scheduler the chat's own id
  * and its topic key. Null when the topic is unknown or no row names it: a missing topic row reads nothing.
  */
@@ -200,7 +200,7 @@ export function observedChat(channel:string,observed:ObservedAudience|null|undef
   if(!observed||observed.topic_state==='unknown')return null;
   const topic=observed.topic_state==='known'?observed.topic_id??null:null;
   if(observed.topic_state==='known'&&topic===null)return null;
-  if(channel==='telegram')return chats().resolve('telegram',observed.chat_id,topic);
+  if(isChatApp(channel))return chats().resolve(channel,observed.chat_id,topic);
   if(channel!=='browser'&&channel!=='scheduler')return null;
   const chat=chats().get(observed.chat_id);
   return !chat||chat.kind==='topic'?null:topic===null?chat.id:chats().topicOf(chat.id,topic);

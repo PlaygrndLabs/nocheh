@@ -13,6 +13,7 @@ from dataclasses import replace
 from pathlib import Path
 from .assistant_gateway import TURN_CAPACITY,continuation_id,native_turn,render_reply_citations
 from .async_runs import CLOSED,AsyncRuns,identity
+from services.chats import CHAT_APPS
 from services.durable import canonical,digest,immutable_file
 from .scopes import Scopes,check_claims
 from .subscription import ProviderNotConfigured
@@ -105,7 +106,7 @@ class AgentTurns:
 
     @staticmethod
     def _channel(body):
-        if body.get('channel','telegram')!='telegram':raise ValueError('runtime_channel_unavailable')
+        if body.get('channel','telegram') not in CHAT_APPS:raise ValueError('runtime_channel_unavailable')
 
     def _admit(self,body):
         # Refused before anything is written, so a malformed turn is a 400 and never an uncertain run.

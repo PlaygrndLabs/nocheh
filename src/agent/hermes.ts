@@ -1,3 +1,4 @@
+import {isChatApp} from '../chat-wire.js';
 import {HttpError,object} from '../http.js';
 import {agentInvalid,agentRejected,agentUnavailable,closedTurnStates,type Agent,type TurnEvents,type TurnReceipt,type TurnRef,type TurnState} from './agent.js';
 
@@ -28,8 +29,8 @@ export function hermesAgent(options:Options):Agent {
     }
     try{return object(await response.json());}catch{throw agentInvalid();}
   }
-  // Telegram turns return their reply, which Nocheh's own bot sends (ADR-0235); every other turn runs on Hermes's run routes.
-  const returns=(ref:TurnRef)=>ref.channel==='telegram';
+  // A chat app's turns return their reply, which Nocheh's own bot sends (ADR-0235); every other turn runs on Hermes's run routes.
+  const returns=(ref:TurnRef)=>isChatApp(ref.channel);
   const route=(ref:TurnRef,action:string)=>(returns(ref)?'/internal/turn/':'/internal/run/')+action;
   const identity=(ref:TurnRef)=>({channel:ref.channel,event_id:ref.event_id,attempt:ref.attempt});
   const receipt=(ref:TurnRef,value:Record<string,unknown>):TurnReceipt=>{
@@ -42,7 +43,7 @@ export function hermesAgent(options:Options):Agent {
   const manage=(action:string,settings=false)=>async(input:Readonly<Record<string,unknown>>)=>send('/internal/manage',{...input,action},120000,settings);
   return {
     // No browser: the dashboard chat page is off until Nocheh has its own chat page.
-    id:'hermes',name:'Hermes',channels:['telegram','scheduler','background'],
+    id:'hermes',name:'Hermes',channels:['telegram','whatsapp','scheduler','background'],
     async startTurn(ref,input) {
       // The run routes take `asynchronous`, which their requests have always carried; it is not part of a turn's identity.
       return receipt(ref,await send(route(ref,'start'),{...input,...identity(ref),...(returns(ref)?{}:{asynchronous:true})},10000));

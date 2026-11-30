@@ -85,7 +85,7 @@ def check_claims(credential,scope,event_id,kinds):
         if 'logical_profile' in claims and (generation is None or not isinstance(claims['logical_profile'],str) or not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}',claims['logical_profile'])):raise ValueError()
         if scope.logical_profile and claims.get('logical_profile')!=scope.logical_profile:raise ValueError()
         if 'project' in claims and (not isinstance(claims['project'],str) or not re.fullmatch(r'[a-f0-9]{64}',claims['project'])):raise ValueError()
-        # A Telegram turn is bound to where its chat is in the app (ADR-0252); a job's or the dashboard's pass names none.
+        # A chat app's turn is bound to where its chat is in that app (ADR-0252); a job's or the dashboard's pass names none.
         if scope.app and claims.get('app')!={'app':scope.app[0],'chat':scope.app[1],'topic':scope.app[2]}:raise ValueError()
         check_key(claims,kinds)
         return claims
@@ -110,7 +110,7 @@ class Scope:
     member: str = ''
     # The owner's ask about a member this turn answers (step 4b): never the owner, never carried, read only.
     member_read: str = ''
-    # Where a Telegram turn's chat is in its app now, as its pass binds it: ('telegram', chat id, topic key or None).
+    # Where a chat app's turn's chat is in that app now, as its pass binds it: (app, chat id, topic key or None).
     app: tuple = ()
 
 
@@ -198,16 +198,21 @@ class Scopes:
         return scope
 
     def resolve(self,body,claims):
-        """The scope of a Telegram turn: the Nocheh chat and space its pass names, checked against the update it answers.
+        """The scope of a chat app's turn: the Nocheh chat and space its pass names, checked against the update it answers.
 
-        The pass's app binding must name this update's chat and topic, and the served list must agree: the update's
-        Telegram id (now or before) and topic are that space, which is where the binding says it is now (ADR-0252). The
+        The turn's channel is the app the message came in through; every front door writes its messages in one shape.
+        The pass's app binding must name that app and this update's chat and topic, and the served list must agree: the
+        update's id in that app (now or before) and topic are that space, which is where the binding says it is now
+        (ADR-0252). A person's private chat may be reached through a door in each app; a group lives in one. The
         owner's own turn (no scope), a private answer (ADR-0249) and the owner's ask about a member (step 4b) are the owner writing in the owner's private chat;
         any other is a person writing in a served group, whom the app admitted (its member directory, step 3) before it
         signed this event's pass: a bot, or a message in a chat's own name, never is. A member's pass (step 4) is that
         member writing in their own private chat, which the served list marks member_private, never the owner, with
         `owner` False. A turn this policy does not serve is None; a pass that does not match its update is refused."""
         if not self.enabled:return None
+        from services.chats import CHAT_APPS
+        through=body.get('channel','telegram')
+        if through not in CHAT_APPS:raise ValueError('archive_capability_scope_mismatch')
         payload=body.get('payload') if isinstance(body.get('payload'),dict) else {}
         message=payload.get('message')
         if not isinstance(message,dict):return None
@@ -220,12 +225,12 @@ class Scopes:
         if topic is not None and (type(topic) is not int or topic<=0):raise ValueError('invalid_topic')
         nocheh,space,app=body.get('chat'),body.get('space'),body.get('app')
         if (not isinstance(nocheh,str) or not isinstance(space,str) or not isinstance(app,dict) or app!=claims.get('app') or
-                app!={'app':'telegram','chat':app.get('chat'),'topic':None if topic is None else str(topic)} or
+                app!={'app':through,'chat':app.get('chat'),'topic':None if topic is None else str(topic)} or
                 claims.get('space')!=space or claims.get('scope') not in (None,nocheh)):
             raise ValueError('archive_capability_scope_mismatch')
         epoch=claims.get('guard_epoch')
         # A topic first used a moment ago, or a group's new Telegram id, is only in a list read after the app recorded it.
-        served=self.current(epoch if type(epoch) is int else None,60.0,lambda served:served.resolve(external,topic)==space)
+        served=self.current(epoch if type(epoch) is int else None,60.0,lambda served:served.resolve(external,topic,through)==space)
         # A list that cannot be read is no answer: the turn fails, to be tried again, rather than be dropped as unserved.
         if not served.available:raise RuntimeError('served_chats_unavailable')
         # Whose turn it is, by its pass: the owner (or an answer, or the owner's ask about a member, in the owner's chat),
@@ -238,18 +243,18 @@ class Scopes:
         if not {'owner':served.is_owner,'member':served.member_private,'group':lambda chat:served.group(chat)==chat}[kind](nocheh):return None
         # A served one: the update is from this chat and topic, by its Telegram id now or before, and the binding is where it
         # is now. A private chat, the owner's or a member's, has no topics.
-        if (served.resolve(external,topic)!=space or served.binding(space)!=app or served.chat_of(space)!=nocheh or
+        if (served.resolve(external,topic,through)!=space or served.binding(space,through)!=app or served.chat_of(space)!=nocheh or
                 kind!='group' and space!=nocheh):
             raise ValueError('archive_capability_scope_mismatch')
         if kind=='owner':
-            if chat.get('type')!='private' or user_id!=served.owner_user():return None
+            if chat.get('type')!='private' or user_id!=served.owner_user(through):return None
         elif kind=='member':
             # The person writing is the chat's own person, never the owner, and never in a chat's own name.
-            if (chat.get('type')!='private' or topic is not None or user_id!=external or user_id==served.owner_user() or
+            if (chat.get('type')!='private' or topic is not None or user_id!=external or user_id==served.owner_user(through) or
                     served.is_owner(nocheh) or message.get('sender_chat') is not None):return None
         else:
             if chat.get('type') not in ('group','supergroup') or message.get('sender_chat') is not None:return None
         from gateway.profile_routing import match_profile_route,parse_profile_routes
         route=match_profile_route(parse_profile_routes([{'platform':'telegram','chat_id':nocheh,'profile':self.profile(nocheh),'name':nocheh}]),'telegram',chat_id=nocheh)
         if not route:raise ValueError('missing_profile_route')
-        return Scope(nocheh,user_id,kind=='owner',route.profile,space,app=('telegram',app['chat'],app['topic']),member=member or '')
+        return Scope(nocheh,user_id,kind=='owner',route.profile,space,app=(through,app['chat'],app['topic']),member=member or '')
