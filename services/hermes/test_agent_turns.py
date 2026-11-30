@@ -236,8 +236,10 @@ class AgentTurnTests(unittest.TestCase):
         gates['other'].set();agent.start(other)
         self.assertEqual(self.wait(agent,other)['reply']['text'],'Reply to other','another chat does not wait for a running turn')
         gates['topic'].set();agent.start(topic)
-        self.assertEqual(self.wait(agent,topic)['reply']['text'],'Reply to topic','another topic of the same group does not wait')
+        # A topic shares its group's one profile, which runs one turn at a time, so it waits in the group's lane, where it
+        # holds no reply slot: another chat's turn still starts beside the running one (ADR-0330).
         agent.start(held);self.until(lambda:'held' in started)
+        self.assertNotIn('topic',started,"a topic waits for its group's running turn")
         agent.start(third);time.sleep(.05)
         self.assertNotIn('later',started,'the same chat keeps its order')
         self.assertNotIn('third',started,'a third chat waits for a free slot before its turn starts')
@@ -247,7 +249,9 @@ class AgentTurnTests(unittest.TestCase):
         gates['later'].set();gates['slow'].set()
         self.assertEqual(self.wait(agent,slow)['reply']['text'],'Reply to slow')
         self.assertEqual(self.wait(agent,later)['reply']['text'],'Reply to later')
+        self.assertEqual(self.wait(agent,topic)['reply']['text'],'Reply to topic')
         self.assertLess(started.index('slow'),started.index('later'))
+        self.assertLess(started.index('later'),started.index('topic'),'the group and its topics keep their arrival order')
         self.assertEqual(sorted(started),sorted(names),'every turn ran exactly once')
         self.assertEqual(agent.lanes,{},'idle chats leave no lane behind')
 
@@ -334,7 +338,7 @@ class AgentTurnTests(unittest.TestCase):
                 if state:self.assertEqual(agent.start(body)['state'],state)
                 else:
                     # Its run never closed, so a retry launches it again in a new place.
-                    agent.start(body);self.assertEqual(self.wait(agent,body)['state'],'done')
+                    agent.start(body);state=self.wait(agent,body);self.assertEqual(state["state"],"done",state)
                     self.assertIn(text,started)
         self.assertEqual(agent.lanes,{},'idle chats leave no lane behind')
 
@@ -505,6 +509,36 @@ class AgentTurnTests(unittest.TestCase):
         saved=json.loads((profile/('active-'+logical+'.json')).read_text())
         self.assertEqual((saved['session_id'],saved['day']),('nocheh-native-session',daily_session.day_of(saved['last_active'],timezone.utc)))
         title.assert_called_once()
+
+    def test_a_group_and_its_topic_share_one_profile_and_keep_their_own_sessions(self):
+        # One profile per group (ADR-0330): its main chat and each topic run there, each in its own daily session.
+        from .assistant_gateway import native_turn
+        def signed(event,topic=None):
+            claims={'scope':'-20','event_id':event,'expires':time.time()*1000+600000,'audience':'nocheh-assistant',
+                    'generation':'11111111-1111-1111-1111-111111111111','guard_epoch':5,'revision':1,
+                    **({'space':'-20/topic/'+str(topic)} if topic else {})}
+            data=base64.urlsafe_b64encode(canonical(keyed(claims))).decode().rstrip('=')
+            return 'turn.'+data+'.'+base64.urlsafe_b64encode(hmac.new(SECRET.encode(),data.encode(),hashlib.sha256).digest()).decode().rstrip('=')
+        def prepare(root,scope,model):
+            profile=Path(root)/'profiles'/scope.profile;profile.mkdir(parents=True,exist_ok=True)
+            return profile
+        async def run(profile,scope,body,model,credentials,session_id,*rest,**options):
+            return {'state':'done','text':'Synthetic answer','session_id':session_id,'timings':{}}
+        with patch('services.hermes.assistant_gateway.prepare_profile',side_effect=prepare),\
+             patch('services.hermes.turn_process._run_process',side_effect=run) as process,\
+             patch('services.hermes.assistant_gateway.check_delivery_policy',return_value=True),\
+             patch('services.hermes.retired_history.withhold_retired'),\
+             patch('services.hermes.assistant_gateway.title_session'):
+            agent=self.agent(native_turn)
+            for update,topic in ((44,None),(45,7)):
+                body=turn_body(update,topic=topic);body['archive_credential']=signed(body['event_id'],topic)
+                agent.start(body);state=self.wait(agent,body);self.assertEqual(state["state"],"done",state)
+        main,topic=[call.args[0] for call in process.await_args_list]
+        self.assertEqual(main,topic,"the topic runs in its group's profile")
+        self.assertEqual([call.args[1].space for call in process.await_args_list],['-20','-20/topic/7'])
+        self.assertEqual([call.args[5] for call in process.await_args_list],['nocheh-'+digest('-20:main'),'nocheh-'+digest('-20:7')])
+        self.assertEqual(sorted(path.name for path in main.glob('active-*.json')),
+                         sorted('active-'+digest('-20:'+thread)+'.json' for thread in ('main','7')))
 
     def test_a_new_day_moves_the_chat_to_a_new_session_that_starts_from_the_last(self):
         from .assistant_gateway import native_turn

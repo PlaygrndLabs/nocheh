@@ -69,8 +69,12 @@ test('native profile configuration retains stable preference identities while re
     await assert.rejects(s.runtimeProfiles.resolve(owner,{profile:first.native_profile}),{code:'profile_not_found'});
     await assert.rejects(s.runtimeProfiles.save(owner,{id:custom.id,name:key,state:'active',expected_revision:1,operation_id:key+':stale'}),{code:'profile_revision_conflict'});
     await assert.rejects(s.runtimeProfiles.resolve(owner,{profile:custom.id,space:'-456'}),{code:'profile_scope_denied'});
-    const space='-456/topic/7',topic=await s.runtimeProfiles.resolve(owner,{profile:'nocheh-'+digest(space).slice(0,24),space});
-    assert.equal(topic.owner,false);assert.equal(topic.space,space);assert.notEqual(topic.native_profile,(await s.runtimeProfiles.resolve(owner,{profile:'nocheh-'+digest('-456').slice(0,24)})).native_profile);
+    // A topic uses its group's profile (ADR-0330): bound to the topic, the group's names give the group's profile.
+    const space='-456/topic/7',garden=await s.runtimeProfiles.resolve(owner,{profile:'nocheh-'+digest('-456').slice(0,24)}),binding=await s.guards.state();
+    const topic=await s.runtimeProfiles.resolve(owner,{profile:garden.logical_profile!,space});
+    assert.deepEqual([topic.owner,topic.scope,topic.space,topic.logical_profile,topic.native_profile],[false,'-456',space,garden.logical_profile,garden.native_profile]);
+    assert.equal(s.turns.profile({admin:false,scope:'-456',space,revision:binding.epoch},binding),garden.native_profile);
+    await assert.rejects(s.runtimeProfiles.resolve(owner,{profile:'nocheh-'+digest(space).slice(0,24),space}),{code:'profile_not_found'});
     await assert.rejects(s.runtimeProfiles.resolve(owner,{profile:'nocheh-'+digest('-999/topic/7').slice(0,24),space:'-999/topic/7'}),{code:'profile_scope_denied'});
     await s.runtimeProfiles.save(owner,{id:custom.id,name:renamed.name,state:'retired',expected_revision:2,operation_id:key+':retire'});
     await assert.rejects(s.runtimeProfiles.resolve(owner,{profile:custom.id}),{code:'profile_not_found'});
@@ -103,9 +107,11 @@ test('runtime profiles come from the chat directory: old chats keep their names,
       'the owner\'s chat and GP1 keep the names they had; NG1 and NG2 are named by their chat ids');
     assert.ok(!managed.some(p=>[named(NG1_TG),named(NG2_TG),named(NG2_OLD_TG)].includes(p.logical_profile??'')),'never by a Telegram id');
     assert.ok(!managed.some(p=>[GP2,UNSERVED].includes(p.scope)),'only served chats');
+    // A topic uses its group's profile (ADR-0330): bound to the topic, its group's name gives it; its own finds nothing.
     for(const [space,chat] of [[GP1_TOPIC,GP1],[NG1_TOPIC,NG1]] as const) {
-      const topic=await s.runtimeProfiles.resolve(owner,{profile:named(space),space});
-      assert.deepEqual([topic.scope,topic.space,topic.owner,topic.logical_profile],[chat,space,false,named(space)]);
+      const topic=await s.runtimeProfiles.resolve(owner,{profile:named(chat),space});
+      assert.deepEqual([topic.scope,topic.space,topic.owner,topic.logical_profile],[chat,space,false,named(chat)]);
+      await assert.rejects(s.runtimeProfiles.resolve(owner,{profile:named(space),space}),{code:'profile_not_found'},space);
     }
     // A topic the directory does not hold, or one of an unserved group, is refused: never made up from its id's shape.
     for(const space of [GP1+'/topic/99',UNSERVED+'/topic/1',chatIdFor('telegram',NG1_TG,'8')])

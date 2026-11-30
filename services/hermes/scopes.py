@@ -182,8 +182,9 @@ class Scopes:
             if purpose not in ('assistant','memory-review','filter'):raise ValueError('invalid_turn_purpose')
             # Reviews share native notes and the foreground lock; filtering has
             # a separate context. Prepared-text caches remain purpose-specific.
-            identity=[generation,scope.space or scope.chat_id,'owner' if scope.owner else 'scoped',epoch,'filter' if purpose=='filter' else 'assistant']
-            default=Scopes.profile(scope.space or scope.chat_id)
+            # A profile is its chat's: a group's topics use the group's, each with its own daily session (ADR-0330).
+            identity=[generation,scope.chat_id,'owner' if scope.owner else 'scoped',epoch,'filter' if purpose=='filter' else 'assistant']
+            default=Scopes.profile(scope.chat_id)
             if logical and logical!=default:identity.append(logical)
             if answer is not None:identity.append('answer:'+answer)
             if member_read is not None:identity.append('member_read:'+member_read)

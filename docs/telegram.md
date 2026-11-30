@@ -67,8 +67,10 @@ chat ([ADR-0252](adr/0252-chats-get-nochehs-own-ids.md)).
 In a group, a message starts a turn only when it addresses Nocheh: a reply to one of its
 messages, its @username, or one of its names opening the message (**Names that call Nocheh**).
 Other messages reach the next reply as context ([ADR-0157](adr/0157-group-turns-see-recent-unaddressed-messages.md)).
-Topics keep their own notes and history and share recall by default (**Topic memory** in
-Settings › Telegram keeps each topic apart).
+A group and its topics share one Hermes profile, with the group's notes; each topic keeps its own
+conversation, and the group answers one message at a time
+([ADR-0330](adr/0330-one-hermes-profile-per-group.md)). Topics share recall by default (**Topic
+memory** in Settings › Telegram keeps each topic's long-term memory and search apart).
 
 While Nocheh works on a message it shows "typing…" and reacts 👀, then 👍 once the reply is sent
 or 👎 when it failed. **Show typing while working** and **React while working** turn these off.

@@ -54,8 +54,9 @@ export class RuntimeProfileRepository {
       throw new HttpError(403,'profile_scope_denied');
     const audience:Reader={admin:false,scope:chat===owner?null:chat,space,revision:binding.epoch};
     const principal:Reader={...audience,logical_profile:custom?.id??defaultLogicalProfile(audience)};
-    return {name:custom?.name??label?.name??'nocheh-'+digest(space).slice(0,24),display_name:custom?'':label?.display_name??'',logical_profile:principal.logical_profile,
-      native_profile:runtimeProfile(principal,binding),preference_profile:custom?.id??'nocheh-'+digest(space).slice(0,24),
+    // A topic uses its group's profile (ADR-0330), so its names are its group's.
+    return {name:custom?.name??label?.name??'nocheh-'+digest(chat).slice(0,24),display_name:custom?'':label?.display_name??'',logical_profile:principal.logical_profile,
+      native_profile:runtimeProfile(principal,binding),preference_profile:custom?.id??'nocheh-'+digest(chat).slice(0,24),
       scope:chat,space,owner:chat===owner,managed:!custom,is_default:!custom&&chat===owner,
       revision:custom?.revision??0,policy_revision:binding.epoch,generation:binding.generation,guard_epoch:binding.epoch,guard_mode:binding.mode};
   }
@@ -98,14 +99,15 @@ export class RuntimeProfileRepository {
   }
   async resolve(principal:Reader|AgentLogin,input:unknown){adminOrAgent(principal);const body=object(input),selected=string(body.profile??'',64);
     if(Object.keys(body).some(k=>!['profile','space'].includes(k)))throw new HttpError(400,'invalid_profile_request');
+    // A topic uses its group's profile (ADR-0330): an explicit topic binding is the group's entry bound to exactly that
+    // topic. It grants no parent access; each source is independently checked by the archive repository.
+    const topic=body.space===undefined?null:validateSpace(body.space);
+    if(topic!==null&&chats().parentOf(topic)){const binding=await this.access.guards.state(),entry=this.entry(topic,binding);
+      if([entry.name,entry.logical_profile,entry.native_profile].includes(selected)){await this.access.guards.assertCurrent(binding);return entry;}}
     const listed=await this.list(principal),alias=!selected||['default','current'].includes(selected)?listed.profiles.find(p=>p.is_default):
       listed.profiles.find(p=>[p.name,p.logical_profile,p.native_profile].includes(selected));
     if(alias){if(body.space!==undefined&&body.space!==alias.space)throw new HttpError(403,'profile_scope_denied');return alias;}
-    // An explicit topic binding remains exactly that topic. It grants no parent
-    // access; each source is independently checked by the archive repository.
-    if(body.space!==undefined){const space=validateSpace(body.space);if(!chats().parentOf(space))throw new HttpError(403,'profile_scope_denied');
-      const binding=await this.access.guards.state(),entry=this.entry(space,binding);
-      if([entry.name,entry.logical_profile,entry.native_profile].includes(selected)){await this.access.guards.assertCurrent(binding);return entry;}}
+    if(topic!==null&&!chats().parentOf(topic))throw new HttpError(403,'profile_scope_denied');
     throw new HttpError(404,'profile_not_found');
   }
   async save(principal:Reader,input:unknown){admin(principal);const body=object(input),owner=this.owner();

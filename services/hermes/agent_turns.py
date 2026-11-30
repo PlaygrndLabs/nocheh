@@ -148,10 +148,10 @@ class AgentTurns:
 
     @staticmethod
     def _lines(body):
-        """The lane a turn joins, read before its pass is verified: its space, which the scope read takes from the request
+        """The lane a turn joins, read before its pass is verified: its chat, which the scope read takes from the request
         (the Telegram chat if a request names none). Only for order: a wrong guess can cost order, never safety, and the
         place is given up when its turn joins its lane or ends."""
-        return (body.get('space') if isinstance(body.get('space'),str) else str(body.get('scope')),)
+        return (body.get('chat') if isinstance(body.get('chat'),str) else str(body.get('scope')),)
 
     def _arrived(self,run,body):
         """A launched turn takes its place in arrival order, in the lines of the lanes it may join, so a slow turn holds up
@@ -203,12 +203,13 @@ class AgentTurns:
         if (member_read is not None)!=isinstance(ask,dict) or member_read is not None and ask.get('ask')!=member_read:raise ValueError('invalid_member_read')
         if answer or member_read is not None:scope=replace(scope,owner=False)
         scope=Scopes.apply_revision(scope,claims)
-        # Turns in one conversation keep their arrival order: each joins its lane only after every earlier turn there joined
-        # it (or is over), whatever order their worker threads and scope reads finished in. Each private chat, group and
-        # topic is its own queue, a member's too, as Hermes keeps one queue per session (ADR-0327); different ones run
-        # side by side, up to the capacity. A message sent while an earlier turn works waits for it and gets its own
-        # reply, as Hermes's own queue mode does (ADR-0321): nothing joins a running turn.
-        async with self._lane(scope.space or scope.chat_id,arrival):
+        # Turns in one chat keep their arrival order: each joins its lane only after every earlier turn there joined it (or
+        # is over), whatever order their worker threads and scope reads finished in. Each private chat and group is its
+        # own queue, a member's too (ADR-0327); a group's topics share the group's, as they share its one profile, which
+        # runs one turn at a time (ADR-0330), so a topic waiting for another holds no reply slot. Different chats run side
+        # by side, up to the capacity. A message sent while an earlier turn works waits for it and gets its own reply, as
+        # Hermes's own queue mode does (ADR-0321): nothing joins a running turn.
+        async with self._lane(scope.chat_id,arrival):
             async with self.capacity:
                 if cancelled.is_set():return {'state':'cancelled'}
                 return await self._run(scope,body,progress,cancelled)

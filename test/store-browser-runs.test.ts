@@ -52,7 +52,7 @@ test('browser execution separates originals, prepared inputs, receipts and same-
     transcription:{name:'fixture-asr',version:'2',outputKind:'transcript',async run(bytes){assert.deepEqual(bytes,Buffer.from([79,103,103,0,255]));return 'Prepared audio fixture-secret';}},
     memoryEngine:honchoEngine(async()=>{throw Error('no providers');})});
   const authority=async(family:string)=>({owner:'inngest' as const,epoch:Number((await stores.control.query('SELECT epoch FROM workflow_owners WHERE family=$1',[family])).rows[0].epoch)});
-  const capture=async(options:Record<string,unknown>={})=>{const binding=await s.guards.state(),body={scope:'123',profile:options.scope&&options.scope!=='123'?'nocheh-'+digest(String(options.space??options.scope)).slice(0,24):research,conversation:'fixture-'+base+'-'+(++serial),
+  const capture=async(options:Record<string,unknown>={})=>{const binding=await s.guards.state(),body={scope:'123',profile:options.scope&&options.scope!=='123'?'nocheh-'+digest(String(options.scope)).slice(0,24):research,conversation:'fixture-'+base+'-'+(++serial),
     id:'input',text:'Original fixture-secret',revision:binding.epoch,...options};const source=await s.browserCapture.capture(owner,body);await drainSourceSpool(s.capture,root,source.event_id);return {...body,...source};};
   const prepare=async(id:string)=>s.preparation.run(id,async()=>{throw Error('no download');},'fixture',s.detect,await authority('preparation'));
   const run=async(id:string)=>{const result=await storageWorkflowOperations(s,runtime).browser!(id,await authority('browser'));safeMetadata(result);return result;};

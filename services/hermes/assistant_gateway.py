@@ -58,9 +58,8 @@ def prepare_profile(root,scope,model):
     from .profile_config import configure_profile
     if (scope.generation or not (profile/'config.yaml').exists()) and (scope.revision or scope.guard_epoch):
         from .profile_config import read, atomic_yaml
-        canonical=Path(root)/'profiles'/Scopes.profile(scope.space)
-        parent=Path(root)/'profiles'/Scopes.profile(scope.chat_id)
-        source=canonical if (canonical/'config.yaml').exists() else parent
+        # The chat's own settings; a topic has none of its own, as it uses its group's profile (ADR-0330).
+        source=Path(root)/'profiles'/Scopes.profile(scope.chat_id)
         if scope.logical_profile:
             named=Path(root)/'profiles'/scope.logical_profile
             if named.is_symlink():raise ValueError('profile_path_denied')
@@ -73,8 +72,8 @@ def prepare_profile(root,scope,model):
     # groups default too. The owner's ask about a member (step 4b) loads none either.
     materialize(root, profile, None if scope.answer or scope.member or scope.member_read else scope.chat_id, scope.project, audience(scope))
     from .native_memory import save_receipt
-    # The marker keeps the chat beside its space, so what a topic inherits never comes from the shape of its id (ADR-0252).
-    save_receipt(profile/'space.json',json.dumps({'space':scope.space or scope.chat_id,'chat':scope.chat_id,'revision':scope.revision,'owner':scope.owner,
+    # The marker names the chat whose profile this is: a group's topics share it, so its space is the group (ADR-0330).
+    save_receipt(profile/'space.json',json.dumps({'space':scope.chat_id,'chat':scope.chat_id,'revision':scope.revision,'owner':scope.owner,
         'guard_epoch':scope.guard_epoch,'generation':scope.generation,'purpose':scope.purpose,'logical_profile':scope.logical_profile,
         **({'answer':scope.answer} if scope.answer else {}),
         # A member's own private chat (step 4) and the owner's ask about a member (step 4b): the owner's recall leaves
@@ -105,7 +104,8 @@ async def native_turn(root,scope,body,model,credentials,cancelled=None):
     thread='main' if topic is None else str(topic)
     logical=digest(scope.chat_id+':'+thread)
     cursor=profile/('active-'+logical+'.json')
-    # One session per chat per day (ADR-0288); a follow-up after an approval stays in the session that asked.
+    # One session per chat per day (ADR-0288); a follow-up after an approval stays in the session that asked. A group's
+    # main chat and each of its topics keep their own sessions in the group's one profile (ADR-0330).
     place=daily_session.zone(body.get('day_zone'))
     now=time.time()
     session_id,previous,day=daily_session.choose(daily_session.cursor_value(json.loads(cursor.read_text())) if cursor.exists() else None,
