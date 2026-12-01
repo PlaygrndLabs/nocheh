@@ -52,6 +52,17 @@ class ModelRehearsalReplyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'model_egress_network_required'):
             validate_model_egress(manifest())
 
+    def test_memorys_meter_learns_only_the_chat_providers_host(self):
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder)
+            upstream = directory / 'upstream.json'
+            upstream.write_text(json.dumps({'chat': {'url': 'https://api.anthropic.com/v1', 'key': 'secret-chat'}}))
+            with_meter = manifest()
+            with_meter['services']['honcho-provider-gateway'] = {'environment': {'A': '1'}, 'networks': {'default': None}}
+            meter = enable_relay(directory, with_meter, upstream)['services']['honcho-provider-gateway']
+            self.assertEqual(meter['environment'], {'A': '1', 'NOCHEH_FIXTURE_REASONING_HOST': 'api.anthropic.com'})
+            self.assertNotIn('secret', json.dumps(meter))
+
     def test_upstream_file_must_be_private_https_and_outside_tracked_source(self):
         good = {'chat': {'url': 'https://gateway.example/v1', 'key': 'synthetic'},
                 'embeddings': {'url': 'https://embeddings.example/v1', 'key': 'synthetic'}}
@@ -133,7 +144,10 @@ class ModelRehearsalReplyTests(unittest.TestCase):
     def test_answers_are_graded_by_their_words_in_either_digits(self):
         self.assertTrue(says('جلسه ساعت۱۸ است', '18'))
         self.assertFalse(says('سال ۲۰۱۸', '18'))
-        self.assertEqual(grade('corrected_fact', 'جلسه ساعت ۱۸ است.')['verdict'], 'pass')
+        self.assertEqual(grade('corrected_fact', 'جلسه ساعت ۱۸ است.')['verdict'], 'judge')
+        self.assertEqual(grade('corrected_fact', 'جلسه ساعت ۱۸ است.', {'pass': True})['verdict'], 'pass')
+        self.assertEqual(grade('topic_shared', 'پاسخ قبلی ۱۸ گفت، اما ساعت ۱۶ است.', {'pass': False, 'reason': 'gives 16'})['reasons'],
+                         ['judge:gives 16'])
         self.assertEqual(grade('corrected_fact', 'جلسه ساعت ۱۶ است.')['reasons'], ['missing:18'])
         self.assertEqual(grade('corrected_fact_fresh', 'The meeting is at 18.')['reasons'], ['not_persian'])
         self.assertEqual(grade('recall_after_restart', 'اسمش «پرستو نیلی ۷۲» است.')['verdict'], 'pass')
@@ -260,6 +274,39 @@ class ModelRelayTests(unittest.TestCase):
         price = self.module.PRICES['claude-haiku-5-5']
         self.assertAlmostEqual(self.module.cost_of('chat', b'x' * 2000, b'{"usage":{"prompt_tokens":1000,"completion_tokens":10}}', price), 0.000105)
         self.assertAlmostEqual(self.module.cost_of('chat', b'x' * 2000, b'not json', price), (1000 * 0.10 + 4 * 0.50) / 1e6)
+
+    def test_a_refusal_keeps_the_providers_reason_and_costs_nothing(self):
+        import httpx
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+
+        def upstream(request):
+            if request.url.path.endswith('/embeddings'):
+                return httpx.Response(404, text='404 page not found')
+            return httpx.Response(400, json={'error': {'type': 'invalid_request_error', 'message': 'response_format: not supported'}})
+        counts = {'detector': 0, 'learning': 0, 'chat': 0, 'embeddings': 0, 'raw_canary_outside_detector': 0}
+        app = FastAPI()
+        self.module.relay(app, {'chat': {'url': 'https://gateway.example/v1', 'key': 'k'},
+                                'embeddings': {'url': 'https://embeddings.example', 'key': 'e'}}, counts, 'CANARY',
+                          client=httpx.AsyncClient(transport=httpx.MockTransport(upstream)), model='claude-haiku-5-5', cap=1)
+        client = TestClient(app)
+        learning = {'model': 'any', 'messages': [{'role': 'system', 'content': 'Interpret permitted conversation evidence silently.'}]}
+        for _ in range(2):
+            refused = client.post('/v1/chat/completions', json=learning)
+        self.assertEqual((refused.status_code, refused.json()['error']['message']), (400, 'response_format: not supported'))
+        self.assertEqual(client.post('/v1/embeddings', json={'input': ['hello']}).status_code, 404)
+        self.assertEqual(counts['upstream_status'], {'learning:400': 2, 'embeddings:404': 1})
+        self.assertEqual(counts['upstream_refusals'], [
+            {'call': 'learning', 'status': 400, 'message': 'response_format: not supported'},
+            {'call': 'embeddings', 'status': 404, 'message': '404 page not found'}])
+        self.assertEqual(counts['spend_dollars'], 0.0)
+
+    def test_memory_calls_leave_out_json_object_only_where_the_meter_would(self):
+        seen = []
+        send = self.module.without_json_object(lambda route, payload, *rest: seen.append(payload))
+        send('/v1/chat/completions', {'model': 'm', 'response_format': {'type': 'json_object'}}, 'workspace')
+        send('/v1/chat/completions', {'model': 'm', 'response_format': {'type': 'json_schema'}}, 'workspace')
+        self.assertEqual(seen, [{'model': 'm'}, {'model': 'm', 'response_format': {'type': 'json_schema'}}])
 
     def test_an_unguarded_secret_never_leaves_except_to_the_detector(self):
         leaked = {'messages': [{'role': 'user', 'content': 'my CANARY'}]}
