@@ -125,6 +125,12 @@ def enable_relay(directory, manifest, upstream, model='claude-haiku-5-5', cap=5.
         relay['environment']['NOCHEH_FIXTURE_UPSTREAM_GUARD_MODEL'] = guard_model
     relay['volumes'] = [mount for mount in relay.get('volumes', []) if mount.get('target') != UPSTREAM_TARGET]
     relay['volumes'].append({'type': 'bind', 'source': str(source), 'target': UPSTREAM_TARGET, 'read_only': True})
+    # Memory's model calls reach the relay through Honcho's meter, which shapes a request by the provider it calls.
+    # Only the chat provider's host name goes to it, never a key.
+    meter = manifest['services'].get('honcho-provider-gateway')
+    if meter is not None:
+        host = urlsplit(json.loads(source.read_text())['chat']['url']).hostname
+        meter['environment'] = {**(meter.get('environment') or {}), 'NOCHEH_FIXTURE_REASONING_HOST': host}
     validate_model_egress(manifest)
     return manifest
 

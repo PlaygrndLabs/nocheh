@@ -723,6 +723,19 @@ def cost_of(kind, sent, received, price):
     return (tokens_in * price['long_input' if long else 'input'] + tokens_out * price['long_output' if long else 'output']) / 1e6
 
 
+def refusal(detail):
+    """The provider's own reason for refusing a request, short: its error message, or the start of the reply."""
+    try:
+        value = json.loads(detail)
+        error = value.get('error') if isinstance(value, dict) else None
+        message = error.get('message') if isinstance(error, dict) else error
+        if isinstance(message, str) and message:
+            return message[:300]
+    except ValueError:
+        pass
+    return detail.decode('utf-8', 'replace')[:300]
+
+
 def relay(app, upstream, counts, canary, client=None, model=None, guard_model=None, cap=None):
     """Forward the OpenAI-compatible routes to the configured providers.
 
@@ -734,7 +747,7 @@ def relay(app, upstream, counts, canary, client=None, model=None, guard_model=No
     """
     import httpx
     from fastapi import Request
-    from fastapi.responses import JSONResponse, StreamingResponse
+    from fastapi.responses import JSONResponse, Response, StreamingResponse
     from starlette.background import BackgroundTask
     client = client or httpx.AsyncClient(timeout=httpx.Timeout(300, connect=20))
     # The latest agent requests, numbered: the benchmark runner reads a turn's tool calls and their results from them.
@@ -746,6 +759,7 @@ def relay(app, upstream, counts, canary, client=None, model=None, guard_model=No
     async def forward(request, kind, path):
         spec = upstream[kind]
         body = await request.body()
+        label = 'models' if path == '/models' else kind
         if request.method == 'POST':
             try:
                 parsed = json.loads(body)
@@ -756,11 +770,13 @@ def relay(app, upstream, counts, canary, client=None, model=None, guard_model=No
             detector = isinstance(first, str) and first.startswith('Find secret values in the supplied data.')
             if detector:
                 counts['detector'] += 1
+                label = 'detector'
             elif canary in text:
                 counts['raw_canary_outside_detector'] += 1
                 return JSONResponse({'error': {'message': 'unguarded_fixture_canary'}}, status_code=400)
             elif 'Interpret permitted conversation evidence silently.' in text:
                 counts['learning'] += 1
+                label = 'learning'
             elif kind == 'chat':
                 counts['chat'] += 1
                 seen['count'] += 1
@@ -779,8 +795,18 @@ def relay(app, upstream, counts, canary, client=None, model=None, guard_model=No
         except httpx.HTTPError as error:
             counts['upstream_errors'] = counts.get('upstream_errors', 0) + 1
             return JSONResponse({'error': {'message': 'fixture_upstream_' + type(error).__name__}}, status_code=502)
+        tally = counts.setdefault('upstream_status', {})
+        tally[label + ':' + str(response.status_code)] = tally.get(label + ':' + str(response.status_code), 0) + 1
         if response.status_code >= 400:
             counts['upstream_errors'] = counts.get('upstream_errors', 0) + 1
+            # A refusal is short and never billed: keep why the provider refused it, so a run's report says what to fix.
+            detail = await response.aread()
+            await response.aclose()
+            note = {'call': label, 'status': response.status_code, 'message': refusal(detail)}
+            notes = counts.setdefault('upstream_refusals', [])
+            if note not in notes and len(notes) < 20:
+                notes.append(note)
+            return Response(detail, status_code=response.status_code, media_type=response.headers.get('content-type'))
 
         async def passed_on():
             received = []
@@ -811,6 +837,16 @@ def relay(app, upstream, counts, canary, client=None, model=None, guard_model=No
             return await forward(request, 'embeddings', '/embeddings')
 
 
+def without_json_object(send):
+    """The meter's send, leaving out response_format json_object as the meter does for Anthropic's address."""
+    def sent(route, payload, *rest, **named):
+        shape = payload.get('response_format') if isinstance(payload, dict) else None
+        if isinstance(shape, dict) and shape.get('type') == 'json_object':
+            payload = {key: value for key, value in payload.items() if key != 'response_format'}
+        return send(route, payload, *rest, **named)
+    return sent
+
+
 def meter():
     # Exercise the production guard callback, ledger and payload validation.
     # Only the paid transport's destination changes inside this fixture process.
@@ -828,6 +864,10 @@ def meter():
     # The meter admits only HTTPS reasoning addresses; this fixture process
     # alone points it at the local model fixture.
     service.reasoning_url = FIXTURE
+    # The meter leaves out response_format json_object, which Anthropic refuses, when the address it calls is
+    # Anthropic's (Egress.send). Here that address is the relay, so the provider the relay reaches decides instead.
+    if os.environ.get('NOCHEH_FIXTURE_REASONING_HOST') == 'api.anthropic.com':
+        service.send = without_json_object(service.send)
     ThreadingHTTPServer(('0.0.0.0', 8790), handler(service)).serve_forever()
 
 
