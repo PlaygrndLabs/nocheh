@@ -1,7 +1,7 @@
 # ADR-0338: Memory limits change once memory is on
 
 <status>
-Proposed on 2026-12-01. Found while checking live memory: the dashboard could not change either memory spending
+Accepted on 2026-12-01 (the owner approved the change). Found while checking live memory: the dashboard could not change either memory spending
 limit, and memory search stayed on its $5 trial for good. Amends [ADR-0077](0077-exhausted-pilot-honcho-acceptance-budget.md)
 and [ADR-0078](0078-owner-honcho-budget-control.md); [ADR-0279](0279-memory-thinking-has-a-dollar-limit.md) holds.
 </status>
