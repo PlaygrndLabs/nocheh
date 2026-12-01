@@ -295,7 +295,9 @@ class ModelRelayTests(unittest.TestCase):
             refused = client.post('/v1/chat/completions', json=learning)
         self.assertEqual((refused.status_code, refused.json()['error']['message']), (400, 'response_format: not supported'))
         self.assertEqual(client.post('/v1/embeddings', json={'input': ['hello']}).status_code, 404)
-        self.assertEqual(counts['upstream_status'], {'learning:400': 2, 'embeddings:404': 1})
+        # Evidence memory embeds can hold the learning prompt's words; it is still an embedding call.
+        client.post('/v1/embeddings', json={'input': ['Interpret permitted conversation evidence silently.']})
+        self.assertEqual(counts['upstream_status'], {'learning:400': 2, 'embeddings:404': 2})
         self.assertEqual(counts['upstream_refusals'], [
             {'call': 'learning', 'status': 400, 'message': 'response_format: not supported'},
             {'call': 'embeddings', 'status': 404, 'message': '404 page not found'}])

@@ -224,7 +224,9 @@ class Fixture:
             manifest = enable_relay(self.directory, manifest, upstream, model, cap, guard_model)
             (self.directory / 'compose.json').write_text(json.dumps(manifest))
             self.run('config', '--quiet')
-            self.run('up', '-d', '--no-build', '--no-deps', '--force-recreate', '--wait', 'model-fixture')
+            # Memory's meter is recreated too: it learns the chat provider's host only from its environment.
+            self.run('up', '-d', '--no-build', '--no-deps', '--force-recreate', '--wait', 'model-fixture',
+                     *[name for name in ('honcho-provider-gateway',) if name in manifest['services']])
         validate_model_egress(manifest)
         if manifest['services']['model-fixture']['environment'].get('NOCHEH_FIXTURE_UPSTREAM') != UPSTREAM_TARGET:
             raise ValueError('model_relay_required')

@@ -776,7 +776,8 @@ def relay(app, upstream, counts, canary, client=None, model=None, guard_model=No
                 return JSONResponse({'error': {'message': 'unguarded_fixture_canary'}}, status_code=400)
             elif 'Interpret permitted conversation evidence silently.' in text:
                 counts['learning'] += 1
-                label = 'learning'
+                # Memory embeds the learning prompt's evidence too; those stay embeddings in the tally.
+                label = 'learning' if kind == 'chat' else label
             elif kind == 'chat':
                 counts['chat'] += 1
                 seen['count'] += 1
