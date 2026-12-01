@@ -194,7 +194,7 @@ def monthly(provider_state=PROVIDER_STATE):
     budget=ledger.report()
     if budget['mode']=='monthly':return
     # Memory that is on counts as accepted (ADR-0338).
-    exhausted_preflight=(not connection['attached'] and
+    exhausted_preflight=(not connection['verified'] and not connection['attached'] and
                          budget['mode']=='pilot' and budget['reserved_usd']>=budget['limit_usd'])
     if not (connection['attached'] or exhausted_preflight):
         raise ValueError('honcho_monthly_requires_accepted_memory_or_exhausted_pilot_preflight')
