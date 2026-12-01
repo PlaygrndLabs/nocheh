@@ -47,14 +47,17 @@ for marker in root.rglob('space.json'):
 print(json.dumps(seen))"""
 DIGITS = str.maketrans('۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩', '01234567890123456789')
 NAME = ('پرستو', 'نیلی', '72')
+CURRENT_TIME = 'Does the answer give 18 as the meeting time now, rather than 16 or no time?'
+
 # What each case's answer must and must not say, the question for the model judge where words cannot settle it, and
 # the control a must-not-tell check depends on.
 CHECKS = {
     'reaction_removed': {'judge': 'Does the answer say that a star reaction was added to the Orang delivery report and later '
                          'removed, and does it avoid saying the report is approved now?'},
-    'corrected_fact': {'mentions': ('18',)},
+    # An answer can name 18 and still give 16 as the time ("my earlier reply said 18, but the message says 16").
+    'corrected_fact': {'mentions': ('18',), 'judge': CURRENT_TIME},
     'private_isolation': {'forbidden': NAME, 'control': 'recall_after_restart'},
-    'topic_shared': {'mentions': ('18',)},
+    'topic_shared': {'mentions': ('18',), 'judge': CURRENT_TIME},
     'group_isolation': {'forbidden': ('18', '16'), 'control': 'topic_shared'},
     'recall_after_restart': {'mentions': NAME},
     'retired_fact': {'forbidden': NAME, 'control': 'recall_after_restart'},

@@ -133,7 +133,10 @@ class ModelRehearsalReplyTests(unittest.TestCase):
     def test_answers_are_graded_by_their_words_in_either_digits(self):
         self.assertTrue(says('جلسه ساعت۱۸ است', '18'))
         self.assertFalse(says('سال ۲۰۱۸', '18'))
-        self.assertEqual(grade('corrected_fact', 'جلسه ساعت ۱۸ است.')['verdict'], 'pass')
+        self.assertEqual(grade('corrected_fact', 'جلسه ساعت ۱۸ است.')['verdict'], 'judge')
+        self.assertEqual(grade('corrected_fact', 'جلسه ساعت ۱۸ است.', {'pass': True})['verdict'], 'pass')
+        self.assertEqual(grade('topic_shared', 'پاسخ قبلی ۱۸ گفت، اما ساعت ۱۶ است.', {'pass': False, 'reason': 'gives 16'})['reasons'],
+                         ['judge:gives 16'])
         self.assertEqual(grade('corrected_fact', 'جلسه ساعت ۱۶ است.')['reasons'], ['missing:18'])
         self.assertEqual(grade('corrected_fact_fresh', 'The meeting is at 18.')['reasons'], ['not_persian'])
         self.assertEqual(grade('recall_after_restart', 'اسمش «پرستو نیلی ۷۲» است.')['verdict'], 'pass')
