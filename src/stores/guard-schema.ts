@@ -1,3 +1,5 @@
+import {lexical} from './search-words.js';
+
 export const derivedGuardSchema=`
 CREATE TABLE IF NOT EXISTS guard_sources (
  id text PRIMARY KEY,event_id text,kind text NOT NULL,source_id text NOT NULL,
@@ -13,7 +15,8 @@ CREATE TABLE IF NOT EXISTS guard_revisions (
  operation_id text NOT NULL UNIQUE,expected_revision integer,
  created_at timestamptz NOT NULL DEFAULT now(),UNIQUE(source_id,revision)
 );
-CREATE INDEX IF NOT EXISTS guard_lexical ON guard_revisions USING gin(to_tsvector('simple',search_text));
+DROP INDEX IF EXISTS guard_lexical;
+CREATE INDEX IF NOT EXISTS guard_words ON guard_revisions USING gin(${lexical('search_text')});
 CREATE TABLE IF NOT EXISTS guard_activations (
  operation_id text PRIMARY KEY REFERENCES guard_revisions(operation_id),
  source_id text NOT NULL REFERENCES guard_sources(id),revision integer NOT NULL,

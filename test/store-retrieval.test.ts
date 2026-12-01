@@ -164,6 +164,13 @@ test('a chat first seen after step 2b is read under every Telegram id it has had
     assert.deepEqual((await sources.search(ng2,'amberfjord')).map(row=>row.id).sort(),[before.id,after.id].sort());
     assert.deepEqual(await sources.search(ng2,'cobaltmere'),[],'another group stays apart');
     await assert.rejects(sources.page(ng2,{chat:NG1,from:'',to:'',after:'',count:50}),{code:'conversation_not_permitted'});
+    // Persian spellings of one word find each other: the hamza mark of "جلسهٔ", Arabic ي and ك, and Persian digits.
+    const meeting=await capture(NG2_TG,{text:'اصلاح زمان: جلسهٔ پروژهٔ «سپهر» ساعت ۱۸ است.'}),book=await capture(NG2_TG,{text:'كتاب علي رسید'});
+    for(const reader of [owner,ng2]) {
+      for(const words of ['سپهر جلسه','جلسهٔ سپهر','سپهر 18','سپهر ۱۸'])assert.deepEqual((await sources.search(reader,words)).map(row=>row.id),[meeting.id],words);
+      assert.deepEqual((await sources.search(reader,'کتاب علی')).map(row=>row.id),[book.id]);
+      assert.deepEqual(await sources.search(reader,'سپهر جلسات'),[],'every word must still match');
+    }
     // Topics keep their own memory here: topic 7 by its row; topic 8 has no row, so nothing reads it.
     assert.equal((await sources.read(await principal(NG1,NG1_TOPIC),topic.id)).event.text,'Topic cobaltmere');
     await assert.rejects(sources.read(await principal(NG1,NG1_TOPIC),general.id),{code:'source_not_found'});

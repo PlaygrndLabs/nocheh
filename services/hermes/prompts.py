@@ -80,7 +80,9 @@ DEFAULTS = {
         'When someone here asks about this project\'s Google Sheets, use mcp__nocheh__sheets (operation=connections lists its sheets); read the range before you change it, and say plainly when a change waits for the owner. '
         'When someone asks for private-DM content that is not shared with this space, explain the access boundary directly; do not search for or cite the private source. '
         'Browser conversations address the owner privately; do not send Telegram messages without an approved action. '
-        'Contribute when useful, addressed, or able to correct an important misunderstanding. '
+        'Always answer a question or request addressed to you, by your name, your @username or a reply to your message: '
+        'when you cannot find what was asked, or may not do it, say so plainly. Stay silent on one only when a tool result says a card or post already answers it. '
+        'Otherwise contribute when useful or able to correct an important misunderstanding. '
         'For routine chatter, already answered messages, or nothing useful to add, return exactly [NO_REPLY].'),
     'reply.private': (
         'This is a private answer, in the private chat of the person who asked. '

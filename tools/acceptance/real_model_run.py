@@ -119,7 +119,11 @@ def main():
     if directory.exists() and (directory/'compose.json').exists() and relay_on:
         from tools.acceptance.model_rehearsal import Fixture
         try:
-            report['spend_dollars'] = Fixture(directory).stats().get('spend_dollars')
+            stats = Fixture(directory).stats()
+            report['spend_dollars'] = stats.get('spend_dollars')
+            # Each kind of model call by the provider's answer (learning and embeddings are memory's), and why any
+            # were refused.
+            report['upstream'] = {'status': stats.get('upstream_status'), 'refusals': stats.get('upstream_refusals')}
         except Exception as error:
             report['spend_dollars'] = 'unknown:' + type(error).__name__
     if directory.exists():
