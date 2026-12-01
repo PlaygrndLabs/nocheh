@@ -26,6 +26,9 @@ class AnswerGraderTests(unittest.TestCase):
         for text in ('سه‌شنبه', 'سهشنبه', 'سه شنبه'):
             self.assertTrue(says_weekday(text, 'سه‌شنبه'), text)
         self.assertTrue(says_weekday('روز جمعه', 'جمعه'))
+        # Persian punctuation right after the name, as a real answer wrote it.
+        self.assertTrue(says_weekday('امروز دوشنبه، ۹ آذر ۱۴۰۵ است', 'دوشنبه'))
+        self.assertTrue(says_weekday('امروز شنبه؟', 'شنبه'))
         self.assertFalse(says_weekday('روز پنج‌شنبه', 'جمعه'))
 
     def test_solar_hijri_dates(self):
