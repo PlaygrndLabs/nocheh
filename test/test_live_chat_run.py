@@ -48,10 +48,12 @@ class AnswerGraderTests(unittest.TestCase):
 class AgentChangeTests(unittest.TestCase):
     def test_only_changes_that_reach_the_agent_run_the_real_model(self):
         for paths in (['dashboard/src/pages/Chats.tsx'], ['docs/adr/0001.md', 'README.md'], ['test/store-chat-sends.test.ts'],
-                      ['.github/workflows/checks.yml', 'tools/development/check_all.py'], []):
+                      ['.github/workflows/checks.yml', 'tools/development/check_all.py'],
+                      ['tools/operations/archive/knowledge.py', 'services/hermes/test_knowledge_cli.py'], []):
             self.assertFalse(affects_agent(paths), paths)
         for paths in (['src/prompts.ts'], ['services/hermes/agent_turns.py'], ['deploy/upstreams.lock.json'],
-                      ['dashboard/src/App.tsx', 'services/telegram/sends.py'], ['tools/acceptance/live_chat_run.py']):
+                      ['dashboard/src/App.tsx', 'services/telegram/sends.py'], ['tools/acceptance/live_chat_run.py'],
+                      ['tools/operations/security/approvals.py'], ['services/hermes/prompts.py']):
             self.assertTrue(affects_agent(paths), paths)
 
 
