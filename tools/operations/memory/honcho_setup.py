@@ -193,9 +193,9 @@ def monthly(provider_state=PROVIDER_STATE):
     ledger=Ledger(state_for(provider_state)/'ledger/budget.sqlite')
     budget=ledger.report()
     if budget['mode']=='monthly':return
-    accepted=connection['verified'] and connection['attached']
-    exhausted_preflight=(not connection['verified'] and not connection['attached'] and
+    # Memory that is on counts as accepted (ADR-0338).
+    exhausted_preflight=(not connection['attached'] and
                          budget['mode']=='pilot' and budget['reserved_usd']>=budget['limit_usd'])
-    if not (accepted or exhausted_preflight):
+    if not (connection['attached'] or exhausted_preflight):
         raise ValueError('honcho_monthly_requires_accepted_memory_or_exhausted_pilot_preflight')
     ledger.enable_monthly()

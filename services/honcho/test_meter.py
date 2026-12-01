@@ -3,9 +3,11 @@ import io
 import json
 import sqlite3
 import tempfile
+import time
 import unittest
 import urllib.error
 import uuid
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 from types import SimpleNamespace
@@ -107,6 +109,21 @@ class BudgetTests(unittest.TestCase):
                     ledger.set_monthly_limit(amount,0,str(uuid.uuid4()))
             with self.assertRaisesRegex(Rejected,'invalid_budget_operation'):
                 ledger.set_monthly_limit(100,0,'not-a-uuid')
+
+    def test_the_first_search_limit_can_end_the_trial(self):
+        with tempfile.TemporaryDirectory() as root:
+            ledger=Ledger(Path(root)/'budget.sqlite');before=time.time()
+            with self.assertRaisesRegex(Rejected,'invalid_budget_limit'):
+                ledger.set_monthly_limit(1_501,0,str(uuid.uuid4()),end_trial=True)
+            self.assertEqual(ledger.report()['mode'],'pilot')
+            self.assertEqual(ledger.set_monthly_limit(700,0,str(uuid.uuid4()),end_trial=True),1)
+            report=ledger.report()
+            self.assertEqual((report['mode'],report['limit_cents']),('monthly',700))
+            self.assertGreaterEqual(datetime.fromisoformat(report['window_started_at']).timestamp(),before-1)
+            # Once monthly, the start stays where it was.
+            started=report['window_started_at']
+            ledger.set_monthly_limit(800,1,str(uuid.uuid4()),end_trial=True)
+            self.assertEqual(ledger.report()['window_started_at'],started)
 
     def test_summary_distinguishes_reserved_from_reported_embedding_usage(self):
         with tempfile.TemporaryDirectory() as root:

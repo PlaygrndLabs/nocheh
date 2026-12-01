@@ -16,12 +16,14 @@ def update(request, provider_state=PROVIDER_STATE, connection=None):
     if connection is None:
         from tools.operations.archive.archive import API
         connection=API().call('/v1/memory/longterm')['connection']
-    if not connection.get('attached') or not connection.get('verified'):
+    # Memory that is on counts as accepted: it attaches at startup and the live acceptance run never marks it (ADR-0338).
+    if not connection.get('attached'):
         raise ValueError('honcho_budget_requires_accepted_memory')
     ledger=Ledger(state_for(provider_state)/'ledger/budget.sqlite')
     try:
         if 'thinking_limit_cents' in request:
             ledger.set_thinking_limit(request['thinking_limit_cents'],request['expected_revision'],request['operation_id'])
-        else:ledger.set_monthly_limit(request['limit_cents'],request['expected_revision'],request['operation_id'])
+        # The owner's first search limit ends the $5 trial; from then on it is a monthly limit.
+        else:ledger.set_monthly_limit(request['limit_cents'],request['expected_revision'],request['operation_id'],end_trial=True)
     except Rejected as error:raise ValueError(str(error)) from None
     return ledger.summary()

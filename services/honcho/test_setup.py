@@ -136,7 +136,7 @@ class HonchoSetupTests(unittest.TestCase):
                     honcho_setup.sources()
                 self.assertFalse(target.exists())
 
-    def test_monthly_cutover_requires_live_acceptance_and_attachment(self):
+    def test_monthly_cutover_requires_attached_memory(self):
         with tempfile.TemporaryDirectory() as folder:
             ledger = Path(folder) / 'ledger/budget.sqlite'
             with patch('tools.operations.memory.honcho_setup.state_for', return_value=Path(folder)), \
@@ -147,13 +147,15 @@ class HonchoSetupTests(unittest.TestCase):
                     {'verified': False, 'attached': False},
                     {'verified': True, 'attached': False},
                 ):
+                    # Detached memory still needs an exhausted trial.
                     api.return_value.call.return_value = {'connection': connection}
                     with self.assertRaisesRegex(ValueError, 'requires_accepted_memory_or_exhausted_pilot_preflight'):
                         honcho_setup.monthly()
                 metered.return_value.enable_monthly.assert_not_called()
                 metered.reset_mock()
+                # Memory that is on counts as accepted; it is never marked verified (ADR-0338).
                 api.return_value.call.return_value = {
-                    'connection': {'verified': True, 'attached': True}
+                    'connection': {'verified': False, 'attached': True}
                 }
                 honcho_setup.monthly()
                 metered.assert_called_once_with(ledger)

@@ -92,8 +92,8 @@ export function LongTerm() {
   const memory = useResource<MemoryStatus>('/memory/longterm', 10000);
   const service = useResource<ServiceStatus>('/honcho/status', 30000);
   const attached = !!memory.data?.connection.attached;
-  // Spending limit changes still follow the server's accepted-memory rule.
-  const budgetEditable = attached && !!memory.data?.connection.verified;
+  // Memory that is on can have its limits changed (ADR-0338).
+  const budgetEditable = attached;
   // A link to one chat's or one person's facts opens on the facts.
   const chosen = useParam('tab');
   const chat = useParam('chat'),
@@ -448,7 +448,7 @@ function BudgetCard({editable}: {editable: boolean}) {
                   <p className="text-xs text-muted">{usd(data.remaining_usd)} left</p>
                 </Td>
                 <Td className="text-right">
-                  {monthly && editable && (
+                  {editable && (
                     <Button size="sm" onClick={() => setEditing('search')}>
                       Change
                     </Button>
@@ -526,11 +526,10 @@ function BudgetCard({editable}: {editable: boolean}) {
                 .
               </p>
             )}
-            {!monthly ? (
-              <p>A fixed trial limit of {usd(data.limit_usd)} applies until long-term memory is accepted.</p>
-            ) : (
-              !editable && <p>Connect long-term memory to change the limits.</p>
+            {!monthly && (
+              <p>Memory search has a one-time trial limit of {usd(data.limit_usd)} until you set a monthly limit.</p>
             )}
+            {!editable && <p>Connect long-term memory to change the limits.</p>}
             {monthly && <p>Both reset each month.</p>}
           </CardBody>
           <Dialog
@@ -704,7 +703,12 @@ function LimitForm({budget}: {budget: Budget}) {
           variant="primary"
           className="mb-[22px]"
           busy={command.busy}
-          disabled={draft === null || conflict || value.trim() === (budget.limit_cents / 100).toFixed(2)}
+          disabled={
+            draft === null ||
+            conflict ||
+            // The same amount still turns the trial into a monthly limit.
+            (budget.mode === 'monthly' && value.trim() === (budget.limit_cents / 100).toFixed(2))
+          }
         >
           Save limit
         </Button>

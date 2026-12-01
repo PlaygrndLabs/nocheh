@@ -220,7 +220,8 @@ class Ledger:
         month=datetime.now(timezone.utc).replace(day=1,hour=0,minute=0,second=0,microsecond=0).timestamp()
         return max(since,month), 'monthly'
 
-    def set_monthly_limit(self, limit_cents, expected_revision, operation_id):
+    def set_monthly_limit(self, limit_cents, expected_revision, operation_id, end_trial=False):
+        """Set the monthly search limit; with end_trial, a ledger still on the $5 trial switches to monthly in the same step."""
         if type(limit_cents) is not int or not 0 <= limit_cents <= MAX_MONTHLY_LIMIT_CENTS:
             raise Rejected('invalid_budget_limit')
         if type(expected_revision) is not int or expected_revision < 0:
@@ -234,14 +235,14 @@ class Ledger:
             db.execute('BEGIN IMMEDIATE')
             since, current, revision, previous=db.execute(
                 'SELECT monthly_since,monthly_limit,revision,last_operation_id FROM policy WHERE id=1').fetchone()
-            if since is None: raise Rejected('monthly_budget_not_enabled')
+            if since is None and not end_trial: raise Rejected('monthly_budget_not_enabled')
             proposed=limit_cents*10_000
             if previous==operation_id:
                 if current!=proposed: raise Rejected('budget_operation_conflict')
                 return revision
             if revision!=expected_revision: raise Rejected('budget_version_conflict')
-            db.execute('UPDATE policy SET monthly_limit=?,revision=revision+1,last_operation_id=? WHERE id=1',
-                       (proposed,operation_id))
+            db.execute('UPDATE policy SET monthly_limit=?,revision=revision+1,last_operation_id=?,monthly_since=coalesce(monthly_since,?) WHERE id=1',
+                       (proposed,operation_id,time.time()))
             return revision+1
 
     def set_thinking_limit(self, limit_cents, expected_revision, operation_id):
