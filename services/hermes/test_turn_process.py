@@ -339,7 +339,12 @@ class TurnProcessTests(unittest.IsolatedAsyncioTestCase):
         check='import sys,json; body=json.load(sys.stdin); assert body["memory_query"]=="original"; print(json.dumps({"state":"done","text":body["text"]}))'
         # 20:57 UTC on 25 Nov is already 26 Nov in a zone nine hours ahead.
         result,_=await self.execute(check,extra={'day_zone':'Asia/Tokyo','payload':{'message':{'date':1795640220}}})
-        self.assertIn('[Local time: Thursday, 26 November 2026, 05:57 (Asia/Tokyo)]',result['text'])
+        self.assertIn('[Local time: Thursday, 26 November 2026, 05:57 (Asia/Tokyo, UTC+09:00)]',result['text'])
+        # A zone behind UTC shows a minus offset, and UTC shows +00:00 (ADR-0336).
+        result,_=await self.execute(check,extra={'day_zone':'Etc/GMT+12','payload':{'message':{'date':1795640220}}})
+        self.assertIn('[Local time: Wednesday, 25 November 2026, 08:57 (Etc/GMT+12, UTC-12:00)]',result['text'])
+        result,_=await self.execute(check,extra={'day_zone':'UTC','payload':{'message':{'date':1795640220}}})
+        self.assertIn('[Local time: Wednesday, 25 November 2026, 20:57 (UTC, UTC+00:00)]',result['text'])
         self.assertLess(result['text'].index('[Local time:'),result['text'].index('[Archive source:'))
         for zone in (None,'','Not/AZone',7):
             result,_=await self.execute(check,extra={'day_zone':zone,'payload':{'message':{'date':1795640220}}})

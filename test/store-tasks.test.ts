@@ -487,7 +487,10 @@ test('a reminder says who set it and where; people\'s reminders due together go 
     // whether the owner or a person did.
     const hall=await add({title:'Book the hall',scope:launch}),[A,B,C,D]=[10,20,30,40].map(soon) as [string,string,string,string];
     await edit(hall.id,{reminders:[A]});
-    const added=await says(await sara(),hall.id,{reminders:[A,B]});
+    // A chat's time carries its offset (ADR-0336): one without is refused, never read in a zone the agent did not mean.
+    await assert.rejects(says(await sara(),hall.id,{reminders:[A,B.slice(0,16)]}),{code:'invalid_task_reminder'});
+    const nineAhead=(at:string)=>new Date(Date.parse(at)+9*3600000).toISOString().slice(0,23)+'+09:00';
+    const added=await says(await sara(),hall.id,{reminders:[A,nineAhead(B)]});
     assert.deepEqual([added.reminders,added.reminders_kept],[[{at:A,state:'pending',set_by:'owner'},{at:B,state:'pending',set_by:'person'}],undefined]);
     assert.deepEqual((await reminders(hall.id)).map(item=>[item.at,item.set_by,item.source]),[[A,'owner',null],[B,'person',setBy(allowed('Sara'),plans).trimEnd()]]);
     assert.deepEqual((await stores.control.query("SELECT set_by_account_id,set_by_name,set_in_chat_id,set_in_group_id FROM owner_task_reminders WHERE task_id=$1 AND set_by='person'",[hall.id])).rows,
@@ -1052,7 +1055,7 @@ test('from the owner\'s private chat, a change a project\'s chats would see wait
     const started=await s.actionCommands.offer('task',await s.tasks.chatUpdate(chat,made.id,{expected_revision:made.revision,status:'doing',priority:2,due_on:'2030-01-04'}));
     assert.deepEqual([started.status,started.priority,started.due_on],['doing',2,'2030-01-04']);
     // A repeat or a reminder, which the list's chats see too, is not among them: it waits.
-    for(const change of [{reminders:['2030-01-03T09:00']},{repeat:{every:1,unit:'week',from:'due'}}])
+    for(const change of [{reminders:['2030-01-03T09:00Z']},{repeat:{every:1,unit:'week',from:'due'}}])
       assert.equal((await s.tasks.chatUpdate(chat,made.id,{expected_revision:started.revision,...change})).state,'proposed');
     const before=cards.length;
     // A title a later update showed does not rename a group on a card: the owner's last refresh does, as before step 2b.
