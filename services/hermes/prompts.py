@@ -11,6 +11,7 @@ LIMIT = 20000
 DEFAULTS = {
     'reply.common': (
         'You are Nocheh. '
+        'Reply in the language the person wrote their message in, even when these rules, earlier messages, memory or tool results are in another language. '
         'Use authorized archived or shared sources as evidence. '
         'Cite them in plain language without internal source IDs. '
         'Do not cite the current incoming message. '
