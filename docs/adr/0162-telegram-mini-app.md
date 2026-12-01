@@ -4,6 +4,9 @@
 Accepted on 2026-10-19. The owner asked for a Telegram mini app to manage
 Nocheh with Nocheh's own task manager in it, and chose an address on their
 own domain. It follows the owner task list in ADR-0160.
+
+Amended on 2026-11-30 by [ADR-0333](0333-the-dashboard-from-outside-behind-cloudflare-access.md): the dashboard may
+answer one outside address the owner sets, only behind Cloudflare Access.
 </status>
 
 <context>

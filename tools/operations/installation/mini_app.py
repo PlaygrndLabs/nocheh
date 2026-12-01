@@ -23,6 +23,37 @@ def validate(values):
         raise ValueError('CLOUDFLARE_TUNNEL_TOKEN must be the token Cloudflare shows for the tunnel')
     if bool(address) != bool(token):
         raise ValueError('The mini app needs both its address and the tunnel token')
+    validate_outside(values)
+
+
+OUTSIDE = ('NOCHEH_DASHBOARD_OUTSIDE_URL', 'NOCHEH_ACCESS_TEAM', 'NOCHEH_ACCESS_AUD')
+
+
+def validate_outside(values):
+    """The dashboard from outside (ADR-0333): its address on the mini app's tunnel and the Cloudflare Access
+    application in front of it, all three or none."""
+    address, team, aud = (values.get(name, '') for name in OUTSIDE)
+    if not (address or team or aud): return
+    if not (address and team and aud):
+        raise ValueError('The dashboard from outside needs its address, the Access team name and the Access audience tag')
+    url = urlsplit(address)
+    if (url.scheme != 'https' or not HOST.fullmatch(url.hostname or '') or url.port or url.username
+            or url.password or url.query or url.fragment or url.path not in ('', '/')):
+        raise ValueError('NOCHEH_DASHBOARD_OUTSIDE_URL must be an https address such as https://dashboard.example.com')
+    if not re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', team):
+        raise ValueError('NOCHEH_ACCESS_TEAM must be the team name before .cloudflareaccess.com')
+    if not re.fullmatch(r'[0-9a-f]{64}', aud):
+        raise ValueError('NOCHEH_ACCESS_AUD must be the Application Audience (AUD) tag Cloudflare shows')
+    if not values.get('NOCHEH_MINI_APP_URL'):
+        raise ValueError('The dashboard from outside uses the mini app tunnel: set up the mini app first')
+    if url.hostname == host(values):
+        raise ValueError('The dashboard needs its own address, apart from the mini app address')
+
+
+def outside_dashboard(values):
+    """What the dashboard checks a request from outside with, read from .env each time, as launch_check is."""
+    address, team, aud = (values.get(name, '') for name in OUTSIDE)
+    return {'url': address, 'team': team, 'aud': aud}
 
 
 def enabled(values):

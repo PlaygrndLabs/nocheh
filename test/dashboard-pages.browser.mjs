@@ -4925,6 +4925,22 @@ test('the Mini app card shows the owner’s and the members’ addresses and who
   await page.close();
 });
 
+test('the dashboard from anywhere names the tunnel service and marks each of its three settings unsaved', async () => {
+  const {page, problems} = await open('settings?view=telegram&tab=miniapp');
+  const card = page.locator('section', {
+    has: page.getByRole('heading', {name: 'Dashboard from anywhere', exact: true}),
+  });
+  await card.getByText('Cloudflare Access asks for a code sent to your email', {exact: false}).waitFor();
+  const port = new URL(page.url()).port;
+  await card.getByText(`with the service http://nocheh-dashboard:${port}.`, {exact: false}).waitFor();
+  await card.locator('#outside-url').fill('https://dashboard.example.com');
+  await card.locator('#access-team').fill('my-team');
+  await card.locator('#access-aud').fill('a1'.repeat(32));
+  assert.equal(await card.getByText('Not saved').count(), 3);
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
 test('a task from the members’ app says so on its row, its comments and its history', async () => {
   const {page, problems} = await open('tasks');
   await page

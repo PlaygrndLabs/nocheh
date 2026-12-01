@@ -18,6 +18,7 @@ import {miniAppRoute} from './mini-app.js';
 import {verifyLaunch,ed25519,TELEGRAM_KEYS} from './telegram-launch.js';
 import {MAX_REPORT_BYTES,ScriptReportLog} from './csp-reports.js';
 import {githubReturn} from './github-return.js';
+import {AccessKeys,outsideSettings,throughCloudflare,verifyAccess,type Outside} from './dashboard-outside.js';
 
 const ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const STATE = resolve(process.env.NOCHEH_STATE_DIR ?? join(ROOT, 'data/local'));
@@ -207,8 +208,28 @@ export async function startManagement() {
   for (const job of await listJobs(Infinity)) if (!job.workflow&&['running', 'queued'].includes(job.state)) {
     job.state = 'interrupted'; job.error = 'dashboard_restarted'; await putJob(job);
   }
+  /** The dashboard's outside address (ADR-0333), read from .env at most every 30 seconds. */
+  let outsideRead:{at:number;value:Promise<Outside|null>}|undefined,accessKeys:AccessKeys|undefined;
+  const outsideRequests=new WeakSet<IncomingMessage>();
+  function outsideAddress():Promise<Outside|null> {
+    if(!outsideRead||Date.now()-outsideRead.at>30_000)outsideRead={at:Date.now(),
+      value:python({operation:'dashboard.outside'}).then(value=>outsideSettings(object(value)),()=>null)};
+    return outsideRead.value;
+  }
+  /** A request on the outside address carries a valid Cloudflare Access token. One through Cloudflare is never local. */
+  async function admitOutside(req:IncomingMessage):Promise<Outside|undefined> {
+    const host=(req.headers.host??'').toLowerCase();
+    if([`127.0.0.1:${PORT}`,`localhost:${PORT}`].includes(host)&&!throughCloudflare(req))return undefined;
+    const outside=await outsideAddress();
+    if(!outside||host!==outside.host)throw new HttpError(403,'invalid_host');
+    if(accessKeys?.team!==outside.team)accessKeys=new AccessKeys(outside.team);
+    await verifyAccess(String(req.headers['cf-access-jwt-assertion']??''),outside,accessKeys);
+    outsideRequests.add(req);return outside;
+  }
   /** Who is calling: the installation token, a signed-in browser, or a signed-in phone through the mini app. */
   async function authorized(req: IncomingMessage, route: string, download=false):Promise<'token'|'browser'|'phone'> {
+    // From outside only a signed-in browser: no installation token and no phone (ADR-0333).
+    if(outsideRequests.has(req)){await sessions.authorize(req,!['GET','HEAD'].includes(req.method??''));return 'browser';}
     const cookie = download ? req.headers.cookie?.split(';').map(v=>v.trim()).find(v=>v.startsWith(DOWNLOAD_COOKIE+'='))?.slice(DOWNLOAD_COOKIE.length+1) : undefined;
     const actual = Buffer.from(String(req.headers['x-nocheh-session-token'] ?? req.headers['x-hermes-session-token'] ?? cookie ?? ''));
     const expected = Buffer.from(token);
@@ -225,7 +246,7 @@ export async function startManagement() {
     await sessions.authorize(req,!['GET','HEAD'].includes(req.method??''));
     return 'browser';
   }
-  const sessionCookie=(value:string,age=SESSION_COOKIE_AGE)=>`${SESSION_COOKIE}=${value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${age}`;
+  const sessionCookie=(req:IncomingMessage,value:string,age=SESSION_COOKIE_AGE)=>`${SESSION_COOKIE}=${value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${age}`+(outsideRequests.has(req)?'; Secure':'');
   /** Answers a password check with its refusal details: tries left before a pause, or when the pause ends. */
   async function passwordAnswer(res:ServerResponse,work:()=>Promise<unknown>) {
     try {return json(res,200,await work());}
@@ -235,12 +256,13 @@ export async function startManagement() {
       return json(res,error.status,{error:error.code,...(until?{until}:{}),...(tries_left!==undefined?{tries_left}:{})});
     }
   }
-  function checkOrigin(req:IncomingMessage,opened=false) {
+  function checkOrigin(req:IncomingMessage,opened=false,outside?:Outside) {
     const authority = `127.0.0.1:${PORT}`;
-    if (![authority, `localhost:${PORT}`].includes(req.headers.host ?? '')) throw new HttpError(403, 'invalid_host');
+    if (!outside&&![authority, `localhost:${PORT}`].includes(req.headers.host ?? '')) throw new HttpError(403, 'invalid_host');
     // A page served with no-referrer may send its script-rule reports with `Origin: null`; they are only counted.
     const report=req.method==='POST'&&req.headers.origin==='null'&&(req.url??'').split('?')[0]===CSP_REPORT_PATH;
-    if(req.headers.origin&&!report&&!['http://'+authority,`http://localhost:${PORT}`].includes(req.headers.origin))throw new HttpError(403,'invalid_origin');
+    const origins=outside?[outside.origin]:['http://'+authority,`http://localhost:${PORT}`];
+    if(req.headers.origin&&!report&&!origins.includes(req.headers.origin))throw new HttpError(403,'invalid_origin');
     if(!opened&&req.headers['sec-fetch-site']==='cross-site')throw new HttpError(403,'cross_site_denied');
   }
   /** The dashboard page opened in a tab from another site, as Notion's and GitHub's sign-ins do when they send the browser back. */
@@ -273,7 +295,8 @@ export async function startManagement() {
     const responseDone=new Promise<void>(resolve=>{res.once('finish',resolve);res.once('close',resolve);});
     void (async () => {
     const authority = `127.0.0.1:${PORT}`;
-    const opened=openedFromAnotherSite(req);checkOrigin(req,opened);
+    const outside=await admitOutside(req);
+    const opened=openedFromAnotherSite(req);checkOrigin(req,opened,outside);
     if(opened) {
       // Such a tab comes without the strict session cookie and gets nothing else from here.
       // This page opens the same address again from the dashboard itself, which sends it.
@@ -292,10 +315,14 @@ export async function startManagement() {
       }
       if(route==='/login'&&req.method==='POST')return passwordAnswer(res,async()=>{
         const {password}=object(await readJson(req,4096));
-        const {token:session}=(await lock.status()).password_set?await lock.signIn(password,'browser'):await lock.create(password);
-        res.setHeader('set-cookie',sessionCookie(session));return {ok:true};
+        const set=(await lock.status()).password_set;
+        // The first password is made on the Nocheh computer itself, never from outside (ADR-0333).
+        if(!set&&outside)throw new HttpError(403,'password_create_at_home');
+        const {token:session}=set?await lock.signIn(password,'browser'):await lock.create(password);
+        res.setHeader('set-cookie',sessionCookie(req,session));return {ok:true};
       });
-      // The mini app service signs phones in and checks them here; it holds no credential of its own.
+      // The mini app service signs phones in and checks them here; it holds no credential of its own. Never from outside.
+      if(outside&&route.startsWith('/mini-app/'))throw new HttpError(404,'not_found');
       if(route==='/mini-app/sign-in'&&req.method==='POST')return passwordAnswer(res,async()=>{
         const person=await phonePerson(req);
         return lock.signIn(object(await readJson(req,4096)).password,person);
@@ -409,7 +436,7 @@ export async function startManagement() {
         const body=object(await readJson(req,4096));
         const {token:session}=await lock.changePassword(body.current,body.password);
         // The new session has a new CSRF value; the page keeps using it.
-        sessions.forget();res.setHeader('set-cookie',sessionCookie(session));return {...await lock.status(session),csrf:csrfFor(session)};
+        sessions.forget();res.setHeader('set-cookie',sessionCookie(req,session));return {...await lock.status(session),csrf:csrfFor(session)};
       });
       // `./bin/nocheh dashboard --clear-pause`, with the installation token, ends every sign-in pause.
       if(caller==='token'&&route==='/owner-lock/clear-pause'&&req.method==='POST')return json(res,200,await lock.clearPauses());
@@ -417,7 +444,7 @@ export async function startManagement() {
         await lock.signOutOthers(sessions.token(req));sessions.forget();return json(res,200,await lock.status(sessions.token(req)));
       }
       if(caller==='browser'&&route==='/logout'&&req.method==='POST'){
-        await lock.signOut(sessions.token(req));sessions.forget();res.setHeader('set-cookie',sessionCookie('',0));return json(res,200,{ok:true});
+        await lock.signOut(sessions.token(req));sessions.forget();res.setHeader('set-cookie',sessionCookie(req,'',0));return json(res,200,{ok:true});
       }
       if (req.method === 'GET' && route === '/settings') {
         // A running apply is named so a page opened or reloaded meanwhile follows it instead of offering Apply again.

@@ -91,6 +91,10 @@ def dispatch(body):
         # What the dashboard checks a phone's Telegram launch data with: the bot's public ID, never its token.
         from tools.operations.installation.mini_app import launch_check
         return launch_check(load(state))
+    if operation == 'dashboard.outside':
+        # The dashboard's outside address and its Cloudflare Access application (ADR-0333); no secret.
+        from tools.operations.installation.mini_app import outside_dashboard
+        return outside_dashboard(load(state))
     if operation == 'native.connection':
         from tools.operations.installation.configuration import native_endpoint
         from tools.operations.security.native import session_token
