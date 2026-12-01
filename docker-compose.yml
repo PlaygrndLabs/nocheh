@@ -233,7 +233,8 @@ services:
     <<: *management
     command: [dashboard]
     # miniapp-back: the mini app reaches the dashboard for the owner's routes (ADR-0265 D3).
-    networks: [default, miniapp-back]
+    # dashboard-outside: the tunnel reaches it at the owner's outside address, behind Cloudflare Access (ADR-0334).
+    networks: [default, miniapp-back, dashboard-outside]
     ports:
       - "127.0.0.1:${NOCHEH_DASHBOARD_PORT:-8783}:${NOCHEH_DASHBOARD_PORT:-8783}"
     healthcheck:
@@ -608,7 +609,8 @@ services:
       nocheh-app: {condition: service_started}
 
   # Cloudflare's tunnel connector: an outbound connection only, no open port.
-  # Its public hostname points to http://nocheh-miniapp:8788.
+  # Its public hostname points to http://nocheh-miniapp:8788. A second one may point to the dashboard, which answers
+  # only its outside address with a valid Cloudflare Access token (ADR-0334).
   nocheh-tunnel:
     logging: *logging
     image: cloudflare/cloudflared:2026.10.7@sha256:4955524aeaa379e154023d5a027c250f7b35041a2e7e950cf13f144bc9b9c5ba
@@ -618,7 +620,7 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
-    networks: [miniapp]
+    networks: [miniapp, dashboard-outside]
     # What another workspace's setup reads to refuse the same tunnel or address (ADR-0245).
     labels:
       # `unknown` when started without ./bin/nocheh, which works these out (ADR-0245).
@@ -873,8 +875,11 @@ networks:
   memory:
     name: ${NOCHEH_MEMORY_NETWORK:-${COMPOSE_PROJECT_NAME:-nocheh}-memory}
     internal: true
-  # Shared only by the mini app and its tunnel, so the tunnel reaches nothing else.
+  # Shared only by the mini app and its tunnel.
   miniapp: {}
+  # Shared only by the tunnel and the dashboard, with no way out (ADR-0334).
+  dashboard-outside:
+    internal: true
   # The mini app's way in (ADR-0265 D3): only the mini app, the dashboard (the owner's routes) and nocheh-app (the
   # members' app listener). No way out, and none of the other services.
   miniapp-back:
