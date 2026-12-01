@@ -406,10 +406,19 @@ def main():
                 if not raw:
                     return False
                 dispatch = json.loads(raw)
+                if dispatch['state'] == 'suppressed' and dispatch['error'] == 'intentional_silence':
+                    return dispatch
                 if dispatch['state'] in ('failed', 'ambiguous', 'cancelled', 'suppressed'):
                     raise AssertionError('fixture_dispatch_failed:' + str(dispatch['error']))
                 return dispatch if dispatch['state'] == 'done' else False
             row['dispatch'] = wait(label + '_reply', done)
+            if row['dispatch']['state'] == 'suppressed':
+                # The agent chose not to answer. That fails this check, but the turn is closed and delivers nothing
+                # later, so the run goes on to the next check.
+                row.update(verdict='fail', reasons=['silent'], elapsed_seconds=round(time.time() - row['started_at'], 3))
+                save()
+                print(json.dumps({'case': label, 'delivery_pass': False, 'error': None}), flush=True)
+                return
             sent = replies_to(fixture.telegram(), source['message_id'], chat)
             assert len(sent) == 1 and row['dispatch']['attempts'] == 1, 'one_first_attempt_reply_required'
             message = sent[0]['message']
