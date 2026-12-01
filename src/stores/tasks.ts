@@ -1424,9 +1424,12 @@ export class TaskRepository {
       const texts=body.reminders.map(item=>{
         if(typeof item!=='string'||item.length>40||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?(?:Z|[+-]\d{2}:?\d{2})?$/.test(item))
           throw new HttpError(400,'invalid_task_reminder');
+        // A chat's agent sees more than one clock (a group line's UTC time, the turn's local time), so each time it sends
+        // carries its offset and is never read in a zone it did not mean (ADR-0336).
+        if(context.chat&&!/(?:Z|[+-]\d{2}:?\d{2})$/.test(item))throw new HttpError(400,'invalid_task_reminder');
         return item;
       });
-      // A time without an offset is a wall-clock time in the owner's task time zone. All are read in one query.
+      // A time without an offset (the dashboard's) is a wall-clock time in the owner's task time zone. All are read in one query.
       const read=texts.length?(await this.control.query(`SELECT (CASE WHEN t ~ '(Z|[+-]\\d{2}:?\\d{2})$' THEN t::timestamptz ELSE t::timestamp AT TIME ZONE $2 END) AS at
         FROM unnest($1::text[]) WITH ORDINALITY u(t,ord) ORDER BY ord`,[texts,settings.time_zone]).catch(()=>{throw new HttpError(400,'invalid_task_reminder');})).rows:[];
       patch.reminders=[...new Set(read.map(row=>new Date(row.at).toISOString()))].sort();
