@@ -31,9 +31,10 @@ from tools.paths import ROOT
 
 
 # Files that never change what the agent says or does: the dashboard's pages, docs, unit tests and the repository's own
-# tooling. Every other change, the dashboard's server included, runs the real-model checks.
-NOT_AGENT = ('dashboard/*', 'docs/*', '*.md', 'test/*', '.github/*', 'tools/development/*', 'LICENSE', 'components.json',
-             'tsconfig.dashboard.json')
+# tooling, and the list of owner routes the dashboard and the owner's command line may reach. Every other change, the
+# dashboard's server and the rest of tools/operations included, runs the real-model checks.
+NOT_AGENT = ('dashboard/*', 'docs/*', '*.md', 'test/*', 'services/*/test_*', '.github/*', 'tools/development/*', 'LICENSE',
+             'components.json', 'tsconfig.dashboard.json', 'tools/operations/archive/knowledge.py')
 
 
 def affects_agent(paths):
