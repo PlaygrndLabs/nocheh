@@ -59,7 +59,10 @@ test('search hits, memory hits, reactions and page items name their source, and 
 
     const binding=await s.guards.state();
     const reader=(scope:string|null,space:string,turnEvent:string):Reader=>({admin:false,scope,space,turnEvent,generation:binding.generation,guard_epoch:binding.epoch});
-    const owner=reader(null,'123',ownerPrivate.id),general=reader(A,A,bobA.id),other=reader(B,B,bobB.id);
+    // Each turn answers a question of its own, which search leaves out of its hits.
+    const asked=async(scope:string,where:Record<string,unknown>,from:Record<string,unknown>)=>(await capture(scope,{message:message(where,from,'What did we say?',T+600)})).id;
+    const owner=reader(null,'123',await asked('123',{id:123,type:'private',first_name:'Sam'},sam)),general=reader(A,A,await asked(A,chat(A,'GP1'),ana)),
+      other=reader(B,B,await asked(B,chat(B,'GP2'),ana));
     // The same reads without source tags: what each result held before ADR-0261.
     const before=new SourceRepository(s.access,s.attachments,s.selections);
     const named=(hits:any[])=>Object.fromEntries(hits.map(hit=>[hit.source,`${hit.by}: ${hit.tag}`]));
@@ -81,6 +84,7 @@ test('search hits, memory hits, reactions and page items name their source, and 
     assert.deepEqual(await s.sources.search(outside,word,10),await before.search(outside,word,10),'a reader outside a turn reads today\'s shapes');
     const otherHits=await s.sources.search(other,word,10);
     assert.deepEqual(named(otherHits),{['nocheh:event:'+bobB.id]:'person: “Bob” (@bob_gp) · this chat · 2025-11-03 14:12 UTC'},'GP2 finds nothing of GP1');
+    assert.deepEqual(await s.sources.search(reader(B,B,bobB.id),word,10),[],'a turn\'s own message is no hit');
     assert.ok(!JSON.stringify(otherHits).includes('GP1'),'GP2 never reads GP1\'s name');
     for(const never of ['Europe/Berlin','the owner','Owner private'])assert.ok(!JSON.stringify([groupHits,otherHits]).includes(never),`a member never reads ${never}`);
 

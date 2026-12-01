@@ -171,6 +171,16 @@ test('a chat first seen after step 2b is read under every Telegram id it has had
       assert.deepEqual((await sources.search(reader,'کتاب علی')).map(row=>row.id),[book.id]);
       assert.deepEqual(await sources.search(reader,'سپهر جلسات'),[],'every word must still match');
     }
+    // A sender's name counts as words of their own message in an agent's search, and the turn's own question is left out.
+    const asked=await capture(NG2_TG,{from:{id:4401,first_name:'Sara',username:'sara_lumen'},text:'remind me in 3 minutes to check the logo.'});
+    const question=await capture(OWNER,{chat:{id:Number(OWNER),type:'private'},from:{id:Number(OWNER),first_name:'Owner'},text:'What did Sara ask you to remind her about?'});
+    const ownerTurn:Reader={...await principal(OWNER),scope:null,turnEvent:question.id};
+    for(const words of ['Sara remind','sara_lumen logo','remind logo'])assert.deepEqual((await sources.search(ownerTurn,words)).map(row=>row.id),[asked.id],words);
+    assert.deepEqual((await sources.search(ng2,'Sara logo')).map(row=>row.id),[asked.id]);
+    assert.deepEqual(await sources.search(ownerTurn,'Sara banana'),[],'every word must still match');
+    assert.deepEqual(await sources.search(ownerTurn,'Owner remind'),[],'the turn\'s own question is no hit');
+    const {turnEvent:_,...anyReader}=ownerTurn;
+    assert.deepEqual((await sources.search(anyReader,'Sara remind')).map(row=>row.id).sort(),[asked.id,question.id].sort());
     // Topics keep their own memory here: topic 7 by its row; topic 8 has no row, so nothing reads it.
     assert.equal((await sources.read(await principal(NG1,NG1_TOPIC),topic.id)).event.text,'Topic cobaltmere');
     await assert.rejects(sources.read(await principal(NG1,NG1_TOPIC),general.id),{code:'source_not_found'});
