@@ -25,10 +25,11 @@ them. Listing needs Google Drive. Two ways were weighed:
    connection's own sign-in for up to 25 Google Sheets, not in the trash, last changed first, whose names hold
    `words` (up to 100 characters on one line), and only their id, name and last change. Drive's codes come back plain:
    `drive_api_off`, `sheets_reconnect_needed`, `sheets_list_not_allowed`, `sheets_unavailable`.
-3. **Dashboard only.** The card's "Choose from your sheets" shows the account's sheets not yet on its list, with a
-   search by name and an Add button. Add checks the sheet with that sign-in, as a pasted link is, and lists it by
-   its own title. Paste-a-link stays below it. The agent gets no list or search tool: in a chat a sheet is still
-   named by its id or link, and "All sheets" still means any sheet whose link is given.
+3. **One list to tick, dashboard only.** The card shows one list: the sheets on the connection's list first, ticked,
+   then up to 10 of the account's other sheets, unticked, both narrowed by a search by name (the owner asked for a
+   list to tick). Ticking a sheet checks it with that sign-in, as a pasted link is, and lists it by its own title;
+   unticking takes it off. Paste-a-link stays below it. The agent gets no list or search tool: in a chat a sheet is
+   still named by its id or link, and "All sheets" still means any sheet whose link is given.
 
 ## Consequences
 

@@ -1270,26 +1270,27 @@ test('Google Sheets connect for you or a project, each with its own picked sheet
   await card.getByRole('button', {name: 'Connect Google Sheets'}).click();
   await page.getByRole('status').filter({hasText: 'Google Sheets is connected.'}).waitFor();
   assert.equal(new URL(page.url()).search, '');
-  // ADR-0337: the account's own sheets are listed, last changed first, and a search narrows them by name.
-  const choose = card.getByRole('group', {name: 'Choose from your sheets'});
-  const choices = choose.getByRole('list', {name: 'Sheets to add'});
-  await choices.getByRole('button', {name: 'Add Made-up orders'}).waitFor();
-  assert.deepEqual(await choices.getByRole('listitem').locator('span.font-medium').allTextContents(), [
-    'Made-up orders',
-    'Stock count',
-    'Team trips 2026',
-  ]);
-  await choose.getByLabel('Search your sheets').fill('stock');
-  await choices.getByRole('listitem').filter({hasText: 'Made-up orders'}).waitFor({state: 'detached'});
-  await choices.getByRole('button', {name: 'Add Stock count'}).click();
+  // ADR-0337: one list to tick: the picked sheets first, then the account's own sheets, last changed first. A search
+  // narrows both by name.
   const listed = card.getByRole('list', {name: 'Your sheets'});
-  await listed.getByRole('button', {name: 'Remove Stock count'}).waitFor();
-  await choose.getByText('No other sheet has that in its name.').waitFor();
-  await choose.getByLabel('Search your sheets').fill('');
-  await choices.getByRole('button', {name: 'Add Made-up orders'}).waitFor();
-  assert.equal(await choices.getByRole('button', {name: 'Add Stock count'}).count(), 0);
-  await listed.getByRole('button', {name: 'Remove Stock count'}).click();
-  await listed.waitFor({state: 'detached'});
+  const box = (name, checked) => listed.getByRole('checkbox', {name, ...(checked === undefined ? {} : {checked})});
+  const names = () => listed.locator('span.font-medium').allTextContents();
+  await box('Made-up orders', false).waitFor();
+  assert.deepEqual(await names(), ['Made-up orders', 'Stock count', 'Team trips 2026']);
+  await card.getByLabel('Search your sheets').fill('stock');
+  await box('Made-up orders').waitFor({state: 'detached'});
+  await box('Stock count', false).click();
+  await page.getByRole('status').filter({hasText: 'Stock count is on the list.'}).waitFor();
+  await box('Stock count', true).waitFor();
+  await card.getByLabel('Search your sheets').fill('nothing like it');
+  await card.getByText('No sheet has that in its name.').waitFor();
+  await card.getByLabel('Search your sheets').fill('');
+  await box('Made-up orders', false).waitFor();
+  assert.deepEqual(await names(), ['Stock count', 'Made-up orders', 'Team trips 2026']);
+  await box('Stock count', true).click();
+  await page.getByRole('status').filter({hasText: 'Stock count is off the list.'}).waitFor();
+  await box('Stock count', false).waitFor();
+  assert.deepEqual(await names(), ['Made-up orders', 'Stock count', 'Team trips 2026']);
   // A pasted link is checked with this sign-in and listed by the sheet's own name.
   await card.getByLabel('Sheet link').fill('not a link');
   await card.getByRole('button', {name: 'Add', exact: true}).click();
@@ -1298,15 +1299,16 @@ test('Google Sheets connect for you or a project, each with its own picked sheet
     .getByLabel('Sheet link')
     .fill('https://docs.google.com/spreadsheets/d/Made-up-sheet-id_0123456789abcdef/edit#gid=0');
   await card.getByRole('button', {name: 'Add', exact: true}).click();
-  await listed.getByRole('button', {name: 'Remove Sample budget Made'}).waitFor();
+  await box('Sample budget Made', true).waitFor();
   // All sheets asks first, then saves at once.
   await card.getByRole('radio', {name: 'All sheets'}).click();
   await page.getByRole('dialog', {name: 'Open all sheets?'}).getByRole('button', {name: 'Open all sheets'}).click();
   await card.getByRole('radio', {name: 'All sheets', checked: true}).waitFor();
   await page.reload();
   await card.getByRole('radio', {name: 'All sheets', checked: true}).waitFor();
-  await listed.getByRole('button', {name: 'Remove Sample budget Made'}).click();
-  await card.getByText('No sheet is named here yet.').waitFor();
+  await card.getByText('All sheets are open now.', {exact: false}).waitFor();
+  await box('Sample budget Made', true).click();
+  await box('Sample budget Made').waitFor({state: 'detached'});
   // A project's has its own sign-in and list, and shows on the Projects tab.
   const project = 'memory?view=projects&project=' + 'ab'.repeat(32);
   await page.goto(origin + '/#' + project);
@@ -1317,11 +1319,9 @@ test('Google Sheets connect for you or a project, each with its own picked sheet
   await sheets.getByRole('button', {name: 'Connect Google Sheets'}).click();
   await page.getByRole('status').filter({hasText: 'Google Sheets is connected for the project.'}).waitFor();
   await page.goto(origin + '/#' + project);
-  await sheets.getByRole('list', {name: 'Sheets to add'}).getByRole('button', {name: 'Add Team trips 2026'}).click();
-  await sheets
-    .getByRole('list', {name: 'This project’s sheets'})
-    .getByRole('button', {name: 'Remove Team trips 2026'})
-    .waitFor();
+  const projectSheets = sheets.getByRole('list', {name: 'This project’s sheets'});
+  await projectSheets.getByRole('checkbox', {name: 'Team trips 2026', checked: false}).click();
+  await projectSheets.getByRole('checkbox', {name: 'Team trips 2026', checked: true}).waitFor();
   await page.goto(origin + '/#connections?view=projects');
   const row = page
     .getByRole('table', {name: 'Projects’ connections'})

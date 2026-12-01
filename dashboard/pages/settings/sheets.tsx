@@ -1,8 +1,8 @@
 /**
  * Google Sheets (ADR-0332): your own, on your Google sign-in with the Sheets permission added, or a project's, on its own
  * Google sign-in with the same Google keys. Each opens only the sheets on its list (Picked sheets, the default) or any
- * sheet whose link someone gives (All sheets). A sheet joins the list from a list of the account's own sheets, found by name
- * through Google Drive (ADR-0337), or by its link. Reads run at once; a change asks on a card, where you can allow the person
+ * sheet whose link someone gives (All sheets). A sheet is ticked on a list of the account's own sheets, found by name
+ * through Google Drive (ADR-0337), or added by its link. Reads run at once; a change asks on a card, where you can allow the person
  * who asked, in that chat, for 12 hours or always. Every control saves at once.
  */
 import {useState} from 'react';
@@ -47,7 +47,7 @@ type SheetsList = {
 
 const sheetsApi = 'https://console.cloud.google.com/apis/library/sheets.googleapis.com';
 const driveApi = 'https://console.cloud.google.com/apis/library/drive.googleapis.com';
-/** How many of the account's sheets the chooser shows at once; a search narrows them. */
+/** How many of the account's other sheets the list shows at once; a search narrows them. */
 const shown = 10;
 /** Words for the codes a Google Sheets sign-in, a pasted link or a call can end with. */
 export const sheetsFailures: Record<string, string> = {
@@ -169,8 +169,18 @@ export function SheetsConnection({project}: {project?: {id: string; name: string
   const data = status.data,
     saved = list.data;
   const signedIn = data.connected || data.reconnect;
+  // One list to tick: the picked sheets first, then the account's other sheets, both narrowed by the search.
   const onList = new Set(saved.sheets.map(item => item.sheet));
-  const choices = (found.data?.sheets ?? []).filter(item => !onList.has(item.sheet)).slice(0, shown);
+  const changed = new Map((found.data?.sheets ?? []).map(item => [item.sheet, item.changed_at]));
+  const rows = [
+    ...saved.sheets
+      .filter(item => !words || item.name.toLowerCase().includes(words.toLowerCase()))
+      .map(item => ({sheet: item.sheet, name: item.name, changed_at: changed.get(item.sheet) ?? null, picked: true})),
+    ...(listing ? (found.data?.sheets ?? []) : [])
+      .filter(item => !onList.has(item.sheet))
+      .slice(0, shown)
+      .map(item => ({...item, picked: false})),
+  ];
   const title = project ? 'Google Sheets for this project' : 'Your Google Sheets';
   const id = 'sheets-' + connection;
   return (
@@ -288,94 +298,79 @@ export function SheetsConnection({project}: {project?: {id: string; name: string
           </div>
         </SettingRow>
         <div className="grid gap-3 border-t border-line px-5 py-4">
-          {saved.sheets.length ? (
+          {listing && (
+            <div className="relative">
+              <Search
+                aria-hidden
+                className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted"
+              />
+              <Input
+                type="search"
+                aria-label="Search your sheets"
+                autoComplete="off"
+                placeholder="Search your sheets by name"
+                value={typed}
+                maxLength={100}
+                className="pl-9"
+                onChange={event => setTyped(event.target.value)}
+              />
+            </div>
+          )}
+          {saved.access === 'all' && saved.sheets.length > 0 && (
+            <p className="text-[13px] text-muted">
+              All sheets are open now. The ticked ones stay picked for Picked sheets.
+            </p>
+          )}
+          {rows.length ? (
             <ul className="divide-y divide-line" aria-label={project ? 'This project’s sheets' : 'Your sheets'}>
-              {saved.sheets.map(item => (
-                <li key={item.sheet} className="flex items-center justify-between gap-2 py-2">
-                  <span className="truncate font-medium">{item.name}</span>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    busy={busy === 'remove:' + item.sheet}
-                    disabled={!!busy}
-                    onClick={() => void remove(item.sheet, item.name)}
-                  >
-                    Remove<span className="sr-only"> {item.name}</span>
-                  </Button>
+              {rows.map(row => (
+                <li key={row.sheet}>
+                  <label className="flex cursor-pointer items-center gap-3 py-2">
+                    <input
+                      type="checkbox"
+                      className="size-4 shrink-0 accent-[var(--accent)]"
+                      checked={row.picked}
+                      disabled={!!busy || (!row.picked && !data.connected)}
+                      onChange={() =>
+                        void (row.picked ? remove(row.sheet, row.name) : add(row.sheet, 'pick:' + row.sheet))
+                      }
+                    />
+                    <span className="min-w-0">
+                      <span className="block truncate font-medium">{row.name}</span>
+                      {row.changed_at && (
+                        <span className="block text-[13px] text-muted">Changed {ago(row.changed_at)}</span>
+                      )}
+                    </span>
+                  </label>
                 </li>
               ))}
             </ul>
           ) : (
+            (!listing || found.data) && (
+              <p className="text-[13px] text-muted">
+                {words
+                  ? 'No sheet has that in its name.'
+                  : listing
+                    ? 'This Google account has no sheets yet.'
+                    : saved.access === 'all'
+                      ? 'No sheet is named here yet.'
+                      : 'No sheet is on the list yet.'}
+              </p>
+            )
+          )}
+          {listing &&
+            (found.error && !found.data ? (
+              <Notice tone="bad">{sheetsFailures[found.error] ?? errorWords(found.error)}</Notice>
+            ) : (
+              !found.data && <LoadingRows rows={2} />
+            ))}
+          {data.connected && !data.list && (
             <p className="text-[13px] text-muted">
-              {saved.access === 'all' ? 'No sheet is named here yet.' : 'No sheet is on the list yet.'}
+              To tick sheets from a list of yours, turn on the Google Drive API, then press Connect again and allow
+              Nocheh to see your Drive file names. Nocheh lists only sheets, only here.
             </p>
           )}
-          {data.connected && (
-            <div className="grid gap-2" role="group" aria-label="Choose from your sheets">
-              <h3 className="text-sm font-medium">Choose from your sheets</h3>
-              {!data.list ? (
-                <p className="text-[13px] text-muted">
-                  To pick from a list of your sheets, turn on the Google Drive API, then press Connect again and allow
-                  Nocheh to see your Drive file names. Nocheh lists only sheets, only here.
-                </p>
-              ) : (
-                <>
-                  <div className="relative">
-                    <Search
-                      aria-hidden
-                      className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted"
-                    />
-                    <Input
-                      type="search"
-                      aria-label="Search your sheets"
-                      autoComplete="off"
-                      placeholder="Search your sheets by name"
-                      value={typed}
-                      maxLength={100}
-                      className="pl-9"
-                      onChange={event => setTyped(event.target.value)}
-                    />
-                  </div>
-                  {found.error && !found.data ? (
-                    <Notice tone="bad">{sheetsFailures[found.error] ?? errorWords(found.error)}</Notice>
-                  ) : !found.data ? (
-                    <LoadingRows rows={2} />
-                  ) : choices.length ? (
-                    <ul className="divide-y divide-line" aria-label="Sheets to add">
-                      {choices.map(item => (
-                        <li key={item.sheet} className="flex items-center justify-between gap-2 py-2">
-                          <span className="min-w-0">
-                            <span className="block truncate font-medium">{item.name}</span>
-                            {item.changed_at && (
-                              <span className="block text-[13px] text-muted">Changed {ago(item.changed_at)}</span>
-                            )}
-                          </span>
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            busy={busy === 'pick:' + item.sheet}
-                            disabled={!!busy}
-                            onClick={() => void add(item.sheet, 'pick:' + item.sheet)}
-                          >
-                            <Plus aria-hidden /> Add<span className="sr-only"> {item.name}</span>
-                          </Button>
-                        </li>
-                      ))}
-                    </ul>
-                  ) : (
-                    <p className="text-[13px] text-muted">
-                      {words
-                        ? 'No other sheet has that in its name.'
-                        : found.data.sheets.length
-                          ? 'These sheets are all on the list already. Search by name to find others.'
-                          : 'This Google account has no sheets yet.'}
-                    </p>
-                  )}
-                </>
-              )}
-            </div>
-          )}
-          {data.connected && <h3 className="mt-2 text-sm font-medium">Or paste a sheet’s link</h3>}
+          {listing && <h3 className="mt-2 text-sm font-medium">Or paste a sheet’s link</h3>}
           <form
             className="flex flex-wrap gap-2"
             onSubmit={event => {
