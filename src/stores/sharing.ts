@@ -18,6 +18,7 @@ import type {PreparedContextRepository} from './prepared-context.js';
 import type {SharingPolicyRepository,SharingRule} from './projects.js';
 import {selectionId,type SelectionRepository} from './selections.js';
 import {sharedTag,type TagBy} from '../source-tags.js';
+import {lexical,lexicalQuery} from './search-words.js';
 
 const identity=(v:unknown)=>{const id=string(v,64);if(!/^[a-f0-9]{64}$/.test(id))throw new HttpError(400,'invalid_sharing_identity');return id;};
 const exact=(v:unknown,keys:string[])=>{const b=object(v);if(Object.keys(b).some(k=>!keys.includes(k)))throw new HttpError(400,'unknown_sharing_field');return b;};
@@ -128,14 +129,14 @@ export class SharingContentRepository {
       throw new HttpError(503,'privacy_citation_rejected');
   }
   /**
-   * The words the filter model gets in place of the question (ADR-0251): the lexemes of the same parser and configuration
-   * that plainto_tsquery searches with, so tag-shaped text and punctuation drop out and every word must appear in a matched
-   * message. At most the 12 longest, the earlier one first on a tie, so short words and digits give way to the useful ones
+   * The words the filter model gets in place of the question (ADR-0251): the lexemes of the same folding, parser and
+   * configuration that the search uses (search-words.ts), so tag-shaped text and punctuation drop out and every word must
+   * appear in a matched message. At most the 12 longest, the earlier one first on a tie, so short words and digits give way to the useful ones
    * and Persian words count like any other; then sorted, so the asker's word order never reaches the model either.
    */
   private async searchWords(query:string):Promise<string> {
     const row=(await this.stores.archive.query(`SELECT coalesce(string_agg(word,' ' ORDER BY word COLLATE "C"),'') AS words FROM (
-      SELECT lexeme AS word FROM unnest(to_tsvector('simple',$1::text)) ORDER BY char_length(lexeme) DESC,positions[1],lexeme COLLATE "C" LIMIT 12) chosen`,[query])).rows[0];
+      SELECT lexeme AS word FROM unnest(${lexical('$1::text')}) ORDER BY char_length(lexeme) DESC,positions[1],lexeme COLLATE "C" LIMIT 12) chosen`,[query])).rows[0];
     return String(row?.words??'');
   }
   /** Durable model output is checkpointed before guarding and the completion receipt. */
@@ -277,16 +278,16 @@ export class SharingContentRepository {
   private async filtered(rule:SharingRule,query:string,binding:GuardBinding):Promise<string|null> {
     const originals=binding.mode==='on'?this.stores.derived.query(`SELECT event_id AS id FROM guard_sources s JOIN guard_revisions r
       ON r.source_id=s.id AND r.revision=s.active_revision WHERE s.kind='events' AND s.state='ready'
-      AND to_tsvector('simple',r.search_text) @@ plainto_tsquery('simple',$1) ORDER BY s.id LIMIT 200`,[query]):
-      this.stores.archive.query("SELECT id FROM events WHERE to_tsvector('simple',search_text) @@ plainto_tsquery('simple',$1) ORDER BY id LIMIT 200",[query]);
+      AND ${lexical('r.search_text')} @@ ${lexicalQuery('$1')} ORDER BY s.id LIMIT 200`,[query]):
+      this.stores.archive.query(`SELECT id FROM events WHERE ${lexical('search_text')} @@ ${lexicalQuery('$1')} ORDER BY id LIMIT 200`,[query]);
     const selected=binding.mode==='on'?this.stores.derived.query(`SELECT DISTINCT s.event_id AS id FROM derivative_selections s
       JOIN derivative_selection_revisions v ON v.selection_id=s.id AND v.revision=s.active_revision
       JOIN guard_sources g ON g.kind='derived_artifacts' AND g.source_id=v.derived_id AND g.state='ready'
       JOIN guard_revisions r ON r.source_id=g.id AND r.revision=g.active_revision
-      WHERE s.kind IN ('transcript','extracted_text') AND to_tsvector('simple',r.search_text) @@ plainto_tsquery('simple',$1) ORDER BY id LIMIT 200`,[query]):
+      WHERE s.kind IN ('transcript','extracted_text') AND ${lexical('r.search_text')} @@ ${lexicalQuery('$1')} ORDER BY id LIMIT 200`,[query]):
       this.stores.derived.query(`SELECT DISTINCT s.event_id AS id FROM derivative_selections s
       JOIN derivative_selection_revisions v ON v.selection_id=s.id AND v.revision=s.active_revision JOIN derived_artifacts d ON d.id=v.derived_id
-      WHERE s.kind IN ('transcript','extracted_text') AND to_tsvector('simple',d.search_text) @@ plainto_tsquery('simple',$1) ORDER BY id LIMIT 200`,[query]);
+      WHERE s.kind IN ('transcript','extracted_text') AND ${lexical('d.search_text')} @@ ${lexicalQuery('$1')} ORDER BY id LIMIT 200`,[query]);
     const pages=await Promise.all([originals,selected]),candidates=[...new Set(pages.flatMap(p=>p.rows.map(r=>r.id as string)))];
     const ids:string[]=[];
     for(const id of candidates) {

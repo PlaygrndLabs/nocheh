@@ -34,6 +34,7 @@ import type {LearnedMemoryRepository} from './learned.js';
 import {ownerTimeZone} from './task-settings.js';
 import type {OwnerOriginals} from './owner-originals.js';
 import {placeLabel} from '../chat-labels.js';
+import {lexical,lexicalQuery} from './search-words.js';
 
 const pending=(error:unknown)=>error instanceof HttpError&&error.code==='guard_preparation_pending';
 // One chat's records in time order, under every id the chat has had ($1, archiveScopes: ADR-0252). Telegram gives a
@@ -455,16 +456,16 @@ export class SourceRepository {
     // the first 200; matchesArchiveFilters still checks each hit.
     const split=privateChatsParams(filters);
     const among=(narrowed||split[0])&&binding?.mode==='on'?(await this.stores.archive.query(`SELECT id FROM events WHERE ($2::text[] IS NULL OR scope=ANY($2::text[]))
-      AND ($3::text[] IS NULL OR (scope=ANY($3::text[]))=$4) AND to_tsvector('simple',search_text) @@ plainto_tsquery('simple',$1) ORDER BY id LIMIT 5000`,
+      AND ($3::text[] IS NULL OR (scope=ANY($3::text[]))=$4) AND ${lexical('search_text')} @@ ${lexicalQuery('$1')} ORDER BY id LIMIT 5000`,
       [query,narrowed,...split])).rows.map(row=>row.id as string):null;
     const rows=await (binding?.mode==='on'?this.stores.derived.query(`SELECT s.event_id AS id,r.content FROM guard_sources s
       JOIN guard_revisions r ON r.source_id=s.id AND r.revision=s.active_revision
-      WHERE s.kind='events' AND s.state='ready' AND to_tsvector('simple',r.search_text) @@ plainto_tsquery('simple',$1)
+      WHERE s.kind='events' AND s.state='ready' AND ${lexical('r.search_text')} @@ ${lexicalQuery('$1')}
         AND ($2::text[] IS NULL OR s.event_id=ANY($2::text[]))
-      ORDER BY ts_rank(to_tsvector('simple',r.search_text),plainto_tsquery('simple',$1)) DESC,s.id LIMIT 200`,[query,among]):
-      this.stores.archive.query(`SELECT id FROM events WHERE to_tsvector('simple',search_text) @@ plainto_tsquery('simple',$1)
+      ORDER BY ts_rank(${lexical('r.search_text')},${lexicalQuery('$1')}) DESC,s.id LIMIT 200`,[query,among]):
+      this.stores.archive.query(`SELECT id FROM events WHERE ${lexical('search_text')} @@ ${lexicalQuery('$1')}
         AND ($2::text[] IS NULL OR scope=ANY($2::text[])) AND ($3::text[] IS NULL OR (scope=ANY($3::text[]))=$4)
-        ORDER BY ts_rank(to_tsvector('simple',search_text),plainto_tsquery('simple',$1)) DESC,id LIMIT 200`,[query,narrowed,...split]));
+        ORDER BY ts_rank(${lexical('search_text')},${lexicalQuery('$1')}) DESC,id LIMIT 200`,[query,narrowed,...split]));
     const stateRows=principal.admin&&rows.rows.length?(await this.stores.control.query('SELECT event_id,state FROM dispatches WHERE event_id=ANY($1::text[])',[rows.rows.map(row=>row.id)])).rows:[];
     const states=new Map(stateRows.map(row=>[row.event_id,row.state]));
     const reviews=principal.admin?await actionReviews(this.stores.control,rows.rows.map(row=>row.id),'separated'):new Map();
@@ -482,7 +483,7 @@ export class SourceRepository {
       // The lexical index includes payload metadata, but a scoped hit must also
       // match the independent message text, never a stripped reply snapshot.
       const text=String(value.text??'');
-      if(binding&&!(await this.stores.derived.query("SELECT to_tsvector('simple',$1) @@ plainto_tsquery('simple',$2) AS matches",[text,query])).rows[0].matches)continue;
+      if(binding&&!(await this.stores.derived.query(`SELECT ${lexical('$1')} @@ ${lexicalQuery('$2')} AS matches`,[text,query])).rows[0].matches)continue;
       const artifactKinds=principal.admin?(await this.stores.archive.query('SELECT kind FROM artifacts WHERE event_id=$1 ORDER BY id',[reference.id])).rows.map(row=>row.kind as string):[];
       const {payload,...fields}=original;
       // `chat_id` is the Nocheh chat the hit's archive original belongs to (ADR-0252); compare chats with it, never with `scope`.

@@ -52,6 +52,7 @@ import {reactionStateSchema} from './reaction-state.js';
 import {knowledgeManagementSchema} from './knowledge-schema.js';
 import {stageTimingSchema} from './stage-timings.js';
 import {schemaBuildSchema} from './dev-schema.js';
+import {lexical} from './search-words.js';
 
 // These fresh-install schemas deliberately contain no foreign database links.
 // Cross-store references are checked by repositories and recoverable operations.
@@ -72,7 +73,8 @@ ALTER TABLE events ADD CONSTRAINT events_kind_check CHECK(kind NOT IN ('runtime_
  'shared_knowledge','outbound_intent','outbound_result','schedule_definition','schedule_fire','guard_result','learning_result','learned_memory','extraction_status',
  'memory_input','memory_result','memory_context','runtime_result','browser_result','scheduled_result','scheduled_prompt','scheduled_trigger','action_request','action_result','action_decision','owner_action_decision','action_control_reply','controlled_action_request','controlled_action_summary','controlled_action_result'));
 CREATE INDEX IF NOT EXISTS events_scope_time ON events(scope,received_at,id);
-CREATE INDEX IF NOT EXISTS events_lexical ON events USING gin(to_tsvector('simple',search_text));
+DROP INDEX IF EXISTS events_lexical;
+CREATE INDEX IF NOT EXISTS events_words ON events USING gin(${lexical('search_text')});
 CREATE TABLE IF NOT EXISTS artifacts (
  id text PRIMARY KEY, event_id text NOT NULL REFERENCES events(id), kind text NOT NULL,
  source_ref text NOT NULL, metadata jsonb NOT NULL DEFAULT '{}',
@@ -111,7 +113,8 @@ ALTER TABLE derived_artifacts ADD CONSTRAINT derived_anchor CHECK(
   coalesce(operation_reference->>'store'='control' AND operation_reference->>'kind'='operation'
     AND operation_reference ?& ARRAY['id','generation','input_hash'],false)));
 CREATE INDEX IF NOT EXISTS derived_artifact ON derived_artifacts(artifact_id,kind,created_at,id);
-CREATE INDEX IF NOT EXISTS derived_lexical ON derived_artifacts USING gin(to_tsvector('simple',search_text));
+DROP INDEX IF EXISTS derived_lexical;
+CREATE INDEX IF NOT EXISTS derived_words ON derived_artifacts USING gin(${lexical('search_text')});
 ${derivedGuardSchema}
 ${runtimeContextSchema}
 ${derivativeSelectionSchema}
