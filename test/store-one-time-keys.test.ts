@@ -34,7 +34,7 @@ test('a one-time key is minted with its row, reused for the same reply, checked 
   const services=fixtureServices(stores,{dataDir:root,detectorVersion:'fixture',policy:()=>policy,serviceToken:token,runtime,
     memoryEngine:honchoEngine(async()=>{throw Error('no provider calls');})});
   const settings:Settings={service:'nocheh-app',host:'127.0.0.1',port:0,token,agentKey:digest('agent:'+token),databasePassword:'',storageLayout:'original-only-v1',dataDir:root,
-    hermesUrl:'http://fixture',telegramUrl:'http://fixture',honchoUrl:'http://fixture',honchoEnabled:false,memoryToken:'',guardMode:'off',detectorVersion:'fixture',assistant:policy};
+    hermesUrl:'http://fixture',telegramUrl:'http://fixture',whatsappUrl:'http://fixture',honchoUrl:'http://fixture',honchoEnabled:false,memoryToken:'',guardMode:'off',detectorVersion:'fixture',assistant:policy};
   await services.guards.reconcile();await services.configuration.configure(policy,'off');
   const server=storageServer(services,settings,runtime);
   await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));

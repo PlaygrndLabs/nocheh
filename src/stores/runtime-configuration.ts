@@ -16,15 +16,19 @@ CREATE TABLE IF NOT EXISTS runtime_configuration (
 );
 `;
 /**
- * The admitted setup a runtime may use, and its fingerprint: whether Nocheh answers in Telegram and who the owner is.
+ * The admitted setup a runtime may use, and its fingerprint: whether Nocheh answers in Telegram and who the owner is (on
+ * WhatsApp too, once set).
  * Which groups are served is chats.state (ADR-0253) and who else may talk there is the member directory (step 3), never
  * part of it, so turning a group on or off and every member change never move the fingerprint or a guard epoch. The
  * first start after group_access left the document writes one new revision and one epoch.
  */
-function policyDocument(policy:AssistantPolicy):Pick<AssistantPolicy,'enabled'|'owner_id'> {
+function policyDocument(policy:AssistantPolicy):Pick<AssistantPolicy,'enabled'|'owner_id'|'whatsapp_owner_id'> {
   if(typeof policy.enabled!=='boolean'||policy.owner_id!==null&&(typeof policy.owner_id!=='string'||!/^[1-9]\d{0,18}$/.test(policy.owner_id))||
-    policy.enabled&&!policy.owner_id)throw new HttpError(400,'invalid_assistant_policy');
-  return {enabled:policy.enabled,owner_id:policy.owner_id};
+    policy.enabled&&!policy.owner_id||policy.whatsapp_owner_id!=null&&(typeof policy.whatsapp_owner_id!=='string'||!policy.whatsapp_owner_id.startsWith('pn:')))
+    throw new HttpError(400,'invalid_assistant_policy');
+  // Who the owner is on WhatsApp is the owner too (ADR-0333); left out while unset, so an install without WhatsApp keeps
+  // its fingerprint.
+  return {enabled:policy.enabled,owner_id:policy.owner_id,...policy.whatsapp_owner_id?{whatsapp_owner_id:policy.whatsapp_owner_id}:{}};
 }
 
 /** Saved installation setup is admitted into control before a runtime can use it. */

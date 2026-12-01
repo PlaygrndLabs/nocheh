@@ -43,7 +43,7 @@ test('a recalled note is named from its chat row and its newest message under an
     assert.deepEqual(spaces.map(label),[
       '“GP1”','“GP1” › Seed swap',
       // A name only a refresh gave counts while that refresh found the chat, as before step 2b.
-      'A Telegram group','“GP3”',
+      'A group','“GP3”',
       // Digest chats are named by their newest message under any Telegram id they have had, never by an id's shape.
       '“NG1 forum”','“NG1 forum” › Trip plans','“NG2 team”',
       'A chat Nocheh can’t name']);

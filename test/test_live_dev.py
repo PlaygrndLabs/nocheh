@@ -180,6 +180,7 @@ class LiveDevTests(unittest.TestCase):
                                    'environment': {'HOME': '/workspace/data/local/hermes'}},
                         'nocheh-telegram': {'volumes': mounts({'/telegram-state': '/synthetic/state/telegram'}),
                                             'environment': {'TELEGRAM_ENABLED': 'true'}},
+                        'nocheh-whatsapp': {'volumes': mounts({'/whatsapp-state': '/synthetic/state/whatsapp'})},
                         'honcho-api': {'volumes': mounts({'/nocheh': str(live_dev.ROOT / 'services/honcho')})},
                         'honcho-provider-gateway': {'volumes': mounts({
                             '/workspace-honcho': str(live_dev.ROOT / 'services/honcho'),
@@ -203,6 +204,11 @@ class LiveDevTests(unittest.TestCase):
             rendered['services']['nocheh-telegram']['environment']['TELEGRAM_ENABLED'] = 'true'
             rendered['services']['nocheh-telegram']['volumes'] = mounts({'/telegram-state': '/synthetic/state/hermes'})
             with self.assertRaisesRegex(ValueError, 'writable home'):
+                live_dev.assert_compose_mounts(['docker', 'compose'], env)
+            rendered['services']['nocheh-telegram']['volumes'] = mounts({'/telegram-state': '/synthetic/state/telegram'})
+            # The linked device's keys stay in the operating state, so a development restart keeps the link.
+            rendered['services']['nocheh-whatsapp']['volumes'] = mounts({'/whatsapp-state': '/synthetic/state/telegram'})
+            with self.assertRaisesRegex(ValueError, 'WhatsApp state mount'):
                 live_dev.assert_compose_mounts(['docker', 'compose'], env)
 
     def test_root_development_override_and_operating_compose(self):

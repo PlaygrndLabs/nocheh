@@ -100,7 +100,7 @@ test('sends and reminders name chats and people in fixed lines the owner can edi
     schedule_not_run:'\u26a0\ufe0f A scheduled task in {chat} did not run: {reason} It runs again once you select that group on the dashboard Chats page.',
     schedule_failed:'\u26a0\ufe0f The scheduled task {title} in {chat} stopped before it finished, so it sent nothing. Its runs are on the dashboard Schedules page.',
     job_report_not_sent:'\u26a0\ufe0f The job {title} finished, but its report was not sent to {chat}: {reason}'});
-  assert.deepEqual([lines.private_chat,lines.topic,lines.unnamed_group,lines.unnamed_topic,lines.general_topic],['your private chat','\u203a {topic}','a Telegram group','a topic','General'],
+  assert.deepEqual([lines.private_chat,lines.topic,lines.unnamed_group,lines.unnamed_topic,lines.general_topic],['your private chat','\u203a {topic}','a group','a topic','General'],
     'the chat words a card has today stay');
   assert.equal(fillTemplate(lines.not_sent,{reason:lines.reason_not_served}),'\u{1f6ab} Approved, but not sent: Nocheh does not serve that chat now.');
   assert.ok((promptKeys as readonly string[]).includes('tasks.reminder_texts'));

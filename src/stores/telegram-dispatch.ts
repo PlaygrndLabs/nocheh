@@ -34,7 +34,7 @@ import {forwardLine,forwardOrigin} from '../forwarded.js';
 import {ownerTimeZone} from './task-settings.js';
 import type {Tag,TagBy} from '../source-tags.js';
 import {closeSubject} from './one-time-keys.js';
-import {botReady,cancelReply,turnApp,deliveredReceipt,finishPresence,replyOutcome,replyTarget,sendReply,showPresence,unansweredFinish,withdrawReply,type ReplyButton} from './telegram-reply.js';
+import {botState,cancelReply,turnApp,deliveredReceipt,finishPresence,replyOutcome,replyTarget,sendReply,showPresence,unansweredFinish,withdrawReply,type ReplyButton} from './telegram-reply.js';
 
 export const telegramDispatchSchema=`
 CREATE TABLE IF NOT EXISTS dispatches (
@@ -355,12 +355,13 @@ export class TelegramDispatchRepository {
     const running=(await this.control.query(`SELECT event_id FROM dispatches WHERE state='running' AND attempts>0 AND event_id<>$1
       AND updated_at>now()-interval '10 minutes' LIMIT 50`,[row.event_id])).rows.map(other=>other.event_id as string);
     if(!running.length)return false;
-    // Telegram's update order, as turns start in it (heldByEarlier); local capture order can differ.
-    const own=(await this.archive.pool.query(`SELECT scope,convert_from(payload,'UTF8')::jsonb->>'update_id' AS update_id FROM events WHERE id=$1`,[row.event_id])).rows[0];
+    // The app's update order, as turns start in it (heldByEarlier); local capture order can differ. Each app numbers its
+    // own updates, so a private chat's doors in other apps are not ordered against this one.
+    const own=(await this.archive.pool.query(`SELECT scope,channel,convert_from(payload,'UTF8')::jsonb->>'update_id' AS update_id FROM events WHERE id=$1`,[row.event_id])).rows[0];
     if(!own||!/^\d{1,19}$/.test(String(own.update_id)))return false;
     return (await this.archive.pool.query(`SELECT 1 FROM (SELECT convert_from(payload,'UTF8')::jsonb->>'update_id' AS update_id FROM events
-      WHERE id=ANY($1::text[]) AND scope=ANY($2::text[])) earlier WHERE update_id ~ '^[0-9]{1,19}$' AND update_id::numeric<$3::numeric LIMIT 1`,
-      [running,this.scopes(input.principal.space,own.scope),own.update_id])).rowCount!>0;
+      WHERE id=ANY($1::text[]) AND scope=ANY($2::text[]) AND channel=$4) earlier WHERE update_id ~ '^[0-9]{1,19}$' AND update_id::numeric<$3::numeric LIMIT 1`,
+      [running,this.scopes(input.principal.space,own.scope),own.update_id,own.channel])).rowCount!>0;
   }
   private async input(reference:DerivativeReference):Promise<Input> {
     const row=(await this.derived.pool.query('SELECT content,content_hash FROM derived_artifacts WHERE id=$1',[reference.id])).rows[0];
@@ -379,12 +380,12 @@ export class TelegramDispatchRepository {
   private async heldByEarlier(source:SourceReference,space:string):Promise<boolean> {
     const current=(await this.control.query('SELECT created_at FROM dispatches WHERE event_id=$1',[source.id])).rows[0];
     if(!current||Date.now()-current.created_at.getTime()>conversationOrderWaitMs)return false;
-    const own=(await this.archive.pool.query(`SELECT scope,convert_from(payload,'UTF8')::jsonb->>'update_id' AS update_id FROM events WHERE id=$1`,[source.id])).rows[0];
+    const own=(await this.archive.pool.query(`SELECT scope,channel,convert_from(payload,'UTF8')::jsonb->>'update_id' AS update_id FROM events WHERE id=$1`,[source.id])).rows[0];
     if(!own||!/^\d{1,19}$/.test(String(own.update_id)))return false;
     const earlier=(await this.archive.pool.query(`SELECT id FROM (SELECT id,convert_from(payload,'UTF8')::jsonb->>'update_id' AS update_id FROM events
-      WHERE scope=ANY($1::text[]) AND id<>$2 AND ${chatUpdateSql('events')} AND origin='live' AND received_at>now()-interval '10 minutes') recent
+      WHERE scope=ANY($1::text[]) AND id<>$2 AND ${chatUpdateSql('events')} AND channel=$4 AND origin='live' AND received_at>now()-interval '10 minutes') recent
       WHERE update_id ~ '^[0-9]{1,19}$' AND update_id::numeric<$3::numeric ORDER BY update_id::numeric DESC LIMIT 20`,
-      [this.scopes(space,own.scope),source.id,own.update_id])).rows.map(row=>row.id as string);
+      [this.scopes(space,own.scope),source.id,own.update_id,own.channel])).rows.map(row=>row.id as string);
     if(!earlier.length)return false;
     const started=new Set((await this.control.query(`SELECT event_id FROM dispatches WHERE event_id=ANY($1::text[])
       AND (state NOT IN ('pending','failed','running') OR state='running' AND launched_attempt=attempts)`,[earlier])).rows.map(row=>row.event_id as string));
@@ -400,13 +401,13 @@ export class TelegramDispatchRepository {
    * its turn is told they exist rather than answering as if none arrived.
    */
   private async untranscribedEarlier(source:SourceReference,space:string):Promise<number> {
-    const own=(await this.archive.pool.query(`SELECT scope,convert_from(payload,'UTF8')::jsonb->>'update_id' AS update_id FROM events WHERE id=$1`,[source.id])).rows[0];
+    const own=(await this.archive.pool.query(`SELECT scope,channel,convert_from(payload,'UTF8')::jsonb->>'update_id' AS update_id FROM events WHERE id=$1`,[source.id])).rows[0];
     if(!own||!/^\d{1,19}$/.test(String(own.update_id)))return 0;
     const earlier=(await this.archive.pool.query(`SELECT id FROM (SELECT e.id,convert_from(e.payload,'UTF8')::jsonb->>'update_id' AS update_id FROM events e
-      WHERE e.scope=ANY($1::text[]) AND e.id<>$2 AND ${chatUpdateSql('e')} AND e.origin='live' AND e.received_at>now()-interval '1 day'
+      WHERE e.scope=ANY($1::text[]) AND e.id<>$2 AND ${chatUpdateSql('e')} AND e.channel=$4 AND e.origin='live' AND e.received_at>now()-interval '1 day'
       AND EXISTS(SELECT 1 FROM artifacts a WHERE a.event_id=e.id AND a.kind IN ('voice','audio','video_note'))) recent
       WHERE update_id ~ '^[0-9]{1,19}$' AND update_id::numeric<$3::numeric ORDER BY update_id::numeric DESC LIMIT 20`,
-      [this.scopes(space,own.scope),source.id,own.update_id])).rows.map(row=>row.id as string);
+      [this.scopes(space,own.scope),source.id,own.update_id,own.channel])).rows.map(row=>row.id as string);
     if(!earlier.length)return 0;
     const started=new Set((await this.control.query(`SELECT event_id FROM dispatches WHERE event_id=ANY($1::text[])
       AND state NOT IN ('pending','failed')`,[earlier])).rows.map(row=>row.event_id as string));
@@ -503,7 +504,7 @@ export class TelegramDispatchRepository {
    * anyone but the owner who writes privately gets the owner's private fixed reply, at
    * most once a day. Anyone else stays quiet, also in a group that is off or that Nocheh
    * is leaving: the chat directory says which groups are active (ADR-0253). */
-  private async refuse(id:string,key:string,chat:string,payload:any,app:ChatApp) {
+  private async refuse(id:string,bot:unknown,chat:string,payload:any,app:ChatApp) {
     const policy=this.access.policy(),message=payload?.message,sender=message?.from,personal=message?.chat?.type==='private';
     if(!policy.enabled||!message||!sender?.id||sender.is_bot===true||isOwnerIn(policy,app,String(sender.id)))return;
     // A message in a channel's or group's own name, or from a proxy account, is nobody's: no reply (step 3).
@@ -516,8 +517,9 @@ export class TelegramDispatchRepository {
       catch{/* Best effort: the message stays archived either way. */}
       return;
     }
-    // Only a message that addresses Nocheh gets the reply, whatever the group's reply setting.
-    const botId=/^telegram:(\d+):update:/.exec(key)?.[1]??'',text=typeof message.text==='string'?message.text:typeof message.caption==='string'?message.caption:null;
+    // Only a message that addresses Nocheh gets the reply, whatever the group's reply setting. The bot is the one that
+    // took the message in, as build() reads it: in every app its envelope names it, so a reply to it counts there too.
+    const botId=typeof bot==='string'||typeof bot==='number'?String(bot):'',text=typeof message.text==='string'?message.text:typeof message.caption==='string'?message.caption:null;
     try {
       if(!groupTurn(this.groupReplies,groupAddressing(payload,botId),text,await this.identity(app),true))return;
       // The owner by their People name, or "the owner" without one (ADR-0318).
@@ -677,7 +679,7 @@ export class TelegramDispatchRepository {
     // So is a member this process has not loaded yet (added or switched on a moment ago, step 3).
     if(!scope){await freshMembers();scope=conversationScope(this.access.policy(),payload,original.scope,app);}
     if(!scope) {
-      await this.refuse(source.id,original.source_key,original.scope,payload,app);
+      await this.refuse(source.id,original.bot_id,original.scope,payload,app);
       // Someone's own message that Nocheh may not answer them, as opposed to an
       // edit, a reaction, a bot, or the owner writing in a chat they didn't select.
       const sender=payload?.message?.from,refused=!!sender?.id&&sender.is_bot!==true&&!isOwnerIn(this.access.policy(),app,String(sender.id));
@@ -717,7 +719,7 @@ export class TelegramDispatchRepository {
       }
       const bound=await this.memberPrincipal(principal,scope.member);
       if(!bound) {
-        await this.refuse(source.id,original.source_key,original.scope,payload,app);
+        await this.refuse(source.id,original.bot_id,original.scope,payload,app);
         return observation('skipped','admission',0,Date.now(),'not_allowed');
       }
       principal=bound;
@@ -909,8 +911,11 @@ export class TelegramDispatchRepository {
       }
       const fixed=controlReply(input);if(fixed)return await this.settle(row,input,fixed);
       credential??=await this.credential(input,row.attempts);
-      // The same ref starts once the bot can send its reply; until then it waits, as it did while Hermes held the bot.
-      if(!await botReady(this.call,app))return await this.receive(row,{state:'running'},10000);
+      // The same ref starts once the bot can send its reply; until then it waits, as it did while Hermes held the bot. An
+      // app with no door here, or a door that cannot answer turns, never will: the turn ends unanswered, without a model call.
+      const bot=await botState(this.call,app);
+      if(bot==='missing')return await this.storeResult(row,{state:'suppressed',error_code:'front_door_unavailable'});
+      if(bot!=='ready')return await this.receive(row,{state:'running'},10000);
       // Typing and 👀 show while the agent works; Nocheh renews them at each check.
       await showPresence(this.call,replyTarget(input,row.attempts,credential));
       let result:TurnReceipt;

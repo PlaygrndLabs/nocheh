@@ -3,6 +3,7 @@ import type pg from 'pg';
 import {admin,type Reader} from '../access.js';
 import {canonical,digest} from '../archive.js';
 import {HttpError,object,string} from '../http.js';
+import {doorUnavailable} from '../frontdoor/doors.js';
 import {approvalLines,fillTemplate,memberReminder,memberReminderLines,ownerPrompts,reminderLines,taskReminder} from '../prompts.js';
 import {noticeDigest} from '../notice-authorize.js';
 import {limit} from '../retrieval.js';
@@ -1990,7 +1991,8 @@ export class TaskRepository {
       if(!(error instanceof HttpError))return {kind:'stop',status:0};
       // Refused before anything was sent (gateway.py's invalid_notice and notice_chat_not_allowed): never tried again.
       if(error.status===400)return {kind:'refused',status:400};
-      if((error.status===409||error.status===500)&&error.code!=='runtime_capability_unavailable')return {kind:'retry',status:error.status};
+      // No door, or a door without notices, sent nothing either: it stops like one not set up, never counts as maybe sent.
+      if((error.status===409||error.status===500)&&!doorUnavailable(error))return {kind:'retry',status:error.status};
       // Unreachable, rate-limited or not set up: the same id is safe to send again on a later pass (gateway receipts).
       return {kind:'stop',status:error.status};
     }

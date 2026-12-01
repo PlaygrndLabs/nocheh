@@ -3,7 +3,7 @@ import {HttpError} from '../http.js';
 import type {TurnReceipt} from '../agent/agent.js';
 import type {RuntimeCall} from '../runtime.js';
 import type {TurnInput} from './telegram-turn.js';
-import {chatTarget} from '../frontdoor/doors.js';
+import {chatTarget,doorUnavailable} from '../frontdoor/doors.js';
 import {isChatApp,type ChatApp} from '../chats.js';
 import type {SendClass} from '../send-classes.js';
 
@@ -36,8 +36,16 @@ export function replyTarget(input:TurnInput,attempt:number|string,credential:str
 /** Whether the bot is connected to the app, so a turn's reply can be sent. An agent turn starts only then, as a reply
  * that cannot be sent would cost a model call for nothing. */
 export async function botReady(call:RuntimeCall,app:ChatApp):Promise<boolean> {
-  try{return ['connected','recovering'].includes(String((await call('telegram.identity',{app},5000)).state));}catch{return false;}
+  return await botState(call,app)==='ready';
 }
+/** The same, telling a door that is down or not linked yet ('waiting': it may come back) from an app with no door here,
+ * or a door that cannot answer turns ('missing': nothing changes that but a new setup, so a turn need not wait for it). */
+export async function botState(call:RuntimeCall,app:ChatApp):Promise<'ready'|'waiting'|'missing'> {
+  try{return ['connected','recovering'].includes(String((await call('telegram.identity',{app},5000)).state))?'ready':'waiting';}
+  catch(error){return doorUnavailable(error)?'missing':'waiting';}
+}
+/** The closed receipt of a reply no door could take: nothing was handed to any app, and asking again changes nothing. */
+const noDoor={state:'failed',error_code:'front_door_unavailable'} as const;
 
 /** Show typing and 👀 while the agent works, or keep them showing; they lapse on their own if Nocheh stops asking. */
 export async function showPresence(call:RuntimeCall,target:ReturnType<typeof replyTarget>):Promise<void> {
@@ -66,7 +74,10 @@ export async function sendReply(call:RuntimeCall,target:ReturnType<typeof replyT
   options:{notify:boolean;presence:boolean;button?:ReplyButton;sendClass:SendClass;refused?:boolean}):Promise<Record<string,unknown>|null> {
   const {button,sendClass,refused,...rest}=options;
   try{return await call('telegram.reply',{...target,dispatch_key:dispatchKey,text:reply.text,session_id:reply.session_id,...rest,send_class:sendClass,...(button?{button}:{})},30000);}
-  catch(error){return refused&&error instanceof HttpError&&error.status===400?{state:'failed',error_code:'reply_refused'}:null;}
+  catch(error) {
+    if(doorUnavailable(error))return {...noDoor};
+    return refused&&error instanceof HttpError&&error.status===400?{state:'failed',error_code:'reply_refused'}:null;
+  }
 }
 
 /** Withdraw a reply that has not gone out yet; one already sent keeps its receipt. */
@@ -76,7 +87,8 @@ export async function cancelReply(call:RuntimeCall,app:ChatApp,event:string,atte
 
 /** Stops a reply the bot may still be sending and returns what became of it, or null when the bot did not answer. */
 export async function withdrawReply(call:RuntimeCall,app:ChatApp,event:string,attempt:number|string):Promise<Record<string,unknown>|null> {
-  try{return await call('telegram.reply',{app,id:deliveryId(event,attempt),cancel:true},10000);}catch{return null;}
+  try{return await call('telegram.reply',{app,id:deliveryId(event,attempt),cancel:true},10000);}
+  catch(error){return doorUnavailable(error)?{...noDoor}:null;}
 }
 /** A withdrawn reply that the bot already sent, may have sent, or settled as silence: its receipt stands. */
 export const replyOutcome=(sent:Record<string,unknown>)=>['done','ambiguous','suppressed'].includes(String(sent.state));

@@ -2,6 +2,7 @@ import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {digest} from '../archive.js';
 import {HttpError} from '../http.js';
+import {doorUnavailable} from '../frontdoor/doors.js';
 import {storeBytes} from '../storage.js';
 import {enterFamily,leaveFamily,releaseOperation,type ExecutionAuthority} from '../workflows/store.js';
 import {ArchiveRepository,type FileReference} from './archive.js';
@@ -12,6 +13,8 @@ import {isDoorApp,type ChatApp} from '../chat-wire.js';
 export const TELEGRAM_BOT_DOWNLOAD_LIMIT=20*1024*1024;
 /** A file that can never be downloaded settles as a reference only, so it never holds the reply. */
 export const ATTACHMENT_TOO_LARGE='attachment_too_large';
+/** A live file no front door can fetch (no door for its app, or one without files): kept as a reference only. */
+export const ATTACHMENT_UNREACHABLE='attachment_door_unavailable';
 
 export class AttachmentRepository {
   constructor(readonly stores:StorePools,readonly archive:ArchiveRepository,readonly root:string){}
@@ -41,10 +44,11 @@ export class AttachmentRepository {
       ON CONFLICT(artifact_id) DO UPDATE SET state='done',error_code=NULL`,[id,row.event_id]);
     return file;
   }
-  /** Manifests of this event that are archived as a reference only because they are too large to download. */
+  /** Manifests of this event that are archived as a reference only because they are too large to download, or because no
+   *  front door can fetch them. */
   async tooLarge(eventId:string):Promise<Set<string>> {
-    return new Set((await this.stores.control.query('SELECT artifact_id FROM attachment_retrievals WHERE event_id=$1 AND error_code=$2',
-      [eventId,ATTACHMENT_TOO_LARGE])).rows.map(r=>r.artifact_id));
+    return new Set((await this.stores.control.query('SELECT artifact_id FROM attachment_retrievals WHERE event_id=$1 AND error_code=ANY($2::text[])',
+      [eventId,[ATTACHMENT_TOO_LARGE,ATTACHMENT_UNREACHABLE]])).rows.map(r=>r.artifact_id));
   }
   /** Safe read-only provider retry. A persisted manifest is checked before download. */
   async fetch(eventId:string,fetchFile:(ref:string,app:ChatApp)=>Promise<Buffer>,authority:ExecutionAuthority):Promise<void> {
@@ -69,7 +73,7 @@ export class AttachmentRepository {
           await client.query("UPDATE attachment_retrievals SET state='done',error_code=NULL WHERE artifact_id=$1",[manifest.id]);continue;
         }
         const job=(await client.query('SELECT * FROM attachment_retrievals WHERE artifact_id=$1',[manifest.id])).rows[0];
-        if(job.error_code===ATTACHMENT_TOO_LARGE)continue;
+        if(job.error_code===ATTACHMENT_TOO_LARGE||job.error_code===ATTACHMENT_UNREACHABLE)continue;
         // A live file is fetched through its app's front door; anything else waits for its bytes.
         if(intake?.transport==='import'||manifest.origin==='import'||!isDoorApp(manifest.channel)||manifest.source_ref.startsWith('desktop:')) {
           await client.query("UPDATE attachment_retrievals SET state='pending',error_code='import_bytes_pending' WHERE artifact_id=$1",[manifest.id]);continue;
@@ -83,6 +87,11 @@ export class AttachmentRepository {
         catch(error) {
           if(error instanceof HttpError&&[ATTACHMENT_TOO_LARGE,'attachment_size_limit'].includes(error.code)) {
             await client.query("UPDATE attachment_retrievals SET state='done',error_code=$2 WHERE artifact_id=$1",[manifest.id,ATTACHMENT_TOO_LARGE]);continue;
+          }
+          // No door for the file's app, or one that cannot fetch files: asking again changes nothing, so the file settles
+          // as a reference only, as a file too large does, instead of holding its message back forever.
+          if(doorUnavailable(error)) {
+            await client.query("UPDATE attachment_retrievals SET state='done',error_code=$2 WHERE artifact_id=$1",[manifest.id,ATTACHMENT_UNREACHABLE]);continue;
           }
           await client.query(`UPDATE attachment_retrievals SET state='failed',error_code=$2,
             next_attempt=now()+least(3600,power(2,least(attempts,11)))*interval '1 second' WHERE artifact_id=$1`,

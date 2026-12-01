@@ -102,6 +102,40 @@ export async function ensureAccount(db:Db,connection:string,person:Pick<Telegram
   return id;
 }
 /**
+ * Makes `external` (the owner's WhatsApp number, `pn:<digits>`; null for none) the one current WhatsApp door of the
+ * owner's private chat `owner` (ADR-0331), so the owner's WhatsApp messages are the owner's from the first. A row for the
+ * number held by another private chat (one the owner's earlier WhatsApp message made before this was set) moves to the
+ * owner's chat, since an app id names one chat. A number no longer the owner's (changed, or cleared) leaves the owner's
+ * chat for a private chat of its own, the one its person had before when there was one: whoever writes from it later
+ * (a corrected typo, a recycled number) is never filed in the owner's chat. Only a private chat's row is ever moved: a
+ * value that names a group is refused. Returns how many rows changed.
+ */
+export async function ownerWhatsapp(db:Db,owner:string,external:string|null):Promise<number> {
+  if(external!==null&&(!external.startsWith('pn:')||!appIds.whatsapp.isAccount(external)))throw new HttpError(400,'invalid_whatsapp_owner_id');
+  const connection=await ensureConnection(db,'whatsapp');
+  let changed=0;
+  // Every other WhatsApp id on the owner's chat goes first: one current door per chat and app, and none of another's.
+  const dropped=(await db.query(`SELECT external_id FROM chat_ids WHERE chat_id=$1 AND connection_id=$2 AND external_id IS DISTINCT FROM $3::text
+    ORDER BY external_id`,[owner,connection,external])).rows.map(row=>row.external_id as string);
+  for(const number of dropped) {
+    const account=await ensureAccount(db,connection,{external:number},'whatsapp');
+    const own=(await db.query(`SELECT id FROM chats WHERE kind='private' AND account_id=$1`,[account])).rows[0]?.id as string|undefined;
+    const home=own??chatIdFor('whatsapp',number);
+    if(!own)await db.query(`INSERT INTO chats(id,connection_id,kind,app_type,account_id,state,state_changed_at) VALUES($1,$2,'private','private',$3,'off',now())
+      ON CONFLICT DO NOTHING`,[home,connection,account]);
+    changed+=(await db.query(`UPDATE chat_ids SET chat_id=$3,state='current',reason=NULL,changed_at=now() WHERE connection_id=$1 AND external_id=$2`,
+      [connection,number,home])).rowCount??0;
+  }
+  if(external===null)return changed;
+  await ensureAccount(db,connection,{external},'whatsapp');
+  const held=await chatOfApp(db,connection,external);
+  if(held&&held.kind!=='private')throw new HttpError(409,'whatsapp_owner_id_not_private');
+  if(!held)changed+=(await db.query(`INSERT INTO chat_ids(connection_id,external_id,chat_id,state) VALUES($1,$2,$3,'current')`,[connection,external,owner])).rowCount??0;
+  else if(held.id!==owner||!held.current)changed+=(await db.query(`UPDATE chat_ids SET chat_id=$3,state='current',reason=NULL,changed_at=now()
+    WHERE connection_id=$1 AND external_id=$2`,[connection,external,owner])).rowCount??0;
+  return changed;
+}
+/**
  * Names the person of each Telegram private chat whose row names none: a chat a reset restored or an owner record
  * brought, which carry no account (ADR-0252). A Telegram private chat's id is its person's user id, so its current id
  * names the person, as when Nocheh first records the chat. `chat` limits this to one chat. A person another private
@@ -488,9 +522,10 @@ export class ChatRepository {
   /**
    * Run at app start (ADR-0253): the owner's private chat (TELEGRAM_OWNER_ID's) is the one private chat Nocheh serves;
    * any other one that is on turns off. Groups keep their state: the owner adds Nocheh or turns it on. A system change,
-   * so an older update recorded late never undoes it. Returns how many chats changed.
+   * so an older update recorded late never undoes it. The owner's WhatsApp number (WHATSAPP_OWNER_ID) becomes that chat's
+   * WhatsApp door (ownerWhatsapp). Returns how many chats and doors changed.
    */
-  async startOwnerChat(policy:Pick<AssistantPolicy,'owner_id'>=this.policy()):Promise<number> {
+  async startOwnerChat(policy:Pick<AssistantPolicy,'owner_id'|'whatsapp_owner_id'>=this.policy()):Promise<number> {
     const db=await this.stores.control.connect();
     try {
       await db.query('BEGIN');
@@ -498,8 +533,9 @@ export class ChatRepository {
       const owner=policy.owner_id?(await chatOfApp(db,connection,policy.owner_id)):null,ownerId=owner?.kind==='private'?owner.id:null;
       const changed=(await db.query(`UPDATE chats SET state=CASE WHEN id=$1::text THEN 'active' ELSE 'off' END,${systemChange}
         WHERE kind='private' AND (id IS NOT DISTINCT FROM $1::text AND state<>'active' OR id IS DISTINCT FROM $1::text AND state='active')`,[ownerId])).rowCount??0;
-      if(changed)await bumpChatRevision(db);
-      await db.query('COMMIT');return changed;
+      const doors=ownerId?await ownerWhatsapp(db,ownerId,policy.whatsapp_owner_id??null):0;
+      if(changed||doors)await bumpChatRevision(db);
+      await db.query('COMMIT');return changed+doors;
     } catch(error){await db.query('ROLLBACK');throw error;}
     finally{db.release();}
   }

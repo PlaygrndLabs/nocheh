@@ -17,7 +17,7 @@ export type RecallWhere={space?:unknown;owner?:unknown;answer?:unknown;answer_gr
 /** The label words, in one place. A private answer is told apart before the owner's own chat, since its profile names
  *  the owner's private chat but is never the owner's; anything Nocheh cannot name never gets the owner's label. */
 export const recallPlaceWords={owner:'Your private chat',answer:'Private answer asked in {group}',answerUnknown:'A private answer',
-  group:'A Telegram group',topic:'a topic',unknown:'A chat Nocheh can’t name'} as const;
+  group:'A group',topic:'a topic',unknown:'A chat Nocheh can’t name'} as const;
 
 // Control, format, separator, private-use and lone surrogate characters could end a label or hide text inside it. The
 // joiners and directional marks that Persian and Arabic names need (U+200C to U+200F) stay.

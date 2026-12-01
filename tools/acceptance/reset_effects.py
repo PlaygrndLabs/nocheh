@@ -145,7 +145,8 @@ def evaluate(state,observed):
                 if type(row['attempts']) is not int or row['attempts']<0:raise ValueError('reset_effect_attempt_invalid')
                 name='reply-'+digest(identifier+':'+str(row['attempts']));dispatch=row['source_key']
             else:name='action-'+identifier;dispatch='action:'+identifier
-            saved=receipt(Path(state)/'spool/dispatch'/(name+'.result'))
+            # The WhatsApp door keeps its receipts apart from the bot's (ADR-0333).
+            saved=receipt(Path(state)/'spool/dispatch'/(name+'.result')) or receipt(Path(state)/'spool/whatsapp-dispatch'/(name+'.result'))
             checksum=saved[1] if saved else None
             if saved and saved[0].get('state') not in ('done','failed','ambiguous','suppressed','cancelled','denied'):
                 raise ValueError('reset_effect_native_receipt_invalid')

@@ -5,8 +5,9 @@ import {createServer} from 'node:http';
 import {randomUUID} from 'node:crypto';
 import {join} from 'node:path';
 import {admin,agentLogin,boundReader,currentReader} from '../access.js';
-import {ownerChat,chatDeliveryAllowed} from '../assistant-policy.js';
+import {ownerAccounts,ownerChat,chatDeliveryAllowed} from '../assistant-policy.js';
 import {telegramAddress} from '../frontdoor/telegram.js';
+import {doorUnavailable} from '../frontdoor/doors.js';
 import {canonical,digest,envelope} from '../archive.js';
 import type {Settings} from '../config.js';
 import {HttpError,authorize,json,object,readJson,string} from '../http.js';
@@ -91,14 +92,15 @@ export function storageServer(s:StorageServices,config:Settings,call:RuntimeCall
       return json(res,200,{allowed} satisfies NoticeAuthorizeResponse);
     }
     if(req.method==='GET'&&path==='/internal/quiet-hours') {
-      // nocheh-telegram asks whose private chat keeps which time zone, for quiet hours: the owner's task time zone,
-      // and each active member's own, else the owner's. Groups have none, so nothing there is ever held quiet.
+      // A front door asks whose private chat keeps which time zone, for quiet hours: the owner's task time zone, under
+      // the owner's account in every app they have one in, and each active member's own, else the owner's. Groups have
+      // none, so nothing there is ever held quiet. Ids of different apps never look alike, so one map serves every door.
       authorize(req,config.token);
-      const owner=s.access.policy().owner_id,zone=await ownerTimeZone(s.stores.control),zones:Record<string,string>={};
+      const owners=ownerAccounts(s.access.policy()).map(account=>account.external),zone=await ownerTimeZone(s.stores.control),zones:Record<string,string>={};
       const members=(await s.stores.control.query<{external_id:string;time_zone:string|null}>(`SELECT a.external_id,m.time_zone FROM members m
         JOIN chat_accounts a ON a.member_id=m.id WHERE m.state='active' AND m.private_chat AND a.kind='human' ORDER BY a.external_id LIMIT 10000`)).rows;
       for(const row of members)zones[row.external_id]=row.time_zone??zone;
-      if(owner)zones[owner]=zone;
+      for(const owner of owners)zones[owner]=zone;
       return json(res,200,{zones});
     }
     if(req.method==='GET'&&path==='/internal/owner-time-zone') {
@@ -128,7 +130,7 @@ export function storageServer(s:StorageServices,config:Settings,call:RuntimeCall
     if(req.method==='POST'&&path==='/internal/chats/leave') {
       // The bot asks right before Nocheh leaves a group (ADR-0253): is it still pending from this add?
       authorize(req,config.token);const body=object(await readJson(req,1024));
-      return json(res,200,{valid:await s.chatAdds.leaveStands(string(body.id,64),string(body.chat_id,32))});
+      return json(res,200,{valid:await s.chatAdds.leaveStands(string(body.id,64),string(body.chat_id,64))});
     }
     if(req.method==='POST'&&path==='/internal/sources/retired') {
       // Hermes withholds retired turns from its own native history before each turn.
@@ -174,11 +176,14 @@ export function storageServer(s:StorageServices,config:Settings,call:RuntimeCall
     if(path==='/mcp')return serveMcp(req,res,{principal,call:loopback(selfBase(req),req.headers.authorization!),isolated:false});
     if(req.method==='GET'&&path==='/v1/runtime') {
       admin(principal);
-      // The plugged-in agent and its health, Nocheh's own Telegram bot (ADR-0235), and which helper services answer (ADR-0234).
-      const [agentStatus,bot]=await Promise.all([s.agent.status().catch(()=>({ok:false,error:agentErrors.unavailable})),
-        capabilities['telegram.status']?call('telegram.status',{},5000).catch(()=>null):Promise.resolve(null)]);
+      // The plugged-in agent and its health, Nocheh's own Telegram bot (ADR-0235) and WhatsApp door, and which helper
+      // services answer (ADR-0234). An install with no WhatsApp door wired says nothing about WhatsApp.
+      const [agentStatus,bot,door]=await Promise.all([s.agent.status().catch(()=>({ok:false,error:agentErrors.unavailable})),
+        capabilities['telegram.status']?call('telegram.status',{},5000).catch(()=>null):Promise.resolve(null),
+        capabilities['telegram.status']?call('telegram.status',{app:'whatsapp'},5000).catch(error=>doorUnavailable(error)?'none' as const:null):Promise.resolve('none' as const)]);
       const telegram=bot?{telegram:bot.telegram,telegram_details:bot.telegram_details}:capabilities['telegram.status']?{telegram:'unavailable'}:{};
-      return json(res,200,{agent:agentSummary(s.agent),status:{...agentStatus,...telegram},capabilities});
+      const whatsapp=door==='none'?{}:door?{whatsapp:door.whatsapp,whatsapp_details:door.whatsapp_details}:{whatsapp:'unavailable'};
+      return json(res,200,{agent:agentSummary(s.agent),status:{...agentStatus,...telegram,...whatsapp},capabilities});
     }
     if(req.method==='POST'&&path==='/v1/runtime/usage-price'){
       // Usage tracker: Hermes prices token counts of parts it does not run, such as Honcho memory.

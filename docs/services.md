@@ -8,8 +8,8 @@ Docker administration access is explicitly owner-authorized.
 
 <layout>
 
-One Compose project contains 16 continuously running containers when Honcho is
-enabled, 18 with the Telegram mini app, and one more with pgweb. In the original-only layout, database initialization
+One Compose project contains 17 continuously running containers when Honcho is
+enabled, 19 with the Telegram mini app, and one more with pgweb. In the original-only layout, database initialization
 runs inside `nocheh-db` before it reports healthy. The legacy layout retains
 its application startup initialization.
 Temporary isolated agent containers are additional.
@@ -22,6 +22,7 @@ Temporary isolated agent containers are additional.
 | `nocheh-db` | Separate Nocheh and Inngest databases and roles | Docker / running |
 | `nocheh-security` | Security broker, guard, exact authorization checks and the `/mcp` data tools for isolated turns | Docker / running |
 | `nocheh-telegram` | The Telegram bot: the only service holding its token; polls Telegram, shows typing and reactions, sends replies, cards and notices | Docker / running |
+| `nocheh-whatsapp` | The WhatsApp front door: a linked device of a spare number and the only service holding its keys; receives messages, shows typing and reactions, sends replies ([whatsapp.md](whatsapp.md)) | Docker / running (idle while WhatsApp is off) |
 | `hermes` | The agent behind the agent socket, with its native dashboard; the helper services for voice notes, images and the secret check | Docker / running |
 | `hermes-agent-sb` | Launch sealed turn containers and job boxes; only agent infrastructure container mounting the Docker socket | Docker / running |
 | `nocheh-machines` | Run the commands of jobs the owner approved on the owner's machines over SSH; the only service holding their keys | Docker / running |
@@ -38,7 +39,8 @@ Temporary isolated agent containers are additional.
 | `honcho-cli` | One-shot memory inspection | Docker / optional-stopped |
 
 Nocheh's master key `SERVICE_TOKEN` (its admin bearer and the key that signs every
-pass) reaches only `nocheh-app`, `nocheh-security` and, for now, `nocheh-telegram`. The
+pass) reaches only `nocheh-app`, `nocheh-security` and, for now, `nocheh-telegram` and
+`nocheh-whatsapp`. The
 agent login `AGENT_KEY` reaches `nocheh-app`, `nocheh-security`, `hermes` and
 `hermes-agent-sb`; with it Nocheh and Hermes call each other, and on Nocheh's side it
 reaches only the agent's own routes. `NOCHEH_HERMES_SESSION_TOKEN`, which opens
@@ -82,8 +84,9 @@ embeddings) to the providers chosen in Settings › Models; see
 flowchart TB
     Owner[Owner] --> Dashboard
     Telegram[Telegram] <--> Bot
+    WhatsApp[WhatsApp] <--> Door
     Telegram -.->|mini app| Tunnel --> MiniApp --> Dashboard
-    subgraph Docker["Local Docker Compose · 16 services, 18 with the mini app"]
+    subgraph Docker["Local Docker Compose · 17 services, 19 with the mini app"]
         Dashboard["nocheh-dashboard :8783"]
         Executor["nocheh-executor<br/>imports · approved tools · receipt recovery"]
         App["nocheh-app<br/>API · capture · publisher · workflow handlers"]
@@ -91,6 +94,7 @@ flowchart TB
         Engine[inngest-server]
         Queue[inngest-redis]
         Bot["nocheh-telegram<br/>the Telegram bot"]
+        Door["nocheh-whatsapp<br/>the WhatsApp linked device"]
         Hermes["hermes<br/>the agent · native dashboard"]
         Launcher[hermes-agent-sb]
         Security["nocheh-security<br/>broker and guard"]
@@ -110,6 +114,8 @@ flowchart TB
     Executor <-->|authenticated Connect via app| App
     Bot -->|capture| App
     App -->|presence · replies · cards| Bot
+    Door -->|capture| App
+    App -->|presence · replies| Door
     App --> PG
     App <--> Engine
     Engine --> PG

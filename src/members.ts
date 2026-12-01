@@ -38,11 +38,12 @@ export interface MemberChatRow {member_id:string;chat_id:string;enabled:boolean}
 export interface MemberPresenceRow {account_id:string;chat_id:string;state:MemberPresence}
 /**
  * Everything a member directory is built from. owner_account is the owner's account (accountIdFor('telegram',
- * policy.owner_id)), null when there is no owner; revision is member_directory_state.revision (0 for fixtures) and
- * daily_messages its daily cap (200 when absent).
+ * policy.owner_id)), null when there is no owner, and other_owner_accounts the owner's accounts in other apps (their
+ * WhatsApp number's); revision is member_directory_state.revision (0 for fixtures) and daily_messages its daily cap
+ * (200 when absent).
  */
 export interface MemberSnapshot {members:readonly MemberRow[];accounts:readonly MemberAccountRow[];chats:readonly MemberChatRow[];
-  presence:readonly MemberPresenceRow[];owner_account:string|null;daily_messages?:number;revision?:number}
+  presence:readonly MemberPresenceRow[];owner_account:string|null;other_owner_accounts?:readonly string[];daily_messages?:number;revision?:number}
 
 /** One member as the directory holds it: the stored permissions (the sub-permissions keep their values while talk is
  * off), privateChat (members.private_chat, independent of talk) and the member's accounts, sorted, never the owner's. */
@@ -109,6 +110,8 @@ const key=(...parts:string[])=>parts.join('\n');
 
 class SnapshotMembers implements MemberDirectory {
   readonly revision:number;readonly dailyMessages:number;readonly ownerAccount:string|null;
+  /** The owner's account in every app: none of them is ever a member's, and each counts as the owner. */
+  private readonly owners=new Set<string>();
   private readonly byId=new Map<string,Member>();private readonly byAccount=new Map<string,Member>();
   private readonly enabled=new Map<string,boolean>();private readonly presence=new Map<string,MemberPresence>();
   private readonly sorted:readonly Member[];
@@ -119,6 +122,11 @@ class SnapshotMembers implements MemberDirectory {
     if(!Number.isSafeInteger(this.dailyMessages)||this.dailyMessages<DAILY_MESSAGES_MIN||this.dailyMessages>DAILY_MESSAGES_MAX)throw invalid('daily_messages');
     if(snapshot.owner_account!==null&&!isDigest(snapshot.owner_account))throw invalid('owner_account');
     this.ownerAccount=snapshot.owner_account;
+    for(const account of [snapshot.owner_account,...snapshot.other_owner_accounts??[]]) {
+      if(account===null)continue;
+      if(!isDigest(account))throw invalid('owner_account');
+      this.owners.add(account);
+    }
     const rows=new Map<string,MemberRow>(),links=new Map<string,string[]>();
     for(const row of snapshot.members) {
       if(!isDigest(row.id)||rows.has(row.id))throw invalid('member_id');
@@ -133,7 +141,7 @@ class SnapshotMembers implements MemberDirectory {
       if(linked.has(row.account_id))throw invalid('member_account_duplicate');
       linked.add(row.account_id);
       // The owner's account is never a member's, even when it is linked.
-      if(row.account_id!==this.ownerAccount)links.get(row.member_id)!.push(row.account_id);
+      if(!this.owners.has(row.account_id))links.get(row.member_id)!.push(row.account_id);
     }
     for(const row of snapshot.chats) {
       if(!rows.has(row.member_id)||!isChatId(row.chat_id)||typeof row.enabled!=='boolean')throw invalid('member_chat');
@@ -154,8 +162,8 @@ class SnapshotMembers implements MemberDirectory {
   }
   all(){return this.sorted;}
   get(id:string|null|undefined){return typeof id==='string'?this.byId.get(id)??null:null;}
-  memberOf(account:string|null|undefined){return typeof account==='string'&&account!==this.ownerAccount?this.byAccount.get(account)??null:null;}
-  private owner(account:string|null|undefined){return typeof account==='string'&&account===this.ownerAccount;}
+  memberOf(account:string|null|undefined){return typeof account==='string'&&!this.owners.has(account)?this.byAccount.get(account)??null:null;}
+  private owner(account:string|null|undefined){return typeof account==='string'&&this.owners.has(account);}
   /** The served group of `chat` (a topic's group), or null. */
   private servedGroup(chat:string|null|undefined,directory:ChatDirectory){
     const group=directory.groupOf(chat);return group!==null&&directory.served(group)?group:null;

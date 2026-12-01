@@ -346,6 +346,14 @@ export async function startManagement() {
         if(operationBusy)throw new HttpError(409,'wait_for_active_jobs');
         return json(res,200,await python({operation:'telegram.discover'}));
       });
+      // Settings › WhatsApp › Linked phone. The door answers its own state; a pairing code is shown once, here, and
+      // never kept. One change at a time, never while services restart: the door is then down.
+      if (req.method === 'GET' && route === '/whatsapp/link') return json(res,200,await python({operation:'whatsapp.link_status'}));
+      if (req.method === 'POST' && (route === '/whatsapp/pair' || route === '/whatsapp/unlink')) return exclusive('whatsapp-link',async()=>{
+        if(operationBusy)throw new HttpError(409,'wait_for_active_jobs');
+        const body=object(await readJson(req,4096));
+        return json(res,200,await python(route==='/whatsapp/pair'?{operation:'whatsapp.pair',request:{phone:typeof body.phone==='string'?body.phone:''}}:{operation:'whatsapp.unlink'}));
+      });
       if (req.method === 'GET' && route === '/graph') return json(res,200,await python({operation:'graph.read',scope:url.searchParams.get('scope')??'',after:url.searchParams.get('after')??'',focus:url.searchParams.get('focus')??''}));
       const artifact=route.match(/^\/artifacts\/([a-f0-9]{64})\/download$/);
       if(req.method==='GET' && artifact?.[1]) {

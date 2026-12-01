@@ -20,6 +20,7 @@ DEFAULTS = {
     'TELEGRAM_ENABLED': 'false', 'TELEGRAM_BOT_TOKEN': '', 'TELEGRAM_OWNER_ID': '',
     'TELEGRAM_GROUP_REPLIES': 'addressed', 'TELEGRAM_BOT_NAMES': 'Nocheh,نوچه', 'TELEGRAM_TOPIC_MEMORY': 'group', 'TELEGRAM_TYPING': 'true', 'TELEGRAM_REACTIONS': 'true',
     'TELEGRAM_PROBLEM_NOTICES': 'false', 'NOCHEH_QUIET_HOURS': '', 'NOCHEH_DASHBOARD_URL': '',
+    'WHATSAPP_ENABLED': 'false', 'WHATSAPP_OWNER_ID': '', 'WHATSAPP_TYPING': 'true', 'WHATSAPP_REACTIONS': 'true',
     'NOCHEH_MONTHLY_LIMIT_USD': '',
     'POSTGRES_PASSWORD': '', 'SERVICE_TOKEN': '',
     'NOCHEH_STORAGE_LAYOUT': 'original-only-v1',
@@ -185,6 +186,25 @@ def validate_backups(values):
     if not re.fullmatch(r'[1-9]\d{0,2}',keep) or int(keep)>365:raise ValueError('NOCHEH_BACKUP_KEEP must be 1-365')
 
 
+# The owner's own WhatsApp number as WhatsApp's door writes a person: `pn:` and the number's digits with its country
+# code (src/chat-app-ids.ts).
+WHATSAPP_OWNER = re.compile(r'pn:[1-9][0-9]{4,19}')
+
+
+def whatsapp_number(value):
+    """The owner's WhatsApp number as saved, `pn:<digits>`, from what they typed: +44 7700 900123, 0044…, digits or
+    pn:… Spaces, dashes, dots and brackets are dropped. Anything else is left as typed, so validate() refuses it and
+    nothing is guessed."""
+    if not isinstance(value, str): return value
+    text = value.strip()
+    if not text or WHATSAPP_OWNER.fullmatch(text): return text
+    # Digits typed on another keyboard (Persian ۰۹, Arabic-Indic ٠٩) count as the same digits; the saved value is ASCII.
+    digits = ''.join(str(int(char)) if char.isdecimal() else char for char in re.sub(r'[\s().\-]', '', text))
+    digits = digits.removeprefix('pn:')
+    digits = digits[1:] if digits.startswith('+') else digits[2:] if digits.startswith('00') else digits
+    return 'pn:' + digits if re.fullmatch(r'[1-9][0-9]{4,19}', digits) else value
+
+
 def validate(values):
     embeddings(values)
     workspaces.check_name(workspaces.name_of(values))
@@ -234,6 +254,15 @@ def validate(values):
     names=[name.strip() for name in str(values.get('TELEGRAM_BOT_NAMES','')).split(',') if name.strip()]
     if len(names)>10 or any(len(name)>32 for name in names):raise ValueError('TELEGRAM_BOT_NAMES must be up to 10 comma-separated names of up to 32 characters')
     if values['TELEGRAM_ENABLED'] == 'true' and (not owner or not values['TELEGRAM_BOT_TOKEN']): raise ValueError('Enabling Telegram requires TELEGRAM_OWNER_ID and TELEGRAM_BOT_TOKEN')
+    if values.get('WHATSAPP_ENABLED','false') not in ('true','false'):raise ValueError('WHATSAPP_ENABLED must be true or false')
+    if values.get('WHATSAPP_OWNER_ID') and not WHATSAPP_OWNER.fullmatch(values['WHATSAPP_OWNER_ID']):
+        raise ValueError('WHATSAPP_OWNER_ID must be your own WhatsApp number with its country code, such as +15550000001')
+    # As with Telegram: a door with no owner would only turn the owner away as a stranger.
+    if values.get('WHATSAPP_ENABLED') == 'true' and not values.get('WHATSAPP_OWNER_ID'): raise ValueError('Enabling WhatsApp requires WHATSAPP_OWNER_ID, your own WhatsApp number')
+    # The owner's private chat starts on Telegram, and its WhatsApp door is added to it (ADR-0331, ADR-0333).
+    if values.get('WHATSAPP_ENABLED') == 'true' and values['TELEGRAM_ENABLED'] != 'true': raise ValueError('Enabling WhatsApp requires Telegram on first: your private chat with Nocheh starts there')
+    if values.get('WHATSAPP_TYPING','true') not in ('true','false'):raise ValueError('WHATSAPP_TYPING must be true or false')
+    if values.get('WHATSAPP_REACTIONS','true') not in ('true','false'):raise ValueError('WHATSAPP_REACTIONS must be true or false')
     mini_app.validate(values)
     if values['NOCHEH_GUARD_MODE'] not in ('off', 'on'): raise ValueError('NOCHEH_GUARD_MODE must be off or on')
     if not values['NOCHEH_MODEL'].strip(): raise ValueError('NOCHEH_MODEL is required')
@@ -306,7 +335,7 @@ def machine_folder(state):
 # The state folders services mount, each made one level at a time: mkdir(parents=True) would give a parent, such as
 # admin/dashboard with the dashboard's token, the default mode. Hermes mounts only spool/agent-turns and
 # admin/dashboard/home (ADR-0251).
-RUNTIME_FOLDERS = ('files', 'spool', 'spool/agent-turns', 'hermes', 'telegram', 'reports',
+RUNTIME_FOLDERS = ('files', 'spool', 'spool/agent-turns', 'hermes', 'telegram', 'whatsapp', 'reports',
                    'admin', 'admin/dashboard', 'admin/dashboard/home')
 
 

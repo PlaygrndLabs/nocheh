@@ -1,7 +1,7 @@
 import type pg from 'pg';
 import {admin,type Reader} from '../access.js';
-import type {AssistantPolicy} from '../assistant-policy.js';
-import {accountIdFor,isChatId} from '../chats.js';
+import {ownerAccounts,type AssistantPolicy} from '../assistant-policy.js';
+import {accountIdFor,isChatId,type ChatApp} from '../chats.js';
 import {isProxyAccount} from '../chats-telegram-updates.js';
 import {HttpError} from '../http.js';
 import {installMembers,memberIdFor,members,setMemberLoader,type MemberDirectory,type MemberLoader,type MemberPresenceRow,
@@ -21,12 +21,22 @@ import {chatLabel,ensureAccount,ensureConnection} from './chats.js';
  */
 
 type Db=Pick<pg.Pool,'query'>|Pick<pg.PoolClient,'query'>;
-type Policy=()=>Pick<AssistantPolicy,'owner_id'>;
+type Policy=()=>Pick<AssistantPolicy,'owner_id'|'owner_chat'|'whatsapp_owner_id'>;
 /** The owner's account (chat_accounts id), null when there is no owner or the id does not parse. */
 export function ownerAccount(policy:Pick<AssistantPolicy,'owner_id'>):string|null {
   if(!policy.owner_id)return null;
   try{return accountIdFor('telegram',policy.owner_id);}catch{return null;}
 }
+/** The owner's own id in every app but Telegram (raw app ids): their private chat's door there, and the configured
+ *  WhatsApp number even before app start made it that door. None of them may ever be added as a member. */
+export function otherOwnerIds(policy:Pick<AssistantPolicy,'owner_id'|'owner_chat'|'whatsapp_owner_id'>):{app:ChatApp;external:string}[] {
+  const ids=ownerAccounts(policy).filter(account=>account.app!=='telegram');
+  if(policy.whatsapp_owner_id&&!ids.some(id=>id.app==='whatsapp'&&id.external===policy.whatsapp_owner_id))ids.push({app:'whatsapp',external:policy.whatsapp_owner_id});
+  return ids;
+}
+/** The owner's accounts (chat_accounts ids) in every app but Telegram. */
+export const otherOwnerAccounts=(policy:Pick<AssistantPolicy,'owner_id'|'owner_chat'|'whatsapp_owner_id'>):string[]=>
+  otherOwnerIds(policy).flatMap(id=>{try{return [accountIdFor(id.app,id.external)];}catch{return [];}});
 /** SQL: a group Nocheh is in (as setState refuses the others): not left, removed from or known only from history. */
 export const joined=(c:string)=>`${c}.kind='group' AND ${c}.state NOT IN ('left','removed','archived')`;
 
@@ -46,7 +56,7 @@ export async function loadMemberSnapshot(control:pg.Pool,policy:Policy):Promise<
       JOIN chats c ON c.id=m.chat_id WHERE a.member_id IS NOT NULL AND c.kind='group'`)).rows;
     const state=(await db.query('SELECT revision,daily_messages FROM member_directory_state WHERE singleton')).rows[0];
     await db.query('COMMIT');
-    return {members:rows,accounts,chats,presence,owner_account:ownerAccount(policy()),revision:Number(state?.revision??0),
+    return {members:rows,accounts,chats,presence,owner_account:ownerAccount(policy()),other_owner_accounts:otherOwnerAccounts(policy()),revision:Number(state?.revision??0),
       ...(state?{daily_messages:Number(state.daily_messages)}:{})};
   } catch(error){await db.query('ROLLBACK').catch(()=>{});throw error;}
   finally{db.release();}
@@ -237,7 +247,9 @@ export class Members implements MemberRepository {
         const row=(await db.query(`SELECT a.id,a.kind,a.external_id,a.member_id,n.app FROM chat_accounts a JOIN chat_connections n ON n.id=a.connection_id
           WHERE a.id=$1 FOR UPDATE OF a`,[request.account_id])).rows[0];
         if(!row)throw new HttpError(404,'member_account_not_found');
-        if(row.kind!=='human'||row.id===owner||row.app==='telegram'&&(isProxyAccount(row.external_id)||row.external_id===ownerId))throw new HttpError(400,'member_account_invalid');
+        // The owner in any app is never a member: their Telegram account, and their door in every other app.
+        if(row.kind!=='human'||row.id===owner||row.app==='telegram'&&(isProxyAccount(row.external_id)||row.external_id===ownerId)||
+          otherOwnerIds(this.policy()).some(id=>id.app===row.app&&id.external===row.external_id))throw new HttpError(400,'member_account_invalid');
         if(row.member_id!==null)throw new HttpError(409,'member_exists');
         account=row.id;
       } else {

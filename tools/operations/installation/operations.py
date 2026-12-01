@@ -21,7 +21,7 @@ from pathlib import Path,PurePosixPath
 
 from tools.operations.installation.configuration import compose_environment, env_path, initialize, load, write_env, INSTALLATION_ROOT, compose_command, archive_url, runtime_folders, cut_over, generate, ROTATED
 ROOT=INSTALLATION_ROOT
-SERVICES=['nocheh-telegram','hermes','nocheh-app','honcho-api','honcho-deriver','honcho-provider-gateway','honcho-redis','inngest-server','hermes-agent-sb','nocheh-security']
+SERVICES=['nocheh-telegram','nocheh-whatsapp','hermes','nocheh-app','honcho-api','honcho-deriver','honcho-provider-gateway','honcho-redis','inngest-server','hermes-agent-sb','nocheh-security']
 TABLES={'events':'id','artifacts':'id','derived_artifacts':'id','dispatches':'event_id',
         'guard_sources':'id','guard_revisions':'id','guard_fragments':'id','guard_state':'singleton','guard_invalidations':'id',
         'guard_context_values':'id','guard_context_inputs':'id',
@@ -233,7 +233,7 @@ def backup(state,output,leave_stopped=False):
         command=compose(state);env=environment(state)
         if output.exists(): raise ValueError('Backup destination already exists')
         if env.get('NOCHEH_STORAGE_LAYOUT')=='original-only-v1':
-            copied_roots=[Path(state)/name for name in ('files','spool','hermes','telegram','admin/jobs','admin/tools/receipts','admin/dashboard/home')]
+            copied_roots=[Path(state)/name for name in ('files','spool','hermes','telegram','whatsapp','admin/jobs','admin/tools/receipts','admin/dashboard/home')]
             if any(output.resolve().is_relative_to(root.resolve()) for root in copied_roots):
                 raise ValueError('Backup destination would be included in its own snapshot')
             from tools.operations.installation.store_recovery import StoreRecovery
@@ -278,8 +278,9 @@ def _make(state,output,leave_stopped,command,env,recovery,outcome):
         if three_stores else [name for name in SERVICES if name in running])
     barrier=ExitStack()
     workflow_was_running=workflows_running(state)
-    # Ingress, one at a time: the Telegram bot stops reading and sending before the agent stops answering.
-    ingress=('nocheh-telegram','hermes')
+    # Ingress, one at a time: the Telegram bot and the WhatsApp door stop reading and sending before the agent stops
+    # answering.
+    ingress=('nocheh-telegram','nocheh-whatsapp','hermes')
     stage=None
     try:
         stage=Path(tempfile.mkdtemp(prefix='.backup-',dir=output.parent));stage.chmod(0o700)
@@ -315,10 +316,13 @@ def _make(state,output,leave_stopped,command,env,recovery,outcome):
             manifest.update(version=5,honcho=memory_snapshot(command,env,stage,sha))
         archive=stage/'state.tar.gz'
         with tarfile.open(archive,'w:gz',dereference=False) as tar:
-            for name in ('.env','files','spool','hermes','telegram','admin/jobs','admin/tools/receipts','admin/dashboard/home'):
+            # The WhatsApp door's folder keeps its linked device's keys, as hermes keeps its login; a restore sets them aside,
+            # so the copy never connects with them while this one still does.
+            for name in ('.env','files','spool','hermes','telegram','whatsapp','admin/jobs','admin/tools/receipts','admin/dashboard/home'):
                 base=env_path(state) if name=='.env' else state/name
-                # The bot's folder holds only its last incident; a state from before nocheh-telegram has none.
-                if (name.startswith('admin/') or name=='telegram') and not base.exists(): continue
+                # The bot's folder holds only its last incident; a state from before nocheh-telegram, or
+                # nocheh-whatsapp, has none.
+                if (name.startswith('admin/') or name in ('telegram','whatsapp')) and not base.exists(): continue
                 _add_root(tar,manifest,name,base)
             if manifest.get('honcho'):
                 for name in honcho_state(memory_state):
@@ -512,11 +516,17 @@ def restore(snapshot,state,project,port):
     # Retain the saved settings, but don't activate a duplicate Hermes credential owner.
     auth=state/'hermes/auth.json'
     if auth.exists(): auth.rename(state/'hermes/auth.restore-pending.json')
+    # Nor a second copy of the linked device: its keys are set aside, so the restored door starts unlinked even when
+    # WhatsApp is turned on there, and is linked again with a new code (ADR-0333).
+    keys=state/'whatsapp/auth'
+    if keys.exists(): keys.rename(state/'whatsapp/auth.restore-pending')
     config=initialize(state) if manifest['version']==1 else load(state)
     # A backup from before the agent login (ADR-0295) gets it, the session token and a new SERVICE_TOKEN, as an upgrade does.
     if manifest['version']>1 and not config.get('AGENT_KEY'):cut_over(config);generate(config,ROTATED)
     write_env(state/'restored.env',config)
-    config.update(TELEGRAM_ENABLED='false',NOCHEH_HONCHO_ENABLED='false',NOCHEH_HONCHO_STATE_DIR=str(state/'honcho'),
+    # Telegram and WhatsApp stay off: two copies polling one bot, or connecting one linked device, would take each
+    # other's messages, and WhatsApp ends a linked device that connects twice.
+    config.update(TELEGRAM_ENABLED='false',WHATSAPP_ENABLED='false',NOCHEH_HONCHO_ENABLED='false',NOCHEH_HONCHO_STATE_DIR=str(state/'honcho'),
                   NOCHEH_HONCHO_DATABASE_VOLUME=project+'_honcho_database',NOCHEH_HONCHO_REDIS_VOLUME=project+'_honcho_redis',
                   NOCHEH_UID=str(os.getuid()),NOCHEH_GID=str(os.getgid()),NOCHEH_PORT=str(port),
                   NOCHEH_DASHBOARD_PORT=str(port+3 if port<=65532 else port-3),
@@ -554,15 +564,30 @@ def restore(snapshot,state,project,port):
         subprocess.run(command+['exec','-T','nocheh-db','psql','-X','-v','ON_ERROR_STOP=1','-U','nocheh','-d','nocheh','-c',
             "UPDATE honcho_connection SET attached=false,verified=false; UPDATE guard_state SET epoch=epoch+1;"],env=env,check=True,stdout=subprocess.DEVNULL)
     if manifest['version']!=6:
-        # Telegram is off in the restored settings, so nocheh-telegram starts without polling or sending.
-        subprocess.run(command+['up','-d','--no-build','--wait','--wait-timeout','180','nocheh-app','nocheh-security','hermes','hermes-agent-sb','nocheh-telegram','inngest-server'],env=env,check=True)
+        # Telegram and WhatsApp are off in the restored settings, so their doors start without reading or sending.
+        subprocess.run(command+['up','-d','--no-build','--wait','--wait-timeout','180','nocheh-app','nocheh-security','hermes','hermes-agent-sb','nocheh-telegram','nocheh-whatsapp','inngest-server'],env=env,check=True)
     result={'status':'restored_inactive','state':str(state),'project':project,'port':port,
             'verified_tables':list(actual),'verified_state_files':len(manifest['files']),
-            'telegram_enabled':False,'hermes_login_activated':False}
+            'telegram_enabled':False,'whatsapp_enabled':False,'hermes_login_activated':False}
     result['honcho_attached']=False
     result['executors_active']=False
     (state/'reports/restore.json').write_text(json.dumps(result,indent=2)+'\n')
     return result
+
+
+def node_health(state,service,port,run=None):
+    """A Node service's /health, read inside its container, as the Python probe reads the others'. Codes only: a
+    service that is down, slow or answers something else gives its error's name, never its output."""
+    script=(f"fetch('http://127.0.0.1:{port}/health',{{signal:AbortSignal.timeout(5000)}})"
+            ".then(r=>r.json()).then(j=>console.log(JSON.stringify(j))).catch(()=>process.exit(1))")
+    try:
+        result=(run or subprocess.run)(compose(state)+['exec','-T',service,'node','-e',script],env=environment(state),
+                   capture_output=True,text=True,timeout=30,check=False)
+    except (OSError,subprocess.TimeoutExpired) as error: return {'error':type(error).__name__}
+    if result.returncode or len(result.stdout)>64*1024: return {'error':'health_unavailable'}
+    try: value=json.loads(result.stdout)
+    except ValueError: return {'error':'health_invalid'}
+    return value if isinstance(value,dict) else {'error':'health_invalid'}
 
 
 def main(command,state,rest):
@@ -596,6 +621,8 @@ def main(command,state,rest):
         result['hermes_page_script_reports']=script_reports(state)
         # The Telegram state comes from the bot itself; Hermes no longer talks to Telegram.
         result['telegram']=health('nocheh-telegram',8784)
+        # The WhatsApp door runs the app's image, which has Node and no Python.
+        result['whatsapp']=node_health(state,'nocheh-whatsapp',8791)
     elif command=='backup':
         parser.add_argument('--output',type=Path,default=ROOT/'data/backups'/time.strftime('%Y%m%d-%H%M%S'))
         parser.add_argument('--leave-stopped',action='store_true',help='Keep writers stopped for a planned cutover')

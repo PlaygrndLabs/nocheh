@@ -29,13 +29,17 @@ export function chatTarget(chat: string | null | undefined, app?: ChatApp, direc
   return target;
 }
 
+/** The front doors as one adapter. `capabilities` is what any door offers; `offers` says whether one app's door does,
+ * since a call naming an app whose door lacks the operation is refused however many other doors have it. */
+export interface FrontDoors extends RuntimeAdapter {offers(app: ChatApp, operation: RuntimeOperation): boolean}
 /** The front doors of the apps Nocheh is connected to, as one adapter: each call goes to the door of the app its input
- * names, without that name. An app with no door here refuses the call (a WhatsApp door is added in its own step). */
-export function frontDoors(doors: Partial<Record<ChatApp, RuntimeAdapter>>): RuntimeAdapter {
+ * names, without that name. An app with no door here refuses the call. */
+export function frontDoors(doors: Partial<Record<ChatApp, RuntimeAdapter>>): FrontDoors {
   const offered = (operation: RuntimeOperation) => Object.values(doors).some(door => door?.capabilities[operation]);
   return {
     id: Object.keys(doors).sort().join('+') || 'none',
     capabilities: Object.freeze(Object.fromEntries(runtimeOperations.map(op => [op, offered(op)]))) as Record<RuntimeOperation, boolean>,
+    offers: (app, operation) => isChatApp(app) && doors[app]?.capabilities[operation] === true,
     async call(operation, input, timeout) {
       const {app = 'telegram', ...rest} = input as {app?: unknown} & Record<string, unknown>;
       const door = isChatApp(app) ? doors[app] : undefined;
@@ -45,3 +49,11 @@ export function frontDoors(doors: Partial<Record<ChatApp, RuntimeAdapter>>): Run
     },
   };
 }
+/** Whether a front-door call was refused before reaching any app: no door for its app, or a door without that
+ * operation. Nothing was sent, and trying again changes nothing until the doors do, so a caller settles it (or gives up
+ * after a few tries) instead of retrying as if the app were down. */
+export const doorUnavailable = (error: unknown): boolean => error instanceof HttpError && error.status === 409 &&
+  (error.code === 'front_door_unavailable' || error.code === 'runtime_capability_unavailable');
+/** Whether a front door refused a call's content (a 400 from the door service), in any app: worth one plainer try. */
+export const doorRejected = (error: unknown): boolean => error instanceof HttpError &&
+  (error.code === 'telegram_rejected_request' || error.code === 'whatsapp_rejected_request');

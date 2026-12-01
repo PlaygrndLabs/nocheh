@@ -36,6 +36,7 @@ MAX_FOLLOWED = 50
 # What each kind of problem needs to read before it may count as cleared.
 SOURCES = {'application': 'application', 'service': 'services', 'models': 'routes', 'work_unchecked': 'work', 'workers': 'work',
            'failed': 'work', 'uncertain': 'work', 'spool': 'spool', 'sends': 'sends', 'github': 'github', 'telegram': 'telegram',
+           'whatsapp': 'whatsapp',
            'reader': 'readers', 'notes': 'notes', 'memory_read': 'notes', 'note_labels': 'store_notes', 'forwards_read': 'store_notes',
            'source_tags': 'store_notes', 'note_refs': 'store_notes',
            'backup': 'backups', 'backup_unreadable': 'backups', 'backup_skipped': 'backups', 'offsite': 'backups', 'offsite_skipped': 'backups',
@@ -105,6 +106,7 @@ BACKUP_REASONS = {
     'backup_interrupted': 'it was stopped before it finished', 'backup_failed': 'see System › Backups',
 }
 OFFSITE_REASONS = {'offsite_low_disk': 'not enough free disk space'}
+WHATSAPP_REASONS = {'whatsapp_adapter_failed': 'the WhatsApp door stopped after an error'}
 TELEGRAM_REASONS = {
     'telegram_network_error': 'it couldn’t reach Telegram', 'telegram_polling_conflict': 'another copy of the bot was running',
     'invalid_token': 'Telegram refused the bot token', 'missing_credentials': 'no bot token is set',
@@ -171,6 +173,9 @@ def problems(monitoring, usage_rows, today):
     incident = monitoring.get('telegram_incident')
     if incident and incident.get('at'):
         add('telegram:' + str(incident['at']), 1, 'telegram', at=str(incident['at']), reason=incident.get('error_code'))
+    incident = monitoring.get('whatsapp_incident')
+    if incident and incident.get('at'):
+        add('whatsapp:' + str(incident['at']), 1, 'whatsapp', at=str(incident['at']), reason=incident.get('error_code'))
     for row in usage_rows:
         if row.get('day') != today:
             continue
@@ -294,6 +299,9 @@ def text(problem, new, zone='UTC'):
     if kind == 'telegram':
         reason = TELEGRAM_REASONS.get(problem.get('reason'), 'the connection failed')
         return f"Telegram stopped working at {_moment(problem['at'], zone)}: {reason}."
+    if kind == 'whatsapp':
+        reason = WHATSAPP_REASONS.get(problem.get('reason'), 'the connection failed')
+        return f"WhatsApp stopped working at {_moment(problem['at'], zone)}: {reason}."
     if kind == 'github':
         return 'GitHub refused Nocheh’s app. Jobs keep the copies they have; connect GitHub again in Connections › GitHub app.'
     if kind == 'reader':
@@ -367,7 +375,7 @@ def due(current, record, now, first=False, seen=None, rows=True):
 
     def unread(key):
         kind = key.split(':')[0]
-        return not rows if kind == 'model' else kind not in ('application', 'telegram') and SOURCES.get(kind) not in seen
+        return not rows if kind == 'model' else kind not in ('application', 'telegram', 'whatsapp') and SOURCES.get(kind) not in seen
 
     def lowest(key, count):
         # A task being retried leaves the failed count for a moment, so a total drops only when two checks
@@ -424,7 +432,7 @@ def due(current, record, now, first=False, seen=None, rows=True):
 
 def readable(monitoring):
     """What this check could read, so a problem missing from it counts as cleared only when its source
-    was read; 'telegram' means Telegram is connected now."""
+    was read; 'telegram' and 'whatsapp' mean that app's door is connected now."""
     work = monitoring.get('workflows') or {}
     found = {'application'}
     if isinstance(monitoring.get('services'), list):
@@ -448,6 +456,8 @@ def readable(monitoring):
         found.add('machines')
     if ((monitoring.get('runtime') or {}).get('status') or {}).get('telegram') == 'connected':
         found.add('telegram')
+    if ((monitoring.get('runtime') or {}).get('status') or {}).get('whatsapp') == 'connected':
+        found.add('whatsapp')
     if isinstance(monitoring.get('reader_problems'), list):
         found.add('readers')
     if isinstance(monitoring.get('note_problems'), list):
@@ -481,8 +491,8 @@ def back(watch, current, seen, before):
         return SOURCES[kind] in seen and (problem['count'] if problem else 0) > watch['base']
     if kind in STEADY:
         return problem is not None and watch['key'] in before
-    # A new Telegram outage is a problem of its own, with its own notice.
-    return problem is not None and kind != 'telegram'
+    # A new Telegram or WhatsApp outage is a problem of its own, with its own notice.
+    return problem is not None and kind not in ('telegram', 'whatsapp')
 
 
 def cleared(watch, current, seen, totals=None):
@@ -504,8 +514,8 @@ def cleared(watch, current, seen, totals=None):
     if kind in ('failed', 'uncertain'):
         # As in due(), a drop counts only when the previous check saw it too, so a task being retried is not cleared.
         return max(problem['count'] if problem else 0, (totals or {}).get(watch['key'], 0)) <= watch['base']
-    # The incident stays recorded; Telegram connected again is what clears it.
-    return kind == 'telegram' or problem is None
+    # The incident stays recorded; the app's door connected again is what clears it.
+    return kind in ('telegram', 'whatsapp') or problem is None
 
 
 def _moment(at, zone):

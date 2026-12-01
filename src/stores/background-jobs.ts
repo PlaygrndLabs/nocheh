@@ -1027,6 +1027,8 @@ export class BackgroundJobRepository {
       // after the settings change that deselected the group. Any other loss, an unclear send included, keeps its own code.
       if(last.error_code==='destination_not_served'||['cancelled','rejected'].includes(last.state)&&last.destination===row.space_id&&await unserved())
         return this.notServed(row);
+      // A chat whose app Nocheh cannot send to: the owner is told once, as for a chat it no longer serves.
+      if(last.error_code==='destination_app_unavailable')await this.reportNotSent(row,'reason_app_unavailable');
       return this.finish(row,'failed','job_report_not_delivered');
     }
     if(last&&last.state!=='done')return observation('waiting','delivery',sent.length,Date.now()+5000,'receipt_pending');
@@ -1084,10 +1086,10 @@ export class BackgroundJobRepository {
   }
   /** One notice to the owner that a job's report did not reach the chat it was asked in, which Nocheh no longer serves.
    *  A job asked in the owner's private chat needs none: that chat is always served. */
-  private async reportNotSent(row:any):Promise<void> {
+  private async reportNotSent(row:any,reason:'reason_not_served'|'reason_app_unavailable'='reason_not_served'):Promise<void> {
     if(chats().isOwner(row.space_id))return;
     const title=(await this.proposal(row).catch(()=>null))?.title??'';
-    await this.telegram.ownerNotice(digest(canonical(['job-report-not-sent-v1',row.id])),'job_report_not_sent',{chat:row.space_id,reason:'reason_not_served',title});
+    await this.telegram.ownerNotice(digest(canonical(['job-report-not-sent-v1',row.id])),'job_report_not_sent',{chat:row.space_id,reason,title});
   }
   /** The workflow family: `job:` drives a job, `run:` one of its runs. */
   async operation(job:string,authority:ExecutionAuthority):Promise<Observation> {

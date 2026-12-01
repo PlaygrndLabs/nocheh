@@ -38,6 +38,7 @@ const allowlist:readonly (readonly [string,Owner,number,string])[]=[
   ['src/observed-source.ts','adapter',3,'archive intake: Desktop export and live scopes are Telegram ids'],
   ['src/owner-lock.ts','adapter',1,'a phone\'s sign-in pauses are kept under its Telegram account id'],
   ['src/stores/chat-sends.ts','adapter',1,'a send record\'s chat is the app\'s own chat id'],
+  ['src/whatsapp/spool.ts','adapter',1,'the WhatsApp door\'s send records, checked as chat-sends checks them'],
   ['src/stores/runtime-configuration.ts','adapter',1,'the policy document holds the raw Telegram owner id'],
   ['src/telegram-launch.ts','adapter',1,'the Telegram user id in Mini App launch data (moved from src/mini-app.ts)'],
   ['tools/cli/main.py','adapter',1,'configure-telegram owner id'],

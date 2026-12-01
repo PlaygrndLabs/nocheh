@@ -85,6 +85,7 @@ const serviceNames: Record<string, [string, string]> = {
   'nocheh-security': ['Secret check and permissions', 'Hides secrets and checks every action is allowed'],
   hermes: ['Assistant', 'Writes replies and keeps its own notes'],
   'nocheh-telegram': ['Telegram bot', 'Receives and sends every Telegram message'],
+  'nocheh-whatsapp': ['WhatsApp link', 'Receives and sends every WhatsApp message, as a linked device'],
   'hermes-agent-sb': ['Tool sandbox', 'Starts isolated containers for tools'],
   'nocheh-machines': ['Machine control', 'Runs approved jobs on your machines over SSH'],
   'inngest-server': ['Background work scheduler', 'Schedules, retries and waits for background work'],
@@ -437,9 +438,41 @@ const telegramReasons: Record<string, string> = {
 export const telegramReason = (code: string | null | undefined): string =>
   code ? (telegramReasons[code] ?? reason(code)) : '';
 
+/* ---------- WhatsApp ---------- */
+
+/** The WhatsApp door's link states (src/whatsapp/types.ts LinkState), and what Nocheh says when it can't reach it. */
+export const whatsappStates: Record<string, {label: string; tone: Tone}> = {
+  connected: {label: 'Receiving', tone: 'good'},
+  recovering: {label: 'Reconnecting', tone: 'warn'},
+  not_started: {label: 'Starting', tone: 'info'},
+  starting: {label: 'Starting', tone: 'info'},
+  disabled: {label: 'Turned off', tone: 'neutral'},
+  unlinked: {label: 'Not linked', tone: 'bad'},
+  pairing: {label: 'Waiting for code', tone: 'info'},
+  paused: {label: 'Paused', tone: 'warn'},
+  logged_out: {label: 'Logged out', tone: 'bad'},
+  failed: {label: 'Stopped', tone: 'bad'},
+  unavailable: {label: 'Not answering', tone: 'bad'},
+};
+
+const whatsappReasons: Record<string, string> = {
+  whatsapp_logged_out: 'WhatsApp ended the link. Link the spare phone again in Settings › WhatsApp.',
+  whatsapp_restricted: 'WhatsApp restricted the spare number, or banned it. Check WhatsApp on that phone, then link it again.',
+  whatsapp_version_refused: 'WhatsApp refused this version of Nocheh. Update Nocheh: it tries again once it restarts.',
+  whatsapp_connection_replaced: 'Another copy of Nocheh connected with the same link. Stop it, then restart WhatsApp.',
+  whatsapp_reconnect_paused: 'WhatsApp couldn’t reconnect many times in a row, so Nocheh waits before trying again.',
+  whatsapp_connect_failed: 'The last connection attempt failed. Nocheh tries again.',
+  whatsapp_adapter_failed: 'The WhatsApp door stopped after an error and restarted.',
+  whatsapp_state_unreadable: 'The WhatsApp door couldn’t read its saved link.',
+  whatsapp_pairing_expired: 'The code wasn’t typed in time. Get a new one.',
+  whatsapp_pairing_failed: 'WhatsApp didn’t give a code. Check the number and try again.',
+};
+export const whatsappReason = (code: string | null | undefined): string =>
+  code ? (whatsappReasons[code] ?? reason(code)) : '';
+
 /* ---------- Sent to apps ---------- */
 
-const sendApps: Record<string, string> = {telegram: 'Telegram', slack: 'Slack'};
+const sendApps: Record<string, string> = {telegram: 'Telegram', whatsapp: 'WhatsApp', slack: 'Slack'};
 export const sendApp = (channel: string): string =>
   sendApps[channel] ?? readable(channel).replace(/^./, c => c.toUpperCase());
 

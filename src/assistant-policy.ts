@@ -19,7 +19,19 @@ export interface AssistantPolicy {enabled:boolean;
   group_ids:string[];topic_memory?:TopicMemory;
   /** The owner's private chat, a Nocheh chat id: where the owner talks to Nocheh, separate from the owner's account.
    * Absent in a policy written before step 2b, where the owner's private chat is the chat named by owner_id. */
-  owner_chat?:string|null}
+  owner_chat?:string|null;
+  /** The owner's own WhatsApp number as WhatsApp's door writes a person (`pn:<digits>`, WHATSAPP_OWNER_ID), or null:
+   * configured, never learned from a message. App start makes it the WhatsApp door of the owner's private chat
+   * (startOwnerChat), so the owner is known there (ownerIn) before their first WhatsApp message. Absent counts as none. */
+  whatsapp_owner_id?:string|null}
+/** The owner's WhatsApp number from WHATSAPP_OWNER_ID: `pn:<digits>` that WhatsApp's door could write, or null when
+ * empty. Anything else stops startup: a typo must not leave the owner refused, nor let another number be the owner. */
+export function whatsappOwnerId(value:string|undefined):string|null {
+  const id=value?.trim()??'';
+  if(!id)return null;
+  if(!id.startsWith('pn:')||!appIds.whatsapp.isAccount(id))throw new Error('Invalid WHATSAPP_OWNER_ID');
+  return id;
+}
 /** The owner's private chat (ADR-0252): policy.owner_chat, or for a policy without one the chat owner_id names. */
 export const ownerChat=(policy:Pick<AssistantPolicy,'owner_id'|'owner_chat'>):string|null=>policy.owner_chat===undefined?policy.owner_id:policy.owner_chat;
 /** The owner as stored rows name them: their private chat (a row's chat) and their account (who asked or decided). */
@@ -42,8 +54,10 @@ export function assistantPolicy(path?:string):AssistantPolicy {
   // Step 2b-1 seeds the owner's private chat under the id it always had: the owner's Telegram user id.
   const ownerChatId=(value as Record<string,unknown>).owner_chat===undefined?value.owner_id as string|null:(value as Record<string,unknown>).owner_chat;
   if(ownerChatId!==null&&!isChatId(ownerChatId)||ownerChatId===null&&value.owner_id!==null)throw new Error('Invalid assistant policy');
+  // The owner's WhatsApp number is a setting of its own, also beside a policy file.
+  const whatsapp=whatsappOwnerId(process.env.WHATSAPP_OWNER_ID);
   return {enabled:value.enabled,owner_id:value.owner_id as string|null,group_ids:[],topic_memory:(value.topic_memory as TopicMemory|undefined)??'group',
-    owner_chat:ownerChatId as string|null};
+    owner_chat:ownerChatId as string|null,...(whatsapp?{whatsapp_owner_id:whatsapp}:{})};
 }
 /** A person's account (chat_accounts id) in a chat app, or null for a value that names none. */
 export const appAccount=(app:ChatApp,user:string|null|undefined):string|null=>{if(!user||!isChatApp(app))return null;try{return accountIdFor(app,user);}catch{return null;}};

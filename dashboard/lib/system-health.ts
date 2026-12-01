@@ -9,6 +9,9 @@ import {
   serviceName,
   telegramReason,
   telegramStates,
+  whatsappReason,
+  whatsappStates,
+  dateTime,
 } from './system-format';
 
 export type WorkCounts = {
@@ -190,6 +193,8 @@ export function issues(m: any): Issue[] {
       action: 'Telegram settings',
     });
   }
+  const whatsapp = whatsappIssue(m);
+  if (whatsapp) list.push(whatsapp);
   const services: any[] = Array.isArray(m.services) ? m.services : [];
   const down = services.filter(s => s.state === 'unhealthy');
   if (down.length)
@@ -355,4 +360,35 @@ export function issues(m: any): Issue[] {
     });
   list.push(...backupIssues(m));
   return list;
+}
+
+/** WhatsApp turned on but not receiving: what it waits for, and what the owner can do. Starting and reconnecting are
+ * moments that pass by themselves, so they only warn. */
+export function whatsappIssue(m: any): Issue | null {
+  const state = m?.runtime?.status?.whatsapp;
+  if (!m?.whatsapp_enabled || !state || state === 'connected') return null;
+  const details = m.runtime.status.whatsapp_details ?? {};
+  const passing = ['starting', 'not_started', 'recovering'].includes(state);
+  const detail =
+    state === 'unlinked'
+      ? 'No phone is linked yet. Link the spare phone in Settings › WhatsApp.'
+      : state === 'pairing'
+        ? 'Waiting for the code to be typed on the spare phone.'
+        : state === 'logged_out'
+          ? 'WhatsApp ended the link. Link the spare phone again in Settings › WhatsApp.'
+          : state === 'paused'
+            ? `WhatsApp couldn’t reconnect many times in a row. Nocheh tries again${details.retry_at ? ' at ' + dateTime(details.retry_at) : ' later'}.`
+            : state === 'unavailable'
+              ? 'Nocheh can’t reach its WhatsApp door. Check WhatsApp link under Services.'
+              : state === 'failed'
+                ? (whatsappReason(details.error_code) || 'The WhatsApp door stopped.') +
+                  ' Nocheh doesn’t try again by itself.'
+                : whatsappReason(details.error_code) || whatsappStates[state]?.label || 'Unknown state.';
+  return {
+    tone: passing ? 'warn' : 'bad',
+    text: 'WhatsApp isn’t receiving messages',
+    detail,
+    link: href('settings', {view: 'whatsapp'}),
+    action: 'WhatsApp settings',
+  };
 }

@@ -90,3 +90,40 @@ class ServiceCatalogTests(unittest.TestCase):
         self.assertEqual(compose['nocheh-app']['environment']['TELEGRAM_URL'],'http://nocheh-telegram:8784')
         services={row['service']:row for row in describe([{'service':'nocheh-telegram','state':'running','health':'healthy'}],{})}
         self.assertEqual((services['nocheh-telegram']['expected_state'],services['nocheh-telegram']['state']),('running','running'))
+
+    def test_the_whatsapp_door_alone_holds_its_link_runs_locked_down_and_waits_only_for_the_app(self):
+        import yaml
+        from tools.operations.installation.configuration import ROOT
+        compose=yaml.safe_load((ROOT/'docker-compose.yml').read_text())
+        services,anchor=compose['services'],compose['x-service']
+        door=services['nocheh-whatsapp']
+        state='${NOCHEH_STATE_DIR:-./data/local}'
+        # Only the door mounts the linked device's keys.
+        holders={name for name,service in services.items() if any('/whatsapp:' in str(volume) for volume in service.get('volumes') or [])}
+        self.assertEqual(holders,{'nocheh-whatsapp'})
+        self.assertEqual(door['volumes'],[state+'/spool:/data/spool',state+'/whatsapp:/whatsapp-state'])
+        # The app's own image, without the shared anchor and its database logins.
+        self.assertEqual((door['image'],door['build']['target'],door['command']),
+                         (anchor['image'],'runtime',['node','dist/src/whatsapp/main.js']))
+        self.assertFalse(set(door['environment'])&{'PGHOST','NOCHEH_ARCHIVE_PASSWORD','NOCHEH_DERIVED_PASSWORD','NOCHEH_CONTROL_PASSWORD','AGENT_KEY'})
+        self.assertEqual((door['read_only'],door['tmpfs'],door['cap_drop'],door['security_opt'],door['init'],door['networks']),
+                         (True,['/tmp'],['ALL'],['no-new-privileges:true'],True,['default']))
+        self.assertEqual((door['user'],door['restart'],door['stop_grace_period']),('${NOCHEH_UID:-1000}:${NOCHEH_GID:-1000}','unless-stopped','60s'))
+        self.assertNotIn('ports',door)
+        self.assertEqual(door['depends_on'],{'nocheh-app':{'condition':'service_healthy'}})
+        self.assertIn("fetch('http://127.0.0.1:8791/health')",' '.join(door['healthcheck']['test']))
+        environment=door['environment']
+        self.assertEqual((environment['WHATSAPP_ENABLED'],environment['NOCHEH_WHATSAPP_STATE'],environment['PORT'],environment['ARCHIVE_URL']),
+                         ('${WHATSAPP_ENABLED:-false}','/whatsapp-state','8791','http://nocheh-app:8780'))
+        # The app and the broker each build the door's adapter; both know the owner's WhatsApp number.
+        for name in ('nocheh-app','nocheh-security'):
+            self.assertEqual(services[name]['environment']['WHATSAPP_URL'],'http://nocheh-whatsapp:8791')
+        self.assertEqual(anchor['environment']['WHATSAPP_OWNER_ID'],'${WHATSAPP_OWNER_ID:-}')
+        listed={row['service']:row for row in describe([{'service':'nocheh-whatsapp','state':'running','health':'healthy'}],{})}
+        self.assertEqual((listed['nocheh-whatsapp']['expected_state'],listed['nocheh-whatsapp']['state']),('running','running'))
+        # make dev runs the watched build in the runtime image, keeping the base service's lockdown and state.
+        class Loader(yaml.SafeLoader):pass
+        Loader.add_constructor('!reset',lambda loader,node:None)
+        development=yaml.load((ROOT/'docker-compose.dev.yml').read_text(),Loader=Loader)['services']['nocheh-whatsapp']
+        self.assertEqual(development['command'],['node','tools/development/dev-node-run.mjs','dist/src/whatsapp/main.js'])
+        self.assertFalse({'read_only','tmpfs','cap_drop','security_opt','environment'}&set(development))

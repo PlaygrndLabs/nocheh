@@ -6,9 +6,9 @@ import os
 import subprocess
 from pathlib import Path
 try:
-    from tools.operations.installation.configuration import load, validate, write_env, env_path, DEFAULTS, GENERATED
+    from tools.operations.installation.configuration import load, validate, write_env, env_path, whatsapp_number, DEFAULTS, GENERATED
 except ImportError:
-    from tools.operations.installation.configuration import load, validate, write_env, env_path, DEFAULTS, GENERATED
+    from tools.operations.installation.configuration import load, validate, write_env, env_path, whatsapp_number, DEFAULTS, GENERATED
 
 from tools.operations.installation import mini_app
 WORKFLOW_INTERNAL={'INNGEST_EVENT_KEY','INNGEST_SIGNING_KEY','INNGEST_POSTGRES_PASSWORD'}
@@ -79,9 +79,9 @@ def view(state):
     active = json.loads(applied.read_text()).get('revision') if applied.exists() else None
     fields = [{'key': key, 'value': None if key in SECRETS else values[key],
                'configured': bool(values[key]), 'secret': key in SECRETS,
-               'editable': key in EDITABLE and not (key == 'TELEGRAM_OWNER_ID' and values[key]), 'source': '.env',
+               'editable': key in EDITABLE and not (key in OWNER_KEYS and values[key]), 'source': '.env',
                'takes_effect': 'right away' if key in LIVE else 'apply / service restart',
-               **({'changes_from': 'cli'} if key == 'TELEGRAM_OWNER_ID' and values[key] else {})}
+               **({'changes_from': 'cli'} if key in OWNER_KEYS and values[key] else {})}
               for key in DEFAULTS]
     from tools.operations.provider.embedding_config import MODELS
     from tools.operations.provider.transcription_config import MODELS as VOICE_MODELS
@@ -171,11 +171,16 @@ def rebuild_memory(state, values, honcho):
 
 
 OWNER_FROM_CLI = 'Your Telegram user ID changes only from the command line: ./bin/nocheh config set TELEGRAM_OWNER_ID <id>'
+OWNER_FROM_CLI_WHATSAPP = ('Your WhatsApp number changes only from the command line: '
+                           './bin/nocheh config set WHATSAPP_OWNER_ID <number>')
+# Who the owner is in each chat app. Changing one moves the whole private side to another account, so a saved one
+# changes only from the command line (ADR-0244).
+OWNER_KEYS = {'TELEGRAM_OWNER_ID': OWNER_FROM_CLI, 'WHATSAPP_OWNER_ID': OWNER_FROM_CLI_WHATSAPP}
 
 
 def save(state, changes, expected, rebuild_memory=False, owner_change=False):
-    """Save settings. The owner's Telegram user ID is set here the first time; a saved one changes only with
-    `owner_change`, which only the command line passes (ADR-0244)."""
+    """Save settings. The owner's Telegram user ID and WhatsApp number are set here the first time; a saved one changes
+    only with `owner_change`, which only the command line passes (ADR-0244)."""
     directory = Path(state) / 'admin'; directory.mkdir(exist_ok=True, mode=0o700)
     with (directory / 'settings.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -183,8 +188,11 @@ def save(state, changes, expected, rebuild_memory=False, owner_change=False):
         if expected != revision(current): raise ValueError('configuration_conflict')
         if not isinstance(changes, dict) or set(changes) - EDITABLE: raise ValueError('unsupported_setting')
         if any(not isinstance(v, str) for v in changes.values()): raise ValueError('settings_must_be_strings')
-        if not owner_change and current.get('TELEGRAM_OWNER_ID') and changes.get('TELEGRAM_OWNER_ID', current['TELEGRAM_OWNER_ID']) != current['TELEGRAM_OWNER_ID']:
-            raise ValueError(OWNER_FROM_CLI)
+        # The owner types their WhatsApp number as they know it (+44 7700 900123); it is saved as the door writes it.
+        if 'WHATSAPP_OWNER_ID' in changes: changes = {**changes, 'WHATSAPP_OWNER_ID': whatsapp_number(changes['WHATSAPP_OWNER_ID'])}
+        for key, refusal in OWNER_KEYS.items():
+            if not owner_change and current.get(key) and changes.get(key, current[key]) != current[key]:
+                raise ValueError(refusal)
         updated = {**current, **changes}
         # The browser sends only newly typed provider keys; stored keys stay, and
         # keys of removed custom providers are dropped.
@@ -232,8 +240,8 @@ def apply(state, progress=lambda step: None, restart_cached_services=True):
         before = {**DEFAULTS, **read_env(previous)} if previous.exists() else values
         def run():
             current = load(state)
-            # nocheh-telegram holds the bot token and the typing and reaction settings.
-            services = ['nocheh-db', 'nocheh-app', 'nocheh-security', 'hermes', 'hermes-agent-sb', 'nocheh-telegram']
+            # nocheh-telegram holds the bot token and the typing and reaction settings; nocheh-whatsapp WhatsApp's.
+            services = ['nocheh-db', 'nocheh-app', 'nocheh-security', 'hermes', 'hermes-agent-sb', 'nocheh-telegram', 'nocheh-whatsapp']
             if mini_app.enabled(current): services += list(mini_app.SERVICES)
             # Compose stops and restarts each changed service in dependency order: the
             # app may take its whole 300 s grace to finish work in flight and Hermes its

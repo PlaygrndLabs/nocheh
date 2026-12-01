@@ -17,6 +17,7 @@ Today's AI assistants are rented brains: what they learn lives inside one app an
 flowchart LR
   subgraph doors["Front doors"]
     TG["Telegram"]
+    WA["WhatsApp"]
     NEXT["Nocheh's own chat page,<br/>Slack and more, later"]
   end
   doors --> CORE["<b>Nocheh</b><br/>archive, sharing rules,<br/>approvals, secret check"]
@@ -32,7 +33,7 @@ flowchart LR
 | Nocheh | Keeps the archive, files, tasks, sharing rules and approvals. Runs the dashboard | Permanent |
 | Agent | Reasons and writes each reply. Reads your data only through Nocheh's tools | Hermes |
 | Memory engine | Learns people and projects, finds things by meaning | Honcho |
-| Front doors | Where you talk to Nocheh | Telegram |
+| Front doors | Where you talk to Nocheh | Telegram, WhatsApp |
 
 ## What it does
 
@@ -112,7 +113,7 @@ npm ci
 3. In **Settings › Telegram**, paste the bot token, message your bot, press **Find my ID**, then turn Telegram on.
 4. Say hello in your private chat. Add Nocheh to a group from your Telegram account, and add people on the **Members** page.
 
-Home shows a **Get started** checklist of what is still missing. Details: [Telegram](docs/telegram.md), [model providers](docs/provider.md).
+Home shows a **Get started** checklist of what is still missing. Details: [Telegram](docs/telegram.md), [WhatsApp](docs/whatsapp.md), [model providers](docs/provider.md).
 
 ## Run it
 

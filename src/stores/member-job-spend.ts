@@ -3,7 +3,7 @@ import {canonical,digest} from '../archive.js';
 import {cardName} from '../action-text.js';
 import {ownerChat,type AssistantPolicy} from '../assistant-policy.js';
 import {telegramAddress,telegramChat} from '../frontdoor/telegram.js';
-import {HttpError} from '../http.js';
+import {doorRejected} from '../frontdoor/doors.js';
 import type {RuntimeCall} from '../runtime.js';
 import {ownerTimeZone} from './task-settings.js';
 import {backgroundMemberPaused,backgroundMemberSpend,backgroundMemberTexts,fillTemplate,labeledLines,ownerPrompts} from '../prompts.js';
@@ -197,7 +197,7 @@ export class MemberJobSpend {
     const notice={id,...target,text};let result;
     try{result=await this.call('telegram.notice',{...notice,buttons:[button]},30000);}
     catch(error) {
-      if(!(error instanceof HttpError)||error.code!=='telegram_rejected_request')return false;
+      if(!doorRejected(error))return false;
       try{result=await this.call('telegram.notice',notice,30000);}catch{return false;}
     }
     return result?.state==='done'||result?.state==='ambiguous';
@@ -213,7 +213,7 @@ export class MemberJobSpend {
       const lines=labeledLines(backgroundMemberTexts,(await ownerPrompts(this.control))['background.member_texts']);
       const edit={id:shown.id,...target,text:shown.text+'\n\n'+cut(paused?lines.paused!:lines.resumed!,200),edit:true};
       try{await this.call('telegram.notice',{...edit,buttons:[this.button(paused,lines)]},30000);}
-      catch(error){if(error instanceof HttpError&&error.code==='telegram_rejected_request')await this.call('telegram.notice',edit,30000).catch(()=>{});}
+      catch(error){if(doorRejected(error))await this.call('telegram.notice',edit,30000).catch(()=>{});}
     }
     return this.pause();
   }

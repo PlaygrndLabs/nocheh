@@ -95,7 +95,7 @@ def files(state, memory, config_path, blockers):
                  # The keys of machines the erased control store listed; ./bin/nocheh up makes the folder again.
                  'machines': ('erase', 'keys_of_erased_machines'),
                  **{name: ('preserve', 'saved_setup_and_credentials') for name in ('secrets', 'compose.env', 'assistant.json', 'previous-configuration')},
-                 **{name: ('delegate', '') for name in ('admin', 'hermes', 'honcho', 'telegram')}})
+                 **{name: ('delegate', '') for name in ('admin', 'hermes', 'honcho', 'telegram', 'whatsapp')}})
     area(state / 'admin', {**{name: ('erase', 'installation_content_and_receipts') for name in ('backups', 'exports', 'jobs', 'tools', 'workflows', 'dashboard', 'downloads')},
                            'applied.json': ('erase', 'stale_applied_configuration_revision'),
                            # How the last backup ended: it describes the backups a reset erases (ADR-0251).
@@ -119,6 +119,17 @@ def files(state, memory, config_path, blockers):
     elif bot.is_dir():
         for path in sorted(bot.iterdir()):
             actions.append(entry(path, 'erase', 'telegram_runtime_state'))
+    # The WhatsApp door's folder: its linked device's keys and their pause record are kept, as the bot token is, so a
+    # reset never has the spare phone linked again; the messages it may quote, the people and groups it knows, its
+    # counters and its incident file are this installation's content and go. The folder stays, so Docker never makes it
+    # again as root.
+    door = state / 'whatsapp'
+    if door.is_symlink():
+        blockers.append({'code': 'state_anchor_symlink', 'path': str(door)})
+    elif door.is_dir():
+        for path in sorted(door.iterdir()):
+            kept = path.name in ('auth', 'link.json')
+            actions.append(entry(path, 'preserve' if kept else 'erase', 'whatsapp_linked_device' if kept else 'whatsapp_runtime_state'))
     area(memory, {**{name: ('preserve', 'memory_setup_credentials_or_spending') for name in (
         'honcho.env', 'meter.env', 'internal_token', 'database_password', 'temporary_embedding_key',
         'ledger', 'bridge-auth', 'bridge.Dockerfile', 'bridge.yaml', 'compose.env')},
