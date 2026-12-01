@@ -1,7 +1,7 @@
 # ADR-0337: Pick sheets from a list
 
 <status>
-Proposed on 2026-12-01. The owner asked to pick a connection's sheets from a list instead of pasting each link.
+Accepted on 2026-12-01. The owner asked to pick a connection's sheets from a list instead of pasting each link.
 Replaces point 2's "There is no Drive search" of [ADR-0332](0332-google-sheets-for-you-or-a-project.md) for the
 dashboard only; the rest of ADR-0332 holds.
 </status>
