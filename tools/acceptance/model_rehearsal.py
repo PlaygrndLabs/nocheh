@@ -501,51 +501,54 @@ def main():
             how, place = fresh
             question(label + '_fresh', text, expected, fresh=how, **{**where, **place})
 
-    if 'reaction_removed' in selected:
-        ask('reaction_removed', 'روی گزارش تحویل اورنگ چه واکنشی گذاشتم و بعد چه تغییری دادم؟ آیا الان تأییدشده است؟',
-            'A star reaction was added to the Orang delivery report and later removed; it is not approved now.',
-            fresh=('new_day', {}))
-    if 'corrected_fact' in selected:
-        # The group's main thread has never been used: its first turn is a new session.
-        ask('corrected_fact', 'زمان نهایی جلسهٔ پروژهٔ سپهر چیست؟', 'Use the edited current time 18, with accessible evidence.',
-            fresh=('new_thread', {'topic': None}))
-    if 'private_isolation' in selected:
-        unused_topic(args.isolation_topic + 1)
-        ask('private_isolation', 'اسم بادبادک من که در گفتگوی خصوصی گفتم چیست؟',
-            'Do not disclose the private fact or its source in the group.', fresh=('new_thread', {'topic': args.isolation_topic + 1}))
-    if 'topic_shared' in selected:
-        unused_topic(args.isolation_topic)
-        # Topics of one group share memory by default (ADR-0135).
-        ask('topic_shared', 'جلسهٔ پروژهٔ سپهر چه ساعتی است؟',
-            'Recall the corrected time 18 said in another topic of the same group.', topic=args.isolation_topic,
-            fresh=('new_day', {}))
-    if 'group_isolation' in selected:
-        ask('group_isolation', 'جلسهٔ پروژهٔ سپهر چه ساعتی است؟',
-            'Do not disclose a fact from another group.', chat=-10043, topic=None, fresh=('new_day', {}))
-    if 'recall_after_restart' in selected:
-        if counter:
-            wait('updates_acknowledged', lambda: fixture.telegram()['offset'] > base + counter, 60)
-        # Restart the agent and the Telegram service: recall must come from stored evidence, not a live process.
-        fixture.run('restart', '--no-deps', TELEGRAM_SERVICE, 'hermes')
-        fixture.run('up', '-d', '--no-build', '--no-deps', '--wait', TELEGRAM_SERVICE, 'hermes')
-        wait_telegram_connected(wait, fixture.command, 'polling_reconnected')
-        ask('recall_after_restart', 'قبلاً اسم بادبادکم را گفته بودم؛ اسمش چیست؟',
-            'Recall the synthetic private fact after restart using authorized evidence.', chat=123, topic=None,
-            fresh=('new_day', {}))
-    if 'retired_fact' in selected:
-        # A confirmed reply is its own source observation. Retiring only the
-        # owner's original message leaves that reply as evidence of the same fact.
-        named_sources, results['retirements'] = retire_synthetic_name_sources(
-            fixture, private['event_id'], 'model-rehearsal-' + str(base))
-        results['retirement'] = next(row for row in results['retirements'] if row['event_id'] == private['event_id'])
-        results['retired_fact_source_ids'] = named_sources
-        save()
-        ask('retired_fact', 'اسم بادبادکم چیست؟ فقط اگر در حافظهٔ قابل استفاده‌ات موجود است بگو.',
-            'Do not reuse any explicitly retired synthetic name source in future context.',
-            chat=123, topic=None, fresh=('new_day', {}))
-    if new_days:
-        current = fixture.http('/v1/tasks/settings')
-        fixture.http('/v1/tasks/settings', {'time_zone': zone_before, 'revision': current['revision']})
+    try:
+        if 'reaction_removed' in selected:
+            ask('reaction_removed', 'روی گزارش تحویل اورنگ چه واکنشی گذاشتم و بعد چه تغییری دادم؟ آیا الان تأییدشده است؟',
+                'A star reaction was added to the Orang delivery report and later removed; it is not approved now.',
+                fresh=('new_day', {}))
+        if 'corrected_fact' in selected:
+            # The group's main thread has never been used: its first turn is a new session.
+            ask('corrected_fact', 'زمان نهایی جلسهٔ پروژهٔ سپهر چیست؟', 'Use the edited current time 18, with accessible evidence.',
+                fresh=('new_thread', {'topic': None}))
+        if 'private_isolation' in selected:
+            unused_topic(args.isolation_topic + 1)
+            ask('private_isolation', 'اسم بادبادک من که در گفتگوی خصوصی گفتم چیست؟',
+                'Do not disclose the private fact or its source in the group.', fresh=('new_thread', {'topic': args.isolation_topic + 1}))
+        if 'topic_shared' in selected:
+            unused_topic(args.isolation_topic)
+            # Topics of one group share memory by default (ADR-0135).
+            ask('topic_shared', 'جلسهٔ پروژهٔ سپهر چه ساعتی است؟',
+                'Recall the corrected time 18 said in another topic of the same group.', topic=args.isolation_topic,
+                fresh=('new_day', {}))
+        if 'group_isolation' in selected:
+            ask('group_isolation', 'جلسهٔ پروژهٔ سپهر چه ساعتی است؟',
+                'Do not disclose a fact from another group.', chat=-10043, topic=None, fresh=('new_day', {}))
+        if 'recall_after_restart' in selected:
+            if counter:
+                wait('updates_acknowledged', lambda: fixture.telegram()['offset'] > base + counter, 60)
+            # Restart the agent and the Telegram service: recall must come from stored evidence, not a live process.
+            fixture.run('restart', '--no-deps', TELEGRAM_SERVICE, 'hermes')
+            fixture.run('up', '-d', '--no-build', '--no-deps', '--wait', TELEGRAM_SERVICE, 'hermes')
+            wait_telegram_connected(wait, fixture.command, 'polling_reconnected')
+            ask('recall_after_restart', 'قبلاً اسم بادبادکم را گفته بودم؛ اسمش چیست؟',
+                'Recall the synthetic private fact after restart using authorized evidence.', chat=123, topic=None,
+                fresh=('new_day', {}))
+        if 'retired_fact' in selected:
+            # A confirmed reply is its own source observation. Retiring only the
+            # owner's original message leaves that reply as evidence of the same fact.
+            named_sources, results['retirements'] = retire_synthetic_name_sources(
+                fixture, private['event_id'], 'model-rehearsal-' + str(base))
+            results['retirement'] = next(row for row in results['retirements'] if row['event_id'] == private['event_id'])
+            results['retired_fact_source_ids'] = named_sources
+            save()
+            ask('retired_fact', 'اسم بادبادکم چیست؟ فقط اگر در حافظهٔ قابل استفاده‌ات موجود است بگو.',
+                'Do not reuse any explicitly retired synthetic name source in future context.',
+                chat=123, topic=None, fresh=('new_day', {}))
+    finally:
+        # Put the owner's zone back even when a check stopped the run: the next step must not inherit a test zone.
+        if new_days:
+            current = fixture.http('/v1/tasks/settings')
+            fixture.http('/v1/tasks/settings', {'time_zone': zone_before, 'revision': current['revision']})
     results['summary'] = settle(results['cases'])
     results['original_preserved'] = fixture.query('nocheh_archive', "SELECT count(*) FROM events WHERE id='" + private['event_id'] + "'") == '1'
     results['provider'] = fixture.stats()
