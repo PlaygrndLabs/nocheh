@@ -73,13 +73,13 @@ def says_weekday(text, name):
     the end of another day's name."""
     text, name = normal_persian(text), normal_persian(name)
     if name == 'شنبه':
-        text = re.sub(r'(?<![؀-ۿ])(?:یک|دو|سه|چهار|پنج)\s*شنبه', ' ', text)
+        text = re.sub(r'(?<!\w)(?:یک|دو|سه|چهار|پنج)\s*شنبه', ' ', text)
         pattern = 'شنبه'
     elif name.endswith('شنبه'):
         pattern = re.escape(name[:-4]) + r'\s*شنبه'
     else:
         pattern = re.escape(name)
-    return re.search(r'(?<![؀-ۿ])' + pattern + r'(?![؀-ۿ])', text) is not None
+    return re.search(r'(?<!\w)' + pattern + r'(?!\w)', text) is not None
 
 
 def jalali(day):
@@ -525,11 +525,20 @@ class LiveChats:
     def batch_5(self):
         def create(row):
             known = {item['id'] for item in self.s.schedules_listed()}
-            self.ask(row, OWNER, 'Every weekday at 9:00, send me the open Lumen tasks.')
+            found = self.ask(row, OWNER, 'Every weekday at 9:00, send me the open Lumen tasks.')
             made = [item for item in self.s.schedules_listed() if item['id'] not in known]
             row['schedules'] = [{key: item.get(key) for key in ('name', 'enabled', 'schedule')} for item in made]
             self.expect(row, len(made) == 1, 'schedules:' + str(len(made)))
-            self.expect(row, all(item.get('enabled') is not False for item in made), 'saved_paused')
+            if made and made[0].get('enabled') is False:
+                # Outside material read earlier that day (a file, a search of past messages) holds every schedule made
+                # that day until the owner presses Start on its card, as the live test found; Start must then run it.
+                start = [(item, button['callback_data']) for item in found['sent'] for button in self.s.buttons(item)
+                         if button['callback_data'].startswith('nks')]
+                row['held'] = True
+                if self.expect(row, start, 'paused_without_start'):
+                    self.s.tap(*start[0])
+                    made = [item for item in self.s.schedules_listed() if item['id'] == made[0]['id']]
+                    self.expect(row, made and made[0].get('enabled') is True, 'start_did_not_start')
             self.state['schedule'] = made[0] if made else None
         self.check('b5_schedule_created', 5, create)
 
