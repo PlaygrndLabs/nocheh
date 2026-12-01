@@ -1,11 +1,12 @@
 import contextlib
 import io
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-from tools.operations.archive.knowledge import allowed_path, main
+from tools.operations.archive.knowledge import OWNER_PATHS, allowed_path, main
 
 
 class KnowledgeCliTests(unittest.TestCase):
@@ -75,6 +76,13 @@ class KnowledgeCliTests(unittest.TestCase):
         for row in fixture['paths']:
             self.assertEqual(allowed_path(row['path']),row['allowed_path'],row['path'])
         self.assertFalse(allowed_path('/v1/background-jobs/copies'),'only management writes a copy')
+
+    def test_owner_proxy_has_the_dashboard_routes(self):
+        # A route the dashboard forwards but management refuses fails only in the running app (Google Sheets and a
+        # person's private note did). The two lists must match, but for a delegation's resume, which only management has.
+        source=(Path(__file__).resolve().parents[2]/'src/stores/owner-api.ts').read_text()
+        dashboard=re.search(r'ownerStoragePath=\(path:string\):boolean=>/\^(.+?)\$/\.test\(path\)',source).group(1).replace('\\/','/')
+        self.assertEqual(OWNER_PATHS.pattern.replace('organization/delegations(?:/[a-f0-9]{64}/resume)?','organization/delegations'),dashboard)
 
     def test_sharing_approval_binds_preview_guard_and_text(self):
         preview='a'*64
