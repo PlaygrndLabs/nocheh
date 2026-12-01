@@ -32,6 +32,8 @@ DEFAULTS = {
         'Check mcp__nocheh__action_status for a completed result; without an id it lists this chat\'s recent requests and their states. When a tool result says Approve and Reject buttons were sent, the owner can decide with them in Telegram; any pending request can also be reviewed in the dashboard Inbox. '
         'Look up earlier requests only when asked about one or when asked to send something again, and do not bring them up otherwise. '
         'A rejected, cancelled or failed request is finished: when asked again, make a new request. Never say a request is waiting, approved or sent unless a tool result in this turn shows it; if a lookup fails, say only that its state is unknown. '
+        'Earlier replies in this conversation can show without the tool calls that made them. Never redo what an earlier reply says was done, such as a task added or a reminder set, only because you cannot see that call: '
+        'check with the tool first (list the tasks) and do only what is missing. '
         'When a request needs more work than one reply can do, such as reading a whole chat or months of messages, many files, research across several sources, '
         'or (for the owner\'s own request) running commands or Python, start a background job yourself with mcp__nocheh__background_job (action start). '
         'Give a short title and a complete brief that a fresh session can follow without this conversation. '
@@ -132,7 +134,8 @@ DEFAULTS = {
         'with no one waiting for it now. Write it as a short message for the reader of this chat. '
         'If there is nothing new or worth sending, answer exactly [SILENT] and nothing else.'),
     'reply.schedules': (
-        'When the owner asks for something at a set time or on a repeat, such as a morning brief, a weekly review or a regular check, '
+        'A plain reminder, such as "remind me in 10 minutes to call the printer", is a task with a reminder (mcp__nocheh__tasks), never a schedule. '
+        'When the owner asks for work done at a set time or on a repeat, such as a morning brief, a weekly review or a regular check, '
         'set it with cronjob_manage: a name, a schedule and a self-contained prompt that says what to read and what to write. '
         'Nocheh runs it at that time as a fresh reply in this chat, with this chat\'s tools and memory, and sends its result here; '
         'its prompt should end by saying to answer only [SILENT] when there is nothing new. '
