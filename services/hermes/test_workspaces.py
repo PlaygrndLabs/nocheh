@@ -581,7 +581,7 @@ class ComposeTests(Machine):
         self.assertEqual(facts(personal), {
             'project': 'nocheh',
             'images': ['nocheh-hermes:local', 'nocheh-management:local', 'nocheh-miniapp:local', 'nocheh-services:local', 'nocheh-store-postgres:local'],
-            'networks': ['nocheh-agent', 'nocheh-memory', 'nocheh_default', 'nocheh_honcho-egress', 'nocheh_honcho-isolated', 'nocheh_miniapp', 'nocheh_miniapp-back', 'nocheh_workflows'],
+            'networks': ['nocheh-agent', 'nocheh-memory', 'nocheh_dashboard-outside', 'nocheh_default', 'nocheh_honcho-egress', 'nocheh_honcho-isolated', 'nocheh_miniapp', 'nocheh_miniapp-back', 'nocheh_workflows'],
             'volumes': ['nocheh_honcho_database', 'nocheh_honcho_redis', 'nocheh_postgres_data', 'nocheh_reader_socket'],
             'ports': [8780, 8782, 8783, 8785], 'bot': '878001',
             'turns': 'nocheh-hermes:local', 'boxes': 'nocheh-box:local', 'tools': 'nocheh-tools:local'})
@@ -589,7 +589,7 @@ class ComposeTests(Machine):
             'project': 'nocheh-acme',
             'images': ['nocheh-acme-hermes:local', 'nocheh-acme-management:local', 'nocheh-acme-miniapp:local', 'nocheh-acme-services:local',
                        'nocheh-acme-store-postgres:local'],
-            'networks': ['nocheh-acme-agent', 'nocheh-acme-memory', 'nocheh-acme_default', 'nocheh-acme_honcho-egress', 'nocheh-acme_honcho-isolated',
+            'networks': ['nocheh-acme-agent', 'nocheh-acme-memory', 'nocheh-acme_dashboard-outside', 'nocheh-acme_default', 'nocheh-acme_honcho-egress', 'nocheh-acme_honcho-isolated',
                          'nocheh-acme_miniapp', 'nocheh-acme_miniapp-back', 'nocheh-acme_workflows'],
             'volumes': ['nocheh-acme_honcho_database', 'nocheh-acme_honcho_redis', 'nocheh-acme_postgres_data', 'nocheh-acme_reader_socket'],
             'ports': [8790, 8792, 8793, 8795], 'bot': '879001',

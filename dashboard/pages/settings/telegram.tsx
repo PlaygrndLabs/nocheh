@@ -47,6 +47,9 @@ export const telegramKeys = [
   'NOCHEH_DASHBOARD_URL',
   'NOCHEH_MINI_APP_URL',
   'CLOUDFLARE_TUNNEL_TOKEN',
+  'NOCHEH_DASHBOARD_OUTSIDE_URL',
+  'NOCHEH_ACCESS_TEAM',
+  'NOCHEH_ACCESS_AUD',
 ];
 
 /** The settings on each sub-tab, so a sub-tab can show that it holds an unsaved edit. */
@@ -61,7 +64,13 @@ const subTabKeys: Record<(typeof subTabs)[number], string[]> = {
     'NOCHEH_DASHBOARD_URL',
   ],
   groups: ['TELEGRAM_GROUP_REPLIES', 'TELEGRAM_BOT_NAMES', 'TELEGRAM_TOPIC_MEMORY'],
-  miniapp: ['NOCHEH_MINI_APP_URL', 'CLOUDFLARE_TUNNEL_TOKEN'],
+  miniapp: [
+    'NOCHEH_MINI_APP_URL',
+    'CLOUDFLARE_TUNNEL_TOKEN',
+    'NOCHEH_DASHBOARD_OUTSIDE_URL',
+    'NOCHEH_ACCESS_TEAM',
+    'NOCHEH_ACCESS_AUD',
+  ],
 };
 const subTabNames = {
   connection: 'Connection',
@@ -495,8 +504,69 @@ export function TelegramSettings() {
             </SettingRow>
           </div>
         </Card>
+        <OutsideDashboard />
       </SubPanel>
     </>
+  );
+}
+
+/** The dashboard from any browser (ADR-0334): its own address on the mini app's tunnel, behind Cloudflare Access. */
+function OutsideDashboard() {
+  const s = useSettings();
+  const local = ['127.0.0.1', 'localhost'].includes(location.hostname);
+  const target = `http://nocheh-dashboard:${(local && location.port) || '8783'}`;
+  const row = (key: string, title: string, description: string, id: string, placeholder: string) => (
+    <SettingRow
+      title={
+        <>
+          {title}
+          <Unsaved show={s.changed(key)} />
+        </>
+      }
+      description={description}
+      htmlFor={id}
+    >
+      <Input
+        id={id}
+        dir="ltr"
+        value={s.value(key)}
+        placeholder={placeholder}
+        disabled={s.busy}
+        onChange={e => s.set(key, e.target.value.trim())}
+      />
+    </SettingRow>
+  );
+  return (
+    <Card>
+      <CardHeader
+        title="Dashboard from anywhere"
+        description="Open this dashboard at your own address, at home or outside. Cloudflare Access asks for a code sent to your email before anyone reaches the Nocheh password. Leave empty to keep the dashboard on this computer only."
+        className="pb-3"
+      />
+      <div className="border-t border-line">
+        {row(
+          'NOCHEH_DASHBOARD_OUTSIDE_URL',
+          'Address',
+          `A second public hostname on the mini app’s tunnel, with the service ${target}. It needs its own address, apart from the mini app.`,
+          'outside-url',
+          'https://dashboard.example.com',
+        )}
+        {row(
+          'NOCHEH_ACCESS_TEAM',
+          'Access team name',
+          'From Cloudflare Zero Trust › Settings: the name before .cloudflareaccess.com.',
+          'access-team',
+          'your-team',
+        )}
+        {row(
+          'NOCHEH_ACCESS_AUD',
+          'Access audience tag',
+          'From Zero Trust › Access › Applications: the self-hosted app for this address, Application Audience (AUD) Tag. Allow only your own email in its policy.',
+          'access-aud',
+          '64 letters and digits',
+        )}
+      </div>
+    </Card>
   );
 }
 
