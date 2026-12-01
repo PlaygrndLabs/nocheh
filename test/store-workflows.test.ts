@@ -145,6 +145,7 @@ test('workflow engine prepares originals, learns silently, reconciles effects an
   const stores=connectStores(config,passwords),root=await mkdtemp(join(tmpdir(),'nocheh-workflow-')),key='workflows:'+Date.now(),group='-'+Date.now(),owner='123';
   let sends=0,reviews=0,reasoning=0,engines=0,loseReply=true,sequence=0,targetIds:string[]=[],duringObserve:(()=>Promise<void>)|undefined;
   const remote=new Map<string,any[]>(),runtimeCalls:string[]=[];let reviewRunning=false,reviewObservations=0;
+  const archived=new Set<string>(),removed=new Set<string>(),honchoQueue=()=>{for(const session of archived)removed.add(session);archived.clear();};
   // Person 9 is a member who talks in the group, so what they say also goes into the owner's notes; person 10 is not (ADR-0257).
   const people=grantMembers({[group]:{granted:['9']}},{owner});
   const services=fixtureServices(stores,{dataDir:root,detectorVersion:'fixture',serviceToken:digest(key),
@@ -159,7 +160,9 @@ test('workflow engine prepares originals, learns silently, reconciles effects an
       }
       throw Error('unexpected runtime operation');
     },transcription:{name:'fixture-asr',version:'2',outputKind:'transcript',async run(bytes){engines++;assert.deepEqual(bytes,Buffer.from([79,103,103,0,255]));return 'Improved synthetic reading';}},memoryEngine:honchoEngine(async(path,body:any,method)=>{
-      if(method==='DELETE')return {deleted:true};
+      // Honcho's DELETE only archives a session; its queue removes it later (honchoQueue).
+      if(method==='DELETE'){const session=/\/sessions\/([^/?]+)$/.exec(path)?.[1];if(session)archived.add(session);return {deleted:true};}
+      if(path.endsWith('/nocheh/session-state'))return {state:archived.has(body.session_id)?'archived':removed.has(body.session_id)?'gone':'live'};
       // Group learning goes through the group's memory wall (ADR-0286); a new wall has nothing left to backfill.
       if(/\/scopes\/[^/]+\/status$/.test(path))return {backfill_status:{}};
       if(path.endsWith('/messages/list'))return {items:(remote.get(path.replace('/list',''))??[]).filter(record=>record.metadata.nocheh_receipt===body.filters.metadata.nocheh_receipt)};
@@ -275,6 +278,9 @@ test('workflow engine prepares originals, learns silently, reconciles effects an
     assert.equal((await stores.control.query("SELECT count(*)::int AS count FROM workflow_registry WHERE family='honcho' AND job_id=$1",['delete:'+nextLive[0].session_id])).rows[0].count,1);
     assert.equal((await stores.control.query("SELECT count(*)::int AS count FROM workflow_registry WHERE family='honcho' AND job_id=$1",['ingest:'+next.id])).rows[0].count,1,
       'the corrected source is written again');
+    assert.equal((await advance('honcho','delete:'+nextLive[0].session_id)).state,'waiting','Honcho archived the session and has not removed it yet');
+    assert.equal((await stores.control.query('SELECT state FROM memory_session_deletions WHERE session_id=$1',[nextLive[0].session_id])).rows[0].state,'pending');
+    honchoQueue();
     assert.equal((await advance('honcho','delete:'+nextLive[0].session_id)).state,'completed');
     assert.equal((await stores.control.query('SELECT state FROM memory_session_deletions WHERE session_id=$1',[nextLive[0].session_id])).rows[0].state,'done');
     assert.equal((await stores.archive.query("SELECT count(*)::int AS count FROM events WHERE source_key LIKE $1",[key+':%'])).rows[0].count,5);

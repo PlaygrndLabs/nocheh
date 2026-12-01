@@ -213,13 +213,23 @@ export class HonchoEngine implements MemoryEngine {
     return found.slice(0,50).filter((message:any)=>nativeId(message?.id)&&receiptId(message?.metadata?.nocheh_receipt))
       .map((message:any)=>({id:message.id as string,receipt:message.metadata.nocheh_receipt as string}));
   }
-  /** Honcho keeps conclusions other sessions derived from a session, so they go first, a page at a time. */
+  /** Honcho keeps conclusions other sessions derived from a session, so they go first, a page at a time. Honcho's DELETE
+   *  then only archives the session and leaves the rest to its queue, while peer chat and search still read an archived
+   *  session's messages and conclusions. So the session is forgotten only once Honcho has removed it (ADR-0335); until
+   *  then each step is one cheap look. */
   async forgetSession(space:string,session:string):Promise<ForgetStep> {
+    const state=(await this.call(this.base(space)+'/nocheh/session-state',{session_id:session}))?.state;
+    if(!['live','archived','gone'].includes(state))throw new HttpError(502,'invalid_honcho_session_state');
+    if(state==='gone')return {done:true,removed:0};
+    if(state==='archived')return {done:false,removed:0,waiting:true};
     const found=await this.call(this.base(space)+'/nocheh/session-descendants',{session_id:session,limit:100});
     if(!found||!Array.isArray(found.ids)||found.ids.length>100||found.ids.some((value:unknown)=>!nativeId(value)))throw new HttpError(502,'invalid_honcho_descendants');
-    if(!found.ids.length){await this.call(this.base(space)+'/sessions/'+session,undefined,'DELETE');return {done:true,removed:0};}
-    for(const conclusion of found.ids)await this.call(this.base(space)+'/conclusions/'+conclusion,undefined,'DELETE');
-    return {done:false,removed:found.ids.length};
+    if(found.ids.length) {
+      for(const conclusion of found.ids)await this.call(this.base(space)+'/conclusions/'+conclusion,undefined,'DELETE');
+      return {done:false,removed:found.ids.length};
+    }
+    await this.call(this.base(space)+'/sessions/'+session,undefined,'DELETE');
+    return {done:false,removed:0,waiting:true};
   }
   async hiddenFacts(space:string,options:{after:string|null;size:number}) {
     const found=await this.call(this.base(space)+'/nocheh/hidden?'+new URLSearchParams({size:String(options.size),...(options.after?{after:options.after}:{})}));

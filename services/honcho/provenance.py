@@ -349,6 +349,22 @@ async def session_descendants(body, load, release=None):
     return {'ids': ids[:limit], 'truncated': len(rows) > limit}
 
 
+# Honcho deletes a session in its queue: DELETE only archives it (is_active false), and its messages and conclusions stay
+# readable to peer chat and search until that task removes the session row with all of them in one transaction. So a
+# deletion is over only once the row is gone (ADR-0335).
+SESSION_STATE_SQL = '''SELECT bool_or(is_active) AS active, count(*) AS found FROM sessions
+    WHERE workspace_name=:workspace AND name=:session'''
+
+
+async def session_state(body, load):
+    """Whether a session is still live, archived and waiting for Honcho's queue to delete it, or gone. ``load`` gives
+    (active, rows): whether any row with that name is active, and how many rows there are."""
+    if not isinstance(body, dict) or set(body) != {'session_id'} or not isinstance(body['session_id'], str) or not SESSION_ID.fullmatch(body['session_id']):
+        raise ValueError('invalid_session_state_request')
+    active, rows = await load(body['session_id'])
+    return {'state': 'gone' if not rows else 'live' if active else 'archived'}
+
+
 def hidden_cursor(after):
     """`after` is a page's `next`: the last row's hidden time and id, joined by a space."""
     if after in (None, ''):
@@ -459,6 +475,17 @@ def install(app):
 
         try:
             return await session_descendants(body, load, release)
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from None
+
+    @router.post('/session-state')
+    async def state(workspace_id: str, body: dict = Body(...), db: AsyncSession = read_db):
+        async def load(session):
+            row = (await db.execute(text(SESSION_STATE_SQL), {'workspace': workspace_id, 'session': session})).one()
+            return bool(row[0]), int(row[1])
+
+        try:
+            return await session_state(body, load)
         except ValueError as error:
             raise HTTPException(status_code=400, detail=str(error)) from None
 

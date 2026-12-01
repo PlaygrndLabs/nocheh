@@ -124,18 +124,27 @@ test('an ask without text is an invalid answer',async()=>{
   await assert.rejects(engine.ask('space','person','q',{sessions:null,evidence:false}),{code:engineErrors.invalid});
 });
 
-test('forgetting a session removes derived facts first, one bounded step at a time',async()=>{
-  let pending=[id(1),id(2)];
-  const {calls,engine}=fake((path)=>{
+test('forgetting a session removes derived facts first, then waits until Honcho has removed the session',async()=>{
+  let pending=[id(1),id(2)],state='live';
+  const {calls,engine}=fake((path,_body,method)=>{
+    if(path.endsWith('/nocheh/session-state'))return {state};
     if(path.endsWith('/nocheh/session-descendants')){const ids=pending;pending=[];return {ids};}
+    if(method==='DELETE'&&path.endsWith('/sessions/s1'))state='archived';
     return {deleted:true};
   });
   assert.deepEqual(await engine.forgetSession('space','s1'),{done:false,removed:2});
+  assert.deepEqual(await engine.forgetSession('space','s1'),{done:false,removed:0,waiting:true});
+  // Honcho's DELETE only archived it: its queue has not removed the messages and facts yet, and peer chat still reads them.
+  assert.deepEqual(await engine.forgetSession('space','s1'),{done:false,removed:0,waiting:true});
+  state='gone';
   assert.deepEqual(await engine.forgetSession('space','s1'),{done:true,removed:0});
   assert.deepEqual(calls.filter(c=>c.method==='DELETE').map(c=>c.path),[
     '/v3/workspaces/space/conclusions/'+id(1),'/v3/workspaces/space/conclusions/'+id(2),'/v3/workspaces/space/sessions/s1']);
-  const bad=fake(()=>({ids:['not a native id']}));
+  assert.deepEqual(calls.filter(c=>c.path.endsWith('/session-descendants')).length,2,'an archived session is only looked at, never searched again');
+  const bad=fake(path=>path.endsWith('/session-state')?{state:'live'}:{ids:['not a native id']});
   await assert.rejects(bad.engine.forgetSession('space','s1'),{code:'invalid_honcho_descendants'});
+  const odd=fake(()=>({state:'deleted'}));
+  await assert.rejects(odd.engine.forgetSession('space','s1'),{code:'invalid_honcho_session_state'});
 });
 
 test('forgetting a space deletes its sessions before the space',async()=>{

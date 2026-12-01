@@ -18,8 +18,9 @@ export type ParticipantRole='writer'|'subject'|'silent';
 /** A write the engine holds, as the engine reports it. */
 export type EngineWrite={id:unknown;content:unknown;receipt:unknown};
 export type EngineWriteInput={author:string;content:string;occurredAt?:string|undefined;receipt:string;sourceRevision:unknown;guardedRevision:unknown};
-/** One bounded step of a deletion. `done` means the session or space itself is gone. */
-export type ForgetStep={done:boolean;removed:number};
+/** One bounded step of a deletion. `done` means the session or space itself is gone, and nothing of it can be read any
+ *  more. `waiting` means the engine is still deleting it on its own, so the next step is worth trying only later. */
+export type ForgetStep={done:boolean;removed:number;waiting?:true};
 /** A fact the engine retired and keeps hidden: `reason` is `replaced` (a newer fact took its place) or `unused`; `wall`
  *  when it is a memory wall's copy (`copyOf` names the person's own fact). */
 export type HiddenFact={id:string;content:string;participant:string;wall:boolean;copyOf:string|null;reason:'replaced'|'unused';hiddenAt:string|null;createdAt:string};
