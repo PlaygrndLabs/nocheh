@@ -248,7 +248,8 @@ def job_run(limits):
 
 
 def local_time(body):
-    """The turn's date and time in the chat's time zone (ADR-0288), as one line for the model, or '' without a zone.
+    """The turn's date and time in the chat's time zone (ADR-0288) with its UTC offset, as one line for the model, or ''
+    without a zone.
     Hermes dates its prompt once per session in the server's zone, so after midnight in the chat a reply would still
     count "today", "tomorrow" and "yesterday" from the day before. A message uses the time it was sent, so a retry reads
     the same line; a scheduled run uses the time it runs."""
@@ -262,7 +263,9 @@ def local_time(body):
     message=payload.get('message') if isinstance(payload.get('message'),dict) else {}
     sent=message.get('date')
     at=datetime.fromtimestamp(sent if type(sent) is int and sent>0 else time.time(),place)
-    return '[Local time: '+at.strftime('%A, %-d %B %Y, %H:%M')+' ('+name+')]'
+    # Its offset too: a reminder time the model sends carries one (ADR-0336).
+    offset=at.strftime('%z')
+    return '[Local time: '+at.strftime('%A, %-d %B %Y, %H:%M')+' ('+name+', UTC'+offset[:3]+':'+offset[3:]+')]'
 
 
 def message_text(body, scope, answer=None):
