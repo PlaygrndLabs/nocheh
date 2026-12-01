@@ -440,6 +440,9 @@ test('an answer reader reads the groups frozen at its tap, by search and by page
     const ids=(hits:{id:string}[])=>hits.map(hit=>hit.id).sort();
     assert.deepEqual(ids(await s.sources.search(answer,'kestrelpine')),[asked.id,inTopic.id,inGP3.id].sort());
     assert.deepEqual(await s.sources.search(pass,'kestrelpine'),[]);
+    // The sender's name counts as words of their message here too, where the first pass reads only the bound chats.
+    assert.deepEqual(ids(await s.sources.search(answer,'Owner kestrelpine')),[asked.id,inTopic.id,inGP3.id].sort());
+    assert.deepEqual(await s.sources.search(answer,'Owner kestrelpine budget'),[],'GP2 stays unread');
     assert.deepEqual(ids(await s.sources.search(group,'kestrelpine')),[asked.id,inTopic.id].sort());
     const page=async(chat:string)=>(await s.sources.page(answer,{chat,from:'',to:'',after:'',count:30})).items.map(item=>String(item.source)).sort();
     assert.deepEqual(await page(''),['nocheh:event:'+asked.id,'nocheh:event:'+inTopic.id].sort());

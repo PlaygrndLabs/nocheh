@@ -21,3 +21,5 @@ const folded=(value:string)=>`translate(${value},'${FROM}','${TO}')`;
 export const lexical=(value:string)=>`to_tsvector('simple',${folded(value)})`;
 /** A query's words, every one required, as plainto_tsquery makes them. */
 export const lexicalQuery=(value:string)=>`plainto_tsquery('simple',${folded(value)})`;
+/** A query's words, any one enough: for a first pass whose hits get the every-word check after. */
+export const lexicalAnyQuery=(value:string)=>`replace(${lexicalQuery(value)}::text,' & ',' | ')::tsquery`;

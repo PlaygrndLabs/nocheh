@@ -150,6 +150,11 @@ test('a member chat is bound, read, kept from the owner\'s own turns and never l
       assert.equal(await s.access.canRead({admin:false,scope:GP1,space:GP1},said,binding),false,'a group');
       assert.equal(await s.access.canRead(bound,inBob,binding),false,'a stranger\'s private chat');
       const {memberChat:_,...unbound}=bound;assert.equal(await s.access.canRead(unbound,said,binding),false,'unbound');
+      // Their search reads only the bound chats, a sender's name counts as words of their own message, and the turn's own
+      // message is no hit.
+      const idea=await capture(raw,person,'Synthetic budget idea '+person,'private');
+      assert.deepEqual((await s.sources.search(bound,'Mira budget')).map(hit=>hit.id),[idea.id]);
+      assert.deepEqual(await s.sources.search(bound,'Mira private note'),[],'the turn\'s own message');
 
       // Never learned, and the owner's yes can't change that.
       assert.equal(await s.access.canLearn(said,binding),false);

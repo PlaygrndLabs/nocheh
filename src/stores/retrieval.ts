@@ -34,7 +34,7 @@ import type {LearnedMemoryRepository} from './learned.js';
 import {ownerTimeZone} from './task-settings.js';
 import type {OwnerOriginals} from './owner-originals.js';
 import {placeLabel} from '../chat-labels.js';
-import {lexical,lexicalQuery} from './search-words.js';
+import {lexical,lexicalAnyQuery,lexicalQuery} from './search-words.js';
 
 const pending=(error:unknown)=>error instanceof HttpError&&error.code==='guard_preparation_pending';
 // One chat's records in time order, under every id the chat has had ($1, archiveScopes: ADR-0252). Telegram gives a
@@ -453,10 +453,12 @@ export class SourceRepository {
     // that member's chat, step 4), so other chats' hits never crowd theirs out of the first 200; canRead still decides each.
     const narrowed=binding?this.boundScopes(principal):null;
     // The private-chat split (step 4) is applied in the query too, so other chats' hits never crowd the asked ones out of
-    // the first 200; matchesArchiveFilters still checks each hit.
+    // the first 200; matchesArchiveFilters still checks each hit. This first pass has the message text only, so any one
+    // word is enough here: a sender's name in the query is checked against the sender below, with every other word.
     const split=privateChatsParams(filters);
     const among=(narrowed||split[0])&&binding?.mode==='on'?(await this.stores.archive.query(`SELECT id FROM events WHERE ($2::text[] IS NULL OR scope=ANY($2::text[]))
-      AND ($3::text[] IS NULL OR (scope=ANY($3::text[]))=$4) AND ${lexical('search_text')} @@ ${lexicalQuery('$1')} ORDER BY id LIMIT 5000`,
+      AND ($3::text[] IS NULL OR (scope=ANY($3::text[]))=$4) AND ${lexical('search_text')} @@ ${lexicalAnyQuery('$1')}
+      ORDER BY ts_rank(${lexical('search_text')},${lexicalAnyQuery('$1')}) DESC,id LIMIT 5000`,
       [query,narrowed,...split])).rows.map(row=>row.id as string):null;
     const rows=await (binding?.mode==='on'?this.stores.derived.query(`SELECT s.event_id AS id,r.content FROM guard_sources s
       JOIN guard_revisions r ON r.source_id=s.id AND r.revision=s.active_revision
@@ -472,18 +474,21 @@ export class SourceRepository {
     // An exported copy of a message the bot also captured live is the same message; the owner sees it marked, the agent once.
     const liveCopies=await this.access.retirements?.liveCopies(rows.rows.map(row=>row.id))??new Set<string>();
     const hits:any[]=[],references:SourceReference[]=[],shown=new Map<string,unknown>();
+    // A turn's own message is never evidence for its answer, so a search never spends a hit on it.
+    const asking=(principal.purpose??'assistant')==='assistant'?principal.turnEvent:undefined;
     for(const candidate of rows.rows) {
-      if(!principal.admin&&liveCopies.has(candidate.id))continue;
+      if(!principal.admin&&liveCopies.has(candidate.id)||candidate.id===asking)continue;
       const captured=await this.access.archive.captured(candidate.id),reference=captured.reference;
       if(binding&&!await this.access.canRead(principal,reference,binding))continue;
       const original=(await this.stores.archive.query('SELECT scope,source_id,revision,kind,origin,occurred_at,original_text,payload FROM events WHERE id=$1',[reference.id])).rows[0];
       if(!matchesArchiveFilters(original,states.get(reference.id),filters,reviews.get(reference.id)?.state))continue;
       const value=binding?.mode==='on'?await (async()=>{const guarded=(await this.access.guards.read('events:'+reference.id,binding)).value as any;
         return scopedObservation(guarded,await this.hiddenQuote(reference.id,guarded?.payload));})():{text:original.original_text?.toString()??''};
-      // The lexical index includes payload metadata, but a scoped hit must also
-      // match the independent message text, never a stripped reply snapshot.
-      const text=String(value.text??'');
-      if(binding&&!(await this.stores.derived.query(`SELECT ${lexical('$1')} @@ ${lexicalQuery('$2')} AS matches`,[text,query])).rows[0].matches)continue;
+      // The lexical index includes payload metadata, but a scoped hit must also match the independent message text and
+      // its own sender's name, as this reader's copy shows them, never a stripped reply snapshot or other metadata.
+      const text=String(value.text??''),sender=binding?.mode==='on'?messageSender(original.kind,(value as {payload?:unknown}).payload):null;
+      const words=[text,sender?.name,sender?.username].filter(Boolean).join('\n');
+      if(binding&&!(await this.stores.derived.query(`SELECT ${lexical('$1')} @@ ${lexicalQuery('$2')} AS matches`,[words,query])).rows[0].matches)continue;
       const artifactKinds=principal.admin?(await this.stores.archive.query('SELECT kind FROM artifacts WHERE event_id=$1 ORDER BY id',[reference.id])).rows.map(row=>row.kind as string):[];
       const {payload,...fields}=original;
       // `chat_id` is the Nocheh chat the hit's archive original belongs to (ADR-0252); compare chats with it, never with `scope`.
