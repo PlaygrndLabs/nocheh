@@ -1,13 +1,15 @@
 /**
  * Google Sheets (ADR-0332): your own, on your Google sign-in with the Sheets permission added, or a project's, on its own
  * Google sign-in with the same Google keys. Each opens only the sheets on its list (Picked sheets, the default) or any
- * sheet whose link someone gives (All sheets). Reads run at once; a change asks on a card, where you can allow the person
+ * sheet whose link someone gives (All sheets). A sheet joins the list from a list of the account's own sheets, found by name
+ * through Google Drive (ADR-0337), or by its link. Reads run at once; a change asks on a card, where you can allow the person
  * who asked, in that chat, for 12 hours or always. Every control saves at once.
  */
 import {useState} from 'react';
-import {ExternalLink, Plus, Unplug} from 'lucide-react';
+import {ExternalLink, Plus, Search, Unplug} from 'lucide-react';
 import {apiPost, type ApiError} from '../../lib/api';
 import {refreshResources, useResource} from '../../lib/resource';
+import {ago} from '../../lib/system-format';
 import {
   Badge,
   Button,
@@ -22,7 +24,7 @@ import {
   SettingRow,
 } from '../../ui/core';
 import {useFeedback} from '../../ui/overlay';
-import {errorWords, when} from '../memory/shared';
+import {errorWords, useDebounced, when} from '../memory/shared';
 
 export type SheetsStatus = {
   client: boolean;
@@ -32,7 +34,10 @@ export type SheetsStatus = {
   email: string | null;
   connected_at: number | null;
   reconnect: boolean;
+  /** Whether the sign-in also sees Drive's file names, so its sheets can be listed to pick from. */
+  list?: boolean;
 };
+type Found = {sheets: {sheet: string; name: string; changed_at: string | null}[]};
 type SheetsList = {
   connection: string;
   access: 'picked' | 'all';
@@ -41,6 +46,9 @@ type SheetsList = {
 };
 
 const sheetsApi = 'https://console.cloud.google.com/apis/library/sheets.googleapis.com';
+const driveApi = 'https://console.cloud.google.com/apis/library/drive.googleapis.com';
+/** How many of the account's sheets the chooser shows at once; a search narrows them. */
+const shown = 10;
 /** Words for the codes a Google Sheets sign-in, a pasted link or a call can end with. */
 export const sheetsFailures: Record<string, string> = {
   gmail_client_missing: 'Save your Google keys in Your Gmail first.',
@@ -53,6 +61,10 @@ export const sheetsFailures: Record<string, string> = {
   sheet_not_shared: 'This Google account can’t open that sheet. Share it with the account first.',
   sheet_not_found: 'Google has no sheet at that link.',
   sheets_unavailable: 'Google could not be reached. Try again in a minute.',
+  drive_api_off: 'The Google Drive API is off in your Google project. Turn it on to list your sheets, then try again.',
+  sheets_list_not_allowed:
+    'Seeing your Drive file names was unticked on Google’s page. Press Connect again and leave it ticked to list your sheets.',
+  invalid_sheet_search: 'Search with up to 100 characters on one line.',
   sheets_settings_changed: 'These settings changed elsewhere. They are shown again; try once more.',
 };
 const failureWords = (e: unknown) => sheetsFailures[(e as ApiError)?.message ?? ''] ?? errorWords(e);
@@ -67,7 +79,16 @@ export function SheetsConnection({project}: {project?: {id: string; name: string
   const [busy, setBusy] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [link, setLink] = useState('');
+  const [typed, setTyped] = useState('');
+  const words = useDebounced(typed.trim());
   const connection = project?.id ?? 'own';
+  const listing = !!status.data?.connected && !!status.data.list;
+  const found = useResource<Found>(
+    listing
+      ? '/connections/sheets/find?' +
+          new URLSearchParams({...(project ? {project: project.id} : {}), ...(words ? {words} : {})}).toString()
+      : null,
+  );
 
   const run = async (name: string, work: () => Promise<void>) => {
     setBusy(name);
@@ -120,15 +141,16 @@ export function SheetsConnection({project}: {project?: {id: string; name: string
       feedback.toast(access === 'all' ? 'All sheets are open.' : 'Only the picked sheets are open.');
     });
   };
-  const add = () =>
-    run('add', async () => {
-      const found = await apiPost<{sheet: string; name: string}>('/connections/sheets/check', {
-        link,
+  /** A sheet by its link or id, checked with this connection's sign-in and listed by its own title. */
+  const add = (value: string, name: string) =>
+    run(name, async () => {
+      const checked = await apiPost<{sheet: string; name: string}>('/connections/sheets/check', {
+        link: value,
         ...(project ? {project: project.id} : {}),
       });
-      await apiPost('/sheets/links', {connection, sheet: found.sheet, name: found.name});
-      setLink('');
-      feedback.toast(found.name + ' is on the list.');
+      await apiPost('/sheets/links', {connection, sheet: checked.sheet, name: checked.name});
+      if (name === 'add') setLink('');
+      feedback.toast(checked.name + ' is on the list.');
     });
   const remove = (sheet: string, name: string) =>
     run('remove:' + sheet, async () => {
@@ -147,6 +169,8 @@ export function SheetsConnection({project}: {project?: {id: string; name: string
   const data = status.data,
     saved = list.data;
   const signedIn = data.connected || data.reconnect;
+  const onList = new Set(saved.sheets.map(item => item.sheet));
+  const choices = (found.data?.sheets ?? []).filter(item => !onList.has(item.sheet)).slice(0, shown);
   const title = project ? 'Google Sheets for this project' : 'Your Google Sheets';
   const id = 'sheets-' + connection;
   return (
@@ -200,20 +224,26 @@ export function SheetsConnection({project}: {project?: {id: string; name: string
             ) : data.reconnect ? (
               'Google ended the sign-in. Connect again to keep using it.'
             ) : project ? (
-              'Sign in with your Google account for this project. Turn on the Google Sheets API in your Google project first.'
+              'Sign in with your Google account for this project. Turn on the Google Sheets and Google Drive APIs in your Google project first.'
             ) : data.gmail ? (
-              'Your Gmail sign-in does not include Sheets yet. Sign in again to allow both. Turn on the Google Sheets API in your Google project first.'
+              'Your Gmail sign-in does not include Sheets yet. Sign in again to allow both. Turn on the Google Sheets and Google Drive APIs in your Google project first.'
             ) : (
-              'Sign in with Google. Turn on the Google Sheets API in your Google project first.'
+              'Sign in with Google. Turn on the Google Sheets and Google Drive APIs in your Google project first.'
             )
           }
           more={
             <>
               <p>
+                The{' '}
                 <a className="underline" href={sheetsApi} target="_blank" rel="noreferrer">
                   Google Sheets API
                 </a>{' '}
-                must be on in the Google project of your keys.
+                and the{' '}
+                <a className="underline" href={driveApi} target="_blank" rel="noreferrer">
+                  Google Drive API
+                </a>{' '}
+                must be on in the Google project of your keys. Drive is used only to list your sheets by name, on this
+                page; Nocheh never opens other files.
               </p>
               {!project && <p>Your own Sheets use your Gmail sign-in: Disconnect in Your Gmail ends both.</p>}
             </>
@@ -280,11 +310,77 @@ export function SheetsConnection({project}: {project?: {id: string; name: string
               {saved.access === 'all' ? 'No sheet is named here yet.' : 'No sheet is on the list yet.'}
             </p>
           )}
+          {data.connected && (
+            <div className="grid gap-2" role="group" aria-label="Choose from your sheets">
+              <h3 className="text-sm font-medium">Choose from your sheets</h3>
+              {!data.list ? (
+                <p className="text-[13px] text-muted">
+                  To pick from a list of your sheets, turn on the Google Drive API, then press Connect again and allow
+                  Nocheh to see your Drive file names. Nocheh lists only sheets, only here.
+                </p>
+              ) : (
+                <>
+                  <div className="relative">
+                    <Search
+                      aria-hidden
+                      className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted"
+                    />
+                    <Input
+                      type="search"
+                      aria-label="Search your sheets"
+                      autoComplete="off"
+                      placeholder="Search your sheets by name"
+                      value={typed}
+                      maxLength={100}
+                      className="pl-9"
+                      onChange={event => setTyped(event.target.value)}
+                    />
+                  </div>
+                  {found.error && !found.data ? (
+                    <Notice tone="bad">{sheetsFailures[found.error] ?? errorWords(found.error)}</Notice>
+                  ) : !found.data ? (
+                    <LoadingRows rows={2} />
+                  ) : choices.length ? (
+                    <ul className="divide-y divide-line" aria-label="Sheets to add">
+                      {choices.map(item => (
+                        <li key={item.sheet} className="flex items-center justify-between gap-2 py-2">
+                          <span className="min-w-0">
+                            <span className="block truncate font-medium">{item.name}</span>
+                            {item.changed_at && (
+                              <span className="block text-[13px] text-muted">Changed {ago(item.changed_at)}</span>
+                            )}
+                          </span>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            busy={busy === 'pick:' + item.sheet}
+                            disabled={!!busy}
+                            onClick={() => void add(item.sheet, 'pick:' + item.sheet)}
+                          >
+                            <Plus aria-hidden /> Add<span className="sr-only"> {item.name}</span>
+                          </Button>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="text-[13px] text-muted">
+                      {words
+                        ? 'No other sheet has that in its name.'
+                        : found.data.sheets.length
+                          ? 'These sheets are all on the list already. Search by name to find others.'
+                          : 'This Google account has no sheets yet.'}
+                    </p>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+          {data.connected && <h3 className="mt-2 text-sm font-medium">Or paste a sheet’s link</h3>}
           <form
             className="flex flex-wrap gap-2"
             onSubmit={event => {
               event.preventDefault();
-              void add();
+              void add(link, 'add');
             }}
           >
             <Input

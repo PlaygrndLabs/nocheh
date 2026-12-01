@@ -232,8 +232,13 @@ await pool.query(sheetsSchema);
 const sheets=new SheetsRepository(pool),sheetsSignIns=new Map<string,{connected:boolean;email:string|null;connected_at:number|null}>();
 let sheetsPending:string|null=null;
 const sheetsSignIn=(project:string)=>{const own=project==='',held=sheetsSignIns.get(project);
-  return {client:!!gmail.client,connected:own?gmail.connected&&!!held?.connected:!!held?.connected,...(own?{gmail:gmail.connected}:{}),
-    email:held?.email??null,connected_at:held?.connected_at??null,reconnect:false};};
+  const connected=own?gmail.connected&&!!held?.connected:!!held?.connected;
+  return {client:!!gmail.client,connected,...(own?{gmail:gmail.connected}:{}),
+    email:held?.email??null,connected_at:held?.connected_at??null,reconnect:false,list:connected};};
+// The made-up sheets a Google account holds, last changed first, as Drive lists them to pick from (ADR-0337).
+const sheetsInDrive=[{sheet:'Made-up-orders-sheet-0000000000001',name:'Made-up orders',changed_at:new Date(Date.now()-3*3600e3).toISOString()},
+  {sheet:'Made-up-stock-sheet-00000000000002',name:'Stock count',changed_at:new Date(Date.now()-2*86400e3).toISOString()},
+  {sheet:'Made-up-trips-sheet-00000000000003',name:'Team trips 2026',changed_at:'2026-10-02T09:00:00Z'}];
 // GitHub: the preview stands in for GitHub's create and install pages and returns at once; made-up repositories, and the
 // copies live only in this preview.
 const githubListed=[{name:'example-org/gadgets',branch:'main',private:false,size_kb:900},{name:'example-org/widgets',branch:'main',private:true,size_kb:21000}];
@@ -1032,6 +1037,8 @@ const server=createServer((req,res)=>{void(async()=>{
   if(route==='/connections/notion')return json(res,200,notionSignIn(url.searchParams.get('project')??''));
   if(route==='/connections/gmail')return json(res,200,gmail);
   if(route==='/connections/sheets')return json(res,200,sheetsSignIn(url.searchParams.get('project')??''));
+  if(route==='/connections/sheets/find'){if(!sheetsSignIn(url.searchParams.get('project')??'').connected)throw new HttpError(400,'sheets_not_connected');
+    const words=(url.searchParams.get('words')??'').trim().toLowerCase();return json(res,200,{sheets:sheetsInDrive.filter(item=>item.name.toLowerCase().includes(words))});}
   if(route==='/sheets')return json(res,200,await sheets.get(taskOwner,sheetsTarget(url.searchParams.get('project')??undefined)));
   if(route==='/sheets/all')return json(res,200,await sheets.all(taskOwner));
   if(route==='/connections/github')return json(res,200,githubStatus());
@@ -1120,7 +1127,8 @@ const server=createServer((req,res)=>{void(async()=>{
     gmail={...gmail,connected:true,email:'owner@example.com',connected_at,reconnect:false};return json(res,200,{for:project===''?'sheets':'gmail',...gmail});}
   if(route==='/connections/sheets/start'){if(!gmail.client)throw new HttpError(400,'gmail_client_missing');if(body.redirect!==new URL(String(body.redirect)).origin+'/?connect=gmail')throw new HttpError(400,'invalid_gmail_redirect');
     sheetsPending=typeof body.project==='string'?body.project:'';return json(res,200,{url:body.redirect+'&code=fixture-code&state=fixture-state'});}
-  if(route==='/connections/sheets/check'){const sheet=sheetOf(body.link);if(!sheet)throw new HttpError(400,'invalid_sheet_link');return json(res,200,{sheet,name:'Sample budget '+sheet.slice(0,4)});}
+  if(route==='/connections/sheets/check'){const sheet=sheetOf(body.link);if(!sheet)throw new HttpError(400,'invalid_sheet_link');
+    return json(res,200,{sheet,name:sheetsInDrive.find(item=>item.sheet===sheet)?.name??'Sample budget '+sheet.slice(0,4)});}
   if(route==='/connections/sheets/disconnect'){sheetsSignIns.delete(String(body.project??''));return json(res,200,sheetsSignIn(String(body.project??'')));}
   if(route==='/sheets')return json(res,200,await sheets.save(taskOwner,body));
   if(route==='/sheets/links')return json(res,200,await sheets.link(taskOwner,body));

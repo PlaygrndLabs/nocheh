@@ -5,6 +5,7 @@ holds the Sheets permission, or the project's own. The store decides where a cal
 may open, and whether a change needs the owner's card; this module only checks each call's shape again and talks to
 Google. Reads: a sheet's tabs, or one range's values as shown. Changes: cells, each only while it still shows the value
 the card showed and holds no formula, or rows added under a tab's table. A new value never becomes a formula.
+For the dashboard alone, a connection also lists the sheets its account can open, by name, to pick from (ADR-0337).
 """
 import json
 import re
@@ -15,6 +16,9 @@ import urllib.request
 from tools.operations.connections import fixture as fixture_service, gmail
 
 API = 'https://sheets.googleapis.com/v4/spreadsheets'
+DRIVE = 'https://www.googleapis.com/drive/v3/files'
+SPREADSHEET = 'application/vnd.google-apps.spreadsheet'
+FOUND = 25
 # The tester's fake Google Sheets, used only in a fixture installation and only at this exact address.
 FIXTURE_SHEETS_URL = fixture_service.HOST + '/sheets'
 SHEET = re.compile(r'[A-Za-z0-9_-]{20,100}')
@@ -36,6 +40,9 @@ def fixture(): return fixture_service.on('NOCHEH_SHEETS_URL', FIXTURE_SHEETS_URL
 
 
 def api_url(): return FIXTURE_SHEETS_URL + urllib.parse.urlsplit(API).path if fixture() else API
+
+
+def drive_url(): return FIXTURE_SHEETS_URL + urllib.parse.urlsplit(DRIVE).path if fixture() else DRIVE
 
 
 def call(url, token, body=None):
@@ -130,6 +137,38 @@ def check(state, link, project=None, request=call):
     run = requester(gmail.bearer(state, project=project, sheets=True), request)
     title = run('/' + sheet + '?' + urllib.parse.urlencode({'fields': 'properties.title'})).get('properties', {}).get('title')
     return {'sheet': sheet, 'name': (title if isinstance(title, str) and title.strip() else sheet)[:200]}
+
+
+def find(state, words='', project=None, request=call):
+    """Up to 25 sheets a connection's Google account can open whose names hold `words`, last changed first, for the owner to
+    pick from on the dashboard. Drive is asked for Google Sheets alone and only their id, name and last change."""
+    words = words.strip() if isinstance(words, str) else None
+    if words is None or len(words) > 100 or (words and not line(words, 100)): raise ValueError('invalid_sheet_search')
+    token = gmail.bearer(state, project=project, sheets=True, listing=True)
+    terms = "mimeType = '" + SPREADSHEET + "' and trashed = false"
+    if words: terms += " and name contains '" + words.replace('\\', '\\\\').replace("'", "\\'") + "'"
+    query = {'q': terms, 'orderBy': 'modifiedTime desc', 'pageSize': FOUND, 'fields': 'files(id,name,modifiedTime)'}
+    try: found = request(drive_url() + '?' + urllib.parse.urlencode(query), token)
+    except urllib.error.HTTPError as error: raise ValueError(drive_error(error)) from None
+    except OSError: raise ValueError('sheets_unavailable') from None
+    listed = []
+    for item in (found.get('files') or [])[:FOUND]:
+        if not isinstance(item, dict) or not SHEET.fullmatch(str(item.get('id', ''))): continue
+        name = item.get('name') if isinstance(item.get('name'), str) and item['name'].strip() else item['id']
+        changed = item.get('modifiedTime')
+        listed.append({'sheet': item['id'], 'name': name[:200], 'changed_at': changed if isinstance(changed, str) else None})
+    return {'sheets': listed}
+
+
+def drive_error(error):
+    """Drive's answer to a list in a plain code: its API off in the Google project, a lost sign-in, or a missing permission."""
+    body = b''
+    try: body = error.read(65536)
+    except Exception: pass
+    if error.code == 403 and (b'accessNotConfigured' in body or b'SERVICE_DISABLED' in body): return 'drive_api_off'
+    if error.code == 401: return 'sheets_reconnect_needed'
+    if error.code == 403 and b'insufficient' in body.lower(): return 'sheets_list_not_allowed'
+    return 'sheets_unavailable'
 
 
 def cell_values(run, sheet, tab, cells, render):
