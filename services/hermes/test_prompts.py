@@ -21,6 +21,9 @@ class PromptTests(unittest.TestCase):
         self.assertEqual(prompts.reply(mine, True), prompts.DEFAULTS['reply.common'] + ' Answer the owner in Persian.')
         self.assertEqual(prompts.reply(mine, False), prompts.DEFAULTS['reply.common'] + ' ' + prompts.DEFAULTS['reply.group'])
         self.assertIn('[NO_REPLY]', prompts.reply({}, False))
+        # A question addressed to Nocheh in a group always gets an answer, even one that says nothing was found.
+        self.assertIn('Always answer a question or request addressed to you', prompts.DEFAULTS['reply.group'])
+        self.assertLess(prompts.DEFAULTS['reply.group'].index('Always answer'), prompts.DEFAULTS['reply.group'].index('[NO_REPLY]'))
         # A private answer has its own rules, never the owner's or a group's (ADR-0249).
         self.assertEqual(prompts.reply(mine, False, True), prompts.DEFAULTS['reply.common'] + ' ' + prompts.DEFAULTS['reply.private'])
         self.assertEqual(prompts.reply(mine, True, True), prompts.reply(mine, True))
