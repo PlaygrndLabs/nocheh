@@ -460,6 +460,8 @@ test('native memory keeps content derived, reconciles uncertain writes and rebui
   const stores=connectStores(config,passwords),root=await mkdtemp(join(tmpdir(),'nocheh-store-memory-')),key='native:'+Date.now(),group='-'+Date.now();
   const owner:Reader={admin:true,scope:null},remote=new Map<string,any[]>(),calls:{path:string;body:any;method?:string}[]=[];
   let loseReply=true,rejectWrite=false,sequence=0;const ownerApproved='Owner-approved password=visible123',descendants:string[]=[],active=new Map<string,Set<string>>();
+  // Honcho's DELETE only archives a session (still read by peer chat and search); its queue removes it later: removeArchived.
+  const archived=new Set<string>(),removed=new Set<string>(),removeArchived=()=>{for(const session of archived)removed.add(session);archived.clear();};
   const priorities:unknown[]=[];
   const services=fixtureServices(stores,{dataDir:root,detectorVersion:'fixture',policy:()=>({enabled:true,owner_id:'123',group_ids:[group]}),
     runtime:async(_operation,input)=>{
@@ -472,7 +474,8 @@ test('native memory keeps content derived, reconciles uncertain writes and rebui
       if(/\/scopes\/[^/]+\/status$/.test(path))return {backfill_status:{}};
       calls.push({path,body,...(method?{method}:{})});
       const session=/^\/v3\/workspaces\/([^/]+)\/sessions(?:\/([^/?]+))?/.exec(path);
-      if(method==='DELETE'){if(session?.[2])active.get(session[1]!)?.delete(session[2]);return {deleted:true};}
+      if(method==='DELETE'){if(session?.[2]){active.get(session[1]!)?.delete(session[2]);if(!removed.has(session[2]))archived.add(session[2]);}return {deleted:true};}
+      if(path.endsWith('/nocheh/session-state'))return {state:archived.has(body.session_id)?'archived':removed.has(body.session_id)?'gone':'live'};
       if(session&&session[2]==='list')return {items:[...active.get(session[1]!)??[]].map(id=>({id}))};
       if(session&&!session[2]&&body?.id){if(!active.has(session[1]!))active.set(session[1]!,new Set());active.get(session[1]!)!.add(body.id);}
       if(path.endsWith('/nocheh/session-descendants'))return {ids:descendants.splice(0),truncated:false};
@@ -645,16 +648,24 @@ test('native memory keeps content derived, reconciles uncertain writes and rebui
     assert.ok((await stores.derived.query('SELECT content FROM derived_artifacts WHERE id=$1',[rebuiltReceipt.prepared_id])).rows[0].content.toString().includes('Checkmark means reviewed, not done.'));
     assert.equal((await stores.control.query("SELECT count(*)::int AS count FROM workflow_registry WHERE family='honcho' AND job_id=$1",['delete:'+projectionSession])).rows[0].count,1);
     descendants.push('c'.repeat(21));
-    assert.equal(await services.memory.deleteSession(projectionSession,authority),true);
+    assert.equal(await services.memory.deleteSession(projectionSession,authority),false,'Honcho only archived the session; its queue removes it later');
     const deletes=calls.filter(c=>c.method==='DELETE').map(c=>c.path);
     assert.deepEqual(deletes,['/v3/workspaces/'+workspace+'/conclusions/'+'c'.repeat(21),'/v3/workspaces/'+workspace+'/sessions/'+projectionSession],
       'conclusions derived elsewhere are deleted before the replaced session');
+    assert.equal(await services.memory.deleteSession(projectionSession,authority),false,'an archived session is still read by recall, so its deletion is not done');
+    assert.equal((await stores.control.query('SELECT state FROM memory_session_deletions WHERE session_id=$1',[projectionSession])).rows[0].state,'pending');
+    removeArchived();
+    assert.equal(await services.memory.deleteSession(projectionSession,authority),true);
     assert.equal(await services.memory.deleteSession(projectionSession,authority),true);assert.equal(calls.filter(c=>c.method==='DELETE').length,2);
     await insertRemote(late);assert.equal(await services.memory.reconcileReceipt(late),true,'a replaced receipt can still be reconciled');
     const fresh=await actor(source.id);
     const replaced=(await stores.control.query("SELECT session_id FROM memory_session_deletions WHERE workspace=$1 AND state<>'done'",[workspace])).rows;
     assert.ok(replaced.length,'the other rebuilt session still awaits deletion');
     assert.equal((await services.memory.context(fresh)).syncing,true,'a replaced session still in Honcho keeps its context withheld');
+    for(const row of replaced)await services.memory.deleteSession(row.session_id,authority);
+    assert.equal((await services.memory.context(fresh)).syncing,true,'a replaced session Honcho archived but has not removed keeps its context withheld');
+    assert.match(String((await services.memory.recall(fresh,'What does checkmark mean?') as any).note),/being corrected/,'and its recall');
+    removeArchived();
     for(const row of replaced)assert.equal(await services.memory.deleteSession(row.session_id,authority),true);
     assert.equal((await services.memory.context(fresh)).limited_memory,false,'an epoch without an owner change does not hold memory');
     const correctedRecall=await services.memory.recall(fresh,'What does checkmark mean?');
@@ -727,6 +738,7 @@ test('native memory keeps content derived, reconciles uncertain writes and rebui
     assert.ok((await stores.derived.query('SELECT content FROM derived_artifacts WHERE id=$1',[revisedRows[0]!.prepared_id])).rows[0].content.toString().includes(editedText));
     for(const session of earlierSessions) {
       assert.equal((await stores.control.query("SELECT count(*)::int AS count FROM workflow_registry WHERE family='honcho' AND job_id=$1",['delete:'+session])).rows[0].count,1);
+      await services.memory.deleteSession(session,authority);removeArchived();
       assert.equal(await services.memory.deleteSession(session,authority),true);
     }
     assert.deepEqual(await services.memory.queueSource(after),[],'a superseded revision is never written again');

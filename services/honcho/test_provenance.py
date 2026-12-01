@@ -338,6 +338,21 @@ class SessionDescendantTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 await session_descendants(body, load)
 
+    async def test_a_deleted_session_is_gone_only_once_its_row_is(self):
+        from .provenance import SESSION_STATE_SQL, session_state
+        rows = {'a'*64: (True, 1), 'b'*64: (False, 1), 'c'*64: (False, 0)}
+        async def load(session): return rows[session]
+        # Honcho's DELETE archives a session and its queue deletes it later; until then its messages stay readable.
+        self.assertEqual(await session_state({'session_id': 'a'*64}, load), {'state': 'live'})
+        self.assertEqual(await session_state({'session_id': 'b'*64}, load), {'state': 'archived'})
+        self.assertEqual(await session_state({'session_id': 'c'*64}, load), {'state': 'gone'})
+        async def unreached(session): self.fail('invalid request reached the store')
+        for body in [{'session_id': 'short'}, {'session_id': 'a'*64, 'limit': 1}, {}, [], {'session_id': 1}]:
+            with self.assertRaises(ValueError):
+                await session_state(body, unreached)
+        self.assertIn('workspace_name=:workspace AND name=:session', SESSION_STATE_SQL)
+        self.assertNotIn('is_active', SESSION_STATE_SQL.split('WHERE')[1], 'an archived session still counts until its row is gone')
+
     async def test_query_excludes_the_session_itself_and_deleted_conclusions(self):
         self.assertIn('session_name IS DISTINCT FROM :session', DESCENDANTS_SQL)
         self.assertIn('deleted_at IS NULL OR d.deleted_at>=', DESCENDANTS_SQL, 'hidden conclusions are walked through too')

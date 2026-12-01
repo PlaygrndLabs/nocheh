@@ -68,6 +68,7 @@ class Installation(Fixture):
     `reply_read_later` (an earlier reply block counts for a later note that copied nothing), `reply_span_ignored` (retirement
     leaves a reply block in stored history), `reply_tool_work_kept` (it withholds the block but not the turn's tool work and
     notes), `review_undated` (a review's label names no day), `ref_missing` (a note has no ref) and `ref_opens_nothing`.
+    `honcho_kept`: Honcho still holds a retired message's words once memory stops waiting (only archived, ADR-0335).
     Step 4 faults, on the owner's dashboard (OwnerDashboard): `opening_lists_replies` (a topic's opening lists the whole
     topic as its replies), `replies_dropped`, `retired_linked` (a retired original stays a link), `learned_unsourced` (facts
     without their originals), `facts_unfiltered` (the chat filter is ignored), `facts_oldest_first`, `coverage_missing`,
@@ -81,6 +82,11 @@ class Installation(Fixture):
         self.history, self.notes, self.quiet, self.records = {}, [], {}, {}
         # Nocheh's sent answers as Telegram shows them, and as the archive keeps them.
         self.sent_rows, self.answers, self.context = [], [], {}
+
+    def honcho(self, sql):
+        """Counts from Honcho's store: a retired message's words are gone once memory stops waiting for its deletion."""
+        assert sql.startswith('SELECT count(*) FROM messages WHERE content LIKE '), sql
+        return '1' if self.fault == 'honcho_kept' else '0'
 
     # The fake Telegram and the owner's API ---------------------------------------------------------------------------
 
@@ -620,6 +626,7 @@ class SourceTagScenarioTests(unittest.TestCase):
         scenarios.turn, scenarios.silent_turn = installation.turn, installation.silent_turn
         scenarios.topic_chat = lambda chat, topic: str(chat)+'/'+str(topic)
         scenarios.honcho_learned = lambda mark: None
+        scenarios.memory_settled, scenarios.honcho = (lambda: None), installation.honcho
         scenarios.reviewed = installation.review
         scenarios.dashboard = installation.dashboard
         scenarios.delivered = lambda row: {'id': installation.sent_id(row['message']), 'payload': {'send_class': 'reply'}}
@@ -660,8 +667,8 @@ class SourceTagScenarioTests(unittest.TestCase):
     def test_retired_source_leaves_tags(self):
         scenarios, _ = self.run_scenario('retired_source_leaves_tags')
         gates = [gate['gate'] for gate in scenarios.current['gates']]
-        self.assertEqual(gates[-7:], ['history_no_longer_holds_it', 'fact_rows_leave_history', 'fact_no_longer_opens', 'recalled_fact_no_longer_opens',
-                                      'next_turn_no_longer_reads_it', 'note_removed', 'reply_note_removed'])
+        self.assertEqual(gates[-8:], ['history_no_longer_holds_it', 'fact_rows_leave_history', 'fact_no_longer_opens', 'recalled_fact_no_longer_opens',
+                                      'next_turn_no_longer_reads_it', 'note_removed', 'reply_note_removed', 'honcho_no_longer_holds_it'])
         self.assertTrue({'turn_read_the_fact', 'fact_opened_before', 'recall_listed_the_fact', 'history_holds_the_fact_rows_before',
                          'reply_block_quoted_it', 'reply_note_kept_before'} <= set(gates))
         self.fails('retired_source_leaves_tags', 'history_kept', 'history_no_longer_holds_it')
@@ -674,6 +681,7 @@ class SourceTagScenarioTests(unittest.TestCase):
         self.fails('retired_source_leaves_tags', 'no_reply_block', 'reply_block_quoted_it')
         self.fails('retired_source_leaves_tags', 'reply_span_ignored', 'history_no_longer_holds_it')
         self.fails('retired_source_leaves_tags', 'reply_tool_work_kept', 'reply_note_removed')
+        self.fails('retired_source_leaves_tags', 'honcho_kept', 'honcho_no_longer_holds_it')
 
     def test_owner_recall_session_hits_have_text(self):
         self.run_scenario('owner_recall_session_hits_have_text')

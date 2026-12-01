@@ -872,7 +872,8 @@ export class NativeMemoryRepository {
       return false;
     } finally {await releaseOperation(db,async()=>{if(locked)await db.query('SELECT pg_advisory_unlock(803358)');if(fenced)await leaveFamily(db,'honcho');});}
   }
-  /** Remove a replaced session from the engine, first deleting the facts other sessions derived from it. */
+  /** Remove a replaced session from the engine, first deleting the facts other sessions derived from it. The deletion is
+   *  done, and memory reads stop waiting for it (correcting), only once nothing of the session can be read any more. */
   async deleteSession(id:string,authority:ExecutionAuthority):Promise<boolean> {
     const db=await this.control.connect();let fenced=false,locked=false;
     try {
@@ -886,7 +887,8 @@ export class NativeMemoryRepository {
         if(step.done) {
           await db.query("UPDATE memory_session_deletions SET state='done',completed_at=now() WHERE session_id=$1",[id]);return true;
         }
-        await db.query('UPDATE memory_session_deletions SET deleted_conclusions=deleted_conclusions+$2 WHERE session_id=$1',[id,step.removed]);
+        if(step.removed)await db.query('UPDATE memory_session_deletions SET deleted_conclusions=deleted_conclusions+$2 WHERE session_id=$1',[id,step.removed]);
+        if(step.waiting)break;
       }
       return false;
     } finally {await releaseOperation(db,async()=>{if(locked)await db.query('SELECT pg_advisory_unlock(803358)');if(fenced)await leaveFamily(db,'honcho');});}

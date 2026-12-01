@@ -1601,6 +1601,10 @@ class ProductScenarios(Scenarios):
         self.gate('next_turn_no_longer_reads_it', text.endswith(' absent'), answer=text)
         self.gate('note_removed', not self.recalled_notes(json.dumps(self.recalled(OWNER, note)), note))
         self.gate('reply_note_removed', not self.recalled_notes(json.dumps(self.recalled(OWNER, reply_note)), reply_note))
+        # The Honcho session that held it goes too. Honcho's DELETE only archives a session and its peer chat still reads an
+        # archived one, so memory waits until Honcho has removed it (ADR-0335): once memory stops waiting, none of it is left.
+        self.memory_settled()
+        self.gate('honcho_no_longer_holds_it', self.honcho("SELECT count(*) FROM messages WHERE content LIKE '%"+mark+"%'") == '0')
 
     def retire(self, event_id):
         """The owner retires a message, as Messages › Hide does."""
