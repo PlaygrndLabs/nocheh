@@ -1,6 +1,7 @@
 import {settings} from '../config.js';
 import {hermesAdapter} from '../hermes-adapter.js';
 import {telegramAdapter} from '../frontdoor/telegram.js';
+import {whatsappAdapter} from '../frontdoor/whatsapp.js';
 import {frontDoors} from '../frontdoor/doors.js';
 import {memoryEngine} from '../memory/engines.js';
 import {combinedAdapter,runtimeCall} from '../runtime.js';
@@ -23,11 +24,11 @@ import {launchKey} from '../telegram-launch.js';
 import {schemaReady} from './dev-schema.js';
 
 // Turns and service calls that run a built-in instruction text carry the owner's replacements. Telegram calls go to
-// Nocheh's own bot (ADR-0235), the other helper services to the Hermes service.
+// Nocheh's own bot (ADR-0235), a WhatsApp turn's to its WhatsApp door, the other helper services to the Hermes service.
 // The members' app checks Telegram's launch data with the public bot id and Telegram's key; a fixture key set where it
 // may not be honoured stops the app here, before anything starts (ADR-0265 D2).
 const memberBot=process.env.TELEGRAM_BOT_ID??'',memberKey=launchKey(process.env,memberBot);
-const config=settings(),pools=runtimeStoreGroups(),adapter=combinedAdapter(frontDoors({telegram:telegramAdapter({url:config.telegramUrl,token:config.token})}),hermesAdapter({url:config.hermesUrl,token:config.agentKey})),call=withPrompts(runtimeCall(adapter),pools.api.control);
+const config=settings(),pools=runtimeStoreGroups(),adapter=combinedAdapter(frontDoors({telegram:telegramAdapter({url:config.telegramUrl,token:config.token}),whatsapp:whatsappAdapter({url:config.whatsappUrl,token:config.token})}),hermesAdapter({url:config.hermesUrl,token:config.agentKey})),call=withPrompts(runtimeCall(adapter),pools.api.control);
 // Chats are served as the chat directory holds them (ADR-0252): the owner adds Nocheh to a group or turns it on (ADR-0253).
 const options={dataDir:config.dataDir,detectorVersion:config.detectorVersion,serviceToken:config.token,
   policy:servedPolicy(()=>config.assistant),runtime:call,agent:agentWithPrompts(agent(config),pools.api.control,()=>ownerPublicName(pools.api.control,config.assistant.owner_id)),memoryEngine:memoryEngine(config)};

@@ -1,7 +1,7 @@
 import {canonical,digest} from '../archive.js';
-import {conversationScope,ownerChat,telegramAccount} from '../assistant-policy.js';
+import {conversationScope,isOwnerIn,ownerChat,telegramAccount} from '../assistant-policy.js';
 import {memberAssistant} from '../spaces.js';
-import {chatShortId,chats,isChatMessage,type ChatApp,type ChatDirectory} from '../chats.js';
+import {chatShortId,chats,isChatApp,isChatMessage,type ChatApp,type ChatDirectory} from '../chats.js';
 import {telegramLink,telegramUsername} from '../chats-telegram.js';
 import {fillLine,labelName,nameKey,quotedName} from '../chat-labels.js';
 import {allowedAccounts} from '../destinations.js';
@@ -70,7 +70,7 @@ const reasons:Record<string,ApprovalText>={notion_not_connected:'reason_sign_in'
   tool_sandbox_missing:'reason_sandbox',
   remote_unauthorized:'reason_refused',remote_response_rejected:'reason_refused',
   destination_not_served:'reason_not_served',action_context_changed:'reason_changed',action_delivery_denied:'reason_changed',
-  member_changed:'reason_member_changed'};
+  member_changed:'reason_member_changed',destination_app_unavailable:'reason_app_unavailable'};
 /** A fixed code's reason in the owner's words; an unknown code shows no text of its own. */
 const why=(line:Record<ApprovalText,string>,code:string|null|undefined)=>line[code&&Object.hasOwn(reasons,code)?reasons[code]!:'reason_other'];
 /** An approval that fails because what the operation used changed since it was asked. */
@@ -173,6 +173,17 @@ export class ActionCommandRepository {
     const chat=telegramChat(String(original.scope));if(!chat)return null;
     const space=/^[1-9][0-9]{0,15}$/.test(topic)?telegramChat(String(original.scope),topic)??chat:chat,here=telegramAddress(chat)?.chat_id===String(original.scope);
     return {chat,space,...(here&&/^[1-9][0-9]{0,15}$/.test(id)?{message:id}:{}),...(/^[1-9][0-9]{0,15}$/.test(from)?{from}:{})};
+  }
+  /** A request asked in a chat app other than Telegram (a WhatsApp chat): whether the owner asked it. Cards and their
+   *  buttons stay Telegram's (ADR-0331 point 7), so such a request's card is in the owner's private Telegram chat, never
+   *  in the chat that asked, and the agent there must not say the buttons are in that chat. Null for anything else. */
+  private async askedElsewhere(source:any):Promise<{owner:boolean}|null> {
+    if(source?.store!=='archive')return null;
+    const original=await this.access.archive.verify(source);
+    if(original.origin!=='live'||original.channel==='telegram'||!isChatApp(original.channel)||!isChatMessage(original))return null;
+    const row=(await this.access.stores.archive.query('SELECT payload FROM events WHERE id=$1',[source.id])).rows[0];
+    let from='';try{const payload=JSON.parse(row.payload.toString()),message=payload.message??payload.edited_message;from=String(message?.from?.id??'');}catch{}
+    return {owner:isOwnerIn(this.access.policy(),original.channel,from)};
   }
   /** The owner's card templates and texts from Settings › Instructions, or the defaults. */
   private async texts() {
@@ -468,7 +479,7 @@ export class ActionCommandRepository {
         text:card.text,links:card.links,buttons:choices.map(([label,choice])=>[card.line[label].slice(0,40),'n'+choice+result.id.slice(0,40)+card.fingerprint.slice(0,16)])});
       if(sent?.state!=='done')return result;
       // Only an operation answers later in the chat that asked, at most three times per asking message (ADR-0212); a message is simply sent.
-      const follows=kind==='controlled'&&!!asked&&await followUpLeft(control,row.event_id);
+      const follows=kind==='controlled'&&!!asked&&await followUpLeft(control,row.event_id),elsewhere=asked?null:await this.askedElsewhere(row.source_reference);
       return {...result,message:here?
         'A card with Approve and Reject buttons for this exact request was posted here as the reply to it. It names where the message goes and shows it exactly, so it is the whole answer: do not repeat or announce it; return [NO_REPLY] unless something else needs an answer.':
         place.reviewer?
@@ -480,6 +491,10 @@ export class ActionCommandRepository {
         asked&&asked.chat!==owner?follows?
         'The owner was asked privately, with Approve and Reject buttons, to approve this exact request. In this chat say only, briefly, that you asked the owner and that the answer will follow here; do not show the draft or details.':
         'The owner was asked privately, with Approve and Reject buttons, to approve this exact request. In this chat say only, briefly, that you asked the owner; do not show the draft or details.':
+        // Asked in another app's chat: the card went to the owner's private Telegram chat, not to the chat that asked.
+        elsewhere?elsewhere.owner?
+        'The person who asked is the owner, so the decision is theirs: Approve and Reject buttons for this exact request were sent to them in their private Telegram chat with you, not in this chat. Answer them as "you", briefly: their card is waiting in Telegram. Do not show the draft or details.':
+        'The owner was asked privately, in their Telegram chat, with Approve and Reject buttons, to approve this exact request. In this chat say only, briefly, that you asked the owner; do not show the draft or details.':
         // A job's run or a scheduled task runs on without a chat to wait in.
         row.source_reference?.store==='control'?
         'The owner was sent Approve and Reject buttons for this exact request in their private chat. It runs only if they approve, maybe after you finish. Do not wait for it. Say in your answer what you asked for.':
@@ -542,6 +557,9 @@ export class ActionCommandRepository {
   private async jobPlace(row:any):Promise<{space:string;here:string|null}> {
     const owner=ownerChat(this.access.policy())!;
     if(row.approver==='owner'){const asked=row.requester?null:await this.asked(row.source_reference);return {space:owner,here:asked&&asked.chat===owner?asked.message??null:null};}
+    // A chat in an app with no cards yet (a WhatsApp group, ADR-0331 point 7) cannot hold one: the owner, who may always
+    // decide, gets it in their private chat instead of it being lost.
+    if(!telegramAddress(String(row.space_id)))return {space:owner,here:null};
     const space=String(row.space_id),asked=await this.asked(row.source_reference);
     return {space,here:asked&&asked.space===space?asked.message??null:null};
   }
@@ -568,6 +586,11 @@ export class ActionCommandRepository {
       // A Remove that withdrew the job while its card was being posted settled a card that did not exist yet.
       if((await this.jobs.card(result.id)).state!=='proposed')await this.settle('background',result.id);
       const asked=card.row.approver==='owner'&&!card.row.requester?await this.asked(card.row.source_reference):null;
+      // Asked in another app's chat: the card is in the owner's private Telegram chat, whoever approves it.
+      const elsewhere=place.space===ownerChat(this.access.policy())&&!await this.asked(card.row.source_reference)?await this.askedElsewhere(card.row.source_reference):null;
+      if(elsewhere)return {...result,message:elsewhere.owner?
+        'The person who asked is the owner, so the decision is theirs: a card with Approve and Reject buttons for this job was sent to them in their private Telegram chat with you, not in this chat. Answer them as "you", briefly: their card is waiting in Telegram. Do not show the plan, the machine or details.':
+        'The owner was asked privately, in their Telegram chat, with Approve and Reject buttons, to approve this job. Say so briefly with the estimate; nothing runs until the owner approves.'};
       return {...result,message:card.row.approver==='owner'&&card.row.requester?
         'The owner was asked privately, with Approve and Reject buttons, to approve this job, because its cost is over what a member may start or cannot be measured. Say so briefly with the estimate; nothing runs until the owner approves.':
         // The owner asking in a group is told where their card is, as for an operation they asked for there.

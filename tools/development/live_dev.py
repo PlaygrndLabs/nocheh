@@ -22,7 +22,7 @@ def dev_images(project):
     return project + '-dev'
 SERVICES = ('nocheh-db', 'nocheh-app', 'nocheh-dashboard', 'nocheh-executor', 'nocheh-machines',
             'nocheh-security', 'hermes-agent-sb', 'inngest-redis', 'inngest-server',
-            'nocheh-reader', 'hermes', 'nocheh-telegram', 'honcho-postgres', 'honcho-redis',
+            'nocheh-reader', 'hermes', 'nocheh-telegram', 'nocheh-whatsapp', 'honcho-postgres', 'honcho-redis',
             'honcho-provider-gateway', 'honcho-api', 'honcho-deriver')
 PORTS = (8780, 8783, 8785)
 FIXTURE_PROJECT = re.compile(r'nocheh-installation-[0-9a-f]{12}')
@@ -279,6 +279,9 @@ def assert_compose_mounts(cmd, env):
             or mount('nocheh-telegram', '/telegram-state') != str(Path(env['NOCHEH_STATE_DIR']) / 'telegram')
             or hermes['environment'].get('HOME') != '/workspace/data/local/hermes'):
         raise ValueError('Telegram or its writable home is not configured in development')
+    # The WhatsApp door's session keys stay in the operating state, so a development restart keeps the link.
+    if mount('nocheh-whatsapp', '/whatsapp-state') != str(Path(env['NOCHEH_STATE_DIR']) / 'whatsapp'):
+        raise ValueError('The WhatsApp state mount does not match the approved path')
 
 
 def release_idle_fixture_networks(env):

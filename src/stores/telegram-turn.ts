@@ -18,7 +18,7 @@ export const terminalTurnStates=new Set(['done','ambiguous','suppressed','cancel
 export const turnResultCodes=new Set(['model_unavailable','assistant_runtime_unavailable','runtime_restart_during_dispatch','unsupported_message',
   'delivery_unconfirmed','dispatch_interrupted','space_policy_changed','guard_context_changed','runtime_execution_interrupted','intentional_silence','telegram_rejected','not_addressed','provider_not_configured',
   'unexpected_profile_tool','required_guard_unavailable','profile_scope_denied','invalid_process_scope_binding','unsupported_memory_compaction_revision',
-  'data_tools_unavailable']);
+  'data_tools_unavailable','front_door_unavailable']);
 export type TurnInput={binding:GuardBinding;principal:Reader;body:Record<string,unknown>};
 
 /** Keep routing identifiers independent of editable guarded representations. */

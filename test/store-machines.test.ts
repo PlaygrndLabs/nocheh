@@ -266,7 +266,7 @@ test('only the owner\'s own request in their private chat or an active project\'
     approvals.length=0;
     const groupOffer=await s.actionCommands.offer('background',grouped);
     assert.deepEqual([approvals[0].chat_id,approvals[0].reply_to],['123',undefined]);
-    assert.match(approvals[0].text,/^🗂 Background job: [^\n]+\n💬 Asked in (“[^”\n]+”|a Telegram group)/,'the card in the private chat says which group asked (ADR-0250)');
+    assert.match(approvals[0].text,/^🗂 Background job: [^\n]+\n💬 Asked in (“[^”\n]+”|a group)/,'the card in the private chat says which group asked (ADR-0250)');
     assert.match(String(groupOffer.message),/was sent to them in their private chat with you\. In this chat answer them as "you"[^]*the report goes there too/);
     assert.equal((await job(grouped.id)).space_id,project,'it was asked in the group');
 

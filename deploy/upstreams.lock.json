@@ -14,6 +14,10 @@
     "version": "1.51.0",
     "image": "inngest/inngest:v1.51.0@sha256:fcf9305f2e7ffbcfaba54e6a25104ca4860b91d24d3713563350769a2d4c625a"
   },
+  "whatsapp": {
+    "baileys": "7.0.0-rc14",
+    "note": "@whiskeysockets/baileys, pinned exactly in package.json and package-lock.json; the linked-device protocol of nocheh-whatsapp"
+  },
   "workflow_redis": {
     "version": "8.10.3",
     "image": "redis:8.10.3-trixie@sha256:1f88291b4c57bdf249f02eb085a8669889b2d2954e91d4de5118a5da6b78dd53"

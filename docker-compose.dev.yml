@@ -128,6 +128,17 @@ services:
       - dev_dist:/app/dist:ro
       - dev_web_dist:/app/dashboard/dist:ro
       - ${NOCHEH_DEV_SOURCE_ROOT:-.}/tools/development:/app/tools/development:ro
+
+  nocheh-whatsapp:
+    # The security image is the runtime image; the door runs the watched build. A restart keeps the link: its keys
+    # stay in the state folder.
+    image: ${NOCHEH_DEV_PROJECT:?}:security
+    build: !reset null
+    restart: unless-stopped
+    command: [node, tools/development/dev-node-run.mjs, dist/src/whatsapp/main.js]
+    volumes:
+      - dev_dist:/app/dist:ro
+      - ${NOCHEH_DEV_SOURCE_ROOT:-.}/tools/development:/app/tools/development:ro
   nocheh-tunnel:
     restart: unless-stopped
 

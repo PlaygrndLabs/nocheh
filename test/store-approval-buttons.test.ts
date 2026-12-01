@@ -74,7 +74,7 @@ test('allowed members post freely in their own group; everything else waits for 
     // The person who asked, allowed in both groups, reviews it under their request in their own group and topic.
     const reviewCard=last('card');
     // A group with no name is told apart by its short id, the one the dashboard's chat list shows (ADR-0254).
-    assert.deepEqual([reviewCard.chat_id,reviewCard.topic,reviewCard.text,reviewCard.links],[group,17,'📨 Send to a Telegram group (…'+chatShortId(other)+') › a topic\n\nFor the other group',[]],
+    assert.deepEqual([reviewCard.chat_id,reviewCard.topic,reviewCard.text,reviewCard.links],[group,17,'📨 Send to a group (…'+chatShortId(other)+') › a topic\n\nFor the other group',[]],
       'no "Asked in" line on a card in the chat where it was asked');
     // The card is the answer: it replies to the request, and Nocheh adds nothing of its own.
     assert.equal(reviewCard.reply_to,String((await stores.archive.query('SELECT payload FROM events WHERE id=$1',[topic.id])).rows[0].payload.toString().match(/"message_id":(\d+)/)[1]));
@@ -125,7 +125,7 @@ test('allowed members post freely in their own group; everything else waits for 
     const card=last('card');
     assert.deepEqual([card.chat_id,card.topic,card.id],['123',undefined,elsewhere.id]);
     // The card quotes who asked and their words, since it is not the reply to them (ADR-0294).
-    assert.equal(card.text,'📨 Send to your private chat\n💬 Asked in a Telegram group\n🗣 ⁨“Member”⁩ said: ⁨“Please prepare a message”⁩\n\nExact private message');
+    assert.equal(card.text,'📨 Send to your private chat\n💬 Asked in a group\n🗣 ⁨“Member”⁩ said: ⁨“Please prepare a message”⁩\n\nExact private message');
     assert.deepEqual(card.buttons,[['✅ Approve','na'+elsewhere.id.slice(0,40)+elsewhere.fingerprint.slice(0,16)],['❌ Reject','nd'+elsewhere.id.slice(0,40)+elsewhere.fingerprint.slice(0,16)]]);
     assert.ok(card.buttons.every((pair:string[])=>Buffer.byteLength(pair[1]!)<=64));
     assert.match(elsewhere.message,/say only, briefly, that you asked the owner; do not show the draft/);
@@ -215,7 +215,7 @@ test('allowed members post freely in their own group; everything else waits for 
     const note='\n\n👥 “Where asked” covers you and every member who can talk in that chat or topic, not only the person who asked.';
     // A web read's rule also says what it lets Nocheh open without asking (ADR-0263).
     const site='\n\n🔓 “Always allow this site” lets Nocheh open any page there without asking, including addresses that carry short pieces of your data.';
-    assert.equal(last('card').chat_id,'123');assert.equal(last('card').text,'⚙️ Run a command\n💬 Asked in a Telegram group › General\n🗣 ⁨“Member”⁩ said: ⁨“Please prepare a message”⁩\n\nprintf ok'+note);
+    assert.equal(last('card').chat_id,'123');assert.equal(last('card').text,'⚙️ Run a command\n💬 Asked in a group › General\n🗣 ⁨“Member”⁩ said: ⁨“Please prepare a message”⁩\n\nprintf ok'+note);
     assert.deepEqual(last('card').links,[{type:'bold',offset:3,length:13},{type:'pre',offset:last('card').text.indexOf('printf ok'),length:9}],'the name is bold, the command is code');assert.match(tool.message,/asked the owner/);
     assert.match(tool.message,/the answer will follow here/,'an operation answers later in the chat that asked');
     // A member's web page read runs under the group's tools permission, with no card (step 3).
@@ -228,10 +228,10 @@ test('allowed members post freely in their own group; everything else waits for 
     finally{ownerTools();}
     // A web address is all a page read sends, so it shows open under the summary, which says it is the AI's (ADR-0250).
     const opened=last('card');
-    assert.equal(opened.text,'⚙️ Open a web page · example.test\n📝 AI says: Read the made-up page.\n💬 Asked in a Telegram group › General\n🗣 You said: ⁨“Please prepare a message”⁩\n\nhttps://example.test/made-up'+site+note);
+    assert.equal(opened.text,'⚙️ Open a web page · example.test\n📝 AI says: Read the made-up page.\n💬 Asked in a group › General\n🗣 You said: ⁨“Please prepare a message”⁩\n\nhttps://example.test/made-up'+site+note);
     assert.deepEqual(opened.links,[{type:'bold',offset:3,length:30}]);
     await s.actionCommands.offer('controlled',await s.controlledActions.propose(await actor(plain.id,group),{kind:'shell',arguments:{command:'printf said'},summary:'Print a word.'}));
-    assert.equal(last('card').text,'⚙️ Run a command\n📝 AI says: Print a word.\n💬 Asked in a Telegram group › General\n🗣 ⁨“Member”⁩ said: ⁨“Please prepare a message”⁩\n\nprintf said'+note);
+    assert.equal(last('card').text,'⚙️ Run a command\n📝 AI says: Print a word.\n💬 Asked in a group › General\n🗣 ⁨“Member”⁩ said: ⁨“Please prepare a message”⁩\n\nprintf said'+note);
     // When the owner asks in the group, the reply tells them their card is in their private chat.
     const own=await s.actionCommands.offer('controlled',await s.controlledActions.propose(await actor(ownerTurn.id,group),{kind:'shell',arguments:{command:'printf mine'}}));
     assert.equal(last('card').chat_id,'123');assert.match(own.message,/The person who asked is the owner, so the decision is theirs:.*answer them as "you", briefly: their card is waiting in their private chat, and the answer will follow here\. Do not say it waits for the owner or anyone else/);
@@ -284,11 +284,11 @@ test('allowed members post freely in their own group; everything else waits for 
     await stores.control.query(`UPDATE owner_prompts SET texts=$1::jsonb WHERE singleton`,[JSON.stringify({
       'telegram.approval_card':'To {destination} (from {origin}):\n{text}','telegram.approval_texts':'approve: Yes, send\nsent: Sent!'})]);
     const styled=await s.actionCommands.offer('telegram',await s.telegramActions.request(await actor((await message('styled')).id,group),{destination:'123',text:'Styled'}));
-    assert.equal(last('card').text,'To your private chat (from a Telegram group):\nStyled');
+    assert.equal(last('card').text,'To your private chat (from a group):\nStyled');
     assert.deepEqual(last('card').buttons.map((pair:string[])=>pair[0]),['Yes, send','❌ Reject']);
     assert.equal(await s.actionCommands.callback(await press('styled-yes','na'+styled.id.slice(0,40)+styled.fingerprint.slice(0,16))),true);
     await storageWorkflowOperations(s,async()=>({})).actions!(styled.id,await epoch('actions'));
-    assert.equal(last('settle').text,'To your private chat (from a Telegram group):\nStyled\n\nSent!');
+    assert.equal(last('settle').text,'To your private chat (from a group):\nStyled\n\nSent!');
     // Without a reachable runtime the request still waits for the Inbox.
     const sent=cards.length,quiet=fixtureServices(stores,{dataDir:root,detectorVersion:'fixture',serviceToken:digest(key),policy,
       runtime:async(operation)=>{if(operation==='guard.detect')return {literals:[]};throw Error('runtime unavailable');},memoryEngine:honchoEngine(async()=>{throw Error('no memory provider');})});
@@ -368,7 +368,7 @@ test('allowed members post freely in their own group; everything else waits for 
     const fromSchedule=await s.actionCommands.offer('controlled',await s.controlledActions.propose(scheduled,{kind:'shell',arguments:{command:'printf made-up-schedule'}}));
     assert.equal(fromSchedule.state,'proposed');assert.deepEqual([last('card').id,last('card').chat_id],[fromSchedule.id,'123']);
     // Its rule would cover the chat it runs for, so the card names that chat.
-    assert.match(last('card').text,/^⚙️ Run a command\n💬 Asked in a scheduled task in a Telegram group › General\n\n\S/);assert.ok(last('card').text.endsWith(note));
+    assert.match(last('card').text,/^⚙️ Run a command\n💬 Asked in a scheduled task in a group › General\n\n\S/);assert.ok(last('card').text.endsWith(note));
     assert.match(fromSchedule.message,/Do not wait for it/);
     // A waiting card whose guarded copy changes before it is approved did not run, and says why.
     const outdated=await s.actionCommands.offer('controlled',await s.controlledActions.propose(await actor((await message('made-up-outdated')).id,group),{kind:'shell',arguments:{command:'printf outdated'}}));

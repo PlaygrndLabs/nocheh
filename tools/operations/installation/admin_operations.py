@@ -57,7 +57,7 @@ def run(state,action,job,options=None):
     elif action=='restart':
         from tools.operations.installation.operations import compose,environment as compose_env
         # Compose honors service stop grace periods and waits for readiness.
-        services=['nocheh-app','nocheh-security','hermes','nocheh-telegram']
+        services=['nocheh-app','nocheh-security','hermes','nocheh-telegram','nocheh-whatsapp']
         subprocess.run(compose(state)+['restart',*services],env=compose_env(state),check=True,capture_output=True)
         subprocess.run(compose(state)+['up','-d','--no-build','--wait','--wait-timeout','180',*services],env=compose_env(state),check=True,capture_output=True)
         return {'status':'restarted'}

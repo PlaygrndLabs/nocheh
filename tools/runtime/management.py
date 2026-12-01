@@ -250,6 +250,13 @@ def dispatch(body):
         # "Find my Telegram ID": who wrote to the bot privately while Telegram is off.
         from tools.operations.archive.telegram_directory import discover
         return discover(state)
+    if operation.startswith('whatsapp.'):
+        # Settings › WhatsApp › Linked phone, asked of the door itself; never a session key.
+        from tools.operations.archive import whatsapp_link
+        request = body.get('request') or {}
+        if operation == 'whatsapp.link_status': return whatsapp_link.status(state)
+        if operation == 'whatsapp.pair': return whatsapp_link.pair(state, request.get('phone'))
+        if operation == 'whatsapp.unlink': return whatsapp_link.unlink(state)
     if operation.startswith('import.'):
         from tools.operations.archive.import_job import inspect
         import re

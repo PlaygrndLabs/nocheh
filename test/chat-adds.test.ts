@@ -46,7 +46,7 @@ test('a group on a notice is its title quoted, with its short id; the texts are 
   assert.equal(groupName(words,chat,'Bakery'),`\u2068“Bakery”\u2069 (…${chatShortId(chat)})`);
   assert.equal(groupName(words,chat,'Fake” (…0000) and “Other'),`\u2068“Fake' [...0000] and 'Other”\u2069 (…${chatShortId(chat)})`,
     'a name cannot close the quotes code adds, nor draw a short id');
-  assert.equal(groupName(words,chat,null),`a Telegram group (…${chatShortId(chat)})`);
+  assert.equal(groupName(words,chat,null),`a group (…${chatShortId(chat)})`);
   assert.equal(groupName({name_id:'{name} [{id}]',unnamed_group:'a group'},chat,'\u200b'),`a group [${chatShortId(chat)}]`);
   assert.ok((promptKeys as readonly string[]).includes('telegram.chat_adds'));
   assert.equal(promptProblem('telegram.chat_adds',chatAddTexts),null);

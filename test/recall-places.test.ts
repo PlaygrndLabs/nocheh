@@ -15,7 +15,7 @@ test('a recalled hit names its chat in words, and only the owner\'s own chat get
   assert.equal(recallPlace({space:'-1005',owner:false,answer:false},names),'“Synthetic Forum”');
   assert.equal(recallPlace({space:'-1005/topic/9',owner:false,answer:false},names),'“Synthetic Forum” › Trip plans');
   assert.equal(recallPlace({space:'-1005/topic/3',owner:false,answer:false},names),'“Synthetic Forum” › a topic');
-  assert.equal(recallPlace({space:'-1006',owner:false,answer:false},names),'A Telegram group','a group Nocheh cannot name is still a group');
+  assert.equal(recallPlace({space:'-1006',owner:false,answer:false},names),'A group','a group Nocheh cannot name is still a group');
   // A private answer's profile names the owner's private chat, but its notes come from groups: never the owner's label.
   assert.equal(recallPlace({space:'123',owner:false,answer:true,answer_group:'“Synthetic Forum” › Trip plans'},names),
     'Private answer asked in “Synthetic Forum” › Trip plans','the same wording as the answer\'s first line');
@@ -60,7 +60,7 @@ test('recall results are labelled from saved names, and a failed lookup only lea
 
   const broken={query:async()=>{throw Error('synthetic database outage');}} as any;
   const failed=await withRecallPlaces({control:broken,archive:broken},{hits:[{profile:'b',space:'-1005/topic/9',owner:false,answer:false,text:'two'}]}) as any;
-  assert.deepEqual(failed.hits,[{profile:'b',place:'A Telegram group › a topic',text:'two'}]);
+  assert.deepEqual(failed.hits,[{profile:'b',place:'A group › a topic',text:'two'}]);
   assert.deepEqual(await withRecallPlaces(stores,{error:'x'}),{error:'x'},'anything but hits passes through');
   // A note's source and a row's writer, put in words before the places are named, stay as they are (ADR-0257).
   const labelled=await withRecallPlaces(stores,{hits:[{profile:'a',space:'123',owner:true,answer:false,kind:'native_note',text:'one',source:{from:'turn',label:'Nocheh\'s note'}},
@@ -76,7 +76,7 @@ test('a recalled hit is named by its chat row, never by how its id looks: digest
   assert.equal(recallPlace({space:NG1,owner:false,answer:false},names),'“NG one”','a digest group');
   assert.equal(recallPlace({space:NG1_TOPIC,owner:false,answer:false},names),'“NG one” › Trips','a digest group\'s topic');
   assert.equal(recallPlace({space:NG2,owner:false,answer:false},names),'“NG two”','a group Telegram upgraded');
-  assert.equal(recallPlace({space:UNSERVED,owner:false,answer:false},none),'A Telegram group','a group not served is still a group');
+  assert.equal(recallPlace({space:UNSERVED,owner:false,answer:false},none),'A group','a group not served is still a group');
   assert.equal(recallPlace({space:OWNER,owner:true,answer:false},names),'Your private chat');
   // A Telegram id is no Nocheh chat id, and an id with no row, however it looks, names no group (fail closed).
   for(const space of [NG1_TG,NG2_TG,NG2_OLD_TG,'-1009999999999','-1009999999999/topic/2',BOB_CHAT,OWNER,'0'.repeat(64)])

@@ -15,7 +15,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
-HOLDERS = {'SERVICE_TOKEN': {'nocheh-app', 'nocheh-security', 'nocheh-telegram'},
+HOLDERS = {'SERVICE_TOKEN': {'nocheh-app', 'nocheh-security', 'nocheh-telegram', 'nocheh-whatsapp'},
            'AGENT_KEY': {'nocheh-app', 'nocheh-security', 'hermes', 'hermes-agent-sb'},
            'NOCHEH_HERMES_SESSION_TOKEN': {'hermes'}}
 KEY = 'holder-test-agent-key-not-a-real-credential'

@@ -12,7 +12,7 @@ from tools.operations.installation.services import containers,describe,host_stat
 
 # Keys Nocheh generates for its own services. Provider keys are listed under Settings › Models.
 INTERNAL_KEYS = (
-    ('SERVICE_TOKEN', 'Nocheh services', 'Lets Nocheh’s own services and the dashboard call each other; never given to the agent'),
+    ('SERVICE_TOKEN', 'Nocheh services', 'Lets Nocheh’s own services, its Telegram and WhatsApp doors and the dashboard call each other; never given to the agent'),
     ('AGENT_KEY', 'Agent (Hermes)', 'Lets Nocheh and the agent call each other; reaches only the agent’s own routes'),
     ('NOCHEH_HERMES_SESSION_TOKEN', 'Hermes dashboard', 'Lets the dashboard open Hermes’s own pages'),
     ('INNGEST_EVENT_KEY', 'Background work (Inngest)', 'Sends new background work to Inngest'),
@@ -72,7 +72,26 @@ def status(state):
             result['telegram_incident']={'at':data.get('recorded_at'),
                 'error_code':code if code in ('telegram_network_error','telegram_polling_conflict','telegram_adapter_failed','invalid_token','missing_credentials') else 'telegram_adapter_failed'}
     except (OSError,ValueError,TypeError):pass
+    result['whatsapp_enabled']=config.get('WHATSAPP_ENABLED')=='true'
+    result['whatsapp_incident']=whatsapp_incident(state)
     return result
+
+
+# The fatal errors nocheh-whatsapp records before it exits (src/whatsapp/main.ts); any other code reads as the generic one.
+WHATSAPP_INCIDENTS=('whatsapp_adapter_failed',)
+
+
+def whatsapp_incident(state):
+    """The WhatsApp door's last fatal incident, kept after its replacement is healthy, as Telegram's is: when and a
+    fixed code, never the door's own words."""
+    try:
+        data=json.loads((Path(state)/'whatsapp/whatsapp-incident.json').read_text())
+        if not isinstance(data,dict) or data.get('state')!='failed':return None
+        at=data.get('recorded_at')
+        if not isinstance(at,str) or len(at)>40:return None
+        code=data.get('error_code')
+        return {'at':at,'error_code':code if code in WHATSAPP_INCIDENTS else 'whatsapp_adapter_failed'}
+    except (OSError,ValueError,TypeError):return None
 
 
 def github_flags(state):

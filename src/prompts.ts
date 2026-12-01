@@ -139,7 +139,7 @@ export const approvalTexts=[
   'sheet_outside_note: 🔎 No rule is offered: something you did not type yourself, such as a forward, a file or a web page, reached this conversation before it.',
   'outside_note: 🔎 “Do what I ask” asks first here: something you did not type yourself, such as a forward, a file, a voice note, a quoted reply, a web page or a search, reached this conversation.',
   'stop: 🛑 Stop','stopping_job: 🛑 Stopping the job. Nothing more runs.','job_ended: This job has already ended.',
-  'only_stop: Only the person who asked or the owner can stop this job.','private_chat: your private chat','unnamed_group: a Telegram group',
+  'only_stop: Only the person who asked or the owner can stop this job.','private_chat: your private chat','unnamed_group: a group',
   'topic: › {topic}','unnamed_topic: a topic','general_topic: General',
   'group_chat: group {name}','topic_name: topic {name}','person_chat: private chat with {name} (a member in {group})',
   'person_chat_more: private chat with {name} (a member in {group} and {count} more)','person_chat_other: private chat with {name}',
@@ -148,6 +148,7 @@ export const approvalTexts=[
   'not_sent: 🚫 Approved, but not sent: {reason}','reason_not_served: Nocheh does not serve that chat now.',
   'reason_settings_changed: your settings changed while it ran. It runs again at its next time.',
   'reason_member_changed: the member who asked can no longer do this there: they were paused or removed, or a switch for them was turned off.',
+  'reason_app_unavailable: Nocheh cannot send to that chat\'s app yet.',
   'schedule_not_sent: ⚠\ufe0f A scheduled task in {chat} finished, but its result was not sent: {reason}',
   'schedule_not_run: ⚠\ufe0f A scheduled task in {chat} did not run: {reason} It runs again once you select that group on the dashboard Chats page.',
   'schedule_failed: ⚠\ufe0f The scheduled task {title} in {chat} stopped before it finished, so it sent nothing. Its runs are on the dashboard Schedules page.',
@@ -199,7 +200,7 @@ export type ApprovalText='approve'|'reject'|'allow_once'|'allow_here'|'allow_alw
   'from_job'|'from_schedule'|'from_schedule_in'|'asked_you'|'asked_member'|'unnamed_member'|'list'|'list_part'|'list_note'|'list_long'|'list_inbox'|'list_done'|'list_some'|'list_partly'|'list_partly_rejected'|'only_owner'|'only_requester'|'changed'|'decided'|'stop'|'stopping_job'|'job_ended'|'only_stop'|
   'task_add'|'task_move'|'task_move_family'|'task_change'|'task_comment'|'task_no_chats'|'task_later'|'task_private_move'|'task_private_family'|'task_private_parts'|'task_done'|'task_rejected'|'task_changed'|
   'group_chat'|'topic_name'|'person_chat'|'person_chat_more'|'person_chat_other'|'unnamed_person'|'unknown_chat'|'not_served'|'name_project'|'name_id'|
-  'not_sent'|'reason_not_served'|'reason_settings_changed'|'reason_member_changed'|'schedule_not_sent'|'schedule_not_run'|'schedule_failed'|'job_report_not_sent';
+  'not_sent'|'reason_not_served'|'reason_settings_changed'|'reason_member_changed'|'reason_app_unavailable'|'schedule_not_sent'|'schedule_not_run'|'schedule_failed'|'job_report_not_sent';
 /** The labeled lines, with any line the owner removed or left empty taken from the default, and so is a stored line
  * that lacks a value Nocheh fills in (labeledPlaceholders). */
 export function approvalLines(text:string|undefined):Record<ApprovalText,string> {
@@ -420,20 +421,22 @@ export const backgroundMemberTexts=['member: • {name} in {group}: {spent}','mo
   'paused: ⏸ Member jobs are paused until you resume them. Approved ones wait to start; running ones finish.',
   'resumed: ▶\ufe0f Member jobs resumed. Approved ones start shortly.','only_owner: Only the owner can do this.'].join('\n');
 /** The owner's lines when someone adds Nocheh to a group (ADR-0253), one "name: text" line each: the note when Nocheh
- *  left a group a person the owner allowed somewhere (left_member) or an anonymous admin (left_anonymous) added it to, or
+ *  left a group a person the owner allowed somewhere (left_member) or an anonymous admin (left_anonymous; left_hidden in an
+ *  app with no anonymous admins, whose add did not show who) added it to, or
  *  could not leave it (could_not_leave, with someone for a hidden adder), the line when Nocheh was removed from a group it
  *  was on in, the card after the owner's own add with its buttons (move, no_project, turn_off), and the answers to a press,
  *  which the card then shows under its text. {group}, {name} and {project} are filled in by code: names someone chose,
  *  quoted, and a group with its short id, so a name cannot pass for the words around it. */
 export const chatAddTexts=['left_member: {name} added Nocheh to {group}. Only you can add Nocheh, so it left. To use it there, add it yourself.',
   'left_anonymous: Someone added Nocheh to {group} without showing who, so it left. To use it there, turn off Remain anonymous and add Nocheh yourself.',
+  'left_hidden: Someone added Nocheh to {group} without showing who, so it left. To use it there, add Nocheh yourself.',
   'could_not_leave: {name} added Nocheh to {group}, and it couldn\'t leave. It stays silent there.','someone: Someone',
   'removed: Nocheh was removed from {group}.',
   'card: Nocheh is on in {group}, in its new project {project}. You can move it to another project, take it out of projects, or turn Nocheh off there.',
   'move: Move to {project}','no_project: No project','turn_off: Turn off','unnamed_project: a project',
   'moved: {group} is now in {project}.','unassigned: {group} is in no project now.','turned_off: Nocheh is off in {group}. It stays in the group, silent.',
   'changed: This card is out of date. Change it in the dashboard.','only_owner: Only the owner can do this.'].join('\n');
-export type ChatAddText='left_member'|'left_anonymous'|'could_not_leave'|'someone'|'removed'|'card'|'move'|'no_project'|'turn_off'|'unnamed_project'|
+export type ChatAddText='left_member'|'left_anonymous'|'left_hidden'|'could_not_leave'|'someone'|'removed'|'card'|'move'|'no_project'|'turn_off'|'unnamed_project'|
   'moved'|'unassigned'|'turned_off'|'changed'|'only_owner';
 /** The chat add lines, with any line the owner removed or left empty taken from the default. */
 export function chatAddLines(text:string|undefined):Record<ChatAddText,string> {

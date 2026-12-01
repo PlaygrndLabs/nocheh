@@ -231,7 +231,7 @@ test('the sidebar lists the open page’s tabs and opens any page’s tab direct
   const settingsTabs = nav.getByRole('list', {name: 'Settings tabs'});
   assert.deepEqual(
     (await settingsTabs.getByRole('link').allTextContents()).map(text => text.trim()),
-    ['General', 'Telegram', 'Models', 'Speed', 'Privacy & data', 'Assistant', 'Tasks', 'Machines', 'Advanced'],
+    ['General', 'Telegram', 'WhatsApp', 'Models', 'Speed', 'Privacy & data', 'Assistant', 'Tasks', 'Machines', 'Advanced'],
   );
   assert.equal(await settingsTabs.getByRole('link', {name: 'Models'}).getAttribute('aria-current'), 'true');
   assert.equal(await nav.getByRole('list', {name: 'Memory tabs'}).count(), 0);
@@ -375,6 +375,46 @@ test('a new installation is guided on Home and finds its Telegram ID without a t
   } finally {
     rmSync('/tmp/nocheh-ui-scenario', {force: true});
   }
+});
+
+test('WhatsApp is turned on with the owner’s number, and the spare phone is linked with a code and unlinked', async () => {
+  const {page, problems} = await open('settings?view=whatsapp');
+  const bar = page.getByRole('region', {name: 'Save changes'});
+  // Linking asks the running door, so it waits for WhatsApp to be on and saved.
+  await page.getByText('WhatsApp is off').waitFor();
+  assert.equal(await page.locator('#whatsapp-spare').count(), 0);
+  // The owner types their number as they know it; it is shown with + and saved as the door writes it.
+  const owner = page.locator('#whatsapp-owner');
+  await owner.fill('+1 555 000 0001');
+  assert.equal(await owner.inputValue(), '15550000001');
+  await page.getByRole('switch', {name: 'WhatsApp', exact: true}).click();
+  await bar.getByRole('button', {name: 'Save'}).click();
+  await page.getByRole('status').filter({hasText: 'Saved and applied.'}).waitFor();
+  await page.getByText('./bin/nocheh config set WHATSAPP_OWNER_ID <number>').waitFor();
+  assert.equal(await owner.getAttribute('readonly'), '');
+  const card = page.getByRole('region', {name: /Linked phone/});
+  await card.getByText('Not linked').waitFor();
+  // The owner's own number is never linked as the spare phone.
+  const spare = card.locator('#whatsapp-spare');
+  await spare.fill('+1 555 000 0001');
+  await card.getByRole('button', {name: 'Get code'}).click();
+  await card.getByRole('alert').filter({hasText: 'That is your own number'}).waitFor();
+  await spare.fill('+1 555 000 0002');
+  await card.getByRole('button', {name: 'Get code'}).click();
+  assert.equal(await card.getByLabel('Pairing code').textContent(), 'ABCD-2345');
+  await card.getByText('Link with phone number instead').waitFor();
+  // The status is asked again every 3 s while the code waits, so the card turns to Linked by itself.
+  await card.getByText('Linked as Spare phone · +15550000002.').waitFor({timeout: 20000});
+  assert.equal(await card.getByLabel('Pairing code').count(), 0);
+  await card.getByRole('button', {name: 'Unlink'}).click();
+  await page.getByRole('dialog', {name: 'Unlink the spare phone?'}).getByRole('button', {name: 'Unlink'}).click();
+  await card.getByText('Not linked').waitFor();
+  // Off again, so the rest of the preview runs without WhatsApp.
+  await page.getByRole('switch', {name: 'WhatsApp', exact: true}).click();
+  await bar.getByRole('button', {name: 'Save'}).click();
+  await page.getByRole('status').filter({hasText: 'Saved and applied.'}).waitFor();
+  assert.deepEqual(problems, []);
+  await page.close();
 });
 
 test('a settings edit survives switching tabs and Save at the top of the page saves and applies it', async () => {
@@ -2983,7 +3023,11 @@ test('System pages are sub-tabs of tables: failed tasks open filtered, and a bac
   );
   await page.getByRole('tab', {name: 'History'}).click();
   const history = page.getByRole('table', {name: 'History'});
-  await history.getByRole('button', {name: 'Archive export'}).click();
+  await history.waitFor();
+  // Settings other tests saved are tasks too, so the export may be on a later page of ten.
+  const exported = history.getByRole('button', {name: 'Archive export'});
+  for (let turn = 0; turn < 5 && !(await exported.count()); turn++) await page.getByRole('button', {name: 'Next'}).click();
+  await exported.click();
   const drawer = page.getByRole('dialog', {name: 'Archive export'});
   await drawer.getByText('1,842 messages · 28 files').waitFor();
   await drawer.getByRole('button', {name: 'Download ZIP'}).waitFor();

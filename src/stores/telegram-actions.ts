@@ -5,8 +5,9 @@ import {admin,type Reader} from '../access.js';
 import {activeAgent} from '../agent/agents.js';
 import {canonical,digest} from '../archive.js';
 import {HttpError,object,string} from '../http.js';
-import {assertActingReader,conversationScope,groupAccount,isOwnerInChat,ownerChat,readOnlyReader,type AssistantPolicy} from '../assistant-policy.js';
+import {assertActingReader,chatAppOf,conversationScope,groupAccount,isOwnerInChat,ownerChat,readOnlyReader,type AssistantPolicy} from '../assistant-policy.js';
 import {chats,isChatApp,type ChatApp,type ChatDirectory} from '../chats.js';
+import {chatAddress,chatTarget,doorUnavailable,type ChatTarget} from '../frontdoor/doors.js';
 import {freshMembers,members} from '../members.js';
 import {telegramDestination} from '../chats-telegram.js';
 import {fillLine,labelName,placeLabel,quotedName} from '../chat-labels.js';
@@ -14,7 +15,7 @@ import {allowedIn,servedDestination} from '../destinations.js';
 import {memberAssistant} from '../spaces.js';
 import {approvalLines,fillTemplate,ownerPrompts,scheduleNoticeLines,type ApprovalText} from '../prompts.js';
 import {cardName} from '../action-text.js';
-import {telegramAddress,telegramTarget} from '../frontdoor/telegram.js';
+import {telegramTarget} from '../frontdoor/telegram.js';
 import type {RuntimeCall} from '../runtime.js';
 import {evaluate,recordEffect} from '../security/store.js';
 import type {Effect} from '../security/contract.js';
@@ -474,8 +475,11 @@ export class TelegramActionRepository {
   /** Trusted native sender rechecks the exact approved payload immediately before sending. */
   async authorizeDelivery(value:unknown) {
     const body=object(value),row=await this.row(string(body.id,64));
-    // The bot sends to the chat and topic the destination has in Telegram now, which storage gave it (ADR-0252).
-    const target=telegramAddress(row.destination),directory=await currentChats();
+    // The door sends to the chat and topic the destination has in its app now, which storage gave it (ADR-0252). A door
+    // names its app (Telegram's, written before other apps, does not); only the app run() sent the send to, the
+    // destination's home app, may deliver it, so a send authorized for one door is never delivered through another.
+    const app=body.app===undefined?'telegram':body.app,directory=await currentChats();
+    const target=isChatApp(app)&&chatAddress(row.destination,undefined,directory)?.app===app?chatAddress(row.destination,app,directory):null;
     if(row.state!=='running'||body.destination!==row.destination||typeof body.text!=='string'||
       digest(canonical({destination:body.destination,text:body.text}))!==row.fingerprint||!target||
       String(body.chat_id)!==target.chat_id||(body.topic==null?undefined:String(body.topic))!==(target.topic===undefined?undefined:String(target.topic))||
@@ -642,13 +646,27 @@ export class TelegramActionRepository {
         }catch(error){await db.query('ROLLBACK');throw error;}
       }
       let response:Record<string,unknown>;
-      // The bot is given the destination's chat and topic in Telegram now, so a send follows a group Telegram upgraded.
-      // A destination the directory no longer knows is refused before anything is sent.
-      let target:ReturnType<typeof telegramTarget>|null=null;
-      if(!observe)try{target=telegramTarget(row.destination);}catch(error){if(!(error instanceof HttpError))throw error;}
-      try {response=observe?await this.call('action.execute',{id,observe_only:true},10000):
-        target?await this.call('action.execute',{id,destination:row.destination,...target,text:text!,send_class:row.send_class??'approved_post'},60000):{state:'not_started'};}
-      catch {response={state:'ambiguous'};}
+      // The door of the destination's home app is given its chat and topic there now, so a send follows a group Telegram
+      // upgraded, and a member's chat that lives in WhatsApp is sent to there (ADR-0331 point 4). A destination the
+      // directory no longer knows is refused before anything is sent. A check of a running send asks the door it went to.
+      let target:ChatTarget|null=null;
+      if(!observe)try{target=chatTarget(row.destination);}catch(error){if(!(error instanceof HttpError))throw error;}
+      const home=chatAppOf(row.destination)??'telegram';
+      try {response=observe?await this.call('action.execute',{app:home,id,observe_only:true},10000):
+        target?await this.call('action.execute',{...target,id,destination:row.destination,text:text!,send_class:row.send_class??'approved_post'},60000):{state:'not_started'};}
+      catch(error) {
+        // No door for the destination's app, or one that cannot send there: nothing was sent, and trying again changes
+        // nothing until the doors do. The send closes with its reason and the owner is told, instead of waiting forever.
+        if(!observe&&doorUnavailable(error)) {
+          await db.query(`UPDATE telegram_action_requests SET state='cancelled',error_code='destination_app_unavailable',revision=revision+1,updated_at=now()
+            WHERE id=$1 AND state='running'`,[id]);
+          if(decision)await recordEffect(db,effect,'failed',decision,row.source_reference);
+          if(row.send_class==='scheduled_run')await this.ownerNotice(digest(canonical(['schedule-result-app-unavailable-v1',id])),'schedule_not_sent',
+            {chat:row.destination,reason:'reason_app_unavailable'});
+          return observation('cancelled','action',0,Date.now(),'superseded');
+        }
+        response={state:'ambiguous'};
+      }
       if(!observe&&response.state==='not_started') {
         // The runtime refused before recording any send intent: nothing was
         // attempted. Return to the approved queue; authority is rechecked.

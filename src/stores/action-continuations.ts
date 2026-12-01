@@ -19,7 +19,7 @@ import type {RuntimeTurnRepository} from './turns.js';
 import {closedTurnStates,currentTurn,dispatchPayload,terminalTurnStates,turnFence,turnResultCodes,type TurnInput} from './telegram-turn.js';
 import {closeSubject} from './one-time-keys.js';
 import {members} from '../members.js';
-import {botReady,cancelReply,deliveredReceipt,finishPresence,replyOutcome,replyTarget,sendReply,showPresence,turnApp,unansweredFinish,withdrawReply} from './telegram-reply.js';
+import {botState,cancelReply,deliveredReceipt,finishPresence,replyOutcome,replyTarget,sendReply,showPresence,turnApp,unansweredFinish,withdrawReply} from './telegram-reply.js';
 
 /** One row per controlled action that ended in a live conversation; the DB trigger writes it in the same commit as the end state. */
 export const actionContinuationSchema=`
@@ -334,7 +334,10 @@ export class ActionContinuationRepository {
       }
       credential??=await this.credential(input,row);
       const attempt=continuationAttempt(id,row.attempts);
-      if(!await botReady(this.call,app))return await this.receive(row,{state:'running'});
+      // An app with no door here never answers: the follow-up ends unsent instead of waiting for it.
+      const bot=await botState(this.call,app);
+      if(bot==='missing')return await this.storeResult(row,{state:'suppressed',error_code:'front_door_unavailable'});
+      if(bot!=='ready')return await this.receive(row,{state:'running'});
       await showPresence(this.call,replyTarget(input,attempt,credential));
       let result:TurnReceipt;
       try{result=await this.agent.startTurn({channel:app,event_id:row.event_id,attempt},{...input.body,archive_credential:credential});}

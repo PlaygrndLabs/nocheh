@@ -79,7 +79,7 @@ test('a card\'s Allow here and Always allow let the same site or command run in 
     assert.match(first.card.buttons[1][0],/Allow where asked, 12 hours/);
     // The card names the topic the rule would cover and says, last, right above the buttons, that it covers everyone there.
     const ruleNote='\n\n👥 “Where asked” covers you and every member who can talk in that chat or topic, not only the person who asked.';
-    assert.match(first.card.text,/💬 Asked in a Telegram group › a topic\n/);assert.ok(first.card.text.endsWith(ruleNote),first.card.text);
+    assert.match(first.card.text,/💬 Asked in a group › a topic\n/);assert.ok(first.card.text.endsWith(ruleNote),first.card.text);
     const command=await ask(await message('command'),'shell',{command:'printf made-up-rule'});
     assert.deepEqual(choices(command.card),['na','nw','nd']);assert.match(command.card.text,/covers you and every member who can talk/);
     const tool=await ask(await message('tool'),'mcp',{url:'https://tools.example.com/mcp',operation:'list'});
@@ -194,7 +194,7 @@ test('a card\'s Allow here and Always allow let the same site or command run in 
         metadata:{audience:{chat_id:group,topic_state:'none'}},provenance:{capture:'owner_browser_submission'}}})).source.reference;
     await s.guards.prepare(dashboardRun,'fixture',s.detect);
     const dashboard=await ask(dashboardRun,'browser',{url:'https://weather.example.com/dashboard'});
-    assert.match(dashboard.card.text,/💬 Asked in a Telegram group › General\n/);assert.ok(dashboard.card.text.endsWith(ruleNote));
+    assert.match(dashboard.card.text,/💬 Asked in a group › General\n/);assert.ok(dashboard.card.text.endsWith(ruleNote));
     assert.deepEqual(choices(dashboard.card),['na','nc','nw','nd']);
   }finally{ownerTools();await stores.close();await rm(root,{recursive:true,force:true});}
 });

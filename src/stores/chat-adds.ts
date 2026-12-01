@@ -4,9 +4,11 @@ import {digest} from '../archive.js';
 import {cardName} from '../action-text.js';
 import {ownerChat,type AssistantPolicy} from '../assistant-policy.js';
 import {fillLine,labelName,quotedName,type PlaceWords} from '../chat-labels.js';
-import {chatShortId} from '../chats.js';
+import {chatShortId,isChatApp,type ChatApp} from '../chats.js';
+import {appIds} from '../chat-app-ids.js';
 import {telegramAddress} from '../frontdoor/telegram.js';
 import {HttpError} from '../http.js';
+import {doorRejected,doorUnavailable} from '../frontdoor/doors.js';
 import type {RuntimeCall} from '../runtime.js';
 import {approvalLines,chatAddLines,ownerPrompts,type ChatAddText} from '../prompts.js';
 import {currentChats,type ChatRepository} from './chats.js';
@@ -47,10 +49,11 @@ export type ChatAddRow={event_id:string;chat_id:string;kind:'added'|'removed';ro
 type Outcome='carded'|'answered'|'left'|'could_not_leave'|'told'|'superseded';
 
 /** The note after a leave: only for an add by a member (their account is linked to one, step 3), or by someone who hid
- *  who they were. Strangers get the content-free record alone. */
-export function noteLine(row:Pick<ChatAddRow,'role'|'member'>,outcome:string|null):'left_member'|'left_anonymous'|'could_not_leave'|null {
+ *  who they were. Strangers get the content-free record alone. Only Telegram has anonymous admins, so an add whose
+ *  author another app did not show gets a line that names no Telegram setting. */
+export function noteLine(row:Pick<ChatAddRow,'role'|'member'>,outcome:string|null,app:ChatApp='telegram'):'left_member'|'left_anonymous'|'left_hidden'|'could_not_leave'|null {
   if(!row.member&&row.role!=='anonymous')return null;
-  if(outcome==='left')return row.role==='anonymous'?'left_anonymous':'left_member';
+  if(outcome==='left')return row.role==='anonymous'?app==='telegram'?'left_anonymous':'left_hidden':'left_member';
   return outcome==='could_not_leave'?'could_not_leave':null;
 }
 /** At most `size` code points, as Telegram counts a button's label and a press's answer. */
@@ -74,7 +77,7 @@ export function cardRows(lines:Record<ChatAddText,string>,event:string,offered:r
   return moves.length?[moves,last]:[last];
 }
 /** A group as a notice names it: its title someone chose, quoted, with the short id the dashboard's chat list shows, in the
- *  owner's words for it (ADR-0254); a group with no name is "a Telegram group" with its short id. */
+ *  owner's words for it (ADR-0254); a group with no name is "a group" with its short id. */
 export function groupName(words:Pick<PlaceWords,'name_id'|'unnamed_group'>,chat:string,title:unknown):string {
   const name=labelName(title);
   return fillLine(words.name_id,{name:name===null?words.unnamed_group:quotedName(name),id:chatShortId(chat)});
@@ -107,11 +110,12 @@ export class ChatAdds {
     await this.finish(row,{});
   }
 
-  /** The group as it is now: its state, the add that last served or pended it, its title and its Telegram id now. */
-  private async chat(id:string):Promise<{state:string;add_event:string|null;title:string|null;external:string|null}|null> {
-    const row=(await this.control.query(`SELECT c.state,c.add_event,c.title,i.external_id FROM chats c LEFT JOIN chat_ids i ON i.chat_id=c.id AND i.state='current'
-      WHERE c.id=$1`,[id])).rows[0];
-    return row?{state:row.state,add_event:row.add_event,title:row.title,external:row.external_id}:null;
+  /** The group as it is now: its state, the add that last served or pended it, its title, the app it lives in and its id
+   *  there now. A group's ids are all in its own app (ADR-0331), so the id is only ever sent to that app's door. */
+  private async chat(id:string):Promise<{state:string;add_event:string|null;title:string|null;app:ChatApp;external:string|null}|null> {
+    const row=(await this.control.query(`SELECT c.state,c.add_event,c.title,n.app,i.external_id FROM chats c JOIN chat_connections n ON n.id=c.connection_id
+      LEFT JOIN chat_ids i ON i.chat_id=c.id AND i.connection_id=c.connection_id AND i.state='current' WHERE c.id=$1`,[id])).rows[0];
+    return row?{state:row.state,add_event:row.add_event,title:row.title,app:row.app,external:row.external_id}:null;
   }
   private async lines() {
     const prompts=await ownerPrompts(this.control);
@@ -150,11 +154,16 @@ export class ChatAdds {
       // Left or refused already: an earlier try got this far, or Telegram told Nocheh it left before that try's answer came.
       if(chat.state!=='pending')outcome=chat.state as Outcome;
       else {
-        if(!chat.external){await this.later(row);return;}
-        let result:Record<string,unknown>;
-        try{result=await this.call('telegram.leave',{id:row.event_id,chat_id:chat.external},30000);}
-        catch{await this.later(row);return;}
-        if(result.state==='done')outcome='left';else if(result.state==='failed')outcome='could_not_leave';
+        if(!chat.external||!isChatApp(chat.app)||!appIds[chat.app].isChat(chat.external)){await this.later(row);return;}
+        let result:Record<string,unknown>|null=null;
+        try{result=await this.call('telegram.leave',{app:chat.app,id:row.event_id,chat_id:chat.external},30000);}
+        catch(error) {
+          // An app with no door, or a door that cannot leave, sent nothing; after over an hour of tries (a door that was
+          // still starting) it ends as a refusal does, so the owner can turn the group on or off instead of waiting forever.
+          if(!doorUnavailable(error)||row.attempts<MIGRATED_TRIES){await this.later(row);return;}
+        }
+        if(result===null)outcome='could_not_leave';
+        else if(result.state==='done')outcome='left';else if(result.state==='failed')outcome='could_not_leave';
         // Still the old basic group's id after over an hour: its new id never reached storage (the upgrade's messages were
         // lost, or the two chats stayed apart), so the dead id would be tried forever. It ends as a refusal does.
         else if(result.error_code==='telegram_chat_migrated'&&row.attempts>=MIGRATED_TRIES)outcome='could_not_leave';
@@ -163,13 +172,13 @@ export class ChatAdds {
       }
       await this.keep(row,{outcome});
     }
-    const line=noteLine(row,row.outcome);
+    const group=await this.chat(row.chat_id),line=noteLine(row,row.outcome,group?.app);
     if(!line){await this.finish(row,{});return;}
-    const {lines,words}=await this.lines(),title=(await this.chat(row.chat_id))?.title;
-    const name=line==='left_anonymous'||row.role==='anonymous'?lines.someone:await this.person(row.account_id,lines.someone);
+    const {lines,words}=await this.lines(),title=group?.title;
+    const name=line==='left_anonymous'||line==='left_hidden'||row.role==='anonymous'?lines.someone:await this.person(row.account_id,lines.someone);
     await this.note(row,'chat-add-note:',fillLine(lines[line],{name,group:groupName(words,row.chat_id,title)}));
   }
-  /** The bot's last check before it leaves (POST /internal/chats/leave): whether the group whose Telegram id is now
+  /** The door's last check before it leaves (POST /internal/chats/leave): whether the group whose app id is now
    *  `external` is still pending from the add `event`. One the owner turned on or off, or that was added again, while the
    *  leave waited behind other sends is not left. */
   async leaveStands(event:string,external:string):Promise<boolean> {
@@ -272,7 +281,7 @@ export class ChatAdds {
     const notice={id,...target,text,send_class:'notice'};let result;
     try{result=await this.call('telegram.notice',buttons?{...notice,buttons}:notice,30000);}
     catch(error) {
-      if(!buttons||!(error instanceof HttpError)||error.code!=='telegram_rejected_request')return false;
+      if(!buttons||!doorRejected(error))return false;
       try{result=await this.call('telegram.notice',notice,30000);}catch{return false;}
     }
     return result?.state==='done'||result?.state==='ambiguous';

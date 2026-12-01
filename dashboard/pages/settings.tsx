@@ -6,6 +6,7 @@ import {LoadError, LoadingRows, Card} from '../ui/core';
 import {Page, Tabs} from '../ui/page';
 import {ModelSettings} from './settings/models';
 import {TelegramSettings, UnsavedDot, telegramKeys} from './settings/telegram';
+import {WhatsAppSettings, whatsappKeys} from './settings/whatsapp';
 import {SpeedSettings, speedKeys} from './settings/speed';
 import {PrivacySettings, privacyKeys} from './settings/privacy';
 import {AssistantSettings} from './settings/assistant';
@@ -31,13 +32,15 @@ export default function Settings() {
       ? 'models'
       : telegramKeys.includes(key)
         ? 'telegram'
-        : speedKeys.includes(key)
-          ? 'speed'
-          : privacyKeys.includes(key)
-            ? 'privacy'
-            : advancedKeys(settings.data).includes(key)
-              ? 'advanced'
-              : 'telegram';
+        : whatsappKeys.includes(key)
+          ? 'whatsapp'
+          : speedKeys.includes(key)
+            ? 'speed'
+            : privacyKeys.includes(key)
+              ? 'privacy'
+              : advancedKeys(settings.data).includes(key)
+                ? 'advanced'
+                : 'telegram';
   const editedIn = new Set(edited.map(sectionOf));
 
   let body: React.ReactNode;
@@ -58,6 +61,7 @@ export default function Settings() {
       <>
         {settings.error && <LoadError what="the latest settings" onRetry={() => void loadSettings()} />}
         {view === 'telegram' && <TelegramSettings />}
+        {view === 'whatsapp' && <WhatsAppSettings />}
         {view === 'models' && <ModelSettings />}
         {view === 'speed' && <SpeedSettings />}
         {view === 'privacy' && <PrivacySettings />}

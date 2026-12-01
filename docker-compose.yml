@@ -41,6 +41,9 @@ x-service: &service
     NOCHEH_PARALLEL_GUARD_CHECKS: ${NOCHEH_PARALLEL_GUARD_CHECKS:-3}
     TELEGRAM_ENABLED: ${TELEGRAM_ENABLED:-false}
     TELEGRAM_OWNER_ID: ${TELEGRAM_OWNER_ID:-}
+    # The owner's own WhatsApp number as `pn:<digits>`, empty for none: it seeds the WhatsApp door of the owner's
+    # private chat (ADR-0331) and is checked again wherever the owner is told apart.
+    WHATSAPP_OWNER_ID: ${WHATSAPP_OWNER_ID:-}
     TELEGRAM_TOPIC_MEMORY: ${TELEGRAM_TOPIC_MEMORY:-group}
     NOCHEH_DASHBOARD_PORT: ${NOCHEH_DASHBOARD_PORT:-8783}
     NOCHEH_DASHBOARD_URL: ${NOCHEH_DASHBOARD_URL:-}
@@ -384,6 +387,8 @@ services:
       NOCHEH_BOX_TOKEN: ${NOCHEH_BOX_TOKEN:-}
       # The agent login (ADR-0295): Hermes's guard calls and the broker's calls to Hermes. Never in the shared anchor.
       AGENT_KEY: ${AGENT_KEY:?Run ./bin/nocheh up}
+      # The broker builds its own front doors, so it reaches the WhatsApp door as the app does.
+      WHATSAPP_URL: http://nocheh-whatsapp:8791
     volumes:
       - ${NOCHEH_STATE_DIR:-./data/local}/spool:/data/spool:ro
     healthcheck:
@@ -546,6 +551,8 @@ services:
       INNGEST_SIGNING_KEY: ${INNGEST_SIGNING_KEY:-}
       # The app decides which group messages address the bot, then asks nocheh-telegram to answer.
       TELEGRAM_URL: http://nocheh-telegram:8784
+      # The same for a WhatsApp chat: the app decides, nocheh-whatsapp answers.
+      WHATSAPP_URL: http://nocheh-whatsapp:8791
       TELEGRAM_GROUP_REPLIES: ${TELEGRAM_GROUP_REPLIES:-addressed}
       TELEGRAM_BOT_NAMES: ${TELEGRAM_BOT_NAMES-Nocheh,نوچه}
       # The members' app listener (8790, never published) checks Telegram's launch data again with the bot's public id
@@ -787,6 +794,60 @@ services:
     healthcheck:
       # 200 whenever the server is up; the Telegram state is in the body.
       test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8784/health', timeout=4)"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  # Nocheh's WhatsApp door (ADR-0333): a linked device on a spare number, and the only service that holds its session
+  # keys. It captures what WhatsApp sends into the spool and answers only when the app asks. It runs the app's own
+  # image, with no database login: like nocheh-telegram it reaches the app with SERVICE_TOKEN alone. It waits for the
+  # app, not Hermes, so an agent restart never drops the link.
+  nocheh-whatsapp:
+    logging: *logging
+    image: ${NOCHEH_IMAGES:-nocheh}-services:local
+    build:
+      context: .
+      target: runtime
+      args:
+        LOCAL_UID: ${NOCHEH_UID:-1000}
+        LOCAL_GID: ${NOCHEH_GID:-1000}
+    command: [node, dist/src/whatsapp/main.js]
+    # The spool's files are 0600, so the door runs as the same user as nocheh-app.
+    user: "${NOCHEH_UID:-1000}:${NOCHEH_GID:-1000}"
+    init: true
+    # A fatal error exits the process; Compose brings it back. WhatsApp's own refusals (logged out, restricted) stop
+    # the link instead, so a restart never retries them.
+    restart: unless-stopped
+    # Replies under way finish, so each leaves a result rather than an ambiguous intent.
+    stop_grace_period: 60s
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    # Not internal: it needs WhatsApp's servers.
+    networks: [default]
+    environment:
+      # It checks turn passes and calls the app's chat, memory-check and action routes.
+      SERVICE_TOKEN: ${SERVICE_TOKEN:?Run ./bin/nocheh init}
+      WHATSAPP_ENABLED: ${WHATSAPP_ENABLED:-false}
+      WHATSAPP_TYPING: ${WHATSAPP_TYPING:-true}
+      WHATSAPP_REACTIONS: ${WHATSAPP_REACTIONS:-true}
+      # The same owner setting as Hermes's: it prunes the door's finished delivery receipts.
+      NOCHEH_HERMES_JOURNAL_RETENTION_DAYS: ${NOCHEH_HERMES_JOURNAL_RETENTION_DAYS:-0}
+      NOCHEH_SPOOL_DIR: /data/spool
+      NOCHEH_WHATSAPP_STATE: /whatsapp-state
+      ARCHIVE_URL: http://nocheh-app:8780
+      PORT: '8791'
+    volumes:
+      - ${NOCHEH_STATE_DIR:-./data/local}/spool:/data/spool
+      # The linked device's session keys, the messages it may quote, its counters and whatsapp-incident.json.
+      - ${NOCHEH_STATE_DIR:-./data/local}/whatsapp:/whatsapp-state
+    depends_on:
+      nocheh-app: {condition: service_healthy}
+    healthcheck:
+      # 200 whenever the server is up; the link's state is in the body.
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:8791/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 5s
       timeout: 5s
       retries: 12

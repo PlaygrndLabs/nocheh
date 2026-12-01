@@ -54,6 +54,7 @@ export const pageTabs = {
   settings: {
     general: 'General',
     telegram: 'Telegram',
+    whatsapp: 'WhatsApp',
     models: 'Models',
     speed: 'Speed',
     privacy: 'Privacy & data',

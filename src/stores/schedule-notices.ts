@@ -9,6 +9,7 @@ import type {Agent} from '../agent/agent.js';
 import {agentOperation} from '../agent/agent.js';
 import {telegramAddress} from '../frontdoor/telegram.js';
 import {HttpError,object,string} from '../http.js';
+import {doorRejected} from '../frontdoor/doors.js';
 import {fillTemplate,ownerPrompts,scheduleNoticeLines,type ScheduleNoticeText} from '../prompts.js';
 import type {RuntimeCall} from '../runtime.js';
 import {memberReads} from './member-reads.js';
@@ -153,7 +154,7 @@ export class ScheduleNotices {
     const buttons=JOB.test(job)?[[first,{text:points(lines.delete,40),callback:'nkd'+profile.slice(7)+job}]]:null;
     try{return {state:String((await this.call('telegram.notice',buttons?{...notice,buttons}:notice,30000))?.state??'failed')};}
     catch(error) {
-      if(!buttons||!(error instanceof HttpError)||error.code!=='telegram_rejected_request')return {state:'failed'};
+      if(!buttons||!doorRejected(error))return {state:'failed'};
       try{return {state:String((await this.call('telegram.notice',notice,30000))?.state??'failed')};}catch{return {state:'failed'};}
     }
   }

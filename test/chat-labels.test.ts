@@ -68,8 +68,8 @@ test('a chat is named in fixed words, its name quoted, with its short id where i
   assert.equal(placeLabel(GP4,words,d),'group '+q('F\u0430mily')+id(GP4),'a look-alike title collides too');
   assert.equal(placeLabel(GP1_TOPIC,words,d),'group '+q('Family')+id(GP1)+' \u203a topic '+q('Plans'));
   assert.equal(placeLabel(GP2,words,d),'group '+q('Team [place]')+' (not served now)','an off group; braces in a name show as brackets, so it never holds a value\'s name');
-  assert.equal(placeLabel(NG1,words,d),'a Telegram group'+id(NG1),'an unnamed group always gets its short id');
-  assert.equal(placeLabel(NG1_TOPIC,words,d),'a Telegram group'+id(NG1)+' \u203a a topic');
+  assert.equal(placeLabel(NG1,words,d),'a group'+id(NG1),'an unnamed group always gets its short id');
+  assert.equal(placeLabel(NG1_TOPIC,words,d),'a group'+id(NG1)+' \u203a a topic');
   assert.equal(placeLabel(BOB_CHAT,words,d),'private chat with '+q('Bob'));
   assert.equal(placeLabel(GP1,words,d,{general:true}),'group '+q('Family')+id(GP1)+' \u203a General','a forum group as its General topic');
   // The owner's words are used as edited; a topic line without {topic} is shown as written, as on a card today.

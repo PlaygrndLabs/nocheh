@@ -105,14 +105,16 @@ export async function drainSourceSpool(coordinator:CaptureCoordinator,root:strin
       captured.push({name,value,sources,generated:classified.generated});
     } catch(error) {failures.push({name,code:error instanceof HttpError?error.code:'capture_commit_failed'});}
   }
-  // Telegram updates are handed off in their update order, whatever order their files were read in: a group's upgrade
-  // message is then recorded before the new supergroup's other messages, so it stays one chat (ADR-0252).
+  // Every chat app's updates are handed off in their update order, whatever order their files were read in: a group's
+  // upgrade message is then recorded before the new supergroup's other messages, so it stays one chat (ADR-0252), and a
+  // WhatsApp add before the messages after it. Each app counts its own updates, so only one app's are compared.
   const update=(item:typeof captured[number])=>{
-    const order=item.sources.length===1&&item.sources[0]!.kind==='telegram_update'?Number(item.sources[0]!.reference.revision):NaN;
+    const source=item.sources.length===1?item.sources[0]!:null;
+    const order=source&&isChatMessage(source)?Number(source.reference.revision):NaN;
     return Number.isSafeInteger(order)?order:null;
   };
   const positions=captured.flatMap((item,index)=>update(item)===null?[]:[index]);
-  const ordered=positions.map(index=>captured[index]!).sort((a,b)=>update(a)!-update(b)!);
+  const ordered=positions.map(index=>captured[index]!).sort((a,b)=>a.sources[0]!.channel.localeCompare(b.sources[0]!.channel)||update(a)!-update(b)!);
   positions.forEach((index,at)=>{captured[index]=ordered[at]!;});
   // Commit the entire bounded archive batch before touching control. A control
   // outage cannot delay later originals in this batch behind failed handoffs.

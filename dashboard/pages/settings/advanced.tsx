@@ -2,6 +2,7 @@ import {useSettings, type SettingsView} from '../../lib/settings';
 import {settingLabel, settingLabels} from '../../lib/setting-labels';
 import {Card, CardHeader, Input, SecretInput, SettingRow, Switch} from '../../ui/core';
 import {Unsaved, telegramKeys} from './telegram';
+import {whatsappKeys} from './whatsapp';
 import {speedKeys} from './speed';
 import {privacyKeys} from './privacy';
 import {retireKey} from '../memory/retire-old-facts';
@@ -16,7 +17,9 @@ export function advancedKeys(data: SettingsView | null): string[] {
   return (data?.fields ?? [])
     .filter(
       f =>
-        f.editable && !modelKey(f.key) && ![...telegramKeys, ...speedKeys, ...privacyKeys, retireKey].includes(f.key),
+        f.editable &&
+        !modelKey(f.key) &&
+        ![...telegramKeys, ...whatsappKeys, ...speedKeys, ...privacyKeys, retireKey].includes(f.key),
     )
     .map(f => f.key);
 }

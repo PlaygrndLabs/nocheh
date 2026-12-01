@@ -21,6 +21,8 @@ import {
   telegramReason,
   telegramStates,
   waitingReason,
+  whatsappReason,
+  whatsappStates,
 } from '../../lib/system-format';
 import {cn} from '../../lib/utils';
 import {
@@ -349,6 +351,10 @@ function Connections({m}: {m: any}) {
   const telegram = m?.telegram_enabled
     ? (telegramStates[status.telegram] ?? {label: readable(status.telegram) || 'Unknown', tone: 'neutral' as Tone})
     : {label: 'Turned off', tone: 'neutral' as Tone};
+  const whatsapp = m?.whatsapp_enabled
+    ? (whatsappStates[status.whatsapp] ?? {label: readable(status.whatsapp) || 'Unknown', tone: 'neutral' as Tone})
+    : {label: 'Turned off', tone: 'neutral' as Tone};
+  const linked = status.whatsapp_details ?? {};
   // What the connected agent offers; Nocheh's own helper services are not listed.
   const agent = runtime.data?.agent;
   const capabilities = Object.entries(agent?.capabilities ?? {}).filter(([, v]) => typeof v === 'boolean');
@@ -364,7 +370,7 @@ function Connections({m}: {m: any}) {
     <Card>
       <CardHeader
         title="Connections"
-        description="Telegram, the assistant and the workers behind them."
+        description="Telegram, WhatsApp, the assistant and the workers behind them."
         action={
           <LinkButton href="/hermes/nocheh" variant="ghost" size="sm" external>
             Assistant console <ArrowUpRight aria-hidden />
@@ -390,6 +396,26 @@ function Connections({m}: {m: any}) {
                           (status.telegram_details?.last_poll_at
                             ? `Last checked for messages ${ago(status.telegram_details.last_poll_at)}`
                             : ''),
+                      ]
+                        .filter(Boolean)
+                        .join(' · ') || undefined
+                }
+              />
+              <ConnectionRow
+                name="WhatsApp"
+                tone={whatsapp.tone}
+                state={whatsapp.label}
+                detail={
+                  !m.whatsapp_enabled
+                    ? 'Nocheh doesn’t receive or answer WhatsApp messages.'
+                    : [
+                        linked.account_name ?? '',
+                        whatsappReason(linked.error_code) ||
+                          (status.whatsapp === 'paused' && linked.retry_at
+                            ? `Tries again at ${dateTime(linked.retry_at)}`
+                            : linked.last_message_at
+                              ? `Last message ${ago(linked.last_message_at)}`
+                              : ''),
                       ]
                         .filter(Boolean)
                         .join(' · ') || undefined
@@ -675,6 +701,15 @@ function Diagnostics({m}: {m: any}) {
         >
           {telegramReason(m.telegram_incident.error_code) || 'Reason not recorded.'}
           {m.runtime?.status?.telegram === 'connected' && ' Telegram is working again.'}
+        </Notice>
+      )}
+      {m.whatsapp_incident && (
+        <Notice
+          tone={m.runtime?.status?.whatsapp === 'connected' ? 'info' : 'warn'}
+          title={`Last WhatsApp problem · ${dateTime(m.whatsapp_incident.at)}`}
+        >
+          {whatsappReason(m.whatsapp_incident.error_code) || 'Reason not recorded.'}
+          {m.runtime?.status?.whatsapp === 'connected' && ' WhatsApp is working again.'}
         </Notice>
       )}
       <Card>

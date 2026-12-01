@@ -170,7 +170,7 @@ def workspace_command(command, rest):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("init", "rotate-keys", "workspace", "workspaces", "update", "up", "dev", "dev-stop", "dev-status", "down", "status", "logs", "build", "test", "verify", "config", "discover-telegram", "configure-telegram", "backup", "restore", "offsite", "diagnose", "db", "dashboard", "jobs", "import", "memory", "honcho", "runtime", "policy", "approvals", "cron", "export", "compatibility", "workflows", "sources", "projects", "learned", "sharing", "organization", "knowledge", "reset", "admin", "deploy", "archive", "security", "security-profiles", "storage"))
+    parser.add_argument("command", choices=("init", "rotate-keys", "workspace", "workspaces", "update", "up", "dev", "dev-stop", "dev-status", "down", "status", "logs", "build", "test", "verify", "config", "discover-telegram", "configure-telegram", "whatsapp-link", "backup", "restore", "offsite", "diagnose", "db", "dashboard", "jobs", "import", "memory", "honcho", "runtime", "policy", "approvals", "cron", "export", "compatibility", "workflows", "sources", "projects", "learned", "sharing", "organization", "knowledge", "reset", "admin", "deploy", "archive", "security", "security-profiles", "storage"))
     args=parser.parse_args(sys.argv[1:2]);rest=sys.argv[2:]
     if args.command == 'admin':
         sys.path.insert(0, str(ROOT))
@@ -239,6 +239,23 @@ def main():
         sys.path.insert(0,str(ROOT))
         from tools.operations.installation.offsite import main as offsite
         return offsite(STATE,rest)
+    if args.command=='whatsapp-link':
+        sys.path.insert(0,str(ROOT))
+        from tools.operations.archive import whatsapp_link
+        link_parser=argparse.ArgumentParser(prog='nocheh whatsapp-link',
+            description='Link Nocheh to its spare WhatsApp number, as Settings › WhatsApp › Linked phone does. Turn WhatsApp '
+                        'on first. pair prints a code: on the spare phone open WhatsApp › Settings › Linked devices › Link a '
+                        'device › Link with phone number instead, and type it.')
+        link_parser.add_argument('action',choices=('status','pair','unlink'))
+        link_parser.add_argument('phone',nargs='?',help='pair: the spare phone\'s number with its country code, such as +15550000001')
+        selected=link_parser.parse_args(rest)
+        if (selected.action=='pair')!=(selected.phone is not None):link_parser.error('Use status, pair PHONE or unlink.')
+        try:
+            result=(whatsapp_link.status(STATE) if selected.action=='status' else whatsapp_link.unlink(STATE) if selected.action=='unlink'
+                    else whatsapp_link.pair(STATE,selected.phone))
+        except ValueError as error:
+            print(json.dumps({'error':str(error)}),file=sys.stderr);return 1
+        print(json.dumps(result,indent=2));return 0
     if args.command in ('backup','restore','diagnose'):
         sys.path.insert(0,str(ROOT))
         from tools.operations.installation.operations import main as operations
