@@ -231,7 +231,18 @@ test('the sidebar lists the open page’s tabs and opens any page’s tab direct
   const settingsTabs = nav.getByRole('list', {name: 'Settings tabs'});
   assert.deepEqual(
     (await settingsTabs.getByRole('link').allTextContents()).map(text => text.trim()),
-    ['General', 'Telegram', 'WhatsApp', 'Models', 'Speed', 'Privacy & data', 'Assistant', 'Tasks', 'Machines', 'Advanced'],
+    [
+      'General',
+      'Telegram',
+      'WhatsApp',
+      'Models',
+      'Speed',
+      'Privacy & data',
+      'Assistant',
+      'Tasks',
+      'Machines',
+      'Advanced',
+    ],
   );
   assert.equal(await settingsTabs.getByRole('link', {name: 'Models'}).getAttribute('aria-current'), 'true');
   assert.equal(await nav.getByRole('list', {name: 'Memory tabs'}).count(), 0);
@@ -1255,28 +1266,49 @@ test('Google Sheets connect for you or a project, each with its own picked sheet
   await card.getByText('Not connected').waitFor();
   await card.getByRole('radio', {name: 'Picked sheets', checked: true}).waitFor();
   await card.getByText('No sheet is on the list yet.').waitFor();
-  assert.equal(await card.getByRole('button', {name: 'Add'}).isDisabled(), true);
+  assert.equal(await card.getByRole('button', {name: 'Add', exact: true}).isDisabled(), true);
   await card.getByRole('button', {name: 'Connect Google Sheets'}).click();
   await page.getByRole('status').filter({hasText: 'Google Sheets is connected.'}).waitFor();
   assert.equal(new URL(page.url()).search, '');
+  // ADR-0337: one list to tick: the picked sheets first, then the account's own sheets, last changed first. A search
+  // narrows both by name.
+  const listed = card.getByRole('list', {name: 'Your sheets'});
+  const box = (name, checked) => listed.getByRole('checkbox', {name, ...(checked === undefined ? {} : {checked})});
+  const names = () => listed.locator('span.font-medium').allTextContents();
+  await box('Made-up orders', false).waitFor();
+  assert.deepEqual(await names(), ['Made-up orders', 'Stock count', 'Team trips 2026']);
+  await card.getByLabel('Search your sheets').fill('stock');
+  await box('Made-up orders').waitFor({state: 'detached'});
+  await box('Stock count', false).click();
+  await page.getByRole('status').filter({hasText: 'Stock count is on the list.'}).waitFor();
+  await box('Stock count', true).waitFor();
+  await card.getByLabel('Search your sheets').fill('nothing like it');
+  await card.getByText('No sheet has that in its name.').waitFor();
+  await card.getByLabel('Search your sheets').fill('');
+  await box('Made-up orders', false).waitFor();
+  assert.deepEqual(await names(), ['Stock count', 'Made-up orders', 'Team trips 2026']);
+  await box('Stock count', true).click();
+  await page.getByRole('status').filter({hasText: 'Stock count is off the list.'}).waitFor();
+  await box('Stock count', false).waitFor();
+  assert.deepEqual(await names(), ['Made-up orders', 'Stock count', 'Team trips 2026']);
   // A pasted link is checked with this sign-in and listed by the sheet's own name.
   await card.getByLabel('Sheet link').fill('not a link');
-  await card.getByRole('button', {name: 'Add'}).click();
+  await card.getByRole('button', {name: 'Add', exact: true}).click();
   await card.getByText('That isn’t a Google Sheets link.', {exact: false}).waitFor();
   await card
     .getByLabel('Sheet link')
     .fill('https://docs.google.com/spreadsheets/d/Made-up-sheet-id_0123456789abcdef/edit#gid=0');
-  await card.getByRole('button', {name: 'Add'}).click();
-  const listed = card.getByRole('list', {name: 'Your sheets'});
-  await listed.getByRole('button', {name: 'Remove Sample budget Made'}).waitFor();
+  await card.getByRole('button', {name: 'Add', exact: true}).click();
+  await box('Sample budget Made', true).waitFor();
   // All sheets asks first, then saves at once.
   await card.getByRole('radio', {name: 'All sheets'}).click();
   await page.getByRole('dialog', {name: 'Open all sheets?'}).getByRole('button', {name: 'Open all sheets'}).click();
   await card.getByRole('radio', {name: 'All sheets', checked: true}).waitFor();
   await page.reload();
   await card.getByRole('radio', {name: 'All sheets', checked: true}).waitFor();
-  await listed.getByRole('button', {name: 'Remove Sample budget Made'}).click();
-  await card.getByText('No sheet is named here yet.').waitFor();
+  await card.getByText('All sheets are open now.', {exact: false}).waitFor();
+  await box('Sample budget Made', true).click();
+  await box('Sample budget Made').waitFor({state: 'detached'});
   // A project's has its own sign-in and list, and shows on the Projects tab.
   const project = 'memory?view=projects&project=' + 'ab'.repeat(32);
   await page.goto(origin + '/#' + project);
@@ -1286,12 +1318,16 @@ test('Google Sheets connect for you or a project, each with its own picked sheet
   await sheets.getByRole('radio', {name: 'Picked sheets', checked: true}).waitFor();
   await sheets.getByRole('button', {name: 'Connect Google Sheets'}).click();
   await page.getByRole('status').filter({hasText: 'Google Sheets is connected for the project.'}).waitFor();
+  await page.goto(origin + '/#' + project);
+  const projectSheets = sheets.getByRole('list', {name: 'This project’s sheets'});
+  await projectSheets.getByRole('checkbox', {name: 'Team trips 2026', checked: false}).click();
+  await projectSheets.getByRole('checkbox', {name: 'Team trips 2026', checked: true}).waitFor();
   await page.goto(origin + '/#connections?view=projects');
   const row = page
     .getByRole('table', {name: 'Projects’ connections'})
     .getByRole('row')
     .filter({hasText: 'Aurora field guide'});
-  await row.getByText('0 sheets').waitFor();
+  await row.getByText('1 sheet').waitFor();
   await page.goto(origin + '/#' + project);
   await sheets.getByRole('button', {name: 'Disconnect'}).click();
   await page.getByRole('dialog', {name: 'Disconnect Google Sheets?'}).getByRole('button', {name: 'Disconnect'}).click();
@@ -3026,7 +3062,8 @@ test('System pages are sub-tabs of tables: failed tasks open filtered, and a bac
   await history.waitFor();
   // Settings other tests saved are tasks too, so the export may be on a later page of ten.
   const exported = history.getByRole('button', {name: 'Archive export'});
-  for (let turn = 0; turn < 5 && !(await exported.count()); turn++) await page.getByRole('button', {name: 'Next'}).click();
+  for (let turn = 0; turn < 5 && !(await exported.count()); turn++)
+    await page.getByRole('button', {name: 'Next'}).click();
   await exported.click();
   const drawer = page.getByRole('dialog', {name: 'Archive export'});
   await drawer.getByText('1,842 messages · 28 files').waitFor();

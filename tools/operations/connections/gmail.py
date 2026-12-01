@@ -9,7 +9,9 @@ reads: search mail, read a message, read a thread. The store decides where they 
 
 The same client signs in for Google Sheets: the owner's own sign-in can also hold the Sheets permission, and each
 project has its own Sheets sign-in, google-sheets-project-<project id>.json. Every sign-in returns to the same
-dashboard address, and the waiting sign-in remembers which one it is for.
+dashboard address, and the waiting sign-in remembers which one it is for. A Sheets sign-in also asks to see Drive's file
+names, so the dashboard can list the account's sheets to pick from (ADR-0337); it is the one permission that may be
+unticked, and without it sheets are added by link only.
 """
 import base64
 import hashlib
@@ -35,8 +37,10 @@ API = '/'.join(('https://gmail.googleapis.com/gmail/v1', 'users', MAILBOX))
 FIXTURE_GMAIL_URL = fixture_service.HOST + '/gmail'
 SCOPE = 'https://www.googleapis.com/auth/gmail.readonly'
 SHEETS_SCOPE = 'https://www.googleapis.com/auth/spreadsheets'
+# Drive's file names and dates, never a file's content: the sheets to pick from on the dashboard (ADR-0337).
+LIST_SCOPE = 'https://www.googleapis.com/auth/drive.metadata.readonly'
 # A project's Sheets sign-in reads no mail, so its account's address comes from Google's own sign-in answer.
-PROJECT_SCOPES = ('openid', 'email', SHEETS_SCOPE)
+PROJECT_SCOPES = ('openid', 'email', SHEETS_SCOPE, LIST_SCOPE)
 PROJECT = re.compile(r'[a-f0-9]{64}')
 PENDING_SECONDS = 600
 CLIENT_ID = re.compile(r'[0-9]{1,40}-[a-z0-9]{1,64}\.apps\.googleusercontent\.com')
@@ -96,16 +100,18 @@ def get(url, token):
 
 def status(state):
     saved = read(state); client = saved.get('client') or {}; grant = saved.get('grant') or {}
+    sheets = bool(grant.get('access_token')) and SHEETS_SCOPE in scopes_of(grant)
     return {'client': client.get('id'), 'connected': bool(grant.get('access_token')), 'email': grant.get('email'),
             'connected_at': grant.get('connected_at'), 'reconnect': bool(grant.get('reconnect')),
-            'sheets': bool(grant.get('access_token')) and SHEETS_SCOPE in scopes_of(grant)}
+            'sheets': sheets, 'list': sheets and LIST_SCOPE in scopes_of(grant)}
 
 
 def project_status(state, project):
     """A project's Google Sheets sign-in, as the dashboard shows it; never a token."""
     grant = secret_file.read(state, sheets_name(project)).get('grant') or {}
     return {'client': bool((read(state).get('client') or {}).get('id')), 'connected': bool(grant.get('access_token')),
-            'email': grant.get('email'), 'connected_at': grant.get('connected_at'), 'reconnect': bool(grant.get('reconnect'))}
+            'email': grant.get('email'), 'connected_at': grant.get('connected_at'), 'reconnect': bool(grant.get('reconnect')),
+            'list': bool(grant.get('access_token')) and LIST_SCOPE in scopes_of(grant)}
 
 
 def save_client(state, client_id, client_secret):
@@ -141,7 +147,7 @@ def start(state, address, sheets=False, project=None):
         if not client.get('id'): raise ValueError('gmail_client_missing')
         if project is None:
             held = SHEETS_SCOPE in scopes_of(saved.get('grant') or {}) and bool((saved.get('grant') or {}).get('access_token'))
-            scopes = [SCOPE] + ([SHEETS_SCOPE] if sheets or held else [])
+            scopes = [SCOPE] + ([SHEETS_SCOPE, LIST_SCOPE] if sheets or held else [])
         else: scopes = list(PROJECT_SCOPES)
         verifier = secrets.token_urlsafe(48); nonce = secrets.token_urlsafe(24)
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b'=').decode()
@@ -184,6 +190,7 @@ def finish(state, code, nonce, post=post, get=get):
         except OSError:
             raise ValueError('gmail_unavailable') from None
         # Google lets the person untick a permission on its consent page; without the one asked for there is nothing to use.
+        # Seeing Drive's file names only lists sheets to pick from, so a sign-in without it is kept and adds sheets by link.
         granted = str(token.get('scope', '')).split(); asked = pending.get('scopes') or [SCOPE]; project = pending.get('project')
         if SHEETS_SCOPE in asked and SHEETS_SCOPE not in granted: raise ValueError('sheets_scope_missing')
         if SCOPE in asked and SCOPE not in granted: raise ValueError('gmail_scope_missing')
@@ -227,9 +234,10 @@ def project_disconnect(state, project, post=post):
     return project_status(state, project)
 
 
-def bearer(state, post=post, now=time.time, project=None, sheets=False):
+def bearer(state, post=post, now=time.time, project=None, sheets=False, listing=False):
     """A current access token, refreshed when it is about to expire. Raises a plain code when Google needs signing in again.
-    `sheets` asks for one that holds the Sheets permission: the owner's own, or `project`'s Sheets sign-in."""
+    `sheets` asks for one that holds the Sheets permission: the owner's own, or `project`'s Sheets sign-in. `listing` asks
+    for one that also sees Drive's file names, to list sheets to pick from."""
     name = NAME if project is None else sheets_name(project); prefix = 'sheets' if sheets else 'gmail'
     with secret_file.locked(state, name):
         saved = secret_file.read(state, name); grant = saved.get('grant') or {}
@@ -238,6 +246,7 @@ def bearer(state, post=post, now=time.time, project=None, sheets=False):
             raise ValueError(prefix + ('_reconnect_needed' if grant.get('reconnect') else '_not_connected'))
         # The owner's own sign-in made before Sheets, or with Sheets unticked, reads mail alone.
         if sheets and SHEETS_SCOPE not in scopes_of(grant): raise ValueError('sheets_not_allowed')
+        if listing and LIST_SCOPE not in scopes_of(grant): raise ValueError('sheets_list_not_allowed')
         if grant['expires_at'] - 300 > now(): return grant['access_token']
         try:
             token = post(token_url(), {'grant_type': 'refresh_token', 'refresh_token': grant['refresh_token'],

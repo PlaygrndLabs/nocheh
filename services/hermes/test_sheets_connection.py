@@ -57,6 +57,19 @@ class FakeSheet:
         raise refused(404, {})
 
 
+class FakeDrive:
+    """A made-up Google Drive that lists sheets, or answers with `error`."""
+
+    def __init__(self, error=None):
+        self.error = error; self.calls = []
+
+    def __call__(self, url, token, body=None):
+        self.calls.append((url, token))
+        if self.error: raise self.error
+        return {'files': [{'id': SHEET, 'name': 'Made-up orders', 'modifiedTime': '2026-11-30T10:00:00.000Z'},
+                          {'id': OTHER, 'name': '  '}, {'id': '../short'}, 'not a file']}
+
+
 class SheetsTests(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory(); self.addCleanup(self.folder.cleanup)
@@ -89,17 +102,18 @@ class SheetsTests(unittest.TestCase):
         self.assertFalse(gmail.status(self.state)['sheets'])
         with self.assertRaises(ValueError) as caught: self.call('read_sheet')
         self.assertEqual(str(caught.exception), 'sheets_not_allowed')
-        query, done = self.sign_in(gmail.SCOPE + ' ' + gmail.SHEETS_SCOPE, sheets=True)
-        self.assertEqual((query['scope'], done['for'], done['sheets']), (gmail.SCOPE + ' ' + gmail.SHEETS_SCOPE, 'sheets', True))
+        both = gmail.SCOPE + ' ' + gmail.SHEETS_SCOPE; asked = both + ' ' + gmail.LIST_SCOPE
+        query, done = self.sign_in(asked, sheets=True)
+        self.assertEqual((query['scope'], done['for'], done['sheets'], done['list']), (asked, 'sheets', True, True))
         # Connecting Gmail again keeps asking for Sheets, so the permission is not lost.
-        query, _ = self.sign_in(gmail.SCOPE + ' ' + gmail.SHEETS_SCOPE)
-        self.assertEqual(query['scope'], gmail.SCOPE + ' ' + gmail.SHEETS_SCOPE)
+        query, _ = self.sign_in(asked)
+        self.assertEqual(query['scope'], asked)
         with self.assertRaises(ValueError) as caught: self.sign_in(gmail.SCOPE, sheets=True)
         self.assertEqual(str(caught.exception), 'sheets_scope_missing')
 
     def test_a_project_signs_in_on_its_own_file_and_reads_with_it(self):
         query, done = self.sign_in('openid ' + gmail.SHEETS_SCOPE + ' https://www.googleapis.com/auth/userinfo.email', project=PROJECT)
-        self.assertEqual(query['scope'], 'openid email ' + gmail.SHEETS_SCOPE)
+        self.assertEqual(query['scope'], 'openid email ' + gmail.SHEETS_SCOPE + ' ' + gmail.LIST_SCOPE)
         self.assertEqual((done['for'], done['project'], done['connected'], done['email']), ('sheets', PROJECT, True, 'owner@example.com'))
         self.assertFalse(gmail.status(self.state)['connected'], 'the owner\'s own sign-in is untouched')
         self.assertTrue(gmail.path(self.state).with_name('google-sheets-project-' + PROJECT + '.json').exists())
@@ -186,6 +200,53 @@ class SheetsTests(unittest.TestCase):
             self.assertEqual(str(caught.exception), 'invalid_sheet_link')
         with self.assertRaises(ValueError) as caught: sheets.check(self.state, link, project=PROJECT, request=self.sheet)
         self.assertEqual(str(caught.exception), 'sheets_not_connected')
+
+    # ADR-0337: a Sheets sign-in also sees Drive's file names, so the dashboard lists sheets to pick from.
+    def found(self, drive, words='', project=None):
+        return sheets.find(self.state, words, project=project, request=drive)['sheets']
+
+    def test_drive_lists_only_sheets_by_name_and_last_change(self):
+        self.sign_in(gmail.SCOPE + ' ' + gmail.SHEETS_SCOPE + ' ' + gmail.LIST_SCOPE, sheets=True); drive = FakeDrive()
+        self.assertEqual(self.found(drive), [{'sheet': SHEET, 'name': 'Made-up orders', 'changed_at': '2026-11-30T10:00:00.000Z'},
+                                             {'sheet': OTHER, 'name': OTHER, 'changed_at': None}])
+        url, token = drive.calls[-1]
+        query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query))
+        self.assertEqual((url.split('?')[0], token), (sheets.DRIVE, 'access-1'))
+        self.assertEqual(query, {'q': "mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false",
+                                 'orderBy': 'modifiedTime desc', 'pageSize': '25', 'fields': 'files(id,name,modifiedTime)'})
+        self.found(drive, "  Bob's \\ list ")
+        query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(drive.calls[-1][0]).query))
+        self.assertTrue(query['q'].endswith(" and name contains 'Bob\\'s \\\\ list'"), query['q'])
+
+    def test_a_sign_in_without_drive_names_keeps_sheets_and_adds_by_link_only(self):
+        _, done = self.sign_in(gmail.SCOPE + ' ' + gmail.SHEETS_SCOPE, sheets=True)
+        self.assertEqual((done['sheets'], done['list']), (True, False))
+        self.assertEqual(self.call('read_sheet')['title'], 'Made-up orders')
+        drive = FakeDrive()
+        with self.assertRaises(ValueError) as caught: self.found(drive)
+        self.assertEqual(str(caught.exception), 'sheets_list_not_allowed')
+        self.assertEqual(drive.calls, [])
+
+    def test_a_project_lists_with_its_own_sign_in(self):
+        _, done = self.sign_in('openid email ' + gmail.SHEETS_SCOPE + ' ' + gmail.LIST_SCOPE, project=PROJECT)
+        self.assertTrue(done['list'])
+        with self.assertRaises(ValueError) as caught: self.found(FakeDrive())
+        self.assertEqual(str(caught.exception), 'sheets_not_connected')
+        drive = FakeDrive(); self.found(drive, project=PROJECT)
+        self.assertEqual(drive.calls[-1][1], 'access-1')
+
+    def test_a_bad_search_asks_nothing_and_drive_errors_come_back_plain(self):
+        self.sign_in(gmail.SCOPE + ' ' + gmail.SHEETS_SCOPE + ' ' + gmail.LIST_SCOPE, sheets=True); drive = FakeDrive()
+        for bad in ('a\nb', 'x' * 101, 'tab\there', None, 7):
+            with self.assertRaises(ValueError) as caught: sheets.find(self.state, bad, request=drive)
+            self.assertEqual(str(caught.exception), 'invalid_sheet_search', bad)
+        self.assertEqual(drive.calls, [])
+        for error, code in ((refused(403, {'error': {'errors': [{'reason': 'accessNotConfigured'}]}}), 'drive_api_off'),
+                            (refused(401, {}), 'sheets_reconnect_needed'),
+                            (refused(403, {'error': {'errors': [{'reason': 'insufficientPermissions'}]}}), 'sheets_list_not_allowed'),
+                            (refused(500, {}), 'sheets_unavailable'), (OSError('down'), 'sheets_unavailable')):
+            with self.assertRaises(ValueError) as caught: self.found(FakeDrive(error))
+            self.assertEqual(str(caught.exception), code)
 
 
 if __name__ == '__main__':

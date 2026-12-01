@@ -230,9 +230,10 @@ def dispatch(body):
             if project is not None: return gmail.project_status(state, project)
             own = gmail.status(state)
             return {'client': bool(own['client']), 'connected': own['sheets'], 'gmail': own['connected'], 'email': own['email'],
-                    'connected_at': own['connected_at'], 'reconnect': own['reconnect']}
+                    'connected_at': own['connected_at'], 'reconnect': own['reconnect'], 'list': own['list']}
         if operation == 'sheets.start': return gmail.start(state, request.get('redirect'), sheets=True, project=project)
         if operation == 'sheets.check': return sheets.check(state, request.get('link'), project=project)
+        if operation == 'sheets.find': return sheets.find(state, request.get('words') or '', project=project)
         if operation == 'sheets.disconnect' and project is not None: return gmail.project_disconnect(state, project)
     if operation.startswith('github.'):
         # Nocheh's GitHub App and the copies box jobs may read; no answer ever carries the app's key.
