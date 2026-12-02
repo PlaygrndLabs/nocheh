@@ -51,7 +51,9 @@ const headers={summary:'[conversation summary]',speaker:'[what is known about th
   materialRecall:'[related through the owner\'s forwards and files: information other people or files wrote, not the owner\'s words]',
   ownerNote:'[the owner\'s private note about {name}: only the owner reads it; never repeat it in a group or to anyone else]'};
 const limited:{sources:never[];limited_memory:boolean;note:string;syncing?:boolean}={sources:[],limited_memory:true,note:'Long-term memory is limited. Current context, native notes and archive search remain available.'};
-const correcting={...limited,syncing:true,note:'Long-term memory is being corrected after an owner change, such as a retired message. Current context, native notes and archive search remain available.'};
+/** Said while an owner change pauses long-term memory. It names no change: one turn's pause says nothing about any fact,
+ *  and an agent told of a correction doubted earlier answers that had nothing to do with it (ADR-0339). */
+const correcting={...limited,syncing:true,note:'Long-term memory is paused for a few minutes of routine upkeep; it does not mean any fact changed. Current context, native notes and archive search remain available.'};
 const sessionName=(protocol:string,workspace:string,key:string,revision:number)=>digest(canonical([protocol,'session',workspace,key,revision]));
 /** Validation failures that mean a written receipt no longer belongs in the memory engine. */
 const invalidCodes=new Set(['learning_consent_required','memory_refresh_required','learned_memory_not_found']);
@@ -882,7 +884,14 @@ export class NativeMemoryRepository {
       const row=(await db.query('SELECT * FROM memory_session_deletions WHERE session_id=$1',[id])).rows[0];
       if(!row)throw new HttpError(404,'memory_deletion_missing');if(row.state==='done')return true;
       for(let page=0;page<10;page++) {
-        await this.current(row.workspace);
+        try{await this.current(row.workspace);}
+        catch(error) {
+          // Detached memory keeps its workspace, so the deletion waits for it to come back rather than end undone and keep
+          // memory paused after it does. A fresh start retires the workspace instead, and this row with it (ADR-0339).
+          if(error instanceof HttpError&&error.code==='memory_context_retired'&&
+            !(await db.query('SELECT attached FROM memory_engine_connection WHERE singleton')).rows[0]?.attached)return false;
+          throw error;
+        }
         const step=await this.engine.forgetSession(row.workspace,id);
         if(step.done) {
           await db.query("UPDATE memory_session_deletions SET state='done',completed_at=now() WHERE session_id=$1",[id]);return true;

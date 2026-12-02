@@ -221,7 +221,12 @@ export class HonchoEngine implements MemoryEngine {
     const state=(await this.call(this.base(space)+'/nocheh/session-state',{session_id:session}))?.state;
     if(!['live','archived','gone'].includes(state))throw new HttpError(502,'invalid_honcho_session_state');
     if(state==='gone')return {done:true,removed:0};
-    if(state==='archived')return {done:false,removed:0,waiting:true};
+    if(state==='archived') {
+      // Honcho never runs a failed deletion task again, so the plugin queues one again when none waits, a few times at most
+      // (ADR-0339). A failed look changes nothing: the next step looks again.
+      await this.call(this.base(space)+'/nocheh/session-delete-again',{session_id:session}).catch(()=>null);
+      return {done:false,removed:0,waiting:true};
+    }
     const found=await this.call(this.base(space)+'/nocheh/session-descendants',{session_id:session,limit:100});
     if(!found||!Array.isArray(found.ids)||found.ids.length>100||found.ids.some((value:unknown)=>!nativeId(value)))throw new HttpError(502,'invalid_honcho_descendants');
     if(found.ids.length) {

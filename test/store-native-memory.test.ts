@@ -664,7 +664,11 @@ test('native memory keeps content derived, reconciles uncertain writes and rebui
     assert.equal((await services.memory.context(fresh)).syncing,true,'a replaced session still in Honcho keeps its context withheld');
     for(const row of replaced)await services.memory.deleteSession(row.session_id,authority);
     assert.equal((await services.memory.context(fresh)).syncing,true,'a replaced session Honcho archived but has not removed keeps its context withheld');
-    assert.match(String((await services.memory.recall(fresh,'What does checkmark mean?') as any).note),/being corrected/,'and its recall');
+    assert.match(String((await services.memory.recall(fresh,'What does checkmark mean?') as any).note),/paused/,'and its recall');
+    // Detached memory keeps its workspace: a deletion waits for it to come back instead of ending undone (ADR-0339).
+    await stores.control.query('UPDATE memory_engine_connection SET attached=false WHERE singleton');
+    for(const row of replaced)assert.equal(await services.memory.deleteSession(row.session_id,authority),false,'a deletion waits while memory is detached');
+    await stores.control.query('UPDATE memory_engine_connection SET attached=true WHERE singleton');
     removeArchived();
     for(const row of replaced)assert.equal(await services.memory.deleteSession(row.session_id,authority),true);
     assert.equal((await services.memory.context(fresh)).limited_memory,false,'an epoch without an owner change does not hold memory');

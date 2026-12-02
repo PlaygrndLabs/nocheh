@@ -353,6 +353,28 @@ class SessionDescendantTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('workspace_name=:workspace AND name=:session', SESSION_STATE_SQL)
         self.assertNotIn('is_active', SESSION_STATE_SQL.split('WHERE')[1], 'an archived session still counts until its row is gone')
 
+    async def test_an_archived_session_whose_deletion_failed_is_queued_again_a_few_times(self):
+        from .provenance import DELETION_QUEUE_SQL, DELETION_RETRIES, delete_again
+        queued = []
+        async def enqueue(session): queued.append(session)
+        def loader(active, rows, waiting, failed):
+            async def load(session): return active, rows, waiting, failed
+            return load
+        session = {'session_id': 'a'*64}
+        # Honcho never runs a failed deletion task again, so an archived session with none waiting gets one (ADR-0339).
+        self.assertEqual(await delete_again(session, loader(False, 1, 0, 1), enqueue), {'queued': True, 'failed': 1})
+        self.assertEqual(queued, ['a'*64])
+        # Nothing while one waits, after a few failures, or for a live or gone session.
+        for state in [(False, 1, 1, 0), (False, 1, 0, DELETION_RETRIES), (True, 1, 0, 0), (False, 0, 0, 0)]:
+            self.assertFalse((await delete_again(session, loader(*state), enqueue))['queued'], state)
+        self.assertEqual(queued, ['a'*64])
+        async def unreached(session): self.fail('invalid request reached the store')
+        for body in [{'session_id': 'short'}, {}, [], {'session_id': 'a'*64, 'limit': 1}]:
+            with self.assertRaises(ValueError):
+                await delete_again(body, unreached, enqueue)
+        for part in ("workspace_name=:workspace", "task_type='deletion'", "payload->>'deletion_type'='session'", "payload->>'resource_id'=:session"):
+            self.assertIn(part, DELETION_QUEUE_SQL)
+
     async def test_query_excludes_the_session_itself_and_deleted_conclusions(self):
         self.assertIn('session_name IS DISTINCT FROM :session', DESCENDANTS_SQL)
         self.assertIn('deleted_at IS NULL OR d.deleted_at>=', DESCENDANTS_SQL, 'hidden conclusions are walked through too')

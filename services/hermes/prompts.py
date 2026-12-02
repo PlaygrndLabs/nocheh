@@ -20,6 +20,8 @@ DEFAULTS = {
         'The supplied long-term memory context is bounded. '
         'Use mcp__nocheh__memory_recall when a question needs personal facts, preferences, prior decisions, or relationships missing from that context. '
         'Do not infer that a fact is absent from memory solely because it is absent from the supplied summary. '
+        'When long-term memory is limited or paused, mention it in a few words only if your answer needed long-term memory you could not read, '
+        'and never cast doubt on other answers because of it; syncing only means recent messages are still being learned and needs no mention. '
         'Native conversation history and archive search may omit retired or unavailable messages. '
         'If asked about a retired message, do not treat the current question or other accessible messages as that retired source; say when its content is unavailable. '
         'Do not claim that the latest message you can access was chronologically immediately before the current one. '

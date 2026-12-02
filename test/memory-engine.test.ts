@@ -141,6 +141,11 @@ test('forgetting a session removes derived facts first, then waits until Honcho 
   assert.deepEqual(calls.filter(c=>c.method==='DELETE').map(c=>c.path),[
     '/v3/workspaces/space/conclusions/'+id(1),'/v3/workspaces/space/conclusions/'+id(2),'/v3/workspaces/space/sessions/s1']);
   assert.deepEqual(calls.filter(c=>c.path.endsWith('/session-descendants')).length,2,'an archived session is only looked at, never searched again');
+  // Each look at an archived session asks the plugin to queue its deletion again, which it does only when Honcho's own
+  // task for it failed (ADR-0339).
+  assert.deepEqual(calls.filter(c=>c.path.endsWith('/nocheh/session-delete-again')).map(c=>c.body),[{session_id:'s1'}]);
+  const failing=fake(path=>{if(path.endsWith('/session-delete-again'))throw engineRejected();return {state:'archived'};});
+  assert.deepEqual(await failing.engine.forgetSession('space','s1'),{done:false,removed:0,waiting:true},'a failed request to queue it again only waits');
   const bad=fake(path=>path.endsWith('/session-state')?{state:'live'}:{ids:['not a native id']});
   await assert.rejects(bad.engine.forgetSession('space','s1'),{code:'invalid_honcho_descendants'});
   const odd=fake(()=>({state:'deleted'}));

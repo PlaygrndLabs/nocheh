@@ -365,6 +365,29 @@ async def session_state(body, load):
     return {'state': 'gone' if not rows else 'live' if active else 'archived'}
 
 
+# A deletion task that fails is marked processed with its error, and Honcho never runs it again; a second DELETE of an
+# archived session finds no session. The session would then stay archived, and Nocheh's memory paused, for good. So an
+# archived session with no deletion task waiting gets one again, at most DELETION_RETRIES times while Honcho keeps the
+# failed ones (ADR-0339).
+DELETION_RETRIES = 3
+DELETION_QUEUE_SQL = '''SELECT count(*) FILTER (WHERE NOT processed) AS waiting,
+    count(*) FILTER (WHERE processed AND error IS NOT NULL) AS failed FROM queue
+    WHERE workspace_name=:workspace AND task_type='deletion'
+    AND payload->>'deletion_type'='session' AND payload->>'resource_id'=:session'''
+
+
+async def delete_again(body, load, enqueue):
+    """Queue an archived session's deletion again when Honcho's own task for it is gone. ``load`` gives (active, rows,
+    waiting, failed): as session_state's load, then how many deletion tasks of the session wait and how many failed."""
+    if not isinstance(body, dict) or set(body) != {'session_id'} or not isinstance(body['session_id'], str) or not SESSION_ID.fullmatch(body['session_id']):
+        raise ValueError('invalid_session_state_request')
+    active, rows, waiting, failed = await load(body['session_id'])
+    again = bool(rows) and not active and not waiting and failed < DELETION_RETRIES
+    if again:
+        await enqueue(body['session_id'])
+    return {'queued': again, 'failed': failed}
+
+
 def hidden_cursor(after):
     """`after` is a page's `next`: the last row's hidden time and id, joined by a space."""
     if after in (None, ''):
@@ -486,6 +509,25 @@ def install(app):
 
         try:
             return await session_state(body, load)
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from None
+
+    @router.post('/session-delete-again')
+    async def delete_session_again(workspace_id: str, body: dict = Body(...), db: AsyncSession = write_db):
+        from src.deriver.enqueue import enqueue_deletion
+
+        async def load(session):
+            active, rows = (await db.execute(text(SESSION_STATE_SQL), {'workspace': workspace_id, 'session': session})).one()
+            waiting, failed = (await db.execute(text(DELETION_QUEUE_SQL), {'workspace': workspace_id, 'session': session})).one()
+            return bool(active), int(rows), int(waiting), int(failed)
+
+        async def enqueue(session):
+            # Honcho's own enqueue, as its DELETE route queues it, so the deriver runs it the same way.
+            await enqueue_deletion(workspace_name=workspace_id, deletion_type='session', resource_id=session, db_session=db)
+            await db.commit()
+
+        try:
+            return await delete_again(body, load, enqueue)
         except ValueError as error:
             raise HTTPException(status_code=400, detail=str(error)) from None
 

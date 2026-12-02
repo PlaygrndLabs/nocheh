@@ -98,6 +98,14 @@ export function storageWorkflowOperations(s:StorageServices,call:RuntimeCall):Pa
     if(!saved.rowCount)throw new HttpError(409,'memory_sync_busy');
     return stage==='done'?observation('completed','sync'):waiting('sync','prerequisite',100);
   });
+  /** The correction sweep and the deletion of a replaced session are what end a memory pause after an owner change
+   * (native-memory.ts correcting). Each step works at the epoch current when it runs, but the epoch can move during a
+   * step, as on a reaction, which asks for no sweep of its own. Closing the job then would leave memory paused with
+   * nothing left to end it, so the step runs again instead (ADR-0339). */
+  const holding=async(step:()=>Promise<Observation>)=>{
+    try{return await step();}
+    catch(error){if(error instanceof HttpError&&error.code==='guard_context_changed')return waiting('sync','prerequisite',1000);throw error;}
+  };
   /** Persist bounded sweep progress alongside deterministic requests in control. */
   const refresh=async(family:'memory_review',authority:ExecutionAuthority)=>fenced(family,authority,async()=>{
     const binding=await s.guards.state(),db=await control.connect();
@@ -267,7 +275,7 @@ export function storageWorkflowOperations(s:StorageServices,call:RuntimeCall):Pa
     honcho:async(job,authority)=>{
       const connection=(await control.query('SELECT attached FROM memory_engine_connection WHERE singleton')).rows[0];
       if(!connection.attached)return waiting('sync','prerequisite',60000);
-      if(job==='refresh')return validate(authority);
+      if(job==='refresh')return holding(()=>validate(authority));
       const match=/^(source|ingest|projection|receipt|reconcile|generation|context|delete|retire|relearn):([a-f0-9]{64})$/.exec(job);if(!match)return observation('failed','admission');
       const kind=match[1],id=match[2]!;
       if(kind==='source'||kind==='ingest')return fenced('honcho',authority,async()=>{
@@ -289,7 +297,7 @@ export function storageWorkflowOperations(s:StorageServices,call:RuntimeCall):Pa
       });
       // A one-shot prefetch requested when Honcho finished new work for a conversation; nothing refreshes on a timer.
       if(kind==='context')return fenced('honcho',authority,async()=>{await s.memory.prefetch(id);return observation('completed','sync');});
-      if(kind==='delete')return await s.memory.deleteSession(id,authority)?observation('completed','sync'):waiting('sync','prerequisite',1000);
+      if(kind==='delete')return holding(async()=>await s.memory.deleteSession(id,authority)?observation('completed','sync'):waiting('sync','prerequisite',1000));
       if(kind==='retire')return await s.memory.retireWorkspace(id,authority)?observation('completed','sync'):waiting('sync','prerequisite',1000);
       // The owner asked to learn this session again; a session already rebuilt since then has nothing left to do.
       if(kind==='relearn')return fenced('honcho',authority,async()=>{await s.memory.relearnSession(id);return observation('completed','sync');});
