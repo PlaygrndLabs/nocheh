@@ -338,13 +338,24 @@ function words(kind:string,args:Record<string,any>,folded:boolean):string {
 }
 
 /** A Google Sheet change's input as its card shows it: each cell under its own name with the value it shows now and the
- * one it gets, so the owner sees both (ADR-0332). Any other input as it is. */
+ * one it gets, so the owner sees both, and each new row under its number (ADR-0332). Any other input as it is. */
 function sheetInput(input:unknown):unknown {
   const given=isObject(input)?input:null;
+  if(given&&Array.isArray(given.rows)&&given.rows.every(Array.isArray)) {
+    const rows=given.rows as unknown[][],joined=rows.every(row=>row.every(oneLine));
+    return {sheet:given.sheet,tab:given.tab,...Object.fromEntries(rows.map((row,index)=>['row '+(index+1),joined?row.join(' | '):row]))};
+  }
   if(!given||!Array.isArray(given.cells))return input;
   const cells=Object.fromEntries(given.cells.map((cell:any)=>[String(cell?.cell),{now:cell?.from,new:cell?.to}]));
   return {sheet:given.sheet,tab:given.tab,cells};
 }
+
+/** Whether a new row's value can share one line with the others, split by " | ": text that is not empty, has no space
+ * at either end, no line break and no |, and no word drawn only as a | is, such as ǀ, so no split shows where none is.
+ * Text in a right-to-left script stays on its own line, where its words cannot swap places with the next value's. */
+const rightToLeft=/[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u;
+const oneLine=(cell:unknown)=>typeof cell==='string'&&cell!==''&&cell.trim()===cell&&!cell.includes('|')&&!lineBreak.test(cell)&&
+  !rightToLeft.test(cell)&&!cell.split(/\s+/).some(word=>/[^\x00-\x7f]/.test(word)&&/^l+$/.test(drawn(word).replace(/\p{M}/gu,'')));
 
 /** What the asker says an operation does, as one line: as written, or quoted with its hidden characters
  * written out when it hides one or could pass for a quote or a change on a list card. Left out when empty

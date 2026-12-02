@@ -47,8 +47,9 @@ wants to trust some people with some sheets without a card every time.
    storage for the card, never taken from the asker.
 5. **Reads run; changes ask.** A read where the connection may be used runs with no card
    (authority `sheets_read:<connection>`). A change gets a card that shows each cell's value now
-   and its new one, or each new row. Its buttons are **Allow once**, **Allow this person here,
-   12 hours**, **Always allow this person here** (30 days) and **Reject**. A rule covers only
+   and its new one, or each new row on one line, split by `|`, unless a value could blur the split.
+   Its buttons are **Allow once**, **Allow this person here, 12 hours**, **Always allow this person
+   here** (30 days) and **Reject**. A rule covers only
    the person who asked, in that chat or topic, on that sheet: its key is
    `nocheh_sheets:<connection>:<sheet>:<owner or account>`. Members are trusted once the owner
    connects a project, so no separate member switch exists.

@@ -294,8 +294,17 @@ test('a Google Sheet change\'s card names its sheet and shows each cell\'s value
     input:{sheet,tab:'Orders',cells:[{cell:'B2',from:'10',to:'12'},{cell:'C3',from:'',to:'Paid'}]}});
   assert.equal(cells.text,'⚙️ Project Google Sheets · update cells · Made-up budget\n\nsheet: '+sheet+'\ntab: Orders\ncells › B2 › now: "10"\ncells › B2 › new: "12"\n'+
     'cells › C3 › now: ""\ncells › C3 › new: Paid');
+  // Each new row reads on one line under its number, so one row's values never pass for two rows.
+  const rows=(...given:string[][])=>card('mcp',{connection:'sheets',tool:'add_rows',input:{sheet,tab:'Orders',rows:given}}).text.split('\n').slice(4).join('\n');
   assert.equal(card('mcp',{connection:'sheets',tool:'add_rows',input:{sheet,tab:'Orders',rows:[['Pens','3'],['Ink','=1+1']]}}).text,
-    '⚙️ Google Sheets · add rows · '+sheet+'\n\nsheet: '+sheet+'\ntab: Orders\n\nrows › 1\n1. Pens\n2. "3"\n\nrows › 2\n1. Ink\n2. =1+1');
+    '⚙️ Google Sheets · add rows · '+sheet+'\n\nsheet: '+sheet+'\ntab: Orders\nrow 1: Pens | 3\nrow 2: Ink | =1+1');
+  assert.equal(rows(['Made-up test','2026-12-02']),'row 1: Made-up test | 2026-12-02');
+  assert.equal(rows(['3']),'row 1: "3"','one value that reads as a number is quoted, as on every card');
+  // A row whose split could be misread lists each value on its own line, and so does every other row of that card: a
+  // value with a |, or a word drawn as one, an empty value, spaces at either end, or text in a right-to-left script.
+  for(const odd of ['a | b','a \u01c0 b','a \uff5c b','','x ','\u0645\u062f\u0627\u062f'])
+    assert.equal(rows(['Pens','2'],[odd,'c']),'row 1:\n1. Pens\n2. "2"\nrow 2:\n1. '+(odd===''||odd==='x '?JSON.stringify(odd):odd)+'\n2. c',JSON.stringify(odd));
+  assert.equal(rows(['Il1','\u00e9t\u00e9']),'row 1: Il1 | \u00e9t\u00e9','plain letters and accents that are not drawn as a | stay on one line');
   // Cells whose names read alike, such as AI1 and A11, show as exact JSON, so neither passes for the other.
   assert.match(card('mcp',{connection:'sheets',tool:'update_cells',input:{sheet,tab:'T',cells:[{cell:'AI1',from:'a',to:'b'},{cell:'A11',from:'c',to:'d'}]}}).text,
     /"cell":"AI1"/);
