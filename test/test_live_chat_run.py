@@ -2,7 +2,7 @@
 import unittest
 from datetime import date, datetime
 
-from tools.acceptance.live_chat_run import clock_times, jalali, mentions, says_weekday, thousands, times_between
+from tools.acceptance.live_chat_run import clock_times, jalali, mentions, says_day, says_weekday, thousands, times_between
 from tools.acceptance.real_model_run import affects_agent
 
 
@@ -30,6 +30,13 @@ class AnswerGraderTests(unittest.TestCase):
         self.assertTrue(says_weekday('امروز دوشنبه، ۹ آذر ۱۴۰۵ است', 'دوشنبه'))
         self.assertTrue(says_weekday('امروز شنبه؟', 'شنبه'))
         self.assertFalse(says_weekday('روز پنج‌شنبه', 'جمعه'))
+
+    def test_a_day_of_the_month_is_read_in_digits_or_persian_words(self):
+        for text, day in (('امروز سه‌شنبه، اول دسامبر ۲۰۲۶ است.', 1), ('یکم دسامبر', 1), ('دهم آذر', 10), ('بیست و یکم', 21),
+                          ('بیست‌ویکم', 21), ('سی‌ام', 30), ('سی ام', 30), ('بیست و سوم', 23), ('روز ۱۲ است', 12)):
+            self.assertTrue(says_day(text, day), text)
+        for text, day in (('دوازدهم', 2), ('یکم', 11), ('اولین بار', 1), ('سیزدهم', 3), ('بیست و یکم', 1), ('روز ۱۲', 1)):
+            self.assertFalse(says_day(text, day), text)
 
     def test_solar_hijri_dates(self):
         self.assertEqual(jalali(date(2026, 11, 28)), (1405, 9, 7))
