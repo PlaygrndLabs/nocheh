@@ -105,6 +105,13 @@ test('a card\'s Allow here and Always allow let the same site or command run in 
     assert.equal(later.card,null,'no card');assert.match(later.message,/Allowed by a rule the owner set for this chat; it runs now\. Its answer will follow here/);
     const covered=await run(later.id);assert.equal(covered.state,'done');
     assert.equal((await s.controlledActions.row(later.id)).permission_id,rule.id);
+    // History says why each ran (ADR-0294): the rule for the read it let in, and the owner's approval for a card approved
+    // once, whose claim is the first time Nocheh allowed it.
+    assert.deepEqual((await s.actionBecause.describe('controlled',later.id)).because,
+      {kind:'rule',what:'site',target:'weather.example.com',chat:group+'/topic/17',until:new Date(rule.expires_at).toISOString()});
+    const once=await ask(await message('once'),'mcp',{url:'https://tools.example.com/mcp',operation:'list'});
+    await tap(once,'na');assert.equal((await run(once.id)).state,'done');
+    assert.deepEqual((await s.actionBecause.describe('controlled',once.id)).because,{kind:'approved'});
     // Two reads of one message that the rule lets run are answered together: the first one's follow-up waits for the second.
     const pair=await message('pair'),one=await ask(pair,'browser',{url:'https://weather.example.com/one'}),two=await ask(pair,'browser',{url:'https://weather.example.com/two'});
     assert.deepEqual([one.card,two.card],[null,null]);

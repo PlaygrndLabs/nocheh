@@ -89,10 +89,11 @@ export class ActionBecause {
     const asker=await this.asker(row.event_id,row.asker_account);
     return asker?{kind:'said',...asker}:null;
   }
-  /** Why it ran, from the grant Nocheh first allowed it under; null while it waits or when it never ran. */
+  /** Why it ran, from the grant Nocheh first allowed it under; null while it waits or when it never ran. One that ran
+   *  without a card was allowed when it was asked for; one a card or a later rule let run is first allowed at its claim. */
   async because(row:BecauseRow):Promise<Because|null> {
     const allowed=(await this.control.query<{rule:string;permission_id:string|null}>(`SELECT rule,permission_id FROM security_events
-      WHERE effect_id=$1 AND state='allowed' AND origin='grant' ORDER BY id LIMIT 1`,[row.id])).rows[0];
+      WHERE effect_id=$1 AND state IN ('allowed','claimed') AND origin='grant' ORDER BY id LIMIT 1`,[row.id])).rows[0];
     if(!allowed)return null;
     const rule=allowed.rule;
     if(rule==='exact_owner_approval')return {kind:'approved'};
