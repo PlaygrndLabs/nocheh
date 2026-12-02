@@ -2,7 +2,7 @@
 import unittest
 from datetime import date, datetime
 
-from tools.acceptance.live_chat_run import clock_times, jalali, mentions, says_day, says_weekday, thousands, times_between
+from tools.acceptance.live_chat_run import LiveChats, clock_times, jalali, mentions, says_day, says_weekday, thousands, times_between
 from tools.acceptance.real_model_run import affects_agent
 
 
@@ -66,3 +66,19 @@ class AgentChangeTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class LaterMessageTests(unittest.TestCase):
+    def test_an_answer_that_comes_after_the_turn_is_found_and_the_reply_itself_is_not(self):
+        def message(chat, text, card=False):
+            markup = {'inline_keyboard': [[{'text': 'Approve', 'callback_data': 'a1'}]]} if card else {}
+            return {'message': {'chat': {'id': chat}, 'text': text}, 'parameters': {'reply_markup': markup}}
+        reply = message(1, 'Checking her chat about the logo; the answer comes separately.')
+        sent = [message(1, 'earlier logo'), reply, message(2, 'logo elsewhere'), message(1, 'Approve the logo?', card=True),
+                message(1, '🔒 From Sara’s private chat: she asked to be reminded about the logo.')]
+        runner = LiveChats.__new__(LiveChats)
+        runner.f = type('F', (), {'sent': lambda self: sent})()
+        from tools.acceptance.telegram_scenarios import Scenarios
+        runner.s = type('S', (), {'is_card': staticmethod(Scenarios.is_card)})()
+        self.assertIs(runner.later_message(1, 1, [reply], 'logo', seconds=0), sent[4])
+        self.assertIsNone(runner.later_message(1, 1, [reply], 'brochure', seconds=0))

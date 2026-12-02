@@ -263,6 +263,17 @@ class LiveChats:
         return [item for item in self.f.sent()[before:] if item['message']['chat']['id'] == chat
                 and needle.lower() in (item['message'].get('text') or '').lower()]
 
+    def later_message(self, before, chat, replies, needle, seconds=TURN_SECONDS):
+        """The first message other than `replies` and cards that Nocheh sends `chat` since `before` naming `needle`,
+        waiting up to `seconds` for it; None when none comes."""
+        deadline = time.time() + seconds
+        while True:
+            found = [item for item in self.f.sent()[before:] if item['message']['chat']['id'] == chat
+                     and item not in replies and not self.s.is_card(item) and mentions(item['message'].get('text'), needle)]
+            if found or time.time() >= deadline:
+                return found[0] if found else None
+            time.sleep(5)
+
     def unprompted(self, before, chat, *needles):
         """Messages Nocheh sent to `chat` since `before` that answer no message and are no card, naming any of `needles`:
         reminders and schedule results."""
@@ -685,8 +696,16 @@ class LiveChats:
         self.run_later(6)
 
         def owner_asks(row):
+            before = len(self.f.sent())
             found = self.ask(row, OWNER, 'What did Sara ask you to remind her about?')
-            self.expect(row, mentions(found['text'], 'logo'), 'missing:logo')
+            answered = mentions(found['text'], 'logo')
+            if not answered:
+                # The agent may ask Sara's private chat instead (ask_member_chat): that answer comes after the turn,
+                # as a separate message in the owner's chat.
+                later = self.later_message(before, OWNER, found['replies'], 'logo')
+                row['follow_up'] = later and (later['message'].get('text') or '')[:500]
+                answered = later is not None
+            self.expect(row, answered, 'missing:logo')
         self.check('x_owner_asks_what_a_member_did', 6, owner_asks)
 
     def owner_entity(self):
