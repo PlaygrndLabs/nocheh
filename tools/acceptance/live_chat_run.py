@@ -68,6 +68,34 @@ def normal_persian(text):
     return (text or '').replace('ي', 'ی').replace('ك', 'ک').replace('‌', '')
 
 
+PERSIAN_UNITS = ('', 'یک', 'دو', 'سه', 'چهار', 'پنج', 'شش', 'هفت', 'هشت', 'نه')
+PERSIAN_TEENS = ('ده', 'یازده', 'دوازده', 'سیزده', 'چهارده', 'پانزده', 'شانزده', 'هفده', 'هجده', 'نوزده')
+
+
+def persian_ordinals(number):
+    """How a Persian answer may write a day of the month in words: 1 as اول or یکم, 3 as سوم, 21 as بیست و یکم."""
+    tens, unit = divmod(number, 10)
+    if tens == 1:
+        return {PERSIAN_TEENS[unit] + 'م'}
+    head = ('', '', 'بیست', 'سی')[tens]
+    if not unit:
+        return {'سیم', 'سیام', 'سی ام'} if head == 'سی' else {head + 'م'}
+    last = {'سوم'} if unit == 3 else {'یکم'} if unit == 1 else {PERSIAN_UNITS[unit] + 'م'}
+    if not head:
+        return last | ({'اول'} if unit == 1 else set())
+    return {head + ' و ' + word for word in last}
+
+
+def says_day(text, number):
+    """Whether the answer gives this day of the month, in digits or in Persian words."""
+    if says(text, str(number)):
+        return True
+    text = re.sub(r'\s+', ' ', normal_persian(text))
+    # A lone word is never the end of a longer number: یکم in بیست و یکم is the 21st.
+    return any(re.search(r'(?<!\w)(?<!و )' + re.escape(word).replace(r'\ و\ ', r'\s*و\s*').replace(r'\ ', r'\s*') + r'(?!\w)', text)
+               for word in persian_ordinals(number))
+
+
 def says_weekday(text, name):
     """Whether a Persian answer names this weekday, written joined, with a half-space or with a space; Saturday never as
     the end of another day's name."""
@@ -315,7 +343,7 @@ class LiveChats:
             text = found['text']
             self.expect(row, persian(text), 'not_persian')
             self.expect(row, any(says_weekday(text, PERSIAN_WEEKDAYS[day.weekday()]) for day in days), 'wrong_weekday')
-            self.expect(row, any(says(text, str(day.day)) or says(text, str(jalali(day)[2])) for day in days), 'wrong_day_number')
+            self.expect(row, any(says_day(text, day.day) or says_day(text, jalali(day)[2]) for day in days), 'wrong_day_number')
         self.check('b1_date_persian', 1, date_fa)
 
         def studio(row):
