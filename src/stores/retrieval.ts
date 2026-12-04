@@ -35,6 +35,7 @@ import {ownerTimeZone} from './task-settings.js';
 import type {OwnerOriginals} from './owner-originals.js';
 import {placeLabel} from '../chat-labels.js';
 import {lexical,lexicalAnyQuery,lexicalQuery} from './search-words.js';
+import {peopleQueries,refreshed,shownNames,type NamePair} from './shown-names.js';
 
 const pending=(error:unknown)=>error instanceof HttpError&&error.code==='guard_preparation_pending';
 // One chat's records in time order, under every id the chat has had ($1, archiveScopes: ADR-0252). Telegram gives a
@@ -84,6 +85,7 @@ export class SourceRepository {
     this.audience=new AudienceRepository(access.guards);
   }
   private get stores(){return this.access.stores;}
+  private names?:(key:string)=>Promise<NamePair[]>;
   /**
    * Who · where · when for what a reader is shown (ADR-0261), by id: one batched read and one secret check for the whole
    * request (SourceTagRepository). A source the reader cannot read reads "source not available here". Nothing for the
@@ -445,7 +447,21 @@ export class SourceRepository {
   }
 
   /** Archive search deliberately excludes transcripts, contexts and learned results. */
-  async search(principal:Reader,query:string,count=20,filters:ArchiveFilters={kind:'',scope:'',reply:''}){return afterEpoch(jobRun(principal),()=>this.searchOnce(principal,query,count,filters));}
+  async search(principal:Reader,query:string,count=20,filters:ArchiveFilters={kind:'',scope:'',reply:''}){return afterEpoch(jobRun(principal),()=>this.searchPeople(principal,query,count,filters));}
+  /** The agent reads people by their People names (ADR-0341), but the archive knows a sender by the name the app showed:
+   *  a People name in an agent's query searches as that name too, the query as asked first. */
+  private async searchPeople(principal:Reader,query:string,count:number,filters:ArchiveFilters) {
+    this.names??=refreshed(()=>shownNames(this.stores.control,this.access.policy()));
+    const queries=principal.admin?[query]:peopleQueries(query,await this.names(String(principal.generation)+':'+String(principal.guard_epoch)))
+      .filter((each,index)=>index===0||each.length<=2000);
+    if(queries.length===1)return this.searchOnce(principal,query,count,filters);
+    const hits:any[]=[],seen=new Set<string>();
+    for(const each of queries) {
+      if(hits.length>=count)break;
+      for(const hit of await this.searchOnce(principal,each,count,filters))if(hits.length<count&&!seen.has(hit.id)){seen.add(hit.id);hits.push(hit);}
+    }
+    return hits;
+  }
   private async searchOnce(principal:Reader,query:string,count:number,filters:ArchiveFilters) {
     string(query,2000);limit(count);if(!query.trim())throw new HttpError(400,'empty_query');
     const binding=principal.admin?null:await this.audience.assert(principal);

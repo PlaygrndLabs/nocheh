@@ -11,7 +11,7 @@ import {chatKindsSql,chats} from '../chats.js';
 import {forwardOrigin,type Forward} from '../forwarded.js';
 import {deliveredKinds} from '../send-classes.js';
 import {ownVoice} from '../source-facts.js';
-import {honchoPointer,honchoSource,honchoSources,type HonchoPart} from '../source-labels.js';
+import {honchoPointer,honchoSource,honchoSources,modelSourceWords,type HonchoPart} from '../source-labels.js';
 import {enterFamily,leaveFamily,releaseOperation,requestWorkflow,type ExecutionAuthority} from '../workflows/store.js';
 import type {SourceReference} from './archive.js';
 import type {DerivativeReference,DerivedRepository} from './derived.js';
@@ -482,9 +482,12 @@ export class NativeMemoryRepository {
     const found=(await this.sources.classesFor([source.id])).get(source.id);
     if(!found)throw new HttpError(404,'source_not_found');
     // Someone the owner named in People is called by that name in every record of theirs (ADR-0274); the message's own
-    // Telegram name stays in its payload.
-    const {facts}=found,called=facts.author==='person'?(await ownerPeopleNames(this.contexts.access.stores,[source.id])).get(source.id):undefined;
-    const audience=this.audienceOf(space),document=(items:typeof observations,named:string)=>
+    // Telegram name stays in its payload. What a group learns calls the owner "the owner", as its memory evidence does
+    // (ADR-0318), never by the Telegram name in the payload (ADR-0341).
+    const {facts}=found,audience=this.audienceOf(space);
+    const called=facts.author==='person'?(await ownerPeopleNames(this.contexts.access.stores,[source.id])).get(source.id):
+      facts.author==='owner'&&audience!=='owner'?modelSourceWords.by.owner:undefined;
+    const document=(items:typeof observations,named:string)=>
       canonical({kind:'source_evidence',space,source:named,...(called?{sender_name:called}:{}),observations:items,authority:sourceAuthority});
     if(facts.author==='nocheh') {
       const about=found.class==='nocheh_about_forward';

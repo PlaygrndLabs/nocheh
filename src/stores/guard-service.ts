@@ -3,6 +3,8 @@ import {canonical,digest} from '../archive.js';
 import {object,HttpError} from '../http.js';
 import {inspectRequest} from '../guard.js';
 import {PreparedContextRepository} from './prepared-context.js';
+import {ownerPublicName} from './entities.js';
+import {ownerLines,refreshed,swapRequestNames} from './shown-names.js';
 import type {StorageServices} from './services.js';
 
 /** Shared by the isolated broker and production composition; no legacy database client. */
@@ -13,6 +15,8 @@ export function storageGuardService(services:StorageServices) {
     const reference={store:'control' as const,kind:'operation' as const,id:row.id,generation:row.generation,input_hash:row.input_hash};
     await services.operations.verify(reference);return reference;
   },services.detectorVersion);
+  // The owner's People name, read again after a few seconds or once the guard epoch moves (a People rename moves it).
+  const ownerName=refreshed(()=>ownerPublicName(services.stores.control,services.access.policy().owner_id));
   // The system guard serves the agent's own model calls without a pass (its login, ADR-0295) and storage's own in-process
   // calls (the admin form); anyone else is a turn and keeps its pass's checks.
   return async(principal:Reader|AgentLogin,input:unknown)=>{
@@ -29,7 +33,12 @@ export function storageGuardService(services:StorageServices) {
       await services.guards.assertCurrent(binding);return {guarded:binding.mode==='on',payload};
     }
     await services.turns.binding(principal);
-    const payload=await services.prepared.prepare(principal,body.payload,services.detect,{request:true});
+    // A group, a topic, a member's private chat or a private answer reads the owner's lines stored before the owner's
+    // People name was set by that name too; the owner's own chats keep both names (ADR-0341). The secret check then
+    // reads the request as it is sent.
+    const sent=principal.scope===null?body.payload:
+      swapRequestNames(body.payload,ownerLines(await ownerName(String(principal.generation)+':'+String(principal.guard_epoch))));
+    const payload=await services.prepared.prepare(principal,sent,services.detect,{request:true});
     await services.turns.assertAudience(principal);return {guarded:true,payload};
   };
 }

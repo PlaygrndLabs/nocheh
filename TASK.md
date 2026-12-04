@@ -31,7 +31,9 @@ Nocheh is in development mode and not yet released. Everything below is built an
   something away from a chat ([ADR-0292](docs/adr/0292-chat-notes-carry-into-new-guard-epochs.md)).
 - People: the name the owner sets in Memory › People is the person's name everywhere, and each
   person has a private note only the owner reads
-  ([ADR-0274](docs/adr/0274-people-names-everywhere-and-private-notes.md)). Honcho 3.6.2 reads
+  ([ADR-0274](docs/adr/0274-people-names-everywhere-and-private-notes.md)), also in the owner's speaker and reply lines
+  stored before the rename ([ADR-0341](docs/adr/0341-others-read-people-by-their-people-name-also-in-stored-text.md)); members'
+  old lines, typed words, tool results, notes and recalled memory still keep the names they were written with. Honcho 3.6.2 reads
   Nocheh's records by fixed reading instructions, and mentioned people keep no unread copies
   ([ADR-0275](docs/adr/0275-honcho-3-6-2-and-reading-instructions.md)). Memory thinking is priced as it
   runs and has an optional monthly dollar limit, off by default, in place of the request count

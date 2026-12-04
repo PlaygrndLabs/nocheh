@@ -23,14 +23,14 @@ import type {RuntimeTurnRepository} from './turns.js';
 import type {ActionCommandRepository} from './action-commands.js';
 import type {MemoryAccessRepository} from './memory-access.js';
 import {hermesTimings,recordHermesAttempt} from './stage-timings.js';
-import {ownerPublicName} from './entities.js';
+import {identityPeopleNames,ownerPeopleNames,ownerPublicName,telegramActor} from './entities.js';
 import {fillTemplate,memberDailyLimitReply,memberPrivateDailyLimitReply,notAllowedPrivateReply,notAllowedReply,ownerPrompts,privateAnswerFrame,privateAnswerLines,withOwnerName} from '../prompts.js';
 import {otherPrivate,readSet,readSetGroups} from '../spaces.js';
 import {memberChatClosed,memberReads,recheckMemberGroups} from './member-reads.js';
 import {reloadMembers} from './members.js';
 import {privateAnswerId,type PrivateAnswer,type PrivateAnswerOutcome,type PrivateAnswerRepository} from './private-answers.js';
 import {closedTurnStates as closed,currentTurn,dispatchPayload,terminalTurnStates as terminal,turnFence,turnResultCodes as codes,type TurnInput as Input} from './telegram-turn.js';
-import {forwardLine,forwardOrigin} from '../forwarded.js';
+import {forwardLine,forwardOrigin,forwardedAccount,peopleForward} from '../forwarded.js';
 import {ownerTimeZone} from './task-settings.js';
 import type {Tag,TagBy} from '../source-tags.js';
 import {closeSubject} from './one-time-keys.js';
@@ -70,12 +70,13 @@ const withdrawnCodes=[...renewedCodes,'conversation_not_selected','source_retire
  * the model never doubts someone Nocheh admitted (an earlier fixed "not allowed"
  * reply came before they were added). A name loses its brackets, and the runtime
  * shows a look-alike line in message text as text, so no one else can write it
- * (ADR-0222).
+ * (ADR-0222). `people`, the sender's People name, takes the place of the name
+ * the chat app shows (ADR-0341).
  */
-export function speakerLine(original:any,representation:any,owner?:string|null,member=false):string|null {
+export function speakerLine(original:any,representation:any,owner?:string|null,member=false,people?:string|null):string|null {
   const sender=representation?.message?.from??{},date=original?.message?.date,from=original?.message?.from?.id;
   const part=(value:unknown)=>typeof value==='string'?value.replace(/[\[\]\p{Cc}]+/gu,' ').trim():'';
-  const name=[part(sender.first_name),part(sender.last_name)].filter(Boolean).join(' ').slice(0,64).trim()||'Participant';
+  const name=(part(people)||[part(sender.first_name),part(sender.last_name)].filter(Boolean).join(' ')).slice(0,64).trim()||'Participant';
   const username=typeof sender.username==='string'&&/^[A-Za-z0-9_]{1,32}$/.test(sender.username)?' (@'+sender.username+')':'';
   const sent=Number.isSafeInteger(date)&&date>0?', sent '+new Date(date*1000).toISOString().slice(0,16).replace('T',' ')+' UTC':'';
   const own=!!owner&&from!==undefined&&from!==null&&String(from)===owner?' [the owner]':member?' [a member]':'';
@@ -439,7 +440,7 @@ export class TelegramDispatchRepository {
     if(!rows.length)return [];
     const states=new Map((await this.control.query('SELECT event_id,state,error_code FROM dispatches WHERE event_id=ANY($1::text[])',
       [rows.map(row=>row.id)])).rows.map(row=>[row.event_id as string,row]));
-    const recent:RecentItem[]=[],originals=new Map<string,unknown>();
+    const read:{id:string;original:any;payload:any;text:string}[]=[];
     for(const row of rows) {
       // Members who may not talk to Nocheh are still part of the conversation. Album parts went with
       // their album's turn; any other outcome is the last turn, already in Hermes' history.
@@ -449,16 +450,53 @@ export class TelegramDispatchRepository {
       try {
         if(await this.access.space((await this.archive.captured(row.id)).reference)!==space)continue;
         const guarded=await this.sources.read(principal,row.id),text=typeof guarded.event.text==='string'&&guarded.event.text?guarded.event.text.slice(0,1000):'[A message without text]';
-        const original=JSON.parse(row.payload.toString()),speaker=speakerLine(original,guarded.event.payload,ownerIn(this.access.policy(),own.channel));
-        // A forward among them says where it came from too, as the message a turn answers does (ADR-0250).
-        const forwarded=forwardLine(forwardOrigin(original?.message,guarded.event.payload?.message),false);
-        if(speaker){recent.push({id:row.id,speaker,text,...(forwarded?{forwarded}:{})});originals.set(row.id,original);}
+        read.push({id:row.id,original:JSON.parse(row.payload.toString()),payload:guarded.event.payload,text});
       } catch {continue;}
-      if(recent.length===20)break;
+      if(read.length===20)break;
+    }
+    // Each speaker and each person a forward came from by their People name (ADR-0341).
+    const app=isChatApp(own.channel)?own.channel:'telegram',named=await this.peopleNamed(principal,app,read);
+    const recent:RecentItem[]=[],originals=new Map<string,unknown>();
+    for(const item of read) {
+      const speaker=speakerLine(item.original,item.payload,ownerIn(this.access.policy(),own.channel),false,named.senders.get(item.id));
+      // A forward among them says where it came from too, as the message a turn answers does (ADR-0250).
+      const forwarded=forwardLine(peopleForward(forwardOrigin(item.original?.message,item.payload?.message),named.forwards.get(item.id)),false);
+      if(speaker){recent.push({id:item.id,speaker,text:item.text,...(forwarded?{forwarded}:{})});originals.set(item.id,item.original);}
     }
     const replies=await this.sources.repliedTo(principal,recent.map(item=>({id:item.id,payload:originals.get(item.id)})));
     for(const item of recent){const reply=replyPart(replies.get(item.id));if(reply)item.reply=reply;}
     return recent.reverse();
+  }
+  /**
+   * The People name of each of these messages' senders and of the person each forward came from, as everyone but the
+   * owner reads them (ADR-0274, ADR-0328, ADR-0341): the owner's People name for the owner (ownerPublicName), else the
+   * name the owner chose (ownerPeopleNames for a sender, identityPeopleNames for a forward's Telegram account). Each name
+   * passes the secret check as this reader's text does. Someone with neither keeps the name the chat app shows.
+   */
+  private async peopleNamed(principal:Reader,app:ChatApp,messages:readonly {id:string;original:any}[]):Promise<{senders:Map<string,string>;forwards:Map<string,string>}> {
+    const senders=new Map<string,string>(),forwards=new Map<string,string>();
+    if(!messages.length)return {senders,forwards};
+    const policy=this.access.policy(),owner=ownerIn(policy,app);
+    const own=(account:string|null)=>account!==null&&owner!==null&&account===owner;
+    const sender=(message:{original:any})=>{const id=message.original?.message?.from?.id;return typeof id==='number'||typeof id==='string'?String(id):null;};
+    // A forward's origin is a Telegram account; another app's message names none.
+    const origins=new Map(messages.map(message=>[message.id,app==='telegram'?forwardedAccount(message.original?.message):null]));
+    const chosen=await ownerPeopleNames({archive:this.archive.pool,control:this.control},messages.filter(message=>!own(sender(message))).map(message=>message.id));
+    const accounts=[...new Set([...origins.values()].filter((id):id is string=>id!==null&&!own(id)))];
+    const forwarded=await identityPeopleNames(this.control,accounts.map(telegramActor));
+    const ownerName=messages.some(message=>own(sender(message))||own(origins.get(message.id)??null))?await ownerPublicName(this.control,policy.owner_id):null;
+    for(const message of messages) {
+      const name=own(sender(message))?ownerName:chosen.get(message.id);
+      if(name)senders.set(message.id,name);
+      const origin=origins.get(message.id)??null,from=origin===null?null:own(origin)?ownerName:forwarded.get(telegramActor(origin).id);
+      if(from)forwards.set(message.id,from);
+    }
+    const names=[...new Set([...senders.values(),...forwards.values()])];
+    if(!names.length)return {senders,forwards};
+    const checked=await this.prepared.prepare(principal,names,this.detect) as string[];
+    const guarded=new Map(names.map((name,index)=>[name,String(checked[index]??'')]));
+    for(const map of [senders,forwards])for(const [id,name] of map)map.set(id,guarded.get(name)!);
+    return {senders,forwards};
   }
   /**
    * The message a turn's own message replies to, as its reply block (replyBlock), from the reply relation the message's
@@ -652,8 +690,10 @@ export class TelegramDispatchRepository {
     for(const part of others.length?await this.albumParts(asked,row.from_chat_id,others)??[]:[])album.push([part,await this.sources.read(principal,part)]);
     const {transcripts,files,parents,tooLarge,text}=await this.contents(album,binding,false);
     const questionPayload=JSON.parse((await this.archive.pool.query('SELECT payload FROM events WHERE id=$1',[row.question_event])).rows[0].payload.toString());
-    const speaker=speakerLine(questionPayload,question.event.payload,ownerIn(this.access.policy(),'telegram')),recent=await this.recentGroup(asked,row.from_chat_id,principal);
-    const forwarded=forwardLine(forwardOrigin(questionPayload?.message,question.event.payload?.message),false);
+    // The asker and anyone the question forwards read by their People names (ADR-0341).
+    const named=await this.peopleNamed(principal,'telegram',[{id:row.question_event,original:questionPayload}]);
+    const speaker=speakerLine(questionPayload,question.event.payload,ownerIn(this.access.policy(),'telegram'),false,named.senders.get(row.question_event)),recent=await this.recentGroup(asked,row.from_chat_id,principal);
+    const forwarded=forwardLine(peopleForward(forwardOrigin(questionPayload?.message,question.event.payload?.message),named.forwards.get(row.question_event)),false);
     const reply=await this.replyOf(principal,row.question_event,questionPayload,question);
     const privateAnswer={...await this.answerFrame(row,principal,binding),question_event:row.question_event};
     const app=appBindingOf(space,original.channel);
@@ -760,9 +800,12 @@ export class TelegramDispatchRepository {
     const reply=refusal??await this.actions.controlReply(source),control=reply===null?null:await this.prepared.prepare(principal,reply,this.detect);
     const untranscribed=await this.untranscribedEarlier(source,space);
     const personal=scope.owner||scope.member!==undefined;
-    const speaker=personal?null:speakerLine(payload,selected.event.payload,ownerIn(this.access.policy(),app),!!groupMember),recent=personal?[]:await this.recentGroup(source,space,principal);
+    // Everyone but the owner reads the sender and anyone a forward came from by their People names; the owner's own chat
+    // keeps the names Telegram shows (ADR-0341).
+    const named=scope.owner?null:await this.peopleNamed(principal,app,[{id:source.id,original:payload}]);
+    const speaker=personal?null:speakerLine(payload,selected.event.payload,ownerIn(this.access.policy(),app),!!groupMember,named?.senders.get(source.id)),recent=personal?[]:await this.recentGroup(source,space,principal);
     // Where a forwarded message came from, in Nocheh's own words, before its text (ADR-0250).
-    const forwarded=forwardLine(forwardOrigin(payload?.message,selected.event.payload?.message),scope.owner);
+    const forwarded=forwardLine(peopleForward(forwardOrigin(payload?.message,selected.event.payload?.message),named?.forwards.get(source.id)),scope.owner);
     // A command's fixed reply runs no model, so it needs no reply block.
     const replied=control===null?await this.replyOf(principal,source.id,payload,selected):null;
     const door=appBindingOf(space,app);

@@ -532,6 +532,24 @@ test('a group turn sees the unaddressed group messages since the last turn, neve
     assert.deepEqual(Object.keys(refusals[0]!.input).sort(),['app','chat_id','event_id','message_id','once','reply','user_id'],'the bot gets only what it sends, and how often');
     assert.equal(refusals[0]!.input.app,'telegram');
     assert.equal(started.length,6,'a refused message runs no turn');
+    // Once the owner names themselves and Sara on the People page, a group turn reads both by those names: its own speaker
+    // line, the recent lines and a forward of Sara's message, never the names Telegram shows (ADR-0341).
+    const sara={id:987654321,is_bot:false,first_name:'Sara',username:'sara_k'},ownerFrom={id:123,is_bot:false,first_name:'Owner'};
+    const named=async(id:string,name:string)=>{
+      const entity=(await services.entities.context((await services.archive.captured(id)).reference,[])).speaker!;
+      await services.entities.rename({admin:true,scope:null},entity.id,{name,expected_revision:entity.revision,operation_id:'recent-name:'+base+':'+name});
+    };
+    await named(lunch,'Darius Vale');await named(await say('Lunch is at noon',sara),'Sara Kamali');
+    await say('I will bring the plates',ownerFrom);
+    await say('Look at this',ownerFrom,{forward_origin:{type:'user',sender_user:sara,date:1699990000}});
+    await say('Nocheh, who is bringing what?',ownerFrom);
+    const latest=started.at(-1),lines=latest.recent_group as any[];
+    assert.match(latest.speaker,/^\[Group message from Darius Vale, sent [^\]]+\] \[the owner\]$/);
+    // Sara's line was captured before her rename, and reads the name People shows now.
+    assert.deepEqual(lines.map(item=>[item.text,item.speaker.replace(/, sent [^\]]+/,'')]).slice(-3),[['Lunch is at noon','[Group message from Sara Kamali (@sara_k)]'],
+      ['I will bring the plates','[Group message from Darius Vale] [the owner]'],['Look at this','[Group message from Darius Vale] [the owner]']]);
+    assert.match(String(lines.at(-1).forwarded),/^\[Forwarded: The sender forwarded this from a person shown as “Sara Kamali”\. /);
+    assert.ok(!/from Owner|“Sara”/.test(JSON.stringify(latest)),'no name Telegram shows for either');
   }finally{await stores.close();await rm(root,{recursive:true,force:true});}
 });
 

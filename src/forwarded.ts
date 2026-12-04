@@ -57,6 +57,21 @@ export function forwardOrigin(message:unknown,names?:unknown):Forward|null {
   return originOf(message,names,framed);
 }
 
+/** The Telegram account a forward came from when that is a person other than its sender, by the captured original's own
+ *  fields as forwardOrigin reads them: the account whose People name everyone but the owner reads (ADR-0341). */
+export function forwardedAccount(message:unknown):string|null {
+  const original=record(message);if(!original)return null;
+  const origin=record(original.forward_origin),sender=String(original.from?.id??'');
+  const id=origin?origin.type==='user'?record(origin.sender_user)?.id:undefined:record(original.forward_from)?.id;
+  return (typeof id==='number'||typeof id==='string')&&String(id)!==''&&String(id)!==sender?String(id):null;
+}
+
+/** A forward that names a person, named by `people` instead of the name Telegram showed (ADR-0341). */
+export function peopleForward(forward:Forward|null,people:string|null|undefined):Forward|null {
+  const name=people?frameName(people):'';
+  return forward&&forward.from==='person'&&name?{...forward,name}:forward;
+}
+
 /** Where a message was forwarded from, as forwardOrigin reads it, with the name as Telegram showed it, for a label that
  *  writes it out itself (labelName). A Telegram Desktop export says only the name a forward showed (forwarded_from), so
  *  it is a forward from someone Nocheh cannot identify, and one sent through an inline bot names the bot (via_bot). Any
