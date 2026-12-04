@@ -662,6 +662,17 @@ test('owner directory, destinations and message requests keep their routes and p
   const current=await run('action_request',{destination:'current',text:'Post the summary here'},fake(()=>new Status(400,{error:'invalid_action'})).context);
   assert.deepEqual(current,{error:'action_request_unavailable'});assert.ok(!JSON.stringify(current).includes('not served'));
   assert.deepEqual(await run('action_request',{destination:'current',text:'Synthetic'},fake(()=>new Status(403,{error:'made_up_code'})).context),{error:'action_request_unavailable'});
+  // A message asked to be shown first says so to storage, which then keeps it for its card (ADR-0340); false or none
+  // sends the body as before, and anything but true or false sends nothing.
+  const preview=fake(()=>({state:'proposed'}));
+  for(const ask_first of [true,false])await run('action_request',{destination:'current',text:'Show me first',ask_first},preview.context);
+  assert.deepEqual(preview.calls.map(call=>call.body),[{destination:'current',text:'Show me first',ask_first:true},{destination:'current',text:'Show me first'}]);
+  const bad=fake(()=>({state:'proposed'}));
+  for(const ask_first of ['true',1,null])assert.deepEqual(await run('action_request',{destination:'current',text:'Show me first',ask_first},bad.context),{error:'action_request_unavailable'});
+  assert.equal(bad.calls.length,0);
+  const send=tool('action_request');
+  assert.equal((send.inputSchema as any).properties.ask_first.type,'boolean');assert.match(send.description,/set ask_first true/);
+  assert.match(send.description,/Never write the message out and ask for a typed approval/);
   assert.equal((await run('telegram_destinations',{},fake(()=>new Status(403)).context)).note,'Available only in a group conversation.');
 });
 

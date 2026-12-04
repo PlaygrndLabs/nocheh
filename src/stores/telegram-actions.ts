@@ -142,7 +142,7 @@ export class TelegramActionRepository {
     // private chat is not a group they may post in (ADR-0249, step 4).
     assertActingReader(principal);
     const turn=await this.turns.binding(principal),binding=await this.guards.state(),source=await this.prepared.root(principal,binding),input=object(value);
-    if(Object.keys(input).some(key=>!['destination','text'].includes(key)))throw new HttpError(400,'invalid_action');
+    if(Object.keys(input).some(key=>!['destination','text','ask_first'].includes(key))||input.ask_first!==undefined&&typeof input.ask_first!=='boolean')throw new HttpError(400,'invalid_action');
     let channel:string|undefined,requester:string|null=null;
     if(source.store==='archive') {
       const original=await this.access.archive.verify(source),intake=(await this.stores.control.query('SELECT transport,state FROM source_intakes WHERE event_id=$1',[source.id])).rows[0];
@@ -271,15 +271,17 @@ export class TelegramActionRepository {
   /** A message from one group to another, or from one topic to another when
    * topics keep separate memory, is reviewed by the member who asked when they
    * may post to it (allowedGroups): the approval only lets them see what will be
-   * sent. The owner reviews everything else, including their own requests. */
+   * sent. So is their post to the same chat they asked to see first (ADR-0340).
+   * The owner reviews everything else, including their own requests. */
   async reviewer(id:string):Promise<{user:string;space:string}|null> {
     const row=(await this.stores.control.query('SELECT source_reference,scope,space_id,destination FROM telegram_action_requests WHERE id=$1',[id])).rows[0];
     const source=row?.source_reference;if(source?.store!=='archive'||!row.space_id)return null;
     // A member reviews their own card in Telegram; elsewhere (until cards come to other apps) the owner reviews it.
     const original=await this.access.archive.verify(source);if(original.origin!=='live'||original.channel!=='telegram')return null;
     const user=await this.requester(source.id,original.scope,'telegram'),target=chatOf(String(row.destination));
-    // A same-audience post never waits, so a pending one here crosses groups or separate topics.
-    if(!user||isOwnerInChat(this.access.policy(),row.scope,user)||String(row.destination)===row.space_id||!this.allowedGroups(user,row.scope).includes(target))return null;
+    // A pending one crosses groups or separate topics, or the member asked to see it first (ask_first): a post to the same
+    // chat is then theirs to confirm here too, as it would go out without a card otherwise (ADR-0340).
+    if(!user||isOwnerInChat(this.access.policy(),row.scope,user)||!this.allowedGroups(user,row.scope).includes(target))return null;
     return {user,space:row.space_id};
   }
   /** The groups a live group turn's writer may post to (allowedGroups), with their names, for exact destinations. A group
@@ -362,7 +364,9 @@ export class TelegramActionRepository {
       // A scheduled result for the owner's own private chat: the owner approved that chat's schedules once (ADR-0266).
       // A member's scheduled result goes only to that same chat of theirs, while it is still theirs with Personal assistant on.
       const toMember=standing==='member_scheduled_chat'&&destination===turn.scope&&memberAssistant(destination);
-      const autonomy=standing==='owner_scheduled_chat'?(toOwner&&row.state==='proposed'&&decision.outcome==='ask'?standing:null):
+      // A message the person asked to see first (ask_first) waits for its card whatever would send it now: the freedom
+      // setting, the owner's request for their private chat or a post in the same group (ADR-0340).
+      const autonomy=input.ask_first===true?null:standing==='owner_scheduled_chat'?(toOwner&&row.state==='proposed'&&decision.outcome==='ask'?standing:null):
         standing==='member_scheduled_chat'?(toMember&&row.state==='proposed'&&decision.outcome==='ask'?standing:null):
         source.store==='archive'&&row.state==='proposed'&&decision.outcome==='ask'?
         (group==='owner_private_request'&&await followUpTurn(db,principal)?null:group)??(toOwner?await ownerAutonomyGrant(db,principal,turn):null):null;

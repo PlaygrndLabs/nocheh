@@ -63,7 +63,8 @@ Nocheh is in development mode and not yet released. Everything below is built an
   card ([ADR-0263](docs/adr/0263-only-addresses-no-model-built-open-without-a-card.md)); "Do what I ask" runs a
   command with no card only from the owner's own typed words, with nothing outside in the message, the day's
   conversation or the turn's reads before it ([ADR-0293](docs/adr/0293-do-what-i-ask-runs-commands-only-from-the-owners-typed-words.md)); Inbox › History says why each action ran, and a card for a request made
-  in another chat quotes who asked ([ADR-0294](docs/adr/0294-show-why-each-action-is-allowed.md)). A new schedule's notice shows its
+  in another chat quotes who asked ([ADR-0294](docs/adr/0294-show-why-each-action-is-allowed.md)). A message the person asked to see first
+  waits for its card in every freedom mode ([ADR-0340](docs/adr/0340-a-message-shown-first-waits-for-its-card.md)). A new schedule's notice shows its
   instruction, and one set by a reply that read outside content is saved paused until Start.
 - Security: the 2026-11 security review's fixes parts 1 to 5 are merged; machine jobs read only their
   card's chat, period and named Notion pages ([ADR-0283](docs/adr/0283-machine-jobs-read-only-their-card.md)), and

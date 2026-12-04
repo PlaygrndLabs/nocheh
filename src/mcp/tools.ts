@@ -248,8 +248,9 @@ const TOOL_NOT_PERMITTED={error:'tool_not_permitted',note:'Nothing ran and no ca
   'and outside tools. Tell them so in one short sentence.'};
 async function actionRequest(args:Value,context:ToolContext) {
   try {
-    if(!own(args,'destination')||!own(args,'text'))throw new Error('invalid_action_request');
-    return text(await request(context,'/v1/action-requests',{destination:args.destination,text:args.text}));
+    if(!own(args,'destination')||!own(args,'text')||own(args,'ask_first')&&typeof args.ask_first!=='boolean')throw new Error('invalid_action_request');
+    // Asked to show the message first, it waits for its card wherever it could go at once (ADR-0340).
+    return text(await request(context,'/v1/action-requests',{destination:args.destination,text:args.text,...args.ask_first===true?{ask_first:true}:{}}));
   }catch(error){return text(code(error)==='destination_not_served'?NOT_SERVED:code(error)==='member_post_not_allowed'?POST_NOT_ALLOWED:{error:'action_request_unavailable'});}
 }
 
@@ -626,10 +627,15 @@ export const mcpTools:readonly McpTool[]=[
     inputSchema:shape({query:{type:'string'},profile:{type:'string'},limit:{type:'integer',minimum:1,maximum:50}},['query']),run:memoryRecall},
   {name:'action_request',description:'Propose an external Telegram message. In a group, a message to that same group is posted without approval; a message to another chat waits for a card with the exact message: '+
     'a member who may post to their other groups confirms their own post to a group Telegram has seen them in, and the owner approves everything else. '+
-    'From the owner\'s private chat, a message for any group or topic always waits for the owner\'s card, whatever the freedom setting. The result says which. '+
+    'From the owner\'s private chat, a message for any group or topic always waits for the owner\'s card, whatever the freedom setting; one for the owner\'s own private chat follows that setting. The result says which. '+
+    'When the person asks you to send it and to show it to them first, or to wait for their approval, set ask_first true: it then always waits for its card, '+
+    'which shows the exact message with Approve and Reject buttons and is that preview, and nothing is sent before Approve. '+
+    'Never write the message out and ask for a typed approval instead. '+
     'It posts only in the owner\'s private chat and topics, the owner\'s selected groups and their topics, and the private chats of the owner\'s members in those groups; '+
     'a person\'s private chat always waits for the owner\'s card.',
-    inputSchema:shape({destination:{type:'string',description:'Use current for this conversation including its topic, or a chat id from owner_read (a topic has its own chat id). The server resolves current from the authenticated source turn.'},text:{type:'string',maxLength:3500}},['destination','text']),run:actionRequest},
+    inputSchema:shape({destination:{type:'string',description:'Use current for this conversation including its topic, or a chat id from owner_read (a topic has its own chat id). The server resolves current from the authenticated source turn.'},text:{type:'string',maxLength:3500},
+      ask_first:{type:'boolean',description:'true only when the person asked you to show them this message before it is sent, or to wait for their approval: '+
+        'it then waits for its card even where it would otherwise be sent at once. Leave it out otherwise.'}},['destination','text']),run:actionRequest},
   {name:'background_job',description:'Background jobs: work too big for one reply runs in a session of its own and reports back here. '+
     'action=start asks for one, with a title, the full brief, and optionally chat, from and to (YYYY-MM-DD), and box or machine with steps. '+
     'Nocheh counts and prices it and posts an Approve card; nothing runs until it is approved, and the result says who approves. '+

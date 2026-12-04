@@ -181,6 +181,15 @@ test('allowed members post freely in their own group; everything else waits for 
     assert.deepEqual(executed.filter(item=>item.id===free.id).map(item=>[item.destination,item.text]),[[forum+'/topic/7','Free plan']],'Approve sends it once');
     const toSelf=await s.actionCommands.offer('telegram',await s.telegramActions.request({...await actor(freeAsk.id,'123'),scope:null},{destination:'123',text:'Free note'}));
     assert.equal(toSelf.state,'approved','a message to the owner\'s own chat needs no card');assert.equal(shown(),shownBefore+2);
+    // Unless the owner asked to see it first: then its card is the reply, shows it exactly, and Approve sends it once (ADR-0340).
+    const preview=await s.actionCommands.offer('telegram',await s.telegramActions.request({...await actor(freeAsk.id,'123'),scope:null},{destination:'123',text:'Free preview',ask_first:true}));
+    assert.equal(preview.state,'proposed');assert.equal(shown(),shownBefore+3,'one card');
+    assert.deepEqual([last('card').id,last('card').chat_id,last('card').reply_to],[preview.id,'123','14']);assert.match(last('card').text,/\n\nFree preview$/);
+    assert.match(preview.message,/return \[NO_REPLY\]/);
+    assert.equal(executed.filter(item=>item.id===preview.id).length,0,'nothing is sent before Approve');
+    assert.equal(await s.actionCommands.callback(await ownerPress('preview-approve','na'+preview.id.slice(0,40)+preview.fingerprint.slice(0,16))),true);
+    assert.equal((await storageWorkflowOperations(s,async()=>({})).actions!(preview.id,await epoch('actions'))).state,'completed');
+    assert.deepEqual(executed.filter(item=>item.id===preview.id).map(item=>[item.destination,item.text]),[['123','Free preview']],'Approve sends it once');
     await s.ownerAutonomy.save(owner,{mode:'approval_required',expected_revision:freed.revision,operation_id:key+':freedom-off'});
     const approve='na'+elsewhere.id.slice(0,40)+elsewhere.fingerprint.slice(0,16);
     assert.equal(await s.actionCommands.callback(await press('stranger',approve,9)),true);

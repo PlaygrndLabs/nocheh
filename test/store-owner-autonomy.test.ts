@@ -64,6 +64,17 @@ test('owner freedom lets only the owner\'s live private requests approve themsel
     assert.equal(await state(memberToOwner.id),'proposed','anyone else\'s request for the owner\'s private chat waits');
     const sameGroup=await s.telegramActions.request(await actor((await capture(group,123,'Owner posts here')).id,group,group),{destination:'current',text:'Posted here'});
     assert.equal(await state(sameGroup.id),'approved','a post in the same group needs no approval');
+    // A message the person asked to see first waits for its card even where it would go at once (ADR-0340): the owner's
+    // own chat under freedom, the owner's request from a group for their private chat, and a post in the same group.
+    const shownFirst=[
+      await s.telegramActions.request(await actor((await capture('123',123,'Show me first and wait')).id,null,'123'),{destination:'current',text:'Preview mine',ask_first:true}),
+      await s.telegramActions.request(await actor((await capture(group,123,'Show me before it goes')).id,group,group),{destination:'123',text:'Preview private',ask_first:true}),
+      await s.telegramActions.request(await actor((await capture(group,123,'Show me the post first')).id,group,group),{destination:'current',text:'Preview here',ask_first:true})];
+    for(const asked of shownFirst){assert.equal(asked.state,'proposed');assert.equal(await state(asked.id),'proposed');assert.equal(await queued(asked.id),0,'nothing goes before its card');}
+    const unasked=await s.telegramActions.request(await actor((await capture('123',123,'Send it, no preview')).id,null,'123'),{destination:'current',text:'Sent at once',ask_first:false});
+    assert.equal(await state(unasked.id),'approved','ask_first false changes nothing');
+    for(const ask_first of ['true',1,null])await assert.rejects(s.telegramActions.request(await actor((await capture('123',123,'Bad flag '+ask_first)).id,null,'123'),
+      {destination:'current',text:'Bad flag',ask_first}),{status:400,code:'invalid_action'});
     const tool=await s.controlledActions.propose(await actor((await capture('123',123,'Run a tool')).id,null,'123'),{kind:'shell',arguments:{command:'printf ok'}});
     assert.equal(tool.state,'approved');assert.match(tool.message,/answer will follow here as a reply/);
     const groupTool=await s.controlledActions.propose(await actor((await capture(group,123,'Group tool')).id,group,group),{kind:'shell',arguments:{command:'printf group'}});

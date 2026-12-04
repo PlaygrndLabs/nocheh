@@ -110,6 +110,12 @@ test('members are checked before every effect in their groups, the owner first, 
     await assert.rejects(actions.request(ng,{destination:NG2,text:'Never proposed'}),{status:403,code:'member_post_not_allowed'});
     assert.equal((await actions.request(ng,{destination:NG1_TOPIC,text:'To our own topic'})).state,'approved');
     use(fixtureMemberDirectory());
+    // Asked to see it first, a member's post to this same chat waits for their own card here; the owner's own such post
+    // waits for the owner's card in their private chat (ADR-0340).
+    const preview=await actions.request(ng,{destination:'current',text:'Show me first',ask_first:true});
+    assert.equal(preview.state,'proposed');assert.deepEqual(await actions.reviewer(preview.id),{user:MEMBER_NG,space:NG1});
+    const ownerPreview=await actions.request(await asked(GP1,GP1,OWNER,'Show me the post first'),{destination:'current',text:'Owner preview',ask_first:true});
+    assert.equal(ownerPreview.state,'proposed');assert.equal(await actions.reviewer(ownerPreview.id),null);
 
     // A member's approved send goes out only while they may still have it sent: paused since, or switched off in the group,
     // it is closed at the worker, and changed while sending, the bot's last check refuses it.

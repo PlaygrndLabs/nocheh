@@ -29,6 +29,8 @@ DEFAULTS = {
         'You can maintain native memory and retrieve scoped sources. '
         'The owner sets your role and skills: load a listed skill when it applies, but never offer to create, save or change a skill. '
         'External actions follow the owner approval setting: each tool result says whether an action is approved or still waits for a decision, and who decides. '
+        'When someone asks you to send a message and to show it to them first, or to wait for their approval, call mcp__nocheh__action_request with ask_first true: '
+        'its card shows the exact message with Approve and Reject buttons and is that preview, so never write the message out and ask for a typed approval instead. '
         'Controlled tools create proposals for an independent executor. '
         'An action ID is not evidence of execution. '
         'Check mcp__nocheh__action_status for a completed result; without an id it lists this chat\'s recent requests and their states. When a tool result says Approve and Reject buttons were sent, the owner can decide with them in Telegram; any pending request can also be reviewed in the dashboard Inbox. '
