@@ -629,6 +629,7 @@ test('native memory keeps content derived, reconciles uncertain writes and rebui
     const binding=await services.guards.state(),prepared=await services.guards.read('events:'+source.id,binding),entryId=digest(key+':meaning');
     await services.learned.publishAutomatic(entryId,{kind:'meaning',subject:'checkmark',text:'Checkmark means done.',scope:{kind:'conversation',id:group},uncertainty:'supported',conflicts:[],evidence:[source]},
       null,key+':learned',[{source_id:'events:'+source.id,revision:prepared.revision,value_hash:digest(canonical(prepared.value))}],binding,'fixture',services.detect);
+    assert.equal(await services.memory.projectable(entryId,binding),true,'a learnable entry\'s projection is queued');
     const projections=await services.memory.queueProjection(entryId);assert.equal(projections.length,1);assert.equal(projections[0]!.workspace,workspace);
     const late=projections[0]!.receipts[0]!;await stores.control.query("UPDATE memory_ingestion_receipts SET state='uncertain' WHERE id=$1",[late]);
     const projectionSession=(await stores.control.query('SELECT session_id FROM memory_ingestion_receipts WHERE id=$1',[late])).rows[0].session_id;
@@ -689,6 +690,8 @@ test('native memory keeps content derived, reconciles uncertain writes and rebui
     assert.equal((await stores.control.query('SELECT count(*)::int AS count FROM owner_commands WHERE NOT holds_memory')).rows[0].count,2);
     assert.equal((await services.memory.context(await actor(source.id))).limited_memory,false,'Remember and a rename keep Honcho memory readable');
     await services.access.setConsent(owner,source,{enabled:false,expected_revision:0,operation_id:key+':consent-off'});
+    // A sweep skips a projection its reads would refuse, so it never waits in the background queue for nothing (ADR-0342).
+    assert.equal(await services.memory.projectable(entryId,await services.guards.state()),false,'an entry whose evidence can no longer be learned is not queued');
     const withdrawn=await actor(source.id);
     assert.equal((await services.memory.context(withdrawn)).syncing,true,'an owner change holds Honcho until a sweep at its epoch');
     const retracted=await services.memory.sweep('',await services.guards.state());assert.ok(retracted.rebuilt>=1);

@@ -114,6 +114,9 @@ Checks and follow-ups:
 - "Do what I ask" asks first after outside content ([ADR-0293](docs/adr/0293-do-what-i-ask-runs-commands-only-from-the-owners-typed-words.md)):
   one live check on the owner's install with the setting on: a typed command runs, and the same command after a
   forward in that day's conversation shows its card with the reason line.
+- Memory pause after an owner change ([ADR-0342](docs/adr/0342-a-correction-sweep-queues-only-projections-that-can-be-written.md)):
+  measure the pause again on the owner's install after a few hides. Still slowing it: the memory review's full re-check
+  during the pause, and a long chat's old copy waiting behind its new copy before Honcho removes it.
 - Development startup order: a full tester run of `project_groups_stay_apart` alone.
 - A message waits for the running turn ([ADR-0321](docs/adr/0321-a-message-waits-for-the-running-turn.md)): the tester
   covers it (`message_waits_for_running_turn`); left is one live check, two messages in a row while the agent works.
