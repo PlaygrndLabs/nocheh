@@ -29,3 +29,23 @@ test('the correction sweep and a session deletion run again when the epoch moves
   deletion=async()=>{throw new HttpError(409,'memory_context_retired');};
   assert.equal((await run(session,authority)).state,'skipped','a retired workspace takes its deletions with it');
 });
+
+// An entry its space may not learn or read is refused by its projection job until an owner change sweeps again, so the
+// sweep queues no job for it: such jobs only filled the background slot ahead of the work that ends a pause (ADR-0342).
+test('the correction sweep queues a projection only for a learned entry that can be written now',async()=>{
+  const requested:string[]=[],asked:string[]=[];
+  const db={query:async(sql:string,values:unknown[]=[])=>{
+    if(sql.includes('INSERT INTO workflow_registry'))requested.push(String(values[2]));
+    return {rows:sql.includes('pg_try_advisory_lock_shared')?[{locked:true}]:sql.includes('SELECT owner,epoch,admission')?[{owner:'inngest',epoch:1,admission:true}]:[],rowCount:1};
+  },release:()=>{}};
+  const control={connect:async()=>db,query:async(sql:string)=>({rowCount:sql.includes('UPDATE learning_refresh_sweeps')?1:0,
+    rows:sql.includes('memory_engine_connection')?[{attached:true}]:sql.includes('SELECT * FROM learning_refresh_sweeps')?[{stage:'learned',learned_after:''}]:[]})};
+  const derived={query:async()=>({rows:[{id:'open',active_revision:1},{id:'refused',active_revision:2},{id:'pending',active_revision:1}]})};
+  const binding={generation:'g',epoch:7,mode:'on'};
+  const service={stores:{control,derived},guards:{state:async()=>binding,assertCurrent:async()=>{}},
+    memory:{projectable:async(id:string,at:unknown)=>{assert.deepEqual(at,binding);asked.push(id);return id!=='refused';}}} as unknown as StorageServices;
+  const result=await storageWorkflowOperations(service,async()=>({})).honcho!('refresh',{owner:'inngest',epoch:1});
+  assert.equal(result.state,'completed','a learned page shorter than a full one ends the sweep');
+  assert.deepEqual(asked,['open','refused','pending']);
+  assert.deepEqual(requested,['projection:open','projection:pending'],'the refused entry is not queued');
+});

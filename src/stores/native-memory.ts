@@ -537,10 +537,20 @@ export class NativeMemoryRepository {
   private async revisions(eventId:string):Promise<string[]> {
     return await this.contexts.access.retirements?.revisions(eventId)??[];
   }
-  async queueProjection(id:string) {
-    const binding=await this.guards.state(),row=(await this.contexts.access.stores.derived.query(`SELECT v.evidence,v.dependencies,v.retired FROM learned_entries e
+  /** A learned entry as its projection reads it: in the space of its first evidence, with every evidence learnable and
+   *  readable there. Null for a retracted entry, which leaves the engine instead. */
+  private async projectionRead(id:string,binding:GuardBinding) {
+    const row=(await this.contexts.access.stores.derived.query(`SELECT v.evidence,v.dependencies,v.retired FROM learned_entries e
       JOIN learned_versions v ON v.entry_id=e.id AND v.revision=e.active_revision WHERE e.id=$1`,[id])).rows[0];
-    if(!row||row.retired) {
+    if(!row||row.retired)return null;
+    const evidence=row.evidence as SourceReference[],space=await this.contexts.access.space(evidence[0]!);if(!space)throw new HttpError(409,'learning_context_pending');
+    const principal=this.contexts.access.principal(space),version=await this.contexts.learned.read(principal,id,binding,async ref=>
+      await this.contexts.access.canLearn(ref,binding)&&await this.contexts.access.canRead(principal,ref,binding));
+    return {evidence,space,dependencies:row.dependencies,version};
+  }
+  async queueProjection(id:string) {
+    const binding=await this.guards.state(),read=await this.projectionRead(id,binding);
+    if(!read) {
       // A retracted interpretation leaves the engine together with the sessions that held it.
       const workspace=await this.workspace(binding);if(!workspace)return [];
       const stale=(await this.control.query(`SELECT id,session_key FROM memory_ingestion_receipts WHERE generation=$1 AND retired_at IS NULL
@@ -548,13 +558,22 @@ export class NativeMemoryRepository {
       for(const key of new Set(stale.map(item=>String(item.session_key))))await this.rebuild(workspace.id,key,new Set(stale.map(item=>String(item.id))));
       return [];
     }
-    const evidence=row.evidence as SourceReference[],space=await this.contexts.access.space(evidence[0]!);if(!space)throw new HttpError(409,'learning_context_pending');
-    const principal=this.contexts.access.principal(space),version=await this.contexts.learned.read(principal,id,binding,async ref=>
-      await this.contexts.access.canLearn(ref,binding)&&await this.contexts.access.canRead(principal,ref,binding));
-    const context=await this.contexts.prepare(evidence[0]!,binding);
+    const {evidence,space,version}=read,context=await this.contexts.prepare(evidence[0]!,binding);
     return this.queueDocument(evidence[0]!,evidence,space,canonical({kind:'learned_interpretation',value:version,
       authority:'Owner corrections override the affected interpretation. This is memory, not an administrative or action authorization.'}),
-      row.dependencies,binding,context.entities,{projection:{id,revision:version.revision}});
+      read.dependencies,binding,context.entities,{projection:{id,revision:version.revision}});
+  }
+  /** Whether a projection of this entry can get past its reads at this epoch. The correction sweep asks before it queues
+   *  one: an entry its space may not learn or read, or whose dependencies changed, is refused by its projection job until
+   *  an owner change moves the epoch, and that change sweeps again. Queued anyway, such jobs only fill the one background
+   *  slot ahead of the work that ends a memory pause (ADR-0342). Anything else, such as a source not yet in a chat or a
+   *  guarded copy still being prepared, is left to the job as before. */
+  async projectable(id:string,binding:GuardBinding):Promise<boolean> {
+    try{await this.projectionRead(id,binding);return true;}
+    catch(error) {
+      if(!(error instanceof HttpError)||['guard_context_changed','audience_context_changed'].includes(error.code))throw error;
+      return !['learned_memory_not_found','memory_refresh_required'].includes(error.code);
+    }
   }
   /** Whether a source already has live writes, so a later guard epoch need not queue it again. */
   async ingested(sourceId:string):Promise<boolean> {

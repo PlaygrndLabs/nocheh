@@ -88,7 +88,9 @@ export function storageWorkflowOperations(s:StorageServices,call:RuntimeCall):Pa
       const written=new Set(rows.length?(await control.query(`SELECT DISTINCT (projection_reference->>'id')||':'||(projection_reference->>'revision') AS version
         FROM memory_ingestion_receipts WHERE retired_at IS NULL AND (projection_reference->>'id')||':'||(projection_reference->>'revision')=ANY($1::text[])`,
         [versions])).rows.map(item=>String(item.version)):[]);
-      for(const entry of rows.filter(entry=>!written.has(entry.id+':'+entry.active_revision)))await submit('honcho','projection:'+entry.id,binding.epoch);
+      // Only what can be written now is queued; a refused projection would wait for the one background slot for nothing (ADR-0342).
+      for(const entry of rows.filter(entry=>!written.has(entry.id+':'+entry.active_revision)))
+        if(await s.memory.projectable(entry.id,binding))await submit('honcho','projection:'+entry.id,binding.epoch);
       after=rows.at(-1)?.id??after;if(rows.length<25)stage='done';
     }
     await s.guards.assertCurrent(binding);
