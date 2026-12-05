@@ -224,7 +224,8 @@ generated-code volumes. The app, security and mini app services and the workflow
 host restart once each build finishes, and start again if they exit on their own;
 the dashboard's server restarts when generated code changes and its pages reload
 when their asset revision changes, and Python processes restart automatically on
-mounted source edits. PostgreSQL reruns store provisioning from each finished
+mounted source edits. Edits to tests only (`test/`, `test_*.py`) or to the tester's
+tools (`tools/acceptance/`) restart nothing, since no running service loads them. PostgreSQL reruns store provisioning from each finished
 app build, and tries a failed run again, so new tables arrive with the code that
 reads them; the app waits for them at start. Ordinary source
 edits, including store schema changes, need no `make dev` rerun or Docker image

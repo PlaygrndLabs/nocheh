@@ -27,6 +27,25 @@ class DevReloadSnapshotTests(unittest.TestCase):
             # A marker that does not exist yet is simply not there.
             self.assertEqual(snapshot([Path(temporary) / 'missing']), ())
 
+    def test_tests_and_tester_tools_restart_nothing(self):
+        # No running service loads tests or the tester's tools, so changing only them must not restart the agent.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for name in ('services/hermes/runtime.py', 'services/hermes/test_runtime.py',
+                         'tools/runtime/service.py', 'tools/acceptance/live_chat_run.py',
+                         'tools/acceptance/rehearsals/fixture.json'):
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text('1')
+            watched = [root / 'services/hermes', root / 'tools']
+            before = snapshot(watched)
+            self.assertEqual([path for path, *_ in before],
+                             [str(root / 'services/hermes/runtime.py'), str(root / 'tools/runtime/service.py')])
+            for name in ('services/hermes/test_runtime.py', 'tools/acceptance/live_chat_run.py'):
+                (root / name).write_text('22')
+            self.assertEqual(snapshot(watched), before)
+            (root / 'tools/runtime/service.py').write_text('22')
+            self.assertNotEqual(snapshot(watched), before)
+
 
 if __name__ == '__main__':
     unittest.main()

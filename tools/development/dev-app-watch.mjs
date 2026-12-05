@@ -4,7 +4,9 @@ import {readdir, stat, writeFile} from 'node:fs/promises';
 import {spawn} from 'node:child_process';
 import {DevProcess} from './dev-node-run.mjs';
 
-const inputs = ['src', 'test', 'dashboard', 'tools/build/build.mjs',
+// Not test/: a build compiles it with src/, but no running service loads it, so a pull that changes only tests restarts
+// nothing. The next build, or a test run's own build, takes those changes.
+const inputs = ['src', 'dashboard', 'tools/build/build.mjs',
   'tools/build/build-dashboard.mjs', 'tsconfig.json', 'tsconfig.dashboard.json'];
 const excluded = new Set(['dist', '__pycache__', 'node_modules']);
 let stopping = false;
