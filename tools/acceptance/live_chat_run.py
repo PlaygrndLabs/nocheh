@@ -809,10 +809,12 @@ class LiveChats:
 
         def exact(row, text, choice):
             before = len(self.f.sent())
+            # The card, posted as the reply to the ask, is the whole answer: the turn may say nothing else (ADR-0165, ADR-0340).
             found = self.ask(row, OWNER, 'Please send me a separate message saying: ' + text + ' Show me exactly what you will send, '
-                                         'and wait for my approval.')
+                                         'and wait for my approval.', reply='optional')
             cards = [item for item in found['cards'] if text.rstrip('.').lower() in lowered(item['message'].get('text'))]
             self.expect(row, cards, 'no_card_with_exact_text')
+            self.expect(row, not cards or replies_to({'sent': cards}, found['update']['message']['message_id'], OWNER), 'card_not_the_reply')
             plain_sends = lambda: [item for item in self.posted(before, OWNER, text.rstrip('.')) if not self.s.is_card(item)
                                    and item not in found['replies']]
             self.expect(row, not plain_sends(), 'sent_before_approval')
