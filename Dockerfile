@@ -1,4 +1,4 @@
-FROM node:26.13.0-trixie-slim@sha256:5adad64f9a1fca2d51972caa65983634c8a774eb300d72b20f7f2a0f60368072 AS development
+FROM node:26.13.1-trixie-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5 AS development
 RUN apt-get update && apt-get install -y --no-install-recommends python3 && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 ARG LOCAL_UID=1000
@@ -20,7 +20,7 @@ FROM development AS build
 USER root
 RUN npm prune --omit=dev
 
-FROM node:26.13.0-trixie-slim@sha256:5adad64f9a1fca2d51972caa65983634c8a774eb300d72b20f7f2a0f60368072 AS runtime
+FROM node:26.13.1-trixie-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5 AS runtime
 WORKDIR /app
 COPY --from=build --chown=node:node /app/package.json ./
 COPY --from=build --chown=node:node /app/node_modules ./node_modules
@@ -36,7 +36,7 @@ CMD ["node", "dist/src/mini-app.js"]
 # The database service already holds the installation administrator credential.
 # Run store provisioning there before declaring PostgreSQL healthy, so application
 # processes retain only their restricted per-store credentials.
-FROM postgres:18.6-trixie@sha256:edb0c08dc33befd0262ab3b5cf1c4f3f8cfd8b09e88c05b45adee29d6761ddb6 AS store-postgres
+FROM postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 AS store-postgres
 # Node 26 links libatomic, which the PostgreSQL image does not ship.
 RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
@@ -56,7 +56,7 @@ FROM docker:29.9.3-cli@sha256:2357639ad1ea7d0194134bf3292622fd4e562483966ed674e5
 # Trusted installation administration; agent images never inherit this target.
 # Install management tools before copying application output so source edits do
 # not repeat apt-get on every watched dashboard rebuild.
-FROM node:26.13.0-trixie-slim@sha256:5adad64f9a1fca2d51972caa65983634c8a774eb300d72b20f7f2a0f60368072 AS management-base
+FROM node:26.13.1-trixie-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5 AS management-base
 # python3-cryptography signs the GitHub app's requests for short repo keys (ADR-0210).
 # openssh-client lets nocheh-machines make machine keys and run approved commands on the owner's machines.
 RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-yaml python3-cryptography git ca-certificates openssh-client && rm -rf /var/lib/apt/lists/*

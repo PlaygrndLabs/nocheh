@@ -68,12 +68,12 @@ def main():
 
     project = 'nocheh-reset-erasure-' + uuid.uuid4().hex[:12]
     compose = {'name': project, 'services': {
-        'nocheh-db': {'image': 'postgres:18.6-trixie@sha256:edb0c08dc33befd0262ab3b5cf1c4f3f8cfd8b09e88c05b45adee29d6761ddb6',
+        'nocheh-db': {'image': 'postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328',
             'command': ['postgres', '-c', 'cluster_name=nocheh-reset-erasure-fixture'],
             'environment': {'PGDATA':'/var/lib/postgresql/data', 'POSTGRES_USER': 'nocheh', 'POSTGRES_DB': 'nocheh', 'POSTGRES_PASSWORD': POSTGRES_PASSWORD},
             'volumes': ['nocheh_database:/var/lib/postgresql/data'],
             'healthcheck': {'test': ['CMD-SHELL', 'pg_isready -U nocheh -d nocheh'], 'interval': '1s', 'retries': 30}},
-        'inngest-postgres': {'image': 'postgres:18.6-trixie@sha256:edb0c08dc33befd0262ab3b5cf1c4f3f8cfd8b09e88c05b45adee29d6761ddb6',
+        'inngest-postgres': {'image': 'postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328',
             'environment': {'PGDATA':'/var/lib/postgresql/data', 'POSTGRES_USER': 'inngest', 'POSTGRES_DB': 'inngest', 'POSTGRES_PASSWORD': INNGEST_PASSWORD},
             'volumes': ['inngest_database:/var/lib/postgresql/data'],
             'healthcheck': {'test': ['CMD-SHELL', 'pg_isready -U inngest -d inngest'], 'interval': '1s', 'retries': 30}},
