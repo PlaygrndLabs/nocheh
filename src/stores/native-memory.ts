@@ -566,13 +566,14 @@ export class NativeMemoryRepository {
   /** Whether a projection of this entry can get past its reads at this epoch. The correction sweep asks before it queues
    *  one: an entry its space may not learn or read, or whose dependencies changed, is refused by its projection job until
    *  an owner change moves the epoch, and that change sweeps again. Queued anyway, such jobs only fill the one background
-   *  slot ahead of the work that ends a memory pause (ADR-0342). Anything else, such as a source not yet in a chat or a
-   *  guarded copy still being prepared, is left to the job as before. */
+   *  slot ahead of the work that ends a memory pause (ADR-0342). Anything else, such as a source not yet in a chat, a
+   *  guarded copy still being prepared or an unexpected error, is left to the job as before, so it can never stop the
+   *  sweep; only a moved epoch fails the sweep step, which then runs again (ADR-0339). */
   async projectable(id:string,binding:GuardBinding):Promise<boolean> {
     try{await this.projectionRead(id,binding);return true;}
     catch(error) {
-      if(!(error instanceof HttpError)||['guard_context_changed','audience_context_changed'].includes(error.code))throw error;
-      return !['learned_memory_not_found','memory_refresh_required'].includes(error.code);
+      if(error instanceof HttpError&&error.code==='guard_context_changed')throw error;
+      return !(error instanceof HttpError&&['learned_memory_not_found','memory_refresh_required'].includes(error.code));
     }
   }
   /** Whether a source already has live writes, so a later guard epoch need not queue it again. */

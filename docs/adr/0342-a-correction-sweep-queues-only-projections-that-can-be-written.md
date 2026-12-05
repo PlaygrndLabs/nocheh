@@ -27,16 +27,20 @@ Measured read-only on the development install (four bursts of owner changes on 2
    It runs the projection's own reads (`projectionRead` in `src/stores/native-memory.ts`): the entry, the space of its
    first evidence, and `learned.read` with the same evidence check.
 2. **Only a lasting refusal skips the job.** `learned_memory_not_found` or `memory_refresh_required` means the job
-   would be refused until an owner change moves the epoch, and that change sweeps again. Any other refusal, such as a
-   source not yet in a chat or a guarded copy still being prepared, still queues the job as before. A moved epoch fails
-   the sweep step as before, and it runs again (ADR-0339).
-3. **Nothing else changes.** A retracted entry still queues its projection, which removes it from Honcho. The
-   projection job keeps its own checks.
+   would be refused until an owner change moves the epoch, and that change sweeps again (one exception below). Any
+   other refusal or error,
+   such as a source not yet in a chat or a guarded copy still being prepared, still queues the job as before, so the
+   check can never stop the sweep. Only a moved epoch fails the sweep step, as before, and it runs again (ADR-0339).
+3. **Nothing else changes.** The projection job keeps its own checks, and every other caller of `queueProjection`
+   works as before.
 
 ## Consequences
 
 - A sweep no longer fills the background slot with jobs that are always refused, so the next change's sweep and its
   deletions start sooner. The gain is largest when the owner hides several messages in a row.
+- A refusal can also end without an epoch move: Nocheh added back to a group it was removed from (ADR-0253). Its
+  skipped entries then wait for the next sweep. Before, they were written only when the add came before their refused
+  jobs ran.
 - Each unwritten entry is read twice when it can be written: once by the sweep and once by its job. Both reads are
   plain database reads.
 - Not changed: the memory review's full re-check during a pause, the deletion of a long chat's old copy waiting behind
