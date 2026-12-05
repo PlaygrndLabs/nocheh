@@ -90,7 +90,7 @@ def main():
         'NOCHEH_CONTROL_PASSWORD': store_passwords['control'],
         'INNGEST_POSTGRES_PASSWORD': INNGEST_PASSWORD}
     compose = {'name': project, 'services': {
-        'nocheh-db': {'image': 'postgres:18.6-trixie@sha256:edb0c08dc33befd0262ab3b5cf1c4f3f8cfd8b09e88c05b45adee29d6761ddb6',
+        'nocheh-db': {'image': 'postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328',
             'command': ['postgres', '-c', 'cluster_name=nocheh-reset-fresh-fixture'],
             'environment': {'PGDATA':'/var/lib/postgresql/data', 'POSTGRES_USER': 'nocheh', 'POSTGRES_DB': 'nocheh', 'POSTGRES_PASSWORD': POSTGRES_PASSWORD},
             'volumes': ['nocheh_database:/var/lib/postgresql/data'],
@@ -100,7 +100,7 @@ def main():
             'command': ['redis-server', '--appendonly', 'yes', '--appendfsync', 'always', '--save', ''],
             'healthcheck': {'test': ['CMD', 'redis-cli', 'ping'], 'interval': '1s', 'retries': 30}},
         'honcho-postgres': {'profiles': ['honcho'],
-            'image': 'pgvector/pgvector:0.8.7-pg18-trixie@sha256:9d9c930220cb9bf2f956d10a8f909cf9973d9672ca0278aef2c1e6facccad2e0',
+            'image': 'pgvector/pgvector:0.8.7-pg18-trixie@sha256:ab49524d18df7200b74ac9a475e1db6297fc1eb57da4c214c63d10ecc4b754fa',
             'environment': {'PGDATA':'/var/lib/postgresql/data', 'POSTGRES_DB': 'honcho_experiment', 'POSTGRES_USER': 'experiment',
                             'POSTGRES_PASSWORD': 'synthetic-honcho-password'},
             'volumes': ['honcho_database:/var/lib/postgresql/data'],

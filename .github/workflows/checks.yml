@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     env:
-      NODE_VERSION: 26.13.0
+      NODE_VERSION: 26.13.1
       PGHOST: 127.0.0.1
       PGPORT: "5432"
       PGUSER: nocheh
@@ -34,7 +34,7 @@ jobs:
         run: |
           for port in $NOCHEH_CHECK_PGPORTS; do
             docker run -d --name "postgres-$port" -p "127.0.0.1:$port:5432" -e POSTGRES_USER=nocheh -e POSTGRES_PASSWORD="$PGPASSWORD" \
-              postgres:18.6-trixie@sha256:edb0c08dc33befd0262ab3b5cf1c4f3f8cfd8b09e88c05b45adee29d6761ddb6 \
+              postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 \
               -c cluster_name=nocheh-stores-fixture -c max_connections=200 -c shared_buffers=64MB
           done
 

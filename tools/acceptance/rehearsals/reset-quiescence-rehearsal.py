@@ -48,7 +48,7 @@ def main():
     writers=('nocheh-telegram','hermes','nocheh-executor','hermes-agent-sb','nocheh-app','nocheh-security',
              'nocheh-dashboard','nocheh-machines','honcho-deriver')
     services={'nocheh-db': {
-        'image':'postgres:18.6-trixie@sha256:edb0c08dc33befd0262ab3b5cf1c4f3f8cfd8b09e88c05b45adee29d6761ddb6',
+        'image':'postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328',
         'restart':'unless-stopped', 'command':['postgres','-c','cluster_name=nocheh-reset-quiescence-fixture'],
         'environment':{'PGDATA':'/var/lib/postgresql/data','POSTGRES_DB':'nocheh','POSTGRES_USER':'nocheh','POSTGRES_PASSWORD':'synthetic-shutdown-not-a-real-credential'},
         'volumes':['postgres_data:/var/lib/postgresql/data'],
