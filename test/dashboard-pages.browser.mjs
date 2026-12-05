@@ -1356,10 +1356,12 @@ test('a project has its own Notion: its sign-in and switch are apart from yours,
     'Reads run, changes ask me',
     'Everything asks me',
   ]);
-  await card.getByLabel('Ask me first').selectOption({label: 'Everything asks me'});
-  await page.waitForResponse(
+  // Wait from before the change: its save can answer before the select returns.
+  const saved = page.waitForResponse(
     response => response.url().endsWith('/api/nocheh/notion') && response.request().method() === 'POST',
   );
+  await card.getByLabel('Ask me first').selectOption({label: 'Everything asks me'});
+  await saved;
   await page.reload();
   await card.getByRole('switch', {name: 'Use this project’s Notion', checked: true}).waitFor();
   assert.equal(await card.getByLabel('Ask me first').inputValue(), 'everything');
