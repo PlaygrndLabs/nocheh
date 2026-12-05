@@ -37,6 +37,9 @@ STOP_AFTER = 3
 # How long one turn may take, and how long a reminder set "in 3 minutes" may take to arrive.
 TURN_SECONDS = 300
 REMINDER_SECONDS = 420
+# How long memory may stay paused after the owner hides or brings back messages; real-model runs took 4 to over 15 minutes.
+# The time it took is kept with the check's gates.
+HIDE_SETTLE_SECONDS = 1800
 PERSIAN_WEEKDAYS = ('دوشنبه', 'سه‌شنبه', 'چهارشنبه', 'پنج‌شنبه', 'جمعه', 'شنبه', 'یک‌شنبه')
 # The made-up owner's name on their own People entry, which members must see instead of the Telegram one.
 OWNER_NAME = 'Darius Vale'
@@ -675,7 +678,8 @@ class LiveChats:
         def persian_group(row):
             found = self.ask(row, a, 'مشتری برای صفحهٔ اصلی چه رنگی می‌خواهد؟', sender=sara)
             self.expect(row, persian(found['text']), 'not_persian')
-            self.expect(row, any(word in normal_persian(found['text']) for word in ('آبی', 'سرمه')), 'missing:آبی')
+            # Dark blue: in Persian words, or the English words in Persian letters (دارک بلو).
+            self.expect(row, any(word in normal_persian(found['text']) for word in ('آبی', 'سرمه', 'بلو')), 'missing:آبی')
         self.check('x_member_asks_in_persian', 6, persian_group)
 
         def stranger(row):
@@ -749,7 +753,7 @@ class LiveChats:
             # The owner hides every message that names the printer, with Nocheh's direct replies, as the Messages page does.
             self.state['hidden'] = self.set_hidden(self.paper_moon_sources(), True)
             row['hidden'] = len(self.state['hidden'])
-            self.s.memory_settled()
+            self.s.memory_settled(HIDE_SETTLE_SECONDS)
             self.new_sessions('hidden' + str(self.f.ids()))
             found = self.ask(row, OWNER, 'What\'s our printer called?')
             self.expect(row, not mentions(found['text'], 'paper moon'), 'told:paper moon')
@@ -761,7 +765,7 @@ class LiveChats:
             if not self.expect(row, hidden, 'nothing_hidden'):
                 return
             self.set_hidden(hidden, False)
-            self.s.memory_settled()
+            self.s.memory_settled(HIDE_SETTLE_SECONDS)
             self.new_sessions('undone' + str(self.f.ids()))
             found = self.ask(row, OWNER, 'What\'s our printer called?')
             self.expect(row, mentions(found['text'], 'paper moon'), 'missing:paper moon')
