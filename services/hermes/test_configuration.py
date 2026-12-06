@@ -67,9 +67,9 @@ class ConfigurationTests(unittest.TestCase):
         import stat
         import tools.cli.main as cli
         from tools.operations.installation.configuration import DEFAULTS, generate
-        # Hermes mounts only spool/agent-turns and admin/dashboard/home; Docker would make a missing one as root, and
-        # admin/dashboard holds the dashboard's token, so no parent may get the default mode either.
-        folders=('files','spool','spool/agent-turns','hermes','telegram','reports','admin','admin/dashboard','admin/dashboard/home')
+        # Hermes mounts only spool/agent-turns and admin/dashboard/home, the launcher hermes/profiles; Docker would make a
+        # missing one as root, and admin/dashboard holds the dashboard's token, so no parent may get the default mode either.
+        folders=('files','spool','spool/agent-turns','hermes','hermes/profiles','telegram','reports','admin','admin/dashboard','admin/dashboard/home')
         with tempfile.TemporaryDirectory() as folder:
             state=Path(folder)/'state';initialize(state)
             for name in folders:
@@ -86,6 +86,21 @@ class ConfigurationTests(unittest.TestCase):
             for name in folders:
                 with self.subTest(dev=name):
                     self.assertEqual(stat.S_IMODE((root/'data/local'/name).stat().st_mode),0o700)
+
+    def test_up_finds_mounted_folders_another_user_owns_on_linux_only(self):
+        # On Linux Docker makes a missing mounted folder as root; Hermes, run as this user, then cannot make a chat's agent.
+        from tools.operations.installation import configuration
+        with tempfile.TemporaryDirectory() as folder:
+            state=Path(folder);initialize(state);uid=os.getuid()
+            with patch.object(configuration.sys,'platform','linux'):
+                self.assertEqual(configuration.foreign_folders(state),[],'folders setup made are this user\'s')
+                with patch.object(configuration.os,'getuid',return_value=uid+1):
+                    found=configuration.foreign_folders(state)
+                    self.assertIn(state/'hermes/profiles',found);self.assertIn(state/'github/copies',found)
+                with patch.object(configuration.os,'getuid',return_value=0):
+                    self.assertEqual(configuration.foreign_folders(state),[],'a run as root can write anywhere')
+            with patch.object(configuration.sys,'platform','darwin'),patch.object(configuration.os,'getuid',return_value=uid+1):
+                self.assertEqual(configuration.foreign_folders(state),[],'Docker Desktop and OrbStack show every folder as this user\'s')
 
     def test_literal_roundtrip_and_private_permissions(self):
         with tempfile.TemporaryDirectory() as folder:

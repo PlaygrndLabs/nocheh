@@ -338,8 +338,8 @@ def machine_folder(state):
 
 # The state folders services mount, each made one level at a time: mkdir(parents=True) would give a parent, such as
 # admin/dashboard with the dashboard's token, the default mode. Hermes mounts only spool/agent-turns and
-# admin/dashboard/home (ADR-0251).
-RUNTIME_FOLDERS = ('files', 'spool', 'spool/agent-turns', 'hermes', 'telegram', 'whatsapp', 'reports',
+# admin/dashboard/home (ADR-0251); the launcher reads hermes/profiles, so it is made here too, before Hermes makes it.
+RUNTIME_FOLDERS = ('files', 'spool', 'spool/agent-turns', 'hermes', 'hermes/profiles', 'telegram', 'whatsapp', 'reports',
                    'admin', 'admin/dashboard', 'admin/dashboard/home')
 
 
@@ -355,6 +355,16 @@ def docker_group(values):
     try: values['NOCHEH_DOCKER_GID'] = str(DOCKER_SOCKET.stat().st_gid)
     except OSError: pass
     return values
+
+
+def foreign_folders(state):
+    """The mounted folders that are not this user's, such as one Docker made as root on Linux before setup made it.
+    The services run as this user and cannot write there. Linux only: Docker Desktop and OrbStack show such a folder
+    as this user's. Empty for a run as root."""
+    if not sys.platform.startswith('linux') or os.getuid() == 0: return []
+    folders = (*RUNTIME_FOLDERS, 'github', 'github/copies', 'machines', 'workflows/redis')
+    return [Path(state) / name for name in folders
+            if (Path(state) / name).is_dir() and (Path(state) / name).stat().st_uid != os.getuid()]
 
 
 def runtime_folders(state):

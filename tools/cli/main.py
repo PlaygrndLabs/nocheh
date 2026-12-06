@@ -5,13 +5,14 @@ import argparse
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
-from tools.operations.installation.configuration import initialize, load, read_env, write_env, generate, cut_over, mark_restart, RESTART_MARKER, env_path, compose_environment, compose_command, github_folders, machine_folder, runtime_folders, DEFAULT_STATE, INSTALLATION_ROOT
+from tools.operations.installation.configuration import initialize, load, read_env, write_env, generate, cut_over, mark_restart, RESTART_MARKER, env_path, compose_environment, compose_command, github_folders, machine_folder, runtime_folders, foreign_folders, DEFAULT_STATE, INSTALLATION_ROOT
 from tools.operations.installation.workspaces import WorkspaceError
 
 ROOT = REPO_ROOT
@@ -274,6 +275,14 @@ def main():
             claimed = claim_folder(fresh)
     except WorkspaceError as error:
         print('nocheh: ' + str(error), file=sys.stderr); return 1
+    if args.command == 'up' and (foreign := foreign_folders(STATE)):
+        # On Linux Docker makes a missing mounted folder as root; the services, which run as this user, then fail.
+        print('nocheh: These folders belong to another user, so Nocheh cannot write there:\n'
+              + ''.join(f'  {path}\n' for path in foreign)
+              + 'Make them yours, then run ./bin/nocheh up again:\n'
+              + f'  sudo chown -R {os.getuid()}:{os.getgid()} ' + ' '.join(shlex.quote(str(path)) for path in foreign),
+              file=sys.stderr)
+        return 1
     if args.command == 'rotate-keys':
         sys.path.insert(0, str(ROOT))
         from tools.operations.installation.settings import rotate_keys

@@ -1141,9 +1141,10 @@ class BoxWiringTests(unittest.TestCase):
         import tools.cli.main as cli
         box_build=['docker','build','-f',str(cli.INSTALLATION_ROOT/'deploy/box.Dockerfile'),'-t','nocheh-box:local',str(cli.INSTALLATION_ROOT)]
         tools_build=['docker','build','-f',str(cli.INSTALLATION_ROOT/'deploy/tools.Dockerfile'),'-t','nocheh-tools:local',str(cli.INSTALLATION_ROOT)]
-        def run(command,failing=None):
+        def run(command,failing=None,foreign=()):
             calls=[]
             with patch.object(sys,'argv',['nocheh',command]),patch.object(cli,'bootstrap'),patch.object(cli,'compose_environment',return_value={'NOCHEH_HONCHO_ENABLED':'false'}),\
+                    patch.object(cli,'foreign_folders',return_value=list(foreign)),\
                     patch('tools.operations.installation.workspaces.claim',return_value=None),\
                     patch.object(cli,'compose_command',return_value=['docker','compose']),patch('tools.acceptance.subscription.setup.checkout'),\
                     patch('tools.development.live_dev.main',side_effect=lambda *args:calls.append(['live_dev',*args]) or 0),\
@@ -1155,6 +1156,10 @@ class BoxWiringTests(unittest.TestCase):
         # A database viewer left running then gets its login (ADR-0251).
         self.assertEqual(run('up'),(0,[box_build,['docker','compose','up','-d','--build','--wait','--wait-timeout','180'],tools_build,['viewer_refresh']]))
         self.assertEqual(run('up',failing='nocheh-box:local'),(1,[box_build]),'a box image that does not build stops up before the stack starts')
+        # A mounted folder Docker made as root on Linux stops up before anything is built, with the command that fixes it.
+        with patch.object(sys,'stderr',io.StringIO()) as printed:
+            self.assertEqual(run('up',foreign=[Path('/made-up/data/local/hermes/profiles')]),(1,[]))
+        self.assertIn(f'sudo chown -R {os.getuid()}:{os.getgid()} /made-up/data/local/hermes/profiles',printed.getvalue())
         self.assertEqual(run('build'),(0,[['docker','compose','build'],box_build,tools_build]))
         # Approved shell commands and page reads run in the tool image, so make dev builds it too.
         self.assertEqual(run('dev'),(0,[['box_token'],box_build,tools_build,['live_dev','dev',[]]]))

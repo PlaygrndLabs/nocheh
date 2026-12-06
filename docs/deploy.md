@@ -699,6 +699,9 @@ Transfer owned data using backup/restore, assign the proper host UID/GID, and ru
 container acceptance there before enabling the bot. On Linux, `init`, `up` and a
 restore save the Docker socket's group as `NOCHEH_DOCKER_GID`, so the dashboard and
 executor can reach Docker for Settings Apply and backups. On macOS the line stays
-out and Compose's default 0 applies. Keep the API on loopback unless
+out and Compose's default 0 applies. `init` and `up` also make every folder the
+services mount, so Docker never makes one as root; `up` stops with a `chown` command
+when one already belongs to another user, such as an agent folder from an older
+install. Keep the API on loopback unless
 an authenticated transport is intentionally configured. VPS provisioning and its
 live checks are deferred until a server exists.
