@@ -442,6 +442,31 @@ class AgentKeyTests(unittest.TestCase):
             for name in ('NOCHEH_BOX_TOKEN','NOCHEH_MACHINE_TOKEN'):
                 with self.assertRaises(ValueError):validate({**values,name:values['AGENT_KEY']})
 
+    def test_init_and_up_save_the_docker_socket_group_on_linux_only(self):
+        # Nothing sets NOCHEH_DOCKER_GID beforehand: on Linux the socket's group is the docker group, not Compose's default 0.
+        from tools.operations.installation import configuration
+        with tempfile.TemporaryDirectory() as folder:
+            socket=Path(folder)/'docker.sock';socket.touch();group=str(socket.stat().st_gid);state=Path(folder)/'linux'
+            with patch.object(configuration,'DOCKER_SOCKET',socket),patch.dict(os.environ):
+                os.environ.pop('NOCHEH_CONTAINER',None)
+                with patch.object(configuration.sys,'platform','linux'):
+                    self.assertEqual(initialize(state)['NOCHEH_DOCKER_GID'],group)
+                    self.assertEqual(compose_environment(state)['NOCHEH_DOCKER_GID'],group)
+                    # A reinstalled Docker with another group: the next init or up follows it.
+                    write_env(env_path(state),{**load(state),'NOCHEH_DOCKER_GID':'4242'})
+                    self.assertEqual(initialize(state)['NOCHEH_DOCKER_GID'],group)
+                    with patch.object(configuration,'DOCKER_SOCKET',Path(folder)/'missing.sock'):
+                        self.assertEqual(initialize(state)['NOCHEH_DOCKER_GID'],group,'no socket: the saved line stays')
+                with patch.object(configuration.sys,'platform','linux'),patch.dict(os.environ,{'NOCHEH_CONTAINER':'1'}):
+                    # A dashboard backup runs init inside a container, which on a Mac also says linux: the host's line stays.
+                    write_env(env_path(state),{**load(state),'NOCHEH_DOCKER_GID':'4242'})
+                    self.assertEqual(initialize(state)['NOCHEH_DOCKER_GID'],'4242')
+                    write_env(env_path(state),{**load(state),'NOCHEH_DOCKER_GID':group})
+                with patch.object(configuration.sys,'platform','darwin'):
+                    # On macOS the socket the containers see stays root's: Compose's default 0, also for a .env made on Linux.
+                    self.assertNotIn('NOCHEH_DOCKER_GID',initialize(Path(folder)/'mac'))
+                    initialize(state);self.assertNotIn('NOCHEH_DOCKER_GID',read_env(env_path(state)))
+
     def test_the_first_run_without_an_agent_login_replaces_the_master_key_once(self):
         import json
         from tools.operations.installation.settings import view,service_revision,revision,LIVE,RETIRED_DEFAULTS

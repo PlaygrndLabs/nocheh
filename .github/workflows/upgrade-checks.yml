@@ -38,7 +38,7 @@ jobs:
         run: |
           docker run -d --name postgres-vector -p "127.0.0.1:$NOCHEH_CHECK_VECTOR_PGPORT:5432" -e POSTGRES_USER=nocheh \
             -e POSTGRES_PASSWORD="$PGPASSWORD" \
-            pgvector/pgvector:0.8.7-pg18-trixie@sha256:9d9c930220cb9bf2f956d10a8f909cf9973d9672ca0278aef2c1e6facccad2e0 \
+            pgvector/pgvector:0.8.7-pg18-trixie@sha256:ab49524d18df7200b74ac9a475e1db6297fc1eb57da4c214c63d10ecc4b754fa \
             -c cluster_name=nocheh-stores-fixture -c max_connections=200
 
       - name: Install uv
