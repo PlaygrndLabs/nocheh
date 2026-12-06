@@ -5,6 +5,7 @@ import os
 import re
 import secrets
 import subprocess
+import sys
 from pathlib import Path
 from tools.operations.provider.embedding_config import DEFAULTS as EMBEDDING_DEFAULTS, embeddings
 from tools.operations.provider.transcription_config import DEFAULTS as TRANSCRIPTION_DEFAULTS
@@ -14,6 +15,8 @@ from tools.operations.installation import mini_app, workspaces
 ROOT = REPO_ROOT
 INSTALLATION_ROOT = Path(os.environ.get('NOCHEH_INSTALLATION_ROOT', ROOT)).resolve()
 DEFAULT_STATE = INSTALLATION_ROOT / 'data/local'
+# The dashboard and executor reach Docker through this socket, as a member of its group (ADR-0048).
+DOCKER_SOCKET = Path('/var/run/docker.sock')
 DEFAULTS = {
     'NOCHEH_CONFIG_VERSION': '1', 'NOCHEH_WORKSPACE': workspaces.DEFAULT, 'NOCHEH_PORT': '8780', 'NOCHEH_MODEL': 'claude-sonnet-5-5',
     'NOCHEH_GUARD_MODE': 'on', 'NOCHEH_SECURITY_RUNTIME': 'isolated', 'NOCHEH_MEMORY_CONTEXT': 'evidence',
@@ -340,6 +343,20 @@ RUNTIME_FOLDERS = ('files', 'spool', 'spool/agent-turns', 'hermes', 'telegram', 
                    'admin', 'admin/dashboard', 'admin/dashboard/home')
 
 
+def docker_group(values):
+    """Saves this machine's Docker socket group as NOCHEH_DOCKER_GID. On Linux the socket belongs to the docker group, not
+    root, and each init or up follows it, also after Docker is reinstalled. On macOS the socket the containers see lives in
+    Docker Desktop's or OrbStack's VM and stays root's, whatever the host file shows, so the line goes and Compose's
+    default 0 applies, also in a .env made on Linux. A run inside a container, such as a dashboard backup, cannot tell the
+    host's system and keeps the saved line."""
+    if os.environ.get('NOCHEH_CONTAINER') == '1': return values
+    if not sys.platform.startswith('linux'):
+        values.pop('NOCHEH_DOCKER_GID', None); return values
+    try: values['NOCHEH_DOCKER_GID'] = str(DOCKER_SOCKET.stat().st_gid)
+    except OSError: pass
+    return values
+
+
 def runtime_folders(state):
     """The folders the services mount, at 0700, so Docker never makes one as root. A folder that exists keeps its mode."""
     state = Path(state)
@@ -381,6 +398,7 @@ def initialize(state, workspace=None):
     if 'OPENAI_API_KEY' not in existing and 'NOCHEH_EMBEDDING_API_KEY' in existing:values['OPENAI_API_KEY']=existing['NOCHEH_EMBEDDING_API_KEY']
     if values.get('NOCHEH_GUARD_MODE')=='auto': values['NOCHEH_GUARD_MODE']='on'
     values.setdefault('NOCHEH_UID', str(os.getuid())); values.setdefault('NOCHEH_GID', str(os.getgid()))
+    docker_group(values)
     changed = cut_over(values)
     generate(values)
     if values['NOCHEH_HONCHO_ENABLED']=='true' and owns_project(state):

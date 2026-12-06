@@ -19,7 +19,7 @@ from datetime import datetime,timezone
 from contextlib import ExitStack
 from pathlib import Path,PurePosixPath
 
-from tools.operations.installation.configuration import compose_environment, env_path, initialize, load, write_env, INSTALLATION_ROOT, compose_command, archive_url, runtime_folders, cut_over, generate, ROTATED
+from tools.operations.installation.configuration import compose_environment, docker_group, env_path, initialize, load, write_env, INSTALLATION_ROOT, compose_command, archive_url, runtime_folders, cut_over, generate, ROTATED
 ROOT=INSTALLATION_ROOT
 SERVICES=['nocheh-telegram','nocheh-whatsapp','hermes','nocheh-app','honcho-api','honcho-deriver','honcho-provider-gateway','honcho-redis','inngest-server','hermes-agent-sb','nocheh-security']
 TABLES={'events':'id','artifacts':'id','derived_artifacts':'id','dispatches':'event_id',
@@ -534,6 +534,8 @@ def restore(snapshot,state,project,port):
                   # Its own name, so it never lists or prunes the workspace's off-site copies, and this checkout's images.
                   NOCHEH_WORKSPACE=workspaces.name_of_project(project),
                   NOCHEH_IMAGES=workspaces.images(workspaces.checkout_settings(ROOT) or {}))
+    # Run on the host, this machine's Docker group, not the one of the machine that made the backup.
+    docker_group(config)
     (state/'admin/tools').mkdir(parents=True,exist_ok=True,mode=0o700)
     (state/'admin/tools/inactive').touch()
     (state/'hermes/scheduler-inactive').touch()

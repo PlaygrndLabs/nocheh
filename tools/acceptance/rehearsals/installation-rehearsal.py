@@ -122,12 +122,8 @@ def main():
         path.chmod(0o600)
     write_env(memory / 'honcho.env', honcho_env(password, token, config['NOCHEH_MODEL']))
     write_env(memory / 'meter.env', {})
+    # NOCHEH_DOCKER_GID comes from initialize(), as for an owner's install: the rehearsal sets no Docker group of its own.
     env = compose_environment(state)
-    # The dashboard asks Docker for container status and storage sizes; on a
-    # Linux host the socket belongs to the docker group, not root. Docker
-    # Desktop's socket inside its VM stays root's, whatever the macOS host file shows.
-    if sys.platform.startswith('linux') and os.path.exists('/var/run/docker.sock'):
-        env.setdefault('NOCHEH_DOCKER_GID', str(os.stat('/var/run/docker.sock').st_gid))
     owned = []
     command = None
 

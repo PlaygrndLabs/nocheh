@@ -696,6 +696,9 @@ release. Git integration has its own verification gates.
 
 Use the same Compose files and scripts on a Linux host with Docker, Python 3 and Node 26.x.
 Transfer owned data using backup/restore, assign the proper host UID/GID, and run
-container acceptance there before enabling the bot. Keep the API on loopback unless
+container acceptance there before enabling the bot. On Linux, `init`, `up` and a
+restore save the Docker socket's group as `NOCHEH_DOCKER_GID`, so the dashboard and
+executor can reach Docker for Settings Apply and backups. On macOS the line stays
+out and Compose's default 0 applies. Keep the API on loopback unless
 an authenticated transport is intentionally configured. VPS provisioning and its
 live checks are deferred until a server exists.
