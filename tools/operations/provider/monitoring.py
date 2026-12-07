@@ -59,6 +59,7 @@ def status(state):
     result['github']=attempt(lambda:github_flags(state))
     result['backups']=attempt(lambda:backup_health(state,config))
     result['machines']=attempt(lambda:machine_health())
+    result['resources']=attempt(lambda:resource_health(state))
     result['keys']=internal_keys(config)
     result['checked_at']=datetime.now(timezone.utc).isoformat()
     result['telegram_enabled']=config.get('TELEGRAM_ENABLED')=='true'
@@ -104,6 +105,20 @@ def machine_health():
     """Stopped machine jobs whose programs Nocheh could not end, over the last 7 days, as a count; nothing about the machines."""
     answer=API().call('/v1/machines',timeout=5)
     return {'cleanup_failed':answer['cleanup_failed']} if isinstance(answer,dict) and type(answer.get('cleanup_failed')) is int else {'unavailable':True}
+
+
+def resource_health(state,meminfo='/proc/meminfo'):
+    """The free disk space where Nocheh keeps its data and the machine's free memory, in bytes. A container reads its
+    machine's memory from /proc/meminfo, and the data folder is the machine's own disk."""
+    import shutil
+    disk=shutil.disk_usage(state)
+    fields={}
+    for line in Path(meminfo).read_text().splitlines():
+        name,_,value=line.partition(':')
+        parts=value.split()
+        if parts and parts[0].isdigit():fields[name]=int(parts[0])*1024
+    return {'disk_total':disk.total,'disk_free':disk.free,'memory_total':fields['MemTotal'],
+            'memory_available':fields['MemAvailable'],'swap_total':fields.get('SwapTotal',0),'swap_free':fields.get('SwapFree',0)}
 
 
 def backup_health(state,config):

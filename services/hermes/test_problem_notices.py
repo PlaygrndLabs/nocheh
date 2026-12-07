@@ -1,6 +1,7 @@
 """The owner's problem notices: new or worse problems reach Telegram once, without spam."""
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 from datetime import datetime, timezone
 
@@ -395,6 +396,43 @@ class ProblemNoticeTests(unittest.TestCase):
         self.assertEqual(self.edits, [])
         self.check(NOW + 86640, machines(0))
         self.assertEqual(self.edits[-1]['resolved'][0][:9], 'Fixed at ')
+
+    def test_a_disk_filling_up_is_news_each_percent_and_low_memory_once_until_it_clears(self):
+        gb = 1024 ** 3
+        room = {'disk_total': 60 * gb, 'disk_free': 27 * gb, 'memory_total': 4 * gb, 'memory_available': int(1.6 * gb),
+                'swap_total': 3 * gb, 'swap_free': int(2.5 * gb)}
+        resources = lambda **change: {**monitoring(), 'resources': {**room, **change}}
+        self.check(NOW, resources())
+        self.assertEqual(self.sent, [])
+        self.check(NOW + 120, resources(disk_free=int(5.5 * gb)))
+        self.assertEqual(self.sent[-1]['problems'], ['The disk is 90% full: 5.5 GB of 60 GB left. Backups stop when it is too '
+                                                     'full. Free some space, such as Docker’s old build files, or make the disk bigger.'])
+        self.check(NOW + 240, resources(disk_free=int(5.4 * gb)))
+        self.assertEqual(len(self.sent), 1, 'the same percent is no news')
+        self.check(NOW + 3720, resources(disk_free=int(4.5 * gb)))
+        self.assertEqual(len(self.sent), 2, 'a fuller disk is news again after the quiet hour')
+        # The readings could not be taken: the line stays open.
+        self.check(NOW + 3840, {**monitoring(), 'resources': {'unavailable': True}})
+        self.assertEqual(self.edits, [])
+        self.check(NOW + 3960, resources())
+        self.assertEqual(self.edits[-1]['resolved'][0][:9], 'Fixed at ')
+        self.check(NOW + 8000, resources(memory_available=int(0.2 * gb), swap_free=int(0.1 * gb)))
+        self.assertEqual(self.sent[-1]['problems'], ['Memory is nearly used up: 0.3 GB of 4.0 GB left, swap included. Services '
+                                                     'may be stopped. Give the machine more memory or stop what you don’t need.'])
+        self.check(NOW + 8120, resources(memory_available=int(0.2 * gb)))
+        self.assertEqual(len(self.sent), 3, 'plenty of swap left is no problem')
+
+    def test_resources_read_the_data_disk_and_the_machines_memory(self):
+        import tempfile
+        from tools.operations.provider.monitoring import resource_health
+        with tempfile.TemporaryDirectory() as folder:
+            meminfo = Path(folder) / 'meminfo'
+            meminfo.write_text('MemTotal:        3984000 kB\nMemFree:          215000 kB\nMemAvailable:    1680000 kB\n'
+                               'SwapTotal:       2936000 kB\nSwapFree:        2490000 kB\nHugePages_Total:       0\n')
+            room = resource_health(folder, meminfo)
+            self.assertEqual((room['memory_total'], room['memory_available'], room['swap_total'], room['swap_free']),
+                             (3984000 * 1024, 1680000 * 1024, 2936000 * 1024, 2490000 * 1024))
+            self.assertGreater(room['disk_total'], room['disk_free'])
 
     def test_backup_and_off_site_lines_never_name_a_file(self):
         found = problems.problems({**monitoring(), 'backups': {'failed': 3, 'reason': 'backup_disk_full', 'unreadable': 2, 'skipped_days': 2,

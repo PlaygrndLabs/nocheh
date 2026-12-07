@@ -346,3 +346,22 @@ test('a GitHub app GitHub refused and machine programs Nocheh could not end need
     ],
   );
 });
+
+test('a disk or memory near its end needs a look, with the same limits as the problem notice', () => {
+  const GB = 1024 ** 3;
+  const with_ = resources => issues({archive: {archive: {spool_failures: []}}, resources});
+  const room = {disk_total: 60 * GB, disk_free: 27 * GB, memory_total: 4 * GB, memory_available: 1.6 * GB, swap_total: 3 * GB, swap_free: 2.5 * GB};
+  assert.deepEqual(with_(room), []);
+  assert.deepEqual(with_({unavailable: true}), []);
+  const disk = with_({...room, disk_free: 5.5 * GB});
+  assert.equal(disk.length, 1);
+  assert.equal(disk[0].text, 'The disk is 90% full');
+  assert.match(disk[0].detail, /^5\.5 GB of 60 GB left\. Backups stop/);
+  // A small disk warns under 5 GB even when that is over a tenth of it.
+  assert.equal(with_({...room, disk_total: 20 * GB, disk_free: 4 * GB}).length, 1);
+  const memory = with_({...room, memory_available: 0.2 * GB, swap_free: 0.1 * GB});
+  assert.equal(memory.length, 1);
+  assert.equal(memory[0].text, 'Memory is nearly used up');
+  // Little free memory with plenty of swap left is normal for a small machine.
+  assert.deepEqual(with_({...room, memory_available: 0.2 * GB}), []);
+});

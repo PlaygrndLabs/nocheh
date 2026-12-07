@@ -359,6 +359,29 @@ export function issues(m: any): Issue[] {
       action: 'Machine log',
     });
   list.push(...backupIssues(m));
+  list.push(...resourceIssues(m));
+  return list;
+}
+
+/** Near out of disk or memory (ADR-0345), with the same limits as the problem notice. */
+export function resourceIssues(m: any): Issue[] {
+  const r = m?.resources;
+  if (!r || r.unavailable) return [];
+  const gb = (bytes: number, digits: number) => (bytes / 1024 ** 3).toFixed(digits);
+  const list: Issue[] = [];
+  if (r.disk_total && r.disk_free < Math.max(r.disk_total * 0.1, 5 * 1024 ** 3))
+    list.push({
+      tone: 'bad',
+      text: `The disk is ${Math.floor(100 - (r.disk_free * 100) / r.disk_total)}% full`,
+      detail: `${gb(r.disk_free, 1)} GB of ${gb(r.disk_total, 0)} GB left. Backups stop when it is too full. Free some space, such as Docker’s old build files, or make the disk bigger.`,
+    });
+  const left = (r.memory_available ?? 0) + (r.swap_free ?? 0);
+  if (r.memory_total && left < r.memory_total * 0.1)
+    list.push({
+      tone: 'bad',
+      text: 'Memory is nearly used up',
+      detail: `${gb(left, 1)} GB of ${gb(r.memory_total, 1)} GB left, swap included. Services may be stopped. Give the machine more memory or stop what you don’t need.`,
+    });
   return list;
 }
 

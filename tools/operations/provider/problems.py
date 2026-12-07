@@ -40,7 +40,13 @@ SOURCES = {'application': 'application', 'service': 'services', 'models': 'route
            'reader': 'readers', 'notes': 'notes', 'memory_read': 'notes', 'note_labels': 'store_notes', 'forwards_read': 'store_notes',
            'source_tags': 'store_notes', 'note_refs': 'store_notes',
            'backup': 'backups', 'backup_unreadable': 'backups', 'backup_skipped': 'backups', 'offsite': 'backups', 'offsite_skipped': 'backups',
-           'machine_cleanup': 'machines'}
+           'machine_cleanup': 'machines', 'disk_low': 'resources', 'memory_low': 'resources'}
+# Near out of room (ADR-0345): free disk under a tenth of the disk or 5 GiB, whichever is more, or free memory and swap
+# together under a tenth of the memory, where the machine starts to stop programs.
+DISK_FREE_SHARE = 0.10
+DISK_FREE_MINIMUM = 5 * 1024 ** 3
+MEMORY_FREE_SHARE = 0.10
+GIB = 1024 ** 3
 # A part's model calls, a reader's files, the steps that tell where notes came from and turns that read long-term
 # memory, counted per day with those that worked: they clear once one works after the last failure a check saw. Hermes's
 # steps (notes, memory_read) and the stores' (note_labels, forwards_read, source_tags, note_refs) are lines of their own, so a step
@@ -220,6 +226,15 @@ def problems(monitoring, usage_rows, today):
     machines = monitoring.get('machines')
     if isinstance(machines, dict) and not machines.get('unavailable') and type(machines.get('cleanup_failed')) is int:
         add('machine_cleanup', machines['cleanup_failed'], 'machine_cleanup')
+    # The disk counts in whole percent used, so a disk that keeps filling is news again (at most once an hour).
+    room = monitoring.get('resources')
+    if isinstance(room, dict) and not room.get('unavailable'):
+        total, free = room.get('disk_total') or 0, room.get('disk_free') or 0
+        if total and free < max(total * DISK_FREE_SHARE, DISK_FREE_MINIMUM):
+            add('disk_low', int(100 - free * 100 / total), 'disk_low', free=free, total=total)
+        memory, left = room.get('memory_total') or 0, (room.get('memory_available') or 0) + (room.get('swap_free') or 0)
+        if memory and left < memory * MEMORY_FREE_SHARE:
+            add('memory_low', 1, 'memory_low', free=left, total=memory)
     return found
 
 
@@ -331,6 +346,12 @@ def text(problem, new, zone='UTC'):
     if kind == 'machine_cleanup':
         return (f"Machines: Nocheh couldn’t end the programs of {_plural(count, 'stopped job', 'stopped jobs')} in the last 7 days. "
                 'They may still run on the machine: see System › Machine log, and end them yourself.')
+    if kind == 'disk_low':
+        return (f"The disk is {count}% full: {problem['free'] / GIB:.1f} GB of {problem['total'] / GIB:.0f} GB left. "
+                'Backups stop when it is too full. Free some space, such as Docker’s old build files, or make the disk bigger.')
+    if kind == 'memory_low':
+        return (f"Memory is nearly used up: {problem['free'] / GIB:.1f} GB of {problem['total'] / GIB:.1f} GB left, swap "
+                'included. Services may be stopped. Give the machine more memory or stop what you don’t need.')
     if kind == 'backup':
         reason = BACKUP_REASONS.get(problem.get('reason'), BACKUP_REASONS['backup_failed'])
         if count == 1:
@@ -454,6 +475,9 @@ def readable(monitoring):
     machines = monitoring.get('machines')
     if isinstance(machines, dict) and not machines.get('unavailable') and type(machines.get('cleanup_failed')) is int:
         found.add('machines')
+    room = monitoring.get('resources')
+    if isinstance(room, dict) and not room.get('unavailable'):
+        found.add('resources')
     if ((monitoring.get('runtime') or {}).get('status') or {}).get('telegram') == 'connected':
         found.add('telegram')
     if ((monitoring.get('runtime') or {}).get('status') or {}).get('whatsapp') == 'connected':
