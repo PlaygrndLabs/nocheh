@@ -12,8 +12,8 @@ import {restoredInactive,storageHeartbeat} from './lifecycle.js';
 import type {StorageServices} from './services.js';
 
 export function startStorageCapture(s:StorageServices,config:Settings,interval=1000) {
-  const status:Record<string,string>={capture:'starting',sends:'starting',reconciliation:'starting',guards:'starting',outbox:'starting',heartbeat:'starting',timings:'starting',reminders:'starting',imports:'starting',voices:'starting',machines:'starting',answers:'starting',members:'starting',adds:'starting',failures:'starting'};
-  let publisher:ReturnType<typeof workflowClient>|undefined,configured=false,staleSourcesReconciled=false,strandedRequested=false,schedulesArmed=false,schedulesRevived=false,reviveLogged=false,lostChecked=0,started=new Date(),timingsExpired=0,sendsExpired=0,remindersChecked=0,importsChecked=0,voicesChecked=0,machinesChecked=0,answersExpired=0,membersChecked=0,addsChecked=0,failuresChecked=0;
+  const status:Record<string,string>={capture:'starting',sends:'starting',reconciliation:'starting',guards:'starting',outbox:'starting',heartbeat:'starting',timings:'starting',reminders:'starting',imports:'starting',voices:'starting',machines:'starting',answers:'starting',members:'starting',adds:'starting',failures:'starting',reviews:'starting'};
+  let publisher:ReturnType<typeof workflowClient>|undefined,configured=false,staleSourcesReconciled=false,strandedRequested=false,schedulesArmed=false,schedulesRevived=false,reviveLogged=false,lostChecked=0,started=new Date(),timingsExpired=0,sendsExpired=0,remindersChecked=0,importsChecked=0,voicesChecked=0,machinesChecked=0,answersExpired=0,membersChecked=0,addsChecked=0,failuresChecked=0,reviewsSettled=false,settleTries=0,settleChecked=0;
   const jobs:Record<string,()=>Promise<unknown>>={
     capture:()=>drainSourceSpool(s.capture,config.dataDir),
     // The front doors' send records, in their own stage so an outage here never holds up source capture.
@@ -66,6 +66,12 @@ export function startStorageCapture(s:StorageServices,config:Settings,interval=1
     // Someone added Nocheh to a group or removed it: leave, the card for the owner's own add, and the owner's notes
     // (ADR-0253). A full batch is followed by the next one at once.
     adds:async()=>{if(Date.now()-addsChecked<5000)return;if(await s.chatAdds.settle()<20)addsChecked=Date.now();},
+    // Notes reviews closed as uncertain are asked about once more after a start: once a minute until the agent answered
+    // for each, at most 30 times, in their own stage so a slow agent never holds up other work (ADR-0344).
+    reviews:async()=>{
+      if(reviewsSettled||settleTries>=30||Date.now()-settleChecked<60000||existsSync(join(config.dataDir,'workflows/inactive')))return;
+      settleChecked=Date.now();settleTries++;reviewsSettled=await s.reviews.settleClosed();
+    },
   };
   const stop=startLoops(Object.fromEntries(Object.entries(jobs).map(([stage,run])=>[stage,async()=>{
     if(restoredInactive(config.dataDir)){status[stage]='inactive';return;}

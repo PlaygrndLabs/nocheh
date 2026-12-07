@@ -139,12 +139,12 @@ test('native review runs once per source across authorization epochs and stops o
   const stores=connectStores(config,passwords),root=await mkdtemp(join(tmpdir(),'nocheh-store-review-once-')),key='review-once:'+Date.now(),group='-'+Date.now();
   const token='synthetic-review-service-credential-only',owner:Reader={admin:true,scope:null};
   // missing: the start never reaches the agent; cut: the agent launches the review and its answer is lost.
-  let mode:'done'|'missing'|'cut'|'running'|'failed'='done',starts=0,observations=0;const launched=new Set<string>();
+  let mode:'done'|'missing'|'cut'|'running'|'failed'='done',starts=0,observations=0,unreachable=false;const launched=new Set<string>();
   const services=fixtureServices(stores,{dataDir:root,detectorVersion:'fixture',serviceToken:token,policy:()=>({enabled:true,owner_id:'123',group_ids:[group]}),
     runtime:async(operation,input)=>{
       if(operation==='guard.detect')return {literals:[]};
       assert.equal(operation,'memory.review');
-      if(input.observe_only){observations++;return {state:!launched.has(String(input.id))?'not_found':mode==='running'?'running':mode==='failed'?'failed':'ambiguous'};}
+      if(input.observe_only){if(unreachable)throw Error('synthetic_agent_unreachable');observations++;return {state:!launched.has(String(input.id))?'not_found':mode==='running'?'running':mode==='failed'?'failed':'ambiguous'};}
       starts++;if(mode==='missing')throw Error('synthetic_connection_lost_before_launch');
       launched.add(String(input.id));if(mode==='cut')throw Error('synthetic_connection_lost_after_launch');
       return {state:['running','failed'].includes(mode)?'running':'done'};
@@ -239,19 +239,22 @@ test('native review runs once per source across authorization epochs and stops o
     }
     assert.deepEqual(runningGaps,[5,10,20,40,60,60]);assert.equal(starts,5);
 
-    // A review that failed without changing the notes runs again at growing gaps, then closes as uncertain.
+    // A review that failed without changing the notes runs again at growing gaps; with no attempt left it ends failed,
+    // since nothing changed, and its task is skipped and says why (ADR-0344).
     mode='failed';const [failed]=(await services.reviews.queue(await makeSource(9))).ids;
     assert.equal(await services.reviews.run(failed!,authority),'running');assert.equal(starts,6);
     const attempts:string[]=[];
-    for(let index=0;index<8&&attempts.at(-1)!=='ambiguous';index++) {
+    for(let index=0;index<8&&attempts.at(-1)!=='failed';index++) {
       await stores.control.query('UPDATE native_review_jobs SET next_attempt=now() WHERE id=$1',[failed]);
       attempts.push(await services.reviews.run(failed!,authority));
     }
-    assert.deepEqual(attempts,['pending','running','pending','running','pending','running','ambiguous']);
+    assert.deepEqual(attempts,['pending','running','pending','running','pending','running','failed']);
     assert.equal(starts,9,'each retry starts the same review again, four starts in all');
     const exhausted=await services.reviews.inspect(failed!);
-    assert.deepEqual([exhausted.state,exhausted.error_code,exhausted.attempts],['ambiguous','native_review_failed',4]);
-    assert.equal(await services.reviews.run(failed!,authority),'ambiguous','a closed review is not started again');assert.equal(starts,9);
+    assert.deepEqual([exhausted.state,exhausted.error_code,exhausted.attempts],['failed','native_review_failed',4]);
+    assert.equal(await services.reviews.run(failed!,authority),'failed','an ended review is not started again');assert.equal(starts,9);
+    assert.deepEqual(await operations.memory_review!('native:'+failed,authority).then(result=>[result.state,result.waiting_reason]),['skipped','native_review_failed']);
+    assert.equal(starts,9);
 
     // A failed review whose retry waits past a later epoch is rebound where it waits and runs again, instead of closing as superseded.
     await stores.control.query("UPDATE native_review_jobs SET state='done' WHERE id=$1",[running]);
@@ -357,8 +360,8 @@ test('native review runs once per source across authorization epochs and stops o
     assert.equal(reviewBody(replacedText),reviewBody(failedText));
     assert.equal(await services.reviews.queue(longSource).then(found=>found.ids.join()),renewed.join(),'a later sweep keeps them');
 
-    // A start the agent never received waits again as new work after one observation, up to the attempt limit,
-    // then closes as uncertain like any unconfirmed review.
+    // A start the agent never received waits again as new work after one observation, up to the attempt limit. Then none
+    // of its starts began, so nothing changed: it ends failed at once, and its task is skipped and says why (ADR-0344).
     const [unstarted]=(await services.reviews.queue(await makeSource(16))).ids;mode='missing';
     const [lostStarts,lostObservations]=[starts,observations],seen:string[]=[];
     let ended;
@@ -366,14 +369,17 @@ test('native review runs once per source across authorization epochs and stops o
       await stores.control.query('UPDATE native_review_jobs SET next_attempt=now() WHERE id=$1',[unstarted]);
       const before=await services.reviews.inspect(unstarted!),result=await operations.memory_review!('native:'+unstarted,authority);
       if(before.state==='ambiguous'&&before.reconciliations===0)seen.push(result.state+':'+(await services.reviews.inspect(unstarted!)).state);
-      if(result.state==='ambiguous')ended=result;
+      if(result.state==='skipped')ended=result;
     }
-    assert.deepEqual(seen,['waiting:pending','waiting:pending','waiting:pending','waiting:ambiguous'],'each lost start is observed once, then waits again until the attempts run out');
+    assert.deepEqual(seen,['waiting:pending','waiting:pending','waiting:pending','skipped:failed'],'each lost start is observed once, then waits again until the attempts run out');
     assert.equal(starts,lostStarts+nativeAttemptLimit,'a review whose start was lost starts again, at most four starts in all');
-    assert.equal(observations,lostObservations+nativeAttemptLimit-1+nativeReconcileLimit);
-    assert.deepEqual([ended?.state,ended?.waiting_reason],['ambiguous','native_review_unconfirmed']);
+    assert.equal(observations,lostObservations+nativeAttemptLimit,'the last lost start is observed once, not until the observation limit');
+    assert.deepEqual([ended?.state,ended?.waiting_reason],['skipped','native_review_not_started']);
     const spent=await services.reviews.inspect(unstarted!);
-    assert.deepEqual([spent.state,spent.attempts,spent.error_code],['ambiguous',nativeAttemptLimit,'native_review_unconfirmed']);
+    assert.deepEqual([spent.state,spent.attempts,spent.error_code],['failed',nativeAttemptLimit,'native_review_not_started']);
+    const observed=async(review:string)=>(await stores.control.query("SELECT state,waiting_reason FROM workflow_observations WHERE family='memory_review' AND job_id=$1 ORDER BY generation",
+      ['native:'+review])).rows.map(row=>[row.state,row.waiting_reason]);
+    assert.deepEqual(await observed(unstarted!),[['skipped','native_review_not_started']],'it counts as neither uncertain nor failed work');
 
     // A review closed as uncertain before it could wait again is repaired by the owner's resume, even when a workflow
     // opened while it waited already took the generation its new revision names.
@@ -390,6 +396,31 @@ test('native review runs once per source across authorization epochs and stops o
     assert.equal(open.rowCount,1,'a resumed review always gets an open workflow');
     assert.equal((await operations.memory_review!('native:'+closedEarlier,authority)).state,'waiting');
     assert.deepEqual(await services.reviews.inspect(closedEarlier!).then(row=>[row.state,row.attempts,row.error_code]),['pending',1,'native_review_not_started']);
+
+    // Reviews closed as uncertain while the agent could not answer are asked once more after a start (ADR-0344). One the
+    // agent never began ends failed and its closed task is skipped; one the agent may have run stays uncertain. Nothing
+    // starts. While the agent doesn't answer or a review holds the lock, nothing changes and a later pass asks again.
+    const [neverBegun]=(await services.reviews.queue(await makeSource(18))).ids;
+    await stores.control.query("UPDATE native_review_jobs SET state='ambiguous',attempts=1,reconciliations=$2,error_code='native_review_unconfirmed' WHERE id=$1",[neverBegun,nativeReconcileLimit]);
+    await stores.control.query("UPDATE native_review_jobs SET reconciliations=$2 WHERE id=$1",[uncertain,nativeReconcileLimit]);
+    await stores.control.query("UPDATE workflow_registry SET state='ambiguous',waiting_reason='native_review_unconfirmed' WHERE family='memory_review' AND job_id=ANY($1::text[])",
+      [['native:'+neverBegun,'native:'+uncertain]]);
+    assert.deepEqual(await observed(neverBegun!),[['ambiguous','receipt_pending']]);
+    const [startsBeforeSettle,observationsBeforeSettle]=[starts,observations],states=async()=>Promise.all([neverBegun!,uncertain!].map(id=>services.reviews.inspect(id).then(row=>row.state)));
+    unreachable=true;assert.equal(await services.reviews.settleClosed(),false,'an agent that does not answer is asked again later');unreachable=false;
+    assert.deepEqual(await states(),['ambiguous','ambiguous']);
+    const holder=await stores.control.connect();
+    try {
+      await holder.query('SELECT pg_advisory_lock(803359)');
+      assert.equal(await services.reviews.settleClosed(),false,'a running review holds the lock');assert.equal(observations,observationsBeforeSettle);
+    } finally {await holder.query('SELECT pg_advisory_unlock(803359)');holder.release();}
+    assert.equal(await services.reviews.settleClosed(),true);
+    assert.deepEqual(await states(),['failed','ambiguous']);
+    assert.equal((await services.reviews.inspect(neverBegun!)).error_code,'native_review_not_started');
+    assert.deepEqual(await observed(neverBegun!),[['skipped','native_review_not_started']]);
+    assert.deepEqual(await observed(uncertain!).then(rows=>rows.at(-1)),['ambiguous','receipt_pending']);
+    assert.equal(starts,startsBeforeSettle,'settling starts nothing');assert.equal(observations,observationsBeforeSettle+2);
+    assert.equal(await services.reviews.settleClosed(),true);assert.equal(observations,observationsBeforeSettle+3,'only the still uncertain one is asked again');
   } finally {await stores.close();await rm(root,{recursive:true,force:true});}
 });
 

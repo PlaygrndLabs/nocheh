@@ -235,5 +235,28 @@ test('send records drain once from the spool, list newest first with chat names,
     assert.deepEqual([reminded.problems,reminded.problem_kinds],[3,{notice:1,reply:2}]);
     assert.deepEqual(reminded.latest_problems.map(row=>[row.kind,row.state,row.error_code]).find(row=>row[2]==='reminder_refused'),['notice','failed','reminder_refused']);
     assert.equal((await stores.control.query('SELECT count(*)::int AS count FROM chat_sends WHERE reference=$1',[reminder.reference])).rows[0].count,1,'a repeated reference adds nothing');
+
+    // A reaction that a later reaction of the same bot to the same message replaced is recovered, however long after: the
+    // app keeps only the newest, so the one before would no longer show (ADR-0344). One whose later reaction failed too,
+    // one followed only by a reaction to another message or from another bot, and one after a reaction that went stay problems.
+    await stores.control.query('DELETE FROM chat_sends');
+    const react=(at:number,message:string,fields:Partial<ChatSend>={})=>record({at:ago(at),kind:'reaction',method:'setMessageReaction',
+      detail:'👀',reference:null,chat:'123',message_id:message,...fields});
+    const unanswered={state:'uncertain' as const,status:0,error_code:'timed_out'};
+    const reacting=[
+      react(30,'31',unanswered),react(5,'31',{detail:'👍'}),
+      react(20,'32',unanswered),react(19,'32',{detail:'👍',state:'failed',status:400,error_code:'rejected'}),
+      react(18,'33',{state:'failed',status:502,error_code:'server_error'}),react(17,'34',{detail:'👍'}),
+      react(16,'35',{detail:'👍'}),react(15,'35',unanswered),
+      react(14,'36',unanswered),react(13,'36',{detail:'👍',account:'5151',key:'send:telegram:5151:'+randomUUID().replace(/-/g,'')}),
+    ];
+    for(const value of reacting)await write(value);
+    assert.deepEqual(await sends.drain(root),{recorded:reacting.length,rejected:0});
+    const replaced=await sends.summary(new Date(now));
+    assert.deepEqual([replaced.uncertain,replaced.failed,replaced.problems,replaced.problem_kinds],[4,2,5,{reaction:5}]);
+    assert.deepEqual((await sends.list(owner,{kind:'reaction'})).records.filter(row=>row.state!=='sent')
+      .map(row=>[row.message_id,row.detail,row.error_code,row.problem,row.recovered]),
+      [['36','👀','timed_out',true,false],['35','👀','timed_out',true,false],['33','👀','server_error',true,false],
+        ['32','👍','rejected',true,false],['32','👀','timed_out',true,false],['31','👀','timed_out',false,true]]);
   } finally {await stores.close();await rm(root,{recursive:true,force:true});}
 });

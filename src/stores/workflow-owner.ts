@@ -11,7 +11,8 @@ import {workflowDetail,workflowView} from '../workflows/owner.js';
  *  Cancel or Retry for it: neither would reach its record (owner_member_asks).
  *  An unclear operation or send that was closed (ADR-0218) counts as done when the owner said it ran, else as skipped.
  *  An uncertain notes review's workflow counts as uncertain only while its review still is and no later workflow took
- *  it over: done when the review finished later, else skipped (ADR-0324). */
+ *  it over: done when the review finished later, else skipped (ADR-0324). A review that ended failed, which changed
+ *  nothing, is skipped, with its error code as the reason (ADR-0344). */
 export const storageWorkflowOwnerSchema=`
 CREATE OR REPLACE VIEW workflow_observations AS
 SELECT w.id,w.family,w.job_id,w.version,w.generation,w.state AS registry_state,w.revision,w.dispatch,
@@ -33,7 +34,7 @@ WHEN d.event_id IS NOT NULL THEN CASE d.state WHEN 'done' THEN 'completed' WHEN 
  WHEN t.id IS NOT NULL THEN CASE t.state WHEN 'done' THEN 'completed' WHEN 'rejected' THEN 'denied' WHEN 'proposed' THEN 'waiting' WHEN 'approved' THEN w.state ELSE t.state END
  WHEN i.id IS NOT NULL THEN CASE WHEN i.state='queued' THEN w.state ELSE i.state END
  WHEN m.event_id IS NOT NULL THEN CASE m.state WHEN 'done' THEN 'completed' WHEN 'interrupted' THEN 'ambiguous' WHEN 'captured' THEN w.state ELSE m.state END
- WHEN j.id IS NOT NULL THEN CASE WHEN j.paused OR j.state='paused' THEN 'waiting' WHEN j.state='done' THEN 'completed' WHEN j.state='pending' THEN w.state WHEN j.state='ambiguous' THEN 'waiting' ELSE j.state END
+ WHEN j.id IS NOT NULL THEN CASE WHEN j.paused OR j.state='paused' THEN 'waiting' WHEN j.state='done' THEN 'completed' WHEN j.state='failed' THEN 'skipped' WHEN j.state='pending' THEN w.state WHEN j.state='ambiguous' THEN 'waiting' ELSE j.state END
  WHEN h.id IS NOT NULL THEN CASE h.state WHEN 'done' THEN 'completed' WHEN 'uncertain' THEN 'waiting' ELSE w.state END
  WHEN r.state='done' THEN 'completed' ELSE w.state END AS state,
  CASE WHEN j.state='ambiguous' OR h.state='uncertain' THEN 'reconcile'
@@ -43,7 +44,7 @@ WHEN d.event_id IS NOT NULL THEN CASE d.state WHEN 'done' THEN 'completed' WHEN 
  greatest(w.attempts,coalesce(d.attempts,0),coalesce(c.attempts,0),coalesce(j.attempts,0),coalesce(h.attempts,0),coalesce(r.attempts,0),CASE WHEN t.started_at IS NOT NULL OR m.actor IS NOT NULL THEN 1 ELSE 0 END) AS attempts,
  coalesce(w.next_attempt,d.next_attempt,j.next_attempt,h.next_attempt) AS next_attempt,
  CASE WHEN k.state='review' THEN 'approval_required' WHEN a.state='proposed' OR t.state='proposed' THEN 'approval_required' WHEN j.paused OR j.state='paused' THEN 'owner_paused'
- WHEN j.state='ambiguous' OR h.state='uncertain' THEN 'receipt_pending' ELSE w.waiting_reason END AS waiting_reason,
+ WHEN j.state='ambiguous' OR h.state='uncertain' THEN 'receipt_pending' WHEN j.state='failed' THEN j.error_code ELSE w.waiting_reason END AS waiting_reason,
  i.total,i.completed,i.duplicates,i.learning_after,
  m.job_id AS native_job_id,m.logical_profile AS native_profile,
  (w.family='organization' AND (w.job_id LIKE 'learning:%' OR coalesce(k.state IN ('queued','waiting','review'),false)) OR w.family IN ('telegram','actions') AND w.job_id NOT LIKE 'ask:%' OR w.family='imports' AND coalesce(i.state='queued',false) OR w.family IN ('browser','schedules') AND coalesce(m.state='captured',false) OR w.family='tools' AND t.id IS NOT NULL OR w.family='memory_review' AND w.job_id LIKE 'native:%' AND coalesce(j.attempts,0)=0) AS domain_controllable,

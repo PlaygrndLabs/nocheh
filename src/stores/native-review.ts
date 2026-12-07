@@ -22,7 +22,7 @@ import {repliesElsewhere} from '../observed-source.js';
 export const nativeReviewSchema=`
 CREATE TABLE IF NOT EXISTS native_review_jobs (
  id text PRIMARY KEY,source_reference jsonb NOT NULL,input_reference jsonb NOT NULL,binding jsonb NOT NULL,
- state text NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','running','done','paused','ambiguous')),
+ state text NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','running','done','paused','ambiguous','failed')),
  attempts integer NOT NULL DEFAULT 0,revision integer NOT NULL DEFAULT 1,next_attempt timestamptz NOT NULL DEFAULT now(),
  result_id text,error_code text,created_at timestamptz NOT NULL DEFAULT now(),updated_at timestamptz NOT NULL DEFAULT now()
 );
@@ -30,6 +30,9 @@ ALTER TABLE native_review_jobs ADD COLUMN IF NOT EXISTS paused boolean NOT NULL 
 ALTER TABLE native_review_jobs ADD COLUMN IF NOT EXISTS reconciliations integer NOT NULL DEFAULT 0;
 CREATE INDEX IF NOT EXISTS native_review_jobs_source ON native_review_jobs((source_reference->>'id'));
 ALTER TABLE native_review_jobs ADD COLUMN IF NOT EXISTS provenance jsonb;
+-- ADR-0344: a review the agent confirmed changed nothing, once it may not run again, ends failed.
+ALTER TABLE native_review_jobs DROP CONSTRAINT IF EXISTS native_review_jobs_state_check;
+ALTER TABLE native_review_jobs ADD CONSTRAINT native_review_jobs_state_check CHECK(state IN ('pending','running','done','paused','ambiguous','failed'));
 CREATE TABLE IF NOT EXISTS native_review_skips (
  event_id text NOT NULL,generation text NOT NULL,reason text NOT NULL CHECK(reason IN ('sender_not_allowed','target_not_allowed')),
  created_at timestamptz NOT NULL DEFAULT now(),PRIMARY KEY(event_id,generation)
@@ -55,7 +58,8 @@ const quoteVerdict=(value:QuoteVerdict):boolean|'not_traced'=>value==='review'||
 const protocol='hermes-native-review-v3';
 /** An uncertain review is observed at most this many times, with growing gaps, then left closed as uncertain. */
 export const nativeReconcileLimit=8;
-/** A review that failed without changing any notes runs again up to this many attempts in all. */
+/** A review that failed without changing any notes, or whose start was lost, runs again up to this many attempts in all,
+ *  then ends failed (ADR-0344). */
 export const nativeAttemptLimit=4;
 
 /** Sources whose native review is still waiting to run (never started, or failed without changing notes), or whose newest
@@ -433,6 +437,36 @@ export class NativeReviewRepository {
       await db.query('COMMIT');
     }catch(error){await db.query('ROLLBACK');throw error;}finally{db.release();}
   }
+  /**
+   * Reviews closed as uncertain are asked about once more after a start, since the agent may answer now where it could not
+   * then, such as once its broken data folder is repaired (ADR-0344). One it reports `not_found` (no run of it began) or
+   * `failed` (it changed nothing) ends failed; any other answer leaves it closed as it was, and nothing here starts a
+   * review. True once each was asked; false when the reviews' lock is busy or the agent didn't answer for one, which a
+   * later pass asks again.
+   */
+  async settleClosed():Promise<boolean> {
+    if(!this.agent.reviewNotes)return true;
+    const rows=(await this.control.query(`SELECT id,source_reference,binding,revision FROM native_review_jobs
+      WHERE state='ambiguous' AND reconciliations>=$1 AND NOT paused ORDER BY id`,[nativeReconcileLimit])).rows;
+    if(!rows.length)return true;
+    const db=await this.control.connect();let locked=false,asked=true;
+    try {
+      locked=(await db.query('SELECT pg_try_advisory_lock(803359) AS locked')).rows[0].locked;if(!locked)return false;
+      for(const row of rows) {
+        let state:unknown;
+        try{state=(await agentOperation(this.agent,'reviewNotes')({id:row.id,scope:this.actor(row.source_reference,row.binding).space,observe_only:true})).state;}
+        catch{asked=false;continue;}
+        if(state!=='not_found'&&state!=='failed')continue;
+        const code=state==='failed'?'native_review_failed':'native_review_not_started';
+        const ended=await db.query(`UPDATE native_review_jobs SET state='failed',reconciliations=0,error_code=$3,updated_at=now()
+          WHERE id=$1 AND revision=$2 AND state='ambiguous' AND NOT paused RETURNING id`,[row.id,row.revision,code]);
+        if(!ended.rowCount)continue;
+        await db.query(`UPDATE one_time_keys SET closed_at=now(),closed_reason='review_finished' WHERE kind='review' AND subject=$1 AND closed_at IS NULL`,[row.id]);
+        console.warn(JSON.stringify({event:'native_review_ended',stage:'settle',code}));
+      }
+      return asked;
+    } finally {await releaseOperation(db,async()=>{if(locked)await db.query('SELECT pg_advisory_unlock(803359)');});}
+  }
   async inspect(id:string) {
     const row=(await this.control.query('SELECT * FROM native_review_jobs WHERE id=$1',[id])).rows[0];
     if(!row)throw new HttpError(404,'native_review_missing');return row;
@@ -442,7 +476,7 @@ export class NativeReviewRepository {
     try {
       fenced=await enterFamily(db,'memory_review',authority.owner,authority.epoch);if(!fenced)throw new HttpError(409,'workflow_owner_changed');
       locked=(await db.query('SELECT pg_try_advisory_lock(803359) AS locked')).rows[0].locked;if(!locked)throw new HttpError(409,'native_review_busy');
-      const job=await this.inspect(id);if(job.paused)return 'paused';if(['done','paused'].includes(job.state))return job.state;
+      const job=await this.inspect(id);if(job.paused)return 'paused';if(['done','paused','failed'].includes(job.state))return job.state;
       if(job.state==='ambiguous'&&job.reconciliations>=nativeReconcileLimit)return 'ambiguous';
       const operationId='native-review-result:'+id;
       const complete=async(resultId:string)=>{
@@ -498,17 +532,25 @@ export class NativeReviewRepository {
         if(!requeued.rowCount)return 'ambiguous';
         console.warn(JSON.stringify({event:'native_review_not_started',attempts:job.attempts}));return 'pending';
       }
+      // With no attempt left, none of them began, so nothing changed: the review ends failed instead of uncertain (ADR-0344).
+      if(uncertain&&result.state==='not_found') {
+        const ended=await db.query(`UPDATE native_review_jobs SET state='failed',reconciliations=0,error_code='native_review_not_started',
+          updated_at=now() WHERE id=$1 AND NOT paused AND revision=$2 RETURNING id`,[id,job.revision]);
+        if(!ended.rowCount)return 'ambiguous';
+        console.warn(JSON.stringify({event:'native_review_ended',attempts:job.attempts,code:'native_review_not_started'}));return 'failed';
+      }
       if(result.state==='done') {
         const output=await this.derived.record({operation_id:operationId,source:job.source_reference,parents:[job.input_reference],kind:'runtime_result',content:Buffer.from(canonical({state:'done'})),
           producer:this.agent.id,producer_version:protocol,configuration:{review_id:id},provenance:{binding:job.binding,native_receipt:id}});
         return await complete(output.id);
       }
       if(result.state==='failed') {
-        // Hermes reports failed only when the review left the notes unchanged, so it may run again at growing gaps.
-        const row=(await db.query(`UPDATE native_review_jobs SET state=CASE WHEN attempts<$2 THEN 'pending' ELSE 'ambiguous' END,
-          reconciliations=CASE WHEN attempts<$2 THEN 0 ELSE $3 END,error_code='native_review_failed',
+        // Hermes reports failed only when the review left the notes unchanged, so it may run again at growing gaps. With no
+        // attempt left it ends failed: nothing changed, so it is not uncertain (ADR-0344).
+        const row=(await db.query(`UPDATE native_review_jobs SET state=CASE WHEN attempts<$2 THEN 'pending' ELSE 'failed' END,
+          reconciliations=0,error_code='native_review_failed',
           next_attempt=now()+interval '60 seconds'*power(2,least(attempts,5)),updated_at=now() WHERE id=$1 RETURNING state`,
-          [id,nativeAttemptLimit,nativeReconcileLimit])).rows[0];
+          [id,nativeAttemptLimit])).rows[0];
         return row.state;
       }
       if(result.state!=='running')return await unconfirmed(typeof result.state==='string'&&/^[a-z_]{1,40}$/.test(result.state)?result.state:'invalid_state');

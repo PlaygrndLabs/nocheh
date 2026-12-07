@@ -74,12 +74,17 @@ const sameSend=(reference:string)=>`regexp_replace(regexp_replace(${reference},'
 /** An attempt a later one of the same send delivered: a plain-text resend, a short rate-limit wait, a fresh retry, or a
  *  leave tried again that went or found Nocheh gone. A leave try is also recovered once the stage settled that add's
  *  leave as left, at any time: Nocheh's own update often says it left before the try's answer would have, so no later
- *  try goes. A leave that could not go, was superseded or is still waiting recovers nothing. */
-const recovered=(s:string)=>`(${s}.state IN ('failed','uncertain') AND ${s}.reference IS NOT NULL AND (EXISTS (SELECT 1 FROM chat_sends r
+ *  try goes. A leave that could not go, was superseded or is still waiting recovers nothing. A reaction is recovered once
+ *  a later reaction of the same bot to the same message went, at any time: the app keeps only the newest, so the one
+ *  before would no longer show either way (ADR-0344). */
+const recovered=(s:string)=>`(${s}.state IN ('failed','uncertain') AND (${s}.reference IS NOT NULL AND (EXISTS (SELECT 1 FROM chat_sends r
   WHERE (r.state='sent' OR r.error_code='already_left') AND r.at>=${s}.at AND r.at<${s}.at+interval '${RETRY_MINUTES} minutes' AND r.id<>${s}.id
   AND r.channel=${s}.channel AND r.chat IS NOT DISTINCT FROM ${s}.chat AND r.method=${s}.method AND ${sameSend('r.reference')}=${sameSend(`${s}.reference`)})
   OR ${s}.kind='leave' AND EXISTS (SELECT 1 FROM chat_state_events e WHERE e.event_id=substring(${s}.reference from '^leave:([a-f0-9]{64}):[a-f0-9]{32}$')
-  AND e.action='leave' AND e.outcome='left')))`;
+  AND e.action='leave' AND e.outcome='left'))
+  OR ${s}.kind='reaction' AND ${s}.message_id IS NOT NULL AND EXISTS (SELECT 1 FROM chat_sends r WHERE r.kind='reaction' AND r.state='sent'
+  AND r.at>=${s}.at AND (r.at>${s}.at OR r.id>${s}.id) AND r.channel=${s}.channel AND r.account IS NOT DISTINCT FROM ${s}.account
+  AND r.chat IS NOT DISTINCT FROM ${s}.chat AND r.message_id=${s}.message_id)))`;
 const codes=(list:readonly string[])=>list.map(code=>`'${code}'`).join(',');
 const problem=(s:string)=>`(${s}.state IN ('failed','uncertain') AND coalesce(${s}.error_code,'') NOT IN (${codes(harmlessSendCodes)})
   AND NOT (${s}.kind='reaction' AND coalesce(${s}.error_code,'') IN (${codes(harmlessReactionCodes)})) AND NOT ${recovered(s)})`;

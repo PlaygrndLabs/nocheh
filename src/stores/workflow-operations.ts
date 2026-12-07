@@ -229,8 +229,12 @@ export function storageWorkflowOperations(s:StorageServices,call:RuntimeCall):Pa
         return observation('completed','review',await attempts());
       }
       let row=await s.reviews.inspect(id);
+      // A review the agent confirmed changed nothing, with no attempt left, ended failed: its task ends as skipped and says
+      // why, since there is nothing to repeat or check (ADR-0344).
+      const ended=(review:typeof row)=>observation('skipped','review',review.attempts,Date.now(),review.error_code);
       if(row.paused)return waiting('review','owner_paused');
       if(row.state==='done')return observation('completed','review',row.attempts);
+      if(row.state==='failed')return ended(row);
       if(row.state==='pending') {
         // A review queued before its source stopped being learned (such as a card queued before send classes) never runs,
         // nor one for a message whose sender is no longer allowed there.
@@ -270,6 +274,7 @@ export function storageWorkflowOperations(s:StorageServices,call:RuntimeCall):Pa
       // Uncertain native effects are observed under the same identity. Inngest
       // schedules reconciliation; no timer or fresh execution identity retries it.
       // After a bounded number of observations the review stays uncertain and its workflow closes.
+      if(row.state==='failed')return ended(row);
       if(row.state==='ambiguous'&&row.reconciliations>=nativeReconcileLimit)return observation('ambiguous','reconcile',row.attempts,Date.now(),'native_review_unconfirmed');
       return observation(row.state==='done'?'completed':row.state==='running'?'running':'waiting',
         row.state==='ambiguous'?'reconcile':'review',row.attempts,Math.max(Date.now()+1000,row.next_attempt.getTime()),row.state==='done'?null:'receipt_pending');

@@ -1,5 +1,5 @@
 """The tester's waits behind the owner's notes reviews (tools/acceptance/product_scenarios.py) wait as long as the review
-backlog can take, stop at once when the awaited review ended without a note (paused, or uncertain after Nocheh's last
+backlog can take, stop at once when the awaited review ended without a note (paused, failed, or uncertain after Nocheh's last
 look), and keep their timeout label when the backlog count can't be read."""
 import ast
 import contextlib
@@ -76,7 +76,8 @@ class ReviewWaitTests(unittest.TestCase):
             return scenarios.review_wait(*args, **options)
 
     def test_a_review_that_ended_without_a_note_fails_at_once_with_its_state(self):
-        for name, row, state in (('given up', job('ambiguous', LIMIT), 'ambiguous'), ('failed too often', job('ambiguous', LIMIT+1), 'ambiguous'),
+        for name, row, state in (('given up', job('ambiguous', LIMIT), 'ambiguous'), ('observed past the limit', job('ambiguous', LIMIT+1), 'ambiguous'),
+                                 ('failed too often or never begun', job('failed'), 'failed'),
                                  ('paused', job('paused', 0, True), 'paused'), ('paused while uncertain', job('ambiguous', 1, True), 'paused')):
             with self.subTest(name):
                 scenarios, _ = self.scenarios({ENDED: row})

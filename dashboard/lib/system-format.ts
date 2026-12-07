@@ -175,6 +175,8 @@ const reasons: Record<string, string> = {
   delivery_unconfirmed: 'Telegram didn’t confirm delivery; it won’t be resent automatically',
   native_review_unconfirmed:
     'The notes review stopped without confirming it finished, so it isn’t repeated automatically',
+  native_review_not_started: 'The notes review never started, so nothing changed',
+  native_review_failed: 'The notes review failed without changing your notes',
   input_limit: 'The message and its context were too long to learn from',
   invalid_model_output: 'The model’s answer couldn’t be used',
   no_conversation: 'Not part of a chat, so there is nothing to learn',
@@ -544,7 +546,8 @@ const sendReasons: Record<string, string> = {
   reminder_skipped: 'Reminders set in the members’ app could not reach the member',
 };
 /** Why a send didn't go through, in short plain words; an unknown code shows as it is. A recovered leave says
- * Nocheh left, since the stage may have learned that from Telegram rather than from a retry. */
+ * Nocheh left, since the stage may have learned that from Telegram rather than from a retry, and a recovered reaction
+ * says a later one replaced it (ADR-0344). */
 export function sendReason(row: {
   state: string;
   kind?: string;
@@ -559,7 +562,15 @@ export function sendReason(row: {
   // Not sent and rate limited is Nocheh's own flood window, not the app asking.
   const reason =
     code === 'rate_limited' && row.state === 'not_sent' ? 'Held back: too many at once' : (sendReasons[code] ?? code);
-  return row.recovered ? reason + (row.kind === 'leave' ? '; Nocheh left' : '; sent on a retry') : reason;
+  if (!row.recovered) return reason;
+  return (
+    reason +
+    (row.kind === 'leave'
+      ? '; Nocheh left'
+      : row.kind === 'reaction'
+        ? '; a later reaction replaced it'
+        : '; sent on a retry')
+  );
 }
 
 /* ---------- Databases ---------- */

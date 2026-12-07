@@ -177,6 +177,11 @@ test('a task that ended shows its recorded reason as a note, and only an open on
     ['Note', 'Nocheh’s own card, notice or reminder: kept, not learned'],
   );
   for (const state of ['failed', 'skipped', 'cancelled', 'denied']) assert.equal(reasonHeading(state), 'Note', state);
+  // A notes review the agent confirmed changed nothing ended as skipped and says why (ADR-0344).
+  assert.deepEqual(
+    [reason('native_review_not_started'), reason('native_review_failed')],
+    ['The notes review never started, so nothing changed', 'The notes review failed without changing your notes'],
+  );
   for (const state of ['queued', 'waiting', 'running', 'retryable_failed', 'ambiguous'])
     assert.equal(reasonHeading(state), 'Waiting for', state);
 });
@@ -274,6 +279,11 @@ test('each send reads in plain words, and what storage doesn’t count as a prob
   assert.equal(
     sendReason({state: 'uncertain', kind: 'leave', error_code: 'timed_out', recovered: true}),
     'No answer in time; Nocheh left',
+  );
+  // A reaction a later one on the same message replaced was not retried, so it says so (ADR-0344).
+  assert.equal(
+    sendReason({state: 'uncertain', kind: 'reaction', error_code: 'timed_out', recovered: true}),
+    'No answer in time; a later reaction replaced it',
   );
 });
 

@@ -888,11 +888,11 @@ class ProductScenarios(Scenarios):
             raise Failed('timeout:'+label+':reviews_pending='+(pending or 'unknown')) from None
 
     def review_ended(self, event_id):
-        """'paused' or 'ambiguous' when a message's latest notes review stopped without saving anything, else None (also when
-        its state can't be read). An uncertain review counts only once Nocheh gave up observing it: after RECONCILE_LIMIT looks
-        its workflow closes as native_review_unconfirmed, and a review Hermes failed too often is given up at once. Before
-        that, one look that fails while Hermes restarts or is slow leaves the review uncertain, and a later look can still
-        find it done."""
+        """'paused', 'failed' or 'ambiguous' when a message's latest notes review stopped without saving anything, else None
+        (also when its state can't be read). A review Hermes failed too often, or never began after all its starts, ends
+        failed at once (ADR-0344). An uncertain review counts only once Nocheh gave up observing it: after RECONCILE_LIMIT
+        looks its workflow closes as native_review_unconfirmed. Before that, one look that fails while Hermes restarts or is
+        slow leaves the review uncertain, and a later look can still find it done."""
         try:
             raw = self.f.query('nocheh_control', "SELECT json_build_object('state',state,'paused',paused,'reconciliations',reconciliations) "
                                "FROM native_review_jobs WHERE source_reference->>'id'='"+event_id+"' ORDER BY created_at DESC LIMIT 1")
@@ -903,6 +903,8 @@ class ProductScenarios(Scenarios):
             return None
         if job['paused'] or job['state'] == 'paused':
             return 'paused'
+        if job['state'] == 'failed':
+            return 'failed'
         if job['state'] == 'ambiguous' and job['reconciliations'] >= self.RECONCILE_LIMIT:
             return 'ambiguous'
         return None
