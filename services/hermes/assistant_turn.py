@@ -417,6 +417,10 @@ def run(body, emit=None, relay=None):
         # Each model call of the run, and its to-do list, go out as progress lines; the cost notice comes from them too.
         from services.hermes import job_progress
         job_progress.bind(relay or (lambda event:None),body['background'])
+    elif chat_turn and not review and SEND:
+        # The kind of each tool a chat reply starts goes out as a step line, for the chat's live preview (ADR-0343).
+        from services.hermes import turn_steps
+        turn_steps.bind(SEND)
     try:
         # Nocheh's data tools, from its MCP endpoint with this turn's credential; a review only keeps native notes.
         if not review:connect_data_tools(body['archive_credential'],body['turn_deadline_epoch'],MEMBER_READ_DATA_TOOLS if member_read else MEMBER_DATA_TOOLS if member else ANSWER_DATA_TOOLS if answer else DATA_TOOLS)

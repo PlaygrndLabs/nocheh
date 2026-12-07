@@ -178,6 +178,22 @@ class Sender:
                 if token is not None: DISPATCH_KEY.reset(token)
         return False
 
+    async def draft(self, chat_id, topic, draft_id, text):
+        """Show a live preview of what Nocheh is doing in a private chat, with a Stop button (ADR-0343): a message draft,
+        which Telegram keeps about 30 seconds, until the bot's next message or a Stop press. True when Telegram took it;
+        a failure is cosmetic and never raised. It shares typing's pause, as Telegram counts drafts as chat actions."""
+        if self._remaining(self.typing_pause, chat_id):
+            return False
+        try:
+            # can_stop is newer than the Telegram library, so it goes as a raw parameter.
+            return await self.bot.send_message_draft(chat_id=int(chat_id), draft_id=draft_id, text=text,
+                                                     message_thread_id=int(topic) if topic else None, api_kwargs={'can_stop': True}) is True
+        except Exception as error:
+            if transient(error):
+                retry_after = getattr(error, 'retry_after', None)
+                self.typing_pause[str(chat_id)] = asyncio.get_running_loop().time() + max(1.0, min(seconds(retry_after) if retry_after is not None else TYPING_COOLDOWN, 300.0))
+            return False
+
     async def typing(self, chat_id, topic=None):
         """Show "typing…" in a chat, or a forum topic including General. A failure is cosmetic and never raised."""
         if self._remaining(self.typing_pause, chat_id):

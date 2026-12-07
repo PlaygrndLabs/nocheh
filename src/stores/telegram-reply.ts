@@ -4,8 +4,10 @@ import type {TurnReceipt} from '../agent/agent.js';
 import type {RuntimeCall} from '../runtime.js';
 import type {TurnInput} from './telegram-turn.js';
 import {chatTarget,doorUnavailable} from '../frontdoor/doors.js';
-import {isChatApp,type ChatApp} from '../chats.js';
+import {chats,isChatApp,type ChatApp} from '../chats.js';
 import type {SendClass} from '../send-classes.js';
+import type pg from 'pg';
+import {ownerPrompts,stepLine} from '../prompts.js';
 
 /**
  * Nocheh's own bot answers a chat app's turn (ADR-0235), through the front door of the app the message came in. The
@@ -47,9 +49,27 @@ export async function botState(call:RuntimeCall,app:ChatApp):Promise<'ready'|'wa
 /** The closed receipt of a reply no door could take: nothing was handed to any app, and asking again changes nothing. */
 const noDoor={state:'failed',error_code:'front_door_unavailable'} as const;
 
-/** Show typing and 👀 while the agent works, or keep them showing; they lapse on their own if Nocheh stops asking. */
-export async function showPresence(call:RuntimeCall,target:ReturnType<typeof replyTarget>):Promise<void> {
-  try{await call('telegram.presence',target,5000);}catch{/* Presence is cosmetic. */}
+/**
+ * Show typing and 👀 while the agent works, or keep them showing; they lapse on their own if Nocheh stops asking. With
+ * `status`, Telegram's bot shows that line instead of typing in a private chat, as a live preview with a Stop button
+ * (ADR-0343). The answer is `stop_asked` once Stop was pressed on that preview, so the caller stops the turn; else null.
+ */
+export async function showPresence(call:RuntimeCall,target:ReturnType<typeof replyTarget>,status?:string):Promise<'stop_asked'|null> {
+  try{
+    const shown=await call('telegram.presence',{...target,...(status&&target.app==='telegram'?{status}:{})},5000);
+    return shown?.state==='stop_asked'?'stop_asked':null;
+  }catch{return null;/* Presence is cosmetic. */}
+}
+/** The live preview's line for a running turn in a private chat (ADR-0343): the owner's wording (or the built-in one) for
+ * the kind of tool the agent started last, or undefined before its first tool and in a group or topic, which keep
+ * typing. It is one plain line of at most 200 characters, as the bot takes no other; when the wording cannot be read,
+ * the chat shows typing instead. */
+export async function stepStatus(control:Pick<pg.Pool,'query'>,receipt:TurnReceipt,input:TurnInput):Promise<string|undefined> {
+  if(receipt.step===undefined||chats().kind(input.principal.space)!=='private')return undefined;
+  try {
+    const line=stepLine((await ownerPrompts(control))['telegram.step_texts'],receipt.step)?.replace(/[\p{Cc}\u2028\u2029]+/gu,' ').trim();
+    return line?[...line].slice(0,200).join('').trim():undefined;
+  }catch{return undefined;}
 }
 
 /** Stop typing and leave 👍, 👎 or no reaction. */

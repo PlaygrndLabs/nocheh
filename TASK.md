@@ -117,6 +117,9 @@ Checks and follow-ups:
 - Memory pause after an owner change ([ADR-0342](docs/adr/0342-a-correction-sweep-queues-only-projections-that-can-be-written.md)):
   measure the pause again on the owner's install after a few hides. Still slowing it: the memory review's full re-check
   during the pause, and a long chat's old copy waiting behind its new copy before Honcho removes it.
+- Live step line with Stop in private chats ([ADR-0343](docs/adr/0343-a-private-chat-shows-the-agents-step-with-a-stop-button.md)):
+  one live check on the owner's install: a reply that searches shows its step line, the answer replaces it, and Stop on
+  another one ends it with no answer. The fake Telegram covers the draft's shape only.
 - Development startup order: a full tester run of `project_groups_stay_apart` alone.
 - A message waits for the running turn ([ADR-0321](docs/adr/0321-a-message-waits-for-the-running-turn.md)): the tester
   covers it (`message_waits_for_running_turn`); left is one live check, two messages in a row while the agent works.

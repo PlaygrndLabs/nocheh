@@ -14,7 +14,10 @@ POLL_TIMEOUT = 25
 # Inline queries, business messages, payments, polls and boosts are never asked for, so Telegram never sends them. Each
 # must be one of the Telegram library's own types, so a dropped one fails startup instead of silently losing updates.
 ALLOWED_UPDATES = ('message', 'edited_message', 'channel_post', 'edited_channel_post', 'callback_query', 'message_reaction',
-                   'message_reaction_count', 'my_chat_member', 'chat_member', 'chat_join_request')
+                   'message_reaction_count', 'my_chat_member', 'chat_member', 'chat_join_request', 'stopped_message_generation')
+# Kinds newer than the Telegram library: asked for by name, archived like every update, and read from the raw update. A
+# Stop press on a live preview (MessageGenerationStopped, ADR-0343).
+RAW_UPDATES = ('stopped_message_generation',)
 # What getMe says the bot may do, as BotFather set it, shown in health. Nocheh uses neither inline queries nor business
 # connections and stays only in groups the owner adds it to (ADR-0253); a bot that allows more still starts.
 ABILITIES = ('can_join_groups', 'can_read_all_group_messages', 'supports_inline_queries', 'can_connect_to_business')
@@ -33,6 +36,15 @@ def requests(capture):
     # A long poll never gets a pooled socket from an earlier poll, which the server may have closed meanwhile.
     updates = HTTPXRequest(**settings, httpx_kwargs={'limits': httpx.Limits(max_connections=64, max_keepalive_connections=0)})
     return instrument_request(general, capture), instrument_request(updates, capture, polling=True)
+
+
+def stop_press(update):
+    """A Stop press on a live preview as Telegram sent it (chat, draft_id), or None: read from the raw update, which the
+    Telegram library keeps aside while it does not know the kind, or from the library's own object once it does."""
+    value = getattr(update, 'stopped_message_generation', None)
+    if value is not None and hasattr(value, 'to_dict'): value = value.to_dict()
+    if value is None: value = (getattr(update, 'api_kwargs', None) or {}).get('stopped_message_generation')
+    return value if isinstance(value, dict) else None
 
 
 class Poller:
@@ -61,7 +73,7 @@ class Poller:
     async def run(self):
         from telegram import Update
         from telegram.error import Conflict, InvalidToken, RetryAfter
-        if not set(ALLOWED_UPDATES).issubset(Update.ALL_TYPES):
+        if not (set(ALLOWED_UPDATES) - set(RAW_UPDATES)).issubset(Update.ALL_TYPES):
             raise RuntimeError('telegram_library_lacks_update_types')
         service = self.service
         connected, failures, conflicts = False, 0, 0
@@ -78,6 +90,9 @@ class Poller:
                 failures = conflicts = 0
                 if updates:
                     self.offset = updates[-1].update_id + 1
+                    # Each update is archived already (capture.py); a Stop press also stops its live preview at once.
+                    for update in updates:
+                        if (press := stop_press(update)) is not None: service.stop_pressed(press)
             except asyncio.CancelledError:
                 raise
             except InvalidToken:

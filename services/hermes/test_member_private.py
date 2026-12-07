@@ -270,7 +270,7 @@ class MemberQueueTests(unittest.TestCase):
         # As Hermes keeps one queue per session (ADR-0327): while a member's private turn runs, their turns in two groups
         # run too; their second private message waits for the first and gets its own reply after it.
         gates, started = {}, []
-        async def turn(root, scope, body, model, credentials, cancelled=None):
+        async def turn(root, scope, body, model, credentials, cancelled=None, step=None):
             text = body['text'];started.append(text)
             while not gates.setdefault(text, threading.Event()).is_set():await asyncio.sleep(.005)
             return {'state': 'done', 'text': 'Reply to ' + text, 'session_id': 'nocheh-' + text}
@@ -295,7 +295,7 @@ class MemberQueueTests(unittest.TestCase):
     def test_a_members_group_turn_keeps_its_place_in_the_group(self):
         # The owner's group turn reads its scope slowly; the member's later turn there still runs second.
         gate, started = threading.Event(), []
-        async def turn(root, scope, body, model, credentials, cancelled=None):
+        async def turn(root, scope, body, model, credentials, cancelled=None, step=None):
             started.append(body['text'])
             return {'state': 'done', 'text': 'Reply to ' + body['text'], 'session_id': 'nocheh-' + body['text']}
         agent = self.agent(turn)
@@ -316,7 +316,7 @@ class MemberQueueTests(unittest.TestCase):
         # Two members each in two groups and their own chats, the owner in both groups, in an order that crosses every
         # chat, with fewer slots than turns: all finish, nothing waits on itself.
         running, peak = [0], [0]
-        async def turn(root, scope, body, model, credentials, cancelled=None):
+        async def turn(root, scope, body, model, credentials, cancelled=None, step=None):
             running[0] += 1;peak[0] = max(peak[0], running[0])
             await asyncio.sleep(.01)
             running[0] -= 1

@@ -73,7 +73,11 @@ conversation, and the group answers one message at a time
 memory** in Settings › Telegram keeps each topic's long-term memory and search apart).
 
 While Nocheh works on a message it shows "typing…" and reacts 👀, then 👍 once the reply is sent
-or 👎 when it failed. **Show typing while working** and **React while working** turn these off.
+or 👎 when it failed. In a private chat, once the agent starts a tool, a short line such as
+"🔎 Searching messages…" shows instead of typing, with a **Stop** button; the answer replaces it, and
+Stop ends the reply with no answer. Groups keep typing. Edit the lines in Settings › Instructions
+([ADR-0343](adr/0343-a-private-chat-shows-the-agents-step-with-a-stop-button.md)).
+**Show typing while working** and **React while working** turn these off.
 **Quiet hours**, off by default, sends private-chat messages silently at night; reminders still
 ring ([ADR-0297](adr/0297-quiet-hours.md)).
 

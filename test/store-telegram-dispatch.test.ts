@@ -73,12 +73,14 @@ test('Telegram workflow dispatch uses current prepared derivatives and durable s
   // The owner's members (step 3): 9 talks in the group.
   const people=grantMembers({[group]:{granted:['9']}},{owner:'123'});
   const policy={enabled:true,owner_id:'123',group_ids:[group]},calls:{operation:string;input:any}[]=[],native=new Map<string,any>(),journals=new Map<string,any[]>();
-  let serial=base,mode='done',lostControl=false,timingShape:'valid'|'malformed'='valid',delivery='done',botState='connected';const query=stores.control.query.bind(stores.control);
+  let serial=base,mode='done',lostControl=false,timingShape:'valid'|'malformed'='valid',delivery='done',botState='connected',stopPress=false;const query=stores.control.query.bind(stores.control);
   // Nocheh's bot: what it was asked to show and send, and how a send ends.
   const sends:{operation:string;input:any}[]=[],bot=fixtureTelegram((operation,input)=>sends.push({operation,input}));
   const telegram:FakeCall=async(operation,input,timeout)=>{
     const answer=await bot(operation,input,timeout);
     if(operation==='telegram.identity')return {...answer,state:botState};
+    // Stop pressed on a private chat's live preview: the bot says so when Nocheh next renews it (ADR-0343).
+    if(operation==='telegram.presence'&&stopPress&&input.status!==undefined&&!input.finish)return {state:'stop_asked'};
     // A slow send is still running when Nocheh asks, and has gone out by the time Nocheh withdraws it.
     if(operation==='telegram.reply'&&delivery==='slow')return input.cancel?{state:'done',timings:{telegram_send:{ms:5,calls:1}},window:{delivery:Date.now()-5,finished:Date.now()}}:{state:'running'};
     return operation==='telegram.reply'&&delivery==='ambiguous'&&!input.cancel?{state:'ambiguous',error_code:'delivery_unconfirmed'}:answer;
@@ -295,6 +297,31 @@ test('Telegram workflow dispatch uses current prepared derivatives and durable s
     // A command's fixed reply is Nocheh's own card: kept, never learned (ADR-0256).
     assert.deepEqual(command.map(item=>[item.operation,item.input.session_id,item.input.presence,item.input.send_class]),[['telegram.reply','owner-control',false,'card']]);
     assert.equal(typeof command[0]!.input.text,'string');
+    // A private chat's running turn shows its latest step as a live preview; Stop on it cancels the turn, which ends
+    // unanswered with its working reaction cleared (ADR-0343). A group keeps plain typing.
+    const stepped=await capture('Find the trip notes',{},'123');await prepare(stepped.reference.id);mode='running';
+    assert.equal((await run(stepped.reference.id)).state,'running');
+    native.set(stepped.reference.id,{state:'running',step:'messages'});await due(stepped.reference.id);
+    assert.equal((await run(stepped.reference.id)).state,'running');
+    const preview=sends.filter(item=>item.input.event_id===stepped.reference.id&&item.operation==='telegram.presence');
+    assert.deepEqual(preview.map(item=>item.input.status??null),[null,'🔎 Searching messages…'],'no line before the first tool, then the step\'s line');
+    stopPress=true;await due(stepped.reference.id);
+    assert.equal((await run(stepped.reference.id)).state,'cancelled');stopPress=false;
+    assert.ok(calls.some(c=>c.input.event_id===stepped.reference.id&&c.operation==='run.cancel'),'Stop cancels the running turn');
+    assert.ok(!sends.some(item=>item.operation==='telegram.reply'&&item.input.event_id===stepped.reference.id),'no reply is sent');
+    assert.equal(sends.filter(item=>item.input.event_id===stepped.reference.id).at(-1)!.input.finish,'clear','the working reaction is cleared');
+    await due(stepped.reference.id);await run(stepped.reference.id);
+    assert.equal(calls.filter(c=>c.input.event_id===stepped.reference.id&&c.operation==='run.start').length,1,'a stopped turn never runs again');
+    // The press itself is archived under its chat and is never a turn.
+    const press={...envelope('',{},'123'),payload:{update_id:++serial,stopped_message_generation:{chat:{id:123,type:'private'},draft_id:7}}};
+    const pressSource=(await services.capture.capture(press)).source.reference;const pressCalls=calls.length;
+    assert.equal((await advance(pressSource.id)).state,'skipped');assert.equal(calls.length,pressCalls,'no agent call for a Stop press');
+    const groupStep=await capture('Group question while a tool runs');await prepare(groupStep.reference.id);mode='running';
+    assert.equal((await run(groupStep.reference.id)).state,'running');
+    native.set(groupStep.reference.id,{state:'running',step:'web'});await due(groupStep.reference.id);await run(groupStep.reference.id);
+    assert.ok(sends.filter(item=>item.input.event_id===groupStep.reference.id&&item.operation==='telegram.presence').every(item=>item.input.status===undefined),
+      'a group never gets the live preview');
+    native.set(groupStep.reference.id,{state:'done'});await due(groupStep.reference.id);assert.equal((await run(groupStep.reference.id)).state,'completed');mode='done';
     const columns=(await stores.control.query("SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='dispatches'")).rows.map(r=>r.column_name);
     assert.ok(!columns.some(name=>['text','content','payload','transcripts'].includes(name)));
     assert.equal((await stores.archive.query("SELECT count(*)::int AS n FROM events WHERE kind IN ('runtime_context','runtime_result')")).rows[0].n,0);

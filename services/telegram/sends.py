@@ -210,8 +210,9 @@ class Sends:
 
     def build(self, method, parameters, dispatch, state, status=0, code=None, message=None, ms=None):
         """The record, or None when there is nothing to record."""
-        # "typing…" fires every few seconds and is never recorded, not even when it fails (owner, 2026-11-12).
-        if not isinstance(method, str) or not METHOD.fullmatch(method) or method == 'sendChatAction': return None
+        # "typing…" fires every few seconds and is never recorded, not even when it fails (owner, 2026-11-12); nor is the
+        # live preview that shows instead of it in a private chat (ADR-0343).
+        if not isinstance(method, str) or not METHOD.fullmatch(method) or method in ('sendChatAction', 'sendMessageDraft'): return None
         kind, chat = kind_of(method, dispatch), _chat(parameters.get('chat_id'))
         # Version 2: the app's chat, thread and message ids as text (ADR-0252).
         return {'version': 2, 'key': f'send:{self.channel}:{self.account or ""}:{uuid.uuid4().hex}', 'channel': self.channel,

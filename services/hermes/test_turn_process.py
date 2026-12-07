@@ -51,7 +51,7 @@ class TurnProcessTests(unittest.IsolatedAsyncioTestCase):
         signature=base64.urlsafe_b64encode(hmac.new((key or self.secret).encode(),encoded.encode(),hashlib.sha256).digest()).decode().rstrip('=')
         return {'scope':'42','id':'a'*64,'event_id':'b'*64,'content':'synthetic','archive_credential':'turn.'+encoded+'.'+signature}
 
-    async def execute(self,source,cancel=None,delivery_allowed=True,extra=None,progress=None,scope=None,labels=None,memory=None):
+    async def execute(self,source,cancel=None,delivery_allowed=True,extra=None,progress=None,scope=None,labels=None,memory=None,step=None):
         with tempfile.TemporaryDirectory() as folder:
             self.env=None;original=asyncio.create_subprocess_exec
             async def spawn(*args,**kwargs):
@@ -62,7 +62,7 @@ class TurnProcessTests(unittest.IsolatedAsyncioTestCase):
                 result=await _run_process(Path(folder),scope or Scope('-10','42',False,'group'),
                     {'event_id':'event','archive_credential':'scoped','text':'original','channel':'browser',**(extra or {})},'model',
                     SimpleNamespace(runtime=lambda:{'api_key':'ephemeral','base_url':'https://gateway.example.test/v1',
-                                                    'provider':'openai','api_mode':'chat_completions'}),'session',events.append,cancel,progress,labels,memory=memory)
+                                                    'provider':'openai','api_mode':'chat_completions'}),'session',events.append,cancel,progress,labels,memory=memory,step=step)
                 self.assertNotIn('SERVICE_TOKEN',self.env);self.assertNotIn('TELEGRAM_BOT_TOKEN',self.env);self.assertNotIn('OPENAI_API_KEY',self.env)
                 # Only the isolated mode's bridge gets the agent login (ADR-0295); a legacy model child gets no key.
                 self.assertNotIn('NOCHEH_HERMES_SESSION_TOKEN',self.env)
@@ -205,7 +205,7 @@ class TurnProcessTests(unittest.IsolatedAsyncioTestCase):
         for outcome in ('done','failed','raised'):
             with self.subTest(outcome=outcome),tempfile.TemporaryDirectory() as folder:
                 profile=Path(folder);(profile/'memories').mkdir()
-                async def child(*args,memory):
+                async def child(*args,memory,step=None):
                     (profile/'memories'/'MEMORY.md').write_text('Learned in this turn.')
                     self.assertEqual(args[9],{'f'*64:{'from':'nocheh','label':'Nocheh\'s note'}},'the labels go to the turn')
                     memory[:]=['d'*64]
@@ -295,6 +295,19 @@ class TurnProcessTests(unittest.IsolatedAsyncioTestCase):
                 await self.execute(child,extra=self.job(),progress=lambda value:self.fail('an invalid line is never relayed'))
         child='import sys,json; sys.stdin.read(); print(json.dumps('+json.dumps({**big,'todo':[]})+')); print(json.dumps({"state":"done","text":"x"}))'
         with self.assertRaisesRegex(RuntimeError,'assistant_output_invalid'):await self.execute(child)
+    async def test_a_chat_turn_relays_its_steps_and_a_misshapen_step_fails_it(self):
+        # ADR-0343: only a known kind, on its own, reaches the parent; anything else from the turn is invalid output.
+        seen=[]
+        child=('import sys,json; sys.stdin.read(); print(json.dumps({"event":"step","step":"messages"})); '
+               'print(json.dumps({"event":"step","step":"web"})); print(json.dumps({"state":"done","text":"hi"}))')
+        result,_=await self.execute(child,extra={'channel':'telegram'},step=seen.append)
+        self.assertEqual((result['state'],seen),('done',['messages','web']))
+        for line in ({'event':'step','step':'Searching the web'},{'event':'step','step':'web','tool':'mcp__nocheh__browser'},{'event':'step'}):
+            child='import sys,json; sys.stdin.read(); print(json.dumps('+json.dumps(line)+')); print(json.dumps({"state":"done","text":"x"}))'
+            with self.subTest(line=line),self.assertRaisesRegex(RuntimeError,'assistant_output_invalid'):
+                await self.execute(child,extra={'channel':'telegram'},step=lambda value:self.fail('an invalid step is never relayed'))
+        child='import sys,json; sys.stdin.read(); print(json.dumps({"event":"step","step":"web"})); print(json.dumps({"state":"done","text":"x"}))'
+        with self.assertRaisesRegex(RuntimeError,'assistant_output_invalid'):await self.execute(child,extra=self.job())
     async def test_a_run_past_its_hard_deadline_is_never_launched(self):
         async def spawn(*args,**kwargs):self.fail('no child starts past the hard deadline')
         with patch('services.hermes.turn_process.asyncio.create_subprocess_exec',spawn):

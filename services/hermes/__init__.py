@@ -31,3 +31,6 @@ def register(ctx):
     ctx.register_hook('post_auxiliary_call', job_progress.auxiliary_call)
     ctx.register_hook('post_tool_call', job_progress.tool_call)
     ctx.register_hook('transform_tool_result', job_progress.tool_result)
+    # What a chat turn is doing now, as a kind of step for the private chat's live preview; inert unless the turn binds it.
+    from services.hermes import turn_steps
+    ctx.register_hook('pre_tool_call', turn_steps.tool_call)

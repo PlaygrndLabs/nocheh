@@ -33,7 +33,7 @@ def scheduled_preferences(profile,body):
     return values
 
 
-async def run_process(root, scope, body, model, credentials, session_id, emit=None, cancelled=None, prepared_profile=None, progress=None):
+async def run_process(root, scope, body, model, credentials, session_id, emit=None, cancelled=None, prepared_profile=None, progress=None, step=None):
     from .assistant_gateway import prepare_profile
     from .scopes import Scopes
     import base64
@@ -77,7 +77,7 @@ async def run_process(root, scope, body, model, credentials, session_id, emit=No
                     await asyncio.to_thread(report_conversation_reads, body['archive_credential'], reads)
             result=None;read_back={};memory=[]
             try:
-                result=await _run_process(profile, scope, body, model, credentials, session_id, emit, cancelled, progress, watch and watch['sources'], read_back, memory=memory)
+                result=await _run_process(profile, scope, body, model, credentials, session_id, emit, cancelled, progress, watch and watch['sources'], read_back, memory=memory, step=step)
                 return result
             finally:
                 # Also after a cancelled or failed turn: its notes may have changed before it stopped. They rest on the
@@ -326,7 +326,7 @@ def message_text(body, scope, answer=None):
     return text, memory_query
 
 
-async def _run_process(profile, scope, body, model, credentials, session_id, emit, cancelled, progress=None, note_sources=None, read_back=None, memory=None):
+async def _run_process(profile, scope, body, model, credentials, session_id, emit, cancelled, progress=None, note_sources=None, read_back=None, memory=None, step=None):
     if cancelled and cancelled.is_set(): return {'state':'cancelled','text':'','session_id':session_id}
     # A background job run lasts until its job's hard deadline: its box commands end then, and the process a minute
     # later if nothing stopped it before. Every other turn has the usual reply time.
@@ -417,6 +417,12 @@ async def _run_process(profile, scope, body, model, credentials, session_id, emi
                 # The ids the turn's long-term memory cited, kept for its notes (ADR-0292); only well-formed ones.
                 ids=value.get('ids')
                 if memory is not None and isinstance(ids,list):memory[:]=[one for one in ids[:500] if isinstance(one,str) and re.fullmatch(r'[a-f0-9]{64}',one)]
+            elif isinstance(value,dict) and value.get('event') == 'step' and not background:
+                # The kind of tool a chat reply started (ADR-0343): one of a fixed few words, checked, since the turn runs
+                # the model's tools; never anything the model wrote.
+                from .turn_steps import STEPS
+                if set(value) != {'event','step'} or value['step'] not in STEPS: raise RuntimeError('assistant_output_invalid')
+                if step: step(value['step'])
             elif isinstance(value,dict) and value.get('event') == 'progress' and background:
                 # A job run's counts and to-do list so far, for its heartbeat; checked, since the turn runs the model's tools.
                 from .job_progress import progress_line

@@ -248,7 +248,7 @@ export function TelegramSettings() {
                   <Unsaved show={s.changed('TELEGRAM_TYPING')} />
                 </>
               }
-              description="Shows “typing…” in the chat or topic while Nocheh works on a reply."
+              description="Shows “typing…” in the chat or topic while Nocheh works on a reply. In a private chat, once a tool starts, a short line says what Nocheh is doing, with a Stop button, until the answer replaces it."
               htmlFor="telegram-typing"
             >
               <div className="flex sm:justify-end">

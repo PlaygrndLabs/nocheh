@@ -81,6 +81,8 @@ class AgentTurns:
         # sends (ADR-0305).
         self.runs=AsyncRuns(self.directory,self._execute,self._saved,self._arrived,credential=True)
         self.loop=self.thread=self.capacity=self.order=None;self.lanes={}
+        # Each running turn's latest step (ADR-0343), by run: kept in memory only, as it matters only while the turn runs.
+        self.steps={}
 
     def open(self):
         # One loop for every turn, so arrival order, lanes and capacity need no thread locks.
@@ -121,6 +123,10 @@ class AgentTurns:
             raise ValueError('invalid_dispatch_identity')
 
     def _answer(self,state):
+        # A running turn says what kind of tool it started last, for the chat's live preview (ADR-0343).
+        if state.get('state')=='running':
+            step=self.steps.get(state.get('run_id'))
+            return {**state,'step':step} if step else state
         # A closed run's reply and tool names come from its outcome; the receipt on disk never holds them.
         if state.get('state') not in CLOSED:return state
         path=self.directory/(state['run_id']+'.outcome')
@@ -236,10 +242,11 @@ class AgentTurns:
             elif first and not line[0].done():line[0].set_result(None)
 
     async def _run(self,scope,body,progress,cancelled):
-        agent=None
+        agent=None;run=identity(body)
         try:
             progress('assistant')
-            agent=await self.turn(self.root,scope,body,self.model,await asyncio.to_thread(self.credentials),cancelled=cancelled)
+            agent=await self.turn(self.root,scope,body,self.model,await asyncio.to_thread(self.credentials),cancelled=cancelled,
+                                  step=lambda kind:self.steps.__setitem__(run,kind))
             result=outcome(agent,cancelled)
         except Exception as error:
             result={'state':'failed','error_code':'provider_not_configured' if isinstance(error,ProviderNotConfigured) else 'assistant_runtime_unavailable'}
@@ -248,6 +255,7 @@ class AgentTurns:
                 frames=traceback.extract_tb(error.__traceback__)
                 for key,value in (('error_type',type(error).__name__),('error_stage',frames[-1].name if frames else None)):
                     if isinstance(value,str) and BOUNDED.fullmatch(value):result[key]=value
+        finally:self.steps.pop(run,None)
         timings=safe(agent.get('timings') if isinstance(agent,dict) else None)
         if timings:result['timings']=timings
         return result

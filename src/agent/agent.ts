@@ -28,8 +28,10 @@ export const closedTurnStates:ReadonlySet<TurnState>=new Set(['done','failed','c
  * turn `suppressed` with `intentional_silence` instead. */
 export type TurnReply={readonly text:string;readonly session_id:string};
 /** Besides these fields a receipt may carry bounded details Nocheh records, such as `timings`, `window`, `error_type`,
- * `error_stage` and `unexpected_tool_names`. It never carries message content other than `reply`. */
-export type TurnReceipt={readonly state:TurnState;readonly stage?:string;readonly reply?:TurnReply;readonly error_code?:string;readonly [detail:string]:unknown};
+ * `error_stage` and `unexpected_tool_names`. It never carries message content other than `reply`. A running turn may say
+ * the kind of tool it started last as `step` (ADR-0343): one word, such as `messages` or `web`, never the tool's input;
+ * Nocheh shows it in a private chat while the reply is written. */
+export type TurnReceipt={readonly state:TurnState;readonly stage?:string;readonly reply?:TurnReply;readonly error_code?:string;readonly step?:string;readonly [detail:string]:unknown};
 /** A turn's progress journal: content-free state changes in order. */
 export type TurnEvents={readonly events:readonly {readonly sequence:number;readonly state:string;readonly stage:string;readonly at:number}[];readonly [detail:string]:unknown};
 /**

@@ -42,7 +42,8 @@ def outbound_check(chat_id, topic, authorized, cancelled=None, requests=None, ma
     expected = None if markup is None else markup.to_dict() if hasattr(markup, 'to_dict') else markup
 
     def check(method, parameters):
-        if (method not in ('sendMessage', 'sendChatAction') or
+        # A live preview (sendMessageDraft, ADR-0343) is a chat action like typing, bound to the same chat and topic.
+        if (method not in ('sendMessage', 'sendChatAction', 'sendMessageDraft') or
                 str(parameters.get('chat_id')) != str(chat_id) or
                 parameters.get('message_thread_id') not in ((None, 1) if topic == 1 else (topic,)) or
                 parameters.get('direct_messages_topic_id') is not None or
@@ -53,7 +54,7 @@ def outbound_check(chat_id, topic, authorized, cancelled=None, requests=None, ma
             raise Held('telegram_delivery_cancelled')
         if not authorized():
             raise Held('telegram_delivery_authority_revoked')
-        if requests is not None and method != 'sendChatAction':
+        if requests is not None and method not in ('sendChatAction', 'sendMessageDraft'):
             requests.append({'method': method, 'state': None, 'status': None})
 
     def observe(method, state, status):

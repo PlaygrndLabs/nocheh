@@ -34,7 +34,7 @@ import {forwardLine,forwardOrigin,forwardedAccount,peopleForward} from '../forwa
 import {ownerTimeZone} from './task-settings.js';
 import type {Tag,TagBy} from '../source-tags.js';
 import {closeSubject} from './one-time-keys.js';
-import {botState,cancelReply,turnApp,deliveredReceipt,finishPresence,replyOutcome,replyTarget,sendReply,showPresence,unansweredFinish,withdrawReply,type ReplyButton} from './telegram-reply.js';
+import {botState,cancelReply,turnApp,deliveredReceipt,finishPresence,replyOutcome,replyTarget,sendReply,showPresence,stepStatus,unansweredFinish,withdrawReply,type ReplyButton} from './telegram-reply.js';
 
 export const telegramDispatchSchema=`
 CREATE TABLE IF NOT EXISTS dispatches (
@@ -902,7 +902,13 @@ export class TelegramDispatchRepository {
           catch{return await this.receive(row,{state:'running'});}
         }
         if(!['not_found','queued'].includes(String(observed.state))) {
-          await showPresence(this.call,replyTarget(input,row.attempts,credential));
+          // A private chat sees the agent's latest step with a Stop button; a press stops the turn, which then ends unanswered (ADR-0343).
+          if(await showPresence(this.call,replyTarget(input,row.attempts,credential),await stepStatus(this.control,observed,input))==='stop_asked') {
+            let stopped:TurnReceipt;
+            try{stopped=await this.agent.cancelTurn({channel:app,event_id:id,attempt:row.attempts});}
+            catch{return await this.receive(row,{state:'running'});}
+            return closed.has(String(stopped.state))?await this.settle(row,input,stopped):await this.receive(row,stopped);
+          }
           return await this.receive(row,observed);
         }
         // Only explicit absence or a never-started native request may launch the

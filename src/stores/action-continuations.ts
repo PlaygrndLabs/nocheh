@@ -19,7 +19,7 @@ import type {RuntimeTurnRepository} from './turns.js';
 import {closedTurnStates,currentTurn,dispatchPayload,terminalTurnStates,turnFence,turnResultCodes,type TurnInput} from './telegram-turn.js';
 import {closeSubject} from './one-time-keys.js';
 import {members} from '../members.js';
-import {botState,cancelReply,deliveredReceipt,finishPresence,replyOutcome,replyTarget,sendReply,showPresence,turnApp,unansweredFinish,withdrawReply} from './telegram-reply.js';
+import {botState,cancelReply,deliveredReceipt,finishPresence,replyOutcome,replyTarget,sendReply,showPresence,stepStatus,turnApp,unansweredFinish,withdrawReply} from './telegram-reply.js';
 
 /** One row per controlled action that ended in a live conversation; the DB trigger writes it in the same commit as the end state. */
 export const actionContinuationSchema=`
@@ -247,7 +247,13 @@ export class ActionContinuationRepository {
           catch{return await this.receive(row,{state:'running'});}
         }
         if(!['not_found','queued'].includes(String(observed.state))) {
-          await showPresence(this.call,replyTarget(input,attempt,credential));
+          // As for a reply: a private chat sees the latest step with a Stop button, and a press stops the turn (ADR-0343).
+          if(await showPresence(this.call,replyTarget(input,attempt,credential),await stepStatus(this.control,observed,input))==='stop_asked') {
+            let stopped:TurnReceipt;
+            try{stopped=await this.agent.cancelTurn({channel:app,event_id:row.event_id,attempt});}
+            catch{return await this.receive(row,{state:'running'});}
+            return closedTurnStates.has(String(stopped.state))?await this.settle(row,input,stopped):await this.receive(row,stopped);
+          }
           return await this.receive(row,observed);
         }
         // Only explicit absence or a never-started native request launches the same attempt again.

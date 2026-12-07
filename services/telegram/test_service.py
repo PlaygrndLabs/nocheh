@@ -133,7 +133,7 @@ class ServiceTests(unittest.TestCase):
 
     def test_polling_asks_only_for_the_updates_nocheh_reads(self):
         self.assertEqual(ALLOWED_UPDATES, ('message', 'edited_message', 'channel_post', 'edited_channel_post', 'callback_query', 'message_reaction',
-                                           'message_reaction_count', 'my_chat_member', 'chat_member', 'chat_join_request'))
+                                           'message_reaction_count', 'my_chat_member', 'chat_member', 'chat_join_request', 'stopped_message_generation'))
         wait(lambda: self.mock.state['allowed_updates'] == list(ALLOWED_UPDATES))
         bot, person = {'id': int(BOT_ID), 'is_bot': True, 'first_name': 'Synthetic'}, {'id': 456, 'is_bot': False, 'first_name': 'Alice'}
         # Someone adds the bot to a group: its own membership update arrives and is archived under that group.
@@ -534,6 +534,48 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(self.service.reply({**body, 'presence': True})['state'], 'done')
         wait(lambda: self.mock.state['reactions']['-10042:77'] == ['👍'])
         self.assertNotIn(body['id'], self.service.presences)
+
+    def test_a_private_chat_shows_the_live_preview_and_a_stop_press_stops_the_reply(self):
+        # ADR-0343: what Nocheh is doing shows as a message draft with a Stop button instead of typing; a new line shows at
+        # once, and a press on that draft makes the next renewal say stop_asked.
+        body = self.turn(17)
+        drafts = lambda: [call['parameters'] for call in self.mock.state['calls'] if call['method'] == 'sendMessageDraft']
+        self.assertEqual(self.service.presence({**body, 'status': '🔎 Searching your messages…'}), {'state': 'shown'})
+        wait(lambda: drafts())
+        draft = drafts()[0]
+        self.assertEqual((draft['chat_id'], draft['text'], str(draft['can_stop']).lower()), (OWNER, '🔎 Searching your messages…', 'true'))
+        self.assertEqual(int(draft['draft_id']), int(body['id'][:12], 16))
+        self.assertEqual(self.service.presence({**body, 'status': '🌐 Reading the web…'}), {'state': 'shown'})
+        wait(lambda: drafts()[-1]['text'] == '🌐 Reading the web…', 3)
+        self.assertFalse(any(call['method'] == 'sendChatAction' for call in self.mock.state['calls']), 'no typing over a preview')
+        # A press on another draft or in another chat changes nothing.
+        self.inject([{'update_id': 70, 'stopped_message_generation': {'chat': {'id': 999, 'type': 'private', 'first_name': 'X'}, 'draft_id': int(draft['draft_id'])}},
+                     {'update_id': 71, 'stopped_message_generation': {'chat': {'id': int(OWNER), 'type': 'private', 'first_name': 'Owner'}, 'draft_id': 5}}])
+        wait(lambda: self.mock.state['offset'] == 72)
+        self.assertEqual(self.service.presence({**body, 'status': '🌐 Reading the web…'}), {'state': 'shown'})
+        self.inject([{'update_id': 72, 'stopped_message_generation': {'chat': {'id': int(OWNER), 'type': 'private', 'first_name': 'Owner'},
+                                                                      'draft_id': int(draft['draft_id'])}}])
+        wait(lambda: self.service.presence({**body, 'status': '🌐 Reading the web…'}) == {'state': 'stop_asked'})
+        # The press is archived under its chat like every update.
+        events = {event['key']: event for event in (json.loads(path.read_bytes()) for path in (self.root / 'spool/pending').glob('*.json'))}
+        self.assertEqual(events[f'telegram:{BOT_ID}:update:72']['scope'], OWNER)
+        sent = len(drafts())
+        time.sleep(.3);self.assertEqual(len(drafts()), sent, 'nothing more is shown after Stop')
+        self.service.presence({**body, 'finish': 'clear'})
+        self.assertNotIn(body['id'], self.service.presences)
+
+    def test_a_group_or_a_refused_preview_shows_typing(self):
+        body = self.turn(18, GROUP, 1)
+        self.assertEqual(self.service.presence({**body, 'status': '🔎 Searching your messages…'}), {'state': 'shown'})
+        wait(lambda: any(call['method'] == 'sendChatAction' for call in self.mock.state['calls']))
+        self.assertFalse(any(call['method'] == 'sendMessageDraft' for call in self.mock.state['calls']), 'drafts are for private chats')
+        self.mock.state['faults'].append({'method': 'sendMessageDraft', 'code': 400, 'description': 'Bad Request: TEXTDRAFT_PEER_INVALID'})
+        private = self.turn(19)
+        self.service.presence({**private, 'status': '🔎 Searching your messages…'})
+        wait(lambda: any(call['method'] == 'sendChatAction' and str(call['parameters']['chat_id']) == OWNER for call in self.mock.state['calls']))
+        for bad in ('', 'two\nlines', 'x' * 201, 7):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, 'invalid_presence'):
+                self.service.presence({**private, 'status': bad})
 
     def test_presence_expires_and_clears_its_reaction(self):
         body = self.turn(13)

@@ -32,6 +32,10 @@ from .sends import GONE, route_class
 TYPING_INTERVAL = 4.0
 # Presence ends by itself when Nocheh stops renewing it, such as after a crash between start and finish.
 PRESENCE_TTL = 30.0
+# Telegram keeps a live preview (a message draft) about 30 seconds, so an unchanged one is sent again a little sooner.
+DRAFT_REFRESH = 20.0
+# The longest line a live preview shows: one short line of what Nocheh is doing (ADR-0343).
+STATUS_LIMIT = 200
 # How long a reply call waits for its send before answering "running"; the send goes on.
 REPLY_WAIT = 20.0
 HEX = re.compile(r'[a-f0-9]{64}')
@@ -87,12 +91,35 @@ def member_notice_shape(body):
     return body.get('send_class')=='notice' and body.get('edit') in (None,True) and presses
 
 
+def draft_id(key):
+    """A turn's live preview id: from its reply id, so each renewal and the Stop press name the same draft. Never 0."""
+    return int(key[:12], 16) or 1
+
+
+def status_line(value):
+    """A live preview's line as Nocheh sends it (ADR-0343), or None for none: one short line with no control characters."""
+    if value is None: return None
+    if (not isinstance(value, str) or not value.strip() or len(value) > STATUS_LIMIT
+            or any(ord(c) < 32 or ord(c) == 127 or c in '\x85\u2028\u2029' for c in value)):
+        raise ValueError('invalid_presence')
+    return value.strip()
+
+
 class Presence:
-    def __init__(self, chat, topic, message, credential):
+    def __init__(self, chat, topic, message, credential, key='1', status=None):
         self.chat, self.topic, self.message, self.credential = chat, topic, message, credential
         self.expires = time.monotonic() + PRESENCE_TTL
         self.stopped = asyncio.Event()
         self.typing = self.eyes = None
+        # The live preview (ADR-0343): what Nocheh is doing now, shown as a message draft with a Stop button in a private
+        # chat. `shown` is the line Telegram shows and when it was sent; `stop_asked` is set by a Stop press on this draft.
+        self.draft, self.status, self.shown, self.shown_at, self.stop_asked = draft_id(key), status, None, 0.0, False
+        self.changed = asyncio.Event()
+
+    def preview(self):
+        """The line to show as a live preview now, or None. Telegram shows drafts only in private chats, whose ids are the
+        person's own and so positive; a group's are negative."""
+        return self.status if self.status and not self.stop_asked and int(self.chat) > 0 else None
 
 
 class TelegramService:
@@ -196,7 +223,7 @@ class TelegramService:
             # Let sends already under way finish, so they leave a result instead of an ambiguous intent.
             pending = [task for task in self.replies.values() if not task.done()]
             if pending: await asyncio.wait(pending, timeout=20)
-            for presence in list(self.presences.values()): presence.stopped.set()
+            for presence in list(self.presences.values()): presence.stopped.set();presence.changed.set()
             await asyncio.wait([self.polling, *(task for presence in self.presences.values() for task in (presence.typing, presence.eyes) if task)], timeout=5)
             if self.poller.menu: self.poller.menu.cancel()
             try: await self.bot.shutdown()
@@ -246,16 +273,21 @@ class TelegramService:
         if finish is not None:
             if self.loop is None: return {'state': 'finished'}
             return self.call(self._finish(body['id'], chat, message, credential, finish))
+        status = status_line(body.get('status'))
         if not (self.typing_on or self.reactions_on): return {'state': 'off'}
         if not self.connected(): return {'state': 'not_started'}
-        return self.call(self._start(body['id'], chat, topic, message, credential))
+        return self.call(self._start(body['id'], chat, topic, message, credential, status))
 
-    async def _start(self, key, chat, topic, message, credential):
+    async def _start(self, key, chat, topic, message, credential, status=None):
         current = self.presences.get(key)
         if current and not current.stopped.is_set():
             current.expires, current.credential = time.monotonic() + PRESENCE_TTL, credential
+            # A Stop press on its live preview: Nocheh stops the reply when it hears this (ADR-0343).
+            if current.stop_asked: return {'state': 'stop_asked'}
+            if status != current.status:
+                current.status = status;current.changed.set()
             return {'state': 'shown'}
-        current = self.presences[key] = Presence(chat, topic, message, credential)
+        current = self.presences[key] = Presence(chat, topic, message, credential, key, status)
         if self.reactions_on:
             current.eyes = asyncio.ensure_future(self._react(chat, message, lambda: current.credential, EYES))
         if self.typing_on:
@@ -263,16 +295,42 @@ class TelegramService:
         return {'state': 'shown'}
 
     async def _typing(self, presence):
+        """Typing, or in a private chat the live preview of what Nocheh is doing with its Stop button (ADR-0343), until the
+        presence ends. A preview is itself shown as typing, so no typing is sent while one shows; when Telegram refuses a
+        preview, typing shows instead."""
         token = OUTBOUND_CHECK.set(outbound_check(presence.chat, presence.topic,
                                                   lambda: check_delivery_policy(presence.credential), presence.stopped))
+        loop = asyncio.get_running_loop()
         try:
             while not presence.stopped.is_set():
-                try: await asyncio.wait_for(self.sender.typing(presence.chat, presence.topic), TYPING_INTERVAL)
-                except Exception: pass  # A missed status is cosmetic; the next tick tries again.
-                try: await asyncio.wait_for(presence.stopped.wait(), TYPING_INTERVAL)
+                presence.changed.clear()
+                line, shown = presence.preview(), False
+                if line is not None:
+                    if line == presence.shown and loop.time() - presence.shown_at < DRAFT_REFRESH: shown = True
+                    else:
+                        try: shown = await asyncio.wait_for(self.sender.draft(presence.chat, presence.topic, presence.draft, line), TYPING_INTERVAL)
+                        except Exception: shown = False  # A missed preview is cosmetic; typing shows instead.
+                        presence.shown, presence.shown_at = (line, loop.time()) if shown else (None, 0.0)
+                if not shown and not presence.stop_asked:
+                    try: await asyncio.wait_for(self.sender.typing(presence.chat, presence.topic), TYPING_INTERVAL)
+                    except Exception: pass  # A missed status is cosmetic; the next tick tries again.
+                try: await asyncio.wait_for(presence.changed.wait(), TYPING_INTERVAL)
                 except asyncio.TimeoutError: pass
         finally:
             OUTBOUND_CHECK.reset(token)
+
+    def stop_pressed(self, value):
+        """A Stop press on a live preview, from Telegram's stopped_message_generation update (ADR-0343): the presence that
+        shows that draft in that chat shows nothing more, and its next renewal tells Nocheh to stop the reply. A press that
+        names no live preview here changes nothing. True when it named one."""
+        chat = (value.get('chat') or {}).get('id') if isinstance(value, dict) else None
+        draft = value.get('draft_id') if isinstance(value, dict) else None
+        if type(chat) is not int or type(draft) is not int: return False
+        for presence in self.presences.values():
+            if presence.chat == str(chat) and presence.draft == draft and not presence.stopped.is_set():
+                presence.stop_asked = True;presence.changed.set()
+                return True
+        return False
 
     async def _react(self, chat, message, credential, emoji):
         """Set or clear the working reaction on the answered message; a missed reaction is cosmetic."""
@@ -287,13 +345,13 @@ class TelegramService:
     async def _stop_typing(self, key):
         presence = self.presences.get(key)
         if presence is None: return
-        presence.stopped.set()
+        presence.stopped.set();presence.changed.set()
         if presence.typing: await asyncio.wait([presence.typing])
 
     async def _finish(self, key, chat, message, credential, finish):
         presence = self.presences.pop(key, None)
         if presence:
-            presence.stopped.set()
+            presence.stopped.set();presence.changed.set()
             await asyncio.wait([task for task in (presence.typing, presence.eyes) if task])
         if self.reactions_on and self.connected():
             # The final reaction replaces 👀; clearing removes it when there is no answer to mark.

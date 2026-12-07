@@ -17,7 +17,8 @@ export const promptKeys=['reply.common','reply.owner','reply.group','reply.priva
   'background.job','background.resume','background.restart','background.limit','background.card','background.texts','background.box','background.repo','background.machine',
   'background.member_spend','background.member_paused','background.member_texts','telegram.chat_adds','telegram.member_daily_limit','telegram.group_tools_texts',
   'telegram.member_private_daily_limit','members.local_laws','reply.member_read','telegram.member_read','telegram.member_read_texts',
-  'members.reminder','members.reminder_texts','reply.scheduled','reply.schedules','schedules.notice_texts','reply.member_schedules','reply.owner_name'] as const;
+  'members.reminder','members.reminder_texts','reply.scheduled','reply.schedules','schedules.notice_texts','reply.member_schedules','reply.owner_name',
+  'telegram.step_texts'] as const;
 export type PromptKey=typeof promptKeys[number];
 export const PROMPT_LIMIT=20000;
 /** Values Nocheh fills in; the text must keep them. */
@@ -485,6 +486,19 @@ export type ScheduleNoticeText='set'|'set_changed'|'when'|'next'|'does'|'note'|'
 export function scheduleNoticeLines(text:string|undefined):Record<ScheduleNoticeText,string> {
   return checkedLines('schedules.notice_texts',scheduleNoticeTexts,text) as Record<ScheduleNoticeText,string>;
 }
+/** The live preview in a private chat while a reply is written (ADR-0343): one "name: text" line for each kind of tool
+ * the agent may start, shown with a Stop button from its first tool until the reply arrives. Code picks the line from the
+ * kind alone (services/hermes/turn_steps.py STEPS), never from what the tool was asked. */
+export const stepTexts=['memory: 🧠 Checking memory…','messages: 🔎 Searching messages…','web: 🌐 Reading the web…','notion: 📒 Checking Notion…',
+  'github: 🐙 Checking GitHub…','gmail: 📧 Checking email…','sheets: 📊 Checking Google Sheets…','tasks: ✅ Checking tasks…',
+  'schedule: ⏰ Working on a schedule…','tools: 🛠 Working on it…'].join('\n');
+export const turnSteps=['memory','messages','web','notion','github','gmail','sheets','tasks','schedule','tools'] as const;
+export type TurnStep=typeof turnSteps[number];
+/** The live preview's line for a running turn's step, or undefined when it names none Nocheh knows. A line the owner
+ * removed or left empty keeps its default. */
+export function stepLine(text:string|undefined,step:unknown):string|undefined {
+  return (turnSteps as readonly unknown[]).includes(step)?labeledLines(stepTexts,text)[step as TurnStep]:undefined;
+}
 /** Texts Nocheh uses itself; the runtime never receives them. */
 const nochehTexts:Partial<Record<PromptKey,string>>={'learning.interpret':learningPrompt,'telegram.not_allowed':notAllowedReply,'telegram.not_allowed_private':notAllowedPrivateReply,
   'telegram.approval_card':approvalCard,'telegram.approval_action':approvalAction,'telegram.approval_task':approvalTask,'telegram.approval_texts':approvalTexts,'telegram.action_continued':actionContinued,
@@ -495,7 +509,8 @@ const nochehTexts:Partial<Record<PromptKey,string>>={'learning.interpret':learni
   'telegram.chat_adds':chatAddTexts,'telegram.member_daily_limit':memberDailyLimitReply,'telegram.group_tools_texts':groupToolsTexts,
   'telegram.member_private_daily_limit':memberPrivateDailyLimitReply,'members.local_laws':membersLocalLaws,
   'telegram.member_read':memberReadFrame,'telegram.member_read_texts':memberReadTexts,
-  'members.reminder':memberReminder,'members.reminder_texts':memberReminderTexts,'schedules.notice_texts':scheduleNoticeTexts};
+  'members.reminder':memberReminder,'members.reminder_texts':memberReminderTexts,'schedules.notice_texts':scheduleNoticeTexts,
+  'telegram.step_texts':stepTexts};
 
 export const promptSchema=`
 CREATE TABLE IF NOT EXISTS owner_prompts (

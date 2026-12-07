@@ -99,7 +99,7 @@ class Capture:
         for update in decoded.get('result', []):
             key = f"telegram:{self.bot_id}:update:{update['update_id']}"
             message = next((update[k] for k in ('message','edited_message','channel_post','edited_channel_post') if k in update), {})
-            other = update.get('callback_query', {}).get('message', {}) or update.get('message_reaction', {}) or update.get('message_reaction_count', {}) or update.get('my_chat_member', {}) or update.get('chat_member', {}) or update.get('chat_join_request', {})
+            other = update.get('callback_query', {}).get('message', {}) or update.get('message_reaction', {}) or update.get('message_reaction_count', {}) or update.get('my_chat_member', {}) or update.get('chat_member', {}) or update.get('chat_join_request', {}) or update.get('stopped_message_generation', {})
             source = message or other
             value = self.event(key, 'telegram_update', update, source.get('chat', {}).get('id', 'system'),
                                message.get('text', message.get('caption')), str(source.get('message_id', update['update_id'])), update['update_id'])
@@ -250,16 +250,17 @@ def instrument_request(request, capture: Capture, polling=False):
             check = OUTBOUND_CHECK.get()
             # Send records are written off the event loop; one never fails or delays its request.
             sends = capture.sends
-            if method in ('sendChatAction', 'setMessageReaction'):
-                # A chat action ("typing…") or a working reaction (👀, then 👍
-                # or 👎) carries no content, and the next one replaces it. It is
+            if method in ('sendChatAction', 'sendMessageDraft', 'setMessageReaction'):
+                # A chat action ("typing…" or a live preview of what Nocheh is
+                # doing, ADR-0343) or a working reaction (👀, then 👍 or 👎)
+                # carries no message content, and the next one replaces it. It is
                 # sent only inside a bound presence and is not journaled, so a long
                 # turn adds no archive records. It never runs under a dispatch key,
                 # so a journal entry could not answer a retried turn's 👀 anyway.
-                # A reaction leaves only its send record; "typing…" leaves none.
+                # A reaction leaves only its send record; a chat action leaves none.
                 try:
                     if check is None:
-                        raise Held('telegram_chat_action_unbound' if method == 'sendChatAction' else 'telegram_reaction_unbound')
+                        raise Held('telegram_reaction_unbound' if method == 'setMessageReaction' else 'telegram_chat_action_unbound')
                     await asyncio.to_thread(check, method, parameters)
                 except Exception as error:
                     sends.refused(method, parameters, None, str(error) if isinstance(error, Held) else None)

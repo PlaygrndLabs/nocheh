@@ -76,7 +76,7 @@ class AgentTurnTests(unittest.TestCase):
         return agent
 
     def replying(self,text='Synthetic answer',session='nocheh-synthetic',**extra):
-        async def turn(root,scope,body,model,credentials,cancelled=None):
+        async def turn(root,scope,body,model,credentials,cancelled=None,step=None):
             self.calls.append((scope,body['attempt'],model,credentials))
             return {'state':'done','text':text,'session_id':session,**extra}
         return turn
@@ -122,6 +122,20 @@ class AgentTurnTests(unittest.TestCase):
         events=agent.events({**observe(body),'after':0})['events']
         self.assertEqual([(event['state'],event['stage']) for event in events],[('queued','admission'),('running','assistant'),('done','delivery')])
         self.assertEqual(len(self.calls),1)
+
+    def test_a_running_turn_says_its_latest_step_and_a_closed_one_does_not(self):
+        # ADR-0343: the kind of tool the turn started last, for the chat's live preview; held in memory while it runs.
+        go=threading.Event()
+        async def turn(root,scope,body,model,credentials,cancelled=None,step=None):
+            step('messages');step('web')
+            await asyncio.to_thread(go.wait,5)
+            return {'state':'done','text':'Synthetic answer','session_id':'nocheh-synthetic'}
+        agent=self.agent(turn);body=turn_body(41);agent.start(body)
+        self.until(lambda:agent.resume(observe(body)).get('step')=='web')
+        self.assertEqual(agent.resume(observe(body))['state'],'running')
+        go.set();done=self.wait(agent,body)
+        self.assertNotIn('step',done);self.assertEqual(agent.steps,{})
+        self.content_free('web','messages')
 
     def test_silence_closes_suppressed_without_a_reply(self):
         for update,text in ((41,''),(42,f' 【nocheh:event:{CITED}】'),(43,'  \n')):
@@ -170,7 +184,7 @@ class AgentTurnTests(unittest.TestCase):
 
     def test_cancel_stops_a_running_turn_withdraws_a_late_answer_and_skips_a_queued_one(self):
         entered=threading.Event();answer=['cancelled']
-        async def turn(root,scope,body,model,credentials,cancelled=None):
+        async def turn(root,scope,body,model,credentials,cancelled=None,step=None):
             entered.set()
             while not cancelled.is_set():await asyncio.sleep(.005)
             return {'state':answer[0],'text':'Withdrawn synthetic answer','session_id':'nocheh-synthetic'}
@@ -184,7 +198,7 @@ class AgentTurnTests(unittest.TestCase):
                 self.assertEqual(agent.cancel(body)['state'],'cancelled')
         self.content_free('Withdrawn',kept=('.request',))
         gate=threading.Event();started=[]
-        async def ordered(root,scope,body,model,credentials,cancelled=None):
+        async def ordered(root,scope,body,model,credentials,cancelled=None,step=None):
             started.append(body['text'])
             while body['text']=='first' and not gate.is_set():await asyncio.sleep(.005)
             return {'state':'done','text':'Reply to '+body['text'],'session_id':'nocheh-synthetic'}
@@ -199,7 +213,7 @@ class AgentTurnTests(unittest.TestCase):
     def test_a_shutdown_is_not_a_cancel(self):
         # Nocheh never retries a cancelled turn, so a stop leaves unfinished turns to the restart.
         gate=threading.Event();started=[]
-        async def turn(root,scope,body,model,credentials,cancelled=None):
+        async def turn(root,scope,body,model,credentials,cancelled=None,step=None):
             started.append(body['text'])
             while not cancelled.is_set() and not (body['text']=='quick' and gate.is_set()):await asyncio.sleep(.005)
             return {'state':'cancelled' if cancelled.is_set() else 'done','text':'Reply to '+body['text'],'session_id':'nocheh-synthetic'}
@@ -224,7 +238,7 @@ class AgentTurnTests(unittest.TestCase):
 
     def test_one_conversation_keeps_its_order_and_capacity_bounds_the_rest(self):
         names=('slow','later','other','topic','held','third');gates={name:threading.Event() for name in names};started=[]
-        async def turn(root,scope,body,model,credentials,cancelled=None):
+        async def turn(root,scope,body,model,credentials,cancelled=None,step=None):
             text=body['text'];started.append(text)
             while not gates[text].is_set():await asyncio.sleep(.005)
             return {'state':'done','text':'Reply to '+text,'session_id':'nocheh-'+text}
@@ -256,7 +270,7 @@ class AgentTurnTests(unittest.TestCase):
         self.assertEqual(agent.lanes,{},'idle chats leave no lane behind')
 
     def recording(self,started):
-        async def turn(root,scope,body,model,credentials,cancelled=None):
+        async def turn(root,scope,body,model,credentials,cancelled=None,step=None):
             started.append(body['text'])
             return {'state':'done','text':'Reply to '+body['text'],'session_id':'nocheh-synthetic'}
         return turn
@@ -395,7 +409,7 @@ class AgentTurnTests(unittest.TestCase):
                ({'state':'failed'},{'state':'failed','error_code':'model_unavailable'}),
                ({'state':'failed','error_code':'space_policy_changed'},{'state':'failed','error_code':'space_policy_changed'}),
                (RuntimeError('private provider response'),{'state':'failed','error_code':'assistant_runtime_unavailable','error_type':'RuntimeError','error_stage':'turn'})]
-        async def turn(root,scope,body,model,credentials,cancelled=None):
+        async def turn(root,scope,body,model,credentials,cancelled=None,step=None):
             value=cases[int(body['text'])][0]
             if isinstance(value,Exception):raise value
             return value
@@ -420,7 +434,7 @@ class AgentTurnTests(unittest.TestCase):
     def test_messages_sent_while_the_agent_works_wait_and_each_get_their_own_reply(self):
         # As Hermes's own queue mode (ADR-0321): nothing joins a running turn; each message runs after it, in order.
         gate=threading.Event()
-        async def turn(root,scope,body,model,credentials,cancelled=None):
+        async def turn(root,scope,body,model,credentials,cancelled=None,step=None):
             self.calls.append(body['text'])
             while not gate.is_set():await asyncio.sleep(.005)
             return {'state':'done','text':'Reply to '+body['text'],'session_id':'nocheh-synthetic'}

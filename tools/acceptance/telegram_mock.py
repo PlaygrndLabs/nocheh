@@ -539,6 +539,15 @@ class TelegramMock:
                                           'upload_document','choose_sticker','find_location','record_video_note','upload_video_note'):
                 return self.error(400,'Bad Request: wrong parameter action in request')
             result=True
+        elif method=='sendMessageDraft':
+            # https://core.telegram.org/bots/api#sendmessagedraft: a live preview in a private chat, kept about 30
+            # seconds; can_stop shows a Stop button whose press arrives as a stopped_message_generation update.
+            try:chat,draft=int(data.get('chat_id')),int(data.get('draft_id'))
+            except (TypeError,ValueError):return self.error(400,'Bad Request: chat not found')
+            if chat<=0:return self.error(400,'Bad Request: TEXTDRAFT_PEER_INVALID')
+            if draft==0:return self.error(400,'Bad Request: draft_id must be non-zero')
+            if len(str(data.get('text') or ''))>4096:return self.error(400,'Bad Request: text is too long')
+            self.state.setdefault('drafts',{})[f'{chat}:{draft}']=data.get('text') or '';result=True
         elif method=='setMessageReaction':
             # https://core.telegram.org/bots/api#setmessagereaction: a bot sets at most one
             # reaction per message, from the fixed emoji list; none clears its own.
