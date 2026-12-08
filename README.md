@@ -100,7 +100,7 @@ Who asks "What did the client decide?":
 
 ## Quick start
 
-You need Docker with Compose, Git, Node 26, Python 3, a model provider key and an OpenAI key (memory search and voice notes). For Telegram, also a bot token from [BotFather](https://t.me/BotFather).
+You need Docker with Compose, Git, Node 26, Python 3, a model provider key and an OpenAI key (memory search and voice notes). For Telegram, also a bot token from [BotFather](https://t.me/BotFather), with its Group Privacy turned off there.
 
 ```bash
 npm ci

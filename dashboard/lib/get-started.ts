@@ -1,9 +1,10 @@
-/** Home's "Get started" list: what a new installation still needs, read from the saved settings. */
+/** Home's "Get started" list: what a new installation still needs, read from the saved settings and, for groups, from
+ * what Telegram says about the connected bot. */
 import {href} from './routes';
 import type {SettingsView} from './settings';
 
 export type SetupStep = {
-  id: 'model' | 'key' | 'token' | 'owner' | 'telegram';
+  id: 'model' | 'key' | 'token' | 'owner' | 'telegram' | 'groups';
   title: string;
   /** What to do, or what is missing until it's done. */
   detail: string;
@@ -14,7 +15,10 @@ export type SetupStep = {
   link: string;
 };
 
-export function setupSteps(view: SettingsView): SetupStep[] {
+/** What Telegram's getMe says about the connected bot, as Nocheh's Telegram service last asked it. */
+export type BotAbilities = {can_read_all_group_messages?: boolean};
+
+export function setupSteps(view: SettingsView, bot?: BotAbilities | null): SetupStep[] {
   const field = (key: string) => view.fields.find(f => f.key === key);
   const saved = (key: string) => field(key)?.value ?? '';
   const providers = view.providers?.list ?? [];
@@ -88,6 +92,22 @@ export function setupSteps(view: SettingsView): SetupStep[] {
       detail: 'Nocheh receives and answers your Telegram messages once it’s on.',
       done: saved('TELEGRAM_ENABLED') === 'true',
       action: 'Turn it on',
+      link: telegram,
+    },
+    {
+      id: 'groups',
+      title: 'Let the bot read group messages',
+      detail:
+        'Turn off Group Privacy in @BotFather. Until then, most group messages never reach Nocheh, so it can’t read or learn them.',
+      // Only Telegram knows, and only while the bot is connected. Before Telegram is set up the step stays open; after,
+      // an answer not in yet doesn't count against it.
+      done:
+        bot?.can_read_all_group_messages === true ||
+        (bot?.can_read_all_group_messages === undefined &&
+          !!field('TELEGRAM_BOT_TOKEN')?.configured &&
+          saved('TELEGRAM_ENABLED') === 'true'),
+      warning: true,
+      action: 'See how',
       link: telegram,
     },
   ];

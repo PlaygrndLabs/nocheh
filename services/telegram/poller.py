@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import time
 
 from .capture import clear_command_menu
 from .gateway import error_name, report
@@ -21,6 +22,9 @@ RAW_UPDATES = ('stopped_message_generation',)
 # What getMe says the bot may do, as BotFather set it, shown in health. Nocheh uses neither inline queries nor business
 # connections and stays only in groups the owner adds it to (ADR-0253); a bot that allows more still starts.
 ABILITIES = ('can_join_groups', 'can_read_all_group_messages', 'supports_inline_queries', 'can_connect_to_business')
+# getMe is asked again this often, so a change the owner makes in BotFather, such as turning Group Privacy off, shows in
+# the dashboard without a restart.
+ABILITY_CHECK = 600
 CONFLICT_RETRIES = 5
 NETWORK_FAILURES = 10
 
@@ -51,9 +55,9 @@ class Poller:
     """Fetches updates until stopped or a fatal error. Error ladder:
     a wrong token stops at once; another poller (409) is retried five times, then stops;
     network failures back off and reconnect, and ten in a row hand over to a process restart."""
-    def __init__(self, service, sleep=asyncio.sleep):
-        self.service, self.sleep = service, sleep
-        self.offset, self.menu = None, None
+    def __init__(self, service, sleep=asyncio.sleep, clock=time.monotonic):
+        self.service, self.sleep, self.clock = service, sleep, clock
+        self.offset, self.menu, self.checked, self.asking = None, None, None, None
 
     async def connect(self):
         service = self.service
@@ -63,12 +67,32 @@ class Poller:
         # Polling is the only way updates arrive, so a webhook left by another setup would starve it.
         await bot.delete_webhook(drop_pending_updates=False)
         service.identity = {'bot_id': str(me.id), 'username': me.username, 'first_name': me.first_name}
-        service.abilities = {key: value for key in ABILITIES if isinstance(value := getattr(me, key, None), bool)}
+        self.abilities(me)
         service.status = 'connected'
         if self.menu is None or self.menu.done():
             # Every Telegram id a served group has had, from the app's served list (ADR-0252).
             groups = (await asyncio.to_thread(service.policy.current)).served_externals('telegram')
             self.menu = asyncio.ensure_future(clear_command_menu(bot, groups))
+
+    def abilities(self, me):
+        self.service.abilities = {key: value for key in ABILITIES if isinstance(value := getattr(me, key, None), bool)}
+        self.checked = self.clock()
+
+    def recheck(self):
+        """Asks getMe again once ABILITY_CHECK has passed, beside polling so a slow answer never holds a poll back. A
+        failed ask keeps what health showed; the next poll finds a real network problem itself."""
+        if self.checked is not None and self.clock() - self.checked < ABILITY_CHECK: return
+        if self.asking is not None and not self.asking.done(): return
+        self.checked = self.clock()
+        self.asking = asyncio.ensure_future(self.ask())
+
+    async def ask(self):
+        try:
+            self.abilities(await self.service.bot.get_me())
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            pass
 
     async def run(self):
         from telegram import Update
@@ -88,6 +112,7 @@ class Poller:
                 updates = await service.bot.get_updates(offset=self.offset, timeout=POLL_TIMEOUT, limit=100, allowed_updates=list(ALLOWED_UPDATES))
                 if failures: report('telegram_poll_recovered', after_failures=failures)
                 failures = conflicts = 0
+                self.recheck()
                 if updates:
                     self.offset = updates[-1].update_id + 1
                     # Each update is archived already (capture.py); a Stop press also stops its live preview at once.

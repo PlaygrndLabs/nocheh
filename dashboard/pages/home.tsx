@@ -22,7 +22,7 @@ export default function Home() {
   const memory = useResource<any>('/memory/longterm', 30000);
   const usage = useResource<any>('/usage?days=1', 60000);
   const settings = useSettings();
-  const setup = settings.data ? setupSteps(settings.data) : [];
+  const setup = settings.data ? setupSteps(settings.data, monitoring.data?.runtime?.status?.telegram_details) : [];
   // Steps still open are listed under Get started, so they aren't repeated as things that need you.
   const open = new Set(setup.filter(step => !step.done).map(step => step.id));
 

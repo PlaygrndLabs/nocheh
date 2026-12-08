@@ -13,7 +13,7 @@ from unittest.mock import patch
 from telegram.error import Conflict, InvalidToken, NetworkError
 
 from .gateway import TelegramService
-from .poller import ABILITIES, CONFLICT_RETRIES, NETWORK_FAILURES, Poller
+from .poller import ABILITIES, ABILITY_CHECK, CONFLICT_RETRIES, NETWORK_FAILURES, Poller
 from .settings import Policy
 
 
@@ -114,6 +114,35 @@ class HealthTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual({key: health[key] for key in ABILITIES if key in health},
                              {'can_join_groups': True, 'can_read_all_group_messages': False, 'supports_inline_queries': True})
             self.assertEqual(health['bot_username'], 'synthetic_fixture_bot', 'the dashboard shows which bot is connected')
+
+    async def test_getme_is_asked_again_every_ten_minutes_beside_polling_and_a_failed_ask_keeps_health(self):
+        with tempfile.TemporaryDirectory() as folder:
+            service = self.service(folder, [])
+            service.bot = Bot(None)
+            answers, now = [False], [1000.0]
+            async def get_me():
+                answer = answers[-1]
+                if isinstance(answer, Exception): raise answer
+                return SimpleNamespace(id=123456, username='synthetic_fixture_bot', first_name='Synthetic', can_read_all_group_messages=answer)
+            service.bot.get_me = get_me
+            poller = Poller(service, clock=lambda: now[0])
+            await poller.connect()
+            poller.menu.cancel()
+            self.assertIs(service.health()['can_read_all_group_messages'], False)
+            answers.append(True)
+            now[0] += ABILITY_CHECK - 1
+            poller.recheck()
+            self.assertIsNone(poller.asking, 'not asked again before ten minutes')
+            now[0] += 1
+            poller.recheck()
+            await poller.asking
+            self.assertIs(service.health()['can_read_all_group_messages'], True, 'Group Privacy turned off shows without a restart')
+            answers.append(NetworkError('connection refused for 123456:secret-token'))
+            now[0] += ABILITY_CHECK
+            poller.recheck()
+            await poller.asking
+            self.assertIs(service.health()['can_read_all_group_messages'], True, 'a failed ask keeps what health showed')
+            self.assertEqual(service.status, 'connected', 'a failed ask never touches polling')
 
     def test_connected_needs_a_recent_poll(self):
         with tempfile.TemporaryDirectory() as folder:

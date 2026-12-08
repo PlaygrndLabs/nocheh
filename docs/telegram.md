@@ -7,7 +7,11 @@ writes the replies ([ADR-0235](adr/0235-nocheh-owns-the-telegram-bot.md)).
 ## Set up
 
 1. Create a bot in [BotFather](https://t.me/BotFather). For group conversation, turn off its
-   group privacy mode or make it a group admin; otherwise Telegram sends it only some group messages.
+   Group Privacy (`/mybots` › your bot › Bot Settings › Group Privacy › Turn off) or make it a
+   group admin; otherwise Telegram sends it only some group messages. A group already holding
+   the bot sees the change only once you remove the bot and add it again. While Telegram says
+   Group Privacy is on, Home's **Get started** and Settings › Telegram say so; Nocheh asks
+   Telegram again every 10 minutes.
 2. In **Settings › Telegram**, paste the bot token (or set `TELEGRAM_BOT_TOKEN` in `.env`), then
    run `./bin/nocheh up`. Keep the token out of chat, command lines and Git.
 3. Send your bot a private message, press **Find my ID** and save it as the owner, then turn Telegram on.

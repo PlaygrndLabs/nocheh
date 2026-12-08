@@ -95,6 +95,15 @@ export function UnsavedDot({show}: {show: boolean}) {
   return show ? <span aria-label="(unsaved)" className="size-1.5 rounded-full bg-warn" /> : null;
 }
 
+/** @BotFather, where a bot's token and its Group Privacy are set, opened in Telegram. */
+function BotFather() {
+  return (
+    <a href="https://t.me/BotFather" target="_blank" rel="noreferrer" className="text-accent-text hover:underline">
+      @BotFather
+    </a>
+  );
+}
+
 export function TelegramSettings() {
   const s = useSettings();
   const identities = useResource<any>('/telegram/identities');
@@ -107,6 +116,10 @@ export function TelegramSettings() {
   // Which bot the saved token belongs to, once Nocheh's Telegram service has asked Telegram.
   const monitoring = useResource<any>('/monitoring');
   const bot: string | undefined = monitoring.data?.runtime?.status?.telegram_details?.bot_username;
+  // Telegram's own answer for the connected bot: false while Group Privacy is on in BotFather.
+  const groupPrivacy =
+    monitoring.data?.runtime?.status?.telegram_details?.can_read_all_group_messages === false &&
+    !s.changed('TELEGRAM_BOT_TOKEN');
   const finder = useFindTelegramId();
   // Finding the ID reads the bot's messages, which only the saved token and Telegram turned off allow.
   const savedOn = s.saved('TELEGRAM_ENABLED') === 'true';
@@ -137,6 +150,14 @@ export function TelegramSettings() {
         </Notice>
       )}
       <SubPanel id="connection" current={tab}>
+        {groupPrivacy && (
+          <Notice tone="warn" title="Group Privacy is on">
+            Telegram sends your bot only a few of the messages in groups, so Nocheh can’t read or learn the rest. In{' '}
+            <BotFather />, open /mybots › your bot › Bot Settings › Group Privacy and choose Turn off. Then remove the
+            bot from each group and add it back yourself: a group sees the change only when the bot joins it again. A
+            group where the bot is an admin already gets every message. This note goes away within 10 minutes.
+          </Notice>
+        )}
         <ToggleCard
           id="telegram-enabled"
           title="Telegram"
@@ -165,7 +186,10 @@ export function TelegramSettings() {
                   </span>
                 </>
               ) : (
-                'From @BotFather in Telegram.'
+                <>
+                  From <BotFather /> in Telegram. There, also turn off Group Privacy (Bot Settings › Group Privacy), so
+                  the bot reads every group message.
+                </>
               )
             }
             htmlFor="telegram-token"

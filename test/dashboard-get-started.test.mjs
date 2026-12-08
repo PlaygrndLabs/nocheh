@@ -36,7 +36,7 @@ test('a fresh installation has every step open, and the key step is a warning', 
   const steps = setupSteps(view({TELEGRAM_ENABLED: 'false', TELEGRAM_OWNER_ID: ''}));
   assert.deepEqual(
     steps.map(step => step.id),
-    ['model', 'key', 'token', 'owner', 'telegram'],
+    ['model', 'key', 'token', 'owner', 'telegram', 'groups'],
   );
   assert.ok(steps.every(step => !step.done));
   assert.equal(byId(steps).key.title, 'Add an OpenAI key');
@@ -82,4 +82,23 @@ test('Telegram steps read the saved token, owner ID and switch', () => {
   assert.equal(steps.owner.done, true);
   assert.equal(steps.telegram.done, true);
   assert.equal(steps.owner.link, '#settings?view=telegram');
+});
+
+test('the group step follows what Telegram says about the bot, and is a warning', () => {
+  const ready = view({TELEGRAM_BOT_TOKEN: null, TELEGRAM_ENABLED: 'true'}, {}, {TELEGRAM_BOT_TOKEN: true});
+  const groups = bot => byId(setupSteps(ready, bot)).groups;
+  assert.equal(groups({can_read_all_group_messages: false}).done, false, 'Group Privacy on');
+  assert.equal(groups({can_read_all_group_messages: false}).warning, true);
+  assert.match(groups({can_read_all_group_messages: false}).detail, /Group Privacy in @BotFather/);
+  assert.equal(groups({can_read_all_group_messages: false}).link, '#settings?view=telegram');
+  assert.equal(groups({can_read_all_group_messages: true}).done, true, 'Group Privacy off');
+  // An answer not in yet doesn't count against a bot that is set up and on.
+  assert.equal(groups(undefined).done, true);
+  assert.equal(groups({}).done, true);
+  // Before Telegram is set up the step stays open, so a new bot is set up with Group Privacy off.
+  assert.equal(byId(setupSteps(view({TELEGRAM_ENABLED: 'false'}))).groups.done, false);
+  assert.equal(
+    byId(setupSteps(view({TELEGRAM_ENABLED: 'false'}), {can_read_all_group_messages: true})).groups.done,
+    true,
+  );
 });

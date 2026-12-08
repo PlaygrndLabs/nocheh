@@ -334,13 +334,37 @@ test('an unclear action waits for the owner’s word, and an unclear page read c
   await page.close();
 });
 
+test('Group Privacy left on in BotFather is a Get started step and a warning in Telegram settings', async () => {
+  writeFileSync('/tmp/nocheh-ui-scenario', 'group-privacy');
+  try {
+    const {page, problems} = await open('home');
+    const step = page
+      .getByRole('list', {name: 'Get started'})
+      .getByRole('link', {name: /Let the bot read group messages/});
+    assert.match(await step.textContent(), /Turn off Group Privacy in @BotFather/);
+    await step.click();
+    const notice = page.getByRole('status').filter({hasText: 'Group Privacy is on'});
+    assert.match(await notice.textContent(), /Bot Settings › Group Privacy and choose Turn off/);
+    assert.equal(await notice.getByRole('link', {name: '@BotFather'}).getAttribute('href'), 'https://t.me/BotFather');
+    assert.deepEqual(problems, []);
+    await page.close();
+  } finally {
+    rmSync('/tmp/nocheh-ui-scenario', {force: true});
+  }
+  // Without Telegram's answer there is no warning.
+  const {page} = await open('settings?view=telegram');
+  await page.locator('#telegram-token').waitFor();
+  assert.equal(await page.getByText('Group Privacy is on').count(), 0);
+  await page.close();
+});
+
 test('a new installation is guided on Home and finds its Telegram ID without a terminal', async () => {
   writeFileSync('/tmp/nocheh-ui-scenario', 'fresh');
   try {
     const {page, problems} = await open('home');
     const steps = page.getByRole('list', {name: 'Get started'});
     await steps.getByRole('link', {name: /Add your Telegram ID/}).waitFor();
-    await page.getByText('1 of 5 done').waitFor();
+    await page.getByText('1 of 6 done').waitFor();
     // A missing OpenAI key is a warning that names what stops working.
     assert.match(
       await steps.getByRole('link', {name: /Add an OpenAI key/}).textContent(),
