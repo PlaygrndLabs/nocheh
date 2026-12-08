@@ -22,7 +22,7 @@ from time import perf_counter
 
 from services.durable import canonical, digest, immutable_file
 from . import settings
-from .capture import Capture, DISPATCH_KEY, OUTBOUND_CHECK, SEND_ANSWERS, SEND_CLASS
+from .capture import Capture, DISPATCH_KEY, OUTBOUND_CHECK, SEND_ANSWERS, SEND_CLASS, held
 from .checks import (EYES, NOT_TRANSMITTED, THUMBS_DOWN, THUMBS_UP, answer_button, approval_links, check_action_policy, check_delivery_policy, check_leave_policy, check_notice_policy,
                      SCHEDULE_CALLBACK, delivery_failure, leave_check, no_preview, notice_buttons, outbound_check, reaction_check, render_reply_citations, verify_turn_credential)
 from .quiet import QuietHours
@@ -42,6 +42,8 @@ HEX = re.compile(r'[a-f0-9]{64}')
 CHAT = re.compile(r'-?[1-9]\d{0,18}')
 MESSAGE = re.compile(r'[1-9]\d{0,15}')
 ERROR_NAME = re.compile(r'[A-Za-z_]{1,64}')
+# A card or notice edit that got no answer is tried once more after this pause (ADR-0347).
+EDIT_RETRY_WAIT = 5.0
 # The kinds of a group's fixed reply, each sent at most once a UTC day per person and group: not allowed there, or over the
 # member daily message cap.
 REFUSAL_KINDS = ('not_allowed', 'daily_limit')
@@ -61,6 +63,25 @@ def report(event, **fields):
     if stream is None: return
     try: print(json.dumps({'event': event, 'service': 'telegram', **fields}), file=stream, flush=True)
     except (OSError, ValueError): pass  # A lost line must not break polling.
+
+
+async def edit_retried(edit):
+    """Runs a message edit, and once more after a short pause when it got no answer, such as in a network drop (ADR-0347).
+    The first try may never have reached Telegram, and repeating an edit that did changes nothing: Telegram answers that the
+    message is not modified. The second try gets its own journal entry, since the first one's would answer it as uncertain,
+    and its send record names the same send with ':retry:1'. A refusal, a rate limit and Nocheh's own hold are not tried again."""
+    from telegram.error import BadRequest, NetworkError
+    try:
+        return await edit()
+    except (NetworkError, TimeoutError, ConnectionError) as error:
+        if isinstance(error, BadRequest) or held(error): raise
+    await asyncio.sleep(EDIT_RETRY_WAIT)
+    base = DISPATCH_KEY.get()
+    token = DISPATCH_KEY.set(base + ':retry:1') if base else None
+    try:
+        return await edit()
+    finally:
+        if token is not None: DISPATCH_KEY.reset(token)
 
 
 def error_name(error):
@@ -621,9 +642,9 @@ class TelegramService:
             if card.get('state')!='done' or card.get('chat_id')!=chat:return {'state':'done','edited':False}
             token,kind=DISPATCH_KEY.set('approval-settle:'+body['id']),SEND_CLASS.set('card_update')
             # The decided card keeps its text with the outcome.
-            # Telegram refuses a repeated identical edit, which changes nothing.
-            try:return {'state':'done','edited':bool(await bot.edit_message_text(text,chat_id=int(chat),message_id=int(card['message_id']),entities=entities,parse_mode=None,reply_markup=stop,
-                                                                             link_preview_options=no_preview()))}
+            # Telegram refuses a repeated identical edit, which changes nothing; one with no answer is tried once more (ADR-0347).
+            try:return {'state':'done','edited':bool(await edit_retried(lambda:bot.edit_message_text(text,chat_id=int(chat),message_id=int(card['message_id']),entities=entities,
+                                                                                                  parse_mode=None,reply_markup=stop,link_preview_options=no_preview())))}
             except Exception:return {'state':'done','edited':False}
             finally:SEND_CLASS.reset(kind);DISPATCH_KEY.reset(token)
         if body.get('kind')=='answer':
@@ -855,16 +876,17 @@ class TelegramService:
     async def edit_notice(self,name,chat,text,markup):
         """Edits a notice this service sent to the owner, found by its receipt. Without buttons, the notice loses them.
         Telegram refusing the edit, such as for unchanged text, a message the owner deleted or a bot the owner blocked,
-        changes nothing and is not tried again; an edit that could not reach Telegram is. Repeating an edit that went through changes
-        nothing, so each attempt gets its own journal entry: one lost in transit never blocks the next."""
+        changes nothing and is not tried again; an edit that got no answer is tried once more after a short pause, then again by the
+        caller (ADR-0347). Repeating an edit that went through changes nothing, so each attempt gets its own journal entry: one
+        lost in transit never blocks the next."""
         try:sent=json.loads((self.receipts/(name+'.result')).read_bytes())
         except (OSError,ValueError):sent={}
         message=sent.get('message_id') if isinstance(sent,dict) and sent.get('state')=='done' else None
         if not isinstance(message,int):return {'state':'not_found'}
         from telegram.error import BadRequest, Forbidden
         token,kind=DISPATCH_KEY.set('notice-edit:'+name+':'+uuid.uuid4().hex),SEND_CLASS.set('card_update')
-        edit=lambda reply_markup:self.bot.edit_message_text(text,chat_id=int(chat),message_id=message,parse_mode=None,
-                                                            reply_markup=reply_markup,link_preview_options=no_preview())
+        edit=lambda reply_markup:edit_retried(lambda:self.bot.edit_message_text(text,chat_id=int(chat),message_id=message,parse_mode=None,
+                                                                                reply_markup=reply_markup,link_preview_options=no_preview()))
         try:
             try:return {'state':'done','edited':bool(await edit(markup))}
             except BadRequest as error:

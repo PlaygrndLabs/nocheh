@@ -285,6 +285,13 @@ test('each send reads in plain words, and what storage doesn’t count as a prob
     sendReason({state: 'uncertain', kind: 'reaction', error_code: 'timed_out', recovered: true}),
     'No answer in time; a later reaction replaced it',
   );
+  // A card or notice edit is recovered by its own retry or by a later edit of the same message (ADR-0347).
+  assert.deepEqual(
+    ['card_update', 'notice_update'].map(kind =>
+      sendReason({state: 'uncertain', kind, error_code: 'network_error', recovered: true}),
+    ),
+    ['Network problem; a later edit went through', 'Network problem; a later edit went through'],
+  );
 });
 
 test('backups and off-site copies that did not happen need a look and open System › Backups', () => {

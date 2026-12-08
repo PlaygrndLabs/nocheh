@@ -16,13 +16,16 @@ except ImportError:
     fake.WebAppInfo=lambda url:('web_app',url)
     fake.LinkPreviewOptions=lambda is_disabled=None:SimpleNamespace(is_disabled=is_disabled)
     fake.error=types.ModuleType('telegram.error')
-    fake.error.BadRequest=type('BadRequest',(Exception,),{})
+    fake.error.NetworkError=type('NetworkError',(Exception,),{})
+    fake.error.BadRequest=type('BadRequest',(fake.error.NetworkError,),{})
     fake.error.Forbidden=type('Forbidden',(Exception,),{})
     sys.modules['telegram.error']=fake.error
     fake.MessageEntity=type('MessageEntity',(),{'TEXT_LINK':'text_link','__init__':lambda self,type,offset,length,url=None:self.__dict__.update(type=type,offset=offset,length=length,url=url)})
     sys.modules['telegram']=fake
 
-from .capture import OUTBOUND_CHECK, SEND_CLASS
+from unittest.mock import patch
+
+from .capture import DISPATCH_KEY, OUTBOUND_CHECK, SEND_CLASS
 from .gateway import TelegramService
 from .settings import Policy
 
@@ -464,11 +467,48 @@ class ApprovalCardTests(unittest.IsolatedAsyncioTestCase):
             async def blocked(*args,**options):raise Forbidden('Forbidden: bot was blocked by the user')
             gateway.bot.edit_message_text=blocked
             self.assertEqual(await gateway.send_notice({**notice,'edit':True}),{'state':'done','edited':False},'a definite refusal is not tried again')
-            async def offline(*args,**options):raise TimeoutError()
+            tries=[]
+            async def offline(*args,**options):tries.append(DISPATCH_KEY.get());raise TimeoutError()
             gateway.bot.edit_message_text=offline
-            self.assertEqual(await gateway.send_notice({**notice,'edit':True}),{'state':'not_started','error_code':'telegram_edit_failed'},
-                             'tried again on the next check')
+            with patch('services.telegram.gateway.EDIT_RETRY_WAIT',0):
+                self.assertEqual(await gateway.send_notice({**notice,'edit':True}),{'state':'not_started','error_code':'telegram_edit_failed'},
+                                 'tried again on the next check')
+            self.assertEqual(len(tries),2,'one edit with no answer is tried once more at once (ADR-0347)')
             with self.assertRaises(ValueError):await gateway.send_notice({**notice,'edit':'yes'})
+
+    async def test_a_card_or_notice_edit_with_no_answer_is_tried_once_more(self):
+        # A network drop can lose the edit that takes a decided card's buttons away; the second try a short pause later
+        # goes under its own journal entry and names the same send (ADR-0347). A refusal is not tried again.
+        from telegram.error import BadRequest
+        with tempfile.TemporaryDirectory() as folder,patch('services.telegram.gateway.EDIT_RETRY_WAIT',0):
+            sent=[];edits=[];gateway=self.gateway(Path(folder),sent,edits)
+            data=lambda choice:'n'+choice+'a'*56
+            self.assertEqual((await gateway.send_approval({'kind':'card','id':'a'*64,'chat_id':'123','text':'Run this?',
+                                                           'buttons':[['Approve',data('a')],['Reject',data('d')]]}))['state'],'done')
+            self.assertEqual(await gateway.send_notice({'id':'b'*64,'chat_id':'123','text':'Added to a group','buttons':[{'text':'Turn off','callback':'nr'}]}),{'state':'done'})
+            stand_in,tries=gateway.bot.edit_message_text,[]
+            def failing(*errors):
+                left=list(errors)
+                async def edit(*args,**options):
+                    tries.append(DISPATCH_KEY.get())
+                    if left:raise left.pop(0)
+                    return await stand_in(*args,**options)
+                return edit
+            gateway.bot.edit_message_text=failing(TimeoutError())
+            self.assertEqual(await gateway.send_approval({'kind':'settle','id':'a'*64,'chat_id':'123','text':'Done'}),{'state':'done','edited':True})
+            self.assertEqual(tries,['approval-settle:'+'a'*64,'approval-settle:'+'a'*64+':retry:1'])
+            self.assertEqual(edits[-1][:4],(123,41,'Done',None),'the decided card lost its buttons on the second try')
+            tries.clear();gateway.bot.edit_message_text=failing(ConnectionError())
+            self.assertEqual(await gateway.send_notice({'id':'b'*64,'chat_id':'123','text':'Added to a group\n\nMoved','edit':True}),{'state':'done','edited':True})
+            self.assertEqual([len(tries),tries[1]],[2,tries[0]+':retry:1'])
+            self.assertEqual(edits[-1][:4],(123,42,'Added to a group\n\nMoved',None))
+            tries.clear();gateway.bot.edit_message_text=failing(TimeoutError(),TimeoutError())
+            self.assertEqual(await gateway.send_approval({'kind':'settle','id':'a'*64,'chat_id':'123','text':'Done again'}),{'state':'done','edited':False})
+            self.assertEqual(len(tries),2,'only once more')
+            tries.clear();gateway.bot.edit_message_text=failing(BadRequest('Message is not modified'))
+            self.assertEqual(await gateway.send_approval({'kind':'settle','id':'a'*64,'chat_id':'123','text':'Done'}),{'state':'done','edited':False})
+            self.assertEqual(len(tries),1,'a refusal is not tried again')
+            self.assertEqual(len(sent),2,'an edit never sends')
 
 
 

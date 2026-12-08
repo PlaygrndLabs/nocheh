@@ -547,8 +547,9 @@ const sendReasons: Record<string, string> = {
   reminder_skipped: 'Reminders set in the members’ app could not reach the member',
 };
 /** Why a send didn't go through, in short plain words; an unknown code shows as it is. A recovered leave says
- * Nocheh left, since the stage may have learned that from Telegram rather than from a retry, and a recovered reaction
- * says a later one replaced it (ADR-0344). */
+ * Nocheh left, since the stage may have learned that from Telegram rather than from a retry, a recovered reaction
+ * says a later one replaced it (ADR-0344), and a recovered card or notice edit says a later edit went through, its own
+ * retry or a later one (ADR-0347). */
 export function sendReason(row: {
   state: string;
   kind?: string;
@@ -570,7 +571,9 @@ export function sendReason(row: {
       ? '; Nocheh left'
       : row.kind === 'reaction'
         ? '; a later reaction replaced it'
-        : '; sent on a retry')
+        : row.kind === 'card_update' || row.kind === 'notice_update'
+          ? '; a later edit went through'
+          : '; sent on a retry')
   );
 }
 

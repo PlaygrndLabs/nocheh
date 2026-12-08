@@ -76,13 +76,16 @@ const sameSend=(reference:string)=>`regexp_replace(regexp_replace(${reference},'
  *  leave as left, at any time: Nocheh's own update often says it left before the try's answer would have, so no later
  *  try goes. A leave that could not go, was superseded or is still waiting recovers nothing. A reaction is recovered once
  *  a later reaction of the same bot to the same message went, at any time: the app keeps only the newest, so the one
- *  before would no longer show either way (ADR-0344). */
+ *  before would no longer show either way (ADR-0344). An edit is recovered the same way once a later edit of the same
+ *  message by the same method went or changed nothing, since the message then shows that later edit (ADR-0347). */
 const recovered=(s:string)=>`(${s}.state IN ('failed','uncertain') AND (${s}.reference IS NOT NULL AND (EXISTS (SELECT 1 FROM chat_sends r
   WHERE (r.state='sent' OR r.error_code='already_left') AND r.at>=${s}.at AND r.at<${s}.at+interval '${RETRY_MINUTES} minutes' AND r.id<>${s}.id
   AND r.channel=${s}.channel AND r.chat IS NOT DISTINCT FROM ${s}.chat AND r.method=${s}.method AND ${sameSend('r.reference')}=${sameSend(`${s}.reference`)})
   OR ${s}.kind='leave' AND EXISTS (SELECT 1 FROM chat_state_events e WHERE e.event_id=substring(${s}.reference from '^leave:([a-f0-9]{64}):[a-f0-9]{32}$')
   AND e.action='leave' AND e.outcome='left'))
-  OR ${s}.kind='reaction' AND ${s}.message_id IS NOT NULL AND EXISTS (SELECT 1 FROM chat_sends r WHERE r.kind='reaction' AND r.state='sent'
+  OR ${s}.message_id IS NOT NULL AND (${s}.kind='reaction' OR ${s}.method LIKE 'editMessage%') AND EXISTS (SELECT 1 FROM chat_sends r
+  WHERE (${s}.kind='reaction' AND r.kind='reaction' AND r.state='sent'
+    OR ${s}.kind<>'reaction' AND r.method=${s}.method AND (r.state='sent' OR r.error_code='message_not_modified'))
   AND r.at>=${s}.at AND (r.at>${s}.at OR r.id>${s}.id) AND r.channel=${s}.channel AND r.account IS NOT DISTINCT FROM ${s}.account
   AND r.chat IS NOT DISTINCT FROM ${s}.chat AND r.message_id=${s}.message_id)))`;
 const codes=(list:readonly string[])=>list.map(code=>`'${code}'`).join(',');

@@ -68,7 +68,7 @@ class LostEdit(Wire):
 
 
 class LinkPreviewTests(unittest.IsolatedAsyncioTestCase):
-    async def test_a_notice_edit_lost_in_transit_reaches_telegram_on_the_next_try(self):
+    async def test_a_notice_edit_lost_in_transit_reaches_telegram_on_its_second_try(self):
         with tempfile.TemporaryDirectory() as folder:
             root, wire = Path(folder), LostEdit()
             gateway = TelegramService(Policy.of(True, '123', []), '123456:synthetic', root / 'spool', root / 'state')
@@ -80,11 +80,16 @@ class LinkPreviewTests(unittest.IsolatedAsyncioTestCase):
             notice = {'id': 'c' * 64, 'chat_id': '123', 'text': 'A problem.'}
             self.assertEqual(await gateway.send_notice(notice), {'state': 'done'})
             edit = {**notice, 'text': '• A problem.\n✅ Fixed at 12:04 UTC', 'edit': True}
-            self.assertEqual(await gateway.send_notice(edit), {'state': 'not_started', 'error_code': 'telegram_edit_failed'})
-            self.assertEqual(await gateway.send_notice(edit), {'state': 'done', 'edited': True},
-                             'the same edit is sent again, not answered from the journal as uncertain')
+            # The edit is tried once more after a short pause (ADR-0347), under its own journal entry: the first one's would
+            # answer it as uncertain.
+            with patch('services.telegram.gateway.EDIT_RETRY_WAIT', 0):
+                self.assertEqual(await gateway.send_notice(edit), {'state': 'done', 'edited': True})
             self.assertEqual([name for name, _ in wire.calls], ['sendMessage', 'editMessageText'])
             await capture.sends.settle()
+            records = sorted((json.loads(path.read_bytes()) for path in (root / 'capture' / 'sends').glob('*.json')), key=lambda record: record['at'])
+            edits = [(record['state'], record['error_code'], record['reference']) for record in records if record['method'] == 'editMessageText']
+            self.assertEqual([edit[:2] for edit in edits], [('uncertain', 'timed_out'), ('sent', None)])
+            self.assertEqual(edits[1][2], edits[0][2] + ':retry:1', 'the second try names the same send, so it recovers the first')
 
     def test_every_send_edit_and_adapter_in_the_services_turns_previews_off(self):
         self.assertEqual(unprotected('bot.send_message(1, "x")\nbot.edit_message_text("x", chat_id=1, message_id=2)\n'

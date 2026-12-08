@@ -258,5 +258,31 @@ test('send records drain once from the spool, list newest first with chat names,
       .map(row=>[row.message_id,row.detail,row.error_code,row.problem,row.recovered]),
       [['36','👀','timed_out',true,false],['35','👀','timed_out',true,false],['33','👀','server_error',true,false],
         ['32','👍','rejected',true,false],['32','👀','timed_out',true,false],['31','👀','timed_out',false,true]]);
+
+    // An edit is recovered once a later edit of the same message by the same method went or changed nothing, however long
+    // after: the message shows that later edit (ADR-0347). One whose later edit failed too, one followed only by an edit of
+    // another message or from another bot, and one after an edit that went stay problems.
+    await stores.control.query('DELETE FROM chat_sends');
+    const edit=(at:number,message:string,fields:Partial<ChatSend>={})=>record({at:ago(at),kind:'notice_update',method:'editMessageText',
+      reference:'notice-edit:notice-'+'c'.repeat(64)+':'+randomUUID().replace(/-/g,''),chat:'123',message_id:message,...fields});
+    const editing=[
+      edit(30,'51',unanswered),edit(29,'51'),
+      edit(28,'52',unanswered),edit(27,'52',{state:'failed',status:400,error_code:'message_not_modified'}),
+      edit(26,'53',{kind:'card_update',reference:'approval-settle:'+'d'.repeat(64),state:'failed',status:502,error_code:'server_error'}),
+      edit(5,'53',{kind:'card_update',reference:'approval-settle:'+'d'.repeat(64)}),
+      edit(20,'54',unanswered),edit(19,'54',{state:'failed',status:400,error_code:'rejected'}),
+      edit(18,'55',unanswered),edit(17,'56'),
+      edit(16,'57'),edit(15,'57',unanswered),
+      edit(14,'58',unanswered),edit(13,'58',{account:'5151',key:'send:telegram:5151:'+randomUUID().replace(/-/g,'')}),
+      edit(12,'59',unanswered),edit(11,'59',{method:'editMessageReplyMarkup'}),
+    ];
+    for(const value of editing)await write(value);
+    assert.deepEqual(await sends.drain(root),{recorded:editing.length,rejected:0});
+    const edited=await sends.summary(new Date(now));
+    assert.deepEqual([edited.problems,edited.problem_kinds],[6,{notice_update:6}]);
+    assert.deepEqual((await sends.list(owner,{})).records.filter(row=>row.state!=='sent'&&row.error_code!=='message_not_modified')
+      .map(row=>[row.message_id,row.error_code,row.problem,row.recovered]),
+      [['59','timed_out',true,false],['58','timed_out',true,false],['57','timed_out',true,false],['55','timed_out',true,false],
+        ['54','rejected',true,false],['54','timed_out',true,false],['53','server_error',false,true],['52','timed_out',false,true],['51','timed_out',false,true]]);
   } finally {await stores.close();await rm(root,{recursive:true,force:true});}
 });
