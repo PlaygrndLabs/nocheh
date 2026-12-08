@@ -14,6 +14,8 @@ import type {RuntimeCall} from '../runtime.js';
 import {groupReplies,type GroupReplies} from '../telegram-addressing.js';
 import type {Agent} from '../agent/agent.js';
 import type {MemoryEngine} from '../memory/engine.js';
+import {namedParticipants} from '../memory/named-participants.js';
+import {modelSourceWords} from '../source-labels.js';
 import type {StorePools} from './connections.js';
 import {ArchiveRepository} from './archive.js';
 import {OperationRepository} from './operations.js';
@@ -36,7 +38,7 @@ import {MemoryProvenanceRepository} from './memory-provenance.js';
 import {PreparedContextRepository} from './prepared-context.js';
 import {HttpError} from '../http.js';
 import {RuntimeTurnRepository} from './turns.js';
-import {NativeMemoryRepository} from './native-memory.js';
+import {assistantPeer,NativeMemoryRepository} from './native-memory.js';
 import {OwnerOriginals} from './owner-originals.js';
 import {MemoryDashboard} from './memory-dashboard.js';
 import {NativeReviewRepository} from './native-review.js';
@@ -61,7 +63,7 @@ import {ScheduledRunRepository} from './scheduled-runs.js';
 import {ScheduleRepository,scheduleKey} from './schedules.js';
 import {ActionBecause} from './action-because.js';
 import {RuntimeProfileRepository} from './runtime-profiles.js';
-import {EntityRepository} from './entities.js';
+import {EntityRepository,memoryPeopleNames} from './entities.js';
 import {MemoryAccessRepository} from './memory-access.js';
 import {MemoryMapRepository} from './memory-map.js';
 import {SourceRetirementRepository} from './source-retirement.js';
@@ -152,7 +154,10 @@ export function storageServices(stores:StorePools,options:{dataDir:string;detect
   const sourcePortability=new SourcePortabilityRepository(capture,attachments),derivativePortability=new DerivativePortabilityRepository(stores,archive);
   const browserDelivery=new BrowserDeliveryRepository(options.dataDir,options.serviceToken??'');
   // Someone known only from an imported export is named by Telegram's own name for them (ADR-0351).
-  const memory=new NativeMemoryRepository(contexts,derived,prepared,provenance,options.memoryEngine,detect,noteSources,tags,
+  // What memory reads back names people, never by their participant ids (ADR-0354).
+  const namedEngine=namedParticipants(options.memoryEngine,ids=>memoryPeopleNames(stores,options.policy().owner_id??null,ids,
+    {owner:modelSourceWords.by.owner,unnamed:modelSourceWords.origins.person}),{id:assistantPeer,name:'Nocheh'});
+  const memory=new NativeMemoryRepository(contexts,derived,prepared,provenance,namedEngine,detect,noteSources,tags,
     new ImportedNames(stores,options.runtime,contexts.entities));
   // The owner's dashboard names original messages in the owner's words, a retired one only as retired (ADR-0261 step 4).
   const originals=new OwnerOriginals(stores.control,noteSources,retirements),memoryDashboard=new MemoryDashboard(stores,memory,originals,options.policy);

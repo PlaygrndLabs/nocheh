@@ -38,7 +38,8 @@ Nocheh is in development mode and not yet released. Everything below is built an
   old lines, typed words, tool results, notes and recalled memory still keep the names they were written with. Honcho 3.6.2 reads
   Nocheh's records by fixed reading instructions, and mentioned people keep no unread copies
   ([ADR-0275](docs/adr/0275-honcho-3-6-2-and-reading-instructions.md)); each message is learned once and names its sender,
-  and learned notes stay out of Honcho ([ADR-0348](docs/adr/0348-each-message-is-learned-once-and-names-its-sender.md)). Memory thinking is priced as it
+  and learned notes stay out of Honcho ([ADR-0348](docs/adr/0348-each-message-is-learned-once-and-names-its-sender.md)); what memory reads back
+  names people, not participant ids ([ADR-0354](docs/adr/0354-memory-reads-name-people-not-participant-ids.md)). Memory thinking is priced as it
   runs and has an optional monthly dollar limit, off by default, in place of the request count
   ([ADR-0279](docs/adr/0279-memory-thinking-has-a-dollar-limit.md)).
 - Assistant: a "what matters now" list and a morning brief through Hermes notes and its
@@ -121,9 +122,10 @@ Checks and follow-ups:
   measure the pause again on the owner's install after a few hides. Still slowing it: the memory review's full re-check
   during the pause, and a long chat's old copy waiting behind its new copy before Honcho removes it.
 - Each message learned once ([ADR-0348](docs/adr/0348-each-message-is-learned-once-and-names-its-sender.md)): on an
-  install that learned before it, only "Replace long-term memory" removes the earlier duplicate, `person_…` and
-  `evidence_…` facts ("Re-learn chats" writes the same earlier records again); then
-  check that new facts name people by name and that one group message gives one set of facts. Imported people are
+  install that learned before it, only "Replace long-term memory" removes the earlier duplicate and `evidence_…` facts
+  ("Re-learn chats" writes the same earlier records again); then check that one group message gives one set of facts.
+  Honcho still stores `person_…` in fact text; Memory › Facts and the agent's memory should read names instead
+  ([ADR-0354](docs/adr/0354-memory-reads-name-people-not-participant-ids.md)): check once on the owner's install, read only. Imported people are
   named by Telegram ([ADR-0351](docs/adr/0351-imported-people-are-named-by-telegram.md)): on the first big import, check
   that People lists them by name and that Telegram's flood control did not stall learning for long.
 - Live step line with Stop in private chats ([ADR-0343](docs/adr/0343-a-private-chat-shows-the-agents-step-with-a-stop-button.md)):
