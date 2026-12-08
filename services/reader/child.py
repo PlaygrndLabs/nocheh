@@ -6,7 +6,8 @@ gives back is text, or a picture or recording it encoded itself:
 
 - document: the text, read by Hermes's own document reader (services/hermes/document_text.py read()).
 - image: the picture decoded and encoded again as a PNG of at most MAX_SIDE pixels a side, turned the way its EXIF says.
-- audio: the recording's length and its sound encoded again as mono Ogg Opus, without its metadata or any picture.
+- audio: the recording's length and its sound encoded again as mono Ogg Opus, without its metadata, any picture or
+  video; a video with no sound at all is `silent`.
 """
 import io
 import json
@@ -65,12 +66,22 @@ def audio(data, hint):
         source, made = Path(work, 'in' + kind), Path(work, 'out.ogg')
         source.write_bytes(data)
         try:
-            found = subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', str(source)],
-                                   capture_output=True, text=True, timeout=PROBE_SECONDS, check=False, stdin=subprocess.DEVNULL).stdout.strip()
-            seconds = float(found)
-            seconds = seconds if math.isfinite(seconds) and seconds >= 0 else None
+            probed = subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration:stream=codec_type', '-of', 'json', str(source)],
+                                    capture_output=True, text=True, timeout=PROBE_SECONDS, check=False, stdin=subprocess.DEVNULL)
+            found = json.loads(probed.stdout) if probed.returncode == 0 else {}
         except (OSError, ValueError, subprocess.TimeoutExpired):
+            found = {}
+        found = found if isinstance(found, dict) else {}
+        try:
+            seconds = float((found.get('format') or {}).get('duration'))
+            seconds = seconds if math.isfinite(seconds) and seconds >= 0 else None
+        except (AttributeError, TypeError, ValueError):
             seconds = None
+        streams = found.get('streams')
+        # A file ffprobe read whole, with streams but none of sound (a video without audio), has nothing to transcribe.
+        if isinstance(streams, list) and streams and not any(isinstance(stream, dict) and stream.get('codec_type') == 'audio'
+                                                            for stream in streams):
+            return {'state': 'silent', 'seconds': seconds}, b''
         try:
             ended = subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-i', str(source), '-vn', '-sn', '-dn', '-map_metadata', '-1',
                                     '-ac', '1', '-ar', '16000', '-c:a', 'libopus', '-b:a', '32k', '-f', 'ogg', str(made)],

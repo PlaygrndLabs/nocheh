@@ -7,7 +7,7 @@ import {observation,type Observation} from '../workflows/pipeline.js';
 import {enterFamily,leaveFamily,releaseOperation,type ExecutionAuthority} from '../workflows/store.js';
 import {AttachmentRepository} from './attachments.js';
 import {GuardRepository} from './guards.js';
-import {RECORDINGS,ReprocessingRepository,VOICE_ARCHIVED,type DerivationEngine} from './reprocessing.js';
+import {ARCHIVED,RECORDINGS,ReprocessingRepository,type DerivationEngine} from './reprocessing.js';
 import {SelectionRepository} from './selections.js';
 import type {SourceReference} from './archive.js';
 
@@ -98,16 +98,16 @@ export class PreparationRepository {
       if(fenced)await leaveFamily(client,'preparation');});}
   }
 
-  /** Voice notes saved while no transcription provider was chosen keep the archived status.
+  /** Voice notes and videos saved while no transcription provider was chosen keep the archived status.
    *  Once one is chosen they are transcribed a few at a time, each once, through the same
    *  reprocessing and secret check as new notes; the transcript then shows instead of the status. */
   async transcribeArchived(configured:()=>Promise<boolean>,limit=5):Promise<number> {
     const archived=(await this.stores.derived.query(`SELECT DISTINCT s.artifact_id FROM derivative_selections s
       JOIN derivative_selection_revisions r ON r.selection_id=s.id AND r.revision=s.active_revision
       JOIN derived_artifacts d ON d.id=r.derived_id
-      WHERE s.kind='extraction_status' AND s.artifact_id IS NOT NULL AND d.content=$1
+      WHERE s.kind='extraction_status' AND s.artifact_id IS NOT NULL AND d.content=ANY($1::bytea[])
         AND NOT EXISTS(SELECT 1 FROM derivative_selections t WHERE t.artifact_id=s.artifact_id AND t.kind='transcript' AND t.active_revision IS NOT NULL)
-      ORDER BY s.artifact_id LIMIT 500`,[Buffer.from(VOICE_ARCHIVED)])).rows.map(row=>row.artifact_id as string);
+      ORDER BY s.artifact_id LIMIT 500`,[ARCHIVED.map(text=>Buffer.from(text))])).rows.map(row=>row.artifact_id as string);
     if(!archived.length||!await configured())return 0;
     const engine=this.transcription,operation=(artifact:string)=>'voice:'+artifact+':'+digest(engine.name+':'+engine.version);
     const jobs=new Map((await this.stores.control.query('SELECT id,state,derived_id FROM reprocess_jobs WHERE id=ANY($1::text[])',

@@ -42,6 +42,16 @@ def recording(seconds):
         return path.read_bytes()
 
 
+def video(seconds, sound=True, container='mp4'):
+    """A made-up video: coloured frames, with a tone or without any sound track."""
+    with tempfile.TemporaryDirectory() as work:
+        path = Path(work, 'clip.' + container)
+        sound_input = ['-f', 'lavfi', '-i', f'sine=frequency=300:duration={seconds}'] if sound else []
+        subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-f', 'lavfi', '-i', f'color=c=blue:s=64x64:d={seconds}', *sound_input,
+                        '-metadata', 'title=Made-up title', '-shortest', str(path)], check=True)
+        return path.read_bytes()
+
+
 class Running:
     """A reader on a socket of its own, for one test."""
     def __init__(self, uids=UIDS):
@@ -95,6 +105,29 @@ class ReaderTests(unittest.TestCase):
                                     file.name], capture_output=True, text=True, check=True)
         stream = json.loads(probe.stdout)['streams'][0]
         self.assertEqual((stream['codec_name'], stream['channels']), ('opus', 1))
+
+    def test_a_video_is_made_again_as_its_sound_only(self):
+        with Running():
+            for container, hint in (('mp4', {'name': 'video_files/clip.mp4', 'mime_type': 'video/mp4', 'kind': 'video_file'}),
+                                    ('mov', {'name': 'clip.mov', 'mime_type': 'video/quicktime', 'kind': 'video'}),
+                                    ('webm', {'name': '', 'mime_type': '', 'kind': 'video'})):
+                head, made = reader_client.read('audio', video(2, container=container), hint)
+                self.assertEqual(head['state'], 'done', container)
+                self.assertAlmostEqual(head['seconds'], 2, delta=0.2)
+                with tempfile.NamedTemporaryFile(suffix='.ogg') as file:
+                    file.write(made)
+                    file.flush()
+                    probe = subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'stream=codec_type,codec_name', '-of', 'json',
+                                            file.name], capture_output=True, text=True, check=True)
+                self.assertEqual(json.loads(probe.stdout)['streams'], [{'codec_name': 'opus', 'codec_type': 'audio'}],
+                                 'no picture reaches the transcriber')
+                self.assertNotIn(b'Made-up title', made)
+
+    def test_a_video_without_sound_is_silent(self):
+        with Running():
+            head, made = reader_client.read('audio', video(2, sound=False), {'name': 'clip.mp4', 'kind': 'video'})
+        self.assertEqual((head['state'], made), ('silent', b''))
+        self.assertAlmostEqual(head['seconds'], 2, delta=0.2)
 
     def test_recording_without_a_known_format(self):
         with Running():

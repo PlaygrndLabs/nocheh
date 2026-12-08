@@ -28,8 +28,10 @@ const SIGHTS:Record<string,string>={
   unreadable:'This image could not be read; its original file is kept.',
   too_large:'This image is too large to read; its original file is kept.',
   failed:'This image could not be read; its original file is kept.'};
-// Moving pictures and stickers keep their original only.
-const UNREAD=['video','sticker','animation','video_file'];
+/** Videos whose speech is transcribed (ADR-0350): Telegram's and WhatsApp's own kind and a Telegram Desktop export's. */
+export const VIDEOS:readonly string[]=['video','video_file'];
+// Stickers and animations keep their original only; a video is never read as a document, only its speech is transcribed.
+const UNREAD=['sticker','animation',...VIDEOS];
 /** Files are read by the runtime's own readers (Hermes): documents (Word, Excel, PowerPoint, old
  * Office, OpenDocument, RTF, EPUB and PDF) by its document reader, and photos and images by its
  * vision tool with the Images model of Settings › Models. Plain UTF-8 text is read here. */
@@ -55,10 +57,14 @@ export function documentExtraction(runtime:RuntimeCall):DerivationEngine {
   }};
 }
 
-/** Recordings to transcribe: Telegram's own kinds and the media types of a Telegram Desktop export. */
-export const RECORDINGS:readonly string[]=['voice','audio','video_note','voice_message','audio_file','video_message'];
+/** Recordings to transcribe: Telegram's own kinds and the media types of a Telegram Desktop export, videos included. */
+export const RECORDINGS:readonly string[]=['voice','audio','video_note','voice_message','audio_file','video_message',...VIDEOS];
 /** Voice notes saved before transcription was set up keep their original bytes and this status. */
 export const VOICE_ARCHIVED='Voice note archived; transcription is not available.';
+/** A video saved before transcription was set up keeps its original file and this status. */
+export const VIDEO_ARCHIVED='Video archived; its speech is not transcribed until a voice provider is set up.';
+/** The statuses a recording keeps only until a voice provider has a key; it is transcribed then. */
+export const ARCHIVED:readonly string[]=[VOICE_ARCHIVED,VIDEO_ARCHIVED];
 export function archivedVoice():DerivationEngine {
   return {name:'nocheh-voice-archive',version:'1',outputKind:'transcript',async run(_bytes,_file,configuration){
     if(Object.keys(configuration).length)throw new HttpError(400,'unsupported_transcription_configuration');
@@ -72,10 +78,16 @@ const HEARINGS:Record<string,string>={
   unsupported:'This recording cannot be transcribed in its format; its original audio is kept.',
   too_large:'This recording is too large to transcribe; its original audio is kept.',
   failed:'This recording could not be transcribed; its original audio is kept.'};
+const SCREENINGS:Record<string,string>={
+  not_configured:VIDEO_ARCHIVED,
+  silent:'This video has no speech to transcribe; its original file is kept.',
+  unsupported:'This video\'s sound cannot be transcribed; its original file is kept.',
+  too_large:'This video is too large or too long to transcribe; its original file is kept.',
+  failed:'This video\'s speech could not be transcribed; its original file is kept.'};
 // A provider that is busy or unreachable is tried again by the preparation workflow.
 const RETRY=new Set(['rate_limited','provider_error','timed_out']);
-/** Voice notes, audio files and round videos are transcribed by the runtime's own transcriber
- * (Hermes) with the provider chosen in Settings › Models. Without one, a note keeps the archived
+/** Voice notes, audio files, round videos and the speech in videos are transcribed by the runtime's own
+ * transcriber (Hermes) with the provider chosen in Settings › Models. Without one, a note keeps the archived
  * status, so its reply never waits, and is transcribed once a provider is chosen. Every recording is
  * transcribed whole, whoever sent it (ADR-0264). */
 export function voiceTranscription(runtime:RuntimeCall):DerivationEngine {
@@ -88,7 +100,8 @@ export function voiceTranscription(runtime:RuntimeCall):DerivationEngine {
       mime_type:text('mime_type'),kind:file.kind,...(typeof duration==='number'&&duration>=0?{duration}:{})},840000);
     if(result.state==='done'&&typeof result.text==='string'&&result.text)return result.text;
     if(result.state==='failed'&&RETRY.has(String(result.reason)))throw new HttpError(503,'transcription_unavailable');
-    return {kind:'extraction_status',text:HEARINGS[String(result.state)]??HEARINGS.failed!};
+    const statuses=VIDEOS.includes(file.kind)?SCREENINGS:HEARINGS;
+    return {kind:'extraction_status',text:statuses[String(result.state)]??statuses.failed!};
   }};
 }
 

@@ -8,7 +8,7 @@ import {GuardRepository,type GuardBinding} from './guards.js';
 import {LearnedMemoryRepository,type PreparedDependency} from './learned.js';
 import {ProjectRepository} from './projects.js';
 import {SelectionRepository,selectionId} from './selections.js';
-import {RECORDINGS} from './reprocessing.js';
+import {ARCHIVED,RECORDINGS} from './reprocessing.js';
 import {EntityRepository,type EntityContext,type KnownPeople,type WaitingCards} from './entities.js';
 import {cutHeld,embeddedMessages,heldBy,heldKey,heldWithin,type Held} from '../source-facts.js';
 
@@ -62,6 +62,17 @@ export class LearningContextRepository {
   constructor(readonly access:SourceAccessRepository,readonly guards:GuardRepository,readonly learned:LearnedMemoryRepository,
     readonly selections:SelectionRepository,readonly projects:ProjectRepository,readonly entities:EntityRepository){}
 
+  /** Whether a message's recordings without a transcript may still get one: a recording not read yet, or one archived
+   *  until a voice provider has a key. One whose reading says why it has none (no speech, no sound, too large) is learned
+   *  without it (ADR-0350). */
+  private async awaitsTranscript(event:string,artifacts:string[]):Promise<boolean> {
+    const settled=(await this.access.stores.derived.query(`SELECT s.artifact_id,d.content FROM derivative_selections s
+      JOIN derivative_selection_revisions r ON r.selection_id=s.id AND r.revision=s.active_revision
+      JOIN derived_artifacts d ON d.id=r.derived_id
+      WHERE s.event_id=$1 AND s.kind='extraction_status' AND s.artifact_id=ANY($2::text[])`,[event,artifacts])).rows;
+    return artifacts.some(id=>!settled.some(row=>row.artifact_id===id&&!ARCHIVED.includes((row.content as Buffer).toString())));
+  }
+
   async prepare(source:SourceReference,binding:GuardBinding,options:LearningContextOptions={}):Promise<PreparedLearningContext> {
     const space=await this.access.space(source);
     if(!space)throw new HttpError(409,'learning_context_pending');
@@ -98,7 +109,8 @@ export class LearningContextRepository {
         AND kind IN ('transcript','extracted_text') AND active_revision IS NOT NULL ORDER BY id LIMIT 31`,[reference.id])).rows;
       if(selected.length>30)throw new HttpError(409,'learning_derivative_limit');
       const media=(await this.access.stores.archive.query('SELECT id FROM artifacts WHERE event_id=$1 AND kind=ANY($2::text[])',[reference.id,RECORDINGS])).rows;
-      if(media.some(m=>!selected.some(s=>s.artifact_id===m.id&&s.kind==='transcript')))throw new HttpError(409,'derivative_selection_pending');
+      const unheard=media.map(m=>m.id as string).filter(id=>!selected.some(s=>s.artifact_id===id&&s.kind==='transcript'));
+      if(unheard.length&&await this.awaitsTranscript(reference.id,unheard))throw new HttpError(409,'derivative_selection_pending');
       for(const selection of selected) {
         const current=await this.selections.current(reference.id,selection.artifact_id,selection.kind,binding);
         dependencies.push({source_id:'derived_artifacts:'+current.id,revision:current.guard_revision,value_hash:digest(canonical(current.value)),

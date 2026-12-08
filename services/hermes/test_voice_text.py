@@ -54,6 +54,9 @@ class VoiceTextTests(unittest.TestCase):
         self.assertEqual(self.read({'success': True, 'transcript': 'x'}, mime_type='audio/mpeg; codecs=mp3')[1][0][0], 'voice.mp3')
         self.assertEqual(self.read({'success': True, 'transcript': 'x'}, kind='voice')[1][0][0], 'voice.ogg')
         self.assertEqual(self.read({'success': True, 'transcript': 'x'}, kind='video_note')[1][0][0], 'voice.mp4')
+        self.assertEqual(voice_text.suffix({'name': 'video_files/clip.mov', 'mime_type': 'video/quicktime', 'kind': 'video_file'}), '.mp4',
+                         'a video in any container is read, its bytes telling the container apart')
+        self.assertEqual(voice_text.suffix({'name': '', 'mime_type': 'video/webm', 'kind': 'video'}), '.webm')
         self.assertEqual(self.read({'success': True, 'transcript': 'x'}, name='a.bin', kind='audio'), ({'state': 'unsupported'}, []))
 
     def test_failures_say_whether_a_retry_can_help(self):
@@ -187,6 +190,38 @@ class VoiceTextTests(unittest.TestCase):
             with patch.dict('os.environ', ROUTE), patch.object(voice_text.subprocess, 'run') as run:
                 self.assertEqual(voice_text.transcribe(body), {'state': state}, answer)
                 run.assert_not_called()
+
+    def test_a_video_s_speech_is_transcribed_unless_it_has_no_sound_or_is_over_an_hour(self):
+        body = {'bytes_base64': base64.b64encode(b'synthetic video').decode(), 'name': 'video_files/clip.mp4', 'mime_type': 'video/mp4',
+                'kind': 'video_file', 'duration': 30}
+        seen = []
+
+        def run(command, **options):
+            seen.append((options['input'], json.loads(command[-1])))
+            return subprocess.CompletedProcess(command, 0, b'{"state": "done", "text": "Synthetic talk", "seconds": 95.0}', b'')
+        self.reader.side_effect = None
+        self.reader.return_value = ({'state': 'done', 'format': 'ogg', 'seconds': 95.0}, b'OggS sound only')
+        with patch.dict('os.environ', ROUTE), patch.object(voice_text.subprocess, 'run', side_effect=run), \
+                patch.object(voice_text.usage, 'record') as record, patch.object(voice_text.usage, 'reader_done'):
+            self.assertEqual(voice_text.transcribe(body), {'state': 'done', 'text': 'Synthetic talk'})
+        self.reader.assert_called_once_with('audio', b'synthetic video', {'name': 'video_files/clip.mp4', 'mime_type': 'video/mp4', 'kind': 'video_file'})
+        self.assertEqual(seen, [(b'OggS sound only', {'name': 'voice.ogg', 'mime_type': 'audio/ogg', 'kind': 'video_file', 'duration': 95.0})],
+                         'only the sound the reader made reaches the transcriber')
+        self.assertEqual(record.call_args.args[:2], ('transcription', {'calls': 1, 'audio_seconds': 95.0, 'cost_usd': 95 / 60 * 0.0045}),
+                         'a video counts in usage like a voice note, by its minutes')
+        for answer, kind, state in ((({'state': 'silent', 'seconds': 40.0}, b''), 'video', 'silent'),
+                                    (({'state': 'done', 'format': 'ogg', 'seconds': 3601.0}, b'OggS long'), 'video', 'too_large'),
+                                    (({'state': 'done', 'format': 'ogg', 'seconds': 3601.0}, b'OggS long'), 'video_file', 'too_large')):
+            self.reader.return_value = answer
+            with patch.dict('os.environ', ROUTE), patch.object(voice_text.subprocess, 'run') as child, patch.object(voice_text.usage, 'record') as record:
+                self.assertEqual(voice_text.transcribe({**body, 'kind': kind}), {'state': state}, answer)
+                child.assert_not_called()
+                record.assert_not_called()
+        # The hour is a limit for videos only; a long voice note or audio file is transcribed as before.
+        self.reader.return_value = ({'state': 'done', 'format': 'ogg', 'seconds': 3601.0}, b'OggS long')
+        with patch.dict('os.environ', ROUTE), patch.object(voice_text.subprocess, 'run', side_effect=run), \
+                patch.object(voice_text.usage, 'record'), patch.object(voice_text.usage, 'reader_done'):
+            self.assertEqual(voice_text.transcribe({**body, 'kind': 'audio_file'}), {'state': 'done', 'text': 'Synthetic talk'})
 
 
 if __name__ == '__main__':

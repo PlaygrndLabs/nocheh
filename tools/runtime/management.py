@@ -270,12 +270,13 @@ def dispatch(body):
         directory = state / 'admin/jobs' / job
         if operation == 'import.inspect':
             preview = inspect(directory)
-            # A rough cost of the secret check, voice notes, images and learning, so the owner can decide before Start;
-            # the import works without it.
+            # A rough cost of the secret check, voice notes and videos, images and learning, so the owner can decide before
+            # Start; the import works without it.
             try:
                 from tools.operations.archive.learning_estimate import estimate
                 preview.update(estimate(state, preview['messages'], preview['characters'],
                                         voice_notes=preview['voice_notes'], voice_seconds=preview['voice_seconds'],
+                                        videos=preview['videos'], video_seconds=preview['video_seconds'],
                                         images=preview['image_files']))
             except Exception:
                 preview.update(learning=None, secret_check=None, voice=None, images=None)

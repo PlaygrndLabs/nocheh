@@ -295,8 +295,16 @@ export type ImportJob = {
     last_at?: string | null;
     /** A rough cost of the secret check, which always runs at import; null when it couldn't be worked out. */
     secret_check?: {cost_usd: number | null; calls: number} | null;
-    /** Voice notes in the export: transcribed at import when a voice provider has a key. */
-    voice?: {configured: boolean; notes: number; minutes: number; cost_usd: number | null; model?: string} | null;
+    /** Voice notes and videos in the export: their speech is transcribed at import when a voice provider has a key. */
+    voice?: {
+      configured: boolean;
+      notes: number;
+      minutes: number;
+      videos?: number;
+      video_minutes?: number;
+      cost_usd: number | null;
+      model?: string;
+    } | null;
     /** Photos and images in the export: each is read once, with the Images model. */
     images?: {count: number; model: string; cost_usd: number | null} | null;
     /** A rough cost to learn these messages; null when it couldn't be worked out. */
@@ -352,15 +360,24 @@ export function secretCheckCostLabel(check: NonNullable<ImportJob['preview']>['s
   if (!check || check.cost_usd === null) return 'No cost estimate for the secret check right now.';
   return `Estimated secret check cost: about ${dollars(check.cost_usd)}.`;
 }
-/** The voice notes line: what transcribing them costs, or that they are archived only. */
+/** “1 voice note (1 minute)” or “4 videos (12.5 minutes)”. */
+const counted = (count: number, name: string, minutes: number) =>
+  `${count.toLocaleString()} ${name}${count === 1 ? '' : 's'} (${minutes.toLocaleString()} minute${minutes === 1 ? '' : 's'})`;
+/** The voice notes and videos line: what transcribing their speech costs, or that they are archived only. */
 export function voiceCostLabel(voice: NonNullable<ImportJob['preview']>['voice']): string {
-  if (!voice || !voice.notes) return '';
-  const notes = `${voice.notes.toLocaleString()} voice notes (${voice.minutes.toLocaleString()} minutes)`;
+  if (!voice || !(voice.notes || voice.videos)) return '';
+  const notes = [
+    voice.notes ? counted(voice.notes, 'voice note', voice.minutes) : '',
+    voice.videos ? counted(voice.videos, 'video', voice.video_minutes ?? 0) : '',
+  ]
+    .filter(Boolean)
+    .join(' and ');
+  const verb = (voice.notes || 0) + (voice.videos || 0) === 1 ? 'is' : 'are';
   if (!voice.configured)
-    return `${notes} are archived without text, because Voice notes in Settings › Models has no key.`;
+    return `${notes} ${verb} archived without text, because Voice notes in Settings › Models has no key.`;
   return voice.cost_usd === null
-    ? `${notes} are transcribed.`
-    : `${notes} are transcribed, about ${dollars(voice.cost_usd)}.`;
+    ? `${notes} ${verb} transcribed.`
+    : `${notes} ${verb} transcribed, about ${dollars(voice.cost_usd)}.`;
 }
 /** The images line: how many are read and what that costs. */
 export function imagesCostLabel(images: NonNullable<ImportJob['preview']>['images']): string {

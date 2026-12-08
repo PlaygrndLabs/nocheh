@@ -14,8 +14,9 @@ MAX_FILES = 10000
 MAX_EXPORT = 128 * 1024 * 1024
 # The original export is kept as parts under the per-file limit.
 EXPORT_PART = 32 * 1024 * 1024
-# Export media types Nocheh transcribes: voice messages, audio files and round videos.
+# Export media types Nocheh transcribes: voice messages, audio files and round videos, and the speech in videos.
 RECORDINGS = {'voice_message', 'audio_file', 'video_message'}
+VIDEOS = {'video_file'}
 # Export media types kept as originals only; other images are read.
 UNREAD = {'sticker', 'animation', 'video_file'}
 
@@ -86,12 +87,15 @@ def inspect(directory, mapping=None):
     if not isinstance(chats, list) or not chats: raise ValueError('empty_export')
     summaries = []
     # Validate every record/path before committing anything to the archive.
-    count = missing = supplied = characters = voices = seconds = images = 0
+    count = missing = supplied = characters = voices = seconds = videos = video_seconds = images = 0
     for record, uploads in desktop_records(document, file.parent, scope_map=mapping):
         count += 1; supplied += len(uploads); characters += len(record['event']['text'] or '')
+        length = record['event']['payload']['message'].get('duration_seconds')
+        length = length if type(length) is int and 0 <= length < 10**6 else 0
         if any(a['kind'] in RECORDINGS and a['state'] == 'pending' for a in record['artifacts']):
-            length = record['event']['payload']['message'].get('duration_seconds')
-            voices += 1; seconds += length if type(length) is int and 0 <= length < 10**6 else 0
+            voices += 1; seconds += length
+        elif any(a['kind'] in VIDEOS and a['state'] == 'pending' for a in record['artifacts']):
+            videos += 1; video_seconds += length
         images += sum(a['state'] == 'pending' and a['kind'] not in UNREAD and (a['kind'] == 'photo' or
                       str(a['metadata'].get('mime_type') or '').lower().startswith('image/')) for a in record['artifacts'])
         missing += sum(a['state'] == 'failed' for a in record['artifacts'])
@@ -106,7 +110,8 @@ def inspect(directory, mapping=None):
     starts = [chat['first_at'] for chat in summaries if chat['first_at']]
     ends = [chat['last_at'] for chat in summaries if chat['last_at']]
     return {'file': str(file.relative_to(directory)), 'sha256': digest(file.read_bytes()),
-            'chats': summaries, 'messages': count, 'characters': characters, 'voice_notes': voices, 'voice_seconds': seconds, 'image_files': images,
+            'chats': summaries, 'messages': count, 'characters': characters, 'voice_notes': voices, 'voice_seconds': seconds,
+            'videos': videos, 'video_seconds': video_seconds, 'image_files': images,
             'missing_files': missing, 'supplied_files': supplied,
             'first_at': min(starts, default=None), 'last_at': max(ends, default=None)}
 

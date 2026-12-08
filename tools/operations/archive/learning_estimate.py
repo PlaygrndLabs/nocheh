@@ -11,8 +11,8 @@ notes are written and no learning question is asked about each old message. Pric
 from Hermes's price table for the models in Settings › Models. It is an estimate: real
 cost depends on the messages and the models.
 
-Voice notes are transcribed at import when Settings › Models has a voice provider with a key,
-priced per minute of audio from the export's own durations. Each photo or image is read once
+Voice notes, and the speech in videos, are transcribed at import when Settings › Models has a voice
+provider with a key, priced per minute of audio from the export's own durations. Each photo or image is read once
 with the Images model, priced at typical tokens for one image and its text.
 """
 import math
@@ -46,19 +46,19 @@ def recent(state, now=None, rows=honcho_rows):
     return rows(state, (today - timedelta(days=29)).strftime('%Y-%m-%d')) or []
 
 
-def voice(values, notes, seconds):
-    """What transcribing an import's voice notes costs, or that they are archived only."""
+def voice(values, notes, seconds, videos=0, video_seconds=0):
+    """What transcribing an import's voice notes and videos costs, or that they are archived only."""
     from tools.operations.provider.transcription_config import MODELS
     route = provider_routes.transcription_route(values)
-    minutes = round(seconds / 60, 1)
+    counts = {'notes': notes, 'minutes': round(seconds / 60, 1), 'videos': videos, 'video_minutes': round(video_seconds / 60, 1)}
     if not route.key:
-        return {'configured': False, 'notes': notes, 'minutes': minutes, 'cost_usd': None}
-    return {'configured': True, 'notes': notes, 'minutes': minutes, 'model': route.model,
-            'cost_usd': round(math.ceil(seconds / 60) * MODELS[route.model], 2)}
+        return {'configured': False, **counts, 'cost_usd': None}
+    return {'configured': True, **counts, 'model': route.model,
+            'cost_usd': round(math.ceil((seconds + video_seconds) / 60) * MODELS[route.model], 2)}
 
 
-def estimate(state, messages, characters, call=None, now=None, voice_notes=0, voice_seconds=0, images=0):
-    if any(type(value) is not int or value < 0 for value in (messages, characters, voice_notes, voice_seconds, images)):
+def estimate(state, messages, characters, call=None, now=None, voice_notes=0, voice_seconds=0, images=0, videos=0, video_seconds=0):
+    if any(type(value) is not int or value < 0 for value in (messages, characters, voice_notes, voice_seconds, images, videos, video_seconds)):
         raise ValueError('invalid_learning_estimate')
     from tools.operations.installation.configuration import load
     values = load(state); known = provider_routes.providers(values)
@@ -102,6 +102,6 @@ def estimate(state, messages, characters, call=None, now=None, voice_notes=0, vo
     secret = known_cost(costs[0])
     return {'learning': {'cost_usd': total, 'messages': messages, 'parts': parts},
             'secret_check': {'cost_usd': None if secret is None else round(secret, 2), 'calls': check_calls},
-            'voice': voice(values, voice_notes, voice_seconds),
+            'voice': voice(values, voice_notes, voice_seconds, videos, video_seconds),
             'images': {'count': images, 'model': pictures['model'],
                        'cost_usd': None if known_cost(costs[3]) is None else round(known_cost(costs[3]), 2)}}

@@ -145,8 +145,8 @@ export function ImportView() {
             />
           </div>
           <p className="text-xs text-muted">
-            Pick the folder or a ZIP to include photos and voice notes; a JSON file alone brings text only. Limits: 128
-            MB for the messages file (result.json), 50 MB per other file, 512 MB in total.
+            Pick the folder or a ZIP to include photos, voice notes and videos; a JSON file alone brings text only.
+            Limits: 128 MB for the messages file (result.json), 50 MB per other file, 512 MB in total.
           </p>
           {upload && !upload.error && <Progress value={upload.done} max={upload.total} label={upload.stage} />}
           {upload?.error && (
@@ -522,7 +522,7 @@ function ImportReview({job}: {job: ImportJob}) {
           <span className="text-xs text-muted">
             Old messages are archived only; no replies are sent.
             {job.preview && ' ' + secretCheckCostLabel(job.preview.secret_check)}
-            {job.preview?.voice?.notes ? ' ' + voiceCostLabel(job.preview.voice) : ''}
+            {job.preview?.voice?.notes || job.preview?.voice?.videos ? ' ' + voiceCostLabel(job.preview.voice) : ''}
             {job.preview?.images?.count ? ' ' + imagesCostLabel(job.preview.images) : ''}
           </span>
         </div>
