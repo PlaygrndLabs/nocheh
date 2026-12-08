@@ -49,8 +49,9 @@ learned note ──► evidence_…, own session  learned     learned note ─�
 ## Consequences
 
 - A group message in a project costs one write and one learning pass instead of two or more.
-- Duplicates, `person_…` names and `evidence_…` facts learned before stay until the owner re-learns or starts long-term
-  memory fresh; a re-learn also resets participants stuck as subjects.
+- Duplicates, `person_…` names and `evidence_…` facts learned before stay until the owner replaces long-term memory
+  ("Replace long-term memory"), which also resets participants stuck as subjects. "Re-learn chats" does not: it writes
+  the same earlier records again.
 - A person known only from a desktop import, with no People name, has no `sender_name`. Setting People names before an
   import avoids that.
 - Honcho no longer holds the owner's corrections of learned notes: an earlier fact Honcho learned from the message stays

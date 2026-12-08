@@ -121,7 +121,8 @@ Checks and follow-ups:
   measure the pause again on the owner's install after a few hides. Still slowing it: the memory review's full re-check
   during the pause, and a long chat's old copy waiting behind its new copy before Honcho removes it.
 - Each message learned once ([ADR-0348](docs/adr/0348-each-message-is-learned-once-and-names-its-sender.md)): on an
-  install that learned before it, a re-learn removes the earlier duplicate, `person_…` and `evidence_…` facts; then
+  install that learned before it, only "Replace long-term memory" removes the earlier duplicate, `person_…` and
+  `evidence_…` facts ("Re-learn chats" writes the same earlier records again); then
   check that new facts name people by name and that one group message gives one set of facts. Imported people are
   named by Telegram ([ADR-0351](docs/adr/0351-imported-people-are-named-by-telegram.md)): on the first big import, check
   that People lists them by name and that Telegram's flood control did not stall learning for long.
