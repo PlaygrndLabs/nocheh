@@ -237,7 +237,9 @@ export function problemText(error: unknown): string {
     job_not_cancellable: 'This import isn’t running any more.',
     preview_closed: 'This upload was already checked. Start a new import instead.',
     upload_closed: 'This upload is closed. Start a new import instead.',
-    upload_size_limit: 'A file is too big. Limits: 256 MB for a ZIP, 50 MB per file, 512 MB in total.',
+    upload_size_limit: 'The export is too big. Limits: 128 MB for result.json, 4 GB for a ZIP or in total.',
+    not_enough_disk_space:
+      'Not enough free disk space on the Nocheh computer for this import. Free some space, such as Docker’s old build files, and try again.',
     duplicate_upload: 'The same file was chosen twice.',
     unsafe_upload_path: 'A file name isn’t allowed. Re-export from Telegram and try again.',
     select_one_telegram_export: 'Choose exactly one Telegram export (one result.json).',
@@ -270,6 +272,46 @@ export function operationId(): string {
     .join('-');
 }
 
+const MB = 1024 * 1024;
+/** Import limits (ADR-0352); the server checks them again, and its free disk space. */
+export const IMPORT_LIMITS = {file: 50 * MB, messages: 128 * MB, total: 4 * 1024 * MB};
+
+/**
+ * Which of the chosen files to upload. A file over the per-file limit stays out, so one long video doesn't stop the
+ * import; its message is still imported. The messages file and a ZIP can't be left out, so one too big stops the upload.
+ */
+export function planUpload(files: {name: string; size: number}[]): {
+  upload: number[];
+  leftOut: {name: string; size: number}[];
+  bytes: number;
+  problem: string | null;
+} {
+  const upload: number[] = [],
+    leftOut: {name: string; size: number}[] = [];
+  let bytes = 0,
+    problem: string | null = null;
+  files.forEach((file, index) => {
+    const lower = file.name.toLowerCase();
+    const limit = lower.endsWith('.zip')
+      ? IMPORT_LIMITS.total
+      : lower.endsWith('.json')
+        ? IMPORT_LIMITS.messages
+        : IMPORT_LIMITS.file;
+    if (file.size <= limit) {
+      upload.push(index);
+      bytes += file.size;
+    } else if (limit === IMPORT_LIMITS.file) leftOut.push({name: file.name, size: file.size});
+    else problem ??= lower.endsWith('.zip') ? 'The ZIP is bigger than 4 GB.' : `${file.name} is bigger than 128 MB.`;
+  });
+  if (!problem && bytes > IMPORT_LIMITS.total) problem = 'The export is bigger than 4 GB in all, not counting files over 50 MB.';
+  return {upload, leftOut, bytes, problem};
+}
+
+/** A size in MB or GB, for import notes. */
+export function sizeLabel(bytes: number): string {
+  return bytes >= 1024 * MB ? `${(bytes / (1024 * MB)).toFixed(1)} GB` : `${Math.round(bytes / MB)} MB`;
+}
+
 export type ImportJob = {
   id: string;
   kind: string;
@@ -282,6 +324,10 @@ export type ImportJob = {
     messages: number;
     supplied_files: number;
     missing_files: number;
+    /** Files over the per-file limit, left out of the import; their messages are kept (ADR-0352). */
+    too_large_files?: number;
+    /** The largest of them, by their path in the export. */
+    too_large?: {name: string; size: number}[];
     chats: {
       id: string;
       name: string;
@@ -295,8 +341,16 @@ export type ImportJob = {
     last_at?: string | null;
     /** A rough cost of the secret check, which always runs at import; null when it couldn't be worked out. */
     secret_check?: {cost_usd: number | null; calls: number} | null;
-    /** Voice notes in the export: transcribed at import when a voice provider has a key. */
-    voice?: {configured: boolean; notes: number; minutes: number; cost_usd: number | null; model?: string} | null;
+    /** Voice notes and videos in the export: their speech is transcribed at import when a voice provider has a key. */
+    voice?: {
+      configured: boolean;
+      notes: number;
+      minutes: number;
+      videos?: number;
+      video_minutes?: number;
+      cost_usd: number | null;
+      model?: string;
+    } | null;
     /** Photos and images in the export: each is read once, with the Images model. */
     images?: {count: number; model: string; cost_usd: number | null} | null;
     /** A rough cost to learn these messages; null when it couldn't be worked out. */
@@ -352,15 +406,24 @@ export function secretCheckCostLabel(check: NonNullable<ImportJob['preview']>['s
   if (!check || check.cost_usd === null) return 'No cost estimate for the secret check right now.';
   return `Estimated secret check cost: about ${dollars(check.cost_usd)}.`;
 }
-/** The voice notes line: what transcribing them costs, or that they are archived only. */
+/** “1 voice note (1 minute)” or “4 videos (12.5 minutes)”. */
+const counted = (count: number, name: string, minutes: number) =>
+  `${count.toLocaleString()} ${name}${count === 1 ? '' : 's'} (${minutes.toLocaleString()} minute${minutes === 1 ? '' : 's'})`;
+/** The voice notes and videos line: what transcribing their speech costs, or that they are archived only. */
 export function voiceCostLabel(voice: NonNullable<ImportJob['preview']>['voice']): string {
-  if (!voice || !voice.notes) return '';
-  const notes = `${voice.notes.toLocaleString()} voice notes (${voice.minutes.toLocaleString()} minutes)`;
+  if (!voice || !(voice.notes || voice.videos)) return '';
+  const notes = [
+    voice.notes ? counted(voice.notes, 'voice note', voice.minutes) : '',
+    voice.videos ? counted(voice.videos, 'video', voice.video_minutes ?? 0) : '',
+  ]
+    .filter(Boolean)
+    .join(' and ');
+  const verb = (voice.notes || 0) + (voice.videos || 0) === 1 ? 'is' : 'are';
   if (!voice.configured)
-    return `${notes} are archived without text, because Voice notes in Settings › Models has no key.`;
+    return `${notes} ${verb} archived without text, because Voice notes in Settings › Models has no key.`;
   return voice.cost_usd === null
-    ? `${notes} are transcribed.`
-    : `${notes} are transcribed, about ${dollars(voice.cost_usd)}.`;
+    ? `${notes} ${verb} transcribed.`
+    : `${notes} ${verb} transcribed, about ${dollars(voice.cost_usd)}.`;
 }
 /** The images line: how many are read and what that costs. */
 export function imagesCostLabel(images: NonNullable<ImportJob['preview']>['images']): string {

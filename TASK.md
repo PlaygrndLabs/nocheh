@@ -19,7 +19,9 @@ Nocheh is in development mode and not yet released. Everything below is built an
   sent while the agent works waits and gets its own reply ([ADR-0321](docs/adr/0321-a-message-waits-for-the-running-turn.md)); each chat is its own queue, a member's private chat too ([ADR-0327](docs/adr/0327-each-chat-is-its-own-queue.md)); a group and its topics share one Hermes profile and queue, each topic with its own session ([ADR-0330](docs/adr/0330-one-hermes-profile-per-group.md)). A message Telegram says is gone when Nocheh
   replies, reacts or edits is hidden with Nocheh's reply, with Undo ([ADR-0319](docs/adr/0319-hide-a-message-telegram-says-is-gone.md)).
   Hiding a message in Messages hides Nocheh's direct replies to it too unless the owner unticks them, and Undo brings
-  them back ([ADR-0329](docs/adr/0329-hiding-a-message-hides-its-direct-replies.md)).
+  them back ([ADR-0329](docs/adr/0329-hiding-a-message-hides-its-direct-replies.md)). Voice notes, round videos and the
+  speech in normal videos (up to an hour) are transcribed, live and imported
+  ([ADR-0350](docs/adr/0350-the-speech-in-a-video-is-transcribed.md)).
 - Members: owner-added members use their joined groups and their own private chat; in a group
   Nocheh answers from that group only; the mini app is English only (members steps 1 to 5,
   [ADR-0242](docs/adr/0242-private-chats-stay-out-of-group-sharing.md) to [ADR-0265](docs/adr/0265-member-mini-app.md)).
@@ -126,6 +128,9 @@ Checks and follow-ups:
 - Live step line with Stop in private chats ([ADR-0343](docs/adr/0343-a-private-chat-shows-the-agents-step-with-a-stop-button.md)):
   one live check on the owner's install: a reply that searches shows its step line, the answer replaces it, and Stop on
   another one ends it with no answer. The fake Telegram covers the draft's shape only.
+- The speech in a video ([ADR-0350](docs/adr/0350-the-speech-in-a-video-is-transcribed.md)): one check on the
+  development install with a real transcription key: a short talking video gets its transcript before the reply, and
+  a video with no sound gets the "no speech" status at no cost.
 - Development startup order: a full tester run of `project_groups_stay_apart` alone.
 - A message waits for the running turn ([ADR-0321](docs/adr/0321-a-message-waits-for-the-running-turn.md)): the tester
   covers it (`message_waits_for_running_turn`); left is one live check, two messages in a row while the agent works.

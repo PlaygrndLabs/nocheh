@@ -58,7 +58,7 @@ class ImportJobTests(unittest.TestCase):
             texts=[r['event']['text'] for r in api.records.values()]
             self.assertIn('Original  متن\r\n  ',texts)
 
-    def test_preview_counts_voice_notes_their_minutes_and_images(self):
+    def test_preview_counts_voice_notes_videos_their_minutes_and_images(self):
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder); upload=root/'upload'; (upload/'voice_messages').mkdir(parents=True)
             (upload/'voice_messages/audio_1.ogg').write_bytes(b'OggS synthetic')
@@ -69,13 +69,18 @@ class ImportJobTests(unittest.TestCase):
                  'media_type':'voice_message','duration_seconds':40},
                 {'id':3,'type':'message','date':'2026-10-09T09:02:00','text':'Synthetic text','photo':'photos/a.jpg'},
                 {'id':4,'type':'message','date':'2026-10-09T09:03:00','text':'','file':'stickers/s.webp','media_type':'sticker','mime_type':'image/webp'},
-                {'id':5,'type':'message','date':'2026-10-09T09:04:00','text':'','file':'files/scan.png','mime_type':'image/png'}]}
-            for name in ('photos/a.jpg','stickers/s.webp','files/scan.png'):
+                {'id':5,'type':'message','date':'2026-10-09T09:04:00','text':'','file':'files/scan.png','mime_type':'image/png'},
+                {'id':6,'type':'message','date':'2026-10-09T09:05:00','text':'Synthetic talk','file':'video_files/clip.mp4',
+                 'media_type':'video_file','mime_type':'video/mp4','duration_seconds':130,'thumbnail':'video_files/clip.mp4_thumb.jpg'},
+                {'id':7,'type':'message','date':'2026-10-09T09:06:00','text':'','file':'(File not included. Change data exporting settings to download.)',
+                 'media_type':'video_file','mime_type':'video/mp4','duration_seconds':600}]}
+            for name in ('photos/a.jpg','stickers/s.webp','files/scan.png','video_files/clip.mp4'):
                 (upload/name).parent.mkdir(parents=True,exist_ok=True); (upload/name).write_bytes(b'synthetic image')
             (upload/'result.json').write_text(json.dumps(document))
             preview=inspect(root)
             self.assertEqual((preview['voice_notes'],preview['voice_seconds']),(1,75),'a voice note without its file is not transcribed')
-            self.assertEqual(preview['image_files'],2,'a photo and an image file are read; a sticker is not')
+            self.assertEqual(preview['image_files'],2,'a photo and an image file are read; a sticker and a video are not')
+            self.assertEqual((preview['videos'],preview['video_seconds']),(1,130),'a video’s speech is transcribed when its file is included')
 
     def test_zip_paths_symlinks_and_duplicate_members_are_rejected(self):
         for name,symlink in [('../escape.json',False),('/absolute.json',False),('symlink',True)]:
@@ -132,6 +137,68 @@ class ImportJobTests(unittest.TestCase):
             # The second batch sends only its own message's files.
             self.assertFalse([path for path in api.files if path not in sent])
             self.assertTrue(all(api.files[path] is sent[path] for path in sent))
+
+    def oversized(self):
+        """Files over the per-file limit, at 64 bytes here: one in the folder, one left out of the upload."""
+        from tools.operations.archive import archive
+        return mock.patch.multiple(archive, MAX_FILE=64), mock.patch.multiple(import_job, MAX_FILE=64, EXPORT_PART=64)
+
+    def big_export(self, upload):
+        document = {'id': 42, 'type': 'private_group', 'name': 'Fixture', 'messages': [
+            {'id': 1, 'type': 'message', 'date': '2026-10-09T09:00:00', 'text': 'Small', 'file': 'files/small.bin'},
+            {'id': 2, 'type': 'message', 'date': '2026-10-09T09:01:00', 'text': 'Long video', 'file': 'video_files/long.mp4',
+             'media_type': 'video_file'},
+            {'id': 3, 'type': 'message', 'date': '2026-10-09T09:02:00', 'text': 'Left out', 'file': 'video_files/huge.mp4',
+             'media_type': 'video_file'},
+            {'id': 4, 'type': 'message', 'date': '2026-10-09T09:03:00', 'text': 'Not exported',
+             'file': '(File exceeds maximum size. Change data exporting settings to download.)'}]}
+        return {'Export/result.json': json.dumps(document).encode(), 'Export/files/small.bin': b'small',
+                'Export/video_files/long.mp4': b'v' * 100}
+
+    def test_a_file_over_the_limit_is_left_out_and_its_message_imported(self):
+        first, second = self.oversized()
+        with tempfile.TemporaryDirectory() as folder, first, second, contextlib.redirect_stdout(io.StringIO()):
+            root = Path(folder); upload = root / 'upload'
+            for name, data in self.big_export(upload).items():
+                (upload / name).parent.mkdir(parents=True, exist_ok=True); (upload / name).write_bytes(data)
+            # The dashboard did not upload huge.mp4 and said so.
+            (root / 'job.json').write_text(json.dumps({'left_out': [{'name': 'Export/video_files/huge.mp4', 'size': 900}]}))
+            preview = inspect(root)
+            self.assertEqual((preview['messages'], preview['supplied_files'], preview['missing_files'], preview['too_large_files']), (4, 1, 1, 2))
+            self.assertEqual(preview['too_large'], [{'name': 'video_files/huge.mp4', 'size': 900}, {'name': 'video_files/long.mp4', 'size': 100}])
+            (root / 'job.json').write_text(json.dumps({'preview': preview}))
+            api = FakeArchive(); result = run(root, {}, api=api)
+            self.assertEqual(result['completed'], 4)
+            states = {r['event']['source_id']: [a['state'] for a in r['artifacts']] for r in api.records.values() if r['event']['kind'] != 'import_manifest'}
+            self.assertEqual(states, {'1': ['pending'], '2': ['failed'], '3': ['failed'], '4': ['failed']})
+            parts = -(-(root / preview['file']).stat().st_size // 64)
+            self.assertEqual(len(api.files), parts + 1, 'the export in parts and the small file, never the big ones')
+
+    def test_a_zip_member_over_the_limit_is_not_unpacked(self):
+        first, second = self.oversized()
+        with tempfile.TemporaryDirectory() as folder, first, second:
+            root = Path(folder); (root / 'upload').mkdir()
+            with zipfile.ZipFile(root / 'upload/export.zip', 'w') as archive:
+                for name, data in self.big_export(root).items(): archive.writestr(name, data)
+            preview = inspect(root)
+            self.assertFalse((root / 'unpacked/Export/video_files/long.mp4').exists())
+            self.assertTrue((root / 'unpacked/Export/files/small.bin').exists())
+            self.assertEqual((preview['supplied_files'], preview['missing_files'], preview['too_large_files']), (1, 2, 1))
+            self.assertEqual(preview['too_large'], [{'name': 'video_files/long.mp4', 'size': 100}])
+
+    def test_an_import_that_would_leave_the_disk_nearly_full_is_refused(self):
+        from collections import namedtuple
+        usage = namedtuple('usage', 'total used free')
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder); (root / 'upload').mkdir()
+            with zipfile.ZipFile(root / 'upload/export.zip', 'w') as archive:
+                for name, data in self.big_export(root).items(): archive.writestr(name, data)
+            # 100 GiB disk: 10 GiB must stay free.
+            with mock.patch.object(import_job.shutil, 'disk_usage', return_value=usage(100 << 30, 0, (10 << 30) + 100)):
+                with self.assertRaisesRegex(ValueError, 'not_enough_disk_space'): inspect(root)
+            self.assertFalse(any((root / 'unpacked').rglob('*.*')), 'nothing is unpacked')
+            with mock.patch.object(import_job.shutil, 'disk_usage', return_value=usage(100 << 30, 0, 11 << 30)):
+                self.assertEqual(inspect(root)['messages'], 4)
 
     def test_messages_file_limit(self):
         with tempfile.TemporaryDirectory() as folder:

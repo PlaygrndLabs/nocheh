@@ -9,7 +9,9 @@
 import {test, before, after} from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
-import {existsSync, rmSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {basename, join} from 'node:path';
 import {chromium} from 'playwright-core';
 import {accountIdFor, chatIdFor, chatShortId} from '../dist/src/chats.js';
 import {memberIdFor} from '../dist/src/members.js';
@@ -2749,6 +2751,39 @@ test('each group says where Nocheh stands, and only a group Nocheh is in has a s
   assert.equal(await page.getByText('Groups Nocheh is on in').count(), 0);
   assert.deepEqual(problems, []);
   await page.close();
+});
+
+test('a file over 50 MB in a chosen export is left out of the upload and named in the review, so the import goes on', async () => {
+  const {page, problems} = await open('messages?view=import');
+  const folder = mkdtempSync(join(tmpdir(), 'nocheh-import-'));
+  try {
+    // Telegram Desktop's export folder: the messages, a photo and one long video over the per-file limit (ADR-0352).
+    writeFileSync(join(folder, 'result.json'), JSON.stringify({name: 'Synthetic hiking group', messages: []}));
+    writeFileSync(join(folder, 'photo_1.jpg'), Buffer.alloc(2048, 1));
+    writeFileSync(join(folder, 'video_1.mp4'), Buffer.alloc(50 * 1024 * 1024 + 1, 2));
+    await page.locator('input[type=file][webkitdirectory]').setInputFiles(folder);
+    const notice = page.getByText('1 file is over 50 MB and left out');
+    await notice.waitFor();
+    await page.getByText('video_1.mp4 (50 MB)', {exact: false}).waitFor();
+    const job = await page.evaluate(async () => {
+      const headers = {'X-Nocheh-CSRF': window.__NOCHEH_CSRF__ ?? ''};
+      return (await (await fetch('/api/nocheh/jobs', {headers})).json()).find(item => item.left_out);
+    });
+    const name = basename(folder) + '/';
+    assert.deepEqual(job.names.sort(), [name + 'photo_1.jpg', name + 'result.json'], 'the video is never uploaded');
+    assert.deepEqual(job.left_out, [{name: name + 'video_1.mp4', size: 50 * 1024 * 1024 + 1}]);
+    assert.equal(job.planned, job.bytes, 'the server is told the upload\'s size first, for its disk check');
+    // A messages file over its limit stops the upload before anything is sent.
+    writeFileSync(join(folder, 'result.json'), Buffer.alloc(128 * 1024 * 1024 + 1, 32));
+    const before = await page.evaluate(async () => (await (await fetch('/api/nocheh/jobs')).json()).length);
+    await page.locator('input[type=file][accept=".json,.zip"]').setInputFiles(join(folder, 'result.json'));
+    await page.getByText('result.json is bigger than 128 MB.').waitFor();
+    assert.equal(await page.evaluate(async () => (await (await fetch('/api/nocheh/jobs')).json()).length), before);
+    assert.deepEqual(problems, []);
+  } finally {
+    rmSync(folder, {recursive: true, force: true});
+    await page.close();
+  }
 });
 
 test('every group Nocheh is on in can be shared with and refreshed, past the first 100 chats', async () => {

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import pg from 'pg';
 import {digest,type Envelope} from '../src/archive.js';
 import type {Reader} from '../src/access.js';
-import {EntityRepository,nameKey} from '../src/stores/entities.js';
+import {EntityRepository,mentionedUsernames,nameKey} from '../src/stores/entities.js';
 import {initializeStoreDatabases,connectStores} from '../src/stores/connections.js';
 import {fixtureServices} from './fixture-agent.js';
 import {OwnerSupervisionRepository} from '../src/stores/owner-supervision.js';
@@ -29,6 +29,23 @@ test('learning joins a waiting card only by a listed card of the same kind, and 
   assert.deepEqual(seen,[{name:'Atlas project',sameAs:card},{name:'Atlas app',sameAs:undefined},{name:'Atlas web',sameAs:undefined},{name:'Atlas mobile',sameAs:undefined}],
     'only a listed card of the same kind is joined; anything else stays its own card');
   assert.deepEqual(result.rejected,[{section:'entity_suggestions',code:'entity_already_known'}],'a known project under another spelling is not suggested');
+});
+
+test('an @username names a Telegram username, never an email address, and a person it names takes facts by ID',async()=>{
+  assert.deepEqual(mentionedUsernames('@Alex_Sun and @robin_k, ask @alex_sun. mail kim@robin_k.example or x.@robin_k; @abc @9lives @'+'a'.repeat(33)),
+    ['alex_sun','robin_k'],'lower-cased once each; an email, a name after a dot, too short, a leading digit or too long names no one');
+  assert.deepEqual(mentionedUsernames('سلام @robin_k،'),['robin_k'],'Persian punctuation after it still ends it');
+  const source={id:digest('named-source'),kind:'event',store:'archive',revision:'1',input_hash:digest('named-input')} as any,robin=digest('robin-entity'),claims:string[]=[];
+  const entities=Object.create(EntityRepository.prototype) as EntityRepository;
+  (entities as any).knownAccount=async()=>false;
+  (entities as any).suggest=async(_kind:string,name:string)=>({name});
+  (entities as any).publishClaim=async(input:{subject_id:string})=>{claims.push(input.subject_id);return input;};
+  const context:any={source,evidence:[{reference:source,text:'@robin_k please send the deck',space:'synthetic'}],
+    entities:{speaker:null,project:null,mentioned_projects:[],mentioned_people:[],owner:null,participants:[],usernames:[{username:'robin_k',id:robin,name:'Robin'}]}};
+  const result=await entities.publishDiscoveries(context,{entity_suggestions:[{kind:'person',name:'Robin',reason:'synthetic',evidence_ids:[source.id]}],
+    entity_claims:[{subject_id:robin,predicate:'asked',content:'Robin was asked to send the deck.',attribution:'inferred',uncertainty:'supported',evidence_ids:[source.id]}]},'named:claims');
+  assert.deepEqual(claims,[robin],'a fact about the person the @username names is kept under their ID');
+  assert.deepEqual(result.rejected,[{section:'entity_suggestions',code:'entity_already_known'}],'and their name is no new person');
 });
 
 test('repeat names for one project wait on one card, fold and split by hand, and one answer remembers every name',
@@ -173,5 +190,34 @@ test('Nocheh never suggests itself, the owner or an account by its @username as 
         'Nocheh’s own name or username, the owner’s name or username, and anyone’s @username are known accounts');
       assert.deepEqual(result.suggestions.map((item:any)=>item.name),[robin,otherBot,`Sam ${stamp}`],
         'a name another account only shows may be someone else, so it still waits for the owner, as do other bots and new people');
+    } finally {await stores.close();}
+  });
+
+test('learning knows who a known @username is: the owner or anyone who wrote, never a bot, a quiet account or an unknown name',
+  {skip:process.env.NOCHEH_STORES_FIXTURE!=='1',timeout:300000},async()=>{
+    const config={host:process.env.PGHOST!,port:Number(process.env.PGPORT??5432),user:'nocheh',database:'nocheh',password:process.env.PGPASSWORD!};
+    const check=new pg.Pool(config);try{assert.equal((await check.query("SELECT current_setting('cluster_name') AS name")).rows[0].name,'nocheh-stores-fixture');}finally{await check.end();}
+    const passwords={archive:digest('archive-fixture'),derived:digest('derived-fixture'),control:digest('control-fixture')};
+    await initializeStoreDatabases(config,passwords);
+    const stores=connectStores(config,passwords),stamp=String(Date.now()),group='-'+stamp,base=Number(stamp.slice(-9)),bot=String(base+1);
+    const services=fixtureServices(stores,{dataDir:'/tmp',detectorVersion:'fixture',policy:()=>({enabled:true,owner_id:'123',group_ids:[group]}),
+      runtime:async()=>({literals:[]}),memoryEngine:honchoEngine(async()=>{throw Error('names never call Honcho');})});
+    const said=async(id:number,from:Record<string,unknown>,fields:Record<string,unknown>)=>(await services.capture.capture({version:1,key:`named:${stamp}:${id}`,origin:'live',
+      kind:'telegram_update',bot_id:bot,scope:group,source_id:String(id),revision:'1',occurred_at:null,text:typeof fields.text==='string'?fields.text:null,
+      payload:{update_id:base+id,message:{message_id:id,date:1700000000+id,chat:{id:Number(group),type:'supergroup',title:'Synthetic group'},from,...fields}}} as Envelope)).source.reference;
+    try {
+      const owner={id:123,first_name:`Alex ${stamp}`,username:`Alex_${stamp}`},robin={id:base+3,first_name:`Robin ${stamp}`,username:`robin_${stamp}`};
+      await said(1,owner,{new_chat_members:[{id:Number(bot),is_bot:true,first_name:'Helper',username:`helper_${stamp}_bot`},{id:base+4,first_name:'Sam',username:`sam_${stamp}`}]});
+      await said(2,owner,{text:'Morning'});const robinSaid=await said(3,robin,{text:'Hi all'});
+      // Someone who is not a member names the owner and Robin by their @usernames, with other @ words that name no one.
+      const text=`@ALEX_${stamp} and @robin_${stamp}, please check. Also @helper_${stamp}_bot @sam_${stamp} @nobody_${stamp} and kim@robin_${stamp}.example`;
+      const asked=await said(4,{id:base+5,first_name:'Kim'},{text});
+      const speaker=await services.entities.ensureParticipant(asked),robinPerson=await services.entities.ensureParticipant(robinSaid);
+      const people=await services.entities.knownPeople([asked],speaker,text.toLocaleLowerCase());
+      assert.ok(people.owner&&robinPerson);
+      assert.deepEqual([...people.usernames??[]].sort((a,b)=>a.username.localeCompare(b.username)),
+        [{username:`alex_${stamp}`,id:people.owner.id,name:people.owner.name},{username:`robin_${stamp}`,id:robinPerson.id,name:robinPerson.name}],
+        'the owner and Robin by ID; Nocheh\'s bot, an account that never wrote, an unknown name and an email name no one');
+      assert.equal('usernames' in await services.entities.knownPeople([asked],speaker,'no handles here'),false,'a message naming no one asks what it asked before');
     } finally {await stores.close();}
   });

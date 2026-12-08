@@ -12,7 +12,7 @@ import type {SourceRetirementRepository} from './source-retirement.js';
 import type {ReactionStateRepository} from './reaction-state.js';
 import {bindAnswerReads} from './private-answers.js';
 import {chats,isChatApp,isChatMessage} from '../chats.js';
-import {bareCommand,deliveredKinds,sendClassOf,unconsentableSendClasses,unlearnedSendClasses,type NotLearnedReason,type SendClass} from '../send-classes.js';
+import {bareCommand,deliveredKinds,ownMembership,sendClassOf,unconsentableSendClasses,unlearnedSendClasses,type NotLearnedReason,type SendClass} from '../send-classes.js';
 import {memberAskReads,memberChatClosed,memberReads} from './member-reads.js';
 import {sharedProjectGroups,withSharedGroups} from './project-groups.js';
 import {pageDate} from '../conversation-page.js';
@@ -247,14 +247,15 @@ export class SourceAccessRepository {
   /**
    * Why an original is kept but not learned, or null. `nocheh_message` (ADR-0256): Nocheh's own card, card update,
    * refusal, notice or reminder, by the send class the bot kept with it. `bot_command` (ADR-0346): a chat message that is
-   * only a bot command, such as /start, and Nocheh's reply to one, found by the message the reply answers. Either is
+   * only a bot command, such as /start, and Nocheh's reply to one, found by the message the reply answers.
+   * `nocheh_membership` (ADR-0349): the app's note that Nocheh's own account joined or left a group. Each is
    * learned once the owner turned learning on for that message. It is never part of canLearn, so a card stays context for
    * the owner's reply to it and what memory already holds stays valid.
    */
   async notLearned(reference:SourceReference):Promise<NotLearnedReason|null> {
     const source=await this.archive.verify(reference),delivered=deliveredKinds.has(source.kind);
     if(!delivered&&!isChatMessage(source))return null;
-    const payload=await this.payload(reference.id);let reason:NotLearnedReason|null=null;
+    const {payload,bot}=await this.original(reference.id);let reason:NotLearnedReason|null=null;
     if(delivered) {
       const sendClass=sendClassOf(payload?.send_class);
       // Nocheh's answer to the owner's ask about a member is never learned, whatever the owner said (step 4b).
@@ -264,14 +265,18 @@ export class SourceAccessRepository {
       else if(sendClass==='reply'&&typeof payload?.answers==='string'&&bareCommand(await this.payload(payload.answers)))reason='bot_command';
     }
     else if(bareCommand(payload))reason='bot_command';
+    // The app's note that Nocheh itself joined or left a group, told by the account the update came to (ADR-0349).
+    else if(ownMembership(payload,bot))reason='nocheh_membership';
     if(!reason)return null;
     const consent=(await this.stores.control.query('SELECT enabled FROM learning_consent WHERE event_id=$1',[reference.id])).rows[0];
     return consent?.enabled===true?null:reason;
   }
   /** An archived event's payload, or null when there is no such event. */
-  private async payload(id:string):Promise<any> {
-    const row=(await this.stores.archive.query('SELECT payload FROM events WHERE id=$1',[id])).rows[0];
-    return row?JSON.parse((row.payload as Buffer).toString()):null;
+  private async payload(id:string):Promise<any> {return (await this.original(id)).payload;}
+  /** An archived event's payload and the account it came to (events.bot_id); nulls when there is no such event. */
+  private async original(id:string):Promise<{payload:any;bot:string|null}> {
+    const row=(await this.stores.archive.query('SELECT payload,bot_id FROM events WHERE id=$1',[id])).rows[0];
+    return {payload:row?JSON.parse((row.payload as Buffer).toString()):null,bot:typeof row?.bot_id==='string'&&row.bot_id?row.bot_id:null};
   }
   /** The conversations a scoped principal recalls; null for the owner and administration, which read everything.
    * For a bound reader, its read set's home: for an answer the asking group or topic (what its shared and granted

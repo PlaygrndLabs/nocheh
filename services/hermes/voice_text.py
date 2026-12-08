@@ -1,9 +1,10 @@
-"""Text of a voice note or audio file for Nocheh's preparation step, by Hermes's own transcriber.
+"""Text of a voice note, audio file or the speech in a video for Nocheh's preparation step, by Hermes's own transcriber.
 
 Nocheh keeps the original audio and checks this text for secrets; this only transcribes it.
 The recording is decoded by nocheh-reader, away from every key, in a process and login of its
-own (ADR-0285), and made again as mono Ogg Opus without metadata or pictures; only that reaches
-the transcriber, with the length the reader measured.
+own (ADR-0285), and made again as mono Ogg Opus without metadata, pictures or video; only that reaches
+the transcriber, with the length the reader measured. A video with no sound, or one longer than
+VIDEO_SECONDS, is never sent (ADR-0350).
 Hermes's transcriber converts audio a provider rejects, trims silence and splits long
 recordings. The provider and model are chosen in Settings › Models (Voice notes). Each
 recording is transcribed in a child process that holds only that provider's key, bounded in
@@ -36,8 +37,14 @@ KEY = 'NOCHEH_TRANSCRIPTION_KEY'
 FORMATS = {'.mp3', '.mp4', '.mpeg', '.mpga', '.m4a', '.wav', '.webm', '.ogg', '.oga', '.opus', '.aac', '.flac', '.caf'}
 MIME = {'audio/ogg': '.ogg', 'audio/opus': '.opus', 'audio/mpeg': '.mp3', 'audio/mp3': '.mp3', 'audio/mp4': '.m4a',
         'audio/x-m4a': '.m4a', 'audio/m4a': '.m4a', 'audio/aac': '.aac', 'audio/wav': '.wav', 'audio/x-wav': '.wav',
-        'audio/wave': '.wav', 'audio/webm': '.webm', 'audio/flac': '.flac', 'audio/x-flac': '.flac', 'video/mp4': '.mp4'}
-KINDS = {'voice': '.ogg', 'video_note': '.mp4'}
+        'audio/wave': '.wav', 'audio/webm': '.webm', 'audio/flac': '.flac', 'audio/x-flac': '.flac', 'video/mp4': '.mp4',
+        'video/webm': '.webm'}
+# A video's container is told apart by its bytes, so any video without a known name or MIME type is read as MP4.
+KINDS = {'voice': '.ogg', 'video_note': '.mp4', 'video': '.mp4', 'video_file': '.mp4'}
+# Videos whose speech is transcribed, as Nocheh names them (src/stores/reprocessing.ts VIDEOS), and the longest one
+# transcribed: a longer video keeps its original only, so one long recording never runs past the time limit or the bill.
+VIDEOS = {'video', 'video_file'}
+VIDEO_SECONDS = 60 * 60
 # Hermes reports a provider failure as text; its HTTP status says whether a retry can help.
 STATUS = re.compile(r'\AAPI error: Error code: (\d{3})')
 
@@ -71,11 +78,13 @@ def transcribe(body):
     # The recording is decoded away from every key; only the mono Ogg Opus the reader made from it is transcribed.
     made, data = reader_client.read('audio', data, hint)
     if made.get('state') != 'done':
-        return {'state': made['state'] if made.get('state') in ('unsupported', 'too_large') else
+        return {'state': made['state'] if made.get('state') in ('unsupported', 'too_large', 'silent') else
                 'too_large' if made.get('reason') == 'timed_out' else 'unsupported'}
     seconds = made.get('seconds')
     hint = {'name': 'voice.ogg', 'mime_type': 'audio/ogg', 'kind': hint['kind'],
             'duration': seconds if type(seconds) in (int, float) and 0 <= seconds < 10**6 else stated}
+    if hint['kind'] in VIDEOS and hint['duration'] is not None and hint['duration'] > VIDEO_SECONDS:
+        return {'state': 'too_large'}
 
     def bounded():
         import resource

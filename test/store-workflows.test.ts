@@ -421,3 +421,46 @@ test('a bare command such as /start, and Nocheh\'s reply to it, are kept but nev
     assert.equal(await services.access.notLearned(await said(82,'/help@a_bot')),'bot_command','a command naming the bot is still bare');
   }finally {await stores.control.query('UPDATE memory_engine_connection SET attached=false,verified=false WHERE singleton');await stores.close();await rm(root,{recursive:true,force:true});}
 });
+
+test('Telegram\'s note that Nocheh itself joined or left a group is kept but never learned',
+ {skip:process.env.NOCHEH_STORES_FIXTURE!=='1',timeout:120000},async()=>{
+  const config:pg.PoolConfig={host:process.env.PGHOST!,user:'nocheh',database:'nocheh',password:process.env.PGPASSWORD!};
+  const check=new pg.Client(config);await check.connect();try{assert.equal((await check.query("SELECT current_setting('cluster_name') AS name")).rows[0].name,'nocheh-stores-fixture');}finally{await check.end();}
+  const passwords={archive:digest('archive-fixture'),derived:digest('derived-fixture'),control:digest('control-fixture')};await initializeStoreDatabases(config,passwords);
+  const stores=connectStores(config,passwords),root=await mkdtemp(join(tmpdir(),'nocheh-own-join-')),key='own-join:'+Date.now(),owner='123',group='-'+Date.now();
+  const bot=String(7000000+Date.now()%1000),nocheh={id:Number(bot),is_bot:true,first_name:'Helper',username:'helper_fixture_bot'},robin={id:456,first_name:'Robin'};
+  const services=fixtureServices(stores,{dataDir:root,detectorVersion:'fixture',serviceToken:digest(key),policy:()=>({enabled:true,owner_id:owner,group_ids:[group]}),
+    runtime:async operation=>{if(operation==='guard.detect')return {literals:[]};throw Error('unexpected runtime operation');},
+    memoryEngine:honchoEngine(async()=>{throw Error('no memory provider');})});
+  const operations=storageWorkflowOperations(services,async()=>{throw Error('no source files in this fixture');});let run=0;
+  const advance=async(family:WorkflowFamily,job:string)=>{
+    const generation=job.startsWith('source:')?(await services.guards.state()).epoch:1,db=await stores.control.connect();let id:string;
+    try{await db.query('BEGIN');id=await requestWorkflow(db,family,job,generation);await db.query('COMMIT');}catch(error){await db.query('ROLLBACK');throw error;}finally{db.release();}
+    const result=await advanceWorkflow(stores.control,id,1,family,'fixture-'+(++run),operations[family]!);safeMetadata(result);return result;
+  };
+  // A group message as Nocheh's own bot received it: the archive keeps the bot's account as the event's bot_id.
+  const note=async(id:number,fields:Record<string,unknown>)=>(await services.capture.capture({version:1,key:key+':'+id,origin:'live',kind:'telegram_update',bot_id:bot,scope:group,
+    source_id:String(id),revision:'1',occurred_at:null,text:null,payload:{update_id:id,message:{message_id:id,date:1700000000+id,chat:{id:Number(group),type:'supergroup',title:'Synthetic group'},
+    from:{id:Number(owner),first_name:'Alex'},...fields}}} as Envelope)).source.reference;
+  try {
+    await services.guards.reconcile();await services.guards.setMode('on');
+    const added=await note(10,{new_chat_members:[nocheh]}),withRobin=await note(11,{new_chat_members:[robin,nocheh]}),made=await note(12,{group_chat_created:true});
+    for(const source of [added,withRobin,made]) {
+      assert.equal(await services.access.notLearned(source),'nocheh_membership');
+      const review=await advance('memory_review','source:'+source.id);
+      assert.deepEqual([review.state,review.waiting_reason],['skipped','nocheh_membership']);
+    }
+    await stores.control.query('UPDATE memory_engine_connection SET attached=true,verified=true,attached_at=now() WHERE singleton');
+    const honcho=await advance('honcho','source:'+added.id);
+    assert.deepEqual([honcho.state,honcho.waiting_reason],['skipped','nocheh_membership']);
+    assert.equal((await stores.control.query("SELECT count(*)::int AS n FROM memory_ingestion_receipts WHERE source_reference->>'id'=$1",[added.id])).rows[0].n,0,'nothing is written to long-term memory');
+    // Someone else joining or leaving, another bot added and an ordinary message are learned as before.
+    for(const [id,fields] of [[20,{new_chat_members:[robin]}],[21,{left_chat_member:robin}],[22,{new_chat_members:[{id:9000009,is_bot:true,first_name:'Other'}]}],[23,{text:'Welcome, Robin'}]] as const)
+      assert.equal(await services.access.notLearned(await note(id,fields)),null,JSON.stringify(fields));
+    const left=await note(30,{left_chat_member:nocheh});
+    assert.equal(await services.access.notLearned(left),'nocheh_membership','Nocheh removed');
+    // The owner's yes on one note still makes it learnable, as for a card.
+    await stores.control.query("INSERT INTO learning_consent(event_id,enabled,reason,revision) VALUES($1,true,'owner',1)",[left.id]);
+    assert.equal(await services.access.notLearned(left),null);
+  }finally {await stores.control.query('UPDATE memory_engine_connection SET attached=false,verified=false WHERE singleton');await stores.close();await rm(root,{recursive:true,force:true});}
+});

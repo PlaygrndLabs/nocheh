@@ -18,6 +18,7 @@ import {honchoEngine} from '../src/memory/honcho.js';
 import {memoryWallName} from '../src/stores/memory-walls.js';
 import {installChatsForTest} from '../src/chats.js';
 import {legacyDirectory} from './fixture-groups.js';
+import {VOICE_ARCHIVED} from '../src/stores/reprocessing.js';
 
 /** The chats the recall and search cases below name, as the seeder makes their rows (ADR-0252). */
 const recallChats=()=>legacyDirectory(['-100','-100/topic/3','-200'],{owner:'123',served:['-100','-200']});
@@ -872,7 +873,7 @@ test('forwards and files the owner sent are kept apart from the owner\'s own wor
     const source=(await services.capture.capture(captureEvidence(delivered).originals[0]!)).source.reference;await services.guards.prepare(source,'fixture',services.detect);return source;
   };
   // Stands in for the file download and preparation: the file is kept, then its text read or its sound transcribed, and selected.
-  const read=async(source:SourceReference,kind:'extracted_text'|'transcript',text:string)=>{
+  const read=async(source:SourceReference,kind:'extracted_text'|'transcript'|'extraction_status',text:string)=>{
     const artifact=String((await stores.archive.query('SELECT id FROM artifacts WHERE event_id=$1',[source.id])).rows[0].id),bytes=Buffer.from('file '+source.id);
     await stores.archive.query('UPDATE artifacts SET file_hash=$2,byte_size=$3 WHERE id=$1',[artifact,digest(bytes),bytes.length]);
     const output=await services.derived.record({operation_id:key+':'+kind+':'+source.id,source,file:{store:'archive',kind:'file',id:artifact,event:source,input_hash:digest(bytes),
@@ -973,6 +974,24 @@ test('forwards and files the owner sent are kept apart from the owner\'s own wor
     const ownerWrites=(await Promise.all([typed,ownForward,voice,forward,document,bare,quote,about].map(written))).flat().filter(row=>row.writer===ownerPeer);
     for(const mark of ['FORWARDMARK','FILEMARK','BAREMARK','QUOTEMARK'])
       assert.deepEqual(ownerWrites.filter(row=>row.content.includes(mark)).map(row=>[row.record,row.session,row.content]),[],'no owner write holds '+mark);
+    // A video's speech is someone else's words, like an audio file's (ADR-0350). A video with no speech is learned from its
+    // caption alone; one not read yet, or a voice note archived until a voice provider has a key, still waits.
+    const video=(id:string,caption:string)=>({caption,video:{file_id:key+':'+id,file_unique_id:id,duration:20,mime_type:'video/mp4'}});
+    const clip=await say('123',123,video('clip','CLIPCAPTION the demo'));await read(clip,'transcript','VIDEOMARK welcome to the demo');
+    const mute=await say('123',123,video('mute','MUTECAPTION screen recording'));
+    await read(mute,'extraction_status','This video has no speech to transcribe; its original file is kept.');
+    const unread=await say('123',123,video('unread','UNREADCAPTION'));
+    const archived=await say('123',123,{voice:{file_id:key+':archived',file_unique_id:'a',duration:3}});await read(archived,'extraction_status',VOICE_ARCHIVED);
+    for(const source of [clip,mute])queued.push(...await services.memory.queueSource(source));
+    const clipped=await written(clip);
+    assert.deepEqual(shape(clipped),[[materialPeer,'labelled_material','conversation'],[ownerPeer,'labelled_source','conversation']]);
+    assert.equal(clipped[0]!.value.source,honchoSource({part:'audio'}));
+    assert.ok(clipped[0]!.content.includes('VIDEOMARK')&&!clipped[1]!.content.includes('VIDEOMARK')&&clipped[1]!.content.includes('CLIPCAPTION'),
+      'the video\'s speech is not the owner\'s own words; the caption is');
+    const muted=await written(mute);
+    assert.deepEqual(shape(muted),[[ownerPeer,'labelled_source','conversation']]);assert.ok(muted[0]!.content.includes('MUTECAPTION'));
+    for(const source of [unread,archived])
+      await assert.rejects(services.memory.queueSource(source),{code:'derivative_selection_pending'},'a transcript may still come');
     assert.deepEqual(await services.memory.queueSource(forward),queued.filter(item=>item.receipts.includes(kept!.id)),'queued again, the same writes');
     // A pin carries the message it pinned: the owner's pin of their own forward of someone else's message is kept as that
     // forward is, and a pin of their own message stays theirs. The owner's quote of Nocheh's own learned reply is the

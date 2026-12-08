@@ -1,7 +1,7 @@
 import { createReadStream } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
-import { mkdir, readFile, readdir, rename, open, stat, unlink, chmod } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rename, open, rm, stat, statfs, unlink, chmod } from 'node:fs/promises';
 import { resolve, join, dirname } from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -31,6 +31,8 @@ const WORKSPACE=(process.env.COMPOSE_PROJECT_NAME??'nocheh').replace(/^nocheh-?/
 const PRIMARY = '/api/nocheh';
 type Job = {id: string; kind: string; state: string; created_at: string; completed: number;
   files: number; bytes: number; duplicates: number; preview?: Record<string, unknown>;
+  /** Files of the export the dashboard did not upload, each over the per-file limit (ADR-0352). */
+  left_out?: {name: string; size: number}[];
   mapping?: Record<string, unknown>; review_approved?:boolean; error?: string; result?: unknown;workflow?:'pending'|'inngest';
   /** After the messages are written: how far they are read and checked, and when all were. */
   prepared?: Record<string, unknown> | null; prepared_at?: string | null;
@@ -65,13 +67,58 @@ async function getJob(id: string): Promise<Job> {
         if(job.state==='complete')job.result={completed:job.completed,duplicates:job.duplicates,telegram_replies:0,review_approved:job.review_approved};
       }
     }
+    if(job.kind==='import'&&job.state==='complete')await releaseUpload(id);
     return job;
+}
+/**
+ * Once every message of an import is written, the archive holds the export and each file it took, and no batch runs
+ * again, so the uploaded copy goes. Kept, it would fill the disk and be in every daily backup (ADR-0352).
+ */
+async function releaseUpload(id: string) {
+  for (const name of ['upload', 'unpacked', 'records.jsonl', 'records.jsonl.partial']) await rm(join(jobPath(id), name), {recursive: true, force: true});
 }
 async function putJob(job: Job) { await atomic(join(jobPath(job.id), 'job.json'), job); }
 async function listJobs(max=200) {
   const result: Job[] = [];
   for (const id of await readdir(JOBS)) { try { result.push(await getJob(id)); } catch { /* partial creation */ } }
   return result.sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, max);
+}
+/** One import holds at most this much in all, a ZIP included (ADR-0352). */
+const IMPORT_TOTAL = 4 * 1024 ** 3;
+/** The largest file an export may bring; a bigger one is left out of the import (ADR-0352). */
+const IMPORT_FILE = 50 * 1024 * 1024;
+/**
+ * Whether writing `needed` bytes leaves the disk above the line the health warning uses (ADR-0345): a tenth of the disk
+ * or 5 GiB, whichever is more. An import that would cross it is refused, so backups and the database keep room (ADR-0352).
+ */
+export function roomFor(disk: {free: number; total: number}, needed: number): boolean {
+  return disk.free - needed >= Math.max(disk.total * 0.1, 5 * 1024 ** 3);
+}
+async function checkRoom(path: string, needed: number) {
+  const disk = await statfs(path);
+  if (!roomFor({free: disk.bavail * disk.bsize, total: disk.blocks * disk.bsize}, needed)) throw new HttpError(507, 'not_enough_disk_space');
+}
+/** A JSON request body that may be left empty. */
+async function optionalJson(req: IncomingMessage, max: number): Promise<Record<string, unknown>> {
+  return req.headers['content-length'] === '0' || req.headers['content-length'] === undefined && !req.headers['transfer-encoding'] ? {} : object(await readJson(req, max));
+}
+/** The import's size the owner chose, checked before anything is uploaded: it and its copy in the archive need room. */
+async function plannedImport(req: IncomingMessage) {
+  const {bytes} = await optionalJson(req, 4096);
+  if (bytes === undefined) return;
+  if (!Number.isSafeInteger(bytes) || Number(bytes) < 0) throw new HttpError(400, 'invalid_import_size');
+  if (Number(bytes) > IMPORT_TOTAL) throw new HttpError(413, 'upload_size_limit');
+  await checkRoom(JOBS, 2 * Number(bytes));
+}
+/** The files the dashboard left out, each over the per-file limit, with their names as uploaded ones have them. */
+function leftOut(value: unknown): {name: string; size: number}[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > 10000) throw new HttpError(400, 'invalid_left_out_files');
+  return value.map(item => {
+    const entry = object(item), name = uploadName(string(entry.name, 1024)), size = entry.size;
+    if (!Number.isSafeInteger(size) || Number(size) <= IMPORT_FILE) throw new HttpError(400, 'invalid_left_out_files');
+    return {name, size: Number(size)};
+  });
 }
 async function newJob(kind: string): Promise<Job> {
   const job: Job = {id: randomUUID(), kind, state: kind === 'import' ? 'uploading' : 'queued',
@@ -158,7 +205,9 @@ async function upload(req: IncomingMessage, job: Job, name: string, offset = 0, 
   if (job.state !== 'uploading' || job.files >= 10000) throw new HttpError(409, 'upload_closed');
   if (!Number.isSafeInteger(offset) || offset < 0) throw new HttpError(400, 'invalid_upload_offset');
   const path = join(jobPath(job.id), 'upload', uploadName(name)), partial = path + '.part';
-  const max = name.endsWith('.zip') ? 512 * 1024 * 1024 : name.endsWith('.json') ? 128 * 1024 * 1024 : 50 * 1024 * 1024;
+  const max = name.endsWith('.zip') ? IMPORT_TOTAL : name.endsWith('.json') ? 128 * 1024 * 1024 : IMPORT_FILE;
+  // This piece and, later, its copy in the archive.
+  await checkRoom(JOBS, 2 * (Number(req.headers['content-length']) || 16 * 1024 * 1024));
   await mkdir(dirname(path), {recursive: true, mode: 0o700});
   try { await stat(path); throw new HttpError(409, 'duplicate_upload'); }
   catch (error) { if (error instanceof HttpError) throw error; }
@@ -168,7 +217,7 @@ async function upload(req: IncomingMessage, job: Job, name: string, offset = 0, 
   try {
     for await (const raw of req.iterator({destroyOnReturn: false})) {
       const chunk = raw as Buffer; size += chunk.length;
-      if (size > max || job.bytes + size > 512 * 1024 * 1024) throw new HttpError(413, 'upload_size_limit');
+      if (size > max || job.bytes + size > IMPORT_TOTAL) throw new HttpError(413, 'upload_size_limit');
       await file.write(chunk);
     }
     await file.sync(); await file.close();
@@ -534,7 +583,7 @@ export async function startManagement() {
       if (req.method === 'GET' && route === '/search') return json(res, 200, await archive('/v1/search?' + url.searchParams.toString()));
       if (req.method === 'GET' && route.startsWith('/events/')) return json(res, 200, await archive('/v1' + route));
       if (req.method === 'GET' && route === '/jobs') return json(res, 200, await listJobs());
-      if (req.method === 'POST' && route === '/jobs') return json(res, 201, await newJob('import'));
+      if (req.method === 'POST' && route === '/jobs') { await plannedImport(req); return json(res, 201, await newJob('import')); }
       const match = route.match(/^\/jobs\/([^/]+)(?:\/(upload|preview|start|cancel))?$/);
       if (match?.[1]) {
         const id = match[1], action = match[2];
@@ -545,6 +594,8 @@ export async function startManagement() {
             Number(url.searchParams.get('offset') ?? 0), url.searchParams.get('more') === '1'));
           if (req.method === 'POST' && action === 'preview') {
             if (job.state !== 'uploading' && job.state !== 'preview_failed') throw new HttpError(409, 'preview_closed');
+            const left = leftOut((await optionalJson(req, 4 * 1024 * 1024)).left_out);
+            if (left.length) { job.left_out = left; await putJob(job); }
             // A preview that can't read the upload says so instead of looking unfinished.
             try {job.preview = object(await python({operation: 'import.inspect', job: id}));}
             catch(error){job.state='preview_failed';job.error=error instanceof HttpError?error.message:'operation_interrupted';await putJob(job);throw error;}

@@ -11,6 +11,8 @@ import urllib.request
 from pathlib import Path
 
 ROOT=REPO_ROOT
+# The largest file the archive takes in one piece. A bigger file in an export is left out (ADR-0352).
+MAX_FILE=50*1024*1024
 
 
 def digest(value):
@@ -116,9 +118,10 @@ def desktop_records(document,root,scope=None,scope_map=None):
                 relative=message.get(field)
                 if not isinstance(relative,str): continue
                 ref=f'desktop:{field}:{relative}'; artifact_id=digest(f'{event_id}:{ref}')
-                # Telegram uses human-readable placeholders when files were excluded.
+                # Telegram uses human-readable placeholders when files were excluded. A file over the archive's limit is
+                # left out too: its message keeps the file's name, and the file settles as missing (ADR-0352).
                 path=media_path(root,relative)
-                supplied=path.is_file()
+                supplied=path.is_file() and path.stat().st_size<=MAX_FILE
                 artifact={'id':artifact_id,'source_ref':ref,'kind':str(message.get('media_type',field)),
                           'state':'pending' if supplied else 'failed',
                           'metadata':{'relative_path':relative,'mime_type':message.get('mime_type')}}
@@ -128,14 +131,14 @@ def desktop_records(document,root,scope=None,scope_map=None):
 
 
 def upload(api,artifact_id,path,expected=None,source_only=False,derived=False):
-    if path.stat().st_size>50*1024*1024: raise ValueError('attachment_exceeds_50_mib')
+    if path.stat().st_size>MAX_FILE: raise ValueError('attachment_exceeds_50_mib')
     data=path.read_bytes()
     if expected and digest(data)!=expected: raise ValueError('artifact_integrity_failed')
     send_bytes(api,artifact_id,data,source_only,derived)
 
 
 def send_bytes(api,artifact_id,data,source_only=False,derived=False):
-    if len(data)>50*1024*1024: raise ValueError('attachment_exceeds_50_mib')
+    if len(data)>MAX_FILE: raise ValueError('attachment_exceeds_50_mib')
     route='imports/legacy/files' if derived else 'original-files' if source_only else 'artifacts'
     api.call(f'/v1/{route}/{artifact_id}/bytes',{'bytes_base64':base64.b64encode(data).decode(),'sha256':digest(data)})
 

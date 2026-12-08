@@ -814,9 +814,9 @@ function ModelChoices({providers, name}: {providers: Provider[]; name: (id: stri
           <div>
             <p className="text-sm font-medium">Voice notes</p>
             <p className="text-[13px] text-muted">
-              Turns voice notes and audio files into text, which is checked for secrets like typed text. Needs OpenAI or
-              a gateway that offers the same transcription models. Every recording is turned into text whole, whoever
-              sent it.
+              Turns voice notes, audio files and the speech in videos into text, which is checked for secrets like typed
+              text. Needs OpenAI or a gateway that offers the same transcription models. Every recording is turned into
+              text whole, whoever sent it.
             </p>
           </div>
           <Field

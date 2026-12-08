@@ -10,7 +10,7 @@ import {ArchiveRepository} from '../src/stores/archive.js';
 import {DerivedRepository} from '../src/stores/derived.js';
 import {GuardRepository} from '../src/stores/guards.js';
 import {SelectionRepository} from '../src/stores/selections.js';
-import {ReprocessingRepository,RECORDINGS,VOICE_ARCHIVED,documentExtraction,voiceTranscription} from '../src/stores/reprocessing.js';
+import {ReprocessingRepository,RECORDINGS,VIDEO_ARCHIVED,VOICE_ARCHIVED,documentExtraction,voiceTranscription} from '../src/stores/reprocessing.js';
 import {AttachmentRepository} from '../src/stores/attachments.js';
 import {PreparationRepository} from '../src/stores/preparation.js';
 import {CaptureCoordinator} from '../src/stores/capture.js';
@@ -39,6 +39,29 @@ test('voice notes go to the runtime transcriber; a busy provider is retried and 
   assert.deepEqual(await status({state:'done',text:''}),{kind:'extraction_status',text:'This recording could not be transcribed; its original audio is kept.'});
   await assert.rejects(engine.run(audio,{kind:'voice',metadata:{}},{language:'fa'}),{code:'unsupported_transcription_configuration'});
   for(const kind of ['voice','audio','video_note','voice_message','audio_file','video_message'])assert.ok(RECORDINGS.includes(kind),kind);
+});
+
+test('a video\'s speech goes to the same transcriber, and its statuses speak of the video',async()=>{
+  const calls:Record<string,unknown>[]=[];let answer:Record<string,unknown>={state:'done',text:'Synthetic talk about the garden club'};
+  const engine=voiceTranscription(async(_operation,input)=>{calls.push(input);return answer;});
+  const bytes=Buffer.from('synthetic MP4 bytes');
+  assert.equal(await engine.run(bytes,{kind:'video',metadata:{mime_type:'video/mp4',duration:40}},{}),'Synthetic talk about the garden club');
+  assert.deepEqual(calls[0],{bytes_base64:bytes.toString('base64'),name:'',mime_type:'video/mp4',kind:'video',duration:40});
+  await engine.run(bytes,{kind:'video_file',metadata:{relative_path:'video_files/clip.mp4',mime_type:'video/mp4'}},{});
+  assert.deepEqual(calls[1],{bytes_base64:bytes.toString('base64'),name:'video_files/clip.mp4',mime_type:'video/mp4',kind:'video_file'});
+  const status=async(value:Record<string,unknown>)=>{answer=value;return engine.run(bytes,{kind:'video_file',metadata:{}},{});};
+  assert.deepEqual(await status({state:'not_configured'}),{kind:'extraction_status',text:VIDEO_ARCHIVED},'without a key the video is archived only');
+  assert.deepEqual(await status({state:'silent'}),{kind:'extraction_status',text:'This video has no speech to transcribe; its original file is kept.'});
+  assert.deepEqual(await status({state:'too_large'}),{kind:'extraction_status',text:'This video is too large or too long to transcribe; its original file is kept.'});
+  assert.deepEqual(await status({state:'unsupported'}),{kind:'extraction_status',text:'This video\'s sound cannot be transcribed; its original file is kept.'});
+  assert.deepEqual(await status({state:'failed',reason:'key_rejected'}),{kind:'extraction_status',text:'This video\'s speech could not be transcribed; its original file is kept.'});
+  answer={state:'failed',reason:'rate_limited'};
+  await assert.rejects(engine.run(bytes,{kind:'video',metadata:{}},{}),{code:'transcription_unavailable'},'a busy provider is tried again');
+  for(const kind of ['video','video_file'])assert.ok(RECORDINGS.includes(kind),kind);
+  // A video is never read as a document, whichever engine is asked.
+  const documents=documentExtraction(async()=>{throw new Error('a video is not read as a document');});
+  for(const kind of ['video','video_file'])
+    assert.deepEqual(await documents.run(bytes,{kind,metadata:{mime_type:'video/mp4'}},{}),{kind:'extraction_status',text:'Text extraction is unavailable for this original file.'});
 });
 
 test('a recording is transcribed whole, and a part is never asked for',async()=>{
@@ -155,13 +178,26 @@ test('every recording is transcribed whole, whoever sent it: someone not allowed
     await portability.import(owner,{event:original,artifacts:[{source_ref:message.voice.file_id,kind:'voice',metadata:message.voice}]});
     await attachments.commit(digest(id+':'+message.voice.file_id),bytes);
     assert.deepEqual(await prepare(id),whole,'a recording restored from an export');
-    // Voice notes archived while no provider was chosen are transcribed whole later, too.
+    // A video's speech is transcribed whole too, live from anyone in the group (ADR-0350).
+    const clip=(message:Record<string,unknown>):Envelope=>{
+      const name=key+':'+(++count),chat=message.chat as {id:number};
+      return {version:1,key:name,origin:'live',bot_id:'fixture',kind:'telegram_update',scope:String(chat.id),source_id:name,revision:'1',occurred_at:null,text:'Synthetic caption',
+        payload:{update_id:count,message:{message_id:count,date:1,caption:'Synthetic caption',...message,
+          video:{file_id:name,file_unique_id:'u'+count,duration:40,width:64,height:64,mime_type:'video/mp4'}}}};
+    };
+    const video=(await capture.capture(clip({chat:group,from:person(789)}))).source;
+    assert.deepEqual(await prepare(video.reference.id),whole,'a video someone not allowed sent');
+    // Voice notes and videos archived while no provider was chosen are transcribed whole later, too.
     configured=false;
     const waiting=(await capture.capture(voice({chat:group,from:person(789)}))).source;
-    assert.equal((await preparation.run(waiting.reference.id,fetch,'fixture',async()=>[],authority)).state,'completed');
-    assert.equal(((await selections.current(waiting.reference.id,waiting.artifact_ids[0]!,'extraction_status',await guards.state())).value as any).text,VOICE_ARCHIVED);
+    const shown=(await capture.capture(clip({chat:group,from:person(456)}))).source;
+    for(const [source,text] of [[waiting,VOICE_ARCHIVED],[shown,VIDEO_ARCHIVED]] as const) {
+      assert.equal((await preparation.run(source.reference.id,fetch,'fixture',async()=>[],authority)).state,'completed','the reply does not wait without a key');
+      assert.equal(((await selections.current(source.reference.id,source.artifact_ids[0]!,'extraction_status',await guards.state())).value as any).text,text);
+    }
     configured=true;
-    await preparation.transcribeArchived(async()=>configured,500);
+    assert.equal(await preparation.transcribeArchived(async()=>configured,500),2);
     assert.deepEqual(await configuration(waiting.artifact_ids[0]!,'voice'),{});
+    assert.deepEqual(await configuration(shown.artifact_ids[0]!,'voice'),{},'an archived video is transcribed once a key is added');
   } finally {people();await stores.archive.end();await stores.derived.end();await stores.control.end();await rm(root,{recursive:true,force:true});}
 });

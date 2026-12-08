@@ -748,12 +748,15 @@ const messagesFixture=(()=>{
   if(method==='POST'&&reprocess){await body(req);const job=hex(String(reprocessing.size%10)+'c');reprocessing.set(job,Date.now());json(res,200,{id:job,state:'queued',status_url:'/v1/reprocessing/'+job});return true;}
   const reprocessJob=/^\/reprocessing\/([a-f0-9]{64})$/.exec(route);
   if(method==='GET'&&reprocessJob&&reprocessing.has(reprocessJob[1]!)){json(res,200,{id:reprocessJob[1],state:Date.now()-reprocessing.get(reprocessJob[1]!)!>4000?'done':'running',error_code:null});return true;}
-  if(method==='POST'&&route==='/jobs'){await body(req);const job={id:randomUUID(),kind:'import',state:'uploading',created_at:new Date().toISOString(),completed:0,files:0,bytes:0,duplicates:0};jobs.unshift(job);json(res,201,job);return true;}
+  // The size the page planned and the files it uploaded and left out are kept on the job, as a test reads them.
+  if(method==='POST'&&route==='/jobs'){const planned=await body(req);const job={id:randomUUID(),kind:'import',state:'uploading',created_at:new Date().toISOString(),completed:0,files:0,bytes:0,duplicates:0,planned:planned.bytes,names:[] as string[]};jobs.unshift(job);json(res,201,job);return true;}
   const upload=/^\/jobs\/([a-f0-9-]{36})\/(upload|preview)$/.exec(route);
   if(upload){const job=jobs.find(j=>j.id===upload[1]);if(!job)throw new HttpError(404,'job_not_found');
-   if(method==='PUT'&&upload[2]==='upload'){if(job.state!=='uploading')throw new HttpError(409,'upload_closed');let size=0;for await(const chunk of req)size+=chunk.length;job.files++;job.bytes+=size;json(res,200,job);return true;}
-   if(method==='POST'&&upload[2]==='preview'){await body(req);if(job.state!=='uploading')throw new HttpError(409,'preview_closed');
-    job.preview={file:'result.json',sha256:hex('8d'),chats:importChats.map(c=>({...c,scope:'desktop:'+c.type+':'+c.id})),messages:86,supplied_files:5,missing_files:2};job.state='ready';json(res,200,job);return true;}
+   if(method==='PUT'&&upload[2]==='upload'){if(job.state!=='uploading')throw new HttpError(409,'upload_closed');let size=0;for await(const chunk of req)size+=chunk.length;job.bytes+=size;
+    if(url.searchParams.get('more')!=='1'){job.files++;job.names.push(url.searchParams.get('name'));}json(res,200,job);return true;}
+   if(method==='POST'&&upload[2]==='preview'){const left=(await body(req)).left_out??[];if(job.state!=='uploading')throw new HttpError(409,'preview_closed');job.left_out=left;
+    job.preview={file:'result.json',sha256:hex('8d'),chats:importChats.map(c=>({...c,scope:'desktop:'+c.type+':'+c.id})),messages:86,supplied_files:5,missing_files:2,
+     too_large_files:left.length,too_large:left.map((f:any)=>({name:f.name.split('/').slice(1).join('/')||f.name,size:f.size}))};job.state='ready';json(res,200,job);return true;}
   }
   return false;
  };
