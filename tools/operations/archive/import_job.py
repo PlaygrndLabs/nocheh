@@ -2,14 +2,15 @@
 import hashlib
 import json
 import os
+import shutil
 import stat
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
-from tools.operations.archive.archive import API, desktop_records, media_path, upload, send_bytes, digest, canonical, served_chats
+from tools.operations.archive.archive import API, MAX_FILE, desktop_records, media_path, upload, send_bytes, digest, canonical, served_chats
 
-MAX_FILE = 50 * 1024 * 1024
-MAX_TOTAL = 512 * 1024 * 1024
+# One export, uploaded or unpacked, holds at most this much (ADR-0352). Free disk space is checked as well.
+MAX_TOTAL = 4 * 1024 ** 3
 MAX_FILES = 10000
 MAX_EXPORT = 128 * 1024 * 1024
 # The original export is kept as parts under the per-file limit.
@@ -37,28 +38,46 @@ def check_mapping(mapping, owner, api):
     if groups and not groups <= set(served_chats(api).served_externals('telegram')): raise ValueError('scope_mapping_denied')
 
 
+def check_room(directory, needed):
+    """Refuses work that would leave the disk nearly full, by the line the health warning uses (ADR-0345), so an
+    import never stops backups or the database for want of space (ADR-0352)."""
+    from tools.operations.provider.problems import DISK_FREE_MINIMUM, DISK_FREE_SHARE
+    disk = shutil.disk_usage(directory)
+    if disk.free - needed < max(disk.total * DISK_FREE_SHARE, DISK_FREE_MINIMUM): raise ValueError('not_enough_disk_space')
+
+
 def unpack(directory):
+    """The export's folder, and the files of a ZIP left out because each is over the per-file limit (ADR-0352)."""
     root = directory / 'upload'
     zips = list(root.glob('*.zip'))
     if len(zips) > 1: raise ValueError('upload_one_zip')
-    if not zips: return root
+    if not zips: return root, []
     target = directory / 'unpacked'
     # Re-extraction is deterministic and never mixes a prior partial extraction.
-    import shutil
     if target.exists(): shutil.rmtree(target)
     target.mkdir(mode=0o700)
     with zipfile.ZipFile(zips[0]) as source:
-        members = source.infolist(); seen = set(); size = 0
+        members = source.infolist(); seen = set(); size = 0; kept = []; left_out = []
         if len(members) > MAX_FILES: raise ValueError('too_many_files')
+        # Every member is checked before any is written.
         for member in members:
             path = safe_name(member.filename.rstrip('/'))
             mode = member.external_attr >> 16
             if stat.S_ISLNK(mode) or (stat.S_IFMT(mode) not in (0, stat.S_IFREG, stat.S_IFDIR)):
                 raise ValueError('unsafe_zip_member')
             if str(path) in seen: raise ValueError('duplicate_zip_member')
-            seen.add(str(path)); size += member.file_size
+            seen.add(str(path))
+            if path.suffix == '.json':
+                if member.file_size > MAX_EXPORT: raise ValueError('upload_size_limit')
+            elif member.file_size > MAX_FILE and not member.is_dir():
+                left_out.append({'name': str(path), 'size': member.file_size}); continue
+            size += member.file_size
+            if size > MAX_TOTAL: raise ValueError('upload_size_limit')
+            kept.append((member, path))
+        # The unpacked files and, later, their copy in the archive.
+        check_room(directory, 2 * size)
+        for member, path in kept:
             limit = MAX_EXPORT if path.suffix == '.json' else MAX_FILE
-            if member.file_size > limit or size > MAX_TOTAL: raise ValueError('upload_size_limit')
             destination = target / path
             destination.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             if member.is_dir(): destination.mkdir(exist_ok=True, mode=0o700); continue
@@ -69,11 +88,21 @@ def unpack(directory):
                     if total > member.file_size or total > limit: raise ValueError('upload_size_limit')
                     output.write(chunk)
             destination.chmod(0o600)
-    return target
+    return target, left_out
+
+
+def uploaded_left_out(directory):
+    """The files the dashboard did not upload because each is over the per-file limit, as it listed them (ADR-0352)."""
+    try: listed = json.loads((directory / 'job.json').read_text()).get('left_out') or []
+    except (OSError, ValueError): return []
+    if not isinstance(listed, list): return []
+    return [{'name': str(safe_name(item['name'])), 'size': item['size']} for item in listed[:MAX_FILES]
+            if isinstance(item, dict) and isinstance(item.get('name'), str) and type(item.get('size')) is int]
 
 
 def inspect(directory, mapping=None):
-    root = unpack(directory)
+    root, left_out = unpack(directory)
+    left_out += uploaded_left_out(directory)
     candidates = list(root.rglob('result.json'))
     if not candidates:
         candidates = list(root.rglob('*.json'))
@@ -86,20 +115,30 @@ def inspect(directory, mapping=None):
     chats = [document] if chats is None else chats
     if not isinstance(chats, list) or not chats: raise ValueError('empty_export')
     summaries = []
+    # A file over the per-file limit is left out, whether it was never uploaded, never unpacked or is too big here.
+    sizes = {(root / item['name']).resolve(): item['size'] for item in left_out}
+    too_large = {}; stored = file.stat().st_size
     # Validate every record/path before committing anything to the archive.
     count = missing = supplied = characters = voices = seconds = videos = video_seconds = images = 0
     for record, uploads in desktop_records(document, file.parent, scope_map=mapping):
         count += 1; supplied += len(uploads); characters += len(record['event']['text'] or '')
         length = record['event']['payload']['message'].get('duration_seconds')
         length = length if type(length) is int and 0 <= length < 10**6 else 0
+        stored += sum(path.stat().st_size for _, path in uploads)
+        for artifact in record['artifacts']:
+            if artifact['state'] != 'failed': continue
+            path = media_path(file.parent, artifact['metadata']['relative_path'])
+            size = sizes.get(path) or (path.stat().st_size if path.is_file() else None)
+            if size is None: missing += 1
+            else: too_large[artifact['metadata']['relative_path']] = size
         if any(a['kind'] in RECORDINGS and a['state'] == 'pending' for a in record['artifacts']):
             voices += 1; seconds += length
         elif any(a['kind'] in VIDEOS and a['state'] == 'pending' for a in record['artifacts']):
             videos += 1; video_seconds += length
         images += sum(a['state'] == 'pending' and a['kind'] not in UNREAD and (a['kind'] == 'photo' or
                       str(a['metadata'].get('mime_type') or '').lower().startswith('image/')) for a in record['artifacts'])
-        missing += sum(a['state'] == 'failed' for a in record['artifacts'])
-        if any(path.stat().st_size > MAX_FILE for _, path in uploads): raise ValueError('attachment_exceeds_50_mib')
+    # The import copies the export and its files into the archive.
+    check_room(directory, stored)
     for chat in chats:
         first, last = date_range(chat['messages'])
         summaries.append({'id': str(chat['id']), 'name': str(chat.get('name', 'Untitled chat')),
@@ -109,10 +148,12 @@ def inspect(directory, mapping=None):
                           'first_at': first, 'last_at': last})
     starts = [chat['first_at'] for chat in summaries if chat['first_at']]
     ends = [chat['last_at'] for chat in summaries if chat['last_at']]
-    return {'file': str(file.relative_to(directory)), 'sha256': digest(file.read_bytes()),
+    largest = sorted(too_large.items(), key=lambda item: (-item[1], item[0]))[:10]
+    return {'file': str(file.relative_to(directory)), 'sha256': file_digest(file),
             'chats': summaries, 'messages': count, 'characters': characters, 'voice_notes': voices, 'voice_seconds': seconds,
             'videos': videos, 'video_seconds': video_seconds, 'image_files': images,
             'missing_files': missing, 'supplied_files': supplied,
+            'too_large_files': len(too_large), 'too_large': [{'name': name, 'size': size} for name, size in largest],
             'first_at': min(starts, default=None), 'last_at': max(ends, default=None)}
 
 

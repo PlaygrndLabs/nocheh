@@ -237,7 +237,9 @@ export function problemText(error: unknown): string {
     job_not_cancellable: 'This import isn’t running any more.',
     preview_closed: 'This upload was already checked. Start a new import instead.',
     upload_closed: 'This upload is closed. Start a new import instead.',
-    upload_size_limit: 'A file is too big. Limits: 256 MB for a ZIP, 50 MB per file, 512 MB in total.',
+    upload_size_limit: 'The export is too big. Limits: 128 MB for result.json, 4 GB for a ZIP or in total.',
+    not_enough_disk_space:
+      'Not enough free disk space on the Nocheh computer for this import. Free some space, such as Docker’s old build files, and try again.',
     duplicate_upload: 'The same file was chosen twice.',
     unsafe_upload_path: 'A file name isn’t allowed. Re-export from Telegram and try again.',
     select_one_telegram_export: 'Choose exactly one Telegram export (one result.json).',
@@ -270,6 +272,46 @@ export function operationId(): string {
     .join('-');
 }
 
+const MB = 1024 * 1024;
+/** Import limits (ADR-0352); the server checks them again, and its free disk space. */
+export const IMPORT_LIMITS = {file: 50 * MB, messages: 128 * MB, total: 4 * 1024 * MB};
+
+/**
+ * Which of the chosen files to upload. A file over the per-file limit stays out, so one long video doesn't stop the
+ * import; its message is still imported. The messages file and a ZIP can't be left out, so one too big stops the upload.
+ */
+export function planUpload(files: {name: string; size: number}[]): {
+  upload: number[];
+  leftOut: {name: string; size: number}[];
+  bytes: number;
+  problem: string | null;
+} {
+  const upload: number[] = [],
+    leftOut: {name: string; size: number}[] = [];
+  let bytes = 0,
+    problem: string | null = null;
+  files.forEach((file, index) => {
+    const lower = file.name.toLowerCase();
+    const limit = lower.endsWith('.zip')
+      ? IMPORT_LIMITS.total
+      : lower.endsWith('.json')
+        ? IMPORT_LIMITS.messages
+        : IMPORT_LIMITS.file;
+    if (file.size <= limit) {
+      upload.push(index);
+      bytes += file.size;
+    } else if (limit === IMPORT_LIMITS.file) leftOut.push({name: file.name, size: file.size});
+    else problem ??= lower.endsWith('.zip') ? 'The ZIP is bigger than 4 GB.' : `${file.name} is bigger than 128 MB.`;
+  });
+  if (!problem && bytes > IMPORT_LIMITS.total) problem = 'The export is bigger than 4 GB in all, not counting files over 50 MB.';
+  return {upload, leftOut, bytes, problem};
+}
+
+/** A size in MB or GB, for import notes. */
+export function sizeLabel(bytes: number): string {
+  return bytes >= 1024 * MB ? `${(bytes / (1024 * MB)).toFixed(1)} GB` : `${Math.round(bytes / MB)} MB`;
+}
+
 export type ImportJob = {
   id: string;
   kind: string;
@@ -282,6 +324,10 @@ export type ImportJob = {
     messages: number;
     supplied_files: number;
     missing_files: number;
+    /** Files over the per-file limit, left out of the import; their messages are kept (ADR-0352). */
+    too_large_files?: number;
+    /** The largest of them, by their path in the export. */
+    too_large?: {name: string; size: number}[];
     chats: {
       id: string;
       name: string;
