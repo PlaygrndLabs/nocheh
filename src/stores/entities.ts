@@ -23,8 +23,17 @@ export type RelationshipKind='contextual'|'participates'|'responsible'|'depends_
 const relationshipKinds=['contextual','participates','responsible','depends_on','associated'];
 export interface MemoryEntity {id:string;kind:EntityKind;name:string;state:'active'|'merged'|'rejected';project_id:string|null;merged_into:string|null;revision:number}
 export interface EntityContext {speaker:MemoryEntity|null;project:MemoryEntity|null;mentioned_projects:MemoryEntity[];mentioned_people:MemoryEntity[];session_id:string}
-/** People already known to a learning turn: the owner, and everyone else who wrote its evidence. */
-export interface KnownPeople {owner:MemoryEntity|null;participants:MemoryEntity[]}
+/** A person an @username in a learning turn's message names (ADR-0349): the username without its @ and lower-cased, and
+ *  the person Nocheh keeps for that account. */
+export interface NamedPerson {username:string;id:string;name:string}
+/** People already known to a learning turn: the owner, everyone else who wrote its evidence, and, only when there are
+ *  any, the people its message names by @username. */
+export interface KnownPeople {owner:MemoryEntity|null;participants:MemoryEntity[];usernames?:NamedPerson[]}
+/** The @usernames a text names, without the @ and lower-cased: a Telegram username (5-32 letters, digits and _, starting
+ *  with a letter) that does not follow a word character or a dot, so an email address names none. At most 20. */
+export function mentionedUsernames(text:string):string[] {
+  return [...new Set([...text.matchAll(/(?<![\p{L}\p{N}_.@])@([A-Za-z][A-Za-z0-9_]{4,31})(?![A-Za-z0-9_])/gu)].map(match=>match[1]!.toLowerCase()))].slice(0,20);
+}
 /** A person or project card still waiting for the owner, with every name folded into it. */
 export interface WaitingSuggestion {id:string;kind:'person'|'project';name:string;also_called:string[]}
 /** Cards a learning turn may see, so a new name for the same person or project joins its card. */
@@ -275,14 +284,34 @@ export class EntityRepository {
       WHERE b.id=$1 AND b.state IN ('exact','confirmed') AND e.state='active'`,[binding])).rows[0];
     return current??null;
   }
-  /** The owner's own Telegram account and the other authors of the evidence are known people,
-   * so learning links them by ID instead of asking the owner to remember them again. */
-  async knownPeople(references:SourceReference[],speaker:MemoryEntity|null):Promise<KnownPeople> {
-    const ownerId=this.access.policy().owner_id;
-    const owned=ownerId?(await this.stores.archive.query(`SELECT o.id,o.platform,o.namespace,o.kind,o.external_id,e.payload FROM source_objects o
+  /** The person Nocheh keeps for a Telegram account, from the newest message the account wrote; null when it wrote none. */
+  private async telegramPerson(externalId:string):Promise<MemoryEntity|null> {
+    const found=(await this.stores.archive.query(`SELECT o.id,o.platform,o.namespace,o.kind,o.external_id,e.payload FROM source_objects o
       JOIN source_relations r ON r.target_id=o.id AND r.kind='authored_by' JOIN events e ON e.id=r.event_id
-      WHERE o.platform='telegram' AND o.namespace='bot-api' AND o.kind='actor' AND o.external_id=$1 ORDER BY e.capture_sequence DESC LIMIT 1`,[ownerId])).rows[0]:undefined;
-    const owner=owned?await this.ensureIdentity(owned):null;
+      WHERE o.platform='telegram' AND o.namespace='bot-api' AND o.kind='actor' AND o.external_id=$1 ORDER BY e.capture_sequence DESC LIMIT 1`,[externalId])).rows[0];
+    return found?this.ensureIdentity(found):null;
+  }
+  /** The people a text names by @username (ADR-0349): a person's Telegram account Nocheh knows by that username, the
+   *  owner's and members' included, newest seen first when two ever had it. A bot, and an account that never wrote, names
+   *  no one. */
+  async namedPeople(text:string):Promise<NamedPerson[]> {
+    const wanted=mentionedUsernames(text);if(!wanted.length)return [];
+    const accounts=(await this.stores.control.query(`SELECT DISTINCT ON (lower(a.username)) lower(a.username) AS username,a.external_id FROM chat_accounts a
+      JOIN chat_connections n ON n.id=a.connection_id WHERE n.app='telegram' AND a.team='' AND a.kind='human' AND lower(a.username)=ANY($1::text[])
+      ORDER BY lower(a.username),a.checked_at DESC NULLS LAST,a.first_seen_at DESC,a.id`,[wanted])).rows;
+    const named:NamedPerson[]=[];
+    for(const account of accounts) {
+      const person=await this.telegramPerson(String(account.external_id));
+      if(person)named.push({username:String(account.username),id:person.id,name:person.name});
+    }
+    return named;
+  }
+  /** The owner's own Telegram account and the other authors of the evidence are known people, and so is anyone the
+   * message (`text`) names by a known @username, so learning links them by ID instead of asking the owner to remember
+   * them again. */
+  async knownPeople(references:SourceReference[],speaker:MemoryEntity|null,text=''):Promise<KnownPeople> {
+    const ownerId=this.access.policy().owner_id;
+    const owner=ownerId?await this.telegramPerson(ownerId):null;
     // A message an assistant wrote names the bot, which is not a person to remember.
     const authors=(await this.stores.archive.query(`SELECT DISTINCT ON (o.id) o.id,o.platform,o.namespace,o.kind,o.external_id,e.payload FROM source_relations r
       JOIN source_objects o ON o.id=r.target_id JOIN events e ON e.id=r.event_id
@@ -293,7 +322,9 @@ export class EntityRepository {
       const entity=await this.ensureIdentity(identity);
       if(entity&&!seen.has(entity.id)){seen.add(entity.id);participants.push(entity);}
     }
-    return {owner,participants};
+    // Left out when no one is named, so a message with no known @username asks what it asked before.
+    const usernames=await this.namedPeople(text);
+    return {owner,participants,...usernames.length?{usernames}:{}};
   }
   async context(source:SourceReference,knownProjects:Project[],text=''):Promise<EntityContext> {
     const speaker=await this.ensureParticipant(source),space=await this.access.space(source),effective=space?await this.projects.effective(space):null;
@@ -628,8 +659,10 @@ export class EntityRepository {
   }
   async publishDiscoveries(context:PreparedLearningContext,input:unknown,operation:string) {
     // Contexts saved before known people were added carry neither field.
-    const value=object(input),known=[context.entities.speaker,context.entities.project,...context.entities.mentioned_projects,...context.entities.mentioned_people,
-      context.entities.owner,...(context.entities.participants??[])].filter((item):item is MemoryEntity=>!!item);
+    const value=object(input),known:Pick<MemoryEntity,'id'|'kind'|'name'>[]=[context.entities.speaker,context.entities.project,...context.entities.mentioned_projects,
+      ...context.entities.mentioned_people,context.entities.owner,...(context.entities.participants??[])].filter((item):item is MemoryEntity=>!!item);
+    // People the message names by @username (ADR-0349); contexts saved before carry none.
+    for(const person of context.entities.usernames??[])known.push({id:person.id,kind:'person',name:person.name});
     const knownNames={person:new Set(known.filter(item=>item.kind==='person').map(item=>nameKey(item.name))),
       project:new Set(known.filter(item=>item.kind==='project').map(item=>nameKey(item.name)))};
     // A card the turn was shown as waiting; contexts saved before waiting cards were added carry none.

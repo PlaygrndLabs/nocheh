@@ -211,7 +211,7 @@ export class LearningContextRepository {
     }
     const local=await this.entities.context(source,mentioned,corpus),waiting=await this.entities.waiting(principal,binding);
     if(waiting.partial)limitations.push('waiting_suggestion_limit');
-    const entities={...local,...await this.entities.knownPeople(evidence.map(item=>item.reference),local.speaker),waiting:waiting.waiting};
+    const entities={...local,...await this.entities.knownPeople(evidence.map(item=>item.reference),local.speaker,corpus),waiting:waiting.waiting};
     const candidates=(await this.access.stores.derived.query(`SELECT e.id,v.dependencies,g.active_revision AS rule_guard_revision,r.author AS rule_guard_author
       FROM learned_entries e JOIN learned_versions v ON v.entry_id=e.id AND v.revision=e.active_revision
       LEFT JOIN guard_sources g ON g.id='derived_artifacts:'||v.derived_id

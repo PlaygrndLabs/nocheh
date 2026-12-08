@@ -182,6 +182,7 @@ const reasons: Record<string, string> = {
   no_conversation: 'Not part of a chat, so there is nothing to learn',
   nocheh_message: 'Nocheh’s own card, notice or reminder: kept, not learned',
   bot_command: 'A bare command like /start, or Nocheh’s reply to it: kept, not learned',
+  nocheh_membership: 'Telegram’s note that Nocheh joined or left a group: kept, not learned',
   sender_not_allowed: 'From someone not allowed there: kept out of your notes, still in group memory',
   target_not_allowed: 'A reaction to someone not allowed there: kept out of your notes, still in group memory',
 };

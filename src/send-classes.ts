@@ -18,15 +18,25 @@ export const unconsentableSendClasses:ReadonlySet<SendClass>=new Set<SendClass>(
 /** The class a stored value names, or null for anything else. */
 export const sendClassOf=(value:unknown):SendClass|null=>typeof value==='string'&&(sendClasses as readonly string[]).includes(value)?value as SendClass:null;
 /** Why an original is kept but not learned (access.notLearned): Nocheh's own card, card update, refusal, notice, reminder
- * or member read (`nocheh_message`, ADR-0256), or a chat message that is only a bot command, and Nocheh's reply to it
- * (`bot_command`, ADR-0346). */
-export type NotLearnedReason='nocheh_message'|'bot_command';
+ * or member read (`nocheh_message`, ADR-0256), a chat message that is only a bot command, and Nocheh's reply to it
+ * (`bot_command`, ADR-0346), or the app's note that Nocheh's own account joined or left a group (`nocheh_membership`,
+ * ADR-0349). */
+export type NotLearnedReason='nocheh_message'|'bot_command'|'nocheh_membership';
 /** Whether a chat message is only a bot command, such as /start or /help@a_bot, with no other words (ADR-0346): it says
  * nothing to learn, and Nocheh's reply to it is mostly its own introduction. */
 export function bareCommand(update:unknown):boolean {
   const body=update as {message?:{text?:unknown};edited_message?:{text?:unknown}}|null|undefined;
   const text=(body?.message??body?.edited_message)?.text;
   return typeof text==='string'&&/^\/[A-Za-z0-9_]{1,32}(?:@[A-Za-z0-9_]{1,64})?$/.test(text.trim());
+}
+/** Whether a chat message is the app's own note that Nocheh's account (`bot`, the account the update came to) joined or
+ * left a group, or that a group was made with it in (ADR-0349). Such a note holds no one's words, and learning it only
+ * says that the bot was added. A note that adds other people with Nocheh is the same note. Told by account id equality. */
+export function ownMembership(update:unknown,bot:string|null):boolean {
+  const message=(update as {message?:Record<string,unknown>}|null|undefined)?.message;
+  if(!message||typeof message!=='object'||!bot)return false;
+  const own=(user:unknown)=>{const id=(user as {id?:unknown}|null|undefined)?.id;return (typeof id==='number'||typeof id==='string')&&String(id)===bot;};
+  return Array.isArray(message.new_chat_members)&&message.new_chat_members.some(own)||own(message.left_chat_member)||message.group_chat_created===true;
 }
 /** The archive kinds of messages Nocheh delivered: its words, never a person's. */
 export const deliveredKinds:ReadonlySet<string>=new Set([...chatDeliveredKinds,'browser_delivered_message']);
