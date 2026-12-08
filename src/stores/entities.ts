@@ -275,6 +275,15 @@ export class EntityRepository {
       WHERE b.id=$1 AND b.state IN ('exact','confirmed') AND e.state='active'`,[binding])).rows[0];
     return current??null;
   }
+  /** Name a person Nocheh knows only from an imported export by the name Telegram gave for that account (ADR-0351), as
+   *  a live message would: only an untouched exact platform identity still named by its automatic name takes it. */
+  async nameIdentity(identity:{id:string;platform:string;kind:string;external_id:string},name:string):Promise<boolean> {
+    const id=automaticPersonId(identity.id),binding=digest(canonical([protocol,'source-binding',identity.id])),value=name.trim().slice(0,200);
+    if(!value)return false;
+    return !!(await this.stores.control.query(`UPDATE memory_entities SET name=$2,updated_at=now() WHERE id=$1 AND name=$4 AND revision=1
+      AND state='active' AND NOT EXISTS (SELECT 1 FROM memory_entity_bindings WHERE id=$3 AND (state<>'exact' OR entity_id<>$1))`,
+      [id,value,binding,automaticName(identity)])).rowCount;
+  }
   /** The owner's own Telegram account and the other authors of the evidence are known people,
    * so learning links them by ID instead of asking the owner to remember them again. */
   async knownPeople(references:SourceReference[],speaker:MemoryEntity|null):Promise<KnownPeople> {

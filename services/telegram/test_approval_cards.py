@@ -340,6 +340,16 @@ class ApprovalCardTests(unittest.IsolatedAsyncioTestCase):
                         {'chat_id':'-20','user_id':'x'},{'chat_id':'-20'},{'chat_id':'-20','user_id':'1','topic':'17'}]:
                 with self.subTest(bad=bad),self.assertRaises(ValueError):await gateway.read_member(bad)
             self.assertEqual(len(asked),10)
+            # The asked person's own name comes with the answer, for someone known only from an import; another user's
+            # or a bot's never does.
+            person=lambda id,**extra:SimpleNamespace(id=id,is_bot=False,**extra)
+            answers.update({11:member('member',user=person(11,first_name=' Dana ',last_name='Example',username='dana_example')),
+                            12:member('left',user=person(12,first_name='Lee')),13:member('member',user=person(99,first_name='Other')),
+                            14:member('member',user=SimpleNamespace(id=14,is_bot=True,first_name='Helper'))})
+            for user,named in [(11,{'name':'Dana Example','username':'dana_example'}),(12,{'name':'Lee'}),(13,{}),(14,{})]:
+                with self.subTest(user=user):
+                    answer=await gateway.read_member({'chat_id':'-20','user_id':str(user)})
+                    self.assertEqual(answer,{'state':'done','status':'left' if user==12 else 'in',**named})
             gateway.status='stopped'
             self.assertEqual(await gateway.read_member({'chat_id':'-20','user_id':'1'}),{'state':'not_started','error_code':'telegram_not_connected'})
 

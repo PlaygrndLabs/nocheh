@@ -120,7 +120,9 @@ Checks and follow-ups:
   during the pause, and a long chat's old copy waiting behind its new copy before Honcho removes it.
 - Each message learned once ([ADR-0348](docs/adr/0348-each-message-is-learned-once-and-names-its-sender.md)): on an
   install that learned before it, a re-learn removes the earlier duplicate, `person_…` and `evidence_…` facts; then
-  check that new facts name people by name and that one group message gives one set of facts.
+  check that new facts name people by name and that one group message gives one set of facts. Imported people are
+  named by Telegram ([ADR-0351](docs/adr/0351-imported-people-are-named-by-telegram.md)): on the first big import, check
+  that People lists them by name and that Telegram's flood control did not stall learning for long.
 - Live step line with Stop in private chats ([ADR-0343](docs/adr/0343-a-private-chat-shows-the-agents-step-with-a-stop-button.md)):
   one live check on the owner's install: a reply that searches shows its step line, the answer replaces it, and Stop on
   another one ends it with no answer. The fake Telegram covers the draft's shape only.

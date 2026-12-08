@@ -23,6 +23,7 @@ import type {MemoryProvenanceRepository} from './memory-provenance.js';
 import {OwnerCommands} from './owner-commands.js';
 import {evidencePeerId,memoryPeerId,nameKey,ownerPeopleNames,ownerPublicName,type EntityContext,type MemoryEntity} from './entities.js';
 import {NoteSourceRepository,countMemoryStep} from './note-sources.js';
+import type {ImportedNames} from './imported-names.js';
 import {FactSourceRepository,factRecords,type FactAudience,type SourcedFact,type StoredFact} from './fact-sources.js';
 import {bindingMoved,type SourceTagRepository} from './source-tags.js';
 import {RECALL_FACT_LIMIT,guardedFactLine,planFactBlock,recallFactText,recallFactTexts,renderFactBlock,type BlockFact} from '../fact-block.js';
@@ -140,7 +141,7 @@ export class NativeMemoryRepository {
   constructor(readonly contexts:LearningContextRepository,readonly derived:DerivedRepository,readonly prepared:PreparedContextRepository,
     readonly provenance:MemoryProvenanceRepository,readonly engine:MemoryEngine,readonly detect:(text:string,background?:boolean)=>Promise<unknown>,
     readonly sources=new NoteSourceRepository(contexts.access.stores,()=>contexts.access.policy(),contexts.access),
-    readonly tags:SourceTagRepository|null=null){}
+    readonly tags:SourceTagRepository|null=null,readonly names:Pick<ImportedNames,'name'>|null=null){}
   /** The walls group reads go through (ADR-0286). */
   private wallStore:MemoryWalls|null=null;
   get walls(){return this.wallStore??=new MemoryWalls(this.control,this.engine);}
@@ -474,7 +475,7 @@ export class NativeMemoryRepository {
     // (ADR-0318), never by the Telegram name in the payload (ADR-0341), and no one else's Telegram name passes for the owner.
     const {facts}=found,audience=this.audienceOf(space);
     const called=facts.author==='owner'&&audience!=='owner'?modelSourceWords.by.owner:
-      facts.author==='person'||facts.author==='owner'?await this.senderName(source.id,facts.author==='person'):undefined;
+      facts.author==='person'||facts.author==='owner'?await this.senderName(source.id,facts.author==='person',space):undefined;
     const document=(items:typeof observations,named:string)=>
       canonical({kind:'source_evidence',space,source:named,...(called?{sender_name:called}:{}),observations:items,authority:sourceAuthority});
     if(facts.author==='nocheh') {
@@ -523,12 +524,13 @@ export class NativeMemoryRepository {
         writer:'material',session:'conversation',record:'labelled_material',subjects:true}];
   }
   /** The name a source's sender is called by in memory (ADR-0348): the People name, else the name their People entry
-   *  shows. Someone else's Telegram name that reads as the owner, "the owner" or the owner's own name, is no name: memory
+   *  shows, else, for someone known only from an imported export, the name Telegram gives that account (ADR-0351).
+   *  Someone else's Telegram name that reads as the owner, "the owner" or the owner's own name, is no name: memory
    *  would take their words for the owner's. */
-  private async senderName(id:string,other:boolean):Promise<string|undefined> {
+  private async senderName(id:string,other:boolean,space:string):Promise<string|undefined> {
     const stores=this.contexts.access.stores,chosen=(await ownerPeopleNames(stores,[id])).get(id);
     if(chosen)return chosen;
-    const name=(await ownerPeopleNames(stores,[id],{shown:true})).get(id);
+    const name=(await ownerPeopleNames(stores,[id],{shown:true})).get(id)??(other&&await this.names?.name(id,space)||undefined);
     if(!name||!other)return name;
     const owner=await ownerPublicName(stores.control,this.contexts.access.policy().owner_id??null);
     return [modelSourceWords.by.owner,owner].some(value=>value!==null&&nameKey(value)===nameKey(name))?undefined:name;

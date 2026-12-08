@@ -84,6 +84,16 @@ async def edit_retried(edit):
         if token is not None: DISPATCH_KEY.reset(token)
 
 
+def public_name(person,user):
+    """The name and username of the Telegram user `person` when it is the user asked about: {'name','username'} with
+    what it has, each at most 200 characters, or nothing."""
+    if person is None or str(getattr(person,'id',''))!=str(user) or getattr(person,'is_bot',False) is True:return {}
+    text=lambda value:value.strip()[:100] if isinstance(value,str) else ''
+    name=' '.join(part for part in (text(getattr(person,'first_name',None)),text(getattr(person,'last_name',None))) if part)[:200]
+    username=text(getattr(person,'username',None))
+    return {**({'name':name} if name else {}),**({'username':username} if username else {})}
+
+
 def error_name(error):
     """An exception's class name, or None when it has none worth showing."""
     name = type(error).__name__ if error is not None else None
@@ -736,11 +746,14 @@ class TelegramService:
         try:found=await self.bot.get_chat_member(int(chat),int(user))
         except Exception:return {'state':'failed','error_code':'telegram_member_unknown'}
         status=getattr(found,'status',None)
-        if status in ('creator','administrator','member'):return {'state':'done','status':'in'}
+        # The person's own Telegram name, as everyone in the group sees it (never a contact name: a bot has no contacts),
+        # for someone Nocheh knows only from an imported export (ADR-0351).
+        named=public_name(getattr(found,'user',None),user)
+        if status in ('creator','administrator','member'):return {'state':'done','status':'in',**named}
         if status=='restricted':
             member=getattr(found,'is_member',None)
-            if type(member) is bool:return {'state':'done','status':'in' if member else 'left'}
-        elif status in ('left','kicked'):return {'state':'done','status':'left'}
+            if type(member) is bool:return {'state':'done','status':'in' if member else 'left',**named}
+        elif status in ('left','kicked'):return {'state':'done','status':'left',**named}
         return {'state':'failed','error_code':'telegram_member_unknown'}
 
     def notice(self, body):

@@ -47,6 +47,7 @@ import {SourcePortabilityRepository} from './source-portability.js';
 import {DerivativePortabilityRepository} from './derivative-portability.js';
 import {OwnerPortabilityRepository} from './owner-portability.js';
 import {RuntimeConfigurationRepository} from './runtime-configuration.js';
+import {ImportedNames} from './imported-names.js';
 import {TelegramActionRepository} from './telegram-actions.js';
 import {TelegramDispatchRepository} from './telegram-dispatch.js';
 import {ActionContinuationRepository} from './action-continuations.js';
@@ -150,7 +151,9 @@ export function storageServices(stores:StorePools,options:{dataDir:string;detect
   const schedules=new ScheduleRepository(access,derived,options.detectorVersion,detect);
   const sourcePortability=new SourcePortabilityRepository(capture,attachments),derivativePortability=new DerivativePortabilityRepository(stores,archive);
   const browserDelivery=new BrowserDeliveryRepository(options.dataDir,options.serviceToken??'');
-  const memory=new NativeMemoryRepository(contexts,derived,prepared,provenance,options.memoryEngine,detect,noteSources,tags);
+  // Someone known only from an imported export is named by Telegram's own name for them (ADR-0351).
+  const memory=new NativeMemoryRepository(contexts,derived,prepared,provenance,options.memoryEngine,detect,noteSources,tags,
+    new ImportedNames(stores,options.runtime,contexts.entities));
   // The owner's dashboard names original messages in the owner's words, a retired one only as retired (ADR-0261 step 4).
   const originals=new OwnerOriginals(stores.control,noteSources,retirements),memoryDashboard=new MemoryDashboard(stores,memory,originals,options.policy);
   const shared=new SharingContentRepository(access,derived,prepared,selections,learned,sharing,options.runtime,detect,options.serviceToken??'');

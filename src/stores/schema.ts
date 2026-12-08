@@ -33,6 +33,7 @@ import {controlledActionSchema} from './controlled-action-schema.js';
 import {turnReadsSchema} from './turn-reads.js';
 import {actionContinuationSchema} from './action-continuations.js';
 import {storageImportSchema} from './imports.js';
+import {importedNamesSchema} from './imported-names.js';
 import {importWorkflowSchema} from '../workflows/imports.js';
 import {memoryAccessSchema} from './memory-access-schema.js';
 import {ownerAutonomySchema} from './owner-autonomy.js';
@@ -147,6 +148,7 @@ CREATE TABLE IF NOT EXISTS source_intakes (
 ${workflowSchema}
 ${importWorkflowSchema}
 ${storageImportSchema}
+${importedNamesSchema}
 ${storageWorkflowSchema}
 ${runtimeConfigurationSchema}
 ${telegramActionSchema}
