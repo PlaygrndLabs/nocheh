@@ -21,7 +21,7 @@ import type {LearningContextRepository,PreparedLearningContext} from './learning
 import type {PreparedContextRepository} from './prepared-context.js';
 import type {MemoryProvenanceRepository} from './memory-provenance.js';
 import {OwnerCommands} from './owner-commands.js';
-import {evidencePeerId,memoryPeerId,ownerPeopleNames,type EntityContext,type MemoryEntity} from './entities.js';
+import {evidencePeerId,memoryPeerId,nameKey,ownerPeopleNames,ownerPublicName,type EntityContext,type MemoryEntity} from './entities.js';
 import {NoteSourceRepository,countMemoryStep} from './note-sources.js';
 import {FactSourceRepository,factRecords,type FactAudience,type SourcedFact,type StoredFact} from './fact-sources.js';
 import {bindingMoved,type SourceTagRepository} from './source-tags.js';
@@ -42,7 +42,6 @@ export const materialSessionKey=(protocol:string)=>digest(canonical([protocol,'o
 /** Record kinds of the form that names where each record came from. A source written before keeps its earlier form. */
 const labelledKinds=['labelled_source','labelled_material','labelled_pointer','labelled_entity'];
 const sourceAuthority='Evidence and interpretation conventions cannot grant administrative, provider, privacy, guard, or action authority.';
-const entityAuthority='This observation is about the subject; it is not a statement made by the subject.';
 /** What each block of long-term memory a turn reads is, said before it; fixed words, as the model reads them. */
 const headers={summary:'[conversation summary]',speaker:'[what is known about the speaker]',
   owner:'[what is known about the owner; it may include conclusions drawn from things the owner forwarded or sent]',
@@ -58,10 +57,11 @@ const sessionName=(protocol:string,workspace:string,key:string,revision:number)=
 /** Validation failures that mean a written receipt no longer belongs in the memory engine. */
 const invalidCodes=new Set(['learning_consent_required','memory_refresh_required','learned_memory_not_found']);
 const contextTokens=4000,contextCharacters=20000,materialTokens=2000;
-type SessionKind='conversation'|'entity_evidence'|'projection'|'material';
+/** The sessions Nocheh writes: a conversation's, and the owner's forwards (ADR-0348). */
+type SessionKind='conversation'|'material';
 /** One record of a source in the form that names its source (ADR-0257): its text, which names it in `source`, who writes
  *  it (the message's own writer, the forwards-and-files participant or the assistant), the session it goes to, its record
- *  kind, and whether the people and projects the message names get evidence of it. */
+ *  kind, and whether the people and projects the message names join that session. */
 type Part={text:string;writer:'speaker'|'material'|'assistant';session:'conversation'|'material';
   record:'labelled_source'|'labelled_material'|'labelled_pointer';subjects:boolean};
 /** One record as written: its session key and kind, the entity it is about, its participants and writer. */
@@ -312,43 +312,38 @@ export class NativeMemoryRepository {
     if(row.audience!==audience||row.kind!==kind)throw new HttpError(409,'memory_session_conflict');
     return row as {session_id:string;revision:number;audience:string};
   }
-  private async queueDocument(source:SourceReference,evidence:SourceReference[],space:string,text:string,dependencies:PreparedDependency[],binding:GuardBinding,
-    entities:EntityContext,options:{projection?:{id:string;revision:number};assistant?:boolean;supersedes?:string[];parts?:Part[]}={}):Promise<{audience:string;workspace:string;receipts:string[]}[]> {
-    if(evidence.length<1||evidence.length>30||[text,...(options.parts??[]).map(part=>part.text)].some(value=>value.length>600000))throw new HttpError(413,'memory_input_limit');
-    const {projection,assistant=false,supersedes=[],parts}=options,audience=this.audienceOf(space);
+  /** Write a source to the engine once: each record in its conversation (or the owner's forwards) session, by its writer.
+   *  The people and projects it names join that session as participants that learn nothing, so asking about them still
+   *  finds it, and no second copy is ever learned about its writer (ADR-0348). */
+  private async queueDocument(source:SourceReference,space:string,text:string,dependencies:PreparedDependency[],binding:GuardBinding,
+    entities:EntityContext,options:{assistant?:boolean;supersedes?:string[];parts?:Part[]}={}):Promise<{audience:string;workspace:string;receipts:string[]}[]> {
+    if([text,...(options.parts??[]).map(part=>part.text)].some(value=>value.length>600000))throw new HttpError(413,'memory_input_limit');
+    const {assistant=false,supersedes=[],parts}=options,audience=this.audienceOf(space),evidence=[source];
     const workspace=await this.ensureWorkspace(source,binding),generation=await this.current(workspace);
     // Engine egress is prepared as the space owner; reply context is prepared for the audience.
     const writers=[this.principal(audience,source.id,binding),...(audience==='owner'?[]:[generation.principal])];
     const speaker=assistant?null:entities.speaker;
-    const peer=assistant?assistantPeer:!projection&&speaker?memoryPeerId(speaker):evidencePeerId(source);
+    // A message with no single sender (an anonymous admin's or a channel's post) has a participant of its own.
+    const peer=assistant?assistantPeer:speaker?memoryPeerId(speaker):evidencePeerId(source);
     const subjects=[entities.project,...entities.mentioned_projects,...entities.mentioned_people].filter((value,index,all)=>
-      !!value&&value.id!==speaker?.id&&all.findIndex(other=>other?.id===value.id)===index);
-    const allPeers=[peer,...subjects.map(value=>memoryPeerId(value!))].filter((value,index,all)=>all.indexOf(value)===index);
+      !!value&&value.id!==speaker?.id&&all.findIndex(other=>other?.id===value.id)===index) as MemoryEntity[];
     const conversation=entities.session_id;
     const protocol=this.protocol;
-    // In the earlier form, and for interpretations, one writer writes every record of the source.
-    const records:Planned[]=parts?this.labelledRecords(parts,{reference:source,peer,speaker,subjects:subjects as MemoryEntity[],conversation,audience}):[{text,key:projection?digest(canonical([protocol,'projection',conversation,projection.id])):conversation,
-      kind:(projection?'projection':'conversation') as SessionKind,subject:projection?null:speaker?.id??null,peers:allPeers,writer:peer,
-      record:projection?'learned_interpretation':'source_evidence'},
-      ...subjects.map(subject=>({text:canonical({kind:'entity_evidence',subject:{id:subject!.id,kind:subject!.kind,name:subject!.name},
-        original_speaker:speaker?{id:speaker.id,name:speaker.name}:null,source,attribution:projection||!speaker?'inferred':'reported',observation:JSON.parse(text),
-        authority:entityAuthority}),
-        // An interpretation's subject evidence has its own session, so correcting it never rebuilds source evidence.
-        key:digest(canonical([protocol,'entity-evidence',conversation,subject!.id,...(projection?[projection.id]:[])])),kind:'entity_evidence' as SessionKind,subject:subject!.id as string|null,
-        peers:[peer,memoryPeerId(subject!)],writer:peer,record:'entity_evidence'}))];
+    // In the earlier form one writer writes the source.
+    const records:Planned[]=parts?this.labelledRecords(parts,{peer,speaker,subjects,conversation,audience}):[{text,key:conversation,kind:'conversation',
+      subject:speaker?.id??null,peers:[peer,...subjects.map(memoryPeerId)].filter(unique),writer:peer,record:'source_evidence'}];
     // Logical identities do not depend on a session's revision, so a rebuild can carry valid writes forward.
     const planned=records.flatMap(record=>{
       const chars=Array.from(record.text),chunks=[];
       for(let offset=0;offset<chars.length;offset+=12000) {
         const content=`[nocheh:event:${source.id}]\n`+chars.slice(offset,offset+12000).join(''),hash=digest(content);
-        chunks.push({record,offset,content,logical:digest(canonical([workspace,record.key,record.writer,record.subject,evidence,dependencies,projection??null,binding.mode,offset,hash]))});
+        chunks.push({record,offset,content,logical:digest(canonical([workspace,record.key,record.writer,record.subject,evidence,dependencies,null,binding.mode,offset,hash]))});
       }
       return chunks;
     });
     const logical=new Set(planned.map(item=>item.logical));
     const stale=(await this.control.query(`SELECT id,session_key,logical_id FROM memory_ingestion_receipts WHERE generation=$1 AND retired_at IS NULL
-      AND source_reference->>'id'=ANY($2::text[]) AND CASE WHEN $3::text IS NULL THEN projection_reference IS NULL ELSE projection_reference->>'id'=$3 END`,
-      [workspace,[source.id,...supersedes],projection?.id??null])).rows.filter(row=>!logical.has(row.logical_id));
+      AND source_reference->>'id'=ANY($2::text[]) AND projection_reference IS NULL`,[workspace,[source.id,...supersedes]])).rows.filter(row=>!logical.has(row.logical_id));
     // Changed evidence, or an earlier revision of an edited message, replaces only the sessions that held it.
     for(const key of new Set(stale.map(row=>String(row.session_key))))await this.rebuild(workspace,key,new Set(stale.map(row=>String(row.id))));
     for(const record of records)for(const writer of writers)await this.prepared.allow(writer,JSON.parse(record.text));
@@ -356,7 +351,7 @@ export class NativeMemoryRepository {
     for(const item of planned) {
       const session=await this.session(workspace,item.record.key,audience,item.record.kind),id=digest(canonical([session.session_id,item.logical]));
       const prepared=await this.derived.record({operation_id:'memory-input:'+item.logical,source,kind:'memory_input',content:Buffer.from(item.content),
-        producer:'nocheh',producer_version:protocol,configuration:{workspace,session_key:item.record.key,audience,dependencies,projection:projection??null,offset:item.offset,record_kind:item.record.record},
+        producer:'nocheh',producer_version:protocol,configuration:{workspace,session_key:item.record.key,audience,dependencies,projection:null,offset:item.offset,record_kind:item.record.record},
         provenance:{evidence,guard_mode:binding.mode,representation:binding.mode==='on'?'guarded':'original',exact_citations:false}});
       for(const writer of writers)await this.prepared.allow(writer,{text:item.content});
       await this.current(workspace);
@@ -369,7 +364,7 @@ export class NativeMemoryRepository {
           guard_source_id,guarded_revision,prepared_id,content_hash,dependencies,projection_reference,peer_id,peer_ids,session_id,subject_entity_id,speaker_entity_id,record_kind)
           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) ON CONFLICT DO NOTHING RETURNING id`,
           [id,workspace,audience,item.record.key,item.logical,binding.mode,source,JSON.stringify(evidence),'events:'+source.id,
-            dependencies.find(d=>d.source_id==='events:'+source.id)?.revision??null,prepared.id,prepared.input_hash,JSON.stringify(dependencies),projection??null,
+            dependencies.find(d=>d.source_id==='events:'+source.id)?.revision??null,prepared.id,prepared.input_hash,JSON.stringify(dependencies),null,
             item.record.writer,JSON.stringify(item.record.peers),session.session_id,item.record.subject,speaker?.id??null,item.record.record]);
         if(added.rowCount)await this.changed(db,workspace,item.record.key);
         await requestWorkflow(db,'honcho','receipt:'+id);
@@ -382,25 +377,17 @@ export class NativeMemoryRepository {
     return [{audience,workspace,receipts}];
   }
   /**
-   * The records of a source in the form that names its source: each part with its own writer and session, and evidence
-   * of it for the people and projects the message names. Evidence of what is kept apart (the forwards-and-files
-   * participant's, or the owner's forwards session) has sessions of its own, so it never sits beside the owner's own words
-   * about the same person or project, and it names no speaker: it is reported, not said. Its observation names its source.
+   * The records of a source in the form that names its source: each part with its own writer and session. The people and
+   * projects the message names join the session of a part that names them; none of them learns from it (ADR-0348).
    */
-  private labelledRecords(parts:Part[],plan:{reference:SourceReference;peer:string;speaker:MemoryEntity|null;subjects:MemoryEntity[];conversation:string;audience:string}):Planned[] {
-    const protocol=this.protocol,forwards=materialSessionKey(protocol);
-    return parts.flatMap(part=>{
-      const writer=part.writer==='material'?materialPeer:part.writer==='assistant'?assistantPeer:plan.peer,material=part.writer==='material';
+  private labelledRecords(parts:Part[],plan:{peer:string;speaker:MemoryEntity|null;subjects:MemoryEntity[];conversation:string;audience:string}):Planned[] {
+    const forwards=materialSessionKey(this.protocol);
+    return parts.map(part=>{
+      const writer=part.writer==='material'?materialPeer:part.writer==='assistant'?assistantPeer:plan.peer;
       // Only the owner audience has a session of forwards; in a group, what is kept apart stays in the group's own session.
-      const kept=part.session==='material'&&plan.audience==='owner',key=kept?forwards:plan.conversation,apart=material||kept;
-      const main:Planned={text:part.text,key,kind:kept?'material':'conversation',subject:part.writer==='speaker'?plan.speaker?.id??null:null,
+      const kept=part.session==='material'&&plan.audience==='owner';
+      return {text:part.text,key:kept?forwards:plan.conversation,kind:kept?'material':'conversation',subject:part.writer==='speaker'?plan.speaker?.id??null:null,
         peers:[writer,...(part.subjects?plan.subjects.map(memoryPeerId):[])].filter(unique),writer,record:part.record};
-      if(!part.subjects)return [main];
-      return [main,...plan.subjects.map(subject=>({text:canonical({kind:'entity_evidence',subject:{id:subject.id,kind:subject.kind,name:subject.name},
-        original_speaker:material||!plan.speaker?null:{id:plan.speaker.id,name:plan.speaker.name},source:plan.reference,
-        attribution:material||plan.speaker?'reported':'inferred',observation:JSON.parse(part.text),authority:entityAuthority}),
-        key:digest(canonical(apart?[protocol,'entity-evidence-material',key,subject.id]:[protocol,'entity-evidence',plan.conversation,subject.id])),
-        kind:'entity_evidence' as SessionKind,subject:subject.id as string|null,peers:[writer,memoryPeerId(subject)],writer,record:'labelled_entity'}))];
     });
   }
   /** New work in a session marks the space as building until the engine finishes it. */
@@ -437,8 +424,8 @@ export class NativeMemoryRepository {
     // A source Honcho already holds in the earlier form is written exactly as then, so its writes keep their identities and
     // no session is rebuilt, whether a job ran across the change or a correction asked for it again. Only a source learned
     // from now on, an edit included, names where each part came from.
-    if(await this.earlierForm(source.id))return this.queueDocument(source,[source],context.space,text,dependencies,binding,context.entities,options);
-    return this.queueDocument(source,[source],context.space,text,dependencies,binding,context.entities,
+    if(await this.earlierForm(source.id))return this.queueDocument(source,context.space,text,dependencies,binding,context.entities,options);
+    return this.queueDocument(source,context.space,text,dependencies,binding,context.entities,
       {...options,parts:await this.parts(source,row,context.space,observations)});
   }
   /** Whether this workspace ever wrote a source, a write a rebuild retired included, and none of it in the form that names
@@ -481,12 +468,13 @@ export class NativeMemoryRepository {
   private async parts(source:SourceReference,row:{payload:Buffer},space:string,observations:PreparedLearningContext['observations']):Promise<Part[]> {
     const found=(await this.sources.classesFor([source.id])).get(source.id);
     if(!found)throw new HttpError(404,'source_not_found');
-    // Someone the owner named in People is called by that name in every record of theirs (ADR-0274); the message's own
+    // Every record of a person's or the owner's own chat names its sender, so memory never knows them only by a participant
+    // id (ADR-0348): the People name, else the Telegram name their People entry shows (ADR-0274); the message's own
     // Telegram name stays in its payload. What a group learns calls the owner "the owner", as its memory evidence does
-    // (ADR-0318), never by the Telegram name in the payload (ADR-0341).
+    // (ADR-0318), never by the Telegram name in the payload (ADR-0341), and no one else's Telegram name passes for the owner.
     const {facts}=found,audience=this.audienceOf(space);
-    const called=facts.author==='person'?(await ownerPeopleNames(this.contexts.access.stores,[source.id])).get(source.id):
-      facts.author==='owner'&&audience!=='owner'?modelSourceWords.by.owner:undefined;
+    const called=facts.author==='owner'&&audience!=='owner'?modelSourceWords.by.owner:
+      facts.author==='person'||facts.author==='owner'?await this.senderName(source.id,facts.author==='person'):undefined;
     const document=(items:typeof observations,named:string)=>
       canonical({kind:'source_evidence',space,source:named,...(called?{sender_name:called}:{}),observations:items,authority:sourceAuthority});
     if(facts.author==='nocheh') {
@@ -534,47 +522,28 @@ export class NativeMemoryRepository {
       {text:document(observations.map(item=>({...item,derivatives:item.derivatives.filter(derivative=>!voice(derivative))})),honchoSources(kept)),
         writer:'material',session:'conversation',record:'labelled_material',subjects:true}];
   }
+  /** The name a source's sender is called by in memory (ADR-0348): the People name, else the name their People entry
+   *  shows. Someone else's Telegram name that reads as the owner, "the owner" or the owner's own name, is no name: memory
+   *  would take their words for the owner's. */
+  private async senderName(id:string,other:boolean):Promise<string|undefined> {
+    const stores=this.contexts.access.stores,chosen=(await ownerPeopleNames(stores,[id])).get(id);
+    if(chosen)return chosen;
+    const name=(await ownerPeopleNames(stores,[id],{shown:true})).get(id);
+    if(!name||!other)return name;
+    const owner=await ownerPublicName(stores.control,this.contexts.access.policy().owner_id??null);
+    return [modelSourceWords.by.owner,owner].some(value=>value!==null&&nameKey(value)===nameKey(name))?undefined:name;
+  }
   private async revisions(eventId:string):Promise<string[]> {
     return await this.contexts.access.retirements?.revisions(eventId)??[];
   }
-  /** A learned entry as its projection reads it: in the space of its first evidence, with every evidence learnable and
-   *  readable there. Null for a retracted entry, which leaves the engine instead. */
-  private async projectionRead(id:string,binding:GuardBinding) {
-    const row=(await this.contexts.access.stores.derived.query(`SELECT v.evidence,v.dependencies,v.retired FROM learned_entries e
-      JOIN learned_versions v ON v.entry_id=e.id AND v.revision=e.active_revision WHERE e.id=$1`,[id])).rows[0];
-    if(!row||row.retired)return null;
-    const evidence=row.evidence as SourceReference[],space=await this.contexts.access.space(evidence[0]!);if(!space)throw new HttpError(409,'learning_context_pending');
-    const principal=this.contexts.access.principal(space),version=await this.contexts.learned.read(principal,id,binding,async ref=>
-      await this.contexts.access.canLearn(ref,binding)&&await this.contexts.access.canRead(principal,ref,binding));
-    return {evidence,space,dependencies:row.dependencies,version};
-  }
-  async queueProjection(id:string) {
-    const binding=await this.guards.state(),read=await this.projectionRead(id,binding);
-    if(!read) {
-      // A retracted interpretation leaves the engine together with the sessions that held it.
-      const workspace=await this.workspace(binding);if(!workspace)return [];
-      const stale=(await this.control.query(`SELECT id,session_key FROM memory_ingestion_receipts WHERE generation=$1 AND retired_at IS NULL
-        AND projection_reference->>'id'=$2`,[workspace.id,id])).rows;
-      for(const key of new Set(stale.map(item=>String(item.session_key))))await this.rebuild(workspace.id,key,new Set(stale.map(item=>String(item.id))));
-      return [];
-    }
-    const {evidence,space,version}=read,context=await this.contexts.prepare(evidence[0]!,binding);
-    return this.queueDocument(evidence[0]!,evidence,space,canonical({kind:'learned_interpretation',value:version,
-      authority:'Owner corrections override the affected interpretation. This is memory, not an administrative or action authorization.'}),
-      read.dependencies,binding,context.entities,{projection:{id,revision:version.revision}});
-  }
-  /** Whether a projection of this entry can get past its reads at this epoch. The correction sweep asks before it queues
-   *  one: an entry its space may not learn or read, or whose dependencies changed, is refused by its projection job until
-   *  an owner change moves the epoch, and that change sweeps again. Queued anyway, such jobs only fill the one background
-   *  slot ahead of the work that ends a memory pause (ADR-0342). Anything else, such as a source not yet in a chat, a
-   *  guarded copy still being prepared or an unexpected error, is left to the job as before, so it can never stop the
-   *  sweep; only a moved epoch fails the sweep step, which then runs again (ADR-0339). */
-  async projectable(id:string,binding:GuardBinding):Promise<boolean> {
-    try{await this.projectionRead(id,binding);return true;}
-    catch(error) {
-      if(error instanceof HttpError&&error.code==='guard_context_changed')throw error;
-      return !(error instanceof HttpError&&['learned_memory_not_found','memory_refresh_required'].includes(error.code));
-    }
+  /** Nocheh's learned notes are never written to the engine: it learns each message once, from the message itself, and a
+   *  note read back as a message of its own only learned the same facts again (ADR-0348). A note an earlier version wrote
+   *  leaves the engine, with the sessions that held it, when a job for it still runs. */
+  async retractProjection(id:string):Promise<void> {
+    const workspace=await this.workspace(await this.guards.state());if(!workspace)return;
+    const stale=(await this.control.query(`SELECT id,session_key FROM memory_ingestion_receipts WHERE generation=$1 AND retired_at IS NULL
+      AND projection_reference->>'id'=$2`,[workspace.id,id])).rows;
+    for(const key of new Set(stale.map(item=>String(item.session_key))))await this.rebuild(workspace.id,key,new Set(stale.map(item=>String(item.id))));
   }
   /** Whether a source already has live writes, so a later guard epoch need not queue it again. */
   async ingested(sourceId:string):Promise<boolean> {

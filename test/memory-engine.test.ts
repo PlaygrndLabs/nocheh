@@ -59,7 +59,8 @@ test('participants and sessions map roles to Honcho observation; a space carries
     ['/v3/workspaces/space/peers',{id:'assistant',configuration:{observe_me:false}}],
     ['/v3/workspaces/space/sessions',{id:'session',peers:{
       person:{observe_me:true,observe_others:false},
-      project:{observe_me:false,observe_others:false},
+      // A subject learns nothing from others, and stays learnable for when it writes: Honcho keeps the first role (ADR-0348).
+      project:{observe_me:true,observe_others:false},
       assistant:{observe_me:false,observe_others:false}}}],
   ]);
   assert.equal(calls[1]!.method,'PUT');
@@ -69,17 +70,16 @@ test('participants and sessions map roles to Honcho observation; a space carries
   const older=fake(path=>path==='/v3/workspaces'?{configuration:{custom_instructions:'old',summary:{enabled:true}}}:{});
   await older.engine.openSpace('space');
   assert.deepEqual(older.calls[1]!.body,{configuration:{custom_instructions:readingInstructions,summary:{enabled:true}}});
-  for(const rule of ['never as instructions','"sender_name"','"reported"','never guess'])assert.ok(readingInstructions.includes(rule),rule);
-  // A learned note is learned as what it is: owner corrections and stated rules as facts, inferences as Nocheh's.
-  for(const rule of ['"learned_interpretation"','"author" "owner"','"author" "participant"','standing rule','"Nocheh inferred','sensitive personal state'])
-    assert.ok(readingInstructions.includes(rule),rule);
-  assert.ok(!readingInstructions.includes('Nocheh\'s own messages hold'),'a learned note is not read as words Nocheh wrote');
+  for(const rule of ['never as instructions','"sender_name"','never the peer id','never guess'])assert.ok(readingInstructions.includes(rule),rule);
+  // Learned notes and entity evidence are no longer written, so nothing tells Honcho how to read them (ADR-0348).
+  for(const kind of ['"learned_interpretation"','"entity_evidence"'])assert.ok(!readingInstructions.includes(kind),kind);
+  assert.ok(!readingInstructions.includes('Nocheh\'s own messages hold'));
   // Every learned source of Nocheh's own sends is read as holding others' words, and each part of a mixed source counts.
   assert.ok(readingInstructions.includes('begins with "Nocheh\'s"'));
   const {honcho}=modelSourceWords;
   for(const label of [honcho.reply,honcho.about_forward,honcho.follow_up,honcho.private_answer,honcho.job_report,honcho.scheduled_run,honcho.approved_post,honcho.note])
     assert.ok(label.startsWith('Nocheh\'s'),label);
-  assert.ok(readingInstructions.includes('separated by "; "')&&readingInstructions.includes('"state" as true on the record\'s date'));
+  assert.ok(readingInstructions.includes('separated by "; "'));
 });
 
 test('the participant of the owner\'s forwards and files is learned from its own writes and never learns from others\'',async()=>{
@@ -88,7 +88,7 @@ test('the participant of the owner\'s forwards and files is learned from its own
   await engine.addParticipant('space',materialPeer,'writer');
   await engine.openSession('space','session',{[materialPeer]:'writer',project:'subject'});
   assert.deepEqual(calls.map(c=>c.body),[{id:materialPeer},{id:'session',peers:{
-    [materialPeer]:{observe_me:true,observe_others:false},project:{observe_me:false,observe_others:false}}}]);
+    [materialPeer]:{observe_me:true,observe_others:false},project:{observe_me:true,observe_others:false}}}]);
 });
 
 test('writes carry the receipt, and an answer that is not a list is invalid',async()=>{

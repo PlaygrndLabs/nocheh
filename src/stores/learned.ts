@@ -146,7 +146,6 @@ export class LearnedMemoryRepository {
         await db.query(`INSERT INTO guard_publications(id,operation_kind,source_id,revision,expected_revision,epoch) VALUES($1,'memory',$2,$3,$4,$5)`,
           [version.operation_id,version.entry_id,version.revision,version.expected_revision,epoch]);
         if(changed)await db.query('INSERT INTO guard_invalidations(source_id,epoch) VALUES($1,$2)',[version.entry_id,epoch]);
-        await requestWorkflow(db,'honcho','projection:'+version.entry_id,version.revision);
       }
       if(changed){await requestWorkflow(db,'honcho','refresh',epoch);await requestWorkflow(db,'memory_review','refresh',epoch);}
       await db.query("UPDATE interpretation_jobs SET state='publishing',output_id=$2,result_ids=$3,publication_ids=$4 WHERE id=$1",[jobId,resultId,JSON.stringify(resultIds),JSON.stringify(versions.map(v=>v.operation_id))]);

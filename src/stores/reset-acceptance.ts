@@ -26,8 +26,9 @@ function request(value:unknown) {
   const reply=exact(evidence.reply,['event_id','target_event_id']);hash(reply.event_id);hash(reply.target_event_id);
   const reaction=exact(evidence.human_reaction,['event_id','target_event_id','actor_observed']);
   hash(reaction.event_id);hash(reaction.target_event_id);truth(reaction.actor_observed);
-  const recall=exact(evidence.learned_recall,['entry_id','version_operation_id','memory_receipt_id','dispatch_event_id','owner_inspected']);
-  hash(recall.entry_id);hash(recall.version_operation_id);hash(recall.memory_receipt_id);hash(recall.dispatch_event_id);truth(recall.owner_inspected);
+  // Learned notes are never written to Honcho (ADR-0348), so learned recall names no memory write of its own.
+  const recall=exact(evidence.learned_recall,['entry_id','version_operation_id','dispatch_event_id','owner_inspected']);
+  hash(recall.entry_id);hash(recall.version_operation_id);hash(recall.dispatch_event_id);truth(recall.owner_inspected);
   const correction=exact(evidence.owner_correction,['entry_id','operation_id','revision']);
   hash(correction.entry_id);hash(correction.operation_id);
   if(!Number.isSafeInteger(correction.revision)||correction.revision<1)throw Error('reset_fresh_acceptance_invalid');
@@ -106,11 +107,6 @@ export async function verifyFreshAcceptance(stores:StorePools,value:unknown) {
     FROM learned_entries x JOIN learned_versions v ON v.entry_id=x.id AND v.revision=x.active_revision
     WHERE x.id=$1 AND v.operation_id=$2`,[e.learned_recall.entry_id,e.learned_recall.version_operation_id])).rows;
   if(learned.length!==1||learned[0].retired)throw Error('reset_fresh_acceptance_learning_missing');after(learned[0].created_at,boundary);
-  const learnedReceipt=(await stores.control.query(`SELECT state,projection_reference,created_at FROM memory_ingestion_receipts
-    WHERE id=$1`,[e.learned_recall.memory_receipt_id])).rows;
-  if(learnedReceipt.length!==1||learnedReceipt[0].state!=='done'||learnedReceipt[0].projection_reference?.id!==e.learned_recall.entry_id)
-    throw Error('reset_fresh_acceptance_learning_missing');
-  after(learnedReceipt[0].created_at,boundary);
   const corrected=(await stores.derived.query(`SELECT v.revision,v.author,v.retired,v.created_at FROM learned_entries x
     JOIN learned_versions v ON v.entry_id=x.id AND v.revision=x.active_revision
     WHERE x.id=$1 AND v.operation_id=$2`,[e.owner_correction.entry_id,e.owner_correction.operation_id])).rows;

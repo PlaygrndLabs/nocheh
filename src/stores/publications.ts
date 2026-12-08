@@ -44,7 +44,6 @@ export async function revokeBeforePublication(control:pg.Pool,change:Representat
         await client.query('INSERT INTO guard_invalidations(source_id,epoch) VALUES($1,$2)',[change.source_id,epoch]);
         await requestWorkflow(client,'honcho','refresh',epoch);await requestWorkflow(client,'memory_review','refresh',epoch);
       }
-      if(change.kind==='memory')await requestWorkflow(client,'honcho','projection:'+change.source_id,change.revision);
     }
     await client.query('COMMIT');
   } catch(error) {await client.query('ROLLBACK');throw error;}

@@ -62,9 +62,12 @@ export function ownerChosenName(entity:{id:string;name:string;revision:number},b
  * The People name the owner chose for each of these platform identities (source objects), by identity id
  * (ownerChosenName): its binding the owner confirmed or else its automatic one, and the active person entity it names,
  * following a merged entity to the one it was merged into. An identity with no such name is left out. Since ADR-0274
- * this is the person's name everywhere: the owner's chats, groups, members and memory.
+ * this is the person's name everywhere: the owner's chats, groups, members and memory. With `shown`, an identity the owner
+ * named nothing keeps the name its People entry shows, Telegram's display name it follows (ADR-0348); the automatic
+ * fallback, which holds the account's id, is never a name.
  */
-export async function identityPeopleNames(control:Pick<pg.Pool,'query'>,identities:readonly {id:string;platform:string;kind:string;external_id:string}[]):Promise<Map<string,string>> {
+export async function identityPeopleNames(control:Pick<pg.Pool,'query'>,identities:readonly {id:string;platform:string;kind:string;external_id:string}[],
+  options:{shown?:boolean}={}):Promise<Map<string,string>> {
   const found=new Map<string,string>(),byId=new Map(identities.map(identity=>[identity.id,identity]));
   if(!byId.size)return found;
   const bindings=(await control.query(`SELECT DISTINCT ON (b.source_object_id) b.source_object_id,b.entity_id,b.state
@@ -84,22 +87,30 @@ export async function identityPeopleNames(control:Pick<pg.Pool,'query'>,identiti
     const identity=byId.get(binding.source_object_id),entity=active(binding.entity_id);
     if(!identity||!entity)continue;
     // A merge moved the binding to another entity, so it is the owner's choice, as a rename is.
-    const name=ownerChosenName(entity,entity.id===binding.entity_id?binding:{...binding,state:'merged'},identity);
+    const name=ownerChosenName(entity,entity.id===binding.entity_id?binding:{...binding,state:'merged'},identity)??
+      (options.shown?shownName(entity,identity):null);
     if(name)found.set(identity.id,name);
   }
   return found;
 }
+/** The name a People entry shows when the owner chose none, or null for the automatic fallback or no name. */
+const shownName=(entity:{name:string},identity:{platform:string;kind:string;external_id:string})=>{
+  const name=typeof entity.name==='string'?entity.name.trim():'';
+  return !name||name===automaticName(identity)?null:name;
+};
 /**
  * The People name the owner chose for the sender of each of these events, by event id (identityPeopleNames): who wrote
- * it (its one authored_by identity). An event with no such name, or more than one author, is left out.
+ * it (its one authored_by identity). An event with no such name, or more than one author, is left out. With `shown`, the
+ * name the sender's People entry shows when the owner chose none.
  */
-export async function ownerPeopleNames(stores:{archive:Pick<pg.Pool,'query'>;control:Pick<pg.Pool,'query'>},eventIds:readonly string[]):Promise<Map<string,string>> {
+export async function ownerPeopleNames(stores:{archive:Pick<pg.Pool,'query'>;control:Pick<pg.Pool,'query'>},eventIds:readonly string[],
+  options:{shown?:boolean}={}):Promise<Map<string,string>> {
   const found=new Map<string,string>(),wanted=[...new Set(eventIds)];
   if(!wanted.length)return found;
   const authors=(await stores.archive.query(`SELECT r.event_id,min(o.id) AS id,min(o.platform) AS platform,min(o.kind) AS kind,min(o.external_id) AS external_id
     FROM source_relations r JOIN source_objects o ON o.id=r.target_id WHERE r.event_id=ANY($1::text[]) AND r.kind='authored_by'
     GROUP BY r.event_id HAVING count(*)=1`,[wanted])).rows;
-  const names=await identityPeopleNames(stores.control,authors);
+  const names=await identityPeopleNames(stores.control,authors,options);
   for(const author of authors){const name=names.get(author.id);if(name)found.set(author.event_id,name);}
   return found;
 }

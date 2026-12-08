@@ -35,7 +35,8 @@ Nocheh is in development mode and not yet released. Everything below is built an
   stored before the rename ([ADR-0341](docs/adr/0341-others-read-people-by-their-people-name-also-in-stored-text.md)); members'
   old lines, typed words, tool results, notes and recalled memory still keep the names they were written with. Honcho 3.6.2 reads
   Nocheh's records by fixed reading instructions, and mentioned people keep no unread copies
-  ([ADR-0275](docs/adr/0275-honcho-3-6-2-and-reading-instructions.md)). Memory thinking is priced as it
+  ([ADR-0275](docs/adr/0275-honcho-3-6-2-and-reading-instructions.md)); each message is learned once and names its sender,
+  and learned notes stay out of Honcho ([ADR-0348](docs/adr/0348-each-message-is-learned-once-and-names-its-sender.md)). Memory thinking is priced as it
   runs and has an optional monthly dollar limit, off by default, in place of the request count
   ([ADR-0279](docs/adr/0279-memory-thinking-has-a-dollar-limit.md)).
 - Assistant: a "what matters now" list and a morning brief through Hermes notes and its
@@ -117,6 +118,9 @@ Checks and follow-ups:
 - Memory pause after an owner change ([ADR-0342](docs/adr/0342-a-correction-sweep-queues-only-projections-that-can-be-written.md)):
   measure the pause again on the owner's install after a few hides. Still slowing it: the memory review's full re-check
   during the pause, and a long chat's old copy waiting behind its new copy before Honcho removes it.
+- Each message learned once ([ADR-0348](docs/adr/0348-each-message-is-learned-once-and-names-its-sender.md)): on an
+  install that learned before it, a re-learn removes the earlier duplicate, `person_…` and `evidence_…` facts; then
+  check that new facts name people by name and that one group message gives one set of facts.
 - Live step line with Stop in private chats ([ADR-0343](docs/adr/0343-a-private-chat-shows-the-agents-step-with-a-stop-button.md)):
   one live check on the owner's install: a reply that searches shows its step line, the answer replaces it, and Stop on
   another one ends it with no answer. The fake Telegram covers the draft's shape only.

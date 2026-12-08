@@ -113,7 +113,7 @@ test('a People name reaches groups and memory; the owner\'s private note reaches
     assert.ok(written.some(text=>text.includes(JSON.stringify({sender_name:NAME}).slice(1,-1))),'group memory calls the sender by the People name');
     assert.ok(!JSON.stringify(calls).includes(NOTE)&&!written.some(text=>text.includes(NOTE)),'the note never reaches the memory engine');
     // What a group learns calls the owner "the owner", never by the Telegram name in the payload (ADR-0341); what the
-    // owner's own chat learns names no sender.
+    // owner's own chat learns calls the owner by their People name, never by a participant id (ADR-0348).
     const learned=async(source:typeof second)=>{
       for(const item of await s.memory.queueSource(source))for(const receipt of item.receipts)await s.memory.syncReceipt(receipt,authority);
       const ids=(await stores.control.query(`SELECT prepared_id FROM memory_ingestion_receipts WHERE source_reference->>'id'=$1 AND retired_at IS NULL`,[source.id])).rows;
@@ -122,7 +122,13 @@ test('a People name reaches groups and memory; the owner\'s private note reaches
     const ownerInGroup=await learned(await say(123,'Owner','The budget is approved.'));
     assert.ok(ownerInGroup.length>0&&ownerInGroup.some(text=>text.includes('"sender_name":"the owner"')),'a group learns the owner as "the owner"');
     const ownerAlone=await learned(await say(123,'Owner','Note for myself.','123'));
-    assert.ok(ownerAlone.length>0&&!ownerAlone.some(text=>text.includes('sender_name')),'the owner\'s own chat names no sender');
+    assert.ok(ownerAlone.length>0&&ownerAlone.every(text=>text.includes(JSON.stringify({sender_name:mine.name}).slice(1,-1))),
+      'the owner\'s own chat names the owner');
+    // Someone else whose Telegram name reads as the owner is called by no name: memory would take their words for the owner's.
+    for(const [index,name] of [mine.name.toUpperCase(),'the Owner'].entries()) {
+      const texts=await learned(await say(bob+1+index,name,'I approve the budget.'));
+      assert.ok(texts.length>0&&!texts.some(text=>text.includes('sender_name')),name);
+    }
 
     const binding=await s.guards.state();
     await stores.control.query(`INSERT INTO learning_refresh_sweeps(installation_generation,guard_epoch,family,stage)

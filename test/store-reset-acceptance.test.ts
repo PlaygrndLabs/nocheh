@@ -18,7 +18,7 @@ const input=()=>({format:'nocheh-fresh-acceptance-v1',reset_id:'11111111-1111-41
     owner_dm:{event_id:ids.owner,owner_inspected:true},dedicated_group:{event_id:ids.group},
     reply:{event_id:ids.reply,target_event_id:ids.target},
     human_reaction:{event_id:ids.reaction,target_event_id:ids.reactionTarget,actor_observed:true},
-    learned_recall:{entry_id:ids.entry,version_operation_id:ids.correction,memory_receipt_id:ids.receipt,dispatch_event_id:ids.recall,owner_inspected:true},
+    learned_recall:{entry_id:ids.entry,version_operation_id:ids.correction,dispatch_event_id:ids.recall,owner_inspected:true},
     owner_correction:{entry_id:ids.entry,operation_id:ids.correction,revision:2},
     isolation:{event_id:ids.isolation,dispatch_event_id:ids.isolation,owner_inspected:true,private_source_absent:true},
     intentional_silence:{event_id:ids.silence},
@@ -55,9 +55,7 @@ function stores(eventTime=fresh) {
       recorded_at:fresh.toISOString(),checks:Object.fromEntries(['subscription_reasoning','ingestion','retrieval','embedding_guarded','restart','provider_failure'].map(name=>[name,'passed']))}}]};
     if(sql.includes('FROM memory_generations g'))return {rows:[{state:'ready',installation_generation:'22222222-2222-4222-8222-222222222222',
       last_ready_at:fresh}]};
-    if(sql.includes('FROM memory_ingestion_receipts'))return {rows:[sql.includes('projection_reference')?
-      {state:'done',projection_reference:{id:ids.entry,revision:1},created_at:fresh}:
-      {state:'done',attempts:1,created_at:fresh}]};
+    if(sql.includes('FROM memory_ingestion_receipts'))return {rows:[{state:'done',attempts:1,created_at:fresh}]};
     throw Error('unexpected control query '+sql);
   }};
   return {archive,derived,control,close:async()=>{}} as any;
@@ -142,8 +140,8 @@ test('fresh reset acceptance queries the three real isolated PostgreSQL stores',
       [{format:'nocheh-honcho-live-v1',recorded_at:when,checks:honchoChecks}]);
     await control.query(`INSERT INTO memory_generations(id,installation_generation,guard_epoch,audience,state,last_ready_at)
       VALUES($1,$2,1,'owner','ready',$3)`,[ids.memory,e.generation,when]);
-    await control.query(`INSERT INTO memory_ingestion_receipts(id,generation,source_reference,guard_source_id,prepared_id,content_hash,state,remote_id,attempts,created_at,projection_reference)
-      VALUES($1,$2,'{}','fixture','fixture',$3,'done','remote',1,$4,$5)`,[ids.receipt,ids.memory,digest('memory'),when,{id:ids.entry,revision:2}]);
+    await control.query(`INSERT INTO memory_ingestion_receipts(id,generation,source_reference,guard_source_id,prepared_id,content_hash,state,remote_id,attempts,created_at)
+      VALUES($1,$2,'{}','fixture','fixture',$3,'done','remote',1,$4)`,[ids.receipt,ids.memory,digest('memory'),when]);
     for(const name of storeNames)await clients[name]!.query(`GRANT USAGE ON SCHEMA ${schema} TO nocheh_${name}; GRANT SELECT ON ALL TABLES IN SCHEMA ${schema} TO nocheh_${name}`);
     const connected=connectStores({...config,options:'-c search_path='+schema+',pg_catalog'},passwords);
     try {const result=await verifyFreshAcceptance(connected,e);assert.equal(result.live_only,true);assert.equal(result.source_events,10);}

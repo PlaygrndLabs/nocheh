@@ -76,23 +76,9 @@ export function storageWorkflowOperations(s:StorageServices,call:RuntimeCall):Pa
     await control.query(`INSERT INTO learning_refresh_sweeps(installation_generation,guard_epoch,family) VALUES($1,$2,'honcho') ON CONFLICT DO NOTHING`,[binding.generation,binding.epoch]);
     const row=(await control.query("SELECT * FROM learning_refresh_sweeps WHERE installation_generation=$1 AND guard_epoch=$2 AND family='honcho'",[binding.generation,binding.epoch])).rows[0];
     if(row.stage==='done')return observation('completed','sync');
-    let stage=row.stage,after=row.learned_after;
-    if(stage==='sources') {
-      const page=await s.memory.sweep(after,binding);
-      after=page.done?'':page.after;if(page.done)stage='learned';
-    } else {
-      // Interpretations published while memory was detached are written once; existing ones are not rewritten.
-      const rows=(await s.stores.derived.query(`SELECT e.id,e.active_revision FROM learned_entries e JOIN learned_versions v ON v.entry_id=e.id AND v.revision=e.active_revision
-        WHERE NOT e.imported AND NOT v.retired AND e.id>$1 ORDER BY e.id LIMIT 25`,[after])).rows;
-      const versions=rows.map(entry=>entry.id+':'+entry.active_revision);
-      const written=new Set(rows.length?(await control.query(`SELECT DISTINCT (projection_reference->>'id')||':'||(projection_reference->>'revision') AS version
-        FROM memory_ingestion_receipts WHERE retired_at IS NULL AND (projection_reference->>'id')||':'||(projection_reference->>'revision')=ANY($1::text[])`,
-        [versions])).rows.map(item=>String(item.version)):[]);
-      // Only what can be written now is queued; a refused projection would wait for the one background slot for nothing (ADR-0342).
-      for(const entry of rows.filter(entry=>!written.has(entry.id+':'+entry.active_revision)))
-        if(await s.memory.projectable(entry.id,binding))await submit('honcho','projection:'+entry.id,binding.epoch);
-      after=rows.at(-1)?.id??after;if(rows.length<25)stage='done';
-    }
+    // Only written sources are checked: learned notes are never written to Honcho (ADR-0348).
+    const page=await s.memory.sweep(row.stage==='sources'?row.learned_after:'',binding);
+    const stage=page.done?'done':'sources',after=page.done?'':page.after;
     await s.guards.assertCurrent(binding);
     const saved=await control.query(`UPDATE learning_refresh_sweeps SET stage=$3,learned_after=$4,updated_at=now()
       WHERE installation_generation=$1 AND guard_epoch=$2 AND family='honcho' AND stage=$5 AND learned_after=$6`,
@@ -297,7 +283,8 @@ export function storageWorkflowOperations(s:StorageServices,call:RuntimeCall):Pa
         const asked=ready.source.origin!=='import'?await s.learning.request(ready.source.reference,selected.workspace,selected.audience):undefined;
         return observation('completed','sync',0,Date.now(),asked===null?'nocheh_message':null);
       });
-      if(kind==='projection')return fenced('honcho',authority,async()=>{await s.memory.queueProjection(id);return observation('completed','sync');});
+      // Learned notes are no longer written; a job queued before that only takes an earlier write away (ADR-0348).
+      if(kind==='projection')return fenced('honcho',authority,async()=>{await s.memory.retractProjection(id);return observation('completed','sync');});
       if(kind==='generation')return fenced('honcho',authority,async()=>{
         const ready=await s.memory.observe(id);if(!ready)return waiting('sync','prerequisite');
         await s.memory.requestPrefetch(id);return observation('completed','sync');

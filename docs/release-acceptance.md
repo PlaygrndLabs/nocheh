@@ -78,8 +78,9 @@ A message marked as a topic message but missing its thread ID remains
 unresolved and cannot pass the isolation check.
 
 The reset request also requires a current normalized reply and a reaction from a
-non-owner human in the dedicated group, active learned-memory recall after the
-owner correction, and the exact completed Honcho projection receipt. Honcho must
+non-owner human in the dedicated group, and active learned-memory recall after
+the owner correction. Learned notes are not written to Honcho (ADR-0348), so that
+recall names no Honcho receipt of its own. Honcho must
 repeat provider reasoning, guarded embedding, ingestion, retrieval, restart,
 and provider-failure recovery within the existing spending cap; its verified
 connection, ready workspace, context snapshot and ingestion receipt must all be

@@ -543,7 +543,7 @@ test('native memory keeps content derived, reconciles uncertain writes and rebui
     const ownerValue=structuredClone(sourceGuard.value) as any;ownerValue.text=ownerApproved;ownerValue.payload.message.text=ownerApproved;
     await services.guards.edit('events:'+source.id,sourceGuard.revision,ownerValue,key+':owner-source-edit');
     const queued=await services.memory.queueSource(source);assert.equal(queued.length,1);assert.deepEqual(queued.map(q=>q.audience),[group],'group evidence is written once, to its own audience');
-    assert.deepEqual(queued.map(q=>q.receipts.length),[2],'speaker evidence and typed project evidence are separate receipts');
+    assert.deepEqual(queued.map(q=>q.receipts.length),[1],'the message is written once: no second copy for its project (ADR-0348)');
     assert.deepEqual(await services.memory.queueSource(source),queued,'duplicate queuing reuses receipts and derivatives');
     const workspace=queued[0]!.workspace;
     const questionText='Recall the earlier recorded fact.';
@@ -551,7 +551,7 @@ test('native memory keeps content derived, reconciles uncertain writes and rebui
       payload:{message:{...(event.payload.message as Record<string,unknown>),message_id:2,text:questionText}}})).source.reference;
     await services.guards.prepare(question,'fixture',services.detect);
     const originalCount=(await stores.archive.query('SELECT count(*) FROM events')).rows[0].count;
-    const [receipt,entityReceiptId]=queued[0]!.receipts as [string,string],authority={owner:'inngest' as const,epoch:(await stores.control.query("SELECT epoch FROM workflow_owners WHERE family='honcho'")).rows[0].epoch};
+    const [receipt]=queued[0]!.receipts as [string],authority={owner:'inngest' as const,epoch:(await stores.control.query("SELECT epoch FROM workflow_owners WHERE family='honcho'")).rows[0].epoch};
     await assert.rejects(services.memory.syncReceipt(receipt,{...authority,epoch:authority.epoch+1}),{code:'workflow_owner_changed'});
     await assert.rejects(services.memory.syncReceipt(receipt,authority),/synthetic_lost_acknowledgment/);
     assert.equal((await stores.control.query('SELECT state FROM memory_ingestion_receipts WHERE id=$1',[receipt])).rows[0].state,'uncertain');
@@ -560,31 +560,37 @@ test('native memory keeps content derived, reconciles uncertain writes and rebui
     assert.equal(calls.find(c=>c.path.endsWith('/messages'))!.body.messages[0].created_at,captured,'an undated message is dated by its capture, not by the write');
     assert.equal(await services.memory.syncReceipt(receipt,authority),true);assert.equal(calls.filter(c=>c.path.endsWith('/messages')).length,writes);
     assert.equal(await services.memory.syncReceipt(receipt,authority),true);assert.equal(calls.filter(c=>c.path.endsWith('/messages')).length,writes);
-    await stores.control.query("UPDATE memory_ingestion_receipts SET state='uncertain' WHERE id=$1",[entityReceiptId]);
-    assert.equal(await services.memory.syncReceipt(entityReceiptId,authority),false);assert.equal(calls.filter(c=>c.path.endsWith('/messages')).length,writes,'absence cannot authorize repeating an uncertain effect');
-    await insertRemote(entityReceiptId);assert.equal(await services.memory.reconcileReceipt(entityReceiptId),true);
-    const entityRow=(await stores.control.query('SELECT generation,session_id FROM memory_ingestion_receipts WHERE id=$1',[entityReceiptId])).rows[0];
-    const entityPath='/v3/workspaces/'+entityRow.generation+'/sessions/'+entityRow.session_id+'/messages';
-    const receiptState=async()=>(await stores.control.query('SELECT state,error_code FROM memory_ingestion_receipts WHERE id=$1',[entityReceiptId])).rows[0];
+    const written=(await stores.control.query('SELECT generation,session_id FROM memory_ingestion_receipts WHERE id=$1',[receipt])).rows[0];
+    const writePath='/v3/workspaces/'+written.generation+'/sessions/'+written.session_id+'/messages';
+    // A write Honcho does not show (yet) is never repeated while it is uncertain.
+    remote.delete(writePath);
+    await stores.control.query("UPDATE memory_ingestion_receipts SET state='uncertain',uncertain_at=now() WHERE id=$1",[receipt]);
+    assert.equal(await services.memory.syncReceipt(receipt,authority),false);assert.equal(calls.filter(c=>c.path.endsWith('/messages')).length,writes,'absence cannot authorize repeating an uncertain effect');
+    await insertRemote(receipt);assert.equal(await services.memory.reconcileReceipt(receipt),true);
+    const receiptState=async()=>(await stores.control.query('SELECT state,error_code FROM memory_ingestion_receipts WHERE id=$1',[receipt])).rows[0];
     // A write still absent long after it ended never landed: it returns to pending and is written once.
-    remote.delete(entityPath);
-    await stores.control.query("UPDATE memory_ingestion_receipts SET state='uncertain',uncertain_at=now()-interval '11 minutes' WHERE id=$1",[entityReceiptId]);
-    assert.equal(await services.memory.reconcileReceipt(entityReceiptId),false);
+    remote.delete(writePath);
+    await stores.control.query("UPDATE memory_ingestion_receipts SET state='uncertain',uncertain_at=now()-interval '11 minutes' WHERE id=$1",[receipt]);
+    assert.equal(await services.memory.reconcileReceipt(receipt),false);
     assert.deepEqual(await receiptState(),{state:'pending',error_code:'memory_write_absent'});
     const beforeRewrite=calls.filter(c=>c.path.endsWith('/messages')).length;
-    assert.equal(await services.memory.syncReceipt(entityReceiptId,authority),true);
+    assert.equal(await services.memory.syncReceipt(receipt,authority),true);
     assert.equal(calls.filter(c=>c.path.endsWith('/messages')).length,beforeRewrite+1);
     // Honcho answering a write with an error means nothing landed, so the receipt stays retryable.
-    remote.delete(entityPath);rejectWrite=true;
-    await stores.control.query("UPDATE memory_ingestion_receipts SET state='pending' WHERE id=$1",[entityReceiptId]);
-    await assert.rejects(services.memory.syncReceipt(entityReceiptId,authority),/memory_engine_rejected/);
+    remote.delete(writePath);rejectWrite=true;
+    await stores.control.query("UPDATE memory_ingestion_receipts SET state='pending' WHERE id=$1",[receipt]);
+    await assert.rejects(services.memory.syncReceipt(receipt,authority),/memory_engine_rejected/);
     assert.deepEqual(await receiptState(),{state:'pending',error_code:'memory_engine_rejected'});
-    assert.equal(await services.memory.syncReceipt(entityReceiptId,authority),true);
+    assert.equal(await services.memory.syncReceipt(receipt,authority),true);
     assert.equal(await services.memory.observe(workspace),true);
     assert.equal(await services.memory.settled(queued[0]!.receipts),true);
-    const entityReceipt=(await stores.control.query("SELECT peer_id,peer_ids,audience FROM memory_ingestion_receipts WHERE generation=$1 AND record_kind='labelled_entity'",[workspace])).rows[0];
-    assert.match(entityReceipt.peer_id,/^person_/);assert.ok(entityReceipt.peer_ids.some((peer:string)=>peer.startsWith('project_')),'the project peer observes attributed evidence');
-    assert.equal(entityReceipt.audience,group);
+    const only=(await stores.control.query("SELECT peer_id,peer_ids,audience,record_kind FROM memory_ingestion_receipts WHERE generation=$1",[workspace])).rows;
+    assert.equal(only.length,1);assert.equal(only[0].record_kind,'labelled_source');
+    assert.match(only[0].peer_id,/^person_/);assert.ok(only[0].peer_ids.some((peer:string)=>peer.startsWith('project_')),'the project joins the speaker\'s session');
+    assert.equal(only[0].audience,group);
+    const joinedRoles=calls.filter(c=>c.path.endsWith('/sessions')&&c.body?.peers).at(-1)!.body.peers;
+    assert.deepEqual(Object.entries(joinedRoles).find(([peer])=>peer.startsWith('project_'))![1],{observe_me:true,observe_others:false},
+      'the project learns nothing from what others write, and a person named before they write is still learned later');
     const sessionWrites=calls.filter(c=>c.path.endsWith('/sessions')&&c.body?.id);
     assert.ok(sessionWrites.every(c=>c.path==='/v3/workspaces/'+workspace+'/sessions'),'every session lives in the one installation workspace');
     const input=(await services.memory.prepareRequest({workspace,route:'/v1/embeddings',payload:{model:'fixture',input:'Embedding saffronpass'}})).payload;
@@ -629,49 +635,56 @@ test('native memory keeps content derived, reconciles uncertain writes and rebui
     const binding=await services.guards.state(),prepared=await services.guards.read('events:'+source.id,binding),entryId=digest(key+':meaning');
     await services.learned.publishAutomatic(entryId,{kind:'meaning',subject:'checkmark',text:'Checkmark means done.',scope:{kind:'conversation',id:group},uncertainty:'supported',conflicts:[],evidence:[source]},
       null,key+':learned',[{source_id:'events:'+source.id,revision:prepared.revision,value_hash:digest(canonical(prepared.value))}],binding,'fixture',services.detect);
-    assert.equal(await services.memory.projectable(entryId,binding),true,'a learnable entry\'s projection is queued');
-    const projections=await services.memory.queueProjection(entryId);assert.equal(projections.length,1);assert.equal(projections[0]!.workspace,workspace);
-    const late=projections[0]!.receipts[0]!;await stores.control.query("UPDATE memory_ingestion_receipts SET state='uncertain' WHERE id=$1",[late]);
-    const projectionSession=(await stores.control.query('SELECT session_id FROM memory_ingestion_receipts WHERE id=$1',[late])).rows[0].session_id;
+    // Learned notes stay in Nocheh: Honcho learns each message once, from the message, never again from a note (ADR-0348).
+    const notes=async()=>(await stores.control.query(`SELECT (SELECT count(*)::int FROM memory_ingestion_receipts WHERE projection_reference IS NOT NULL) AS writes,
+      (SELECT count(*)::int FROM workflow_registry WHERE family='honcho' AND job_id LIKE 'projection:%') AS jobs`)).rows[0];
+    assert.deepEqual(await notes(),{writes:0,jobs:0});
     await services.learned.correct(owner,entryId,{expected_revision:1,operation_id:key+':correction',retired:false,text:'Checkmark means reviewed, not done.'},services.detect);
+    assert.deepEqual(await notes(),{writes:0,jobs:0},'nor does the owner\'s correction of one');
     assert.equal((await services.memory.current(workspace)).row.id,workspace,'a guard epoch never retires the installation workspace');
     await assert.rejects(services.memory.context(principal),{code:'audience_context_changed'});
     assert.ok(await services.memory.prepareRequest({workspace,route:'/v1/embeddings',payload:{input:'still served'}}));
     const unrelated=await services.memory.sweep('',await services.guards.state());
-    assert.equal((await stores.control.query('SELECT count(*)::int AS count FROM memory_ingestion_receipts WHERE id=ANY($1::text[]) AND retired_at IS NULL',[queued[0]!.receipts])).rows[0].count,2,
+    assert.equal((await stores.control.query('SELECT count(*)::int AS count FROM memory_ingestion_receipts WHERE id=ANY($1::text[]) AND retired_at IS NULL',[queued[0]!.receipts])).rows[0].count,1,
       'an unrelated epoch keeps every still-valid Honcho write');
-    assert.ok(unrelated.rebuilt<=2,'only the corrected interpretation\'s own sessions can be rebuilt');
-    const rebuilt=await services.memory.queueProjection(entryId);assert.equal(rebuilt.length,1);assert.equal(rebuilt[0]!.workspace,workspace);
-    assert.ok((await stores.control.query('SELECT retired_at FROM memory_ingestion_receipts WHERE id=$1',[late])).rows[0].retired_at,'the replaced interpretation leaves Honcho');
-    assert.equal((await stores.control.query('SELECT count(*)::int AS count FROM memory_ingestion_receipts WHERE session_id=$1 AND retired_at IS NULL',[projectionSession])).rows[0].count,0);
+    assert.equal(unrelated.rebuilt,0,'a corrected note rebuilds nothing in Honcho');
+    // An edit replaces the session that held the earlier text; the chat's other writes move to the session's new revision.
+    const message=(id:number,text:string,revision='1',edited=false)=>({...event,key:key+':later'+(edited?'-edit':''),source_id:key+':later',revision,text,
+      payload:{[edited?'edited_message':'message']:{...(event.payload.message as Record<string,unknown>),message_id:id,...(edited?{edit_date:2}:{}),text}}});
+    const later=(await services.capture.capture(message(4,'Ship the Atlas draft on Friday.'))).source.reference;
+    await services.guards.prepare(later,'fixture',services.detect);
+    const late=(await services.memory.queueSource(later))[0]!.receipts[0]!;await stores.control.query("UPDATE memory_ingestion_receipts SET state='uncertain' WHERE id=$1",[late]);
+    const conversationSession=(await stores.control.query('SELECT session_id FROM memory_ingestion_receipts WHERE id=$1',[late])).rows[0].session_id;
+    const fixed=(await services.capture.capture(message(4,'Ship the Atlas draft on Monday.','2',true))).source.reference;
+    await services.guards.prepare(fixed,'fixture',services.detect);
+    const rebuilt=await services.memory.queueSource(fixed);assert.equal(rebuilt.length,1);assert.equal(rebuilt[0]!.workspace,workspace);
+    assert.ok((await stores.control.query('SELECT retired_at FROM memory_ingestion_receipts WHERE id=$1',[late])).rows[0].retired_at,'the earlier text leaves Honcho');
+    assert.equal((await stores.control.query('SELECT count(*)::int AS count FROM memory_ingestion_receipts WHERE session_id=$1 AND retired_at IS NULL',[conversationSession])).rows[0].count,0);
     const rebuiltReceipt=(await stores.control.query('SELECT prepared_id,session_id FROM memory_ingestion_receipts WHERE id=$1',[rebuilt[0]!.receipts[0]])).rows[0];
-    assert.notEqual(rebuiltReceipt.session_id,projectionSession,'corrected evidence is written to a new session revision');
-    assert.ok((await stores.derived.query('SELECT content FROM derived_artifacts WHERE id=$1',[rebuiltReceipt.prepared_id])).rows[0].content.toString().includes('Checkmark means reviewed, not done.'));
-    assert.equal((await stores.control.query("SELECT count(*)::int AS count FROM workflow_registry WHERE family='honcho' AND job_id=$1",['delete:'+projectionSession])).rows[0].count,1);
-    descendants.push('c'.repeat(21));
-    assert.equal(await services.memory.deleteSession(projectionSession,authority),false,'Honcho only archived the session; its queue removes it later');
-    const deletes=calls.filter(c=>c.method==='DELETE').map(c=>c.path);
-    assert.deepEqual(deletes,['/v3/workspaces/'+workspace+'/conclusions/'+'c'.repeat(21),'/v3/workspaces/'+workspace+'/sessions/'+projectionSession],
-      'conclusions derived elsewhere are deleted before the replaced session');
-    assert.equal(await services.memory.deleteSession(projectionSession,authority),false,'an archived session is still read by recall, so its deletion is not done');
-    assert.equal((await stores.control.query('SELECT state FROM memory_session_deletions WHERE session_id=$1',[projectionSession])).rows[0].state,'pending');
-    removeArchived();
-    assert.equal(await services.memory.deleteSession(projectionSession,authority),true);
-    assert.equal(await services.memory.deleteSession(projectionSession,authority),true);assert.equal(calls.filter(c=>c.method==='DELETE').length,2);
-    await insertRemote(late);assert.equal(await services.memory.reconcileReceipt(late),true,'a replaced receipt can still be reconciled');
+    assert.notEqual(rebuiltReceipt.session_id,conversationSession,'the edit is written to a new session revision');
+    assert.ok((await stores.derived.query('SELECT content FROM derived_artifacts WHERE id=$1',[rebuiltReceipt.prepared_id])).rows[0].content.toString().includes('Monday'));
+    assert.equal((await stores.control.query("SELECT count(*)::int AS count FROM memory_ingestion_receipts WHERE source_reference->>'id'=$1 AND session_id=$2 AND retired_at IS NULL",
+      [source.id,rebuiltReceipt.session_id])).rows[0].count,1,'the chat\'s other message moves to the new revision');
+    assert.equal((await stores.control.query("SELECT count(*)::int AS count FROM workflow_registry WHERE family='honcho' AND job_id=$1",['delete:'+conversationSession])).rows[0].count,1);
     const fresh=await actor(source.id);
-    const replaced=(await stores.control.query("SELECT session_id FROM memory_session_deletions WHERE workspace=$1 AND state<>'done'",[workspace])).rows;
-    assert.ok(replaced.length,'the other rebuilt session still awaits deletion');
     assert.equal((await services.memory.context(fresh)).syncing,true,'a replaced session still in Honcho keeps its context withheld');
-    for(const row of replaced)await services.memory.deleteSession(row.session_id,authority);
+    descendants.push('c'.repeat(21));
+    assert.equal(await services.memory.deleteSession(conversationSession,authority),false,'Honcho only archived the session; its queue removes it later');
+    const deletes=calls.filter(c=>c.method==='DELETE').map(c=>c.path);
+    assert.deepEqual(deletes,['/v3/workspaces/'+workspace+'/conclusions/'+'c'.repeat(21),'/v3/workspaces/'+workspace+'/sessions/'+conversationSession],
+      'conclusions derived elsewhere are deleted before the replaced session');
+    assert.equal(await services.memory.deleteSession(conversationSession,authority),false,'an archived session is still read by recall, so its deletion is not done');
+    assert.equal((await stores.control.query('SELECT state FROM memory_session_deletions WHERE session_id=$1',[conversationSession])).rows[0].state,'pending');
+    await insertRemote(late);assert.equal(await services.memory.reconcileReceipt(late),true,'a replaced receipt can still be reconciled');
     assert.equal((await services.memory.context(fresh)).syncing,true,'a replaced session Honcho archived but has not removed keeps its context withheld');
     assert.match(String((await services.memory.recall(fresh,'What does checkmark mean?') as any).note),/paused/,'and its recall');
     // Detached memory keeps its workspace: a deletion waits for it to come back instead of ending undone (ADR-0339).
     await stores.control.query('UPDATE memory_engine_connection SET attached=false WHERE singleton');
-    for(const row of replaced)assert.equal(await services.memory.deleteSession(row.session_id,authority),false,'a deletion waits while memory is detached');
+    assert.equal(await services.memory.deleteSession(conversationSession,authority),false,'a deletion waits while memory is detached');
     await stores.control.query('UPDATE memory_engine_connection SET attached=true WHERE singleton');
     removeArchived();
-    for(const row of replaced)assert.equal(await services.memory.deleteSession(row.session_id,authority),true);
+    assert.equal(await services.memory.deleteSession(conversationSession,authority),true);
+    assert.equal(await services.memory.deleteSession(conversationSession,authority),true);assert.equal(calls.filter(c=>c.method==='DELETE').length,2);
     assert.equal((await services.memory.context(fresh)).limited_memory,false,'an epoch without an owner change does not hold memory');
     const correctedRecall=await services.memory.recall(fresh,'What does checkmark mean?');
     assert.equal(correctedRecall.sources[0]?.kind,'owner_corrected_interpretation');
@@ -690,8 +703,6 @@ test('native memory keeps content derived, reconciles uncertain writes and rebui
     assert.equal((await stores.control.query('SELECT count(*)::int AS count FROM owner_commands WHERE NOT holds_memory')).rows[0].count,2);
     assert.equal((await services.memory.context(await actor(source.id))).limited_memory,false,'Remember and a rename keep Honcho memory readable');
     await services.access.setConsent(owner,source,{enabled:false,expected_revision:0,operation_id:key+':consent-off'});
-    // A sweep skips a projection its reads would refuse, so it never waits in the background queue for nothing (ADR-0342).
-    assert.equal(await services.memory.projectable(entryId,await services.guards.state()),false,'an entry whose evidence can no longer be learned is not queued');
     const withdrawn=await actor(source.id);
     assert.equal((await services.memory.context(withdrawn)).syncing,true,'an owner change holds Honcho until a sweep at its epoch');
     const retracted=await services.memory.sweep('',await services.guards.state());assert.ok(retracted.rebuilt>=1);
@@ -714,6 +725,8 @@ test('native memory keeps content derived, reconciles uncertain writes and rebui
     assert.deepEqual((await stores.control.query("SELECT job_id FROM workflow_registry WHERE family='honcho' AND job_id LIKE 'retire:%' ORDER BY job_id")).rows.map(row=>row.job_id),
       ['retire:'+legacy,'retire:'+workspace].sort());
     assert.deepEqual(await services.memory.queueSource(question),[],'a message received before the fresh start is not learned again');
+    // Withdrawn consent left no session of its own; one Honcho still lists is deleted with its workspace all the same.
+    active.get(workspace)!.add('r'.repeat(21));
     const remaining=[...active.get(workspace)!];assert.ok(remaining.length>0);
     const beforeRetire=calls.length;
     assert.equal(await services.memory.retireWorkspace(workspace,authority),true);
@@ -898,7 +911,7 @@ test('forwards and files the owner sent are kept apart from the owner\'s own wor
     delete (services.memory as any).earlierForm;
     const workspace=legacy[0]!.workspace;
     const earlier=await Promise.all([legacyOwn,legacyReply,legacyCard].map(written));
-    assert.deepEqual(earlier.map(rows=>rows.map(row=>row.record)),Array(3).fill(['entity_evidence','source_evidence']));
+    assert.deepEqual(earlier.map(rows=>rows.map(row=>row.record)),Array(3).fill(['source_evidence']),'one write each: the project only joins it (ADR-0348)');
     assert.ok(earlier.slice(1).every(rows=>rows.every(row=>row.writer===assistantPeer)),'Nocheh\'s messages are written by the assistant');
     assert.ok(earlier.flat().every(row=>typeof row.value.source!=='string'&&typeof row.value.observation?.source!=='string'),'the earlier form names no source');
     const receipts=(await stores.control.query(`SELECT * FROM memory_ingestion_receipts WHERE id=ANY($1::text[])`,[earlier.flat().map(row=>row.id)])).rows;
@@ -1113,11 +1126,11 @@ test('forwards and files the owner sent are kept apart from the owner\'s own wor
     // forwards-and-files participant in that group's own session, and its evidence names no speaker.
     const memberForward=await say(group,456,{text:'MEMBERMARK the office closes early',forward_origin:{type:'channel',chat:{id:-1009,type:'channel',title:'News'},message_id:3,date:1}});
     const member=await services.memory.queueSource(memberForward);
-    const [memberEntity,memberSource]=await written(memberForward);
-    assert.deepEqual([memberEntity!.record,memberSource!.record],['labelled_entity','labelled_source']);
-    assert.ok([memberEntity!.writer,memberSource!.writer].every(writer=>writer===memberSource!.writer&&writer!==ownerPeer&&writer!==materialPeer));
+    const memberWrites=await written(memberForward),[memberSource]=memberWrites;
+    assert.deepEqual(memberWrites.map(row=>row.record),['labelled_source'],'written once, by the member');
+    assert.ok(memberSource!.writer!==ownerPeer&&memberSource!.writer!==materialPeer);
     assert.equal(memberSource!.value.source,honchoSource({part:'forward',forward:{from:'channel',name:'News'}}));
-    assert.equal(memberEntity!.value.attribution,'reported');assert.equal(memberEntity!.value.original_speaker.name,'Bob');
+    assert.equal(memberSource!.value.sender_name,'Bob','with no People name, the member is called by their Telegram name, never their participant id');
     await sync([...queued,...pins,...member]);
     assert.equal(await services.memory.observe(workspace),true);await swept();
     // The owner's forwards and files in the private chat are not asked in a group's recall.
@@ -1127,13 +1140,10 @@ test('forwards and files the owner sent are kept apart from the owner\'s own wor
     assert.ok(!calls.slice(asked).some(call=>call.path.endsWith('/peers/'+materialPeer+'/chat')),'nothing of theirs was written in the group');
     const groupForward=await say(group,123,{text:'GROUPFORWARDMARK the venue moved',forward_origin:sara});
     const groupQueued=await services.memory.queueSource(groupForward);
-    const [groupEntity,groupMaterial]=await written(groupForward),groupKey=memberSource!.key;
-    assert.deepEqual(shape([groupEntity!,groupMaterial!]),[[materialPeer,'labelled_entity','entity_evidence'],[materialPeer,'labelled_material','conversation']]);
+    const groupWrites=await written(groupForward),[groupMaterial]=groupWrites,groupKey=memberSource!.key;
+    assert.deepEqual(shape(groupWrites),[[materialPeer,'labelled_material','conversation']]);
     assert.equal(groupMaterial!.key,groupKey,'in a group, what is kept apart stays in the group\'s own session');
-    assert.equal(groupEntity!.key,digest(canonical([protocol,'entity-evidence-material',groupKey,groupEntity!.value.subject.id])));
-    assert.notEqual(groupEntity!.key,memberEntity!.key,'evidence of what is kept apart has a session of its own');
-    assert.deepEqual([groupEntity!.value.original_speaker,groupEntity!.value.attribution,groupEntity!.value.observation.source],
-      [null,'reported',honchoSource({part:'forward',forward:{from:'person',name:'Sara'}})]);
+    assert.equal(groupMaterial!.value.source,honchoSource({part:'forward',forward:{from:'person',name:'Sara'}}));
     await sync(groupQueued);
     // The owner's pin of a member's message in a group is kept on the forwards-and-files participant, in the group's own session.
     const groupPin=await say(group,123,{pinned_message:{message_id:serial,date:1700000000,chat:chatOf(group),from:{id:456,is_bot:false,first_name:'Bob'},text:'PINGROUPMARK office closed'}});
@@ -1217,6 +1227,6 @@ test('forwards and files the owner sent are kept apart from the owner\'s own wor
     for(const sessionKey of new Set(retiring.map(row=>row.key)))await services.memory.rebuild(workspace,sessionKey,new Set(retiring.map(row=>row.id)));
     assert.deepEqual(await written(legacyOwn),[]);
     await services.memory.queueSource(legacyOwn);
-    assert.deepEqual((await written(legacyOwn)).map(row=>row.record),['entity_evidence','source_evidence'],'never the labelled form for a source Honcho held before');
+    assert.deepEqual((await written(legacyOwn)).map(row=>row.record),['source_evidence'],'never the labelled form for a source Honcho held before');
   } finally {await stores.control.query('UPDATE memory_engine_connection SET attached=false,verified=false WHERE singleton');await services.guards.setMode('off');await services.guards.setMode('on');await stores.close();await rm(root,{recursive:true,force:true});}
 });
