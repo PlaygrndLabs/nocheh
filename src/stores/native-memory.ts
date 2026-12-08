@@ -292,7 +292,43 @@ export class NativeMemoryRepository {
     if(!row?.root_reference||row.audience!=='installation'||row.representation_version!==this.protocol||id!==workspaceId(this.protocol,binding.generation,revision))
       throw new HttpError(409,'memory_context_retired');
     await this.provenance.current(id,'owner',binding);
-    return {row,binding,principal:this.principal('owner',row.root_reference.id,binding)};
+    return {row,binding,principal:this.principal('owner',await this.anchor(id,row.root_reference,binding),binding)};
+  }
+  /** The message each workspace's memory requests name as their turn, for the guard binding it was chosen in (ADR-0353). */
+  private readonly anchors=new Map<string,{generation:string;epoch:number;id:string}>();
+  /**
+   * The message Nocheh's own memory requests (Honcho's model calls, learning, recall) name as their turn, which the owner
+   * must be able to read: the first message the memory learned from while the owner can, else the earliest other message
+   * it learned that the owner can. Hiding one message, the first included, never stops the whole memory (ADR-0353). A
+   * reaction is never chosen, since a later reaction can make it unreadable with no owner change. Chosen once per guard
+   * binding: a hide, or any other owner change that could make the choice unreadable, moves the epoch, and every process
+   * chooses the same message. A check that fails keeps the first message, as before, and is tried again next time.
+   */
+  private async anchor(workspace:string,root:SourceReference,binding:GuardBinding):Promise<string> {
+    const known=this.anchors.get(workspace);
+    if(known?.generation===binding.generation&&known.epoch===binding.epoch)return known.id;
+    try {
+      const access=this.contexts.access,owner=this.principal('owner',root.id,binding);
+      const firstReadable=async(ids:string[])=>{
+        const reactions=new Set((await access.archive.pool.query(`SELECT event_id FROM source_relations WHERE event_id=ANY($1::text[]) AND kind='reaction_to'`,
+          [ids])).rows.map(row=>row.event_id as string));
+        const captured=[...(await access.archive.capturedMany(ids.filter(id=>!reactions.has(id)))).values()];
+        const open=captured.length?await access.readable(owner,captured.map(source=>source.reference),binding):new Map<string,boolean>();
+        return ids.find(id=>open.get(id)===true);
+      };
+      let chosen=await firstReadable([root.id]);
+      for(let offset=0;!chosen;offset+=200) {
+        const ids=(await this.control.query(`SELECT source_reference->>'id' AS id FROM memory_ingestion_receipts WHERE generation=$1
+          GROUP BY 1 ORDER BY min(created_at),1 LIMIT 200 OFFSET $2`,[workspace,offset])).rows.map(row=>row.id as string);
+        if(!ids.length)break;
+        chosen=await firstReadable(ids);
+      }
+      this.anchors.set(workspace,{generation:binding.generation,epoch:binding.epoch,id:chosen??root.id});
+      return chosen??root.id;
+    } catch(error) {
+      console.warn(JSON.stringify({event:'memory_anchor_unchecked',error:error instanceof HttpError?error.code:'unexpected'}));
+      return root.id;
+    }
   }
   private async ensureWorkspace(source:SourceReference,binding:GuardBinding) {
     const revision=(await this.control.query('SELECT workspace_revision FROM memory_engine_connection WHERE singleton')).rows[0].workspace_revision;
