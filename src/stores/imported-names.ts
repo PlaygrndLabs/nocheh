@@ -31,7 +31,8 @@ export class ImportedNames {
     const found=(await this.stores.archive.query(`SELECT o.id,o.platform,o.kind,o.external_id FROM source_relations r JOIN source_objects o ON o.id=r.target_id
       JOIN events e ON e.id=r.event_id WHERE r.event_id=$1 AND r.kind='authored_by' AND e.kind LIKE 'telegram\\_desktop\\_%'
       AND o.platform='telegram' AND o.namespace='bot-api' AND o.kind='actor' LIMIT 2`,[eventId])).rows;
-    if(found.length!==1||!/^[1-9]\d{0,18}$/.test(String(found[0].external_id)))return null;
+    // The account's id is Telegram's own user id (namespace bot-api); the bot checks its shape before it asks.
+    if(found.length!==1)return null;
     const identity=found[0],user=String(identity.external_id);
     if((await this.stores.control.query(`SELECT 1 FROM telegram_name_lookups WHERE external_id=$1
       AND (state='named' OR asked_at>now()-make_interval(days=>$2))`,[user,UNNAMED_DAYS])).rowCount)return null;
