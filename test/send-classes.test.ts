@@ -1,7 +1,7 @@
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {deliveredKinds,sendClassOf,sendClasses,unconsentableSendClasses,unlearnedSendClasses} from '../src/send-classes.js';
+import {bareCommand,deliveredKinds,sendClassOf,sendClasses,unconsentableSendClasses,unlearnedSendClasses} from '../src/send-classes.js';
 import {servicesFile} from './services-file.js';
 
 test('Nocheh\'s sends carry one of twelve neutral classes, and only cards, card updates, refusals, notices, reminders and member reads are not learned',()=>{
@@ -15,6 +15,14 @@ test('Nocheh\'s sends carry one of twelve neutral classes, and only cards, card 
   for(const name of sendClasses)assert.equal(sendClassOf(name),name);
   for(const value of ['other','Reply',' reply','',null,undefined,1,{},['reply'],'constructor','__proto__'])assert.equal(sendClassOf(value),null,String(value));
   assert.deepEqual([...deliveredKinds].sort(),['browser_delivered_message','slack_delivered_message','telegram_delivered_message','whatsapp_delivered_message']);
+});
+
+test('a chat message that is only a bot command is a bare command',()=>{
+  for(const text of ['/start','/help',' /start ','/start@a_bot','/My_Command_2'])assert.equal(bareCommand({message:{text}}),true,text);
+  assert.equal(bareCommand({edited_message:{text:'/start'}}),true,'an edit to a bare command');
+  for(const text of ['/start remember this','/start abc','hello /start','start','/','/@a_bot','/start@','/stärt','/'+'a'.repeat(33),'/start\nmore'])
+    assert.equal(bareCommand({message:{text}}),false,text);
+  for(const value of [null,undefined,{},{message:{caption:'/start'}},{message:{text:1}},{message:'/start'},'/start'])assert.equal(bareCommand(value),false,String(value));
 });
 
 test('the Telegram adapter stamps the same classes, and every route default is one of them',()=>{

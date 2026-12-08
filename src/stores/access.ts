@@ -12,7 +12,7 @@ import type {SourceRetirementRepository} from './source-retirement.js';
 import type {ReactionStateRepository} from './reaction-state.js';
 import {bindAnswerReads} from './private-answers.js';
 import {chats,isChatApp,isChatMessage} from '../chats.js';
-import {deliveredKinds,sendClassOf,unconsentableSendClasses,unlearnedSendClasses,type SendClass} from '../send-classes.js';
+import {bareCommand,deliveredKinds,sendClassOf,unconsentableSendClasses,unlearnedSendClasses,type NotLearnedReason,type SendClass} from '../send-classes.js';
 import {memberAskReads,memberChatClosed,memberReads} from './member-reads.js';
 import {sharedProjectGroups,withSharedGroups} from './project-groups.js';
 import {pageDate} from '../conversation-page.js';
@@ -245,20 +245,33 @@ export class SourceAccessRepository {
     await this.guards.assertCurrent(binding);return true;
   }
   /**
-   * Why an original is kept but not learned, or null (ADR-0256): Nocheh's own card, card update, refusal, notice or
-   * reminder, by the send class the bot kept with it, unless the owner turned learning on for that message. It is never
-   * part of canLearn, so a card stays context for the owner's reply to it and what memory already holds stays valid.
+   * Why an original is kept but not learned, or null. `nocheh_message` (ADR-0256): Nocheh's own card, card update,
+   * refusal, notice or reminder, by the send class the bot kept with it. `bot_command` (ADR-0346): a chat message that is
+   * only a bot command, such as /start, and Nocheh's reply to one, found by the message the reply answers. Either is
+   * learned once the owner turned learning on for that message. It is never part of canLearn, so a card stays context for
+   * the owner's reply to it and what memory already holds stays valid.
    */
-  async notLearned(reference:SourceReference):Promise<'nocheh_message'|null> {
-    const source=await this.archive.verify(reference);
-    if(!deliveredKinds.has(source.kind))return null;
-    const row=(await this.stores.archive.query('SELECT payload FROM events WHERE id=$1',[reference.id])).rows[0];
-    const sendClass=row?sendClassOf(JSON.parse((row.payload as Buffer).toString()).send_class):null;
-    if(!sendClass||!unlearnedSendClasses.has(sendClass))return null;
-    // Nocheh's answer to the owner's ask about a member is never learned, whatever the owner said (step 4b).
-    if(unconsentableSendClasses.has(sendClass))return 'nocheh_message';
+  async notLearned(reference:SourceReference):Promise<NotLearnedReason|null> {
+    const source=await this.archive.verify(reference),delivered=deliveredKinds.has(source.kind);
+    if(!delivered&&!isChatMessage(source))return null;
+    const payload=await this.payload(reference.id);let reason:NotLearnedReason|null=null;
+    if(delivered) {
+      const sendClass=sendClassOf(payload?.send_class);
+      // Nocheh's answer to the owner's ask about a member is never learned, whatever the owner said (step 4b).
+      if(sendClass&&unconsentableSendClasses.has(sendClass))return 'nocheh_message';
+      if(sendClass&&unlearnedSendClasses.has(sendClass))reason='nocheh_message';
+      // A reply to a bare command, such as Nocheh's introduction after /start. A reply from before send classes keeps learning.
+      else if(sendClass==='reply'&&typeof payload?.answers==='string'&&bareCommand(await this.payload(payload.answers)))reason='bot_command';
+    }
+    else if(bareCommand(payload))reason='bot_command';
+    if(!reason)return null;
     const consent=(await this.stores.control.query('SELECT enabled FROM learning_consent WHERE event_id=$1',[reference.id])).rows[0];
-    return consent?.enabled===true?null:'nocheh_message';
+    return consent?.enabled===true?null:reason;
+  }
+  /** An archived event's payload, or null when there is no such event. */
+  private async payload(id:string):Promise<any> {
+    const row=(await this.stores.archive.query('SELECT payload FROM events WHERE id=$1',[id])).rows[0];
+    return row?JSON.parse((row.payload as Buffer).toString()):null;
   }
   /** The conversations a scoped principal recalls; null for the owner and administration, which read everything.
    * For a bound reader, its read set's home: for an answer the asking group or topic (what its shared and granted
@@ -380,12 +393,13 @@ export class SourceAccessRepository {
     admin(principal);const source=await this.archive.verify(reference),binding=await this.guards.state();
     const saved=(await this.stores.control.query('SELECT enabled,revision,updated_at FROM learning_consent WHERE event_id=$1',[reference.id])).rows[0];
     const intake=(await this.stores.control.query('SELECT transport,state FROM source_intakes WHERE event_id=$1',[reference.id])).rows[0];
-    // Nocheh's own card or notice is not learned unless the owner turns it on, which the existing switch does.
-    const skipped=!saved&&await this.notLearned(reference)!==null,hold=await this.privateHold(reference);
+    // Nocheh's own card or notice, or a bare command and the reply to it, is not learned unless the owner turns it on,
+    // which the existing switch does.
+    const skip=saved?null:await this.notLearned(reference),skipped=skip!==null,hold=await this.privateHold(reference);
     const effective=!skipped&&await this.canLearn(reference,binding);await this.guards.assertCurrent(binding);
     // `consentable` false: the owner's yes can't make it learnable (step 4), so no switch is offered.
     return {source:reference,enabled:saved?.enabled??null,revision:saved?.revision??0,effective,consentable:hold===null,
-      authority:saved?'owner':skipped?'send_class':'capture_policy',transport:intake?.transport??source.origin,intake_state:intake?.state??null,updated_at:saved?.updated_at??null};
+      authority:saved?'owner':skip==='nocheh_message'?'send_class':skip??'capture_policy',transport:intake?.transport??source.origin,intake_state:intake?.state??null,updated_at:saved?.updated_at??null};
   }
   principal(space:string):Reader {
     return {admin:false,scope:space===ownerChat(this.policy())?null:parentSpace(space)??space,space};

@@ -17,5 +17,16 @@ export const unlearnedSendClasses:ReadonlySet<SendClass>=new Set<SendClass>(['ca
 export const unconsentableSendClasses:ReadonlySet<SendClass>=new Set<SendClass>(['member_read']);
 /** The class a stored value names, or null for anything else. */
 export const sendClassOf=(value:unknown):SendClass|null=>typeof value==='string'&&(sendClasses as readonly string[]).includes(value)?value as SendClass:null;
+/** Why an original is kept but not learned (access.notLearned): Nocheh's own card, card update, refusal, notice, reminder
+ * or member read (`nocheh_message`, ADR-0256), or a chat message that is only a bot command, and Nocheh's reply to it
+ * (`bot_command`, ADR-0346). */
+export type NotLearnedReason='nocheh_message'|'bot_command';
+/** Whether a chat message is only a bot command, such as /start or /help@a_bot, with no other words (ADR-0346): it says
+ * nothing to learn, and Nocheh's reply to it is mostly its own introduction. */
+export function bareCommand(update:unknown):boolean {
+  const body=update as {message?:{text?:unknown};edited_message?:{text?:unknown}}|null|undefined;
+  const text=(body?.message??body?.edited_message)?.text;
+  return typeof text==='string'&&/^\/[A-Za-z0-9_]{1,32}(?:@[A-Za-z0-9_]{1,64})?$/.test(text.trim());
+}
 /** The archive kinds of messages Nocheh delivered: its words, never a person's. */
 export const deliveredKinds:ReadonlySet<string>=new Set([...chatDeliveredKinds,'browser_delivered_message']);

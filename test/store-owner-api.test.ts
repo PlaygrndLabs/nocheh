@@ -89,6 +89,14 @@ test('owner HTTP manages versions, provenance, corrections, project assignments 
     await request(reminderPath,{enabled:true,expected_revision:0,operation_id:key+':reminder-allowed'});
     const learned=await request(reminderPath);assert.deepEqual([learned.effective,learned.authority],[true,'owner']);
     assert.equal(await services.access.notLearned(kept),null);
+    // A bare command and Nocheh's reply to it are kept but not learned, until the owner turns one on (ADR-0346).
+    const start=(await services.capture.capture({version:1,key:key+':start',origin:'live',bot_id:'fixture',kind:'telegram_update',scope:'123',source_id:'90',revision:'1',
+      occurred_at:null,text:'/start',payload:{message:{message_id:90,date:1700000000,chat:{id:123,type:'private'},from:{id:123,first_name:'Alice'},text:'/start'}}})).source.reference;
+    const startPath='/v1/sources/'+start.id+'/learning-consent',started=await request(startPath);
+    assert.deepEqual([started.effective,started.authority],[false,'bot_command']);
+    assert.equal(await services.access.notLearned(start),'bot_command');
+    await request(startPath,{enabled:true,expected_revision:0,operation_id:key+':start-allowed'});
+    assert.equal(await services.access.notLearned(start),null,'the owner\'s yes makes it learnable');
     const scopedConsent=await fetch(base+consentPath,{method:'POST',body:'not json',headers:{authorization:'Bearer '+scopedPass}});
     assert.equal(scopedConsent.status,403,'conversation content cannot grant learning consent');
     const body={artifact_id:file.id,input_hash:file.input_hash,producer:'fixture',producer_version:'1',configuration:{},operation_id:key+':reprocess'};

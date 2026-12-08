@@ -372,3 +372,52 @@ test('Nocheh\'s own card is kept but never learned, and stays context for the ow
     assert.ok(document.evidence.some((item:{id:string})=>item.id===card.id),'the card is evidence for the owner\'s reply');
   }finally {await stores.control.query('UPDATE memory_engine_connection SET attached=false,verified=false WHERE singleton');await stores.close();await rm(root,{recursive:true,force:true});}
 });
+
+test('a bare command such as /start, and Nocheh\'s reply to it, are kept but never learned',
+ {skip:process.env.NOCHEH_STORES_FIXTURE!=='1',timeout:120000},async()=>{
+  const config:pg.PoolConfig={host:process.env.PGHOST!,user:'nocheh',database:'nocheh',password:process.env.PGPASSWORD!};
+  const check=new pg.Client(config);await check.connect();try{assert.equal((await check.query("SELECT current_setting('cluster_name') AS name")).rows[0].name,'nocheh-stores-fixture');}finally{await check.end();}
+  const passwords={archive:digest('archive-fixture'),derived:digest('derived-fixture'),control:digest('control-fixture')};await initializeStoreDatabases(config,passwords);
+  const stores=connectStores(config,passwords),root=await mkdtemp(join(tmpdir(),'nocheh-bare-command-')),key='bare-command:'+Date.now(),owner='123',bot=1000+Date.now()%1000;
+  const services=fixtureServices(stores,{dataDir:root,detectorVersion:'fixture',serviceToken:digest(key),policy:()=>({enabled:true,owner_id:owner,group_ids:[]}),
+    runtime:async operation=>{if(operation==='guard.detect')return {literals:[]};throw Error('unexpected runtime operation');},
+    memoryEngine:honchoEngine(async()=>{throw Error('no memory provider');})});
+  const operations=storageWorkflowOperations(services,async()=>{throw Error('no source files in this fixture');});let run=0;
+  const advance=async(family:WorkflowFamily,job:string)=>{
+    const generation=job.startsWith('source:')?(await services.guards.state()).epoch:1,db=await stores.control.connect();let id:string;
+    try{await db.query('BEGIN');id=await requestWorkflow(db,family,job,generation);await db.query('COMMIT');}catch(error){await db.query('ROLLBACK');throw error;}finally{db.release();}
+    const result=await advanceWorkflow(stores.control,id,1,family,'fixture-'+(++run),operations[family]!);safeMetadata(result);return result;
+  };
+  const said=async(id:number,text:string)=>(await services.capture.capture({version:1,key:key+':'+id,origin:'live',kind:'telegram_update',bot_id:key,scope:owner,
+    source_id:String(id),revision:'1',occurred_at:null,text,payload:{update_id:id,message:{message_id:id,date:1700000000+id,chat:{id:Number(owner),type:'private'},
+    from:{id:Number(owner),first_name:'Alice'},text}}} as Envelope)).source.reference;
+  // Nocheh's reply as the bot captured it: the reply route stamps its class and the message it answers.
+  const replied=async(id:number,answers:string,text:string)=>{
+    const message={message_id:id,date:1700000000+id,chat:{id:Number(owner),type:'private'},from:{id:bot,is_bot:true,first_name:'Nocheh'},text};
+    const delivered:Envelope={version:1,key:key+':result:'+id,origin:'generated',bot_id:key,kind:'outbound_result',scope:owner,source_id:key+':'+id,revision:'0',occurred_at:null,text:null,
+      payload:{intent_key:key+':intent:'+id,method:'sendMessage',state:'delivered',status:200,send_class:'reply',answers,wire_base64:Buffer.from(JSON.stringify({ok:true,result:message})).toString('base64')}};
+    return (await services.capture.capture(captureEvidence(delivered).originals[0]!)).source.reference;
+  };
+  try {
+    await services.guards.reconcile();await services.guards.setMode('on');
+    const start=await said(60,'/start'),intro=await replied(61,start.id,'Hi! I am your assistant. I can keep notes, set reminders and search your chats.');
+    for(const source of [start,intro]) {
+      assert.equal((await advance('preparation',source.id)).state,'completed');
+      assert.equal(await services.access.notLearned(source),'bot_command');
+      const review=await advance('memory_review','source:'+source.id);
+      assert.deepEqual([review.state,review.waiting_reason],['skipped','bot_command']);
+    }
+    await stores.control.query('UPDATE memory_engine_connection SET attached=true,verified=true,attached_at=now() WHERE singleton');
+    for(const source of [start,intro]) {
+      const honcho=await advance('honcho','source:'+source.id);
+      assert.deepEqual([honcho.state,honcho.waiting_reason],['skipped','bot_command']);
+      assert.equal((await stores.control.query("SELECT count(*)::int AS n FROM memory_ingestion_receipts WHERE source_reference->>'id'=$1",[source.id])).rows[0].n,0,'nothing is written to long-term memory');
+    }
+    // A command with words, and an ordinary message and the reply to it, are learned as before.
+    for(const [id,text] of [[71,'/start remember that my sister lives in Lisbon'],[72,'/remind_me call the bank'],[73,'hello']] as const)
+      assert.equal(await services.access.notLearned(await said(id,text)),null,text);
+    const hello=await said(80,'Hi, can you keep my notes?');
+    assert.equal(await services.access.notLearned(await replied(81,hello.id,'Yes, I can keep notes for you.')),null);
+    assert.equal(await services.access.notLearned(await said(82,'/help@a_bot')),'bot_command','a command naming the bot is still bare');
+  }finally {await stores.control.query('UPDATE memory_engine_connection SET attached=false,verified=false WHERE singleton');await stores.close();await rm(root,{recursive:true,force:true});}
+});

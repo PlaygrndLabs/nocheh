@@ -18,6 +18,7 @@ import {bucketOf,heldBy,heldKey,inaccessible,ownDeletedOption,ownerTyped,type He
 import {REVIEW_BODY_SLICE,REVIEW_FRAGMENT_LIMIT,reviewBody,reviewFragment,ruleBuckets,type ReviewProvenance,type RuleBucket} from '../source-labels.js';
 import {NoteSourceRepository} from './note-sources.js';
 import {repliesElsewhere} from '../observed-source.js';
+import type {NotLearnedReason} from '../send-classes.js';
 
 export const nativeReviewSchema=`
 CREATE TABLE IF NOT EXISTS native_review_jobs (
@@ -249,9 +250,10 @@ export class NativeReviewRepository {
     return {provenance,rules:left?applicableInterpretations(read):context.rules,
       limitations:left?[...context.limitations,'rules_left_out_for_owner_label']:context.limitations};
   }
-  /** Why a source's notes review should not run, or null: Nocheh's own card or notice (ADR-0256), or a source left out of
-   * the owner's notes (ADR-0257), which is recorded so the sender later becoming a member doesn't bring it back in this generation. */
-  async unwanted(source:SourceReference):Promise<'nocheh_message'|NotesSkip|null> {
+  /** Why a source's notes review should not run, or null: Nocheh's own card or notice (ADR-0256), a bare command or the
+   * reply to it (ADR-0346), or a source left out of the owner's notes (ADR-0257), which is recorded so the sender later
+   * becoming a member doesn't bring it back in this generation. */
+  async unwanted(source:SourceReference):Promise<NotLearnedReason|NotesSkip|null> {
     const own=await this.contexts.access.notLearned(source);if(own)return own;
     const binding=await this.contexts.guards.state(),decision=await this.decide(source,binding);
     if(decision==='review')return null;
