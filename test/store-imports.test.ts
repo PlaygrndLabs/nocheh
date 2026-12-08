@@ -159,3 +159,43 @@ test('an import shows how far its messages are prepared, becomes ready once all 
     assert.equal(await s.imports.settle(),0);assert.equal(notices.length,2,'the owner hears about an import once');
   }finally{await new Promise(resolve=>server.close(resolve));await stores.close();await rm(root,{recursive:true,force:true});}
 });
+
+test('an imported message whose file the export does not hold settles without it, and a later copy of the file still lands',
+ {skip:process.env.NOCHEH_STORES_FIXTURE!=='1',timeout:60000},async()=>{
+  const config:pg.PoolConfig={host:process.env.PGHOST!,user:'nocheh',database:'nocheh',password:process.env.PGPASSWORD!};
+  const passwords={archive:digest('archive-fixture'),derived:digest('derived-fixture'),control:digest('control-fixture')};await initializeStoreDatabases(config,passwords);
+  const stores=connectStores(config,passwords),root=await mkdtemp(join(tmpdir(),'nocheh-store-missing-')),owner={admin:true,scope:null};
+  const policy={enabled:true,owner_id:'123',group_ids:[]},runtime=async()=>{throw Error('imports must not execute an agent or provider');};
+  const s=fixtureServices(stores,{dataDir:root,serviceToken:digest('missing-files'),detectorVersion:'fixture',policy:()=>policy,runtime,memoryEngine:honchoEngine(runtime as any)});
+  await s.guards.reconcile();await s.configuration.configure(policy,'on');
+  try{
+    // As a Telegram Desktop export brings it (ADR-0352): one file Telegram left out, one over the size limit, one supplied.
+    const key='telegram-desktop:personal_chat:123:9:'+digest('missing:'+Date.now()),id=digest(key);
+    const refs=['desktop:file:(File exceeds maximum size. Change data exporting settings to download.)','desktop:file:video_files/long.mp4','desktop:photo:photos/a.jpg'];
+    const [notExported,tooLarge,supplied]=refs.map(ref=>digest(id+':'+ref)) as [string,string,string];
+    const event:Envelope={version:1,key,origin:'import',bot_id:'desktop-export',kind:'telegram_desktop_message',scope:'123',source_id:'9',revision:'1',occurred_at:null,text:'Synthetic trip',
+      payload:{chat:{id:123,type:'personal_chat'},message:{id:9,type:'message',text:'Synthetic trip'}}};
+    const artifacts=refs.map((ref,index)=>({id:digest(id+':'+ref),source_ref:ref,kind:'file',state:index===2?'pending':'failed',metadata:{relative_path:ref.split(':').slice(2).join(':')}}));
+    await s.imports.record(owner,{event,artifacts,derived:[]});
+    const retrievals=async()=>Object.fromEntries((await stores.control.query('SELECT artifact_id,state,error_code FROM attachment_retrievals WHERE event_id=$1',[id])).rows
+      .map(row=>[row.artifact_id,row.state+':'+row.error_code]));
+    assert.deepEqual(await retrievals(),{[notExported]:'done:import_file_missing',[tooLarge]:'done:import_file_missing',[supplied]:'pending:null'});
+    // Fetching files never puts them back to waiting, and the message waits only for the file the export holds.
+    await s.attachments.fetch(id,async()=>{throw Error('an import never downloads');},{owner:'inngest',epoch:1});
+    assert.equal((await retrievals())[notExported],'done:import_file_missing');assert.equal((await retrievals())[supplied],'pending:import_bytes_pending');
+    assert.deepEqual([...await s.attachments.tooLarge(id)].sort(),[notExported,tooLarge].sort());
+    assert.equal((await s.preparation.status(id)).stage,'attachments');
+    const bytes=Buffer.from('synthetic photo');
+    await s.imports.upload(owner,supplied,{bytes_base64:bytes.toString('base64'),sha256:digest(bytes)});
+    assert.notEqual((await s.preparation.status(id)).stage,'attachments','missing files no longer hold the message');
+    // The same message imported again from a copy of the export that has the big file: its bytes land and count.
+    await s.imports.record(owner,{event,artifacts:artifacts.map(a=>({...a,state:'pending'})),derived:[]});
+    const video=Buffer.from('synthetic long video');
+    await s.imports.upload(owner,tooLarge,{bytes_base64:video.toString('base64'),sha256:digest(video)});
+    assert.equal((await retrievals())[tooLarge],'done:null');assert.deepEqual([...await s.attachments.tooLarge(id)],[notExported]);
+    // An import that names no file as missing settles none.
+    const plain='telegram-desktop:personal_chat:123:10:'+digest('plain:'+Date.now()),plainId=digest(plain),ref='desktop:file:files/b.txt';
+    await s.imports.record(owner,{event:{...event,key:plain,source_id:'10'},artifacts:[{id:digest(plainId+':'+ref),source_ref:ref,kind:'file',metadata:{}}],derived:[]});
+    assert.deepEqual([...await s.attachments.tooLarge(plainId)],[]);
+  }finally{await stores.close();await rm(root,{recursive:true,force:true});}
+});

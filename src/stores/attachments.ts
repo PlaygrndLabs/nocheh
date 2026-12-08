@@ -15,6 +15,11 @@ export const TELEGRAM_BOT_DOWNLOAD_LIMIT=20*1024*1024;
 export const ATTACHMENT_TOO_LARGE='attachment_too_large';
 /** A live file no front door can fetch (no door for its app, or one without files): kept as a reference only. */
 export const ATTACHMENT_UNREACHABLE='attachment_door_unavailable';
+/** A file an imported export does not hold, as Telegram left it out or it was over the import's per-file limit: its bytes
+ *  never arrive, so it is kept as a reference only (ADR-0352). */
+export const IMPORT_FILE_MISSING='import_file_missing';
+/** Files settled as a reference only: no bytes, text or guard source to wait for. */
+const REFERENCE_ONLY=[ATTACHMENT_TOO_LARGE,ATTACHMENT_UNREACHABLE,IMPORT_FILE_MISSING];
 
 export class AttachmentRepository {
   constructor(readonly stores:StorePools,readonly archive:ArchiveRepository,readonly root:string){}
@@ -44,11 +49,20 @@ export class AttachmentRepository {
       ON CONFLICT(artifact_id) DO UPDATE SET state='done',error_code=NULL`,[id,row.event_id]);
     return file;
   }
-  /** Manifests of this event that are archived as a reference only because they are too large to download, or because no
-   *  front door can fetch them. */
+  /** Manifests of this event that are archived as a reference only because they are too large to download, no front door
+   *  can fetch them, or an imported export does not hold them. */
   async tooLarge(eventId:string):Promise<Set<string>> {
     return new Set((await this.stores.control.query('SELECT artifact_id FROM attachment_retrievals WHERE event_id=$1 AND error_code=ANY($2::text[])',
-      [eventId,[ATTACHMENT_TOO_LARGE,ATTACHMENT_UNREACHABLE]])).rows.map(r=>r.artifact_id));
+      [eventId,REFERENCE_ONLY])).rows.map(r=>r.artifact_id));
+  }
+  /** Settles an imported message's files that its export does not hold as a reference only, before its preparation starts,
+   *  so the message never waits for them (ADR-0352). A file whose bytes are already archived stays as it is. */
+  async settleMissing(eventId:string,ids:readonly string[]):Promise<void> {
+    if(!ids.length)return;
+    const absent=(await this.stores.archive.query('SELECT id FROM artifacts WHERE event_id=$1 AND id=ANY($2::text[]) AND file_hash IS NULL',[eventId,ids])).rows;
+    for(const {id} of absent)await this.stores.control.query(`INSERT INTO attachment_retrievals(artifact_id,event_id,state,error_code) VALUES($1,$2,'done',$3)
+      ON CONFLICT(artifact_id) DO UPDATE SET state='done',error_code=$3 WHERE attachment_retrievals.state<>'done' OR attachment_retrievals.error_code IS NOT NULL`,
+      [id,eventId,IMPORT_FILE_MISSING]);
   }
   /** Safe read-only provider retry. A persisted manifest is checked before download. */
   async fetch(eventId:string,fetchFile:(ref:string,app:ChatApp)=>Promise<Buffer>,authority:ExecutionAuthority):Promise<void> {
@@ -73,7 +87,7 @@ export class AttachmentRepository {
           await client.query("UPDATE attachment_retrievals SET state='done',error_code=NULL WHERE artifact_id=$1",[manifest.id]);continue;
         }
         const job=(await client.query('SELECT * FROM attachment_retrievals WHERE artifact_id=$1',[manifest.id])).rows[0];
-        if(job.error_code===ATTACHMENT_TOO_LARGE||job.error_code===ATTACHMENT_UNREACHABLE)continue;
+        if(REFERENCE_ONLY.includes(job.error_code))continue;
         // A live file is fetched through its app's front door; anything else waits for its bytes.
         if(intake?.transport==='import'||manifest.origin==='import'||!isDoorApp(manifest.channel)||manifest.source_ref.startsWith('desktop:')) {
           await client.query("UPDATE attachment_retrievals SET state='pending',error_code='import_bytes_pending' WHERE artifact_id=$1",[manifest.id]);continue;

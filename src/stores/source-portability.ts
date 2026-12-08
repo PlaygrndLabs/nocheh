@@ -54,6 +54,8 @@ export class SourcePortabilityRepository {
       return {id:artifactId,source_ref:ref,kind,metadata:object(item.metadata??{}),file_hash:hash as string|null,byte_size:size as number|null};
     });
     if(new Set(manifests.map(m=>m.id)).size!==manifests.length)throw new HttpError(400,'duplicate_original_manifest');
+    // Files the export does not hold, which a Telegram Desktop import marks failed (ADR-0352).
+    const absent=manifests.filter((manifest,index)=>object(raw[index]).state==='failed'&&manifest.file_hash===null).map(m=>m.id);
     // Imports need a durable control admission before archive commit. Unlike live
     // capture they may wait for control; a crash cannot turn history into a live turn.
     await this.capture.control.query(`INSERT INTO source_intakes(event_id,source_revision,input_hash,transport,state)
@@ -61,6 +63,7 @@ export class SourcePortabilityRepository {
     const intake=(await this.capture.control.query('SELECT * FROM source_intakes WHERE event_id=$1',[id])).rows[0];
     if(intake.source_revision!==value.revision||intake.input_hash!==inputHash)throw new HttpError(409,'source_intake_conflict');
     const result=await this.capture.archive.capture(value,{...(received===undefined?{}:{received_at:received}),manifests});
+    await this.attachments.settleMissing(id,absent);
     await this.capture.control.query("UPDATE source_intakes SET state='ready' WHERE event_id=$1 AND transport='import'",[id]);
     await this.capture.handoff(result.source);
     return {id,reference:result.source.reference,duplicate:result.duplicate,telegram_replies:0};

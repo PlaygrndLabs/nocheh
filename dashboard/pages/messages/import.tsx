@@ -22,9 +22,11 @@ import {
   isResume,
   learningCostLabel,
   matchingGroup,
+  planUpload,
   preparationLabel,
   problemText,
   secretCheckCostLabel,
+  sizeLabel,
   voiceCostLabel,
   type ImportJob,
 } from '../../lib/messages-format';
@@ -76,11 +78,18 @@ export function ImportView() {
   const [upload, setUpload] = useState<{done: number; total: number; stage: string; error: string} | null>(null);
   const feedback = useFeedback();
 
-  async function send(files: File[]) {
-    if (!files.length) return;
+  async function send(chosen: File[]) {
+    if (!chosen.length) return;
+    const plan = planUpload(chosen.map(file => ({name: file.webkitRelativePath || file.name, size: file.size})));
+    const files = plan.upload.map(index => chosen[index]!);
+    if (plan.problem) {
+      setUpload({done: 0, total: files.length, stage: '', error: plan.problem});
+      return;
+    }
     setUpload({done: 0, total: files.length, stage: 'Starting upload…', error: ''});
     try {
-      const job = await apiPost<ImportJob>('/jobs', {});
+      // The server checks its free disk space for the whole import before any file is sent.
+      const job = await apiPost<ImportJob>('/jobs', {bytes: plan.bytes});
       let done = 0;
       for (const file of files) {
         const name = file.webkitRelativePath || file.name;
@@ -108,7 +117,7 @@ export function ImportView() {
         setUpload({done, total: files.length, stage: `Uploaded ${done} of ${files.length} files`, error: ''});
       }
       setUpload({done, total: files.length, stage: 'Checking the export…', error: ''});
-      await apiPost(`/jobs/${job.id}/preview`, {});
+      await apiPost(`/jobs/${job.id}/preview`, plan.leftOut.length ? {left_out: plan.leftOut} : {});
       await refreshResources();
       setUpload(null);
       setParams({job: job.id}, true);
@@ -146,7 +155,8 @@ export function ImportView() {
           </div>
           <p className="text-xs text-muted">
             Pick the folder or a ZIP to include photos, voice notes and videos; a JSON file alone brings text only.
-            Limits: 128 MB for the messages file (result.json), 50 MB per other file, 512 MB in total.
+            Limits: 128 MB for the messages file (result.json) and 4 GB in all. A file over 50 MB is left out; its
+            message is still imported.
           </p>
           {upload && !upload.error && <Progress value={upload.done} max={upload.total} label={upload.stage} />}
           {upload?.error && (
@@ -380,6 +390,17 @@ function ImportReview({job}: {job: ImportJob}) {
         )}
         {preview.missing_files > 0 && (
           <p className="text-xs text-muted">Messages with missing files are still imported with their text.</p>
+        )}
+        {!!preview.too_large_files && (
+          <Notice
+            tone="warn"
+            title={`${preview.too_large_files.toLocaleString()} ${preview.too_large_files === 1 ? 'file is' : 'files are'} over 50 MB and left out`}
+          >
+            Their messages are imported with their text, but the files aren’t kept
+            {preview.too_large?.length
+              ? `: ${preview.too_large.map(file => `${file.name} (${sizeLabel(file.size)})`).join(', ')}${preview.too_large_files > preview.too_large.length ? ', …' : ''}.`
+              : '.'}
+          </Notice>
         )}
 
         <div className="space-y-2">

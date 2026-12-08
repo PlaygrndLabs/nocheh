@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {operationBlocked,uploadName} from '../src/management.js';
+import {operationBlocked,roomFor,uploadName} from '../src/management.js';
 import {mkdtemp, mkdir, writeFile, readFile, rm, chmod} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
@@ -15,6 +15,15 @@ test('upload paths cannot escape a job or use ambiguous directory components', (
     assert.throws(() => uploadName(path), {code:'unsafe_upload_path'});
   }
   assert.equal(uploadName('Chat Export/photos/متن.jpg'), 'Chat Export/photos/متن.jpg');
+});
+
+test('an import must leave the disk above the health warning\'s line: a tenth of the disk or 5 GiB, whichever is more', () => {
+  const GiB = 1024 ** 3;
+  assert.equal(roomFor({free: 26 * GiB, total: 60 * GiB}, 4 * GiB), true);
+  assert.equal(roomFor({free: 26 * GiB, total: 60 * GiB}, 20 * GiB), true, '6 GiB stays free');
+  assert.equal(roomFor({free: 26 * GiB, total: 60 * GiB}, 20 * GiB + 1), false);
+  assert.equal(roomFor({free: 6 * GiB, total: 20 * GiB}, GiB), true, 'a small disk keeps 5 GiB');
+  assert.equal(roomFor({free: 6 * GiB, total: 20 * GiB}, GiB + 1), false);
 });
 
 test('owner HTTP: denied origins, durable upload/preview, cancelled import resumes with stable identities', {timeout:60000}, async () => {
@@ -167,6 +176,18 @@ test('owner HTTP: denied origins, durable upload/preview, cancelled import resum
     assert.equal((await put.json() as any).bytes,serialized.length);
     const bad=await fetch(base+'/jobs/'+job.id+'/upload?name=..%2Fescape',{method:'PUT',headers,body:'x'});assert.equal(bad.status,400);
     const preview=await request('/jobs/'+job.id+'/preview',{});assert.equal(preview.preview.messages,12);
+    // The owner's chosen size is checked before any upload: over the 4 GB limit, or not a size, is refused (ADR-0352).
+    for(const [bytes,status] of [[4*1024**3+1,413],[-1,400],['1',400]] as const)
+      assert.equal((await fetch(base+'/jobs',{method:'POST',headers,body:JSON.stringify({bytes})})).status,status);
+    // A file the dashboard left out as over 50 MB is named with the preview, and the preview counts it.
+    const withVideo=await request('/jobs',{bytes:1000});
+    const video={...document,messages:[...document.messages,{id:12,type:'message',text:'Long video',file:'video_files/long.mp4'}]};
+    await fetch(base+'/jobs/'+withVideo.id+'/upload?name=Export%2Fresult.json',{method:'PUT',headers,body:JSON.stringify(video)});
+    for(const left_out of [[{name:'../escape.mp4',size:60*1024**2}],[{name:'Export/video_files/long.mp4',size:1024}],{}])
+      assert.equal((await fetch(base+'/jobs/'+withVideo.id+'/preview',{method:'POST',headers,body:JSON.stringify({left_out})})).status,400);
+    const counted=await request('/jobs/'+withVideo.id+'/preview',{left_out:[{name:'Export/video_files/long.mp4',size:60*1024**2}]});
+    assert.equal(counted.preview.too_large_files,1);assert.equal(counted.preview.missing_files,0);
+    assert.deepEqual(counted.preview.too_large,[{name:'video_files/long.mp4',size:60*1024**2}]);
     const unreadable=await request('/jobs',{});
     await fetch(base+'/jobs/'+unreadable.id+'/upload?name=result.json',{method:'PUT',headers,body:JSON.stringify({chats:{list:[]}})});
     const refused=await fetch(base+'/jobs/'+unreadable.id+'/preview',{method:'POST',headers,body:'{}'});
@@ -190,7 +211,9 @@ test('owner HTTP: denied origins, durable upload/preview, cancelled import resum
     assert.equal(records.size,0);assert.equal(uploads,0,'the dashboard never executes imports directly');
     assert.equal(confirmations.length,2);assert.equal(confirmations[0].configuration_hash,confirmations[1].configuration_hash);
     assert.equal(confirmations[1].resume,true);
-    assert.ok((await readFile(join(state,'admin/jobs',job.id,'upload/result.json'),'utf8')).includes('Exact متن  0'));
+    // A written import's uploaded copy is gone: the archive holds the export and its files (ADR-0352). Its record stays.
+    await assert.rejects(readFile(join(state,'admin/jobs',job.id,'upload/result.json')),{code:'ENOENT'});
+    assert.equal(JSON.parse(await readFile(join(state,'admin/jobs',job.id,'job.json'),'utf8')).preview.messages,12);
     assert.equal((await fetch(base+'/exports/'+job.id+'/download',{headers})).status,409);
     assert.equal((await fetch(base+'/exports/'+job.id+'/download',{headers:{Cookie:'nocheh_download='+token}})).status,409);
     assert.equal((await fetch(base+'/exports/'+job.id+'/download',{headers:{Cookie:'nocheh_download=wrong'}})).status,401);
@@ -199,6 +222,7 @@ test('owner HTTP: denied origins, durable upload/preview, cancelled import resum
     await fetch(base+'/jobs/'+approved.id+'/upload?name=result.json',{method:'PUT',headers,body:JSON.stringify(document)});
     await request('/jobs/'+approved.id+'/preview',{});
     await request('/jobs/'+approved.id+'/start',{mapping:{},review_approved:true});
+    assert.ok((await readFile(join(state,'admin/jobs',approved.id,'upload/result.json'),'utf8')).includes('Exact متن  0'),'a running import keeps its upload');
     imports.set(approved.id,{state:'completed',completed:12,duplicates:12});
     await wait(async()=>(await request('/jobs/'+approved.id)).state==='complete');
     assert.equal(confirmations.at(-1).review_approved,true);assert.equal(reviews.length,0,'learning is admitted by the import workflow');
