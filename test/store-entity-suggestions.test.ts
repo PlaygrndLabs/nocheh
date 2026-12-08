@@ -146,3 +146,32 @@ test('repeat names for one project wait on one card, fold and split by hand, and
       } catch(error){await holder.query('ROLLBACK');throw error;} finally {holder.release();}
     } finally {await stores.close();}
   });
+
+test('Nocheh never suggests itself, the owner or an account by its @username as a new person; other names still wait',
+  {skip:process.env.NOCHEH_STORES_FIXTURE!=='1',timeout:300000},async()=>{
+    const config={host:process.env.PGHOST!,port:Number(process.env.PGPORT??5432),user:'nocheh',database:'nocheh',password:process.env.PGPASSWORD!};
+    const check=new pg.Pool(config);try{assert.equal((await check.query("SELECT current_setting('cluster_name') AS name")).rows[0].name,'nocheh-stores-fixture');}finally{await check.end();}
+    const passwords={archive:digest('archive-fixture'),derived:digest('derived-fixture'),control:digest('control-fixture')};
+    await initializeStoreDatabases(config,passwords);
+    const stores=connectStores(config,passwords),stamp=String(Date.now()),group='-'+stamp,base=Number(stamp.slice(-9)),bot=String(base+1),other=String(base+2),newcomer=String(base+3);
+    const services=fixtureServices(stores,{dataDir:'/tmp',detectorVersion:'fixture',policy:()=>({enabled:true,owner_id:'123',group_ids:[group]}),
+      runtime:async()=>({literals:[]}),memoryEngine:honchoEngine(async()=>{throw Error('suggestions never call Honcho');})});
+    try {
+      // The owner adds Nocheh's own bot, another bot and a newcomer to the group; the update came to Nocheh's bot.
+      const own=`Desk Helper ${stamp}`,handle=`desk_helper_${stamp}_bot`,otherBot=`Other Helper ${stamp}`,owner=`Alex ${stamp}`,ownerHandle=`alex_${stamp}`;
+      const robin=`Robin ${stamp}`,robinHandle=`robin_${stamp}`;
+      const event:Envelope={version:1,key:`known-accounts:${stamp}`,origin:'live',kind:'telegram_update',bot_id:bot,scope:group,source_id:'1',revision:'1',occurred_at:null,text:null,
+        payload:{update_id:Number(stamp.slice(-8)),message:{message_id:1,date:1,chat:{id:Number(group),type:'supergroup',title:'Synthetic group'},
+          from:{id:123,first_name:owner,username:ownerHandle},new_chat_members:[{id:Number(bot),is_bot:true,first_name:own,username:handle},
+            {id:Number(other),is_bot:true,first_name:otherBot},{id:Number(newcomer),first_name:robin,username:robinHandle}]}}};
+      const source=(await services.capture.capture(event)).source.reference;
+      const context:any={source,evidence:[{reference:source,text:'synthetic evidence',space:group}],entities:{speaker:null,project:null,mentioned_projects:[],mentioned_people:[]}};
+      const suggested=(name:string)=>({kind:'person',name,reason:'Named in the group.',evidence_ids:[source.id]});
+      const result=await services.entities.publishDiscoveries(context,{entity_suggestions:[suggested(own),suggested('@'+handle),suggested(`${own} (bot)`),
+        suggested(owner),suggested(ownerHandle.toUpperCase()),suggested('@'+robinHandle),suggested(robin),suggested(otherBot),suggested(`Sam ${stamp}`)],entity_claims:[]},`known-accounts:${stamp}`);
+      assert.deepEqual(result.rejected,Array(6).fill({section:'entity_suggestions',code:'entity_already_known'}),
+        'Nocheh’s own name or username, the owner’s name or username, and anyone’s @username are known accounts');
+      assert.deepEqual(result.suggestions.map((item:any)=>item.name),[robin,otherBot,`Sam ${stamp}`],
+        'a name another account only shows may be someone else, so it still waits for the owner, as do other bots and new people');
+    } finally {await stores.close();}
+  });

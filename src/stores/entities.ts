@@ -12,7 +12,7 @@ import type {Project,ProjectRepository} from './projects.js';
 import type {PreparedLearningContext} from './learning-context.js';
 import {resultItems,withoutNulls,type LearningRejection} from '../interpretations.js';
 import {archiveScopes,groupSpace,parentSpace,readSetGroups} from '../spaces.js';
-import {ownerChat} from '../assistant-policy.js';
+import {ownerAccounts,ownerChat} from '../assistant-policy.js';
 import type {EventClass,SourceFacts} from '../source-facts.js';
 import {NoteSourceRepository} from './note-sources.js';
 import {sourceObjectId} from '../source-model.js';
@@ -606,6 +606,15 @@ export class EntityRepository {
     const passedOn=batch.some(id=>theirs(id)&&!typed(classes.get(id))&&!nochehOwn(id));
     return cited=>!passedOn&&cited.every(ref=>theirs(ref.id)&&typed(classes.get(ref.id)))?'direct':cited.some(ref=>!theirs(ref.id))?'inferred':'reported';
   }
+  /** Whether a suggested person's name is an account Nocheh already knows: any account's @username, which names one
+   *  account only, or the display name of Nocheh's own account in a chat app or of the owner's. Compared as nameKey. */
+  private async knownAccount(name:string):Promise<boolean> {
+    const key=nameKey(name);if(!key)return false;
+    const rows=(await this.stores.control.query(`SELECT a.display_name,a.username FROM chat_accounts a JOIN chat_connections n ON n.id=a.connection_id
+      WHERE lower(a.username)=$1 OR a.external_id=n.bot_user_id OR n.app||':'||a.external_id=ANY($2::text[])`,
+      [key,ownerAccounts(this.access.policy()).map(account=>account.app+':'+account.external)])).rows;
+    return rows.some(row=>[row.display_name,row.username].some(value=>typeof value==='string'&&nameKey(value)===key));
+  }
   async publishDiscoveries(context:PreparedLearningContext,input:unknown,operation:string) {
     // Contexts saved before known people were added carry neither field.
     const value=object(input),known=[context.entities.speaker,context.entities.project,...context.entities.mentioned_projects,...context.entities.mentioned_people,
@@ -636,7 +645,10 @@ export class EntityRepository {
         const sameAs=typeof row.same_as==='string'&&waiting.get(row.same_as)===row.kind?row.same_as:undefined;
         return {kind:row.kind as 'person'|'project'|'binding',name,source:references[0]!,reason:string(row.reason,1000),candidate,sameAs};
       });
-      if(suggestion)suggestions.push(await this.suggest(suggestion.kind,suggestion.name,suggestion.source,suggestion.reason,suggestion.candidate,suggestion.sameAs));
+      if(!suggestion)continue;
+      // Nocheh itself, the owner, or anyone named by their @username is no new person to remember.
+      if(suggestion.kind==='person'&&await this.knownAccount(suggestion.name)){rejected.push({section:'entity_suggestions',code:'entity_already_known'});continue;}
+      suggestions.push(await this.suggest(suggestion.kind,suggestion.name,suggestion.source,suggestion.reason,suggestion.candidate,suggestion.sameAs));
     }
     if(context.entities.project&&context.entities.speaker)published.push(await this.publishClaim({subject_id:context.entities.project.id,predicate:'participates',
       content:`${context.entities.speaker.name} participated in ${context.entities.project.name}.`,object_entity_id:context.entities.speaker.id,
