@@ -72,6 +72,26 @@ class CaptureTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([e['payload'] for e in updates],changes)
         self.assertTrue(all(e['text'] is None for e in updates))
 
+    async def test_a_checklist_and_its_edits_carry_its_title_and_tasks_as_text(self):
+        chat={'id':-20,'type':'supergroup'};sender={'id':7,'is_bot':False,'first_name':'Sample'}
+        checklist={'title':'Weekly plan','tasks':[{'id':1,'text':'Write the draft'},{'id':2,'text':'Send the invoice'}],'others_can_mark_tasks_as_done':True}
+        ticked={**checklist,'tasks':[{'id':1,'text':'Write the draft','completed_by_user':sender,'completion_date':1700000060},
+                                     {'id':2,'text':'Send the invoice','completion_date':0}]}
+        changes=[{'update_id':6,'message':{'message_id':8,'date':1700000000,'chat':chat,'from':sender,'checklist':checklist}},
+                 {'update_id':7,'edited_message':{'message_id':8,'date':1700000000,'edit_date':1700000060,'chat':chat,'from':sender,'checklist':ticked}},
+                 {'update_id':8,'message':{'message_id':9,'date':1700000060,'chat':chat,'from':sender,
+                  'checklist_tasks_done':{'checklist_message':{'message_id':8,'date':1700000000,'chat':chat,'checklist':ticked},'marked_as_done_task_ids':[1]}}},
+                 {'update_id':9,'message':{'message_id':10,'date':1700000061,'chat':chat,'from':sender,'caption':'',
+                  'photo':[{'file_id':'p','file_unique_id':'u','width':1,'height':1}]}}]
+        self.capture.updates((200,json.dumps({'ok':True,'result':changes}).encode()))
+        events=sorted((json.loads(p.read_bytes()) for p in (self.root/'pending').glob('*.json')),key=lambda e:e['key'])
+        texts={e['payload']['update_id']:e['text'] for e in events if e['kind']=='telegram_update'}
+        self.assertEqual(texts[6],'Weekly plan\n☐ Write the draft\n☐ Send the invoice')
+        self.assertEqual(texts[7],'Weekly plan\n☑ Write the draft\n☐ Send the invoice','an edit shows which tasks are done')
+        self.assertIsNone(texts[8],'a tick notice keeps no text: the list it shows may hold someone else\'s words')
+        self.assertEqual(texts[9],'','a caption, even an empty one, stays the text')
+        self.assertEqual([e['payload'] for e in events if e['kind']=='telegram_update' and e['payload']['update_id']==6],[changes[0]])
+
     async def test_disk_failure_never_returns_an_acknowledgeable_update(self):
         request=instrument_request(Request((200,b'{"ok":true,"result":[{"update_id":1}]}')),self.capture,polling=True)
         with patch.object(self.capture,'enqueue',side_effect=OSError('disk full')):
