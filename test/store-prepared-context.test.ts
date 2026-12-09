@@ -256,6 +256,10 @@ test('a finding reaches other audiences only from a check of that text alone, an
     assert.equal(covered.calls.length,1);
     assert.equal(await services.prepared.prepare({...reader,logical_profile:'pattern-other'},`Use ${token} now.`,never),'Use *** now.');
 
+    // A long text is checked in pieces. A secret where a 24,000-character piece would end is checked whole in one piece, and hidden (ADR-0360).
+    const vault='quillvault'+'7'.repeat(30),prose='Plain words. '.repeat(1845).slice(0,23980)+` Vault ${vault} and more words.`+' tail'.repeat(400);
+    assert.equal(await services.prepared.prepare({...reader,logical_profile:'split-fixture'},prose,counting(text=>text.includes(vault)?[vault]:[])),prose.replace(vault,'***'));
+
     // A single-text check that fails holds the text back without failing the turn. A later check of the text alone, as a batch
     // of its own or after a batch that missed it, still finds the secret and shares it with every audience after it.
     const secrets=['mossgate77','fernkey88'],found=(text:string)=>secrets.filter(secret=>text.includes(secret));

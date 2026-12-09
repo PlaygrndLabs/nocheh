@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import pg from 'pg';
 import { settings } from './fixture-settings.js';
 import { initialize } from '../src/database.js';
-import { guardPayload, literalSpans, mask, patternSpans, requiresGuard, type GuardPolicy } from '../src/guard.js';
+import { guardPayload, literalSpans, mask, patternSpans, requiresGuard, splitText, type GuardPolicy } from '../src/guard.js';
 
 const policy:GuardPolicy={mode:'on',detectorVersion:'synthetic-v1'};
 test('masking preserves every unselected character including Unicode, casing, whitespace and repeated/overlapping literals',()=>{
@@ -89,4 +89,31 @@ test('GitHub tokens are masked whole, also when more word characters follow them
   for(const near of ['github_'+'pat_'+'short','gh'+'p_'+'y'.repeat(35),'xgh'+'p_'+'y'.repeat(36)]) {
     const text=`Made-up note: ${near}.`;assert.equal(mask(text,patternSpans(text)).text,text,near.slice(0,12));
   }
+});
+
+test('a long text is cut where no secret runs, so the secret check sees each secret whole in one piece (ADR-0360)',()=>{
+  const whole=(text:string,secret:string)=>{
+    const pieces=splitText(text);
+    assert.equal(pieces.join(''),text);assert.ok(pieces.length>1&&pieces.every(piece=>piece.length<=24000));
+    assert.equal(pieces.filter(piece=>piece.includes(secret)).length,1,'one piece holds the secret whole');
+  };
+  const at=(secret:string,filler:string,offset=24000-secret.length/2)=>{
+    const head=filler.repeat(Math.ceil(offset/filler.length)).slice(0,offset);return head+secret+filler.repeat(Math.ceil(30000/filler.length));
+  };
+  assert.deepEqual(splitText('short'),['short']);
+  const token='quillvault'+'7Q'.repeat(20);
+  // Prose, lines, compact JSON, and a password line whose value sits on the next line.
+  whole(at(token,'Plain words here. '),token);
+  whole(at(token,'one line\n'),token);
+  whole(at(`"key":"${token}"`,'{"a":"b","c":[1,2]},'),token);
+  const label='password:\n'+token;whole(at(' '+label,'abc '.repeat(10)+'\n',24000-'password:\n'.length-2),label);
+  // A private key block holds line breaks, yet stays whole in one piece and so is still masked.
+  const key='-----BEGIN PRIVATE KEY-----\n'+'MIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n'.repeat(40)+'-----END PRIVATE KEY-----';
+  whole(at(key,'note line\n'),key);
+  assert.ok(splitText(at(key,'note line\n')).some(piece=>mask(piece,patternSpans(piece)).text.includes('***')&&!piece.startsWith('MII')));
+  // With nowhere to cut, a text is cut every 24,000 characters as before, never inside a character.
+  assert.deepEqual(splitText('a'.repeat(50000)).map(piece=>piece.length),[24000,24000,2000]);
+  const emoji='x'+'🙂'.repeat(20000);
+  assert.ok(splitText(emoji).every(piece=>!/^[\uDC00-\uDFFF]/.test(piece)&&!/[\uD800-\uDBFF]$/.test(piece)));
+  assert.equal(splitText(emoji).join(''),emoji);
 });

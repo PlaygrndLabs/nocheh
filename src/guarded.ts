@@ -1,6 +1,6 @@
 import type pg from 'pg';
 import {canonical,digest} from './archive.js';
-import {DETECTOR_VERSION,literalSpans,mask,patternSpans} from './guard.js';
+import {DETECTOR_VERSION,literalSpans,mask,patternSpans,splitText} from './guard.js';
 import {HttpError,object,string} from './http.js';
 import {admin,type Reader} from './access.js';
 import {enterFamily,leaveFamily,releaseOperation,type ExecutionAuthority} from './workflows/store.js';
@@ -131,13 +131,7 @@ export async function prepareValues(client:pg.PoolClient,items:{id:string;input:
     if(sources.has(id))continue;
     const pieces=new Map<string,string[]>();
     for(const value of new Set(textValues(input))) {
-      const parts:string[]=[];
-      for(let offset=0;offset<value.length;) {
-        let end=Math.min(value.length,offset+24000);
-        if(end<value.length && /[\uD800-\uDBFF]/.test(value[end-1]!))end--;
-        parts.push(value.slice(offset,end));offset=end;
-      }
-      pieces.set(value,parts);
+      pieces.set(value,splitText(value));
     }
     sources.set(id,{input,pieces});
   }

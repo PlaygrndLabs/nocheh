@@ -2,7 +2,7 @@ import type pg from 'pg';
 import {assertAudience,type Reader} from './access.js';
 import {canonical,digest} from './archive.js';
 import {guardState,replaceValues,textValues} from './guarded.js';
-import {literalSpans,mask,patternSpans,DETECTOR_VERSION} from './guard.js';
+import {literalSpans,mask,patternSpans,splitText,DETECTOR_VERSION} from './guard.js';
 import {HttpError} from './http.js';
 import {releaseOperation} from './workflows/store.js';
 
@@ -65,8 +65,7 @@ export async function prepareContext(pool:pg.Pool,principal:Reader,value:unknown
       if(!original||knownSet.has(original)){replacements.set(original,original);continue;}
       const parts=segments(original,known).flatMap(part=>{
         if(part.prepared||part.text.length<=24000)return [part];
-        const chunks=[];let offset=0;
-        while(offset<part.text.length){let end=Math.min(offset+24000,part.text.length);if(end<part.text.length&&/[\uD800-\uDBFF]/.test(part.text[end-1]!))end--;chunks.push({text:part.text.slice(offset,end),prepared:false});offset=end;}return chunks;
+        return splitText(part.text).map(text=>({text,prepared:false}));
       });
       plans.set(original,parts);
       for(const part of parts) {

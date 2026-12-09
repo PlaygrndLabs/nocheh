@@ -27,6 +27,10 @@ export function literalSpans(text:string,literals:unknown):Span[] {
   return spans;
 }
 export function patternSpans(text:string):Span[] {
+  return patternMatches(text).map(match=>match.secret);
+}
+/** Each fixed secret pattern's whole match, label included, with the secret part of it. */
+function patternMatches(text:string):{match:Span;secret:Span}[] {
   const patterns=[
     /\b(?:password|passwd|pass|api[_ -]?key|access[_ -]?(?:token|code)|secret|token)\s*[:=]\s*["']?(?<secret>[^\s"'<>;,]{4,256})/giu,
     /\b(?<secret>sk-(?:proj-)?[A-Za-z0-9_-]{20,256})\b/g,
@@ -38,12 +42,42 @@ export function patternSpans(text:string):Span[] {
     /\b(?<secret>github_pat_[A-Za-z0-9_]{20,})/g,
     /\b(?<secret>gh[pousr]_[A-Za-z0-9]{36,})/g,
   ];
-  const spans:Span[]=[];
+  const spans:{match:Span;secret:Span}[]=[];
   for (const pattern of patterns) for (const match of text.matchAll(pattern)) {
     const value=match.groups?.secret;
-    if (value) {const start=match.index+match[0].lastIndexOf(value);spans.push({start,end:start+value.length});}
+    if (value) {const start=match.index+match[0].lastIndexOf(value);spans.push({match:{start:match.index,end:match.index+match[0].length},secret:{start,end:start+value.length}});}
   }
   return spans;
+}
+/** Where a cut may land, best first: after a line break, after a list or object mark, after other space, after a quote or
+ *  bracket. No key, token or password line is cut there, as each runs between them (ADR-0360). */
+const CUTS=[/\n/,/[,{}[\]]/,/\s/,/["'`;()<>|]/];
+/** Cuts a text longer than `size` into pieces that the secret check reads one at a time. A cut lands at the best place of
+ *  CUTS within `near` characters before `size`, never inside a fixed secret pattern's match, so a secret is not left half
+ *  in one piece and half in the next, where neither piece would show it whole. A match too long for one piece and a text
+ *  with none of CUTS near are cut at `size`. Every piece but the last is at most `size` characters long (ADR-0360). */
+export function splitText(text:string,size=24000,near=2000):string[] {
+  if (text.length<=size) return [text];
+  const held=patternMatches(text).map(found=>found.match),pieces:string[]=[];
+  let offset=0;
+  while (text.length-offset>size) {
+    const limit=offset+size,from=Math.max(offset+1,limit-near);
+    const inside=held.filter(span=>span.end>from && span.start<limit),free=(at:number)=>!inside.some(span=>span.start<at && at<span.end);
+    let cut=0;
+    for (const mark of CUTS) {
+      for (let at=limit;at>=from && !cut;at--) if (mark.test(text[at-1]!) && free(at)) cut=at;
+      if (cut) break;
+    }
+    if (!cut) {
+      // A match that starts in this piece goes whole to the next one; a match too long for one piece is cut at `size`.
+      const span=inside.find(span=>span.start<limit && limit<span.end && span.start>offset);
+      cut=span?span.start:limit;
+      if (/[\uD800-\uDBFF]/.test(text[cut-1]!)) cut--;
+    }
+    pieces.push(text.slice(offset,cut));offset=cut;
+  }
+  pieces.push(text.slice(offset));
+  return pieces;
 }
 export function mergeSpans(text:string,spans:readonly Span[]):Span[] {
   const result:Span[]=[];

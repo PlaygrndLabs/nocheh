@@ -71,6 +71,11 @@ test('PostgreSQL guarded projections preserve originals, survive retries/restart
     resume();await work;
     assert.equal((await guardedValue(pool,'events:'+racing.id)).value.text,'owner wins');
     await prepareGuarded(pool,async()=>{throw new Error('must not reprocess');},undefined,undefined,undefined,{owner:'inngest',epoch:1});
+    // A secret where a 24,000-character piece would end is checked whole in one piece, and hidden (ADR-0360).
+    const vault='quillvault'+'7'.repeat(30),prose='Plain words. '.repeat(1845).slice(0,23980)+` Vault ${vault} and more words.`+' tail'.repeat(400);
+    const split=await ingest(pool,{...event,key:'split',text:prose,payload:{}},false);
+    await prepareGuarded(pool,async text=>text.includes(vault)?[vault]:[],undefined,undefined,undefined,{owner:'inngest',epoch:1});
+    assert.equal((await guardedValue(pool,'events:'+split.id)).value.text,prose.replace(vault,'***'));
   }finally{await pool.end();await admin.query(`DROP SCHEMA ${namespace} CASCADE`);await admin.end();}
 });
 

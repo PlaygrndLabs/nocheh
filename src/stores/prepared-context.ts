@@ -2,7 +2,7 @@ import type {Reader} from '../access.js';
 import {canonical,digest} from '../archive.js';
 import {HttpError} from '../http.js';
 import {segments} from '../prepared-context.js';
-import {literalSpans,mask,mergeSpans,patternSpans} from '../guard.js';
+import {literalSpans,mask,mergeSpans,patternSpans,splitText} from '../guard.js';
 import {replaceValues,requestFields,structureOnly,textValues,type Structure} from '../guarded.js';
 import type {SourceReference} from './archive.js';
 import type {OperationReference} from './operations.js';
@@ -118,9 +118,7 @@ export class PreparedContextRepository {
       if(!original||knownSet.has(original)){replacements.set(original,original);continue;}
       const parts=segments(original,known).flatMap(part=>{
         if(part.prepared||part.text.length<=24000)return [part];
-        const chunks=[];let offset=0;
-        while(offset<part.text.length){let end=Math.min(offset+24000,part.text.length);if(end<part.text.length&&/[\uD800-\uDBFF]/.test(part.text[end-1]!))end--;
-          chunks.push({text:part.text.slice(offset,end),prepared:false});offset=end;}return chunks;
+        return splitText(part.text).map(text=>({text,prepared:false}));
       });
       plans.set(original,parts);
       // The detector is part of the key: a secret-check model chosen mid-epoch starts fresh copies instead of conflicting with earlier ones.
