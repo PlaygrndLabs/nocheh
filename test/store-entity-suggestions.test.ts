@@ -219,9 +219,10 @@ test('Nocheh never suggests itself, the owner or an account by its @username as 
       const context:any={source,evidence:[{reference:source,text:'synthetic evidence',space:group}],entities:{speaker:null,project:null,mentioned_projects:[],mentioned_people:[]}};
       const suggested=(name:string)=>({kind:'person',name,reason:'Named in the group.',evidence_ids:[source.id]});
       const result=await services.entities.publishDiscoveries(context,{entity_suggestions:[suggested(own),suggested('@'+handle),suggested(`${own} (bot)`),
-        suggested(owner),suggested(ownerHandle.toUpperCase()),suggested('@'+robinHandle),suggested(robin),suggested(otherBot),suggested(`Sam ${stamp}`)],entity_claims:[]},`known-accounts:${stamp}`);
-      assert.deepEqual(result.rejected,Array(6).fill({section:'entity_suggestions',code:'entity_already_known'}),
-        'Nocheh’s own name or username, the owner’s name or username, and anyone’s @username are known accounts');
+        suggested(owner),suggested(ownerHandle.toUpperCase()),suggested('@'+robinHandle),suggested(`Rob ${stamp} (@${robinHandle})`),suggested(robin),suggested(otherBot),
+        suggested(`Sam ${stamp}`)],entity_claims:[]},`known-accounts:${stamp}`);
+      assert.deepEqual(result.rejected,Array(7).fill({section:'entity_suggestions',code:'entity_already_known'}),
+        'Nocheh’s own name or username, the owner’s name or username, and anyone’s @username, also beside another name, are known accounts');
       assert.deepEqual(result.suggestions.map((item:any)=>item.name),[robin,otherBot,`Sam ${stamp}`],
         'a name another account only shows may be someone else, so it still waits for the owner, as do other bots and new people');
     } finally {await stores.close();}

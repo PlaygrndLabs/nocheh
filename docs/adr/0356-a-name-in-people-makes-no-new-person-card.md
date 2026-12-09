@@ -9,6 +9,7 @@ people already known or already waiting. Accepted once the owner merges it. Exte
 
 ## Context
 
+- A suggested person written as a name with the @username in brackets was not checked for that @username.
 - Learning rejected a suggested person only by the names of the people in the turn: the owner, the authors of its
   evidence, people its message names by @username, and people whose confirmed other name it holds. Someone in People
   who wrote in the group, but not in the messages the turn read, was unknown to it. Two cards asked to remember people
@@ -41,7 +42,9 @@ suggested person "Dana"
    the one waiting card where every name on it is part of the new name or holds all of it. Requiring every name keeps a
    short name already on a card from pulling in a different person. Project cards still join only by the same words.
    Joining is reversible with "Not the same", and cards from every chat count, as before.
-5. The card's detail names the possible person (`candidate_name`). Its drawer asks whether the name is that person:
+5. An @username anywhere in a suggested person's name, such as "Sam (@sam_k)", names that account as a bare @username
+   does (ADR-0349's check compared only the whole name, so a name with the @username in brackets slipped through).
+6. The card's detail names the possible person (`candidate_name`). Its drawer asks whether the name is that person:
    **Same person** answers with that person, adding the name to them; **Someone new** remembers a new person;
    **Dismiss** dismisses it. "Same as…" still lets the owner pick anyone else.
 

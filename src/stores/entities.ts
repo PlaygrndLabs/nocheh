@@ -680,13 +680,15 @@ export class EntityRepository {
     return cited=>!passedOn&&cited.every(ref=>theirs(ref.id)&&typed(classes.get(ref.id)))?'direct':cited.some(ref=>!theirs(ref.id))?'inferred':'reported';
   }
   /** Whether a suggested person's name is an account Nocheh already knows: any account's @username, which names one
-   *  account only, or the display name of Nocheh's own account in a chat app or of the owner's. Compared as nameKey. */
+   *  account only, or the display name of Nocheh's own account in a chat app or of the owner's. Compared as nameKey. An
+   *  @username anywhere in the name, such as "Sam (@sam_k)", names that account too (ADR-0356). */
   private async knownAccount(name:string):Promise<boolean> {
-    const key=nameKey(name);if(!key)return false;
+    const key=nameKey(name),handles=mentionedUsernames(name);if(!key&&!handles.length)return false;
     const rows=(await this.stores.control.query(`SELECT a.display_name,a.username FROM chat_accounts a JOIN chat_connections n ON n.id=a.connection_id
-      WHERE lower(a.username)=$1 OR a.external_id=n.bot_user_id OR n.app||':'||a.external_id=ANY($2::text[])`,
-      [key,ownerAccounts(this.access.policy()).map(account=>account.app+':'+account.external)])).rows;
-    return rows.some(row=>[row.display_name,row.username].some(value=>typeof value==='string'&&nameKey(value)===key));
+      WHERE lower(a.username)=ANY($1::text[]) OR a.external_id=n.bot_user_id OR n.app||':'||a.external_id=ANY($2::text[])`,
+      [[key,...handles],ownerAccounts(this.access.policy()).map(account=>account.app+':'+account.external)])).rows;
+    return rows.some(row=>[row.display_name,row.username].some(value=>typeof value==='string'&&nameKey(value)===key)||
+      typeof row.username==='string'&&handles.includes(row.username.toLowerCase()));
   }
   /** Every name of a person in People: the People name and each other name the owner confirmed for them. */
   private async peopleNames():Promise<{key:string;name:string}[]> {
