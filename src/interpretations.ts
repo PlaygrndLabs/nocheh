@@ -107,7 +107,8 @@ function parseInterpretation(raw:unknown,evidence:LearningEvidence[],space:strin
 export interface InterpretationVersion extends Interpretation {
   id:string;revision:number;author:'honcho'|'participant'|'owner';retired:boolean;
 }
-const conventionWords=(text:string)=>(text.normalize('NFKC').toLocaleLowerCase().match(/[\p{L}\p{N}\p{Extended_Pictographic}]+/gu)??[])
+/** The words a text says, compared without case, punctuation or a few filler words. */
+export const conventionWords=(text:string)=>(text.normalize('NFKC').toLocaleLowerCase().match(/[\p{L}\p{N}\p{Extended_Pictographic}]+/gu)??[])
   .filter(word=>!['a','an','the','that','is','was'].includes(word)).join(' ');
 /** Explicit conflicts remain visible. Arrival order is never a tie-breaker. */
 export function applicableInterpretations(versions:InterpretationVersion[]) {

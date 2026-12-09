@@ -10,7 +10,7 @@ import {OwnerCommands} from './owner-commands.js';
 import type {NotesKept} from './notes-epochs.js';
 import type {Project,ProjectRepository} from './projects.js';
 import type {PreparedLearningContext} from './learning-context.js';
-import {resultItems,withoutNulls,type LearningRejection} from '../interpretations.js';
+import {conventionWords,resultItems,withoutNulls,type LearningRejection} from '../interpretations.js';
 import {archiveScopes,groupSpace,parentSpace,readSetGroups} from '../spaces.js';
 import {ownerAccounts,ownerChat} from '../assistant-policy.js';
 import type {EventClass,SourceFacts} from '../source-facts.js';
@@ -38,6 +38,10 @@ export function mentionedUsernames(text:string):string[] {
 export interface WaitingSuggestion {id:string;kind:'person'|'project';name:string;also_called:string[]}
 /** Cards a learning turn may see, so a new name for the same person or project joins its card. */
 export interface WaitingCards {waiting?:WaitingSuggestion[]}
+/** A People claim already saved about someone or something a learning turn knows, as that turn sees it. */
+export interface SavedClaim {subject_id:string;predicate:string;content:string;object_entity_id?:string}
+/** Claims a learning turn may see, so it leaves out what one already says (ADR-0358); only present when there are any. */
+export interface SavedClaims {claims?:SavedClaim[]}
 /** Where a fact's wording came from and who can read it besides the owner (ADR-0242). `sources` holds the conversation
  * of each piece of evidence, null when unknown; `readers` is null when only the owner can read it. */
 export interface FactAudience {
@@ -732,6 +736,9 @@ export class EntityRepository {
           ...(objectId?{object_entity_id:objectId,relationship_kind:row.relationship_kind as RelationshipKind}:{}),...(speaker?{speaker_entity_id:speaker}:{})};
       });
       if(!claim)continue;
+      // A claim saying word for word what a saved one says under another predicate is not saved again (ADR-0358).
+      const same=await this.sameClaim(claim,context.space);
+      if(same){published.push(same);continue;}
       // A direct claim stands only on the speaker's own typed words; anything else is kept as reported or inferred.
       if(claim.attribution==='direct') {
         spoken??=this.spoken(context);
@@ -811,6 +818,35 @@ export class EntityRepository {
     for(const claim of claims.slice(0,100))if((claim.evidence as SourceReference[]).length&&
       (await Promise.all((claim.evidence as SourceReference[]).map(ref=>this.access.canRead(principal,ref,binding)))).every(Boolean))return true;
     return false;
+  }
+  /** Whether every piece of a claim's evidence is readable by `principal`. */
+  private async readable(principal:Reader,evidence:SourceReference[],binding:GuardBinding):Promise<boolean> {
+    for(const reference of evidence)if(!await this.access.canRead(principal,reference,binding))return false;
+    return evidence.length>0;
+  }
+  /** The newest active People claims about these people and projects that `principal` reads, at most `limit` (ADR-0358). */
+  async savedClaims(principal:Reader,subjects:string[],binding:GuardBinding,limit=30):Promise<SavedClaim[]> {
+    if(!subjects.length)return [];
+    const rows=(await this.stores.derived.query(`SELECT e.subject_entity_id,e.predicate,e.object_entity_id,v.content,v.evidence FROM entity_claims e
+      JOIN entity_claim_versions v ON v.claim_id=e.id AND v.revision=e.active_revision WHERE NOT v.retired AND e.subject_entity_id=ANY($1::text[])
+      ORDER BY v.created_at DESC,e.id LIMIT 100`,[[...new Set(subjects)]])).rows,claims:SavedClaim[]=[];
+    for(const row of rows) {
+      if(claims.length>=limit)break;
+      if(await this.readable(principal,row.evidence,binding))claims.push({subject_id:row.subject_entity_id,predicate:row.predicate,content:row.content,
+        ...row.object_entity_id?{object_entity_id:row.object_entity_id}:{}});
+    }
+    return claims;
+  }
+  /** A saved claim under another predicate that says word for word what `claim` says about the same subject and object,
+   *  readable in `space` (ADR-0358). */
+  private async sameClaim(claim:EntityClaimInput,space:string):Promise<{id:string;revision:number}|null> {
+    const principal=this.access.principal(space),binding=await this.access.guards.state();
+    const id=digest(canonical([protocol,claim.subject_id,claim.predicate,claim.object_entity_id??null])),words=conventionWords(claim.content);
+    const rows=(await this.stores.derived.query(`SELECT e.id,e.active_revision,v.content,v.evidence FROM entity_claims e
+      JOIN entity_claim_versions v ON v.claim_id=e.id AND v.revision=e.active_revision WHERE NOT v.retired AND e.id<>$3
+      AND e.subject_entity_id=$1 AND e.object_entity_id IS NOT DISTINCT FROM $2 ORDER BY e.id LIMIT 200`,[claim.subject_id,claim.object_entity_id??null,id])).rows;
+    for(const row of rows)if(conventionWords(row.content)===words&&await this.readable(principal,row.evidence,binding))return {id:row.id,revision:Number(row.active_revision)};
+    return null;
   }
   private async readableClaims(principal:Reader,id:string) {
     const rows=(await this.stores.derived.query(`SELECT e.*,v.revision,v.content,v.relationship_kind,v.attribution,v.speaker_entity_id,v.uncertainty,v.author,v.retired,v.evidence,v.created_at

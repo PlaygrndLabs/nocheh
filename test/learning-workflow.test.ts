@@ -78,6 +78,14 @@ test('a learning query fits Honcho\'s limits by trimming other evidence, then ru
   assert.ok(shed.entities.waiting.every((item:{also_called:string[]})=>item.also_called.length===0));
   assert.equal(shed.entities.waiting[0].name,'Synthetic card 0','the newest cards stay');
   assert.deepEqual(shed.limitations,['waiting_omitted']);assert.equal(shed.observations[1].value.payload.padding.length,limit/10*7);
+  // Saved claims give way before waiting cards, from the end (the oldest), as they only help leave out repeats (ADR-0358).
+  const claim=(index:number)=>({subject_id:digest('synthetic-person'),predicate:'p'+index,content:'c'.repeat(limit/50)});
+  const withClaims=(count:number)=>{const base=withWaiting(2);return {...base,entities:{...base.entities,claims:Array.from({length:count},(_,index)=>claim(index))}};};
+  assert.equal(parse(learningQuery('Instruction',withClaims(2))).entities.claims.length,2,'claims that fit stay');
+  const lean=parse(learningQuery('Instruction',withClaims(300)));
+  assert.ok(lean.entities.claims.length>0&&lean.entities.claims.length<300);assert.equal(lean.entities.claims[0].predicate,'p0','the newest claims stay');
+  assert.equal(lean.entities.waiting.length,2);assert.equal(lean.entities.waiting[0].also_called.length,1,'waiting cards stay whole while claims make room');
+  assert.deepEqual(lean.limitations,['claims_omitted']);
 });
 
 test('the learning query budget follows the Honcho limits that setup writes',()=>{

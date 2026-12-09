@@ -1,7 +1,7 @@
 import {canonical,digest} from '../archive.js';
 import {HttpError} from '../http.js';
 import {parentSpace} from '../spaces.js';
-import {applicableInterpretations,type InterpretationVersion,type LearningEvidence} from '../interpretations.js';
+import {applicableInterpretations,type Interpretation,type InterpretationVersion,type LearningEvidence} from '../interpretations.js';
 import type {SourceReference} from './archive.js';
 import {SourceAccessRepository} from './access.js';
 import {GuardRepository,type GuardBinding} from './guards.js';
@@ -9,7 +9,7 @@ import {LearnedMemoryRepository,type PreparedDependency} from './learned.js';
 import {ProjectRepository} from './projects.js';
 import {SelectionRepository,selectionId} from './selections.js';
 import {ARCHIVED,RECORDINGS} from './reprocessing.js';
-import {EntityRepository,type EntityContext,type KnownPeople,type WaitingCards} from './entities.js';
+import {EntityRepository,type EntityContext,type KnownPeople,type SavedClaims,type WaitingCards} from './entities.js';
 import {cutHeld,embeddedMessages,heldBy,heldKey,heldWithin,type Held} from '../source-facts.js';
 
 export type LearningRuleInput={kind:'source';dependency:PreparedDependency}|{kind:'owner'|'owner_guard';id:string;revision:number;text:string};
@@ -19,7 +19,7 @@ export interface PreparedLearningContext {
   observations:{source:SourceReference;value:unknown;derivatives:{kind:string;id:string;value:unknown}[]}[];
   // Older persisted contexts predate rule_inputs; fresh preparation always supplies it.
   rules:ReturnType<typeof applicableInterpretations>;rule_ids:string[];rule_inputs?:LearningRuleInput[];projects:{id:string;name:string}[];
-  entities:EntityContext&KnownPeople&WaitingCards;
+  entities:EntityContext&KnownPeople&WaitingCards&SavedClaims;
   /** A topic's assignment names the group whose project it always follows (`follows_group`); only that group moves (ADR-0247). */
   organization_context?:{assignment:{space_id:string;project_id:string|null;revision:number;inherited:boolean;follows_group?:string};projects:{id:string;name:string;revision:number}[]};
   limitations:string[];
@@ -71,6 +71,25 @@ export class LearningContextRepository {
       JOIN derived_artifacts d ON d.id=r.derived_id
       WHERE s.event_id=$1 AND s.kind='extraction_status' AND s.artifact_id=ANY($2::text[])`,[event,artifacts])).rows;
     return artifacts.some(id=>!settled.some(row=>row.artifact_id===id&&!ARCHIVED.includes((row.content as Buffer).toString())));
+  }
+
+  /** Whether a learned fact rests on any revision of the message `object`: a message's own facts are never its rules. */
+  async restsOn(version:Pick<InterpretationVersion,'evidence'>,object:string):Promise<boolean> {
+    return !!(await this.access.stores.archive.query(`SELECT 1 FROM source_observations o JOIN source_revisions r ON r.id=o.revision_id
+      WHERE o.event_id=ANY($1::text[]) AND r.object_id=$2 LIMIT 1`,[version.evidence.map(e=>e.id),object])).rowCount;
+  }
+  /** A fact from another message that already holds what a new explicit fact or convention says (ADR-0358): an active one
+   *  in the same scope and kind group under the same subject, which this chat reads as it reads its rules, unless the new
+   *  one names it among its conflicts. */
+  async restated(entry:string,value:Interpretation,context:Pick<PreparedLearningContext,'space'|'source_object'>,binding:GuardBinding):Promise<string|null> {
+    const same=await this.learned.sameSubject(entry,value);
+    if(same.some(id=>value.conflicts.includes(id)))return null;
+    const principal=this.access.principal(context.space);
+    for(const id of same)try {
+      const version=await this.learned.read(principal,id,binding,async reference=>await this.access.canLearn(reference,binding)&&await this.access.canRead(principal,reference,binding));
+      if(version.author==='owner'||!await this.restsOn(version,context.source_object))return id;
+    } catch(error){if(!(error instanceof HttpError&&['learned_memory_not_found','memory_refresh_required'].includes(error.code)))throw error;}
+    return null;
   }
 
   async prepare(source:SourceReference,binding:GuardBinding,options:LearningContextOptions={}):Promise<PreparedLearningContext> {
@@ -211,7 +230,11 @@ export class LearningContextRepository {
     }
     const local=await this.entities.context(source,mentioned,corpus),waiting=await this.entities.waiting(principal,binding);
     if(waiting.partial)limitations.push('waiting_suggestion_limit');
-    const entities={...local,...await this.entities.knownPeople(evidence.map(item=>item.reference),local.speaker,corpus),waiting:waiting.waiting};
+    const people=await this.entities.knownPeople(evidence.map(item=>item.reference),local.speaker,corpus);
+    // What is already saved about the people and projects here, so learning leaves out what one already says (ADR-0358).
+    const about=[local.speaker,local.project,...local.mentioned_projects,...local.mentioned_people,people.owner,...people.participants].filter(item=>!!item).map(item=>item!.id);
+    const claims=await this.entities.savedClaims(principal,[...about,...(people.usernames??[]).map(person=>person.id)],binding);
+    const entities={...local,...people,waiting:waiting.waiting,...claims.length?{claims}:{}};
     const candidates=(await this.access.stores.derived.query(`SELECT e.id,v.dependencies,g.active_revision AS rule_guard_revision,r.author AS rule_guard_author
       FROM learned_entries e JOIN learned_versions v ON v.entry_id=e.id AND v.revision=e.active_revision
       LEFT JOIN guard_sources g ON g.id='derived_artifacts:'||v.derived_id
@@ -230,8 +253,7 @@ export class LearningContextRepository {
         return true;
       });
       if(version.author!=='owner'&&version.kind!=='convention'&&version.uncertainty!=='explicit')continue;
-      if(version.author!=='owner'&&(await this.access.stores.archive.query(`SELECT 1 FROM source_observations o JOIN source_revisions r ON r.id=o.revision_id
-        WHERE o.event_id=ANY($1::text[]) AND r.object_id=$2 LIMIT 1`,[version.evidence.map(e=>e.id),observed.object_id])).rowCount)continue;
+      if(version.author!=='owner'&&await this.restsOn(version,observed.object_id))continue;
       versions.push(version);
       // What code recorded the rule was learned from, whatever the model cited of it.
       recorded.set(version.id,Array.isArray(candidate.dependencies)?candidate.dependencies.map((dependency:any)=>String(dependency?.source_id??'')):[]);

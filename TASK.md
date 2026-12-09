@@ -136,6 +136,10 @@ Checks and follow-ups:
 - To-do lists ([ADR-0354](docs/adr/0354-a-to-do-list-holds-its-title-and-items-as-text.md)): one check on the
   development install with a real group list: the list, and its edit after a tick, show their items in Messages and
   search finds an item; a real Telegram Desktop export with a list imports its title and items.
+- Repeats add no new fact or claim ([ADR-0358](docs/adr/0358-a-repeated-message-adds-no-new-fact-or-claim.md)): one
+  check on the development install with a real model: the same rule posted three times in a group gives one Fact and
+  one People claim, and a later message that changes the rule still shows as a change. Paraphrased claims rest on the
+  model following the prompt.
 - Development startup order: a full tester run of `project_groups_stay_apart` alone.
 - A message waits for the running turn ([ADR-0321](docs/adr/0321-a-message-waits-for-the-running-turn.md)): the tester
   covers it (`message_waits_for_running_turn`); left is one live check, two messages in a row while the agent works.
