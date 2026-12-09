@@ -166,7 +166,7 @@ export async function ownerPublicName(control:Pick<pg.Pool,'query'>,ownerId:stri
   return !name||name===automaticName(identity)?null:name;
 }
 /**
- * The name memory's text gives each of these person entities in place of its participant id (ADR-0354), by entity id,
+ * The name memory's text gives each of these person entities in place of its participant id (ADR-0355), by entity id,
  * one for every id asked: `owner` for the owner's own entry; else the name its People entry shows, the owner's choice or
  * the Telegram name it follows; else `unnamed`, for the automatic fallback, which holds the account's id, for someone
  * else's name that reads as the owner's, and for an entry that is gone. A merged entry is named by the one it was

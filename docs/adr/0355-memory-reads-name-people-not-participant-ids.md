@@ -1,4 +1,4 @@
-# ADR-0354: Memory reads name people, not participant ids
+# ADR-0355: Memory reads name people, not participant ids
 
 <status>
 Proposed on 2026-12-08. After a full "Replace long-term memory" on a new install, 72 of 80 Honcho facts still named

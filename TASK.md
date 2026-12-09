@@ -21,7 +21,8 @@ Nocheh is in development mode and not yet released. Everything below is built an
   Hiding a message in Messages hides Nocheh's direct replies to it too unless the owner unticks them, and Undo brings
   them back ([ADR-0329](docs/adr/0329-hiding-a-message-hides-its-direct-replies.md)). Voice notes, round videos and the
   speech in normal videos (up to an hour) are transcribed, live and imported
-  ([ADR-0350](docs/adr/0350-the-speech-in-a-video-is-transcribed.md)).
+  ([ADR-0350](docs/adr/0350-the-speech-in-a-video-is-transcribed.md)). A Telegram to-do list's title and items are its
+  text, ticked when done in a live list ([ADR-0354](docs/adr/0354-a-to-do-list-holds-its-title-and-items-as-text.md)).
 - Members: owner-added members use their joined groups and their own private chat; in a group
   Nocheh answers from that group only; the mini app is English only (members steps 1 to 5,
   [ADR-0242](docs/adr/0242-private-chats-stay-out-of-group-sharing.md) to [ADR-0265](docs/adr/0265-member-mini-app.md)).
@@ -39,7 +40,7 @@ Nocheh is in development mode and not yet released. Everything below is built an
   Nocheh's records by fixed reading instructions, and mentioned people keep no unread copies
   ([ADR-0275](docs/adr/0275-honcho-3-6-2-and-reading-instructions.md)); each message is learned once and names its sender,
   and learned notes stay out of Honcho ([ADR-0348](docs/adr/0348-each-message-is-learned-once-and-names-its-sender.md)); what memory reads back
-  names people, not participant ids ([ADR-0354](docs/adr/0354-memory-reads-name-people-not-participant-ids.md)). Memory thinking is priced as it
+  names people, not participant ids ([ADR-0355](docs/adr/0355-memory-reads-name-people-not-participant-ids.md)). Memory thinking is priced as it
   runs and has an optional monthly dollar limit, off by default, in place of the request count
   ([ADR-0279](docs/adr/0279-memory-thinking-has-a-dollar-limit.md)).
 - Assistant: a "what matters now" list and a morning brief through Hermes notes and its
@@ -125,7 +126,7 @@ Checks and follow-ups:
   install that learned before it, only "Replace long-term memory" removes the earlier duplicate and `evidence_…` facts
   ("Re-learn chats" writes the same earlier records again); then check that one group message gives one set of facts.
   Honcho still stores `person_…` in fact text; Memory › Facts and the agent's memory should read names instead
-  ([ADR-0354](docs/adr/0354-memory-reads-name-people-not-participant-ids.md)): check once on the owner's install, read only. Imported people are
+  ([ADR-0355](docs/adr/0355-memory-reads-name-people-not-participant-ids.md)): check once on the owner's install, read only. Imported people are
   named by Telegram ([ADR-0351](docs/adr/0351-imported-people-are-named-by-telegram.md)): on the first big import, check
   that People lists them by name and that Telegram's flood control did not stall learning for long.
 - Live step line with Stop in private chats ([ADR-0343](docs/adr/0343-a-private-chat-shows-the-agents-step-with-a-stop-button.md)):
@@ -134,6 +135,9 @@ Checks and follow-ups:
 - The speech in a video ([ADR-0350](docs/adr/0350-the-speech-in-a-video-is-transcribed.md)): one check on the
   development install with a real transcription key: a short talking video gets its transcript before the reply, and
   a video with no sound gets the "no speech" status at no cost.
+- To-do lists ([ADR-0354](docs/adr/0354-a-to-do-list-holds-its-title-and-items-as-text.md)): one check on the
+  development install with a real group list: the list, and its edit after a tick, show their items in Messages and
+  search finds an item; a real Telegram Desktop export with a list imports its title and items.
 - Development startup order: a full tester run of `project_groups_stay_apart` alone.
 - A message waits for the running turn ([ADR-0321](docs/adr/0321-a-message-waits-for-the-running-turn.md)): the tester
   covers it (`message_waits_for_running_turn`); left is one live check, two messages in a row while the agent works.

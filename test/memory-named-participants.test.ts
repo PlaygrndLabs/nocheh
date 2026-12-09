@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import type {EngineFact,MemoryEngine} from '../src/memory/engine.js';
 import {namedParticipants} from '../src/memory/named-participants.js';
 
-// ADR-0354: Honcho writes a person's participant id as the subject of every fact, so each text a read gives back names the
+// ADR-0355: Honcho writes a person's participant id as the subject of every fact, so each text a read gives back names the
 // person instead, and the assistant's id reads "Nocheh".
 const dana='a'.repeat(64),lee='b'.repeat(64),gone='c'.repeat(64);
 const fact=(content:string):EngineFact=>({id:'f'.repeat(21),content,session:null,writes:[],exact:null,complete:false,derived:0,createdAt:'2026-01-01T00:00:00Z'});

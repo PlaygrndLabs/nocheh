@@ -154,7 +154,7 @@ export function storageServices(stores:StorePools,options:{dataDir:string;detect
   const sourcePortability=new SourcePortabilityRepository(capture,attachments),derivativePortability=new DerivativePortabilityRepository(stores,archive);
   const browserDelivery=new BrowserDeliveryRepository(options.dataDir,options.serviceToken??'');
   // Someone known only from an imported export is named by Telegram's own name for them (ADR-0351).
-  // What memory reads back names people, never by their participant ids (ADR-0354).
+  // What memory reads back names people, never by their participant ids (ADR-0355).
   const namedEngine=namedParticipants(options.memoryEngine,ids=>memoryPeopleNames(stores,options.policy().owner_id??null,ids,
     {owner:modelSourceWords.by.owner,unnamed:modelSourceWords.origins.person}),{id:assistantPeer,name:'Nocheh'});
   const memory=new NativeMemoryRepository(contexts,derived,prepared,provenance,namedEngine,detect,noteSources,tags,

@@ -40,6 +40,21 @@ class ArchiveTests(unittest.TestCase):
             self.assertEqual(records[2][0]['artifacts'][0]['state'],'failed')
             self.assertEqual(list(desktop_records(document,root))[0][0]['event']['scope'],'desktop:private_supergroup:100')
 
+    def test_an_exported_to_do_list_carries_its_title_and_items_as_text(self):
+        todo={'title':['Weekly ',{'type':'bold','text':'plan'}],'others_can_append':True,'others_can_complete':True,
+              'answers':[{'text':'Write the draft','id':1},{'text':'','id':2},{'text':'Send the invoice','id':3}]}
+        messages=[
+            {'id':1,'type':'message','text':'','todo_list':todo},
+            {'id':2,'type':'service','action':'todo_completions','actor':'Someone','completed':[1],'incompleted':[],'text':''},
+            {'id':3,'type':'message','text':'plain words','todo_list':todo},
+            {'id':4,'type':'message','text':''},
+        ]
+        document={'id':100,'type':'private_supergroup','name':'Lists','messages':messages}
+        events=[record['event'] for record,_ in desktop_records(document,Path('.'),scope='-100100')]
+        self.assertEqual(events[0]['text'],'Weekly plan\n- Write the draft\n- Send the invoice','no box: an export does not say which items are done')
+        self.assertEqual(events[0]['payload']['message'],messages[0],'the exported message itself is unchanged')
+        self.assertEqual([event['text'] for event in events[1:]],['','plain words',''])
+
     def test_forum_topics_follow_reply_chains_to_their_topic_created_message(self):
         messages=[
             {'id':1,'type':'service','action':'migrate_from_group'},

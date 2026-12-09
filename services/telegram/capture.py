@@ -26,6 +26,24 @@ EVENT_ID = re.compile(r'[a-f0-9]{64}')
 OUTBOUND_CHECK = contextvars.ContextVar('nocheh_outbound_check', default=None)
 
 
+def checklist_text(checklist):
+    """A Telegram checklist (to-do list) message's words, which it holds in place of text: its title, then one line per
+    task, ☑ when done and ☐ when not (ADR-0354). None when the message is not a checklist."""
+    if not isinstance(checklist, dict):
+        return None
+    lines = [checklist['title']] if isinstance(checklist.get('title'), str) and checklist['title'] else []
+    for task in checklist.get('tasks') or []:
+        if isinstance(task, dict) and isinstance(task.get('text'), str):
+            done = bool(task.get('completion_date') or task.get('completed_by_user') or task.get('completed_by_chat'))
+            lines.append(('☑ ' if done else '☐ ') + task['text'])
+    return '\n'.join(lines) or None
+
+
+def message_text(message):
+    """The words of a message: its text, else its caption, else a checklist's title and tasks."""
+    return message.get('text', message.get('caption')) if 'text' in message or 'caption' in message else checklist_text(message.get('checklist'))
+
+
 class Held(RuntimeError):
     """A request this boundary did not let out, or whose outcome is already settled.
 
@@ -102,7 +120,7 @@ class Capture:
             other = update.get('callback_query', {}).get('message', {}) or update.get('message_reaction', {}) or update.get('message_reaction_count', {}) or update.get('my_chat_member', {}) or update.get('chat_member', {}) or update.get('chat_join_request', {}) or update.get('stopped_message_generation', {})
             source = message or other
             value = self.event(key, 'telegram_update', update, source.get('chat', {}).get('id', 'system'),
-                               message.get('text', message.get('caption')), str(source.get('message_id', update['update_id'])), update['update_id'])
+                               message_text(message), str(source.get('message_id', update['update_id'])), update['update_id'])
             source_date = source.get('edit_date', source.get('date'))
             value.update(origin='live', occurred_at=str(source_date) if source_date is not None else None)
             self.enqueue(value)

@@ -11,7 +11,7 @@ import {connectStores,initializeStoreDatabases} from '../src/stores/connections.
 import {memoryPeerId} from '../src/stores/entities.js';
 import {fixtureServices} from './fixture-agent.js';
 
-// ADR-0354: memory's facts name a person by their participant id, so what memory reads back names them: the owner as
+// ADR-0355: memory's facts name a person by their participant id, so what memory reads back names them: the owner as
 // "the owner", anyone else by their People name, and "a person" when there is none or it would pass for the owner's.
 test('memory reads name each person by the People name, the owner as the owner, never by participant id',
  {skip:process.env.NOCHEH_STORES_FIXTURE!=='1',timeout:300000},async()=>{

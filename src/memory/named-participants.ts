@@ -3,7 +3,7 @@ import type {MemoryEngine} from './engine.js';
 /**
  * Memory names a person by a participant id: `person_` and the People entry's id. Honcho's learning prompt tells the
  * model to write that id as the subject of every fact, after any instructions of Nocheh's, so its facts, summaries and
- * answers read "person_3f…" even when the message named its sender (ADR-0354). Every text a read gives back has each such
+ * answers read "person_3f…" even when the message named its sender (ADR-0355). Every text a read gives back has each such
  * id replaced by the person's name, and the assistant's id by `assistant`, at read time: a rename shows at once and
  * nothing is rewritten in the engine. An answer in a set `format` is left as the engine gave it, since code reads it.
  * A failed name lookup leaves the text as it was.
