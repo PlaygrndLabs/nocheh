@@ -166,6 +166,48 @@ export async function ownerPublicName(control:Pick<pg.Pool,'query'>,ownerId:stri
   const name=entity?String((await control.query('SELECT name FROM memory_entities WHERE id=$1',[entity])).rows[0]?.name??'').trim():'';
   return !name||name===automaticName(identity)?null:name;
 }
+/**
+ * The name memory's text gives each of these person entities in place of its participant id (ADR-0355), by entity id,
+ * one for every id asked: `owner` for the owner's own entry; else the name its People entry shows, the owner's choice or
+ * the Telegram name it follows; else `unnamed`, for the automatic fallback, which holds the account's id, for someone
+ * else's name that reads as the owner's, and for an entry that is gone. A merged entry is named by the one it was
+ * merged into. The same for every reader, since a People name is public (ADR-0274).
+ */
+export async function memoryPeopleNames(stores:{archive:Pick<pg.Pool,'query'>;control:Pick<pg.Pool,'query'>},ownerId:string|null,
+  ids:readonly string[],words:{owner:string;unnamed:string}):Promise<Map<string,string>> {
+  const wanted=[...new Set(ids)].filter(id=>/^[a-f0-9]{64}$/.test(id)),found=new Map(wanted.map(id=>[id,words.unnamed]));
+  if(!wanted.length)return found;
+  const entities=new Map<string,MemoryEntity>();
+  let next=wanted;
+  for(let step=0;step<6&&next.length;step++) {
+    const rows=(await stores.control.query('SELECT id,kind,name,state,merged_into,revision FROM memory_entities WHERE id=ANY($1::text[])',[next])).rows as MemoryEntity[];
+    for(const row of rows)entities.set(row.id,row);
+    next=rows.filter(row=>row.state==='merged'&&row.merged_into&&!entities.has(row.merged_into)).map(row=>row.merged_into!);
+  }
+  const active=(id:string)=>{let entity=entities.get(id);for(let step=0;step<5&&entity?.state==='merged'&&entity.merged_into;step++)entity=entities.get(entity.merged_into);
+    return entity?.state==='active'&&entity.kind==='person'?entity:null;};
+  const people=new Map(wanted.flatMap(id=>{const entity=active(id);return entity?[[id,entity] as const]:[];}));
+  if(!people.size)return found;
+  const bindings=(await stores.control.query(`SELECT entity_id,source_object_id FROM memory_entity_bindings WHERE entity_id=ANY($1::text[])
+    AND binding_kind='source_identity' AND state IN ('exact','confirmed')`,[[...new Set([...people.values()].map(entity=>entity.id))]])).rows;
+  const identities=new Map(bindings.length?(await stores.archive.query('SELECT id,platform,kind,external_id FROM source_objects WHERE id=ANY($1::text[])',
+    [[...new Set(bindings.map(row=>row.source_object_id as string))]])).rows.map(row=>[row.id as string,row]):[]);
+  const fallbacks=new Map<string,Set<string>>();
+  for(const binding of bindings) {
+    const identity=identities.get(binding.source_object_id);if(!identity)continue;
+    const set=fallbacks.get(binding.entity_id)??new Set<string>();set.add(automaticName(identity));fallbacks.set(binding.entity_id,set);
+  }
+  const owner=await ownerEntityId(stores.control,ownerId),ownerName=owner?await ownerPublicName(stores.control,ownerId):null;
+  for(const [id,entity] of people) {
+    if(entity.id===owner){found.set(id,words.owner);continue;}
+    const name=typeof entity.name==='string'?entity.name.trim():'';
+    if(!name||fallbacks.get(entity.id)?.has(name))continue;
+    // Someone else's name that reads as the owner's would pass their facts off as the owner's (ADR-0348).
+    if([words.owner,ownerName].some(value=>value!==null&&nameKey(value)===nameKey(name)))continue;
+    found.set(id,name);
+  }
+  return found;
+}
 const entityId=(value:unknown):string=>{const id=string(value,64);if(!/^[a-f0-9]{64}$/.test(id))throw new HttpError(400,'invalid_entity_id');return id;};
 export function attributedSpeaker(attribution:'direct'|'reported'|'inferred',subject:string,supplied:string|undefined,trusted:string|undefined):string|undefined {
   // A direct claim about the actual source speaker can omit a redundant speaker ID.
