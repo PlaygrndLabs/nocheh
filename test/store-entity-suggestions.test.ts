@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import pg from 'pg';
 import {digest,type Envelope} from '../src/archive.js';
 import type {Reader} from '../src/access.js';
-import {EntityRepository,mentionedUsernames,nameKey} from '../src/stores/entities.js';
+import {EntityRepository,mentionedUsernames,nameKey,nameMatch,nameWords} from '../src/stores/entities.js';
 import {initializeStoreDatabases,connectStores} from '../src/stores/connections.js';
 import {fixtureServices} from './fixture-agent.js';
 import {OwnerSupervisionRepository} from '../src/stores/owner-supervision.js';
@@ -13,6 +13,22 @@ test('a name compares without case, a leading @ or a trailing "(…)"',()=>{
   assert.equal(nameKey('Atlas (اطلس)'),'atlas');
   assert.equal(nameKey('@Atlas'),'atlas');
   assert.equal(nameKey('Atlas project'),'atlas project');
+});
+
+test('a person’s name matches the same words, or the one name that holds part of it, and never guesses between two',()=>{
+  assert.deepEqual(nameWords(' Dana  Whitfield. 🌟 (VIP)'),['dana','whitfield'],'case, dots, emoji and a trailing "(…)" are no part of a name');
+  assert.deepEqual(nameWords('علي‌رضا'),nameWords('علی رضا'),'Arabic and Persian letters fold, and a half-space parts words as a space does');
+  const people=[{key:'dana',name:'Dana Whitfield'},{key:'dana',name:'Dana W.'},{key:'lee',name:'Lee'},{key:'kim',name:'Kim Park'},{key:'kim2',name:'Kim Ortiz'}];
+  assert.deepEqual(nameMatch('@dana whitfield',people),{match:'same',key:'dana'});
+  assert.deepEqual(nameMatch('dana w',people),{match:'same',key:'dana'},'any of a person’s names counts');
+  assert.deepEqual(nameMatch('Dana',people),{match:'part',key:'dana'},'part of one person’s names');
+  assert.deepEqual(nameMatch('Whitfield',people),{match:'part',key:'dana'},'any of a person’s names may hold it');
+  assert.equal(nameMatch('Whitfield',people,'every'),null,'or, for a waiting card, every name on it');
+  assert.deepEqual(nameMatch('Lee Chandra',people),{match:'part',key:'lee'},'a name that holds all of one person’s name');
+  assert.equal(nameMatch('Kim',people),null,'two people hold that part, so neither is guessed');
+  assert.equal(nameMatch('Danielle',people),null,'only whole words count');
+  assert.equal(nameMatch('Dana',people,'none'),null,'without part matches only the same words count');
+  assert.equal(nameMatch('🌟',people),null,'a name with no words matches no one');
 });
 
 test('learning joins a waiting card only by a listed card of the same kind, and never re-suggests a known project',async()=>{
@@ -37,7 +53,7 @@ test('an @username names a Telegram username, never an email address, and a pers
   assert.deepEqual(mentionedUsernames('سلام @robin_k،'),['robin_k'],'Persian punctuation after it still ends it');
   const source={id:digest('named-source'),kind:'event',store:'archive',revision:'1',input_hash:digest('named-input')} as any,robin=digest('robin-entity'),claims:string[]=[];
   const entities=Object.create(EntityRepository.prototype) as EntityRepository;
-  (entities as any).knownAccount=async()=>false;
+  (entities as any).knownAccount=async()=>false;(entities as any).peopleNames=async()=>[];
   (entities as any).suggest=async(_kind:string,name:string)=>({name});
   (entities as any).publishClaim=async(input:{subject_id:string})=>{claims.push(input.subject_id);return input;};
   (entities as any).sameClaim=async()=>null;
@@ -47,6 +63,24 @@ test('an @username names a Telegram username, never an email address, and a pers
     entity_claims:[{subject_id:robin,predicate:'asked',content:'Robin was asked to send the deck.',attribution:'inferred',uncertainty:'supported',evidence_ids:[source.id]}]},'named:claims');
   assert.deepEqual(claims,[robin],'a fact about the person the @username names is kept under their ID');
   assert.deepEqual(result.rejected,[{section:'entity_suggestions',code:'entity_already_known'}],'and their name is no new person');
+});
+
+test('a name already in People is no new person, and part of one person’s name asks whether it is them',async()=>{
+  const source={id:digest('people-source'),kind:'event',store:'archive',revision:'1',input_hash:digest('people-input')} as any;
+  const dana=digest('dana-entity'),card=digest('waiting-person'),seen:{name:string;candidate?:string;sameAs?:string}[]=[];
+  const entities=Object.create(EntityRepository.prototype) as EntityRepository;
+  (entities as any).knownAccount=async()=>false;
+  (entities as any).peopleNames=async()=>[{key:dana,name:'Dana Whitfield'},{key:digest('kim-1'),name:'Kim Park'},{key:digest('kim-2'),name:'Kim Ortiz'}];
+  (entities as any).suggest=async(_kind:string,name:string,_source:unknown,_reason:string,candidate?:string,sameAs?:string)=>{
+    seen.push({name,...(candidate?{candidate}:{}),...(sameAs?{sameAs}:{})});return {name};};
+  const context:any={source,evidence:[{reference:source,text:'synthetic evidence',space:'synthetic'}],
+    entities:{speaker:null,project:null,mentioned_projects:[],mentioned_people:[],owner:null,participants:[],waiting:[{id:card,kind:'person',name:'Dee',also_called:[]}]}};
+  const person=(name:string,same_as?:string)=>({kind:'person',name,reason:'synthetic',evidence_ids:[source.id],...(same_as?{same_as}:{})});
+  const result=await entities.publishDiscoveries(context,{entity_suggestions:[person('dana whitfield'),person('Dana'),person('Kim'),person('Dana W.',card),
+    {kind:'project',name:'Dana Whitfield',reason:'synthetic',evidence_ids:[source.id]}],entity_claims:[]},'people:known');
+  assert.deepEqual(result.rejected,[{section:'entity_suggestions',code:'entity_already_known'}],'the same name as someone in People makes no card');
+  assert.deepEqual(seen,[{name:'Dana',candidate:dana},{name:'Kim'},{name:'Dana W.',sameAs:card},{name:'Dana Whitfield'}],
+    'part of one person’s name asks about them; a part two people share, a name learning joins to a waiting card, and a project ask nothing more');
 });
 
 test('repeat names for one project wait on one card, fold and split by hand, and one answer remembers every name',
@@ -186,9 +220,10 @@ test('Nocheh never suggests itself, the owner or an account by its @username as 
       const context:any={source,evidence:[{reference:source,text:'synthetic evidence',space:group}],entities:{speaker:null,project:null,mentioned_projects:[],mentioned_people:[]}};
       const suggested=(name:string)=>({kind:'person',name,reason:'Named in the group.',evidence_ids:[source.id]});
       const result=await services.entities.publishDiscoveries(context,{entity_suggestions:[suggested(own),suggested('@'+handle),suggested(`${own} (bot)`),
-        suggested(owner),suggested(ownerHandle.toUpperCase()),suggested('@'+robinHandle),suggested(robin),suggested(otherBot),suggested(`Sam ${stamp}`)],entity_claims:[]},`known-accounts:${stamp}`);
-      assert.deepEqual(result.rejected,Array(6).fill({section:'entity_suggestions',code:'entity_already_known'}),
-        'Nocheh’s own name or username, the owner’s name or username, and anyone’s @username are known accounts');
+        suggested(owner),suggested(ownerHandle.toUpperCase()),suggested('@'+robinHandle),suggested(`Rob ${stamp} (@${robinHandle})`),suggested(robin),suggested(otherBot),
+        suggested(`Sam ${stamp}`)],entity_claims:[]},`known-accounts:${stamp}`);
+      assert.deepEqual(result.rejected,Array(7).fill({section:'entity_suggestions',code:'entity_already_known'}),
+        'Nocheh’s own name or username, the owner’s name or username, and anyone’s @username, also beside another name, are known accounts');
       assert.deepEqual(result.suggestions.map((item:any)=>item.name),[robin,otherBot,`Sam ${stamp}`],
         'a name another account only shows may be someone else, so it still waits for the owner, as do other bots and new people');
     } finally {await stores.close();}
@@ -220,5 +255,57 @@ test('learning knows who a known @username is: the owner or anyone who wrote, ne
         [{username:`alex_${stamp}`,id:people.owner.id,name:people.owner.name},{username:`robin_${stamp}`,id:robinPerson.id,name:robinPerson.name}],
         'the owner and Robin by ID; Nocheh\'s bot, an account that never wrote, an unknown name and an email name no one');
       assert.equal('usernames' in await services.entities.knownPeople([asked],speaker,'no handles here'),false,'a message naming no one asks what it asked before');
+    } finally {await stores.close();}
+  });
+
+test('a name in People makes no card, part of one person’s name asks about them, and part of one waiting card’s name joins it from any chat',
+  {skip:process.env.NOCHEH_STORES_FIXTURE!=='1',timeout:300000},async()=>{
+    const config={host:process.env.PGHOST!,port:Number(process.env.PGPORT??5432),user:'nocheh',database:'nocheh',password:process.env.PGPASSWORD!};
+    const check=new pg.Pool(config);try{assert.equal((await check.query("SELECT current_setting('cluster_name') AS name")).rows[0].name,'nocheh-stores-fixture');}finally{await check.end();}
+    const passwords={archive:digest('archive-fixture'),derived:digest('derived-fixture'),control:digest('control-fixture')};
+    await initializeStoreDatabases(config,passwords);
+    const stores=connectStores(config,passwords),stamp=String(Date.now()),group='-'+stamp,other='-'+String(Number(stamp)+1),owner:Reader={admin:true,scope:null};
+    const services=fixtureServices(stores,{dataDir:'/tmp',detectorVersion:'fixture',policy:()=>({enabled:true,owner_id:'123',group_ids:[group,other]}),
+      runtime:async()=>({literals:[]}),memoryEngine:honchoEngine(async()=>{throw Error('suggestions never call Honcho');})});
+    const {entities}=services,view=new OwnerSupervisionRepository({...services,knowledge:{proposal:async()=>{throw Error('not used');}}});
+    let index=0;
+    const capture=async(text:string,scope=group)=>{
+      index++;const event:Envelope={version:1,key:`people-cards:${stamp}:${index}`,origin:'live',kind:'telegram_update',bot_id:'fixture',scope,source_id:String(index),revision:'1',occurred_at:null,text,
+        payload:{update_id:Number(stamp.slice(-8))+index,message:{message_id:index,date:1,chat:{id:Number(scope),type:'supergroup',title:'Synthetic group'},from:{id:700+index,first_name:'Writer'},text}}};
+      return (await services.capture.capture(event)).source.reference;
+    };
+    const learn=async(source:any,names:string[],space=group)=>entities.publishDiscoveries({source,evidence:[{reference:source,text:'synthetic evidence',space}],
+      entities:{speaker:null,project:null,mentioned_projects:[],mentioned_people:[]}} as any,
+      {entity_suggestions:names.map(name=>({kind:'person',name,reason:'Named in the group.',evidence_ids:[source.id]})),entity_claims:[]},`people-cards:${stamp}:${index}`);
+    try {
+      // The fixture database is shared across runs: only this run's names count.
+      const name=(label:string)=>`${label} ${stamp}`,dana=digest(`people-cards:dana:${stamp}`),pat=digest(`people-cards:pat:${stamp}`);
+      await stores.control.query(`INSERT INTO memory_entities(id,kind,name,state) VALUES($1,'person',$2,'active'),($3,'person',$4,'active')`,
+        [dana,name('Dana Whitfield'),pat,name('Pat')]);
+      await stores.control.query(`INSERT INTO memory_entity_bindings(id,entity_id,binding_kind,mention_key,label,state) VALUES($1,$2,'mention',$3,$4,'confirmed')`,
+        [digest(`people-cards:dee:${stamp}`),dana,name('dee'),name('Dee')]);
+
+      const result=await learn(await capture('first'),[name('dana  whitfield.'),name('Dee'),name('Dana'),name('Pat Moreno'),name('Quinn')]);
+      assert.deepEqual(result.rejected,Array(2).fill({section:'entity_suggestions',code:'entity_already_known'}),
+        'a person’s People name, spelled another way, and another name the owner confirmed make no card');
+      assert.deepEqual(result.suggestions.map((card:any)=>[card.name,card.candidate_entity_id]),[[name('Dana'),dana],[name('Pat Moreno'),pat],[name('Quinn'),null]],
+        'part of one person’s name, or a name holding theirs, asks about that person; anyone else is new');
+      const maybe=result.suggestions[0] as any,detail=(await view.decision(owner,'entity',maybe.id)).detail as any;
+      assert.equal(detail.candidate_name,name('Dana Whitfield'),'the card names the person it may be');
+      const linked=await entities.decide(owner,maybe.id,{decision:'confirm',entity_id:dana,expected_revision:maybe.revision,operation_id:`${stamp}:same`}) as any;
+      assert.equal(linked.entity.id,dana,'Same person adds the name to them');
+      assert.equal((await stores.control.query("SELECT count(*)::int AS count FROM memory_entities WHERE kind='person' AND name=$1",[name('Dana')])).rows[0].count,0,
+        'and makes no second person');
+
+      // A teammate named in full in one group and by first name in another waits on one card, spelled in Persian too.
+      const full=(await learn(await capture('second',other),[name('Jules Ashby')],other)).suggestions[0] as any;
+      const first=(await learn(await capture('third'),[name('Jules')])).suggestions[0] as any;
+      assert.equal(first.merged_into,full.id,'part of one waiting card’s name joins it, whichever chat it came from');
+      const persian=(await learn(await capture('fourth'),[`${name('Jules')} (ژول)`])).suggestions[0] as any;
+      assert.equal(persian.merged_into,full.id,'the same name with a trailing "(…)" joins it too');
+      const otherJules=(await learn(await capture('fifth'),[name('Jules Vale')])).suggestions[0] as any;
+      assert.equal(otherJules.merged_into,null,'a name must fit every name on the card, so a short name never pulls in another Jules');
+      const shared=(await learn(await capture('sixth'),[name('Jules')])).suggestions[0] as any;
+      assert.equal(shared.id,first.id,'a name already waiting is the same card');
     } finally {await stores.close();}
   });
