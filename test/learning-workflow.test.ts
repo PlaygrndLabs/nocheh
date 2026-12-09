@@ -171,7 +171,7 @@ test('a pin of Nocheh\'s card alone asks for no learning, and its long-term memo
     access:{space:async()=>'5001',canLearn:async()=>true,notLearned:async()=>null,policy:()=>({owner_id:'5001'})},
     preparation:{status:async()=>({state:'completed'})},
     learning:{request:async(source:{id:string})=>{requests.push(source.id);return asked;}},
-    memory:{queueSource:async()=>[{audience:'owner',workspace:'w',receipts:['r']}],settled:async()=>true}};
+    memory:{editSettling:async()=>0,queueSource:async()=>[{audience:'owner',workspace:'w',receipts:['r']}],settled:async()=>true}};
   const operations=storageWorkflowOperations(services,async()=>{throw Error('no runtime calls');});
   const authority={owner:'inngest' as const,epoch:1};
   // Learning finds nothing left once the card is cut out (null): Honcho's note that it was pinned is still written.
