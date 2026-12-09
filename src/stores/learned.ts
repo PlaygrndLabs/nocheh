@@ -10,7 +10,6 @@ import {GuardRepository,type GuardBinding} from './guards.js';
 import {ProjectRepository} from './projects.js';
 import {revokeBeforePublication} from './publications.js';
 import {foregroundReplyActive} from './automatic-publication.js';
-import {requestWorkflow} from '../workflows/store.js';
 import {keepNotes} from './notes-epochs.js';
 
 export interface PreparedDependency {source_id:string;revision:number|null;value_hash:string;selection?:{id:string;revision:number}}
@@ -156,7 +155,9 @@ export class LearnedMemoryRepository {
           [version.operation_id,version.entry_id,version.revision,version.expected_revision,epoch]);
         if(changed)await db.query('INSERT INTO guard_invalidations(source_id,epoch) VALUES($1,$2)',[version.entry_id,epoch]);
       }
-      if(changed){await requestWorkflow(db,'honcho','refresh',epoch);await requestWorkflow(db,'memory_review','refresh',epoch);}
+      // A reworded Fact changes nothing a correction sweep checks: no Honcho write rests on it (ADR-0348) and no message
+      // needs learning again. So it asks for no sweep, and a sweep already running keeps its place (ADR-0361). Work bound
+      // to the earlier epoch renews itself when its turn comes.
       await db.query("UPDATE interpretation_jobs SET state='publishing',output_id=$2,result_ids=$3,publication_ids=$4 WHERE id=$1",[jobId,resultId,JSON.stringify(resultIds),JSON.stringify(versions.map(v=>v.operation_id))]);
       await db.query('COMMIT');
     } catch(error){await db.query('ROLLBACK');throw error;}finally{db.release();}
