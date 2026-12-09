@@ -68,6 +68,17 @@ def message_text(value):
     raise ValueError('unsupported_telegram_text')
 
 
+def desktop_text(message):
+    """An exported message's words: its text, else a to-do list's title and items (ADR-0354). An export does not say
+    which items are done, so each item is a plain "- " line, never a ticked or empty box."""
+    text=message_text(message.get('text'))
+    todo=message.get('todo_list')
+    if text or not isinstance(todo,dict): return text
+    items=[message_text(item.get('text')) for item in todo.get('answers') or [] if isinstance(item,dict)]
+    lines=[message_text(todo.get('title'))]+['- '+item for item in items if item]
+    return '\n'.join(line for line in lines if line) or text
+
+
 def media_path(root,relative):
     if not isinstance(relative,str) or Path(relative).is_absolute():
         raise ValueError('media_path_must_be_relative')
@@ -111,7 +122,7 @@ def desktop_records(document,root,scope=None,scope_map=None):
             event={'version':1,'key':key,'bot_id':'desktop-export','origin':'import','scope':str(mapped),
                    'kind':'telegram_desktop_'+str(message.get('type','message')),'source_id':str(message['id']),
                    'revision':revision,'occurred_at':str(message.get('date_unixtime',message.get('date'))) if message.get('date') else None,
-                   'text':message_text(message.get('text')),'payload':{'chat':metadata,'message':message}}
+                   'text':desktop_text(message),'payload':{'chat':metadata,'message':message}}
             if type(message['id']) is int and message['id'] in topics: event['payload']['topic_id']=topics[message['id']]
             artifacts=[]; uploads=[]
             for field in ('photo','file','thumbnail'):
