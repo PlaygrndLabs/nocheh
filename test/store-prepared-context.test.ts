@@ -12,6 +12,14 @@ import {DerivedRepository} from '../src/stores/derived.js';
 import {PreparedContextRepository,preparedAudience} from '../src/stores/prepared-context.js';
 import {honchoEngine} from '../src/memory/honcho.js';
 
+/** `repository` with each preparation also waiting until the records it left to save after it went on are saved, so a
+ *  test reads them at once (ADR-0359). */
+function settling<T extends PreparedContextRepository>(repository:T):T {
+  const prepare=repository.prepare.bind(repository);
+  repository.prepare=async(...args)=>{try{return await prepare(...args);}finally{await repository.settled();}};
+  return repository;
+}
+
 test('guarded runtime contexts stay derived, checkpoint detector output, preserve authorized text and isolate audiences',
   {skip:process.env.NOCHEH_STORES_FIXTURE!=='1',timeout:300000},async()=>{
   const config:pg.PoolConfig={host:process.env.PGHOST!,user:'nocheh',database:'nocheh',password:process.env.PGPASSWORD!};
@@ -22,6 +30,7 @@ test('guarded runtime contexts stay derived, checkpoint detector output, preserv
   const stores=connectStores(config,passwords),root=await mkdtemp(join(tmpdir(),'nocheh-runtime-context-')),key='context:'+Date.now();
   const services=fixtureServices(stores,{dataDir:root,detectorVersion:'fixture',policy:()=>({enabled:true,owner_id:'123',group_ids:['-321']}),
     runtime:async()=>({literals:[]}),memoryEngine:honchoEngine(async()=>{throw Error('no provider calls');})});
+  const direct=services.prepared.prepare.bind(services.prepared);settling(services.prepared);
   const event:Envelope={version:1,key,origin:'live',bot_id:'fixture',kind:'telegram_update',scope:'123',source_id:key,revision:'1',occurred_at:null,
     text:'Owner-preserved sentence.',payload:{message:{chat:{id:123,type:'private'},text:'Owner-preserved sentence.'}}};
   const principal=async(turnEvent:string,extra:Partial<Reader>={}):Promise<Reader>=>{
@@ -76,9 +85,10 @@ test('guarded runtime contexts stay derived, checkpoint detector output, preserv
       if(String(sql).startsWith('INSERT INTO runtime_prepared_inputs'))throw Error('fixture_cache_completion_lost');
       return (real.query as any)(sql,...args);
     }) as typeof real.query;
-    const recovery=new PreparedContextRepository(new DerivedRepository(broken,services.archive,services.operations),services.guards,services.prepared.root,'fixture');
+    const recovery=settling(new PreparedContextRepository(new DerivedRepository(broken,services.archive,services.operations),services.guards,services.prepared.root,'fixture'));
     const interrupted='Durable checkpoint saffronpass';
-    await assert.rejects(recovery.prepare(reader,interrupted,detect),/fixture_cache_completion_lost/);
+    // The last record is saved after the request went on: a lost one does not fail the request (ADR-0359).
+    assert.equal(await recovery.prepare(reader,interrupted,detect),'Durable checkpoint ***');
     const afterFault=calls;
     // Reuse from another authorized source turn after a lost cache completion.
     const next=(await services.capture.capture({...event,key:key+':next',source_id:key+':next'})).source.reference;
@@ -88,11 +98,12 @@ test('guarded runtime contexts stay derived, checkpoint detector output, preserv
     // A secret check that failed under one model leaves its checkpointed text; another model chosen in the same epoch prepares it afresh.
     const stalled='Model switch saffronpass';
     await assert.rejects(services.prepared.prepare(reader,stalled,async()=>{throw Error('fixture_detector_unavailable');}),/fixture_detector_unavailable/);
-    const switched=new PreparedContextRepository(services.derived,services.guards,services.prepared.root,'fixture-next');
+    const switched=settling(new PreparedContextRepository(services.derived,services.guards,services.prepared.root,'fixture-next'));
     assert.ok(!String(await switched.prepare(reader,stalled,detect)).includes('saffronpass'));
 
-    // A failed sibling cannot release the audience queue while other durable
-    // publications are still running. Completed detector work remains reusable.
+    // A request goes on with its guarded copies while their publications run after it, at most 4 at once. A failed
+    // publication fails no request: nothing new of that save starts, the started ones drain, and the completed
+    // detector work stays reusable (ADR-0359).
     const prepare=services.guards.prepare.bind(services.guards);
     let active=0,peak=0,started=0,release!:()=>void,fail!:()=>void,entered!:()=>void;
     const held=new Promise<void>(resolve=>{release=resolve;}),failFirst=new Promise<void>(resolve=>{fail=resolve;}),
@@ -107,16 +118,19 @@ test('guarded runtime contexts stay derived, checkpoint detector output, preserv
       finally {active--;}
     };
     const siblings=Array.from({length:9},(_,i)=>'Parallel guarded fragment '+i+' saffronpass');
-    const rejected=services.prepared.prepare(reader,siblings,detect);
-    let settled=false;const failure=rejected.catch(error=>{settled=true;return error;});
-    await allEntered;fail();await new Promise(resolve=>setImmediate(resolve));
-    assert.equal(settled,false);assert.equal(active,3);assert.equal(peak,4);
-    const queued=services.prepared.prepare(reader,'Queued after failed publication saffronpass',detect);
-    release();assert.match(String(await failure),/fixture_guard_publication_failed/);
+    const early=await direct(reader,siblings,detect) as string[];
+    assert.deepEqual(early,siblings.map(text=>text.replace('saffronpass','***')),'the request did not wait for its publications');
+    await allEntered;assert.equal(active,4);
+    // The same texts asked for meanwhile read the copies already sent, with no new check and no wait.
+    const callsWhileSaving=calls;
+    assert.deepEqual(await direct(reader,siblings,detect),early);assert.equal(calls,callsWhileSaving);
+    fail();await new Promise(resolve=>setImmediate(resolve));assert.equal(active,3);assert.equal(peak,4);
+    const warnings:string[]=[],warn=console.warn;console.warn=(line:string)=>{warnings.push(line);};
+    try{release();await services.prepared.settled();}finally{console.warn=warn;}
+    assert.ok(warnings.some(line=>line.includes('secret_check_save_failed')));assert.equal(active,0);assert.equal(started,4,'nothing new started after the failure');
     services.guards.prepare=prepare;
-    assert.ok(!String(await queued).includes('saffronpass'));assert.equal(active,0);
     const repairedSiblings=await services.prepared.prepare(reader,siblings,async()=>{throw Error('checkpointed detector work repeated');});
-    assert.equal((repairedSiblings as string[]).length,siblings.length);assert.ok(!JSON.stringify(repairedSiblings).includes('saffronpass'));
+    assert.deepEqual(repairedSiblings,early,'the published copies are the copies the request went on with');
 
     // Small native fields can hit the derivative count bound before the text
     // size bound. Split them before checkpointing, with no dropped fragments.
@@ -172,6 +186,7 @@ test('a finding reaches other audiences only from a check of that text alone, an
   const stores=connectStores(config,passwords),root=await mkdtemp(join(tmpdir(),'nocheh-shared-detection-')),key='shared-detection:'+Date.now();
   const services=fixtureServices(stores,{dataDir:root,detectorVersion:'fixture',policy:()=>({enabled:true,owner_id:'123',group_ids:['-321']}),
     runtime:async()=>({literals:[]}),memoryEngine:honchoEngine(async()=>{throw Error('no provider calls');})});
+  settling(services.prepared);
   const event:Envelope={version:1,key,origin:'live',bot_id:'fixture',kind:'telegram_update',scope:'123',source_id:key,revision:'1',occurred_at:null,
     text:'A plain owner note.',payload:{message:{chat:{id:123,type:'private'},text:'A plain owner note.'}}};
   type Detect=((text:string)=>Promise<string[]>)&{calls:string[]};

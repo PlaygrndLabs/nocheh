@@ -22,6 +22,22 @@ export class DerivedRepository {
     return row;
   }
 
+  /** checkpoint() for several operations in one query: each saved row by operation id, with the same checks. */
+  async checkpoints(operations:readonly string[]):Promise<Map<string,any>> {
+    const found=new Map<string,any>();if(!operations.length)return found;
+    for(const row of (await this.pool.query('SELECT * FROM derived_artifacts WHERE operation_id=ANY($1::text[])',[[...new Set(operations)]])).rows) {
+      if(row.imported)throw new HttpError(409,'imported_result_not_execution_receipt');
+      if(digest(row.content)!==row.content_hash)throw new HttpError(409,'derivative_integrity_failed');
+      found.set(row.operation_id,row);
+    }
+    return found;
+  }
+
+  /** The reference record() returns for `operation` and `content`, known before the row is written. */
+  static reference(operation:string,content:Buffer):DerivativeReference {
+    return {store:'derived',kind:'artifact',id:digest(`derivative:${operation}`),input_hash:digest(content)};
+  }
+
   async record(input:DerivativeInput):Promise<DerivativeReference> {
     return this.write(input,this.pool);
   }

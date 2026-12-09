@@ -124,6 +124,11 @@ export async function prepareValue(client:pg.PoolClient,id:string,input:unknown,
 
 /** Several sources share detector calls, so an import checks a page of messages at once.
  *  Text repeated across them is checked once, and a secret found in one is hidden in all. */
+/** A fragment's guarded copy: the secret check's findings that occur in it and the fixed secret patterns, masked. */
+export function guardedText(fragment:string,literals:readonly string[]):string {
+  return mask(fragment,[...literalSpans(fragment,literals.filter(v=>fragment.includes(v))),...patternSpans(fragment)]).text;
+}
+
 export async function prepareValues(client:pg.PoolClient,items:{id:string;input:unknown}[],version:string,detect:(text:string)=>Promise<unknown>) {
   const key=(id:string,fragment:string)=>digest(canonical({id,version,hash:digest(fragment)}));
   const sources=new Map<string,{input:unknown;pieces:Map<string,string[]>}>();
@@ -162,7 +167,7 @@ export async function prepareValues(client:pg.PoolClient,items:{id:string;input:
     await client.query('BEGIN');
     try {
       for(const fragment of batch) {
-        const guarded=mask(fragment,[...literalSpans(fragment,literals.filter(v=>fragment.includes(v))),...patternSpans(fragment)]).text;
+        const guarded=guardedText(fragment,literals);
         for(const id of owners.get(fragment)!) {
           await client.query('INSERT INTO guard_fragments(id,source_id,input_hash,preparation_version,content) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING',[key(id,fragment),id,digest(fragment),version,Buffer.from(guarded)]);
           prepared.set(key(id,fragment),guarded);

@@ -3,7 +3,7 @@ import {canonical,digest} from '../archive.js';
 import {HttpError} from '../http.js';
 import {segments} from '../prepared-context.js';
 import {literalSpans,mask,mergeSpans,patternSpans} from '../guard.js';
-import {replaceValues,requestFields,structureOnly,textValues,type Structure} from '../guarded.js';
+import {guardedText,replaceValues,requestFields,structureOnly,textValues,type Structure} from '../guarded.js';
 import type {SourceReference} from './archive.js';
 import type {OperationReference} from './operations.js';
 import {DerivedRepository,type DerivativeReference} from './derived.js';
@@ -57,7 +57,8 @@ export interface PrepareOptions {
   request?:boolean;
 }
 
-type Input={text:string;key:string;output:DerivativeReference;literals?:string[]};
+/** `earlier`: an earlier try saved the text's runtime context row, and may have published its guarded copy. `recorded`: the row is saved. */
+type Input={text:string;key:string;output:DerivativeReference;earlier:boolean;recorded:boolean;literals?:string[]};
 type Deferred={promise:Promise<string>;resolve:(text:string)=>void;reject:(error:unknown)=>void};
 const deferred=():Deferred=>{
   let resolve!:(text:string)=>void,reject!:(error:unknown)=>void;
@@ -73,6 +74,8 @@ export class PreparedContextRepository {
   private readonly inflight=new Map<string,Promise<string>>();
   /** Durable guarded publications at once across every preparation, below the pool size. */
   private publishing=0;private readonly publishers:(()=>void)[]=[];
+  /** Records still being saved for requests that already went on with their guarded copies (ADR-0359). */
+  private readonly saving=new Set<Promise<void>>();
   constructor(readonly derived:DerivedRepository,readonly guards:GuardRepository,
     readonly root:(principal:Reader,binding:GuardBinding)=>Promise<SourceReference|OperationReference>,readonly detectorVersion:string) {
     this.audience=new AudienceRepository(guards);
@@ -96,6 +99,9 @@ export class PreparedContextRepository {
   async allowIds(principal:Reader,value:unknown):Promise<void> {
     const ids=ownIds(value);if(ids.size)await this.allow(principal,[...ids]);
   }
+
+  /** Resolves once every record a request left to save after it went on is saved or has failed (tests, shutdown). */
+  async settled():Promise<void> {while(this.saving.size)await Promise.allSettled([...this.saving]);}
 
   /** A job run's preparation runs again when an epoch it carries across commits meanwhile (ADR-0208). */
   async prepare(principal:Reader,value:unknown,detect:(text:string,background?:boolean)=>Promise<unknown>,options:PrepareOptions={}):Promise<unknown> {
@@ -139,13 +145,17 @@ export class PreparedContextRepository {
         if(other){waiting.push([text,key,other]);continue;}
         const result=deferred();this.inflight.set(key,result.promise);owned.set(text,{key,result});
       }
+      let saving:Promise<void>|undefined;
       try {
-        await this.guard(principal,binding,root,scope,owned,outputs,detect,structural);
+        ({saving}=await this.guard(principal,binding,root,scope,owned,outputs,detect,structural));
         for(const [text,{result}] of owned)result.resolve(outputs.get(text)!);
       } catch(error) {
         for(const {result} of owned.values())result.reject(error);throw error;
       } finally {
-        for(const {key,result} of owned.values())if(this.inflight.get(key)===result.promise)this.inflight.delete(key);
+        // A text whose records are still being saved stays claimed with its guarded copy, so a request meanwhile reads that
+        // copy instead of checking the text again; once saved, the next request finds the records (ADR-0359).
+        const release=()=>{for(const {key,result} of owned.values())if(this.inflight.get(key)===result.promise)this.inflight.delete(key);};
+        if(saving)void saving.finally(release);else release();
       }
       // A failed request elsewhere does not fail this one: its texts are guarded here next.
       remaining=[];
@@ -172,8 +182,10 @@ export class PreparedContextRepository {
     const result=replaceValues(value,replacements,structure);await this.audience.assert(principal);await this.allow(principal,result,exempt);return result;
   }
 
+  /** Guards `owned` into `outputs`. What the guarded copies need no longer, such as the copies' own records, is saved after
+   *  the request goes on: the returned `saving`, which never rejects (ADR-0359). A promise returned bare would be awaited. */
   private async guard(principal:Reader,binding:GuardBinding,root:SourceReference|OperationReference,scope:string,
-    owned:Map<string,{key:string}>,outputs:Map<string,string>,detect:(text:string,background?:boolean)=>Promise<unknown>,structural:ReadonlySet<string>) {
+    owned:Map<string,{key:string}>,outputs:Map<string,string>,detect:(text:string,background?:boolean)=>Promise<unknown>,structural:ReadonlySet<string>):Promise<{saving?:Promise<void>}> {
     const candidates=[...owned.entries()].map(([text,{key}])=>[text,key] as [string,string]),pending:[string,string][]=[];
     // The guarded copy depends only on the text, the detector and its shared result, so the epoch is not part of this key.
     const textKey=(text:string)=>digest(canonical([scope,binding.generation,binding.mode,this.detectorVersion,text]));
@@ -182,34 +194,48 @@ export class PreparedContextRepository {
       const cache=(await this.derived.pool.query('SELECT id,source_id FROM runtime_prepared_inputs WHERE id=ANY($1::text[])',[slice.map(([,key])=>key)])).rows;
       const earlier=new Map((await this.derived.pool.query(`SELECT DISTINCT ON (text_key) text_key,source_id FROM runtime_prepared_inputs
         WHERE text_key=ANY($1::text[]) ORDER BY text_key,epoch DESC`,[slice.map(([text])=>textKey(text))])).rows.map(row=>[row.text_key as string,row.source_id as string]));
+      // Guarded copies are read in one query; a copy not ready yet reads as null.
+      const cached=new Map(cache.map(row=>[row.id as string,row.source_id as string]));
+      const copies=await this.guards.readMany([...[...cached.values()],...slice.flatMap(([text,key])=>cached.has(key)?[]:[earlier.get(textKey(text))??[]].flat())],binding);
+      const pointers:[string,string,string][]=[];
       for(const [text,key] of slice) {
-        const cached=cache.find(row=>row.id===key);
-        if(cached){const saved=await this.guards.read(cached.source_id,binding);outputs.set(text,(saved.value as {text:string}).text);continue;}
+        const source=cached.get(key);
+        if(source!==undefined) {
+          const saved=copies.get(source);if(!saved)throw new HttpError(409,'guard_preparation_pending');
+          outputs.set(text,(saved as {text:string}).text);continue;
+        }
         // Unchanged text this audience prepared in an earlier epoch reuses that guarded copy; this epoch saves only a pointer to it.
-        const reused=earlier.get(textKey(text));
-        if(reused)try {
-          const saved=await this.guards.read(reused,binding);
-          await this.derived.pool.query(`INSERT INTO runtime_prepared_inputs(id,audience,generation,epoch,source_id,text_key)
-            VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`,[key,scope,binding.generation,binding.epoch,reused,textKey(text)]);
-          outputs.set(text,(saved.value as {text:string}).text);continue;
-        }catch(error){if(!(error instanceof HttpError&&error.code==='guard_preparation_pending'))throw error;}
+        const reused=earlier.get(textKey(text)),saved=reused===undefined?undefined:copies.get(reused);
+        if(reused!==undefined&&saved){pointers.push([key,reused,textKey(text)]);outputs.set(text,(saved as {text:string}).text);continue;}
         pending.push([text,key]);
       }
+      if(pointers.length)await this.derived.pool.query(`INSERT INTO runtime_prepared_inputs(id,audience,generation,epoch,source_id,text_key)
+        SELECT id,$2,$3,$4,source_id,text_key FROM unnest($1::text[],$5::text[],$6::text[]) AS pointer(id,source_id,text_key) ON CONFLICT DO NOTHING`,
+        [pointers.map(([key])=>key),scope,binding.generation,binding.epoch,pointers.map(([,source])=>source),pointers.map(([,,text])=>text)]);
     }
-    while(pending.length) {
+    // The records each batch leaves to save once its guarded copies are known, in order (ADR-0359).
+    const later:(()=>Promise<void>)[]=[];
+    const context=(input:Input)=>({operation_id:'guard-context:'+input.key,source:root,kind:'runtime_context',content:Buffer.from(input.text),
+      producer:'nocheh-context',producer_version:this.detectorVersion,configuration:{audience:scope,binding},provenance:{purpose:principal.purpose??'assistant'}});
+    const record=async(input:Input)=>{if(!input.recorded){await this.derived.record(context(input));input.recorded=true;}};
+    // A batch that fails after an earlier batch of this request was checked still leaves the earlier one to be saved.
+    let failure:{error:unknown}|undefined;
+    try{while(pending.length) {
       const batch:[string,string][]=[];let length=0;
       while(pending.length&&batch.length<500&&length+pending[0]![0].length+32<=50000){const item=pending.shift()!;batch.push(item);length+=item[0].length+32;}
       const inputs:Input[]=[];
+      // What an earlier try of these texts saved, in one query.
+      const checkpoints=await this.derived.checkpoints(batch.flatMap(([,key])=>['guard-context:'+key,'context-detection:'+key]));
       for(const [text,key] of batch) {
-        const saved=await this.derived.checkpoint('guard-context:'+key);
+        const saved=checkpoints.get('guard-context:'+key);
         if(saved&&(saved.content.toString()!==text||saved.producer_version!==this.detectorVersion||saved.configuration_hash!==digest(canonical({audience:scope,binding}))))
           throw new HttpError(409,'runtime_context_conflict');
+        // A new text's runtime context row is saved after the request goes on; its reference is known now.
         const output:DerivativeReference=saved?{store:'derived',kind:'artifact',id:saved.id,input_hash:saved.content_hash}:
-          await this.derived.record({operation_id:'guard-context:'+key,source:root,kind:'runtime_context',content:Buffer.from(text),
-            producer:'nocheh-context',producer_version:this.detectorVersion,configuration:{audience:scope,binding},provenance:{purpose:principal.purpose??'assistant'}});
-        const detection=await this.derived.checkpoint('context-detection:'+key);
+          DerivedRepository.reference('guard-context:'+key,Buffer.from(text));
+        const detection=checkpoints.get('context-detection:'+key);
         if(detection&&detection.input_hash!==output.input_hash)throw new HttpError(409,'runtime_context_conflict');
-        inputs.push({text,key,output,...(detection?{literals:JSON.parse(detection.content.toString()) as string[]}:{})});
+        inputs.push({text,key,output,earlier:!!saved,recorded:!!saved,...(detection?{literals:JSON.parse(detection.content.toString()) as string[]}:{})});
       }
       const missing=inputs.filter(input=>input.literals===undefined);
       if(missing.length) {
@@ -263,7 +289,11 @@ export class PreparedContextRepository {
               if(!structural.has(input.text)&&confirm.length<CONFIRMATIONS)confirm.push(input);
             }
           }
-          for(const [input,content] of results)await this.share(result(input),input.output,content,root,detector);
+          // A result that holds a finding or holds a text back is shared before anything else runs; an empty one, which
+          // a later result never needs to beat, is shared once the request went on (ADR-0359).
+          const empty=canonical([]),emptyResults=[...results].filter(([,content])=>content===empty);
+          for(const [input,content] of results)if(content!==empty){await record(input);await this.share(result(input),input.output,content,root,detector);}
+          later.push(async()=>{for(const [input,content] of emptyResults){await record(input);await this.share(result(input),input.output,content,root,detector);}});
           const checked=await Promise.allSettled(confirm.map(async input=>{
             const found=await detect(input.text,background);literalSpans(input.text,found);return [...new Set(found as string[])];
           }));
@@ -278,31 +308,52 @@ export class PreparedContextRepository {
             if(check.value.length&&covers(input.text,check.value,batch))confirmations.set(input,check.value);
           }
         }
-        // One derived transaction checkpoints the entire completed detector batch.
-        await this.derived.recordMany(missing.map(input=>({operation_id:'context-detection:'+input.key,source:root,parents:[input.output],kind:'guard_result',
-          content:Buffer.from(canonical(input.literals)),producer:'nocheh-context-detector',producer_version:this.detectorVersion,
-          configuration:{audience:scope,binding},provenance:{purpose:principal.purpose??'assistant'}})));
-        for(const [input,found] of confirmations)await this.share(confirmed(input),input.output,canonical(found),root,detector);
+        // One derived transaction checkpoints the entire completed detector batch, once the request went on.
+        later.push(async()=>{
+          for(const input of missing)await record(input);
+          await this.derived.recordMany(missing.map(input=>({operation_id:'context-detection:'+input.key,source:root,parents:[input.output],kind:'guard_result',
+            content:Buffer.from(canonical(input.literals)),producer:'nocheh-context-detector',producer_version:this.detectorVersion,
+            configuration:{audience:scope,binding},provenance:{purpose:principal.purpose??'assistant'}})));
+          for(const [input,found] of confirmations)await this.share(confirmed(input),input.output,canonical(found),root,detector);
+        });
       }
+      // A new text's guarded copy is what its publication below makes of it: the findings and fixed secret patterns in it,
+      // masked (guardedText, as prepareValues writes it). The request goes on with it now, and the copy is published after.
+      for(const input of inputs){literalSpans(input.text,input.literals);if(!input.earlier)outputs.set(input.text,guardedText(input.text,input.literals!));}
       // Independent guarded copies keep their exact publication/checkpoint
-      // identities. Bound SQL work below the pool size across every request
-      // instead of serializing hundreds of durable commits before the first
-      // model request. After a failure nothing new starts, and all started
-      // work drains before the failure is reported.
-      let failed=false;
-      const completed=await Promise.allSettled(inputs.map(({text,key,output,literals})=>this.publish(async()=>{
-        if(failed)return;
-        try {
-          literalSpans(text,literals);
-          await this.guards.prepare(output,this.detectorVersion,async fragment=>literals!.filter(literal=>fragment.includes(literal)));
-          const sourceId='derived_artifacts:'+output.id,prepared=await this.guards.read(sourceId,binding);
-          await this.derived.pool.query(`INSERT INTO runtime_prepared_inputs(id,audience,generation,epoch,source_id,text_key)
-            VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`,[key,scope,binding.generation,binding.epoch,sourceId,textKey(text)]);
-          outputs.set(text,(prepared.value as {text:string}).text);
-        } catch(error){failed=true;throw error;}
-      })));
-      for(const result of completed)if(result.status==='rejected')throw result.reason;
-    }
+      // identities. Bound SQL work below the pool size across every request.
+      // After a failure nothing new starts, and all started work drains
+      // before the failure is reported.
+      const publishAll=async(items:Input[],first:boolean)=>{
+        let failed=false;
+        const completed=await Promise.allSettled(items.map(({text,key,output,literals})=>this.publish(async()=>{
+          if(failed)return;
+          try {
+            await this.guards.prepare(output,this.detectorVersion,async fragment=>literals!.filter(literal=>fragment.includes(literal)));
+            const sourceId='derived_artifacts:'+output.id,prepared=(await this.guards.read(sourceId,binding)).value as {text:string};
+            await this.derived.pool.query(`INSERT INTO runtime_prepared_inputs(id,audience,generation,epoch,source_id,text_key)
+              VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`,[key,scope,binding.generation,binding.epoch,sourceId,textKey(text)]);
+            // A text recorded by an earlier try reads its published copy, which an owner's edit may have changed.
+            if(first)outputs.set(text,prepared.text);
+            else if(prepared.text!==outputs.get(text))console.warn(JSON.stringify({event:'secret_check_copy_differs'}));
+          } catch(error){failed=true;throw error;}
+        },first)));
+        for(const result of completed)if(result.status==='rejected')throw result.reason;
+      };
+      // A text an earlier try recorded may already have a published copy: it is read before the request goes on.
+      const retried=inputs.filter(input=>input.earlier),fresh=inputs.filter(input=>!input.earlier);
+      if(retried.length)await publishAll(retried,true);
+      if(fresh.length)later.push(async()=>{for(const input of fresh)await record(input);await publishAll(fresh,false);});
+    }}catch(error){failure={error};}
+    if(!later.length){if(failure)throw failure.error;return {};}
+    // Saved in the order a request that waited would have saved them. A failure only leaves a later request to check and
+    // save the text again; the guarded copy already sent was made from the same findings.
+    const saving=(async()=>{for(const step of later)await step();})().catch(error=>{
+      console.warn(JSON.stringify({event:'secret_check_save_failed',code:error instanceof HttpError?error.code:'unexpected'}));
+    });
+    this.saving.add(saving);void saving.finally(()=>this.saving.delete(saving));
+    if(failure)throw failure.error;
+    return {saving};
   }
 
   /** Saves a text's shared result. The first one saved wins, and a later one is dropped. */
@@ -314,8 +365,9 @@ export class PreparedContextRepository {
       .catch(error=>{if(!(error instanceof HttpError&&error.code==='derivative_identity_conflict'))throw error;});
   }
 
-  private async publish(work:()=>Promise<void>) {
-    if(this.publishing>=4)await new Promise<void>(resolve=>this.publishers.push(resolve));else this.publishing++;
+  /** Runs `work` in one of 4 slots; `first` (a request waiting for it) takes the next free slot ahead of saves left for later. */
+  private async publish(work:()=>Promise<void>,first=false) {
+    if(this.publishing>=4)await new Promise<void>(resolve=>first?this.publishers.unshift(resolve):this.publishers.push(resolve));else this.publishing++;
     try{await work();}finally{const next=this.publishers.shift();if(next)next();else this.publishing--;}
   }
 }
