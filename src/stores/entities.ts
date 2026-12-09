@@ -10,12 +10,13 @@ import {OwnerCommands} from './owner-commands.js';
 import type {NotesKept} from './notes-epochs.js';
 import type {Project,ProjectRepository} from './projects.js';
 import type {PreparedLearningContext} from './learning-context.js';
-import {resultItems,withoutNulls,type LearningRejection} from '../interpretations.js';
+import {conventionWords,resultItems,withoutNulls,type LearningRejection} from '../interpretations.js';
 import {archiveScopes,groupSpace,parentSpace,readSetGroups} from '../spaces.js';
 import {ownerAccounts,ownerChat} from '../assistant-policy.js';
 import type {EventClass,SourceFacts} from '../source-facts.js';
 import {NoteSourceRepository} from './note-sources.js';
 import {sourceObjectId} from '../source-model.js';
+import {foldText} from './search-words.js';
 
 const protocol='nocheh-connected-entities-v1';
 export type EntityKind='person'|'project';
@@ -38,6 +39,10 @@ export function mentionedUsernames(text:string):string[] {
 export interface WaitingSuggestion {id:string;kind:'person'|'project';name:string;also_called:string[]}
 /** Cards a learning turn may see, so a new name for the same person or project joins its card. */
 export interface WaitingCards {waiting?:WaitingSuggestion[]}
+/** A People claim already saved about someone or something a learning turn knows, as that turn sees it. */
+export interface SavedClaim {subject_id:string;predicate:string;content:string;object_entity_id?:string}
+/** Claims a learning turn may see, so it leaves out what one already says (ADR-0358); only present when there are any. */
+export interface SavedClaims {claims?:SavedClaim[]}
 /** Where a fact's wording came from and who can read it besides the owner (ADR-0242). `sources` holds the conversation
  * of each piece of evidence, null when unknown; `readers` is null when only the owner can read it. */
 export interface FactAudience {
@@ -239,6 +244,28 @@ const isBot=(payload:unknown):boolean=>{
 /** A suggested name compared with another: case, an @ and a trailing "(…)", such as a username or
  * another spelling, never make someone or something new. */
 export const nameKey=(name:string)=>name.replace(/\([^)]*\)\s*$/,'').replace(/^@/,'').trim().toLocaleLowerCase();
+/** A person's name as words, to tell whether two names are one person's: compared as nameKey, with Persian and Arabic
+ *  spellings folded as search folds them, and anything but a letter, mark or digit (a dot, a dash, an emoji) between words. */
+export const nameWords=(name:string):string[]=>foldText(nameKey(name).normalize('NFC')).split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean);
+/**
+ * How a name matches named entries (ADR-0356): `same` for the oldest entry with the same words (nameWords), else `part`
+ * for the one entry with a name that is part of the name or holds all of its words: `any` of the entry's names, or
+ * `every` one of them, so a name that only waits on a card never pulls others in. Two or more entries that fit match
+ * none, so a shared first name is never a guess.
+ */
+export function nameMatch(name:string,entries:readonly {key:string;name:string}[],part:'any'|'every'|'none'='any'):{match:'same'|'part';key:string}|null {
+  const words=nameWords(name);if(!words.length)return null;
+  const key=words.join(' '),own=new Set(words),fits=new Map<string,boolean>();
+  for(const entry of entries) {
+    const other=nameWords(entry.name);if(!other.length)continue;
+    if(other.join(' ')===key)return {match:'same',key:entry.key};
+    if(part==='none')continue;
+    const theirs=new Set(other),fit=other.every(word=>own.has(word))||words.every(word=>theirs.has(word)),before=fits.get(entry.key);
+    fits.set(entry.key,before===undefined?fit:part==='every'?before&&fit:before||fit);
+  }
+  const found=[...fits].filter(([,fit])=>fit);
+  return found.length===1?{match:'part',key:found[0]![0]}:null;
+}
 
 const projectEntityId=(projectId:string)=>digest(canonical([protocol,'project',projectId]));
 /** A person or project as a memory engine participant. */
@@ -416,22 +443,21 @@ export class EntityRepository {
       return (await db.query('SELECT * FROM memory_entity_suggestions WHERE id=$1',[id])).rows[0];
     });
   }
-  /** The waiting card a new name joins, locked: the card learning named, else the oldest card with a name that
-   * is the same apart from case, an @ or a trailing "(…)". Both must be the same kind and point at the same known
-   * entity. A card answered or folded meanwhile is followed to where it went, or the name waits as its own card. */
+  /** The waiting card a new name joins, locked: the card learning named, else the oldest card with the same name
+   * (nameMatch), else, for a person, the one card holding part of the name or all of it. Both must be the same kind and
+   * point at the same known entity. A card answered or folded meanwhile is followed to where it went, or the name waits
+   * as its own card. */
   private async waitingCard(db:import('pg').PoolClient,kind:'person'|'project',name:string,id:string,candidate:string|null,sameAs?:string):Promise<string|null> {
-    const key=nameKey(name);
     for(let attempt=0;attempt<3;attempt++) {
       const named=sameAs?(await db.query(`SELECT coalesce(merged_into,id) AS card FROM memory_entity_suggestions
         WHERE id=$1 AND kind=$2 AND status='pending' AND candidate_entity_id IS NOT DISTINCT FROM $3`,[sameAs,kind,candidate])).rows[0]:undefined;
-      // The same key as nameKey(): a trailing "(…)" and a leading @ removed, then trimmed and lower-cased.
-      const matched=named??(key?(await db.query(`SELECT coalesce(merged_into,id) AS card FROM memory_entity_suggestions
-        WHERE kind=$1 AND status='pending' AND id<>$2 AND candidate_entity_id IS NOT DISTINCT FROM $3
-          AND lower(btrim(regexp_replace(regexp_replace(name,$5,''),'^@','')))=$4 ORDER BY created_at,id LIMIT 1`,
-        [kind,id,candidate,key,'\\([^)]*\\)\\s*$'])).rows[0]:undefined);
+      // Every waiting name of the kind, folded ones too, stands for its card.
+      const names=named?[]:(await db.query(`SELECT coalesce(merged_into,id) AS key,name FROM memory_entity_suggestions
+        WHERE kind=$1 AND status='pending' AND id<>$2 AND candidate_entity_id IS NOT DISTINCT FROM $3 ORDER BY created_at,id`,[kind,id,candidate])).rows;
+      const matched=named?.card??nameMatch(name,names,kind==='person'?'every':'none')?.key;
       if(!matched)return null;
       const card=(await db.query(`SELECT id FROM memory_entity_suggestions WHERE id=$1 AND kind=$2 AND status='pending' AND merged_into IS NULL
-        AND candidate_entity_id IS NOT DISTINCT FROM $3 FOR UPDATE`,[matched.card,kind,candidate])).rows[0];
+        AND candidate_entity_id IS NOT DISTINCT FROM $3 FOR UPDATE`,[matched,kind,candidate])).rows[0];
       if(card)return card.id;
     }
     return null;
@@ -700,13 +726,21 @@ export class EntityRepository {
     return cited=>!passedOn&&cited.every(ref=>theirs(ref.id)&&typed(classes.get(ref.id)))?'direct':cited.some(ref=>!theirs(ref.id))?'inferred':'reported';
   }
   /** Whether a suggested person's name is an account Nocheh already knows: any account's @username, which names one
-   *  account only, or the display name of Nocheh's own account in a chat app or of the owner's. Compared as nameKey. */
+   *  account only, or the display name of Nocheh's own account in a chat app or of the owner's. Compared as nameKey. An
+   *  @username anywhere in the name, such as "Sam (@sam_k)", names that account too (ADR-0356). */
   private async knownAccount(name:string):Promise<boolean> {
-    const key=nameKey(name);if(!key)return false;
+    const key=nameKey(name),handles=mentionedUsernames(name);if(!key&&!handles.length)return false;
     const rows=(await this.stores.control.query(`SELECT a.display_name,a.username FROM chat_accounts a JOIN chat_connections n ON n.id=a.connection_id
-      WHERE lower(a.username)=$1 OR a.external_id=n.bot_user_id OR n.app||':'||a.external_id=ANY($2::text[])`,
-      [key,ownerAccounts(this.access.policy()).map(account=>account.app+':'+account.external)])).rows;
-    return rows.some(row=>[row.display_name,row.username].some(value=>typeof value==='string'&&nameKey(value)===key));
+      WHERE lower(a.username)=ANY($1::text[]) OR a.external_id=n.bot_user_id OR n.app||':'||a.external_id=ANY($2::text[])`,
+      [[key,...handles],ownerAccounts(this.access.policy()).map(account=>account.app+':'+account.external)])).rows;
+    return rows.some(row=>[row.display_name,row.username].some(value=>typeof value==='string'&&nameKey(value)===key)||
+      typeof row.username==='string'&&handles.includes(row.username.toLowerCase()));
+  }
+  /** Every name of a person in People: the People name and each other name the owner confirmed for them. */
+  private async peopleNames():Promise<{key:string;name:string}[]> {
+    return (await this.stores.control.query(`SELECT id AS key,name FROM memory_entities WHERE kind='person' AND state='active'
+      UNION ALL SELECT b.entity_id,b.label FROM memory_entity_bindings b JOIN memory_entities e ON e.id=b.entity_id
+        WHERE e.kind='person' AND e.state='active' AND b.binding_kind='mention' AND b.state='confirmed'`)).rows;
   }
   async publishDiscoveries(context:PreparedLearningContext,input:unknown,operation:string) {
     // Contexts saved before known people were added carry neither field.
@@ -723,6 +757,7 @@ export class EntityRepository {
     const checked=<T>(section:LearningRejection['section'],check:()=>T):T|undefined=>{
       try{return check();}catch(error){if(!(error instanceof HttpError))throw error;rejected.push({section,code:error.code});return undefined;}
     };
+    let people:{key:string;name:string}[]|undefined;
     for(const raw of resultItems(value.entity_suggestions,12,'entity_suggestions',rejected)) {
       const suggestion=checked('entity_suggestions',()=>{
         const row=exact(withoutNulls(raw),['kind','name','candidate_id','same_as','reason','evidence_ids']);
@@ -743,6 +778,14 @@ export class EntityRepository {
       if(!suggestion)continue;
       // Nocheh itself, the owner, or anyone named by their @username is no new person to remember.
       if(suggestion.kind==='person'&&await this.knownAccount(suggestion.name)){rejected.push({section:'entity_suggestions',code:'entity_already_known'});continue;}
+      if(suggestion.kind==='person') {
+        // Nor is anyone in People by that name (ADR-0356). A name that is part of one person's name, or holds it, may
+        // be them: its card asks the owner whether it is that person, unless learning joins it to a waiting card.
+        people??=await this.peopleNames();
+        const match=nameMatch(suggestion.name,people);
+        if(match?.match==='same'){rejected.push({section:'entity_suggestions',code:'entity_already_known'});continue;}
+        if(match&&!suggestion.candidate&&!suggestion.sameAs)suggestion.candidate=match.key;
+      }
       suggestions.push(await this.suggest(suggestion.kind,suggestion.name,suggestion.source,suggestion.reason,suggestion.candidate,suggestion.sameAs));
     }
     if(context.entities.project&&context.entities.speaker)published.push(await this.publishClaim({subject_id:context.entities.project.id,predicate:'participates',
@@ -774,6 +817,9 @@ export class EntityRepository {
           ...(objectId?{object_entity_id:objectId,relationship_kind:row.relationship_kind as RelationshipKind}:{}),...(speaker?{speaker_entity_id:speaker}:{})};
       });
       if(!claim)continue;
+      // A claim saying word for word what a saved one says under another predicate is not saved again (ADR-0358).
+      const same=await this.sameClaim(claim,context.space);
+      if(same){published.push(same);continue;}
       // A direct claim stands only on the speaker's own typed words; anything else is kept as reported or inferred.
       if(claim.attribution==='direct') {
         spoken??=this.spoken(context);
@@ -853,6 +899,35 @@ export class EntityRepository {
     for(const claim of claims.slice(0,100))if((claim.evidence as SourceReference[]).length&&
       (await Promise.all((claim.evidence as SourceReference[]).map(ref=>this.access.canRead(principal,ref,binding)))).every(Boolean))return true;
     return false;
+  }
+  /** Whether every piece of a claim's evidence is readable by `principal`. */
+  private async readable(principal:Reader,evidence:SourceReference[],binding:GuardBinding):Promise<boolean> {
+    for(const reference of evidence)if(!await this.access.canRead(principal,reference,binding))return false;
+    return evidence.length>0;
+  }
+  /** The newest active People claims about these people and projects that `principal` reads, at most `limit` (ADR-0358). */
+  async savedClaims(principal:Reader,subjects:string[],binding:GuardBinding,limit=30):Promise<SavedClaim[]> {
+    if(!subjects.length)return [];
+    const rows=(await this.stores.derived.query(`SELECT e.subject_entity_id,e.predicate,e.object_entity_id,v.content,v.evidence FROM entity_claims e
+      JOIN entity_claim_versions v ON v.claim_id=e.id AND v.revision=e.active_revision WHERE NOT v.retired AND e.subject_entity_id=ANY($1::text[])
+      ORDER BY v.created_at DESC,e.id LIMIT 100`,[[...new Set(subjects)]])).rows,claims:SavedClaim[]=[];
+    for(const row of rows) {
+      if(claims.length>=limit)break;
+      if(await this.readable(principal,row.evidence,binding))claims.push({subject_id:row.subject_entity_id,predicate:row.predicate,content:row.content,
+        ...row.object_entity_id?{object_entity_id:row.object_entity_id}:{}});
+    }
+    return claims;
+  }
+  /** A saved claim under another predicate that says word for word what `claim` says about the same subject and object,
+   *  readable in `space` (ADR-0358). */
+  private async sameClaim(claim:EntityClaimInput,space:string):Promise<{id:string;revision:number}|null> {
+    const principal=this.access.principal(space),binding=await this.access.guards.state();
+    const id=digest(canonical([protocol,claim.subject_id,claim.predicate,claim.object_entity_id??null])),words=conventionWords(claim.content);
+    const rows=(await this.stores.derived.query(`SELECT e.id,e.active_revision,v.content,v.evidence FROM entity_claims e
+      JOIN entity_claim_versions v ON v.claim_id=e.id AND v.revision=e.active_revision WHERE NOT v.retired AND e.id<>$3
+      AND e.subject_entity_id=$1 AND e.object_entity_id IS NOT DISTINCT FROM $2 ORDER BY e.id LIMIT 200`,[claim.subject_id,claim.object_entity_id??null,id])).rows;
+    for(const row of rows)if(conventionWords(row.content)===words&&await this.readable(principal,row.evidence,binding))return {id:row.id,revision:Number(row.active_revision)};
+    return null;
   }
   private async readableClaims(principal:Reader,id:string) {
     const rows=(await this.stores.derived.query(`SELECT e.*,v.revision,v.content,v.relationship_kind,v.attribution,v.speaker_entity_id,v.uncertainty,v.author,v.retired,v.evidence,v.created_at

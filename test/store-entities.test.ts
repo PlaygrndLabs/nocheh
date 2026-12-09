@@ -26,7 +26,7 @@ test('malformed model candidate IDs remain unbound while unknown canonical IDs a
   const source={id:digest('suggestion-source'),kind:'event',store:'archive',revision:'1',input_hash:digest('source-input')} as any;
   const known=digest('known-person'),unknown=digest('unknown-person'),seen:(string|undefined)[]=[];
   const entities=Object.create(EntityRepository.prototype) as EntityRepository;
-  (entities as any).knownAccount=async()=>false;
+  (entities as any).knownAccount=async()=>false;(entities as any).peopleNames=async()=>[];
   (entities as any).suggest=async(_kind:string,_name:string,_source:unknown,_reason:string,candidate?:string)=>{
     seen.push(candidate);return {candidate};
   };
@@ -46,11 +46,12 @@ test('one invalid model entity item is dropped and recorded while valid items ar
   const source={id:digest('claim-source'),kind:'event',store:'archive',revision:'1',input_hash:digest('claim-input')} as any;
   const speaker=digest('claim-speaker'),project=digest('claim-project'),claims:any[]=[],suggested:string[]=[];
   const entities=Object.create(EntityRepository.prototype) as EntityRepository;
-  (entities as any).knownAccount=async()=>false;
+  (entities as any).knownAccount=async()=>false;(entities as any).peopleNames=async()=>[];
   (entities as any).suggest=async(_kind:string,name:string)=>{suggested.push(name);return {name};};
   (entities as any).publishClaim=async(input:any)=>{claims.push(input);return {id:digest(String(claims.length)),revision:1};};
   // Code finds the cited message to be the speaker's own typing, so a direct claim stays direct.
   (entities as any).spoken=async()=>()=>'direct';
+  (entities as any).sameClaim=async()=>null;
   const context:any={source,evidence:[{reference:source,text:'synthetic evidence',space:'synthetic'}],binding:{},
     entities:{speaker:{id:speaker,kind:'person',name:'Synthetic person'},project:null,mentioned_projects:[{id:project,kind:'project',name:'Synthetic project'}],mentioned_people:[]}};
   const claim={subject_id:speaker,predicate:'commitment',content:'Synthetic commitment.',attribution:'direct',uncertainty:'supported',evidence_ids:[source.id]};
@@ -76,7 +77,7 @@ test('the owner and other known authors are never suggested again as new people'
   const source={id:digest('known-source'),kind:'event',store:'archive',revision:'1',input_hash:digest('known-input')} as any;
   const bot=digest('bot'),owner=digest('owner'),member=digest('member'),suggested:string[]=[];
   const entities=Object.create(EntityRepository.prototype) as EntityRepository;
-  (entities as any).knownAccount=async()=>false;
+  (entities as any).knownAccount=async()=>false;(entities as any).peopleNames=async()=>[];
   (entities as any).suggest=async(_kind:string,name:string)=>{suggested.push(name);return {name};};
   const context:any={source,evidence:[{reference:source,text:'synthetic evidence',space:'synthetic'}],
     entities:{speaker:{id:bot,kind:'person',name:'My Nocheh'},project:null,mentioned_projects:[],mentioned_people:[],

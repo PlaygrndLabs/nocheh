@@ -112,6 +112,15 @@ export class LearnedMemoryRepository {
       canonical(row.dependencies)===canonical(dependencies);
   }
 
+  /** Other active facts in the same scope and kind group under the same subject, case aside: a convention groups with
+   *  meanings, as learned rules do (applicableInterpretations). */
+  async sameSubject(id:string,value:Interpretation):Promise<string[]> {
+    const kinds=value.kind==='state'?['state']:['meaning','convention'];
+    return (await this.stores.derived.query(`SELECT e.id FROM learned_entries e JOIN learned_versions v ON v.entry_id=e.id AND v.revision=e.active_revision
+      WHERE e.scope_kind=$1 AND e.scope_id=$2 AND e.kind=ANY($3::text[]) AND lower(e.subject)=lower($4) AND e.id<>$5 AND NOT v.retired
+      ORDER BY v.author='owner' DESC,e.created_at,e.id LIMIT 20`,[value.scope.kind,value.scope.id,kinds,value.subject,id])).rows.map(row=>row.id as string);
+  }
+
   /** One control commit revokes for the whole prepared batch and records recovery before any pointer changes. */
   async activateBatch(versions:LearnedPublication[],binding:GuardBinding,jobId:string,resultId:string,resultIds:string[]):Promise<void> {
     if(versions.length>12||new Set(versions.map(v=>v.entry_id)).size!==versions.length)throw new HttpError(400,'invalid_learning_batch');

@@ -23,3 +23,6 @@ export const lexical=(value:string)=>`to_tsvector('simple',${folded(value)})`;
 export const lexicalQuery=(value:string)=>`plainto_tsquery('simple',${folded(value)})`;
 /** A query's words, any one enough: for a first pass whose hits get the every-word check after. */
 export const lexicalAnyQuery=(value:string)=>`replace(${lexicalQuery(value)}::text,' & ',' | ')::tsquery`;
+const FOLD=new Map<string,string>([...MAPPED,...DROPPED.map(mark=>[mark,''] as const)]);
+/** A text folded the same way in code, for comparing two spellings outside SQL. */
+export const foldText=(text:string)=>[...text].map(char=>FOLD.get(char)??char).join('');

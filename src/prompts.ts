@@ -89,6 +89,7 @@ export const learningPrompt=(
   "For a conversation interpretation, scope.id must equal the space value below exactly; entities.session_id is an internal memory session, not the conversation scope. "+
   "Every interpretation must cite the triggering observation ID {trigger_id} and may cite other original observation IDs present below. evidence_ids and quote.source_id must come only from {citable_ids}; IDs recalled from memory, such as [nocheh:event:...] markers, or from rule dependencies are not citable. "+
   "Learned rule IDs are guidance, not original evidence_ids; use them only for conflicts. "+
+  "A learned rule stands: leave out an interpretation that a rule below already says, even in other words or because a message repeats it. When the trigger changes or contradicts a rule, cite that rule's ID in conflicts; an explicit interpretation or convention under a rule's subject that cites no conflict with it is not saved. "+
   "Entity suggestions use kind (person, project, binding), name, optional candidate_id, optional same_as, reason, and evidence_ids. "+
   "Only suggest an entity when no confirmed ID is supplied. "+
   "entities.waiting lists people and projects already waiting for the owner's answer, each with its ID and names. When a person or project you would suggest is one of them under another spelling, language, or added word, suggest it with that ID as same_as, so the owner answers one card for every name. Never use same_as for a different person or project that only has a similar name. "+
@@ -98,6 +99,7 @@ export const learningPrompt=(
   "The owner reads each suggestion reason on a card: write it as one short, plain sentence saying who or what this is and why it is worth remembering, with no IDs, usernames or technical words. "+
   "Do not duplicate a project from organization.creates in entity_suggestions; ambiguous project or identity suggestions remain separate for exact owner review. "+
   "Entity claims use subject_id, predicate, content, optional object_entity_id together with its relationship_kind (contextual, participates, responsible, depends_on, associated; omit relationship_kind when there is no object_entity_id), attribution (direct, reported, inferred), optional speaker_entity_id, uncertainty, and evidence_ids. "+
+  "entities.claims, when present, lists claims already saved about these people and projects: leave out a claim that one of them already makes, even in other words or under another predicate. When the trigger changes one, write the new claim with its exact subject_id, predicate and object_entity_id, so it replaces that claim. "+
   "An unambiguous reference to a confirmed project makes that project the subject for that statement even when the conversation has another default project; it does not reassign the conversation. "+
   "A direct claim must be about the actual speaker; reported claims must retain the speaker and must not become the subject's own statement. "+
   "A project cannot speak. "+

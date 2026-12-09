@@ -22,20 +22,29 @@ export const terminalLearningCodes=new Set(['invalid_interpretation_result','lea
 const terminalRenewalCodes=new Set(['invalid_interpretation_result']);
 const queued=`EXISTS(SELECT 1 FROM workflow_registry w WHERE w.family='memory_review' AND w.job_id='interpret:'||j.id
   AND w.state IN ('queued','waiting','running','retryable_failed'))`;
-/** The learning query within the memory engine's question limits (see HonchoEngine). Waiting cards give up their other names and then leave
- * from the end first, as they only help join repeat names. Then other evidence keeps only its text, then rules
+/** The learning query within the memory engine's question limits (see HonchoEngine). Saved claims leave from the end
+ * (the oldest) first, then waiting cards give up their other names and then leave from the end, as both only help leave
+ * out or join repeats. Then other evidence keeps only its text, then rules
  * are left out from the end, then the trigger keeps only its text, then other evidence is left out from
  * the end; anything longer cannot be asked. The instruction lists the evidence the query still shows. */
 export function learningQuery(instruction:string|((citable:string[])=>string),context:Pick<PreparedLearningContext,'source'|'space'|'projects'|'organization_context'|'entities'|'observations'|'rules'|'limitations'>,
   limits:MemoryEngine['questionLimits']):string {
   const textOnly=(item:PreparedLearningContext['observations'][number])=>({...item,value:{text:(item.value as {text?:unknown})?.text??null}});
-  let observations=context.observations,rules=context.rules,waiting=context.entities.waiting;const limitations=[...context.limitations];
-  // Contexts saved before waiting cards carry none and keep their exact query.
-  const entities=()=>waiting===undefined?context.entities:{...context.entities,waiting};
+  let observations=context.observations,rules=context.rules,waiting=context.entities.waiting,claims=context.entities.claims;const limitations=[...context.limitations];
+  // Contexts saved before waiting cards or saved claims carry none and keep their exact query.
+  const entities=()=>{
+    const {waiting:_waiting,claims:_claims,...rest}=context.entities;
+    return {...rest,...waiting===undefined?{}:{waiting},...claims===undefined?{}:{claims}};
+  };
   const query=()=>(typeof instruction==='string'?instruction:instruction(observations.map(item=>item.source.id)))+
     `\n${canonical({space:context.space,projects:context.projects,organization_context:context.organization_context,entities:entities(),observations,rules,limitations})}`;
   const fits=()=>{const text=query();return Buffer.byteLength(text)<=limits.bytes&&Array.from(text).length<=limits.characters;};
   if(fits())return query();
+  if(claims?.length) {
+    limitations.push('claims_omitted');
+    while(claims.length&&!fits())claims=claims.slice(0,-1);
+    if(fits())return query();
+  }
   if(waiting?.length) {
     limitations.push('waiting_omitted');waiting=waiting.map(card=>({...card,also_called:[]}));
     while(waiting.length&&!fits())waiting=waiting.slice(0,-1);
@@ -64,9 +73,9 @@ export class ContextualLearningRepository {
     const context=await this.contexts.prepare(source,binding,{collect});
     const owner=ownerChat(this.contexts.access.policy());
     if(audience!==(context.space===owner?'owner':context.space))throw new HttpError(403,'learning_workspace_scope_mismatch');
-    // Waiting cards change as learning and the owner work through them; like rules, they never make a
+    // Waiting cards and saved claims change as learning and the owner work through them; like rules, they never make a
     // finished message learn again.
-    const {binding:_,rules:_rules,rule_ids:_ruleIds,entities:{waiting:_waiting,...entities},limitations,...rest}=context;
+    const {binding:_,rules:_rules,rule_ids:_ruleIds,entities:{waiting:_waiting,claims:_claims,...entities},limitations,...rest}=context;
     const inputs={...rest,entities,limitations:limitations.filter(code=>code!=='waiting_suggestion_limit')};
     return {context,contextHash:digest(canonical([protocol,audience,inputs])),id:digest(canonical([protocol,workspace,context])),empty_pin:collect.empty_pin};
   }
@@ -198,6 +207,9 @@ export class ContextualLearningRepository {
           if(prior&&(await this.derived.pool.query("SELECT 1 FROM learned_versions WHERE entry_id=$1 AND revision=$2 AND author='owner'",[entryId,prior.active_revision])).rowCount){ids.push(entryId);continue;}
           // An identical active interpretation cannot justify another global guard epoch and memory rebuild.
           if(prior&&await this.learned.matchesActiveAutomatic(entryId,value,context.dependencies,id+':'+index)){ids.push(entryId);continue;}
+          // A message saying again what a fact from another message holds, under its subject, adds no fact (ADR-0358).
+          const restated=!prior&&(value.kind==='convention'||value.uncertainty==='explicit')?await this.contexts.restated(entryId,value,context,job.binding):null;
+          if(restated){ids.push(restated);continue;}
           const version=await this.learned.stageAutomatic(entryId,value,prior?.active_revision??null,id+':'+index,context.dependencies,
             job.binding,protocol,detect,{workspace:job.workspace,result_id:result.id,limitations:['reasoning_response_has_no_exact_conclusion_citations']});
           ids.push(version.entry_id);versions.push(version);
