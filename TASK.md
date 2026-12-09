@@ -39,7 +39,8 @@ Nocheh is in development mode and not yet released. Everything below is built an
   old lines, typed words, tool results, notes and recalled memory still keep the names they were written with. Honcho 3.6.2 reads
   Nocheh's records by fixed reading instructions, and mentioned people keep no unread copies
   ([ADR-0275](docs/adr/0275-honcho-3-6-2-and-reading-instructions.md)); each message is learned once and names its sender,
-  and learned notes stay out of Honcho ([ADR-0348](docs/adr/0348-each-message-is-learned-once-and-names-its-sender.md)). Memory thinking is priced as it
+  and learned notes stay out of Honcho ([ADR-0348](docs/adr/0348-each-message-is-learned-once-and-names-its-sender.md)). An edit replaces only its own message in Honcho, 5 minutes after its last edit, with no pause
+  ([ADR-0357](docs/adr/0357-an-edit-replaces-only-its-own-message-in-memory.md)). Memory thinking is priced as it
   runs and has an optional monthly dollar limit, off by default, in place of the request count
   ([ADR-0279](docs/adr/0279-memory-thinking-has-a-dollar-limit.md)).
 - Assistant: a "what matters now" list and a morning brief through Hermes notes and its
@@ -136,6 +137,9 @@ Checks and follow-ups:
 - To-do lists ([ADR-0354](docs/adr/0354-a-to-do-list-holds-its-title-and-items-as-text.md)): one check on the
   development install with a real group list: the list, and its edit after a tick, show their items in Messages and
   search finds an item; a real Telegram Desktop export with a list imports its title and items.
+- An edit replaces only its own message ([ADR-0357](docs/adr/0357-an-edit-replaces-only-its-own-message-in-memory.md)): on the
+  development install with real Honcho, edit an old group message twice within a minute and tick a to-do list item:
+  one forget per earlier text, no session deleted, no memory pause, and the chat's other facts stay.
 - Development startup order: a full tester run of `project_groups_stay_apart` alone.
 - A message waits for the running turn ([ADR-0321](docs/adr/0321-a-message-waits-for-the-running-turn.md)): the tester
   covers it (`message_waits_for_running_turn`); left is one live check, two messages in a row while the agent works.

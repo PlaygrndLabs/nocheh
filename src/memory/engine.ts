@@ -106,8 +106,13 @@ export type MemoryEngine={
   hideUnused?(space:string,before:Date,limit:number):Promise<number>;
 
   // Corrections and deletions, one bounded step per call.
-  /** Delete facts learned from a session, then the session itself. */
+  /** Delete facts learned from a session, then the session itself. `removed` counts the facts each step deleted, the
+   *  session's own included when its deletion starts. */
   forgetSession(space:string,session:string):Promise<ForgetStep>;
+  /** Delete the facts resting on some writes, then the writes themselves, by the engine's write ids (`EngineWrite.id`), so
+   *  an edit replaces only its earlier text (ADR-0357). `waiting` while the engine is still learning from them. Absent when
+   *  the engine cannot: an edit then replaces every session that held the earlier text. */
+  forgetWrites?(space:string,writes:readonly string[]):Promise<ForgetStep>;
   /** Delete a space's sessions, then the space itself. */
   forgetSpace(space:string):Promise<ForgetStep>;
   /** Which writes the named facts came from; absent when the engine cannot tell. */

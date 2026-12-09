@@ -152,6 +152,40 @@ test('forgetting a session removes derived facts first, then waits until Honcho 
   await assert.rejects(odd.engine.forgetSession('space','s1'),{code:'invalid_honcho_session_state'});
 });
 
+test('a session\'s own facts count as removed once its deletion starts',async()=>{
+  let state='live';
+  const {engine}=fake((path,_body,method)=>{
+    if(path.endsWith('/nocheh/session-state'))return state==='live'?{state,conclusions:7}:{state};
+    if(path.endsWith('/nocheh/session-descendants'))return {ids:[]};
+    if(method==='DELETE')state='archived';
+    return {deleted:true};
+  });
+  // Honcho's queue deletes them with the session; the deletion record said 0 for every session before (ADR-0357).
+  assert.deepEqual(await engine.forgetSession('space','s1'),{done:false,removed:7,waiting:true});
+  assert.deepEqual(await engine.forgetSession('space','s1'),{done:false,removed:0,waiting:true});
+  const older=fake((path,_body,method)=>path.endsWith('/session-state')?{state:'live'}:path.endsWith('/session-descendants')?{ids:[]}:method?{deleted:true}:{});
+  assert.deepEqual(await older.engine.forgetSession('space','s1'),{done:false,removed:0,waiting:true},'a plugin that does not count reports none');
+});
+
+test('forgetting a replaced write deletes the facts resting on it, then has the plugin tombstone it',async()=>{
+  const answers:any[]=[{state:'waiting'},{state:'conclusions',ids:[id(1),id(2)]},{state:'conclusions',ids:[]},{state:'done',removed:1}];
+  const {calls,engine}=fake((path,_body,method)=>path.endsWith('/nocheh/message-forget')?answers.shift():method==='DELETE'?{deleted:true}:{});
+  // Honcho still learning from it: nothing is deleted yet.
+  assert.deepEqual(await engine.forgetWrites('space',[id(9),id(9)]),{done:false,removed:0,waiting:true});
+  assert.deepEqual(calls.at(-1)!.body,{message_ids:[id(9)],limit:100});
+  assert.deepEqual(await engine.forgetWrites('space',[id(9)]),{done:false,removed:2});
+  assert.deepEqual(calls.filter(c=>c.method==='DELETE').map(c=>c.path),['/v3/workspaces/space/conclusions/'+id(1),'/v3/workspaces/space/conclusions/'+id(2)],
+    'by Honcho\'s own delete');
+  assert.deepEqual(await engine.forgetWrites('space',[id(9)]),{done:false,removed:0},'a page of hidden facts only asks again');
+  assert.deepEqual(await engine.forgetWrites('space',[id(9)]),{done:true,removed:0});
+  await assert.rejects(engine.forgetWrites('space',['not a native id']),{code:'invalid_memory_writes'});
+  await assert.rejects(engine.forgetWrites('space',[]),{code:'invalid_memory_writes'});
+  for(const answer of [{state:'conclusions',ids:['bad']},{state:'odd'},null]) {
+    const bad=fake(()=>answer);
+    await assert.rejects(bad.engine.forgetWrites('space',[id(9)]),{code:'invalid_honcho_message_forget'});
+  }
+});
+
 test('forgetting a space deletes its sessions before the space',async()=>{
   let sessions=[{id:'s1'},{id:'s2'}];
   const {calls,engine}=fake((path)=>{

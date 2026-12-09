@@ -89,6 +89,13 @@ CREATE TABLE IF NOT EXISTS memory_session_deletions (
  state text NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','done')),deleted_conclusions integer NOT NULL DEFAULT 0,
  created_at timestamptz NOT NULL DEFAULT now(),completed_at timestamptz
 );
+-- An earlier write of a message that an edit or changed evidence replaced, forgotten in the engine by itself rather than
+-- with its session (ADR-0357), and how many facts resting on it the engine deleted.
+CREATE TABLE IF NOT EXISTS memory_write_deletions (
+ receipt_id text PRIMARY KEY,workspace text NOT NULL REFERENCES memory_generations(id),session_id text NOT NULL,session_key text NOT NULL,
+ state text NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','done')),deleted_conclusions integer NOT NULL DEFAULT 0,
+ created_at timestamptz NOT NULL DEFAULT now(),completed_at timestamptz
+);
 CREATE SEQUENCE IF NOT EXISTS memory_ingest_requests;
 CREATE TABLE IF NOT EXISTS memory_workspace_deletions (
  workspace text PRIMARY KEY,state text NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','done')),

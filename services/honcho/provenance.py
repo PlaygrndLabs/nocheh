@@ -354,15 +354,22 @@ async def session_descendants(body, load, release=None):
 # deletion is over only once the row is gone (ADR-0335).
 SESSION_STATE_SQL = '''SELECT bool_or(is_active) AS active, count(*) AS found FROM sessions
     WHERE workspace_name=:workspace AND name=:session'''
+# The conclusions learned in a session, which its deletion removes with it, so Nocheh can count them (ADR-0357).
+SESSION_CONCLUSIONS_SQL = '''SELECT count(*) FROM documents WHERE workspace_name=:workspace AND session_name=:session
+    AND deleted_at IS NULL'''
 
 
-async def session_state(body, load):
+async def session_state(body, load, conclusions=None):
     """Whether a session is still live, archived and waiting for Honcho's queue to delete it, or gone. ``load`` gives
-    (active, rows): whether any row with that name is active, and how many rows there are."""
+    (active, rows): whether any row with that name is active, and how many rows there are. A live session also says how
+    many conclusions were learned in it, by ``conclusions``."""
     if not isinstance(body, dict) or set(body) != {'session_id'} or not isinstance(body['session_id'], str) or not SESSION_ID.fullmatch(body['session_id']):
         raise ValueError('invalid_session_state_request')
     active, rows = await load(body['session_id'])
-    return {'state': 'gone' if not rows else 'live' if active else 'archived'}
+    state = 'gone' if not rows else 'live' if active else 'archived'
+    if state == 'live' and conclusions is not None:
+        return {'state': state, 'conclusions': int(await conclusions(body['session_id']))}
+    return {'state': state}
 
 
 # A deletion task that fails is marked processed with its error, and Honcho never runs it again; a second DELETE of an
@@ -386,6 +393,63 @@ async def delete_again(body, load, enqueue):
     if again:
         await enqueue(body['session_id'])
     return {'queued': again, 'failed': failed}
+
+
+# A replaced message, such as an edit's earlier text (ADR-0357). Honcho cannot delete one message, but every read of a
+# message goes through its tombstone (H:src/crud/lifecycle.py live_message_row). So the conclusions resting on it go first,
+# by Honcho's own delete: those citing it, those that cite nothing and were learned in its batch, and what was derived from
+# them; then it is tombstoned, once Honcho has no learning left to do on it. Deleting its session later removes it for good.
+FORGET_WAITING_SQL = '''SELECT count(*) FROM queue q JOIN messages m ON m.id=q.message_id
+    WHERE q.workspace_name=:workspace AND m.workspace_name=:workspace AND m.public_id=ANY(:ids) AND NOT q.processed'''
+MESSAGE_DESCENDANTS_SQL = '''WITH RECURSIVE target AS (
+    SELECT id, public_id FROM messages WHERE workspace_name=:workspace AND public_id=ANY(:ids)
+), seed AS (
+    SELECT c.conclusion_id AS id FROM conclusion_source_messages c JOIN target t ON t.public_id=c.message_id
+    WHERE c.workspace_name=:workspace
+    UNION
+    SELECT d.id FROM documents d WHERE d.workspace_name=:workspace AND jsonb_typeof(d.internal_metadata->'message_ids')='array'
+    AND NOT EXISTS (SELECT 1 FROM conclusion_source_messages c WHERE c.workspace_name=:workspace AND c.conclusion_id=d.id)
+    AND EXISTS (SELECT 1 FROM jsonb_array_elements(d.internal_metadata->'message_ids') link(value)
+        JOIN target t ON jsonb_typeof(link.value)='number' AND t.id=(link.value)::text::bigint)
+), tree(id, depth) AS (
+    SELECT d.id, 1 FROM seed JOIN documents d ON d.id=seed.id
+    WHERE d.workspace_name=:workspace AND (d.deleted_at IS NULL OR d.deleted_at>=''' + HIDDEN_FLOOR + ''')
+    UNION
+    SELECT d.id, tree.depth+1 FROM tree
+    JOIN document_sources s ON s.source_id=tree.id AND s.workspace_name=:workspace
+    JOIN documents d ON d.id=s.derived_id
+    WHERE d.workspace_name=:workspace AND (d.deleted_at IS NULL OR d.deleted_at>=''' + HIDDEN_FLOOR + ''') AND tree.depth<8
+)
+SELECT d.id, d.deleted_at IS NOT NULL AS hidden FROM (SELECT DISTINCT id FROM tree) t JOIN documents d ON d.id=t.id
+    WHERE d.workspace_name=:workspace ORDER BY d.deleted_at IS NOT NULL DESC, d.id LIMIT :limit'''
+TOMBSTONE_MESSAGES_SQL = '''UPDATE messages SET deleted_at=now() WHERE workspace_name=:workspace AND public_id=ANY(:ids)
+    AND deleted_at IS NULL'''
+
+
+async def message_forget(body, waiting, load, release, tombstone):
+    """One step of forgetting replaced messages. ``waiting`` says how many learning tasks Honcho has not finished for
+    them; ``load`` gives (id, hidden) pairs of the conclusions resting on them, hidden first; ``release`` hands the hidden
+    ones to Honcho's clean-up; ``tombstone`` marks the messages deleted and says how many it marked. The answer is
+    `waiting`, the live conclusions for the caller to delete, or `done` once the messages are tombstoned."""
+    if not isinstance(body, dict) or set(body) - {'message_ids', 'limit'} or not isinstance(body.get('message_ids'), list):
+        raise ValueError('invalid_message_forget_request')
+    ids, limit = body['message_ids'], body.get('limit', 100)
+    if not 1 <= len(ids) <= 50 or any(not isinstance(v, str) or not NATIVE_ID.fullmatch(v) for v in ids) \
+            or isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+        raise ValueError('invalid_message_forget_request')
+    ids = list(dict.fromkeys(ids))
+    if await waiting(ids):
+        return {'state': 'waiting'}
+    rows = await load(ids, limit + 1)
+    if any(not isinstance(v, str) or not NATIVE_ID.fullmatch(v) for v, _ in rows):
+        raise ValueError('descendant_identity_invalid')
+    hidden = [v for v, h in rows if h]
+    if hidden:
+        await release(hidden)
+    live = [v for v, h in rows if not h]
+    if live or len(rows) > limit:
+        return {'state': 'conclusions', 'ids': live[:limit]}
+    return {'state': 'done', 'removed': int(await tombstone(ids))}
 
 
 def hidden_cursor(after):
@@ -507,8 +571,34 @@ def install(app):
             row = (await db.execute(text(SESSION_STATE_SQL), {'workspace': workspace_id, 'session': session})).one()
             return bool(row[0]), int(row[1])
 
+        async def conclusions(session):
+            return (await db.execute(text(SESSION_CONCLUSIONS_SQL), {'workspace': workspace_id, 'session': session})).scalar_one()
+
         try:
-            return await session_state(body, load)
+            return await session_state(body, load, conclusions)
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from None
+
+    @router.post('/message-forget')
+    async def forget_messages(workspace_id: str, body: dict = Body(...), db: AsyncSession = write_db):
+        async def waiting(ids):
+            return int((await db.execute(text(FORGET_WAITING_SQL), {'workspace': workspace_id, 'ids': ids})).scalar_one())
+
+        async def load(ids, limit):
+            result = await db.execute(text(MESSAGE_DESCENDANTS_SQL), {'workspace': workspace_id, 'ids': ids, 'limit': limit})
+            return [(row[0], bool(row[1])) for row in result.all()]
+
+        async def release(ids):
+            await db.execute(text(RELEASE_HIDDEN_SQL), {'workspace': workspace_id, 'ids': ids})
+            await db.commit()
+
+        async def tombstone(ids):
+            result = await db.execute(text(TOMBSTONE_MESSAGES_SQL), {'workspace': workspace_id, 'ids': ids})
+            await db.commit()
+            return result.rowcount
+
+        try:
+            return await message_forget(body, waiting, load, release, tombstone)
         except ValueError as error:
             raise HTTPException(status_code=400, detail=str(error)) from None
 

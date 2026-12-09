@@ -58,6 +58,8 @@ const sessionName=(protocol:string,workspace:string,key:string,revision:number)=
 /** Validation failures that mean a written receipt no longer belongs in the memory engine. */
 const invalidCodes=new Set(['learning_consent_required','memory_refresh_required','learned_memory_not_found']);
 const contextTokens=4000,contextCharacters=20000,materialTokens=2000;
+/** How long an edit waits for a newer edit of its message before memory learns it (ADR-0357). */
+export const editSettleMs=5*60*1000;
 /** The sessions Nocheh writes: a conversation's, and the owner's forwards (ADR-0348). */
 type SessionKind='conversation'|'material';
 /** One record of a source in the form that names its source (ADR-0257): its text, which names it in `source`, who writes
@@ -88,6 +90,15 @@ function unquoted(value:unknown):unknown {
     if(pinned&&typeof pinned==='object')delete pinned.quote;
   }
   return copy;
+}
+/** An edit reads to memory as the message it now is: under a new message's key and without the time of the edit, so memory
+ *  learns what it says, never that someone edited a message (ADR-0357). */
+function asSent<T extends {value:unknown}>(item:T):T {
+  const value=item.value as any,payload=value?.payload;
+  const key=payload?.edited_message?'edited_message':payload?.edited_channel_post?'edited_channel_post':null;
+  if(!key||typeof payload[key]!=='object')return item;
+  const {[key]:edited,...rest}=payload,{edit_date:_edited,...message}=edited;
+  return {...item,value:{...value,payload:{...rest,[key==='edited_message'?'message':'channel_post']:message}}};
 }
 /** The message whose words a message carries: the one it pinned, when it is a pin. */
 const carried=(message:any)=>message?.pinned_message&&typeof message.pinned_message==='object'?message.pinned_message:message;
@@ -379,10 +390,11 @@ export class NativeMemoryRepository {
       return chunks;
     });
     const logical=new Set(planned.map(item=>item.logical));
-    const stale=(await this.control.query(`SELECT id,session_key,logical_id FROM memory_ingestion_receipts WHERE generation=$1 AND retired_at IS NULL
+    const stale=(await this.control.query(`SELECT id,session_key,session_id,logical_id FROM memory_ingestion_receipts WHERE generation=$1 AND retired_at IS NULL
       AND source_reference->>'id'=ANY($2::text[]) AND projection_reference IS NULL`,[workspace,[source.id,...supersedes]])).rows.filter(row=>!logical.has(row.logical_id));
-    // Changed evidence, or an earlier revision of an edited message, replaces only the sessions that held it.
-    for(const key of new Set(stale.map(row=>String(row.session_key))))await this.rebuild(workspace,key,new Set(stale.map(row=>String(row.id))));
+    // Changed evidence, or an earlier revision of an edited message, leaves the engine with only the facts resting on it
+    // (ADR-0357).
+    await this.replace(workspace,stale);
     for(const record of records)for(const writer of writers)await this.prepared.allow(writer,JSON.parse(record.text));
     const receipts:string[]=[];
     for(const item of planned) {
@@ -447,9 +459,10 @@ export class NativeMemoryRepository {
     const revisions=await this.revisions(source.id);
     if(revisions.length&&revisions.at(-1)!==source.id)return [];
     const explicit=(await this.control.query('SELECT enabled FROM learning_consent WHERE event_id=$1',[source.id])).rows[0]?.enabled===true;
+    // A message memory already learned, under any of its revisions, is learned again as it changes.
     if(!connection.include_history&&row.received_at<connection.attached_at&&!explicit&&
       !(await this.control.query(`SELECT 1 FROM memory_ingestion_receipts r JOIN memory_generations g ON g.id=r.generation
-        WHERE r.source_reference->>'id'=$1 AND r.state='done' AND g.state<>'retired' LIMIT 1`,[source.id])).rowCount)return [];
+        WHERE r.source_reference->>'id'=ANY($1::text[]) AND r.state='done' AND g.state<>'retired' LIMIT 1`,[[source.id,...revisions]])).rowCount)return [];
     const context=await this.contexts.prepare(source,binding);
     // A message is written once, with only its own observations and their dependencies,
     // so later rules, neighbouring messages or reactions never rewrite it.
@@ -463,7 +476,7 @@ export class NativeMemoryRepository {
     // from now on, an edit included, names where each part came from.
     if(await this.earlierForm(source.id))return this.queueDocument(source,context.space,text,dependencies,binding,context.entities,options);
     return this.queueDocument(source,context.space,text,dependencies,binding,context.entities,
-      {...options,parts:await this.parts(source,row,context.space,observations)});
+      {...options,parts:await this.parts(source,row,context.space,observations.map(asSent))});
   }
   /** Whether this workspace ever wrote a source, a write a rebuild retired included, and none of it in the form that names
    *  its source. A fresh start's new workspace has none, so it applies today's form. */
@@ -574,6 +587,21 @@ export class NativeMemoryRepository {
   private async revisions(eventId:string):Promise<string[]> {
     return await this.contexts.access.retirements?.revisions(eventId)??[];
   }
+  /** Whether a write holds an earlier revision of an edited message. */
+  private async superseded(row:any):Promise<boolean> {
+    const revisions=await this.revisions(row.source_reference.id);
+    return revisions.length>0&&revisions.at(-1)!==row.source_reference.id;
+  }
+  /** How long, in milliseconds, an edit waits before memory learns it (ADR-0357): until its message has had no newer edit
+   *  for editSettleMs, so a burst of edits, such as ticks on a to-do list, is learned once. 0 for a message as first
+   *  received, an imported copy, and a revision an edit already replaced. */
+  async editSettling(source:SourceReference,now=Date.now()):Promise<number> {
+    const revisions=await this.revisions(source.id);
+    if(revisions.length<2||revisions[0]===source.id||revisions.at(-1)!==source.id)return 0;
+    const row=(await this.contexts.access.stores.archive.query('SELECT received_at,origin FROM events WHERE id=$1',[source.id])).rows[0];
+    if(!row||row.origin!=='live')return 0;
+    return Math.max(0,new Date(row.received_at).getTime()+editSettleMs-now);
+  }
   /** Nocheh's learned notes are never written to the engine: it learns each message once, from the message itself, and a
    *  note read back as a message of its own only learned the same facts again (ADR-0348). A note an earlier version wrote
    *  leaves the engine, with the sessions that held it, when a job for it still runs. */
@@ -606,8 +634,9 @@ export class NativeMemoryRepository {
     if(!output||output.content_hash!==row.content_hash||digest(output.content)!==row.content_hash)throw new HttpError(409,'memory_input_conflict');
     return {...row,content:output.content.toString() as string};
   }
-  /** Throws when a written receipt no longer belongs in the memory engine. A later reaction change adds evidence; it does not retract earlier evidence. */
-  private async validate(row:any,binding:GuardBinding):Promise<void> {
+  /** Throws when a written receipt no longer belongs in the memory engine. A later reaction change adds evidence; it does not retract earlier evidence.
+   *  `superseded` lets an earlier revision of an edited message pass, for a caller that replaces it by itself (ADR-0357). */
+  private async validate(row:any,binding:GuardBinding,options:{superseded?:boolean}={}):Promise<void> {
     if(row.guard_mode&&row.guard_mode!==binding.mode)throw new HttpError(409,'memory_refresh_required');
     const principal=this.principal(row.audience,row.source_reference.id,binding),historical={historical:true};
     for(const reference of row.source_references.length?row.source_references:[row.source_reference])
@@ -615,10 +644,7 @@ export class NativeMemoryRepository {
         !await this.contexts.access.canRead(principal,reference,binding,historical))throw new HttpError(403,'learning_consent_required');
     const space=await this.contexts.access.space(row.source_reference);
     if(!space||this.audienceOf(space)!==row.audience)throw new HttpError(409,'memory_refresh_required');
-    if(!row.projection_reference) {
-      const revisions=await this.revisions(row.source_reference.id);
-      if(revisions.length&&revisions.at(-1)!==row.source_reference.id)throw new HttpError(409,'memory_refresh_required');
-    }
+    if(!row.projection_reference&&!options.superseded&&await this.superseded(row))throw new HttpError(409,'memory_refresh_required');
     if(row.projection_reference) {
       const version=await this.contexts.learned.read(principal,row.projection_reference.id,binding,async ref=>
         await this.contexts.access.canLearn(ref,binding,historical)&&await this.contexts.access.canRead(principal,ref,binding,historical));
@@ -628,8 +654,8 @@ export class NativeMemoryRepository {
     if(entities.length&&(await this.control.query("SELECT count(*)::int AS count FROM memory_entities WHERE id=ANY($1::text[]) AND state='active'",
       [entities])).rows[0].count!==entities.length)throw new HttpError(409,'memory_refresh_required');
   }
-  private async valid(row:any,binding:GuardBinding):Promise<boolean> {
-    try{await this.validate(row,binding);return true;}
+  private async valid(row:any,binding:GuardBinding,options:{superseded?:boolean}={}):Promise<boolean> {
+    try{await this.validate(row,binding,options);return true;}
     catch(error){if(error instanceof HttpError&&(invalidCodes.has(error.code)||error.status===404))return false;throw error;}
   }
   private async authorizedReceipt(row:any) {
@@ -736,6 +762,72 @@ export class NativeMemoryRepository {
           state=CASE WHEN $3::boolean AND state='uncertain' THEN 'pending' ELSE state END WHERE id=$1`,
           [id,error instanceof HttpError?error.code:engineErrors.unavailable,rejected]);throw error;
       }
+    } finally {await releaseOperation(db,async()=>{if(locked)await db.query('SELECT pg_advisory_unlock(803358)');if(fenced)await leaveFamily(db,'honcho');});}
+  }
+  /** Earlier writes of a message leave the engine one by one, each with only the facts resting on it, so an edit is
+   *  learned as one message and never as its whole chat again (ADR-0357). Memory reads never wait for them: an edit's
+   *  earlier text is no hidden message. An engine that cannot forget one write replaces every session that held them. */
+  private async replace(workspace:string,stale:{id:string;session_key:string;session_id:string}[]):Promise<void> {
+    if(!stale.length)return;
+    if(!this.engine.forgetWrites) {
+      for(const key of new Set(stale.map(row=>String(row.session_key))))await this.rebuild(workspace,key,new Set(stale.map(row=>String(row.id))));
+      return;
+    }
+    const db=await this.control.connect();
+    try {
+      await db.query('BEGIN');
+      const retired=(await db.query(`UPDATE memory_ingestion_receipts SET retired_at=now() WHERE id=ANY($1::text[]) AND retired_at IS NULL
+        RETURNING id,session_id,session_key`,[stale.map(row=>row.id)])).rows;
+      for(const row of retired) {
+        await db.query(`INSERT INTO memory_write_deletions(receipt_id,workspace,session_id,session_key) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`,
+          [row.id,workspace,row.session_id,row.session_key]);
+        await requestWorkflow(db,'honcho','unwrite:'+row.id);
+      }
+      await db.query('COMMIT');
+    } catch(error){await db.query('ROLLBACK');throw error;}finally{db.release();}
+  }
+  /** Forget one replaced write: the facts resting on it, then the write itself (ADR-0357). A write that was never sent
+   *  has nothing to forget; one whose answer was lost is looked up by its receipt, and one still absent ten minutes after
+   *  it was sent never landed, as reconcileReceipt reads it. */
+  async forgetWrite(id:string,authority:ExecutionAuthority):Promise<boolean> {
+    const db=await this.control.connect();let fenced=false,locked=false;
+    try {
+      fenced=await enterFamily(db,'honcho',authority.owner,authority.epoch);if(!fenced)throw new HttpError(409,'workflow_owner_changed');
+      locked=(await db.query('SELECT pg_try_advisory_lock(803358) AS locked')).rows[0].locked;if(!locked)throw new HttpError(409,'memory_sync_busy');
+      const row=(await db.query(`SELECT d.*,r.state AS receipt_state,r.remote_id,r.uncertain_at>now()-interval '10 minutes' AS recent
+        FROM memory_write_deletions d LEFT JOIN memory_ingestion_receipts r ON r.id=d.receipt_id WHERE d.receipt_id=$1`,[id])).rows[0];
+      if(!row)throw new HttpError(404,'memory_deletion_missing');if(row.state==='done')return true;
+      const done=async()=>{await db.query("UPDATE memory_write_deletions SET state='done',completed_at=now() WHERE receipt_id=$1",[id]);return true;};
+      try{await this.current(row.workspace);}
+      catch(error) {
+        // As a session deletion does: detached memory keeps its workspace, so this waits for it to come back (ADR-0339).
+        if(error instanceof HttpError&&error.code==='memory_context_retired'&&
+          !(await db.query('SELECT attached FROM memory_engine_connection WHERE singleton')).rows[0]?.attached)return false;
+        throw error;
+      }
+      // Another engine has no single writes to forget: the sessions that held it are replaced instead.
+      if(!this.engine.forgetWrites){await this.rebuild(row.workspace,row.session_key);return done();}
+      let remote:string|null=row.remote_id??null;
+      if(!remote) {
+        if(!['uncertain','done'].includes(row.receipt_state))return done();
+        let found:EngineWrite[];
+        try{found=await this.engine.findWrites(row.workspace,row.session_id,id);}
+        catch(error) {
+          // Its session was deleted since, and the write with it.
+          if(error instanceof HttpError&&error.code===engineErrors.rejected)return done();
+          throw error;
+        }
+        if(found.length>1||found.some(write=>!engineId(write.id)||write.receipt!==id))throw new HttpError(409,'memory_receipt_conflict');
+        remote=found[0]?.id as string??null;
+        if(!remote)return row.recent?false:done();
+      }
+      for(let page=0;page<10;page++) {
+        const step=await this.engine.forgetWrites(row.workspace,[remote]);
+        if(step.removed)await db.query('UPDATE memory_write_deletions SET deleted_conclusions=deleted_conclusions+$2 WHERE receipt_id=$1',[id,step.removed]);
+        if(step.done)return done();
+        if(step.waiting)break;
+      }
+      return false;
     } finally {await releaseOperation(db,async()=>{if(locked)await db.query('SELECT pg_advisory_unlock(803358)');if(fenced)await leaveFamily(db,'honcho');});}
   }
   /** Replace one session: retire its writes, carry the valid ones into a new revision,
@@ -891,7 +983,7 @@ export class NativeMemoryRepository {
         if(step.done) {
           await db.query('BEGIN');
           try {
-            for(const table of ['memory_session_deletions','memory_walls','memory_sessions'])await db.query(`DELETE FROM ${table} WHERE workspace=$1`,[id]);
+            for(const table of ['memory_session_deletions','memory_write_deletions','memory_walls','memory_sessions'])await db.query(`DELETE FROM ${table} WHERE workspace=$1`,[id]);
             await db.query('DELETE FROM memory_ingestion_receipts WHERE generation=$1',[id]);
             await db.query('DELETE FROM memory_generations WHERE id=$1',[id]);
             await db.query("UPDATE memory_workspace_deletions SET state='done',completed_at=now() WHERE workspace=$1",[id]);
@@ -937,9 +1029,19 @@ export class NativeMemoryRepository {
     const rows=(await this.control.query(`SELECT r.* FROM memory_ingestion_receipts r JOIN memory_generations g ON g.id=r.generation
       WHERE g.installation_generation=$1 AND g.representation_version=$2 AND g.state<>'retired' AND r.retired_at IS NULL AND r.id>$3
       ORDER BY r.id LIMIT $4`,[binding.generation,this.protocol,after,limit])).rows;
-    const invalid=new Map<string,{workspace:string;key:string}>();
-    for(const row of rows)if(!invalid.has(row.session_id)&&!await this.valid(row,binding))invalid.set(row.session_id,{workspace:row.generation,key:row.session_key});
+    const invalid=new Map<string,{workspace:string;key:string}>(),superseded=new Map<string,any[]>();
+    for(const row of rows) {
+      if(invalid.has(row.session_id)||await this.valid(row,binding))continue;
+      // An earlier revision of an edited message leaves by itself, with only the facts resting on it, as the edit's own
+      // learning would take it out (ADR-0357); its session stays.
+      if(this.engine.forgetWrites&&await this.superseded(row)&&await this.valid(row,binding,{superseded:true})) {
+        superseded.set(row.generation,[...superseded.get(row.generation)??[],row]);continue;
+      }
+      invalid.set(row.session_id,{workspace:row.generation,key:row.session_key});
+    }
     for(const item of invalid.values())await this.rebuild(item.workspace,item.key);
+    // A write a rebuild above retired is gone with its session already.
+    for(const [workspace,stale] of superseded)await this.replace(workspace,stale);
     await this.guards.assertCurrent(binding);
     return {after:rows.at(-1)?.id??after,done:rows.length<limit,rebuilt:invalid.size};
   }

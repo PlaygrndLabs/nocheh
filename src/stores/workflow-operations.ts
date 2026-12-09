@@ -269,10 +269,12 @@ export function storageWorkflowOperations(s:StorageServices,call:RuntimeCall):Pa
       const connection=(await control.query('SELECT attached FROM memory_engine_connection WHERE singleton')).rows[0];
       if(!connection.attached)return waiting('sync','prerequisite',60000);
       if(job==='refresh')return holding(()=>validate(authority));
-      const match=/^(source|ingest|projection|receipt|reconcile|generation|context|delete|retire|relearn):([a-f0-9]{64})$/.exec(job);if(!match)return observation('failed','admission');
+      const match=/^(source|ingest|projection|receipt|reconcile|generation|context|delete|unwrite|retire|relearn):([a-f0-9]{64})$/.exec(job);if(!match)return observation('failed','admission');
       const kind=match[1],id=match[2]!;
       if(kind==='source'||kind==='ingest')return fenced('honcho',authority,async()=>{
         const ready=await sourceReady(id);if('state' in ready)return ready;
+        // An edit waits until its message has had no newer edit for a while, so a burst of edits is learned once (ADR-0357).
+        const settling=await s.memory.editSettling(ready.source.reference);if(settling>0)return waiting('sync','prerequisite',settling);
         const queued=await s.memory.queueSource(ready.source.reference);if(!queued.length)return observation('skipped','sync',0,Date.now(),'consent_required');
         const space=await s.access.space(ready.source.reference),audience=space===ownerChat(s.access.policy())?'owner':space;
         const selected=queued.find(value=>value.audience===audience);if(!selected)return observation('failed','sync');
@@ -292,6 +294,8 @@ export function storageWorkflowOperations(s:StorageServices,call:RuntimeCall):Pa
       // A one-shot prefetch requested when Honcho finished new work for a conversation; nothing refreshes on a timer.
       if(kind==='context')return fenced('honcho',authority,async()=>{await s.memory.prefetch(id);return observation('completed','sync');});
       if(kind==='delete')return holding(async()=>await s.memory.deleteSession(id,authority)?observation('completed','sync'):waiting('sync','prerequisite',1000));
+      // An edit's earlier write leaves Honcho by itself, once Honcho has finished learning from it (ADR-0357).
+      if(kind==='unwrite')return holding(async()=>await s.memory.forgetWrite(id,authority)?observation('completed','sync'):waiting('sync','prerequisite',15000));
       if(kind==='retire')return await s.memory.retireWorkspace(id,authority)?observation('completed','sync'):waiting('sync','prerequisite',1000);
       // The owner asked to learn this session again; a session already rebuilt since then has nothing left to do.
       if(kind==='relearn')return fenced('honcho',authority,async()=>{await s.memory.relearnSession(id);return observation('completed','sync');});

@@ -353,6 +353,56 @@ class SessionDescendantTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('workspace_name=:workspace AND name=:session', SESSION_STATE_SQL)
         self.assertNotIn('is_active', SESSION_STATE_SQL.split('WHERE')[1], 'an archived session still counts until its row is gone')
 
+    async def test_a_live_session_says_how_many_conclusions_its_deletion_removes(self):
+        from .provenance import SESSION_CONCLUSIONS_SQL, session_state
+        rows = {'a'*64: (True, 1), 'b'*64: (False, 1)}
+        async def load(session): return rows[session]
+        async def conclusions(session): return 7
+        # The count goes to Nocheh's deletion record, which said 0 for every deleted session (ADR-0357).
+        self.assertEqual(await session_state({'session_id': 'a'*64}, load, conclusions), {'state': 'live', 'conclusions': 7})
+        self.assertEqual(await session_state({'session_id': 'b'*64}, load, conclusions), {'state': 'archived'})
+        for part in ('workspace_name=:workspace', 'session_name=:session', 'deleted_at IS NULL'):
+            self.assertIn(part, SESSION_CONCLUSIONS_SQL)
+
+    async def test_a_replaced_message_loses_its_conclusions_and_then_is_tombstoned(self):
+        from .provenance import FORGET_WAITING_SQL, MESSAGE_DESCENDANTS_SQL, TOMBSTONE_MESSAGES_SQL, message_forget
+        calls = []
+        state = {'waiting': 0, 'rows': [('h'*21, True), ('l'*21, False)]}
+        async def waiting(ids): calls.append(('waiting', ids)); return state['waiting']
+        async def load(ids, limit): calls.append(('load', ids, limit)); return state['rows']
+        async def release(ids): calls.append(('release', ids))
+        async def tombstone(ids): calls.append(('tombstone', ids)); return len(ids)
+        body = {'message_ids': ['m'*21, 'm'*21], 'limit': 10}
+        # Honcho still learning from the message: nothing is touched yet, so its learning never reads a tombstone.
+        state['waiting'] = 2
+        self.assertEqual(await message_forget(body, waiting, load, release, tombstone), {'state': 'waiting'})
+        self.assertEqual(calls, [('waiting', ['m'*21])])
+        state['waiting'] = 0;calls.clear()
+        # Its conclusions go first, by Honcho's own delete; hidden ones go to Honcho's clean-up.
+        self.assertEqual(await message_forget(body, waiting, load, release, tombstone), {'state': 'conclusions', 'ids': ['l'*21]})
+        self.assertEqual(calls, [('waiting', ['m'*21]), ('load', ['m'*21], 11), ('release', ['h'*21])])
+        # More than one page asks again before any tombstone.
+        state['rows'] = [(str(i).zfill(21), True) for i in range(11)];calls.clear()
+        self.assertEqual(await message_forget(body, waiting, load, release, tombstone), {'state': 'conclusions', 'ids': []})
+        self.assertNotIn('tombstone', [call[0] for call in calls])
+        state['rows'] = [];calls.clear()
+        self.assertEqual(await message_forget(body, waiting, load, release, tombstone), {'state': 'done', 'removed': 1})
+        self.assertEqual(calls[-1], ('tombstone', ['m'*21]))
+        async def unreached(*args): self.fail('invalid request reached the store')
+        for bad in [{}, [], {'message_ids': []}, {'message_ids': ['x']}, {'message_ids': ['m'*21]*51}, {'message_ids': ['m'*21], 'limit': 0},
+                    {'message_ids': ['m'*21], 'limit': True}, {'message_ids': ['m'*21], 'other': 1}, {'message_ids': 'm'*21}]:
+            with self.assertRaises(ValueError):
+                await message_forget(bad, unreached, unreached, unreached, unreached)
+        for part in ('q.workspace_name=:workspace', 'm.public_id=ANY(:ids)', 'NOT q.processed'):
+            self.assertIn(part, FORGET_WAITING_SQL)
+        # Those citing it, those citing nothing from its batch, and what was derived from them; hidden ones are walked too.
+        for part in ('conclusion_source_messages c JOIN target', "internal_metadata->'message_ids'", 'NOT EXISTS (SELECT 1 FROM conclusion_source_messages',
+                     'JOIN document_sources s ON s.source_id=tree.id', 'deleted_at IS NULL OR d.deleted_at>=', 'tree.depth<8'):
+            self.assertIn(part, MESSAGE_DESCENDANTS_SQL)
+        self.assertEqual(MESSAGE_DESCENDANTS_SQL.count('workspace_name=:workspace'), 8)
+        for part in ('SET deleted_at=now()', 'workspace_name=:workspace', 'public_id=ANY(:ids)', 'deleted_at IS NULL'):
+            self.assertIn(part, TOMBSTONE_MESSAGES_SQL)
+
     async def test_an_archived_session_whose_deletion_failed_is_queued_again_a_few_times(self):
         from .provenance import DELETION_QUEUE_SQL, DELETION_RETRIES, delete_again
         queued = []

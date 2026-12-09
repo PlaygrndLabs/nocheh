@@ -127,6 +127,7 @@ const notChatColumns:Record<string,string>={
   'control.memory_ingestion_receipts.guard_source_id':'a guard source id','control.security_events.source_event_id':'an archive event id',
   'control.interpretation_jobs.workspace':'a memory workspace id','control.memory_sessions.workspace':'a memory workspace id',
   'control.memory_session_deletions.workspace':'a memory workspace id','control.memory_workspace_deletions.workspace':'a memory workspace id',
+  'control.memory_write_deletions.workspace':'a memory workspace id',
   'control.memory_engine_connection.workspace_revision':'a revision','control.knowledge_proposals.source_job_id':'a job id',
   'control.learning_refresh_sweeps.source_after_sequence':'an archive sequence','control.managed_runs.conversation_id':'the runtime\'s conversation id',
   'control.memory_entity_bindings.source_object_id':'a memory engine object id','control.owner_task_comments.source_event':'an archive event id',

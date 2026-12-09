@@ -218,7 +218,7 @@ export class HonchoEngine implements MemoryEngine {
    *  session's messages and conclusions. So the session is forgotten only once Honcho has removed it (ADR-0335); until
    *  then each step is one cheap look. */
   async forgetSession(space:string,session:string):Promise<ForgetStep> {
-    const state=(await this.call(this.base(space)+'/nocheh/session-state',{session_id:session}))?.state;
+    const reported=await this.call(this.base(space)+'/nocheh/session-state',{session_id:session}),state=reported?.state;
     if(!['live','archived','gone'].includes(state))throw new HttpError(502,'invalid_honcho_session_state');
     if(state==='gone')return {done:true,removed:0};
     if(state==='archived') {
@@ -233,8 +233,24 @@ export class HonchoEngine implements MemoryEngine {
       for(const conclusion of found.ids)await this.call(this.base(space)+'/conclusions/'+conclusion,undefined,'DELETE');
       return {done:false,removed:found.ids.length};
     }
+    // The session's own conclusions go with it, in Honcho's queue; they count as removed once its deletion starts.
+    const own=Number.isSafeInteger(reported?.conclusions)&&reported.conclusions>0?reported.conclusions as number:0;
     await this.call(this.base(space)+'/sessions/'+session,undefined,'DELETE');
-    return {done:false,removed:0,waiting:true};
+    return {done:false,removed:own,waiting:true};
+  }
+  /** Honcho cannot delete one message, but reads every message through its tombstone. So the conclusions resting on the
+   *  messages go first, by Honcho's own delete, a page at a time; then Nocheh's Honcho plugin tombstones the messages, once
+   *  Honcho has no learning left to do on them (services/honcho/provenance.py, ADR-0357). */
+  async forgetWrites(space:string,writes:readonly string[]):Promise<ForgetStep> {
+    const ids=[...new Set(writes)];
+    if(!ids.length||ids.length>50||ids.some(id=>!nativeId(id)))throw new HttpError(400,'invalid_memory_writes');
+    const found=await this.call(this.base(space)+'/nocheh/message-forget',{message_ids:ids,limit:100});
+    if(found?.state==='waiting')return {done:false,removed:0,waiting:true};
+    if(found?.state==='done')return {done:true,removed:0};
+    if(found?.state!=='conclusions'||!Array.isArray(found.ids)||found.ids.length>100||found.ids.some((value:unknown)=>!nativeId(value)))
+      throw new HttpError(502,'invalid_honcho_message_forget');
+    for(const conclusion of found.ids)await this.call(this.base(space)+'/conclusions/'+conclusion,undefined,'DELETE');
+    return {done:false,removed:found.ids.length};
   }
   async hiddenFacts(space:string,options:{after:string|null;size:number}) {
     const found=await this.call(this.base(space)+'/nocheh/hidden?'+new URLSearchParams({size:String(options.size),...(options.after?{after:options.after}:{})}));

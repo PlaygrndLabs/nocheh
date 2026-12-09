@@ -9,7 +9,7 @@ import type {Reader} from '../src/access.js';
 import {connectStores,initializeStoreDatabases,type StorePasswords} from '../src/stores/connections.js';
 import {fixtureServices} from './fixture-agent.js';
 import {storageGuardService} from '../src/stores/guard-service.js';
-import {NativeMemoryRepository,assistantPeer,materialPeer,materialSessionKey,searchTagged} from '../src/stores/native-memory.js';
+import {NativeMemoryRepository,assistantPeer,editSettleMs,materialPeer,materialSessionKey,searchTagged} from '../src/stores/native-memory.js';
 import type {SourceReference} from '../src/stores/archive.js';
 import {captureEvidence} from '../src/stores/generated-capture.js';
 import {honchoPointer,honchoSource} from '../src/source-labels.js';
@@ -461,6 +461,8 @@ test('native memory keeps content derived, reconciles uncertain writes and rebui
   const stores=connectStores(config,passwords),root=await mkdtemp(join(tmpdir(),'nocheh-store-memory-')),key='native:'+Date.now(),group='-'+Date.now();
   const owner:Reader={admin:true,scope:null},remote=new Map<string,any[]>(),calls:{path:string;body:any;method?:string}[]=[];
   let loseReply=true,rejectWrite=false,sequence=0;const ownerApproved='Owner-approved password=visible123',descendants:string[]=[],active=new Map<string,Set<string>>();
+  // A replaced write (ADR-0357): Honcho may still be learning from it, and facts may rest on it; then the plugin tombstones it.
+  const forgetting={learning:false,citing:[] as string[]};
   // Honcho's DELETE only archives a session (still read by peer chat and search); its queue removes it later: removeArchived.
   const archived=new Set<string>(),removed=new Set<string>(),removeArchived=()=>{for(const session of archived)removed.add(session);archived.clear();};
   const priorities:unknown[]=[];
@@ -476,7 +478,13 @@ test('native memory keeps content derived, reconciles uncertain writes and rebui
       calls.push({path,body,...(method?{method}:{})});
       const session=/^\/v3\/workspaces\/([^/]+)\/sessions(?:\/([^/?]+))?/.exec(path);
       if(method==='DELETE'){if(session?.[2]){active.get(session[1]!)?.delete(session[2]);if(!removed.has(session[2]))archived.add(session[2]);}return {deleted:true};}
-      if(path.endsWith('/nocheh/session-state'))return {state:archived.has(body.session_id)?'archived':removed.has(body.session_id)?'gone':'live'};
+      if(path.endsWith('/nocheh/session-state'))return archived.has(body.session_id)?{state:'archived'}:removed.has(body.session_id)?{state:'gone'}:{state:'live',conclusions:2};
+      if(path.endsWith('/nocheh/message-forget')) {
+        if(forgetting.learning)return {state:'waiting'};
+        if(forgetting.citing.length)return {state:'conclusions',ids:forgetting.citing.splice(0)};
+        for(const [at,messages] of remote)remote.set(at,messages.filter(message=>!body.message_ids.includes(message.id)));
+        return {state:'done',removed:body.message_ids.length};
+      }
       if(session&&session[2]==='list')return {items:[...active.get(session[1]!)??[]].map(id=>({id}))};
       if(session&&!session[2]&&body?.id){if(!active.has(session[1]!))active.set(session[1]!,new Set());active.get(session[1]!)!.add(body.id);}
       if(path.endsWith('/nocheh/session-descendants'))return {ids:descendants.splice(0),truncated:false};
@@ -649,7 +657,8 @@ test('native memory keeps content derived, reconciles uncertain writes and rebui
     assert.equal((await stores.control.query('SELECT count(*)::int AS count FROM memory_ingestion_receipts WHERE id=ANY($1::text[]) AND retired_at IS NULL',[queued[0]!.receipts])).rows[0].count,1,
       'an unrelated epoch keeps every still-valid Honcho write');
     assert.equal(unrelated.rebuilt,0,'a corrected note rebuilds nothing in Honcho');
-    // An edit replaces the session that held the earlier text; the chat's other writes move to the session's new revision.
+    // An edit replaces only the earlier text's write and the facts resting on it: the session and the chat's other writes
+    // stay, and long-term memory is not paused for it (ADR-0357).
     const message=(id:number,text:string,revision='1',edited=false)=>({...event,key:key+':later'+(edited?'-edit':''),source_id:key+':later',revision,text,
       payload:{[edited?'edited_message':'message']:{...(event.payload.message as Record<string,unknown>),message_id:id,...(edited?{edit_date:2}:{}),text}}});
     const later=(await services.capture.capture(message(4,'Ship the Atlas draft on Friday.'))).source.reference;
@@ -658,25 +667,53 @@ test('native memory keeps content derived, reconciles uncertain writes and rebui
     const conversationSession=(await stores.control.query('SELECT session_id FROM memory_ingestion_receipts WHERE id=$1',[late])).rows[0].session_id;
     const fixed=(await services.capture.capture(message(4,'Ship the Atlas draft on Monday.','2',true))).source.reference;
     await services.guards.prepare(fixed,'fixture',services.detect);
+    assert.equal(await services.memory.editSettling(later),0,'a message as first received is learned at once');
+    const settling=await services.memory.editSettling(fixed);
+    assert.ok(settling>0&&settling<=editSettleMs,'an edit waits for a newer one before memory learns it');
+    const editedAt=(await stores.archive.query('SELECT received_at FROM events WHERE id=$1',[fixed.id])).rows[0].received_at.getTime();
+    assert.equal(await services.memory.editSettling(fixed,editedAt+editSettleMs),0);
     const rebuilt=await services.memory.queueSource(fixed);assert.equal(rebuilt.length,1);assert.equal(rebuilt[0]!.workspace,workspace);
     assert.ok((await stores.control.query('SELECT retired_at FROM memory_ingestion_receipts WHERE id=$1',[late])).rows[0].retired_at,'the earlier text leaves Honcho');
-    assert.equal((await stores.control.query('SELECT count(*)::int AS count FROM memory_ingestion_receipts WHERE session_id=$1 AND retired_at IS NULL',[conversationSession])).rows[0].count,0);
-    const rebuiltReceipt=(await stores.control.query('SELECT prepared_id,session_id FROM memory_ingestion_receipts WHERE id=$1',[rebuilt[0]!.receipts[0]])).rows[0];
-    assert.notEqual(rebuiltReceipt.session_id,conversationSession,'the edit is written to a new session revision');
-    assert.ok((await stores.derived.query('SELECT content FROM derived_artifacts WHERE id=$1',[rebuiltReceipt.prepared_id])).rows[0].content.toString().includes('Monday'));
+    const editReceipt=(await stores.control.query('SELECT prepared_id,session_id FROM memory_ingestion_receipts WHERE id=$1',[rebuilt[0]!.receipts[0]])).rows[0];
+    assert.equal(editReceipt.session_id,conversationSession,'the edit is written to the same session');
+    const editContent=(await stores.derived.query('SELECT content FROM derived_artifacts WHERE id=$1',[editReceipt.prepared_id])).rows[0].content.toString();
+    assert.ok(editContent.includes('Monday'));
+    // It reads as the message it now is, so memory never learns that someone edited a message.
+    assert.ok(!editContent.includes('edited_message')&&!editContent.includes('edit_date')&&editContent.includes('"message"'),editContent);
     assert.equal((await stores.control.query("SELECT count(*)::int AS count FROM memory_ingestion_receipts WHERE source_reference->>'id'=$1 AND session_id=$2 AND retired_at IS NULL",
-      [source.id,rebuiltReceipt.session_id])).rows[0].count,1,'the chat\'s other message moves to the new revision');
-    assert.equal((await stores.control.query("SELECT count(*)::int AS count FROM workflow_registry WHERE family='honcho' AND job_id=$1",['delete:'+conversationSession])).rows[0].count,1);
+      [source.id,conversationSession])).rows[0].count,1,'the chat\'s other message stays where it was');
+    const jobs=async(id:string)=>(await stores.control.query("SELECT count(*)::int AS count FROM workflow_registry WHERE family='honcho' AND job_id=$1",[id])).rows[0].count;
+    assert.equal(await jobs('delete:'+conversationSession),0,'no session is replaced for an edit');assert.equal(await jobs('unwrite:'+late),1);
     const fresh=await actor(source.id);
+    assert.doesNotMatch(String(((await services.memory.context(fresh)) as any).note??''),/paused/,'an edit does not pause long-term memory');
+    // A write whose answer was lost is looked up by its receipt; it leaves Honcho once Honcho has finished learning from it,
+    // its facts first.
+    await insertRemote(late);assert.equal(await services.memory.reconcileReceipt(late),true,'a replaced receipt can still be reconciled');
+    const lateRemote=(await stores.control.query('SELECT remote_id FROM memory_ingestion_receipts WHERE id=$1',[late])).rows[0].remote_id;
+    forgetting.learning=true;
+    assert.equal(await services.memory.forgetWrite(late,authority),false,'Honcho is still learning from it');
+    forgetting.learning=false;forgetting.citing.push('f'.repeat(21));
+    const beforeForget=calls.length;
+    assert.equal(await services.memory.forgetWrite(late,authority),true);
+    assert.deepEqual(calls.slice(beforeForget).filter(c=>c.path.endsWith('/message-forget')).map(c=>c.body.message_ids),[[lateRemote],[lateRemote]]);
+    assert.deepEqual(calls.slice(beforeForget).filter(c=>c.method==='DELETE').map(c=>c.path),['/v3/workspaces/'+workspace+'/conclusions/'+'f'.repeat(21)],
+      'the facts resting on it go by Honcho\'s own delete; the session stays');
+    assert.deepEqual((await stores.control.query('SELECT state,deleted_conclusions FROM memory_write_deletions WHERE receipt_id=$1',[late])).rows,[{state:'done',deleted_conclusions:1}]);
+    assert.equal(await services.memory.forgetWrite(late,authority),true);assert.equal(calls.slice(beforeForget).filter(c=>c.path.endsWith('/message-forget')).length,2);
+    // The owner's "Re-learn chats" replaces the whole session: its writes move to a new revision and the old one leaves Honcho.
+    assert.equal(await services.memory.relearnSession(conversationSession),true);
+    assert.equal((await stores.control.query('SELECT count(*)::int AS count FROM memory_ingestion_receipts WHERE session_id=$1 AND retired_at IS NULL',[conversationSession])).rows[0].count,0);
+    assert.equal(await jobs('delete:'+conversationSession),1);
     assert.equal((await services.memory.context(fresh)).syncing,true,'a replaced session still in Honcho keeps its context withheld');
     descendants.push('c'.repeat(21));
+    const beforeDelete=calls.length;
     assert.equal(await services.memory.deleteSession(conversationSession,authority),false,'Honcho only archived the session; its queue removes it later');
-    const deletes=calls.filter(c=>c.method==='DELETE').map(c=>c.path);
+    const deletes=calls.slice(beforeDelete).filter(c=>c.method==='DELETE').map(c=>c.path);
     assert.deepEqual(deletes,['/v3/workspaces/'+workspace+'/conclusions/'+'c'.repeat(21),'/v3/workspaces/'+workspace+'/sessions/'+conversationSession],
       'conclusions derived elsewhere are deleted before the replaced session');
     assert.equal(await services.memory.deleteSession(conversationSession,authority),false,'an archived session is still read by recall, so its deletion is not done');
-    assert.equal((await stores.control.query('SELECT state FROM memory_session_deletions WHERE session_id=$1',[conversationSession])).rows[0].state,'pending');
-    await insertRemote(late);assert.equal(await services.memory.reconcileReceipt(late),true,'a replaced receipt can still be reconciled');
+    assert.deepEqual((await stores.control.query('SELECT state,deleted_conclusions FROM memory_session_deletions WHERE session_id=$1',[conversationSession])).rows,
+      [{state:'pending',deleted_conclusions:3}],'the session\'s own facts count as removed with it');
     assert.equal((await services.memory.context(fresh)).syncing,true,'a replaced session Honcho archived but has not removed keeps its context withheld');
     assert.match(String((await services.memory.recall(fresh,'What does checkmark mean?') as any).note),/paused/,'and its recall');
     // Detached memory keeps its workspace: a deletion waits for it to come back instead of ending undone (ADR-0339).
@@ -685,7 +722,7 @@ test('native memory keeps content derived, reconciles uncertain writes and rebui
     await stores.control.query('UPDATE memory_engine_connection SET attached=true WHERE singleton');
     removeArchived();
     assert.equal(await services.memory.deleteSession(conversationSession,authority),true);
-    assert.equal(await services.memory.deleteSession(conversationSession,authority),true);assert.equal(calls.filter(c=>c.method==='DELETE').length,2);
+    assert.equal(await services.memory.deleteSession(conversationSession,authority),true);assert.equal(calls.slice(beforeDelete).filter(c=>c.method==='DELETE').length,2);
     assert.equal((await services.memory.context(fresh)).limited_memory,false,'an epoch without an owner change does not hold memory');
     const correctedRecall=await services.memory.recall(fresh,'What does checkmark mean?');
     assert.equal(correctedRecall.sources[0]?.kind,'owner_corrected_interpretation');
@@ -745,23 +782,25 @@ test('native memory keeps content derived, reconciles uncertain writes and rebui
     const renewed=await services.memory.queueSource(after);assert.equal(renewed.length,1);
     assert.notEqual(renewed[0]!.workspace,workspace,'new messages go to the new workspace');assert.equal((await services.memory.status()).workspace?.id,renewed[0]!.workspace);
     for(const receipt of renewed[0]!.receipts)assert.equal(await services.memory.syncReceipt(receipt,authority),true);
-    // Honcho cannot change a message, so an edit replaces the sessions that held the earlier text and only the latest text stays.
+    // A sweep that meets an edit before the edit is learned takes only the earlier text out of Honcho; the edit then joins
+    // the same sessions (ADR-0357).
     const editedText='A corrected message after the fresh start.';
     const edited=(await services.capture.capture({...event,key:key+':after-edit',source_id:key+':after',revision:'2',text:editedText,
       payload:{edited_message:{...(event.payload.message as Record<string,unknown>),message_id:3,edit_date:2,text:editedText}}})).source.reference;
     await services.guards.prepare(edited,'fixture',services.detect);
+    assert.ok(await services.memory.editSettling(edited)>0);
     const earlierSessions=(await stores.control.query('SELECT DISTINCT session_id FROM memory_ingestion_receipts WHERE id=ANY($1::text[])',[renewed[0]!.receipts])).rows.map(row=>row.session_id);
-    const revised=await services.memory.queueSource(edited);assert.equal(revised.length,1);
+    const edits=await services.memory.sweep('',await services.guards.state());
+    assert.equal(edits.rebuilt,0,'an edit replaces no session');
     assert.equal((await stores.control.query("SELECT count(*)::int AS count FROM memory_ingestion_receipts WHERE source_reference->>'id'=$1 AND retired_at IS NULL",[after.id])).rows[0].count,0,
       'the earlier revision leaves every session that held it');
+    for(const receipt of renewed[0]!.receipts)assert.equal(await jobs('unwrite:'+receipt),1);
+    const revised=await services.memory.queueSource(edited);assert.equal(revised.length,1);
     const revisedRows=(await stores.control.query('SELECT session_id,prepared_id FROM memory_ingestion_receipts WHERE id=ANY($1::text[])',[revised[0]!.receipts])).rows;
-    assert.ok(revisedRows.every(row=>!earlierSessions.includes(row.session_id)),'the edit is written to a new session revision');
+    assert.deepEqual([...new Set(revisedRows.map(row=>row.session_id))].sort(),[...earlierSessions].sort(),'the edit is written to the sessions that held the earlier text');
     assert.ok((await stores.derived.query('SELECT content FROM derived_artifacts WHERE id=$1',[revisedRows[0]!.prepared_id])).rows[0].content.toString().includes(editedText));
-    for(const session of earlierSessions) {
-      assert.equal((await stores.control.query("SELECT count(*)::int AS count FROM workflow_registry WHERE family='honcho' AND job_id=$1",['delete:'+session])).rows[0].count,1);
-      await services.memory.deleteSession(session,authority);removeArchived();
-      assert.equal(await services.memory.deleteSession(session,authority),true);
-    }
+    for(const receipt of renewed[0]!.receipts)assert.equal(await services.memory.forgetWrite(receipt,authority),true);
+    assert.equal((await stores.control.query('SELECT count(*)::int AS count FROM memory_session_deletions WHERE session_id=ANY($1::text[])',[earlierSessions])).rows[0].count,0);
     assert.deepEqual(await services.memory.queueSource(after),[],'a superseded revision is never written again');
     assert.equal(await services.memory.ingested(after.id),false);assert.equal(await services.memory.ingested(edited.id),true);
     assert.deepEqual(await services.memory.queueSource(edited),revised,'queuing the latest revision again reuses its receipts');
