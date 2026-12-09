@@ -15,6 +15,8 @@ type Suggestion = {
   name: string;
   reason?: string;
   candidate_entity_id?: string | null;
+  /** The People name of the person this name may be. */
+  candidate_name?: string;
   source_reference?: {id: string} | null;
   status?: string;
   revision: number;
@@ -47,6 +49,9 @@ export function IdentityReview({
   const [target, setTarget] = useState(suggestion.candidate_entity_id ?? '');
   const pending = (suggestion.status ?? 'pending') === 'pending';
   const binding = suggestion.kind === 'binding';
+  // A name that may be someone Nocheh already knows: the owner says whether it is them.
+  const maybe = suggestion.kind === 'person' && !!suggestion.candidate_entity_id;
+  const known = suggestion.candidate_name || 'someone you already know';
   const folded = pending && !!suggestion.merged_into;
   const also = suggestion.also_called ?? [];
   const locked = !!(review.changed || review.unavailable) || !!command.busy;
@@ -54,12 +59,21 @@ export function IdentityReview({
     binding && target && !ENTITY_ID.test(target.trim()) ? 'A person ID is 64 letters and digits.' : '';
   const [label, tone] = stateLabel(suggestion.status ?? 'pending');
 
-  const decide = async (decision: 'confirm' | 'reject') => {
+  /** `link` is the person or project the name belongs to; none remembers someone or something new. */
+  const decide = async (decision: 'confirm' | 'reject', link = '', tag: string = decision) => {
     const body: Record<string, unknown> = {decision, expected_revision: suggestion.revision};
-    if (decision === 'confirm' && target.trim()) body.entity_id = target.trim();
-    const done = await command.run('/entities/' + encodeURIComponent(suggestion.id) + '/decide', body, decision);
+    if (decision === 'confirm' && link) body.entity_id = link;
+    const done = await command.run('/entities/' + encodeURIComponent(suggestion.id) + '/decide', body, tag);
     if (!done) return;
-    toast(decision === 'reject' ? 'Dismissed.' : binding ? 'Linked.' : `Nocheh will remember “${suggestion.name}”.`);
+    toast(
+      decision === 'reject'
+        ? 'Dismissed.'
+        : binding
+          ? 'Linked.'
+          : link
+            ? `Nocheh will remember “${suggestion.name}” as ${known}.`
+            : `Nocheh will remember “${suggestion.name}”.`,
+    );
     onClose();
   };
   /** Take a folded name back out, so it waits as its own card. */
@@ -79,7 +93,9 @@ export function IdentityReview({
       ? 'Nocheh noticed what looks like a project. Confirm to keep track of it under Memory.'
       : binding
         ? 'Nocheh thinks this Telegram account belongs to a person you already know.'
-        : 'Nocheh noticed someone new. Confirm to remember them as a person under Memory.';
+        : maybe
+          ? 'Nocheh noticed a name that may be someone you already know.'
+          : 'Nocheh noticed someone new. Confirm to remember them as a person under Memory.';
 
   return (
     <ReviewDrawer
@@ -88,13 +104,34 @@ export function IdentityReview({
       review={review}
       error={command.error}
       footer={
-        pending && !folded ? (
+        pending && !folded && maybe ? (
+          <>
+            <Button
+              variant="primary"
+              busy={command.busy === 'same'}
+              disabled={locked || review.stale}
+              onClick={() => void decide('confirm', suggestion.candidate_entity_id!, 'same')}
+            >
+              Same person
+            </Button>
+            <Button
+              busy={command.busy === 'new'}
+              disabled={locked || review.stale}
+              onClick={() => void decide('confirm', '', 'new')}
+            >
+              Someone new
+            </Button>
+            <Button busy={command.busy === 'reject'} disabled={locked} onClick={() => void decide('reject')}>
+              Dismiss
+            </Button>
+          </>
+        ) : pending && !folded ? (
           <>
             <Button
               variant="primary"
               busy={command.busy === 'confirm'}
               disabled={locked || review.stale || (binding && (!target.trim() || !!targetError))}
-              onClick={() => void decide('confirm')}
+              onClick={() => void decide('confirm', target.trim())}
             >
               {binding ? 'Link' : 'Remember'}
             </Button>
@@ -133,6 +170,12 @@ export function IdentityReview({
         </Notice>
       )}
       <p className="text-sm">{explanation}</p>
+      {pending && !folded && maybe && (
+        <Notice tone="info" title={'Maybe ' + known}>
+          “{suggestion.name}” may be {known}, who is already in People. Same person keeps “{suggestion.name}” as another
+          name for them. Someone new remembers a new person.
+        </Notice>
+      )}
       {suggestion.reason && (
         <blockquote dir="auto" className="border-l-2 border-line-strong pl-3 text-sm text-fg/80">
           {suggestion.reason}

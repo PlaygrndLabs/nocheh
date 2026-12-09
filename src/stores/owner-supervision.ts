@@ -252,7 +252,11 @@ export class OwnerSupervisionRepository {
     if(kind==='controlled_action')detail=await this.services.controlledActions.inspect(principal,id);
     else if(kind==='telegram_action')detail=await this.services.telegramActions.inspect(principal,id);
     else if(kind==='knowledge')detail=await this.services.knowledge.proposal(principal,id);
-    else if(kind==='entity')detail={...row,also_called:(await foldedNames(this.stores.control,[id])).get(id)??[]};
+    else if(kind==='entity') {
+      // A person card that may be someone in People names them, so the owner can say whether it is (ADR-0356).
+      const candidate=row.candidate_entity_id?(await this.stores.control.query('SELECT name FROM memory_entities WHERE id=$1',[row.candidate_entity_id])).rows[0]:undefined;
+      detail={...row,also_called:(await foldedNames(this.stores.control,[id])).get(id)??[],...(candidate?{candidate_name:candidate.name}:{})};
+    }
     else if(kind==='memory_access') {
       const artifact=(await this.stores.derived.query('SELECT content,content_hash,provenance FROM derived_artifacts WHERE id=$1',[row.proposal_reference.id])).rows[0];
       if(!artifact||digest(artifact.content)!==artifact.content_hash||artifact.content_hash!==row.proposal_reference.input_hash)throw new HttpError(409,'memory_proposal_changed');

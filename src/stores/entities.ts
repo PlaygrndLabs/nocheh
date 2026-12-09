@@ -16,6 +16,7 @@ import {ownerAccounts,ownerChat} from '../assistant-policy.js';
 import type {EventClass,SourceFacts} from '../source-facts.js';
 import {NoteSourceRepository} from './note-sources.js';
 import {sourceObjectId} from '../source-model.js';
+import {foldText} from './search-words.js';
 
 const protocol='nocheh-connected-entities-v1';
 export type EntityKind='person'|'project';
@@ -197,6 +198,28 @@ const isBot=(payload:unknown):boolean=>{
 /** A suggested name compared with another: case, an @ and a trailing "(…)", such as a username or
  * another spelling, never make someone or something new. */
 export const nameKey=(name:string)=>name.replace(/\([^)]*\)\s*$/,'').replace(/^@/,'').trim().toLocaleLowerCase();
+/** A person's name as words, to tell whether two names are one person's: compared as nameKey, with Persian and Arabic
+ *  spellings folded as search folds them, and anything but a letter, mark or digit (a dot, a dash, an emoji) between words. */
+export const nameWords=(name:string):string[]=>foldText(nameKey(name).normalize('NFC')).split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean);
+/**
+ * How a name matches named entries (ADR-0356): `same` for the oldest entry with the same words (nameWords), else `part`
+ * for the one entry with a name that is part of the name or holds all of its words: `any` of the entry's names, or
+ * `every` one of them, so a name that only waits on a card never pulls others in. Two or more entries that fit match
+ * none, so a shared first name is never a guess.
+ */
+export function nameMatch(name:string,entries:readonly {key:string;name:string}[],part:'any'|'every'|'none'='any'):{match:'same'|'part';key:string}|null {
+  const words=nameWords(name);if(!words.length)return null;
+  const key=words.join(' '),own=new Set(words),fits=new Map<string,boolean>();
+  for(const entry of entries) {
+    const other=nameWords(entry.name);if(!other.length)continue;
+    if(other.join(' ')===key)return {match:'same',key:entry.key};
+    if(part==='none')continue;
+    const theirs=new Set(other),fit=other.every(word=>own.has(word))||words.every(word=>theirs.has(word)),before=fits.get(entry.key);
+    fits.set(entry.key,before===undefined?fit:part==='every'?before&&fit:before||fit);
+  }
+  const found=[...fits].filter(([,fit])=>fit);
+  return found.length===1?{match:'part',key:found[0]![0]}:null;
+}
 
 const projectEntityId=(projectId:string)=>digest(canonical([protocol,'project',projectId]));
 /** A person or project as a memory engine participant. */
@@ -374,22 +397,21 @@ export class EntityRepository {
       return (await db.query('SELECT * FROM memory_entity_suggestions WHERE id=$1',[id])).rows[0];
     });
   }
-  /** The waiting card a new name joins, locked: the card learning named, else the oldest card with a name that
-   * is the same apart from case, an @ or a trailing "(…)". Both must be the same kind and point at the same known
-   * entity. A card answered or folded meanwhile is followed to where it went, or the name waits as its own card. */
+  /** The waiting card a new name joins, locked: the card learning named, else the oldest card with the same name
+   * (nameMatch), else, for a person, the one card holding part of the name or all of it. Both must be the same kind and
+   * point at the same known entity. A card answered or folded meanwhile is followed to where it went, or the name waits
+   * as its own card. */
   private async waitingCard(db:import('pg').PoolClient,kind:'person'|'project',name:string,id:string,candidate:string|null,sameAs?:string):Promise<string|null> {
-    const key=nameKey(name);
     for(let attempt=0;attempt<3;attempt++) {
       const named=sameAs?(await db.query(`SELECT coalesce(merged_into,id) AS card FROM memory_entity_suggestions
         WHERE id=$1 AND kind=$2 AND status='pending' AND candidate_entity_id IS NOT DISTINCT FROM $3`,[sameAs,kind,candidate])).rows[0]:undefined;
-      // The same key as nameKey(): a trailing "(…)" and a leading @ removed, then trimmed and lower-cased.
-      const matched=named??(key?(await db.query(`SELECT coalesce(merged_into,id) AS card FROM memory_entity_suggestions
-        WHERE kind=$1 AND status='pending' AND id<>$2 AND candidate_entity_id IS NOT DISTINCT FROM $3
-          AND lower(btrim(regexp_replace(regexp_replace(name,$5,''),'^@','')))=$4 ORDER BY created_at,id LIMIT 1`,
-        [kind,id,candidate,key,'\\([^)]*\\)\\s*$'])).rows[0]:undefined);
+      // Every waiting name of the kind, folded ones too, stands for its card.
+      const names=named?[]:(await db.query(`SELECT coalesce(merged_into,id) AS key,name FROM memory_entity_suggestions
+        WHERE kind=$1 AND status='pending' AND id<>$2 AND candidate_entity_id IS NOT DISTINCT FROM $3 ORDER BY created_at,id`,[kind,id,candidate])).rows;
+      const matched=named?.card??nameMatch(name,names,kind==='person'?'every':'none')?.key;
       if(!matched)return null;
       const card=(await db.query(`SELECT id FROM memory_entity_suggestions WHERE id=$1 AND kind=$2 AND status='pending' AND merged_into IS NULL
-        AND candidate_entity_id IS NOT DISTINCT FROM $3 FOR UPDATE`,[matched.card,kind,candidate])).rows[0];
+        AND candidate_entity_id IS NOT DISTINCT FROM $3 FOR UPDATE`,[matched,kind,candidate])).rows[0];
       if(card)return card.id;
     }
     return null;
@@ -666,6 +688,12 @@ export class EntityRepository {
       [key,ownerAccounts(this.access.policy()).map(account=>account.app+':'+account.external)])).rows;
     return rows.some(row=>[row.display_name,row.username].some(value=>typeof value==='string'&&nameKey(value)===key));
   }
+  /** Every name of a person in People: the People name and each other name the owner confirmed for them. */
+  private async peopleNames():Promise<{key:string;name:string}[]> {
+    return (await this.stores.control.query(`SELECT id AS key,name FROM memory_entities WHERE kind='person' AND state='active'
+      UNION ALL SELECT b.entity_id,b.label FROM memory_entity_bindings b JOIN memory_entities e ON e.id=b.entity_id
+        WHERE e.kind='person' AND e.state='active' AND b.binding_kind='mention' AND b.state='confirmed'`)).rows;
+  }
   async publishDiscoveries(context:PreparedLearningContext,input:unknown,operation:string) {
     // Contexts saved before known people were added carry neither field.
     const value=object(input),known:Pick<MemoryEntity,'id'|'kind'|'name'>[]=[context.entities.speaker,context.entities.project,...context.entities.mentioned_projects,
@@ -681,6 +709,7 @@ export class EntityRepository {
     const checked=<T>(section:LearningRejection['section'],check:()=>T):T|undefined=>{
       try{return check();}catch(error){if(!(error instanceof HttpError))throw error;rejected.push({section,code:error.code});return undefined;}
     };
+    let people:{key:string;name:string}[]|undefined;
     for(const raw of resultItems(value.entity_suggestions,12,'entity_suggestions',rejected)) {
       const suggestion=checked('entity_suggestions',()=>{
         const row=exact(withoutNulls(raw),['kind','name','candidate_id','same_as','reason','evidence_ids']);
@@ -701,6 +730,14 @@ export class EntityRepository {
       if(!suggestion)continue;
       // Nocheh itself, the owner, or anyone named by their @username is no new person to remember.
       if(suggestion.kind==='person'&&await this.knownAccount(suggestion.name)){rejected.push({section:'entity_suggestions',code:'entity_already_known'});continue;}
+      if(suggestion.kind==='person') {
+        // Nor is anyone in People by that name (ADR-0356). A name that is part of one person's name, or holds it, may
+        // be them: its card asks the owner whether it is that person, unless learning joins it to a waiting card.
+        people??=await this.peopleNames();
+        const match=nameMatch(suggestion.name,people);
+        if(match?.match==='same'){rejected.push({section:'entity_suggestions',code:'entity_already_known'});continue;}
+        if(match&&!suggestion.candidate&&!suggestion.sameAs)suggestion.candidate=match.key;
+      }
       suggestions.push(await this.suggest(suggestion.kind,suggestion.name,suggestion.source,suggestion.reason,suggestion.candidate,suggestion.sameAs));
     }
     if(context.entities.project&&context.entities.speaker)published.push(await this.publishClaim({subject_id:context.entities.project.id,predicate:'participates',
