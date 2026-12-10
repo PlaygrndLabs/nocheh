@@ -127,6 +127,16 @@ export class LearnedMemoryRepository {
       ORDER BY v.author='owner' DESC,e.created_at,e.id LIMIT 20`,[value.scope.kind,value.scope.id,kinds,value.subject,id])).rows.map(row=>row.id as string);
   }
 
+  /** An active automatic guess in the same scope and kind whose subject differs only in case: a new guess under it revises
+   *  it instead of saving a second Fact (ADR-0366). */
+  async sameGuess(value:Interpretation):Promise<{id:string;subject:string;active_revision:number}|null> {
+    const row=(await this.stores.derived.query(`SELECT e.id,e.subject,e.active_revision FROM learned_entries e
+      JOIN learned_versions v ON v.entry_id=e.id AND v.revision=e.active_revision WHERE e.scope_kind=$1 AND e.scope_id=$2 AND e.kind=$3
+      AND lower(e.subject)=lower($4) AND v.author='honcho' AND NOT v.retired AND NOT e.imported ORDER BY e.created_at,e.id LIMIT 1`,
+      [value.scope.kind,value.scope.id,value.kind,value.subject])).rows[0];
+    return row?{id:row.id,subject:row.subject,active_revision:Number(row.active_revision)}:null;
+  }
+
   /** One control commit revokes for the whole prepared batch and records recovery before any pointer changes. */
   async activateBatch(versions:LearnedPublication[],binding:GuardBinding,jobId:string,resultId:string,resultIds:string[]):Promise<void> {
     if(versions.length>12||new Set(versions.map(v=>v.entry_id)).size!==versions.length)throw new HttpError(400,'invalid_learning_batch');

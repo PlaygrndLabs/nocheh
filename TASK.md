@@ -150,8 +150,11 @@ Checks and follow-ups:
 - An edit replaces its message's own Facts ([ADR-0363](docs/adr/0363-an-edit-replaces-its-message-s-own-facts.md)): on
   the development install with a real model, edit an old group message that gave a Fact: one Fact for it afterwards,
   the earlier one shown as retired.
-- An edit that changes nothing leaves memory alone ([ADR-0364](docs/adr/0364-an-edit-that-changes-nothing-leaves-memory-alone.md)):
+- An edit that changes nothing leaves memory alone ([ADR-0365](docs/adr/0365-an-edit-that-changes-nothing-leaves-memory-alone.md)):
   on the company install, the next unchanged edit shows no receipt retired and no new learning job.
+- Learning sees saved guesses ([ADR-0366](docs/adr/0366-learning-sees-saved-guesses-and-never-writes-over-an-unseen-claim.md)):
+  one check on the development install with a real model: two related messages in a row give one guessed Fact, revised;
+  learning backlog in a busy group drains.
 - A reworded Fact starts no memory sweep ([ADR-0361](docs/adr/0361-a-reworded-fact-starts-no-memory-sweep.md)): on the
   development install, after the update, "Replace long-term memory" reaches Ready, the epoch moves only on rewordings and
   owner changes, and open background work drains; no `invalid_learning_batch` job keeps retrying.

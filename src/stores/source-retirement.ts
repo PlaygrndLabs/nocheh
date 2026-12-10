@@ -79,7 +79,7 @@ export class SourceRetirementRepository {
    * Exported copies come first, newest edit last, so a live observation of the same message always wins,
    * including the bot's own delivered reply when an export repeats it.
    * A live edit that changes nothing but its edit time is left out, so memory neither forgets nor learns the message
-   * again for it (ADR-0364).
+   * again for it (ADR-0365).
    */
   async revisions(eventId:string):Promise<string[]> {
     const rows=(await this.archive.pool.query(`WITH target AS (SELECT r.object_id FROM events e

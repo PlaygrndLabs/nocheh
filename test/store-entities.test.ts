@@ -51,7 +51,7 @@ test('one invalid model entity item is dropped and recorded while valid items ar
   (entities as any).publishClaim=async(input:any)=>{claims.push(input);return {id:digest(String(claims.length)),revision:1};};
   // Code finds the cited message to be the speaker's own typing, so a direct claim stays direct.
   (entities as any).spoken=async()=>()=>'direct';
-  (entities as any).sameClaim=async()=>null;
+  (entities as any).sameClaim=async()=>null;(entities as any).claimTarget=async()=>undefined;
   const context:any={source,evidence:[{reference:source,text:'synthetic evidence',space:'synthetic'}],binding:{},
     entities:{speaker:{id:speaker,kind:'person',name:'Synthetic person'},project:null,mentioned_projects:[{id:project,kind:'project',name:'Synthetic project'}],mentioned_people:[]}};
   const claim={subject_id:speaker,predicate:'commitment',content:'Synthetic commitment.',attribution:'direct',uncertainty:'supported',evidence_ids:[source.id]};

@@ -1,4 +1,4 @@
-# ADR-0364: An edit that changes nothing leaves memory alone
+# ADR-0365: An edit that changes nothing leaves memory alone
 
 <status>
 Proposed on 2026-12-10, after a read-only check of a running install found two group messages "edited" with nothing

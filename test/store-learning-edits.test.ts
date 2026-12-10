@@ -72,7 +72,7 @@ test('an edited message replaces its own earlier facts instead of adding another
     const other=await say(1,'Standups are at nine.');
     response={interpretations:[guess(other,'meaning','Standup time','Standups are at nine.')]};
     await learning.run((await learning.request(other,workspace,space))!,detect,authority);
-    // An edit that changes nothing but its edit time is no revision for memory: nothing to forget or learn again (ADR-0364).
+    // An edit that changes nothing but its edit time is no revision for memory: nothing to forget or learn again (ADR-0365).
     const retirements=access.retirements!;
     const unchanged=await say(1,'Standups are at nine.',1700000050);
     assert.deepEqual(await retirements.revisions(unchanged.id),[other.id],'an edit with nothing changed is left out');
