@@ -1,3 +1,4 @@
+import type pg from 'pg';
 import {blockingPublications} from './publications.js';
 import {canonical} from '../archive.js';
 import {HttpError,string} from '../http.js';
@@ -56,6 +57,26 @@ export function boundStorageOperations(operations:Partial<Record<WorkflowFamily,
   }])) as Partial<Record<WorkflowFamily,WorkflowOperation>>;
 }
 
+/** Epochs that change nothing a correction sweep checks, so a sweep keeps its place across them (ADR-0361): an automatic
+ *  learning revision rewords a Fact, which no Honcho write and no message's learning rests on; and Honcho keeps earlier
+ *  reactions as evidence, while a reaction asks the archive pass again on purpose. Any other epoch starts the sweep over. */
+const carriedEpochs={honcho:['learning','reaction'],memory_review:['learning']} as const;
+
+/** The family's sweep at the binding's epoch, made when missing. A new sweep starts where the newest earlier one stands
+ *  when only carried epochs came after it, instead of from the first page; else from the first page. */
+export async function sweepRow(db:Pick<pg.PoolClient,'query'>,binding:GuardBinding,family:keyof typeof carriedEpochs,lock=false) {
+  const read=async()=>(await db.query(`SELECT * FROM learning_refresh_sweeps WHERE installation_generation=$1 AND guard_epoch=$2 AND family=$3${lock?' FOR UPDATE':''}`,
+    [binding.generation,binding.epoch,family])).rows[0];
+  const row=await read();if(row)return row;
+  const prior=(await db.query(`SELECT * FROM learning_refresh_sweeps WHERE installation_generation=$1 AND family=$2 AND guard_epoch<$3
+    ORDER BY guard_epoch DESC LIMIT 1`,[binding.generation,family,binding.epoch])).rows[0];
+  const carried=!!prior&&Number((await db.query(`SELECT count(*)::int AS n FROM guard_quiet_epochs WHERE generation=$1 AND epoch>$2 AND epoch<=$3
+    AND reason=ANY($4::text[])`,[binding.generation,prior.guard_epoch,binding.epoch,carriedEpochs[family]])).rows[0].n)===binding.epoch-Number(prior.guard_epoch);
+  await db.query(`INSERT INTO learning_refresh_sweeps(installation_generation,guard_epoch,family,source_after_sequence,learned_after,stage)
+    VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`,[binding.generation,binding.epoch,family,...carried?[prior.source_after_sequence,prior.learned_after,prior.stage]:[0,'','sources']]);
+  return await read();
+}
+
 export function storageWorkflowOperations(s:StorageServices,call:RuntimeCall):Partial<Record<WorkflowFamily,WorkflowOperation>> {
   const control=s.stores.control;
   const submit=async(family:WorkflowFamily,job:string,generation:number)=>{
@@ -73,8 +94,7 @@ export function storageWorkflowOperations(s:StorageServices,call:RuntimeCall):Pa
     const binding=await s.guards.state();
     if((await control.query(`SELECT 1 FROM guard_publications WHERE ${blockingPublications} LIMIT 1`)).rowCount)throw new HttpError(409,'guard_transition_pending');
     await control.query("UPDATE memory_generations SET state='retired' WHERE installation_generation<>$1 AND state<>'retired'",[binding.generation]);
-    await control.query(`INSERT INTO learning_refresh_sweeps(installation_generation,guard_epoch,family) VALUES($1,$2,'honcho') ON CONFLICT DO NOTHING`,[binding.generation,binding.epoch]);
-    const row=(await control.query("SELECT * FROM learning_refresh_sweeps WHERE installation_generation=$1 AND guard_epoch=$2 AND family='honcho'",[binding.generation,binding.epoch])).rows[0];
+    const row=await sweepRow(control,binding,'honcho');
     if(row.stage==='done')return observation('completed','sync');
     // Only written sources are checked: learned notes are never written to Honcho (ADR-0348).
     const page=await s.memory.sweep(row.stage==='sources'?row.learned_after:'',binding);
@@ -102,9 +122,7 @@ export function storageWorkflowOperations(s:StorageServices,call:RuntimeCall):Pa
       const state=(await db.query('SELECT mode,epoch FROM guard_state WHERE singleton FOR SHARE')).rows[0];
       if(Number(state.epoch)!==binding.epoch||state.mode!==binding.mode)throw new HttpError(409,'guard_context_changed');
       if((await db.query(`SELECT 1 FROM guard_publications WHERE ${blockingPublications} LIMIT 1`)).rowCount)throw new HttpError(409,'guard_transition_pending');
-      await db.query(`INSERT INTO learning_refresh_sweeps(installation_generation,guard_epoch,family) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`,[binding.generation,binding.epoch,family]);
-      const row=(await db.query('SELECT * FROM learning_refresh_sweeps WHERE installation_generation=$1 AND guard_epoch=$2 AND family=$3 FOR UPDATE',
-        [binding.generation,binding.epoch,family])).rows[0];
+      const row=await sweepRow(db,binding,family,true);
       let stage=row.stage,after=row.source_after_sequence,learnedAfter=row.learned_after;
       if(stage==='sources') {
         const sources=await s.archive.page(String(after),25);
@@ -210,6 +228,9 @@ export function storageWorkflowOperations(s:StorageServices,call:RuntimeCall):Pa
         catch(error) {
           // The saved reasoning result is reused on retry, so an unusable one closes the workflow; so does an input too large to ask.
           if(error instanceof HttpError&&terminalLearningCodes.has(error.code))return observation('failed','review',await attempts(),Date.now(),error.code==='learning_query_limit'?'input_limit':'invalid_model_output');
+          // An epoch landed mid-run: the job is asked again under it now, and this workflow closes as superseded.
+          if(error instanceof HttpError&&error.code==='guard_context_changed')
+            await fenced('memory_review',authority,async()=>{await s.learning.renewJob(id);return observation('completed','review');});
           throw error;
         }
         return observation('completed','review',await attempts());

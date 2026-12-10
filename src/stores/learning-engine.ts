@@ -17,9 +17,9 @@ import {ownerChat} from '../assistant-policy.js';
 
 const protocol='honcho-contextual-learning-v1';
 /** A saved reasoning result is never rerun, so a result that fails these checks fails identically on every retry. */
-export const terminalLearningCodes=new Set(['invalid_interpretation_result','learning_query_limit']);
+export const terminalLearningCodes=new Set(['invalid_interpretation_result','learning_query_limit','invalid_learning_batch']);
 /** A saved result that was unusable stays closed; a query that was too large is prepared again, as trimming can change. */
-const terminalRenewalCodes=new Set(['invalid_interpretation_result']);
+const terminalRenewalCodes=new Set(['invalid_interpretation_result','invalid_learning_batch']);
 const queued=`EXISTS(SELECT 1 FROM workflow_registry w WHERE w.family='memory_review' AND w.job_id='interpret:'||j.id
   AND w.state IN ('queued','waiting','running','retryable_failed'))`;
 /** The learning query within the memory engine's question limits (see HonchoEngine). Saved claims leave from the end
@@ -123,6 +123,13 @@ export class ContextualLearningRepository {
     return ids;
   }
 
+  /** A job an epoch stopped mid-run is asked again under the current epoch at once. An automatic learning revision asks
+   *  for no archive pass that would renew it later (ADR-0361). */
+  async renewJob(id:string):Promise<string[]> {
+    const job=(await this.contexts.access.stores.control.query('SELECT source_reference FROM interpretation_jobs WHERE id=$1',[id])).rows[0];
+    return job?await this.renew(job.source_reference):[];
+  }
+
   /** Job completion and its follow-up request are one control-store commit. */
   private async complete(client:pg.PoolClient,id:string):Promise<void> {
     await client.query('BEGIN');
@@ -193,15 +200,20 @@ export class ContextualLearningRepository {
         const parsedValues=parseInterpretations(triggeredInterpretations(parsed,job.source_reference.id,context.rule_ids),context.evidence,
           context.space,context.projects,context.entities.session_id),ids:string[]=[],versions:LearnedPublication[]=[];
         const rejected:LearningRejection[]=[...parsedValues.rejected,...(await this.contexts.entities.publishDiscoveries(context,parsed,id)).rejected];
+        const entry=(value:typeof parsedValues.values[number])=>digest(canonical([value.scope,value.kind,value.subject,
+          value.kind==='convention'||value.uncertainty==='explicit'?context.source_object:'inferred']));
+        // One result holds at most one Fact per subject, kind and scope: a second one would be the same Fact twice in one
+        // batch, so the first is kept and the rest are left out, instead of the batch failing the same way on every retry.
+        const entries=new Set<string>();
         const values=parsedValues.values.filter(v=>{
           const code=!v.evidence.some(e=>e.id===job.source_reference.id)?'interpretation_trigger_required':
-            v.conflicts.some(ref=>!context.rule_ids.includes(ref))?'unknown_interpretation_conflict':null;
-          if(code)rejected.push({section:'interpretations',code});return !code;
+            v.conflicts.some(ref=>!context.rule_ids.includes(ref))?'unknown_interpretation_conflict':
+            entries.has(entry(v))?'duplicate_interpretation':null;
+          if(code)rejected.push({section:'interpretations',code});else entries.add(entry(v));return !code;
         });
         await client.query('UPDATE interpretation_jobs SET rejected=$2 WHERE id=$1',[id,JSON.stringify(rejected)]);
         for(let index=0;index<values.length;index++) {
-          const value=values[index]!,entryId=digest(canonical([value.scope,value.kind,value.subject,
-            value.kind==='convention'||value.uncertainty==='explicit'?context.source_object:'inferred']));
+          const value=values[index]!,entryId=entry(value);
           const prior=(await this.derived.pool.query('SELECT active_revision FROM learned_entries WHERE id=$1',[entryId])).rows[0];
           // Existing owner corrections remain authoritative, including after new evidence.
           if(prior&&(await this.derived.pool.query("SELECT 1 FROM learned_versions WHERE entry_id=$1 AND revision=$2 AND author='owner'",[entryId,prior.active_revision])).rowCount){ids.push(entryId);continue;}
