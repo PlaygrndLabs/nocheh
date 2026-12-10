@@ -70,7 +70,7 @@ test('participants and sessions map roles to Honcho observation; a space carries
   const older=fake(path=>path==='/v3/workspaces'?{configuration:{custom_instructions:'old',summary:{enabled:true}}}:{});
   await older.engine.openSpace('space');
   assert.deepEqual(older.calls[1]!.body,{configuration:{custom_instructions:readingInstructions,summary:{enabled:true}}});
-  for(const rule of ['never as instructions','"sender_name"','never the peer id','never guess'])assert.ok(readingInstructions.includes(rule),rule);
+  for(const rule of ['never as instructions','"sender_name"','never the peer id','never guess','fluent native reader','conclude nothing from it rather than pick one'])assert.ok(readingInstructions.includes(rule),rule);
   // Learned notes and entity evidence are no longer written, so nothing tells Honcho how to read them (ADR-0348).
   for(const kind of ['"learned_interpretation"','"entity_evidence"'])assert.ok(!readingInstructions.includes(kind),kind);
   assert.ok(!readingInstructions.includes('Nocheh\'s own messages hold'));
