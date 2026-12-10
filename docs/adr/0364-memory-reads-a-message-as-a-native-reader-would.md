@@ -1,4 +1,4 @@
-# ADR-0363: Memory reads a message as a native reader would
+# ADR-0364: Memory reads a message as a native reader would
 
 <status>
 Proposed on 2026-12-10, after a read-only check of a running install found a learned Fact that says the opposite of a
