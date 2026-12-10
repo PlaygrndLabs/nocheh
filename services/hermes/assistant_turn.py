@@ -216,6 +216,28 @@ def sealed_dependencies():
     os.environ.pop('HERMES_LAZY_INSTALL_TARGET',None)
 
 
+def prepared_history(history,message):
+    """The turn's history goes through the secret check while the agent starts, which waits on the CPU while the check
+    waits on the network. The new message goes with it, so the check of the model request finds it already checked.
+    The returned call gives the prepared history, or raises what the check raised."""
+    import threading
+    from .prepared_context import prepare
+    extra=[{'role':'user','content':message}] if isinstance(message,str) and message else []
+    if history is None and not extra:return lambda:[]
+    box={}
+    def work():
+        try:box['value']=prepare((history or [])+extra)
+        except BaseException as error:box['error']=error
+    thread=threading.Thread(target=work,name='nocheh-prepared-history',daemon=True);thread.start()
+    def result():
+        thread.join()
+        if 'error' in box:raise box['error']
+        value=box['value']
+        if not isinstance(value,list) or len(value)!=len(history or [])+len(extra):raise ValueError('invalid_prepared_history')
+        return value[:len(history)] if history is not None else []
+    return result
+
+
 def install_tool_search_policy():
     """Pin the isolated turn's tool surface even if native config loading falls back.
 
@@ -244,6 +266,8 @@ CONTEXT_LIMIT=256*1024
 # (a memory_sources line), so the turn's notes rest on them even when the turn stops early (ADR-0292).
 CITED=re.compile(r'nocheh:[a-z_]+:([a-f0-9]{64})(?![a-f0-9])')
 SEND=None
+# Set once main() wrote the turn's result.
+FINISHED=False
 
 
 def conversation_result(result, session_id):
@@ -348,6 +372,9 @@ def run(body, emit=None, relay=None):
     from .isolated_profile import install_database_paths
     install_database_paths()
     install_tool_search_policy()
+    # The system prompt's toolchain line comes from a few short commands; they run while the agent loads.
+    from tools.env_probe import warm_environment_probe_async
+    warm_environment_probe_async()
     from services.hermes.archive_tools import bind_process_credential,bind_process_deadline
     from services.hermes.request_boundary import install
     from services.hermes.compatibility_patch import install as native_gate
@@ -405,7 +432,10 @@ def run(body, emit=None, relay=None):
         if SEND:SEND({'event':'memory_sources','ids':list(dict.fromkeys(CITED.findall(json.dumps(memory))))[:500]})
     record('memory_recall',phase);phase=perf_counter()
     session_id=body['session_id']
-    history=prepare(native_store.conversation(database,session_id)) if native_store.session_row(database,session_id) else []
+    history=prepared_history(native_store.conversation(database,session_id) if native_store.session_row(database,session_id) else None,
+                             None if review else body.get('text'))
+    # A memory review never reaches the conversation below; its history check still has to pass before it starts.
+    if review:history()
     record('history_prepare',phase);phase=perf_counter()
     from . import memory_evidence
     placement=body.get('memory_context','legacy')
@@ -468,6 +498,8 @@ def run(body, emit=None, relay=None):
             if tool['function']['name']=='session_search':
                 tool['function']['parameters']['properties'].pop('profile',None)
                 tool['function']['description']='Search or read native history in this profile only. Other profiles cannot be accessed.'
+        from .timing import measure
+        with measure('history_prepare'):history=history()
         options = {'conversation_history':history}
         if emit: options['stream_callback'] = lambda text: emit({'event':'message.delta','text':text})
         if body.get('channel') in ('browser','scheduler','background'): options['persist_user_message'] = body.get('source_text',body['text'])
@@ -505,6 +537,14 @@ def run(body, emit=None, relay=None):
 def main():
     logging.disable(logging.CRITICAL)
     output=sys.stdout
+    # Registered first, so it runs after every exit handler Hermes registers: once the result is written, the process
+    # skips tearing down its thousands of modules (about a second), which the reply would otherwise wait for.
+    import atexit
+    def leave():
+        if FINISHED:
+            with contextlib.suppress(Exception):sys.stdout.flush();sys.stderr.flush()
+            os._exit(0)
+    atexit.register(leave)
     from .timing import reset,record,safe,VALUES
     from time import perf_counter
     reset();started=perf_counter()
@@ -571,6 +611,8 @@ def main():
         result['failure_reason'],cause=failure(RUNS,model_refusals()) if RUNS else nocheh_failure(result.get('error_code'))
         if cause:result['failure_cause']=cause
     output.write(json.dumps(result,ensure_ascii=False)+'\n');output.flush()
+    global FINISHED
+    FINISHED=True
 
 
 if __name__=='__main__':main()

@@ -83,8 +83,7 @@ COPY --from=tui-assets /opt/products/tui /opt/hermes/ui-tui
 # the pinned libraries during the image build instead of recompiling them on
 # every request (runtime bytecode writes remain disabled).
 USER root
-RUN python -m compileall -q /opt/venv/lib/python3.14/site-packages /workspace/services /workspace/tools \
-    /opt/hermes/agent /opt/hermes/gateway /opt/hermes/tools /opt/hermes/hermes_cli /opt/hermes/tui_gateway \
-    /opt/hermes/cron /opt/hermes/plugins /opt/hermes/pm /opt/hermes/*.py
+# The whole Hermes tree: a package left out (such as persistence) is compiled again by every turn.
+RUN python -m compileall -q /opt/venv/lib/python3.14/site-packages /workspace/services /workspace/tools /opt/hermes
 USER nocheh
 CMD ["python", "-m", "services.hermes.runtime"]
