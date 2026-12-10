@@ -147,6 +147,9 @@ Checks and follow-ups:
   check on the development install with a real model: the same rule posted three times in a group gives one Fact and
   one People claim, and a later message that changes the rule still shows as a change. Paraphrased claims rest on the
   model following the prompt.
+- An edit replaces its message's own Facts ([ADR-0363](docs/adr/0363-an-edit-replaces-its-message-s-own-facts.md)): on
+  the development install with a real model, edit an old group message that gave a Fact: one Fact for it afterwards,
+  the earlier one shown as retired.
 - A reworded Fact starts no memory sweep ([ADR-0361](docs/adr/0361-a-reworded-fact-starts-no-memory-sweep.md)): on the
   development install, after the update, "Replace long-term memory" reaches Ready, the epoch moves only on rewordings and
   owner changes, and open background work drains; no `invalid_learning_batch` job keeps retrying.

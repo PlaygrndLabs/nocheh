@@ -92,6 +92,25 @@ export class LearningContextRepository {
     return null;
   }
 
+  /** The Facts an earlier text of this edited message gave (ADR-0363): active automatic Facts of every kind whose current
+   *  wording came from learning an earlier revision of the message, neither written by the owner nor imported. A Fact
+   *  that learning of another message has revised since rests on that message and stays. An edit replaces the others,
+   *  as it replaces the message's earlier text in Honcho (ADR-0357). */
+  async editedAway(source:SourceReference):Promise<{id:string;revision:number;value:Interpretation}[]> {
+    const revisions=await this.access.retirements?.revisions(source.id)??[],at=revisions.indexOf(source.id);
+    if(at<1)return [];
+    const jobs=(await this.access.stores.control.query("SELECT id FROM interpretation_jobs WHERE source_reference->>'id'=ANY($1::text[])",
+      [revisions.slice(0,at)])).rows.map(row=>row.id as string);
+    if(!jobs.length)return [];
+    const rows=(await this.access.stores.derived.query(`SELECT e.id,e.active_revision,d.content,d.provenance
+      FROM learned_entries e JOIN learned_versions v ON v.entry_id=e.id AND v.revision=e.active_revision JOIN derived_artifacts d ON d.id=v.derived_id
+      WHERE NOT v.retired AND v.author<>'owner' AND NOT e.imported AND split_part(v.operation_id,':',1)=ANY($1::text[]) ORDER BY e.id LIMIT 30`,[jobs])).rows;
+    return rows.map(row=>{
+      const {quote:_,...learning}=row.provenance.learning;
+      return {id:row.id as string,revision:Number(row.active_revision),value:{...learning,text:(row.content as Buffer).toString(),conflicts:[],evidence:[source]}};
+    });
+  }
+
   async prepare(source:SourceReference,binding:GuardBinding,options:LearningContextOptions={}):Promise<PreparedLearningContext> {
     const space=await this.access.space(source);
     if(!space)throw new HttpError(409,'learning_context_pending');

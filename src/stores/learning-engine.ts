@@ -226,6 +226,11 @@ export class ContextualLearningRepository {
             job.binding,protocol,detect,{workspace:job.workspace,result_id:result.id,limitations:['reasoning_response_has_no_exact_conclusion_citations']});
           ids.push(version.entry_id);versions.push(version);
         }
+        // An edit replaces its message's own Facts: one its earlier text gave and this text does not give again is retired
+        // in the same batch, so an edit never leaves the old Fact beside the new one (ADR-0363).
+        const replaced=(await this.contexts.editedAway(job.source_reference)).filter(row=>!ids.includes(row.id));
+        for(const row of replaced.slice(0,Math.max(0,12-versions.length)))
+          versions.push(await this.learned.stageRetirement(row.id,row.value,row.revision,id+':edited:'+row.id,context.dependencies,job.binding,protocol,detect));
         await this.learned.activateBatch(versions,job.binding,id,result.id,ids);
         for(const version of versions)await this.learned.finish(version.operation_id);
         await this.complete(client,id);

@@ -100,6 +100,13 @@ export class LearnedMemoryRepository {
     return this.publish(id,value,expected,operationId,author,false,dependencies,binding,producerVersion,hash,detect,nativeProvenance);
   }
 
+  /** An automatic retirement, resting on what retired it: an edit of the message the Fact came from (ADR-0363). */
+  async stageRetirement(id:string,value:Interpretation,expected:number,operationId:string,dependencies:PreparedDependency[],binding:GuardBinding,
+    producerVersion:string,detect:(text:string)=>Promise<unknown>) {
+    const hash=digest(canonical({id,value,expected,operationId,dependencies,producerVersion,retired:true}));
+    return this.publish(id,value,expected,operationId,'participant',true,dependencies,binding,producerVersion,hash,detect);
+  }
+
   async matchesActiveAutomatic(id:string,value:Interpretation,dependencies:PreparedDependency[],operationId:string):Promise<boolean> {
     const row=(await this.stores.derived.query(`SELECT v.author,v.retired,v.dependencies,d.content,d.provenance
       FROM learned_entries e JOIN learned_versions v ON v.entry_id=e.id AND v.revision=e.active_revision
