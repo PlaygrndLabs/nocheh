@@ -3,7 +3,7 @@ import {admin} from '../access.js';
 import {HttpError,object,string} from '../http.js';
 import type pg from 'pg';
 import type {StorePools} from './connections.js';
-import {digest} from '../archive.js';
+import {canonical,digest} from '../archive.js';
 import type {ArchiveRepository,SourceReference} from './archive.js';
 import {factRecords} from './fact-sources.js';
 import {OwnerCommands} from './owner-commands.js';
@@ -53,6 +53,13 @@ CREATE TABLE IF NOT EXISTS telegram_gone_checks (
 CREATE INDEX IF NOT EXISTS telegram_gone_checks_hidden ON telegram_gone_checks(checked_at) WHERE outcome='hidden';
 `;
 
+/** A live Telegram message as memory reads it: its message, edited or not, without the edit time. */
+function liveMessage(payload:string|null):string|null {
+  if(!payload)return null;
+  const body=JSON.parse(payload),message=body.message??body.edited_message;
+  if(!message||typeof message!=='object')return null;
+  const {edit_date:_,...rest}=message;return canonical(rest);
+}
 /** A retirement is an owner control decision, or Nocheh's when Telegram says a message it touched is gone (ADR-0319). */
 export class SourceRetirementRepository {
   constructor(readonly stores:StorePools,readonly archive:ArchiveRepository){}
@@ -71,17 +78,28 @@ export class SourceRetirementRepository {
    * Every captured revision of an incoming Telegram message, oldest first; empty for any other event.
    * Exported copies come first, newest edit last, so a live observation of the same message always wins,
    * including the bot's own delivered reply when an export repeats it.
+   * A live edit that changes nothing but its edit time is left out, so memory neither forgets nor learns the message
+   * again for it (ADR-0364).
    */
   async revisions(eventId:string):Promise<string[]> {
-    return (await this.archive.pool.query(`WITH target AS (SELECT r.object_id FROM events e
+    const rows=(await this.archive.pool.query(`WITH target AS (SELECT r.object_id FROM events e
         JOIN source_observations o ON o.event_id=e.id JOIN source_revisions r ON r.id=o.revision_id JOIN source_objects s ON s.id=r.object_id
         WHERE e.id=$1 AND e.channel='telegram' AND (e.kind='telegram_update' OR e.kind LIKE 'telegram\\_desktop\\_%') AND s.platform='telegram' AND s.kind='message')
-      SELECT o.event_id FROM target JOIN source_revisions r ON r.object_id=target.object_id JOIN source_observations o ON o.revision_id=r.id
+      SELECT o.event_id,e.kind,CASE WHEN e.kind='telegram_update' THEN convert_from(e.payload,'UTF8') END AS payload,
+        e.kind='telegram_update' AND convert_from(e.payload,'UTF8')::jsonb ? 'edited_message' AS is_edit
+        FROM target JOIN source_revisions r ON r.object_id=target.object_id JOIN source_observations o ON o.revision_id=r.id
         JOIN events e ON e.id=o.event_id,LATERAL (SELECT CASE WHEN e.kind='telegram_update' THEN NULL
           ELSE convert_from(e.payload,'UTF8')::jsonb->'message'->>'edited_unixtime' END AS edited) desktop
         WHERE e.channel='telegram' AND (e.kind IN ('telegram_update','telegram_delivered_message') OR e.kind LIKE 'telegram\\_desktop\\_%')
       ORDER BY e.kind IN ('telegram_update','telegram_delivered_message'),CASE WHEN e.kind='telegram_update' AND e.revision ~ '^[0-9]{1,18}$' THEN e.revision::numeric END NULLS LAST,
-        CASE WHEN desktop.edited ~ '^[0-9]{1,18}$' THEN desktop.edited::numeric END NULLS FIRST,e.received_at,e.id`,[eventId])).rows.map(row=>row.event_id as string);
+        CASE WHEN desktop.edited ~ '^[0-9]{1,18}$' THEN desktop.edited::numeric END NULLS FIRST,e.received_at,e.id`,[eventId])).rows;
+    const kept:string[]=[];let previous:string|null=null;
+    for(const row of rows) {
+      const message=row.kind==='telegram_update'?liveMessage(row.payload):null;
+      if(message!==null&&previous!==null&&message===previous&&row.is_edit)continue;
+      kept.push(row.event_id as string);previous=message;
+    }
+    return kept;
   }
   /** Imported copies of messages the bot also captured live or sent itself; the live copy stands for them. */
   async liveCopies(eventIds:string[]):Promise<Set<string>> {
