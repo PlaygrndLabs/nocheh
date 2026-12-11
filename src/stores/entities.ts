@@ -689,8 +689,11 @@ export class EntityRepository {
         if(prior?.author==='owner'&&author!=='owner') {
           await db.query('COMMIT');return {id:claim,revision:Number(current.active_revision)};
         }
+        // The same words again, from another message of the same chat, are no new revision while what the claim rests on
+        // is still there (ADR-0368): a busy project's participation claim would otherwise gain a revision with every message.
         if(prior&&!prior.retired&&prior.content===content&&prior.relationship_kind===(input.relationship_kind??null)&&prior.attribution===input.attribution&&
-          prior.speaker_entity_id===(input.speaker_entity_id??null)&&prior.uncertainty===input.uncertainty&&canonical(prior.evidence)===canonical(input.evidence)) {
+          prior.speaker_entity_id===(input.speaker_entity_id??null)&&prior.uncertainty===input.uncertainty&&(canonical(prior.evidence)===canonical(input.evidence)||
+          author!=='owner'&&await this.restsAlike(prior.evidence,input.evidence))) {
           await db.query('COMMIT');return {id:claim,revision:Number(current.active_revision)};
         }
       }
@@ -936,6 +939,13 @@ export class EntityRepository {
     const shown=saved.find(row=>listed.includes(row.content));
     if(shown)return shown.id as string;
     return digest(canonical([protocol,claim.subject_id,claim.predicate,claim.object_entity_id??null,conventionWords(claim.content)]));
+  }
+  /** Whether a claim's saved evidence still stands, none of it hidden, and sits in the same chats as new evidence, so the
+   *  same words from the new evidence change nothing about who reads the claim (ADR-0368). */
+  private async restsAlike(saved:SourceReference[],evidence:SourceReference[]):Promise<boolean> {
+    if(!saved.length||(await this.access.retirements?.retiredAmong(saved.map(ref=>ref.id))??new Set()).size)return false;
+    const [before,after]=await Promise.all([this.access.evidenceSpaces(saved),this.access.evidenceSpaces(evidence)]);
+    return !before.includes(null)&&canonical([...new Set(before)].sort())===canonical([...new Set(after)].sort());
   }
   /** A saved claim under another predicate that says word for word what `claim` says about the same subject and object,
    *  readable in `space` (ADR-0358). */
