@@ -1,6 +1,8 @@
 import {canonical,digest} from '../archive.js';
 import {HttpError} from '../http.js';
-import {parentSpace} from '../spaces.js';
+import {archiveScopes,parentSpace} from '../spaces.js';
+import {chatUpdateSql} from '../chats.js';
+import type {Reader} from '../access.js';
 import {applicableInterpretations,type Interpretation,type InterpretationVersion,type LearningEvidence} from '../interpretations.js';
 import type {SourceReference} from './archive.js';
 import {SourceAccessRepository} from './access.js';
@@ -26,7 +28,29 @@ export interface PreparedLearningContext {
   entities:EntityContext&KnownPeople&WaitingCards&SavedClaims&SavedFacts;
   /** A topic's assignment names the group whose project it always follows (`follows_group`); only that group moves (ADR-0247). */
   organization_context?:{assignment:{space_id:string;project_id:string|null;revision:number;inherited:boolean;follows_group?:string};projects:{id:string;name:string;revision:number}[]};
+  /** The messages just before the source in its own conversation, oldest first, shown only to read it (ADR-0369); present
+   *  only when Facts learning asked for them and there are any. */
+  earlier?:string[];
   limitations:string[];
+}
+/** At most this many earlier messages, sent in this many minutes before the source, each cut to this many characters. */
+export const earlierLimit=6,earlierMinutes=60,earlierCharacters=300;
+const messageKinds=['message','edited_message','channel_post','edited_channel_post'];
+const cut=(text:unknown):string|undefined=>{
+  if(typeof text!=='string'||!text.trim())return undefined;
+  const chars=Array.from(text.replace(/\s+/g,' ').trim());return chars.length<=earlierCharacters?chars.join(''):chars.slice(0,earlierCharacters-1).join('').trimEnd()+'…';
+};
+/** An earlier message as learning reads it: who sent it and its words, cut short; nothing else of its payload. */
+function briefEarlier(value:any,derivatives:{value:unknown}[]):any {
+  const brief:any={},text=cut(value?.text);if(text)brief.text=text;
+  for(const kind of messageKinds) {
+    const message=value?.payload?.[kind];if(!message||typeof message!=='object')continue;
+    const from=message.from&&typeof message.from==='object'?Object.fromEntries(['id','first_name','last_name','username'].filter(key=>message.from[key]!==undefined).map(key=>[key,message.from[key]])):undefined;
+    const words=cut(message.text),caption=cut(message.caption);
+    brief.payload={[kind]:{...from?{from}:{},...words?{text:words}:{},...caption?{caption}:{}}};break;
+  }
+  for(const derivative of derivatives){const words=cut((derivative.value as any)?.text);if(words)derivative.value={...(derivative.value as object),text:words};}
+  return brief;
 }
 /**
  * What the owner's notes review asks of prepare (ADR-0257). `admit` says whether a related message, or the evidence of a
@@ -55,6 +79,9 @@ export interface PreparedLearningContext {
  * its message's id in `untraced`, once, as for every quote counted as not traced).
  */
 export interface LearningContextOptions {
+  /** Facts learning reads the source with the few messages before it in its own conversation (ADR-0369). Honcho's records
+   *  never ask: what they hold stays the message's own, and Honcho reads the earlier ones itself. */
+  earlier?:boolean;
   admit?:(reference:SourceReference)=>Promise<boolean>;
   admitPinned?:(reference:SourceReference)=>Promise<boolean|'not_learned'>;
   admitQuoted?:(reference:SourceReference)=>Promise<boolean|'not_traced'>;
@@ -135,6 +162,35 @@ export class LearningContextRepository {
     return facts;
   }
 
+  /**
+   * Up to earlierLimit people's messages sent in the earlierMinutes before the source, in its own chat or topic, oldest
+   * first, that this learning may read and learn from (hidden ones, and those someone not allowed there sent in the
+   * owner's notes review, are left out). Each message once, at its newest version from before the source; none for a
+   * source without Telegram's own time (ADR-0369).
+   */
+  private async earlier(source:SourceReference,space:string,principal:Reader,binding:GuardBinding,options:LearningContextOptions,taken:ReadonlySet<string>):Promise<SourceReference[]> {
+    const rows=(await this.access.stores.archive.query(`WITH own AS (SELECT to_timestamp(e.occurred_at::bigint) AS at,e.received_at,r.object_id FROM events e
+        JOIN source_observations o ON o.event_id=e.id JOIN source_revisions r ON r.id=o.revision_id WHERE e.id=$1 AND e.occurred_at ~ '^[0-9]{1,12}$' LIMIT 1)
+      SELECT id,revision,payload_hash FROM (SELECT DISTINCT ON (r.object_id) e.id,e.revision,e.payload_hash,e.payload,e.received_at,to_timestamp(e.occurred_at::bigint) AS at
+        FROM own,events e JOIN source_observations o ON o.event_id=e.id JOIN source_revisions r ON r.id=o.revision_id
+        WHERE e.scope=ANY($2::text[]) AND ${chatUpdateSql('e')} AND e.origin<>'generated' AND e.occurred_at ~ '^[0-9]{1,12}$' AND r.object_id<>own.object_id
+          AND to_timestamp(e.occurred_at::bigint)>own.at-make_interval(mins=>$3)
+          AND (to_timestamp(e.occurred_at::bigint)<own.at OR to_timestamp(e.occurred_at::bigint)=own.at AND e.received_at<own.received_at)
+        ORDER BY r.object_id,e.received_at DESC,e.id DESC) latest
+      WHERE convert_from(payload,'UTF8')::jsonb ?| $4::text[] ORDER BY at DESC,received_at DESC,id DESC LIMIT $5`,
+      [source.id,archiveScopes([space]),earlierMinutes,messageKinds,earlierLimit*4])).rows;
+    const kept:SourceReference[]=[];
+    for(const row of rows) {
+      if(kept.length>=earlierLimit)break;
+      const reference:SourceReference={store:'archive',kind:'event',id:row.id,revision:row.revision,input_hash:row.payload_hash};
+      if(taken.has(reference.id)||await this.access.space(reference)!==space)continue;
+      if(!(await this.access.canLearn(reference,binding)&&await this.access.canRead(principal,reference,binding)))continue;
+      if(options.admit&&!await options.admit(reference))continue;
+      kept.push(reference);
+    }
+    return kept.reverse();
+  }
+
   async prepare(source:SourceReference,binding:GuardBinding,options:LearningContextOptions={}):Promise<PreparedLearningContext> {
     const space=await this.access.space(source);
     if(!space)throw new HttpError(409,'learning_context_pending');
@@ -158,6 +214,10 @@ export class LearningContextRepository {
         else references.set(reference.id,reference);
       }
     }
+    // The messages just before it, to read it by (ADR-0369); within the same 30 places as everything else.
+    const earlier=options.earlier?(await this.earlier(source,space,principal,binding,options,new Set(references.keys()))).slice(0,Math.max(0,30-references.size)):[];
+    for(const reference of earlier)references.set(reference.id,reference);
+    const earlierIds=new Set(earlier.map(reference=>reference.id));
     // A quote repeats part of the message replied to, so it goes when that message was left out.
     const unquote=[...dropped].some(id=>targets.has(id));
     const dependencies:PreparedDependency[]=[],evidence:LearningEvidence[]=[],observations:PreparedLearningContext['observations']=[],unpinned:string[]=[],unquoted:string[]=[],unheld:string[]=[],
@@ -249,6 +309,12 @@ export class LearningContextRepository {
         // The source itself, a pin of only Nocheh's card or of Nocheh's message not archived yet, leaves nothing to review.
         if(pinned==='not_learned'&&reference.id===source.id&&!texts.some(text=>text.trim())&&!derivatives.length)emptyPin=true;
       }
+      if(earlierIds.has(reference.id)) {
+        const brief=briefEarlier(scoped,derivatives);
+        observations.push({source:reference,value:brief,derivatives});
+        evidence.push({reference,text:[cut(value.text)??'',...derivatives.map(item=>String((item.value as any)?.text??''))].join('\n'),space});
+        continue;
+      }
       observations.push({source:reference,value:scoped,derivatives});evidence.push({reference,text:texts.join('\n'),space});
     }
     const effective=await this.projects.effective(space),project=effective.project,projects=[];
@@ -324,6 +390,7 @@ export class LearningContextRepository {
     return {source,source_object:observed.object_id,space,binding,evidence,dependencies,observations,
       organization_context:{assignment:{space_id:space,project_id:project?.id??null,revision:effective.own_assignment?.revision??0,inherited:effective.inherited,
         ...(parentSpace(space)?{follows_group:parentSpace(space)!}:{})},projects:projects.map(p=>({id:p.id,name:p.name,revision:p.revision}))},
-      rules:applicableInterpretations(versions),rule_ids:versions.map(v=>v.id),rule_inputs:[...ruleInputs.entries()].sort(([a],[b])=>a<b?-1:a>b?1:0).map(([,v])=>v),projects,entities,limitations:[...new Set(limitations)]};
+      rules:applicableInterpretations(versions),rule_ids:versions.map(v=>v.id),rule_inputs:[...ruleInputs.entries()].sort(([a],[b])=>a<b?-1:a>b?1:0).map(([,v])=>v),projects,entities,
+      ...earlier.length?{earlier:earlier.map(reference=>reference.id)}:{},limitations:[...new Set(limitations)]};
   }
 }

@@ -27,7 +27,7 @@ const queued=`EXISTS(SELECT 1 FROM workflow_registry w WHERE w.family='memory_re
  * out or join repeats. Then other evidence keeps only its text, then rules
  * are left out from the end, then the trigger keeps only its text, then other evidence is left out from
  * the end; anything longer cannot be asked. The instruction lists the evidence the query still shows. */
-export function learningQuery(instruction:string|((citable:string[])=>string),context:Pick<PreparedLearningContext,'source'|'space'|'projects'|'organization_context'|'entities'|'observations'|'rules'|'limitations'>,
+export function learningQuery(instruction:string|((citable:string[])=>string),context:Pick<PreparedLearningContext,'source'|'space'|'projects'|'organization_context'|'entities'|'observations'|'rules'|'limitations'|'earlier'>,
   limits:MemoryEngine['questionLimits']):string {
   const textOnly=(item:PreparedLearningContext['observations'][number])=>({...item,value:{text:(item.value as {text?:unknown})?.text??null}});
   let observations=context.observations,rules=context.rules,waiting=context.entities.waiting,claims=context.entities.claims,facts=context.entities.facts;const limitations=[...context.limitations];
@@ -36,8 +36,11 @@ export function learningQuery(instruction:string|((citable:string[])=>string),co
     const {waiting:_waiting,claims:_claims,facts:_facts,...rest}=context.entities;
     return {...rest,...waiting===undefined?{}:{waiting},...claims===undefined?{}:{claims},...facts===undefined?{}:{facts}};
   };
+  // The earlier messages still shown, as their ids (ADR-0369); a query trimmed of them names none of them.
+  const earlier=()=>(context.earlier??[]).filter(id=>observations.some(item=>item.source.id===id));
   const query=()=>(typeof instruction==='string'?instruction:instruction(observations.map(item=>item.source.id)))+
-    `\n${canonical({space:context.space,projects:context.projects,organization_context:context.organization_context,entities:entities(),observations,rules,limitations})}`;
+    `\n${canonical({space:context.space,projects:context.projects,organization_context:context.organization_context,entities:entities(),observations,rules,
+      ...earlier().length?{earlier:earlier()}:{},limitations})}`;
   const fits=()=>{const text=query();return Buffer.byteLength(text)<=limits.bytes&&Array.from(text).length<=limits.characters;};
   if(fits())return query();
   if(facts?.length) {
@@ -75,7 +78,7 @@ export class ContextualLearningRepository {
   private async prepare(source:SourceReference,workspace:string,audience:string,binding:GuardBinding) {
     await this.provenance.current(workspace,audience,binding);
     const collect:NonNullable<LearningContextOptions['collect']>={dropped:[],versions:[],refused:[],bare_reaction:false,empty_pin:false,inputs:new Map()};
-    const context=await this.contexts.prepare(source,binding,{collect});
+    const context=await this.contexts.prepare(source,binding,{collect,earlier:true});
     const owner=ownerChat(this.contexts.access.policy());
     if(audience!==(context.space===owner?'owner':context.space))throw new HttpError(403,'learning_workspace_scope_mismatch');
     // Waiting cards and saved claims change as learning and the owner work through them; like rules, they never make a

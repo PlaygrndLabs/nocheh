@@ -1,5 +1,6 @@
 """Pinned Honcho context binding; the production gateway is the only inference egress."""
 import contextvars
+import json
 import functools
 import re
 
@@ -113,3 +114,76 @@ def install_transport(httpx,background=False):
             if background: request.headers['X-Nocheh-Priority']='background'
         return await original(self,request)
     httpx.AsyncClient._send_single_request=send
+
+# Learning reads a message with the few messages before it in the same chat (ADR-0369). Honcho adds at most the one
+# message before a batch, and only when someone else wrote it, so a short reply ("it was fine, it only showed broken")
+# was read alone and could be read the wrong way round. The earlier messages are read fresh from Honcho's own store,
+# never copied into a record, so a hidden message (gone from that store) never shows up. They sit in their own block,
+# marked as context only: the prompt's rules still learn only from the batch's own messages.
+EARLIER_LIMIT,EARLIER_MINUTES,EARLIER_CHARACTERS=6,60,300
+EARLIER=contextvars.ContextVar('nocheh_honcho_earlier',default=())
+EARLIER_SQL=("SELECT peer_name,content,created_at FROM messages WHERE tenant_id=:tenant AND workspace_name=:workspace AND session_name=:session "
+             "AND id<:first AND deleted_at IS NULL AND created_at>=:since ORDER BY id DESC LIMIT :limit")
+EARLIER_HEADING=('Earlier messages in this chat, oldest first, for understanding the messages below only. '
+                 'They were learned already: never write an observation from them on their own.')
+MESSAGES_MARK='Messages to analyze:\n<messages>'
+MESSAGE_KINDS=('message','edited_message','channel_post','edited_channel_post')
+
+def _cut(text):
+    flat=' '.join(str(text).split());chars=list(flat)
+    return flat if len(chars)<=EARLIER_CHARACTERS else ''.join(chars[:EARLIER_CHARACTERS-1]).rstrip()+'…'
+
+def earlier_words(content):
+    # The words of one Nocheh record: the sender's name and each part's text, caption or transcript. A record that
+    # isn't Nocheh's JSON is read as plain text.
+    try: record=json.loads(content)
+    except (TypeError,ValueError): return None,(str(content).strip() or None)
+    if not isinstance(record,dict): return None,None
+    words=[]
+    for item in record.get('observations') or []:
+        value=item.get('value') if isinstance(item,dict) else None
+        payload=value.get('payload') if isinstance(value,dict) else None
+        message=next((payload[kind] for kind in MESSAGE_KINDS if isinstance(payload,dict) and isinstance(payload.get(kind),dict)),None)
+        for field in ('text','caption'):
+            if message and isinstance(message.get(field),str) and message[field].strip(): words.append(message[field])
+        if not message and isinstance(value,dict) and isinstance(value.get('text'),str) and value['text'].strip(): words.append(value['text'])
+        for derivative in (item.get('derivatives') or []) if isinstance(item,dict) else []:
+            text=(derivative.get('value') or {}).get('text') if isinstance(derivative,dict) and isinstance(derivative.get('value'),dict) else None
+            if isinstance(text,str) and text.strip(): words.append(text)
+    name=record.get('sender_name') if isinstance(record.get('sender_name'),str) else None
+    return name,(' '.join(words).strip() or None)
+
+def earlier_lines(rows):
+    # Oldest first; a message with no words is left out.
+    lines=[]
+    for row in reversed(list(rows)):
+        name,words=earlier_words(row.content)
+        if not words: continue
+        who=f' name="{_cut(name)}"' if name else ''
+        at=row.created_at.strftime('%Y-%m-%d %H:%M:%S')
+        lines.append(f'<earlier peer="{row.peer_name}"{who} time="{at}">{_cut(words).replace("<","&lt;")}</earlier>')
+    return tuple(lines)
+
+def with_earlier(prompt,lines):
+    if not lines or MESSAGES_MARK not in prompt: return prompt
+    block='\n'.join(('<earlier_messages>',EARLIER_HEADING,*lines,'</earlier_messages>',''))
+    return prompt.replace(MESSAGES_MARK,block+MESSAGES_MARK,1)
+
+def bind_earlier(consumer,deriver,tracked_db,text,timedelta):
+    batch,prompt=consumer.process_representation_tasks_batch,deriver.minimal_deriver_prompt
+    @functools.wraps(batch)
+    async def run(messages,*args,**kwargs):
+        lines=()
+        if messages:
+            first=min(messages,key=lambda message:message.id)
+            async with tracked_db('nocheh.earlier_messages',read_only=True) as db:
+                rows=(await db.execute(text(EARLIER_SQL),{'tenant':first.tenant_id,'workspace':first.workspace_name,'session':first.session_name,'first':first.id,
+                    'since':first.created_at-timedelta(minutes=EARLIER_MINUTES),'limit':EARLIER_LIMIT})).all()
+            lines=earlier_lines(rows)
+        token=EARLIER.set(lines)
+        try: return await batch(messages,*args,**kwargs)
+        finally: EARLIER.reset(token)
+    @functools.wraps(prompt)
+    def build(*args,**kwargs): return with_earlier(prompt(*args,**kwargs),EARLIER.get())
+    consumer.process_representation_tasks_batch=run
+    deriver.minimal_deriver_prompt=build

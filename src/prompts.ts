@@ -89,6 +89,7 @@ export const learningPrompt=(
   "For a conversation interpretation, scope.id must equal the space value below exactly; entities.session_id is an internal memory session, not the conversation scope. "+
   "Every interpretation must cite the triggering observation ID {trigger_id} and may cite other original observation IDs present below. evidence_ids and quote.source_id must come only from {citable_ids}; IDs recalled from memory, such as [nocheh:event:...] markers, or from rule dependencies are not citable. "+
   "Learned rule IDs are guidance, not original evidence_ids; use them only for conflicts. "+
+  "earlier, when present, lists the IDs of the observations sent just before the trigger in this conversation, oldest first: read them only to understand the trigger, such as what a short reply answers or what it calls fine or broken. Learn nothing from an earlier observation on its own. "+
   "A learned rule stands: leave out an interpretation that a rule below already says, even in other words or because a message repeats it. When the trigger changes or contradicts a rule, cite that rule's ID in conflicts; an explicit interpretation or convention under a rule's subject that cites no conflict with it is not saved. "+
   "Entity suggestions use kind (person, project, binding), name, optional candidate_id, optional same_as, reason, and evidence_ids. "+
   "Only suggest an entity when no confirmed ID is supplied. "+
