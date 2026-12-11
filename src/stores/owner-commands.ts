@@ -12,13 +12,14 @@ import {keepNotes,type NotesKept} from './notes-epochs.js';
  * A command that changes no policy, memory or guard state passes `epoch: false` (a member command, step 3): it keeps
  * the admin check, the receipt, idempotency by operation id and request hash, and the conflict error, but moves no guard
  * epoch and requests no Honcho or memory review refresh; its receipt keeps the current epoch and never holds memory.
+ * `epoch` may instead be a check of the change's result, for a command that can find nothing to change (ADR-0367).
  * A command whose epoch takes nothing away from a chat passes `notes` to let chats keep their Hermes notes across it:
  * every chat (`all`), or only the owner's private chat (`owner`) when it can take something away from a group. Without it
  * every chat's notes start fresh (ADR-0292). */
 export class OwnerCommands {
   constructor(readonly control:pg.Pool){}
   async run<T>(principal:Reader,operationId:string,request:unknown,change:(client:pg.PoolClient)=>Promise<T>,
-    options:{holdsMemory?:boolean;epoch?:boolean;notes?:NotesKept}={}):Promise<T> {
+    options:{holdsMemory?:boolean;epoch?:boolean|((result:T)=>boolean);notes?:NotesKept}={}):Promise<T> {
     admin(principal);string(operationId,200);if(!operationId.trim())throw new HttpError(400,'operation_id_required');
     const hash=digest(canonical(request)),client=await this.control.connect();
     try {
@@ -34,7 +35,7 @@ export class OwnerCommands {
         if(principal.guard_epoch!==Number(guard.epoch)||principal.generation!==guard.generation)throw new HttpError(409,'guard_context_changed');
         if(await foregroundReplyActive(client,{generation:guard.generation,epoch:Number(guard.epoch),mode:guard.mode}))throw new HttpError(409,'foreground_reply_active');
       }
-      const result=await change(client),moves=options.epoch!==false;
+      const result=await change(client),moves=typeof options.epoch==='function'?options.epoch(result):options.epoch!==false;
       const epoch=moves?Number((await client.query('UPDATE guard_state SET epoch=epoch+1 WHERE singleton RETURNING epoch')).rows[0].epoch):Number(guard.epoch);
       if(moves){
         await requestWorkflow(client,'honcho','refresh',epoch);await requestWorkflow(client,'memory_review','refresh',epoch);
