@@ -1047,24 +1047,29 @@ test('an album sent as a reply is reviewed once for its messages, not once per p
     await services.reviews.controlJob({admin:true,scope:null},held!,{action:'pause',expected_revision:1});
     assert.equal((await services.reviews.queue(other)).ids.length,1);
 
-    // Copies queued before this (no events recorded to match on) never start once one of them ran: the first to run is
-    // reviewed, the others close as superseded without a model run.
-    const copiesAsked=await makeSource(20,'Synthetic album question');
-    const copies=[];for(let index=21;index<=23;index++)copies.push(await makeSource(index,'Synthetic album photo '+index,20));
-    const queued:string[]=[];
+    // Copies queued before this (no events recorded to match on) never start once every fragment of one of them started:
+    // the first is reviewed whole, the others close as superseded without a model run. Each is long enough for fragments.
+    const long=(mark:string)=>mark+' '+'synthetic venue detail '.repeat(200);
+    const copiesAsked=await makeSource(20,long('Synthetic album question'));
+    const copies=[];for(let index=21;index<=23;index++)copies.push(await makeSource(index,long('Synthetic album photo '+index),20));
+    const queued:string[][]=[];
     for(const copy of copies) {
-      const ids=(await services.reviews.queue(copy)).ids;assert.equal(ids.length,1);queued.push(ids[0]!);
-      await stores.control.query('UPDATE native_review_jobs SET provenance=NULL WHERE id=$1',[ids[0]]);
+      const ids=(await services.reviews.queue(copy)).ids;assert.ok(ids.length>=2,'each copy is reviewed in fragments');queued.push(ids);
+      await stores.control.query('UPDATE native_review_jobs SET provenance=NULL WHERE id=ANY($1::text[])',[ids]);
     }
     // Restore what queue records for each (every message of the window), as reviews queued before this change carry.
     const window=[copiesAsked,...copies].map(source=>({id:source.id,class:'owner_typed'}));
-    await stores.control.query("UPDATE native_review_jobs SET provenance=jsonb_build_object('events',$2::jsonb) WHERE id=ANY($1::text[])",[queued,JSON.stringify(window)]);
-    const before=starts;
-    assert.equal((await operations.memory_review!('native:'+queued[0],authority)).state,'completed');assert.equal(starts,before+1);
-    for(const id of queued.slice(1)) {
+    await stores.control.query("UPDATE native_review_jobs SET provenance=jsonb_build_object('events',$2::jsonb) WHERE id=ANY($1::text[])",[queued.flat(),JSON.stringify(window)]);
+    const [whole,...others]=queued,before=starts;
+    // One fragment read only its own slice: the other copies still wait, so the rest of the window is read.
+    assert.equal((await operations.memory_review!('native:'+whole![0],authority)).state,'completed');assert.equal(starts,before+1);
+    for(const id of others.flat())assert.equal(await services.reviews.withdrawCovered(id),false,'a review read in part covers nothing');
+    for(const id of whole!.slice(1))assert.equal((await operations.memory_review!('native:'+id,authority)).state,'completed');
+    assert.equal(starts,before+whole!.length);
+    for(const id of others.flat()) {
       assert.deepEqual(await operations.memory_review!('native:'+id,authority).then(result=>[result.state,result.waiting_reason]),['skipped','superseded']);
       await assert.rejects(services.reviews.inspect(id),{code:'native_review_missing'});
     }
-    assert.equal(starts,before+1,'copies of a review that ran cost no model run');
+    assert.equal(starts,before+whole!.length,'copies of a review that ran whole cost no model run');
   } finally {await stores.close();await rm(root,{recursive:true,force:true});}
 });

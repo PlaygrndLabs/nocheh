@@ -415,14 +415,17 @@ export class NativeReviewRepository {
   }
   /**
    * Whether another source's review in this generation already holds every message and file text this source's review
-   * would read, each unchanged (ADR-0373). A review that started, finished or may have run counts; one still waiting
-   * counts too when it waits under the current binding, unless `started` asks for started ones only. Paused and failed
-   * reviews never count: they may not read anything.
+   * would read, each unchanged (ADR-0373). A long review runs as fragments, each reading only its own slice, so a source's
+   * review counts only when every one of its fragments started, finished or may have run, or, unless `started` asks for
+   * started ones only, waits under the current binding. A source with a paused or failed fragment never counts: that
+   * slice may never be read.
    */
   private async covered(source:SourceReference,binding:GuardBinding,dependencies:readonly {source_id:string;value_hash:string}[],started:boolean):Promise<boolean> {
-    const rows=(await this.control.query(`SELECT DISTINCT input_reference->>'id' AS input FROM native_review_jobs
-      WHERE binding->>'generation'=$2 AND source_reference->>'id'<>$1 AND NOT paused AND provenance->'events' @> $3::jsonb
-      AND (state IN ('running','done','ambiguous') OR NOT $5 AND state='pending' AND binding=$4::jsonb)`,
+    const rows=(await this.control.query(`WITH candidates AS (SELECT DISTINCT source_reference->>'id' AS id FROM native_review_jobs
+        WHERE binding->>'generation'=$2 AND source_reference->>'id'<>$1 AND provenance->'events' @> $3::jsonb)
+      SELECT unnest(array_agg(DISTINCT j.input_reference->>'id')) AS input FROM native_review_jobs j JOIN candidates c ON c.id=j.source_reference->>'id'
+      WHERE j.binding->>'generation'=$2 GROUP BY c.id
+      HAVING bool_and(NOT j.paused AND (j.state IN ('running','done','ambiguous') OR NOT $5 AND j.state='pending' AND j.binding=$4::jsonb))`,
       [source.id,binding.generation,JSON.stringify([{id:source.id}]),JSON.stringify(binding),started])).rows;
     if(!rows.length||!dependencies.length)return false;
     const key=(dependency:{source_id:unknown;value_hash:unknown})=>String(dependency.source_id)+'\n'+String(dependency.value_hash);
@@ -433,8 +436,8 @@ export class NativeReviewRepository {
       return dependencies.every(dependency=>held.has(key(dependency)));
     });
   }
-  /** Withdraws a waiting review whose messages a review of another source that already started holds unchanged
-   *  (ADR-0373), so copies queued before that one ran cost no model run. True when it was withdrawn. */
+  /** Withdraws a waiting review whose messages another source's review holds unchanged, once every fragment of that
+   *  review started (ADR-0373), so copies queued before it ran cost no model run. True when it was withdrawn. */
   async withdrawCovered(id:string):Promise<boolean> {
     const job=await this.inspect(id);if(job.state!=='pending'||job.paused)return false;
     const input=(await this.derived.pool.query('SELECT content FROM derived_artifacts WHERE id=$1',[job.input_reference.id])).rows[0];

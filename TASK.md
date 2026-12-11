@@ -121,9 +121,10 @@ Checks and follow-ups:
 - "Do what I ask" asks first after outside content ([ADR-0293](docs/adr/0293-do-what-i-ask-runs-commands-only-from-the-owners-typed-words.md)):
   one live check on the owner's install with the setting on: a typed command runs, and the same command after a
   forward in that day's conversation shows its card with the reason line.
-- One notes review per window ([ADR-0373](docs/adr/0373-a-window-of-messages-gets-one-notes-review.md)): once live on
+- One notes review per window ([ADR-0373](docs/adr/0373-a-window-of-messages-gets-one-notes-review.md),
+  [ADR-0375](docs/adr/0375-a-review-covers-others-only-once-every-fragment-ran.md)): once live on
   the company install, read only: the next album or burst of replies queues one set of reviews, and copies queued
-  before the update close as superseded without a model run once one of them has run.
+  before the update close as superseded without a model run once one of them has run whole.
 - Memory pause after an owner change ([ADR-0342](docs/adr/0342-a-correction-sweep-queues-only-projections-that-can-be-written.md)):
   measure the pause again on the owner's install after a few hides. Still slowing it: the memory review's full re-check
   during the pause, and a long chat's old copy waiting behind its new copy before Honcho removes it.
