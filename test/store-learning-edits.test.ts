@@ -72,6 +72,14 @@ test('an edited message replaces its own earlier facts instead of adding another
     const other=await say(1,'Standups are at nine.');
     response={interpretations:[guess(other,'meaning','Standup time','Standups are at nine.')]};
     await learning.run((await learning.request(other,workspace,space))!,detect,authority);
+    // An edit that changes nothing but its edit time is no revision for memory: nothing to forget or learn again (ADR-0365).
+    const retirements=access.retirements!;
+    const unchanged=await say(1,'Standups are at nine.',1700000050);
+    assert.deepEqual(await retirements.revisions(unchanged.id),[other.id],'an edit with nothing changed is left out');
+    const moved=await say(1,'Standups are at ten.',1700000060);
+    assert.deepEqual(await retirements.revisions(moved.id),[other.id,moved.id],'a real edit after it still counts');
+    response={interpretations:[guess(moved,'meaning','Standup time','Standups are at ten.')]};
+    await learning.run((await learning.request(moved,workspace,space))!,detect,authority);
     const original=await say(2,'Please post every review in the review thread. Is it only the dashboard?');
     response={interpretations:[fact(original,'Review posts','Reviews go in the review thread.'),
       guess(original,'state','Scope check','Asked whether the work is only the dashboard.'),guess(original,'meaning','Release day','Releases ship on Fridays.')]};
@@ -81,7 +89,7 @@ test('an edited message replaces its own earlier facts instead of adding another
     response={interpretations:[guess(later,'meaning','Release day','Releases ship on Thursdays.')]};
     await learning.run((await learning.request(later,workspace,space))!,detect,authority);
     assert.deepEqual(await active(),[['Release day','Releases ship on Thursdays.'],['Review posts','Reviews go in the review thread.'],
-      ['Scope check','Asked whether the work is only the dashboard.'],['Standup time','Standups are at nine.']]);
+      ['Scope check','Asked whether the work is only the dashboard.'],['Standup time','Standups are at ten.']]);
 
     // The same text edited, learned under another kind and subject (as seen on a running install), and a reworded rule:
     // the earlier text's Facts go, the new ones stand, and what other messages hold stays.
@@ -90,7 +98,7 @@ test('an edited message replaces its own earlier facts instead of adding another
     response={interpretations:[fact(edited,'Where reviews go','Reviews go in the main chat.'),
       guess(edited,'meaning','Their question about the dashboard','Asked whether the work is limited to the dashboard.')]};
     await learning.run((await learning.request(edited,workspace,space))!,detect,authority);
-    assert.deepEqual(await active(),[['Release day','Releases ship on Thursdays.'],['Standup time','Standups are at nine.'],
+    assert.deepEqual(await active(),[['Release day','Releases ship on Thursdays.'],['Standup time','Standups are at ten.'],
       ['Their question about the dashboard','Asked whether the work is limited to the dashboard.'],['Where reviews go','Reviews go in the main chat.']],
       'an edit leaves no Fact of its earlier text beside the new one');
     assert.equal((await guards.state()).epoch,before.epoch+1,'the new and retired Facts land in one quiet learning epoch');
@@ -100,7 +108,7 @@ test('an edited message replaces its own earlier facts instead of adding another
     response={interpretations:[fact(again,'where reviews go','Reviews go in the main chat with a link.'),
       guess(again,'meaning','Their question about the dashboard','Asked whether the work is limited to the dashboard.')]};
     await learning.run((await learning.request(again,workspace,space))!,detect,authority);
-    assert.deepEqual(await active(),[['Release day','Releases ship on Thursdays.'],['Standup time','Standups are at nine.'],
+    assert.deepEqual(await active(),[['Release day','Releases ship on Thursdays.'],['Standup time','Standups are at ten.'],
       ['Their question about the dashboard','Asked whether the work is limited to the dashboard.'],['where reviews go','Reviews go in the main chat with a link.']]);
 
     // An owner's correction is the owner's: an edit never retires it. An edit that no longer says anything takes the rest away.
@@ -110,7 +118,7 @@ test('an edited message replaces its own earlier facts instead of adding another
     const plain=await say(2,'Thanks all.',1700000300);
     response={interpretations:[]};
     await learning.run((await learning.request(plain,workspace,space))!,detect,authority);
-    assert.deepEqual(await active(),[['Release day','Releases ship on Thursdays.'],['Standup time','Standups are at nine.'],
+    assert.deepEqual(await active(),[['Release day','Releases ship on Thursdays.'],['Standup time','Standups are at ten.'],
       ['Their question about the dashboard','Asked whether the work covers only the dashboard.']]);
   } finally {
     await stores.control.query('UPDATE memory_engine_connection SET attached=false,verified=false');await stores.close();

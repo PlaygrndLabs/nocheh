@@ -56,7 +56,7 @@ test('an @username names a Telegram username, never an email address, and a pers
   (entities as any).knownAccount=async()=>false;(entities as any).peopleNames=async()=>[];
   (entities as any).suggest=async(_kind:string,name:string)=>({name});
   (entities as any).publishClaim=async(input:{subject_id:string})=>{claims.push(input.subject_id);return input;};
-  (entities as any).sameClaim=async()=>null;
+  (entities as any).sameClaim=async()=>null;(entities as any).claimTarget=async()=>undefined;
   const context:any={source,evidence:[{reference:source,text:'@robin_k please send the deck',space:'synthetic'}],
     entities:{speaker:null,project:null,mentioned_projects:[],mentioned_people:[],owner:null,participants:[],usernames:[{username:'robin_k',id:robin,name:'Robin'}]}};
   const result=await entities.publishDiscoveries(context,{entity_suggestions:[{kind:'person',name:'Robin',reason:'synthetic',evidence_ids:[source.id]}],
