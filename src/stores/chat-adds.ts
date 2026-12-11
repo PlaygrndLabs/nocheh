@@ -294,7 +294,7 @@ export class ChatAdds {
    * and loses its buttons. Returns the answer to the press.
    * Each press is its own owner command, named by `press`, the press's own archived event: the same press tried again
    * gets its receipt, and a later press runs again on the group as it is now, since a card can keep its buttons (a send
-   * whose answer was lost, or an edit that failed).
+   * whose answer was lost, or an edit that failed). A press that leaves the group where it already is changes nothing.
    */
   async press(choice:ChatAddChoice,event:string,press:string):Promise<string> {
     const {lines,words}=await this.lines();
@@ -312,11 +312,14 @@ export class ChatAdds {
         if(project===undefined)return lines.changed;
         await currentChats();
         await this.commands.run(asOwner,operation,{kind:'chat_card',event_id:row.event_id,choice,chat_id:row.chat_id,project_id:project},async db=>{
-          const own=(await db.query('SELECT revision FROM project_assignments WHERE space_id=$1',[row.chat_id])).rows[0];
+          const own=(await db.query('SELECT revision,project_id,mode FROM project_assignments WHERE space_id=$1 FOR UPDATE',[row.chat_id])).rows[0];
+          // A press that leaves the group where it already is (an old card, or the second tap of a double tap) changes
+          // nothing, so it moves no epoch and starts no memory sweep (ADR-0367).
+          if(project?own?.mode==='assigned'&&own.project_id===project:own?.mode==='none')return {chat_id:row.chat_id,project_id:project,changed:false};
           await writeAssignment(db,{space_id:row.chat_id,project_id:project,mode:project?'assigned':'none',expected_revision:Number(own?.revision??0)});
           await archiveEmpty(db,row.project_id!);
-          return {chat_id:row.chat_id,project_id:project};
-        },{notes:'owner'});
+          return {chat_id:row.chat_id,project_id:project,changed:true};
+        },{notes:'owner',epoch:result=>result.changed});
         const name=project?labelName((await this.control.query('SELECT name FROM projects WHERE id=$1',[project])).rows[0]?.name):null;
         reply=project?fillLine(lines.moved,{group,project:name===null?lines.unnamed_project:quotedName(name)}):fillLine(lines.unassigned,{group});
       }

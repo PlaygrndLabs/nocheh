@@ -675,13 +675,14 @@ export class EntityRepository {
     // Bindings moving back can stop a group seeing the person it saw through them: only the owner's chat keeps its notes.
     },{notes:'owner'});
   }
-  async publishClaim(input:EntityClaimInput,binding:unknown,operation:string,author:'honcho'|'owner'='honcho') {
+  /** `target` names the claim to write when it is not the subject's one claim under this predicate (ADR-0366). */
+  async publishClaim(input:EntityClaimInput,binding:unknown,operation:string,author:'honcho'|'owner'='honcho',target?:string) {
     const subject=await this.row(input.subject_id);if(subject.state!=='active')throw new HttpError(409,'entity_not_active');
     if(input.object_entity_id)await this.row(input.object_entity_id);if(input.speaker_entity_id)await this.row(input.speaker_entity_id);
     if(!input.evidence.length||input.evidence.length>30)throw new HttpError(422,'entity_claim_evidence_required');
     const predicate=string(input.predicate,100),content=string(input.content,8000).trim();if(!predicate||!content)throw new HttpError(422,'invalid_entity_claim');
     if(!!input.object_entity_id!==!!input.relationship_kind)throw new HttpError(422,'invalid_entity_relationship');
-    const claim=digest(canonical([protocol,subject.id,predicate,input.object_entity_id??null])),db=await this.stores.derived.connect();
+    const claim=target??digest(canonical([protocol,subject.id,predicate,input.object_entity_id??null])),db=await this.stores.derived.connect();
     try {await db.query('BEGIN');const current=(await db.query('SELECT active_revision FROM entity_claims WHERE id=$1 FOR UPDATE',[claim])).rows[0];
       if(current) {
         const prior=(await db.query('SELECT * FROM entity_claim_versions WHERE claim_id=$1 AND revision=$2',[claim,current.active_revision])).rows[0];
@@ -820,14 +821,17 @@ export class EntityRepository {
       // A claim saying word for word what a saved one says under another predicate is not saved again (ADR-0358).
       const same=await this.sameClaim(claim,context.space);
       if(same){published.push(same);continue;}
+      // A claim this learning was never shown is never written over: it may rest on a chat this one cannot read, or say
+      // something else. The new one is kept beside it, under its own words (ADR-0366).
+      const slot=await this.claimTarget(claim,context);
       // A direct claim stands only on the speaker's own typed words; anything else is kept as reported or inferred.
       if(claim.attribution==='direct') {
         spoken??=this.spoken(context);
         const attribution=(await spoken)(claim.evidence),{speaker_entity_id:_speaker,...rest}=claim;
         if(attribution==='reported')Object.assign(claim,{attribution,speaker_entity_id:context.entities.speaker!.id});
-        else if(attribution==='inferred'){published.push(await this.publishClaim({...rest,attribution},context.binding,operation+':claim:'+published.length));continue;}
+        else if(attribution==='inferred'){published.push(await this.publishClaim({...rest,attribution},context.binding,operation+':claim:'+published.length,'honcho',slot));continue;}
       }
-      published.push(await this.publishClaim(claim,context.binding,operation+':claim:'+published.length));
+      published.push(await this.publishClaim(claim,context.binding,operation+':claim:'+published.length,'honcho',slot));
     }
     return {published,suggestions,rejected};
   }
@@ -917,6 +921,20 @@ export class EntityRepository {
         ...row.object_entity_id?{object_entity_id:row.object_entity_id}:{}});
     }
     return claims;
+  }
+  /** Which claim a model claim writes (ADR-0366): the saved one under its subject, predicate and object that its learning
+   *  question listed, revised in place; else, when such claims are saved but none was listed, a claim of its own keyed by
+   *  its words, beside them; else, undefined, the subject's one claim under this predicate, as before. */
+  private async claimTarget(claim:EntityClaimInput,context:PreparedLearningContext):Promise<string|undefined> {
+    const saved=(await this.stores.derived.query(`SELECT e.id,v.content FROM entity_claims e JOIN entity_claim_versions v ON v.claim_id=e.id AND v.revision=e.active_revision
+      WHERE e.subject_entity_id=$1 AND e.predicate=$2 AND e.object_entity_id IS NOT DISTINCT FROM $3 AND NOT v.retired ORDER BY e.id LIMIT 50`,
+      [claim.subject_id,claim.predicate,claim.object_entity_id??null])).rows;
+    if(!saved.length)return undefined;
+    const listed=(context.entities.claims??[]).filter(item=>item.subject_id===claim.subject_id&&item.predicate===claim.predicate&&
+      (item.object_entity_id??null)===(claim.object_entity_id??null)).map(item=>item.content);
+    const shown=saved.find(row=>listed.includes(row.content));
+    if(shown)return shown.id as string;
+    return digest(canonical([protocol,claim.subject_id,claim.predicate,claim.object_entity_id??null,conventionWords(claim.content)]));
   }
   /** A saved claim under another predicate that says word for word what `claim` says about the same subject and object,
    *  readable in `space` (ADR-0358). */

@@ -377,11 +377,24 @@ test('the owner\'s add gets its own project and a card, in one owner command; th
     epoch=await h.epoch();
     assert.equal(await h.press(chatAddData('0',freshAdd)),moved);
     assert.equal(await h.epoch(),epoch+1);assert.equal(await assigned(),p4);
+    // Pressed again on the old card, Shop 4 leaves the group where it is: the same answer, and no change, epoch move or
+    // memory sweep (ADR-0367).
+    const revision=async()=>Number((await stores.control.query('SELECT revision FROM project_assignments WHERE space_id=$1',[freshId])).rows[0].revision);
+    epoch=await h.epoch();const kept=await revision();
+    assert.equal(await h.press(chatAddData('0',freshAdd)),moved);
+    assert.equal(await h.epoch(),epoch);assert.equal(await revision(),kept);assert.equal(await assigned(),p4);
+    // A double tap on another project is one move: the second tap finds the group already there.
+    const taps=await Promise.all([h.press(chatAddData('2',freshAdd)),h.press(chatAddData('2',freshAdd))]);
+    assert.deepEqual(taps,Array(2).fill(`${shown(freshId,h.title(fresh))} is now in ${quoted('Shop 2')}.`));
+    assert.equal(await h.epoch(),epoch+1);assert.equal(await revision(),kept+1);assert.equal(await assigned(),p2);
 
     // No project, in the old-shaped family.
     assert.equal(await h.press(chatAddData('x',legacyAdd)),`${shown(legacy,h.title(legacy))} is in no project now.`);
     assert.deepEqual((await stores.control.query('SELECT project_id,mode FROM project_assignments WHERE space_id=$1',[legacy])).rows[0],{project_id:null,mode:'none'});
     assert.equal((await stores.control.query('SELECT state FROM projects WHERE id=$1',[auto(legacyAdd)])).rows[0].state,'archived');
+    // No project pressed again while in none changes nothing.
+    epoch=await h.epoch();
+    assert.equal(await h.press(chatAddData('x',legacyAdd)),`${shown(legacy,h.title(legacy))} is in no project now.`);assert.equal(await h.epoch(),epoch);
 
     // A card's own project another group joined meanwhile stays when the group moves on; then Turn off.
     await stores.control.query(`INSERT INTO project_assignments(space_id,project_id,mode,revision) VALUES($1,$2,'assigned',1)

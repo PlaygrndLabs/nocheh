@@ -12,6 +12,10 @@ import {ARCHIVED,RECORDINGS} from './reprocessing.js';
 import {EntityRepository,type EntityContext,type KnownPeople,type SavedClaims,type WaitingCards} from './entities.js';
 import {cutHeld,embeddedMessages,heldBy,heldKey,heldWithin,type Held} from '../source-facts.js';
 
+/** Facts learning already saved here that are not rules (guesses), read when a learning question is asked, so it leaves
+ *  out what one already says (ADR-0366); only present when there are any. */
+export interface SavedFact {kind:string;subject:string;text:string}
+export interface SavedFacts {facts?:SavedFact[]}
 export type LearningRuleInput={kind:'source';dependency:PreparedDependency}|{kind:'owner'|'owner_guard';id:string;revision:number;text:string};
 export interface PreparedLearningContext {
   source:SourceReference;source_object:string;space:string;binding:GuardBinding;
@@ -19,7 +23,7 @@ export interface PreparedLearningContext {
   observations:{source:SourceReference;value:unknown;derivatives:{kind:string;id:string;value:unknown}[]}[];
   // Older persisted contexts predate rule_inputs; fresh preparation always supplies it.
   rules:ReturnType<typeof applicableInterpretations>;rule_ids:string[];rule_inputs?:LearningRuleInput[];projects:{id:string;name:string}[];
-  entities:EntityContext&KnownPeople&WaitingCards&SavedClaims;
+  entities:EntityContext&KnownPeople&WaitingCards&SavedClaims&SavedFacts;
   /** A topic's assignment names the group whose project it always follows (`follows_group`); only that group moves (ADR-0247). */
   organization_context?:{assignment:{space_id:string;project_id:string|null;revision:number;inherited:boolean;follows_group?:string};projects:{id:string;name:string;revision:number}[]};
   limitations:string[];
@@ -90,6 +94,45 @@ export class LearningContextRepository {
       if(version.author==='owner'||!await this.restsOn(version,context.source_object))return id;
     } catch(error){if(!(error instanceof HttpError&&['learned_memory_not_found','memory_refresh_required'].includes(error.code)))throw error;}
     return null;
+  }
+
+  /** The Facts an earlier text of this edited message gave (ADR-0363): active automatic Facts of every kind whose current
+   *  wording came from learning an earlier revision of the message, neither written by the owner nor imported. A Fact
+   *  that learning of another message has revised since rests on that message and stays. An edit replaces the others,
+   *  as it replaces the message's earlier text in Honcho (ADR-0357). */
+  async editedAway(source:SourceReference):Promise<{id:string;revision:number;value:Interpretation}[]> {
+    const revisions=await this.access.retirements?.revisions(source.id)??[],at=revisions.indexOf(source.id);
+    if(at<1)return [];
+    const jobs=(await this.access.stores.control.query("SELECT id FROM interpretation_jobs WHERE source_reference->>'id'=ANY($1::text[])",
+      [revisions.slice(0,at)])).rows.map(row=>row.id as string);
+    if(!jobs.length)return [];
+    const rows=(await this.access.stores.derived.query(`SELECT e.id,e.active_revision,d.content,d.provenance
+      FROM learned_entries e JOIN learned_versions v ON v.entry_id=e.id AND v.revision=e.active_revision JOIN derived_artifacts d ON d.id=v.derived_id
+      WHERE NOT v.retired AND v.author<>'owner' AND NOT e.imported AND split_part(v.operation_id,':',1)=ANY($1::text[]) ORDER BY e.id LIMIT 30`,[jobs])).rows;
+    return rows.map(row=>{
+      const {quote:_,...learning}=row.provenance.learning;
+      return {id:row.id as string,revision:Number(row.active_revision),value:{...learning,text:(row.content as Buffer).toString(),conflicts:[],evidence:[source]}};
+    });
+  }
+
+  /** The newest active Facts of this chat and its project that are not rules, as this chat reads them, at most `limit`
+   *  (ADR-0366): automatic guesses (not explicit, not conventions), which are never given as rules. Facts resting on
+   *  this very message are listed too, so a message learned again, alone or in another batch, revises them. */
+  async savedFacts(context:Pick<PreparedLearningContext,'space'|'organization_context'|'rule_ids'>,binding:GuardBinding,limit=30):Promise<SavedFact[]> {
+    const project=context.organization_context?.assignment?.project_id??null,principal=this.access.principal(context.space);
+    const rows=(await this.access.stores.derived.query(`SELECT e.id FROM learned_entries e JOIN learned_versions v ON v.entry_id=e.id AND v.revision=e.active_revision
+      JOIN derived_artifacts d ON d.id=v.derived_id WHERE NOT v.retired AND v.author='honcho' AND e.kind<>'convention' AND NOT e.imported
+      AND coalesce(d.provenance->'learning'->>'uncertainty','')<>'explicit' AND NOT (e.id=ANY($3::text[]))
+      AND ((e.scope_kind='conversation' AND e.scope_id=$1) OR (e.scope_kind='project' AND e.scope_id=$2))
+      ORDER BY v.created_at DESC,e.id LIMIT 60`,[context.space,project,context.rule_ids])).rows,facts:SavedFact[]=[];
+    for(const row of rows) {
+      if(facts.length>=limit)break;
+      try {
+        const version=await this.learned.read(principal,row.id,binding,async reference=>await this.access.canLearn(reference,binding)&&await this.access.canRead(principal,reference,binding));
+        facts.push({kind:version.kind,subject:version.subject,text:version.text});
+      } catch(error){if(!(error instanceof HttpError&&['learned_memory_not_found','memory_refresh_required'].includes(error.code)))throw error;}
+    }
+    return facts;
   }
 
   async prepare(source:SourceReference,binding:GuardBinding,options:LearningContextOptions={}):Promise<PreparedLearningContext> {

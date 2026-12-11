@@ -100,6 +100,13 @@ export class LearnedMemoryRepository {
     return this.publish(id,value,expected,operationId,author,false,dependencies,binding,producerVersion,hash,detect,nativeProvenance);
   }
 
+  /** An automatic retirement, resting on what retired it: an edit of the message the Fact came from (ADR-0363). */
+  async stageRetirement(id:string,value:Interpretation,expected:number,operationId:string,dependencies:PreparedDependency[],binding:GuardBinding,
+    producerVersion:string,detect:(text:string)=>Promise<unknown>) {
+    const hash=digest(canonical({id,value,expected,operationId,dependencies,producerVersion,retired:true}));
+    return this.publish(id,value,expected,operationId,'participant',true,dependencies,binding,producerVersion,hash,detect);
+  }
+
   async matchesActiveAutomatic(id:string,value:Interpretation,dependencies:PreparedDependency[],operationId:string):Promise<boolean> {
     const row=(await this.stores.derived.query(`SELECT v.author,v.retired,v.dependencies,d.content,d.provenance
       FROM learned_entries e JOIN learned_versions v ON v.entry_id=e.id AND v.revision=e.active_revision
@@ -118,6 +125,16 @@ export class LearnedMemoryRepository {
     return (await this.stores.derived.query(`SELECT e.id FROM learned_entries e JOIN learned_versions v ON v.entry_id=e.id AND v.revision=e.active_revision
       WHERE e.scope_kind=$1 AND e.scope_id=$2 AND e.kind=ANY($3::text[]) AND lower(e.subject)=lower($4) AND e.id<>$5 AND NOT v.retired
       ORDER BY v.author='owner' DESC,e.created_at,e.id LIMIT 20`,[value.scope.kind,value.scope.id,kinds,value.subject,id])).rows.map(row=>row.id as string);
+  }
+
+  /** An active automatic guess in the same scope and kind whose subject differs only in case: a new guess under it revises
+   *  it instead of saving a second Fact (ADR-0366). */
+  async sameGuess(value:Interpretation):Promise<{id:string;subject:string;active_revision:number}|null> {
+    const row=(await this.stores.derived.query(`SELECT e.id,e.subject,e.active_revision FROM learned_entries e
+      JOIN learned_versions v ON v.entry_id=e.id AND v.revision=e.active_revision WHERE e.scope_kind=$1 AND e.scope_id=$2 AND e.kind=$3
+      AND lower(e.subject)=lower($4) AND v.author='honcho' AND NOT v.retired AND NOT e.imported ORDER BY e.created_at,e.id LIMIT 1`,
+      [value.scope.kind,value.scope.id,value.kind,value.subject])).rows[0];
+    return row?{id:row.id,subject:row.subject,active_revision:Number(row.active_revision)}:null;
   }
 
   /** One control commit revokes for the whole prepared batch and records recovery before any pointer changes. */

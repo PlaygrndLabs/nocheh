@@ -22,24 +22,29 @@ export const terminalLearningCodes=new Set(['invalid_interpretation_result','lea
 const terminalRenewalCodes=new Set(['invalid_interpretation_result','invalid_learning_batch']);
 const queued=`EXISTS(SELECT 1 FROM workflow_registry w WHERE w.family='memory_review' AND w.job_id='interpret:'||j.id
   AND w.state IN ('queued','waiting','running','retryable_failed'))`;
-/** The learning query within the memory engine's question limits (see HonchoEngine). Saved claims leave from the end
- * (the oldest) first, then waiting cards give up their other names and then leave from the end, as both only help leave
+/** The learning query within the memory engine's question limits (see HonchoEngine). Saved Facts, then saved claims, leave
+ * from the end (the oldest) first, then waiting cards give up their other names and then leave from the end, as both only help leave
  * out or join repeats. Then other evidence keeps only its text, then rules
  * are left out from the end, then the trigger keeps only its text, then other evidence is left out from
  * the end; anything longer cannot be asked. The instruction lists the evidence the query still shows. */
 export function learningQuery(instruction:string|((citable:string[])=>string),context:Pick<PreparedLearningContext,'source'|'space'|'projects'|'organization_context'|'entities'|'observations'|'rules'|'limitations'>,
   limits:MemoryEngine['questionLimits']):string {
   const textOnly=(item:PreparedLearningContext['observations'][number])=>({...item,value:{text:(item.value as {text?:unknown})?.text??null}});
-  let observations=context.observations,rules=context.rules,waiting=context.entities.waiting,claims=context.entities.claims;const limitations=[...context.limitations];
+  let observations=context.observations,rules=context.rules,waiting=context.entities.waiting,claims=context.entities.claims,facts=context.entities.facts;const limitations=[...context.limitations];
   // Contexts saved before waiting cards or saved claims carry none and keep their exact query.
   const entities=()=>{
-    const {waiting:_waiting,claims:_claims,...rest}=context.entities;
-    return {...rest,...waiting===undefined?{}:{waiting},...claims===undefined?{}:{claims}};
+    const {waiting:_waiting,claims:_claims,facts:_facts,...rest}=context.entities;
+    return {...rest,...waiting===undefined?{}:{waiting},...claims===undefined?{}:{claims},...facts===undefined?{}:{facts}};
   };
   const query=()=>(typeof instruction==='string'?instruction:instruction(observations.map(item=>item.source.id)))+
     `\n${canonical({space:context.space,projects:context.projects,organization_context:context.organization_context,entities:entities(),observations,rules,limitations})}`;
   const fits=()=>{const text=query();return Buffer.byteLength(text)<=limits.bytes&&Array.from(text).length<=limits.characters;};
   if(fits())return query();
+  if(facts?.length) {
+    limitations.push('facts_omitted');
+    while(facts.length&&!fits())facts=facts.slice(0,-1);
+    if(fits())return query();
+  }
   if(claims?.length) {
     limitations.push('claims_omitted');
     while(claims.length&&!fits())claims=claims.slice(0,-1);
@@ -146,7 +151,7 @@ export class ContextualLearningRepository {
     return JSON.parse(row.content.toString());
   }
   async run(id:string,detect:(text:string)=>Promise<unknown>,authority:ExecutionAuthority) {
-    const control=this.contexts.access.stores.control,client=await control.connect();let fenced=false,locked=false;
+    const control=this.contexts.access.stores.control,client=await control.connect();let fenced=false,locked=false,chat=false,chatKey='';
     try {
       fenced=await enterFamily(client,'memory_review',authority.owner,authority.epoch);if(!fenced)throw new HttpError(409,'workflow_owner_changed');
       locked=(await client.query('SELECT pg_try_advisory_lock(hashtextextended($1,803355)) AS held',[id])).rows[0].held;
@@ -159,6 +164,10 @@ export class ContextualLearningRepository {
         await this.complete(client,id);
         return job.result_ids as string[];
       }
+      // One chat learns one message at a time, so each question lists the Facts the one before it saved (ADR-0366).
+      chatKey='learning-chat:'+job.workspace+':'+job.audience;
+      chat=(await client.query('SELECT pg_try_advisory_lock(hashtextextended($1,803356)) AS held',[chatKey])).rows[0].held;
+      if(!chat)throw new HttpError(409,'learning_job_busy');
       // A job that never started keeps its place across epochs: it runs on its inputs as prepared now,
       // unless learning on exactly those inputs already finished.
       const binding=await this.guards.state();
@@ -182,6 +191,8 @@ export class ContextualLearningRepository {
         let result=await this.derived.checkpoint(operation);
         if(!result) {
           const prompt=(await ownerPrompts(this.contexts.access.stores.control))['learning.interpret'];
+          // The chat's saved guesses as they are now, after any learning that finished since this input was prepared.
+          const facts=await this.contexts.savedFacts(context,job.binding);if(facts.length)context.entities.facts=facts;
           const query=learningQuery(citable=>learningInstruction(prompt,{trigger_id:context.source.id,citable_ids:canonical(citable)}),context,this.engine.questionLimits);
           await this.provenance.current(job.workspace,job.audience,job.binding);
           const peer=context.entities.speaker?memoryPeerId(context.entities.speaker):evidencePeerId(context.source);
@@ -213,7 +224,11 @@ export class ContextualLearningRepository {
         });
         await client.query('UPDATE interpretation_jobs SET rejected=$2 WHERE id=$1',[id,JSON.stringify(rejected)]);
         for(let index=0;index<values.length;index++) {
-          const value=values[index]!,entryId=entry(value);
+          const value=values[index]!;
+          // A guess under a saved guess's subject, case aside, revises it (ADR-0366).
+          const guess=value.kind!=='convention'&&value.uncertainty!=='explicit'?await this.learned.sameGuess(value):null;
+          if(guess)value.subject=guess.subject;
+          const entryId=entry(value);
           const prior=(await this.derived.pool.query('SELECT active_revision FROM learned_entries WHERE id=$1',[entryId])).rows[0];
           // Existing owner corrections remain authoritative, including after new evidence.
           if(prior&&(await this.derived.pool.query("SELECT 1 FROM learned_versions WHERE entry_id=$1 AND revision=$2 AND author='owner'",[entryId,prior.active_revision])).rowCount){ids.push(entryId);continue;}
@@ -226,6 +241,11 @@ export class ContextualLearningRepository {
             job.binding,protocol,detect,{workspace:job.workspace,result_id:result.id,limitations:['reasoning_response_has_no_exact_conclusion_citations']});
           ids.push(version.entry_id);versions.push(version);
         }
+        // An edit replaces its message's own Facts: one its earlier text gave and this text does not give again is retired
+        // in the same batch, so an edit never leaves the old Fact beside the new one (ADR-0363).
+        const replaced=(await this.contexts.editedAway(job.source_reference)).filter(row=>!ids.includes(row.id));
+        for(const row of replaced.slice(0,Math.max(0,12-versions.length)))
+          versions.push(await this.learned.stageRetirement(row.id,row.value,row.revision,id+':edited:'+row.id,context.dependencies,job.binding,protocol,detect));
         await this.learned.activateBatch(versions,job.binding,id,result.id,ids);
         for(const version of versions)await this.learned.finish(version.operation_id);
         await this.complete(client,id);
@@ -234,6 +254,6 @@ export class ContextualLearningRepository {
         const code=error instanceof HttpError?error.code:'learning_unavailable';
         await client.query("UPDATE interpretation_jobs SET state=CASE WHEN state='publishing' THEN state WHEN $2='learning_publication_pending' THEN 'pending' ELSE 'failed' END,error_code=$2 WHERE id=$1",[id,code]);throw error;
       }
-    } finally {await releaseOperation(client,async()=>{if(locked)await client.query('SELECT pg_advisory_unlock(hashtextextended($1,803355))',[id]);if(fenced)await leaveFamily(client,'memory_review');});}
+    } finally {await releaseOperation(client,async()=>{if(locked)await client.query('SELECT pg_advisory_unlock(hashtextextended($1,803355))',[id]);if(chat)await client.query('SELECT pg_advisory_unlock(hashtextextended($1,803356))',[chatKey]);if(fenced)await leaveFamily(client,'memory_review');});}
   }
 }
