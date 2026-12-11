@@ -21,7 +21,26 @@ async function recordStep(pool:pg.Pool,row:any,family:WorkflowFamily,started:Dat
     await recordStages(pool,queue,true);
   } catch {/* Queue timing stays unmeasured. */}
 }
-export async function advanceWorkflow(pool:pg.Pool,id:string,dispatch:number,family:WorkflowFamily,runId:string,operation:WorkflowOperation):Promise<Observation> {
+/** Waits that only check on another step or on the owner. A run waiting so asks again, it does no work of its own. */
+const pacedReasons=new Set(['prerequisite','owner_paused']);
+/** Background runs share one engine slot (`backgroundConcurrency`). A run that only checks on another step asks again no
+ *  sooner than its share of the lane: half a second for each waiting background run, at most five minutes, spread by up to
+ *  half again so runs that woke together don't stay together. However many wait, together they ask about twice a second
+ *  and new work, such as a memory write, still gets the slot (ADR-0376). A wait due later than that keeps its own time. */
+export function pacedWait(result:Observation,waiting:number,now=Date.now(),spread=Math.random()):Observation {
+  if(result.state!=='waiting'||!result.waiting_reason||!pacedReasons.has(result.waiting_reason))return result;
+  const share=Math.min(300000,waiting*500)*(1+spread/2);
+  return result.next_attempt>=now+share?result:{...result,next_attempt:Math.round(now+share)};
+}
+let counted={at:0,families:'',waiting:0};
+/** The waiting runs of the background families, counted at most every five seconds in each process. */
+async function waitingBackground(pool:pg.Pool,families:ReadonlySet<WorkflowFamily>):Promise<number> {
+  const key=[...families].sort().join(',');
+  if(counted.families!==key||Date.now()-counted.at>5000)
+    counted={at:Date.now(),families:key,waiting:Number((await pool.query("SELECT count(*)::int AS n FROM workflow_registry WHERE family=ANY($1::text[]) AND state='waiting'",[[...families]])).rows[0].n)};
+  return counted.waiting;
+}
+export async function advanceWorkflow(pool:pg.Pool,id:string,dispatch:number,family:WorkflowFamily,runId:string,operation:WorkflowOperation,background:ReadonlySet<WorkflowFamily>=new Set()):Promise<Observation> {
   const row=(await pool.query('SELECT w.*,f.owner,f.epoch,f.admission FROM workflow_registry w JOIN workflow_owners f USING(family) WHERE w.id=$1',[id])).rows[0];
   if(!row||row.family!==family||row.dispatch!==dispatch)return {...waiting(),state:'skipped',waiting_reason:null};
   if((closedStates as readonly string[]).includes(row.state))return {state:row.state,stage:row.stage,attempts:row.attempts,next_attempt:Date.now(),waiting_reason:null};
@@ -64,6 +83,7 @@ export async function advanceWorkflow(pool:pg.Pool,id:string,dispatch:number,fam
       console.warn(JSON.stringify({event:'workflow_observation_invalid',family,state:typeof result.state==='string'&&/^[a-z_]{1,40}$/.test(result.state)?result.state:'unknown'}));
       result={state:'failed',stage:'admission',attempts:Number.isSafeInteger(result.attempts)?result.attempts:0,next_attempt:Date.now(),waiting_reason:'workflow_execution_failed'};
     }
+    if(background.has(family))result=pacedWait(result,await waitingBackground(pool,background));
     // The domain receipt remains authoritative even if the last step output or
     // run acknowledgment was lost. Reconciliation observes it before any effect.
     if(family==='telegram') {
@@ -93,7 +113,7 @@ export async function continueWorkflow(pool:pg.Pool,id:string,dispatch:number):P
 }
 
 export function workflowFunctions(client:Inngest,pool:pg.Pool,operations:Partial<Record<WorkflowFamily,WorkflowOperation>>,background:ReadonlySet<WorkflowFamily>=new Set()) {
-  return coordinatedFunctions(client,Object.keys(operations) as WorkflowFamily[],(id,dispatch,family,runId)=>advanceWorkflow(pool,id,dispatch,family,runId,operations[family]!),
+  return coordinatedFunctions(client,Object.keys(operations) as WorkflowFamily[],(id,dispatch,family,runId)=>advanceWorkflow(pool,id,dispatch,family,runId,operations[family]!,background),
     (id,dispatch)=>continueWorkflow(pool,id,dispatch),background);
 }
 /** One shared Inngest queue for work that the worker admits to a single background slot. */
