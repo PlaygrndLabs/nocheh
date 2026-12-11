@@ -121,10 +121,6 @@ Checks and follow-ups:
 - "Do what I ask" asks first after outside content ([ADR-0293](docs/adr/0293-do-what-i-ask-runs-commands-only-from-the-owners-typed-words.md)):
   one live check on the owner's install with the setting on: a typed command runs, and the same command after a
   forward in that day's conversation shows its card with the reason line.
-- Notes reviews refused before launch ([ADR-0371](docs/adr/0371-a-refused-turn-says-why-and-a-refused-review-runs-again.md)):
-  on the company install every review since its 2026-12-11 update stopped at the turn launcher, before any container,
-  cause unknown. Once this is live, read the `turn_refused` and `memory_review_failed` log lines for the cause and fix
-  it; the reviews already closed as uncertain stay so.
 - One notes review per window ([ADR-0373](docs/adr/0373-a-window-of-messages-gets-one-notes-review.md)): once live on
   the company install, read only: the next album or burst of replies queues one set of reviews, and copies queued
   before the update close as superseded without a model run once one of them has run.

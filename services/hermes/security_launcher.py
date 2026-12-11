@@ -185,6 +185,12 @@ def box_limit():
 
 def box_image():return os.environ.get('NOCHEH_BOX_IMAGE','nocheh-box:local')
 
+def turn_image():
+    """The turn image's id now. A rebuild can give the tag a new id and drop the old one even when nothing in the image
+    changed (Docker's containerd image store), and Compose then keeps the agent's containers, this launcher included, so
+    an id kept from start makes every create fail with 404. It is looked up for each turn, as a box's is."""
+    return docker('GET','/images/'+os.environ.get('NOCHEH_TURN_IMAGE','nocheh-hermes:local')+'/json')['Id']
+
 def box_token():
     token=os.environ.get('NOCHEH_BOX_TOKEN','')
     if len(token)<32:raise ValueError('box_token_required')
@@ -645,7 +651,7 @@ class Handler(BaseHTTPRequestHandler):
             with BOX_LOCK if box else contextlib.nullcontext():
                 # A box the sweep removed meanwhile is not mounted; Docker would recreate its volume empty.
                 if box and not running(box[0]):box=None
-                spec=container_spec(profile,self.server.host_profiles,self.server.image,self.server.network,int(os.environ['NOCHEH_UID']),int(os.environ['NOCHEH_GID']),
+                spec=container_spec(profile,self.server.host_profiles,turn_image(),self.server.network,int(os.environ['NOCHEH_UID']),int(os.environ['NOCHEH_GID']),
                                     os.environ.get('NOCHEH_DEV_TURN_SOURCE') or None,box[1] if box else None,machine=machine,
                                     schedules=schedule_store(binding,boxed,machine))
                 identifier=docker('POST','/containers/create?name=nocheh-turn-'+uuid.uuid4().hex,spec)['Id']
@@ -703,7 +709,8 @@ def main():
     network=agent_network();limit=box_limit()
     description=docker('GET','/networks/'+network)
     if description.get('Internal') is not True:raise RuntimeError('internal_network_required')
-    image=docker('GET','/images/'+os.environ.get('NOCHEH_TURN_IMAGE','nocheh-hermes:local')+'/json')['Id']
+    # The turn image must exist to start; each turn looks it up again.
+    turn_image()
     mounted=docker('GET','/containers/'+socket.gethostname()+'/json')['Mounts']
     inventory=next((m for m in mounted if m['Destination']=='/profiles' and m['Type']=='bind' and not m['RW']),None)
     if not inventory:raise RuntimeError('readonly_profile_inventory_required')
@@ -716,7 +723,7 @@ def main():
     sweep(lambda:{})
     if problems:=box_problems():print('security-launcher: no sealed job boxes: '+'; '.join(problems),file=sys.stderr,flush=True)
     if problems:=repo_problems(mounted):print('security-launcher: no GitHub copies in boxes: '+'; '.join(problems),file=sys.stderr,flush=True)
-    server=ThreadingHTTPServer(('0.0.0.0',8787),Handler);server.image=image;server.network=network;server.host_profiles=inventory['Source']
+    server=ThreadingHTTPServer(('0.0.0.0',8787),Handler);server.network=network;server.host_profiles=inventory['Source']
     server.box_limit=limit
     threading.Thread(target=sweeper,daemon=True).start()
     signal.signal(signal.SIGTERM,stop)

@@ -715,7 +715,7 @@ class HandlerTests(unittest.TestCase):
         self.docker=FakeDocker();self.prepared=[];self.deadlines=[];self.checked=[];self.attached=[];self.release=threading.Event();self.release.set()
         self.order=[];self.code=0;launcher.ABNORMAL.clear();self.addCleanup(launcher.ABNORMAL.clear)
         self.server=ThreadingHTTPServer(('127.0.0.1',0),launcher.Handler)
-        self.server.image=self.IMAGE;self.server.network='nocheh-agent';self.server.host_profiles='/owned/profiles';self.server.box_limit=2
+        self.docker.image=self.IMAGE;self.server.network='nocheh-agent';self.server.host_profiles='/owned/profiles';self.server.box_limit=2
         threading.Thread(target=self.server.serve_forever,daemon=True).start()
         self.addCleanup(self.server.server_close);self.addCleanup(self.server.shutdown)
         def attach(identifier,body):
@@ -884,6 +884,15 @@ class HandlerTests(unittest.TestCase):
         # A step that ran without its box leaves no mark, and sets no wait.
         self.running=False;self.code=137;self.order.clear();self.turn('first');self.settled()
         self.assertEqual((launcher.ABNORMAL,self.order),(set(),['attach']))
+
+    def test_each_turn_uses_the_turn_image_as_its_tag_names_it_now(self):
+        # A rebuild gave the tag a new id and dropped the old one, with this launcher still running: the next turn is
+        # made from the new id, not one kept from start (that create failed with 404 on every turn).
+        self.bind('first');self.assertEqual(self.turn('first')[0],200);self.settled()
+        rebuilt='sha256:'+'d'*64;self.docker.image=rebuilt
+        self.assertEqual(self.turn('first')[0],200);self.settled()
+        self.assertEqual([spec['Image'] for spec in self.turn_specs()],[self.IMAGE,rebuilt])
+        self.assertEqual(sum(1 for c in self.docker.calls if c[0]=='GET' and c[1]=='/images/nocheh-hermes:local/json'),2)
 
     def test_a_refused_turn_says_why_by_code_only(self):
         # Each refusal before a container runs answers 503 with a cause the agent can record: the launcher's own code, the
