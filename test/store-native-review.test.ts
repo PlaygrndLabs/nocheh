@@ -455,7 +455,7 @@ test('people not allowed there stay out of the owner\'s notes, with the rules, q
     [source.id,(await services.guards.state()).generation])).rows[0]?.reason??null;
   const input=async(id:string)=>JSON.parse((await stores.derived.query('SELECT content FROM derived_artifacts WHERE id=$1',[(await services.reviews.inspect(id)).input_reference.id])).rows[0].content.toString());
   // A source's review, or the one that already holds its messages unchanged, such as a sibling reply's (ADR-0373).
-  const reviewOf=async(source:{id:string})=>((await services.reviews.queue(source)).ids)[0]??(await stores.control.query(
+  const reviewOf=async(source:Parameters<typeof services.reviews.queue>[0])=>((await services.reviews.queue(source)).ids)[0]??(await stores.control.query(
     "SELECT id FROM native_review_jobs WHERE provenance->'events' @> $1::jsonb ORDER BY created_at,id LIMIT 1",[JSON.stringify([{id:source.id}])])).rows[0].id as string;
   const bump=async()=>{const before=(await services.guards.state()).epoch;await services.guards.setMode('off');await services.guards.setMode('on');assert.ok((await services.guards.state()).epoch>before);};
   // What code recorded about a source's batch when its review was queued.
