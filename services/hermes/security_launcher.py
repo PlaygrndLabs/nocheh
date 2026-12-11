@@ -20,6 +20,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import quote
+from urllib.error import HTTPError,URLError
 from urllib.request import Request,build_opener,ProxyHandler
 from .isolated_profile import DATA_DIRS,DATA_FILES
 from .environment import parallel,agent_key,refuse_master_key
@@ -42,7 +43,8 @@ def docker(method,path,body=None):
     try:
         client.request(method,'/v1.41'+path,body=None if body is None else json.dumps(body),headers={'Content-Type':'application/json'})
         response=client.getresponse();raw=response.read(2*1024*1024)
-        if response.status not in (200,201,204,304):raise RuntimeError('container_operation_failed')
+        if response.status not in (200,201,204,304):
+            error=RuntimeError('container_operation_failed');error.status=response.status;raise error
         return json.loads(raw) if raw else {}
     finally:client.close()
 
@@ -194,6 +196,32 @@ def security(path,headers,timeout,limit=8*1024*1024):
     value=json.loads(raw)
     if not isinstance(value,dict):raise ValueError('security_response_invalid')
     return value
+
+CAUSE=re.compile(r'[a-z][a-z0-9_]{0,47}')
+
+def refusal_cause(error):
+    """Why a turn was refused before its container ran, as one of Nocheh's own codes with an HTTP status where one
+    answered, such as `one_time_key_kind_mismatch:409` from the security binding or `container_operation_failed:400`
+    from Docker: never an exception message, a response body or request material."""
+    status=getattr(error,'status',None) if isinstance(error,RuntimeError) else getattr(error,'code',None) if isinstance(error,HTTPError) else None
+    status=status if type(status) is int and 100<=status<=599 else None
+    if isinstance(error,HTTPError):
+        # The security service answers a refusal with its code alone.
+        try:code=json.loads(error.read(4096)).get('error')
+        except Exception:code=None
+        finally:error.close()
+        code=code if isinstance(code,str) and CAUSE.fullmatch(code) else 'binding_refused'
+    elif isinstance(error,(URLError,TimeoutError,ConnectionError)):code='security_unreachable'
+    elif isinstance(error,(ValueError,RuntimeError)) and CAUSE.fullmatch(str(error)):code=str(error)
+    else:code='launch_error'
+    return f'{code}:{status}' if status else code
+
+def refuse(handler,cause):
+    """Answer a refused turn with its cause, and say it in this launcher's log, so the agent and the owner see why."""
+    print(json.dumps({'event':'turn_refused','cause':cause}),file=sys.stderr,flush=True)
+    body=json.dumps({'error':'isolated_turn_unavailable','cause':cause}).encode()
+    handler.send_response(503);handler.send_header('Content-Type','application/json');handler.send_header('Content-Length',str(len(body)))
+    handler.end_headers();handler.wfile.write(body)
 
 def expiry(value):
     try:moment=datetime.fromisoformat(value)
@@ -583,7 +611,7 @@ class Handler(BaseHTTPRequestHandler):
         secret=AGENT_KEY
         if self.path!='/v1/turn' or not secret or not hmac.compare_digest(self.headers.get('Authorization','').encode(),('Bearer '+secret).encode()):
             self.send_error(403);return
-        if not SLOTS.acquire(blocking=False):self.send_error(503);return
+        if not SLOTS.acquire(blocking=False):refuse(self,'launcher_busy');return
         identifier=None;profile=None;reserved=False;job=None;closed=threading.Event();killed=threading.Event();started=time.monotonic()
         try:
             length=int(self.headers.get('Content-Length','0'))
@@ -642,9 +670,9 @@ class Handler(BaseHTTPRequestHandler):
                     start=max(0,len(tail)-1);tail+=content
                     if (cut:=tail.rfind(b'\n',start,len(tail)-1))>=0:del tail[:cut+1]
             if box and not killed.is_set() and exited()==0 and done(tail):ABNORMAL.discard(job)
-        except Exception:
-            # Deliberately omit exception messages, Docker bodies and request material.
-            if identifier is None:self.send_error(503,'isolated_turn_unavailable')
+        except Exception as error:
+            # Deliberately omit exception messages, Docker bodies and request material: only a code says why.
+            if identifier is None:refuse(self,refusal_cause(error))
         finally:
             closed.set()
             if identifier:

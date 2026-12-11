@@ -389,8 +389,14 @@ async def _run_process(profile, scope, body, model, credentials, session_id, emi
         env['AGENT_KEY']=agent_key()
     module='services.hermes.security_client' if isolated else 'services.hermes.assistant_turn'
     process = await asyncio.create_subprocess_exec(sys.executable, '-m', module,
-        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
         env=env, cwd=Path(__file__).resolve().parents[2], limit=2*1024*1024)
+    # Only the end of the child's stderr is kept, to read the cause a failed bridge reports; never logged as it is.
+    errors = bytearray()
+    async def drain():
+        while chunk := await process.stderr.read(65536):
+            errors.extend(chunk); del errors[:-4096]
+    drained = asyncio.create_task(drain())
     async def stop_when_cancelled():
         while process.returncode is None:
             if cancelled and cancelled.is_set():
@@ -451,7 +457,12 @@ async def _run_process(profile, scope, body, model, credentials, session_id, emi
                 from .job_progress import run_tokens
                 result['tokens']=run_tokens(usage)
         if cancelled and cancelled.is_set(): return {'state':'cancelled','text':'','session_id':session_id}
-        if process.returncode or result is None: raise RuntimeError('assistant_process_failed')
+        if process.returncode or result is None:
+            # One line in the agent's log saying why: the exit code and the bridge's cause, never content.
+            await asyncio.wait({drained}, timeout=2)
+            from .security_client import child_cause
+            print(json.dumps({'event':'turn_process_failed','exit_code':process.returncode,'cause':child_cause(bytes(errors))}),file=sys.stderr,flush=True)
+            raise RuntimeError('assistant_process_failed')
         from .assistant_gateway import check_delivery_policy
         if not await asyncio.to_thread(check_delivery_policy,body['archive_credential']):
             from .timing import safe
@@ -466,5 +477,8 @@ async def _run_process(profile, scope, body, model, credentials, session_id, emi
     finally:
         watcher.cancel()
         if process.returncode is None: process.kill();await process.wait()
+        drained.cancel()
+        try: await drained
+        except asyncio.CancelledError: pass
         try: await watcher
         except asyncio.CancelledError: pass

@@ -55,6 +55,8 @@ class FakeDocker:
             return {'State':{'Running':container['State']=='running'}}
         if method=='POST' and route=='/volumes/create':self.volumes[body['Name']]=body;return body
         if method=='POST' and route=='/containers/create':
+            if getattr(self,'create_status',None):
+                error=RuntimeError('container_operation_failed');error.status=self.create_status;raise error
             name=path.split('name=')[1];identifier=self.add(name,body['Labels'],'created',volume=False);return {'Id':identifier}
         if method=='POST' and route.endswith('/start'):self.containers[route.split('/')[2]]['State']='running';return {}
         if method=='POST' and route.endswith('/kill'):self.killed.append(route.split('/')[2]);return {}
@@ -88,11 +90,14 @@ ENV={'NOCHEH_BOX_TOKEN':'t'*40,'NOCHEH_GID':'1000'}
 class Security(ThreadingHTTPServer):
     """A fake nocheh-security: turn bindings by credential, answered after delay, and one raw /v1/box/chat body."""
     def __init__(self):
-        self.bindings={};self.chat=b'{}';self.delay=0;self.asked=[];outer=self
+        self.bindings={};self.refusals={};self.chat=b'{}';self.delay=0;self.asked=[];outer=self
         class Handler(BaseHTTPRequestHandler):
             def log_message(self,*args):pass
             def do_GET(self):
                 if self.path=='/v1/security/binding':outer.asked.append(time.monotonic());time.sleep(outer.delay)
+                refusal=outer.refusals.get(self.headers['Authorization'][7:]) if self.path=='/v1/security/binding' else None
+                if refusal:
+                    status,raw=refusal;self.send_response(status);self.send_header('Content-Length',str(len(raw)));self.end_headers();self.wfile.write(raw);return
                 raw=json.dumps(outer.bindings[self.headers['Authorization'][7:]]).encode() if self.path=='/v1/security/binding' else outer.chat
                 self.send_response(200);self.send_header('Content-Length',str(len(raw)));self.end_headers();self.wfile.write(raw)
         super().__init__(('127.0.0.1',0),Handler);threading.Thread(target=self.serve_forever,daemon=True).start()
@@ -879,6 +884,23 @@ class HandlerTests(unittest.TestCase):
         # A step that ran without its box leaves no mark, and sets no wait.
         self.running=False;self.code=137;self.order.clear();self.turn('first');self.settled()
         self.assertEqual((launcher.ABNORMAL,self.order),(set(),['attach']))
+
+    def test_a_refused_turn_says_why_by_code_only(self):
+        # Each refusal before a container runs answers 503 with a cause the agent can record: the launcher's own code, the
+        # security binding's code and status, or Docker's status; never a message or a body.
+        def refusal():
+            status,raw=self.turn('first');return status,json.loads(raw)
+        self.bind('first');self.security.bindings['first']['scope']='chat-2'
+        self.assertEqual(refusal(),(503,{'error':'isolated_turn_unavailable','cause':'turn_binding_mismatch'}))
+        self.security.refusals['first']=(409,b'{"error":"one_time_key_kind_mismatch"}')
+        self.assertEqual(refusal(),(503,{'error':'isolated_turn_unavailable','cause':'one_time_key_kind_mismatch:409'}))
+        self.security.refusals['first']=(500,b'<html>private detail</html>')
+        self.assertEqual(refusal(),(503,{'error':'isolated_turn_unavailable','cause':'binding_refused:500'}))
+        self.security.refusals.clear();self.bind('first');self.docker.create_status=400
+        with patch('sys.stderr',new_callable=io.StringIO) as log:
+            self.assertEqual(refusal(),(503,{'error':'isolated_turn_unavailable','cause':'container_operation_failed:400'}))
+        self.assertEqual(log.getvalue(),'{"event": "turn_refused", "cause": "container_operation_failed:400"}\n')
+        self.settled()
 
     def test_the_job_is_released_after_every_turn(self):
         self.bind('first',entry=box());self.turn('first');self.settled()

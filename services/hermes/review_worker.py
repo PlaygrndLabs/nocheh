@@ -128,10 +128,11 @@ def start(root,policy,model,credentials,body):
         owned=locks.pop_all()
         def execute():
             with owned:
-                before=notes_snapshot(profile)
+                before=notes_snapshot(profile);refused=False
                 try:
                     result=_review(profile,policy,model,credentials,body)
                     if result.get('state')=='done':immutable_file(directory,body['id']+'.done',b'{}')
+                except LaunchRefused:refused=True
                 except Exception:
                     # The start marker survives. Observation reports ambiguity
                     # without saving protected input, credentials or exception text.
@@ -139,13 +140,27 @@ def start(root,policy,model,credentials,body):
                     except Exception:pass
                 # Still under the lease: a run that ended failed without changing notes keeps that
                 # beside its start marker, since its profile's receipt goes when a newer epoch's profile replaces it.
+                # So does one the launcher refused before any turn ran: it changed nothing and may run again.
                 try:
-                    if failed_receipt(profile,body['id']):immutable_file(directory,body['id']+'.failed',b'{}')
+                    if failed_receipt(profile,body['id']) or refused and not_begun(profile,body['id'],before):
+                        immutable_file(directory,body['id']+'.failed',b'{}')
                 except Exception:pass
         try:threading.Thread(target=execute,daemon=True,name='nocheh-memory-review').start()
         except BaseException:owned.close();raise
         return {'state':'running'}
     finally:locks.close()
+
+
+class LaunchRefused(RuntimeError):
+    """The launcher refused the review's turn before any container ran it, so the turn never began."""
+
+
+def not_begun(profile,review_id,before):
+    """Whether no run of the review began: it left no receipt, and the notes are as they were before it."""
+    from .native_memory import memory_lock, notes_snapshot
+    receipt=profile/'reviews'/review_id
+    with memory_lock(profile):
+        return not receipt.exists() and not receipt.is_symlink() and notes_snapshot(profile)==before
 
 
 def failed_receipt(profile,review_id):
@@ -164,6 +179,11 @@ def stopped(profile,review_id,before):
     with memory_lock(profile):
         if receipt.is_file() and not receipt.is_symlink() and receipt.read_text()=='running' and notes_snapshot(profile)==before:
             save_receipt(receipt,'failed')
+
+
+def failed(code,cause):
+    """One line in the agent's log for a review whose process failed: its exit code and cause, never content."""
+    print(json.dumps({'event':'memory_review_failed','exit_code':code if type(code) is int else None,'cause':cause}),file=sys.stderr,flush=True)
 
 
 def _review(profile,policy,model,credentials,body):
@@ -189,15 +209,23 @@ def _review(profile,policy,model,credentials,body):
         request['preferences']=preferences(effective)
         env['AGENT_KEY']=agent_key();module='services.hermes.security_client'
     from .usage import record
+    from .security_client import child_cause
     ops=None
     try:
         try:result=subprocess.run([sys.executable,'-m',module],input=json.dumps(request).encode(),
-                                  stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,env=env,timeout=220,cwd=Path(__file__).resolve().parents[2])
+                                  stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env,timeout=220,cwd=Path(__file__).resolve().parents[2])
         except subprocess.TimeoutExpired:
             # A review stopped at its time limit reports nothing else; count it so its failure shows.
             record('memory_review',None,model,True,reason='timed_out');raise
         if result.returncode or len(result.stdout)>1024*1024:
-            record('memory_review',None,model,True,reason='nocheh_error');raise RuntimeError('review_worker_failed')
+            # The bridge's cause, such as the launcher's refusal; the child's other output is never kept or logged.
+            cause=child_cause(result.stderr) if result.returncode else 'review_output_limit'
+            failed(result.returncode,cause)
+            record('memory_review',None,model,True,reason='nocheh_error',cause=cause)
+            # The bridge reports a cause only when the launcher refused the turn or could not be reached, both before
+            # any output: no turn ran.
+            if result.returncode and cause and not result.stdout:raise LaunchRefused('review_launch_refused')
+            raise RuntimeError('review_worker_failed')
         value=json.loads(result.stdout)
         if isinstance(value,dict):
             record('memory_review',value.pop('usage',None),model,value.get('state')!='done',reason=value.pop('failure_reason',None),

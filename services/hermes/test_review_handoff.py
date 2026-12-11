@@ -127,6 +127,26 @@ class ReviewHandoffTests(unittest.TestCase):
         with patch('services.hermes.review_worker._review',side_effect=AssertionError('replayed effect')):
             self.assertEqual(start(self.root,self.policy,'model',None,second),{'state':'ambiguous'})
 
+    def test_a_review_the_launcher_refused_counts_as_failed_and_starts_again(self):
+        # No turn ran, so the review left no receipt and changed nothing: it is failed, never uncertain, and runs again.
+        from .review_worker import LaunchRefused
+        runs=self.root/'nocheh-review-runs'
+        with patch('services.hermes.review_worker._review',side_effect=LaunchRefused('review_launch_refused')):
+            self.assertEqual(start(self.root,self.policy,'model',None,self.body),{'state':'running'})
+            self.wait_state(self.body,'failed')
+        self.assertTrue((runs/(self.body['id']+'.failed')).is_file())
+        with patch('services.hermes.review_worker._review',return_value={'state':'done'}) as child:
+            self.assertEqual(start(self.root,self.policy,'model',None,self.body),{'state':'running'})
+            self.wait_state(self.body,'done');self.assertEqual(child.call_count,1)
+        # A refusal after a run of it began, which left its receipt, stays uncertain.
+        second={**self.body,'id':'b'*64};receipts=self.profile/'reviews'
+        def begun(*args):
+            receipts.mkdir(exist_ok=True);(receipts/second['id']).write_text('running');raise LaunchRefused('review_launch_refused')
+        with patch('services.hermes.review_worker._review',side_effect=begun):
+            self.assertEqual(start(self.root,self.policy,'model',None,second),{'state':'running'})
+            self.wait_state(second,'ambiguous')
+        self.assertFalse((runs/(second['id']+'.failed')).exists())
+
     def test_a_review_stopped_at_its_time_limit_without_changing_notes_starts_again(self):
         import subprocess
         receipts=self.profile/'reviews';receipts.mkdir();notes=self.profile/'memories';notes.mkdir()
@@ -160,6 +180,25 @@ class ReviewHandoffTests(unittest.TestCase):
                 with self.assertRaises(subprocess.TimeoutExpired):_review(self.profile,self.policy,'model',credentials,self.body)
         self.assertEqual([(c.kwargs['reason'],c.kwargs.get('cause')) for c in record.call_args_list],
                          [('provider_error','overloaded:529'),('timed_out',None)])
+
+    def test_a_failed_review_process_records_and_logs_its_bridge_cause(self):
+        # The bridge exits 1 with the launcher's cause as its last stderr line: the review counts it, and the agent's log
+        # says it, by code only; nothing else the child wrote is kept.
+        import io,subprocess
+        from .review_worker import _review
+        credentials=SimpleNamespace(runtime=lambda:{'api_mode':'chat_completions'})
+        child=SimpleNamespace(returncode=1,stdout=b'',stderr=b'Traceback (most recent call last):\n  private words\n{"cause":"one_time_key_kind_mismatch:409"}\n')
+        with patch('services.hermes.security_transport.isolated_enabled',return_value=False),patch('services.hermes.usage.record') as record, \
+                patch('services.hermes.review_worker.subprocess.run',return_value=child) as run,patch('sys.stderr',new_callable=io.StringIO) as log:
+            with self.assertRaisesRegex(RuntimeError,'review_launch_refused'):_review(self.profile,self.policy,'model',credentials,self.body)
+            # A child that failed without a cause, such as a crash, is not taken as refused.
+            run.return_value=SimpleNamespace(returncode=1,stdout=b'',stderr=b'Traceback: private words\n')
+            with self.assertRaisesRegex(RuntimeError,'review_worker_failed'):_review(self.profile,self.policy,'model',credentials,self.body)
+        self.assertEqual(run.call_args.kwargs['stderr'],subprocess.PIPE)
+        self.assertEqual([(c.kwargs['reason'],c.kwargs.get('cause')) for c in record.call_args_list],
+                         [('nocheh_error','one_time_key_kind_mismatch:409'),('nocheh_error',None)])
+        self.assertEqual(log.getvalue().splitlines(),['{"event": "memory_review_failed", "exit_code": 1, "cause": "one_time_key_kind_mismatch:409"}',
+                                                      '{"event": "memory_review_failed", "exit_code": 1, "cause": null}'])
 
     def test_the_parent_records_the_review_as_the_writer_of_the_notes_it_changed(self):
         # The review asked to replace a forward's note: the new note keeps that note's source, and the review is named
