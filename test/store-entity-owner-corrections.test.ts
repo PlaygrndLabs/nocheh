@@ -54,8 +54,13 @@ test('owner entity decisions survive automatic identity and claim refresh',
       attribution:'reported',speaker_entity_id:factSource.entity.id,uncertainty:'supported',evidence:[later?laterSource:factSource.source]},await guards.state(),`${stamp}:${predicate}:${later}`);
     for(const retired of [false,true])await t.test(retired?'owner retirement cannot be resurrected by later automatic evidence':'owner corrected wording overrides later automatic interpretation',async()=>{
       const predicate=retired?'retired_milestone':'corrected_milestone',first=await publish(predicate,'The milestone is October.');
+      const before=(await guards.state()).epoch;
       const corrected=await entities.correct(owner,first.id,{content:'The owner says November.',attribution:'reported',uncertainty:'explicit',retired,
         expected_revision:first.revision,operation_id:`${stamp}:correct:${retired}`});
+      // Readers see the change at once, but no sweep or archive pass learns old messages again, and memory never pauses (ADR-0370).
+      assert.deepEqual((await stores.control.query('SELECT epoch::int AS epoch,holds_memory FROM owner_commands WHERE id=$1',[`${stamp}:correct:${retired}`])).rows,
+        [{epoch:before+1,holds_memory:false}]);
+      assert.deepEqual((await stores.control.query(`SELECT family FROM workflow_registry WHERE job_id='refresh' AND generation=$1`,[before+1])).rows,[]);
       const refreshed=await publish(predicate,'A new automatic interpretation says December.',true);
       assert.equal(refreshed.revision,corrected.revision,'automatic publication must retain the active owner revision');
       const row=(await stores.derived.query(`SELECT v.* FROM entity_claims e JOIN entity_claim_versions v

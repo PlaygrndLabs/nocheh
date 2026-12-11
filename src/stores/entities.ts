@@ -860,7 +860,8 @@ export class EntityRepository {
             JSON.stringify(prior.evidence),JSON.stringify(prior.dependencies),JSON.stringify(prior.input_binding)]);
         await db.query('UPDATE entity_claims SET active_revision=$2 WHERE id=$1',[claim,next]);await db.query('COMMIT');return {id:claim,revision:next,retired:body.retired};
       }catch(error){await db.query('ROLLBACK');throw error;}finally{db.release();}
-    },{notes:'all'});
+    // A claim is never written to Honcho and no message's learning rests on it, so its correction asks for no sweep (ADR-0370).
+    },{notes:'all',refresh:false});
   }
   /**
    * Who can read a fact's current wording, the same way a group's turn reads people-facts: only when it can read every
