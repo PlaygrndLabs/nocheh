@@ -151,6 +151,9 @@ export class NativeReviewRepository {
     // Nor has a pin of Nocheh's own card, notice or reminder once the card is cut out. Nobody was left out, so nothing is
     // recorded: the source step only says why, and the pin's reviews still waiting are withdrawn.
     if(options.collect.empty_pin){await this.withdraw(source);return {ids:kept.filter(id=>!waiting.includes(id)),left_out:'nocheh_message'};}
+    // A window of messages is reviewed once (ADR-0373): a source whose messages another source's review already holds,
+    // unchanged, gets none of its own, such as each photo of an album sent as a reply.
+    if(!kept.length&&await this.covered(source,binding,context.dependencies,false))return await settle();
     const actor=this.actor(source,binding);
     await this.turns.binding(actor);await this.prepared.allow(actor,{observations:context.observations,rules:context.rules});
     const {provenance,rules,limitations}=await this.batch(source,context,options.collect);
@@ -409,6 +412,36 @@ export class NativeReviewRepository {
       if(verdict==='review')traced=true;
     }
     return traced?'review':'quote_not_traced';
+  }
+  /**
+   * Whether another source's review in this generation already holds every message and file text this source's review
+   * would read, each unchanged (ADR-0373). A review that started, finished or may have run counts; one still waiting
+   * counts too when it waits under the current binding, unless `started` asks for started ones only. Paused and failed
+   * reviews never count: they may not read anything.
+   */
+  private async covered(source:SourceReference,binding:GuardBinding,dependencies:readonly {source_id:string;value_hash:string}[],started:boolean):Promise<boolean> {
+    const rows=(await this.control.query(`SELECT DISTINCT input_reference->>'id' AS input FROM native_review_jobs
+      WHERE binding->>'generation'=$2 AND source_reference->>'id'<>$1 AND NOT paused AND provenance->'events' @> $3::jsonb
+      AND (state IN ('running','done','ambiguous') OR NOT $5 AND state='pending' AND binding=$4::jsonb)`,
+      [source.id,binding.generation,JSON.stringify([{id:source.id}]),JSON.stringify(binding),started])).rows;
+    if(!rows.length||!dependencies.length)return false;
+    const key=(dependency:{source_id:unknown;value_hash:unknown})=>String(dependency.source_id)+'\n'+String(dependency.value_hash);
+    const stored=(await this.derived.pool.query('SELECT content FROM derived_artifacts WHERE id=ANY($1::text[])',[rows.map(row=>row.input)])).rows;
+    return stored.some(row=>{
+      let held:Set<string>;
+      try{const document=JSON.parse(row.content.toString());held=new Set(Array.isArray(document.dependencies)?document.dependencies.map(key):[]);}catch{return false;}
+      return dependencies.every(dependency=>held.has(key(dependency)));
+    });
+  }
+  /** Withdraws a waiting review whose messages a review of another source that already started holds unchanged
+   *  (ADR-0373), so copies queued before that one ran cost no model run. True when it was withdrawn. */
+  async withdrawCovered(id:string):Promise<boolean> {
+    const job=await this.inspect(id);if(job.state!=='pending'||job.paused)return false;
+    const input=(await this.derived.pool.query('SELECT content FROM derived_artifacts WHERE id=$1',[job.input_reference.id])).rows[0];
+    if(!input)return false;
+    let dependencies:unknown;try{dependencies=JSON.parse(input.content.toString()).dependencies;}catch{return false;}
+    if(!Array.isArray(dependencies)||!await this.covered(job.source_reference,job.binding,dependencies,true))return false;
+    return !!(await this.control.query("DELETE FROM native_review_jobs WHERE id=$1 AND state='pending' AND NOT paused AND revision=$2",[id,job.revision])).rowCount;
   }
   private async record(source:SourceReference,binding:GuardBinding,reason:NotesSkip) {
     await this.control.query('INSERT INTO native_review_skips(event_id,generation,reason) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[source.id,binding.generation,reason]);

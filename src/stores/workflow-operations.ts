@@ -256,6 +256,10 @@ export function storageWorkflowOperations(s:StorageServices,call:RuntimeCall):Pa
             if(renewed.state!=='running')return renewed;
             row=await s.reviews.inspect(id);
           }
+          // A copy whose messages a review of another source that already started holds unchanged never runs (ADR-0373).
+          const copy=await fenced('memory_review',authority,async()=>await s.reviews.withdrawCovered(id)?
+            observation('skipped','review',0,Date.now(),'superseded'):observation('running','review'));
+          if(copy.state==='skipped')return copy;
           // A native note review can hold this background slot for minutes. Give
           // current primary-memory writes their first attempt before starting it.
           // Started/uncertain reviews must still reconcile their existing effect.

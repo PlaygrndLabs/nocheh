@@ -454,6 +454,9 @@ test('people not allowed there stay out of the owner\'s notes, with the rules, q
   const skipped=async(source:{id:string})=>(await stores.control.query('SELECT reason FROM native_review_skips WHERE event_id=$1 AND generation=$2',
     [source.id,(await services.guards.state()).generation])).rows[0]?.reason??null;
   const input=async(id:string)=>JSON.parse((await stores.derived.query('SELECT content FROM derived_artifacts WHERE id=$1',[(await services.reviews.inspect(id)).input_reference.id])).rows[0].content.toString());
+  // A source's review, or the one that already holds its messages unchanged, such as a sibling reply's (ADR-0373).
+  const reviewOf=async(source:{id:string})=>((await services.reviews.queue(source)).ids)[0]??(await stores.control.query(
+    "SELECT id FROM native_review_jobs WHERE provenance->'events' @> $1::jsonb ORDER BY created_at,id LIMIT 1",[JSON.stringify([{id:source.id}])])).rows[0].id as string;
   const bump=async()=>{const before=(await services.guards.state()).epoch;await services.guards.setMode('off');await services.guards.setMode('on');assert.ok((await services.guards.state()).epoch>before);};
   // What code recorded about a source's batch when its review was queued.
   const recorded=async(source:{id:string})=>(await stores.control.query("SELECT provenance FROM native_review_jobs WHERE source_reference->>'id'=$1",[source.id])).rows.map(row=>row.provenance);
@@ -575,7 +578,7 @@ test('people not allowed there stay out of the owner\'s notes, with the rules, q
     for(const [source,mark] of [[ofReply,'NOCHEHQUOTE'],[ofCard,'CARDQUOTE'],[bobOfCard,'BOBCARDQUOTE']] as const) {
       const read=JSON.stringify((await services.contexts.prepare(source,await services.guards.state())).observations);
       assert.ok(!read.includes(`"${mark}"`)&&read.includes(`${mark}OWN fine by me`),mark);
-      const reviewed=await input(((await services.reviews.queue(source)).ids)[0]!);
+      const reviewed=await input(await reviewOf(source));
       assert.ok(!reviewed.text.includes(`"${mark}"`)&&reviewed.text.includes(`${mark}OWN fine by me`),mark);
     }
     assert.ok((await input(((await services.reviews.queue(ofReply)).ids)[0]!)).evidence.some((item:{id:string})=>item.id===nocheh.id),'Nocheh\'s reply is evidence of its own');
@@ -998,4 +1001,70 @@ test('an uncertain notes review counts as uncertain only while its review still 
     assert.deepEqual(await Promise.all([finished,later,removed,open,first,second,resumed,waiting].map(observed)),
       ['completed','completed','skipped','ambiguous','skipped','ambiguous','skipped','queued']);
   } finally {await stores.close();}
+});
+
+test('an album sent as a reply is reviewed once for its messages, not once per photo',
+  {skip:process.env.NOCHEH_STORES_FIXTURE!=='1',timeout:300000},async()=>{
+  const config:pg.PoolConfig={host:process.env.PGHOST!,user:'nocheh',database:'nocheh',password:process.env.PGPASSWORD!};
+  const passwords:StorePasswords={archive:digest('archive-fixture'),derived:digest('derived-fixture'),control:digest('control-fixture')};
+  await initializeStoreDatabases(config,passwords);
+  const stores=connectStores(config,passwords),root=await mkdtemp(join(tmpdir(),'nocheh-store-review-window-')),key='review-window:'+Date.now(),group='-'+Date.now();
+  let starts=0;
+  const services=fixtureServices(stores,{dataDir:root,detectorVersion:'fixture',serviceToken:'synthetic-review-service-credential-only',
+    policy:()=>({enabled:true,owner_id:'123',group_ids:[group]}),
+    runtime:async(operation,input)=>{
+      if(operation==='guard.detect')return {literals:[]};
+      assert.equal(operation,'memory.review');if(input.observe_only)return {state:'not_found'};
+      starts++;return {state:'done'};
+    },memoryEngine:honchoEngine(async()=>{throw Error('no provider calls');})});
+  const makeSource=async(index:number,text:string,reply?:number)=>{
+    const event:Envelope={version:1,key:key+':'+index,origin:'live',kind:'telegram_update',bot_id:key,scope:group,source_id:String(index),revision:'1',occurred_at:null,
+      text,payload:{message:{message_id:index,date:1,chat:{id:Number(group),type:'group'},from:{id:123},text,...(reply?{reply_to_message:{message_id:reply}}:{})}}};
+    const source=(await services.capture.capture(event)).source.reference;await services.guards.prepare(source,'fixture',services.detect);return source;
+  };
+  const jobs=async(source:{id:string})=>(await stores.control.query("SELECT id FROM native_review_jobs WHERE source_reference->>'id'=$1 ORDER BY id",[source.id])).rows.map(row=>row.id);
+  try {
+    await services.guards.reconcile();await services.guards.setMode('on');
+    const authority={owner:'inngest' as const,epoch:(await stores.control.query("SELECT epoch FROM workflow_owners WHERE family='memory_review'")).rows[0].epoch};
+    const operations=storageWorkflowOperations(services,async()=>{throw Error('no source files in this fixture');});
+    // Every part of an album sent as a reply answers the same message, so each part's review would read the same messages.
+    const asked=await makeSource(1,'Synthetic question: which venue photos do we have?');
+    const photos=[];for(let index=2;index<=4;index++)photos.push(await makeSource(index,'Synthetic venue photo '+index,1));
+    const first=(await services.reviews.queue(photos[0]!)).ids;assert.ok(first.length>=1);
+    for(const photo of photos.slice(1)) {
+      assert.deepEqual((await services.reviews.queue(photo)).ids,[],'a part whose messages a waiting review holds unchanged gets no review of its own');
+      assert.deepEqual(await jobs(photo),[]);
+    }
+    // The message they answer is held by that review too.
+    assert.deepEqual((await services.reviews.queue(asked)).ids,[]);
+    // A later reply widens the window: it is reviewed.
+    const later=await makeSource(5,'Synthetic later reply: the second one',1);
+    assert.equal((await services.reviews.queue(later)).ids.length,first.length);
+
+    // A paused review holds nothing for others: the owner may never let it run.
+    const other=await makeSource(10,'Synthetic other question'),answer=await makeSource(11,'Synthetic other answer',10);
+    const [held]=(await services.reviews.queue(answer)).ids;
+    await services.reviews.controlJob({admin:true,scope:null},held!,{action:'pause',expected_revision:1});
+    assert.equal((await services.reviews.queue(other)).ids.length,1);
+
+    // Copies queued before this (no events recorded to match on) never start once one of them ran: the first to run is
+    // reviewed, the others close as superseded without a model run.
+    const copiesAsked=await makeSource(20,'Synthetic album question');
+    const copies=[];for(let index=21;index<=23;index++)copies.push(await makeSource(index,'Synthetic album photo '+index,20));
+    const queued:string[]=[];
+    for(const copy of copies) {
+      const ids=(await services.reviews.queue(copy)).ids;assert.equal(ids.length,1);queued.push(ids[0]!);
+      await stores.control.query('UPDATE native_review_jobs SET provenance=NULL WHERE id=$1',[ids[0]]);
+    }
+    // Restore what queue records for each (every message of the window), as reviews queued before this change carry.
+    const window=[copiesAsked,...copies].map(source=>({id:source.id,class:'owner_typed'}));
+    await stores.control.query("UPDATE native_review_jobs SET provenance=jsonb_build_object('events',$2::jsonb) WHERE id=ANY($1::text[])",[queued,JSON.stringify(window)]);
+    const before=starts;
+    assert.equal((await operations.memory_review!('native:'+queued[0],authority)).state,'completed');assert.equal(starts,before+1);
+    for(const id of queued.slice(1)) {
+      assert.deepEqual(await operations.memory_review!('native:'+id,authority).then(result=>[result.state,result.waiting_reason]),['skipped','superseded']);
+      await assert.rejects(services.reviews.inspect(id),{code:'native_review_missing'});
+    }
+    assert.equal(starts,before+1,'copies of a review that ran cost no model run');
+  } finally {await stores.close();await rm(root,{recursive:true,force:true});}
 });
