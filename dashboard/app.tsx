@@ -35,6 +35,7 @@ import {useResource} from './lib/resource';
 import {useInboxCount} from './lib/inbox';
 import {issues} from './lib/system-health';
 import {cn} from './lib/utils';
+import {setTheme, themeNames, useTheme} from './lib/theme';
 import {apiPost} from './lib/api';
 import {Button, Dot, Field, Input, Spinner, type Tone} from './ui/core';
 import {FeedbackProvider} from './ui/overlay';
@@ -94,30 +95,6 @@ if (['notion', 'gmail', 'github'].includes(connecting))
   );
 canonicalPage();
 addEventListener('hashchange', canonicalPage);
-
-type Theme = 'system' | 'light' | 'dark';
-function useTheme(): [Theme, () => void] {
-  const [theme, setTheme] = React.useState<Theme>(() => {
-    try {
-      const saved = localStorage.getItem('nocheh.theme.v1');
-      return saved === 'light' || saved === 'dark' ? saved : 'system';
-    } catch {
-      return 'system';
-    }
-  });
-  React.useEffect(() => {
-    const media = matchMedia('(prefers-color-scheme: dark)');
-    const apply = () =>
-      document.documentElement.classList.toggle('dark', theme === 'dark' || (theme === 'system' && media.matches));
-    apply();
-    media.addEventListener('change', apply);
-    try {
-      localStorage.setItem('nocheh.theme.v1', theme);
-    } catch {}
-    return () => media.removeEventListener('change', apply);
-  }, [theme]);
-  return [theme, () => setTheme(current => (current === 'system' ? 'light' : current === 'light' ? 'dark' : 'system'))];
-}
 
 /** Whether Nocheh's services answer, shown at the foot of the navigation. */
 function HealthLink({onNavigate, collapsed}: {onNavigate?: () => void; collapsed?: boolean}) {
@@ -190,9 +167,10 @@ function Navigation({
   const problems = issues(useResource<any>('/monitoring', 15000).data).length;
   const view = useParam('view');
   const [isOpen, toggleGroup] = useOpenGroups(page);
-  const [theme, cycleTheme] = useTheme();
+  const theme = useTheme();
+  const cycleTheme = () => setTheme(theme === 'system' ? 'light' : theme === 'light' ? 'dark' : 'system');
   const ThemeIcon = theme === 'dark' ? Moon : theme === 'light' ? Sun : Monitor;
-  const themeName = theme === 'system' ? 'Match device' : theme === 'dark' ? 'Dark' : 'Light';
+  const themeName = 'Theme: ' + themeNames[theme];
   const label = (text: string) => <span className={collapsed ? 'sr-only' : 'flex-1 truncate'}>{text}</span>;
   const navItem = (active: boolean) =>
     cn(
@@ -345,7 +323,7 @@ function Navigation({
           onClick={cycleTheme}
           className={cn(footerItem, 'text-left')}
           title={collapsed ? themeName : undefined}
-          aria-label={`Appearance: ${themeName}. Change appearance`}
+          aria-label={`${themeName}. Change theme`}
         >
           <ThemeIcon className="size-4 shrink-0" />
           {!collapsed && <span>{themeName}</span>}

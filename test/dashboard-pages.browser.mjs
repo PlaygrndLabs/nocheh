@@ -5238,6 +5238,29 @@ test('every setting the search lists opens its tab and shows that setting', asyn
   await page.close();
 });
 
+test('the theme is found by searching "dark" and the sidebar and Settings › General show the same choice', async () => {
+  const {page, problems} = await open('home');
+  const html = page.locator('html');
+  const sidebar = page.getByRole('button', {name: /^Theme: /});
+  await search(page, 'dark');
+  await results(page, 'Settings').getByRole('option', {name: /Theme/}).click();
+  assert.match(page.url(), /#settings$/);
+  const choice = page.getByRole('radiogroup', {name: 'Theme'});
+  await choice.getByRole('radio', {name: 'Dark'}).click();
+  assert.match(await html.getAttribute('class'), /\bdark\b/);
+  assert.equal(await sidebar.getAttribute('aria-label'), 'Theme: Dark. Change theme');
+  // The sidebar button moves on to the next choice, and Settings shows it at once.
+  await sidebar.click();
+  assert.equal(await choice.getByRole('radio', {name: 'Match device'}).getAttribute('aria-checked'), 'true');
+  await choice.getByRole('radio', {name: 'Light'}).click();
+  assert.doesNotMatch((await html.getAttribute('class')) ?? '', /\bdark\b/);
+  await page.reload();
+  await page.locator('main h1').first().waitFor();
+  assert.equal(await choice.getByRole('radio', {name: 'Light'}).getAttribute('aria-checked'), 'true');
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
 test('the search opens from the phone header', async () => {
   const {page, problems} = await open('home', {width: 390, height: 844});
   await page.getByRole('banner').getByRole('button', {name: 'Search'}).click();

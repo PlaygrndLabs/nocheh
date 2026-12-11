@@ -48,7 +48,7 @@ flowchart LR
 | Connections | **Yours** (your Notion, Gmail, Google Sheets and GitHub repositories), **Projects** and **GitHub app** ([ADR-0271](adr/0271-connections-page.md), [ADR-0332](adr/0332-google-sheets-for-you-or-a-project.md)). |
 | Usage | Model calls, tokens and cost by part and model, and reply speed by stage. |
 | System | **Health** (a red count in the menu shows what needs a look), **Background work**, **Sent to apps**, **Machine log**, **Backups**, **Databases** (read only). |
-| Settings | General (your time zone), Telegram, Models, Speed, Privacy & data, Assistant, Tasks, Machines and Advanced. |
+| Settings | General (your time zone, the dashboard's light or dark theme), Telegram, Models, Speed, Privacy & data, Assistant, Tasks, Machines and Advanced. |
 
 Old links such as `#activity`, `#archive` or `#sharing` open the page that now holds that content.
 

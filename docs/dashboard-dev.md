@@ -7,7 +7,7 @@ How the dashboard is built and tested. The owner guide is [dashboard.md](dashboa
 The owner dashboard uses a small set of locally owned Radix-based components
 (`dashboard/ui`), Tailwind semantic colour tokens, Lucide, and Recharts, with no
 page stylesheet. Appearance follows the system by default; Light, Dark, or Match device
-is persisted locally. The sidebar lists each page's tabs under it (from
+is persisted locally (`dashboard/lib/theme.ts`), chosen from the sidebar or Settings › General. The sidebar lists each page's tabs under it (from
 `dashboard/lib/page-tabs.ts`, which the pages read too); the open page's tabs show,
 and the chevron beside a page shows or hides its tabs, remembered locally. The
 desktop sidebar collapses to icons, and below 1024px navigation opens in a

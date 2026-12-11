@@ -1,9 +1,10 @@
-/** Settings › General: what every part of Nocheh follows, starting with the owner's time zone. */
+/** Settings › General: what every part of Nocheh follows, starting with the owner's time zone, and the dashboard's theme. */
 import {useMemo, useState} from 'react';
 import {apiPost} from '../../lib/api';
 import {useDraftSource} from '../../lib/drafts';
 import {refreshResources, useResource} from '../../lib/resource';
-import {Badge, Button, Card, CardHeader, LoadError, LoadingRows, Select} from '../../ui/core';
+import {setTheme, themeNames, useTheme, type Theme} from '../../lib/theme';
+import {Badge, Button, Card, CardHeader, LoadError, LoadingRows, Segmented, Select} from '../../ui/core';
 
 export function knownZones(): string[] {
   try {
@@ -85,10 +86,32 @@ function OwnerTimeZone() {
   );
 }
 
+/** The dashboard's light or dark look. It changes at once, only in this browser, so it needs no saving. */
+function DashboardTheme() {
+  const theme = useTheme();
+  return (
+    <Card>
+      <CardHeader
+        title="Theme"
+        description="Light or dark look for the dashboard in this browser. It changes at once. The mini app follows Telegram’s own light or dark mode."
+      />
+      <div id="dashboard-theme" className="border-t border-line px-5 py-4">
+        <Segmented<Theme>
+          label="Theme"
+          value={theme}
+          onChange={setTheme}
+          options={(Object.keys(themeNames) as Theme[]).map(value => ({value, label: themeNames[value]}))}
+        />
+      </div>
+    </Card>
+  );
+}
+
 export function GeneralSettings() {
   return (
     <div className="space-y-5">
       <OwnerTimeZone />
+      <DashboardTheme />
     </div>
   );
 }

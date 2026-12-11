@@ -35,6 +35,7 @@ const text = (value: string): SearchTarget => ({text: value});
 /** Settings by plain name. Each target is checked in a real browser (test/dashboard-pages.browser.mjs). */
 const settings: Setting[] = [
   ['Your time zone', 'general', null, id('owner-time-zone'), 'timezone clock time zone'],
+  ['Theme', 'general', null, id('dashboard-theme'), 'appearance dark light mode night colours colors look'],
   ['Telegram on/off', 'telegram', null, id('telegram-enabled'), 'bot connect turn on off'],
   ['Bot token', 'telegram', null, id('telegram-token'), 'telegram key botfather'],
   ['Your Telegram user ID', 'telegram', null, id('telegram-owner'), 'owner account'],
