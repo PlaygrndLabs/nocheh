@@ -11,7 +11,7 @@ import {LearnedMemoryRepository,type PreparedDependency} from './learned.js';
 import {ProjectRepository} from './projects.js';
 import {SelectionRepository,selectionId} from './selections.js';
 import {ARCHIVED,RECORDINGS} from './reprocessing.js';
-import {EntityRepository,type EntityContext,type KnownPeople,type SavedClaims,type WaitingCards} from './entities.js';
+import {EntityRepository,type EntityContext,type KnownPeople,type SavedClaim,type SavedClaims,type WaitingCards} from './entities.js';
 import {cutHeld,embeddedMessages,heldBy,heldKey,heldWithin,type Held} from '../source-facts.js';
 
 /** Facts learning already saved here that are not rules (guesses), read when a learning question is asked, so it leaves
@@ -28,7 +28,7 @@ export interface PreparedLearningContext {
   entities:EntityContext&KnownPeople&WaitingCards&SavedClaims&SavedFacts;
   /** A topic's assignment names the group whose project it always follows (`follows_group`); only that group moves (ADR-0247). */
   organization_context?:{assignment:{space_id:string;project_id:string|null;revision:number;inherited:boolean;follows_group?:string};projects:{id:string;name:string;revision:number}[]};
-  /** The messages just before the source in its own conversation, oldest first, shown only to read it (ADR-0369); present
+  /** The messages just before the source in its own conversation, oldest first, shown only to read it (ADR-0372); present
    *  only when Facts learning asked for them and there are any. */
   earlier?:string[];
   limitations:string[];
@@ -79,7 +79,7 @@ function briefEarlier(value:any,derivatives:{value:unknown}[]):any {
  * its message's id in `untraced`, once, as for every quote counted as not traced).
  */
 export interface LearningContextOptions {
-  /** Facts learning reads the source with the few messages before it in its own conversation (ADR-0369). Honcho's records
+  /** Facts learning reads the source with the few messages before it in its own conversation (ADR-0372). Honcho's records
    *  never ask: what they hold stays the message's own, and Honcho reads the earlier ones itself. */
   earlier?:boolean;
   admit?:(reference:SourceReference)=>Promise<boolean>;
@@ -142,6 +142,20 @@ export class LearningContextRepository {
     });
   }
 
+  /** The saved claims a learning question lists (ADR-0358): about the speaker, the participants, the owner and the
+   *  people and projects here, those resting on these messages (any revision of them) first (ADR-0372). */
+  async claimsAbout(entities:Omit<PreparedLearningContext['entities'],'waiting'|'claims'|'facts'>,events:string[],principal:ReturnType<SourceAccessRepository['principal']>,
+    binding:GuardBinding):Promise<SavedClaim[]> {
+    const about=[entities.speaker,entities.project,...entities.mentioned_projects,...entities.mentioned_people,entities.owner,...(entities.participants??[]),
+      ...(entities.usernames??[])].filter(item=>!!item).map(item=>item!.id);
+    const revisions=(await Promise.all(events.map(async id=>await this.access.retirements?.revisions(id)??[]))).flat();
+    return this.entities.savedClaims(principal,about,binding,30,[...events,...revisions]);
+  }
+  /** The claims a learning question lists, as they are when it is asked: one chat learns one message at a time, so
+   *  this lists what the one before it saved (ADR-0372). */
+  async claimsNow(context:Pick<PreparedLearningContext,'space'|'entities'|'observations'>,binding:GuardBinding):Promise<SavedClaim[]> {
+    return this.claimsAbout(context.entities,context.observations.map(item=>item.source.id),this.access.principal(context.space),binding);
+  }
   /** The newest active Facts of this chat and its project that are not rules, as this chat reads them, at most `limit`
    *  (ADR-0366): automatic guesses (not explicit, not conventions), which are never given as rules. Facts resting on
    *  this very message are listed too, so a message learned again, alone or in another batch, revises them. */
@@ -166,7 +180,7 @@ export class LearningContextRepository {
    * Up to earlierLimit people's messages sent in the earlierMinutes before the source, in its own chat or topic, oldest
    * first, that this learning may read and learn from (hidden ones, and those someone not allowed there sent in the
    * owner's notes review, are left out). Each message once, at its newest version from before the source; none for a
-   * source without Telegram's own time (ADR-0369).
+   * source without Telegram's own time (ADR-0372).
    */
   private async earlier(source:SourceReference,space:string,principal:Reader,binding:GuardBinding,options:LearningContextOptions,taken:ReadonlySet<string>):Promise<SourceReference[]> {
     const rows=(await this.access.stores.archive.query(`WITH own AS (SELECT to_timestamp(e.occurred_at::bigint) AS at,e.received_at,r.object_id FROM events e
@@ -214,7 +228,7 @@ export class LearningContextRepository {
         else references.set(reference.id,reference);
       }
     }
-    // The messages just before it, to read it by (ADR-0369); within the same 30 places as everything else.
+    // The messages just before it, to read it by (ADR-0372); within the same 30 places as everything else.
     const earlier=options.earlier?(await this.earlier(source,space,principal,binding,options,new Set(references.keys()))).slice(0,Math.max(0,30-references.size)):[];
     for(const reference of earlier)references.set(reference.id,reference);
     const earlierIds=new Set(earlier.map(reference=>reference.id));
@@ -341,8 +355,7 @@ export class LearningContextRepository {
     if(waiting.partial)limitations.push('waiting_suggestion_limit');
     const people=await this.entities.knownPeople(evidence.map(item=>item.reference),local.speaker,corpus);
     // What is already saved about the people and projects here, so learning leaves out what one already says (ADR-0358).
-    const about=[local.speaker,local.project,...local.mentioned_projects,...local.mentioned_people,people.owner,...people.participants].filter(item=>!!item).map(item=>item!.id);
-    const claims=await this.entities.savedClaims(principal,[...about,...(people.usernames??[]).map(person=>person.id)],binding);
+    const claims=await this.claimsAbout({...local,...people},[...references.keys()],principal,binding);
     const entities={...local,...people,waiting:waiting.waiting,...claims.length?{claims}:{}};
     const candidates=(await this.access.stores.derived.query(`SELECT e.id,v.dependencies,g.active_revision AS rule_guard_revision,r.author AS rule_guard_author
       FROM learned_entries e JOIN learned_versions v ON v.entry_id=e.id AND v.revision=e.active_revision

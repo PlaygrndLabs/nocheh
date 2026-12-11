@@ -104,6 +104,28 @@ test('learning sees saved guesses and never writes over a claim it was not shown
     await learning.run((await learning.request(changed,workspace,space))!,detect,authority);
     assert.deepEqual(await claims(speaker),[['has_app','Uses the build app.'],['has_app','Uses the release app.']]);
     delete policy.topic_memory;
+
+    // A subject with many claims: those resting on the message learned are listed first, and claims saved after the
+    // question was prepared are listed too, as they are when it is asked (ADR-0372).
+    const photo=await say('A photo of the release board.');
+    await entities.publishClaim({subject_id:speaker,predicate:'shared_board_photo',content:'Shared a photo of the release board.',attribution:'direct',
+      uncertainty:'supported',evidence:[photo]},await guards.state(),key+':photo');
+    for(let index=0;index<32;index++) {
+      const other=await say('Note number '+index);
+      await entities.publishClaim({subject_id:speaker,predicate:'note_'+index,content:'Wrote note '+index+'.',attribution:'direct',uncertainty:'supported',evidence:[other]},
+        await guards.state(),key+':note:'+index);
+    }
+    const reply=await say('About that board photo.');
+    const prepared=await contexts.prepare(reply,await guards.state());
+    assert.ok(!prepared.entities.claims!.some(claim=>claim.predicate==='shared_board_photo'),'the newest 30 claims leave the older one out');
+    const listed=await contexts.claimsNow({...prepared,observations:prepared.observations.map(item=>({...item,source:photo}))},await guards.state());
+    assert.equal(listed[0]!.predicate,'shared_board_photo','a claim resting on the message learned comes first');
+    const replyJob=(await learning.request(reply,workspace,space))!;
+    await entities.publishClaim({subject_id:speaker,predicate:'later_note',content:'Saved after the question was prepared.',attribution:'direct',
+      uncertainty:'supported',evidence:[await say('A later note.')]},await guards.state(),key+':later');
+    response={interpretations:[],entity_claims:[]};
+    await learning.run(replyJob,detect,authority);
+    assert.ok(asked.includes('Saved after the question was prepared.'),'a claim saved since the question was prepared is listed');
   } finally {
     await stores.control.query('UPDATE memory_engine_connection SET attached=false,verified=false');await stores.close();
   }

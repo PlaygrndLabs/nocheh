@@ -36,7 +36,7 @@ export function learningQuery(instruction:string|((citable:string[])=>string),co
     const {waiting:_waiting,claims:_claims,facts:_facts,...rest}=context.entities;
     return {...rest,...waiting===undefined?{}:{waiting},...claims===undefined?{}:{claims},...facts===undefined?{}:{facts}};
   };
-  // The earlier messages still shown, as their ids (ADR-0369); a query trimmed of them names none of them.
+  // The earlier messages still shown, as their ids (ADR-0372); a query trimmed of them names none of them.
   const earlier=()=>(context.earlier??[]).filter(id=>observations.some(item=>item.source.id===id));
   const query=()=>(typeof instruction==='string'?instruction:instruction(observations.map(item=>item.source.id)))+
     `\n${canonical({space:context.space,projects:context.projects,organization_context:context.organization_context,entities:entities(),observations,rules,
@@ -196,6 +196,9 @@ export class ContextualLearningRepository {
           const prompt=(await ownerPrompts(this.contexts.access.stores.control))['learning.interpret'];
           // The chat's saved guesses as they are now, after any learning that finished since this input was prepared.
           const facts=await this.contexts.savedFacts(context,job.binding);if(facts.length)context.entities.facts=facts;
+          // And the saved claims as they are now, those resting on these messages first (ADR-0372).
+          const claims=await this.contexts.claimsNow(context,job.binding);
+          if(claims.length)context.entities.claims=claims;else delete context.entities.claims;
           const query=learningQuery(citable=>learningInstruction(prompt,{trigger_id:context.source.id,citable_ids:canonical(citable)}),context,this.engine.questionLimits);
           await this.provenance.current(job.workspace,job.audience,job.binding);
           const peer=context.entities.speaker?memoryPeerId(context.entities.speaker):evidencePeerId(context.source);

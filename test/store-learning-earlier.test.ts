@@ -19,7 +19,7 @@ import {ContextualLearningRepository} from '../src/stores/learning-engine.js';
 import {MemoryProvenanceRepository} from '../src/stores/memory-provenance.js';
 import {honchoEngine} from '../src/memory/honcho.js';
 
-// ADR-0369: Facts learning reads a message with the few people's messages before it in its own chat or topic, as context only.
+// ADR-0372: Facts learning reads a message with the few people's messages before it in its own chat or topic, as context only.
 test('learning reads the earlier messages of its own conversation, briefly, and learns only from the new one',
  {skip:process.env.NOCHEH_STORES_FIXTURE!=='1',timeout:300000},async t=>{
   const config={host:process.env.PGHOST!,user:'nocheh',database:'nocheh',password:process.env.PGPASSWORD!},admin=new pg.Pool(config);

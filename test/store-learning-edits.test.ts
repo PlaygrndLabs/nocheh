@@ -45,8 +45,8 @@ test('an edited message replaces its own earlier facts instead of adding another
   const learning=new ContextualLearningRepository(contexts,derived,guards,learned,new MemoryProvenanceRepository(stores,archive,guards,honchoEngine(call)),honchoEngine(call));
   let update=100;
   // A message as first sent, then an edit of it: the same Telegram message, a newer revision.
-  const say=async(id:number,text:string,edit=0)=>{
-    const message={message_id:id,chat:{id:group,type:'supergroup'},message_thread_id:17,is_topic_message:true,from:{id:7},text,...(edit?{edit_date:edit}:{})};
+  const say=async(id:number,text:string,edit=0,extra:Record<string,unknown>={})=>{
+    const message={message_id:id,chat:{id:group,type:'supergroup'},message_thread_id:17,is_topic_message:true,from:{id:7},text,...extra,...(edit?{edit_date:edit}:{})};
     const payload={update_id:++update,[edit?'edited_message':'message']:message};
     const envelope:Envelope={version:1,key:key+':'+update,origin:'live',bot_id:key,kind:'telegram_update',scope:group,source_id:String(id),revision:String(edit||1),
       occurred_at:null,text,payload};
@@ -76,6 +76,13 @@ test('an edited message replaces its own earlier facts instead of adding another
     const retirements=access.retirements!;
     const unchanged=await say(1,'Standups are at nine.',1700000050);
     assert.deepEqual(await retirements.revisions(unchanged.id),[other.id],'an edit with nothing changed is left out');
+    // A photo's file_id can change between two updates of the same file: that alone is no change either (ADR-0372).
+    const photo=(file:string)=>({photo:[{file_id:file,file_unique_id:'unique-a',width:90,height:90}]});
+    const pictured=await say(9,'Board photo',0,photo('first-id'));
+    const repeated=await say(9,'Board photo',1700000055,photo('second-id'));
+    assert.deepEqual(await retirements.revisions(repeated.id),[pictured.id],'a new file_id for the same file is no edit');
+    const replaced=await say(9,'Board photo',1700000056,{photo:[{file_id:'third-id',file_unique_id:'unique-b',width:90,height:90}]});
+    assert.deepEqual(await retirements.revisions(replaced.id),[pictured.id,replaced.id],'another file is an edit');
     const moved=await say(1,'Standups are at ten.',1700000060);
     assert.deepEqual(await retirements.revisions(moved.id),[other.id,moved.id],'a real edit after it still counts');
     response={interpretations:[guess(moved,'meaning','Standup time','Standups are at ten.')]};

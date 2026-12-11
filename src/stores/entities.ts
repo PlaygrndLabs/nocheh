@@ -914,11 +914,14 @@ export class EntityRepository {
     return evidence.length>0;
   }
   /** The newest active People claims about these people and projects that `principal` reads, at most `limit` (ADR-0358). */
-  async savedClaims(principal:Reader,subjects:string[],binding:GuardBinding,limit=30):Promise<SavedClaim[]> {
+  async savedClaims(principal:Reader,subjects:string[],binding:GuardBinding,limit=30,first:string[]=[]):Promise<SavedClaim[]> {
     if(!subjects.length)return [];
+    // Claims resting on the messages being learned, any revision of them, come first: those are the ones a message seen
+    // again would repeat (ADR-0372).
     const rows=(await this.stores.derived.query(`SELECT e.subject_entity_id,e.predicate,e.object_entity_id,v.content,v.evidence FROM entity_claims e
       JOIN entity_claim_versions v ON v.claim_id=e.id AND v.revision=e.active_revision WHERE NOT v.retired AND e.subject_entity_id=ANY($1::text[])
-      ORDER BY v.created_at DESC,e.id LIMIT 100`,[[...new Set(subjects)]])).rows,claims:SavedClaim[]=[];
+      ORDER BY EXISTS(SELECT 1 FROM jsonb_array_elements(v.evidence) x WHERE x->>'id'=ANY($2::text[])) DESC,v.created_at DESC,e.id LIMIT 100`,
+      [[...new Set(subjects)],[...new Set(first)]])).rows,claims:SavedClaim[]=[];
     for(const row of rows) {
       if(claims.length>=limit)break;
       if(await this.readable(principal,row.evidence,binding))claims.push({subject_id:row.subject_entity_id,predicate:row.predicate,content:row.content,

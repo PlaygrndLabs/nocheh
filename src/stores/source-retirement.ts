@@ -53,12 +53,18 @@ CREATE TABLE IF NOT EXISTS telegram_gone_checks (
 CREATE INDEX IF NOT EXISTS telegram_gone_checks_hidden ON telegram_gone_checks(checked_at) WHERE outcome='hidden';
 `;
 
-/** A live Telegram message as memory reads it: its message, edited or not, without the edit time. */
+/** A live Telegram message as memory reads it: its message, edited or not, without the edit time or file ids. */
 function liveMessage(payload:string|null):string|null {
   if(!payload)return null;
   const body=JSON.parse(payload),message=body.message??body.edited_message;
   if(!message||typeof message!=='object')return null;
-  const {edit_date:_,...rest}=message;return canonical(rest);
+  const {edit_date:_,...rest}=message;return canonical(withoutFileIds(rest));
+}
+/** A file's `file_id` can change between two updates of the same file; its `file_unique_id` does not (ADR-0372). */
+function withoutFileIds(value:unknown):unknown {
+  if(Array.isArray(value))return value.map(withoutFileIds);
+  if(!value||typeof value!=='object')return value;
+  return Object.fromEntries(Object.entries(value).filter(([key])=>key!=='file_id').map(([key,item])=>[key,withoutFileIds(item)]));
 }
 /** A retirement is an owner control decision, or Nocheh's when Telegram says a message it touched is gone (ADR-0319). */
 export class SourceRetirementRepository {
