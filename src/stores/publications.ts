@@ -42,7 +42,9 @@ export async function revokeBeforePublication(control:pg.Pool,change:Representat
         // note copied, so it starts them fresh (ADR-0292).
         if(change.kind==='memory')await keepNotes(client,epoch,'all');
         await client.query('INSERT INTO guard_invalidations(source_id,epoch) VALUES($1,$2)',[change.source_id,epoch]);
-        await requestWorkflow(client,'honcho','refresh',epoch);await requestWorkflow(client,'memory_review','refresh',epoch);
+        // The owner's change to a Fact changes no message's write and no message's learning: Facts are never written to
+        // Honcho (ADR-0348). So it asks for no sweep or archive pass, which would learn old messages again (ADR-0370).
+        if(change.kind!=='memory'){await requestWorkflow(client,'honcho','refresh',epoch);await requestWorkflow(client,'memory_review','refresh',epoch);}
       }
     }
     await client.query('COMMIT');

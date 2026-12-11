@@ -650,6 +650,10 @@ test('native memory keeps content derived, reconciles uncertain writes and rebui
     assert.deepEqual(await notes(),{writes:0,jobs:0});
     await services.learned.correct(owner,entryId,{expected_revision:1,operation_id:key+':correction',retired:false,text:'Checkmark means reviewed, not done.'},services.detect);
     assert.deepEqual(await notes(),{writes:0,jobs:0},'nor does the owner\'s correction of one');
+    // Nor does it ask for a sweep or an archive pass, which would learn old messages again (ADR-0370).
+    const correctedAt=(await services.guards.state()).epoch;
+    assert.deepEqual((await stores.control.query(`SELECT family FROM workflow_registry WHERE job_id='refresh' AND generation=$1`,[correctedAt])).rows,[],
+      'the owner\'s correction of a Fact starts no Honcho sweep or archive pass');
     assert.equal((await services.memory.current(workspace)).row.id,workspace,'a guard epoch never retires the installation workspace');
     await assert.rejects(services.memory.context(principal),{code:'audience_context_changed'});
     assert.ok(await services.memory.prepareRequest({workspace,route:'/v1/embeddings',payload:{input:'still served'}}));
