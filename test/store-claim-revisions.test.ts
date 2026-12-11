@@ -17,7 +17,7 @@ import {installChatsForTest} from '../src/chats.js';
 import {seededDirectory} from './fixture-seeded-chats.js';
 import {SourceRetirementRepository} from '../src/stores/source-retirement.js';
 
-// ADR-0367: the same claim words from another message of the same chat add no revision while its evidence stands.
+// ADR-0368: the same claim words from another message of the same chat add no revision while its evidence stands.
 test('a claim said again in the same chat keeps its revision until its evidence is hidden',
  {skip:process.env.NOCHEH_STORES_FIXTURE!=='1',timeout:300000},async t=>{
   const config={host:process.env.PGHOST!,user:'nocheh',database:'nocheh',password:process.env.PGPASSWORD!},admin=new pg.Pool(config);

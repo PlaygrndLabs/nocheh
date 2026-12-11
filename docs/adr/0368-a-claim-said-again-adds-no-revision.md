@@ -1,4 +1,4 @@
-# ADR-0367: A claim said again adds no revision
+# ADR-0368: A claim said again adds no revision
 
 <status>
 Proposed on 2026-12-11, after a read-only check of a running install found project participation claims at 125 to 161
