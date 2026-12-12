@@ -13,6 +13,7 @@ import {SelectionRepository,selectionId} from './selections.js';
 import {ARCHIVED,RECORDINGS} from './reprocessing.js';
 import {EntityRepository,type EntityContext,type KnownPeople,type SavedClaim,type SavedClaims,type WaitingCards} from './entities.js';
 import {cutHeld,embeddedMessages,heldBy,heldKey,heldWithin,type Held} from '../source-facts.js';
+import {albumMembers,albumSettleMs} from './albums.js';
 
 /** Facts learning already saved here that are not rules (guesses), read when a learning question is asked, so it leaves
  *  out what one already says (ADR-0366); only present when there are any. */
@@ -31,6 +32,9 @@ export interface PreparedLearningContext {
   /** The messages just before the source in its own conversation, oldest first, shown only to read it (ADR-0372); present
    *  only when Facts learning asked for them and there are any. */
   earlier?:string[];
+  /** The other parts of the source's photo album, read with it as one message (ADR-0377); present only when Facts learning
+   *  asked for them and there are any. */
+  album?:string[];
   limitations:string[];
 }
 /** At most this many earlier messages, sent in this many minutes before the source, each cut to this many characters. */
@@ -82,6 +86,8 @@ export interface LearningContextOptions {
   /** Facts learning reads the source with the few messages before it in its own conversation (ADR-0372). Honcho's records
    *  never ask: what they hold stays the message's own, and Honcho reads the earlier ones itself. */
   earlier?:boolean;
+  /** Facts learning reads a photo album as one message: the album's other parts go with the source (ADR-0377). */
+  album?:boolean;
   admit?:(reference:SourceReference)=>Promise<boolean>;
   admitPinned?:(reference:SourceReference)=>Promise<boolean|'not_learned'>;
   admitQuoted?:(reference:SourceReference)=>Promise<boolean|'not_traced'>;
@@ -227,6 +233,15 @@ export class LearningContextRepository {
         else if(options.admit&&!references.has(reference.id)&&!await options.admit(reference)){limitations.push('sender_not_allowed');dropped.add(reference.id);}
         else references.set(reference.id,reference);
       }
+    }
+    // A photo album is one message to learn: its other parts are read with it, each as its own evidence, so a caption shared
+    // by every photo is learned once (ADR-0377). They come before the earlier messages, which then leave them out.
+    const album:string[]=[];
+    if(options.album)for(const part of (await this.albumParts(source,binding)).parts) {
+      if(references.has(part.id))continue;
+      if(references.size>=30){limitations.push('evidence_limit');break;}
+      if(!await this.access.canRead(principal,part,binding)){limitations.push('target_context_not_permitted');continue;}
+      references.set(part.id,part);album.push(part.id);
     }
     // The messages just before it, to read it by (ADR-0372); within the same 30 places as everything else.
     const earlier=options.earlier?(await this.earlier(source,space,principal,binding,options,new Set(references.keys()))).slice(0,Math.max(0,30-references.size)):[];
@@ -404,6 +419,23 @@ export class LearningContextRepository {
       organization_context:{assignment:{space_id:space,project_id:project?.id??null,revision:effective.own_assignment?.revision??0,inherited:effective.inherited,
         ...(parentSpace(space)?{follows_group:parentSpace(space)!}:{})},projects:projects.map(p=>({id:p.id,name:p.name,revision:p.revision}))},
       rules:applicableInterpretations(versions),rule_ids:versions.map(v=>v.id),rule_inputs:[...ruleInputs.entries()].sort(([a],[b])=>a<b?-1:a>b?1:0).map(([,v])=>v),projects,entities,
-      ...earlier.length?{earlier:earlier.map(reference=>reference.id)}:{},limitations:[...new Set(limitations)]};
+      ...earlier.length?{earlier:earlier.map(reference=>reference.id)}:{},...album.length?{album}:{},limitations:[...new Set(limitations)]};
+  }
+
+  /** The parts of the source's Telegram photo album that may be learned, in Telegram's order, the source among them; none
+   *  when it is not part of an album. The first is the album's lead: only it asks for learning, for the whole album
+   *  (ADR-0377). `settling` says a part is so new that more may still be on the way. */
+  async albumParts(source:SourceReference,binding:GuardBinding):Promise<{parts:SourceReference[];settling:boolean}> {
+    const members=await albumMembers(this.access.stores.archive,source.id);
+    if(members.length<2)return {parts:[],settling:false};
+    const rows=new Map((await this.access.stores.archive.query('SELECT id,revision,payload_hash FROM events WHERE id=ANY($1::text[])',
+      [members.map(member=>member.id)])).rows.map(row=>[String(row.id),row]));
+    const parts:SourceReference[]=[];
+    for(const member of members) {
+      const row=rows.get(member.id);if(!row)continue;
+      const reference:SourceReference={store:'archive',kind:'event',id:row.id,revision:row.revision,input_hash:row.payload_hash};
+      if(await this.access.canLearn(reference,binding))parts.push(reference);
+    }
+    return {parts,settling:members.some(member=>member.age_ms<albumSettleMs)};
   }
 }

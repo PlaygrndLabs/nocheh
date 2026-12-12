@@ -27,7 +27,7 @@ const queued=`EXISTS(SELECT 1 FROM workflow_registry w WHERE w.family='memory_re
  * out or join repeats. Then other evidence keeps only its text, then rules
  * are left out from the end, then the trigger keeps only its text, then other evidence is left out from
  * the end; anything longer cannot be asked. The instruction lists the evidence the query still shows. */
-export function learningQuery(instruction:string|((citable:string[])=>string),context:Pick<PreparedLearningContext,'source'|'space'|'projects'|'organization_context'|'entities'|'observations'|'rules'|'limitations'|'earlier'>,
+export function learningQuery(instruction:string|((citable:string[])=>string),context:Pick<PreparedLearningContext,'source'|'space'|'projects'|'organization_context'|'entities'|'observations'|'rules'|'limitations'|'earlier'|'album'>,
   limits:MemoryEngine['questionLimits']):string {
   const textOnly=(item:PreparedLearningContext['observations'][number])=>({...item,value:{text:(item.value as {text?:unknown})?.text??null}});
   let observations=context.observations,rules=context.rules,waiting=context.entities.waiting,claims=context.entities.claims,facts=context.entities.facts;const limitations=[...context.limitations];
@@ -38,9 +38,11 @@ export function learningQuery(instruction:string|((citable:string[])=>string),co
   };
   // The earlier messages still shown, as their ids (ADR-0372); a query trimmed of them names none of them.
   const earlier=()=>(context.earlier??[]).filter(id=>observations.some(item=>item.source.id===id));
+  // So are the album's other parts (ADR-0377).
+  const album=()=>(context.album??[]).filter(id=>observations.some(item=>item.source.id===id));
   const query=()=>(typeof instruction==='string'?instruction:instruction(observations.map(item=>item.source.id)))+
     `\n${canonical({space:context.space,projects:context.projects,organization_context:context.organization_context,entities:entities(),observations,rules,
-      ...earlier().length?{earlier:earlier()}:{},limitations})}`;
+      ...earlier().length?{earlier:earlier()}:{},...album().length?{album:album()}:{},limitations})}`;
   const fits=()=>{const text=query();return Buffer.byteLength(text)<=limits.bytes&&Array.from(text).length<=limits.characters;};
   if(fits())return query();
   if(facts?.length) {
@@ -78,7 +80,7 @@ export class ContextualLearningRepository {
   private async prepare(source:SourceReference,workspace:string,audience:string,binding:GuardBinding) {
     await this.provenance.current(workspace,audience,binding);
     const collect:NonNullable<LearningContextOptions['collect']>={dropped:[],versions:[],refused:[],bare_reaction:false,empty_pin:false,inputs:new Map()};
-    const context=await this.contexts.prepare(source,binding,{collect,earlier:true});
+    const context=await this.contexts.prepare(source,binding,{collect,earlier:true,album:true});
     const owner=ownerChat(this.contexts.access.policy());
     if(audience!==(context.space===owner?'owner':context.space))throw new HttpError(403,'learning_workspace_scope_mismatch');
     // Waiting cards and saved claims change as learning and the owner work through them; like rules, they never make a
@@ -92,9 +94,13 @@ export class ContextualLearningRepository {
       producer:'nocheh',producer_version:protocol,configuration:{},provenance:{purpose:'contextual_learning',binding}});
   }
   /** Asks for a source's learning, or says null when nothing is left to learn from: a pin of Nocheh's card, notice or
-   *  reminder alone, cut out as the owner's notes review cuts it, so no model run is spent on it. */
+   *  reminder alone, cut out as the owner's notes review cuts it, so no model run is spent on it, or a part of a photo
+   *  album that its lead learns. */
   async request(source:SourceReference,workspace:string,audience:string):Promise<string|null> {
-    const binding=await this.guards.state(),{context,contextHash,id,empty_pin}=await this.prepare(source,workspace,audience,binding);
+    const binding=await this.guards.state();
+    // A photo album is learned once, by its lead, with every part (ADR-0377); the other parts ask nothing.
+    if(await this.albumFollower(source,binding))return null;
+    const {context,contextHash,id,empty_pin}=await this.prepare(source,workspace,audience,binding);
     if(empty_pin)return null;
     // Unrelated epochs and regenerated rule wording cannot cause a reasoning loop.
     // Every source, selected result and applicable convention is still revalidated above.
@@ -109,6 +115,14 @@ export class ContextualLearningRepository {
       await requestWorkflow(client,'memory_review','interpret:'+id);
       await client.query('COMMIT');return id;
     } catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+  }
+
+  /** The parts of the source's photo album that may be learned, the first its lead (ADR-0377). */
+  albumParts(source:SourceReference,binding:GuardBinding) {return this.contexts.albumParts(source,binding);}
+  /** Whether the source is a part of a photo album that another part, its lead, learns for it (ADR-0377). */
+  async albumFollower(source:SourceReference,binding:GuardBinding):Promise<boolean> {
+    const {parts}=await this.albumParts(source,binding);
+    return parts.length>1&&parts[0]!.id!==source.id;
   }
 
   /** A source's learning that an authorization epoch stopped before it finished is asked again under the current one.
