@@ -126,6 +126,17 @@ test('learning sees saved guesses and never writes over a claim it was not shown
     response={interpretations:[],entity_claims:[]};
     await learning.run(replyJob,detect,authority);
     assert.ok(asked.includes('Saved after the question was prepared.'),'a claim saved since the question was prepared is listed');
+
+    // A chat with many newer guesses: the guess resting on the message learned again is still listed, first (ADR-0379).
+    for(let index=0;index<31;index++) {
+      const other=await say('Status update '+index);
+      response={interpretations:[guess(other,'state','Status '+index,'Gave status update '+index+'.')]};
+      await learning.run((await learning.request(other,workspace,space))!,detect,authority);
+    }
+    const again=await contexts.prepare(second,await guards.state());
+    const newest=await contexts.savedFacts({...again,observations:[]},await guards.state());
+    assert.equal(newest.length,30);assert.ok(!newest.some(fact=>fact.subject==='Scope check'),'the newest 30 guesses leave the older one out');
+    assert.equal((await contexts.savedFacts(again,await guards.state()))[0]!.subject,'Scope check','a guess resting on the message learned comes first');
   } finally {
     await stores.control.query('UPDATE memory_engine_connection SET attached=false,verified=false');await stores.close();
   }

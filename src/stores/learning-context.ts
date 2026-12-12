@@ -164,14 +164,18 @@ export class LearningContextRepository {
   }
   /** The newest active Facts of this chat and its project that are not rules, as this chat reads them, at most `limit`
    *  (ADR-0366): automatic guesses (not explicit, not conventions), which are never given as rules. Facts resting on
-   *  this very message are listed too, so a message learned again, alone or in another batch, revises them. */
-  async savedFacts(context:Pick<PreparedLearningContext,'space'|'organization_context'|'rule_ids'>,binding:GuardBinding,limit=30):Promise<SavedFact[]> {
+   *  this very message are listed too, first, so a message learned again, alone or in another batch, revises them however
+   *  many newer guesses the chat holds (ADR-0379). */
+  async savedFacts(context:Pick<PreparedLearningContext,'space'|'organization_context'|'rule_ids'|'observations'>,binding:GuardBinding,limit=30):Promise<SavedFact[]> {
     const project=context.organization_context?.assignment?.project_id??null,principal=this.access.principal(context.space);
+    // The messages being learned, any revision of them, as savedClaims puts its claims first (ADR-0372).
+    const events=context.observations.map(item=>item.source.id),revisions=(await Promise.all(events.map(async id=>await this.access.retirements?.revisions(id)??[]))).flat();
     const rows=(await this.access.stores.derived.query(`SELECT e.id FROM learned_entries e JOIN learned_versions v ON v.entry_id=e.id AND v.revision=e.active_revision
       JOIN derived_artifacts d ON d.id=v.derived_id WHERE NOT v.retired AND v.author='honcho' AND e.kind<>'convention' AND NOT e.imported
       AND coalesce(d.provenance->'learning'->>'uncertainty','')<>'explicit' AND NOT (e.id=ANY($3::text[]))
       AND ((e.scope_kind='conversation' AND e.scope_id=$1) OR (e.scope_kind='project' AND e.scope_id=$2))
-      ORDER BY v.created_at DESC,e.id LIMIT 60`,[context.space,project,context.rule_ids])).rows,facts:SavedFact[]=[];
+      ORDER BY EXISTS(SELECT 1 FROM jsonb_array_elements(v.evidence) x WHERE x->>'id'=ANY($4::text[])) DESC,v.created_at DESC,e.id LIMIT 60`,
+      [context.space,project,context.rule_ids,[...new Set([...events,...revisions])]])).rows,facts:SavedFact[]=[];
     for(const row of rows) {
       if(facts.length>=limit)break;
       try {

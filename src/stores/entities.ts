@@ -693,8 +693,9 @@ export class EntityRepository {
         if(prior?.author==='owner'&&author!=='owner') {
           await db.query('COMMIT');return {id:claim,revision:Number(current.active_revision)};
         }
-        // The same words again, from another message of the same chat, are no new revision while what the claim rests on
-        // is still there (ADR-0368): a busy project's participation claim would otherwise gain a revision with every message.
+        // The same words again, from another message of a chat that already reads the claim, are no new revision while what
+        // the claim rests on is still there (ADR-0368, ADR-0379): a busy project's participation claim would otherwise gain
+        // a revision with every message, or with every move between the project's groups.
         if(prior&&!prior.retired&&prior.content===content&&prior.relationship_kind===(input.relationship_kind??null)&&prior.attribution===input.attribution&&
           prior.speaker_entity_id===(input.speaker_entity_id??null)&&prior.uncertainty===input.uncertainty&&(canonical(prior.evidence)===canonical(input.evidence)||
           author!=='owner'&&await this.restsAlike(prior.evidence,input.evidence))) {
@@ -947,12 +948,18 @@ export class EntityRepository {
     if(shown)return shown.id as string;
     return digest(canonical([protocol,claim.subject_id,claim.predicate,claim.object_entity_id??null,conventionWords(claim.content)]));
   }
-  /** Whether a claim's saved evidence still stands, none of it hidden, and sits in the same chats as new evidence, so the
-   *  same words from the new evidence change nothing about who reads the claim (ADR-0368). */
+  /** Whether a claim's saved evidence still stands, none of it hidden, and every chat the new evidence comes from already
+   *  reads it: the same chats (ADR-0368), or a group of a project whose groups share memory (ADR-0379). Keeping the saved
+   *  evidence then takes the claim from no chat that read it, and the chat that said it again reads it already. */
   private async restsAlike(saved:SourceReference[],evidence:SourceReference[]):Promise<boolean> {
     if(!saved.length||(await this.access.retirements?.retiredAmong(saved.map(ref=>ref.id))??new Set()).size)return false;
     const [before,after]=await Promise.all([this.access.evidenceSpaces(saved),this.access.evidenceSpaces(evidence)]);
-    return !before.includes(null)&&canonical([...new Set(before)].sort())===canonical([...new Set(after)].sort());
+    if(before.includes(null)||after.includes(null))return false;
+    if(canonical([...new Set(before)].sort())===canonical([...new Set(after)].sort()))return true;
+    const binding=await this.access.guards.state();
+    for(const space of new Set(after as string[]))
+      if(!await this.readable(await this.access.bindReads(this.access.principal(space)),saved,binding))return false;
+    return true;
   }
   /** A saved claim under another predicate that says word for word what `claim` says about the same subject and object,
    *  readable in `space` (ADR-0358). */
