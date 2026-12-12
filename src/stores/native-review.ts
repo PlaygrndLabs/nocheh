@@ -133,7 +133,7 @@ export class NativeReviewRepository {
     const reads=new Map<string,Promise<Archived|null>>(),read=(id:string)=>{let found=reads.get(id);if(!found)reads.set(id,found=this.archived(id));return found;};
     const asked=new Map<string,Promise<boolean>>(),admit=(reference:SourceReference)=>{
       let allowed=asked.get(reference.id);if(!allowed)asked.set(reference.id,allowed=this.sender(reference.id,read).then(value=>value==='review'));return allowed;};
-    const options:Required<LearningContextOptions>={earlier:false,admit,
+    const options:Required<LearningContextOptions>={earlier:false,album:false,admit,
       admitPinned:reference=>this.pinnedSender(reference.id,read).then(value=>value==='not_learned'?value:value==='review'),
       admitQuoted:reference=>this.quotedSender(reference.id,admit,read).then(quoteVerdict),
       admitPinnedQuote:reference=>this.pinnedQuotedSender(reference.id,admit,read).then(quoteVerdict),
