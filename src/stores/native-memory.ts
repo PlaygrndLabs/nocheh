@@ -398,7 +398,8 @@ export class NativeMemoryRepository {
     for(const record of records)for(const writer of writers)await this.prepared.allow(writer,JSON.parse(record.text));
     const receipts:string[]=[];
     for(const item of planned) {
-      const session=await this.session(workspace,item.record.key,audience,item.record.kind),id=digest(canonical([session.session_id,item.logical]));
+      const session=await this.session(workspace,item.record.key,audience,item.record.kind);
+      const id=await this.receiptId(session.session_id,item.logical);
       const prepared=await this.derived.record({operation_id:'memory-input:'+item.logical,source,kind:'memory_input',content:Buffer.from(item.content),
         producer:'nocheh',producer_version:protocol,configuration:{workspace,session_key:item.record.key,audience,dependencies,projection:null,offset:item.offset,record_kind:item.record.record},
         provenance:{evidence,guard_mode:binding.mode,representation:binding.mode==='on'?'guarded':'original',exact_citations:false}});
@@ -438,6 +439,18 @@ export class NativeMemoryRepository {
       return {text:part.text,key:kept?forwards:plan.conversation,kind:kept?'material':'conversation',subject:part.writer==='speaker'?plan.speaker?.id??null:null,
         peers:[writer,...(part.subjects?plan.subjects.map(memoryPeerId):[])].filter(unique),writer,record:part.record};
     });
+  }
+  /** A write's identity in its session. A record written again after an edit replaced its earlier write in the same session
+   *  (the edit's text dropped as unchanged, say) gets the next identity after the retired one, so it is written again rather
+   *  than left on a retired receipt its source waits on forever (ADR-0378). The same record always finds the same identity. */
+  private async receiptId(session:string,logical:string):Promise<string> {
+    let id=digest(canonical([session,logical]));
+    for(let step=0;step<100;step++) {
+      const row=(await this.control.query('SELECT retired_at FROM memory_ingestion_receipts WHERE id=$1',[id])).rows[0];
+      if(!row?.retired_at)return id;
+      id=digest(canonical([session,logical,'after',id]));
+    }
+    throw new HttpError(409,'memory_receipt_conflict');
   }
   /** New work in a session marks the space as building until the engine finishes it. */
   private async changed(db:pg.PoolClient,workspace:string,key:string) {

@@ -488,7 +488,9 @@ test('native memory keeps content derived, reconciles uncertain writes and rebui
       if(session&&session[2]==='list')return {items:[...active.get(session[1]!)??[]].map(id=>({id}))};
       if(session&&!session[2]&&body?.id){if(!active.has(session[1]!))active.set(session[1]!,new Set());active.get(session[1]!)!.add(body.id);}
       if(path.endsWith('/nocheh/session-descendants'))return {ids:descendants.splice(0),truncated:false};
-      if(path.endsWith('/messages/list'))return {items:remote.get(path.replace('/list',''))??[]};
+      // Honcho lists only the messages its metadata filter names.
+      if(path.endsWith('/messages/list'))return {items:(remote.get(path.replace('/list',''))??[]).filter(message=>
+        !body?.filters?.metadata?.nocheh_receipt||message.metadata?.nocheh_receipt===body.filters.metadata.nocheh_receipt)};
       if(path.endsWith('/messages')) {
         const message={...body.messages[0],id:String(++sequence).padStart(21,'r')};remote.set(path,[message]);
         if(rejectWrite){rejectWrite=false;remote.delete(path);throw new HttpError(503,'memory_engine_rejected');}
@@ -809,6 +811,22 @@ test('native memory keeps content derived, reconciles uncertain writes and rebui
     assert.equal(await services.memory.ingested(after.id),false);assert.equal(await services.memory.ingested(edited.id),true);
     assert.deepEqual(await services.memory.queueSource(edited),revised,'queuing the latest revision again reuses its receipts');
     for(const receipt of revised[0]!.receipts)assert.equal(await services.memory.syncReceipt(receipt,authority),true);
+    // An earlier revision whose edit no longer counts (an edit that changed nothing, ADR-0365) is the message again: it is
+    // written once more under new receipts, never left waiting on the retired ones its edit replaced (ADR-0378).
+    const retirements=services.access.retirements!,revisionsOf=retirements.revisions.bind(retirements);
+    retirements.revisions=async(id:string)=>id===after.id?[after.id]:await revisionsOf(id);
+    try {
+      const again=await services.memory.queueSource(after);assert.equal(again.length,1);
+      assert.equal(again[0]!.receipts.length,renewed[0]!.receipts.length);
+      assert.ok(again[0]!.receipts.every(receipt=>!renewed[0]!.receipts.includes(receipt)),'the retired receipts are not reused');
+      assert.equal((await stores.control.query('SELECT count(*)::int AS count FROM memory_ingestion_receipts WHERE id=ANY($1::text[]) AND retired_at IS NULL',
+        [again[0]!.receipts])).rows[0].count,again[0]!.receipts.length);
+      assert.deepEqual(await services.memory.queueSource(after),again,'queuing it again finds the same receipts');
+      assert.equal(await services.memory.settled(again[0]!.receipts),false);
+      for(const receipt of again[0]!.receipts)assert.equal(await services.memory.syncReceipt(receipt,authority),true);
+      assert.equal(await services.memory.settled(again[0]!.receipts),true,'its source stops waiting once they are written');
+      assert.equal(await services.memory.ingested(after.id),true);
+    } finally {retirements.revisions=revisionsOf;}
     status=await services.memory.status();await services.memory.connection(owner,{attached:false,include_history:false,catch_up:false,expected_revision:status.connection.revision,operation_id:key+':detach'});
     const beforeDetached=calls.length;assert.equal(await services.memory.reconcileReceipt(rebuilt[0]!.receipts[0]!),false);assert.equal(calls.length,beforeDetached);
   } finally {await stores.control.query('UPDATE memory_engine_connection SET attached=false,verified=false WHERE singleton');await services.guards.setMode('off');await services.guards.setMode('on');await stores.close();await rm(root,{recursive:true,force:true});}

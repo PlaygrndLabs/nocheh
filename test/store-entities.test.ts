@@ -135,6 +135,12 @@ test('people and projects keep stable identity, attributed evidence, connected r
 
     const context=await entities.context(samSource,[beacon],'Beacon needs Alex to deliver Friday.');
     assert.equal(context.project?.project_id,atlas.id);assert.equal(context.mentioned_projects[0]?.project_id,beacon.id);
+    // Reading a message again rewrites no person or project whose name did not change.
+    const stamps=async()=>(await stores.control.query(`SELECT e.id,e.updated_at,b.updated_at AS bound FROM memory_entities e
+      LEFT JOIN memory_entity_bindings b ON b.entity_id=e.id AND b.binding_kind='project' WHERE e.id=ANY($1::text[]) ORDER BY e.id`,
+      [[context.speaker!.id,context.project!.id,context.mentioned_projects[0]!.id]])).rows;
+    const before=await stamps();await entities.context(samSource,[beacon],'Beacon needs Alex to deliver Friday.');
+    assert.deepEqual(await stamps(),before,'an unchanged name keeps updated_at');
     const binding=await guards.state(),prepared:any={source:samSource,source_object:'fixture',space:atlasGroup,binding,evidence:[{reference:samSource,text:'',space:atlasGroup}],
       dependencies:[],observations:[],rules:[],rule_ids:[],rule_inputs:[],projects:[],entities:context,limitations:[]};
     await entities.publishDiscoveries(prepared,{entity_suggestions:[],entity_claims:[{subject_id:context.mentioned_projects[0]!.id,predicate:'commitment',

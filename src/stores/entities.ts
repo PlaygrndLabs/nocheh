@@ -321,13 +321,16 @@ export class EntityRepository {
     if(!row)throw new HttpError(404,'entity_not_found');return row;
   }
   async ensureProject(project:Project):Promise<MemoryEntity> {
-    // A project has one entity, whichever path made it first: a confirmed card or this one.
+    // A project has one entity, whichever path made it first: a confirmed card or this one. A name that did not change
+    // rewrites nothing.
     const id=(await this.stores.control.query(`INSERT INTO memory_entities(id,kind,name,state,project_id)
-      VALUES($1,'project',$2,'active',$3) ON CONFLICT(project_id) WHERE project_id IS NOT NULL DO UPDATE SET name=$2,updated_at=now() RETURNING id`,
-      [projectEntityId(project.id),project.name,project.id])).rows[0].id;
+      VALUES($1,'project',$2,'active',$3) ON CONFLICT(project_id) WHERE project_id IS NOT NULL DO UPDATE SET name=$2,updated_at=now()
+      WHERE memory_entities.name IS DISTINCT FROM $2 RETURNING id`,[projectEntityId(project.id),project.name,project.id])).rows[0]?.id??
+      (await this.stores.control.query('SELECT id FROM memory_entities WHERE project_id=$1',[project.id])).rows[0].id;
     const binding=digest(canonical([protocol,'project-binding',project.id]));
     await this.stores.control.query(`INSERT INTO memory_entity_bindings(id,entity_id,binding_kind,label,state)
-      VALUES($1,$2,'project',$3,'exact') ON CONFLICT(id) DO UPDATE SET label=$3,updated_at=now()`,[binding,id,project.name]);
+      VALUES($1,$2,'project',$3,'exact') ON CONFLICT(id) DO UPDATE SET label=$3,updated_at=now()
+      WHERE memory_entity_bindings.label IS DISTINCT FROM $3`,[binding,id,project.name]);
     return this.row(id);
   }
   async ensureParticipant(source:SourceReference):Promise<MemoryEntity|null> {
@@ -342,10 +345,11 @@ export class EntityRepository {
     const linked=(await this.stores.control.query('SELECT entity_id,state FROM memory_entity_bindings WHERE id=$1',[binding])).rows[0];
     const known=participantName(identity.payload,''),name=known||automaticName(identity);
     // Only an untouched exact platform identity follows platform display names, and only to a name
-    // the update supplies. Owner renames and confirmed or moved bindings retain their chosen identity.
+    // the update supplies, and an unchanged name rewrites nothing. Owner renames and confirmed or moved bindings retain their
+    // chosen identity.
     if(!linked||linked.entity_id===id&&linked.state==='exact')await this.stores.control.query(`INSERT INTO memory_entities(id,kind,name,state)
       VALUES($1,'person',$2,'active') ON CONFLICT(id) DO UPDATE SET name=$2,updated_at=now()
-      WHERE $4::boolean AND memory_entities.revision=1 AND memory_entities.state='active' AND NOT EXISTS
+      WHERE $4::boolean AND memory_entities.name IS DISTINCT FROM $2 AND memory_entities.revision=1 AND memory_entities.state='active' AND NOT EXISTS
         (SELECT 1 FROM memory_entity_bindings WHERE id=$3 AND (state<>'exact' OR entity_id<>$1))`,[id,name,binding,!!known]);
     if(!linked)await this.stores.control.query(`INSERT INTO memory_entity_bindings(id,entity_id,binding_kind,source_object_id,label,state)
       VALUES($1,$2,'source_identity',$3,$4,'exact') ON CONFLICT(id) DO NOTHING`,[binding,id,identity.id,name]);
