@@ -174,11 +174,12 @@ test('a pin of Nocheh\'s card alone asks for no learning, and its long-term memo
     return {rows:[]};
   }};
   const pin=digest('synthetic-card-pin'),binding={generation:'1',epoch:1,mode:'on'};let asked:string|null=null;const requests:string[]=[];
+  let album:{parts:{id:string}[];settling:boolean}={parts:[],settling:false},prepared='completed';
   const services:any={stores:{control:{connect:async()=>client,query:client.query}},guards:{state:async()=>binding,assertCurrent:async()=>{}},
     archive:{captured:async(id:string)=>({reference:{id},origin:'live'})},
     access:{space:async()=>'5001',canLearn:async()=>true,notLearned:async()=>null,policy:()=>({owner_id:'5001'})},
-    preparation:{status:async()=>({state:'completed'})},
-    learning:{request:async(source:{id:string})=>{requests.push(source.id);return asked;}},
+    preparation:{status:async(id:string)=>id===pin?{state:'completed'}:{state:prepared,stage:'attachments',next_attempt:Date.now()+5000}},
+    learning:{request:async(source:{id:string})=>{requests.push(source.id);return asked;},albumParts:async()=>album},
     memory:{editSettling:async()=>0,queueSource:async()=>[{audience:'owner',workspace:'w',receipts:['r']}],settled:async()=>true}};
   const operations=storageWorkflowOperations(services,async()=>{throw Error('no runtime calls');});
   const authority={owner:'inngest' as const,epoch:1};
@@ -190,4 +191,16 @@ test('a pin of Nocheh\'s card alone asks for no learning, and its long-term memo
   const learned=await operations.honcho!('source:'+pin,authority);
   assert.deepEqual([learned.state,learned.waiting_reason],['completed',null]);
   assert.deepEqual(requests,[pin,pin]);
+  // ADR-0377: a photo album asks once, from its lead, after every part arrived and was prepared.
+  const other=digest('synthetic-album-part');
+  album={parts:[{id:other},{id:pin}],settling:false};
+  const part=await operations.honcho!('source:'+pin,authority);
+  assert.deepEqual([part.state,part.waiting_reason],['completed','album_part'],'another part is the lead');
+  album={parts:[{id:pin},{id:other}],settling:true};
+  assert.equal((await operations.honcho!('source:'+pin,authority)).state,'waiting','a part may still be on the way');
+  album={parts:[{id:pin},{id:other}],settling:false};prepared='waiting';
+  assert.equal((await operations.honcho!('source:'+pin,authority)).state,'waiting','a part is not prepared yet');
+  prepared='failed';
+  assert.deepEqual((await operations.honcho!('source:'+pin,authority)).state,'completed','a part that failed to prepare holds nothing up');
+  assert.deepEqual(requests,[pin,pin,pin],'only the lead asked, once');
 });
