@@ -44,6 +44,9 @@ ALTER TABLE guard_publications ADD COLUMN IF NOT EXISTS operation_kind text NOT 
 ALTER TABLE guard_publications DROP CONSTRAINT IF EXISTS guard_publications_operation_kind_check;
 ALTER TABLE guard_publications ADD CONSTRAINT guard_publications_operation_kind_check CHECK(operation_kind IN ('guard','selection','memory'));
 CREATE INDEX IF NOT EXISTS guard_publications_source ON guard_publications(source_id);
+-- Nearly every publication is done, and the table keeps them all. The worker's reconcile loop and every guard state
+-- check look only for pending ones, several times a second, so only the pending rows are indexed.
+CREATE INDEX IF NOT EXISTS guard_publications_pending ON guard_publications(created_at,id) WHERE state='pending';
 CREATE TABLE IF NOT EXISTS guard_invalidations (
  id bigserial PRIMARY KEY,source_id text NOT NULL,epoch bigint NOT NULL,
  state text NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','done')),
