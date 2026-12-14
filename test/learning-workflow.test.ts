@@ -195,7 +195,7 @@ test('a pin of Nocheh\'s card alone asks for no learning, and its long-term memo
   const other=digest('synthetic-album-part');
   album={parts:[{id:other},{id:pin}],settling:false};
   const part=await operations.honcho!('source:'+pin,authority);
-  assert.deepEqual([part.state,part.waiting_reason],['completed','album_part'],'another part is the lead');
+  assert.deepEqual([part.state,part.waiting_reason],['completed','album_part'],'another part is the lead');safeMetadata(part);
   album={parts:[{id:pin},{id:other}],settling:true};
   assert.equal((await operations.honcho!('source:'+pin,authority)).state,'waiting','a part may still be on the way');
   album={parts:[{id:pin},{id:other}],settling:false};prepared='waiting';
