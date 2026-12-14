@@ -164,3 +164,28 @@ class HonchoSetupTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class SourceRevisionTests(unittest.TestCase):
+    def test_changed_mounted_code_changes_the_env_files_so_an_update_recreates_the_containers(self):
+        # Compose sees no change in a bind-mounted file, so its hash goes into the env files the containers read.
+        from tools.operations.installation.configuration import initialize, read_env
+        with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory(dir=honcho_setup.ROOT) as code:
+            state = Path(folder); meter = Path(code) / 'meter.py'; plugin = Path(code) / 'run.py'
+            meter.write_text('first'); plugin.write_text('first')
+            initialize(state)
+            def setup():
+                with patch('tools.operations.memory.honcho_setup.state_for', return_value=state / 'honcho'), \
+                     patch('tools.operations.memory.honcho_setup.meter_sources', return_value=[meter]), \
+                     patch('tools.operations.memory.honcho_setup.honcho_sources', return_value=[plugin]):
+                    honcho_setup.initialize(state)
+                return read_env(state / 'honcho/meter.env')['NOCHEH_METER_SOURCE'], read_env(state / 'honcho/honcho.env')['NOCHEH_HONCHO_SOURCE']
+            first = setup()
+            self.assertEqual(setup(), first, 'unchanged code leaves the containers alone')
+            meter.write_text('second')
+            self.assertEqual([a != b for a, b in zip(setup(), first)], [True, False])
+            plugin.write_text('second')
+            self.assertNotEqual(setup()[1], first[1])
+        names = {path.name for path in honcho_setup.honcho_sources()}
+        self.assertIn('run.py', names); self.assertFalse(any(name.startswith('test_') for name in names))
+        self.assertTrue(all(path.is_file() for path in honcho_setup.meter_sources()), 'the files docker-compose.yml mounts')

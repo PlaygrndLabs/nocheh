@@ -39,6 +39,26 @@ def model_answers():
     return env
 
 
+def source_revision(paths):
+    """A short hash of the source files a Honcho container mounts. Compose recreates a container only when its settings
+    change, and a changed mounted file is no change to them, so the hash goes into the container's env file: an update
+    that changes the code then recreates the container that runs it."""
+    digest=hashlib.sha256()
+    for path in sorted(paths):
+        digest.update(str(path.relative_to(ROOT)).encode()+b'\0'+(path.read_bytes() if path.is_file() else b'-')+b'\0')
+    return digest.hexdigest()[:16]
+
+
+def meter_sources():
+    """The files honcho-provider-gateway mounts (docker-compose.yml)."""
+    return [ROOT/'services/honcho/meter.py',ROOT/'tools/operations/provider/embedding_config.py']
+
+
+def honcho_sources():
+    """The Nocheh code honcho-api and honcho-deriver mount (./services/honcho), tests left out."""
+    return [path for path in (ROOT/'services/honcho').glob('*.py') if not path.name.startswith('test_')]
+
+
 def state_for(provider_state):
     provider_state=Path(provider_state).resolve()
     return Path(read_env(env_path(provider_state)).get('NOCHEH_HONCHO_STATE_DIR') or
@@ -79,7 +99,7 @@ def initialize(provider_state=PROVIDER_STATE):
     (state/'meter.env').write_text(f'NOCHEH_EMBEDDING_PROVIDER={embedded.provider}\nNOCHEH_EMBEDDING_MODEL={embedding.model}\n'
                                    f'NOCHEH_EMBEDDING_URL={embedded.url}\nNOCHEH_REASONING_URL={reasoning.url}\n'
                                    f'NOCHEH_REASONING_PROVIDER={reasoning.provider}\nNOCHEH_REASONING_MODEL={reasoning.model}\nNOCHEH_REASONING_KEY={reasoning_key}\n'
-                                   f'NOCHEH_ROUTE_REVISION={revision}\n')
+                                   f'NOCHEH_ROUTE_REVISION={revision}\nNOCHEH_METER_SOURCE={source_revision(meter_sources())}\n')
     env={'DB_CONNECTION_URI':f'postgresql+psycopg://experiment:{password}@database:5432/honcho_experiment',
          'CACHE_URL':'redis://redis:6379/0?suppress=true','CACHE_ENABLED':'true',
          # Honcho checks every call's key, signed with the internal token Nocheh's app holds (ADR-0286): the app's main
@@ -112,6 +132,8 @@ def initialize(provider_state=PROVIDER_STATE):
                     prefix+'__OVERRIDES__BASE_URL':'http://meter:8790/v1',
                     prefix+'__OVERRIDES__API_KEY_ENV':'NOCHEH_HONCHO_INTERNAL_TOKEN'})
     env.update(model_answers())
+    # A change to the mounted Nocheh code recreates Honcho's containers on the next update, as the meter's own does.
+    env['NOCHEH_HONCHO_SOURCE']=source_revision(honcho_sources())
     (state/'honcho.env').write_text(''.join(f'{key}={value}\n' for key,value in env.items()))
     for name in ('honcho.env','meter.env'): (state/name).chmod(0o600)
     if values.get('NOCHEH_HONCHO_ENABLED')=='true':

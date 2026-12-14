@@ -27,7 +27,8 @@ export function meterReasoner(base:string,token:string):MemoryReasoner {
     let body:any;try{body=JSON.parse(text);}catch{body=null;}
     if(!response.ok) {
       const reason=typeof body?.error?.message==='string'?body.error.message.slice(0,80):'';
-      if(response.status===403&&reason==='messages_route_unavailable')return null;
+      // Another memory provider, or a meter from before this route that a running update has not recreated yet.
+      if(response.status===403&&(reason==='messages_route_unavailable'||reason==='route_denied'))return null;
       console.warn(JSON.stringify({event:'memory_reasoning_rejected',status:response.status,reason:/^[a-z_]+$/.test(reason)?reason:''}));
       throw response.status===503?engineUnavailable():engineRejected();
     }

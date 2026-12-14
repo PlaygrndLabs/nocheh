@@ -327,7 +327,10 @@ and on the host also against the listed workspaces.
 `update` skips a folder that is not on `main` or has uncommitted changes. It
 pulls `main` fast-forward only, then runs that folder's own `./bin/nocheh up`
 when its stack runs, which rebuilds and restarts only what changed. A stopped
-workspace stays stopped, and a `make dev` stack reloads by itself.
+workspace stays stopped, and a `make dev` stack reloads by itself. Honcho's
+containers run Nocheh code from mounted files, which Compose does not see change,
+so setup writes a hash of that code into their env files (`NOCHEH_METER_SOURCE`,
+`NOCHEH_HONCHO_SOURCE`): new meter or Honcho plugin code recreates them.
 
 <docker_address_pools>
 

@@ -30,6 +30,8 @@ test('learning asks the meter\'s Messages route with the fixed part cached, and 
       messages:[{role:'user',content:'message'}]},'the meter names the model; the fixed part is cached');
     reply={status:403,body:{error:{message:'messages_route_unavailable'}}};
     assert.equal(await reason(input),null,'another provider: learning asks Honcho\'s chat instead');
+    reply={status:403,body:{error:{message:'route_denied'}}};
+    assert.equal(await reason(input),null,'a meter not yet recreated by an update: Honcho\'s chat too');
     reply={status:403,body:{error:{message:'monthly_thinking_limit_reached'}}};
     await assert.rejects(reason(input),{code:engineErrors.rejected});
     assert.match(String(warnings.mock.calls.at(-1)!.arguments[0]),/monthly_thinking_limit_reached/);
