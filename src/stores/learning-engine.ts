@@ -213,16 +213,29 @@ export class ContextualLearningRepository {
           // And the saved claims as they are now, those resting on these messages first (ADR-0372).
           const claims=await this.contexts.claimsNow(context,job.binding);
           if(claims.length)context.entities.claims=claims;else delete context.entities.claims;
-          const query=learningQuery(citable=>learningInstruction(prompt,{trigger_id:context.source.id,citable_ids:canonical(citable)}),context,this.engine.questionLimits);
           await this.provenance.current(job.workspace,job.audience,job.binding);
           const peer=context.entities.speaker?memoryPeerId(context.entities.speaker):evidencePeerId(context.source);
           // A group or topic interpretation reasons only over that audience's own sessions, inside their wall (ADR-0286).
           const sessions=await this.provenance.chatScope(job.workspace,job.audience);
           const walled=sessions?await new MemoryWalls(this.contexts.access.stores.control,this.engine).open(job.workspace,[job.audience]):null;
-          const response=await this.engine.ask(job.workspace,peer,query,{sessions,...walled?{wall:walled.wall}:{},evidence:false,format:learningResultSchema});
+          const scope={sessions,...walled?{wall:walled.wall}:{}};
+          // One model call, its fixed instruction cached, with the engine's few notes closest to the message (ADR-0380). The
+          // instruction names the trigger and the citable ids as given with the evidence, so it stays the same for every message.
+          let response:{text:string}|null=null,configuration:Record<string,unknown>={reasoning_level:'low',peer};
+          if(this.engine.learn) {
+            const fixed=learningInstruction(prompt,{trigger_id:'given as trigger_id with the evidence',citable_ids:'the citable_ids list given with the evidence'});
+            const query=learningQuery(citable=>fixed+'\n'+canonical({trigger_id:context.source.id,citable_ids:citable}),context,this.engine.questionLimits);
+            const about=context.evidence.find(item=>item.reference.id===context.source.id)?.text??'';
+            const learned=await this.engine.learn(job.workspace,peer,{instruction:fixed,evidence:query.slice(fixed.length+1),about,format:learningResultSchema,...scope});
+            if(learned){response=learned;configuration={method:'single_call',notes_characters:learned.notes,peer};}
+          }
+          // An engine or memory model that cannot learn so asks the engine's own chat, as before ADR-0380.
+          response??=await this.engine.ask(job.workspace,peer,
+            learningQuery(citable=>learningInstruction(prompt,{trigger_id:context.source.id,citable_ids:canonical(citable)}),context,this.engine.questionLimits),
+            {...scope,evidence:false,format:learningResultSchema});
           // Preserve the completed reasoning result before validation, publication or job completion.
           const output=await this.derived.record({operation_id:operation,source:job.source_reference,parents:[job.input_reference],kind:'learning_result',
-            content:Buffer.from(string(response.text,200000)),producer:this.engine.id,producer_version:protocol,configuration:{reasoning_level:'low',peer},
+            content:Buffer.from(string(response.text,200000)),producer:this.engine.id,producer_version:protocol,configuration,
             provenance:{workspace:job.workspace,input:job.input_reference,limitations:['reasoning_response_has_no_exact_conclusion_citations']}});
           result={id:output.id,content:Buffer.from(response.text)};
         }

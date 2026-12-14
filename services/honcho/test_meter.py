@@ -215,7 +215,7 @@ class BudgetTests(unittest.TestCase):
                 # As the meter recorded thinking before it priced it: tokens, no cost.
                 db.execute("UPDATE usage_daily SET cost_microdollars=0,priced_calls=0 WHERE route='/v1/chat/completions'")
                 # A day priced in part, as on the day the pricing meter started.
-                db.execute("INSERT INTO usage_daily VALUES('2000-01-31','/v1/chat/completions','anthropic','claude-sonnet-5-5',3,0,3000,300,1,1)")
+                db.execute("INSERT INTO usage_daily(day,route,provider,model,calls,failed,input_tokens,output_tokens,cost_microdollars,priced_calls) VALUES('2000-01-31','/v1/chat/completions','anthropic','claude-sonnet-5-5',3,0,3000,300,1,1)")
             summary=Ledger(path).summary()
             self.assertAlmostEqual(summary['thinking_spent_usd'],(1_000*2+100*10+300_000*0.5)/1e6)
             self.assertEqual(summary['thinking_unpriced_requests'],1,'only the model with no price stays unpriced')
@@ -608,6 +608,72 @@ class BudgetTests(unittest.TestCase):
             self.assertEqual(memory['cost_microdollars'],20,'memory thinking is priced at list price as it finishes')
             self.assertNotIn('private words',json.dumps(ledger.usage('2000-01-01')))
 
+
+class MessagesRouteTests(unittest.TestCase):
+    """Nocheh's memory learning asks Anthropic's Messages API directly, through the same meter (ADR-0380)."""
+    ANTHROPIC='https://api.anthropic.com/v1'
+    LEARN={'model':REASONING_MODEL,'max_tokens':4000,'thinking':{'type':'between_tools'},
+           'system':[{'type':'text','text':'fixed instructions','cache_control':{'type':'ephemeral'}}],
+           'messages':[{'role':'user','content':'one message'}]}
+    ANSWER=json.dumps({'content':[{'type':'text','text':'{}'}],'usage':{'input_tokens':1_000,'output_tokens':100,
+        'cache_read_input_tokens':20_000,'cache_creation_input_tokens':0}}).encode()
+
+    def test_validation_keeps_one_bounded_answer_on_the_memory_model(self):
+        self.assertEqual(validate('/v1/messages',dict(self.LEARN))['model'],REASONING_MODEL)
+        self.assertEqual(validate('/v1/messages',{k:v for k,v in self.LEARN.items() if k!='model'})['model'],REASONING_MODEL)
+        # Without a thinking setting, Sonnet 5.5 answers without thinking, as on the OpenAI-compatible route.
+        without={k:v for k,v in self.LEARN.items() if k not in ('model','thinking')}
+        with patch(__package__+'.meter.REASONING_MODEL','claude-sonnet-5-5'):
+            self.assertEqual(validate('/v1/messages',dict(without))['thinking'],{'type':'between_tools'})
+        with patch(__package__+'.meter.REASONING_MODEL','claude-opus-5-5'):
+            self.assertNotIn('thinking',validate('/v1/messages',dict(without)))
+        for change in ({'model':'other'},{'messages':[]},{'tools':[]},{'stream':True},{'max_tokens':8193},{'max_tokens':None}):
+            with self.subTest(change=change),self.assertRaises(Rejected): validate('/v1/messages',{**self.LEARN,**change})
+
+    def test_only_anthropic_answers_the_messages_route_with_its_own_key_header(self):
+        with tempfile.TemporaryDirectory() as root:
+            ledger=Ledger(Path(root)/'budget.sqlite');transport=Answering(self.ANSWER)
+            with self.assertRaisesRegex(Rejected,'messages_route_unavailable'):
+                Egress(ledger,'internal','temporary',transport,reasoning_key='k',reasoning_url=GATEWAY).send('/v1/messages',dict(self.LEARN))
+            self.assertEqual(transport.calls,[])
+            status,_,body=Egress(ledger,'internal','temporary',transport,reasoning_key='synthetic-key',reasoning_url=self.ANTHROPIC,
+                                 providers={'/v1/messages':'anthropic'}).send('/v1/messages',dict(self.LEARN))
+            self.assertEqual((status,body),(200,self.ANSWER))
+            request=transport.calls[0]
+            self.assertEqual(request.full_url,self.ANTHROPIC+'/messages')
+            self.assertEqual(request.get_header('X-api-key'),'synthetic-key')
+            self.assertEqual(request.get_header('Anthropic-version'),'2023-06-01')
+            self.assertIsNone(request.get_header('Authorization'))
+            self.assertEqual(json.loads(request.data)['system'],self.LEARN['system'])
+
+    def test_cache_reads_and_writes_are_priced_apart_and_count_toward_the_thinking_limit(self):
+        from .meter import thinking_cost
+        # Sonnet 5.5: $2 input, $10 output, $0.10 cache read, $2.50 cache write per million.
+        self.assertEqual(thinking_cost('claude-sonnet-5-5',{'input_tokens':1_000,'output_tokens':100,
+            'cache_read_input_tokens':20_000,'cache_creation_input_tokens':4_000}),2_000+1_000+2_000+10_000)
+        with tempfile.TemporaryDirectory() as root:
+            ledger=Ledger(Path(root)/'budget.sqlite')
+            Egress(ledger,'internal','temporary',Answering(self.ANSWER),reasoning_key='k',reasoning_url=self.ANTHROPIC,
+                   providers={'/v1/messages':'anthropic'}).send('/v1/messages',dict(self.LEARN))
+            row=[r for r in ledger.usage('2000-01-01') if r['route']=='/v1/messages'][0]
+            self.assertEqual((row['input_tokens'],row['output_tokens'],row['cache_read_tokens'],row['cache_write_tokens']),(1_000,100,20_000,0))
+            self.assertEqual((row['cost_microdollars'],row['priced_calls']),(2_000+1_000+2_000,1))
+            summary=ledger.summary()
+            self.assertEqual(summary['reasoning_requests'],1)
+            self.assertAlmostEqual(summary['thinking_spent_usd'],0.005)
+            # The thinking limit and the monthly pause hold learning as they hold Honcho's own calls.
+            with ledger.connect() as db: db.execute('UPDATE policy SET thinking_limit=? WHERE id=1',(4_000,))
+            with self.assertRaises(Rejected): ledger.reserve('/v1/messages',b'next',model=REASONING_MODEL)
+
+    def test_a_day_recorded_before_pricing_prices_its_cache_tokens(self):
+        with tempfile.TemporaryDirectory() as root:
+            path=Path(root)/'budget.sqlite';Ledger(path)
+            with sqlite3.connect(path) as db:
+                db.execute("INSERT INTO usage_daily(day,route,provider,model,calls,failed,input_tokens,output_tokens,cost_microdollars,"
+                           "priced_calls,cache_read_tokens,cache_write_tokens) VALUES('2000-01-31','/v1/messages','anthropic',"
+                           "'claude-sonnet-5-5',2,0,2000,200,0,0,40000,8000)")
+            row=[r for r in Ledger(path).usage('2000-01-01') if r['route']=='/v1/messages'][0]
+            self.assertEqual((row['cost_microdollars'],row['priced_calls']),(4_000+2_000+4_000+20_000,2))
 
 class Answering:
     """A provider that gives one fixed chat completion, as JSON or as an event stream."""

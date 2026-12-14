@@ -110,7 +110,10 @@ def honcho_rows(state, since):
             'day': row['day'], 'part': 'embedding' if embedding else 'memory', 'provider': row['provider'],
             'model': row['model'], 'runs': row['calls'], 'failed': row['failed'], 'calls': row['calls'],
             'input_tokens': row['input_tokens'], 'output_tokens': row['output_tokens'],
-            'cache_read_tokens': 0, 'cache_write_tokens': 0, 'reasoning_tokens': 0,
+            # Memory learning's Messages calls report prompt cache reads and writes apart (ADR-0380).
+            'cache_read_tokens': row.get('cache_read_tokens') or 0,
+            'cache_write_tokens': row.get('cache_write_tokens') or 0,
+            'reasoning_tokens': 0,
             'cost_usd': row['cost_microdollars'] / 1e6 if priced else None,
             'cost_complete': complete if embedding else bool(priced),
         })

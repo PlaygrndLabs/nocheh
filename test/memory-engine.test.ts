@@ -489,3 +489,41 @@ test('facts a reply read are marked used in batches, and unused facts are hidden
   const odd=fake(()=>({hidden:-1})).engine;
   await assert.rejects(odd.hideUnused('w',before,200),/invalid_honcho_hide_unused/);
 });
+
+test('learning brings Honcho\'s few notes closest to the message to one model call whose fixed part is the same for every message (ADR-0380)',async t=>{
+  const wall=memoryWallName('space',['-1']),calls:{path:string;body:any;key:string|undefined}[]=[],asked:{space:string;system:string;user:string}[]=[];
+  let notes:unknown='- 2026-01-01: Person works on the launch',answer:string|null='```json\n{"interpretations":[]}\n```';
+  const call:HonchoCall=async(path,body,_method,key)=>{calls.push({path,body,key});
+    if(path.endsWith('/representation')){if(notes instanceof Error)throw notes;return {representation:notes};}
+    throw new Error('unexpected '+path);};
+  const format={type:'object'},open={instruction:'Fixed instruction.',evidence:'{"trigger_id":"t"}',about:'  the launch moved to Friday  ',format,sessions:['s1']},
+    request={...open,wall};
+  assert.equal(await new HonchoEngine(call,'secret').learn('space','person',request),null,'without a memory model learning asks Honcho\'s chat');
+  const engine=new HonchoEngine(call,'secret',async input=>{asked.push(input);return answer;});
+  assert.deepEqual(await engine.learn('space','person',request),{text:'{"interpretations":[]}',notes:'- 2026-01-01: Person works on the launch'.length});
+  assert.deepEqual([calls[0]!.path,calls[0]!.body],['/v3/workspaces/space/peers/person/representation',
+    {search_query:'the launch moved to Friday',search_top_k:10,max_conclusions:10,include_most_frequent:false,scope:wall}],'picked by the message\'s own text, inside the wall');
+  assert.equal(claims(calls[0]!.key!,'secret').sc,wall,'with the wall\'s own key');
+  assert.equal(asked[0]!.space,'space');
+  assert.equal(asked[0]!.system,readingInstructions+'\n\nFixed instruction.\n\nYou must respond with a single JSON object (json) that conforms exactly to the following JSON schema. '+
+    'Do not include any text, markdown, or code fences outside the JSON object.\n\nJSON schema:\n{"type":"object"}');
+  assert.ok(asked[0]!.user.startsWith('{"trigger_id":"t"}\n\nmemory_notes: '));
+  assert.match(asked[0]!.user,/are not evidence, and are never cited/);
+  assert.ok(asked[0]!.user.endsWith('- 2026-01-01: Person works on the launch'));
+  // Another message: the fixed part is byte for byte the same, so the provider reads it from its cache.
+  await engine.learn('space','person',{...open,evidence:'{"trigger_id":"u"}',about:'other words',sessions:null});
+  assert.equal(asked[1]!.system,asked[0]!.system);
+  assert.deepEqual(calls[1]!.body,{search_query:'other words',search_top_k:10,max_conclusions:10,include_most_frequent:false},'the owner\'s chat reads all memory');
+  await engine.learn('space','person',open);
+  assert.deepEqual(calls[2]!.body.filters,{session_id:{in:['s1']}});
+  // A message without text picks no notes; a failed or empty read learns without them.
+  await engine.learn('space','person',{...request,about:'  '});
+  assert.equal(calls.length,3);assert.equal(asked.at(-1)!.user,'{"trigger_id":"t"}');
+  const warnings=t.mock.method(console,'warn',()=>{});
+  notes=new Error('outage');await engine.learn('space','person',request);
+  assert.equal(asked.at(-1)!.user,'{"trigger_id":"t"}');assert.match(String(warnings.mock.calls[0]!.arguments[0]),/memory_learning_notes_unread/);
+  notes='';await engine.learn('space','person',request);assert.equal(asked.at(-1)!.user,'{"trigger_id":"t"}');
+  await assert.rejects(engine.learn('space','person',{...request,wall:'scope.other'}),{code:'invalid_memory_wall'});
+  // A memory model that cannot be asked this way leaves learning to Honcho's chat.
+  notes='x';answer=null;assert.equal(await engine.learn('space','person',request),null);
+});

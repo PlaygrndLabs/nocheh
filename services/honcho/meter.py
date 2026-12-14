@@ -39,7 +39,7 @@ CLAUDE_PRICES = {
     'claude-opus-4-8': (5, 25, 0.5, 6.25),
     'claude-opus-4-7': (5, 25, 0.5, 6.25),
     'claude-opus-4-6': (5, 25, 0.5, 6.25),
-    'claude-sonnet-5-5': (2, 10, 0.2, 2.5),
+    'claude-sonnet-5-5': (2, 10, 0.1, 2.5),
     'claude-sonnet-5': (2, 10, 0.2, 2.5),
     'claude-sonnet-4-6': (3, 15, 0.3, 3.75),
     'claude-haiku-5-5': (0.1, 0.5, 0.01, 0.125),
@@ -47,6 +47,10 @@ CLAUDE_PRICES = {
 }
 CLAUDE_LONG_PROMPT_PRICES = {'claude-haiku-5-5': (0.5, 2.5, 0.05, 0.625)}
 CLAUDE_LONG_PROMPT = 100_000
+# Memory thinking: Honcho's own calls on the OpenAI-compatible API, and Nocheh's memory learning on Anthropic's Messages
+# API, which keeps a prompt cache (ADR-0380). Both count toward the same monthly thinking limit and spending pause.
+THINKING_ROUTES = ('/v1/chat/completions', '/v1/messages')
+THINKING_SQL = "route IN ('/v1/chat/completions','/v1/messages')"
 
 
 def claude_name(model):
@@ -62,17 +66,20 @@ def claude_rates(model):
 def thinking_cost(model, usage):
     """Microdollars one thinking call cost at list price, from the tokens the provider reported, rounded up; None
     for a model with no known price or a call without a usage report. Anthropic's OpenAI-compatible API has no
-    prompt caching, so every prompt token is priced as input, as the Usage page does."""
+    prompt caching, so there every prompt token is priced as input; its Messages API reports cache reads and writes
+    apart from input (cache_read_input_tokens, cache_creation_input_tokens), each at its own rate."""
     rates=claude_rates(model)
     if rates is None or not isinstance(usage,dict): return None
     count=lambda name: usage.get(name) if type(usage.get(name)) is int and 0<=usage.get(name)<10**12 else 0
     prompt=count('prompt_tokens') or count('input_tokens')
     output=count('completion_tokens') or count('output_tokens')
-    if not prompt and not output: return None
+    read,write=count('cache_read_input_tokens'),count('cache_creation_input_tokens')
+    if not prompt and not output and not read and not write: return None
     # A day's totals pass the average call's prompt as card_prompt_tokens to pick the rate card.
-    card=usage.get('card_prompt_tokens') if type(usage.get('card_prompt_tokens')) is int else prompt
+    card=usage.get('card_prompt_tokens') if type(usage.get('card_prompt_tokens')) is int else prompt+read+write
     if card>CLAUDE_LONG_PROMPT: rates=CLAUDE_LONG_PROMPT_PRICES.get(claude_name(model),rates)
-    total=Decimal(prompt)*Decimal(str(rates[0]))+Decimal(output)*Decimal(str(rates[1]))
+    total=(Decimal(prompt)*Decimal(str(rates[0]))+Decimal(output)*Decimal(str(rates[1]))
+           +Decimal(read)*Decimal(str(rates[2]))+Decimal(write)*Decimal(str(rates[3])))
     return int(total.to_integral_value(rounding=ROUND_CEILING))
 
 
@@ -141,15 +148,20 @@ class Ledger:
                        'input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0, '
                        'cost_microdollars INTEGER NOT NULL DEFAULT 0, priced_calls INTEGER NOT NULL DEFAULT 0, '
                        'PRIMARY KEY(day,route,provider,model))')
+            # Prompt cache reads and writes, reported apart from input by the Messages API (ADR-0380).
+            present={row[1] for row in db.execute('PRAGMA table_info(usage_daily)')}
+            for name in ('cache_read_tokens','cache_write_tokens'):
+                if name not in present: db.execute(f'ALTER TABLE usage_daily ADD COLUMN {name} INTEGER NOT NULL DEFAULT 0')
             # Thinking recorded before the meter priced it, or a day's calls without a usage report, is priced from
             # the day's token totals, as the Usage page does, so this month's spend counts every call (ADR-0279).
-            for day,route,provider,model,calls,failed,inputs,outputs in db.execute(
-                    "SELECT day,route,provider,model,calls,failed,input_tokens,output_tokens FROM usage_daily "
-                    "WHERE route='/v1/chat/completions' AND priced_calls<calls-failed").fetchall():
+            for day,route,provider,model,calls,failed,inputs,outputs,read,write in db.execute(
+                    "SELECT day,route,provider,model,calls,failed,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens FROM usage_daily "
+                    f"WHERE {THINKING_SQL} AND priced_calls<calls-failed").fetchall():
                 if claude_rates(model) is None: continue
                 answered=max(1,calls-failed)
                 # A run of calls takes the rate card of its average prompt.
-                cost=thinking_cost(model,{'prompt_tokens':inputs,'completion_tokens':outputs,'card_prompt_tokens':inputs//answered})
+                cost=thinking_cost(model,{'input_tokens':inputs,'output_tokens':outputs,'cache_read_input_tokens':read,
+                                          'cache_creation_input_tokens':write,'card_prompt_tokens':(inputs+read+write)//answered})
                 db.execute('UPDATE usage_daily SET cost_microdollars=?,priced_calls=calls-failed WHERE day=? AND route=? AND provider=? AND model=?',
                            (cost or 0,day,route,provider,model))
         self._rolled=None
@@ -280,7 +292,7 @@ class Ledger:
     def thinking_spent(db, now=None):
         """Microdollars memory thinking cost this UTC month, at list price."""
         first=datetime.fromtimestamp(now or time.time(),timezone.utc).strftime('%Y-%m-01')
-        return db.execute("SELECT coalesce(sum(cost_microdollars),0) FROM usage_daily WHERE route='/v1/chat/completions' AND day>=?",
+        return db.execute(f"SELECT coalesce(sum(cost_microdollars),0) FROM usage_daily WHERE {THINKING_SQL} AND day>=?",
                           (first,)).fetchone()[0]
 
     @staticmethod
@@ -319,9 +331,9 @@ class Ledger:
                 raise Rejected('pilot_budget_exhausted' if mode=='pilot' else 'monthly_budget_exhausted')
             thinking_limit,spend_paused=db.execute('SELECT thinking_limit,spend_paused FROM policy WHERE id=1').fetchone()
             # Memory search keeps working so recall still finds notes; only thinking waits for next month (ADR-0298).
-            if route=='/v1/chat/completions' and spend_paused==datetime.now(timezone.utc).strftime('%Y-%m'):
+            if route in THINKING_ROUTES and spend_paused==datetime.now(timezone.utc).strftime('%Y-%m'):
                 raise Rejected('monthly_spend_limit_reached')
-            if route=='/v1/chat/completions' and thinking_limit is not None:
+            if route in THINKING_ROUTES and thinking_limit is not None:
                 # A model without a known price could spend past the limit unseen, so it is refused while one is on.
                 if claude_rates(model or REASONING_MODEL) is None: raise Rejected('thinking_price_unknown')
                 # Counted from finished calls: calls already under way can pass the limit by their own cost.
@@ -339,19 +351,21 @@ class Ledger:
             return number if type(number) is int and 0<=number<10**12 else 0
         inputs=count('prompt_tokens') or count('input_tokens') or (count('total_tokens') if route=='/v1/embeddings' else 0)
         outputs=count('completion_tokens') or count('output_tokens')
+        read,write=count('cache_read_input_tokens'),count('cache_creation_input_tokens')
         ok=isinstance(status,int) and 200<=status<300
         cost=None
         if route=='/v1/embeddings' and ok and self._reported_tokens(usage) is not None:
             price=embeddings({'NOCHEH_EMBEDDING_MODEL':model}).price_per_million if model else 0
             cost=int((Decimal(self._reported_tokens(usage))*Decimal(str(price))).to_integral_value(rounding=ROUND_CEILING))
-        elif route=='/v1/chat/completions' and ok:
+        elif route in THINKING_ROUTES and ok:
             # Memory thinking is priced as it finishes, so its monthly dollar limit counts real spend.
             cost=thinking_cost(model,value)
         key=(moment.strftime('%Y-%m-%d'),route,(provider or 'unknown')[:40],(model or 'unknown')[:120])
         db.execute('INSERT INTO usage_daily(day,route,provider,model) VALUES(?,?,?,?) ON CONFLICT DO NOTHING',key)
         db.execute('UPDATE usage_daily SET calls=calls+1,failed=failed+?,input_tokens=input_tokens+?,output_tokens=output_tokens+?,'
+                   'cache_read_tokens=cache_read_tokens+?,cache_write_tokens=cache_write_tokens+?,'
                    'cost_microdollars=cost_microdollars+?,priced_calls=priced_calls+? WHERE day=? AND route=? AND provider=? AND model=?',
-                   (int(not ok),inputs,outputs,cost or 0,int(cost is not None),*key))
+                   (int(not ok),inputs,outputs,read,write,cost or 0,int(cost is not None),*key))
         db.execute('DELETE FROM usage_daily WHERE day<?',((moment-timedelta(days=400)).strftime('%Y-%m-%d'),))
 
     def usage(self, since_day):
@@ -391,7 +405,7 @@ class Ledger:
             monthly_limit,revision,thinking_limit=db.execute('SELECT monthly_limit,revision,thinking_limit FROM policy WHERE id=1').fetchone()
             first=datetime.now(timezone.utc).strftime('%Y-%m-01')
             thinking=db.execute("SELECT coalesce(sum(cost_microdollars),0),coalesce(sum(calls-failed-priced_calls),0) FROM usage_daily "
-                                "WHERE route='/v1/chat/completions' AND day>=?",(first,)).fetchone()
+                                f"WHERE {THINKING_SQL} AND day>=?",(first,)).fetchone()
             selected=db.execute('SELECT provider,model,dimensions FROM embedding_route WHERE id=1').fetchone()
         limit=PILOT_LIMIT_MICRODOLLARS if mode=='pilot' else monthly_limit
         active=[c for c in calls if c['started']>=start and c['route']=='/v1/embeddings']
@@ -422,7 +436,7 @@ class Ledger:
         current=[call for call in report['calls'] if call['started']>=start]
         embeddings=[call for call in current if call['route']=='/v1/embeddings']
         month=self.month_start()
-        reasoning=sum(call['route']=='/v1/chat/completions' and call['outcome']!='http_error' and call['started']>=month
+        reasoning=sum(call['route'] in THINKING_ROUTES and call['outcome']!='http_error' and call['started']>=month
                       for call in report['calls'])
         tokens=reported=0
         for call in embeddings:
@@ -469,6 +483,17 @@ def validate(route, payload, embedding=None):
         for field in ('max_tokens','max_completion_tokens'):
             if field in payload and (type(payload[field]) is not int or not 0 < payload[field] <= OUTPUT_BOUND): raise Rejected('output_bound_exceeded')
         if not any(k in payload for k in ('max_tokens','max_completion_tokens')): payload['max_completion_tokens']=OUTPUT_BOUND
+    elif route == '/v1/messages':
+        # Nocheh's memory learning (ADR-0380): one answer, no tools, on the memory model, which the meter names.
+        payload={**payload,'model':payload.get('model',REASONING_MODEL)}
+        if payload['model'] != REASONING_MODEL: raise Rejected('reasoning_model_denied')
+        if not isinstance(payload.get('messages'),list) or not payload['messages']: raise Rejected('messages_required')
+        if set(payload) - {'model','system','messages','max_tokens','thinking','output_config','stream','metadata'}: raise Rejected('messages_fields_denied')
+        if payload.get('stream'): raise Rejected('messages_stream_denied')
+        if type(payload.get('max_tokens')) is not int or not 0 < payload['max_tokens'] <= OUTPUT_BOUND: raise Rejected('output_bound_exceeded')
+        # Learning answers as Honcho's chat did on the OpenAI-compatible route, without thinking. Sonnet 5.5 turns thinking
+        # off only this way ('disabled' is refused); other models keep their default.
+        if 'thinking' not in payload and claude_name(payload['model'])=='claude-sonnet-5-5': payload['thinking']={'type':'between_tools'}
     else: raise Rejected('route_denied')
     return payload
 
@@ -571,6 +596,10 @@ class Egress:
             payload=validate(route,self.prepare(workspace,route,payload,background),self.embedding)
         paid=route=='/v1/embeddings'
         if not paid and not self.reasoning_url: raise Rejected('provider_not_configured')
+        # The Messages API, with its prompt cache, is Anthropic's own: another provider answers on the OpenAI-compatible
+        # route, which the caller then uses instead (ADR-0380).
+        messages=route=='/v1/messages'
+        if messages and urllib.parse.urlsplit(self.reasoning_url).hostname!='api.anthropic.com': raise Rejected('messages_route_unavailable')
         # Anthropic's OpenAI-compatible endpoint refuses response_format json_object (and
         # ignores the field). Honcho's json_object mode already puts the schema in the
         # prompt and repairs the reply, so the format is dropped there.
@@ -584,7 +613,9 @@ class Egress:
         start=time.monotonic();status=502;usage=None;outcome='transport_error'
         url=self.embedding.url if paid else (self.reasoning_url+route.removeprefix('/v1'))
         try:
-            request=urllib.request.Request(url,data=data,headers={'Authorization':'Bearer '+(self.paid_key if paid else self.reasoning_key),'Content-Type':'application/json',
+            key={'x-api-key':self.reasoning_key,'anthropic-version':'2023-06-01'} if messages else \
+                {'Authorization':'Bearer '+(self.paid_key if paid else self.reasoning_key)}
+            request=urllib.request.Request(url,data=data,headers={**key,'Content-Type':'application/json',
                 # Providers behind browser checks reject Python's default client name.
                 'User-Agent':'Nocheh'})
             with self.opener.open(request,timeout=180) as response:
@@ -600,7 +631,8 @@ class Egress:
                             if candidate: usage=candidate
                 else: usage=json.loads(content).get('usage')
             except (ValueError,AttributeError): pass
-            if not paid and outcome=='response':
+            # A Messages request offers no tools, so its answer cannot call one.
+            if not paid and not messages and outcome=='response':
                 # The provider answered and is paid for, but Honcho never sees a call to a tool it did not offer.
                 refused=unoffered_tools(payload,content)
                 if refused:
@@ -706,4 +738,5 @@ if __name__=='__main__':
     ThreadingHTTPServer(('0.0.0.0',8790),handler(Egress(Ledger('/ledger/budget.sqlite'),token,paid,prepare=prepare,
         embedding=embeddings(os.environ),reasoning_key=reasoning,reasoning_url=os.environ.get('NOCHEH_REASONING_URL',''),
         providers={'/v1/embeddings':os.environ.get('NOCHEH_EMBEDDING_PROVIDER','openai'),
-                   '/v1/chat/completions':os.environ.get('NOCHEH_REASONING_PROVIDER','')}))).serve_forever()
+                   '/v1/chat/completions':os.environ.get('NOCHEH_REASONING_PROVIDER',''),
+                   '/v1/messages':os.environ.get('NOCHEH_REASONING_PROVIDER','')}))).serve_forever()

@@ -37,6 +37,13 @@ names no model (`NOCHEH_GUARD_MODEL` empty) uses `claude-haiku-5-5`, shown as
 changed: Hermes and the security broker for replies and the secret check,
 Honcho and its egress meter for memory and embeddings.
 
+Memory learning on Anthropic's own API asks the model through the meter's
+Messages route, so its fixed instruction is read from Anthropic's prompt cache;
+the meter checks the request for secrets, counts it toward the memory thinking
+limit and prices cache reads and writes apart. With another memory provider,
+learning asks Honcho's chat as before
+([ADR-0380](adr/0380-learning-gets-memory-notes-then-makes-one-cached-call.md)).
+
 Memory search (embeddings) names its own provider (`NOCHEH_EMBEDDING_PROVIDER`,
 `openai` by default) and keeps its capped budget: an initial $5 pilot, then $5
 per month.

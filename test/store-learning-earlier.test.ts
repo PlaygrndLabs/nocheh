@@ -33,11 +33,12 @@ test('learning reads the earlier messages of its own conversation, briefly, and 
   const learned=new LearnedMemoryRepository(stores,archive,derived,guards),projects=new ProjectRepository(stores.control),selections=new SelectionRepository(stores,guards);
   const entities=new EntityRepository(stores,access,projects),contexts=new LearningContextRepository(access,guards,learned,selections,projects,entities);
   const detect=async()=>[];
-  const authority={owner:'inngest' as const,epoch:1};let response:unknown={interpretations:[]},asked='';
+  const authority={owner:'inngest' as const,epoch:1};let response:unknown={interpretations:[]},asked='',notesAsked='';
   const call=async(path:string,body:any)=>{
     const scope=/\/scopes\/([^/]+)\/(sessions|status)$/.exec(path);
     if(path.endsWith('/scopes')||scope?.[2]==='sessions')return {};
     if(scope?.[2]==='status')return {backfill_status:{}};
+    if(path.endsWith('/representation')){notesAsked=body.search_query;return {representation:'- an earlier note'};}
     asked=body.query;return {content:JSON.stringify(response)};
   };
   const learning=new ContextualLearningRepository(contexts,derived,guards,learned,new MemoryProvenanceRepository(stores,archive,guards,honchoEngine(call)),honchoEngine(call));
@@ -100,6 +101,32 @@ test('learning reads the earlier messages of its own conversation, briefly, and 
     assert.ok(asked.includes('Learn nothing from an earlier observation on its own'));
     assert.equal(Number((await stores.derived.query('SELECT count(*) FROM learned_entries WHERE scope_id=$1 AND active_revision IS NOT NULL',[space])).rows[0].count),0,
       'nothing is learned from an earlier message alone');
+
+    // ADR-0380: one model call with the fixed instruction cached; the message's own part names the trigger and citable ids.
+    const sent:{system:string;user:string}[]=[];let model:string|null=JSON.stringify(response);
+    const single=new ContextualLearningRepository(contexts,derived,guards,learned,new MemoryProvenanceRepository(stores,archive,guards,honchoEngine(call)),
+      honchoEngine(call,'',async input=>{sent.push(input);return model;}));
+    asked='';
+    const next=await say('The fix is on the staging page now',120);
+    const nextJob=(await single.request(next,workspace,space))!;await single.run(nextJob,detect,authority);
+    assert.equal(asked,'','Honcho\'s chat is not asked');
+    assert.equal(notesAsked,'The fix is on the staging page now','notes are picked by the message\'s own text');
+    assert.ok(sent[0]!.system.includes('must cite the triggering observation ID given as trigger_id with the evidence'));
+    assert.ok(!sent[0]!.system.includes(next.id),'the fixed part names no message');
+    assert.ok(sent[0]!.user.includes('"trigger_id":'+JSON.stringify(next.id)));
+    assert.match(sent[0]!.user,/"citable_ids":\[/);assert.match(sent[0]!.user,/"earlier":\[/);
+    assert.ok(sent[0]!.user.endsWith('- an earlier note'));
+    const saved=async(job:string)=>(await stores.derived.query("SELECT provenance FROM derived_artifacts WHERE operation_id=$1",['learning-result:'+job])).rows[0].provenance.configuration;
+    assert.equal((await saved(nextJob)).method,'single_call');
+    const after=await say('Second message on the same topic',121);
+    await single.run((await single.request(after,workspace,space))!,detect,authority);
+    assert.equal(sent[1]!.system,sent[0]!.system,'every message shares the cached part');
+    // A memory model that cannot be asked so: Honcho's chat learns, as before.
+    model=null;
+    const third=await say('Third message, another provider',122);
+    const thirdJob=(await single.request(third,workspace,space))!;await single.run(thirdJob,detect,authority);
+    assert.ok(asked.includes('must cite the triggering observation ID '+third.id));
+    assert.equal((await saved(thirdJob)).reasoning_level,'low');
   } finally {
     await stores.control.query('UPDATE memory_engine_connection SET attached=false,verified=false');await stores.close();
   }

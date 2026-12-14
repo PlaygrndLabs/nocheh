@@ -79,7 +79,7 @@ function generationReader(row:any):Reader {return {admin:false,scope:row.audienc
  space:row.audience==='owner'?undefined:row.audience,revision:Number(row.policy_revision),guard_epoch:Number(row.guard_epoch),turnEvent:row.event_id};}
 export async function prepareMemoryRequest(pool:pg.Pool,input:unknown,detect:(text:string)=>Promise<unknown>) {
  const body=object(input),row=await currentGeneration(pool,string(body.workspace,64)),principal=generationReader(row),payload=object(body.payload);
- if(!['/v1/chat/completions','/v1/embeddings'].includes(String(body.route)))throw new HttpError(400,'memory_route_denied');
+ if(!['/v1/chat/completions','/v1/messages','/v1/embeddings'].includes(String(body.route)))throw new HttpError(400,'memory_route_denied');
  // Token IDs are opaque source data; only text embeddings can be prepared.
  if(body.route==='/v1/embeddings'&&row.mode==='on'&&!(typeof payload.input==='string'||Array.isArray(payload.input)&&payload.input.every(v=>typeof v==='string')))throw new HttpError(409,'opaque_embedding_input');
  const prepared=await prepareContext(pool,principal,payload,detect);await currentGeneration(pool,row.id);return {payload:prepared};

@@ -225,7 +225,7 @@ export class NativeMemoryRepository {
       AND (acceptance #>> '{preflight,epoch}')::bigint=$3 AND acceptance #> '{preflight,closed_at}'='null'::jsonb
       AND (acceptance #>> '{preflight,expires_at}')::timestamptz>now()`,[id,binding.generation,binding.epoch]);
     if(!found.rowCount)return false;
-    if(!['/v1/chat/completions','/v1/embeddings'].includes(String(body.route)))throw new HttpError(400,'memory_route_denied');
+    if(!['/v1/chat/completions','/v1/messages','/v1/embeddings'].includes(String(body.route)))throw new HttpError(400,'memory_route_denied');
     object(body.payload);
     return true;
   }
@@ -1102,7 +1102,7 @@ export class NativeMemoryRepository {
   }
   async prepareRequest(input:unknown) {
     const body=object(input),current=await this.current(string(body.workspace,64)),payload=object(body.payload);
-    if(!['/v1/chat/completions','/v1/embeddings'].includes(String(body.route)))throw new HttpError(400,'memory_route_denied');
+    if(!['/v1/chat/completions','/v1/messages','/v1/embeddings'].includes(String(body.route)))throw new HttpError(400,'memory_route_denied');
     if(current.binding.mode==='on') {
       inspectRequest(payload);
       if(body.route==='/v1/embeddings'&&!(typeof payload.input==='string'||Array.isArray(payload.input)&&payload.input.every(v=>typeof v==='string')))

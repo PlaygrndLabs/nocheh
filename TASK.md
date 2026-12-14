@@ -159,6 +159,10 @@ Checks and follow-ups:
 - Learning sees saved guesses ([ADR-0366](docs/adr/0366-learning-sees-saved-guesses-and-never-writes-over-an-unseen-claim.md)):
   one check on the development install with a real model: two related messages in a row give one guessed Fact, revised;
   learning backlog in a busy group drains.
+- Learning makes one cached call ([ADR-0380](docs/adr/0380-learning-gets-memory-notes-then-makes-one-cached-call.md)):
+  before merge, compare about 40 real messages' saved learning results with the new call's results on the owner's
+  machine (ship only if at least as good). After the update, check on the company install that learning results show
+  `method: single_call`, that the meter's memory rows show cache reads, and that learning input per message falls.
 - A reworded Fact starts no memory sweep ([ADR-0361](docs/adr/0361-a-reworded-fact-starts-no-memory-sweep.md)): on the
   development install, after the update, "Replace long-term memory" reaches Ready, the epoch moves only on rewordings and
   owner changes, and open background work drains; no `invalid_learning_batch` job keeps retrying.

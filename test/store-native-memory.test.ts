@@ -621,6 +621,11 @@ test('native memory keeps content derived, reconciles uncertain writes and rebui
       messages:[{role:'system',content:'Steered recall for the user.'},{role:'user',content:'Which note was it?'}]}})).payload as any;
     assert.equal(steered.model,'fixture-recall-model');assert.deepEqual(steered.messages.map((message:any)=>message.role),['system','user']);
     assert.deepEqual(Object.keys(steered.messages[1]).sort(),['content','role']);assert.equal(steered.messages[1].content,'Which note was it?');
+    // Nocheh's own learning call on the Messages route is checked the same way and keeps its cache mark (ADR-0380).
+    const learning=(await services.memory.prepareRequest({workspace,route:'/v1/messages',background:true,payload:{max_tokens:100,
+      system:[{type:'text',text:'Fixed learning instruction.',cache_control:{type:'ephemeral'}}],messages:[{role:'user',content:'Learn saffronpass'}]}})).payload as any;
+    assert.deepEqual(JSON.parse(JSON.stringify(learning.system)),[{type:'text',text:'Fixed learning instruction.',cache_control:{type:'ephemeral'}}]);
+    assert.equal(learning.messages[0].role,'user');assert.ok(!JSON.stringify(learning).includes('saffronpass'),'a secret in the message is masked');
 
     await swept();const principal=await actor(question.id),context=await services.memory.context(principal);
     assert.equal(context.limited_memory,false);assert.ok(!JSON.stringify(context).includes('saffronpass'));assert.ok(JSON.stringify(context).includes('representation_has_no_exact_citations'));

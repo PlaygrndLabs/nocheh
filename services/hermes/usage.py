@@ -132,7 +132,7 @@ CLAUDE_PRICES = {
     'claude-opus-4-8': (5, 25, 0.5, 6.25),
     'claude-opus-4-7': (5, 25, 0.5, 6.25),
     'claude-opus-4-6': (5, 25, 0.5, 6.25),
-    'claude-sonnet-5-5': (2, 10, 0.2, 2.5),
+    'claude-sonnet-5-5': (2, 10, 0.1, 2.5),
     'claude-sonnet-5': (2, 10, 0.2, 2.5),
     'claude-sonnet-4-6': (3, 15, 0.3, 3.75),
     'claude-haiku-5-5': (0.1, 0.5, 0.01, 0.125),

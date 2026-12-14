@@ -83,6 +83,12 @@ export type MemoryEngine={
   /** Answer a question about a participant. `evidence` lists the facts the engine read while answering.
    * `format` is a JSON schema the answer must follow. */
   ask(space:string,participant:string,question:string,options:{sessions:string[]|null;wall?:string;evidence:boolean;format?:Record<string,unknown>}):Promise<{text:string;evidence:string[]}>;
+  /** Learning (ADR-0380): Nocheh's own one model call, the engine's way of making it. `instruction` is the fixed learning
+   *  instruction, the same for every message, and `evidence` the one message's part; `about` is the message's text, by
+   *  which the engine picks its few notes closest to it; `format` is the JSON schema the answer follows. A list of sessions
+   *  or a wall limits the notes as it limits `ask`. Null when the engine cannot learn this way: Nocheh then uses `ask`. */
+  learn?(space:string,participant:string,request:{instruction:string;evidence:string;about:string;format:Record<string,unknown>;
+    sessions:string[]|null;wall?:string}):Promise<{text:string;notes:number}|null>;
   /** Writes that match by meaning, best first. */
   search(space:string,query:string,options:{limit:number;sessions:string[]|null;wall?:string}):Promise<{id:string;receipt:string}[]>;
 

@@ -319,7 +319,7 @@ class UsageTests(unittest.TestCase):
         self.assertAlmostEqual(usage.claude_cost('claude-sonnet-5-5', million), 12.0)
         self.assertAlmostEqual(usage.claude_cost('anthropic/claude-opus-5.5', million), 24.0, msg='dotted and prefixed names')
         cached = {'input_tokens': 0, 'cache_read_tokens': 1_000_000, 'cache_write_tokens': 1_000_000, 'calls': 10}
-        self.assertAlmostEqual(usage.claude_cost('claude-sonnet-5-5', cached), 0.2 + 2.5)
+        self.assertAlmostEqual(usage.claude_cost('claude-sonnet-5-5', cached), 0.1 + 2.5)
         self.assertAlmostEqual(usage.claude_cost('claude-haiku-5-5', million), 0.6)
         self.assertAlmostEqual(usage.claude_cost('claude-haiku-5-5', {**million, 'calls': 1}), 3.0, msg='a prompt over 100K tokens')
         self.assertIsNone(usage.claude_cost('synthetic-model', million))
@@ -351,7 +351,7 @@ class UsageTests(unittest.TestCase):
     def test_reply_rates_take_the_higher_claude_card_per_bucket_on_the_anthropic_provider(self):
         with patch.dict('os.environ', {}, clear=False):
             self.assertEqual(usage.reply_rates('claude-sonnet-5-5', 'anthropic', ''),
-                             {'input': 2.0, 'output': 10.0, 'cache_read': 0.2, 'cache_write': 2.5, 'request': 0.0})
+                             {'input': 2.0, 'output': 10.0, 'cache_read': 0.1, 'cache_write': 2.5, 'request': 0.0})
             self.assertEqual(usage.reply_rates('anthropic/claude-haiku-5.5', 'anthropic', ''),
                              {'input': 0.5, 'output': 2.5, 'cache_read': 0.05, 'cache_write': 0.625, 'request': 0.0}, 'the long-prompt card is higher')
 
