@@ -148,6 +148,11 @@ const CORRECTION_EVIDENCE=3;
 /** Long-term memory behind the memory socket (ADR-0232). The engine, Honcho today, stores and learns; Nocheh owns guarded
  * inputs, immutable results, recoverable receipts, sharing rules, corrections and deletions.
  * One memory space serves the installation; sessions bound conversations; guard epochs never rebuild it. */
+/** The current Facts and People claims memory learned by itself: what a start-over takes back (ADR-0386). */
+const automaticFacts=`SELECT e.id,e.active_revision AS revision FROM learned_entries e JOIN learned_versions v ON v.entry_id=e.id
+  AND v.revision=e.active_revision WHERE NOT v.retired AND v.author<>'owner' AND NOT e.imported ORDER BY e.id`;
+const automaticClaims=`SELECT c.id,c.active_revision AS revision FROM entity_claims c JOIN entity_claim_versions v ON v.claim_id=c.id
+  AND v.revision=c.active_revision WHERE NOT v.retired AND v.author<>'owner' ORDER BY c.id`;
 export class NativeMemoryRepository {
   constructor(readonly contexts:LearningContextRepository,readonly derived:DerivedRepository,readonly prepared:PreparedContextRepository,
     readonly provenance:MemoryProvenanceRepository,readonly engine:MemoryEngine,readonly detect:(text:string,background?:boolean)=>Promise<unknown>,
@@ -890,30 +895,85 @@ export class NativeMemoryRepository {
    * Fresh start: the installation moves to a new, empty memory space that learns from messages received from now on,
    * or, from the archive, from every saved message again. Every earlier Nocheh space in the engine is deleted with its
    * Nocheh records. Original messages stay in the archive.
+   * A start-over (ADR-0386) also asks, from the archive, for each message's Facts and claims to be learned again
+   * (`relearn_facts`): learning finished before it is never reused for the same inputs. `keep_notes: false` starts every
+   * chat's Hermes notes empty too.
    */
   async freshStart(principal:Reader,input:unknown) {
     admin(principal);const body=object(input);
-    if(Object.keys(body).some(k=>!['expected_revision','operation_id','from_archive'].includes(k))||!Number.isSafeInteger(body.expected_revision)||
-      body.from_archive!==undefined&&typeof body.from_archive!=='boolean')
+    if(Object.keys(body).some(k=>!['expected_revision','operation_id','from_archive','relearn_facts','keep_notes'].includes(k))||!Number.isSafeInteger(body.expected_revision)||
+      ['from_archive','relearn_facts','keep_notes'].some(k=>body[k]!==undefined&&typeof body[k]!=='boolean')||body.relearn_facts===true&&body.from_archive!==true)
       throw new HttpError(400,'invalid_memory_fresh_start');
     // From the archive, the new workspace learns every saved message the owner allows again: the refresh this command
     // requests pages the archive, and a retired or withdrawn message is refused as it is for any new write.
-    const history=body.from_archive===true;
+    const history=body.from_archive===true,relearn=body.relearn_facts===true;
     // Only spaces Nocheh recorded as its own memory generations are deleted; anything else in the engine is left alone.
-    // Hermes notes do not rest on the memory engine, so chats keep them (ADR-0292).
+    // Hermes notes do not rest on the memory engine, so chats keep them (ADR-0292), unless the owner asked to empty them.
     await new OwnerCommands(this.control).run(principal,string(body.operation_id,200),body,async db=>{
       const row=(await db.query('SELECT * FROM memory_engine_connection WHERE singleton FOR UPDATE')).rows[0];
       if(row.revision!==body.expected_revision)throw new HttpError(409,'memory_connection_conflict');
       await db.query(`UPDATE memory_engine_connection SET workspace_revision=workspace_revision+1,attached_at=now(),include_history=$1,
-        revision=revision+1 WHERE singleton`,[history]);
+        relearn_from=CASE WHEN $2 THEN now() ELSE relearn_from END,revision=revision+1 WHERE singleton`,[history,relearn]);
       await db.query("UPDATE memory_generations SET state='retired' WHERE state<>'retired'");
       for(const {id} of (await db.query('SELECT id FROM memory_generations')).rows) {
         await db.query('INSERT INTO memory_workspace_deletions(workspace) VALUES($1) ON CONFLICT DO NOTHING',[id]);
         await requestWorkflow(db,'honcho','retire:'+id);
       }
       return {revision:row.revision+1};
-    },{notes:'all'});
+    },body.keep_notes===false?{}:{notes:'all'});
     return this.status();
+  }
+  /** What a start-over would take back (ADR-0386): how many current Facts and People claims memory learned by itself,
+   *  never one the owner wrote, corrected or imported, and how many saved messages would be learned again. Nothing changes. */
+  async startOverPlan(principal:Reader) {
+    admin(principal);const derived=this.contexts.access.stores.derived;
+    const facts=Number((await derived.query(`SELECT count(*) AS n FROM (${automaticFacts}) f`)).rows[0].n);
+    const claims=Number((await derived.query(`SELECT count(*) AS n FROM (${automaticClaims}) c`)).rows[0].n);
+    const estimate=await this.rebuildEstimate(principal,[]);
+    return {facts,claims,saved_messages:estimate.replace.saved_messages};
+  }
+  /**
+   * Start over (ADR-0386): take back every Fact and People claim memory learned by itself, then a fresh start from the
+   * archive that learns every saved message again, Facts and claims included. A taken-back item is retired as its own
+   * automatic author, not as an owner correction, so learning may write it again; what the owner wrote, corrected or
+   * imported stays. Saved messages, chats, members, People, projects, cards and schedules are untouched.
+   */
+  async startOver(principal:Reader,input:unknown) {
+    admin(principal);const body=object(input);
+    if(Object.keys(body).some(k=>!['expected_revision','operation_id','keep_notes'].includes(k))||!Number.isSafeInteger(body.expected_revision)||
+      body.keep_notes!==undefined&&typeof body.keep_notes!=='boolean')throw new HttpError(400,'invalid_memory_start_over');
+    const operation=string(body.operation_id,190);if(!operation.trim())throw new HttpError(400,'operation_id_required');
+    const derived=this.contexts.access.stores.derived;
+    // One owner command for the whole take-back moves the guard epoch once, so every reader drops what it held; it asks for
+    // no sweep, since the fresh start below asks for the one that learns everything again.
+    const taken=await new OwnerCommands(this.control).run(principal,operation+':take-back',{operation},async()=>{
+      const db=await derived.connect();
+      try {
+        await db.query('BEGIN');
+        const facts=(await db.query(`${automaticFacts} FOR UPDATE OF e`)).rows;
+        for(const fact of facts) {
+          const next=fact.revision+1,id=`start-over:${operation}:${fact.id}:${next}`;
+          await db.query(`INSERT INTO learned_versions(operation_id,entry_id,revision,expected_revision,derived_id,author,retired,evidence,dependencies,
+            input_binding,request_hash) SELECT $1,entry_id,$2,revision,derived_id,author,true,evidence,dependencies,input_binding,$3
+            FROM learned_versions WHERE entry_id=$4 AND revision=$5`,[id,next,digest(canonical(['start-over',operation,fact.id,next])),fact.id,fact.revision]);
+          await db.query('INSERT INTO learned_activations(operation_id) VALUES($1)',[id]);
+          await db.query('UPDATE learned_entries SET active_revision=$2 WHERE id=$1',[fact.id,next]);
+        }
+        const claims=(await db.query(`${automaticClaims} FOR UPDATE OF c`)).rows;
+        for(const claim of claims) {
+          const next=claim.revision+1;
+          await db.query(`INSERT INTO entity_claim_versions(operation_id,claim_id,revision,expected_revision,content,relationship_kind,attribution,
+            speaker_entity_id,uncertainty,author,retired,evidence,dependencies,input_binding) SELECT $1,claim_id,$2,revision,content,relationship_kind,
+            attribution,speaker_entity_id,uncertainty,author,true,evidence,dependencies,input_binding FROM entity_claim_versions WHERE claim_id=$3 AND revision=$4`,
+            [digest(canonical(['start-over',operation,claim.id,next])),next,claim.id,claim.revision]);
+          await db.query('UPDATE entity_claims SET active_revision=$2 WHERE id=$1',[claim.id,next]);
+        }
+        await db.query('COMMIT');return {facts:facts.length,claims:claims.length};
+      } catch(error){await db.query('ROLLBACK');throw error;}finally{db.release();}
+    },{notes:'all',refresh:false});
+    const status=await this.freshStart(principal,{expected_revision:body.expected_revision,operation_id:operation+':fresh-start',
+      from_archive:true,relearn_facts:true,keep_notes:body.keep_notes!==false});
+    return {...taken,status};
   }
   private async attachedWorkspace() {
     const connection=(await this.control.query('SELECT attached FROM memory_engine_connection WHERE singleton')).rows[0];

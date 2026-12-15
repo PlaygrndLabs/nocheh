@@ -149,6 +149,16 @@ test('silent Honcho learning uses authorized relationship evidence and recovers 
     await readable(nextWorkspace,'next');
     assert.equal((await learning.request(removed,nextWorkspace,space))!,updateJob,'an unrelated generation refresh reuses identical authorized inputs');
     assert.equal(calls,2);
+    // A start-over asks every saved message to be learned again: learning finished before it is never reused (ADR-0386).
+    await stores.control.query('UPDATE memory_engine_connection SET relearn_from=now()');
+    const overWorkspace=digest(key+':over-workspace');
+    await stores.control.query('INSERT INTO memory_generations(id,installation_generation,guard_epoch,audience) VALUES($1,$2,$3,$4)',[overWorkspace,currentBinding.generation,currentBinding.epoch,space]);
+    await readable(overWorkspace,'over');
+    const again=(await learning.request(removed,overWorkspace,space))!;
+    assert.notEqual(again,updateJob,'the start-over learns the message again');
+    assert.equal((await stores.control.query('SELECT state FROM interpretation_jobs WHERE id=$1',[again])).rows[0].state,'pending');
+    await stores.control.query('DELETE FROM interpretation_jobs WHERE id=$1',[again]);
+    await stores.control.query('UPDATE memory_engine_connection SET relearn_from=NULL');
     // A convention's generated wording is guidance, not independent new evidence.
     const conventionText='In this conversation a green mark means ready for review.';
     const convention=(await archive.capture(event('convention',{update_id:40,message:{message_id:4,chat:{id:group,type:'supergroup'},message_thread_id:17,is_topic_message:true,

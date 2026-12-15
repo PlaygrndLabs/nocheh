@@ -73,6 +73,9 @@ export function learningQuery(instruction:string|((citable:string[])=>string),co
   if(!fits())throw new HttpError(413,'learning_query_limit');
   return query();
 }
+/** A finished learning is reused for the same inputs only when it finished after the owner's last start-over, which asks
+ *  every saved message to be learned again (ADR-0386). */
+const sinceStartOver=`created_at>=coalesce((SELECT relearn_from FROM memory_engine_connection WHERE singleton),'-infinity')`;
 export class ContextualLearningRepository {
   constructor(readonly contexts:LearningContextRepository,readonly derived:DerivedRepository,readonly guards:GuardRepository,
     readonly learned:LearnedMemoryRepository,readonly provenance:MemoryProvenanceRepository,readonly engine:MemoryEngine){}
@@ -106,7 +109,8 @@ export class ContextualLearningRepository {
     if(empty_pin)return null;
     // Unrelated epochs and regenerated rule wording cannot cause a reasoning loop.
     // Every source, selected result and applicable convention is still revalidated above.
-    const completed=(await this.contexts.access.stores.control.query("SELECT id FROM interpretation_jobs WHERE context_hash=$1 AND state='done' ORDER BY created_at DESC LIMIT 1",[contextHash])).rows[0];
+    const completed=(await this.contexts.access.stores.control.query(`SELECT id FROM interpretation_jobs WHERE context_hash=$1 AND state='done' AND ${sinceStartOver}
+      ORDER BY created_at DESC LIMIT 1`,[contextHash])).rows[0];
     if(completed)return completed.id;
     const input=await this.record(source,id,context,binding);
     const client=await this.contexts.access.stores.control.connect();
@@ -192,7 +196,8 @@ export class ContextualLearningRepository {
       const binding=await this.guards.state();
       if(job.state==='pending'&&job.attempts===0&&canonical(job.binding)!==canonical(binding)) {
         const prepared=await this.prepare(job.source_reference,job.workspace,job.audience,binding);
-        const completed=(await client.query("SELECT result_ids FROM interpretation_jobs WHERE context_hash=$1 AND state='done' ORDER BY created_at DESC LIMIT 1",[prepared.contextHash])).rows[0];
+        const completed=(await client.query(`SELECT result_ids FROM interpretation_jobs WHERE context_hash=$1 AND state='done' AND ${sinceStartOver}
+          ORDER BY created_at DESC LIMIT 1`,[prepared.contextHash])).rows[0];
         if(completed){await client.query("DELETE FROM interpretation_jobs WHERE id=$1 AND state='pending' AND attempts=0",[id]);return completed.result_ids as string[];}
         job.input_reference=await this.record(job.source_reference,prepared.id,prepared.context,binding);job.binding=binding;
         await client.query("UPDATE interpretation_jobs SET binding=$2,input_reference=$3,context_hash=$4 WHERE id=$1 AND state='pending' AND attempts=0",

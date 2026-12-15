@@ -7,12 +7,28 @@ from urllib.parse import urlencode
 from tools.operations.archive.archive import API
 
 
+def start_over(api,prefix,commit,empty_notes):
+    """A start-over (ADR-0386): every Fact and People claim memory learned by itself is taken back, then memory starts fresh
+    from every saved message, learning Facts and claims again. Saved messages, People, projects, settings and everything the
+    owner wrote, corrected or imported stay. Without commit, it only says what it would do."""
+    found=api.call(prefix+'longterm/start-over')
+    plan={**found,'notes':'empty' if empty_notes else 'kept'}
+    if not commit:return {**plan,'committed':False}
+    status=api.call(prefix+'longterm')
+    taken=api.call(prefix+'longterm/start-over',{'expected_revision':status['connection']['revision'],'operation_id':str(uuid.uuid4()),
+        'keep_notes':not empty_notes})
+    return {**plan,'facts':taken['facts'],'claims':taken['claims'],'committed':True}
+
+
 def main(arguments):
     parser=argparse.ArgumentParser(description=__doc__)
     commands=parser.add_subparsers(dest='action',required=True)
     longterm=commands.add_parser('longterm');longterm.add_argument('mode',choices=('status','attach','detach','fresh-start','estimate','retry-failed','relearn'),default='status',nargs='?');longterm.add_argument('--include-history',action='store_true');longterm.add_argument('--catch-up',action='store_true')
     longterm.add_argument('--from-archive',action='store_true',help='fresh-start: learn every saved message again instead of starting empty')
     longterm.add_argument('--chat',action='append',default=[],help='estimate/relearn: a chat or topic ID; repeat for more; omit for every chat')
+    over=commands.add_parser('start-over',help='Take back every Fact and People claim memory learned by itself and learn every saved message again (ADR-0386). Without --commit, only says what it would do.')
+    over.add_argument('--commit',action='store_true',help='take them back and start learning again; costs a model run per saved message')
+    over.add_argument('--empty-notes',action='store_true',help='also start every chat\'s notes empty')
     spaces=commands.add_parser('spaces');spaces.add_argument('--after',default='')
     for name in ('policy','shares','preview'):
         command=commands.add_parser(name);command.add_argument('--space',required=True)
@@ -44,6 +60,7 @@ def main(arguments):
             result=api.call(prefix+'longterm',{'attached':args.mode=='attach','include_history':args.include_history,
                 'catch_up':args.catch_up,'expected_revision':status['connection']['revision'],
                 'operation_id':str(uuid.uuid4())})
+    elif args.action=='start-over':result=start_over(api,prefix,args.commit,args.empty_notes)
     elif args.action=='spaces':result=api.call(prefix+'spaces?'+urlencode({'after':args.after}))
     elif args.action=='policy':
         if args.set:

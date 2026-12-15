@@ -72,6 +72,11 @@ note archived; transcription is not available." and never holds a reply.
   `workspace_deletions`.
   `fresh-start --from-archive` instead learns every saved message you allowed
   again in the new workspace.
+- `./bin/nocheh memory start-over` shows how many Facts and People claims memory
+  learned by itself and how many saved messages it would learn again.
+  `--commit` takes those Facts and claims back and learns every saved message
+  again, Facts and claims included; what you wrote or corrected stays.
+  `--empty-notes` also starts every chat's notes empty (ADR-0386).
 - `./bin/nocheh memory longterm retry-failed` reruns Honcho learning that ended in
   an error, such as during a provider outage, without resending messages.
 - `./bin/nocheh memory longterm relearn [--chat ID ...]` re-learns every chat, or

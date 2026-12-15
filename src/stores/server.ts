@@ -511,6 +511,10 @@ export function storageServer(s:StorageServices,config:Settings,call:RuntimeCall
       if(req.method==='GET')return json(res,200,await s.memory.status());
       if(req.method==='POST')return json(res,200,await s.memory.connection(principal,await readJson(req)));
     }
+    if(path==='/v1/memory/longterm/start-over') {
+      if(req.method==='GET')return json(res,200,await s.memory.startOverPlan(principal));
+      if(req.method==='POST')return json(res,200,await s.memory.startOver(principal,await readJson(req)));
+    }
     if(path==='/v1/memory/longterm/fresh-start'&&req.method==='POST')return json(res,200,await s.memory.freshStart(principal,await readJson(req)));
     if(path==='/v1/memory/longterm/rebuild') {
       admin(principal);

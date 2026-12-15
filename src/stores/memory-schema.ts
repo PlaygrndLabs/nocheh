@@ -7,6 +7,8 @@ CREATE TABLE IF NOT EXISTS memory_engine_connection (
 INSERT INTO memory_engine_connection(singleton) VALUES(true) ON CONFLICT DO NOTHING;
 ALTER TABLE memory_engine_connection ADD COLUMN IF NOT EXISTS revision integer NOT NULL DEFAULT 0;
 ALTER TABLE memory_engine_connection ADD COLUMN IF NOT EXISTS workspace_revision integer NOT NULL DEFAULT 1;
+-- A start-over (ADR-0386): learning finished before this time is never reused, so every saved message is learned again.
+ALTER TABLE memory_engine_connection ADD COLUMN IF NOT EXISTS relearn_from timestamptz;
 -- The unused-facts rule (ADR-0299): off (NULL) or a number of days. Facts' use is tracked from tracking_since, so the rule
 -- hides nothing before it has watched for its full number of days.
 CREATE TABLE IF NOT EXISTS memory_clean_up (
