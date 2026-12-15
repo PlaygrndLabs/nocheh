@@ -104,6 +104,14 @@ test('learning reads the earlier messages of its own conversation, briefly, and 
     assert.ok(replyContext.observations.some(item=>item.source.id===question.id));
     assert.ok(!(replyContext.observations.find(item=>item.source.id===answer.id)!.value as any).payload.message.reply_to_message,'the payload still has no reply');
     assert.equal((await contexts.prepare(answer,binding)).replied_to,undefined,'only Facts learning asks for it');
+    // ADR-0389: when each shown message was sent, in the owner's zone, with its weekday; a zone far ahead crosses midnight.
+    await stores.control.query("INSERT INTO owner_task_settings(singleton,settings) VALUES(true,'{}') ON CONFLICT (singleton) DO NOTHING");
+    await stores.control.query("UPDATE owner_task_settings SET settings=settings||'{\"time_zone\":\"Pacific/Kiritimati\"}'::jsonb WHERE singleton");
+    const timed=await contexts.prepare(answer,binding,{earlier:true});
+    assert.deepEqual(timed.sent,{time_zone:'Pacific/Kiritimati',at:{[answer.id]:'2027-01-16 Sat 03:01',[question.id]:'2027-01-16 Sat 02:59',
+      [between.id]:'2027-01-16 Sat 03:00',[root.id]:'2027-01-16 Sat 02:58'}});
+    assert.equal((await contexts.prepare(answer,binding)).sent,undefined,'only Facts learning asks for it');
+    await stores.control.query("UPDATE owner_task_settings SET settings=settings-'time_zone' WHERE singleton");
     const plain=await contexts.prepare(between,binding,{earlier:true});
     assert.ok(plain.observations.some(item=>item.source.id===root.id));
     assert.equal(plain.replied_to,undefined,'the topic\'s first message is not a reply target');
@@ -140,6 +148,8 @@ test('learning reads the earlier messages of its own conversation, briefly, and 
     await single.run((await single.request(answer,workspace,space))!,detect,authority);
     assert.ok(sent[2]!.user.includes('"replied_to":['+JSON.stringify(question.id)+']'),'the question names the message replied to');
     assert.ok(sent[2]!.system.includes('replied_to, when present'));
+    assert.match(sent[2]!.user,/"sent":\{"at":\{[^}]*"2027-01-15 Fri 13:01"/,'the question says when each message was sent');
+    assert.ok(sent[2]!.system.includes('sent, when present'));
     // A memory model that cannot be asked so: Honcho's chat learns, as before.
     model=null;
     const third=await say('Third message, another provider',122);

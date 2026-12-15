@@ -86,6 +86,17 @@ export function sourceClock(moment:Moment|null,reader:Pick<TagReader,'owner'|'zo
   return {day:found.day,time:found.time};
 }
 
+const weekdays=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+/** When a message was sent as learning reads it (ADR-0389): its day, weekday and minute in `zone` (one this server's
+ *  clock does not know reads UTC), such as `2026-12-15 Tue 14:03`; an old Desktop export's local time as written. */
+export function sentLabel(moment:Moment|null,zone:string):string|null {
+  if(!moment)return null;
+  const {day,time}='local' in moment?{day:moment.local.slice(0,10),time:moment.local.slice(11,16)}:zoned(moment.instant,zone);
+  const [year,month,date]=day.split('-').map(Number);
+  const weekday=weekdays[new Date(Date.UTC(year!,month!-1,date!)).getUTCDay()];
+  return weekday?`${day} ${weekday} ${time}`:`${day} ${time}`;
+}
+
 /** The day of an instant in a reader's zone (an IANA zone; one this server's clock does not know reads UTC), as
  *  YYYY-MM-DD: the owner's Tasks zone for the owner, UTC for anyone else. */
 export const zonedDay=(instant:number,zone:string):string=>zoned(instant,zone).day;

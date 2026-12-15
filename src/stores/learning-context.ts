@@ -15,6 +15,8 @@ import {EntityRepository,type EntityContext,type KnownPeople,type SavedClaim,typ
 import {cutHeld,embeddedMessages,heldBy,heldKey,heldWithin,type Held} from '../source-facts.js';
 import {albumMembers,albumSettleMs} from './albums.js';
 import {telegramTopicId} from '../chats-telegram.js';
+import {sentLabel,sourceMoment} from '../source-tags.js';
+import {ownerTimeZone} from './task-settings.js';
 
 /** Facts learning already saved here that are not rules (guesses), read when a learning question is asked, so it leaves
  *  out what one already says (ADR-0366); only present when there are any. */
@@ -39,6 +41,9 @@ export interface PreparedLearningContext {
   /** The messages the source replies to, among its observations, so a short reply is read as an answer to them; present
    *  only when Facts learning asked for earlier messages and the source is a reply. */
   replied_to?:string[];
+  /** When each shown message was sent, in the owner's time zone (ADR-0389), so learning states no order, day or time the
+   *  messages do not show; present only when Facts learning asked for earlier messages. */
+  sent?:{time_zone:string;at:Record<string,string>};
   limitations:string[];
 }
 /** At most this many earlier messages, sent in this many minutes before the source, each cut to this many characters. */
@@ -426,12 +431,25 @@ export class LearningContextRepository {
     }
     // The payload loses its reply link above, so Facts learning is told which messages the source answers.
     const replied=options.earlier?[...repliedTo].filter(([id,message])=>id!==source.id&&message!==topicRoot&&references.has(id)).map(([id])=>id):[];
+    const sent=options.earlier?await this.sent([...references.keys()]):undefined;
     await this.guards.assertCurrent(binding);
     return {source,source_object:observed.object_id,space,binding,evidence,dependencies,observations,
       organization_context:{assignment:{space_id:space,project_id:project?.id??null,revision:effective.own_assignment?.revision??0,inherited:effective.inherited,
         ...(parentSpace(space)?{follows_group:parentSpace(space)!}:{})},projects:projects.map(p=>({id:p.id,name:p.name,revision:p.revision}))},
       rules:applicableInterpretations(versions),rule_ids:versions.map(v=>v.id),rule_inputs:[...ruleInputs.entries()].sort(([a],[b])=>a<b?-1:a>b?1:0).map(([,v])=>v),projects,entities,
-      ...earlier.length?{earlier:earlier.map(reference=>reference.id)}:{},...album.length?{album}:{},...replied.length?{replied_to:replied}:{},limitations:[...new Set(limitations)]};
+      ...earlier.length?{earlier:earlier.map(reference=>reference.id)}:{},...album.length?{album}:{},...replied.length?{replied_to:replied}:{},...sent?{sent}:{},limitations:[...new Set(limitations)]};
+  }
+
+  /** When each of these messages was sent, as Telegram dated it (else when Nocheh saved it), in the owner's time zone;
+   *  none when no message has a time. */
+  private async sent(ids:string[]):Promise<{time_zone:string;at:Record<string,string>}|undefined> {
+    const [zone,rows]=await Promise.all([ownerTimeZone(this.access.stores.control),
+      this.access.stores.archive.query('SELECT id,kind,occurred_at,received_at FROM events WHERE id=ANY($1::text[])',[ids])]);
+    const at:Record<string,string>={};
+    for(const row of rows.rows as {id:string;kind:string;occurred_at:string|null;received_at:Date|null}[]) {
+      const label=sentLabel(sourceMoment(row).moment,zone);if(label)at[row.id]=label;
+    }
+    return Object.keys(at).length?{time_zone:zone,at}:undefined;
   }
 
   /** The parts of the source's Telegram photo album that may be learned, in Telegram's order, the source among them; none

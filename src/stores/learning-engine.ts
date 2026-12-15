@@ -27,7 +27,7 @@ const queued=`EXISTS(SELECT 1 FROM workflow_registry w WHERE w.family='memory_re
  * out or join repeats. Then other evidence keeps only its text, then rules
  * are left out from the end, then the trigger keeps only its text, then other evidence is left out from
  * the end; anything longer cannot be asked. The instruction lists the evidence the query still shows. */
-export function learningQuery(instruction:string|((citable:string[])=>string),context:Pick<PreparedLearningContext,'source'|'space'|'projects'|'organization_context'|'entities'|'observations'|'rules'|'limitations'|'earlier'|'album'|'replied_to'>,
+export function learningQuery(instruction:string|((citable:string[])=>string),context:Pick<PreparedLearningContext,'source'|'space'|'projects'|'organization_context'|'entities'|'observations'|'rules'|'limitations'|'earlier'|'album'|'replied_to'|'sent'>,
   limits:MemoryEngine['questionLimits']):string {
   const textOnly=(item:PreparedLearningContext['observations'][number])=>({...item,value:{text:(item.value as {text?:unknown})?.text??null}});
   let observations=context.observations,rules=context.rules,waiting=context.entities.waiting,claims=context.entities.claims,facts=context.entities.facts;const limitations=[...context.limitations];
@@ -42,9 +42,15 @@ export function learningQuery(instruction:string|((citable:string[])=>string),co
   const album=()=>(context.album??[]).filter(id=>observations.some(item=>item.source.id===id));
   // And the messages it replies to.
   const replied=()=>(context.replied_to??[]).filter(id=>observations.some(item=>item.source.id===id));
+  // And when the messages still shown were sent.
+  const sent=()=>{
+    if(!context.sent)return undefined;
+    const at=Object.fromEntries(Object.entries(context.sent.at).filter(([id])=>observations.some(item=>item.source.id===id)));
+    return Object.keys(at).length?{time_zone:context.sent.time_zone,at}:undefined;
+  };
   const query=()=>(typeof instruction==='string'?instruction:instruction(observations.map(item=>item.source.id)))+
     `\n${canonical({space:context.space,projects:context.projects,organization_context:context.organization_context,entities:entities(),observations,rules,
-      ...earlier().length?{earlier:earlier()}:{},...album().length?{album:album()}:{},...replied().length?{replied_to:replied()}:{},limitations})}`;
+      ...earlier().length?{earlier:earlier()}:{},...album().length?{album:album()}:{},...replied().length?{replied_to:replied()}:{},...sent()?{sent:sent()}:{},limitations})}`;
   const fits=()=>{const text=query();return Buffer.byteLength(text)<=limits.bytes&&Array.from(text).length<=limits.characters;};
   if(fits())return query();
   if(facts?.length) {
