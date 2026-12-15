@@ -125,6 +125,9 @@ Checks and follow-ups:
   [ADR-0375](docs/adr/0375-a-review-covers-others-only-once-every-fragment-ran.md)): once live on
   the company install, read only: the next album or burst of replies queues one set of reviews, and copies queued
   before the update close as superseded without a model run once one of them has run whole.
+- A quiet epoch waits for a running notes review ([ADR-0387](docs/adr/0387-a-quiet-epoch-waits-for-a-running-notes-review.md)):
+  once live on the company install, read only: notes reviews of edited messages end done, not uncertain, and Fact
+  retirements and reactions still publish within minutes.
 - Memory pause after an owner change ([ADR-0342](docs/adr/0342-a-correction-sweep-queues-only-projections-that-can-be-written.md)):
   measure the pause again on the owner's install after a few hides. Still slowing it: the memory review's full re-check
   during the pause, and a long chat's old copy waiting behind its new copy before Honcho removes it.
