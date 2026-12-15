@@ -17,9 +17,9 @@ CREATE TABLE IF NOT EXISTS runtime_profiles (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS active_runtime_profile_name ON runtime_profiles(owner_id,name) WHERE state='active';
 `;
-// A chat's own profile is listed as private-chat, group-<its name>-<its code> or, for a member's own chat,
-// member-<their name>-<its code>; those names stay reserved for chats.
-const reserved=(value:string)=>/^(private-chat$|group-|member-)/i.test(value);
+// A chat's own profile is listed as owner-<the owner's name>-<its code>, group-<its name>-<its code> or, for a member's
+// own chat, member-<their name>-<its code>; those names, and private-chat, stay reserved for chats.
+const reserved=(value:string)=>/^(private-chat$|owner-|group-|member-)/i.test(value);
 const name=(value:unknown)=>{const result=string(value,64);
   if(!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(result)||result.startsWith('nocheh-')||/^profile-[a-f0-9]{48}$/.test(result)||['default','current','all'].includes(result)||reserved(result))
     throw new HttpError(400,'invalid_profile_name');return result;};
@@ -69,7 +69,7 @@ export class RuntimeProfileRepository {
     const seen=new Map((await this.control.query(`SELECT chat_id,refreshed_title,refreshed_username FROM chat_details
       WHERE chat_id=ANY($1::text[]) AND refreshed_state='available'`,[groups])).rows
       .map(row=>[row.chat_id as string,{title:row.refreshed_title as string|null,username:row.refreshed_username as string|null}]));
-    const labels=new Map<string,Label>([[owner,{name:'private-chat',display_name:'Private chat'}]]);taken.add('private-chat');
+    const labels=new Map<string,Label>();
     for(const group of groups){if(group===owner)continue;
       const chat=seen.get(group),code=digest(group),readable=slug(chat?.title)||slug(chat?.username);
       // The chat's own code ends the name, so a renamed group never takes over another group's name.
@@ -78,21 +78,26 @@ export class RuntimeProfileRepository {
       labels.set(group,{name:label,display_name:chat?.title||(chat?.username?'@'+chat.username:'')});}
     return labels;
   }
-  /** Readable names for members' own chats: member-<their name>-<the chat's code>, shown with their name. */
-  private async memberLabels(members:string[],labels:Map<string,Label>,taken:Set<string>):Promise<void>{
-    const names=new Map((await this.control.query(`SELECT c.id,a.display_name,a.username FROM chats c JOIN chat_accounts a ON a.id=c.account_id
-      WHERE c.id=ANY($1::text[])`,[members])).rows.map(row=>[row.id as string,{name:row.display_name as string|null,username:row.username as string|null}]));
-    for(const member of members){
-      const person=names.get(member),code=digest(member),readable=slug(person?.name)||slug(person?.username);
-      const label=[6,12,24].map(size=>'member-'+(readable?readable+'-':'')+code.slice(0,size)).find(value=>!taken.has(value))??'nocheh-'+code.slice(0,24);
-      taken.add(label);labels.set(member,{name:label,display_name:person?.name||(person?.username?'@'+person.username:'')});}
+  /** The name and username of the person each private chat is with, as the chat app last showed them. */
+  private async people(chats:string[]){
+    return new Map((await this.control.query(`SELECT c.id,a.display_name,a.username FROM chats c JOIN chat_accounts a ON a.id=c.account_id
+      WHERE c.id=ANY($1::text[])`,[chats])).rows.map(row=>[row.id as string,{name:row.display_name as string|null,username:row.username as string|null}]));
+  }
+  /** Readable names for people's own chats, shown with their name: the owner's as owner-<their name>-<the chat's code>
+   * (ADR-0383) and members' as member-<their name>-<the chat's code>; the code alone when the name has no Latin letters. */
+  private async personLabels(prefix:'owner'|'member',chats:string[],labels:Map<string,Label>,taken:Set<string>):Promise<void>{
+    const names=await this.people(chats);
+    for(const chat of chats){
+      const person=names.get(chat),code=digest(chat),readable=slug(person?.name)||slug(person?.username);
+      const label=[6,12,24].map(size=>prefix+'-'+(readable?readable+'-':'')+code.slice(0,size)).find(value=>!taken.has(value))??'nocheh-'+code.slice(0,24);
+      taken.add(label);labels.set(chat,{name:label,display_name:person?.name||(person?.username?'@'+person.username:'')});}
   }
   async list(principal:Reader|AgentLogin){adminOrAgent(principal);const owner=this.owner(),chat=this.ownerChat(),binding=await this.access.guards.state();
     const rows=(await this.control.query("SELECT * FROM runtime_profiles WHERE owner_id=$1 AND state='active' ORDER BY name LIMIT 101",[owner])).rows;
     if(rows.length>100)throw new HttpError(409,'profile_limit');
     const members=this.assistants(),spaces=[...new Set([chat,...this.groups(),...members])],taken=new Set(rows.map(row=>String(row.name).toLowerCase()));
     const labels=await this.labels(chat,spaces.filter(space=>!members.includes(space)),taken);
-    await this.memberLabels(members,labels,taken);
+    await this.personLabels('owner',[chat],labels,taken);await this.personLabels('member',members,labels,taken);
     const profiles=spaces.map(space=>this.entry(space,binding,undefined,labels.get(space)));
     profiles.push(...rows.map(row=>this.entry(chat,binding,row)));await this.access.guards.assertCurrent(binding);
     return {profiles,revision:binding.epoch,generation:binding.generation};
@@ -104,7 +109,7 @@ export class RuntimeProfileRepository {
     const topic=body.space===undefined?null:validateSpace(body.space);
     if(topic!==null&&chats().parentOf(topic)){const binding=await this.access.guards.state(),entry=this.entry(topic,binding);
       if([entry.name,entry.logical_profile,entry.native_profile].includes(selected)){await this.access.guards.assertCurrent(binding);return entry;}}
-    const listed=await this.list(principal),alias=!selected||['default','current'].includes(selected)?listed.profiles.find(p=>p.is_default):
+    const listed=await this.list(principal),alias=!selected||['default','current','private-chat'].includes(selected)?listed.profiles.find(p=>p.is_default):
       listed.profiles.find(p=>[p.name,p.logical_profile,p.native_profile].includes(selected));
     if(alias){if(body.space!==undefined&&body.space!==alias.space)throw new HttpError(403,'profile_scope_denied');return alias;}
     if(topic!==null&&!chats().parentOf(topic))throw new HttpError(403,'profile_scope_denied');

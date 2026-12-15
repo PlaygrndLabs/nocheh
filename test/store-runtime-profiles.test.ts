@@ -28,7 +28,19 @@ test('native profile configuration retains stable preference identities while re
     const code=(chat:string)=>digest(chat).slice(0,6),listed=async(chat:string)=>(await s.runtimeProfiles.list(owner)).profiles.find(p=>p.scope===chat)!;
     // What an owner's refresh records on a group's chats row and details (ADR-0252).
     const observe=(chat:string,title:string|null,username:string|null)=>chatRowForTest(stores.control,chat,{title,username});
-    assert.deepEqual(defaults.profiles.map(p=>p.name),['private-chat','group-'+code('-456')],'a group never observed gets its code');
+    assert.deepEqual(defaults.profiles.map(p=>p.name),['owner-'+code('123'),'group-'+code('-456')],'a group never observed gets its code');
+    // The owner's own chat is named after them like a member's, by the name the chat app shows; a name with no Latin letters keeps the code alone.
+    await chatRowForTest(stores.control,'123');
+    const connection=(await stores.control.query(`SELECT connection_id FROM chats WHERE id='123'`)).rows[0].connection_id,person=digest('fixture-owner-account');
+    await stores.control.query(`INSERT INTO chat_accounts(id,connection_id,external_id,display_name,username) VALUES($1,$2,'123','Sam Rivera','sam_r')`,[person,connection]);
+    await stores.control.query(`UPDATE chats SET account_id=$1 WHERE id='123'`,[person]);
+    const mine=await listed('123');
+    assert.deepEqual([mine.name,mine.display_name,mine.is_default,mine.logical_profile],['owner-sam-rivera-'+code('123'),'Sam Rivera',true,'nocheh-'+digest('123').slice(0,24)]);
+    for(const alias of ['owner-sam-rivera-'+code('123'),'private-chat','default'])
+      assert.equal((await s.runtimeProfiles.resolve(owner,{profile:alias})).native_profile,mine.native_profile,'the old name still finds it');
+    await stores.control.query(`UPDATE chat_accounts SET display_name='سام',username=NULL WHERE id=$1`,[person]);
+    assert.equal((await listed('123')).name,'owner-'+code('123'));
+    await stores.control.query(`UPDATE chats SET account_id=NULL WHERE id='123'`);
     await chatRowForTest(stores.control,'-456',{title:'Garden Club',title_source:'observed',refreshed:false});
     assert.equal((await listed('-456')).name,'group-'+code('-456'),'a name only captured, never refreshed, leaves the label as it was before step 2b');
     await observe('-456','Garden Club',null);
@@ -51,7 +63,7 @@ test('native profile configuration retains stable preference identities while re
     groups.splice(1);for(const twin of [older,newer])await chatRowForTest(stores.control,twin,{refreshed:false});
     await observe('-456','باغ',null);assert.equal((await listed('-456')).name,'group-'+code('-456'),'a name without Latin letters keeps the code alone');
     await observe('-456','باغ','garden_club');assert.equal((await listed('-456')).name,'group-garden_club-'+code('-456'),'or uses the public username');
-    for(const reserved of ['private-chat','Group-notes'])
+    for(const reserved of ['private-chat','owner-notes','Group-notes'])
       await assert.rejects(s.runtimeProfiles.save(owner,{name:reserved,state:'active',expected_revision:0,operation_id:key+':'+reserved}),{code:'invalid_profile_name'});
     await chatRowForTest(stores.control,'-456',{refreshed:false});
     const primary=await s.runtimeProfiles.resolve(owner,{profile:'default'});assert.equal(primary.owner,true);assert.equal(primary.is_default,true);
