@@ -87,6 +87,25 @@ def predecessor(profile):
     return best[1] if best else None
 
 
+def newest_copy(parent,chat):
+    """The newest earlier-epoch copy of a chat's own profile that holds a conversation, for a chat whose current profile
+    does not exist yet: what that profile's first turn would carry (ADR-0384). `chat` names the chat as a receipt does:
+    space, owner, generation, guard_epoch and logical_profile. A private answer, the owner's ask about a member and a
+    filtering profile are never a chat's conversation."""
+    parent=Path(parent);epoch=chat.get('guard_epoch')
+    if type(epoch) is not int or not isinstance(chat.get('space'),str) or parent.is_symlink() or not parent.is_dir():return None
+    best=None
+    for other in parent.iterdir():
+        if other.is_symlink() or not other.is_dir():continue
+        receipt=_receipt(other)
+        found=receipt.get('guard_epoch') if receipt else None
+        if type(found) is not int or not found<epoch or receipt.get('purpose')=='filter' or receipt.get('answer') or receipt.get('member_read'):continue
+        if any(receipt.get(key)!=chat.get(key) for key in ('space','owner','generation')) or _logical(receipt)!=_logical(chat):continue
+        if not _cursors(other) or best and best[0]>=found:continue
+        best=(found,other)
+    return best[1] if best else None
+
+
 def _conversation(messages):
     kept=[]
     for message in messages:

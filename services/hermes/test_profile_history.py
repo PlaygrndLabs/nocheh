@@ -50,6 +50,20 @@ class ProfileHistoryTests(unittest.TestCase):
         with native_store.reader(profile) as db:
             return native_store.conversation(db,session) if native_store.session_row(db,session) else []
 
+    def test_newest_copy_is_what_the_next_profile_would_carry(self):
+        """ADR-0384: the Hermes dashboard reads a quiet chat's newest earlier copy; never another chat's, an answer's or a filter's."""
+        from .profile_history import newest_copy
+        older,newer=self.profile(3),self.profile(5)
+        for profile in (older,newer):self.converse(profile)
+        self.converse(self.profile(6,purpose='filter'))
+        self.converse(self.profile(6,chat='-100'))
+        self.converse(self.profile(6,generation=OTHER_GENERATION))
+        chat={'space':'123','owner':True,'generation':GENERATION,'guard_epoch':7,'logical_profile':''}
+        self.assertEqual(newest_copy(self.root/'profiles',chat),newer)
+        self.assertEqual(newest_copy(self.root/'profiles',{**chat,'guard_epoch':5}),older)
+        self.assertIsNone(newest_copy(self.root/'profiles',{**chat,'guard_epoch':3}))
+        self.assertIsNone(newest_copy(self.root/'profiles',{**chat,'space':'456'}))
+
     def test_new_epoch_keeps_the_conversation_without_tool_work_reasoning_or_summaries(self):
         old=self.profile(5);self.converse(old)
         new=self.profile(6)

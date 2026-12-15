@@ -82,6 +82,53 @@ class RuntimeProfileTests(unittest.TestCase):
         self.control.request('/v1/runtime/profiles', {'name': 'research', 'state': 'active', 'expected_revision': 0, 'operation_id': 'create-research'})
         return next(entry for entry in self.app.profiles()['profiles'] if entry['name'] == 'research')
 
+    def test_quiet_chat_pages_read_its_last_conversation_with_hidden_messages_withheld(self):
+        # ADR-0384: a chat quiet since memory last changed has no profile for this guard epoch; its pages read a private
+        # copy of the conversation its next turn would carry, checked for hidden messages, and write no profile.
+        from .native_store import writer
+        from .store_fixture import add_message, add_session
+        kept, hidden = 'a' * 64, 'b' * 64
+        _, older = self.app.profile('default')
+        older.mkdir(parents=True)
+        (older / 'space.json').write_text(json.dumps({'space': '42', 'chat': '42', 'revision': 1, 'owner': True, 'guard_epoch': 1,
+            'generation': self.control.generation, 'purpose': 'assistant', 'logical_profile': ''}))
+        with writer(older) as db:
+            add_session(db, 'quiet-session')
+            for event, text in ((kept, 'Synthetic kept'), (hidden, 'Synthetic hidden')):
+                add_message(db, 'quiet-session', 'user', text + '\n\n[Archive source: nocheh:event:' + event + ']')
+                add_message(db, 'quiet-session', 'assistant', 'Synthetic answer')
+        (older / ('active-' + 'c' * 64 + '.json')).write_text(json.dumps({'session_id': 'quiet-session'}))
+        self.control.epoch += 1
+        self.assertFalse(self.app.profile('default')[1].exists())
+        lookups = []
+        def lookup(events):
+            lookups.append(list(events))
+            return {'revision': 'fixture-1', 'retired': [hidden], 'answered': {}, 'retired_records': []}
+        self.app.lookup = lookup
+        def fingerprint():
+            return {str(p): p.read_bytes() for p in self.root.rglob('*') if p.is_file() and not p.name.endswith(('-wal', '-shm'))}
+        def copies(): return sorted(Path(tempfile.gettempdir()).glob('nocheh-dashboard-*'))
+        before, leftovers = fingerprint(), copies()
+        listed = self.client.get('/api/sessions', headers=self.headers)
+        self.assertEqual([row['id'] for row in listed.json()['sessions']], ['quiet-session'], listed.text)
+        messages = self.client.get('/api/sessions/quiet-session/messages', headers=self.headers)
+        self.assertEqual(messages.status_code, 200, messages.text)
+        self.assertIn('Synthetic kept', messages.text); self.assertNotIn('Synthetic hidden', messages.text)
+        self.assertTrue(lookups)
+        # Nothing of the chat's own is written or created, and each request's copy is gone after it.
+        self.assertEqual(fingerprint(), before); self.assertEqual(copies(), leftovers)
+        self.assertFalse(self.app.profile('default')[1].exists())
+        # Hidden messages that cannot be checked are never shown: the page shows no conversation instead.
+        def unavailable(events): raise RuntimeError('retired_history_unavailable')
+        self.app.lookup = unavailable
+        self.assertEqual(self.client.get('/api/sessions', headers=self.headers).json()['sessions'], [])
+        self.assertEqual(self.client.get('/api/sessions/quiet-session/messages', headers=self.headers).status_code, 404)
+        self.assertEqual(copies(), leftovers)
+        # Another chat's conversation is never read for this one.
+        self.app.lookup = lookup
+        group = self.client.get('/api/sessions?profile=group-garden-club-a1b2c3', headers=self.headers)
+        self.assertEqual(group.json()['sessions'], [], group.text)
+
     def test_current_control_identity_and_read_only_inspection(self):
         entries = self.client.get('/api/profiles', headers=self.headers).json()['profiles']
         self.assertEqual(len(entries), 2)

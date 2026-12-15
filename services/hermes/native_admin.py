@@ -9,6 +9,9 @@ import hmac
 import json
 import os
 import re
+import shutil
+import sqlite3
+import tempfile
 import uuid
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode
@@ -28,6 +31,8 @@ class Administration:
         self.lock = asyncio.Lock()
         self.revision_reader = revision_reader
         self.profile_catalog = profile_catalog
+        # The copy a quiet chat's session pages read during one request (ADR-0384), and who checks it for hidden messages.
+        self.reading, self.lookup = None, None
         if self.profile_catalog is None and os.environ.get('NOCHEH_STORAGE_LAYOUT') == 'original-only-v1':
             from .runtime_profiles import ProfileCatalog
             self.profile_catalog = ProfileCatalog(self.root, policy, agent_key)
@@ -75,6 +80,38 @@ class Administration:
         binding=self.binding(name);name=binding.profile;path=self.root/'profiles'/name
         if path.is_symlink():raise ValueError('profile_path_denied')
         return name, path
+
+    def latest_conversation(self, name):
+        """A private copy of the conversation a chat's next profile will carry, brought current with hidden messages as a
+        turn would; None when there is none or it cannot be checked. The chat's own profiles are never written (ADR-0384)."""
+        if not self.profile_catalog: return None
+        from .isolated_profile import database_path
+        from .profile_history import newest_copy
+        from .retired_history import service_lookup, withhold_retired
+        bound = self.binding(name)
+        older = newest_copy(self.root / 'profiles', {'space': bound.chat_id, 'owner': bound.owner, 'generation': bound.generation,
+            'guard_epoch': bound.guard_epoch, 'logical_profile': bound.logical_profile})
+        if older is None: return None
+        folder = Path(tempfile.mkdtemp(prefix='nocheh-dashboard-')); copy = folder / 'state.db'
+        try:
+            source = sqlite3.connect(database_path(older).resolve().as_uri() + '?mode=ro', uri=True, timeout=30)
+            try:
+                target = sqlite3.connect(copy)
+                try: source.backup(target)
+                finally: target.close()
+            finally: source.close()
+            withhold_retired(copy, self.lookup or service_lookup)
+            return copy
+        except Exception:
+            # Shown unchecked, a message hidden since could appear: the page shows no conversation instead.
+            shutil.rmtree(folder, ignore_errors=True)
+            return None
+
+    def session_database(self, profile):
+        name, home = self.profile(profile)
+        if self.reading and self.reading[0] == name: return self.reading[1]
+        from .isolated_profile import database_path
+        return database_path(home)
 
     def profiles(self):
         if self.profile_catalog:
@@ -338,13 +375,22 @@ class Administration:
                 elif method == 'GET' and (path in ('/api/config/schema', '/api/config/defaults') or
                       re.fullmatch(r'/api/sessions(?:/[^/]+(?:/(?:messages|export|latest-descendant|mutation-snapshot))?)?', path)):
                     from .isolated_profile import database_path
-                    if path.startswith('/api/sessions') and not database_path(home).exists():
-                        if path == '/api/sessions':
-                            return await JSONResponse({'sessions':[], 'total':0, 'limit':20, 'offset':0})(scope, receive, send)
-                        return await JSONResponse({'error':'session_not_found'},404)(scope, receive, send)
                     # Force even an omitted native query to the owner profile.
                     query['profile'] = [name]
                     forwarded = {**scope, 'query_string': urlencode(query, doseq=True).encode()}
+                    if path.startswith('/api/sessions') and not database_path(home).exists():
+                        # A chat quiet since memory last changed has no profile for this guard epoch yet: its pages read
+                        # a copy of the conversation its next turn will carry, with hidden messages withheld (ADR-0384).
+                        copy = self.latest_conversation(name)
+                        if copy is None:
+                            if path == '/api/sessions':
+                                return await JSONResponse({'sessions':[], 'total':0, 'limit':20, 'offset':0})(scope, receive, send)
+                            return await JSONResponse({'error':'session_not_found'},404)(scope, receive, send)
+                        self.reading = (name, copy)
+                        try: return await self.app(forwarded, receive, send)
+                        finally:
+                            self.reading = None
+                            shutil.rmtree(copy.parent, ignore_errors=True)
                     return await self.app(forwarded, receive, send)
                 else:
                     result, status = {'error': 'managed_operation_unavailable', 'detail': 'This operation awaits its managed runtime phase.'}, 409
@@ -371,8 +417,7 @@ def create_app(root, model, policy, agent_key, session_token, revision_reader=No
     web_server_profiles.serving_profile_name = lambda: ''
     web_server_cron._cron_profile_home = lambda profile: app.profile(profile)
     # Inspection must never create/migrate native state.
-    from .isolated_profile import database_path
-    sessions._session_db_path_for_profile = lambda profile: database_path(app.profile(profile)[1])
+    sessions._session_db_path_for_profile = app.session_database
     @contextlib.asynccontextmanager
     async def lifespan(_): yield
     native.app.router.lifespan_context = lifespan
