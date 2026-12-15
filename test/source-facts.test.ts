@@ -477,6 +477,22 @@ test('a Telegram Desktop export is read by the author the archive proved, never 
   assert.equal(ownerTyped(exported({from:'Owner',from_id:'user'+OWNER,text:'hi'},owned)),true,'a plain message stays the owner\'s');
 });
 
+test('an exported message of Nocheh\'s own bot account is Nocheh\'s reply, never a person\'s (ADR-0385)',()=>{
+  const BOT='5009',bot=[{namespace:'bot-api',kind:'actor',external_id:BOT}];
+  const exported=(authors:NonNullable<FactsInput['authors']>,own:string[]|undefined,kind='telegram_desktop_message')=>
+    sourceFacts({channel:'telegram',kind,payload:{chat:{id:1,type:'private_supergroup'},message:{id:3,type:'message',from:'Helper',from_id:'user'+BOT,text:'Done, saved it.'}},
+      authors,...own?{nocheh_accounts:own}:{}},OWNER);
+  // Without its own accounts, an export's bot message reads as anyone's: the export carries no bot mark.
+  assert.equal(exported(bot,undefined).author,'person');
+  const reply=exported(bot,[BOT]);
+  assert.deepEqual([reply.author,reply.act,reply.account,reply.name,reply.send_class,reply.answers],['nocheh','delivered',null,null,null,null]);
+  assert.deepEqual([classOf(reply),bucketOf(classOf(reply)),ownerTyped(reply)],['nocheh_reply','nocheh',false]);
+  assert.equal(classOf(exported(bot,[BOT],'telegram_desktop_service')),'unknown','a service note of the bot is no reply');
+  assert.equal(exported([{namespace:'bot-api',kind:'actor',external_id:SARA}],[BOT]).author,'person','another account stays a person');
+  assert.equal(exported([{namespace:'["desktop","private_supergroup","1"]',kind:'actor',external_id:BOT}],[BOT]).author,'person','only an account the archive proved');
+  assert.equal(exported([{namespace:'bot-api',kind:'actor',external_id:BOT},{namespace:'bot-api',kind:'actor',external_id:SARA}],[BOT]).author,'unknown','two authors');
+});
+
 test('an unknown channel or kind is written by someone unknown, which is never the owner',()=>{
   for(const input of [{channel:'scheduler',kind:'schedule_fire',payload:{}},{channel:'slack',kind:'slack_message',payload:{user:OWNER}},
     {channel:'telegram',kind:'telegram_wire',payload:update({from:owner,text:'x'})},{channel:'browser',kind:'browser_future',payload:{}},

@@ -77,6 +77,11 @@ export async function ensureConnection(db:Db,app:ChatApp='telegram',account:stri
   if(account)await db.query('UPDATE chat_connections SET account=$2,bot_user_id=$2,updated_at=now() WHERE id=$1 AND account IS DISTINCT FROM $2',[id,account]);
   return id;
 }
+/** Nocheh's own Telegram bot accounts, as its connection last saw them in a live update. A Telegram Desktop export names
+ *  the bot only by this account id, so it is how an imported copy of Nocheh's own message is told (ADR-0385). */
+export async function nochehTelegramAccounts(db:Db):Promise<string[]> {
+  return (await db.query(`SELECT bot_user_id FROM chat_connections WHERE app='telegram' AND bot_user_id IS NOT NULL`)).rows.map(row=>String(row.bot_user_id));
+}
 /** The chat an app id names, current or old, with its row's kind and state. */
 export async function chatOfApp(db:Db,connection:string,external:string):Promise<{id:string;kind:ChatRow['kind'];state:ChatState;current:boolean}|null> {
   const row=(await db.query(`SELECT c.id,c.kind,c.state,i.state='current' AS current FROM chat_ids i JOIN chats c ON c.id=i.chat_id

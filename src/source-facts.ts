@@ -53,11 +53,13 @@ export interface SourceFacts {
 /** One archived event as the facts read it. `derivatives` are its selected transcripts and extracted texts, each with
  *  its artifact's kind and file name; `authors` are its authored_by targets, read for a Telegram Desktop export.
  *  `owner_chat` says the event is in the owner's own private chat with Nocheh, by the caller's equality with ownerChat,
- *  where nobody else can add to a checklist. */
+ *  where nobody else can add to a checklist. `nocheh_accounts` are Nocheh's own Telegram bot accounts, by which an export
+ *  names Nocheh's own messages (ADR-0385). */
 export interface FactsInput {
   channel:string;kind:string;payload:unknown;owner_chat?:boolean;
   derivatives?:readonly {kind:string;artifact:string;file_name?:string|null}[];
   authors?:readonly {namespace:string;kind:string;external_id:string}[];
+  nocheh_accounts?:readonly string[];
 }
 
 const record=(value:unknown):Record<string,any>|null=>value&&typeof value==='object'&&!Array.isArray(value)?value as Record<string,any>:null;
@@ -351,12 +353,16 @@ export function quotesToTrace(message:unknown):Held[] {
  * A Telegram Desktop export: its author is the account the archive proved for it (authored_by), never a name. An
  * export's checklist (todo_list) and poll (its answers) name no one per task or answer and show their final state, so
  * either may hold someone else's entries: such a message holds words that may be someone else's (`held`, pinned
- * 'other'), whoever sent it. Its text is still learned.
+ * 'other'), whoever sent it. Its text is still learned. A message of Nocheh's own bot account is Nocheh's, as a reply it
+ * delivered is: an export keeps no send class, so it reads as a reply, as a delivered message from before send classes
+ * does (ADR-0385).
  */
-function desktop(kind:string,payload:unknown,authors:FactsInput['authors'],owner:string|null):SourceFacts {
+function desktop(kind:string,payload:unknown,authors:FactsInput['authors'],owner:string|null,own:readonly string[]):SourceFacts {
   const body=record(payload),message=record(body?.message);
   if(!message)return none;
   const found=(authors??[]).length===1?authors![0]!:null;
+  if(found?.kind==='actor'&&found.namespace==='bot-api'&&own.includes(found.external_id))
+    return {...none,author:'nocheh',act:kind==='telegram_desktop_message'?'delivered':'other'};
   const author:Author=!found?'unknown':found.kind==='conversation'?'anonymous':found.kind!=='actor'?'unknown':
     found.namespace==='bot-api'&&owner!==null&&found.external_id===owner?'owner':'person';
   const account=found?.kind==='actor'&&found.namespace==='bot-api'&&isTelegramAccount(found.external_id)?accountIdFor('telegram',found.external_id):null;
@@ -386,7 +392,7 @@ export function sourceFacts(input:FactsInput,owner:string|null|((app:ChatApp)=>s
     const body=record(input.payload);
     facts={...none,author:'nocheh',act:'delivered',send_class:sendClassOf(body?.send_class),answers:fullId(body?.answers)};
   }
-  else if(input.channel==='telegram'&&input.kind.startsWith('telegram_desktop_'))facts=desktop(input.kind,input.payload,input.authors,ownerOf('telegram'));
+  else if(input.channel==='telegram'&&input.kind.startsWith('telegram_desktop_'))facts=desktop(input.kind,input.payload,input.authors,ownerOf('telegram'),input.nocheh_accounts??[]);
   else if(input.channel==='browser')facts=browser(input.kind,input.payload);
   if(facts.author==='nocheh'||facts.act==='reaction'||facts.act==='other')return facts;
   // What its files say: a transcript of the sender's own voice, of an audio file, or text read from a file or an image.

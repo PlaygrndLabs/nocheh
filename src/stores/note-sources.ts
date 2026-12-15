@@ -1,6 +1,7 @@
 import type pg from 'pg';
 import {notesSender,ownerChat,ownerIn,type AssistantPolicy} from '../assistant-policy.js';
 import {chatApps,chats} from '../chats.js';
+import {nochehTelegramAccounts} from './chats.js';
 import {HttpError} from '../http.js';
 import {approvalLines,ownerPrompts,reminderLines,sourceLines} from '../prompts.js';
 import {sourceChat} from '../spaces.js';
@@ -149,6 +150,8 @@ export class NoteSourceRepository {
     if(files.length)for(const item of (await this.stores.archive.query(`SELECT id,kind,metadata->>'file_name' AS file_name FROM artifacts WHERE id=ANY($1::text[])`,[files])).rows)
       artifacts.set(item.id,{kind:item.kind,file_name:item.file_name??null});
     const policy=this.policy(),owner=policy.owner_id,ownChat=owner===null?null:ownerChat(policy);
+    // Nocheh's own bot accounts, read only for an export, which names Nocheh's messages by them alone (ADR-0385).
+    const own=events.some(event=>String(event.kind).startsWith('telegram_desktop_'))?await nochehTelegramAccounts(this.stores.control):[];
     for(const event of events) {
       let payload:unknown=null;
       try{payload=JSON.parse((event.payload as Buffer).toString());}catch{}
@@ -157,7 +160,7 @@ export class NoteSourceRepository {
         file_name:artifacts.get(item.artifact_id)?.file_name??null}));
       const chat=ownChat===null?null:sourceChat({channel:event.channel,scope:event.scope});
       found.set(event.id,sourceFacts({channel:event.channel,kind:event.kind,payload,derivatives,authors:Array.isArray(event.authors)?event.authors:[],
-        owner_chat:chat!==null&&chat===ownChat},owner===null?null:app=>ownerIn(policy,app)));
+        nocheh_accounts:own,owner_chat:chat!==null&&chat===ownChat},owner===null?null:app=>ownerIn(policy,app)));
     }
     return found;
   }

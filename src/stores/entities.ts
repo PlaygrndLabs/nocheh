@@ -1,4 +1,5 @@
 import type pg from 'pg';
+import {nochehTelegramAccounts} from './chats.js';
 import {admin,boundReader,type Reader} from '../access.js';
 import {canonical,digest} from '../archive.js';
 import {HttpError,object,string} from '../http.js';
@@ -399,8 +400,10 @@ export class EntityRepository {
       JOIN source_objects o ON o.id=r.target_id JOIN events e ON e.id=r.event_id
       WHERE r.event_id=ANY($1::text[]) AND r.kind='authored_by' AND o.kind='actor' ORDER BY o.id,e.capture_sequence DESC LIMIT 31`,[references.map(ref=>ref.id)])).rows;
     const participants:MemoryEntity[]=[],seen=new Set([owner?.id,speaker?.id]);
+    // An export names Nocheh's own bot by its account alone, with no bot mark, so its account is told by id (ADR-0385).
+    const own=new Set(authors.some(identity=>identity.namespace==='bot-api')?await nochehTelegramAccounts(this.stores.control):[]);
     for(const identity of authors.slice(0,30)) {
-      if(isBot(identity.payload))continue;
+      if(isBot(identity.payload)||identity.platform==='telegram'&&identity.namespace==='bot-api'&&own.has(String(identity.external_id)))continue;
       const entity=await this.ensureIdentity(identity);
       if(entity&&!seen.has(entity.id)){seen.add(entity.id);participants.push(entity);}
     }

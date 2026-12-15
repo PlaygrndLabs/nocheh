@@ -483,7 +483,10 @@ export class NativeMemoryRepository {
     const own=new Set(observations.flatMap(item=>item.derivatives.map(derivative=>'derived_artifacts:'+derivative.id)));
     const dependencies=context.dependencies.filter(item=>item.source_id==='events:'+source.id||own.has(item.source_id));
     const text=canonical({kind:'source_evidence',space:context.space,observations,authority:sourceAuthority});
-    const options={assistant:deliveredKinds.has(row.kind),supersedes:revisions.filter(id=>id!==source.id)};
+    // Nocheh's own message: one it delivered, or an exported copy of one from its own bot account (ADR-0385).
+    const assistant=deliveredKinds.has(row.kind)||String(row.kind).startsWith('telegram_desktop_')&&
+      (await this.sources.factsFor([source.id])).get(source.id)?.author==='nocheh';
+    const options={assistant,supersedes:revisions.filter(id=>id!==source.id)};
     // A source Honcho already holds in the earlier form is written exactly as then, so its writes keep their identities and
     // no session is rebuilt, whether a job ran across the change or a correction asked for it again. Only a source learned
     // from now on, an edit included, names where each part came from.
