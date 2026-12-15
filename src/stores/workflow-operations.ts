@@ -14,6 +14,8 @@ import {advanceReactionEpoch} from './reaction-state.js';
 import {outsideChat,ownerChat,preparedMemberChat,settleChat} from '../assistant-policy.js';
 
 const waiting=(stage='admission',reason='prerequisite',delay=30000)=>observation('waiting',stage,0,Date.now()+delay,reason);
+/** How often a paused notes review looks again; a resume never waits for it. */
+export const pausedReviewLook=3600000;
 const superseded=new Set(['native_review_missing','learning_job_missing','guard_context_changed','audience_context_changed','memory_context_retired','memory_refresh_required','learned_memory_not_found','memory_receipt_retired','memory_receipt_missing']);
 const pending=new Set(['guard_transition_pending','guard_preparation_pending','guard_source_pending','derivative_selection_pending','learning_context_pending','learning_job_busy','learning_publication_pending','native_review_busy','memory_sync_busy','memory_session_rebuilt']);
 
@@ -240,7 +242,9 @@ export function storageWorkflowOperations(s:StorageServices,call:RuntimeCall):Pa
       // A review the agent confirmed changed nothing, with no attempt left, ended failed: its task ends as skipped and says
       // why, since there is nothing to repeat or check (ADR-0344).
       const ended=(review:typeof row)=>observation('skipped','review',review.attempts,Date.now(),review.error_code);
-      if(row.paused)return waiting('review','owner_paused');
+      // A paused review does nothing until the owner resumes it, and a resume opens a new workflow that starts at once
+      // (ADR-0376), so this one only looks again hourly. Each look is engine history kept on disk (ADR-0382).
+      if(row.paused)return waiting('review','owner_paused',pausedReviewLook);
       if(row.state==='done')return observation('completed','review',row.attempts);
       if(row.state==='failed')return ended(row);
       if(row.state==='pending') {

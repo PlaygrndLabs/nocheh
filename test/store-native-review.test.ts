@@ -11,7 +11,7 @@ import {connectStores,initializeStoreDatabases,type StorePasswords} from '../src
 import {observedSource} from '../src/observed-source.js';
 import {fixtureServices} from './fixture-agent.js';
 import {NativeReviewRepository,nativeAttemptLimit,nativeReconcileLimit,requestStrandedSources} from '../src/stores/native-review.js';
-import {storageWorkflowOperations} from '../src/stores/workflow-operations.js';
+import {pausedReviewLook,storageWorkflowOperations} from '../src/stores/workflow-operations.js';
 import {honchoEngine} from '../src/memory/honcho.js';
 import type {AssistantPolicy} from '../src/assistant-policy.js';
 import {grantMembers} from './fixture-member-grants.js';
@@ -1046,6 +1046,10 @@ test('an album sent as a reply is reviewed once for its messages, not once per p
     const [held]=(await services.reviews.queue(answer)).ids;
     await services.reviews.controlJob({admin:true,scope:null},held!,{action:'pause',expected_revision:1});
     assert.equal((await services.reviews.queue(other)).ids.length,1);
+    // While paused, its workflow looks again only hourly: a resume opens a new one that starts at once.
+    const looked=Date.now(),waits=await operations.memory_review!('native:'+held,authority);
+    assert.deepEqual([waits.state,waits.waiting_reason],['waiting','owner_paused']);
+    assert.ok(waits.next_attempt>=looked+pausedReviewLook,'a paused review does not ask again every half minute');
 
     // Copies queued before this (no events recorded to match on) never start once every fragment of one of them started:
     // the first is reviewed whole, the others close as superseded without a model run. Each is long enough for fragments.
