@@ -91,6 +91,7 @@ export const learningPrompt=(
   "Learned rule IDs are guidance, not original evidence_ids; use them only for conflicts. "+
   "earlier, when present, lists the IDs of the observations sent just before the trigger in this conversation, oldest first: read them only to understand the trigger, such as what a short reply answers or what it calls fine or broken. Learn nothing from an earlier observation on its own. "+
   "album, when present, lists the IDs of the other photos or files sent together with the trigger as one album: read them with the trigger as one message, learn each thing they say once, and cite the parts it rests on. "+
+  "replied_to, when present, lists the IDs of the observations the trigger replies to: read them only to understand the trigger, such as what a short reply, a yes or no, or a day or time it names refers to, rather than by the messages sent just before it. Learn nothing from a replied-to observation on its own: learn only what the trigger itself says, decides or answers. "+
   "A learned rule stands: leave out an interpretation that a rule below already says, even in other words or because a message repeats it. When the trigger changes or contradicts a rule, cite that rule's ID in conflicts; an explicit interpretation or convention under a rule's subject that cites no conflict with it is not saved. "+
   "Entity suggestions use kind (person, project, binding), name, optional candidate_id, optional same_as, reason, and evidence_ids. "+
   "Only suggest an entity when no confirmed ID is supplied. "+
@@ -102,13 +103,14 @@ export const learningPrompt=(
   "Do not duplicate a project from organization.creates in entity_suggestions; ambiguous project or identity suggestions remain separate for exact owner review. "+
   "Entity claims use subject_id, predicate, content, optional object_entity_id together with its relationship_kind (contextual, participates, responsible, depends_on, associated; omit relationship_kind when there is no object_entity_id), attribution (direct, reported, inferred), optional speaker_entity_id, uncertainty, and evidence_ids. "+
   "A predicate names the kind of fact in a few lower_snake_case words that stay true over time, such as works_on or prefers_meeting_time; never put a date, time, amount or other changing detail in a predicate: write it in content. "+
-  "entities.facts, when present, lists interpretations already saved in this conversation that are not rules, each with its kind and subject: leave out an interpretation that one of them already says, even in other words, under another subject or kind, or because a message is seen again. When the trigger changes one, write the new interpretation with that fact's exact kind and subject, so it replaces that fact. "+
+  "entities.facts, when present, lists interpretations already saved in this conversation that are not rules, each with its kind and subject: leave out an interpretation that one of them already says, even in other words, under another subject or kind, or because a message is seen again. They are earlier readings, which can be wrong, not evidence: never take a word's meaning or a day from them. When the trigger changes one, write the new interpretation with that fact's exact kind and subject, so it replaces that fact. "+
   "entities.claims, when present, lists claims already saved about these people and projects: leave out a claim that one of them already makes, even in other words or under another predicate. When the trigger changes one, write the new claim with its exact subject_id, predicate and object_entity_id, so it replaces that claim. "+
   "An unambiguous reference to a confirmed project makes that project the subject for that statement even when the conversation has another default project; it does not reassign the conversation. "+
   "A direct claim must be about the actual speaker; reported claims must retain the speaker and must not become the subject's own statement. "+
   "A project cannot speak. "+
   "A project mentioned in another project's evidence creates only a contextual link unless stronger evidence explicitly establishes another relationship. "+
   "Learn goals, decisions, commitments, blockers, changing state, meanings, and conventions. "+
+  "Write what a word, abbreviation or slang means only when the evidence states or shows it; never fill it in from what such words often mean or from a fact or memory note: leave it out instead. "+
   "Do not invent actors, relationships, missing content, or individual actions from aggregate counts. "+
   "Explicit conventions outrank inferred defaults; preserve conflicts. "+
   "Owner corrections are authoritative. "+

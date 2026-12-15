@@ -14,6 +14,7 @@ import {ARCHIVED,RECORDINGS} from './reprocessing.js';
 import {EntityRepository,type EntityContext,type KnownPeople,type SavedClaim,type SavedClaims,type WaitingCards} from './entities.js';
 import {cutHeld,embeddedMessages,heldBy,heldKey,heldWithin,type Held} from '../source-facts.js';
 import {albumMembers,albumSettleMs} from './albums.js';
+import {telegramTopicId} from '../chats-telegram.js';
 
 /** Facts learning already saved here that are not rules (guesses), read when a learning question is asked, so it leaves
  *  out what one already says (ADR-0366); only present when there are any. */
@@ -35,6 +36,9 @@ export interface PreparedLearningContext {
   /** The other parts of the source's photo album, read with it as one message (ADR-0377); present only when Facts learning
    *  asked for them and there are any. */
   album?:string[];
+  /** The messages the source replies to, among its observations, so a short reply is read as an answer to them; present
+   *  only when Facts learning asked for earlier messages and the source is a reply. */
+  replied_to?:string[];
   limitations:string[];
 }
 /** At most this many earlier messages, sent in this many minutes before the source, each cut to this many characters. */
@@ -223,11 +227,11 @@ export class LearningContextRepository {
     const audience=observed.audience;
     // Relations within this very conversation only (its Nocheh chat or topic, ADR-0252), never its group's others.
     const relations=await this.access.relationships.context(source,audience?{kind:'recall',scope:{space,group:null}}:{kind:'owner'},30);
-    const references=new Map([[source.id,source]]),limitations:string[]=[],dropped=new Set<string>(),targets=new Set<string>(),reacted=new Set<string>();
+    const references=new Map([[source.id,source]]),limitations:string[]=[],dropped=new Set<string>(),targets=new Set<string>(),reacted=new Set<string>(),repliedTo=new Map<string,string>();
     for(const target of relations.targets) {
       if(target.unresolved)limitations.push('target_not_observed');
       if(target.next)limitations.push('target_history_truncated');
-      for(const reference of target.references){targets.add(reference.id);if(target.kind==='reaction_to')reacted.add(reference.id);}
+      for(const reference of target.references){targets.add(reference.id);if(target.kind==='reaction_to')reacted.add(reference.id);if(target.kind==='reply_to')repliedTo.set(reference.id,target.identity.external_id);}
       const activity=await this.access.relationships.activity(target.identity,'',30);
       if(activity.next)limitations.push('activity_history_truncated');
       for(const reference of [...target.references,...activity.references]) {
@@ -255,7 +259,7 @@ export class LearningContextRepository {
     const unquote=[...dropped].some(id=>targets.has(id));
     const dependencies:PreparedDependency[]=[],evidence:LearningEvidence[]=[],observations:PreparedLearningContext['observations']=[],unpinned:string[]=[],unquoted:string[]=[],unheld:string[]=[],
       untraced:string[]=[];
-    let emptyPin=false;
+    let emptyPin=false,topicRoot:string|null=null;
     for(const reference of references.values()) {
       const id='events:'+reference.id,guarded=await this.guards.read(id,binding),value=guarded.value as any;
       dependencies.push({source_id:id,revision:guarded.revision,value_hash:digest(canonical(value))});
@@ -278,6 +282,8 @@ export class LearningContextRepository {
       for(const kind of ['message','edited_message','channel_post','edited_channel_post'])if(scoped.payload?.[kind]) {
         const message=scoped.payload[kind];
         const carried=message.quote||message.pinned_message||embeddedMessages(message).length?(await this.entities.sources.carried([reference.id])).get(reference.id):undefined;
+        // Every message in a forum topic replies to the topic's first message, so that one is not what the source answers.
+        if(reference.id===source.id){const root=telegramTopicId(message);if(root!==undefined&&root!==null)topicRoot=String(root);}
         delete message.reply_to_message;delete message.external_reply;
         // A pinned message carries its own reply too, with the words of the message it answers (a poll, a contact), and so
         // would a message it embeds, though Telegram leaves that reply out.
@@ -418,12 +424,14 @@ export class LearningContextRepository {
       options.collect.bare_reaction=[...reacted].some(id=>dropped.has(id))&&![...reacted].some(id=>references.has(id));
       options.collect.empty_pin=emptyPin&&references.size===1;
     }
+    // The payload loses its reply link above, so Facts learning is told which messages the source answers.
+    const replied=options.earlier?[...repliedTo].filter(([id,message])=>id!==source.id&&message!==topicRoot&&references.has(id)).map(([id])=>id):[];
     await this.guards.assertCurrent(binding);
     return {source,source_object:observed.object_id,space,binding,evidence,dependencies,observations,
       organization_context:{assignment:{space_id:space,project_id:project?.id??null,revision:effective.own_assignment?.revision??0,inherited:effective.inherited,
         ...(parentSpace(space)?{follows_group:parentSpace(space)!}:{})},projects:projects.map(p=>({id:p.id,name:p.name,revision:p.revision}))},
       rules:applicableInterpretations(versions),rule_ids:versions.map(v=>v.id),rule_inputs:[...ruleInputs.entries()].sort(([a],[b])=>a<b?-1:a>b?1:0).map(([,v])=>v),projects,entities,
-      ...earlier.length?{earlier:earlier.map(reference=>reference.id)}:{},...album.length?{album}:{},limitations:[...new Set(limitations)]};
+      ...earlier.length?{earlier:earlier.map(reference=>reference.id)}:{},...album.length?{album}:{},...replied.length?{replied_to:replied}:{},limitations:[...new Set(limitations)]};
   }
 
   /** The parts of the source's Telegram photo album that may be learned, in Telegram's order, the source among them; none

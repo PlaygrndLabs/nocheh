@@ -91,6 +91,22 @@ test('learning reads the earlier messages of its own conversation, briefly, and 
     assert.deepEqual((await contexts.prepare(busyTrigger,binding,{earlier:true})).earlier,busy.slice(2));
     // A message without Telegram's own time is read alone.
     assert.equal((await contexts.prepare(await say('no time',null),binding,{earlier:true})).earlier,undefined);
+    // A reply names the message it answers, though its payload loses the link; a topic's first message, which every message
+    // in a forum topic replies to, is not one.
+    const inTopic=(id:number,text:string,from:number)=>({reply_to_message:{message_id:id,date:start,chat:{id:group,type:'supergroup',title:'Fixture group'},
+      message_thread_id:17,is_topic_message:true,from:{id:from,is_bot:false,first_name:'Person '+from},text}});
+    const root=await say('Planning',298,{id:17});
+    const question=await say('Shall we meet Thursday or Friday?',299,{from:8,id:1500,extra:inTopic(17,'Planning',7)});
+    const between=await say('lunch was good',300,{from:9,extra:inTopic(17,'Planning',7)});
+    const answer=await say('Friday',301,{extra:inTopic(1500,'Shall we meet Thursday or Friday?',8)});
+    const replyContext=await contexts.prepare(answer,binding,{earlier:true});
+    assert.deepEqual(replyContext.replied_to,[question.id]);
+    assert.ok(replyContext.observations.some(item=>item.source.id===question.id));
+    assert.ok(!(replyContext.observations.find(item=>item.source.id===answer.id)!.value as any).payload.message.reply_to_message,'the payload still has no reply');
+    assert.equal((await contexts.prepare(answer,binding)).replied_to,undefined,'only Facts learning asks for it');
+    const plain=await contexts.prepare(between,binding,{earlier:true});
+    assert.ok(plain.observations.some(item=>item.source.id===root.id));
+    assert.equal(plain.replied_to,undefined,'the topic\'s first message is not a reply target');
 
     // The question names them, and a Fact resting only on an earlier message is not saved.
     const job=(await learning.request(trigger,workspace,space))!;
@@ -121,6 +137,9 @@ test('learning reads the earlier messages of its own conversation, briefly, and 
     const after=await say('Second message on the same topic',121);
     await single.run((await single.request(after,workspace,space))!,detect,authority);
     assert.equal(sent[1]!.system,sent[0]!.system,'every message shares the cached part');
+    await single.run((await single.request(answer,workspace,space))!,detect,authority);
+    assert.ok(sent[2]!.user.includes('"replied_to":['+JSON.stringify(question.id)+']'),'the question names the message replied to');
+    assert.ok(sent[2]!.system.includes('replied_to, when present'));
     // A memory model that cannot be asked so: Honcho's chat learns, as before.
     model=null;
     const third=await say('Third message, another provider',122);
