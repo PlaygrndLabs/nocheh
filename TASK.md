@@ -99,7 +99,9 @@ Nocheh is in development mode and not yet released. Everything below is built an
   on/off card, switch first and settings inside, for Notion, off-site copies, automatic backups, machines, Telegram and
   hiding replaced facts.
 - Operations: daily backups, export and import, an encrypted off-site copy (off until the owner
-  turns it on), problem notices in the owner's private chat, and a Usage page.
+  turns it on), problem notices in the owner's private chat, and a Usage page. Failed and uncertain
+  background tasks can be marked as seen on Health and Background work, so they stop counting
+  ([ADR-0388](docs/adr/0388-the-owner-marks-a-failed-task-as-seen.md)).
 
 </current>
 

@@ -228,7 +228,7 @@ Nocheh is a personal AI brain. It owns the original archive, the rules, the secr
 - An exhausted pilot can move to the monthly cap for acceptance ([0077](0077-exhausted-pilot-honcho-acceptance-budget.md)).
 - Telegram polling is watched, and fatal errors restart it ([0038](0038-observed-telegram-health-and-local-oauth-callback.md)).
 - A model call Nocheh refused because the safety epoch moved on, as when the owner saves a memory, is run again and is no failure; Nocheh's other refusals keep their code and are never called the provider's rejection; memory preparation retries an epoch change ([0220](0220-a-new-safety-epoch-mid-call-is-retried-not-a-failure.md)).
-- Problem notices in the owner's private chat are off by default; System › Health and a red count in the menu show problems ([0313](0313-problem-notices-are-off-by-default.md)).
+- Problem notices in the owner's private chat are off by default; System › Health and a red count in the menu show problems ([0313](0313-problem-notices-are-off-by-default.md)). The owner marks a failed or uncertain task as seen, one or a whole Health line at once; it stops counting there, in the red count and in notices until it fails again, and its record stays ([0388](0388-the-owner-marks-a-failed-task-as-seen.md)).
 - A memory label notice waits until the failure lasts ([0315](0315-memory-label-notices-wait-until-the-failure-lasts.md)), and memory sharing suggestions send one notice at a time ([0317](0317-one-memory-sharing-notice-at-a-time.md)).
 
 ### Installation and recovery

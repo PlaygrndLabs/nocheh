@@ -46,6 +46,7 @@ import type {Metrics} from './work-charts';
 import {LinkButton} from '../../ui/link-button';
 import {SubPanel, SubTabs} from '../../ui/page';
 import {BackgroundJobs} from './jobs';
+import {MarkSeen} from './mark-seen';
 
 const WorkCharts = lazy(() => import('./work-charts'));
 
@@ -110,7 +111,7 @@ export function WorkView() {
       {tab === 'tasks' && (
         <SubPanel id="tasks" current={tab}>
           <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start">
-            <Runs key={kind + ':' + status} kind={kind} status={status} />
+            <Runs key={kind + ':' + status} kind={kind} status={status} counts={counts} />
             <div className="space-y-5 max-lg:order-first">
               <RightNow health={health} loaded={!!monitoring.data} />
               <Waiting health={health} />
@@ -196,7 +197,9 @@ function RightNow({health, loaded}: {health: any; loaded: boolean}) {
               },
               {
                 name: 'Failed',
-                hint: `${count(counts.retrying)} will retry · ${count(counts.uncertain)} uncertain`,
+                hint:
+                  `${count(counts.retrying)} will retry · ${count(counts.uncertain)} uncertain` +
+                  (counts.seen ? ` · ${count(counts.seen)} marked seen` : ''),
                 value: show(counts.failed + counts.retrying),
                 tone: counts.failed ? 'bad' : counts.retrying ? 'warn' : undefined,
               },
@@ -313,7 +316,10 @@ function History({kind, counts}: {kind: string; counts: any[] | null}) {
   );
 }
 
-function Runs({kind, status}: {kind: string; status: string}) {
+/** Whether a task can be marked seen: it failed for good or is uncertain, and isn't marked yet (ADR-0388). */
+const unseen = (row: any) => (row.state === 'failed' || row.state === 'ambiguous') && !row.seen_at;
+
+function Runs({kind, status, counts}: {kind: string; status: string; counts: ReturnType<typeof workCounts>}) {
   const [pages, setPages] = useState<(string | null)[]>([null]);
   const after = pages.at(-1);
   const query = new URLSearchParams({
@@ -324,6 +330,11 @@ function Runs({kind, status}: {kind: string; status: string}) {
   });
   const {data, error} = useResource<any>('/workflows?' + query, 10000);
   const rows: any[] = data?.workflows ?? [];
+  // Every task in the chosen failed or uncertain status, whatever kind the list shows.
+  const group =
+    status === 'failed' || status === 'ambiguous'
+      ? {state: status as 'failed' | 'ambiguous', count: status === 'failed' ? counts.failed : counts.uncertain}
+      : null;
   return (
     <Card>
       <CardHeader
@@ -331,6 +342,7 @@ function Runs({kind, status}: {kind: string; status: string}) {
         description="Newest first. Open one to see its steps, or retry or cancel it."
         action={
           <>
+            {group && group.count > 0 && <MarkSeen target={group} label="Mark all as seen" />}
             <KindSelect kind={kind} />
             <Select
               aria-label="Status"
@@ -401,7 +413,11 @@ function Runs({kind, status}: {kind: string; status: string}) {
                         <p className="text-xs text-muted sm:hidden">Updated {ago(row.updated_at)}</p>
                       </Td>
                       <Td>
-                        <Badge tone={state.tone}>{state.label}</Badge>
+                        <span className="inline-flex flex-wrap items-center gap-2">
+                          <Badge tone={state.tone}>{state.label}</Badge>
+                          {row.seen_at && <span className="text-xs text-muted">Seen</span>}
+                          {unseen(row) && <MarkSeen target={{id: row.id}} />}
+                        </span>
                       </Td>
                       <Td className="hidden min-w-32 text-muted md:table-cell">
                         {sentence(readable(row.stage)) || '—'}
@@ -485,6 +501,14 @@ function RunDrawer() {
         ...(detail.total != null
           ? ([['Progress', `${count(detail.completed)} of ${count(detail.total)} done`]] as [string, string][])
           : []),
+        ...(detail.seen_at
+          ? ([
+              [
+                'Marked as seen',
+                `${dateTime(detail.seen_at)} by ${detail.seen_by === 'owner' ? 'you' : detail.seen_by}`,
+              ],
+            ] as [string, string][])
+          : []),
       ]
     : [];
   return (
@@ -512,6 +536,7 @@ function RunDrawer() {
             >
               Cancel task
             </Button>
+            {unseen(detail) && <MarkSeen target={{id: detail.id}} size="md" />}
           </>
         )
       }

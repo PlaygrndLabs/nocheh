@@ -150,8 +150,10 @@ set up in Settings › Privacy & data, sends and tests an off-site copy. Restore
 credentials stay off. More: [deploy.md](deploy.md).
 
 **System › Health** lists services, connections, storage and each problem.
-**Background work** shows jobs (with Stop), workflow totals and history, with retry and
-cancel. **Scheduler console** opens the workflow engine's own read-only run history.
+**Mark as seen** on a failed or uncertain line stops those tasks counting until they fail again; their
+records stay.
+**Background work** shows jobs (with Stop), workflow totals and history, with retry,
+cancel and **Mark as seen**. **Scheduler console** opens the workflow engine's own read-only run history.
 **Sent to apps** lists every send to a chat app, with a **Problems** filter
 ([Telegram › Send records](telegram.md#send-records)).
 

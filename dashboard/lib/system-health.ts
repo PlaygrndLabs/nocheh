@@ -22,6 +22,8 @@ export type WorkCounts = {
   retrying: number;
   failed: number;
   uncertain: number;
+  /** Failed and uncertain tasks the owner marked seen: left out of the counts above (ADR-0388). */
+  seen: number;
 };
 
 export function workCounts(health: any): WorkCounts {
@@ -40,6 +42,7 @@ export function workCounts(health: any): WorkCounts {
     retrying: sum('retryable_failed'),
     failed: sum('failed'),
     uncertain: sum('ambiguous'),
+    seen: available ? (health.seen?.failed ?? 0) + (health.seen?.ambiguous ?? 0) : 0,
   };
 }
 
@@ -49,7 +52,15 @@ export function workers(health: any): {connected: number; total: number} {
   return {connected: list.filter(w => w.connected).length, total: list.length};
 }
 
-export type Issue = {tone: Tone; text: string; detail?: string; link?: string; action?: string};
+/** `seen` names the task state the owner can mark seen from this line, all at once (ADR-0388). */
+export type Issue = {
+  tone: Tone;
+  text: string;
+  detail?: string;
+  link?: string;
+  action?: string;
+  seen?: {state: 'failed' | 'ambiguous'; count: number};
+};
 
 /** One send as storage lists it: codes and ids only, never what was said. */
 export type ChatSend = {
@@ -221,6 +232,8 @@ export function issues(m: any): Issue[] {
       detail: work.retrying ? `${work.retrying} will be retried automatically.` : undefined,
       link: href('system', {view: 'work', tab: 'tasks', status: work.failed ? 'failed' : 'retryable_failed'}),
       action: 'Review',
+      // Tasks that will retry clear on their own, so only those that failed for good can be marked seen.
+      seen: work.failed ? {state: 'failed', count: work.failed} : undefined,
     });
   if (work.uncertain)
     list.push({
@@ -229,6 +242,7 @@ export function issues(m: any): Issue[] {
       detail: 'It may or may not have happened, so it won’t be repeated automatically.',
       link: href('system', {view: 'work', tab: 'tasks', status: 'ambiguous'}),
       action: 'Review',
+      seen: {state: 'ambiguous', count: work.uncertain},
     });
   if (m.workflows?.unavailable)
     list.push({

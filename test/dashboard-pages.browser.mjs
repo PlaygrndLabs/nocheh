@@ -3133,6 +3133,34 @@ test('System pages are sub-tabs of tables: failed tasks open filtered, and a bac
   await page.close();
 });
 
+test('an uncertain task marked as seen stops counting on Health and shows Seen in the list', async () => {
+  const {page, problems} = await open('system');
+  const line = page
+    .getByRole('table', {name: 'Things that need a look'})
+    .getByRole('row')
+    .filter({hasText: 'an uncertain result'});
+  const before = Number((await line.getByRole('cell').first().textContent()).match(/\d+/)[0]);
+  await line.getByRole('link', {name: 'Review'}).click();
+  const tasks = page.getByRole('table', {name: 'Background tasks'});
+  const first = tasks.locator('tbody tr').first();
+  await first.waitFor();
+  // One task, from its drawer: the drawer records when it was marked and by whom.
+  await first.getByRole('button').first().click();
+  const drawer = page.getByRole('dialog');
+  await drawer.getByRole('button', {name: 'Mark as seen'}).click();
+  await drawer.getByText(/ by you$/).waitFor();
+  await page.keyboard.press('Escape');
+  await tasks.getByText('Seen', {exact: true}).first().waitFor();
+  await page.goto(origin + '/#system?view=health');
+  const after = page
+    .getByRole('table', {name: 'Things that need a look'})
+    .getByRole('row')
+    .filter({hasText: before - 1 === 1 ? 'task has an uncertain result' : `${before - 1} tasks have an uncertain result`});
+  if (before > 1) await after.waitFor();
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
 test('sent to apps lists each send with its outcome, and Health opens the ones that failed', async () => {
   const {page, problems} = await open('system');
   // Health counts the last day's problems, leaving out expected no-ops and attempts a retry delivered, and opens them filtered.

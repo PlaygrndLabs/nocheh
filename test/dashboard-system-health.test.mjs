@@ -332,10 +332,7 @@ test('backups and off-site copies that did not happen need a look and open Syste
     found[0].detail,
     /^A file link outside a command workspace stopped the backup\..* Older backups are kept\.$/,
   );
-  assert.equal(
-    found[3].detail,
-    'Not enough free disk space to make the copy. Free some space, then try again.',
-  );
+  assert.equal(found[3].detail, 'Not enough free disk space to make the copy. Free some space, then try again.');
 });
 
 test('a GitHub app GitHub refused and machine programs Nocheh could not end need a look, as their notices say', () => {
@@ -357,7 +354,14 @@ test('a GitHub app GitHub refused and machine programs Nocheh could not end need
 test('a disk or memory near its end needs a look, with the same limits as the problem notice', () => {
   const GB = 1024 ** 3;
   const with_ = resources => issues({archive: {archive: {spool_failures: []}}, resources});
-  const room = {disk_total: 60 * GB, disk_free: 27 * GB, memory_total: 4 * GB, memory_available: 1.6 * GB, swap_total: 3 * GB, swap_free: 2.5 * GB};
+  const room = {
+    disk_total: 60 * GB,
+    disk_free: 27 * GB,
+    memory_total: 4 * GB,
+    memory_available: 1.6 * GB,
+    swap_total: 3 * GB,
+    swap_free: 2.5 * GB,
+  };
   assert.deepEqual(with_(room), []);
   assert.deepEqual(with_({unavailable: true}), []);
   const disk = with_({...room, disk_free: 5.5 * GB});
@@ -371,4 +375,20 @@ test('a disk or memory near its end needs a look, with the same limits as the pr
   assert.equal(memory[0].text, 'Memory is nearly used up');
   // Little free memory with plenty of swap left is normal for a small machine.
   assert.deepEqual(with_({...room, memory_available: 0.2 * GB}), []);
+});
+
+test('failed and uncertain task lines offer Mark as seen for the tasks that may be marked', () => {
+  const work = counts => ({workflows: {counts, seen: {failed: 1, ambiguous: 0}}});
+  const [failed, uncertain] = issues(
+    work([
+      {family: 'telegram', state: 'failed', count: 2},
+      {family: 'telegram', state: 'retryable_failed', count: 1},
+      {family: 'memory_review', state: 'ambiguous', count: 3},
+    ]),
+  );
+  assert.deepEqual(failed.seen, {state: 'failed', count: 2});
+  assert.equal(failed.text, '3 background tasks failed');
+  assert.deepEqual(uncertain.seen, {state: 'ambiguous', count: 3});
+  // Tasks that will retry clear on their own, so their line has nothing to mark.
+  assert.equal(issues(work([{family: 'telegram', state: 'retryable_failed', count: 1}]))[0].seen, undefined);
 });

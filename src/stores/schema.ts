@@ -29,6 +29,7 @@ import {telegramDispatchSchema} from './telegram-dispatch.js';
 import {chatSendSchema} from './chat-sends.js';
 import {privateAnswerSchema} from './private-answers.js';
 import {storageWorkflowOwnerSchema} from './workflow-owner.js';
+import {workflowSeenSchema} from './workflow-seen.js';
 import {controlledActionSchema} from './controlled-action-schema.js';
 import {turnReadsSchema} from './turn-reads.js';
 import {actionContinuationSchema} from './action-continuations.js';
@@ -216,6 +217,7 @@ CREATE TABLE IF NOT EXISTS spool_failures (
  seen_at timestamptz NOT NULL DEFAULT now()
 );
 ${storageWorkflowOwnerSchema}
+${workflowSeenSchema}
 ${schemaBuildSchema}
 `;
 

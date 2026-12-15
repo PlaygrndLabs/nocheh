@@ -29,6 +29,7 @@ import {workflowMetrics} from '../workflows/metrics.js';
 import {eventBreakdown,stageSummary,timed} from './stage-timings.js';
 import {proxyInngestInspection} from '../workflows/inspection.js';
 import {controlStorageWorkflow,retryFailedWorkflows} from './workflow-owner.js';
+import {healthWithoutSeen,markWorkflowsSeen,withSeen} from './workflow-seen.js';
 import {claimHostWorkflow,renewHostWorkflow,finishHostWorkflow,continueHostWorkflow} from '../workflows/host-coordinator.js';
 import {confirmImport,cancelImport,enterImportWrite,importProgress,pendingImports,reconcileImportReceipt} from '../workflows/imports.js';
 import {registerWorker} from '../workflows/store.js';
@@ -379,14 +380,19 @@ export function storageServer(s:StorageServices,config:Settings,call:RuntimeCall
       }
       if(path.startsWith('/v1/workflows/inspection/'))return proxyInngestInspection(req,res,process.env.INNGEST_SIGNING_KEY??'');
       if(req.method==='GET') {
-        if(path==='/v1/workflows')return json(res,200,await listWorkflows(s.stores.control,Object.fromEntries(url.searchParams)));
-        if(path==='/v1/workflows/health')return json(res,200,await workflowHealth(s.stores.control));
+        if(path==='/v1/workflows') {
+          const page=await listWorkflows(s.stores.control,Object.fromEntries(url.searchParams));
+          return json(res,200,{...page,workflows:await withSeen(s.stores.control,page.workflows as {id:string;state:string}[])});
+        }
+        if(path==='/v1/workflows/health')return json(res,200,await healthWithoutSeen(s.stores.control,await workflowHealth(s.stores.control)));
         if(path==='/v1/workflows/metrics')return json(res,200,await workflowMetrics(s.stores.control,Object.fromEntries(url.searchParams)));
         if(path==='/v1/workflows/timings')return json(res,200,await stageSummary(s.stores,Number(url.searchParams.get('limit')??50)));
         const timing=path.match(/^\/v1\/workflows\/timings\/([a-f0-9]{64})$/);
         if(timing)return json(res,200,await eventBreakdown(s.stores,timing[1]!));
-        if(/^\/v1\/workflows\/[a-f0-9]{64}$/.test(path))return json(res,200,await workflowDetail(s.stores.control,path.split('/').at(-1)!));
+        if(/^\/v1\/workflows\/[a-f0-9]{64}$/.test(path))
+          return json(res,200,(await withSeen(s.stores.control,[await workflowDetail(s.stores.control,path.split('/').at(-1)!) as {id:string;state:string}]))[0]);
       }
+      if(path==='/v1/workflows/seen'&&req.method==='POST')return json(res,200,await markWorkflowsSeen(s.stores.control,principal,await readJson(req)));
       if(path==='/v1/workflows/retry-failed'&&req.method==='POST')return json(res,200,await retryFailedWorkflows(s.stores.control,principal));
       const control=path.match(/^\/v1\/workflows\/([a-f0-9]{64})\/(retry|cancel)$/);
       if(control&&req.method==='POST')return json(res,200,await controlStorageWorkflow(s.stores.control,principal,control[1]!,control[2]!,await readJson(req)));

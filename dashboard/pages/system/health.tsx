@@ -5,6 +5,7 @@ import {useSubTab} from '../../lib/navigation';
 import {useResource} from '../../lib/resource';
 import {href} from '../../lib/routes';
 import {issues, workCounts, workers} from '../../lib/system-health';
+import {MarkSeen} from './mark-seen';
 import {
   ago,
   bytes,
@@ -189,11 +190,14 @@ function StatusCard({m, error}: {m: any; error: boolean}) {
                     {item.detail}
                   </Td>
                   <Td className="py-1.5 text-right whitespace-nowrap max-sm:border-0 max-sm:p-0">
-                    {item.link && (
-                      <LinkButton href={item.link} size="sm">
-                        {item.action}
-                      </LinkButton>
-                    )}
+                    <span className="inline-flex gap-2">
+                      {item.seen && <MarkSeen target={item.seen} />}
+                      {item.link && (
+                        <LinkButton href={item.link} size="sm">
+                          {item.action}
+                        </LinkButton>
+                      )}
+                    </span>
                   </Td>
                 </tr>
               ))}
