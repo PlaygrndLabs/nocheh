@@ -186,6 +186,13 @@ def failed(code,cause):
     print(json.dumps({'event':'memory_review_failed','exit_code':code if type(code) is int else None,'cause':cause}),file=sys.stderr,flush=True)
 
 
+def unfinished(state,reason,cause):
+    """One line in the agent's log for a review that ended without finishing, such as one a safety change stopped: its
+    state, reason and cause as codes, never content (ADR-0387)."""
+    code=lambda value:value if isinstance(value,str) and re.fullmatch(r'[a-z0-9_:]{1,80}',value) else None
+    print(json.dumps({'event':'memory_review_unfinished','state':code(state),'reason':code(reason),'cause':code(cause)}),file=sys.stderr,flush=True)
+
+
 def _review(profile,policy,model,credentials,body):
     served=policy.current()
     env={key:os.environ[key] for key in ('PATH','HOME','LANG','LC_ALL','PYTHONPATH','LD_LIBRARY_PATH','ARCHIVE_URL','GUARD_URL','NOCHEH_REPLY_ROUTE_URL','NOCHEH_GUARD_ROUTE_URL','NOCHEH_INSTALLATION_FIXTURE') if key in os.environ}
@@ -228,8 +235,9 @@ def _review(profile,policy,model,credentials,body):
             raise RuntimeError('review_worker_failed')
         value=json.loads(result.stdout)
         if isinstance(value,dict):
-            record('memory_review',value.pop('usage',None),model,value.get('state')!='done',reason=value.pop('failure_reason',None),
-                   cause=value.pop('failure_cause',None))
+            reason,cause=value.pop('failure_reason',None),value.pop('failure_cause',None)
+            record('memory_review',value.pop('usage',None),model,value.get('state')!='done',reason=reason,cause=cause)
+            if value.get('state')!='done':unfinished(value.get('state'),reason,cause)
             # The memory operations the review asked for, so a note it rewrote keeps that note's sources.
             found=value.pop('memory_ops',None);ops=found if isinstance(found,list) else None
         return value

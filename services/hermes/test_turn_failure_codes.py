@@ -138,8 +138,7 @@ class TurnFailureCodeTests(unittest.TestCase):
                 result, calls, checks = self.turn([('drop',)], [('pass',), changed])
                 self.assertEqual(result['state'], 'failed')
                 self.assertEqual((calls, checks[:2]), ([('drop',)], [('pass',), changed]), 'nothing of the old epoch reached the provider again')
-                self.assertEqual(result['failure_reason'], 'context_changed')
-                self.assertNotIn('failure_cause', result)
+                self.assertEqual((result['failure_reason'], result.get('failure_cause')), ('context_changed', code), 'which change it was is kept')
 
     def test_a_refused_secret_check_names_nochehs_own_error(self):
         result, calls, checks = self.turn([('ok',)], [('json', 409, {'error': 'detector_contract_rejected'})])

@@ -198,16 +198,22 @@ test('a running job run carries across reaction and learning epochs, any other c
     const waited=await approved('Pending check'),pending=await claim(waited);
     const question=(await message(group,'A made-up question in the group')).id;
     const reply=await s.prepared.audience.turn(token,{scope:group,space:group,purpose:'assistant'},question,Date.now()+600000,{kind:'turn',subject:question,attempt:1,person:'owner'});
+    // A notes review's key, in the owner's private chat, for the same message (ADR-0387).
+    const review={claimed:{archive_credential:await s.prepared.audience.turn(token,{scope:null,space:'123',purpose:'memory-review'},question,Date.now()+600000,
+      {kind:'review',subject:digest(key+':review'),attempt:'1-fixture',person:'owner'})}};
     const publication=await learn(false);
     await assert.rejects(afterPending(false,()=>s.guards.state()),{code:'guard_transition_pending'});
     await assert.rejects(beat(pending),{code:'guard_transition_pending'});
     await s.jobs.runs.run(pending.event,await authority());
     assert.deepEqual([(await latest(waited)).run_state,(await latest(waited)).run_cancel],['running',false]);
     const released=new Promise<void>((resolve,reject)=>setTimeout(()=>s.learned.finish(publication.operation_id).then(resolve,reject),500));
-    const [allowed,requested,state,checked,refused]=await Promise.all([s.jobs.runs.deliveryAllowed(pending.principal),model(pending),afterPending(true,()=>s.guards.state()),
-      delivery(pending.claimed.archive_credential),delivery(reply)]);
+    const [allowed,requested,state,checked,refused,reviewed]=await Promise.all([s.jobs.runs.deliveryAllowed(pending.principal),model(pending),afterPending(true,()=>s.guards.state()),
+      delivery(pending.claimed.archive_credential),delivery(reply),model(review)]);
     await released;
     assert.deepEqual([allowed,requested,state.epoch],[true,[200,{ok:true}],await epoch()]);
+    // A notes review's request waits it out too instead of being refused at once; this publication moved the epoch, which
+    // still stops it (a running review holds such a publication back: ADR-0387), while one that moves none lets it through.
+    assert.deepEqual(reviewed,[409,{error:'audience_context_changed'}],'a notes review\'s model request waits out a pending publication');
     assert.deepEqual(checked,[200,{valid:true}],'its delivery check through the app server waits too');
     assert.deepEqual(refused,[409,{error:'guard_transition_pending'}],'a reply\'s is refused at once');
     await finish(pending,'done',{text:'Report: made-up task 13 is done.',...counts(1000)});

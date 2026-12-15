@@ -181,6 +181,22 @@ class ReviewHandoffTests(unittest.TestCase):
         self.assertEqual([(c.kwargs['reason'],c.kwargs.get('cause')) for c in record.call_args_list],
                          [('provider_error','overloaded:529'),('timed_out',None)])
 
+    def test_a_review_a_safety_change_stopped_logs_which_change_by_code(self):
+        # A review the broker refused after it began, such as for a newer safety epoch, says in the agent's log which
+        # change stopped it, by code only (ADR-0387); a finished review logs nothing.
+        import io,json
+        from .review_worker import _review
+        credentials=SimpleNamespace(runtime=lambda:{'api_mode':'chat_completions'})
+        stopped=SimpleNamespace(returncode=0,stdout=json.dumps({'state':'failed','failure_reason':'context_changed',
+                                                                'failure_cause':'audience_context_changed','usage':{'calls':2}}).encode())
+        with patch('services.hermes.security_transport.isolated_enabled',return_value=False),patch('services.hermes.usage.record'), \
+                patch('services.hermes.review_worker.subprocess.run',return_value=stopped) as run,patch('sys.stderr',new_callable=io.StringIO) as log:
+            self.assertEqual(_review(self.profile,self.policy,'model',credentials,self.body),{'state':'failed'})
+            run.return_value=SimpleNamespace(returncode=0,stdout=json.dumps({'state':'done','failure_reason':'Private words'}).encode())
+            self.assertEqual(_review(self.profile,self.policy,'model',credentials,self.body),{'state':'done'})
+        self.assertEqual(log.getvalue().splitlines(),
+                         ['{"event": "memory_review_unfinished", "state": "failed", "reason": "context_changed", "cause": "audience_context_changed"}'])
+
     def test_a_failed_review_process_records_and_logs_its_bridge_cause(self):
         # The bridge exits 1 with the launcher's cause as its last stderr line: the review counts it, and the agent's log
         # says it, by code only; nothing else the child wrote is kept.

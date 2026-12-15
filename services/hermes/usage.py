@@ -188,7 +188,8 @@ def loop_failure(exit_reason):
             code, whole = broker.groups()
             if code in CONTEXT_CHANGES:
                 # Hermes cuts the exit reason to 80 characters, so from call #10 the code may lose its closing quote.
-                return 'context_changed', None
+                # Which change it was is kept as the cause, for the log of a review that stopped (ADR-0387).
+                return 'context_changed', code
             if not (code == PROVIDER_FAILED if whole else PROVIDER_FAILED.startswith(code)):
                 # A whole code is the broker's own refusal; one cut short says only which stop it was.
                 return 'nocheh_error', code if whole else stop
@@ -213,8 +214,9 @@ def _refused(result, error, refusals):
     any such refusal ends it. Any other refusal is known only by the lost connection the client reports for it."""
     if not refusals or (result.get('completed') is True and not result.get('failed')):
         return None
-    if any(code in CONTEXT_CHANGES for code in refusals):
-        return 'context_changed', None
+    changed = [code for code in refusals if code in CONTEXT_CHANGES]
+    if changed:
+        return 'context_changed', changed[-1]
     found = LOOP_STOP.match(str(result.get('turn_exit_reason') or ''))
     detail = (found.group(2) or '') if found else ''
     if error.strip() == LOST_CONNECTION or detail.startswith('Error during API call #') and LOOP_CONNECTION.match(detail):
@@ -225,7 +227,7 @@ def _refused(result, error, refusals):
 def nocheh_failure(code):
     """Why a turn failed that ended on Nocheh's own error before any model run, from its error code."""
     if code in CONTEXT_CHANGES:
-        return 'context_changed', None
+        return 'context_changed', code
     return 'nocheh_error', code if isinstance(code, str) and CODE.fullmatch(code) else None
 
 
@@ -249,7 +251,7 @@ def failure(results, refusals=()):
         if broker and result.get('failed'):
             # Hermes named the broker's status, not the provider's, so only the provider's own status says what happened.
             if broker.group(1) != 'provider_request_failed':
-                return ('context_changed', None) if broker.group(1) in CONTEXT_CHANGES else ('nocheh_error', broker.group(1))
+                return ('context_changed', broker.group(1)) if broker.group(1) in CONTEXT_CHANGES else ('nocheh_error', broker.group(1))
             status = int(broker.group(2)) if broker.group(2) else None
             return (_status_reason(status), cause(None, status)) if status else ('provider_error', None)
         code = str(result.get('failure_reason') or '')

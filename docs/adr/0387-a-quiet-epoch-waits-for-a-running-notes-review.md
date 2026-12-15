@@ -17,6 +17,10 @@ messages on a running install started and never finished, and ended uncertain. A
   not done. Hermes cannot tell whether it finished, so Nocheh asks again eight times and leaves it uncertain. The rest of
   that review's notes are never written.
 - A reply already holds a quiet epoch until it finishes. A notes review, which also writes the owner's notes, did not.
+- A learning publication is also pending for a moment while it is published, without moving the epoch. A background
+  job's run waits that moment out (ADR-0208); anyone else, a notes review included, is refused at once
+  (`guard_transition_pending`), with the same uncertain result. A review stopped this way was counted only as "stopped",
+  so which change stopped it was not recorded anywhere.
 
 ## Decision
 
@@ -30,6 +34,10 @@ A quiet epoch waits for a running notes review:
   updated in the last five minutes (`notesReviewRunning`). A review runs for a few minutes at most and is observed at
   least every minute, so a lost row never holds a change for good.
 - A learning batch that only adds new Facts moves no epoch and does not wait.
+- A notes review's checks in the security broker wait out a pending publication, up to 4 s, as a background job's run's
+  do. It never carries across a new epoch.
+- A review that ends unfinished writes one line to the agent's log, `memory_review_unfinished`, with its state, reason
+  and cause as codes only. A run stopped by a safety change keeps the code of that change as its cause.
 
 ## Consequences
 

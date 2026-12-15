@@ -159,8 +159,10 @@ export function brokerServer(options:BrokerOptions) {
   // Hermes takes the agent login, never the master key (ADR-0295); without one nothing is sent.
   const hermesLogin=()=>{if(!options.agentKey)throw new HttpError(503,'agent_key_unconfigured');return 'Bearer '+options.agentKey;};
   // A job's run goes on across reaction and learning epochs; each of its checks waits out a publication still pending (ADR-0208).
+  // So do a notes review's, which a publication of its own epoch would otherwise stop after it wrote a note (ADR-0387).
+  const waits=(principal:Reader)=>jobRun(principal)||principal.purpose==='memory-review';
   const paused=spendingPause(options.pool);
-  const assertCurrent=(principal:Reader)=>afterPending(jobRun(principal),async()=>options.storage?options.storage.assertAudience(principal):assertAudience(options.pool,principal));
+  const assertCurrent=(principal:Reader)=>afterPending(waits(principal),async()=>options.storage?options.storage.assertAudience(principal):assertAudience(options.pool,principal));
   return createServer((req,res)=>{void handle(req,res).catch(error=>{
     if(res.headersSent){res.destroy();return;}
     json(res,error instanceof HttpError?error.status:503,{error:error instanceof HttpError?error.code:'security_service_unavailable',
@@ -192,7 +194,7 @@ export function brokerServer(options:BrokerOptions) {
     // else is done for it, and again with every audience check below.
     if(!parsed.admin)await options.storage?.assertKey?.(parsed);
     if(bound!==null&&!options.storage?.bindReads)throw new HttpError(409,bound==='answer'?'private_answer_closed':'member_chat_closed');
-    const principal=bound!==null?await options.storage!.bindReads!(parsed):parsed,job=jobRun(principal);
+    const principal=bound!==null?await options.storage!.bindReads!(parsed):parsed,job=waits(principal);
     // Each key reaches only its kind's routes; a bound reader keeps its read-only codes (ADR-0249, ADR-0305).
     assertKeyRoute(principal,req.method,path);
     await afterPending(job,async()=>options.assertReady?.());
