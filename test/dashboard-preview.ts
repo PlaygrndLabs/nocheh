@@ -1199,9 +1199,9 @@ const server=createServer((req,res)=>{void(async()=>{
   if(jobStop){const job=backgroundJobs.find(row=>row.id===jobStop[1]);if(!job)throw new HttpError(404,'job_not_found');
    if(job.machine&&['running','reporting'].includes(job.state))job.machine_cleanup='pending';job.state='stopping';return json(res,200,{id:job.id,state:'stopping'});}
   if(route==='/tasks/archive-finished')return json(res,200,await tasks.archiveFinished(taskOwner,body));
-  const taskChange=route.match(/^\/tasks\/([a-f0-9]{64})(?:\/(comments|delete))?$/);
+  const taskChange=route.match(/^\/tasks\/([a-f0-9]{64})(?:\/(comments|delete|revert))?$/);
   if(taskChange)return json(res,200,await (taskChange[2]==='comments'?tasks.comment(taskOwner,taskChange[1]!,body):taskChange[2]==='delete'?tasks.remove(taskOwner,taskChange[1]!)
-    :tasks.update(taskOwner,taskChange[1]!,body)));
+    :taskChange[2]==='revert'?tasks.revert(taskOwner,taskChange[1]!,body):tasks.update(taskOwner,taskChange[1]!,body)));
   if(route==='/projects'){if(Object.keys(body).some(key=>!['id','name','description','state','share_chats','own_groups','expected_revision','operation_id'].includes(key)))throw new HttpError(400,'unknown_policy_field');
    const prior=body.id?memoryProjects.find(p=>p.id===body.id):null;if((prior?.revision??0)!==body.expected_revision)throw new HttpError(409,'project_revision_conflict');
    if(!String(body.name??'').trim()||!['active','archived'].includes(body.state))throw new HttpError(400,'invalid_project');

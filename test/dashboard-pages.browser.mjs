@@ -948,10 +948,29 @@ test('a task is added, edited, finished and reopened from the Tasks page', async
   await dialog.getByLabel('New comment').fill('Office opens at nine');
   await dialog.getByRole('button', {name: 'Comment'}).click();
   await dialog.getByRole('list', {name: 'Comments'}).getByText('Office opens at nine').waitFor();
-  await dialog
-    .getByRole('list', {name: 'History'})
-    .getByText(/Priority/)
-    .waitFor();
+  const history = dialog.getByRole('list', {name: 'History'});
+  await history.getByText(/Priority/).waitFor();
+  // A change is undone from the history, and so is the undo; both wait while the form has unsaved edits (ADR-0390).
+  const changed = history.getByRole('listitem').filter({hasText: /Priority/}).first();
+  await dialog.locator('#task-panel-title').fill(title + ' soon');
+  await dialog.getByText('Save or discard your edits to undo a change or restore a version.').waitFor();
+  assert.equal(await changed.getByRole('button', {name: /^Undo/}).isDisabled(), true);
+  await dialog.getByRole('button', {name: 'Discard'}).click();
+  await changed.getByRole('button', {name: /^Undo/}).click();
+  await page.getByRole('status').filter({hasText: 'Change undone.'}).waitFor();
+  await history.getByText(/Undid a change/).waitFor();
+  await page.waitForFunction(() => document.querySelector('#task-panel-due')?.value === '2030-01-04');
+  // Restoring a version asks first, then puts every later change back in one step.
+  await history
+    .getByRole('listitem')
+    .filter({hasText: /→ High/})
+    .getByRole('button', {name: /^Restore the version/})
+    .click();
+  const restore = page.getByRole('dialog', {name: 'Restore this version?'});
+  await restore.getByRole('button', {name: 'Restore', exact: true}).click();
+  await page.getByRole('status').filter({hasText: 'Version restored.'}).waitFor();
+  await history.getByText(/Restored an earlier version/).waitFor();
+  await page.waitForFunction(() => document.querySelector('#task-panel-due')?.value === '');
   await dialog.getByRole('button', {name: 'Close'}).click();
   await dialog.waitFor({state: 'detached'});
   await row.getByText('Bring two photos').waitFor();
@@ -4351,8 +4370,22 @@ test('the members’ app adds a task for a group or the whole project, comments,
   await drawer.getByRole('button', {name: 'Finish'}).waitFor();
   await drawer.getByRole('button', {name: 'Move to trash'}).click();
   await drawer.getByText('In the trash').waitFor();
-  await drawer.getByRole('button', {name: 'Restore'}).click();
+  await drawer.getByRole('button', {name: 'Restore', exact: true}).click();
   await drawer.getByRole('button', {name: 'Move to trash'}).waitFor();
+  // The newest change is undone from the history, the undo itself too, and an earlier version is restored (ADR-0390).
+  const history = drawer.getByRole('list', {name: 'History'});
+  await history.getByRole('button', {name: 'Undo'}).click();
+  await drawer.getByText('In the trash').waitFor();
+  await history.getByText('Undid a change').waitFor();
+  await history.getByRole('button', {name: 'Undo'}).click();
+  await drawer.getByRole('button', {name: 'Move to trash'}).waitFor();
+  await history.getByRole('button', {name: 'Restore this version'}).first().click();
+  await history.getByText('Restored an earlier version').waitFor();
+  const reverts = answers.filter(({path, request}) => /\/tasks\/[0-9a-f]+\/revert$/.test(path) && request);
+  assert.deepEqual(
+    reverts.map(({request}) => [JSON.parse(request).mode, Object.keys(JSON.parse(request)).sort().join()]),
+    ['undo', 'undo', 'restore'].map(mode => [mode, 'activity,expected_version,mode,operation_id']),
+  );
   // The reminder went with the phone's own offset, never as a bare wall-clock time.
   const reminder = answers.find(({request}) => request?.includes('"reminders"'));
   assert.match(JSON.parse(reminder.request).patch.reminders[0], /^2030-01-04T09:00:00(?:[+-]\d{2}:\d{2})$/);

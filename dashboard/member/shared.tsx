@@ -102,6 +102,9 @@ export function problem(error: unknown): {word: WordKey; reload: boolean} | null
   if (error.code === memberAppErrors.busy) return {word: 'busy', reload: false};
   if (error.code === memberAppErrors.fieldNotAllowed) return {word: 'not_allowed', reload: false};
   if (error.code === memberAppErrors.conflict) return {word: 'conflict', reload: false};
+  // An undo or restore the history can no longer give; the task itself is still there.
+  if (['task_changed_since', 'task_version_unavailable', 'task_change_not_found'].includes(error.code))
+    return {word: 'cannot_put_back', reload: false};
   if (error.status === 404) return {word: 'not_found', reload: false};
   return {word: 'failed', reload: false};
 }

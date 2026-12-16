@@ -19,6 +19,7 @@ import {
   type MemberTaskCreateRequest,
   type MemberTaskPage,
   type MemberTaskQuery,
+  type MemberTaskRevertRequest,
   type MemberTaskUpdateRequest,
 } from '../../src/member-app-wire';
 
@@ -100,6 +101,8 @@ export const memberApi = {
   update: (id: string, request: MemberTaskUpdateRequest) => call<MemberDetail>('POST', '/tasks/' + id, request),
   comment: (id: string, request: MemberTaskCommentRequest) =>
     call<MemberDetail>('POST', '/tasks/' + id + '/comments', request),
+  revert: (id: string, request: MemberTaskRevertRequest) =>
+    call<MemberDetail>('POST', '/tasks/' + id + '/revert', request),
   reminders: () => call<MemberReminder[]>('GET', '/reminders'),
   schedules: () => call<MemberSchedules>('GET', '/schedules'),
   schedule: (id: string, request: MemberScheduleRequest) =>

@@ -182,7 +182,7 @@ Nocheh is a personal AI brain. It owns the original archive, the rules, the secr
 
 ### Tasks and projects
 
-- The owner's tasks live in the control store as personal or project lists, with links, tags and Notion-like fields ([0160](0160-owner-task-list.md), [0164](0164-task-lists-links-and-tags.md), [0167](0167-tasks-like-a-notion-table.md)).
+- The owner's tasks live in the control store as personal or project lists, with links, tags and Notion-like fields ([0160](0160-owner-task-list.md), [0164](0164-task-lists-links-and-tags.md), [0167](0167-tasks-like-a-notion-table.md)). A task's history keeps what each change replaced, so one change can be undone and an earlier version restored, in the dashboard and the members' app ([0390](0390-a-task-change-can-be-undone.md)).
 - The agent proposes knowledge changes; delegated project creation applies later, with receipts and inbox review, and every move of a group into or out of a project waits for the owner ([0091](0091-bounded-agent-knowledge-organization.md), [0247](0247-projects-replace-the-share-box.md)).
 - A project has its own role and skills; a chat's role wins, and skills stack ([0196](0196-projects-have-their-own-role-and-skills.md)).
 - A project shares no knowledge between its groups while its "Share group chats" is off ([0267](0267-share-group-chats.md)), though its tasks are one list for all of them (below): a group answer uses only that group, a topic always follows its group's project, a private chat never joins one, and putting a group in a project, or turning Nocheh on in one, names the project's other groups first ([0247](0247-projects-replace-the-share-box.md), [0242](0242-private-chats-stay-out-of-group-sharing.md)).

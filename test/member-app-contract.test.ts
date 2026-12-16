@@ -75,7 +75,7 @@ test('the fixture launch key is honoured only in the installation fixture with t
 
 test('the members\' app answers only its own routes, and lists take only its own filters',()=>{
   const id='a'.repeat(64);
-  assert.equal(MEMBER_APP_ROUTES.length,11);
+  assert.equal(MEMBER_APP_ROUTES.length,12);
   // The member's own time zone for new schedules (members' time zones).
   assert.deepEqual(memberAppRoute('POST','/time-zone'),{name:'time_zone'});assert.equal(memberAppRoute('GET','/time-zone'),null);
   // A member's own schedules (members' schedules): the list, and one schedule by its id.
@@ -84,9 +84,9 @@ test('the members\' app answers only its own routes, and lists take only its own
   for(const path of ['/schedules/','/schedules/a b','/schedules/'+'a'.repeat(129),'/schedules/x/run'])assert.equal(memberAppRoute('POST',path),null,path);
   assert.equal(memberAppRoute('GET','/schedules/a1b2c3d4e5f6'),null);
   for(const [method,path,name,task] of [['GET','/me','me'],['GET','/tasks','tasks'],['GET','/tasks/'+id,'task',id],['POST','/tasks','create'],['POST','/tasks/'+id,'update',id],
-    ['POST','/tasks/'+id+'/comments','comment',id],['GET','/reminders','reminders'],['POST','/sign-out','sign_out']] as const)
+    ['POST','/tasks/'+id+'/comments','comment',id],['POST','/tasks/'+id+'/revert','revert',id],['GET','/reminders','reminders'],['POST','/sign-out','sign_out']] as const)
     assert.deepEqual(memberAppRoute(method,path),task?{name,task}:{name},method+' '+path);
-  for(const [method,path] of [['POST','/prefs'],['POST','/me'],['GET','/sign-out'],['GET','/tasks/settings'],['POST','/tasks/'+id+'/delete'],['GET','/tasks/'+id+'/audience'],['POST','/tasks/archive-finished'],
+  for(const [method,path] of [['POST','/prefs'],['POST','/me'],['GET','/sign-out'],['GET','/tasks/settings'],['POST','/tasks/'+id+'/delete'],['GET','/tasks/'+id+'/audience'],['GET','/tasks/'+id+'/revert'],['POST','/tasks/archive-finished'],
     ['GET','/status'],['GET','/decisions'],['GET','/me/'],['GET','me'],['GET','/tasks/'+id.toUpperCase()],['DELETE','/tasks/'+id],['GET','/../me']] as const)
     assert.equal(memberAppRoute(method,path),null,method+' '+path);
   const project='b'.repeat(64);

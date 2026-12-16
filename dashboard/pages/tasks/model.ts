@@ -73,7 +73,16 @@ export type Detail = Omit<Task, 'subtasks' | 'comments'> & {
   duplicate_of: LinkedTask[];
   duplicates: LinkedTask[];
   comments: {id: string; body: string; author: Actor; origin: string; created_at: string}[];
-  activity: {id: string; at: string; actor: Actor; origin: string; changes: Record<string, any>}[];
+  /** `undo`: this change can be put back on its own; `restore`: the task can go back to how it was right after it. */
+  activity: {
+    id: string;
+    at: string;
+    actor: Actor;
+    origin: string;
+    changes: Record<string, any>;
+    undo?: boolean;
+    restore?: boolean;
+  }[];
   /** How many tasks sit under it at every level, archived and in the trash too; a move takes them all. */
   descendants?: number;
 };

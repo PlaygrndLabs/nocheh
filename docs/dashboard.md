@@ -39,7 +39,7 @@ flowchart LR
 | --- | --- |
 | Home | What needs you, a **Get started** checklist until setup is done, today's replies and cost. |
 | Inbox | **Waiting**: approvals, memory-access requests and organization changes. **Allowed actions**: standing permissions you can revoke. **History**: earlier decisions, why each action ran and how it ended. |
-| Tasks | Your personal list and one list per project: Open, Today, Upcoming, Board, Done, Dropped, Archive and Trash. Every chat of a project sees the project's whole list ([ADR-0276](adr/0276-a-projects-tasks-are-one-list.md)). |
+| Tasks | Your personal list and one list per project: Open, Today, Upcoming, Board, Done, Dropped, Archive and Trash. Every chat of a project sees the project's whole list ([ADR-0276](adr/0276-a-projects-tasks-are-one-list.md)). A task's **History** says who made each change, with **Undo** for one change and **Restore this version** to go back to how the task was then ([ADR-0390](adr/0390-a-task-change-can-be-undone.md)). |
 | Schedules | Every chat's schedules in one table, with Pause, Resume, Run now, Delete and each schedule's runs ([Schedules](#schedules)). |
 | Chats | One page per chat or topic: who can talk there, what it remembers, which tools it may use, its role, skills and project, and the switch that turns Nocheh on or off in a group. Also your sharing rules between groups. |
 | Members | Everyone besides you who may talk to Nocheh, with their switches and the daily message cap ([Telegram › Members](telegram.md#members)). |

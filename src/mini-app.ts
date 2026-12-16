@@ -24,7 +24,7 @@ const routes:[string,RegExp][]=[
   // A person or project card offers the other cards waiting, to fold one into another.
   ['GET',/^\/entities\/suggestions$/],
   ['GET',/^\/tasks\/(?:settings|[a-f0-9]{64}(?:\/audience)?)$/],
-  ['POST',/^\/tasks(?:\/archive-finished|\/[a-f0-9]{64}(?:\/(?:comments|delete))?)?$/],
+  ['POST',/^\/tasks(?:\/archive-finished|\/[a-f0-9]{64}(?:\/(?:comments|delete|revert))?)?$/],
   ['POST',/^\/tools\/(?:decide|telegram-decision|resolve|telegram-resolve|grant)$/],
   ['POST',/^\/(?:memory-access\/requests|entities)\/[a-f0-9]{64}\/decide$/],
   ['POST',/^\/entities\/[a-f0-9]{64}\/(?:fold|split)$/],

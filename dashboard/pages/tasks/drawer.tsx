@@ -403,6 +403,7 @@ export function TaskDrawer({
           onOpen={onOpen}
           error={command.error}
           readOnly={trashed}
+          editing={dirty}
         />
       )}
     </Drawer>
@@ -434,6 +435,7 @@ function TaskForm({
   onOpen,
   error,
   readOnly,
+  editing,
 }: {
   task: Detail;
   draft: Draft;
@@ -447,6 +449,7 @@ function TaskForm({
   onOpen: (id: string) => void;
   error: string;
   readOnly: boolean;
+  editing: boolean;
 }) {
   const [writing, setWriting] = useState<'write' | 'preview'>(task.notes ? 'preview' : 'write');
   const zone = settings?.time_zone;
@@ -625,7 +628,7 @@ function TaskForm({
       <AttachmentsField attachments={draft.attachments} onAttachments={value => set('attachments', value)} />
       {!readOnly && <Subtasks task={task} settings={settings} onOpen={onOpen} />}
       <Comments task={task} readOnly={readOnly} />
-      <History task={task} settings={settings} />
+      <History task={task} settings={settings} editing={editing} />
       {!!Object.keys(task.external).length && (
         <p className="text-xs text-muted">
           Linked outside Nocheh:{' '}
@@ -1315,6 +1318,8 @@ function describe(changes: Record<string, any>, settings: TaskSettings | undefin
   const lines: string[] = [];
   for (const [key, change] of Object.entries(changes)) {
     if (key === 'created') lines.push('Added the task');
+    else if (key === 'undone')
+      lines.unshift(change?.mode === 'restore' ? 'Restored an earlier version' : 'Undid a change');
     else if (key === 'repeated_from') lines.push('Made as the next one of a repeating task');
     else if (key === 'reminded') lines.push('Sent a reminder');
     else if (key === 'reminder_failed') lines.push('A reminder could not be sent; see System › Health');
@@ -1340,15 +1345,72 @@ function describe(changes: Record<string, any>, settings: TaskSettings | undefin
   return lines;
 }
 
-function History({task, settings}: {task: Detail; settings: TaskSettings | undefined}) {
+/**
+ * A task's history, newest first. Each change that kept what it replaced can be undone on its own, and the task can be
+ * restored to how it was right after any entry (ADR-0390). Both wait while the form has unsaved edits, so a put-back
+ * never mixes with them.
+ */
+function History({task, settings, editing}: {task: Detail; settings: TaskSettings | undefined; editing: boolean}) {
+  const command = useCommand();
+  const feedback = useFeedback();
+  const revert = async (entry: Detail['activity'][number], mode: 'undo' | 'restore') => {
+    if (
+      mode === 'restore' &&
+      !(await feedback.confirm({
+        title: 'Restore this version?',
+        body: `The task goes back to how it was on ${when(entry.at)}. Every change made after that is put back. You can undo this from the history.`,
+        confirm: 'Restore',
+      }))
+    )
+      return;
+    const saved = await command.run('/tasks/' + task.id + '/revert', {
+      expected_revision: task.revision,
+      activity: entry.id,
+      mode,
+    });
+    if (saved) feedback.toast(mode === 'undo' ? 'Change undone.' : 'Version restored.');
+  };
+  const link = 'rounded text-accent-text hover:underline disabled:text-muted disabled:no-underline';
   return (
     <Section title="History">
+      {editing && task.activity.some(entry => entry.undo || entry.restore) && (
+        <p className="text-xs text-muted">Save or discard your edits to undo a change or restore a version.</p>
+      )}
+      {command.error && <p className="text-xs text-bad">{command.error}</p>}
       <ul className="space-y-2" aria-label="History">
         {task.activity.map(entry => (
           <li key={entry.id} className="text-xs">
-            <span className="text-muted">
-              {when(entry.at)} · {actorName(entry.actor)}
-              {originPlace(entry.origin) && ' ' + originPlace(entry.origin)}
+            <span className="flex flex-wrap items-baseline gap-x-3 text-muted">
+              <span>
+                {when(entry.at)} · {actorName(entry.actor)}
+                {originPlace(entry.origin) && ' ' + originPlace(entry.origin)}
+              </span>
+              {(entry.undo || entry.restore) && (
+                <span className="ml-auto flex gap-3">
+                  {entry.undo && (
+                    <button
+                      type="button"
+                      className={link}
+                      disabled={editing || command.busy}
+                      aria-label={`Undo the change of ${when(entry.at)}`}
+                      onClick={() => revert(entry, 'undo')}
+                    >
+                      Undo
+                    </button>
+                  )}
+                  {entry.restore && (
+                    <button
+                      type="button"
+                      className={link}
+                      disabled={editing || command.busy}
+                      aria-label={`Restore the version of ${when(entry.at)}`}
+                      onClick={() => revert(entry, 'restore')}
+                    >
+                      Restore this version
+                    </button>
+                  )}
+                </span>
+              )}
             </span>
             <span className="block text-fg">{describe(entry.changes, settings).join('; ')}</span>
           </li>

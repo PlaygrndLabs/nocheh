@@ -26,7 +26,7 @@ const TASK='[a-f0-9]{64}';
 /** A schedule's id in the agent's schedule store. */
 const SCHEDULE='[a-zA-Z0-9_-]{1,128}';
 /** Each route's name, as memberAppRoute answers it. */
-export type MemberAppRouteName='me'|'tasks'|'task'|'create'|'update'|'comment'|'reminders'|'schedules'|'schedule'|'time_zone'|'sign_out';
+export type MemberAppRouteName='me'|'tasks'|'task'|'create'|'update'|'comment'|'revert'|'reminders'|'schedules'|'schedule'|'time_zone'|'sign_out';
 /**
  * Every route of the members' app, as [method, path after the prefix, name]. Nothing else is forwarded by the edge or
  * answered by the member listener (404). Only `GET /tasks` takes a query.
@@ -37,6 +37,7 @@ export type MemberAppRouteName='me'|'tasks'|'task'|'create'|'update'|'comment'|'
  * - POST /tasks/:id MemberTaskUpdateRequest: MemberDetail (finish is {state:'done'}, trash {trashed:true}, the member's
  *   own reminders {reminders:[...ISO times with an offset]})
  * - POST /tasks/:id/comments MemberTaskCommentRequest: MemberDetail
+ * - POST /tasks/:id/revert MemberTaskRevertRequest: MemberDetail (undo one history entry, or restore the task to it)
  * - GET /reminders: MemberReminder[]
  * - GET /schedules: MemberSchedules (members' schedules: only with Personal assistant on)
  * - POST /schedules/:id MemberScheduleRequest: MemberScheduleResult
@@ -50,6 +51,7 @@ export const MEMBER_APP_ROUTES:readonly (readonly ['GET'|'POST',RegExp,MemberApp
   ['POST',/^\/tasks$/,'create'],
   ['POST',new RegExp(`^/tasks/(${TASK})$`),'update'],
   ['POST',new RegExp(`^/tasks/(${TASK})/comments$`),'comment'],
+  ['POST',new RegExp(`^/tasks/(${TASK})/revert$`),'revert'],
   ['GET',/^\/reminders$/,'reminders'],
   ['GET',/^\/schedules$/,'schedules'],
   ['POST',new RegExp(`^/schedules/(${SCHEDULE})$`),'schedule'],
@@ -58,7 +60,7 @@ export const MEMBER_APP_ROUTES:readonly (readonly ['GET'|'POST',RegExp,MemberApp
 ] as const);
 /** The routes that write tasks: each needs write access and counts against the write limit (sign-out, which every member
  * has, does neither). */
-export const MEMBER_APP_TASK_WRITES:readonly MemberAppRouteName[]=['create','update','comment'];
+export const MEMBER_APP_TASK_WRITES:readonly MemberAppRouteName[]=['create','update','comment','revert'];
 export interface MemberAppRouteMatch {name:MemberAppRouteName;task?:string;schedule?:string}
 /** The route `method path` names (path after the prefix, starting with '/', without the query), or null. */
 export function memberAppRoute(method:string,path:string):MemberAppRouteMatch|null {
@@ -183,7 +185,9 @@ export interface MemberTask {
 export interface MemberTaskLink {id:string;title:string;state:'open'|'done'|'dropped'}
 export interface MemberComment {id:string;body:string;author:MemberActor;created_at:string}
 /** One history entry from when the task joined this board, a group that is not one of the project's now shown as none. */
-export interface MemberActivity {at:string;actor:MemberActor;changes:Record<string,unknown>}
+/** `id`, `undo` and `restore` come with a task read for the app: whether this member may undo the entry, or restore
+ * the task to how it was right after it (ADR-0390). */
+export interface MemberActivity {at:string;actor:MemberActor;changes:Record<string,unknown>;id?:string;undo?:boolean;restore?:boolean}
 /** A task in the drawer: the row, its notes, the links and subtasks the member sees, web links, and the comments and
  * history from when it joined the board. */
 export interface MemberDetail extends MemberTask {
@@ -237,5 +241,9 @@ export type MemberTaskPatch=Partial<Record<MemberTaskField,unknown>>;
 export interface MemberTaskCreateRequest extends Partial<Record<typeof MEMBER_TASK_CREATE_FIELDS[number],unknown>> {operation_id:string;project:string;title:string}
 /** POST /tasks/:id. */
 export interface MemberTaskUpdateRequest {operation_id:string;expected_version:string;patch:MemberTaskPatch}
+/** POST /tasks/:id/revert: `activity` is a history entry's `id`; undo puts back what that entry replaced, restore takes
+ * the task back to how it was right after it. 409 task_changed_since when a later change touched the same fields, 409
+ * task_version_unavailable when history did not keep what is needed or a member may not set it. */
+export interface MemberTaskRevertRequest {operation_id:string;expected_version:string;activity:string;mode:'undo'|'restore'}
 /** POST /tasks/:id/comments: text only; a comment is never removed from the app. */
 export interface MemberTaskCommentRequest {operation_id:string;text:string}

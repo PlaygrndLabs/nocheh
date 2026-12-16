@@ -200,6 +200,8 @@ CREATE TABLE IF NOT EXISTS owner_task_activity (
  changes jsonb NOT NULL CHECK(jsonb_typeof(changes)='object')
 );
 CREATE INDEX IF NOT EXISTS owner_task_activity_task ON owner_task_activity(task_id,id DESC);
+-- What a change replaced, as the request that puts it back (ADR-0390); null for a change that cannot be put back.
+ALTER TABLE owner_task_activity ADD COLUMN IF NOT EXISTS before jsonb CHECK(before IS NULL OR jsonb_typeof(before)='object');
 -- Step 5 (ADR-0265 D7): the members' app writes with origin 'app'. A store made before it has the three origin checks
 -- without it, under the names Postgres gave them: each check on origin that lacks 'app' is dropped and made again.
 DO $$DECLARE item record;BEGIN
@@ -539,6 +541,34 @@ const row=(value:any,view:View=null)=>{
  * where it came from, such as its earlier list, parent or title. */
 const arrived=(changes:Record<string,unknown>)=>Object.fromEntries(Object.entries(changes).map(([key,value])=>
   [key,value&&typeof value==='object'&&!Array.isArray(value)&&'to' in value?{to:(value as {to:unknown}).to}:value]));
+/** History keys that change nothing a version holds: a task's reminders are never put back, as one may have been sent. */
+const versionless=new Set(['created','repeated_from','reminded','reminder_failed','reminders','undone']);
+const requestField:Record<string,string>={status_id:'status',state:'status',group_id:'group',project_id:'scope',parent_id:'parent'};
+type Version={id:string;changes:Record<string,unknown>;before:Record<string,unknown>|null};
+/** The request fields a history entry changed. */
+const touched=(entry:Version)=>new Set(Object.keys(entry.changes??{}).filter(key=>!versionless.has(key)).map(key=>requestField[key]??key));
+/**
+ * Which history entries, newest first, can be put back (ADR-0390). `undo` puts back only what that entry replaced,
+ * while nothing after it changed the same fields. `restore` takes the task back to how it was right after that entry:
+ * every later change is put back, so each of them must have kept what it replaced. `may` is whether this reader may
+ * send what an entry kept; an entry they may not send blocks both.
+ */
+function revertible(entries:readonly Version[],may:(before:Record<string,unknown>)=>boolean=()=>true):Map<string,{undo:boolean;restore:boolean}> {
+  const flags=new Map<string,{undo:boolean;restore:boolean}>(),later=new Set<string>();let every=true,any=false;
+  for(const entry of entries){
+    const fields=touched(entry),kept=!!entry.before&&may(entry.before);
+    flags.set(entry.id,{undo:kept&&Object.keys(entry.before!).every(key=>!later.has(key)),restore:every&&any});
+    if(!fields.size)continue;
+    for(const field of fields)later.add(field);
+    any=true;every=every&&kept;
+  }
+  return flags;
+}
+/** Whether the members' app may send what a history entry replaced: only fields a member sets, web links only, and
+ * only columns the page shows. */
+const memberMayRevert=(before:Record<string,unknown>,view:NonNullable<View>)=>
+  Object.keys(before).every(key=>(MEMBER_TASK_PATCH_FIELDS as readonly string[]).includes(key))&&
+  Object.keys((before.properties??{}) as object).every(key=>view.shared.has(key));
 /** A history entry as a project's chat sees it: the change that brought the task to its list (a change of its list,
  * or `joined`, the entry made when it last joined, such as an earlier group move did) shows only where it went; a
  * group or topic that is not one of the project's now shows as none (ADR-0243, ADR-0276). */
@@ -600,7 +630,7 @@ const memberBoardWords=(settings:TaskSettings):{statuses:MemberTaskStatus[];colu
     ...(item.type==='select'||item.type==='multi_select'?{options:item.options.map(option=>({id:option.id,name:option.name}))}:{})}))});
 /** The history a member sees of a task: these changes only, a parent or the task repeated from as changed, never
  * which, assignees only as changed, and people and outside ids never. */
-const memberChanges=new Set(['created','title','notes','status_id','state','priority','start_on','start_time','due_on','due_time','repeat','tags','properties','assignees',
+const memberChanges=new Set(['created','undone','title','notes','status_id','state','priority','start_on','start_time','due_on','due_time','repeat','tags','properties','assignees',
   'parent_id','project_id','group_id','archived','trashed','blocked_by','related','duplicate_of','attachments','reminders','repeated_from','reminded','reminder_failed']);
 const memberLink=(item:any):MemberTaskLink=>({id:item.id,title:item.title,state:item.state});
 /** A task in the members' drawer (ADR-0265 D6): the row (memberTask), its notes and repeat, the links and subtasks the
@@ -613,7 +643,8 @@ function memberDetail(found:any,view:NonNullable<View>,accounts:readonly string[
     attachments:(seen.attachments??[]).filter((item:any)=>item.kind==='link').map((item:any)=>({kind:'link' as const,url:String(item.url),title:String(item.title??'')})),
     comment_list:parts.comments.map((item:any):MemberComment=>({id:item.id,body:item.body,author:memberActor(item.author),created_at:iso(item.created_at)!})),
     activity:parts.activity.map((item:any):MemberActivity=>({at:iso(item.at)!,actor:memberActor(item.actor),changes:Object.fromEntries(Object.entries(item.changes??{})
-      .filter(([key])=>memberChanges.has(key)).map(([key,change])=>[key,key==='parent_id'||key==='repeated_from'?true:change]))}))};
+      .filter(([key])=>memberChanges.has(key)).map(([key,change])=>[key,key==='parent_id'||key==='repeated_from'?true:change])),
+      ...(typeof item.undo==='boolean'?{id:String(item.id),undo:item.undo,restore:item.restore===true}:{})}))};
 }
 /** A repeat in words, as a card shows it: "every 2 weeks on Mon, Thu, from when it is done". */
 const repeatWords=(repeat:{every:number;unit:string;weekdays?:number[];from:string})=>
@@ -682,7 +713,7 @@ export class TaskRepository {
   /** One task the member sees (GET /tasks/:id); 404 task_not_found for any other, whether or not it exists. */
   async memberGet(principal:MemberAppPrincipal,id:string):Promise<MemberDetail> {
     const {view}=await this.memberSeen(principal,id);
-    return this.detail(id,view.project,this.memberAccounts(principal));
+    return this.detail(id,view.project,this.memberAccounts(principal),true);
   }
   /** Adds a task to one of the member's boards (POST /tasks, MemberTaskCreateRequest). With no group and no parent it is
    * labelled with the member's first group on that board (`home`); group null puts it on the whole project, and a group
@@ -695,7 +726,7 @@ export class TaskRepository {
     const {operation_id:_operation,project:_project,...fields}=body;
     const own=!('group' in fields)&&(fields.parent===undefined||fields.parent===null||fields.parent==='');
     const created=await this.insert(operation,{...fields,scope:view.project,...(own?{group:view.home}:{})},this.memberContext(principal,view));
-    return this.detail(created.id,view.project,this.memberAccounts(principal));
+    return this.detail(created.id,view.project,this.memberAccounts(principal),true);
   }
   /** Changes a task the member sees (POST /tasks/:id, MemberTaskUpdateRequest): `expected_version` is the version the
    * page read; another answers 409 conflict, and so does a change in between. */
@@ -705,15 +736,29 @@ export class TaskRepository {
     await this.memberFields(patch,MEMBER_TASK_PATCH_FIELDS);
     const operation=this.memberOperation(principal,body.operation_id),{view,revision}=await this.memberSeen(principal,id);
     if('reminders' in patch)await this.memberSetsReminders(principal,id,patch.reminders);
-    // The version stands for one revision: the current one, or an earlier one when the same write is sent again.
-    const version=typeof body.expected_version==='string'?body.expected_version:'';
-    let expected:number|null=null;
-    const key=await this.versionKey();
-    for(let back=0;back<=VERSIONS_BACK&&revision-back>=1;back++)if(taskVersion(key,id,revision-back)===version){expected=revision-back;break;}
-    if(expected===null)throw new HttpError(409,memberAppErrors.conflict);
+    const expected=await this.memberExpected(id,revision,body.expected_version);
     try {await this.change(operation,id,{...patch,expected_revision:expected},this.memberContext(principal,view));}
     catch(error){if(error instanceof HttpError&&error.code==='task_revision_conflict')throw new HttpError(409,memberAppErrors.conflict);throw error;}
-    return this.detail(id,view.project,this.memberAccounts(principal));
+    return this.detail(id,view.project,this.memberAccounts(principal),true);
+  }
+  /** Undoes one history entry of a task the member sees, or restores the task to how it was right after one (POST
+   * /tasks/:id/revert, MemberTaskRevertRequest, ADR-0390). Only entries the member sees, from when the task joined the
+   * board, and only when everything put back is a field a member sets: anything else answers 409 task_version_unavailable. */
+  async memberRevert(principal:MemberAppPrincipal,id:string,input:unknown):Promise<MemberDetail> {
+    this.memberWrites(principal);
+    const body=exact(input,['operation_id','expected_version','activity','mode']);
+    const operation=this.memberOperation(principal,body.operation_id),{view,revision}=await this.memberSeen(principal,id);
+    const expected=await this.memberExpected(id,revision,body.expected_version);
+    try {await this.putBack(operation,id,{activity:body.activity,mode:body.mode,expected_revision:expected},this.memberContext(principal,view),true);}
+    catch(error){if(error instanceof HttpError&&error.code==='task_revision_conflict')throw new HttpError(409,memberAppErrors.conflict);throw error;}
+    return this.detail(id,view.project,this.memberAccounts(principal),true);
+  }
+  /** The revision a member's `expected_version` stands for: the current one, or an earlier one when the same write is
+   * sent again; any other answers 409 conflict. */
+  private async memberExpected(id:string,revision:number,given:unknown):Promise<number> {
+    const version=typeof given==='string'?given:'',key=await this.versionKey();
+    for(let back=0;back<=VERSIONS_BACK&&revision-back>=1;back++)if(taskVersion(key,id,revision-back)===version)return revision-back;
+    throw new HttpError(409,memberAppErrors.conflict);
   }
   /** Adds a comment to a task the member sees (POST /tasks/:id/comments, MemberTaskCommentRequest); never removes one. */
   async memberComment(principal:MemberAppPrincipal,id:string,input:unknown):Promise<MemberDetail> {
@@ -724,7 +769,7 @@ export class TaskRepository {
     if(body.text===undefined)throw new HttpError(400,'task_comment_required');
     const operation=this.memberOperation(principal,body.operation_id),{view}=await this.memberSeen(principal,id);
     await this.discuss(operation,id,{text:body.text},this.memberContext(principal,view));
-    return this.detail(id,view.project,this.memberAccounts(principal));
+    return this.detail(id,view.project,this.memberAccounts(principal),true);
   }
   /** Every pending reminder the member set, by any of their accounts, in a group or the app, on tasks they still see
    * (on their boards' projects) and that are not in the trash (GET /reminders), soonest first: a task in the trash takes no edit, its reminders
@@ -816,7 +861,7 @@ export class TaskRepository {
       setter:{by:'person',account:principal.account,name,chat:null,group:null,via:'app',accounts:this.memberAccounts(principal)}};
   }
   async list(principal:Reader,input:ListInput={}) {admin(principal);return this.page(input);}
-  async get(principal:Reader,id:string) {admin(principal);return this.detail(id,null);}
+  async get(principal:Reader,id:string) {admin(principal);return this.detail(id,null,undefined,true);}
   async create(principal:Reader,input:unknown) {
     admin(principal);const body=exact(input,['operation_id',...editable,'position','external']);
     return this.insert(string(body.operation_id,200),body,{origin:'dashboard',actor:{kind:'owner'},source:null,within:null,chat:false,setter:OWNER_HERE});
@@ -824,6 +869,12 @@ export class TaskRepository {
   async update(principal:Reader,id:string,input:unknown) {
     admin(principal);const body=exact(input,['operation_id','expected_revision',...editable,'position','external','archived','trashed']);
     return this.change(string(body.operation_id,200),id,body,{origin:'dashboard',actor:{kind:'owner'},source:null,within:null,chat:false,setter:OWNER_HERE});
+  }
+  /** Undo one history entry, or restore the task to how it was right after one (POST /v1/tasks/:id/revert, ADR-0390). */
+  async revert(principal:Reader,id:string,input:unknown) {
+    admin(principal);const body=exact(input,['operation_id','expected_revision','activity','mode']);
+    await this.putBack(string(body.operation_id,200),id,body,{origin:'dashboard',actor:{kind:'owner'},source:null,within:null,chat:false,setter:OWNER_HERE});
+    return this.detail(id,null,undefined,true);
   }
   /** Add a comment, or remove one by its ID. */
   async comment(principal:Reader,id:string,input:unknown) {
@@ -857,7 +908,7 @@ export class TaskRepository {
     admin(principal);const body=exact(input,['operation_id','scope']),every=body.scope===undefined||body.scope==='all',project=every?null:scope(body.scope);
     const archived=(await this.control.query(`UPDATE owner_tasks SET archived_at=now(),revision=revision+1,updated_at=now()
       WHERE state<>'open' AND archived_at IS NULL AND deleted_at IS NULL AND ($1 OR project_id IS NOT DISTINCT FROM $2) RETURNING id`,[every,project])).rows;
-    for(const task of archived)await this.record(this.control,task.id,{kind:'owner'},'dashboard',{archived:{from:false,to:true}});
+    for(const task of archived)await this.record(this.control,task.id,{kind:'owner'},'dashboard',{archived:{from:false,to:true}},null,{archived:false});
     // The owner closed them from the dashboard: their own reminders on them stop (ADR-0255).
     if(archived.length)await this.control.query("DELETE FROM owner_task_writers WHERE field='closed' AND task_id=ANY($1::text[])",[archived.map(task=>task.id)]);
     return {archived:archived.length};
@@ -1333,9 +1384,11 @@ export class TaskRepository {
   }
   /** One task with its subtasks, links, comments, history and the task it sits under. With `member` (the accounts of the
    * member reading), in the members' shape (memberDetail, ADR-0265 D6). */
-  private detail(id:string,within:string,member:readonly string[]):Promise<MemberDetail>;
-  private detail(id:string,within:string|null):Promise<any>;
-  private async detail(id:string,within:string|null,member?:readonly string[]):Promise<any> {
+  private detail(id:string,within:string,member:readonly string[],versions?:boolean):Promise<MemberDetail>;
+  private detail(id:string,within:string|null,member?:undefined,versions?:boolean):Promise<any>;
+  /** `versions` adds, to each history entry, whether the dashboard or the members' app may undo it or restore the task
+   * to it (ADR-0390); what an entry replaced never leaves the store. */
+  private async detail(id:string,within:string|null,member?:readonly string[],versions=false):Promise<any> {
     if(!hex.test(id))throw new HttpError(400,'invalid_identity');
     // A project's chat binds its project as $2 to every query that reads tasks.
     const view=await this.view(this.control,within),bound=view?[view.project]:[];
@@ -1358,8 +1411,10 @@ export class TaskRepository {
     // there shows only where it went, and a group that is not one of the project's now shows as none (ADR-0243, ADR-0276).
     const since=`($2::boolean OR %s>=coalesce((SELECT project_since FROM owner_tasks WHERE id=$1),'infinity'::timestamptz))`;
     const comments=(await this.control.query(`SELECT id,body,author,origin,created_at FROM owner_task_comments WHERE task_id=$1 AND ${since.replace('%s','created_at')} ORDER BY created_at,id`,[id,!within])).rows;
-    const activity=(await this.control.query(`SELECT id::text,at,actor,origin,changes,at=(SELECT project_since FROM owner_tasks WHERE id=$1) AS joined FROM owner_task_activity WHERE task_id=$1 AND ${since.replace('%s','at')} ORDER BY id DESC LIMIT 100`,[id,!within])).rows
-      .map(({joined,...item})=>view?{...item,changes:boardChange(item.changes,view,joined===true)}:item);
+    // History is ordered by the entry's number, not by the text sent for it: as text, 9 sorts after 10.
+    const entries=(await this.control.query(`SELECT id::text,at,actor,origin,changes,before,at=(SELECT project_since FROM owner_tasks WHERE id=$1) AS joined FROM owner_task_activity a WHERE task_id=$1 AND ${since.replace('%s','at')} ORDER BY a.id DESC LIMIT 100`,[id,!within])).rows;
+    const flags=versions?revertible(entries,member&&view?before=>memberMayRevert(before,view):undefined):null;
+    const activity=entries.map(({joined,before:_before,...item})=>({...(view?{...item,changes:boardChange(item.changes,view,joined===true)}:item),...flags?.get(item.id)}));
     // The owner learns how many tasks sit under it at every level, archived and in the trash too: a move takes them all.
     if(member&&view)return memberDetail(found,view,member,await this.versionKey(),{related:visible([...related_to,...related_from]),duplicate_of:visible(task.duplicate_of),children:subtasks,comments,activity});
     const descendants=within?{}:{descendants:Number((await this.control.query(`WITH RECURSIVE down AS (SELECT id FROM owner_tasks WHERE parent_id=$1
@@ -1504,13 +1559,61 @@ export class TaskRepository {
     }catch(error){await db.query('ROLLBACK');throw error;}finally{db.release();}
   }
 
-  private async change(operation:string,id:string,body:Record<string,unknown>,context:Context) {
+  /**
+   * Puts back what history kept (ADR-0390). `mode` undo sends what one entry replaced, refused while a later entry changed
+   * the same fields (409 task_changed_since); restore sends what every later entry replaced, the oldest winning, so the
+   * task is as it was right after the entry, refused when a later change kept nothing (409 task_version_unavailable).
+   * It is an ordinary change by whoever asks: the same checks, the same history, marked `undone`, and it can be undone.
+   * A project's chat reaches only the entries it sees, and the members' app only fields a member sets.
+   */
+  private async putBack(operation:string,id:string,body:Record<string,unknown>,context:Context,member=false) {
+    if(!hex.test(id))throw new HttpError(400,'invalid_identity');
+    const mode=body.mode,entry=typeof body.activity==='string'&&/^[1-9]\d{0,17}$/.test(body.activity)?body.activity:null;
+    if(mode!=='undo'&&mode!=='restore')throw new HttpError(400,'invalid_task_revert');
+    if(!entry)throw new HttpError(400,'invalid_task_revert');
+    const view=await this.view(this.control,context.within);
+    const task=(await this.control.query('SELECT project_id,group_id FROM owner_tasks WHERE id=$1',[id])).rows[0];
+    if(!task||!sees(this.reader(context),task))throw new HttpError(404,'task_not_found');
+    // The same request again answers as it did: by then its own entry is the later change to the same fields.
+    const hash=digest(canonical({id,expected_revision:body.expected_revision,revert:{mode,entry}}));
+    const prior=(await this.control.query('SELECT request_hash FROM owner_task_operations WHERE operation_id=$1',[operation])).rows[0];
+    if(prior){if(prior.request_hash!==hash)throw new HttpError(409,'task_operation_conflict');return;}
+    const entries:Version[]=(await this.control.query(`SELECT id::text,changes,before FROM owner_task_activity a WHERE task_id=$1 AND id>=$2::bigint
+      AND ($3::boolean OR at>=coalesce((SELECT project_since FROM owner_tasks WHERE id=$1),'infinity'::timestamptz)) ORDER BY a.id DESC`,[id,entry,!context.within])).rows;
+    const target=entries.at(-1);
+    if(!target||target.id!==entry)throw new HttpError(404,'task_change_not_found');
+    const may=member&&view?(before:Record<string,unknown>)=>memberMayRevert(before,view):()=>true;
+    const flags=revertible(entries,may).get(entry)!;
+    if(mode==='undo'&&!flags.undo)throw new HttpError(409,target.before&&may(target.before)?'task_changed_since':'task_version_unavailable');
+    if(mode==='restore'&&!flags.restore)throw new HttpError(409,'task_version_unavailable');
+    // Newest first, so what an older entry replaced wins: that is how the task was before all of them.
+    const patch:Record<string,unknown>={};
+    for(const item of mode==='undo'?[target]:entries.slice(0,-1)){
+      if(!item.before)continue;
+      const {properties,...rest}=item.before;
+      Object.assign(patch,rest);
+      if(properties)patch.properties={...(patch.properties as object|undefined),...(properties as object)};
+    }
+    // A project's chat sees and replaces only a task's web links; the archived messages the owner attached stay.
+    if(context.within&&Array.isArray(patch.attachments))patch.attachments=patch.attachments.filter(item=>(item as {kind?:unknown})?.kind==='link');
+    if(member)await this.memberFields(patch,MEMBER_TASK_PATCH_FIELDS);
+    try {await this.change(operation,id,{...patch,expected_revision:body.expected_revision},context,{undone:{mode,entry}},hash);}
+    catch(error){
+      // What was kept no longer fits: a status or column removed since, a person or linked task gone, a group that left
+      // the project. The task itself was found above, so a task not found here is one it linked.
+      if(error instanceof HttpError&&(error.status===400&&/^(invalid_task_|unknown_task_)/.test(error.code)
+        ||['task_change_required','task_not_found','task_person_not_found','task_group_denied'].includes(error.code)))
+        throw new HttpError(409,'task_version_unavailable');
+      throw error;
+    }
+  }
+  private async change(operation:string,id:string,body:Record<string,unknown>,context:Context,mark:Record<string,unknown>={},hashed?:string) {
     if(!hex.test(id))throw new HttpError(400,'invalid_identity');
     if(!Number.isSafeInteger(body.expected_revision)||Number(body.expected_revision)<1)throw new HttpError(400,'invalid_expected_revision');
     const {settings}=await this.current(this.control);
     const patch=await this.read(body,settings,context);
     if(!Object.keys(patch).length)throw new HttpError(400,'task_change_required');
-    const hash=digest(canonical({id,expected_revision:body.expected_revision,...patch})),db=await this.control.connect();
+    const hash=hashed??digest(canonical({id,expected_revision:body.expected_revision,...patch})),db=await this.control.connect();
     try {
       await db.query('BEGIN');
       const prior=await this.replay(db,operation,hash,context);if(prior){await db.query('COMMIT');return prior;}
@@ -1523,10 +1626,15 @@ export class TaskRepository {
       if(current.deleted_at&&patch.trashed!==false&&Object.keys(patch).some(key=>key!=='trashed'))throw new HttpError(409,'task_in_trash');
       await this.joined(db,current);
       const set:Record<string,unknown>={},changes:Record<string,unknown>={};
+      // What the change replaces, as the request that puts it back (ADR-0390).
+      const back:Record<string,unknown>={};
       const scalar=(column:string,value:unknown,show=true)=>{
         const before=current[column]??null,after=value??null;
         if(canonical(before)===canonical(after))return;
         set[column]=value;changes[column]=show?{from:before,to:after}:true;
+        if(column==='properties')back.properties=Object.fromEntries([...new Set([...Object.keys(current.properties??{}),...Object.keys(value as object)])]
+          .filter(key=>canonical(current.properties?.[key]??null)!==canonical((value as Record<string,unknown>)[key]??null)).map(key=>[key,current.properties?.[key]??null]));
+        else back[requestField[column]??column]=before;
       };
       if(patch.title!==undefined)scalar('title',patch.title);
       if(patch.notes!==undefined)scalar('notes',patch.notes,false);
@@ -1583,9 +1691,9 @@ export class TaskRepository {
         else if(opened){values.push(JSON.stringify(context.actor));assignments.push('done_at=now()',`finished_by=$${values.length}`);}
         changes.state={from:current.state,to:next};
       }
-      if(patch.archived!==undefined&&patch.archived!==!!current.archived_at){assignments.push(`archived_at=${patch.archived?'now()':'NULL'}`);changes.archived={from:!patch.archived,to:patch.archived};}
-      if(patch.trashed!==undefined&&patch.trashed!==!!current.deleted_at){assignments.push(`deleted_at=${patch.trashed?'now()':'NULL'}`);changes.trashed={from:!patch.trashed,to:patch.trashed};}
-      const effects:Effects={},sides=await this.attach(db,id,patch,context,false,settings.time_zone,effects);
+      if(patch.archived!==undefined&&patch.archived!==!!current.archived_at){assignments.push(`archived_at=${patch.archived?'now()':'NULL'}`);changes.archived={from:!patch.archived,to:patch.archived};back.archived=!patch.archived;}
+      if(patch.trashed!==undefined&&patch.trashed!==!!current.deleted_at){assignments.push(`deleted_at=${patch.trashed?'now()':'NULL'}`);changes.trashed={from:!patch.trashed,to:patch.trashed};back.trashed=!patch.trashed;}
+      const effects:Effects={},sides=await this.attach(db,id,patch,context,false,settings.time_zone,effects,back);
       Object.assign(changes,sides);
       // An edit that changes nothing leaves the task and its revision as they were.
       if(assignments.length||Object.keys(sides).length)
@@ -1608,7 +1716,9 @@ export class TaskRepository {
       if(changes.state||changes.archived||changes.trashed)await db.query(`WITH RECURSIVE down AS (SELECT $1::text AS id UNION SELECT t.id FROM owner_tasks t JOIN down ON t.parent_id=down.id)
         DELETE FROM owner_task_writers w USING owner_tasks t WHERE w.task_id=t.id AND w.field='closed' AND t.id IN (SELECT id FROM down)
         AND t.state='open' AND t.archived_at IS NULL AND t.deleted_at IS NULL`,[id]);
-      if(Object.keys(changes).length)await this.record(db,id,context.actor,context.origin,changes,since);
+      // A move to another list or under another task changes who sees the task, so it is never put back from history.
+      if(Object.keys(changes).length)await this.record(db,id,context.actor,context.origin,{...changes,...mark},since,
+        'scope' in back||'parent' in back||!Object.keys(back).length?null:back);
       if(status&&next==='done'&&opened&&!current.repeated_to&&('repeat' in set?set.repeat:current.repeat))await this.repeat(db,id,settings);
       await db.query('INSERT INTO owner_task_operations(operation_id,task_id,request_hash) VALUES($1,$2,$3)',[operation,id,hash]);
       if(gate){const preview={...await this.preview(db,id,gate,joining),task_title:current.title};await db.query('ROLLBACK');
@@ -1695,7 +1805,7 @@ export class TaskRepository {
 
   /** People, links, reminders and attachments: each list given replaces the old one, except the reminders a person's
    * list leaves to the owner (ADR-0255). Returns what changed; `effects` gets what the caller tells after it commits. */
-  private async attach(db:pg.PoolClient,id:string,patch:Patch,context:Context,fresh:boolean,zone:string,effects:Effects) {
+  private async attach(db:pg.PoolClient,id:string,patch:Patch,context:Context,fresh:boolean,zone:string,effects:Effects,back:Record<string,unknown>={}) {
     const changes:Record<string,unknown>={};
     for(const role of ['people','assignees'] as const){
       const chosen=patch[role];if(chosen===undefined)continue;
@@ -1705,7 +1815,7 @@ export class TaskRepository {
       await this.knownPeople(db,chosen);
       await db.query('DELETE FROM owner_task_people WHERE task_id=$1 AND role=$2',[id,kind]);
       if(chosen.length)await db.query('INSERT INTO owner_task_people(task_id,entity_id,role) SELECT $1,unnest($2::text[]),$3',[id,chosen,kind]);
-      changes[role]=true;
+      changes[role]=true;back[role]=before;
     }
     for(const kind of ['blocked_by','related','duplicate_of'] as const){
       const chosen=patch[kind];if(chosen===undefined)continue;
@@ -1721,7 +1831,7 @@ export class TaskRepository {
       await db.query(`DELETE FROM owner_task_links l USING owner_tasks o WHERE l.task_id=$1 AND l.kind=$2 AND o.id=l.other_id
         AND ${linkedHere}`,[id,kind,...bound]);
       if(chosen.length)await db.query('INSERT INTO owner_task_links(task_id,other_id,kind) SELECT $1,unnest($2::text[]),$3',[id,chosen,kind]);
-      changes[kind]=true;
+      changes[kind]=true;back[kind]=before;
     }
     if(patch.reminders!==undefined){
       const sides=await this.remindersOf(db,id,patch.reminders,context.setter,fresh,zone);
@@ -1739,7 +1849,7 @@ export class TaskRepository {
         await db.query('DELETE FROM owner_task_attachments WHERE task_id=$1',[id]);
         for(const [index,item] of after.entries())await db.query('INSERT INTO owner_task_attachments(task_id,position,kind,event_id,url,title) VALUES($1,$2,$3,$4,$5,$6)',
           [id,index,item.kind,item.kind==='message'?item.id:null,item.kind==='link'?item.url:null,item.title]);
-        changes.attachments=true;
+        changes.attachments=true;back.attachments=before;
       }
     }
     return changes;
@@ -2169,9 +2279,9 @@ export class TaskRepository {
   private async joined(db:pg.PoolClient,task:{id:string;project_id:string|null;project_since:unknown}) {
     if(task.project_id&&!task.project_since)await db.query('UPDATE owner_tasks SET project_since=now() WHERE id=$1 AND project_since IS NULL',[task.id]);
   }
-  private async record(db:Pick<pg.Pool,'query'>,id:string,actor:TaskActor,origin:string,changes:Record<string,unknown>,at:string|null=null) {
-    await db.query('INSERT INTO owner_task_activity(task_id,actor,origin,changes,at) VALUES($1,$2,$3,$4,coalesce($5::timestamptz,now()))',
-      [id,JSON.stringify(actor),origin,JSON.stringify(changes),at]);
+  private async record(db:Pick<pg.Pool,'query'>,id:string,actor:TaskActor,origin:string,changes:Record<string,unknown>,at:string|null=null,before:Record<string,unknown>|null=null) {
+    await db.query('INSERT INTO owner_task_activity(task_id,actor,origin,changes,at,before) VALUES($1,$2,$3,$4,coalesce($5::timestamptz,now()),$6)',
+      [id,JSON.stringify(actor),origin,JSON.stringify(changes),at,before&&JSON.stringify(before)]);
   }
   /** One task as the asking reader sees it; a project's chat does not find a task no longer on its list, such as one the
    * owner moved to another list since. */

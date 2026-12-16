@@ -57,6 +57,8 @@ export function historyLines(changes: Record<string, unknown>, t: Translate): st
   for (const [key, value] of Object.entries(changes)) {
     const to = (value as {to?: unknown} | null)?.to;
     if (key === 'created') lines.push(t('h_added'));
+    else if (key === 'undone')
+      lines.unshift(t((value as {mode?: unknown} | null)?.mode === 'restore' ? 'h_restored_version' : 'h_undid'));
     else if (key === 'title') lines.push(t('h_renamed'));
     else if (key === 'status_id' || key === 'status') lines.push(t('h_status'));
     else if (key === 'state') continue;
@@ -165,6 +167,26 @@ export function MemberTaskDrawer({
     } catch (error) {
       await failed(error);
       return false;
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  /** Undoes one history entry, or restores the task to how it was right after it (ADR-0390). */
+  const revert = async (activity: string, mode: 'undo' | 'restore') => {
+    if (!task) return;
+    setBusy('history');
+    setNotice(null);
+    try {
+      setTask(
+        await memberApi.revert(task.id, {operation_id: operationId(), expected_version: task.version, activity, mode}),
+      );
+      toast(t(mode === 'undo' ? 'undone' : 'version_restored'));
+      onChanged();
+    } catch (error) {
+      await failed(error);
+      // What can be undone may have changed with it.
+      if (problem(error)?.word === 'cannot_put_back') await load();
     } finally {
       setBusy(null);
     }
@@ -285,8 +307,34 @@ export function MemberTaskDrawer({
               <ul className="space-y-2" aria-label={t('history')}>
                 {task.activity.map((entry, index) => (
                   <li key={index} className="text-xs">
-                    <span className="text-muted" dir="auto">
-                      {moment(entry.at)} · {actorName(entry.actor, t)}
+                    <span className="flex flex-wrap items-baseline gap-x-3 text-muted">
+                      <span dir="auto">
+                        {moment(entry.at)} · {actorName(entry.actor, t)}
+                      </span>
+                      {write && !editing && entry.id && (entry.undo || entry.restore) && (
+                        <span className="ms-auto flex gap-3">
+                          {entry.undo && (
+                            <button
+                              type="button"
+                              className="text-accent-text underline disabled:text-muted"
+                              disabled={!!busy}
+                              onClick={() => void revert(entry.id!, 'undo')}
+                            >
+                              {t('undo')}
+                            </button>
+                          )}
+                          {entry.restore && (
+                            <button
+                              type="button"
+                              className="text-accent-text underline disabled:text-muted"
+                              disabled={!!busy}
+                              onClick={() => void revert(entry.id!, 'restore')}
+                            >
+                              {t('restore_version')}
+                            </button>
+                          )}
+                        </span>
+                      )}
                     </span>
                     <span className="block">{historyLines(entry.changes, t).join('; ')}</span>
                   </li>

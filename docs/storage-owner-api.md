@@ -89,7 +89,7 @@ old Telegram messages to be answered or authorize an external action.
 
 The members' app ([ADR-0265](adr/0265-member-mini-app.md)) is not an owner
 surface and is not served here. Its routes, `/v1/member-app/me`, `tasks`,
-`tasks/:id`, `tasks/:id/comments`, `reminders` and `sign-out`
+`tasks/:id`, `tasks/:id/comments`, `tasks/:id/revert`, `reminders` and `sign-out`
 (`MEMBER_APP_ROUTES` in `src/member-app-wire.ts`), are served only by the
 members' app listener on port 8790, which refuses any `Authorization` header
 (400 `member_app_no_bearer`) and takes Telegram's launch data in

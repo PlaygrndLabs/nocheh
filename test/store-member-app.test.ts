@@ -416,3 +416,83 @@ test('the members\' app board is the project\'s whole list whatever "Share group
 
 /** Only the shape: exported for the type checker. */
 export type Shapes=[MemberTask,MemberDetail];
+
+test('the members\' app undoes a change and restores a version: only fields a member sets, only columns the page shows, only from when the task joined (ADR-0390)',fixture,async()=>{
+  const {stores,s,close}=await open(),db=stores.control;
+  try {
+    const settings=await s.tasks.settings(owner);
+    await s.tasks.saveSettings(owner,{revision:settings.revision,properties:[{id:'effort',name:'Effort',type:'number',shared:true},{id:'secret',name:'Secret',type:'text'}]});
+    const mira=await principal(db,MEMBER_GP_ID,MEMBER_GP_ACCOUNT,MEMBER_GP_CHAT);
+    const reader={...mira,mode:'read' as const,reminders:{available:false as const,reason:'read_only' as const}};
+    const nils=await principal(db,MEMBER_NG_ID,MEMBER_NG_ACCOUNT,MEMBER_NG_CHAT,{name:'Nils'});
+    const op=(name:string)=>'op-revert-'+name+'-0000';
+    let serial=0;
+    const ownerEdit=async(id:string,body:Record<string,unknown>)=>s.tasks.update(owner,id,{operation_id:'member-app-revert:'+(++serial),expected_revision:(await s.tasks.get(owner,id)).revision,...body});
+    const memberEdit=async(id:string,patch:Record<string,unknown>)=>s.tasks.memberUpdate(mira,id,{operation_id:op('edit-'+(++serial)),expected_version:(await s.tasks.memberGet(mira,id)).version,patch});
+    const revert=async(who:MemberAppPrincipal,task:MemberDetail,activity:string,mode:string,name=String(++serial))=>
+      s.tasks.memberRevert(who,task.id,{operation_id:op(name),expected_version:task.version,activity,mode});
+    const entry=(task:MemberDetail,field:string)=>task.activity.find(item=>field in item.changes)!;
+    const marks=(task:MemberDetail)=>task.activity.map(item=>[Object.keys(item.changes).sort().join(),item.undo,item.restore]);
+
+    // A task that began as the owner's own, with a title and a private column the board never shows.
+    const made=await s.tasks.create(owner,{operation_id:'member-app-revert:made',title:'PREJOINMARK door',properties:{Secret:'OWNERCOLMARK'}});
+    await ownerEdit(made.id,{title:'Paint the door'});
+    await ownerEdit(made.id,{scope:P1,group:GP3});
+    await memberEdit(made.id,{title:'Paint the front door',priority:'high'});
+    await memberEdit(made.id,{properties:{Effort:4},tags:['Paint'],attachments:[{kind:'link',url:'https://example.com/paint',title:'Paint'}]});
+    await ownerEdit(made.id,{due_on:'2030-03-01'});
+    let seen=await s.tasks.memberGet(mira,made.id);
+    leaks(seen,'a task with history');
+    assert.ok(!JSON.stringify(seen).includes('"before"'));
+    assert.deepEqual(marks(seen),[['due_on',true,false],['attachments,properties,tags',true,true],['priority,title',true,true],['group_id,project_id',false,true]],
+      'her history starts when the task joined, and the move that brought it is never undone');
+    assert.ok(seen.activity.every(item=>typeof item.id==='string'&&/^[1-9]\d*$/.test(item.id)));
+
+    // Read only: no undo. Another project's member: not found.
+    await assert.rejects(revert(reader,seen,entry(seen,'title').id!,'undo'),{status:403,code:'task_read_only'});
+    await assert.rejects(revert(nils,seen,entry(seen,'title').id!,'undo'),{status:404});
+    await assert.rejects(revert(mira,seen,entry(seen,'title').id!,'again'),{status:400,code:'invalid_task_revert'});
+    await assert.rejects(s.tasks.memberRevert(mira,made.id,{operation_id:op('extra'),expected_version:seen.version,activity:entry(seen,'title').id,mode:'undo',patch:{title:'x'}}),{status:400});
+
+    // Undo, as her: the owner's change of the due day too, since a member sets that field.
+    const undone=await revert(mira,seen,entry(seen,'title').id!,'undo','undo-title');
+    assert.deepEqual([undone.title,undone.priority,undone.properties,undone.tags,undone.due_on],['Paint the door',0,{effort:4},['Paint'],'2030-03-01']);
+    assert.deepEqual([undone.activity[0]!.actor,undone.activity[0]!.changes.undone],[{kind:'member',name:'Mira'},{mode:'undo',entry:entry(seen,'title').id}]);
+    assert.equal((await db.query('SELECT origin FROM owner_task_activity WHERE task_id=$1 ORDER BY id DESC LIMIT 1',[made.id])).rows[0].origin,'app');
+    assert.equal((await revert(mira,seen,entry(seen,'title').id!,'undo','undo-title')).version,undone.version,'the same request again');
+    await assert.rejects(revert(mira,seen,entry(seen,'due_on').id!,'undo'),{status:409,code:'conflict'});
+    const day=await revert(mira,undone,entry(seen,'due_on').id!,'undo');
+    assert.equal(day.due_on,null);
+
+    // Restore to the version the task joined with; nothing from before it joined comes back.
+    const joined=seen.activity.at(-1)!;
+    const restored=await revert(mira,day,joined.id!,'restore');
+    assert.deepEqual([restored.title,restored.priority,restored.properties,restored.tags,restored.attachments,restored.due_on],['Paint the door',0,{},[],[],null]);
+    assert.equal((await s.tasks.get(owner,made.id)).properties.secret,'OWNERCOLMARK','the owner\'s private column is untouched');
+    leaks(restored,'a restored task');
+    const early=(await db.query('SELECT id::text FROM owner_task_activity WHERE task_id=$1 ORDER BY id LIMIT 2',[made.id])).rows.map(row=>row.id);
+    for(const id of early)for(const mode of ['undo','restore'])
+      await assert.rejects(revert(mira,restored,id,mode),{status:404,code:'task_change_not_found'},'an entry from before it joined is not hers to name');
+    assert.equal((await s.tasks.get(owner,made.id)).title,'Paint the door');
+
+    // What a member may not set stands in the way: an assignee, a column the page does not show, a move.
+    await ownerEdit(made.id,{title:'Paint the side door'});
+    await ownerEdit(made.id,{assignees:[await seedAssignee(db,'Lone (friend)',null)]});
+    await memberEdit(made.id,{priority:'low'});
+    seen=await s.tasks.memberGet(mira,made.id);
+    assert.deepEqual(marks(seen).slice(0,3),[['priority',true,false],['assignees',false,true],['title',true,false]]);
+    await assert.rejects(revert(mira,seen,entry(seen,'assignees').id!,'undo'),{status:409,code:'task_version_unavailable'});
+    await assert.rejects(revert(mira,seen,seen.activity[2]!.id!,'restore'),{status:409,code:'task_version_unavailable'});
+    assert.equal((await revert(mira,seen,seen.activity[2]!.id!,'undo')).title,'Paint the door','a field she sets still goes back on its own');
+    await ownerEdit(made.id,{properties:{Secret:'OWNERCOLMARK 2',Effort:7}});
+    seen=await s.tasks.memberGet(mira,made.id);
+    assert.deepEqual(marks(seen)[0],['properties',false,false]);
+    await assert.rejects(revert(mira,seen,seen.activity[0]!.id!,'undo'),{status:409,code:'task_version_unavailable'});
+    assert.equal((await s.tasks.get(owner,made.id)).properties.secret,'OWNERCOLMARK 2');
+    // The owner undoes the same entry from the dashboard.
+    const full:any=await s.tasks.get(owner,made.id);
+    const back:any=await s.tasks.revert(owner,made.id,{operation_id:'member-app-revert:owner-undo',expected_revision:full.revision,activity:full.activity[0].id,mode:'undo'});
+    assert.deepEqual(back.properties,{secret:'OWNERCOLMARK'});
+    assert.deepEqual(marks(await s.tasks.memberGet(mira,made.id))[0],['properties,undone',false,false],'which she sees as a change, not as hers to undo');
+  } finally {await close();}
+});

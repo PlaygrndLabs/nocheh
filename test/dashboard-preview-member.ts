@@ -126,7 +126,9 @@ function detail(member:Member,item:Stored):MemberDetail {
  const link=(other:Stored)=>({id:other.id,title:other.title,state:other.state});
  return {...row(member,item),notes:item.notes,repeat:item.repeat,blocked_by:[],related:[],duplicate_of:[],attachments:item.attachments.map(entry=>({...entry})),
   children:state.tasks.filter(other=>other.parent_id===item.id&&!other.trashed&&visible(member,other)).map(link),
-  comment_list:item.comment_list.map(entry=>({...entry})),activity:item.activity.map(entry=>({...entry}))};
+  comment_list:item.comment_list.map(entry=>({...entry})),
+  // The newest change can be undone, and the task restored to any entry whose later changes were all kept.
+  activity:item.activity.map((entry,index,all)=>({...entry,...(entry.id?{undo:index===all.length-1,restore:index<all.length-1&&all.slice(index+1).every(later=>later.id)}:{})}))};
 }
 function find(member:Member,id:string):Stored {
  const item=state.tasks.find(entry=>entry.id===id);
@@ -151,8 +153,11 @@ function once<T>(who:Who,operation:unknown,request:unknown,change:()=>T):T {
  const result=change();state.receipts.set(key,{request:text,result});return result;
 }
 const actor=(member:Member):MemberActor=>({kind:'member',name:member.name});
-function apply(who:Who,item:Stored,fields:Record<string,unknown>) {
- const member=who.member,changes:Record<string,unknown>={};
+/** The preview keeps a task as it was before each change, so its history can be undone or restored as the store does. */
+const snapshots=new Map<string,Record<string,unknown>>();
+const kept=(item:Stored)=>{const {activity,revision,comment_list,reminders,others,updated_at,...rest}=item;return structuredClone(rest) as Record<string,unknown>;};
+function apply(who:Who,item:Stored,fields:Record<string,unknown>,mark:Record<string,unknown>={}) {
+ const member=who.member,changes:Record<string,unknown>={},was=kept(item);
  for(const [key,value] of Object.entries(fields)) {
   if((MEMBER_TASK_REFUSED_FIELDS as readonly string[]).includes(key))throw new HttpError(403,memberAppErrors.fieldNotAllowed);
   if(!(MEMBER_TASK_PATCH_FIELDS as readonly string[]).includes(key))throw new HttpError(400,'unknown_task_field');
@@ -195,7 +200,10 @@ function apply(who:Who,item:Stored,fields:Record<string,unknown>) {
  }
  if(!item.title?.trim())throw new HttpError(400,'invalid_task_title');
  item.revision++;item.updated_at=new Date().toISOString();
- if(Object.keys(changes).length)item.activity.push({at:item.updated_at,actor:actor(member),changes});
+ if(Object.keys(changes).length){
+  const id=String(item.activity.length+1);snapshots.set(item.id+':'+id,was);
+  item.activity.push({at:item.updated_at,actor:actor(member),changes:{...changes,...mark},id});
+ }
 }
 function writer(who:Who) {if(who.member.tasks!=='write')throw new HttpError(403,memberAppErrors.readOnly);}
 
@@ -209,7 +217,7 @@ export async function memberAppPreview(req:IncomingMessage,res:ServerResponse,ur
   res.writeHead(200,{'content-type':'text/javascript','cache-control':'no-cache','content-security-policy':MEMBER_PAGE_CSP});
   res.end(await readFile('dashboard/dist/member.js'));return true;}
  // Test hooks: start over, or change a task as someone else would.
- if(method==='POST'&&path==='/__preview/member/reset'){state=seed();json(res,200,{ok:true});return true;}
+ if(method==='POST'&&path==='/__preview/member/reset'){state=seed();snapshots.clear();json(res,200,{ok:true});return true;}
  const touch=/^\/__preview\/member\/touch\/([a-f0-9]{64})$/.exec(path);
  if(method==='POST'&&touch){const item=state.tasks.find(entry=>entry.id===touch[1]);if(!item)throw new HttpError(404,'task_not_found');
   item.title+=' (changed)';item.revision++;json(res,200,{ok:true});return true;}
@@ -268,6 +276,24 @@ export async function memberAppPreview(req:IncomingMessage,res:ServerResponse,ur
    return json(res,200,once(who,body.operation_id,{id:item.id,...body},()=>{
     const comment:MemberComment={id:hex('comment:'+body.operation_id),body:String(body.text),author:actor(member),created_at:new Date().toISOString()};
     item.comment_list.push(comment);return detail(member,item);
+   })),true;
+  }
+  case 'revert':{
+   writer(who);
+   const item=find(member,route.task!);
+   if(Object.keys(body).some(key=>!['operation_id','expected_version','activity','mode'].includes(key))||!['undo','restore'].includes(String(body.mode)))throw new HttpError(400,'invalid_task_revert');
+   return json(res,200,once(who,body.operation_id,{id:item.id,...body},()=>{
+    if(body.expected_version!==version(item))throw new HttpError(409,memberAppErrors.conflict);
+    const index=item.activity.findIndex(entry=>entry.id===body.activity);
+    if(index<0)throw new HttpError(404,'task_change_not_found');
+    // Undo takes the task to before that change; restore to before the change after it.
+    const was=snapshots.get(item.id+':'+item.activity[body.mode==='undo'?index:index+1]?.id);
+    if(!was||body.mode==='undo'&&index!==item.activity.length-1)throw new HttpError(409,body.mode==='undo'?'task_changed_since':'task_version_unavailable');
+    const before=kept(item);
+    Object.assign(item,structuredClone(was));item.revision++;item.updated_at=new Date().toISOString();
+    const id=String(item.activity.length+1);snapshots.set(item.id+':'+id,before);
+    item.activity.push({at:item.updated_at,actor:actor(member),changes:{undone:{mode:body.mode,entry:body.activity}},id});
+    return detail(member,item);
    })),true;
   }
   case 'reminders':{

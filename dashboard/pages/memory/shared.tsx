@@ -55,6 +55,10 @@ export function errorWords(error: unknown): string {
     task_parent_cycle: 'A task can’t sit under itself or under one of its own subtasks.',
     task_parent_other_list: 'A subtask stays in its parent’s list. Take it out from under its parent first.',
     task_in_trash: 'This task is in the trash. Restore it first.',
+    task_changed_since: 'These fields changed again after that. Undo the later change first, or restore a version.',
+    task_version_unavailable:
+      'This can’t be put back: something it needs is gone, or a later change, such as a move to another list, can’t be undone.',
+    task_change_not_found: 'That history entry is gone. Reload and try again.',
     task_not_in_trash: 'Move the task to the trash before deleting it for good.',
     task_project_archived: 'That project is archived, so tasks can’t be added to it.',
     task_person_not_found: 'One of the people isn’t in Memory › People any more.',
