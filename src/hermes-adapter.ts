@@ -13,6 +13,7 @@ export function hermesAdapter(options: Options): RuntimeAdapter {
     'file.extract':'/internal/extract',
     'voice.transcribe':'/internal/transcribe',
     'image.read':'/internal/image',
+    'tasks.read':'/internal/tasks/read',
   };
   return {
     id: 'hermes',

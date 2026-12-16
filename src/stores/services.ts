@@ -4,6 +4,7 @@ import {NotionRepository} from './notion.js';
 import {SheetsRepository} from './sheets.js';
 import {ChatToolSettingsRepository} from './chat-tools.js';
 import {TaskRepository,type TaskActor,type TaskView} from './tasks.js';
+import {TaskReadRepository} from './task-reads.js';
 import {readSetGroups,readSetOf,recallScope,servedGroups} from '../spaces.js';
 import {memberTaskViews as memberTaskViewsOf} from './member-task-views.js';
 import {PromptRepository} from '../prompts.js';
@@ -174,7 +175,8 @@ export function storageServices(stores:StorePools,options:{dataDir:string;detect
   // reminders on nothing.
   const sender=async(event:string,chat:string):Promise<{actor:TaskActor;account:string|null;readOnly?:true}>=>{
     const row=(await stores.archive.query('SELECT payload,channel FROM events WHERE id=$1',[event])).rows[0],app=row.channel as ChatApp;
-    let from:any=null;try{const payload=JSON.parse(row.payload.toString());from=(payload.message??payload.edited_message)?.from;}catch{}
+    // Who reacted, for a reaction: auto update reads those too (ADR-0395).
+    let from:any=null;try{const payload=JSON.parse(row.payload.toString());from=(payload.message??payload.edited_message)?.from??payload.message_reaction?.user;}catch{}
     if(from&&isOwnerIn(options.policy(),app,String(from.id)))return {actor:{kind:'owner'},account:null};
     const name=[from?.first_name,from?.last_name].filter(part=>typeof part==='string').join(' ').replace(/\s+/g,' ').trim().slice(0,100);
     const account=from?.id===undefined||from?.id===null?null:appAccount(app,String(from.id));
@@ -243,6 +245,9 @@ export function storageServices(stores:StorePools,options:{dataDir:string;detect
     const reach=principal.reads??readSetOf(recallScope(space,options.policy().topic_memory??'group'),project.id);
     return {source,project:project.id,group:space,reach,...await sender(source.reference.id,space)};
   },{call:options.runtime,owner:()=>ownerChat(options.policy()),policy:options.policy,record:send=>chatSends.recordLocal(send)});
+  // Auto update (ADR-0395): each message of a project's group is read once for what it says about that project's tasks.
+  const taskReads=new TaskReadRepository({control:stores.control,archive,access,guards,contexts,prepared,preparation,projects,tasks,call:options.runtime,detect,
+    serviceToken:options.serviceToken??'',sender});
   const jobs=new BackgroundJobRepository(access,derived,prepared,turns,sources,telegramActions,options.runtime,options.agent,detect,options.serviceToken??'');
   const actionCommands=new ActionCommandRepository(access,telegramActions,controlledActions,options.runtime,jobs,tasks,privateAnswers,chatAdds,scheduleNotices,actionBecause),machines=new MachineRepository(access,jobs);
   const controlledExecution=new ControlledExecutionRepository(controlledActions);
@@ -256,7 +261,7 @@ export function storageServices(stores:StorePools,options:{dataDir:string;detect
   // The owner's Members routes (step 3, src/stores/member-api.ts).
   const members:MemberRepository=new Members(stores.control,options.policy);
   const keys=new KeyRepository(stores.control,options.policy,jobs);
-  return {agent:options.agent,actionBecause,chats,chatAdds,scheduleNotices,members,keys,jobs,machines,ownerAutonomy,notion,sheets,chatTools,tasks,prompts,telegramChats,telegramTopics,stores,archive,operations,derived,guards,selections,attachments,reprocessing,preparation,voices,prepared,turns,access,retirements,reactions,sources,projects,entities,sharing,learned,contexts,provenance,
+  return {agent:options.agent,actionBecause,chats,chatAdds,scheduleNotices,members,keys,jobs,machines,ownerAutonomy,notion,sheets,chatTools,tasks,taskReads,prompts,telegramChats,telegramTopics,stores,archive,operations,derived,guards,selections,attachments,reprocessing,preparation,voices,prepared,turns,access,retirements,reactions,sources,projects,entities,sharing,learned,contexts,provenance,
     configuration:new RuntimeConfigurationRepository(stores.control),
     browserCapture:new BrowserCaptureRepository(options.dataDir,options.policy),
     browserDelivery,

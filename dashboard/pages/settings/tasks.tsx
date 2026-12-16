@@ -255,6 +255,7 @@ export function TaskSettingsPanel() {
       properties: draft.properties,
       project_statuses: draft.project_statuses ?? {},
       topic_names: draft.topic_names !== false,
+      auto_update: draft.auto_update === true,
     }) !==
       JSON.stringify({
         statuses: data.statuses,
@@ -262,6 +263,7 @@ export function TaskSettingsPanel() {
         properties: data.properties,
         project_statuses: data.project_statuses ?? {},
         topic_names: data.topic_names !== false,
+        auto_update: data.auto_update === true,
       });
   useDraftSource({
     id: 'task-settings',
@@ -283,6 +285,7 @@ export function TaskSettingsPanel() {
           ),
           priorities: draft.priorities.map(item => ({...item, name: item.name.trim()})),
           topic_names: draft.topic_names !== false,
+          auto_update: draft.auto_update === true,
           properties: draft.properties.map(item => ({
             ...item,
             name: item.name.trim(),
@@ -398,6 +401,16 @@ export function TaskSettingsPanel() {
           offText="Off: tracked topics keep their own names."
           checked={value.topic_names !== false}
           onChange={next => edit({...value, topic_names: next})}
+        />
+        {/* Auto update (ADR-0395): tasks follow what the groups say, as Nocheh's own changes, with no message. */}
+        <ToggleCard
+          id="auto-update"
+          title="Update tasks from group messages"
+          label="Keep tasks current from group messages"
+          description="Nocheh reads each message, edit and reaction in a project’s groups and updates that project’s tasks: the stage, the priority, who a task waits on and what blocks it. Every change is in the task’s history as made by Nocheh, and you can undo it there. A change it is not sure of waits for you in Tasks › Updates. Nocheh sends no message for this. Only you and your members move tasks this way."
+          offText="Off: tasks change only when someone changes them."
+          checked={value.auto_update === true}
+          onChange={next => edit({...value, auto_update: next})}
         />
       </SubPanel>
 

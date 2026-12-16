@@ -47,7 +47,7 @@ const pages = [
 const routes = [
   ...pages,
   ...['allowed', 'history'].map(view => ['inbox?view=' + view, 'Inbox']),
-  ...['today', 'upcoming', 'board', 'topics', 'done', 'dropped', 'archive', 'trash'].map(view => [
+  ...['today', 'upcoming', 'board', 'topics', 'updates', 'done', 'dropped', 'archive', 'trash'].map(view => [
     'tasks?view=' + view,
     'Tasks',
   ]),
@@ -1248,6 +1248,73 @@ test('the stage in Telegram topic names is a switch in Settings, on until it is 
   await bar.getByRole('button', {name: 'Save'}).click();
   await bar.getByText('No unsaved changes').waitFor();
   assert.equal(await names.isChecked(), true);
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
+test('auto update is a switch in Settings, off until it is turned on; its Updates tab holds what waits for an answer', async () => {
+  const {page, problems} = await open('settings?view=tasks');
+  const bar = page.getByRole('region', {name: 'Save changes'});
+  const auto = page.getByRole('switch', {name: 'Keep tasks current from group messages'});
+  assert.equal(await auto.isChecked(), false);
+  await page.getByText('Off: tasks change only when someone changes them.').waitFor();
+  // Off: the Updates tab says so, counts nothing and leads to the switch.
+  await page.goto(origin + '/#tasks?view=updates');
+  await page.getByText('Updates from group messages are off', {exact: false}).waitFor();
+  await page.getByRole('tab', {name: 'Updates', exact: true}).waitFor();
+  await page.getByRole('main').getByRole('link', {name: 'Settings › Tasks'}).click();
+  await auto.click();
+  await bar.getByRole('button', {name: 'Save'}).click();
+  await bar.getByText('No unsaved changes').waitFor();
+  assert.equal(await auto.isChecked(), true);
+  // On: the tab counts the changes that wait, and lists them with the message they came from.
+  await page.goto(origin + '/#tasks?view=updates');
+  await page.getByRole('tab', {name: 'Updates 2'}).waitFor();
+  const table = page.getByRole('table', {name: 'Updates'});
+  const priority = table.getByRole('row', {name: /Draft the launch announcement/});
+  await priority.getByText('Priority: Urgent').waitFor();
+  await priority.getByText('The launch may have moved to this week.').waitFor();
+  await priority.getByText('Aurora planning · Studio launch').waitFor();
+  assert.match(
+    await priority.getByRole('link', {name: 'Open the message'}).getAttribute('href'),
+    /#messages\?source=(e2){32}$/,
+  );
+  const added = table.getByRole('row', {name: /Order more seed trays/});
+  await added.getByText('New task', {exact: true}).waitFor();
+  assert.equal(await table.getByText('Label the seed trays').count(), 0, 'a change Nocheh made needs no look');
+  // Dismiss leaves the task list as it is; Apply makes the change as the owner's own.
+  await added.getByRole('button', {name: 'Dismiss the change to Order more seed trays'}).click();
+  await page.getByText('Dismissed. The task stays as it is.').waitFor();
+  await added.waitFor({state: 'detached'});
+  await page.getByRole('tab', {name: 'Updates 1'}).waitFor();
+  await priority.getByRole('button', {name: 'Apply the change to Draft the launch announcement'}).click();
+  await page.getByText('Draft the launch announcement is updated.').waitFor();
+  await page.getByText('Nothing needs a look').waitFor();
+  await page.getByRole('tab', {name: 'Updates', exact: true}).waitFor();
+  // All changes keeps every one, with who decided it; a task opens from its row with the change in its history.
+  await page.getByRole('radiogroup', {name: 'Show updates'}).getByText('All changes').click();
+  const made = table.getByRole('row', {name: /Label the seed trays/});
+  await made.getByText('Stage: In progress').waitFor();
+  await made.getByText('By Nocheh').waitFor();
+  await priority.getByText('Applied by you').waitFor();
+  await added.getByText('Dismissed', {exact: true}).waitFor();
+  await priority.getByRole('button', {name: 'Draft the launch announcement'}).click();
+  const drawer = page.getByRole('dialog');
+  const change = drawer
+    .getByRole('list', {name: 'History'})
+    .getByRole('listitem')
+    .filter({hasText: /→ Urgent/});
+  await change.waitFor();
+  // Undone from the task's history, like any change; and the switch off again, so the rest of the fixture is as it was.
+  await change.getByRole('button', {name: /^Undo/}).click();
+  await page.getByRole('status').filter({hasText: 'Change undone.'}).waitFor();
+  await drawer.getByRole('button', {name: 'Close'}).click();
+  await drawer.waitFor({state: 'detached'});
+  await page.goto(origin + '/#settings?view=tasks');
+  await auto.click();
+  await bar.getByRole('button', {name: 'Save'}).click();
+  await bar.getByText('No unsaved changes').waitFor();
+  assert.equal(await auto.isChecked(), false);
   assert.deepEqual(problems, []);
   await page.close();
 });

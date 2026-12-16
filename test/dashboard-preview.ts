@@ -13,6 +13,7 @@ import {githubReturn} from '../src/github-return.js';
 import {OwnerLock} from '../src/owner-lock.js';
 import {tmpdir} from 'node:os';
 import {TaskRepository,taskQuery,taskSchema} from '../src/stores/tasks.js';
+import {TaskReadRepository,taskReadSchema} from '../src/stores/task-reads.js';
 import {NotionRepository,notionSchema,notionTarget} from '../src/stores/notion.js';
 import {SheetsRepository,sheetsSchema,sheetsTarget} from '../src/stores/sheets.js';
 import {sheetOf} from '../src/sheets-arguments.js';
@@ -202,7 +203,7 @@ await initialize(pool);
 await pool.query(workflowSeenSchema);
 await ownerLock.create('preview-password');
 // The real task store on the preview's disposable database; no chat turn ever reaches it here.
-await pool.query('DROP TABLE IF EXISTS owner_task_requests,owner_task_operations,owner_task_people,owner_task_links,owner_task_reminder_batches,owner_task_writers,owner_task_reminders,owner_task_comments,owner_task_activity,owner_task_attachments,owner_tasks,owner_task_settings,owner_notion,connections,chat_tool_settings,sheet_links,sheet_connections');await pool.query(controlPolicySchema);await pool.query(controlEntitySchema);await pool.query(taskSchema);await pool.query(notionSchema);await pool.query(chatToolSchema);
+await pool.query('DROP TABLE IF EXISTS task_reads,owner_task_requests,owner_task_operations,owner_task_people,owner_task_links,owner_task_reminder_batches,owner_task_writers,owner_task_reminders,owner_task_comments,owner_task_activity,owner_task_attachments,owner_tasks,owner_task_settings,owner_notion,connections,chat_tool_settings,sheet_links,sheet_connections');await pool.query(controlPolicySchema);await pool.query(controlEntitySchema);await pool.query(taskSchema);await pool.query(taskReadSchema);await pool.query(notionSchema);await pool.query(chatToolSchema);
 // A reminder's "Set by" line reads the owner's reminder lines and the people Telegram showed: empty here, so the built-in
 // lines and the name kept with the reminder are used.
 await pool.query(promptSchema);await pool.query(chatSchema);await pool.query(chatRecordSchema);
@@ -274,6 +275,14 @@ await pool.query(`INSERT INTO owner_task_reminders(id,task_id,remind_at,state,se
 // there for herself: the owner sees where each came from.
 const seedTrays=await tasks.create(taskOwner,{operation_id:'preview-9',title:'Label the seed trays',scope:studio,group:'-10042',tags:['Garden']});
 await pool.query(`UPDATE owner_tasks SET origin='app',created_by='{"kind":"member","name":"Mira Chen"}'::jsonb WHERE id=$1`,[seedTrays.id]);
+// What auto update read in the studio's group (ADR-0395): one change it made, and two it was unsure of. The list and the
+// owner's answers run on the real store; nothing here reads a message or calls a model.
+const taskReads=new TaskReadRepository({control:pool,tasks} as unknown as ConstructorParameters<typeof TaskReadRepository>[0]);
+await pool.query(`INSERT INTO task_reads(event_id,state,project_id,group_id,applied,unsure,updated_at) VALUES ($1,'done',$3,'-10042',$4,'[]',now()-interval '2 hours'),($2,'done',$3,'-10042','[]',$5,now()-interval '20 minutes')`,
+  ['e1'.repeat(32),'e2'.repeat(32),studio,
+    JSON.stringify([{task:seedTrays.id,title:'Label the seed trays',created:false,fields:{stage:'doing'},shown:{stage:'In progress'},why:'Mira says she started labelling the trays.'}]),
+    JSON.stringify([{task:announcement.id,title:'Draft the launch announcement',created:false,fields:{priority:4},why:'The launch may have moved to this week.'},
+      {task:null,title:'Order more seed trays',created:true,fields:{title:'Order more seed trays'},why:'Devon may be asking for more trays.'}])]);
 await pool.query(`INSERT INTO owner_task_comments(id,task_id,body,author,origin) VALUES($2,$1,'Trays are in the shed.','{"kind":"member","name":"Mira Chen"}'::jsonb,'app')`,[seedTrays.id,'e3'.repeat(32)]);
 await pool.query(`INSERT INTO owner_task_activity(task_id,actor,origin,changes) VALUES($1,'{"kind":"member","name":"Mira Chen"}'::jsonb,'app','{"tags":{"from":[],"to":["Garden"]}}'::jsonb)`,[seedTrays.id]);
 await pool.query(`INSERT INTO owner_task_reminders(id,task_id,remind_at,state,set_by,set_by_account_id,set_by_name,set_via) VALUES
@@ -354,7 +363,7 @@ const prompts={revision:'prompts-1',limit:20000,placeholders:{'learning.interpre
     'telegram.private_answer':'[Private answer] The question below was asked in {group}. Answer it from these groups: {groups}.',
     'telegram.private_answer_texts':'button: 🔒 Answer privately\nonly_asker: Only the person who asked can use this button.',
     'memory.evidence':'Memory evidence is supplied as source-labelled data.','memory.notes_review':'Maintain useful private memory.',
-    'guard.secret_check':'Find secret values. Return only JSON.','sharing.group_filter':'You prepare knowledge for a shared group.','images.read':'Write out the text in this image, then describe it.',
+    'guard.secret_check':'Find secret values. Return only JSON.','sharing.group_filter':'You prepare knowledge for a shared group.','images.read':'Write out the text in this image, then describe it.','tasks.auto_update':'Say what the new message changes in the task list. Return only JSON.',
     'learning.interpret':'Interpret permitted conversation evidence. Cite {trigger_id} from {citable_ids}.','tasks.reminder_texts':reminderTexts,'memory.source_texts':sourceTexts,
     'telegram.member_daily_limit':'Sorry, that is all for today. Ask again tomorrow.','telegram.group_tools_texts':'allowed_follow_up: Allowed by this group; it runs now and its answer follows.\nallowed: Allowed by this group; it runs now.',
     // Step 4: a member's private chat, its daily-limit and not-allowed replies, and the owner-only local laws line.
@@ -1060,6 +1069,7 @@ const server=createServer((req,res)=>{void(async()=>{
   if(route==='/github-projects')return json(res,200,{repos:[...githubLinks].sort().map(([repo,project_id])=>({repo,project_id}))});
   if(route==='/tasks')return json(res,200,await tasks.list(taskOwner,taskQuery(url.searchParams)));
   if(route==='/tasks/settings')return json(res,200,await tasks.settings(taskOwner));
+  if(route==='/tasks/updates')return json(res,200,await taskReads.list(taskOwner,{show:url.searchParams.get('show'),scope:url.searchParams.get('scope')}));
   if(route==='/background-jobs')return json(res,200,{jobs:backgroundJobs,members:memberSpend()});
   if(route==='/background-jobs/settings')return json(res,200,jobLimits);
   if(route==='/machines')return json(res,200,machineList(mode));
@@ -1209,6 +1219,8 @@ const server=createServer((req,res)=>{void(async()=>{
   if(jobStop){const job=backgroundJobs.find(row=>row.id===jobStop[1]);if(!job)throw new HttpError(404,'job_not_found');
    if(job.machine&&['running','reporting'].includes(job.state))job.machine_cleanup='pending';job.state='stopping';return json(res,200,{id:job.id,state:'stopping'});}
   if(route==='/tasks/archive-finished')return json(res,200,await tasks.archiveFinished(taskOwner,body));
+  const taskUpdate=route.match(/^\/tasks\/updates\/([a-f0-9]{64})$/);
+  if(taskUpdate)return json(res,200,await taskReads.resolve(taskOwner,taskUpdate[1]!,body));
   const taskChange=route.match(/^\/tasks\/([a-f0-9]{64})(?:\/(comments|delete|revert))?$/);
   if(taskChange)return json(res,200,await (taskChange[2]==='comments'?tasks.comment(taskOwner,taskChange[1]!,body):taskChange[2]==='delete'?tasks.remove(taskOwner,taskChange[1]!)
     :taskChange[2]==='revert'?tasks.revert(taskOwner,taskChange[1]!,body):tasks.update(taskOwner,taskChange[1]!,body)));

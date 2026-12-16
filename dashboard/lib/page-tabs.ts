@@ -29,6 +29,7 @@ export const pageTabs = {
     upcoming: 'Upcoming',
     board: 'Board',
     topics: 'Topics',
+    updates: 'Updates',
     done: 'Done',
     dropped: 'Dropped',
     archive: 'Archive',

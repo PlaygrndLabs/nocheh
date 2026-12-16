@@ -115,6 +115,8 @@ export type TaskSettings = {
   project_statuses?: Record<string, TaskStatus[]>;
   /** A tracked topic's stage shows at the end of its Telegram topic name (ADR-0394); on unless the owner turns it off. */
   topic_names?: boolean;
+  /** Nocheh keeps a project's tasks current from its groups' messages (ADR-0395); off until the owner turns it on. */
+  auto_update?: boolean;
 };
 /** A list: 'personal', or a project's own list, with the groups and topics that see it. */
 export type Scope = {id: string; name: string | null; open: number; chats?: string[]};
@@ -186,7 +188,8 @@ export const priorityOf = (settings: TaskSettings | undefined, level: number) =>
   settings?.priorities.find(priority => priority.level === level);
 
 /** The ways the Tasks pages list tasks: the dashboard's tabs, which the mini app shares. */
-export type TaskView = 'open' | 'today' | 'upcoming' | 'board' | 'topics' | 'done' | 'dropped' | 'archive' | 'trash';
+export type TaskView =
+  'open' | 'today' | 'upcoming' | 'board' | 'topics' | 'updates' | 'done' | 'dropped' | 'archive' | 'trash';
 /** What each of them asks the owner API for. */
 export const taskQueries: Record<TaskView, string> = {
   open: 'state=open&parent=top',
@@ -194,6 +197,8 @@ export const taskQueries: Record<TaskView, string> = {
   upcoming: 'state=open&when=upcoming',
   board: 'state=all&parent=top&sort=manual',
   topics: 'state=all&parent=top&topics=1&sort=priority',
+  // The Updates tab lists what auto update read, not tasks; the page still asks for its lists and settings.
+  updates: 'state=open&parent=top',
   done: 'state=done&parent=top',
   dropped: 'state=dropped&parent=top',
   archive: 'state=all&in=archive',
@@ -205,6 +210,7 @@ export const emptyTasks: Record<TaskView, string> = {
   upcoming: 'Nothing coming up in the next two weeks',
   board: 'Nothing on the board',
   topics: 'No topic is tracked',
+  updates: 'Nothing needs a look',
   done: 'No done tasks',
   dropped: 'No dropped tasks',
   archive: 'Nothing archived',

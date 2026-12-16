@@ -195,6 +195,11 @@ export const instructions: {key: string; title: string; hint: string}[] = [
     hint: 'One “name: text” line each for the first line of the separate answer, which names the member’s chat it comes from (source), and the short notices in your private chat when that chat can’t be read now (closed) or no answer came (failed). {member} is the name Telegram shows for them. No model is used for the notices. A line you remove keeps its default.',
   },
   {
+    key: 'tasks.auto_update',
+    title: 'Updating tasks from group messages',
+    hint: 'Used when “Update tasks from group messages” is on in Settings › Tasks. It tells the model how to read one group message and say what it changes in the project’s tasks. Keep the JSON answer it asks for: Nocheh checks that answer and drops anything else.',
+  },
+  {
     key: 'tasks.reminder',
     title: 'Task reminder',
     hint: 'Sent to your private chat when a task reminder is due. {title} is the task, {due} its due day, {list} its project and {notes} its notes. A line whose value is missing is left out. Reminders set or changed in a group start with lines from “Reminder lines: who set it and where”.',

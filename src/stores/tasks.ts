@@ -692,6 +692,12 @@ type Patch={title?:string;notes?:string;status_id?:string;priority?:number;start
   repeat?:unknown;parent_id?:string|null;position?:number;project_id?:string|null;group_id?:string|null;tags?:string[];properties?:Record<string,unknown>;
   external?:Record<string,string>;people?:string[];assignees?:string[];reminders?:string[];blocked_by?:string[];related?:string[];duplicate_of?:string[];
   attachments?:Attachment[];archived?:boolean;trashed?:boolean;state?:TaskState;tracks_topic?:boolean};
+/** What auto update reads of a project (TaskRepository.autoView, ADR-0395). A person carries their accounts so the
+ * reader can tell who wrote a message; only their id and name go to the model. */
+export type AutoTask={id:string;revision:number;title:string;status:string;state:TaskState;priority:number;group:string|null;tracks_topic:boolean;assignees:string[];blocked_by:string[]};
+export type AutoView={stages:TaskStatus[];priorities:TaskSettings['priorities'];tasks:AutoTask[];people:{id:string;name:string;accounts:string[]}[]};
+/** At most this many tasks and people of a project are shown to one read. */
+export const AUTO_TASKS=60,AUTO_PEOPLE=40;
 const editable=['title','notes','status','state','priority','start_on','start_time','due_on','due_time','repeat','parent','scope','group','people','assignees','tags',
   'properties','reminders','blocked_by','related','duplicate_of','attachments','tracks_topic'];
 
@@ -1987,6 +1993,60 @@ export class TaskRepository {
         [row.id,result.error_code==='no_permission'?'no_permission':'refused']);
     }
     return handled;
+  }
+  /**
+   * What auto update reads of one project before it asks about a message of `group`, a group or topic of it (ADR-0395);
+   * null while the owner has it off. The project's stages and the priority names; its tasks that are open, or were
+   * closed in the last two days, those labelled with `group` first, each with who it waits on and what blocks it; and
+   * the people of the project's groups that People knows, by the names its chats see.
+   */
+  async autoView(project:string,group:string):Promise<AutoView|null> {
+    const {settings}=await this.current(this.control);
+    if(!settings.auto_update)return null;
+    const tasks=(await this.control.query(`SELECT t.id,t.revision,t.title,t.status_id,t.state,t.priority,t.group_id,t.tracks_topic,
+        coalesce((SELECT array_agg(p.entity_id ORDER BY p.entity_id) FROM owner_task_people p WHERE p.task_id=t.id AND p.role='assignee'),'{}') AS assignees,
+        coalesce((SELECT array_agg(l.other_id ORDER BY l.other_id) FROM owner_task_links l JOIN owner_tasks o ON o.id=l.other_id AND o.project_id=t.project_id AND o.deleted_at IS NULL
+          WHERE l.task_id=t.id AND l.kind='blocked_by'),'{}') AS blocked_by
+      FROM owner_tasks t WHERE t.project_id=$1 AND t.archived_at IS NULL AND t.deleted_at IS NULL AND (t.state='open' OR t.done_at>now()-interval '2 days')
+      ORDER BY t.group_id IS NOT DISTINCT FROM $2 DESC,t.state='open' DESC,t.updated_at DESC,t.id LIMIT $3`,[project,group,AUTO_TASKS])).rows
+      .map(row=>({id:row.id as string,revision:Number(row.revision),title:row.title as string,status:row.status_id as string,state:row.state as TaskState,priority:Number(row.priority),
+        group:row.group_id as string|null,tracks_topic:row.tracks_topic===true,assignees:row.assignees as string[],blocked_by:row.blocked_by as string[]}));
+    const groups=[...await projectGroupSet(this.control,project)];
+    // As a project's chat sees who a task waits on (assigneesSeen): someone in one of its groups now, by the name its chats see.
+    const bound=groups.length?(await this.control.query(`WITH present AS (SELECT DISTINCT s.account_id FROM chat_memberships s JOIN chat_accounts a ON a.id=s.account_id
+        JOIN chats g ON g.id=s.chat_id AND g.kind='group' AND g.parent_id IS NULL AND g.state='active'
+        WHERE s.chat_id=ANY($1::text[]) AND s.state='in'
+          AND NOT EXISTS(SELECT 1 FROM member_chats w WHERE w.member_id=a.member_id AND w.chat_id=s.chat_id AND NOT w.enabled)),
+      known AS (SELECT a.id,a.display_name,a.username,${actorSourceSql('a.')} AS source FROM chat_accounts a WHERE a.id IN (SELECT account_id FROM present) AND ${telegramPersonSql('a.')})
+      SELECT b.entity_id,k.id AS account,k.display_name,coalesce(k.username,(SELECT d.username FROM chats c JOIN chat_details d ON d.chat_id=c.id
+          WHERE c.account_id=k.id AND c.kind='private' AND d.username IS NOT NULL ORDER BY c.id LIMIT 1)) AS username
+        FROM memory_entity_bindings b JOIN known k ON k.source=b.source_object_id JOIN memory_entities e ON e.id=b.entity_id AND e.kind='person' AND e.state='active'
+        WHERE b.binding_kind='source_identity' AND b.state IN ('exact','confirmed') ORDER BY b.entity_id,k.id LIMIT 500`,[groups])).rows:[];
+    const chosen=await accountPeopleNames(this.control,bound.map(item=>item.account)),people=new Map<string,{id:string;name:string;accounts:string[]}>();
+    for(const item of bound) {
+      const name=chosen.get(item.account)??telegramName(item.display_name,item.username);
+      const known=people.get(item.entity_id);
+      if(known)known.accounts.push(item.account);
+      else if(name!==null&&people.size<AUTO_PEOPLE)people.set(item.entity_id,{id:item.entity_id,name,accounts:[item.account]});
+    }
+    return {stages:statusesOf(settings,project),priorities:settings.priorities,tasks,people:[...people.values()]};
+  }
+  /**
+   * One change auto update makes (ADR-0395): Nocheh's own, from one message (`event`) of `group`, a group or topic of
+   * `project`, written as an ordinary change in that project's list, so history keeps what it replaced and anyone who
+   * may can undo it. `writer` is who wrote the message: the words a new task or a closing rests on are theirs, as a
+   * reminder names them (ADR-0255). `key` names the change within its message, so the same change again changes
+   * nothing more. A new task (`task` null) is labelled with `group`.
+   */
+  async autoApply(read:{event:string;project:string;group:string;writer:{owner:true}|{account:string|null;name:string|null}},
+    change:{key:string;task:string|null;revision?:number;body:Record<string,unknown>}):Promise<{id:string;revision:number}> {
+    const chat=read.group,group=directory().groupOf(chat)??chat;
+    const setter:Setter='owner' in read.writer?{by:'owner',account:null,name:null,chat,group}:{by:'person',account:read.writer.account,name:read.writer.name,chat,group};
+    const context:Context={origin:'chat',actor:{kind:'nocheh'},source:read.event,within:read.project,chat:true,setter};
+    const operation='auto:'+digest(canonical(['task-auto-update-v1',read.event,change.key]));
+    const result=change.task===null?await this.insert(operation,{...change.body,scope:read.project,group:chat},context)
+      :await this.change(operation,change.task,{...change.body,expected_revision:change.revision},context);
+    return {id:(result as {id:string}).id,revision:Number((result as {revision:unknown}).revision)};
   }
   async remind():Promise<number> {
     const owner=this.delivery?.owner();

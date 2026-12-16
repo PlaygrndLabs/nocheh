@@ -39,6 +39,7 @@ import {importWorkflowSchema} from '../workflows/imports.js';
 import {memoryAccessSchema} from './memory-access-schema.js';
 import {ownerAutonomySchema} from './owner-autonomy.js';
 import {taskSchema} from './tasks.js';
+import {taskReadSchema} from './task-reads.js';
 import {notionSchema} from './notion.js';
 import {sheetsSchema} from './sheets.js';
 import {chatToolSchema} from './chat-tools.js';
@@ -181,6 +182,7 @@ ${sharingContentSchema}
 ${memoryAccessSchema}
 ${ownerAutonomySchema}
 ${taskSchema}
+${taskReadSchema}
 ${notionSchema}
 ${sheetsSchema}
 ${chatToolSchema}

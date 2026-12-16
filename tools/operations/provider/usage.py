@@ -21,6 +21,7 @@ PARTS = {
     'schedule': ('Scheduled runs', 'Hermes'),
     'memory_review': ('Memory notes', 'Hermes'),
     'guard': ('Secret check', 'Nocheh'),
+    'task_updates': ('Task updates', 'Nocheh'),
     'transcription': ('Voice notes', 'Hermes'),
     'image': ('Images', 'Hermes'),
     'memory': ('Memory', 'Honcho'),

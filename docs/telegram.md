@@ -199,6 +199,15 @@ your name and puts the stage after it. A topic you stop tracking gets its own na
 this off in **Settings › Tasks**
 ([ADR-0394](adr/0394-a-tracked-topics-stage-shows-in-its-name.md)).
 
+## Tasks that follow the group
+
+Turn on **Update tasks from group messages** in **Settings › Tasks** and Nocheh reads each
+message, edit and reaction in a project's groups, and keeps that project's tasks current: the
+stage, the priority, who a task waits on and what blocks it. It sends no message. Only what you
+and your members write moves a task. Each change is in the task's history as made by Nocheh, and
+you can undo it there. A change it is not sure of waits for you on the Tasks page's **Updates**
+tab ([ADR-0395](adr/0395-tasks-follow-what-the-groups-say.md)).
+
 ## Answer privately
 
 A group answer uses only that group. When Nocheh answers your own question in a group whose

@@ -211,6 +211,10 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == '/internal/memory/filter':
             from .privacy import filter_knowledge
             return filter_knowledge(resolve_credentials(),MODEL,body)
+        if self.path == '/internal/tasks/read':
+            # Auto update (ADR-0395) asks on the secret check's model: one short call for each group message.
+            from .task_reads import read_tasks
+            return read_tasks(resolve_credentials('guard'),part_model('guard'),body)
         if self.path == '/internal/memory/recall':
             from .native_memory import recall
             return recall(PROFILE_HOME,body)

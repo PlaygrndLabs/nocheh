@@ -35,6 +35,7 @@ import {useCommand} from './memory/shared';
 import {Board} from './tasks/board';
 import {TaskDrawer} from './tasks/drawer';
 import {Topics} from './tasks/topics';
+import {Updates, type UpdatePage, type UpdateShow} from './tasks/updates';
 import {Chips, ListField, TagsField, withPending} from './tasks/fields';
 import {
   addDays,
@@ -94,7 +95,7 @@ export default function Tasks() {
   const query = useDeferredValue(search.trim());
   const size = view === 'today' || view === 'upcoming' ? GROUPED_PAGE : PAGE;
   const path =
-    `/tasks?${queries[view]}&scope=${encodeURIComponent(scope)}&limit=${view === 'board' || view === 'topics' ? 200 : size}` +
+    `/tasks?${queries[view]}&scope=${encodeURIComponent(scope)}&limit=${view === 'board' || view === 'topics' ? 200 : view === 'updates' ? 1 : size}` +
     (tag ? `&tag=${encodeURIComponent(tag)}` : '') +
     (query ? `&q=${encodeURIComponent(query)}` : '') +
     (page ? `&after=${page * size}` : '');
@@ -105,6 +106,12 @@ export default function Tasks() {
   const tags = list.data?.tags ?? [];
   const settings = list.data?.settings;
   const today = list.data?.today;
+  // The Updates tab counts the changes that wait for the owner, while auto update is on (ADR-0395).
+  const [updateShow, setUpdateShow] = useState<UpdateShow>('needs');
+  const updates = useResource<UpdatePage>(
+    settings?.auto_update ? `/tasks/updates?show=needs&scope=${encodeURIComponent(scope)}` : null,
+    60000,
+  );
   const groupName = (space: string) => {
     // What a chat is comes from the chat directory, never from its id (ADR-0252).
     const chat = chats.find(space);
@@ -125,7 +132,7 @@ export default function Tasks() {
     group: task.group_id ? groupName(task.group_id) : null,
   });
   const openTask = (id: string | null) => setParams({task: id});
-  const listed = view === 'board' || view === 'topics' ? [] : (list.data?.tasks ?? []);
+  const listed = view === 'board' || view === 'topics' || view === 'updates' ? [] : (list.data?.tasks ?? []);
   // Restore and Unarchive are worded buttons, wider than the two icons an open task has.
   const wideActions = view === 'dropped' || view === 'archive' || view === 'trash';
   const pager = <Pager page={page} hasNext={!!list.data?.next} onPage={setPage} />;
@@ -245,6 +252,19 @@ export default function Tasks() {
         onOpen={task => openTask(task.id)}
       />
     );
+  else if (view === 'updates')
+    body = (
+      <Updates
+        on={list.data.settings.auto_update === true}
+        scope={scope}
+        scopes={scopes}
+        settings={list.data.settings}
+        show={updateShow}
+        onShow={setUpdateShow}
+        placeName={groupName}
+        onOpen={openTask}
+      />
+    );
   else if (!listed.length)
     body = (
       <Card>
@@ -292,7 +312,12 @@ export default function Tasks() {
           tabs={views.map(id => ({
             id,
             label: pageTabs.tasks[id],
-            count: id === 'board' || id === 'topics' ? null : (counts?.[id] ?? null),
+            count:
+              id === 'board' || id === 'topics'
+                ? null
+                : id === 'updates'
+                  ? updates.data?.needs || null
+                  : (counts?.[id] ?? null),
           }))}
         />
       }
@@ -339,21 +364,23 @@ export default function Tasks() {
           )}
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
-          <div className="relative">
-            <Search className="pointer-events-none absolute top-2 left-2.5 size-4 text-muted" aria-hidden />
-            <Input
-              type="search"
-              aria-label="Search tasks"
-              placeholder="Search"
-              value={search}
-              className="h-8 w-44 pl-8 text-[13px]"
-              onChange={event => {
-                setPage(0);
-                setSearch(event.target.value);
-              }}
-            />
-          </div>
-          {view !== 'board' && view !== 'topics' && (
+          {view !== 'updates' && (
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-2 left-2.5 size-4 text-muted" aria-hidden />
+              <Input
+                type="search"
+                aria-label="Search tasks"
+                placeholder="Search"
+                value={search}
+                className="h-8 w-44 pl-8 text-[13px]"
+                onChange={event => {
+                  setPage(0);
+                  setSearch(event.target.value);
+                }}
+              />
+            </div>
+          )}
+          {view !== 'board' && view !== 'topics' && view !== 'updates' && (
             <Segmented
               label="Show tasks as"
               size="sm"
