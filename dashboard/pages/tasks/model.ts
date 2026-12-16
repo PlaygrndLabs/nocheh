@@ -165,3 +165,31 @@ export const statusOf = (settings: TaskSettings | undefined, id: string) =>
   settings?.statuses.find(status => status.id === id);
 export const priorityOf = (settings: TaskSettings | undefined, level: number) =>
   settings?.priorities.find(priority => priority.level === level);
+
+/** The ways the Tasks pages list tasks: the dashboard's tabs, which the mini app shares. */
+export type TaskView = 'open' | 'today' | 'upcoming' | 'board' | 'done' | 'dropped' | 'archive' | 'trash';
+/** What each of them asks the owner API for. */
+export const taskQueries: Record<TaskView, string> = {
+  open: 'state=open&parent=top',
+  today: 'state=open&when=today',
+  upcoming: 'state=open&when=upcoming',
+  board: 'state=all&parent=top&sort=manual',
+  done: 'state=done&parent=top',
+  dropped: 'state=dropped&parent=top',
+  archive: 'state=all&in=archive',
+  trash: 'state=all&in=trash',
+};
+export const emptyTasks: Record<TaskView, string> = {
+  open: 'Nothing to do',
+  today: 'Nothing due today',
+  upcoming: 'Nothing coming up in the next two weeks',
+  board: 'Nothing on the board',
+  done: 'No done tasks',
+  dropped: 'No dropped tasks',
+  archive: 'Nothing archived',
+  trash: 'The trash is empty',
+};
+
+/** The day a task shows under in Upcoming: the first of its start and due days still ahead. */
+export const upcomingDay = (task: Task, today: string) =>
+  [task.start_on, task.due_on].filter((value): value is string => !!value && value > today).sort()[0] ?? today;

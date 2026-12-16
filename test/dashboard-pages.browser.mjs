@@ -951,7 +951,10 @@ test('a task is added, edited, finished and reopened from the Tasks page', async
   const history = dialog.getByRole('list', {name: 'History'});
   await history.getByText(/Priority/).waitFor();
   // A change is undone from the history, and so is the undo; both wait while the form has unsaved edits (ADR-0390).
-  const changed = history.getByRole('listitem').filter({hasText: /Priority/}).first();
+  const changed = history
+    .getByRole('listitem')
+    .filter({hasText: /Priority/})
+    .first();
   await dialog.locator('#task-panel-title').fill(title + ' soon');
   await dialog.getByText('Save or discard your edits to undo a change or restore a version.').waitFor();
   assert.equal(await changed.getByRole('button', {name: /^Undo/}).isDisabled(), true);
@@ -2791,7 +2794,7 @@ test('a file over 50 MB in a chosen export is left out of the upload and named i
     const name = basename(folder) + '/';
     assert.deepEqual(job.names.sort(), [name + 'photo_1.jpg', name + 'result.json'], 'the video is never uploaded');
     assert.deepEqual(job.left_out, [{name: name + 'video_1.mp4', size: 50 * 1024 * 1024 + 1}]);
-    assert.equal(job.planned, job.bytes, 'the server is told the upload\'s size first, for its disk check');
+    assert.equal(job.planned, job.bytes, "the server is told the upload's size first, for its disk check");
     // A messages file over its limit stops the upload before anything is sent.
     writeFileSync(join(folder, 'result.json'), Buffer.alloc(128 * 1024 * 1024 + 1, 32));
     const before = await page.evaluate(async () => (await (await fetch('/api/nocheh/jobs')).json()).length);
@@ -3174,7 +3177,9 @@ test('an uncertain task marked as seen stops counting on Health and shows Seen i
   const after = page
     .getByRole('table', {name: 'Things that need a look'})
     .getByRole('row')
-    .filter({hasText: before - 1 === 1 ? 'task has an uncertain result' : `${before - 1} tasks have an uncertain result`});
+    .filter({
+      hasText: before - 1 === 1 ? 'task has an uncertain result' : `${before - 1} tasks have an uncertain result`,
+    });
   if (before > 1) await after.waitFor();
   assert.deepEqual(problems, []);
   await page.close();
@@ -4766,7 +4771,11 @@ test('the members’ app is in English only, whatever Telegram’s language, wit
   await page.getByRole('heading', {name: 'Settings', level: 1}).waitFor();
   assert.equal(await page.getByText('Language', {exact: true}).count(), 0);
   assert.equal(await page.getByText('Follow Telegram').count(), 0);
-  assert.equal(await page.getByRole('radio').count(), 0);
+  // The only choice on the page is the look.
+  assert.deepEqual(
+    await page.getByRole('radiogroup').evaluateAll(groups => groups.map(group => group.getAttribute('aria-label'))),
+    ['Look'],
+  );
   // Only the eight routes: nothing asks for or saves a language.
   assert.equal(answers.filter(({path}) => /\/prefs/.test(path)).length, 0);
   assert.deepEqual(problems, []);
@@ -5331,6 +5340,216 @@ test('the search opens from the phone header', async () => {
     .click();
   await page.waitForFunction(() => document.activeElement?.id === 'quiet-hours');
   assert.match(page.url(), /#settings\?view=telegram&tab=activity$/);
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
+/**
+ * The look of the two phone apps: light unless this phone chose otherwise, whatever Telegram's theme and the device's.
+ * The page also tells Telegram which colours to draw around it; the test stands in for Telegram and records them.
+ */
+const darkTelegram = '&tgWebAppThemeParams=' + encodeURIComponent(JSON.stringify({bg_color: '#17212b'}));
+const lightTelegram = '&tgWebAppThemeParams=' + encodeURIComponent(JSON.stringify({bg_color: '#ffffff'}));
+async function openPhone(address) {
+  const page = await browser.newPage({viewport: {width: 390, height: 844}, colorScheme: 'dark'});
+  const problems = [];
+  page.on('pageerror', error => problems.push('page error: ' + error.message));
+  page.on('console', message => {
+    if (message.type() === 'error' && !/Failed to load resource/.test(message.text()))
+      problems.push('console: ' + message.text());
+  });
+  await page.addInitScript(() => {
+    window.__telegram = [];
+    window.TelegramWebviewProxy = {postEvent: (type, data) => window.__telegram.push(type + ' ' + data)};
+  });
+  await page.goto(origin + address);
+  return {page, problems};
+}
+const isDark = page => page.evaluate(() => document.documentElement.classList.contains('dark'));
+const lastColours = page =>
+  page.evaluate(() =>
+    ['header', 'background', 'bottom_bar'].map(
+      part =>
+        window.__telegram
+          .filter(event => event.startsWith(`web_app_set_${part}_color `))
+          .pop()
+          ?.split(' ')[1],
+    ),
+  );
+
+test('the mini app is light by default, and keeps the look chosen on this phone', async () => {
+  const {page, problems} = await openPhone('/mini/#tgWebAppData=preview-launch' + darkTelegram);
+  // Light even while signed out, with Telegram and the device both dark.
+  await page.locator('#mini-password').fill('preview-password');
+  assert.equal(await isDark(page), false);
+  await page.getByRole('button', {name: 'Sign in'}).click();
+  const more = page.getByRole('navigation', {name: 'Main'}).getByRole('link', {name: 'More'});
+  await more.click();
+  const look = page.getByRole('radiogroup', {name: 'Look'});
+  assert.equal(await look.getByRole('radio', {name: 'Light'}).getAttribute('aria-checked'), 'true');
+  assert.deepEqual(await lastColours(page), ['{"color":"#fafafd"}', '{"color":"#fafafd"}', '{"color":"#ffffff"}']);
+  await look.getByRole('radio', {name: 'Dark'}).click();
+  assert.equal(await isDark(page), true);
+  assert.deepEqual(await lastColours(page), ['{"color":"#070b1b"}', '{"color":"#070b1b"}', '{"color":"#0f1326"}']);
+  // The choice is kept on this phone.
+  await page.reload();
+  await look.getByRole('radio', {name: 'Dark'}).waitFor();
+  assert.equal(await isDark(page), true);
+  assert.equal(await look.getByRole('radio', {name: 'Dark'}).getAttribute('aria-checked'), 'true');
+  // Match Telegram follows the theme Telegram opened the app with.
+  await look.getByRole('radio', {name: 'Match Telegram'}).click();
+  assert.equal(await isDark(page), true);
+  await page.goto('about:blank');
+  await page.goto(origin + '/mini/#tgWebAppData=preview-launch' + lightTelegram);
+  await more.click();
+  await look.getByRole('radio', {name: 'Match Telegram'}).waitFor();
+  assert.equal(await isDark(page), false);
+  await look.getByRole('radio', {name: 'Light'}).click();
+  assert.equal(await page.evaluate(() => localStorage.getItem('nocheh.mini-look')), 'light');
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
+test('the members’ app is light by default, and keeps the look chosen on this phone', async () => {
+  await resetMembers();
+  const launch = '/m/#tgWebAppData=' + encodeURIComponent(memberLaunch(201));
+  const {page, problems} = await openPhone(launch + darkTelegram);
+  await page.getByRole('heading', {name: 'Tasks', level: 1}).waitFor();
+  assert.equal(await isDark(page), false);
+  assert.deepEqual(await lastColours(page), ['{"color":"#fafafd"}', '{"color":"#fafafd"}', '{"color":"#ffffff"}']);
+  await memberTab(page, 'Settings').click();
+  const look = page.getByRole('radiogroup', {name: 'Look'});
+  assert.equal(await look.getByRole('radio', {name: 'Light'}).getAttribute('aria-checked'), 'true');
+  // Match Telegram follows the theme this launch came with.
+  await look.getByRole('radio', {name: 'Match Telegram'}).click();
+  assert.equal(await isDark(page), true);
+  await look.getByRole('radio', {name: 'Light'}).click();
+  assert.equal(await isDark(page), false);
+  await look.getByRole('radio', {name: 'Dark'}).click();
+  assert.equal(await isDark(page), true);
+  assert.deepEqual(await lastColours(page), ['{"color":"#070b1b"}', '{"color":"#070b1b"}', '{"color":"#0f1326"}']);
+  // The choice is kept on this phone, beside the project last opened, in the page's own key.
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('nocheh.member-ui')).look), 'dark');
+  await page.goto('about:blank');
+  await page.goto(origin + launch + lightTelegram);
+  await page.getByRole('heading', {name: 'Tasks', level: 1}).waitFor();
+  assert.equal(await isDark(page), true);
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
+/** The owner's mini app, signed in on a phone-sized page. It opens on Tasks. */
+async function openMini() {
+  const {page, problems} = await openPhone('/mini/#tgWebAppData=preview-launch' + lightTelegram);
+  await page.locator('#mini-password').fill('preview-password');
+  await page.getByRole('button', {name: 'Sign in'}).click();
+  const nav = page.getByRole('navigation', {name: 'Main'});
+  await nav.waitFor();
+  return {page, problems, nav};
+}
+
+test('the mini app opens on Tasks: one list picker, short rows, a tick to finish and an add box that needs only a title', async () => {
+  const {page, problems, nav} = await openMini();
+  assert.deepEqual(await nav.getByRole('link').allInnerTexts(), ['Tasks', 'Inbox', 'Schedules', 'More']);
+  assert.equal(await nav.getByRole('link', {name: 'Tasks'}).getAttribute('aria-current'), 'page');
+  const show = page.getByRole('radiogroup', {name: 'Show'});
+  assert.deepEqual(
+    (await show.getByRole('radio').allInnerTexts()).map(text => text.replace(/\s*\d+$/, '')),
+    ['Open', 'Today', 'Upcoming', 'Done'],
+  );
+  // One picker chooses the list; the add form, the second row of chips and the table switch are gone.
+  await page.getByRole('button', {name: /Change list$/}).click();
+  const lists = page.getByRole('dialog', {name: 'Show tasks from'}).getByRole('radiogroup', {name: 'List'});
+  assert.equal(await lists.getByRole('radio', {name: /^All lists/}).getAttribute('aria-checked'), 'true');
+  await lists.getByRole('radio', {name: /^Personal/}).click();
+  await page.getByRole('button', {name: 'List: Personal. Change list'}).waitFor();
+  assert.match(page.url(), /#tasks\?list=personal$/);
+  assert.equal(await page.getByRole('radiogroup', {name: 'View'}).count(), 0);
+
+  // Adding needs only a title; the box stays open for the next one.
+  const title = 'Phone task ' + Date.now();
+  await page.getByRole('button', {name: /^Add a task/}).click();
+  const add = page.getByRole('dialog', {name: 'New task'});
+  assert.equal(await add.getByRole('button', {name: 'Add', exact: true}).isDisabled(), true);
+  await add.getByRole('textbox', {name: 'Task', exact: true}).fill(title);
+  await add.getByRole('button', {name: 'Add', exact: true}).click();
+  await page.getByText('Added to Personal.').waitFor();
+  assert.equal(await add.getByRole('textbox', {name: 'Task', exact: true}).inputValue(), '');
+  await page.keyboard.press('Escape');
+  const row = page.getByRole('listitem').filter({hasText: title});
+  await row.waitFor();
+
+  // The task opens as its own page: a tap on a status changes it.
+  await row.getByRole('button', {name: title}).click();
+  const task = page.getByRole('dialog', {name: title});
+  const status = task.getByRole('radiogroup', {name: 'Status'});
+  await status.getByRole('radio', {name: 'In progress'}).click();
+  await page.getByText('Moved to In progress.').waitFor();
+  await status.getByRole('radio', {name: 'In progress', checked: true}).waitFor();
+  // Every other field is one tap away, in the dashboard's own form.
+  await task.getByRole('button', {name: 'All fields'}).click();
+  await page.getByRole('dialog', {name: 'Task', exact: true}).getByLabel('Repeat').waitFor();
+  await page.keyboard.press('Escape');
+  await task.getByRole('button', {name: 'Close'}).click();
+  await page.getByRole('region', {name: 'In progress'}).getByRole('listitem').filter({hasText: title}).waitFor();
+
+  // The tick finishes it; Done lists it and the tick there reopens it.
+  await row.getByRole('checkbox', {name: `Mark “${title}” done`}).click();
+  await page.getByText('Task done.').waitFor();
+  await row.waitFor({state: 'detached'});
+  await show.getByRole('radio', {name: /^Done/}).click();
+  await row.getByRole('checkbox', {name: `Reopen “${title}”`}).click();
+  await page.getByText('Task reopened.').waitFor();
+  await show.getByRole('radio', {name: /^Open/}).click();
+  await row.waitFor();
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
+test('the mini app keeps Health, the archive and trash, the look and signing out under More', async () => {
+  const {page, problems, nav} = await openMini();
+  // A task to throw away, made and trashed from its own page.
+  const title = 'Phone trash ' + Date.now();
+  await page.getByRole('button', {name: /^Add a task/}).click();
+  await page.getByRole('dialog', {name: 'New task'}).getByRole('textbox', {name: 'Task', exact: true}).fill(title);
+  await page.keyboard.press('Enter');
+  await page.getByText(/^(Added to .+|Task added)\.$/).waitFor();
+  await page.keyboard.press('Escape');
+  const row = page.getByRole('listitem').filter({hasText: title});
+  await row.getByRole('button', {name: title}).click();
+  await page.getByRole('dialog', {name: title}).getByRole('button', {name: 'More actions'}).click();
+  await page.getByRole('dialog', {name: 'This task'}).getByRole('button', {name: 'Move to trash'}).click();
+  await page.getByText('Task moved to the trash.').waitFor();
+  await row.waitFor({state: 'detached'});
+
+  const more = nav.getByRole('link', {name: /^More/});
+  await more.click();
+  await page.getByRole('heading', {name: 'More', level: 1}).waitFor();
+  assert.equal(await nav.getByRole('link', {name: 'Home'}).count(), 0);
+  await page.getByRole('radiogroup', {name: 'Look'}).waitFor();
+  await page.getByRole('button', {name: 'Sign out of this phone'}).waitFor();
+  // Health is the dashboard's list, one tap in and one back.
+  await page.getByRole('link', {name: /^Health/}).click();
+  await page.getByRole('heading', {name: 'Health', level: 1}).waitFor();
+  assert.equal(await more.getAttribute('aria-current'), 'page');
+  await page.getByRole('link', {name: 'Back to More'}).click();
+  // Dropped, archived and deleted tasks live here, not on the Tasks page.
+  await page.getByRole('link', {name: /^Archive and trash/}).click();
+  await page.getByRole('heading', {name: 'Archive and trash', level: 1}).waitFor();
+  assert.equal(await more.getAttribute('aria-current'), 'page');
+  assert.equal(await nav.getByRole('link', {name: 'Tasks'}).getAttribute('aria-current'), null);
+  const kept = page.getByRole('radiogroup', {name: 'Show'});
+  assert.deepEqual(
+    (await kept.getByRole('radio').allInnerTexts()).map(text => text.replace(/\s*\d+$/, '')),
+    ['Dropped', 'Archive', 'Trash'],
+  );
+  assert.equal(await page.getByRole('button', {name: /^Add a task/}).count(), 0);
+  await kept.getByRole('radio', {name: /^Trash/}).click();
+  await row.getByRole('button', {name: 'Restore'}).click();
+  await row.waitFor({state: 'detached'});
+  await page.getByRole('link', {name: 'Back to More'}).click();
+  await nav.getByRole('link', {name: 'Tasks'}).click();
+  await row.waitFor();
   assert.deepEqual(problems, []);
   await page.close();
 });

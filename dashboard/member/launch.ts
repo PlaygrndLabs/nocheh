@@ -4,6 +4,7 @@
  * listener has accepted it, so an owner or a closed launch is never stored. The page never reads the owner page's keys.
  */
 import {MEMBER_APP_STORAGE_KEYS} from '../../src/member-app-wire';
+import {applyLook, toLook, type Look} from '../lib/look';
 
 export type Launch = {data: string; fresh: boolean; theme: string | null};
 
@@ -41,17 +42,22 @@ export const keepLaunch = (data: string) => write(() => sessionStorage, MEMBER_A
 /** The launch is no longer accepted (too old, or signed out): this visit forgets it. */
 export const dropLaunch = () => write(() => sessionStorage, MEMBER_APP_STORAGE_KEYS.launch, null);
 
-/** What the page remembers on this phone: the last project chosen. */
-export type MemberUi = {project?: string};
+/** What the page remembers on this phone: the last project chosen, and the look when it isn't light. */
+export type MemberUi = {project?: string; look?: Look};
 export function readUi(): MemberUi {
   try {
     const value = JSON.parse(read(() => localStorage, MEMBER_APP_STORAGE_KEYS.ui) || '{}');
-    return typeof value?.project === 'string' && /^[a-f0-9]{64}$/.test(value.project) ? {project: value.project} : {};
+    return {
+      ...(typeof value?.project === 'string' && /^[a-f0-9]{64}$/.test(value.project) ? {project: value.project} : {}),
+      ...(toLook(value?.look) === 'light' ? {} : {look: toLook(value?.look)}),
+    };
   } catch {
     return {};
   }
 }
-export const writeUi = (ui: MemberUi) => write(() => localStorage, MEMBER_APP_STORAGE_KEYS.ui, JSON.stringify(ui));
+/** Saves one thing the page remembers and keeps the rest. */
+export const writeUi = (ui: MemberUi) =>
+  write(() => localStorage, MEMBER_APP_STORAGE_KEYS.ui, JSON.stringify({...readUi(), ...ui}));
 
 /** Sign out, a closed app or an owner launch: forget everything this page kept, and only its own keys. */
 export function forgetAll() {
@@ -59,24 +65,38 @@ export function forgetAll() {
   write(() => localStorage, MEMBER_APP_STORAGE_KEYS.ui, null);
 }
 
-/** Follows Telegram's light or dark theme when the launch gives one, else the device's. */
-export function applyTheme(background: string | null) {
-  const match = (background ?? '').match(/^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i);
-  const dark = match
-    ? 0.2126 * parseInt(match[1]!, 16) + 0.7152 * parseInt(match[2]!, 16) + 0.0722 * parseInt(match[3]!, 16) < 128
-    : matchMedia('(prefers-color-scheme: dark)').matches;
-  document.documentElement.classList.toggle('dark', dark);
-}
-
 const telegramWeb = ['https://web.telegram.org', 'https://webk.telegram.org', 'https://webz.telegram.org'];
-/** Tells Telegram something: that the page is ready, to take the full height, or to close the app. */
-export function telegramEvent(type: 'web_app_ready' | 'web_app_expand' | 'web_app_close') {
+type TelegramEvent =
+  | 'web_app_ready'
+  | 'web_app_expand'
+  | 'web_app_close'
+  | 'web_app_set_header_color'
+  | 'web_app_set_background_color'
+  | 'web_app_set_bottom_bar_color';
+/** Tells Telegram something: that the page is ready, to take the full height, to close the app, or which colours to
+ * draw around the page. */
+export function telegramEvent(type: TelegramEvent, data: Record<string, string> = {}) {
   try {
     const proxy = (window as any).TelegramWebviewProxy;
-    if (proxy?.postEvent) proxy.postEvent(type, '{}');
+    if (proxy?.postEvent) proxy.postEvent(type, JSON.stringify(data));
     else if (window.parent !== window) {
       const web = telegramWeb.find(origin => document.referrer.startsWith(origin + '/')) ?? 'https://web.telegram.org';
-      window.parent.postMessage(JSON.stringify({eventType: type, eventData: {}}), web);
+      window.parent.postMessage(JSON.stringify({eventType: type, eventData: data}), web);
     }
   } catch {}
+}
+
+/** Telegram's own background colour, as this launch gave it; "Match Telegram" follows it. */
+let telegramBackground: string | null = null;
+/** The look chosen on this phone: light until the member picks dark or Telegram's own. */
+export const savedLook = (): Look => readUi().look ?? 'light';
+/** Draws the page in the saved look; `background` is Telegram's own, from a fresh launch. */
+export function showLook(background?: string | null) {
+  if (background !== undefined) telegramBackground = background;
+  applyLook(savedLook(), telegramBackground, telegramEvent);
+}
+/** Keeps the member's choice of look on this phone and shows it at once. */
+export function chooseLook(look: Look) {
+  writeUi({look});
+  showLook();
 }

@@ -15,10 +15,10 @@ import {LogoMark} from './ui/logo';
 import {memberApi, MemberApiError, SCREEN_EVENT, screenFor, useLaunch, type Screen} from './member/api';
 import type {WordKey} from './member/i18n';
 import {
-  applyTheme,
   dropLaunch,
   forgetAll,
   keepLaunch,
+  showLook,
   takeLaunch,
   telegramEvent,
   writeUi,
@@ -196,7 +196,7 @@ function MemberApp({launch}: {launch: Launch}) {
 
 const launch = takeLaunch();
 useLaunch(launch.data);
-applyTheme(launch.theme);
+showLook(launch.theme);
 const root = document.getElementById('root');
 if (root)
   createRoot(root).render(

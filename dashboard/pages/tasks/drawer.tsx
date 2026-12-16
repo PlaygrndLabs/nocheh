@@ -1230,7 +1230,7 @@ function Subtasks({
   );
 }
 
-function Comments({task, readOnly}: {task: Detail; readOnly: boolean}) {
+export function Comments({task, readOnly}: {task: Detail; readOnly: boolean}) {
   const command = useCommand();
   const feedback = useFeedback();
   const [text, setText] = useState('');
@@ -1348,9 +1348,17 @@ function describe(changes: Record<string, any>, settings: TaskSettings | undefin
 /**
  * A task's history, newest first. Each change that kept what it replaced can be undone on its own, and the task can be
  * restored to how it was right after any entry (ADR-0390). Both wait while the form has unsaved edits, so a put-back
- * never mixes with them.
+ * never mixes with them; the phone's task page saves each edit at once and has none.
  */
-function History({task, settings, editing}: {task: Detail; settings: TaskSettings | undefined; editing: boolean}) {
+export function History({
+  task,
+  settings,
+  editing = false,
+}: {
+  task: Detail;
+  settings: TaskSettings | undefined;
+  editing?: boolean;
+}) {
   const command = useCommand();
   const feedback = useFeedback();
   const revert = async (entry: Detail['activity'][number], mode: 'undo' | 'restore') => {
