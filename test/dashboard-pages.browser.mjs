@@ -4239,6 +4239,22 @@ async function settles(locator, expected) {
   assert.equal(await locator.count(), expected);
 }
 const memberTab = (page, name) => page.getByRole('navigation').getByRole('button', {name});
+/** The project the members' Tasks tab shows: its name is the page's picker. */
+const memberProject = (page, name) => page.getByRole('button', {name: name + '. Change project', exact: true});
+async function chooseMemberProject(page, name) {
+  await page.getByRole('button', {name: /\. Change project$/}).click();
+  await page.getByRole('radiogroup', {name: 'Projects'}).getByRole('radio', {name}).click();
+  await memberProject(page, name).waitFor();
+}
+/** One choice in the Filters sheet of the members' Tasks tab, such as a group or a tag. */
+async function chooseMemberFilter(page, kind, name) {
+  await page.getByRole('button', {name: 'Filters', exact: true}).click();
+  await page
+    .getByRole('dialog', {name: 'Filters'})
+    .getByRole('radiogroup', {name: kind})
+    .getByRole('radio', {name})
+    .click();
+}
 
 test('the members’ app opens from the launch with four tabs, Chat greyed, no password, and a bare address', async () => {
   await resetMembers();
@@ -4268,9 +4284,8 @@ test('the members’ app opens from the launch with four tabs, Chat greyed, no p
 test('the members’ app shows only the member’s boards, with remembered project chips, filters and groups', async () => {
   await resetMembers();
   const {page, problems, answers} = await openMember(201);
-  const chips = page.getByRole('radiogroup', {name: 'Projects'});
-  await chips.getByRole('radio', {name: 'Studio launch', checked: true}).waitFor();
-  const list = page.getByRole('list', {name: 'Studio launch'});
+  await memberProject(page, 'Studio launch').waitFor();
+  const list = page.getByRole('region', {name: 'Studio launch'});
   await list.getByText('Print the launch posters').waitFor();
   assert.equal(await list.getByRole('listitem').count(), 5);
   // A board is the project's whole list: a task of Print crew, a group Lena is not in, shows by that group's name.
@@ -4290,20 +4305,20 @@ test('the members’ app shows only the member’s boards, with remembered proje
   await page.getByRole('radio', {name: 'Trash'}).click();
   await page.getByText('Old flyer draft').waitFor();
   await page.getByRole('radio', {name: 'Open'}).click();
-  await page.getByLabel('Tag').selectOption('Print');
+  // Tags and groups are behind one Filters button; a filter that is on shows under the switch and comes off in a tap.
+  await chooseMemberFilter(page, 'Tag', 'Print');
   await settles(list.getByRole('listitem'), 1);
+  await page.getByRole('button', {name: 'Remove the filter Print'}).click();
+  await settles(list.getByRole('listitem'), 5);
   // Another project, remembered on this phone for the next launch.
-  await chips.getByRole('radio', {name: 'Garden redesign'}).click();
+  await chooseMemberProject(page, 'Garden redesign');
   await page.getByText('Measure the beds').waitFor();
   assert.match(
     await page.evaluate(() => JSON.parse(localStorage.getItem('nocheh.member-ui')).project),
     /^[a-f0-9]{64}$/,
   );
   await openMember(201, {page});
-  await page
-    .getByRole('radiogroup', {name: 'Projects'})
-    .getByRole('radio', {name: 'Garden redesign', checked: true})
-    .waitFor();
+  await memberProject(page, 'Garden redesign').waitFor();
   // Groups: each with its board, and a tap opens that group's tasks.
   await memberTab(page, 'Groups').click();
   const groups = page.getByRole('list', {name: 'Groups'});
@@ -4311,10 +4326,7 @@ test('the members’ app shows only the member’s boards, with remembered proje
   await groups.getByRole('listitem').filter({hasText: 'Weekend notes'}).getByText('No task board').waitFor();
   await groups.getByRole('listitem').filter({hasText: 'Book club'}).getByText('Board closed').waitFor();
   await groups.getByRole('button', {name: /Aurora planning/}).click();
-  await page
-    .getByRole('radiogroup', {name: 'Projects'})
-    .getByRole('radio', {name: 'Studio launch', checked: true})
-    .waitFor();
+  await memberProject(page, 'Studio launch').waitFor();
   await page.getByText('Print the launch posters').waitFor();
   // Nothing from a project the member is in none of the groups of ever reached the page.
   assert.equal(answers.filter(({body}) => body.includes('HIDDENMARK')).length, 0);
@@ -4433,6 +4445,9 @@ test('the members’ app adds a task for a group or the whole project, comments,
   await form.getByText('Everyone in Studio launch’s groups will see this task, whatever its group.').waitFor();
   await form.getByLabel('Group').selectOption({label: 'Aurora planning'});
   await form.getByLabel('Title').fill('Hang the bunting');
+  // Only the title is needed; the rest waits behind More fields.
+  assert.equal(await form.getByLabel('Tags').count(), 0);
+  await form.getByRole('button', {name: 'More fields'}).click();
   await form.getByLabel('Tags').fill('Decor, Outside');
   await form.getByRole('button', {name: 'Add task'}).click();
   const drawer = page.getByRole('dialog', {name: 'Hang the bunting'});
@@ -4509,7 +4524,8 @@ test('the members’ app with read access only shows no buttons and says why', a
   const {page, problems} = await openMember(202);
   await page.getByText('You can read these tasks. The owner can let you change them.').first().waitFor();
   assert.equal(await page.getByRole('button', {name: 'New task'}).count(), 0);
-  assert.equal(await page.getByRole('radiogroup', {name: 'Projects'}).count(), 0, 'one project, no chips');
+  assert.equal(await page.getByRole('button', {name: /Change project$/}).count(), 0, 'one project, no picker');
+  assert.equal(await page.getByRole('checkbox').count(), 0, 'no tick without write access');
   await page.getByText('Print the launch posters').click();
   const drawer = page.getByRole('dialog', {name: 'Print the launch posters'});
   await drawer.getByText('Use the matte paper.').waitFor();
@@ -4700,6 +4716,35 @@ test('the members’ app lists the member’s own schedules in Settings, which t
   await resetMembers();
 });
 
+test('the members’ app finishes a task with the tick on its row, and reopens it from Done', async () => {
+  await resetMembers();
+  const {page, problems, answers} = await openMember(201);
+  const list = page.getByRole('region', {name: 'Studio launch'});
+  // Open tasks sit under their status, each with a tick.
+  const waiting = list.getByRole('region', {name: 'Not started'});
+  await settles(waiting.getByRole('listitem'), 4);
+  await waiting.getByRole('checkbox', {name: 'Finish “Pick the paper”'}).click();
+  await page.getByText('Finished.').waitFor();
+  await settles(waiting.getByRole('listitem'), 3);
+  const sent = answers.find(({path, request}) => /^\/api\/member\/tasks\/[a-f0-9]{64}$/.test(path) && request);
+  assert.deepEqual(JSON.parse(sent.request).patch, {state: 'done'});
+  await page.getByRole('radio', {name: 'Done'}).click();
+  const done = list.getByRole('checkbox', {name: 'Reopen “Pick the paper”'});
+  assert.equal(await done.getAttribute('aria-checked'), 'true');
+  await done.click();
+  await page.getByText('Reopened.').waitFor();
+  await page.getByRole('radio', {name: 'Open'}).click();
+  await settles(waiting.getByRole('listitem'), 4);
+  // The trash has no tick and no New task.
+  await page.getByRole('radio', {name: 'Trash'}).click();
+  await list.getByText('Old flyer draft').waitFor();
+  assert.equal(await list.getByRole('checkbox').count(), 0);
+  assert.equal(await page.getByRole('button', {name: 'New task'}).count(), 0);
+  assert.deepEqual(problems, []);
+  await page.close();
+  await resetMembers();
+});
+
 test('the members’ app adds a subtask where its parent is, with no group to choose', async () => {
   await resetMembers();
   const {page, problems, answers} = await openMember(201);
@@ -4707,6 +4752,7 @@ test('the members’ app adds a subtask where its parent is, with no group to ch
   const form = page.getByRole('dialog', {name: 'New task'});
   assert.equal(await form.getByLabel('Group').inputValue(), '-30001');
   // Under a task set on the whole project: the group goes, and the line says who sees it.
+  await form.getByRole('button', {name: 'More fields'}).click();
   await form.getByLabel('Under task').selectOption({label: 'Book the venue'});
   assert.equal(await form.getByLabel('Group').count(), 0);
   await form.getByText('Everyone in Studio launch’s groups will see this task, whatever its group.').waitFor();
@@ -4729,23 +4775,33 @@ test('the members’ app filters a board by any group of its project, and opens 
     .getByRole('list', {name: 'Groups'})
     .getByRole('button', {name: /Aurora planning/})
     .click();
-  const list = page.getByRole('list', {name: 'Studio launch'});
+  const list = page.getByRole('region', {name: 'Studio launch'});
   await list.getByText('Print the launch posters').waitFor();
-  // The filter lists every group of the project, Lena's own and the others (ADR-0276).
-  const filter = page.getByRole('combobox', {name: 'Group'});
-  assert.equal(await filter.inputValue(), '-30001');
+  // The group tapped on the Groups tab is the filter, shown under the switch.
+  await page.getByRole('button', {name: 'Remove the filter Aurora planning'}).waitFor();
   assert.equal(await list.getByText('Book the venue').count(), 0);
   assert.equal(await list.getByText('Proof the banner').count(), 0);
-  await filter.selectOption({label: 'Print crew'});
+  // The filter lists every group of the project, Lena's own and the others (ADR-0276).
+  await page.getByRole('button', {name: 'Filters', exact: true}).click();
+  const filter = page.getByRole('dialog', {name: 'Filters'}).getByRole('radiogroup', {name: 'Group'});
+  assert.deepEqual(await filter.getByRole('radio').allInnerTexts(), ['All groups', 'Aurora planning', 'Print crew']);
+  assert.equal(await filter.getByRole('radio', {name: 'Aurora planning'}).getAttribute('aria-checked'), 'true');
+  await filter.getByRole('radio', {name: 'Print crew'}).click();
   await list.getByText('Proof the banner').waitFor();
   await settles(list.getByRole('listitem'), 1);
-  await filter.selectOption({label: 'All groups'});
+  await chooseMemberFilter(page, 'Group', 'All groups');
   await list.getByText('Book the venue').waitFor();
   await list.getByText('Print the launch posters').waitFor();
-  // A project with one group needs no filter.
-  await page.getByRole('radiogroup', {name: 'Projects'}).getByRole('radio', {name: 'Garden redesign'}).click();
+  assert.equal(await page.getByRole('button', {name: /^Remove the filter/}).count(), 0);
+  // A project with one group needs no group filter.
+  await chooseMemberProject(page, 'Garden redesign');
   await page.getByText('Measure the beds').waitFor();
-  assert.equal(await page.getByRole('combobox', {name: 'Group'}).count(), 0, 'one group needs no filter');
+  if (await page.getByRole('button', {name: 'Filters', exact: true}).count()) {
+    await page.getByRole('button', {name: 'Filters', exact: true}).click();
+    const filters = page.getByRole('dialog', {name: 'Filters'});
+    await filters.getByRole('radiogroup', {name: 'Tag'}).waitFor();
+    assert.equal(await filters.getByRole('radiogroup', {name: 'Group'}).count(), 0, 'one group needs no filter');
+  }
   assert.deepEqual(problems, []);
   await page.close();
 });
@@ -4913,14 +4969,13 @@ test('Long-term lists facts newest first with their sources, by chat or person, 
 test('the members’ app shows assignees by Telegram name with the rest counted, and statuses and columns by name', async () => {
   await resetMembers();
   const {page, problems} = await openMember(201);
-  const list = page.getByRole('list', {name: 'Studio launch'});
-  const row = title => list.getByRole('listitem').filter({hasText: title});
-  // Rows: the owner's status names, and who does each task.
-  await row('Print the launch posters').getByText('At the printer').waitFor();
-  await row('Print the launch posters').getByText('Ravi, Sana and 2 other people').waitFor();
-  await row('Book the venue').getByText('1 other person').waitFor();
-  await row('Book the venue').getByText('Not started').waitFor();
-  assert.equal(await row('Label the seed trays').getByLabel('Assignees').count(), 0, 'nobody: nothing shown');
+  const list = page.getByRole('region', {name: 'Studio launch'});
+  const row = (title, status) =>
+    (status ? list.getByRole('region', {name: status}) : list).getByRole('listitem').filter({hasText: title});
+  // Rows sit under the owner's status names, and say who does each task.
+  await row('Print the launch posters', 'At the printer').getByText('Ravi, Sana and 2 other people').waitFor();
+  await row('Book the venue', 'Not started').getByText('1 other person').waitFor();
+  assert.doesNotMatch(await row('Label the seed trays').innerText(), /person|people/, 'nobody: nothing shown');
   // The drawer names each shared column and its choices, never their ids.
   await page.getByText('Print the launch posters').click();
   const drawer = page.getByRole('dialog', {name: 'Print the launch posters'});
@@ -4976,6 +5031,7 @@ test('the members’ app shows assignees by Telegram name with the rest counted,
   // New task: the first open status by default (not sent), and the shared columns.
   await page.getByRole('button', {name: 'New task'}).click();
   const form = page.getByRole('dialog', {name: 'New task'});
+  await form.getByRole('button', {name: 'More fields'}).click();
   assert.equal(await form.getByLabel('Status').inputValue(), 's-todo');
   await form.getByLabel('Title').fill('Hang the bunting');
   await form.getByRole('group', {name: 'Rooms'}).getByLabel('Yard').check();

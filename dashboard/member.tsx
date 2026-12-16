@@ -139,7 +139,8 @@ function MemberApp({launch}: {launch: Launch}) {
   else
     body = (
       <div className="flex h-dvh flex-col">
-        <main className="min-h-0 flex-1 overflow-y-auto">
+        {/* Tasks keeps New task in view and scrolls its own list; the other tabs scroll whole. */}
+        <main className={cn('min-h-0 flex-1', tab === 'tasks' ? 'overflow-hidden' : 'overflow-y-auto')}>
           {tab === 'tasks' && <MemberTasks me={me} focus={focus} onMe={load} />}
           {tab === 'groups' && (
             <MemberGroups
