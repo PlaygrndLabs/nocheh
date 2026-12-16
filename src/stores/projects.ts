@@ -92,6 +92,9 @@ export async function moveGroupTasks(db:Pick<pg.PoolClient,'query'>,group:string
   if(!moved.length)return 0;
   const at=(await db.query('SELECT clock_timestamp()::text AS at')).rows[0].at as string;
   const ids=moved.map(task=>task.id as string),cut=moved.filter(task=>task.cut===true).map(task=>task.id as string);
+  // A moved task stops tracking its topic when the new project already has a task that does (ADR-0393).
+  await db.query(`UPDATE owner_tasks t SET tracks_topic=false WHERE t.id=ANY($1::text[]) AND t.tracks_topic AND t.archived_at IS NULL AND t.deleted_at IS NULL
+    AND EXISTS (SELECT 1 FROM owner_tasks o WHERE o.project_id=$2 AND o.group_id=t.group_id AND o.tracks_topic AND o.archived_at IS NULL AND o.deleted_at IS NULL)`,[ids,to]);
   await db.query(`UPDATE owner_tasks SET project_id=$2,parent_id=CASE WHEN id=ANY($3::text[]) THEN NULL ELSE parent_id END,project_since=$4::timestamptz,
     revision=revision+1,updated_at=now() WHERE id=ANY($1::text[])`,[ids,to,cut,at]);
   for(const id of ids)await db.query(`INSERT INTO owner_task_activity(task_id,actor,origin,changes,at) VALUES($1,'{"kind":"owner"}','dashboard',$2,$3::timestamptz)`,

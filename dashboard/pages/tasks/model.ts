@@ -43,6 +43,8 @@ export type Task = {
   /** When it joined its project's list; that project's chats see its comments and history only from then. */
   project_since: string | null;
   group_id: string | null;
+  /** It tracks its topic (or group): the one row the Topics tab shows for it (ADR-0393). */
+  tracks_topic: boolean;
   tags: string[];
   properties: Record<string, unknown>;
   external: Record<string, string>;
@@ -180,13 +182,14 @@ export const priorityOf = (settings: TaskSettings | undefined, level: number) =>
   settings?.priorities.find(priority => priority.level === level);
 
 /** The ways the Tasks pages list tasks: the dashboard's tabs, which the mini app shares. */
-export type TaskView = 'open' | 'today' | 'upcoming' | 'board' | 'done' | 'dropped' | 'archive' | 'trash';
+export type TaskView = 'open' | 'today' | 'upcoming' | 'board' | 'topics' | 'done' | 'dropped' | 'archive' | 'trash';
 /** What each of them asks the owner API for. */
 export const taskQueries: Record<TaskView, string> = {
   open: 'state=open&parent=top',
   today: 'state=open&when=today',
   upcoming: 'state=open&when=upcoming',
   board: 'state=all&parent=top&sort=manual',
+  topics: 'state=all&parent=top&topics=1&sort=priority',
   done: 'state=done&parent=top',
   dropped: 'state=dropped&parent=top',
   archive: 'state=all&in=archive',
@@ -197,6 +200,7 @@ export const emptyTasks: Record<TaskView, string> = {
   today: 'Nothing due today',
   upcoming: 'Nothing coming up in the next two weeks',
   board: 'Nothing on the board',
+  topics: 'No topic is tracked',
   done: 'No done tasks',
   dropped: 'No dropped tasks',
   archive: 'Nothing archived',

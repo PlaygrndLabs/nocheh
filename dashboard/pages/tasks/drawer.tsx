@@ -1349,6 +1349,8 @@ function describe(changes: Record<string, any>, settings: TaskSettings | undefin
     else if (['start_time', 'due_time'].includes(key)) lines.push(`${fieldNames[key]}: ${change.to ?? 'none'}`);
     else if (key === 'repeat') lines.push(change.to ? 'Repeat: ' + repeatText(change.to) : 'Stopped repeating');
     else if (key === 'project_id') lines.push('Moved to another list');
+    else if (key === 'tracks_topic')
+      lines.push(change.to ? 'Started tracking its topic' : 'Stopped tracking its topic');
     else lines.push(`Changed ${(fieldNames[key] ?? key).toLowerCase()}`);
   }
   return lines;

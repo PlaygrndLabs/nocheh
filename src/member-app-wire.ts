@@ -175,6 +175,8 @@ export interface MemberTaskReminder {id:string;at:string;state:'pending'}
 export interface MemberTask {
   id:string;version:string;project:string;group:string|null;parent_id:string|null;
   title:string;status:string;state:'open'|'done'|'dropped';priority:number;
+  /** Set on the task that tracks a topic (or a whole group): the chat it tracks, by its Telegram title (ADR-0393). */
+  topic?:{id:string;name:string|null};
   start_on:string|null;start_time:string|null;due_on:string|null;due_time:string|null;
   tags:string[];properties:Record<string,unknown>;assignees:MemberAssignee[];assignees_other:number;subtasks:{open:number;total:number};comments:number;
   archived:boolean;trashed:boolean;mine:boolean;
@@ -208,8 +210,8 @@ export interface MemberTaskPage {tasks:MemberTask[];next:string|null;tags:string
 export interface MemberReminder {id:string;at:string;task:{id:string;title:string;project:string}}
 
 /** GET /tasks filters. `project` is required (one board at a time); state defaults to open; trash lists the trash. */
-export interface MemberTaskQuery {project:string;group?:string;mine?:true;state?:'open'|'done';trash?:true;tag?:string;cursor?:string}
-const QUERY_KEYS=['project','group','mine','state','trash','tag','cursor'];
+export interface MemberTaskQuery {project:string;group?:string;mine?:true;state?:'open'|'done';trash?:true;tag?:string;cursor?:string;topics?:true}
+const QUERY_KEYS=['project','group','mine','state','trash','tag','cursor','topics'];
 /** Reads GET /tasks filters from the address. Any other key (such as person), a repeated key or a bad value is refused
  * with 400 task_filter_not_allowed (thrown as {status,code}, which HttpError matches). */
 export function memberTaskQuery(params:URLSearchParams):MemberTaskQuery {
@@ -219,8 +221,8 @@ export function memberTaskQuery(params:URLSearchParams):MemberTaskQuery {
   const project=params.get('project')??'';if(!/^[a-f0-9]{64}$/.test(project))refuse();
   const query:MemberTaskQuery={project};
   const group=params.get('group');if(group!==null){if(!group||group.length>256)refuse();query.group=group;}
-  const flag=(key:'mine'|'trash')=>{const value=params.get(key);if(value===null)return;if(value!=='1')refuse();query[key]=true;};
-  flag('mine');flag('trash');
+  const flag=(key:'mine'|'trash'|'topics')=>{const value=params.get(key);if(value===null)return;if(value!=='1')refuse();query[key]=true;};
+  flag('mine');flag('trash');flag('topics');
   const state=params.get('state');if(state!==null){if(state!=='open'&&state!=='done')refuse();query.state=state as 'open'|'done';}
   const tag=params.get('tag');if(tag!==null){if(!tag.trim()||tag.length>40)refuse();query.tag=tag;}
   const cursor=params.get('cursor');if(cursor!==null){if(!/^\d{1,9}$/.test(cursor))refuse();query.cursor=cursor;}
@@ -230,7 +232,7 @@ export function memberTaskQuery(params:URLSearchParams):MemberTaskQuery {
 /** The fields a member may set on a new task or change on one (D7). `group` null is the whole project; `parent` is a
  * task they see; `attachments` take web links only. */
 export const MEMBER_TASK_CREATE_FIELDS=['title','notes','status','priority','start_on','start_time','due_on','due_time','repeat','parent','group','tags',
-  'properties','blocked_by','related','duplicate_of','attachments'] as const;
+  'properties','blocked_by','related','duplicate_of','attachments','tracks_topic'] as const;
 export const MEMBER_TASK_PATCH_FIELDS=[...MEMBER_TASK_CREATE_FIELDS,'state','reminders','archived','trashed'] as const;
 /** Fields refused with 403 task_field_not_allowed (message attachments too; a person column inside `properties` answers
  * 400 unknown_task_property, as any column the page does not show). */

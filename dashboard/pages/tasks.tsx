@@ -34,6 +34,7 @@ import {Page, Tabs} from '../ui/page';
 import {useCommand} from './memory/shared';
 import {Board} from './tasks/board';
 import {TaskDrawer} from './tasks/drawer';
+import {Topics} from './tasks/topics';
 import {Chips, ListField, TagsField, withPending} from './tasks/fields';
 import {
   addDays,
@@ -93,7 +94,7 @@ export default function Tasks() {
   const query = useDeferredValue(search.trim());
   const size = view === 'today' || view === 'upcoming' ? GROUPED_PAGE : PAGE;
   const path =
-    `/tasks?${queries[view]}&scope=${encodeURIComponent(scope)}&limit=${view === 'board' ? 200 : size}` +
+    `/tasks?${queries[view]}&scope=${encodeURIComponent(scope)}&limit=${view === 'board' || view === 'topics' ? 200 : size}` +
     (tag ? `&tag=${encodeURIComponent(tag)}` : '') +
     (query ? `&q=${encodeURIComponent(query)}` : '') +
     (page ? `&after=${page * size}` : '');
@@ -124,7 +125,7 @@ export default function Tasks() {
     group: task.group_id ? groupName(task.group_id) : null,
   });
   const openTask = (id: string | null) => setParams({task: id});
-  const listed = view === 'board' ? [] : (list.data?.tasks ?? []);
+  const listed = view === 'board' || view === 'topics' ? [] : (list.data?.tasks ?? []);
   // Restore and Unarchive are worded buttons, wider than the two icons an open task has.
   const wideActions = view === 'dropped' || view === 'archive' || view === 'trash';
   const pager = <Pager page={page} hasNext={!!list.data?.next} onPage={setPage} />;
@@ -233,6 +234,17 @@ export default function Tasks() {
         </Empty>
       </Card>
     );
+  else if (view === 'topics')
+    body = (
+      <Topics
+        tasks={list.data.tasks}
+        settings={list.data.settings}
+        scopes={scopes}
+        scope={scope}
+        find={chats.find}
+        onOpen={task => openTask(task.id)}
+      />
+    );
   else if (!listed.length)
     body = (
       <Card>
@@ -280,7 +292,7 @@ export default function Tasks() {
           tabs={views.map(id => ({
             id,
             label: pageTabs.tasks[id],
-            count: id === 'board' ? null : (counts?.[id] ?? null),
+            count: id === 'board' || id === 'topics' ? null : (counts?.[id] ?? null),
           }))}
         />
       }
@@ -341,7 +353,7 @@ export default function Tasks() {
               }}
             />
           </div>
-          {view !== 'board' && (
+          {view !== 'board' && view !== 'topics' && (
             <Segmented
               label="Show tasks as"
               size="sm"

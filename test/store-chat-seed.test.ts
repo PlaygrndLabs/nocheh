@@ -131,7 +131,7 @@ const notChatColumns:Record<string,string>={
   'control.memory_engine_connection.workspace_revision':'a revision','control.knowledge_proposals.source_job_id':'a job id',
   'control.learning_refresh_sweeps.source_after_sequence':'an archive sequence','control.managed_runs.conversation_id':'the runtime\'s conversation id',
   'control.memory_entity_bindings.source_object_id':'a memory engine object id','control.owner_task_comments.source_event':'an archive event id',
-  'control.owner_tasks.source_event':'an archive event id','control.reaction_states.target_id':'a reacted message','control.stage_timings.source':'a pipeline stage',
+  'control.owner_tasks.source_event':'an archive event id','control.owner_tasks.tracks_topic':'whether the task tracks its topic','control.reaction_states.target_id':'a reacted message','control.stage_timings.source':'a pipeline stage',
   'control.telegram_chat_observations.chat_id':'frozen in step 2b-1; read once by the seeder','control.telegram_chat_observations.chat_type':'Telegram\'s word for a chat',
   'control.telegram_chat_observations.migrate_to_chat_id':'frozen in step 2b-1; a Telegram id','control.telegram_topic_registrations.chat_id':'frozen in step 2b-1; read once by the seeder',
   'control.telegram_topic_registrations.topic_id':'frozen in step 2b-1; a topic key',

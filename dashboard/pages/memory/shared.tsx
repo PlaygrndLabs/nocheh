@@ -59,6 +59,9 @@ export function errorWords(error: unknown): string {
     task_version_unavailable:
       'This can’t be put back: something it needs is gone, or a later change, such as a move to another list, can’t be undone.',
     task_change_not_found: 'That history entry is gone. Reload and try again.',
+    task_topic_tracked: 'Another task already tracks this topic. Stop tracking there first.',
+    task_topic_required:
+      'A task that tracks a topic stays in its project, keeps its topic and has no parent task. Stop tracking first.',
     task_not_in_trash: 'Move the task to the trash before deleting it for good.',
     task_project_archived: 'That project is archived, so tasks can’t be added to it.',
     task_person_not_found: 'One of the people isn’t in Memory › People any more.',

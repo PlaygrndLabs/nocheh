@@ -47,7 +47,10 @@ const pages = [
 const routes = [
   ...pages,
   ...['allowed', 'history'].map(view => ['inbox?view=' + view, 'Inbox']),
-  ...['today', 'upcoming', 'board', 'done', 'dropped', 'archive', 'trash'].map(view => ['tasks?view=' + view, 'Tasks']),
+  ...['today', 'upcoming', 'board', 'topics', 'done', 'dropped', 'archive', 'trash'].map(view => [
+    'tasks?view=' + view,
+    'Tasks',
+  ]),
   ['chats?view=rules', 'Chats'],
   ['chats?chat=-10042', 'Chats'],
   ['chats?chat=-10042%2Ftopic%2F7', 'Chats'],
@@ -1168,6 +1171,49 @@ test('a project gets its own stages in Settings, its board shows them, and it ca
   await bar.getByRole('button', {name: 'Save'}).click();
   await bar.getByText('No unsaved changes').waitFor();
   assert.equal(await page.locator('#status-list option', {hasText: '(own stages)'}).count(), 0);
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
+test('a topic is tracked from the Topics tab: its row changes stage, opens its task, and stops tracking', async () => {
+  const {page, problems} = await open('tasks?view=topics');
+  await page.getByText('No topic is tracked').waitFor();
+  // Tracking is one pick: the project, then a group or one of its topics.
+  await page.locator('#topic-list').selectOption({label: 'Garden redesign'});
+  const search = page.getByPlaceholder('Search by name or Telegram ID');
+  await search.fill('Meteor');
+  const choices = page.getByRole('listbox', {name: 'Track a topic'});
+  await choices.getByRole('option', {name: /Meteor watch/}).click();
+  await page.getByText('Meteor watch is tracked.').waitFor();
+  const table = page.getByRole('table', {name: 'Topics'});
+  const row = table.getByRole('row', {name: /Meteor watch/});
+  // The row names the topic, its group and its list, and starts at the first stage with nobody to wait on.
+  await row.getByText('Night sky club · Garden redesign').waitFor();
+  const stage = row.getByLabel('Stage of Meteor watch');
+  assert.equal(await stage.inputValue(), 'todo');
+  await row.getByText('Nobody').waitFor();
+  // The stage changes in the row.
+  await stage.selectOption({label: 'In progress'});
+  await page.getByText('Meteor watch is now at In progress.').waitFor();
+  await page.waitForFunction(() => document.querySelector('[aria-label="Stage of Meteor watch"]')?.value === 'doing');
+  // A tracked topic is not offered again for its project.
+  await search.fill('Meteor');
+  await choices.waitFor();
+  assert.equal(await choices.getByRole('option', {name: /Meteor watch/}).count(), 0);
+  await search.fill('');
+  await search.press('Escape');
+  // The row is an ordinary task: it opens with its history.
+  await row.getByRole('button', {name: 'Edit Meteor watch'}).click();
+  const drawer = page.getByRole('dialog');
+  await drawer.getByText('Status: To do → In progress').waitFor();
+  await drawer.getByRole('button', {name: 'Close'}).click();
+  await drawer.waitFor({state: 'detached'});
+  // Stopping takes the row away and keeps the task in its list.
+  await row.getByRole('button', {name: 'Stop tracking Meteor watch'}).click();
+  await page.getByText('Meteor watch is no longer tracked. Its task stays in its list.').waitFor();
+  await page.getByText('No topic is tracked').waitFor();
+  await page.getByRole('tab', {name: /^Open/}).click();
+  await page.getByRole('table', {name: 'Tasks'}).getByText('Meteor watch', {exact: true}).first().waitFor();
   assert.deepEqual(problems, []);
   await page.close();
 });

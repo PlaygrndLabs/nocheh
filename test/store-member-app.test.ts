@@ -585,3 +585,86 @@ test('a project with its own stages: its tasks pick from them, everywhere, and a
     assert.deepEqual((await s.tasks.memberList(mira,{project:P1})).statuses.map(item=>item.id),['todo','doing','done','dropped']);
   } finally {await close();}
 });
+
+test('a task tracks its topic: one a topic in a project, listed on its own, named in the members\' app, and put back like any change (ADR-0393)',fixture,async()=>{
+  const {stores,s,close}=await open(),db=stores.control;
+  try {
+    let serial=0;
+    const add=(body:Record<string,unknown>)=>s.tasks.create(owner,{operation_id:'topics:'+(++serial),...body});
+    const edit=async(id:string,body:Record<string,unknown>)=>s.tasks.update(owner,id,{operation_id:'topics:'+(++serial),expected_revision:(await s.tasks.get(owner,id)).revision,...body});
+    const tracked=async(scope:string)=>(await s.tasks.list(owner,{scope,topics:'1',state:'all'})).tasks.map((task:any)=>task.id).sort();
+    // It is a project's task at the top of its list, labelled with the topic or group it tracks.
+    await assert.rejects(add({title:'No list',tracks_topic:true}),{status:400,code:'task_topic_required'});
+    await assert.rejects(add({title:'No topic',scope:P1,tracks_topic:true}),{status:400,code:'task_topic_required'});
+    await assert.rejects(add({title:'Not a switch',scope:P1,group:GP1,tracks_topic:'yes'}),{status:400,code:'invalid_task_topic'});
+    const login=await add({title:'Login page',scope:P1,group:GP1_TOPIC,tracks_topic:true});
+    assert.equal(login.tracks_topic,true);
+    await assert.rejects(add({title:'Login page step',parent:login.id,tracks_topic:true}),{status:400,code:'task_topic_required'});
+    // One task a topic: a second is refused, and so is an ordinary task of the topic that asks to track it.
+    const plain=await add({title:'Fix the login button',scope:P1,group:GP1_TOPIC});
+    assert.equal(plain.tracks_topic,false);
+    await assert.rejects(add({title:'Login page again',scope:P1,group:GP1_TOPIC,tracks_topic:true}),{status:409,code:'task_topic_tracked'});
+    await assert.rejects(edit(plain.id,{tracks_topic:true}),{status:409,code:'task_topic_tracked'});
+    // A whole group is tracked the same way, apart from its topics.
+    const release=await add({title:'Spring release',scope:P1,group:GP1,tracks_topic:true});
+    assert.deepEqual(await tracked(P1),[login.id,release.id].sort());
+    assert.deepEqual(await tracked('personal'),[]);
+    await assert.rejects(s.tasks.list(owner,{topics:'yes'}),{status:400,code:'invalid_task_filter'});
+    // While it tracks, it keeps its topic, stays in a project and stays at the top.
+    await assert.rejects(edit(login.id,{group:null}),{status:400,code:'task_topic_required'});
+    await assert.rejects(edit(login.id,{scope:'personal'}),{status:400,code:'task_topic_required'});
+    await assert.rejects(edit(login.id,{parent:release.id}),{status:400,code:'task_topic_required'});
+    await assert.rejects(edit(login.id,{group:GP1}),{status:409,code:'task_topic_tracked'},'the group already has its task');
+    // Its stage, who it waits on and its priority are the task's own status, assignees and priority.
+    const person=await seedAssignee(db,'Topic Tester',null);
+    const moved=await edit(login.id,{status:'doing',assignees:[person],priority:3});
+    assert.deepEqual([moved.status,moved.priority,moved.assignees.map((item:any)=>item.name)],['doing',3,['Topic Tester']]);
+
+    // Stopping is a change like any other: the history holds it, and undoing it tracks the topic again.
+    const stopped=await edit(login.id,{tracks_topic:false});
+    assert.equal(stopped.tracks_topic,false);
+    assert.deepEqual(await tracked(P1),[release.id]);
+    const history=(await s.tasks.get(owner,login.id)).activity;
+    assert.deepEqual(history[0].changes,{tracks_topic:{from:true,to:false}});
+    const again=await s.tasks.revert(owner,login.id,{operation_id:'topics:undo-1',expected_revision:stopped.revision,activity:history[0].id,mode:'undo'});
+    assert.equal(again.tracks_topic,true);
+    // A version whose topic another task tracks now can't be put back.
+    const off=await edit(login.id,{tracks_topic:false}),entry=(await s.tasks.get(owner,login.id)).activity[0].id;
+    await edit(plain.id,{tracks_topic:true});
+    await assert.rejects(s.tasks.revert(owner,login.id,{operation_id:'topics:undo-2',expected_revision:off.revision,activity:entry,mode:'undo'}),{status:409,code:'task_version_unavailable'});
+
+    // A task in the trash or the archive frees its topic; it comes back only while no other task tracks it.
+    const gone=await edit(plain.id,{trashed:true});
+    assert.equal(gone.tracks_topic,true);
+    assert.equal((await edit(login.id,{tracks_topic:true})).tracks_topic,true);
+    await assert.rejects(edit(plain.id,{trashed:false}),{status:409,code:'task_topic_tracked'});
+    await edit(login.id,{archived:true});
+    assert.equal((await edit(plain.id,{trashed:false})).tracks_topic,true);
+    await assert.rejects(edit(login.id,{archived:false}),{status:409,code:'task_topic_tracked'});
+    assert.deepEqual(await tracked(P1),[plain.id,release.id].sort());
+
+    // The members' app lists a board's tracked topics on their own, each named by its chat title.
+    const mira=await principal(db,MEMBER_GP_ID,MEMBER_GP_ACCOUNT,MEMBER_GP_CHAT);
+    const board=await s.tasks.memberList(mira,{project:P1,topics:true});
+    assert.deepEqual(board.tasks.map(task=>[task.id,task.topic]).sort(),[[plain.id,{id:GP1_TOPIC,name:null}],[release.id,{id:GP1,name:'GP1'}]].sort());
+    assert.equal((await s.tasks.memberCreate(mira,{operation_id:'op-topics-own-0000',project:P1,title:'Buy stamps'})).topic,undefined,'an ordinary task names no topic');
+    // A member starts tracking a topic of the board, and changes its stage, as any task they see.
+    await edit(release.id,{tracks_topic:false});
+    const hers=await s.tasks.memberCreate(mira,{operation_id:'op-topics-add-0000',project:P1,group:GP1,title:'Summer release',tracks_topic:true});
+    assert.deepEqual(hers.topic,{id:GP1,name:'GP1'});
+    assert.equal((await s.tasks.memberUpdate(mira,hers.id,{operation_id:'op-topics-move-000',expected_version:hers.version,patch:{status:'doing'}})).status,'doing');
+    await assert.rejects(s.tasks.memberCreate(mira,{operation_id:'op-topics-two-0000',project:P1,group:GP1,title:'Twice',tracks_topic:true}),{status:409,code:'task_topic_tracked'});
+    const nils=await principal(db,MEMBER_NG_ID,MEMBER_NG_ACCOUNT,MEMBER_NG_CHAT,{name:'Nils'});
+    assert.deepEqual((await s.tasks.memberList(nils,{project:P2,topics:true})).tasks,[],'another project\'s board shows none of them');
+
+    // A group that moves to another project takes its tracked task along; where that project already tracks the
+    // group, the moved task stops tracking.
+    await moveGroupTasks(db,GP1,P1,P2);
+    assert.deepEqual(await tracked(P2),[hers.id,plain.id].sort());
+    await moveGroupTasks(db,GP1,P2,P1);
+    const rival=await add({title:'Rival',scope:P2,group:GP1,tracks_topic:true});
+    await moveGroupTasks(db,GP1,P1,P2);
+    assert.deepEqual(await tracked(P2),[plain.id,rival.id].sort());
+    assert.equal((await s.tasks.get(owner,hers.id)).tracks_topic,false);
+  } finally {await close();}
+});

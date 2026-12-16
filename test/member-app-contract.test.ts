@@ -91,10 +91,10 @@ test('the members\' app answers only its own routes, and lists take only its own
     assert.equal(memberAppRoute(method,path),null,method+' '+path);
   const project='b'.repeat(64);
   assert.deepEqual(memberTaskQuery(new URLSearchParams({project})),{project});
-  assert.deepEqual(memberTaskQuery(new URLSearchParams({project,group:'-1001000000001',mine:'1',state:'done',trash:'1',tag:'Money',cursor:'50'})),
-    {project,group:'-1001000000001',mine:true,state:'done',trash:true,tag:'Money',cursor:'50'});
+  assert.deepEqual(memberTaskQuery(new URLSearchParams({project,group:'-1001000000001',mine:'1',state:'done',trash:'1',tag:'Money',cursor:'50',topics:'1'})),
+    {project,group:'-1001000000001',mine:true,state:'done',trash:true,tag:'Money',cursor:'50',topics:true});
   for(const query of ['',`project=${project}&person=${id}`,`project=${project}&project=${project}`,'project=P1',`project=${project}&state=dropped`,`project=${project}&mine=true`,
-    `project=${project}&q=x`,`project=${project}&cursor=-1`,`project=${project}&group=`])
+    `project=${project}&q=x`,`project=${project}&topics=true`,`project=${project}&cursor=-1`,`project=${project}&group=`])
     assert.throws(()=>memberTaskQuery(new URLSearchParams(query)),{status:400,code:'task_filter_not_allowed'},query);
   assert.deepEqual(Object.keys(MEMBER_APP_ERROR_STATUS).sort(),Object.values(memberAppErrors).sort(),'every error has its status');
   assert.deepEqual(Object.values(memberAppErrors).sort(),['conflict','member_app_busy','member_app_closed','member_app_launch_invalid','member_app_launch_old',
