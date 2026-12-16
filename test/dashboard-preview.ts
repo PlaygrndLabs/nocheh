@@ -845,6 +845,16 @@ const server=createServer((req,res)=>{void(async()=>{
  if(req.method==='GET'&&path==='/__preview/github/install'){res.writeHead(302,{location:'/connect/github?installation_id=1&setup_action=install'});res.end();return;}
  if(req.method==='GET'&&path==='/connect/github'){res.writeHead(302,{location:githubReturn(url.searchParams)});res.end();return;}
  if(req.method==='GET'&&/^\/assets\/(?:app\.js|style\.css|chunks\/[a-zA-Z0-9_-]+\.js)$/.test(path)){res.setHeader('content-type',path.endsWith('.css')?'text/css':'text/javascript');res.end(await readFile(join('dashboard/dist',path.slice(8))));return;}
+ // The owner's mini app page: nocheh-miniapp serves it at its own address, the preview at /mini/. Its phone signs in with
+ // the preview's synthetic password; the preview has no Telegram launch data to check.
+ if(req.method==='GET'&&path==='/mini/'){res.setHeader('content-type','text/html');res.end(await readFile('dashboard/dist/mini.html'));return;}
+ if(req.method==='GET'&&path==='/assets/mini.js'){res.setHeader('content-type','text/javascript');res.end(await readFile('dashboard/dist/mini.js'));return;}
+ const miniRoute=path.match(/^\/api\/mini\/(session|sign-in|sign-out)$/)?.[1];
+ if(miniRoute){const token=String(req.headers['x-nocheh-mini-session']??'');
+  if(miniRoute==='session')return json(res,200,{state:await ownerLock.check(token,'phone')});
+  if(miniRoute==='sign-out'){await ownerLock.signOut(token);return json(res,200,{ok:true});}
+  try{return json(res,200,await ownerLock.signIn((await readJson(req) as any).password,'phone:42'));}
+  catch(error:any){return json(res,error.status??503,{error:error.code,until:error.until,tries_left:error.tries_left});}}
  // The mini app's phones sign in with the preview's synthetic password and send their session instead of a cookie.
  const phoneRoute=path.match(/^\/api\/nocheh\/mini-app\/(sign-in|check|sign-out)$/)?.[1];
  if(phoneRoute){const body=await readJson(req) as any;

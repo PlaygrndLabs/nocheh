@@ -1227,7 +1227,7 @@ function Subtasks({
   );
 }
 
-function Comments({task, readOnly}: {task: Detail; readOnly: boolean}) {
+export function Comments({task, readOnly}: {task: Detail; readOnly: boolean}) {
   const command = useCommand();
   const feedback = useFeedback();
   const [text, setText] = useState('');
@@ -1340,7 +1340,7 @@ function describe(changes: Record<string, any>, settings: TaskSettings | undefin
   return lines;
 }
 
-function History({task, settings}: {task: Detail; settings: TaskSettings | undefined}) {
+export function History({task, settings}: {task: Detail; settings: TaskSettings | undefined}) {
   return (
     <Section title="History">
       <ul className="space-y-2" aria-label="History">

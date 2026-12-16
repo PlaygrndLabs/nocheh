@@ -366,6 +366,7 @@ export function Segmented<T extends string>({
   label,
   disabled,
   size = 'md',
+  full,
 }: {
   value: T;
   /** A tone shows as a dot beside the chosen option, for example green for On. */
@@ -374,9 +375,15 @@ export function Segmented<T extends string>({
   label: string;
   disabled?: boolean;
   size?: 'sm' | 'md';
+  /** Takes the whole width with equal, taller options: the main switch of a phone page. */
+  full?: boolean;
 }) {
   return (
-    <div role="radiogroup" aria-label={label} className="inline-flex rounded-lg border border-line bg-subtle p-0.5">
+    <div
+      role="radiogroup"
+      aria-label={label}
+      className={cn('rounded-lg border border-line bg-subtle p-0.5', full ? 'flex w-full' : 'inline-flex')}
+    >
       {options.map(option => (
         <button
           key={option.value}
@@ -387,7 +394,11 @@ export function Segmented<T extends string>({
           onClick={() => onChange(option.value)}
           className={cn(
             'rounded-md px-3 font-medium text-muted transition-colors disabled:opacity-50',
-            size === 'sm' ? 'h-7 text-xs' : 'h-8 text-[13px]',
+            full
+              ? 'h-9 min-w-0 flex-1 px-0.5 text-[13px] whitespace-nowrap'
+              : size === 'sm'
+                ? 'h-7 text-xs'
+                : 'h-8 text-[13px]',
             value === option.value ? 'bg-surface text-fg shadow-card' : 'hover:text-fg',
             value === option.value && option.tone && 'inline-flex items-center gap-1.5',
           )}

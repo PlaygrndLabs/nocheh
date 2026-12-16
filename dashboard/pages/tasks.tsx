@@ -35,7 +35,18 @@ import {useCommand} from './memory/shared';
 import {Board} from './tasks/board';
 import {TaskDrawer} from './tasks/drawer';
 import {Chips, ListField, TagsField, withPending} from './tasks/fields';
-import {addDays, day, scopeName, type Scope, type Task, type TaskPage, type TaskSettings} from './tasks/model';
+import {
+  addDays,
+  day,
+  emptyTasks,
+  scopeName,
+  taskQueries,
+  upcomingDay,
+  type Scope,
+  type Task,
+  type TaskPage,
+  type TaskSettings,
+} from './tasks/model';
 import {taskColumns, TaskRow, TaskTableRow} from './tasks/row';
 
 export {day, type Task};
@@ -47,27 +58,8 @@ type View = (typeof views)[number];
 const PAGE = 10;
 const GROUPED_PAGE = 8;
 
-/** What each tab asks the owner API for. */
-const queries: Record<View, string> = {
-  open: 'state=open&parent=top',
-  today: 'state=open&when=today',
-  upcoming: 'state=open&when=upcoming',
-  board: 'state=all&parent=top&sort=manual',
-  done: 'state=done&parent=top',
-  dropped: 'state=dropped&parent=top',
-  archive: 'state=all&in=archive',
-  trash: 'state=all&in=trash',
-};
-const empty: Record<View, string> = {
-  open: 'Nothing to do',
-  today: 'Nothing due today',
-  upcoming: 'Nothing coming up in the next two weeks',
-  board: 'Nothing on the board',
-  done: 'No done tasks',
-  dropped: 'No dropped tasks',
-  archive: 'Nothing archived',
-  trash: 'The trash is empty',
-};
+const queries: Record<View, string> = taskQueries;
+const empty: Record<View, string> = emptyTasks;
 
 type Layout = 'table' | 'cards';
 const LAYOUT_KEY = 'nocheh.tasks-layout';
@@ -90,10 +82,6 @@ function useLayout(): [Layout, (layout: Layout) => void] {
     },
   ];
 }
-
-/** The day a task shows under in Upcoming: the first of its start and due days still ahead. */
-const upcomingDay = (task: Task, today: string) =>
-  [task.start_on, task.due_on].filter((value): value is string => !!value && value > today).sort()[0] ?? today;
 
 export default function Tasks() {
   const [view, setView] = useView(views);

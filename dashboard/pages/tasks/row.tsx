@@ -55,7 +55,7 @@ function dates(task: Task, today: string) {
 }
 
 /** What a row does to its task: change it, or delete it for good after a confirmation. */
-function useTaskActions(task: Task) {
+export function useTaskActions(task: Task) {
   const command = useCommand();
   const feedback = useFeedback();
   const change = async (body: Record<string, unknown>, done: string) => {
@@ -103,7 +103,7 @@ function TaskCheck({task, actions, className}: {task: Task; actions: Actions; cl
 }
 
 /** What can be done with a task from its row: edit or drop it, or bring it back from where it is. */
-function RowActions({task, actions, onOpen}: {task: Task; actions: Actions; onOpen: () => void}) {
+export function RowActions({task, actions, onOpen}: {task: Task; actions: Actions; onOpen: () => void}) {
   const {command, change, remove} = actions;
   return task.deleted_at ? (
     <>

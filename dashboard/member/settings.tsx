@@ -5,10 +5,12 @@
 import * as React from 'react';
 import {Bell, LogOut} from 'lucide-react';
 import {type MemberMe, type MemberReminder} from '../../src/member-app-wire';
+import {looks} from '../lib/look';
 import {cn} from '../lib/utils';
-import {Button, Card, Skeleton} from '../ui/core';
+import {Button, Card, Segmented, Skeleton} from '../ui/core';
 import {memberApi, MemberApiError, operationId} from './api';
 import {type WordKey} from './i18n';
+import {chooseLook, savedLook} from './launch';
 import {useToast, useWords} from './shared';
 import {MemberScheduleList} from './schedules';
 
@@ -24,6 +26,7 @@ export function MemberSettings({me, onSignedOut}: {me: MemberMe; onSignedOut: ()
   const [busy, setBusy] = React.useState<string | null>(null);
   const [reminders, setReminders] = React.useState<MemberReminder[] | null>(null);
   const [failed, setFailed] = React.useState(false);
+  const [look, setLook] = React.useState(savedLook);
   const load = React.useCallback(async () => {
     try {
       setReminders(await memberApi.reminders());
@@ -118,6 +121,21 @@ export function MemberSettings({me, onSignedOut}: {me: MemberMe; onSignedOut: ()
         </div>
       </Card>
       {me.assistant && <MemberScheduleList />}
+      <Card className="flex flex-wrap items-center justify-between gap-2 p-4">
+        <div>
+          <h2 className="text-sm font-semibold">{t('look_title')}</h2>
+          <p className="text-[13px] text-muted">{t('look_line')}</p>
+        </div>
+        <Segmented
+          label={t('look_title')}
+          value={look}
+          options={looks.map(value => ({value, label: t(`look_${value}`)}))}
+          onChange={next => {
+            setLook(next);
+            chooseLook(next);
+          }}
+        />
+      </Card>
       <Card className="space-y-3 p-4">
         <h2 className="text-sm font-semibold">{t('sign_out')}</h2>
         <p className="text-[13px] text-muted">{t('sign_out_line')}</p>
