@@ -100,7 +100,8 @@ Nocheh is in development mode and not yet released. Everything below is built an
   hiding replaced facts.
 - Mini app: light by default with a Look choice; opens on a Tasks page made for a phone (one list picker, short rows
   with a tick, an add box that needs only a title, a full-page task); Health, archive and trash and signing out are
-  under More ([ADR-0391](docs/adr/0391-the-mini-apps-tasks-page-is-made-for-a-phone.md)).
+  under More; the members' app's Tasks tab has the same look
+  ([ADR-0391](docs/adr/0391-the-mini-apps-tasks-page-is-made-for-a-phone.md)).
 - Operations: daily backups, export and import, an encrypted off-site copy (off until the owner
   turns it on), problem notices in the owner's private chat, and a Usage page. Failed and uncertain
   background tasks can be marked as seen on Health and Background work, so they stop counting

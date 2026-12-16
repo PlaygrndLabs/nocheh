@@ -1,13 +1,16 @@
 /**
- * The Tasks tab: one project's board at a time (chips when the member has more than one, the last one remembered on
- * this phone), filters, the rows, and New task with write access. Statuses and shared columns go by the names the page
- * gives them; assignees show by their Telegram name, or counted (ADR-0265 Q4).
+ * The Tasks tab, made for a phone like the owner's: one project's board at a time (a picker when the member has more
+ * than one, the last one remembered on this phone), one Open / Done / Trash switch, Mine, the group and tag filters
+ * behind one button, short rows grouped by status with a tick, and New task at the bottom with write access. Statuses
+ * and shared columns go by the names the page gives them; assignees show by their Telegram name, or counted
+ * (ADR-0265 Q4).
  */
 import * as React from 'react';
-import {Bell, CalendarClock, ListTree, MessageSquare, Plus, Tag, UserRound, UsersRound} from 'lucide-react';
+import {Bell, CalendarClock, ChevronDown, ListFilter, ListTree, MessageSquare, Plus, X} from 'lucide-react';
 import type {MemberMe, MemberTask, MemberTaskPage, MemberTaskQuery} from '../../src/member-app-wire';
 import {cn} from '../lib/utils';
-import {Badge, Button, Field, Input, Select, Skeleton, Textarea} from '../ui/core';
+import {Badge, Button, Field, Input, Segmented, Select, Skeleton, Textarea} from '../ui/core';
+import {ChoiceRow, LineGroup, PickerButton, TaskLine} from '../ui/phone';
 import {memberApi, operationId} from './api';
 import {readUi, writeUi} from './launch';
 import {MemberTaskDrawer} from './drawer';
@@ -50,6 +53,7 @@ export function MemberTasks({me, focus, onMe}: {me: MemberMe; focus: TasksFocus;
   const [more, setMore] = React.useState(false);
   const [open, setOpen] = React.useState<string | null>(null);
   const [creating, setCreating] = React.useState(false);
+  const [sheet, setSheet] = React.useState<'project' | 'filters' | null>(null);
   const [version, setVersion] = React.useState(0);
   const write = me.mode === 'write';
 
@@ -130,117 +134,186 @@ export function MemberTasks({me, focus, onMe}: {me: MemberMe; focus: TasksFocus;
       </section>
     );
   const projectName = me.projects.find(item => item.id === project)?.name ?? '';
+  const groupName = (id: string) => groups.find(item => item.id === id)?.title?.trim() || t('unnamed_group');
+  // Shown whenever a group filter is on, a single group's too (one tapped on the Groups tab), so it can be cleared.
+  const groupChoice = groups.length > 1 || groups.some(item => item.id === group);
+  const tags = [...new Set([...(page?.tags ?? []), ...(tag ? [tag] : [])])];
+  const filtered = groups.some(item => item.id === group);
+  const tasks = page?.tasks ?? [];
+  // Open tasks sit under their status, in the board's order; Done and Trash are one plain list.
+  const sections =
+    view === 'open'
+      ? [
+          ...board.statuses.map(status => ({
+            key: status.id,
+            title: status.name as string | null,
+            tasks: tasks.filter(task => task.status === status.id),
+          })),
+          {
+            key: '',
+            title: null,
+            tasks: tasks.filter(task => !board.statuses.some(status => status.id === task.status)),
+          },
+        ].filter(section => section.tasks.length)
+      : tasks.length
+        ? [{key: view, title: null, tasks}]
+        : [];
   return (
-    <section className="mx-auto max-w-2xl space-y-3 p-4">
-      <div className="flex items-center justify-between gap-3">
-        <h1 className="text-xl font-semibold">{t('tab_tasks')}</h1>
-        {write && (
-          <Button variant="primary" size="sm" onClick={() => setCreating(true)}>
-            <Plus aria-hidden /> {t('new_task')}
+    <div className="mx-auto flex h-full w-full max-w-2xl flex-col">
+      <header className="shrink-0 space-y-2 px-3 pt-2 pb-2.5">
+        <div className="flex items-center justify-between gap-2 pl-1.5">
+          {me.projects.length > 1 ? (
+            <>
+              <h1 className="sr-only">{t('tab_tasks')}</h1>
+              <PickerButton label={t('pick_project', {project: projectName})} onClick={() => setSheet('project')}>
+                {projectName}
+              </PickerButton>
+            </>
+          ) : (
+            <h1 className="flex h-11 items-center text-xl font-bold tracking-tight">{t('tab_tasks')}</h1>
+          )}
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              aria-pressed={mine}
+              onClick={() => setMine(value => !value)}
+              className={cn(
+                'h-9 rounded-full border px-3.5 text-[13px] font-medium',
+                mine ? 'border-accent bg-accent-soft text-accent-text' : 'border-line-strong text-muted',
+              )}
+            >
+              {t('filter_mine')}
+            </button>
+            {(groupChoice || !!tags.length) && (
+              <Button
+                variant="ghost"
+                size="icon"
+                className="relative size-11"
+                aria-label={t('filters')}
+                onClick={() => setSheet('filters')}
+              >
+                <ListFilter aria-hidden />
+                {(filtered || !!tag) && <span className="absolute top-2 right-2 size-2 rounded-full bg-accent" />}
+              </Button>
+            )}
+          </div>
+        </div>
+        <Segmented
+          full
+          label={t('show')}
+          value={view}
+          onChange={setView}
+          options={[
+            {value: 'open', label: t('filter_open')},
+            {value: 'done', label: t('filter_done')},
+            {value: 'trash', label: t('filter_trash')},
+          ]}
+        />
+        {(filtered || !!tag) && (
+          <div className="flex flex-wrap gap-1.5">
+            {filtered && <FilterChip name={groupName(group)} onRemove={() => setGroup('')} />}
+            {!!tag && <FilterChip name={tag} onRemove={() => setTag('')} />}
+          </div>
+        )}
+        {!write && <p className="rounded-lg bg-subtle px-3 py-2 text-[13px] text-muted">{t('read_only_line')}</p>}
+      </header>
+      <section aria-label={projectName} className="min-h-0 flex-1 space-y-4 overflow-y-auto px-3 pb-4">
+        {failed && <p className="text-sm text-bad">{t('failed')}</p>}
+        {!page && !failed && <Skeleton className="h-24 w-full rounded-xl" />}
+        {page && !page.tasks.length && <p className="py-6 text-center text-sm text-muted">{t('no_tasks')}</p>}
+        {sections.map(section => (
+          <LineGroup key={section.key} title={section.title} count={section.title ? section.tasks.length : undefined}>
+            {section.tasks.map(task => (
+              <TaskRow
+                key={task.id}
+                task={task}
+                me={me}
+                board={board}
+                status={!section.title}
+                write={write}
+                onOpen={() => setOpen(task.id)}
+                onChanged={refresh}
+                onMe={onMe}
+              />
+            ))}
+          </LineGroup>
+        ))}
+        {page?.next && (
+          <Button className="w-full" busy={more} onClick={() => void showMore()}>
+            {t('show_more')}
           </Button>
         )}
-      </div>
-      {me.projects.length > 1 && (
-        <div role="radiogroup" aria-label={t('projects')} className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1">
+      </section>
+      {write && view !== 'trash' && (
+        <div className="shrink-0 px-3 pt-1 pb-2">
+          <button
+            type="button"
+            onClick={() => setCreating(true)}
+            className="flex h-12 w-full items-center gap-3 rounded-xl border border-line-strong bg-surface px-4 text-[15px] text-muted shadow-card"
+          >
+            <Plus className="size-5 text-accent-text" aria-hidden />
+            {t('new_task')}
+          </button>
+        </div>
+      )}
+      <Sheet open={sheet === 'project'} onClose={() => setSheet(null)} title={t('projects')}>
+        <div role="radiogroup" aria-label={t('projects')} className="space-y-0.5">
           {me.projects.map(item => (
-            <button
+            <ChoiceRow
               key={item.id}
-              type="button"
-              role="radio"
-              aria-checked={item.id === project}
-              onClick={() => item.id !== project && choose(item.id)}
-              className={cn(
-                'shrink-0 rounded-full border px-3 py-1 text-[13px] font-medium',
-                item.id === project ? 'border-accent bg-accent-soft text-accent-text' : 'border-line text-muted',
-              )}
-              dir="auto"
+              chosen={item.id === project}
+              onChoose={() => {
+                if (item.id !== project) choose(item.id);
+                setSheet(null);
+              }}
             >
               {item.name}
-            </button>
+            </ChoiceRow>
           ))}
         </div>
-      )}
-      {!write && <p className="rounded-lg bg-subtle px-3 py-2 text-[13px] text-muted">{t('read_only_line')}</p>}
-      <div className="flex flex-wrap items-center gap-2" aria-label={t('filters')} role="group">
-        <div
-          role="radiogroup"
-          aria-label={t('filters')}
-          className="inline-flex rounded-lg border border-line bg-subtle p-0.5"
-        >
-          {(['open', 'done', 'trash'] as const).map(item => (
-            <button
-              key={item}
-              type="button"
-              role="radio"
-              aria-checked={view === item}
-              onClick={() => setView(item)}
-              className={cn(
-                'h-7 rounded-md px-2.5 text-xs font-medium',
-                view === item ? 'bg-surface text-fg shadow-card' : 'text-muted',
-              )}
-            >
-              {t(item === 'open' ? 'filter_open' : item === 'done' ? 'filter_done' : 'filter_trash')}
-            </button>
-          ))}
-        </div>
-        <button
-          type="button"
-          aria-pressed={mine}
-          onClick={() => setMine(value => !value)}
-          className={cn(
-            'h-8 rounded-lg border px-2.5 text-xs font-medium',
-            mine ? 'border-accent bg-accent-soft text-accent-text' : 'border-line text-muted',
+      </Sheet>
+      <Sheet open={sheet === 'filters'} onClose={() => setSheet(null)} title={t('filters')}>
+        <div className="space-y-4">
+          {groupChoice && (
+            <div className="space-y-1">
+              <h3 className="px-3 text-[13px] font-semibold text-muted">{t('filter_group')}</h3>
+              <div role="radiogroup" aria-label={t('filter_group')} className="space-y-0.5">
+                {[{id: '', title: t('all_groups')}, ...groups].map(item => (
+                  <ChoiceRow
+                    key={item.id}
+                    chosen={item.id === (filtered ? group : '')}
+                    onChoose={() => {
+                      setGroup(item.id);
+                      setSheet(null);
+                    }}
+                  >
+                    {item.id ? groupName(item.id) : item.title}
+                  </ChoiceRow>
+                ))}
+              </div>
+            </div>
           )}
-        >
-          {t('filter_mine')}
-        </button>
-        {/* Shown whenever a group filter is on, a single group's too (one tapped on the Groups tab), so it can be cleared. */}
-        {(groups.length > 1 || groups.some(item => item.id === group)) && (
-          <Select
-            aria-label={t('filter_group')}
-            className="h-8 w-auto text-xs"
-            value={group}
-            onChange={event => setGroup(event.target.value)}
-          >
-            <option value="">{t('all_groups')}</option>
-            {groups.map(item => (
-              <option key={item.id} value={item.id}>
-                {item.title?.trim() || t('unnamed_group')}
-              </option>
-            ))}
-          </Select>
-        )}
-        {!!(page?.tags.length || tag) && (
-          <Select
-            aria-label={t('filter_tag')}
-            className="h-8 w-auto text-xs"
-            value={tag}
-            onChange={event => setTag(event.target.value)}
-          >
-            <option value="">{t('all_tags')}</option>
-            {[...new Set([...(page?.tags ?? []), ...(tag ? [tag] : [])])].map(item => (
-              <option key={item} value={item}>
-                {item}
-              </option>
-            ))}
-          </Select>
-        )}
-      </div>
-      {failed && <p className="text-sm text-bad">{t('failed')}</p>}
-      {!page && !failed && <Skeleton className="h-24 w-full rounded-xl" />}
-      {page && !page.tasks.length && <p className="py-6 text-center text-sm text-muted">{t('no_tasks')}</p>}
-      {!!page?.tasks.length && (
-        <ul className="divide-y divide-line rounded-xl border border-line bg-surface" aria-label={projectName}>
-          {page.tasks.map(task => (
-            <TaskRow key={task.id} task={task} me={me} board={board} onOpen={() => setOpen(task.id)} />
-          ))}
-        </ul>
-      )}
-      {page?.next && (
-        <Button className="w-full" busy={more} onClick={() => void showMore()}>
-          {t('show_more')}
-        </Button>
-      )}
+          {!!tags.length && (
+            <div className="space-y-1">
+              <h3 className="px-3 text-[13px] font-semibold text-muted">{t('filter_tag')}</h3>
+              <div role="radiogroup" aria-label={t('filter_tag')} className="space-y-0.5">
+                {['', ...tags].map(item => (
+                  <ChoiceRow
+                    key={item}
+                    chosen={item === tag}
+                    onChoose={() => {
+                      setTag(item);
+                      setSheet(null);
+                    }}
+                  >
+                    {item || t('all_tags')}
+                  </ChoiceRow>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </Sheet>
       {open && (
         <MemberTaskDrawer
           key={open}
@@ -270,62 +343,136 @@ export function MemberTasks({me, focus, onMe}: {me: MemberMe; focus: TasksFocus;
           onMe={onMe}
         />
       )}
-    </section>
+    </div>
   );
 }
 
-function TaskRow({task, me, board, onOpen}: {task: MemberTask; me: MemberMe; board: Board; onOpen: () => void}) {
+/** A filter that is on, shown under the switch so it can be seen and taken off with one tap. */
+function FilterChip({name, onRemove}: {name: string; onRemove: () => void}) {
+  const {t} = useWords();
+  return (
+    <button
+      type="button"
+      aria-label={t('filter_remove', {name})}
+      onClick={onRemove}
+      className="inline-flex h-8 max-w-full items-center gap-1 rounded-full border border-accent bg-accent-soft pr-2 pl-3 text-[13px] font-medium text-accent-text"
+    >
+      <span className="truncate" dir="auto">
+        {name}
+      </span>
+      <X className="size-3.5 shrink-0" aria-hidden />
+    </button>
+  );
+}
+
+/** Today on this phone, as the day a due date is compared with. */
+function today(): string {
+  const now = new Date();
+  const two = (value: number) => String(value).padStart(2, '0');
+  return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
+}
+
+function TaskRow({
+  task,
+  me,
+  board,
+  status,
+  write,
+  onOpen,
+  onChanged,
+  onMe,
+}: {
+  task: MemberTask;
+  me: MemberMe;
+  board: Board;
+  /** Says the status on the row: where the rows are not already under their status. */
+  status: boolean;
+  write: boolean;
+  onOpen: () => void;
+  onChanged: () => void;
+  onMe: () => void;
+}) {
   const words = useWords();
   const {t} = words;
+  const toast = useToast();
+  const [busy, setBusy] = React.useState(false);
   const due = dueText(task, words);
-  const assignees = assigneeText(task, t);
+  const open = task.state === 'open';
+  const details = [
+    status && statusName(task, board, t),
+    groupTitle(me, task.group, t),
+    assigneeText(task, t),
+    ...task.tags,
+  ].filter(Boolean);
+  const tick = async () => {
+    setBusy(true);
+    try {
+      await memberApi.update(task.id, {
+        operation_id: operationId(),
+        expected_version: task.version,
+        patch: {state: open ? 'done' : 'open'},
+      });
+      toast(t(open ? 'finished' : 'reopened'));
+    } catch (failure) {
+      const found = problem(failure);
+      if (found) {
+        toast(t(found.word), true);
+        if (found.reload) onMe();
+      }
+    } finally {
+      setBusy(false);
+      onChanged();
+    }
+  };
   return (
-    <li>
-      <button type="button" onClick={onOpen} className="block w-full px-4 py-3 text-start hover:bg-subtle">
-        <span
-          className={cn('block text-sm font-medium', task.state !== 'open' && 'text-muted line-through')}
-          dir="auto"
-        >
-          {task.title}
-        </span>
-        <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
-          <span>{statusName(task, board, t)}</span>
-          {due && (
-            <span className="inline-flex items-center gap-1">
-              <CalendarClock className="size-3" aria-hidden /> {t('due_on', {date: due})}
-            </span>
-          )}
-          <span className="inline-flex items-center gap-1" dir="auto">
-            <UsersRound className="size-3" aria-hidden /> {groupTitle(me, task.group, t)}
-          </span>
-          {assignees && (
-            <span className="inline-flex items-center gap-1" dir="auto" title={t('assignees')}>
-              <UserRound className="size-3" aria-label={t('assignees')} /> {assignees}
-            </span>
-          )}
+    <TaskLine
+      title={task.title}
+      done={task.state === 'done'}
+      faded={!open}
+      onOpen={onOpen}
+      {...(write && !task.trashed && task.state !== 'dropped'
+        ? {tick: {label: t(open ? 'tick_finish' : 'tick_reopen', {title: task.title}), busy, onTick: () => void tick()}}
+        : {})}
+      meta={
+        <>
+          {details.join(' · ')}
           {task.subtasks.total > 0 && (
-            <span className="inline-flex items-center gap-1">
-              <ListTree className="size-3" aria-hidden />
-              {t('subtasks_count', {open: task.subtasks.open, total: task.subtasks.total})}
+            <span
+              className="ml-2 inline-flex items-center gap-0.5 align-middle"
+              aria-label={t('subtasks_count', {open: task.subtasks.open, total: task.subtasks.total})}
+            >
+              <ListTree className="size-3" aria-hidden /> {task.subtasks.total - task.subtasks.open}/
+              {task.subtasks.total}
             </span>
           )}
           {task.comments > 0 && (
-            <span className="inline-flex items-center gap-1" aria-label={t('comments_count', {count: task.comments})}>
+            <span
+              className="ml-2 inline-flex items-center gap-0.5 align-middle"
+              aria-label={t('comments_count', {count: task.comments})}
+            >
               <MessageSquare className="size-3" aria-hidden /> {task.comments}
             </span>
           )}
-          {task.reminders.mine.length > 0 && <Bell className="size-3" aria-label={t('reminders')} />}
-          {task.tags.map(item => (
-            <span key={item} className="inline-flex items-center gap-1" dir="auto">
-              <Tag className="size-3" aria-hidden /> {item}
-            </span>
-          ))}
+        </>
+      }
+      aside={
+        <>
+          {task.reminders.mine.length > 0 && (
+            <Bell className="size-3.5 shrink-0 text-muted" aria-label={t('reminders')} />
+          )}
+          {due && open && (
+            <Badge
+              tone={task.due_on! < today() ? 'bad' : task.due_on === today() ? 'warn' : 'neutral'}
+              className="shrink-0"
+            >
+              <CalendarClock className="size-3" aria-hidden /> {due}
+            </Badge>
+          )}
           {task.trashed && <Badge tone="bad">{t('in_trash')}</Badge>}
-          {task.state === 'done' && <Badge tone="good">{t('state_done')}</Badge>}
           {task.state === 'dropped' && <Badge>{t('state_dropped')}</Badge>}
-        </span>
-      </button>
-    </li>
+        </>
+      }
+    />
   );
 }
 
@@ -368,6 +515,8 @@ function NewTask({
   const [columns, setColumns] = React.useState(() => draftsOf(board));
   const [error, setError] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
+  // Only the title is needed; notes, status, tags, columns and a parent wait behind "More fields".
+  const [all, setAll] = React.useState(false);
   // One id per task being added, so a retry after a lost answer adds it once.
   const operation = React.useRef(operationId());
   const parents = tasks.filter(task => task.state === 'open' && !task.trashed);
@@ -423,46 +572,67 @@ function NewTask({
           <Input
             id="member-task-title"
             dir="auto"
+            autoFocus
             value={title}
             maxLength={500}
             onChange={event => setTitle(event.target.value)}
           />
         </Field>
-        <Field label={t('field_notes')} htmlFor="member-task-notes">
-          <Textarea id="member-task-notes" dir="auto" value={notes} onChange={event => setNotes(event.target.value)} />
-        </Field>
-        <StatusField board={board} id="member-task-status" value={status} onChange={setStatus} />
-        <Field label={t('field_due')} htmlFor="member-task-due">
-          <Input id="member-task-due" type="date" value={due} onChange={event => setDue(event.target.value)} />
-        </Field>
-        <Field label={t('field_tags')} htmlFor="member-task-tags" hint={t('tags_hint')}>
-          <Input id="member-task-tags" dir="auto" value={tags} onChange={event => setTags(event.target.value)} />
-        </Field>
-        {!under && (
-          <Field label={t('field_group')} htmlFor="member-task-group">
-            <Select id="member-task-group" value={group} onChange={event => setGroup(event.target.value)}>
-              {groups.map(item => (
-                <option key={item.id} value={item.id}>
-                  {item.title?.trim() || t('unnamed_group')}
-                </option>
-              ))}
-              <option value="">{t('whole_project')}</option>
-            </Select>
+        <div className="grid grid-cols-2 gap-3">
+          {!under && (
+            <Field label={t('field_group')} htmlFor="member-task-group">
+              <Select id="member-task-group" value={group} onChange={event => setGroup(event.target.value)}>
+                {groups.map(item => (
+                  <option key={item.id} value={item.id}>
+                    {item.title?.trim() || t('unnamed_group')}
+                  </option>
+                ))}
+                <option value="">{t('whole_project')}</option>
+              </Select>
+            </Field>
+          )}
+          <Field label={t('field_due')} htmlFor="member-task-due">
+            <Input id="member-task-due" type="date" value={due} onChange={event => setDue(event.target.value)} />
           </Field>
-        )}
+        </div>
         <AudienceLine projectName={projectName} />
-        <ColumnFields board={board} prefix="member-task" drafts={columns} onChange={setColumns} />
-        {!!parents.length && (
-          <Field label={t('field_parent')} htmlFor="member-task-parent">
-            <Select id="member-task-parent" value={parent} onChange={event => setParent(event.target.value)}>
-              <option value="">{t('no_parent')}</option>
-              {parents.map(task => (
-                <option key={task.id} value={task.id}>
-                  {task.title}
-                </option>
-              ))}
-            </Select>
-          </Field>
+        <button
+          type="button"
+          aria-expanded={all}
+          onClick={() => setAll(value => !value)}
+          className="flex h-10 items-center gap-1.5 text-[13px] font-medium text-accent-text"
+        >
+          <ChevronDown className={cn('size-4 transition-transform', all && 'rotate-180')} aria-hidden />
+          {t('more_fields')}
+        </button>
+        {all && (
+          <>
+            <Field label={t('field_notes')} htmlFor="member-task-notes">
+              <Textarea
+                id="member-task-notes"
+                dir="auto"
+                value={notes}
+                onChange={event => setNotes(event.target.value)}
+              />
+            </Field>
+            <StatusField board={board} id="member-task-status" value={status} onChange={setStatus} />
+            <Field label={t('field_tags')} htmlFor="member-task-tags" hint={t('tags_hint')}>
+              <Input id="member-task-tags" dir="auto" value={tags} onChange={event => setTags(event.target.value)} />
+            </Field>
+            <ColumnFields board={board} prefix="member-task" drafts={columns} onChange={setColumns} />
+            {!!parents.length && (
+              <Field label={t('field_parent')} htmlFor="member-task-parent">
+                <Select id="member-task-parent" value={parent} onChange={event => setParent(event.target.value)}>
+                  <option value="">{t('no_parent')}</option>
+                  {parents.map(task => (
+                    <option key={task.id} value={task.id}>
+                      {task.title}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            )}
+          </>
         )}
       </form>
     </Sheet>
