@@ -4357,14 +4357,14 @@ async function chooseMemberFilter(page, kind, name) {
     .click();
 }
 
-test('the members’ app opens from the launch with four tabs, Chat greyed, no password, and a bare address', async () => {
+test('the members’ app opens from the launch with five tabs, Chat greyed, no password, and a bare address', async () => {
   await resetMembers();
   const {page, problems, answers} = await openMember(201);
   await page.getByRole('heading', {name: 'Tasks', level: 1}).waitFor();
   assert.equal(new URL(page.url()).hash, '', 'the launch is gone from the address');
   assert.deepEqual(
     (await page.getByRole('navigation', {name: 'Main'}).getByRole('button').allInnerTexts()).map(text => text.trim()),
-    ['Tasks', 'Groups', 'Chat', 'Settings'],
+    ['Tasks', 'Board', 'Groups', 'Chat', 'Settings'],
   );
   assert.equal(await memberTab(page, 'Chat').getAttribute('aria-disabled'), 'true');
   assert.equal(await page.locator('input[type=password]').count(), 0, 'no password');
@@ -4527,6 +4527,48 @@ test('a message in a topic shows its Topic and never Replies to, and a retired m
     .waitFor();
   assert.deepEqual(problems, []);
   await page.close();
+});
+
+test('the members’ app has a Board of tracked topics by stage, and a member with write access moves one', async () => {
+  await resetMembers();
+  const {page, problems} = await openMember(201);
+  await memberTab(page, 'Board').click();
+  const board = page.getByRole('region', {name: 'Studio launch'});
+  // A topic shows by its own name under its stage, with who it waits on, its group, its task and its priority.
+  const printing = board.getByRole('region', {name: 'At the printer'});
+  const posters = printing.getByRole('listitem').filter({hasText: 'Launch posters'});
+  await posters
+    .getByText('waits on Ravi, Sana and 2 other people · Aurora planning · Print the launch posters')
+    .waitFor();
+  await posters.getByLabel('High priority').waitFor();
+  // A tracked whole group is one line too, by the group's name.
+  const crew = board.getByRole('region', {name: 'Not started'}).getByRole('listitem').filter({hasText: 'Print crew'});
+  await crew.getByText('waits on nobody · Proof the banner').waitFor();
+  assert.equal(await board.getByText('Book the venue').count(), 0, 'a task that tracks no topic is not on the Board');
+  // The stage changes from the line.
+  await crew.getByRole('button', {name: 'Stage of Print crew: Not started. Change stage'}).click();
+  const stages = page.getByRole('dialog', {name: 'Stage of Print crew'});
+  await stages.getByRole('radio', {name: 'At the printer'}).click();
+  await page.getByText('Print crew is now at At the printer.').waitFor();
+  await printing.getByRole('listitem').filter({hasText: 'Print crew'}).waitFor();
+  // The line opens the task behind it.
+  await posters
+    .getByRole('button', {name: /Launch posters/})
+    .first()
+    .click();
+  const drawer = page.getByRole('dialog');
+  await drawer.getByText('Matte paper, A2.', {exact: false}).waitFor();
+  await drawer.getByRole('button', {name: 'Close'}).first().click();
+  await drawer.waitFor({state: 'detached'});
+  // With read access the topics show under their stages, and no button changes one.
+  const reader = await openMember(202);
+  await memberTab(reader.page, 'Board').click();
+  await reader.page.getByRole('heading', {name: 'Board', level: 1}).waitFor();
+  await reader.page.getByText('Launch posters', {exact: true}).waitFor();
+  assert.equal(await reader.page.getByRole('button', {name: /Change stage$/}).count(), 0);
+  assert.deepEqual([...problems, ...reader.problems], []);
+  await page.close();
+  await reader.page.close();
 });
 
 test('the members’ app adds a task for a group or the whole project, comments, reminds, finishes and trashes', async () => {

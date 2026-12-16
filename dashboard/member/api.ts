@@ -89,6 +89,7 @@ export function tasksPath(query: MemberTaskQuery): string {
   if (query.trash) params.set('trash', '1');
   else if (query.state && query.state !== 'open') params.set('state', query.state);
   if (query.tag) params.set('tag', query.tag);
+  if (query.topics) params.set('topics', '1');
   if (query.cursor) params.set('cursor', query.cursor);
   return '/tasks?' + params.toString();
 }

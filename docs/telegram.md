@@ -132,6 +132,8 @@ Telegram signs each launch, so there is no password; only active members get in.
 - **Tasks**: one board per project that holds a group they joined, never your personal tasks.
   With **Read and write** they add, edit, finish, comment, trash and restore, and set
   **Remind me**. With **Read only** the board has no buttons.
+- **Board**: the topics their project tracks, one line each under its stage, with who it waits
+  on and its priority. With **Read and write** the stage changes from the line.
 - **Groups**: their groups, with each group's board and open tasks.
 - **Chat**: coming later.
 - **Settings**: where their reminders go, **My reminders** and **Sign out**.

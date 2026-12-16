@@ -7,7 +7,7 @@
  */
 import * as React from 'react';
 import {createRoot} from 'react-dom/client';
-import {ListChecks, MessagesSquare, Settings as SettingsIcon, UsersRound} from 'lucide-react';
+import {Hash, ListChecks, MessagesSquare, Settings as SettingsIcon, UsersRound} from 'lucide-react';
 import type {MemberMe} from '../src/member-app-wire';
 import {cn} from './lib/utils';
 import {Button, LoadingRows, Notice} from './ui/core';
@@ -26,12 +26,14 @@ import {
 } from './member/launch';
 import {makeWords, Toasts, WordsContext, useWords} from './member/shared';
 import {MemberTasks, type TasksFocus} from './member/tasks';
+import {MemberBoard} from './member/board';
 import {MemberGroups} from './member/groups';
 import {MemberSettings} from './member/settings';
 
-type Tab = 'tasks' | 'groups' | 'chat' | 'settings';
+type Tab = 'tasks' | 'board' | 'groups' | 'chat' | 'settings';
 const tabs: {id: Tab; word: WordKey; Icon: React.ComponentType<{className?: string}>}[] = [
   {id: 'tasks', word: 'tab_tasks', Icon: ListChecks},
+  {id: 'board', word: 'tab_board', Icon: Hash},
   {id: 'groups', word: 'tab_groups', Icon: UsersRound},
   {id: 'chat', word: 'tab_chat', Icon: MessagesSquare},
   {id: 'settings', word: 'tab_settings', Icon: SettingsIcon},
@@ -139,9 +141,12 @@ function MemberApp({launch}: {launch: Launch}) {
   else
     body = (
       <div className="flex h-dvh flex-col">
-        {/* Tasks keeps New task in view and scrolls its own list; the other tabs scroll whole. */}
-        <main className={cn('min-h-0 flex-1', tab === 'tasks' ? 'overflow-hidden' : 'overflow-y-auto')}>
+        {/* Tasks keeps New task in view and scrolls its own list, as Board does; the other tabs scroll whole. */}
+        <main
+          className={cn('min-h-0 flex-1', tab === 'tasks' || tab === 'board' ? 'overflow-hidden' : 'overflow-y-auto')}
+        >
           {tab === 'tasks' && <MemberTasks me={me} focus={focus} onMe={load} />}
+          {tab === 'board' && <MemberBoard me={me} onMe={load} />}
           {tab === 'groups' && (
             <MemberGroups
               me={me}

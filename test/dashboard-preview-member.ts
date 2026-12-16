@@ -72,7 +72,9 @@ function seed():State {
   assignees:[{name:'Ravi'},{name:'Sana'}],assignees_other:2,properties:{'c-size':'o-a2','c-rooms':['o-hall','o-yard'],'c-signed':true},
   notes:'Matte paper, A2.\nAsk the print shop for a proof first.',made_by:'201',created_at:at(-3),created_by:{kind:'member',name:'Lena'},
   comment_list:[{id:hex('comment:1'),body:'Use the matte paper.',author:{kind:'owner'},created_at:at(-2)}],
-  reminders:[{id:hex('reminder:1'),at:at(1),by:'201'}],others:2});
+  reminders:[{id:hex('reminder:1'),at:at(1),by:'201'}],others:2,
+  // It tracks a topic of its group, and the banner task tracks its whole group: the Board tab's two lines (ADR-0393).
+  topic:{id:'-30001/topic/5',name:'Launch posters'}});
  return {tasks:[posters,
   task('paper',{title:'Pick the paper',project:S,group:'-30001',parent_id:posters.id}),
   task('venue',{title:'Book the venue',project:S,group:null,properties:{'c-budget':1200},assignees_other:1,
@@ -81,7 +83,7 @@ function seed():State {
   task('thanks',{title:'Send the thank-you notes',project:S,group:'-30001',state:'done',status:'s-done',done_at:at(-1),finished_by:{kind:'member',name:'Ravi'}}),
   task('flyer',{title:'Old flyer draft',project:S,group:'-30001',trashed:true}),
   // Another group's task on the same board: one list for the whole project, whatever its group (ADR-0276).
-  task('banner',{title:'Proof the banner',project:S,group:'-30006'}),
+  task('banner',{title:'Proof the banner',project:S,group:'-30006',topic:{id:'-30006',name:'Print crew'}}),
   task('beds',{title:'Measure the beds',project:G,group:'-30002',due_on:day(5)}),
   // A project the preview's members are in none of the groups of: nothing of it may ever show.
   task('hidden',{title:'HIDDENMARK budget sheet',project:PREVIEW_MEMBER_PROJECTS.hidden,group:'-30005'}),
@@ -238,7 +240,7 @@ export async function memberAppPreview(req:IncomingMessage,res:ServerResponse,ur
    if(query.group&&!inProject(query.group,query.project))throw new HttpError(400,memberAppErrors.filterNotAllowed);
    const all=state.tasks.filter(item=>item.project===query.project&&visible(member,item)&&(query.trash?item.trashed:!item.trashed&&(query.state==='done'?item.state!=='open':item.state==='open')));
    const tags=[...new Set(all.flatMap(item=>item.tags))].sort();
-   const rows=all.filter(item=>(!query.group||item.group===query.group)&&(!query.tag||item.tags.includes(query.tag))).map(item=>row(member,item)).filter(item=>!query.mine||item.mine);
+   const rows=all.filter(item=>(!query.group||item.group===query.group)&&(!query.tag||item.tags.includes(query.tag))&&(!query.topics||!!item.topic)).map(item=>row(member,item)).filter(item=>!query.mine||item.mine);
    const from=Number(query.cursor??0);
    return json(res,200,{tasks:rows.slice(from,from+PAGE),next:from+PAGE<rows.length?String(from+PAGE):null,tags,...PREVIEW_MEMBER_BOARD}),true;
   }

@@ -4,6 +4,7 @@
  */
 export const memberWords = {
   tab_tasks: 'Tasks',
+  tab_board: 'Board',
   tab_groups: 'Groups',
   tab_chat: 'Chat',
   tab_settings: 'Settings',
@@ -52,6 +53,14 @@ export const memberWords = {
   subtasks_count: '{open} of {total} subtasks open',
   comments_count: '{count} comments',
   unnamed_group: 'Unnamed group',
+
+  board_empty: 'No topic is tracked in this project yet. A tracked topic shows here with the stage its work is at.',
+  board_waits_on: 'waits on {people}',
+  board_waits_on_nobody: 'waits on nobody',
+  board_stage: 'Stage',
+  board_stage_of: 'Stage of {topic}',
+  board_change_stage: 'Stage of {topic}: {stage}. Change stage',
+  board_moved: '{topic} is now at {stage}.',
 
   state_open: 'Open',
   state_done: 'Done',
