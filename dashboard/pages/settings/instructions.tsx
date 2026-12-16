@@ -70,6 +70,11 @@ export const instructions: {key: string; title: string; hint: string}[] = [
     hint: 'Added everywhere except your private chat when you gave yourself a name on the People page: Nocheh then calls you by that name, not “the owner”, in groups, private answers and members’ chats. Keep {name}; Nocheh fills it in. Without a name it says “the owner”.',
   },
   {
+    key: 'reply.owner_aliases',
+    title: 'Your other names',
+    hint: 'Added everywhere except your private chat when you have other names: the other names you confirmed for yourself on the People page, and your @username. Nocheh then reads each of them as you, one person, never someone else. Keep {name} and {aliases}; Nocheh fills them in.',
+  },
+  {
     key: 'reply.schedules',
     title: 'Setting schedules',
     hint: 'Added in your private chat: how Nocheh sets a schedule, such as a morning brief, when you ask for one.',

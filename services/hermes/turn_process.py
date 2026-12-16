@@ -206,6 +206,14 @@ def owner_name(body):
     return value.strip() if _one_line(value,200) and value.strip() else None
 
 
+def owner_aliases(body):
+    """The other names people call the owner by that a turn carries (ADR-0389): at most 10, each at most 100 characters
+    on one line; anything else is left out."""
+    value=body.get('owner_aliases')
+    if not isinstance(value,list): return []
+    return [alias.strip() for alias in value if _one_line(alias,100) and alias.strip()][:10]
+
+
 def member_read(value):
     """The owner's ask about a member (step 4b): its ask, as its pass names it, and the member as Nocheh's own frame
     names them. Its frame is already the turn's text. Anything else is refused."""
@@ -355,6 +363,8 @@ async def _run_process(profile, scope, body, model, credentials, session_id, emi
                'turn_deadline_epoch':background['hard_deadline'] if background else time.time()+230,'prompts':body.get('prompts') or {},
                # The owner's People name (ADR-0318), for replies that speak of the owner to anyone else; never in the owner's own chat.
                **({'owner_name':owner_name(body)} if not scope.owner and owner_name(body) else {}),
+               # The owner's other names (ADR-0389), so a reply never speaks of them as someone else; never in the owner's own chat.
+               **({'owner_aliases':owner_aliases(body)} if not scope.owner and owner_aliases(body) else {}),
                # Each native note's source, as storage labels it from this parent's records, by the note's key.
                'note_sources':note_sources or {}}
     if body.get('channel')=='scheduler':
