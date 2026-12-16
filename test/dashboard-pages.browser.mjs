@@ -5536,7 +5536,7 @@ async function openMini() {
 
 test('the mini app opens on Tasks: one list picker, short rows, a tick to finish and an add box that needs only a title', async () => {
   const {page, problems, nav} = await openMini();
-  assert.deepEqual(await nav.getByRole('link').allInnerTexts(), ['Tasks', 'Inbox', 'Schedules', 'More']);
+  assert.deepEqual(await nav.getByRole('link').allInnerTexts(), ['Tasks', 'Board', 'Inbox', 'Schedules', 'More']);
   assert.equal(await nav.getByRole('link', {name: 'Tasks'}).getAttribute('aria-current'), 'page');
   const show = page.getByRole('radiogroup', {name: 'Show'});
   assert.deepEqual(
@@ -5588,6 +5588,61 @@ test('the mini app opens on Tasks: one list picker, short rows, a tick to finish
   await page.getByText('Task reopened.').waitFor();
   await show.getByRole('radio', {name: /^Open/}).click();
   await row.waitFor();
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
+test('the mini app’s Board lists tracked topics by project and by stage, moves one with a tap, and tracks and stops', async () => {
+  const {page, problems, nav} = await openMini();
+  await nav.getByRole('link', {name: 'Board'}).click();
+  await nav.locator('a[aria-current="page"]', {hasText: 'Board'}).waitFor();
+  await page.getByText('No topic is tracked').waitFor();
+  // Tracking is one pick: the project, then a group or one of its topics.
+  await page.getByRole('button', {name: 'Track a topic'}).click();
+  const track = page.getByRole('dialog', {name: 'Track a topic'});
+  await track.locator('#topic-list').selectOption({label: 'Garden redesign'});
+  await track.getByPlaceholder('Search by name or Telegram ID').fill('Meteor');
+  await track
+    .getByRole('listbox', {name: 'Track a topic'})
+    .getByRole('option', {name: /Meteor watch/})
+    .click();
+  await page.getByText('Meteor watch is tracked.').waitFor();
+  await track.getByRole('button', {name: 'Close'}).click();
+  // Every project together: topics under their project, each with its group, who it waits on and its stage.
+  const line = page.getByRole('listitem').filter({hasText: 'Meteor watch'});
+  await page
+    .getByRole('region', {name: 'Garden redesign'})
+    .getByRole('listitem')
+    .filter({hasText: 'Meteor watch'})
+    .waitFor();
+  await line.getByText('Night sky club · waits on nobody').waitFor();
+  // The stage changes from the line.
+  await line.getByRole('button', {name: 'Stage of Meteor watch: To do. Change stage'}).click();
+  const stage = page.getByRole('dialog', {name: 'Stage of Meteor watch'});
+  await stage.getByRole('radio', {name: 'In progress'}).click();
+  await page.getByText('Meteor watch is now at In progress.').waitFor();
+  await line.getByRole('button', {name: 'Stage of Meteor watch: In progress. Change stage'}).waitFor();
+  // One project shows its topics by stage.
+  await page.getByRole('button', {name: /Change project$/}).click();
+  await page
+    .getByRole('dialog', {name: 'Show topics of'})
+    .getByRole('radio', {name: /Garden redesign/})
+    .click();
+  await page
+    .getByRole('region', {name: 'In progress'})
+    .getByRole('listitem')
+    .filter({hasText: 'Meteor watch'})
+    .waitFor();
+  // The line is an ordinary task: it opens with its history.
+  await line.getByRole('button', {name: /^Meteor watch/}).click();
+  const task = page.getByRole('dialog', {name: 'Meteor watch', exact: true});
+  await task.getByText('Status: To do → In progress').waitFor();
+  await task.getByRole('button', {name: 'Close'}).click();
+  // Stopping takes the line away and keeps the task in its list.
+  await line.getByRole('button', {name: /^Stage of Meteor watch/}).click();
+  await stage.getByRole('button', {name: 'Stop tracking'}).click();
+  await page.getByText('Meteor watch is no longer tracked. Its task stays in its list.').waitFor();
+  await page.getByText('No topic is tracked').waitFor();
   assert.deepEqual(problems, []);
   await page.close();
 });

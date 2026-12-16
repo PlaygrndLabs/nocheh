@@ -34,6 +34,11 @@ and a task's group is a label), [ADR-0392](0392-a-project-can-have-its-own-stage
 - The dashboard's Tasks page has a Topics tab: one row for each tracked topic with its stage as a choice in the row,
   who it waits on, its priority and when it last changed. Picking a project and a group or topic starts tracking it,
   with a task named after it at the project's first stage. Stopping takes the mark off and keeps the task.
+- The owner's mini app has a Board tab between Tasks and Inbox (`dashboard/mini/board.tsx`), made of the phone
+  building blocks of [ADR-0391](0391-the-mini-apps-tasks-page-is-made-for-a-phone.md): one line for each tracked
+  topic, by stage for one project and by project for all of them. A tap on a line's stage changes it or stops
+  tracking, + tracks a topic, and the line opens the task's phone page. The phone's Tasks page and task page offer a
+  project's own stages ([ADR-0392](0392-a-project-can-have-its-own-stages.md)).
 </decision>
 
 <consequences>

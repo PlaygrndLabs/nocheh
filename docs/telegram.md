@@ -140,8 +140,9 @@ The app is English only.
 
 ## Mini app
 
-The mini app shows Home, Inbox and Tasks inside Telegram, from the button next to the message
-box in your private chat. Only your Telegram account gets in, and it asks for your dashboard
+The mini app shows Tasks, Board, Inbox, Schedules and More inside Telegram, from the button next to
+the message box in your private chat. Board lists the topics you track with their stage; tap a
+stage to change it. Only your Telegram account gets in, and it asks for your dashboard
 password once per phone ([sign-in](dashboard.md#sign-in)). It runs as a small service with no
 credentials, reached through a Cloudflare tunnel, so no port opens on your computer.
 

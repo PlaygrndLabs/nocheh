@@ -4,7 +4,7 @@
  * same owner API as the dashboard; Settings and the rest of System stay on the dashboard at home. Each phone signs in
  * once with the owner's Nocheh password, the same as the dashboard's.
  *
- * A fifth tab, Board, is kept free for the tracked topics of a project; it joins `tabs` between Tasks and Inbox.
+ * Board lists the tracked topics of each project with their stage (ADR-0393).
  */
 import * as React from 'react';
 import {createRoot} from 'react-dom/client';
@@ -20,6 +20,7 @@ import {
   LogOut,
   Monitor,
   MoreHorizontal,
+  SquareKanban,
 } from 'lucide-react';
 import {useHash, useParam} from './lib/navigation';
 import {useInboxCount} from './lib/inbox';
@@ -48,14 +49,16 @@ import {FeedbackProvider, useFeedback} from './ui/overlay';
 import {Page} from './ui/page';
 import {ActionDrawer, DecisionDrawer} from './pages/inbox/drawers';
 import {Waiting} from './pages/inbox/waiting';
+import {PhoneBoard} from './mini/board';
 import {PhoneTasks} from './mini/tasks';
 import Schedules from './pages/schedules';
 import {LogoMark} from './ui/logo';
 
 /** Health is a page of More: its address stays `#problems`, which a problem notice's Open button asks for. */
-type MiniPage = 'tasks' | 'inbox' | 'schedules' | 'more' | 'problems';
+type MiniPage = 'tasks' | 'board' | 'inbox' | 'schedules' | 'more' | 'problems';
 const tabs: {id: MiniPage; title: string; Icon: React.ComponentType<{className?: string}>}[] = [
   {id: 'tasks', title: 'Tasks', Icon: ListChecks},
+  {id: 'board', title: 'Board', Icon: SquareKanban},
   {id: 'inbox', title: 'Inbox', Icon: InboxIcon},
   {id: 'schedules', title: 'Schedules', Icon: CalendarClock},
   {id: 'more', title: 'More', Icon: MoreHorizontal},
@@ -462,7 +465,8 @@ function MiniInbox() {
 function MiniApp({launched}: {launched: boolean}) {
   const hash = useHash();
   const key = hash.replace(/^#/, '').split('?')[0];
-  const page: MiniPage = key === 'inbox' || key === 'schedules' || key === 'more' || key === 'problems' ? key : 'tasks';
+  const page: MiniPage =
+    key === 'board' || key === 'inbox' || key === 'schedules' || key === 'more' || key === 'problems' ? key : 'tasks';
   // Health and the archive are reached from More, so More stays lit on them.
   const underMore = page === 'problems' || (page === 'tasks' && /[?&]view=(dropped|archive|trash)(&|$)/.test(hash));
   const lit = (id: MiniPage) => (id === 'more' ? page === 'more' || underMore : page === id && !underMore);
@@ -480,9 +484,12 @@ function MiniApp({launched}: {launched: boolean}) {
   return (
     <Locked>
       <div className="flex h-dvh flex-col">
-        {/* Tasks keeps its add box in view and scrolls its own list; the other pages scroll whole. */}
-        <main className={cn('min-h-0 flex-1', page === 'tasks' ? 'overflow-hidden' : 'overflow-y-auto')}>
+        {/* Tasks keeps its add box in view and scrolls its own list, as Board does; the other pages scroll whole. */}
+        <main
+          className={cn('min-h-0 flex-1', page === 'tasks' || page === 'board' ? 'overflow-hidden' : 'overflow-y-auto')}
+        >
           {page === 'tasks' && <PhoneTasks />}
+          {page === 'board' && <PhoneBoard />}
           {page === 'inbox' && <MiniInbox />}
           {page === 'schedules' && <Schedules settingsLink={false} />}
           {page === 'more' && <MiniMore />}

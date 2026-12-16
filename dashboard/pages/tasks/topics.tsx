@@ -17,7 +17,7 @@ import {ListField} from './fields';
 import {priorityOf, scopeName, statusOf, statusesOf, type Scope, type Task, type TaskSettings} from './model';
 
 /** A topic or group by its own name; the group a topic is in shows beside it, not in it. */
-const ownName = (chat: Chat | null) => chat?.name?.trim() || (chat?.kind === 'topic' ? 'Topic' : 'Group');
+export const ownName = (chat: Chat | null) => chat?.name?.trim() || (chat?.kind === 'topic' ? 'Topic' : 'Group');
 
 /** One tracked topic: its name, the task behind it, and its stage as a control. */
 function TopicRow({
@@ -117,7 +117,7 @@ function TopicRow({
 }
 
 /** Start tracking a topic: pick the project, then the group or topic. It gets a task named after it, at the first stage. */
-function TrackTopic({
+export function TrackTopic({
   scopes,
   scope: initial,
   tracked,

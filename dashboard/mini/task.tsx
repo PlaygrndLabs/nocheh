@@ -23,7 +23,16 @@ import {useFeedback} from '../ui/overlay';
 import {ChoiceChips, overlayControl, Sheet, ValueRow} from '../ui/phone';
 import {useCommand} from '../pages/memory/shared';
 import {Comments, History} from '../pages/tasks/drawer';
-import {day, priorityOf, repeatText, scopeName, type Detail, type Scope, type TaskSettings} from '../pages/tasks/model';
+import {
+  day,
+  priorityOf,
+  repeatText,
+  scopeName,
+  statusesOf,
+  type Detail,
+  type Scope,
+  type TaskSettings,
+} from '../pages/tasks/model';
 
 export function PhoneTask({
   id,
@@ -74,7 +83,8 @@ export function PhoneTask({
   const open = task?.state === 'open';
   const waiting = task?.blocked_by.filter(item => item.state === 'open') ?? [];
   const priority = task ? priorityOf(settings, task.priority) : undefined;
-  const statuses = (settings?.statuses ?? []).filter(
+  // A project with its own stages offers those (ADR-0392).
+  const statuses = statusesOf(settings, task?.project_id).filter(
     status => status.category !== 'cancelled' || status.id === task?.status,
   );
   const where =
@@ -191,10 +201,7 @@ export function PhoneTask({
                 options={statuses.map(status => ({value: status.id, label: status.name, tone: status.color}))}
                 onChange={status =>
                   status !== task.status &&
-                  void change(
-                    {status},
-                    `Moved to ${settings?.statuses.find(item => item.id === status)?.name ?? status}.`,
-                  )
+                  void change({status}, `Moved to ${statuses.find(item => item.id === status)?.name ?? status}.`)
                 }
               />
             </section>

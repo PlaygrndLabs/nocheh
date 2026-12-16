@@ -23,10 +23,13 @@ import {
   emptyTasks,
   priorityOf,
   scopeName,
+  statusesOf,
   taskQueries,
   upcomingDay,
+  type Scope,
   type Task,
   type TaskPage,
+  type TaskSettings,
 } from '../pages/tasks/model';
 import {RowActions, useTaskActions} from '../pages/tasks/row';
 import {AddTask} from './add';
@@ -137,8 +140,6 @@ export function PhoneTasks() {
     : 'open';
   const scope = useParam('list') || 'all';
   const tag = useParam('tag');
-  const open = useParam('task');
-  const editing = useParam('edit') === '1';
   const [search, setSearch] = useState('');
   const [searching, setSearching] = useState(false);
   const [sheet, setSheet] = useState<'list' | 'tag' | null>(null);
@@ -170,13 +171,23 @@ export function PhoneTasks() {
   let groups: Group[] = [];
   const tasks = list.data?.tasks ?? [];
   if (list.data && view === 'open') {
-    const statuses = list.data.settings.statuses;
+    // One list shows its own stages (ADR-0392); every list together shows yours, then each project's own.
+    const settings = list.data.settings;
+    const statuses = statusesOf(settings, scope);
     groups = statuses.map(status => ({
       title: status.name,
       tone: status.color,
       tasks: tasks.filter(task => task.status === status.id),
     }));
-    const other = tasks.filter(task => !statuses.some(status => status.id === task.status));
+    const rest = tasks.filter(task => !statuses.some(status => status.id === task.status));
+    for (const [project, stages] of Object.entries(scope === 'all' ? (settings.project_statuses ?? {}) : {}))
+      for (const stage of stages)
+        groups.push({
+          title: `${stage.name} · ${scopeName(scopes.find(row => row.id === project))}`,
+          tone: stage.color,
+          tasks: rest.filter(task => task.project_id === project && task.status === stage.id),
+        });
+    const other = rest.filter(task => !groups.some(group => group.tasks.includes(task)));
     if (other.length) groups.push({title: 'Other', tasks: other});
   } else if (list.data && view === 'today') {
     const today = list.data.today;
@@ -410,31 +421,47 @@ export function PhoneTasks() {
         </div>
       </Sheet>
 
-      {open &&
-        /^[a-f0-9]{64}$/.test(open) &&
-        (editing ? (
-          <TaskDrawer
-            key={open}
-            id={open}
-            scopes={scopes}
-            tags={tags.map(row => row.name)}
-            settings={page?.settings}
-            groupName={groupName}
-            onOpen={id => setParams({task: id, edit: null})}
-            onClose={() => setParams({edit: null})}
-          />
-        ) : (
-          <PhoneTask
-            key={open}
-            id={open}
-            scopes={scopes}
-            settings={page?.settings}
-            groupName={groupName}
-            onOpen={id => setParams({task: id})}
-            onEdit={() => setParams({edit: '1'})}
-            onClose={() => setParams({task: null})}
-          />
-        ))}
+      <OpenTask scopes={scopes} tags={tags.map(row => row.name)} settings={page?.settings} groupName={groupName} />
     </div>
+  );
+}
+
+/** The task named in the address, over the page: its phone page, or the form with every field once Edit is asked. */
+export function OpenTask({
+  scopes,
+  tags,
+  settings,
+  groupName,
+}: {
+  scopes: Scope[];
+  tags: string[];
+  settings: TaskSettings | undefined;
+  groupName: (space: string) => string;
+}) {
+  const open = useParam('task');
+  const editing = useParam('edit') === '1';
+  if (!open || !/^[a-f0-9]{64}$/.test(open)) return null;
+  return editing ? (
+    <TaskDrawer
+      key={open}
+      id={open}
+      scopes={scopes}
+      tags={tags}
+      settings={settings}
+      groupName={groupName}
+      onOpen={id => setParams({task: id, edit: null})}
+      onClose={() => setParams({edit: null})}
+    />
+  ) : (
+    <PhoneTask
+      key={open}
+      id={open}
+      scopes={scopes}
+      settings={settings}
+      groupName={groupName}
+      onOpen={id => setParams({task: id})}
+      onEdit={() => setParams({edit: '1'})}
+      onClose={() => setParams({task: null})}
+    />
   );
 }
