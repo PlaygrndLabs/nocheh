@@ -107,8 +107,8 @@ Nocheh is in development mode and not yet released. Everything below is built an
   ([ADR-0388](docs/adr/0388-the-owner-marks-a-failed-task-as-seen.md)).
 - Tasks: a change can be undone and an earlier version restored from a task's history, in the dashboard and the
   members' app ([ADR-0390](docs/adr/0390-a-task-change-can-be-undone.md)). It is the first step of a status tracker for a
-  workspace's groups; stages per project, the topic board, automatic updates from messages and the quiet Telegram side
-  are not built yet.
+  workspace's groups. A project can have its own stages ([ADR-0392](docs/adr/0392-a-project-can-have-its-own-stages.md)).
+  The topic board, automatic updates from messages and the quiet Telegram side are not built yet.
 
 </current>
 

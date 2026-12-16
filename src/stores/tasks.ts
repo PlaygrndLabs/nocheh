@@ -27,7 +27,7 @@ import {deliveryNote,memberLane,recipientOf,skippedLine,skippedReference,type Me
 import {currentChats} from './chats.js';
 import {peopleNames} from './people-names.js';
 import {accountPeopleNames} from './entities.js';
-import {addDays,daysBetween,nextRepeat,readRepeat,readTaskSettings,setOwnerTimeZone,stateOf,storedTaskSettings,type Repeat,type StatusCategory,type TaskSettings} from './task-settings.js';
+import {addDays,daysBetween,fitTaskStatuses,fittingStatus,nextRepeat,readRepeat,readTaskSettings,setOwnerTimeZone,stateOf,statusNamed,statusesOf,storedTaskSettings,type Repeat,type StatusCategory,type TaskSettings,type TaskStatus} from './task-settings.js';
 
 export const taskSchema=`
 -- Dev mode: a list made before statuses existed is replaced, not converted.
@@ -624,8 +624,8 @@ function memberTask(value:any,view:NonNullable<View>,accounts:readonly string[],
 }
 /** What the members' page names a task's status and shared columns by (MemberTaskPage): every status with what it
  * means, and the columns the owner shares with project chats, never a private or person column (seenColumns). */
-const memberBoardWords=(settings:TaskSettings):{statuses:MemberTaskStatus[];columns:MemberTaskColumn[]}=>({
-  statuses:settings.statuses.map(item=>({id:item.id,name:item.name,state:stateOf(item.category) as MemberTaskStatus['state']})),
+const memberBoardWords=(settings:TaskSettings,project:string):{statuses:MemberTaskStatus[];columns:MemberTaskColumn[]}=>({
+  statuses:statusesOf(settings,project).map(item=>({id:item.id,name:item.name,state:stateOf(item.category) as MemberTaskStatus['state']})),
   columns:seenColumns(settings).map(item=>({id:item.id,name:item.name,type:item.type,
     ...(item.type==='select'||item.type==='multi_select'?{options:item.options.map(option=>({id:option.id,name:option.name}))}:{})}))});
 /** The history a member sees of a task: these changes only, a parent or the task repeated from as changed, never
@@ -918,8 +918,8 @@ export class TaskRepository {
     return {...value.settings,revision:String(value.revision)};
   }
   /**
-   * Save statuses, priorities and the owner's own columns (and the time zone, which tools still may send). A
-   * removed status sends its tasks to the first status of the same kind; a
+   * Save statuses, each project's own stages, priorities and the owner's own columns (and the time zone, which tools
+   * still may send). A removed status or stage sends its tasks to the first one of the same kind in their list; a
    * removed column or choice leaves the tasks that used it.
    */
   async saveSettings(principal:Reader,input:unknown) {
@@ -933,13 +933,20 @@ export class TaskRepository {
       if(String(row.revision)!==body.revision)throw new HttpError(409,'configuration_conflict');
       // A part left out keeps what is saved.
       const before=storedTaskSettings(row.settings),next=readTaskSettings({...before,...given});
-      for(const status of before.statuses.filter(old=>!next.statuses.some(kept=>kept.id===old.id))){
-        const home=next.statuses.find(kept=>kept.category===status.category)!;
-        await db.query('UPDATE owner_tasks SET status_id=$2,revision=revision+1,updated_at=now() WHERE status_id=$1',[status.id,home.id]);
+      // Each list on its own: the owner's statuses, and every project that had or has its own stages (ADR-0392). A
+      // project that gains or loses its own stages changes list, like a task that moves.
+      const own=[...new Set([...Object.keys(before.project_statuses),...Object.keys(next.project_statuses)])];
+      for(const list of [null,...own]){
+        const [inList,values]=list?['project_id=$1',[list]]:['(project_id IS NULL OR NOT (project_id=ANY($1::text[])))',[own]];
+        const was=statusesOf(before,list),now=statusesOf(next,list);
+        for(const status of was.filter(old=>!now.some(kept=>kept.id===old.id))){
+          const home=now.find(kept=>kept.category===status.category)!;
+          await db.query(`UPDATE owner_tasks SET status_id=$3,revision=revision+1,updated_at=now() WHERE ${inList} AND status_id=$2`,[...values,status.id,home.id]);
+        }
+        // A status that moved to another kind of state moves its tasks' state with it.
+        for(const status of now)await db.query(`UPDATE owner_tasks SET state=$3,done_at=CASE WHEN $3='open' THEN NULL ELSE coalesce(done_at,now()) END,
+          revision=revision+1,updated_at=now() WHERE ${inList} AND status_id=$2 AND state<>$3`,[...values,status.id,stateOf(status.category)]);
       }
-      // A status that moved to another kind of state moves its tasks' state with it.
-      for(const status of next.statuses)await db.query(`UPDATE owner_tasks SET state=$2,done_at=CASE WHEN $2='open' THEN NULL ELSE coalesce(done_at,now()) END,
-        revision=revision+1,updated_at=now() WHERE status_id=$1 AND state<>$2`,[status.id,stateOf(status.category)]);
       for(const property of before.properties){
         const kept=next.properties.find(item=>item.id===property.id);
         if(!kept||kept.type!==property.type)await db.query('UPDATE owner_tasks SET properties=properties-$1::text WHERE properties ? $1',[property.id]);
@@ -1152,7 +1159,7 @@ export class TaskRepository {
     const whole=row.action==='add'||row.action==='update'&&row.joining;
     // Each part of a task in words, under the name the owner sees on the dashboard.
     const shown=async(task:any,all:boolean)=>{
-      const status=settings.statuses.find(item=>item.id===task.status)?.name??task.status,priority=settings.priorities.find(item=>item.level===task.priority)?.name??String(task.priority);
+      const status=statusNamed(settings,task.status,task.project_id)?.name??task.status,priority=settings.priorities.find(item=>item.level===task.priority)?.name??String(task.priority);
       const column=(property:TaskSettings['properties'][number])=>{
         const value=task.properties?.[property.id];
         if(value===undefined||value===null)return null;
@@ -1324,7 +1331,7 @@ export class TaskRepository {
     if(input.person)filters.push(`EXISTS (SELECT 1 FROM owner_task_people x WHERE x.task_id=owner_tasks.id AND x.entity_id=${p(ids([input.person],'invalid_task_people')[0])}::text)`);
     if(input.mine){const accounts=p([...input.mine]);filters.push(`(created_by_account=ANY(${accounts}::text[]) OR EXISTS (SELECT 1 FROM owner_task_reminders x
       WHERE x.task_id=owner_tasks.id AND x.set_by='person' AND x.set_by_account_id=ANY(${accounts}::text[])) OR ${assignedToSql('owner_tasks.id',accounts)})`);}
-    if(input.status){if(!settings.statuses.some(item=>item.id===input.status))throw new HttpError(400,'invalid_task_status');filters.push(`status_id=${p(input.status)}::text`);}
+    if(input.status){if(!statusNamed(settings,input.status))throw new HttpError(400,'invalid_task_status');filters.push(`status_id=${p(input.status)}::text`);}
     if(input.priority){const level=Number(input.priority);if(!Number.isSafeInteger(level)||level<0||level>4)throw new HttpError(400,'invalid_task_priority');filters.push(`priority=${p(level)}::int`);}
     const topLevel='parent_id IS NULL';
     // The trash's top also holds a subtask trashed on its own, under a task that is not in the trash: listed nowhere
@@ -1359,7 +1366,7 @@ export class TaskRepository {
     const next=rows.length>count?String(offset+count):null;
     await this.assigneesSeen(this.control,rows.slice(0,count),view,member);
     if(member&&view){const key=await this.versionKey();return {tasks:rows.slice(0,count).map(value=>memberTask(value,view,member,key)),next,tags:(await this.tagsSeen(every,project,view)).map(item=>item.name as string),
-      ...memberBoardWords(settings)};}
+      ...memberBoardWords(settings,view.project)};}
     // Every list with its open count: personal first, then each active project with the chats that see its list. A
     // project's chat counts only its own list.
     const open=`count(t.id) FILTER (WHERE t.state='open' AND t.deleted_at IS NULL AND t.archived_at IS NULL)::int AS open`;
@@ -1372,7 +1379,8 @@ export class TaskRepository {
     // A project's chat learns the names of the shared columns only.
     const listed=rows.slice(0,count).map(value=>row(value,view));
     return {tasks:view?listed:await this.sourced(listed),next,counts,scopes,tags:tagged,
-      settings:view?{...settings,properties:seenColumns(settings)}:settings,today};
+      // A project's chat reads its own project's stages as the statuses, and no other project's.
+      settings:view?{...settings,statuses:statusesOf(settings,view.project),project_statuses:{},properties:seenColumns(settings)}:settings,today};
   }
 
   /** The tags in use in a list, each once whatever its case, spelled as most recently written; a project's view learns
@@ -1429,8 +1437,9 @@ export class TaskRepository {
     if(body.title!==undefined)patch.title=title(body.title);
     if(body.notes!==undefined)patch.notes=notes(body.notes);
     if(body.status!==undefined&&body.status!==null){
-      const wanted=string(body.status,40).trim().toLocaleLowerCase(),status=settings.statuses.find(item=>item.id===wanted||item.name.toLocaleLowerCase()===wanted);
-      if(!status)throw new HttpError(400,'invalid_task_status');patch.status_id=status.id;
+      // Its id or its name, read against the list the task is in when it is written: a project may have its own stages.
+      patch.status_id=string(body.status,40).trim().toLocaleLowerCase();
+      if(!patch.status_id)throw new HttpError(400,'invalid_task_status');
     } else if(body.state!==undefined){
       if(!states.includes(String(body.state)))throw new HttpError(400,'invalid_task_state');
       patch.state=body.state as TaskState;
@@ -1525,13 +1534,13 @@ export class TaskRepository {
     try {
       await db.query('BEGIN');
       const prior=await this.replay(db,operation,hash,context);if(prior){await db.query('COMMIT');return prior;}
-      const status=patch.status_id?settings.statuses.find(item=>item.id===patch.status_id)!:this.statusFor(settings,patch.state??'open',null);
       // The parent is held while the new task is added under it, so a move of the parent in the meantime brings it along.
       const parent=patch.parent_id?await this.parentOf(db,patch.parent_id,null,context,true):null;
       if(parent&&patch.project_id!==undefined&&patch.project_id!==parent.project_id)throw new HttpError(400,'task_parent_other_list');
       // A subtask sits in its parent's list and takes its parent's group unless it names one (ADR-0276).
       const project=parent?parent.project_id:patch.project_id??null,grouped=patch.group_id!==undefined?patch.group_id:parent?parent.group_id:null;
       if(project)await this.activeProject(db,project);
+      const stages=statusesOf(settings,project),status=patch.status_id?this.statusIn(stages,patch.status_id):this.statusFor(stages,patch.state??'open',null);
       // A new task in a project's list is seen by the chats that will see it there.
       const gate=await this.gate(db,context,project,grouped,true);
       const id=digest('task:'+operation);
@@ -1638,9 +1647,6 @@ export class TaskRepository {
       };
       if(patch.title!==undefined)scalar('title',patch.title);
       if(patch.notes!==undefined)scalar('notes',patch.notes,false);
-      const now=settings.statuses.find(item=>item.id===current.status_id)??this.statusFor(settings,current.state,null);
-      const status=patch.status_id?settings.statuses.find(item=>item.id===patch.status_id)!:patch.state?this.statusFor(settings,patch.state,now):null;
-      if(status)scalar('status_id',status.id);
       if(patch.priority!==undefined)scalar('priority',patch.priority);
       for(const column of ['start_on','start_time','due_on','due_time'] as const)if(patch[column]!==undefined)scalar(column,patch[column]);
       if(patch.repeat!==undefined)scalar('repeat',patch.repeat);
@@ -1663,6 +1669,12 @@ export class TaskRepository {
       if(parentTask&&project!==parentTask.project_id)throw new HttpError(400,'task_parent_other_list');
       if(project!==current.project_id){if(project)await this.activeProject(db,project);scalar('project_id',project);}
       scalar('group_id',grouped);
+      // The status is one of the list the task is in after this change: a project may have its own stages (ADR-0392).
+      // A task that changes list keeps its status when the new list names it, else takes that list's first of the same kind.
+      const stages=statusesOf(settings,project),now=fittingStatus(settings,current.status_id,current.state,current.project_id,current.project_id);
+      const status=patch.status_id?this.statusIn(stages,patch.status_id):patch.state?this.statusFor(stages,patch.state,fittingStatus(settings,now.id,current.state,current.project_id,project))
+        :project!==current.project_id?fittingStatus(settings,now.id,current.state,current.project_id,project):null;
+      if(status)scalar('status_id',status.id);
       // Only a change of list gives the task a new audience: a group is a label, and every chat of the list sees the
       // task whatever its group (ADR-0276). Everything under a moved task moves with it. They are all locked before the
       // joining time is read, so nothing written to any of them before the move counts as written for the new
@@ -1699,6 +1711,8 @@ export class TaskRepository {
       if(assignments.length||Object.keys(sides).length)
         await db.query(`UPDATE owner_tasks SET ${[...assignments,'revision=revision+1','updated_at=now()'].join(',')} WHERE id=$1`,values);
       const family=moving?await this.descendants(db,id,'project_id=$2,group_id=$3,project_since=$4::timestamptz',[project,grouped,since]):null;
+      if(moving)await fitTaskStatuses(db,(await db.query(`WITH RECURSIVE down AS (SELECT id FROM owner_tasks WHERE parent_id=$1 UNION SELECT t.id FROM owner_tasks t JOIN down ON t.parent_id=down.id)
+        SELECT id FROM down`,[id])).rows.map(item=>item.id as string),current.project_id);
       // An approved move takes exactly the tasks under it that its card showed, as the card showed them.
       if(context.approved&&context.approved.family!==family)throw new HttpError(409,'task_request_changed');
       // Who closed the tasks under it, read before the sweep below closes them (ADR-0255).
@@ -1741,7 +1755,7 @@ export class TaskRepository {
     const rule=readRepeat(task.repeat)!,today=await this.today(db,settings.time_zone),anchor:string|null=task.due_day??task.start_day;
     const next=nextRepeat(rule.from==='done'||!anchor?today:anchor,rule),shift=anchor?daysBetween(anchor,next):0;
     const move=(value:string|null)=>value&&addDays(value,shift);
-    const copy=digest('repeat:'+id),first=this.statusFor(settings,'open',null);
+    const copy=digest('repeat:'+id),first=this.statusFor(statusesOf(settings,task.project_id),'open',null);
     await db.query(`INSERT INTO owner_tasks(id,title,notes,status_id,state,priority,start_on,start_time,due_on,due_time,repeat,parent_id,position,project_id,group_id,tags,
       properties,external,origin,source_event,created_by,project_since,created_by_account) SELECT $2,title,notes,$3,'open',priority,$4,start_time,$5,due_time,repeat,parent_id,position,project_id,group_id,tags,
       properties,'{}'::jsonb,'repeat',source_event,created_by,CASE WHEN project_id IS NULL THEN NULL ELSE now() END,created_by_account FROM owner_tasks WHERE id=$1 ON CONFLICT(id) DO NOTHING`,[id,copy,first.id,move(task.start_day),anchor?move(task.due_day):next]);
@@ -2247,10 +2261,16 @@ export class TaskRepository {
   }
 
   /** The status a coarse state means: the current one when it already fits, else the first of that kind. */
-  private statusFor(settings:TaskSettings,state:TaskState,current:{category:StatusCategory;id:string}|null) {
+  private statusFor(list:readonly TaskStatus[],state:TaskState,current:{category:StatusCategory;id:string}|null) {
     const kinds:StatusCategory[]=state==='open'?['not_started','active']:state==='done'?['done']:['cancelled'];
-    if(current&&kinds.includes(current.category))return settings.statuses.find(item=>item.id===current.id)!;
-    return settings.statuses.find(item=>item.category===kinds[0])!;
+    const kept=current&&kinds.includes(current.category)?list.find(item=>item.id===current.id):undefined;
+    return kept??list.find(item=>item.category===kinds[0])!;
+  }
+  /** A status of this list by its id or its name, as a request gives it (400 invalid_task_status). */
+  private statusIn(list:readonly TaskStatus[],wanted:string):TaskStatus {
+    const status=list.find(item=>item.id===wanted)??list.find(item=>item.name.toLocaleLowerCase()===wanted);
+    if(!status)throw new HttpError(400,'invalid_task_status');
+    return status;
   }
   private checkDates(dates:Record<string,string|null|undefined>) {
     if(dates.start_time&&!dates.start_on)throw new HttpError(400,'task_start_time_needs_day');

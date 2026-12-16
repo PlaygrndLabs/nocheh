@@ -6,6 +6,7 @@ import {groupChatId,groupSpace,groupWithTopics,parentSpace,recallCondition,valid
 import {chats} from '../chats.js';
 import {OwnerCommands} from './owner-commands.js';
 import {projectGroupsSql} from './project-groups.js';
+import {fitTaskStatuses} from './task-settings.js';
 
 /** The active project a group or topic belongs to, or null: a topic follows its group (ADR-0247). Used where a project's own
  *  connection may be used, such as its Notion (ADR-0268) and its GitHub copies (ADR-0269). */
@@ -95,6 +96,8 @@ export async function moveGroupTasks(db:Pick<pg.PoolClient,'query'>,group:string
     revision=revision+1,updated_at=now() WHERE id=ANY($1::text[])`,[ids,to,cut,at]);
   for(const id of ids)await db.query(`INSERT INTO owner_task_activity(task_id,actor,origin,changes,at) VALUES($1,'{"kind":"owner"}','dashboard',$2,$3::timestamptz)`,
     [id,JSON.stringify({project_id:{from,to},...(cut.includes(id)?{parent_id:{to:null}}:{})}),at]);
+  // Each takes a status of its new list when that project, or the one it left, has its own stages (ADR-0392).
+  await fitTaskStatuses(db,ids,from);
   return ids.length;
 }
 

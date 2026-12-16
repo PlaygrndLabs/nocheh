@@ -15,7 +15,9 @@ export type PropertyOption={id:string;name:string;color:TaskColor};
 /** One of the owner's own columns. `shared` lets the chats of a project see it on that project's tasks;
  * a column is private to the owner until the owner shares it. */
 export type TaskProperty={id:string;name:string;type:PropertyType;options:PropertyOption[];shared:boolean};
-export type TaskSettings={statuses:TaskStatus[];priorities:TaskPriority[];properties:TaskProperty[];time_zone:string};
+/** `project_statuses` holds the stages of each project that has its own (ADR-0392), by project id: that project's
+ * tasks take their status from its list, every other task from `statuses`. */
+export type TaskSettings={statuses:TaskStatus[];priorities:TaskPriority[];properties:TaskProperty[];time_zone:string;project_statuses:Record<string,TaskStatus[]>};
 
 export const categories:StatusCategory[]=['not_started','active','done','cancelled'];
 export const colors:TaskColor[]=['neutral','info','warn','good','bad','accent'];
@@ -37,7 +39,14 @@ export const defaultTaskSettings:TaskSettings={
   ],
   properties:[],
   time_zone:'UTC',
+  project_statuses:{},
 };
+/** The statuses a task picks from: its project's own stages when the project has them, else the owner's statuses. */
+export const statusesOf=(settings:TaskSettings,project:string|null|undefined):TaskStatus[]=>(project&&settings.project_statuses[project])||settings.statuses;
+/** A status by its id wherever it is named: the task's own list first, then every other, for history that names a
+ * status of a list the task has left. */
+export const statusNamed=(settings:TaskSettings,id:string,project?:string|null):TaskStatus|undefined=>
+  [statusesOf(settings,project),settings.statuses,...Object.values(settings.project_statuses)].flat().find(item=>item.id===id);
 
 const name=(value:unknown,code:string)=>{const text=string(value,200).trim().replace(/\s+/g,' ');if(!text||text.length>40)throw new HttpError(400,code);return text;};
 const key=(value:unknown,code:string)=>{const text=string(value,40);if(!/^[a-z0-9][a-z0-9_-]{0,39}$/.test(text))throw new HttpError(400,code);return text;};
@@ -50,19 +59,28 @@ export function timeZone(value:unknown):string {
 }
 const unique=<T>(items:T[],id:(item:T)=>string,code:string)=>{if(new Set(items.map(item=>id(item).toLocaleLowerCase())).size!==items.length)throw new HttpError(400,code);return items;};
 
+/** One list of statuses, checked: the owner's, or a project's own stages. */
+function readStatuses(value:unknown):TaskStatus[] {
+  if(!Array.isArray(value)||!value.length||value.length>20)throw new HttpError(400,'invalid_task_statuses');
+  const rows=value.map(item=>{const row=object(item);
+    if(!categories.includes(row.category as StatusCategory))throw new HttpError(400,'invalid_task_status');
+    return {id:key(row.id,'invalid_task_status'),name:name(row.name,'invalid_task_status'),category:row.category as StatusCategory,color:color(row.color)};});
+  unique(rows,row=>row.id,'duplicate_task_status');unique(rows,row=>row.name,'duplicate_task_status');
+  // Each kind of state keeps at least one status, so every task always has somewhere to be.
+  if(categories.some(category=>!rows.some(row=>row.category===category)))throw new HttpError(400,'task_status_category_required');
+  return rows;
+}
+
 /** The owner's settings, checked as a whole; any part left out keeps its default. */
 export function readTaskSettings(input:unknown):TaskSettings {
   const body=object(input);
-  if(Object.keys(body).some(field=>!['statuses','priorities','properties','time_zone'].includes(field)))throw new HttpError(400,'unknown_task_setting');
-  const statuses=body.statuses===undefined?defaultTaskSettings.statuses:(()=>{
-    if(!Array.isArray(body.statuses)||!body.statuses.length||body.statuses.length>20)throw new HttpError(400,'invalid_task_statuses');
-    const rows=body.statuses.map(item=>{const row=object(item);
-      if(!categories.includes(row.category as StatusCategory))throw new HttpError(400,'invalid_task_status');
-      return {id:key(row.id,'invalid_task_status'),name:name(row.name,'invalid_task_status'),category:row.category as StatusCategory,color:color(row.color)};});
-    unique(rows,row=>row.id,'duplicate_task_status');unique(rows,row=>row.name,'duplicate_task_status');
-    // Each kind of state keeps at least one status, so every task always has somewhere to be.
-    if(categories.some(category=>!rows.some(row=>row.category===category)))throw new HttpError(400,'task_status_category_required');
-    return rows;
+  if(Object.keys(body).some(field=>!['statuses','priorities','properties','time_zone','project_statuses'].includes(field)))throw new HttpError(400,'unknown_task_setting');
+  const statuses=body.statuses===undefined?defaultTaskSettings.statuses:readStatuses(body.statuses);
+  // A project's own stages follow the same rules as the statuses; a project left out, or set to null, has none.
+  const project_statuses=body.project_statuses===undefined?defaultTaskSettings.project_statuses:(()=>{
+    const lists=object(body.project_statuses),entries=Object.entries(lists).filter(([,list])=>list!==null);
+    if(entries.length>200||Object.keys(lists).some(id=>!/^[a-f0-9]{64}$/.test(id)))throw new HttpError(400,'invalid_task_statuses');
+    return Object.fromEntries(entries.map(([id,list])=>[id,readStatuses(list)]));
   })();
   const priorities=body.priorities===undefined?defaultTaskSettings.priorities:(()=>{
     if(!Array.isArray(body.priorities)||body.priorities.length!==5)throw new HttpError(400,'invalid_task_priorities');
@@ -86,14 +104,14 @@ export function readTaskSettings(input:unknown):TaskSettings {
       return {id:key(row.id,'invalid_task_property'),name:name(row.name,'invalid_task_property'),type:row.type as PropertyType,options,shared:row.shared===true};});
     unique(rows,row=>row.id,'duplicate_task_property');return unique(rows,row=>row.name,'duplicate_task_property');
   })();
-  return {statuses,priorities,properties,time_zone:body.time_zone===undefined?defaultTaskSettings.time_zone:timeZone(body.time_zone)};
+  return {statuses,priorities,properties,time_zone:body.time_zone===undefined?defaultTaskSettings.time_zone:timeZone(body.time_zone),project_statuses};
 }
 
 /** Stored settings over the defaults; a stored part that no longer reads keeps the default. */
 export function storedTaskSettings(value:unknown):TaskSettings {
   const stored=value&&typeof value==='object'&&!Array.isArray(value)?value as Record<string,unknown>:{};
   const settings={...defaultTaskSettings};
-  for(const part of ['statuses','priorities','properties','time_zone'] as const)
+  for(const part of ['statuses','priorities','properties','time_zone','project_statuses'] as const)
     if(stored[part]!==undefined)try{(settings as any)[part]=(readTaskSettings({[part]:stored[part]}) as any)[part];}catch{}
   return settings;
 }
@@ -113,6 +131,28 @@ export async function setOwnerTimeZone(db:{query(text:string,values?:unknown[]):
   await db.query(`UPDATE owner_task_settings SET settings=settings||jsonb_build_object('time_zone',$1::text),updated_at=now()
     WHERE singleton`,[zone]);
   return zone;
+}
+
+/**
+ * Tasks that changed list take a status of the list they are in now (ADR-0392): the same status when that list names
+ * it, else its first status of the same kind, so the task stays open, done or dropped as it was. `from` is the project
+ * they left, or null for the owner's own list.
+ */
+export async function fitTaskStatuses(db:{query(text:string,values?:unknown[]):Promise<{rows:any[]}>},ids:readonly string[],from:string|null):Promise<void> {
+  if(!ids.length)return;
+  const settings=storedTaskSettings((await db.query('SELECT settings FROM owner_task_settings WHERE singleton')).rows[0]?.settings);
+  if(!Object.keys(settings.project_statuses).length)return;
+  for(const task of (await db.query('SELECT id,status_id,state,project_id FROM owner_tasks WHERE id=ANY($1::text[])',[ids])).rows){
+    const home=fittingStatus(settings,task.status_id,task.state,from,task.project_id);
+    if(home.id!==task.status_id)await db.query('UPDATE owner_tasks SET status_id=$2 WHERE id=$1',[task.id,home.id]);
+  }
+}
+/** The status a task with `status` (of the list of `from`) has in the list of `to`. */
+export function fittingStatus(settings:TaskSettings,status:string,state:string,from:string|null,to:string|null):TaskStatus {
+  const list=statusesOf(settings,to),same=list.find(item=>item.id===status);
+  if(same&&stateOf(same.category)===state)return same;
+  const kind=statusNamed(settings,status,from)?.category;
+  return list.find(item=>item.category===kind&&stateOf(item.category)===state)??list.find(item=>stateOf(item.category)===state)!;
 }
 
 export type Repeat={every:number;unit:'day'|'week'|'month'|'year';weekdays?:number[];from:'due'|'done'};

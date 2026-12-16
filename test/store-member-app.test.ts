@@ -13,6 +13,7 @@ import {connectStores,initializeStoreDatabases} from '../src/stores/connections.
 import {MEMBER_RECHECK_HOURS,joinedGroups} from '../src/stores/member-reads.js';
 import {memberTaskViews} from '../src/stores/member-task-views.js';
 import {TaskRepository,type MemberAppPrincipal} from '../src/stores/tasks.js';
+import {moveGroupTasks} from '../src/stores/projects.js';
 import {fixtureServices} from './fixture-agent.js';
 import {ALI,CANARY_LABEL,GP1,GP1_TOPIC,GP2,GP3,GP4,GP_GROUP_IDS,GUS,MEMBER_GP,MEMBER_APP_REACH,MEMBER_GP_ACCOUNT,MEMBER_GP_CHAT,MEMBER_GP_ID,MEMBER_NG_ACCOUNT,MEMBER_NG_CHAT,MEMBER_NG_ID,
   NG1,NG2,NG_GROUP_IDS,OWNER,P1,P2,fixtureChats,fixtureDirectory,memberAppMembers,seedAssignee,seedChats,seedGroups,seedMembers} from './fixture-groups.js';
@@ -494,5 +495,93 @@ test('the members\' app undoes a change and restores a version: only fields a me
     const back:any=await s.tasks.revert(owner,made.id,{operation_id:'member-app-revert:owner-undo',expected_revision:full.revision,activity:full.activity[0].id,mode:'undo'});
     assert.deepEqual(back.properties,{secret:'OWNERCOLMARK'});
     assert.deepEqual(marks(await s.tasks.memberGet(mira,made.id))[0],['properties,undone',false,false],'which she sees as a change, not as hers to undo');
+  } finally {await close();}
+});
+
+test('a project with its own stages: its tasks pick from them, everywhere, and a task that changes list takes a stage of the same kind (ADR-0392)',fixture,async()=>{
+  const {stores,s,close}=await open(),db=stores.control;
+  try {
+    let serial=0;
+    const add=(body:Record<string,unknown>)=>s.tasks.create(owner,{operation_id:'stages:'+(++serial),...body});
+    const edit=async(id:string,body:Record<string,unknown>)=>s.tasks.update(owner,id,{operation_id:'stages:'+(++serial),expected_revision:(await s.tasks.get(owner,id)).revision,...body});
+    const stage=(id:string,name:string,category:string)=>({id,name,category,color:'info'});
+    const stages=[stage('backlog','Backlog','not_started'),stage('design','Design','active'),stage('build','Build','active'),stage('review','Review','active'),
+      stage('shipped','Shipped','done'),stage('dropped','Dropped','cancelled')];
+    let settings=await s.tasks.settings(owner);
+    assert.deepEqual(settings.project_statuses,{},'no project has its own stages at first');
+    const save=async(body:Record<string,unknown>)=>{settings=await s.tasks.saveSettings(owner,{revision:settings.revision,...body});return settings;};
+    await assert.rejects(save({project_statuses:{[P1]:stages.filter(item=>item.category!=='done')}}),{code:'task_status_category_required'});
+    await assert.rejects(save({project_statuses:{'not-a-project':stages}}),{code:'invalid_task_statuses'});
+    await assert.rejects(save({project_statuses:{[P1]:[...stages,stage('design','Again','active')]}}),{code:'duplicate_task_status'});
+    // Tasks already on the list take the stage of the same kind when the project gets its own.
+    const old=await add({title:'Old task',scope:P1,status:'waiting'}),finished=await add({title:'Old done',scope:P1,state:'done'});
+    await save({project_statuses:{[P1]:stages}});
+    assert.deepEqual(settings.project_statuses,{[P1]:stages});
+    assert.deepEqual([(await s.tasks.get(owner,old.id)).status,(await s.tasks.get(owner,finished.id)).status,(await s.tasks.get(owner,finished.id)).state],['design','shipped','done']);
+
+    // A task of the project picks its status from the project's stages, by id or name; other lists keep the owner's.
+    const first=await add({title:'Draw the poster',scope:P1});
+    assert.deepEqual([first.status,first.state],['backlog','open']);
+    const named=await add({title:'Print the poster',scope:P1,status:'Review'});
+    assert.equal(named.status,'review');
+    await assert.rejects(add({title:'Wrong list',scope:P1,status:'waiting'}),{status:400,code:'invalid_task_status'});
+    await assert.rejects(add({title:'Wrong list',status:'review'}),{status:400,code:'invalid_task_status'});
+    await assert.rejects(add({title:'Wrong list',scope:P2,status:'review'}),{status:400,code:'invalid_task_status'});
+    assert.equal((await edit(first.id,{status:'build'})).status,'build');
+    await assert.rejects(edit(first.id,{status:'doing'}),{status:400,code:'invalid_task_status'});
+    const done=await edit(first.id,{state:'done'});
+    assert.deepEqual([done.status,done.state],['shipped','done']);
+    assert.deepEqual([(await edit(first.id,{state:'open'})).status],['backlog']);
+    assert.deepEqual((await s.tasks.list(owner,{scope:P1,status:'review'})).tasks.map((task:any)=>task.id),[named.id]);
+
+    // Changing list: the same status when the new list names it, else its first of the same kind; subtasks follow.
+    const mine=await add({title:'Call the printer',status:'waiting'}),sub=await add({title:'Find the number',parent:mine.id,state:'done'});
+    const joined=await edit(mine.id,{scope:P1});
+    assert.deepEqual([joined.status,joined.state],['design','open']);
+    assert.deepEqual((await s.tasks.get(owner,mine.id)).activity[0].changes.status_id,{from:'waiting',to:'design'},'the history says so');
+    const under=await s.tasks.get(owner,sub.id);
+    assert.deepEqual([under.project_id,under.status,under.state],[P1,'shipped','done']);
+    const left=await edit(named.id,{scope:'personal'});
+    assert.deepEqual([left.status,left.state],['doing','open'],'review is in progress, so it lands on the first in-progress status');
+    const dropped=await add({title:'Skip the flyers',scope:P1,state:'dropped'});
+    assert.deepEqual([(await edit(dropped.id,{scope:P2})).status,dropped.status],['dropped','dropped'],'a status both lists name is kept');
+    // A group's tasks that move to another project with the group fit its list too.
+    const grouped=await add({title:'Hang the lights',scope:P1,group:GP1,status:'review'});
+    assert.equal(await moveGroupTasks(db,GP1,P1,P2)>=1,true);
+    const moved=await s.tasks.get(owner,grouped.id);
+    assert.deepEqual([moved.project_id,moved.status,moved.state],[P2,'doing','open']);
+    await moveGroupTasks(db,GP1,P2,P1);
+    assert.equal((await s.tasks.get(owner,grouped.id)).status,'design');
+
+    // The members' app names the board's own stages, and a member picks from them.
+    const mira=await principal(db,MEMBER_GP_ID,MEMBER_GP_ACCOUNT,MEMBER_GP_CHAT);
+    const page=await s.tasks.memberList(mira,{project:P1});
+    assert.deepEqual(page.statuses.map(item=>[item.id,item.state]),[['backlog','open'],['design','open'],['build','open'],['review','open'],['shipped','done'],['dropped','dropped']]);
+    const nils=await principal(db,MEMBER_NG_ID,MEMBER_NG_ACCOUNT,MEMBER_NG_CHAT,{name:'Nils'});
+    assert.deepEqual((await s.tasks.memberList(nils,{project:P2})).statuses.map(item=>item.id),['todo','doing','waiting','done','dropped'],'another project keeps the owner\'s statuses');
+    const hers=await s.tasks.memberCreate(mira,{operation_id:'op-stages-add-0000',project:P1,title:'Buy tape',status:'build'});
+    assert.equal(hers.status,'build');
+    await assert.rejects(s.tasks.memberUpdate(mira,hers.id,{operation_id:'op-stages-bad-0000',expected_version:hers.version,patch:{status:'waiting'}}),{status:400,code:'invalid_task_status'});
+    assert.equal((await s.tasks.memberUpdate(mira,hers.id,{operation_id:'op-stages-done-0000',expected_version:hers.version,patch:{state:'done'}})).status,'shipped');
+
+    // A finished repeating task's next copy starts at the project's first stage.
+    const weekly=await add({title:'Sweep the yard weekly',scope:P1,due_on:'2030-01-04',repeat:{every:1,unit:'week'}});
+    await edit(weekly.id,{state:'done'});
+    const copy=(await db.query("SELECT status_id FROM owner_tasks WHERE origin='repeat' AND title='Sweep the yard weekly'")).rows;
+    assert.deepEqual(copy,[{status_id:'backlog'}]);
+
+    // Removing a stage sends its tasks to the project's first stage of that kind; the owner's statuses change on their own.
+    const reviewing=await add({title:'Check the proofs',scope:P1,status:'review'}),waiting=await add({title:'Wait for paint',status:'waiting'});
+    await save({project_statuses:{[P1]:stages.filter(item=>item.id!=='review')},statuses:settings.statuses.filter((item:any)=>item.id!=='waiting')});
+    assert.deepEqual([(await s.tasks.get(owner,reviewing.id)).status,(await s.tasks.get(owner,waiting.id)).status],['design','doing']);
+    assert.equal((await s.tasks.get(owner,joined.id)).status,'design','a project task is untouched by the owner\'s statuses');
+    // A stage that becomes another kind moves its tasks' state.
+    await save({project_statuses:{[P1]:stages.filter(item=>item.id!=='review').map(item=>item.id==='design'?{...item,category:'done'}:item.id==='build'?item:item)}});
+    assert.equal((await s.tasks.get(owner,reviewing.id)).state,'done');
+    // Giving the stages up puts every task back on the owner's statuses, by kind.
+    await save({project_statuses:{}});
+    const back=await s.tasks.get(owner,hers.id),open=await s.tasks.get(owner,first.id);
+    assert.deepEqual([back.status,back.state,open.status,open.state],['done','done','todo','open']);
+    assert.deepEqual((await s.tasks.memberList(mira,{project:P1})).statuses.map(item=>item.id),['todo','doing','done','dropped']);
   } finally {await close();}
 });

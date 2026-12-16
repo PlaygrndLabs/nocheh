@@ -48,6 +48,7 @@ import {
   repeatText,
   scopeName,
   statusOf,
+  statusesOf,
   weekdayNames,
   type Attachment,
   type Detail,
@@ -453,6 +454,7 @@ function TaskForm({
 }) {
   const [writing, setWriting] = useState<'write' | 'preview'>(task.notes ? 'preview' : 'write');
   const zone = settings?.time_zone;
+  const stages = statusesOf(settings, draft.scope);
   return (
     <fieldset disabled={readOnly} className="min-w-0 space-y-4">
       {error && <Notice tone="bad">{error}</Notice>}
@@ -477,7 +479,14 @@ function TaskForm({
       <div className="grid gap-4 sm:grid-cols-3">
         <Field label="Status" htmlFor="task-panel-status">
           <Select id="task-panel-status" value={draft.status} onChange={event => set('status', event.target.value)}>
-            {settings?.statuses.map(status => (
+            {/* The list the task will be in: a project may have its own stages. A status that list does not name
+                shows until the save, which gives the task that list's status of the same kind. */}
+            {!stages.some(status => status.id === draft.status) && (
+              <option value={draft.status}>
+                {statusOf(settings, draft.status, task.project_id)?.name ?? draft.status}
+              </option>
+            )}
+            {stages.map(status => (
               <option key={status.id} value={status.id}>
                 {status.name}
               </option>
@@ -1197,9 +1206,9 @@ function Subtasks({
               >
                 {item.title}
               </button>
-              {item.status !== settings?.statuses[0]?.id && item.state === 'open' && (
-                <Badge tone={statusOf(settings, item.status)?.color ?? 'neutral'}>
-                  {statusOf(settings, item.status)?.name}
+              {item.status !== statusesOf(settings, task.project_id)[0]?.id && item.state === 'open' && (
+                <Badge tone={statusOf(settings, item.status, task.project_id)?.color ?? 'neutral'}>
+                  {statusOf(settings, item.status, task.project_id)?.name}
                 </Badge>
               )}
               {item.due_on && <span className="text-xs text-muted">{day(item.due_on)}</span>}
@@ -1314,7 +1323,7 @@ const fieldNames: Record<string, string> = {
 };
 
 /** One line of history in plain words. */
-function describe(changes: Record<string, any>, settings: TaskSettings | undefined): string[] {
+function describe(changes: Record<string, any>, settings: TaskSettings | undefined, project: string | null): string[] {
   const lines: string[] = [];
   for (const [key, change] of Object.entries(changes)) {
     if (key === 'created') lines.push('Added the task');
@@ -1328,7 +1337,7 @@ function describe(changes: Record<string, any>, settings: TaskSettings | undefin
     else if (key === 'trashed') lines.push(change.to ? 'Moved it to the trash' : 'Restored it from the trash');
     else if (key === 'status_id')
       lines.push(
-        `Status: ${statusOf(settings, change.from)?.name ?? change.from} → ${statusOf(settings, change.to)?.name ?? change.to}`,
+        `Status: ${statusOf(settings, change.from, project)?.name ?? change.from} → ${statusOf(settings, change.to, project)?.name ?? change.to}`,
       );
     else if (key === 'priority')
       lines.push(
@@ -1420,7 +1429,7 @@ export function History({
                 </span>
               )}
             </span>
-            <span className="block text-fg">{describe(entry.changes, settings).join('; ')}</span>
+            <span className="block text-fg">{describe(entry.changes, settings, task.project_id).join('; ')}</span>
           </li>
         ))}
       </ul>

@@ -17,6 +17,7 @@ import {SubPanel, SubTabs} from '../../ui/page';
 import {errorWords} from '../memory/shared';
 import {
   scopeName,
+  type TaskStatus,
   type PropertyType,
   type Scope,
   type StatusCategory,
@@ -75,6 +76,137 @@ export function shareNotice(name: string, scopes: Scope[], groupName: (space: st
     : `No chat sees a project’s list yet. Chats added to a project later will see ${name} on its tasks, ${values}. It applies when you save.`;
 }
 
+const moved = <T,>(items: T[], index: number, by: number) => {
+  const next = [...items];
+  const [item] = next.splice(index, 1);
+  next.splice(index + by, 0, item!);
+  return next;
+};
+
+/** One list of statuses to edit: the owner's statuses, or one project's own stages. */
+function StatusList({
+  label,
+  statuses,
+  onChange,
+}: {
+  label: string;
+  statuses: TaskStatus[];
+  onChange: (next: TaskStatus[]) => void;
+}) {
+  const move = moved;
+  return (
+    <>
+      <ul className="mt-3 divide-y divide-line border-t border-line" aria-label={label}>
+        {statuses.map((status, index) => (
+          <li key={status.id} className="flex flex-wrap items-center gap-2 px-5 py-2.5">
+            <Dot tone={status.color} />
+            <Input
+              aria-label={'Status name ' + (index + 1)}
+              value={status.name}
+              maxLength={40}
+              className="w-44"
+              dir="auto"
+              onChange={event =>
+                onChange(statuses.map((item, at) => (at === index ? {...item, name: event.target.value} : item)))
+              }
+            />
+            <Select
+              aria-label={'Kind of ' + (status.name || 'status')}
+              value={status.category}
+              className="w-36"
+              onChange={event =>
+                onChange(
+                  statuses.map((item, at) =>
+                    at === index ? {...item, category: event.target.value as StatusCategory} : item,
+                  ),
+                )
+              }
+            >
+              {kinds.map(kind => (
+                <option key={kind.value} value={kind.value}>
+                  {kind.label}
+                </option>
+              ))}
+            </Select>
+            <Select
+              aria-label={'Color of ' + (status.name || 'status')}
+              value={status.color}
+              className="w-28"
+              onChange={event =>
+                onChange(
+                  statuses.map((item, at) => (at === index ? {...item, color: event.target.value as Tone} : item)),
+                )
+              }
+            >
+              {colors.map(color => (
+                <option key={color.value} value={color.value}>
+                  {color.label}
+                </option>
+              ))}
+            </Select>
+            <span className="ml-auto flex gap-1">
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label={'Move ' + status.name + ' up'}
+                disabled={!index}
+                onClick={() => onChange(move(statuses, index, -1))}
+              >
+                <ArrowUp aria-hidden />
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label={'Move ' + status.name + ' down'}
+                disabled={index === statuses.length - 1}
+                onClick={() => onChange(move(statuses, index, 1))}
+              >
+                <ArrowDown aria-hidden />
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label={'Remove ' + status.name}
+                disabled={statuses.filter(item => item.category === status.category).length < 2}
+                title={
+                  statuses.filter(item => item.category === status.category).length < 2
+                    ? 'Each kind keeps at least one status.'
+                    : undefined
+                }
+                onClick={() => onChange(statuses.filter((_, at) => at !== index))}
+              >
+                <Trash2 aria-hidden />
+              </Button>
+            </span>
+          </li>
+        ))}
+      </ul>
+      <div className="border-t border-line px-5 py-3">
+        <Button
+          size="sm"
+          disabled={statuses.length >= 20}
+          onClick={() =>
+            onChange([
+              ...statuses,
+              {
+                id: newId(
+                  'status',
+                  statuses.map(item => item.id),
+                ),
+                name: '',
+                category: 'active',
+                color: 'info',
+              },
+            ])
+          }
+        >
+          <Plus aria-hidden /> {label === 'Statuses' ? 'Add status' : 'Add stage'}
+        </Button>
+      </div>
+    </>
+  );
+}
+
 const subTabs = ['statuses', 'priorities', 'columns'] as const;
 
 export function TaskSettingsPanel() {
@@ -92,6 +224,7 @@ export function TaskSettingsPanel() {
   };
   const [draft, setDraft] = useState<TaskSettings | null>(null);
   const [revision, setRevision] = useState<string | null>(null);
+  const [list, setList] = useState('');
   const data = saved.data;
   const value = draft ?? data ?? null;
   const edit = (next: TaskSettings) => {
@@ -109,23 +242,32 @@ export function TaskSettingsPanel() {
       statuses: draft.statuses,
       priorities: draft.priorities,
       properties: draft.properties,
+      project_statuses: draft.project_statuses ?? {},
     }) !==
       JSON.stringify({
         statuses: data.statuses,
         priorities: data.priorities,
         properties: data.properties,
+        project_statuses: data.project_statuses ?? {},
       });
   useDraftSource({
     id: 'task-settings',
     labels: dirty ? ['Tasks: statuses, priorities and columns'] : [],
     save: async () => {
       if (!draft) return;
-      if ([...draft.statuses, ...draft.properties].some(item => !item.name.trim()))
-        throw new Error('Give every status and column a name, then save again.');
+      const stages = Object.values(draft.project_statuses ?? {}).flat();
+      if ([...draft.statuses, ...stages, ...draft.properties].some(item => !item.name.trim()))
+        throw new Error('Give every status, stage and column a name, then save again.');
       try {
         await apiPost('/tasks/settings', {
           revision: revision ?? data?.revision,
           statuses: draft.statuses.map(item => ({...item, name: item.name.trim()})),
+          project_statuses: Object.fromEntries(
+            Object.entries(draft.project_statuses ?? {}).map(([project, items]) => [
+              project,
+              items.map(item => ({...item, name: item.name.trim()})),
+            ]),
+          ),
           priorities: draft.priorities.map(item => ({...item, name: item.name.trim()})),
           properties: draft.properties.map(item => ({
             ...item,
@@ -154,13 +296,11 @@ export function TaskSettingsPanel() {
         <LoadingRows rows={4} />
       </Card>
     );
-  const statusIds = value.statuses.map(item => item.id);
-  const move = <T,>(items: T[], index: number, by: number) => {
-    const next = [...items];
-    const [item] = next.splice(index, 1);
-    next.splice(index + by, 0, item!);
-    return next;
-  };
+  const move = moved;
+  // Each project can have its own stages (ADR-0392); one list is edited at a time.
+  const projects = (lists.data?.scopes ?? []).filter(scope => scope.id !== 'personal');
+  const chosen = projects.find(project => project.id === list);
+  const own = chosen ? value.project_statuses?.[chosen.id] : undefined;
   return (
     <div className="space-y-5">
       <SubTabs
@@ -177,119 +317,63 @@ export function TaskSettingsPanel() {
         <Card>
           <CardHeader
             title="Statuses"
-            description="The steps a task goes through, in board order. Each belongs to one kind: not started, in progress, done or dropped. Removing a status moves its tasks to the first status of the same kind."
+            description="The steps a task goes through, in board order. Each belongs to one kind: not started, in progress, done or dropped. Removing a status moves its tasks to the first status of the same kind. A project can have its own stages in place of these."
           />
-          <ul className="mt-3 divide-y divide-line border-t border-line" aria-label="Statuses">
-            {value.statuses.map((status, index) => (
-              <li key={status.id} className="flex flex-wrap items-center gap-2 px-5 py-2.5">
-                <Dot tone={status.color} />
-                <Input
-                  aria-label={'Status name ' + (index + 1)}
-                  value={status.name}
-                  maxLength={40}
-                  className="w-44"
-                  dir="auto"
-                  onChange={event =>
-                    edit({
-                      ...value,
-                      statuses: value.statuses.map((item, at) =>
-                        at === index ? {...item, name: event.target.value} : item,
-                      ),
-                    })
-                  }
-                />
-                <Select
-                  aria-label={'Kind of ' + (status.name || 'status')}
-                  value={status.category}
-                  className="w-36"
-                  onChange={event =>
-                    edit({
-                      ...value,
-                      statuses: value.statuses.map((item, at) =>
-                        at === index ? {...item, category: event.target.value as StatusCategory} : item,
-                      ),
-                    })
-                  }
-                >
-                  {kinds.map(kind => (
-                    <option key={kind.value} value={kind.value}>
-                      {kind.label}
-                    </option>
-                  ))}
-                </Select>
-                <Select
-                  aria-label={'Color of ' + (status.name || 'status')}
-                  value={status.color}
-                  className="w-28"
-                  onChange={event =>
-                    edit({
-                      ...value,
-                      statuses: value.statuses.map((item, at) =>
-                        at === index ? {...item, color: event.target.value as Tone} : item,
-                      ),
-                    })
-                  }
-                >
-                  {colors.map(color => (
-                    <option key={color.value} value={color.value}>
-                      {color.label}
-                    </option>
-                  ))}
-                </Select>
-                <span className="ml-auto flex gap-1">
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={'Move ' + status.name + ' up'}
-                    disabled={!index}
-                    onClick={() => edit({...value, statuses: move(value.statuses, index, -1)})}
-                  >
-                    <ArrowUp aria-hidden />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={'Move ' + status.name + ' down'}
-                    disabled={index === value.statuses.length - 1}
-                    onClick={() => edit({...value, statuses: move(value.statuses, index, 1)})}
-                  >
-                    <ArrowDown aria-hidden />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={'Remove ' + status.name}
-                    disabled={value.statuses.filter(item => item.category === status.category).length < 2}
-                    title={
-                      value.statuses.filter(item => item.category === status.category).length < 2
-                        ? 'Each kind keeps at least one status.'
-                        : undefined
-                    }
-                    onClick={() => edit({...value, statuses: value.statuses.filter((_, at) => at !== index)})}
-                  >
-                    <Trash2 aria-hidden />
-                  </Button>
-                </span>
-              </li>
-            ))}
-          </ul>
-          <div className="border-t border-line px-5 py-3">
-            <Button
-              size="sm"
-              disabled={value.statuses.length >= 20}
-              onClick={() =>
-                edit({
-                  ...value,
-                  statuses: [
-                    ...value.statuses,
-                    {id: newId('status', statusIds), name: '', category: 'active', color: 'info'},
-                  ],
-                })
-              }
-            >
-              <Plus aria-hidden /> Add status
-            </Button>
+          <div className="flex flex-wrap items-center gap-2 px-5 pt-3">
+            <label htmlFor="status-list" className="text-[13px] text-muted">
+              Stages for
+            </label>
+            <Select id="status-list" className="w-72" value={list} onChange={event => setList(event.target.value)}>
+              <option value="">Every list (your statuses)</option>
+              {projects.map(project => (
+                <option key={project.id} value={project.id}>
+                  {scopeName(project)}
+                  {value.project_statuses?.[project.id] ? ' (own stages)' : ''}
+                </option>
+              ))}
+            </Select>
+            {chosen && own && (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  const {[chosen.id]: _dropped, ...rest} = value.project_statuses ?? {};
+                  edit({...value, project_statuses: rest});
+                }}
+              >
+                Use your statuses again
+              </Button>
+            )}
           </div>
+          {chosen && !own ? (
+            <div className="space-y-3 px-5 py-4">
+              <p className="text-sm text-muted">
+                {scopeName(chosen)} uses your statuses. Give it its own stages when its work goes through other steps,
+                such as Design, Build, Review and Test. Its tasks then pick from them, in the dashboard, the chats and
+                the members’ app.
+              </p>
+              <Button
+                size="sm"
+                onClick={() =>
+                  edit({...value, project_statuses: {...value.project_statuses, [chosen.id]: value.statuses}})
+                }
+              >
+                <Plus aria-hidden /> Give {scopeName(chosen)} its own stages
+              </Button>
+            </div>
+          ) : chosen && own ? (
+            <StatusList
+              label={'Stages of ' + scopeName(chosen)}
+              statuses={own}
+              onChange={next => edit({...value, project_statuses: {...value.project_statuses, [chosen.id]: next}})}
+            />
+          ) : (
+            <StatusList
+              label="Statuses"
+              statuses={value.statuses}
+              onChange={next => edit({...value, statuses: next})}
+            />
+          )}
         </Card>
       </SubPanel>
 

@@ -222,6 +222,7 @@ export default function Tasks() {
       <Board
         tasks={list.data.tasks.filter(task => task.state !== 'dropped')}
         settings={list.data.settings}
+        scope={scope}
         describe={describe}
         onOpen={task => openTask(task.id)}
       />

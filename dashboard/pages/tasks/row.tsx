@@ -26,7 +26,7 @@ import {cn} from '../../lib/utils';
 import {Badge, Button, Dot, Td} from '../../ui/core';
 import {useFeedback} from '../../ui/overlay';
 import {useCommand, when} from '../memory/shared';
-import {day, localToday, priorityOf, repeatText, statusOf, type Task, type TaskSettings} from './model';
+import {day, localToday, priorityOf, repeatText, statusOf, statusesOf, type Task, type TaskSettings} from './model';
 
 /** Start and due, with times: "Starts Mon 3 · Due Fri 7, 09:30". */
 function dates(task: Task, today: string) {
@@ -171,9 +171,9 @@ export function TaskRow({
   const actions = useTaskActions(task);
   const {command} = actions;
   const open = task.state === 'open';
-  const status = statusOf(settings, task.status);
+  const status = statusOf(settings, task.status, task.project_id);
   const priority = priorityOf(settings, task.priority);
-  const firstStatus = settings?.statuses.find(item => item.category === 'not_started')?.id;
+  const firstStatus = statusesOf(settings, task.project_id).find(item => item.category === 'not_started')?.id;
   const pending = task.reminders.filter(item => item.state === 'pending');
   const blocked = task.blocked_by.filter(item => item.state === 'open');
   const {className: itemClass, ...item} = itemProps ?? {};
@@ -346,7 +346,7 @@ export function TaskTableRow({
 }) {
   const actions = useTaskActions(task);
   const open = task.state === 'open';
-  const status = statusOf(settings, task.status);
+  const status = statusOf(settings, task.status, task.project_id);
   const priority = priorityOf(settings, task.priority);
   const pending = task.reminders.filter(item => item.state === 'pending');
   const blocked = task.blocked_by.filter(item => item.state === 'open');

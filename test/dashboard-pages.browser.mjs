@@ -1132,6 +1132,46 @@ test('task statuses, priorities and columns are edited in Settings', async () =>
   await page.close();
 });
 
+test('a project gets its own stages in Settings, its board shows them, and it can go back to your statuses', async () => {
+  const {page, problems} = await open('settings?view=tasks');
+  const bar = page.getByRole('region', {name: 'Save changes'});
+  await page.getByLabel('Stages for').selectOption({label: 'Garden redesign'});
+  await page.getByText('Garden redesign uses your statuses.', {exact: false}).waitFor();
+  await page.getByRole('button', {name: 'Give Garden redesign its own stages'}).click();
+  // The new list starts as a copy of your statuses; one is renamed and one is added.
+  const stages = page.getByRole('list', {name: 'Stages of Garden redesign'});
+  await stages.getByLabel('Status name 2').fill('Planting');
+  await page.getByRole('button', {name: 'Add stage'}).click();
+  await stages.getByRole('listitem').last().getByRole('textbox').fill('Watering');
+  await bar.getByRole('button', {name: 'Save'}).click();
+  await bar.getByText('No unsaved changes').waitFor();
+  const garden = await page
+    .locator('#status-list option', {hasText: 'Garden redesign (own stages)'})
+    .getAttribute('value');
+  // Your own statuses are as they were.
+  await page.getByLabel('Stages for').selectOption({label: 'Every list (your statuses)'});
+  assert.notEqual(
+    await page.getByRole('list', {name: 'Statuses'}).getByLabel('Status name 2').inputValue(),
+    'Planting',
+  );
+  // The project's board has its stages as columns; every other list keeps yours.
+  await page.goto(origin + '/#tasks?view=board&list=' + garden);
+  await page.getByLabel('Board').getByRole('list', {name: 'Planting tasks'}).waitFor();
+  await page.getByLabel('Board').getByRole('list', {name: 'Watering tasks'}).waitFor();
+  await page.goto(origin + '/#tasks?view=board&list=personal');
+  await page.getByLabel('Board').getByRole('list').first().waitFor();
+  assert.equal(await page.getByLabel('Board').getByRole('list', {name: 'Planting tasks'}).count(), 0);
+  // Back to your statuses: the project's tasks take the one of the same kind.
+  await page.goto(origin + '/#settings?view=tasks');
+  await page.getByLabel('Stages for').selectOption({label: 'Garden redesign (own stages)'});
+  await page.getByRole('button', {name: 'Use your statuses again'}).click();
+  await bar.getByRole('button', {name: 'Save'}).click();
+  await bar.getByText('No unsaved changes').waitFor();
+  assert.equal(await page.locator('#status-list option', {hasText: '(own stages)'}).count(), 0);
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
 test('off-site storage connects from one Cloudflare token or a Backblaze key, then saves with the passphrase', async () => {
   const {page, problems} = await open('settings?view=privacy&tab=offsite');
   // Off-site copies is one card: its switch comes first, and its settings show only once it is on.

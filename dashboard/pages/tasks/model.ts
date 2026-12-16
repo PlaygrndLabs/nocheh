@@ -107,6 +107,8 @@ export type TaskSettings = {
   priorities: {level: number; name: string; color: Tone}[];
   properties: TaskProperty[];
   time_zone: string;
+  /** Each project's own stages, by project id; a project not listed uses `statuses` (ADR-0392). */
+  project_statuses?: Record<string, TaskStatus[]>;
 };
 /** A list: 'personal', or a project's own list, with the groups and topics that see it. */
 export type Scope = {id: string; name: string | null; open: number; chats?: string[]};
@@ -161,8 +163,19 @@ export function actorName(actor: Actor | null | undefined): string {
   return actor.name || 'Someone in the chat';
 }
 
-export const statusOf = (settings: TaskSettings | undefined, id: string) =>
-  settings?.statuses.find(status => status.id === id);
+/** The statuses a task of this list picks from: the project's own stages when it has them, else the owner's statuses.
+ * `project` is a project id; a personal task has none. */
+export const statusesOf = (settings: TaskSettings | undefined, project: string | null | undefined): TaskStatus[] =>
+  (project && project !== 'personal' && project !== 'all' && settings?.project_statuses?.[project]) ||
+  settings?.statuses ||
+  [];
+/** A status by its id: in the task's own list first, then wherever it is named, for history of a list the task left. */
+export const statusOf = (settings: TaskSettings | undefined, id: string, project?: string | null) =>
+  [
+    ...statusesOf(settings, project),
+    ...(settings?.statuses ?? []),
+    ...Object.values(settings?.project_statuses ?? {}).flat(),
+  ].find(status => status.id === id);
 export const priorityOf = (settings: TaskSettings | undefined, level: number) =>
   settings?.priorities.find(priority => priority.level === level);
 

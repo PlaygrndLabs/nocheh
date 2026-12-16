@@ -12,7 +12,7 @@ import {ChevronLeft, ChevronRight} from 'lucide-react';
 import {Button, Dot, Select} from '../../ui/core';
 import {useFeedback} from '../../ui/overlay';
 import {TaskRow} from './row';
-import type {Task, TaskSettings} from './model';
+import {statusOf, statusesOf, type Task, type TaskSettings} from './model';
 
 /** Cards shown in a column at once. */
 const SHOWN = 4;
@@ -20,11 +20,14 @@ const SHOWN = 4;
 export function Board({
   tasks,
   settings,
+  scope,
   describe,
   onOpen,
 }: {
   tasks: Task[];
   settings: TaskSettings;
+  /** The list shown: a project with its own stages gets them as its columns (ADR-0392). */
+  scope: string;
   describe: (task: Task) => {list: string | null; group: string | null};
   onOpen: (task: Task) => void;
 }) {
@@ -34,10 +37,20 @@ export function Board({
   const [over, setOver] = useState<string | null>(null);
   /** The page each column is on; a column not listed is on its first. */
   const [pages, setPages] = useState<Record<string, number>>({});
-  const columns = settings.statuses.filter(status => status.category !== 'cancelled');
+  const columns = statusesOf(settings, scope).filter(status => status.category !== 'cancelled');
+  /** A task of a list with other stages sits in the first column of the same kind as its own stage. */
+  const columnOf = (task: Task) =>
+    columns.find(column => column.id === task.status)?.id ??
+    columns.find(column => column.category === statusOf(settings, task.status, task.project_id)?.category)?.id;
+  /** The stage of the task's own list that a column means for it: the same one, else its first of the column's kind. */
+  const ownStatus = (task: Task, column: string) => {
+    const own = statusesOf(settings, task.project_id);
+    const kind = columns.find(item => item.id === column)?.category;
+    return own.find(item => item.id === column)?.id ?? own.find(item => item.category === kind)?.id ?? column;
+  };
   const byStatus = (id: string) =>
     tasks
-      .filter(task => task.status === id)
+      .filter(task => columnOf(task) === id)
       .sort((a, b) => a.position - b.position || a.created_at.localeCompare(b.created_at));
   /** Move a card to a status, before another card or at the end of the column. */
   const move = async (task: Task, status: string, before: Task | null) => {
@@ -54,12 +67,12 @@ export function Board({
             ? previous + 1
             : (previous + next) / 2;
     const body: Record<string, unknown> = {expected_revision: task.revision};
-    if (status !== task.status) body.status = status;
+    if (status !== columnOf(task)) body.status = ownStatus(task, status);
     if (position !== task.position) body.position = position;
     if (Object.keys(body).length === 1) return;
     const saved = await command.run('/tasks/' + task.id, body);
-    if (saved && status !== task.status)
-      feedback.toast(`Moved to ${settings.statuses.find(item => item.id === status)?.name ?? status}.`);
+    if (saved && body.status)
+      feedback.toast(`Moved to ${statusOf(settings, String(body.status), task.project_id)?.name ?? status}.`);
   };
   const dragged = tasks.find(task => task.id === dragging);
   return (
@@ -139,7 +152,7 @@ export function Board({
                         disabled={command.busy}
                         onChange={event => void move(task, event.target.value, null)}
                       >
-                        {settings.statuses.map(option => (
+                        {statusesOf(settings, task.project_id).map(option => (
                           <option key={option.id} value={option.id}>
                             {option.name}
                           </option>
