@@ -17,13 +17,13 @@ export const promptKeys=['reply.common','reply.owner','reply.group','reply.priva
   'background.job','background.resume','background.restart','background.limit','background.card','background.texts','background.box','background.repo','background.machine',
   'background.member_spend','background.member_paused','background.member_texts','telegram.chat_adds','telegram.member_daily_limit','telegram.group_tools_texts',
   'telegram.member_private_daily_limit','members.local_laws','reply.member_read','telegram.member_read','telegram.member_read_texts',
-  'members.reminder','members.reminder_texts','reply.scheduled','reply.schedules','schedules.notice_texts','reply.member_schedules','reply.owner_name',
+  'members.reminder','members.reminder_texts','reply.scheduled','reply.schedules','schedules.notice_texts','reply.member_schedules','reply.owner_name','reply.owner_aliases',
   'telegram.step_texts'] as const;
 export type PromptKey=typeof promptKeys[number];
 export const PROMPT_LIMIT=20000;
 /** Values Nocheh fills in; the text must keep them. */
 export const promptPlaceholders:Partial<Record<PromptKey,string[]>>={'learning.interpret':['{trigger_id}','{citable_ids}'],
-  'reply.owner_name':['{name}'],'telegram.approval_card':['{text}'],'telegram.approval_action':['{arguments}'],'telegram.approval_task':['{change}','{chats}','{fields}'],'telegram.action_continued':['{actions}'],'telegram.private_answer':['{group}','{groups}'],'telegram.member_read':['{member}'],'tasks.reminder':['{title}'],'members.reminder':['{title}'],'system.problems':['{problems}'],
+  'reply.owner_name':['{name}'],'reply.owner_aliases':['{name}','{aliases}'],'telegram.approval_card':['{text}'],'telegram.approval_action':['{arguments}'],'telegram.approval_task':['{change}','{chats}','{fields}'],'telegram.action_continued':['{actions}'],'telegram.private_answer':['{group}','{groups}'],'telegram.member_read':['{member}'],'tasks.reminder':['{title}'],'members.reminder':['{title}'],'system.problems':['{problems}'],
   'background.job':['{instruction}'],'background.card':['{instruction}'],'background.machine':['{steps}']};
 
 /** Sent in a group, without a model and at most once a UTC day per person and group, to someone who addressed Nocheh but
@@ -565,14 +565,17 @@ export function withPrompts(call:RuntimeCall,control:Pick<pg.Pool,'query'>):Runt
     return call(operation,{...input,prompts:await replacements(control)},timeout);
   };
 }
+/** The owner's People name, or null, and the other names others may call the owner by (ownerNames, ADR-0389). */
+export type OwnerNames={name:string|null;aliases:readonly string[]};
 /** The agent, with the owner's replacement texts sent with every turn it starts and every notes review it runs. A turn
  * also carries the owner's People name (`owner_name`, ADR-0318) when there is one; the agent uses it only where it speaks
- * to someone other than the owner, and the source labels keep saying "the owner". */
-export function agentWithPrompts(agent:Agent,control:Pick<pg.Pool,'query'>,ownerName?:()=>Promise<string|null>):Agent {
+ * to someone other than the owner, and the source labels keep saying "the owner". It carries the owner's other names
+ * too (`owner_aliases`, ADR-0389), so the agent reads each of them as the owner, one person. */
+export function agentWithPrompts(agent:Agent,control:Pick<pg.Pool,'query'>,ownerNames?:()=>Promise<OwnerNames>):Agent {
   const withTexts=async(input:Readonly<Record<string,unknown>>)=>({...input,prompts:await replacements(control)}),review=agent.reviewNotes;
   const named=async(input:Readonly<Record<string,unknown>>)=>{
-    const name=ownerName?await ownerName().catch(()=>null):null;
-    return name?{...input,owner_name:name}:input;
+    const names=ownerNames?await ownerNames().catch(()=>null):null;
+    return {...input,...names?.name?{owner_name:names.name}:{},...names?.aliases.length?{owner_aliases:[...names.aliases]}:{}};
   };
   // Every other operation, and the lack of one, comes from the agent itself.
   return Object.assign(Object.create(agent) as Agent,{

@@ -47,6 +47,25 @@ class PromptTests(unittest.TestCase):
         self.assertEqual(prompts.reply({}, False, owner_name=None), prompts.reply({}, False))
         self.assertTrue(prompts.reply({'reply.owner_name': 'Say {name}.'}, False, owner_name='Robin').endswith(' Say Robin.'))
 
+    def test_the_owners_other_names_read_as_the_owner_one_person(self):
+        # ADR-0389: a nickname or @username others use for the owner is the owner, never a second person.
+        named = prompts.reply({}, False, owner_name='Robin')
+        both = prompts.reply({}, False, owner_name='Robin', owner_aliases=['Robbie', '@robin_k'])
+        self.assertTrue(both.startswith(named + ' '))
+        tail = both[len(named) + 1:]
+        self.assertIn('call Robin "Robbie", "@robin_k"', tail)
+        self.assertIn('Each of them is Robin, one person', tail)
+        self.assertIn('another script or spelling', tail)
+        self.assertNotIn('{', tail)
+        # Without a People name the rules still tie the other names to the owner.
+        self.assertIn('call the owner "Robbie"', prompts.reply({}, False, owner_aliases=['Robbie']))
+        for member, answer in ((True, False), (False, True)):
+            self.assertIn('"Robbie"', prompts.reply({}, False, answer, member, 'Robin', ['Robbie']))
+        # The owner's own chat and a turn with no other names read as before.
+        self.assertEqual(prompts.reply({}, True, owner_name='Robin', owner_aliases=['Robbie']), prompts.reply({}, True))
+        self.assertEqual(prompts.reply({}, False, owner_name='Robin', owner_aliases=[]), named)
+        self.assertTrue(prompts.reply({'reply.owner_aliases': '{name} = {aliases}.'}, False, owner_name='Robin', owner_aliases=['Robbie']).endswith(' Robin = "Robbie".'))
+
     def test_the_model_is_told_what_each_note_source_means_and_reviews_leave_labels_to_nocheh(self):
         # ADR-0257: from and label are Nocheh's; the evidence text explains them, and a review never copies the records line.
         from .prompts import DEFAULTS

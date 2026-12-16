@@ -41,12 +41,20 @@ test('others hear the owner by their People name, never "the owner", and the own
   const seen:[string,Record<string,unknown>][]=[],record:FakeCall=async(operation,input)=>{seen.push([operation,input]);return {};};
   const ref={channel:'telegram',event_id:'e',attempt:1} as const;
   // Every turn carries the name; the agent uses it only outside the owner's own chat.
-  await agentWithPrompts(fixtureAgent(record),control,async()=>'Robin').startTurn(ref,{owner:false});
-  await agentWithPrompts(fixtureAgent(record),control,async()=>null).startTurn(ref,{owner:false});
+  await agentWithPrompts(fixtureAgent(record),control,async()=>({name:'Robin',aliases:[]})).startTurn(ref,{owner:false});
+  await agentWithPrompts(fixtureAgent(record),control,async()=>({name:null,aliases:[]})).startTurn(ref,{owner:false});
   // A failed lookup never stops a turn: it reads as no name.
   await agentWithPrompts(fixtureAgent(record),control,async()=>{throw Error('control unavailable');}).startTurn(ref,{owner:false});
   await agentWithPrompts(fixtureAgent(record),control).startTurn(ref,{owner:false});
   assert.deepEqual(seen.map(([,input])=>input.owner_name),['Robin',undefined,undefined,undefined]);
+  assert.ok(seen.every(([,input])=>!('owner_aliases' in input)),'no other names, no field');
+  // The owner's other names go with the turn too, with or without a People name (ADR-0389).
+  seen.length=0;
+  await agentWithPrompts(fixtureAgent(record),control,async()=>({name:'Robin',aliases:['Robbie','@robin_k']})).startTurn(ref,{owner:false});
+  await agentWithPrompts(fixtureAgent(record),control,async()=>({name:null,aliases:['Robbie']})).startTurn(ref,{owner:false});
+  assert.deepEqual(seen.map(([,input])=>[input.owner_name,input.owner_aliases]),[['Robin',['Robbie','@robin_k']],[undefined,['Robbie']]]);
+  assert.equal(promptProblem('reply.owner_aliases','{name} is also {aliases}.'),null);
+  assert.equal(promptProblem('reply.owner_aliases','The owner is also {aliases}.'),'prompt_placeholder_missing');
   // The fixed group reply names the owner too, and reads as before without a name.
   assert.equal(withOwnerName(notAllowedReply,'Robin'),'Sorry, in this group I only work with Robin and Robin\'s members.');
   assert.equal(withOwnerName(notAllowedReply,null),'Sorry, in this group I only work with the owner and the owner\'s members.');

@@ -13,7 +13,7 @@ import type {Project,ProjectRepository} from './projects.js';
 import type {PreparedLearningContext} from './learning-context.js';
 import {conventionWords,resultItems,withoutNulls,type LearningRejection} from '../interpretations.js';
 import {archiveScopes,groupSpace,parentSpace,readSetGroups} from '../spaces.js';
-import {ownerAccounts,ownerChat} from '../assistant-policy.js';
+import {ownerAccounts,ownerChat,type AssistantPolicy} from '../assistant-policy.js';
 import type {EventClass,SourceFacts} from '../source-facts.js';
 import {NoteSourceRepository} from './note-sources.js';
 import {sourceObjectId} from '../source-model.js';
@@ -170,6 +170,26 @@ export async function ownerPublicName(control:Pick<pg.Pool,'query'>,ownerId:stri
   const entity=await ownerEntityId(control,ownerId);
   const name=entity?String((await control.query('SELECT name FROM memory_entities WHERE id=$1',[entity])).rows[0]?.name??'').trim():'';
   return !name||name===automaticName(identity)?null:name;
+}
+/** The owner's names, for a turn (ADR-0389): the People name (ownerPublicName) and the other names others may call the
+ * owner by, so the agent reads them all as one person: each other name the owner confirmed for their People entry and
+ * the @username of each of the owner's own chat accounts. Each is one short line; none repeats the People name. */
+export async function ownerNames(control:Pick<pg.Pool,'query'>,policy:Pick<AssistantPolicy,'owner_id'|'owner_chat'>):Promise<{name:string|null;aliases:string[]}> {
+  const name=await ownerPublicName(control,policy.owner_id),entity=await ownerEntityId(control,policy.owner_id);
+  const labels=entity?(await control.query(`SELECT label FROM memory_entity_bindings WHERE entity_id=$1 AND binding_kind='mention'
+    AND state='confirmed' ORDER BY created_at,id LIMIT 20`,[entity])).rows.map(row=>String(row.label??'')):[];
+  const accounts=ownerAccounts(policy).map(account=>account.app+':'+account.external);
+  const handles=accounts.length?(await control.query(`SELECT a.username FROM chat_accounts a JOIN chat_connections n ON n.id=a.connection_id
+    WHERE n.app||':'||a.external_id=ANY($1::text[]) AND a.username IS NOT NULL ORDER BY a.id`,[accounts])).rows
+    .map(row=>String(row.username)).filter(value=>/^[A-Za-z0-9_.]{1,64}$/.test(value)).map(value=>'@'+value):[];
+  const seen=new Set(name?[nameKey(name)]:[]),aliases:string[]=[];
+  for(const value of [...labels,...handles]) {
+    const alias=value.replace(/[\p{Cc}\p{Zl}\p{Zp}\[\]"]+/gu,' ').replace(/\s+/g,' ').trim().slice(0,100).trim(),key=nameKey(alias);
+    if(!key||seen.has(key))continue;
+    seen.add(key);aliases.push(alias);
+    if(aliases.length===10)break;
+  }
+  return {name,aliases};
 }
 /**
  * The name memory's text gives each of these person entities in place of its participant id (ADR-0355), by entity id,

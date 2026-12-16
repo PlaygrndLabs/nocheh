@@ -127,6 +127,9 @@ Checks and follow-ups:
   [ADR-0375](docs/adr/0375-a-review-covers-others-only-once-every-fragment-ran.md)): once live on
   the company install, read only: the next album or burst of replies queues one set of reviews, and copies queued
   before the update close as superseded without a model run once one of them has run whole.
+- The owner's other names are the owner ([ADR-0389](docs/adr/0389-the-owners-other-names-are-the-owner.md)): once
+  live on the company install, read only: a group reply that speaks of the owner uses one name, never the People name
+  and a nickname as two people.
 - A quiet epoch waits for a running notes review ([ADR-0387](docs/adr/0387-a-quiet-epoch-waits-for-a-running-notes-review.md)):
   once live on the company install, read only: notes reviews of edited messages end done, not uncertain, and Fact
   retirements and reactions still publish within minutes.
