@@ -490,6 +490,7 @@ export const sendKinds: Record<string, string> = {
   notice: 'Notice',
   notice_update: 'Notice update',
   leave: 'Leave a group',
+  topic_name: 'Topic name',
   reaction: 'Reaction',
   setup: 'Bot setup',
   other: 'Other',

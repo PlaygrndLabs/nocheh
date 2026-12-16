@@ -45,6 +45,8 @@ export type Task = {
   group_id: string | null;
   /** It tracks its topic (or group): the one row the Topics tab shows for it (ADR-0393). */
   tracks_topic: boolean;
+  /** Why Telegram refused the topic's rename, when it did: 'no_permission' or 'refused' (ADR-0394). */
+  topic_problem?: string | null;
   tags: string[];
   properties: Record<string, unknown>;
   external: Record<string, string>;
@@ -111,6 +113,8 @@ export type TaskSettings = {
   time_zone: string;
   /** Each project's own stages, by project id; a project not listed uses `statuses` (ADR-0392). */
   project_statuses?: Record<string, TaskStatus[]>;
+  /** A tracked topic's stage shows at the end of its Telegram topic name (ADR-0394); on unless the owner turns it off. */
+  topic_names?: boolean;
 };
 /** A list: 'personal', or a project's own list, with the groups and topics that see it. */
 export type Scope = {id: string; name: string | null; open: number; chats?: string[]};

@@ -204,7 +204,10 @@ export const newerUpdate=(old:string,next:string,[seq,bot,at]:readonly [string,s
  * Writes the presentation an update carries, unless a later update already did. Returns whether the chat row the
  * directory loads changed (its name, its app's word for it or whether it has topics), so the directory reloads.
  */
-async function present(db:Db,chat:string,order:UpdateOrder|null,values:{title?:string|null;app_type?:string|null;is_forum?:boolean|null;username?:string|null;closed?:boolean|null;seen_at?:Date|null}):Promise<boolean> {
+async function present(db:Db,chat:string,order:UpdateOrder|null,values:{title?:string|null;app_type?:string|null;is_forum?:boolean|null;username?:string|null;closed?:boolean|null;seen_at?:Date|null;
+  /** The title is the name a topic started with, which its messages keep repeating after a rename: it only fills a
+   *  missing name, and never replaces one. */
+  first_title?:boolean}):Promise<boolean> {
   if(values.seen_at)await db.query(`INSERT INTO chat_details(chat_id,seen_at) VALUES($1,$2) ON CONFLICT(chat_id) DO UPDATE
     SET seen_at=greatest(chat_details.seen_at,excluded.seen_at) WHERE chat_details.seen_at IS NULL OR chat_details.seen_at<excluded.seen_at`,[chat,values.seen_at]);
   if(order===null)return false;
@@ -215,9 +218,10 @@ async function present(db:Db,chat:string,order:UpdateOrder|null,values:{title?:s
   let changed=0;
   // An owner's own topic name is never replaced by one Telegram shows; that one is kept, for when the owner removes theirs.
   if(values.title) {
-    await db.query('UPDATE chat_details SET observed_title=$2 WHERE chat_id=$1 AND observed_title IS DISTINCT FROM $2',[chat,values.title]);
+    const fill=values.first_title===true;
+    await db.query('UPDATE chat_details SET observed_title=$2 WHERE chat_id=$1 AND observed_title IS DISTINCT FROM $2 AND ($3::boolean IS NOT TRUE OR observed_title IS NULL)',[chat,values.title,fill]);
     changed+=(await db.query(`UPDATE chats SET title=$2,title_source='observed',updated_at=now() WHERE id=$1 AND title IS DISTINCT FROM $2
-      AND title_source IS DISTINCT FROM 'owner'`,[chat,values.title])).rowCount??0;
+      AND title_source IS DISTINCT FROM 'owner' AND ($3::boolean IS NOT TRUE OR title IS NULL)`,[chat,values.title,fill])).rowCount??0;
   }
   if(values.app_type||typeof values.is_forum==='boolean')changed+=(await db.query(`UPDATE chats SET app_type=coalesce($2,app_type),is_forum=coalesce($3,is_forum),updated_at=now()
     WHERE id=$1 AND (app_type IS DISTINCT FROM coalesce($2,app_type) OR is_forum IS DISTINCT FROM coalesce($3,is_forum))`,[chat,values.app_type??null,values.is_forum??null])).rowCount??0;
@@ -304,7 +308,9 @@ export class ChatRepository {
       if(topic) {
         let id=(await db.query('SELECT id FROM chats WHERE parent_id=$1 AND topic_key=$2',[chat.id,topic])).rows[0]?.id as string|undefined;
         if(!id){id=await this.createTopic(db,connection,chat,source.scope,topic,facts.topic?.key===topic?facts.topic.name:null,'observed',imported,app);changed=true;}
-        changed=await present(db,id,order,{title:facts.topic?.key===topic?facts.topic.name:null,closed:facts.topic?.key===topic?facts.topic.closed:null,seen_at:seen})||changed;
+        // A rename is the topic's name now; the name it was created with, which its messages repeat, only fills a missing one.
+        changed=await present(db,id,order,{title:facts.topic?.key===topic?facts.topic.name:null,first_title:facts.topic?.key===topic&&!facts.topic.renamed,
+          closed:facts.topic?.key===topic?facts.topic.closed:null,seen_at:seen})||changed;
       }
     }
     // Who is in a group: only from live updates, each applied once and in update order.

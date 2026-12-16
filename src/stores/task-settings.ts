@@ -17,7 +17,9 @@ export type PropertyOption={id:string;name:string;color:TaskColor};
 export type TaskProperty={id:string;name:string;type:PropertyType;options:PropertyOption[];shared:boolean};
 /** `project_statuses` holds the stages of each project that has its own (ADR-0392), by project id: that project's
  * tasks take their status from its list, every other task from `statuses`. */
-export type TaskSettings={statuses:TaskStatus[];priorities:TaskPriority[];properties:TaskProperty[];time_zone:string;project_statuses:Record<string,TaskStatus[]>};
+export type TaskSettings={statuses:TaskStatus[];priorities:TaskPriority[];properties:TaskProperty[];time_zone:string;project_statuses:Record<string,TaskStatus[]>;
+  /** A tracked topic's stage shows at the end of its Telegram topic name (ADR-0394). */
+  topic_names:boolean};
 
 export const categories:StatusCategory[]=['not_started','active','done','cancelled'];
 export const colors:TaskColor[]=['neutral','info','warn','good','bad','accent'];
@@ -40,7 +42,22 @@ export const defaultTaskSettings:TaskSettings={
   properties:[],
   time_zone:'UTC',
   project_statuses:{},
+  topic_names:true,
 };
+/** A topic's Telegram name with its stage at the end, "Login page · Review", within Telegram's 128 characters: a long
+ * name is cut, never the stage. */
+export const TOPIC_NAME_MAX=128;
+export function topicNameWith(base:string,stage:string):string {
+  const end=' · '+stage;
+  return end.length>=TOPIC_NAME_MAX?base.slice(0,TOPIC_NAME_MAX):base.slice(0,TOPIC_NAME_MAX-end.length).trimEnd()+end;
+}
+/** A topic's own name: what it is called without a stage Nocheh, or a person copying it, put at its end. The longest
+ * stage name of any list that ends it is taken off; a name that is only a stage stays. */
+export function topicNameWithout(name:string,settings:TaskSettings):string {
+  const stages=[settings.statuses,...Object.values(settings.project_statuses)].flat().map(item=>' · '+item.name).sort((a,b)=>b.length-a.length);
+  const end=stages.find(item=>name.endsWith(item)&&name.length>item.length);
+  return end?name.slice(0,-end.length).trimEnd()||name:name;
+}
 /** The statuses a task picks from: its project's own stages when the project has them, else the owner's statuses. */
 export const statusesOf=(settings:TaskSettings,project:string|null|undefined):TaskStatus[]=>(project&&settings.project_statuses[project])||settings.statuses;
 /** A status by its id wherever it is named: the task's own list first, then every other, for history that names a
@@ -74,7 +91,8 @@ function readStatuses(value:unknown):TaskStatus[] {
 /** The owner's settings, checked as a whole; any part left out keeps its default. */
 export function readTaskSettings(input:unknown):TaskSettings {
   const body=object(input);
-  if(Object.keys(body).some(field=>!['statuses','priorities','properties','time_zone','project_statuses'].includes(field)))throw new HttpError(400,'unknown_task_setting');
+  if(Object.keys(body).some(field=>!['statuses','priorities','properties','time_zone','project_statuses','topic_names'].includes(field)))throw new HttpError(400,'unknown_task_setting');
+  if(body.topic_names!==undefined&&typeof body.topic_names!=='boolean')throw new HttpError(400,'invalid_task_settings');
   const statuses=body.statuses===undefined?defaultTaskSettings.statuses:readStatuses(body.statuses);
   // A project's own stages follow the same rules as the statuses; a project left out, or set to null, has none.
   const project_statuses=body.project_statuses===undefined?defaultTaskSettings.project_statuses:(()=>{
@@ -104,14 +122,15 @@ export function readTaskSettings(input:unknown):TaskSettings {
       return {id:key(row.id,'invalid_task_property'),name:name(row.name,'invalid_task_property'),type:row.type as PropertyType,options,shared:row.shared===true};});
     unique(rows,row=>row.id,'duplicate_task_property');return unique(rows,row=>row.name,'duplicate_task_property');
   })();
-  return {statuses,priorities,properties,time_zone:body.time_zone===undefined?defaultTaskSettings.time_zone:timeZone(body.time_zone),project_statuses};
+  return {statuses,priorities,properties,time_zone:body.time_zone===undefined?defaultTaskSettings.time_zone:timeZone(body.time_zone),project_statuses,
+    topic_names:body.topic_names===undefined?defaultTaskSettings.topic_names:body.topic_names};
 }
 
 /** Stored settings over the defaults; a stored part that no longer reads keeps the default. */
 export function storedTaskSettings(value:unknown):TaskSettings {
   const stored=value&&typeof value==='object'&&!Array.isArray(value)?value as Record<string,unknown>:{};
   const settings={...defaultTaskSettings};
-  for(const part of ['statuses','priorities','properties','time_zone','project_statuses'] as const)
+  for(const part of ['statuses','priorities','properties','time_zone','project_statuses','topic_names'] as const)
     if(stored[part]!==undefined)try{(settings as any)[part]=(readTaskSettings({[part]:stored[part]}) as any)[part];}catch{}
   return settings;
 }

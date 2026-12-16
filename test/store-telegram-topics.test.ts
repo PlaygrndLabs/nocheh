@@ -73,6 +73,15 @@ test('owner-added topics, topic lifecycle messages and observed names form one t
     assert.equal(found['9']?.name,'Telegram name');assert.equal(found['9']?.registered,undefined);assert.equal(found['11'],undefined);
     await s.telegramTopics.change(owner,{action:'remove',chat_id:id,topic_id:5});
     assert.equal((await topics(id))['5']?.name,'Created with no messages');
+    // A rename is the topic's name from then on. Every later message in the topic still repeats the name it was created
+    // with, on the root it replies to: that name only fills a missing one, and never puts the old name back.
+    await capture(7,{forum_topic_edited:{name:'Renamed in Telegram'}});
+    await capture(7,{text:'hello',reply_to_message:{message_id:7,forum_topic_created:{name:'Reopened',icon_color:7322096}}});
+    await capture(13,{text:'first seen here',reply_to_message:{message_id:13,forum_topic_created:{name:'Named at its start',icon_color:7322096}}});
+    found=await topics(id);
+    assert.deepEqual([found['7']?.name,found['13']?.name],['Renamed in Telegram','Named at its start']);
+    await capture(13,{forum_topic_edited:{name:'Renamed too'}});
+    assert.equal((await topics(id))['13']?.name,'Renamed too');
     // An old-shaped group: its known topic keeps its id, a new one gets a digest id; both list under GP1.
     await s.telegramTopics.change(owner,{action:'add',link:'https://t.me/c/'+GP1.slice(4)+'/'+GP1_TOPIC_KEY,name:'Old topic'});
     await s.telegramTopics.change(owner,{action:'add',chat_id:GP1,topic_id:12,name:'New topic of an old group'});

@@ -11,7 +11,18 @@ import {useSubTab} from '../../lib/navigation';
 import {refreshResources, useResource} from '../../lib/resource';
 import {chatName} from '../../lib/chats-model';
 import {useChatDirectory} from '../../lib/chat-directory';
-import {Button, Card, CardHeader, Dot, Input, LoadError, LoadingRows, Select, type Tone} from '../../ui/core';
+import {
+  Button,
+  Card,
+  CardHeader,
+  Dot,
+  Input,
+  LoadError,
+  LoadingRows,
+  Select,
+  ToggleCard,
+  type Tone,
+} from '../../ui/core';
 import {useFeedback} from '../../ui/overlay';
 import {SubPanel, SubTabs} from '../../ui/page';
 import {errorWords} from '../memory/shared';
@@ -243,12 +254,14 @@ export function TaskSettingsPanel() {
       priorities: draft.priorities,
       properties: draft.properties,
       project_statuses: draft.project_statuses ?? {},
+      topic_names: draft.topic_names !== false,
     }) !==
       JSON.stringify({
         statuses: data.statuses,
         priorities: data.priorities,
         properties: data.properties,
         project_statuses: data.project_statuses ?? {},
+        topic_names: data.topic_names !== false,
       });
   useDraftSource({
     id: 'task-settings',
@@ -269,6 +282,7 @@ export function TaskSettingsPanel() {
             ]),
           ),
           priorities: draft.priorities.map(item => ({...item, name: item.name.trim()})),
+          topic_names: draft.topic_names !== false,
           properties: draft.properties.map(item => ({
             ...item,
             name: item.name.trim(),
@@ -375,6 +389,16 @@ export function TaskSettingsPanel() {
             />
           )}
         </Card>
+        {/* A tracked topic's stage in its Telegram name (ADR-0394): a rename, never a message. */}
+        <ToggleCard
+          id="topic-names"
+          title="Stage in Telegram topic names"
+          label="Show the stage in Telegram topic names"
+          description="A topic you track on Tasks › Topics gets its stage at the end of its name, such as “Login page · Review”. Nocheh sends no message for this: Telegram shows its own small “changed the topic name” line. Nocheh must be an admin of the group that can manage topics."
+          offText="Off: tracked topics keep their own names."
+          checked={value.topic_names !== false}
+          onChange={next => edit({...value, topic_names: next})}
+        />
       </SubPanel>
 
       <SubPanel id="priorities" current={tab}>

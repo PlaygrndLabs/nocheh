@@ -52,6 +52,13 @@ function TopicRow({
             {detail}
           </p>
         )}
+        {task.topic_problem && (
+          <p className="mt-1 text-xs text-warn">
+            {task.topic_problem === 'no_permission'
+              ? 'Telegram didn’t let Nocheh put the stage in this topic’s name. Make Nocheh an admin of the group that can manage topics; it tries again on its own.'
+              : 'Telegram refused to rename this topic, so its name has no stage. Nocheh tries again on its own.'}
+          </p>
+        )}
         {command.error && <p className="mt-1 text-xs text-bad">{command.error}</p>}
       </Td>
       <Td>

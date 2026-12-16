@@ -19,7 +19,8 @@ from services.durable import canonical, digest, immutable_file
 
 # The dispatch key a request ran under names the kind of send it was.
 KINDS = (('telegram:', 'reply'), ('action:', 'approved_send'), ('approval:', 'approval_card'), ('approval-settle:', 'card_update'),
-         ('approval-answer:', 'button_answer'), ('refusal:', 'refusal'), ('notice:', 'notice'), ('notice-edit:', 'notice_update'), ('leave:', 'leave'))
+         ('approval-answer:', 'button_answer'), ('refusal:', 'refusal'), ('notice:', 'notice'), ('notice-edit:', 'notice_update'), ('leave:', 'leave'),
+         ('topic:', 'topic_name'))
 # What kind of message Nocheh sent, kept with each delivered message (ADR-0256): replies and reports are learned, while
 # cards, card updates, refusals, notices, reminders and member_read (the owner's answer about a member's private chat,
 # step 4b) are not. src/send-classes.ts holds the same list.
@@ -29,7 +30,7 @@ SEND_CLASSES = ('reply', 'follow_up', 'private_answer', 'job_report', 'scheduled
 # still names a class that is never learned, so nothing it ever returns could be learned as Nocheh's words.
 DEFAULT_CLASSES = (('telegram:', 'reply'), ('action:', 'approved_post'), ('approval:', 'card'), ('approval-settle:', 'card_update'),
                    ('approval-answer:', 'card_update'), ('refusal:', 'refusal'), ('notice:', 'notice'), ('notice-edit:', 'card_update'),
-                   ('control:', 'card'), ('leave:', 'notice'))
+                   ('control:', 'card'), ('leave:', 'notice'), ('topic:', 'notice'))
 # Telegram's description decides a refusal's code, first hit wins; its HTTP status is the fallback.
 REJECTIONS = ((('bot was blocked',), 'bot_blocked'), (('user is deactivated',), 'user_deactivated'),
               (('bot was kicked', 'bot is not a member'), 'bot_removed'), (('chat not found',), 'chat_not_found'),
@@ -45,6 +46,8 @@ STATUSES = {429: 'rate_limited', 401: 'unauthorized', 403: 'forbidden', 409: 'co
 # Telegram's answers to a leave that mean Nocheh is not in the chat any more, so there is nothing left to leave. The leave
 # route counts such a leave as done, with any 403, and its record says so.
 GONE = ('chat not found', 'not a member', 'user_not_participant', 'channel_private', 'peer_id_invalid', 'was kicked', 'deactivated', 'was deleted')
+# Telegram's answers to a topic rename that mean the bot may not manage the group's topics.
+NO_TOPIC_RIGHTS = ('not enough rights', 'have no rights', 'need administrator rights', 'chat_admin_required')
 HELD = frozenset({'audience_changed', 'cancelled', 'authority_revoked', 'reaction_unbound'})
 METHOD = re.compile(r'[A-Za-z][A-Za-z0-9_.]{0,63}')
 BIGINT = 2 ** 63

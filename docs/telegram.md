@@ -189,6 +189,16 @@ group, names who set it and where. People's reminders due together in one group 
 message, at most one per group every 10 minutes. The lines are editable in Settings › Assistant
 ([ADR-0255](adr/0255-reminders-say-who-set-them.md)).
 
+## Tracked topics
+
+A topic you track on the Tasks page's **Topics** tab shows its stage at the end of its name, such
+as "Login page · Review". Nocheh renames the topic and sends no message; Telegram's own line says
+the name changed. Make the bot an admin of the group with the right to manage topics, or nothing
+is renamed and the Topics tab says so. Rename the topic yourself whenever you like: Nocheh keeps
+your name and puts the stage after it. A topic you stop tracking gets its own name back. Turn
+this off in **Settings › Tasks**
+([ADR-0394](adr/0394-a-tracked-topics-stage-shows-in-its-name.md)).
+
 ## Answer privately
 
 A group answer uses only that group. When Nocheh answers your own question in a group whose

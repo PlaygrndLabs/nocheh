@@ -15,7 +15,7 @@ import {memberTaskViews} from '../src/stores/member-task-views.js';
 import {TaskRepository,type MemberAppPrincipal} from '../src/stores/tasks.js';
 import {moveGroupTasks} from '../src/stores/projects.js';
 import {fixtureServices} from './fixture-agent.js';
-import {ALI,CANARY_LABEL,GP1,GP1_TOPIC,GP2,GP3,GP4,GP_GROUP_IDS,GUS,MEMBER_GP,MEMBER_APP_REACH,MEMBER_GP_ACCOUNT,MEMBER_GP_CHAT,MEMBER_GP_ID,MEMBER_NG_ACCOUNT,MEMBER_NG_CHAT,MEMBER_NG_ID,
+import {ALI,CANARY_LABEL,GP1,GP1_TOPIC,GP1_TOPIC_KEY,GP2,GP3,GP4,GP_GROUP_IDS,GUS,MEMBER_GP,MEMBER_APP_REACH,MEMBER_GP_ACCOUNT,MEMBER_GP_CHAT,MEMBER_GP_ID,MEMBER_NG_ACCOUNT,MEMBER_NG_CHAT,MEMBER_NG_ID,
   NG1,NG2,NG_GROUP_IDS,OWNER,P1,P2,fixtureChats,fixtureDirectory,memberAppMembers,seedAssignee,seedChats,seedGroups,seedMembers} from './fixture-groups.js';
 
 // The members' app's task methods (step 5, ADR-0265 D5-D8), called as the member listener calls them, with the member
@@ -666,5 +666,93 @@ test('a task tracks its topic: one a topic in a project, listed on its own, name
     await moveGroupTasks(db,GP1,P1,P2);
     assert.deepEqual(await tracked(P2),[plain.id,rival.id].sort());
     assert.equal((await s.tasks.get(owner,hers.id)).tracks_topic,false);
+  } finally {await close();}
+});
+
+test('a tracked topic shows its stage at the end of its Telegram name, with no message: on a stage change, after a person\'s rename, and off again when tracking stops (ADR-0394)',fixture,async()=>{
+  const {stores,close}=await open(),db=stores.control;
+  try {
+    // The chat directory as Telegram's updates fill it: the topic's name is what the last rename the bot saw said.
+    const directory=fixtureChats(served);
+    const named=(title:string)=>{directory.chats.find(chat=>chat.id===GP1_TOPIC)!.title=title;installChatsForTest(directory);};
+    const calls:Record<string,unknown>[]=[];let answer:Record<string,unknown>|Error={state:'done'};
+    const tasks=new TaskRepository(db,async()=>{throw Error('no turn here');},{owner:()=>OWNER,call:async(operation,input)=>{
+      assert.equal(operation,'telegram.topic_name');calls.push(input);if(answer instanceof Error)throw answer;return answer;}});
+    let serial=0;
+    const add=(body:Record<string,unknown>)=>tasks.create(owner,{operation_id:'names:'+(++serial),...body});
+    const edit=async(id:string,body:Record<string,unknown>)=>tasks.update(owner,id,{operation_id:'names:'+(++serial),expected_revision:(await tasks.get(owner,id)).revision,...body});
+    const asked=async()=>{const before=calls.length;await tasks.showTopics();return calls.slice(before).map(call=>call.name);};
+    // The tests above share this database: none of their tasks tracks a topic here.
+    await db.query('UPDATE owner_tasks SET tracks_topic=false');
+    named('Login page');
+    assert.deepEqual(await asked(),[],'nothing is tracked, so nothing is asked');
+    const login=await add({title:'Login page',scope:P1,group:GP1_TOPIC,tracks_topic:true});
+    await add({title:'Whole group',scope:P1,group:GP1,tracks_topic:true});
+    await add({title:'Not tracked',scope:P1,group:GP1_TOPIC});
+    // The topic gets its stage; a whole group's name is never touched. The request names the topic as Telegram does.
+    assert.deepEqual(await asked(),['Login page · To do']);
+    assert.deepEqual([calls[0]!.chat_id,calls[0]!.topic,/^[a-f0-9]{64}$/.test(String(calls[0]!.id))],[GP1,GP1_TOPIC_KEY,true]);
+    assert.deepEqual(await asked(),[],'the name stands until something changes');
+    await edit(login.id,{status:'doing'});
+    assert.deepEqual(await asked(),['Login page · In progress']);
+    assert.notEqual(calls[1]!.id,calls[0]!.id);
+    // Telegram tells the bot of its own rename, or never does: either way nothing more is asked.
+    named('Login page · In progress');assert.deepEqual(await asked(),[]);
+    // A person renames the topic: that is its own name now, and the stage goes back on its end.
+    named('Sign-in page');assert.deepEqual(await asked(),['Sign-in page · In progress']);
+    // A name that already ends with a stage keeps one stage, never two.
+    named('Sign-in · Done');assert.deepEqual(await asked(),['Sign-in · In progress']);
+    assert.deepEqual(await asked(),[],'the directory still holds the person\'s name; it is not asked again');
+    // Telegram says no, such as a bot that may not manage topics: kept for the Topics tab, asked again ten minutes later,
+    // then less and less often.
+    answer={state:'failed',error_code:'no_permission'};
+    await edit(login.id,{status:'done'});
+    assert.deepEqual(await asked(),['Sign-in · Done']);
+    assert.equal((await tasks.get(owner,login.id)).topic_problem,'no_permission');
+    assert.deepEqual(await asked(),[],'not asked again at once');
+    await db.query("UPDATE owner_tasks SET topic_asked_at=now()-interval '11 minutes' WHERE id=$1",[login.id]);
+    assert.deepEqual(await asked(),['Sign-in · Done']);
+    await db.query("UPDATE owner_tasks SET topic_asked_at=now()-interval '11 minutes' WHERE id=$1",[login.id]);
+    assert.deepEqual(await asked(),[],'after a second no it waits twenty minutes');
+    await db.query("UPDATE owner_tasks SET topic_asked_at=now()-interval '21 minutes' WHERE id=$1",[login.id]);
+    answer={state:'done'};
+    assert.deepEqual(await asked(),['Sign-in · Done']);
+    assert.notEqual(calls.at(-1)!.id,calls.at(-2)!.id,'a new id, so the kept refusal does not answer');
+    assert.equal((await tasks.get(owner,login.id)).topic_problem,null);
+    // An answer that never came is asked again under the same id.
+    answer=Error('telegram_unavailable');
+    await edit(login.id,{status:'doing'});
+    assert.deepEqual(await asked(),['Sign-in · In progress']);
+    answer={state:'done'};
+    assert.deepEqual(await asked(),['Sign-in · In progress']);
+    assert.equal(calls.at(-1)!.id,calls.at(-2)!.id);
+    // A long name is cut, never the stage; Telegram takes 128 characters.
+    named('L'.repeat(128));
+    const long=String((await asked())[0]);
+    assert.deepEqual([long.length,long.endsWith(' · In progress')],[128,true]);
+    named('Sign-in');assert.deepEqual(await asked(),['Sign-in · In progress']);
+    // The owner turns the setting off: the topic gets its own name back; on again, the stage returns.
+    let settings=await tasks.settings(owner);
+    assert.equal(settings.topic_names,true,'on unless the owner turns it off');
+    settings=await tasks.saveSettings(owner,{revision:settings.revision,topic_names:false});
+    assert.deepEqual(await asked(),['Sign-in']);
+    assert.deepEqual(await asked(),[]);
+    await assert.rejects(tasks.saveSettings(owner,{revision:settings.revision,topic_names:'yes'}),{status:400,code:'invalid_task_settings'});
+    settings=await tasks.saveSettings(owner,{revision:settings.revision,topic_names:true});
+    assert.deepEqual(await asked(),['Sign-in · In progress']);
+    // The task stops tracking: the stage comes off, and the task forgets the topic's names.
+    await edit(login.id,{tracks_topic:false});
+    assert.deepEqual(await asked(),['Sign-in']);
+    assert.deepEqual(await asked(),[]);
+    assert.deepEqual((await db.query('SELECT topic_base,topic_named,topic_seen,topic_problem FROM owner_tasks WHERE id=$1',[login.id])).rows,
+      [{topic_base:null,topic_named:null,topic_seen:null,topic_problem:null}]);
+    // A group Nocheh does not serve, and a topic whose name it never saw, are left alone.
+    const other=await add({title:'Elsewhere',scope:P1,group:GP1_TOPIC,tracks_topic:true});
+    directory.chats.find(chat=>chat.id===GP1_TOPIC)!.title=null;installChatsForTest(directory);
+    assert.deepEqual(await asked(),[]);
+    // Nobody but the owner reads why a rename failed.
+    await db.query("UPDATE owner_tasks SET topic_problem='no_permission' WHERE id=$1",[other.id]);
+    const mira=await principal(db,MEMBER_GP_ID,MEMBER_GP_ACCOUNT,MEMBER_GP_CHAT);
+    assert.equal('topic_problem' in await tasks.memberGet(mira,other.id),false);
   } finally {await close();}
 });

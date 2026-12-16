@@ -72,6 +72,8 @@ export function telegramAdapter(options: Options): RuntimeAdapter {
     // Whether a person is still in a group, asked of Telegram (getChatMember) before a member's private turn (step 4):
     // {chat_id, user_id} -> {state:'done', status:'in'|'left'}; anything else changes nothing.
     'telegram.member_status': '/internal/telegram/member_status',
+    // A tracked topic's stage in its Telegram name (ADR-0394): {id, chat_id, topic, name}, once by id, no message sent.
+    'telegram.topic_name': '/internal/telegram/topic',
   };
   return {
     id: 'telegram',

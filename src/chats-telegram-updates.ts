@@ -40,8 +40,10 @@ export interface TelegramUpdateFacts {
   /** Telegram's update_id: the order every change from this update is applied in. */
   update_id:number|null;
   chat:TelegramChatFacts|null;
-  /** The forum topic a message is in, its name when the message names it, and whether it closed or reopened it. */
-  topic:{key:string;name:string|null;closed:boolean|null}|null;
+  /** The forum topic a message is in, its name when the message names it, and whether it closed or reopened it.
+   * `renamed`: the name is from a rename (forum_topic_edited), so it is the topic's name now. A name from the topic's
+   * creation, which every message in the topic repeats on the root it replies to, is the name it started with. */
+  topic:{key:string;name:string|null;renamed:boolean;closed:boolean|null}|null;
   /** Every account the update names (people and bots), for chat_accounts. */
   people:TelegramPerson[];
   /** Who is in or left the chat. A bot, an anonymous admin, a channel and a sender_chat never count. */
@@ -113,7 +115,8 @@ export function telegramUpdateFacts(payload:unknown,scope:string,bot:string|null
   };
   if(facts.message) {
     const key=telegramTopicId(message),topic=typeof key==='number'&&Number.isSafeInteger(key)&&key>0?String(key):null;
-    if(topic)facts.topic={key:topic,name:topicName(message,topic),closed:'forum_topic_closed' in message?true:'forum_topic_reopened' in message?false:null};
+    if(topic)facts.topic={key:topic,name:topicName(message,topic),renamed:!!clean(record(message.forum_topic_edited).name,128),
+      closed:'forum_topic_closed' in message?true:'forum_topic_reopened' in message?false:null};
     // A message sent as a chat (a channel or an anonymous admin) names no person.
     const sender=seen(person(message.from));if(message.sender_chat===undefined)member(sender,'in','message');
     for(const value of Array.isArray(message.new_chat_members)?message.new_chat_members.slice(0,100):[])member(seen(person(value)),'in','event');

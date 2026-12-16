@@ -24,9 +24,9 @@ from services.durable import canonical, digest, immutable_file
 from . import settings
 from .capture import Capture, DISPATCH_KEY, OUTBOUND_CHECK, SEND_ANSWERS, SEND_CLASS, held
 from .checks import (EYES, NOT_TRANSMITTED, THUMBS_DOWN, THUMBS_UP, answer_button, approval_links, check_action_policy, check_delivery_policy, check_leave_policy, check_notice_policy,
-                     SCHEDULE_CALLBACK, delivery_failure, leave_check, no_preview, notice_buttons, outbound_check, reaction_check, render_reply_citations, verify_turn_credential)
+                     SCHEDULE_CALLBACK, delivery_failure, leave_check, no_preview, notice_buttons, outbound_check, reaction_check, topic_check, render_reply_citations, verify_turn_credential)
 from .quiet import QuietHours
-from .sends import GONE, route_class
+from .sends import GONE, NO_TOPIC_RIGHTS, route_class
 
 # Telegram shows "typing…" for about five seconds per chat action, so presence renews it a little sooner.
 TYPING_INTERVAL = 4.0
@@ -41,6 +41,7 @@ REPLY_WAIT = 20.0
 HEX = re.compile(r'[a-f0-9]{64}')
 CHAT = re.compile(r'-?[1-9]\d{0,18}')
 MESSAGE = re.compile(r'[1-9]\d{0,15}')
+TOPIC = re.compile(r'[1-9]\d{0,17}')
 ERROR_NAME = re.compile(r'[A-Za-z_]{1,64}')
 # A card or notice edit that got no answer is tried once more after this pause (ADR-0347).
 EDIT_RETRY_WAIT = 5.0
@@ -884,6 +885,45 @@ class TelegramService:
             except Exception:return {'state':'not_started','error_code':'telegram_leave_unconfirmed'}
             finally:OUTBOUND_CHECK.reset(check);SEND_CLASS.reset(kind);DISPATCH_KEY.reset(token)
             await asyncio.to_thread(immutable_file,self.receipts,name+'.result',canonical({**result,'chat_id':chat}))
+            return result
+
+    def topic_name(self, body):
+        return self.call(self.rename_topic(body))
+
+    async def rename_topic(self, body):
+        """Shows a tracked topic's stage in its Telegram name (ADR-0394), when storage asks: editForumTopic on one topic
+        of a group that is served now, with the name storage built, and nothing else. No message is sent; Telegram
+        itself shows its grey "changed the topic name" line. At most once by its id: Telegram's answer is kept. A name
+        the topic already has counts as done. A bot that may not manage topics answers no_permission, so the dashboard
+        can say what to change, and storage asks again under a new id once that is fixed. A rename whose answer never
+        came keeps no receipt and is tried again: renaming twice changes nothing."""
+        chat,topic,name=str(body.get('chat_id') or ''),str(body.get('topic') or ''),body.get('name')
+        if (not HEX.fullmatch(str(body.get('id',''))) or not CHAT.fullmatch(chat) or int(chat)>=0 or not TOPIC.fullmatch(topic)
+                or not isinstance(name,str) or name!=name.strip() or not 0<len(name.encode('utf-16-le'))//2<=128):
+            raise ValueError('invalid_topic_name')
+        served=await asyncio.to_thread(self.policy.current,None,5.0,lambda served:served.served(served.resolve(chat)))
+        if not served.available:return {'state':'not_started','error_code':'served_list_unavailable'}
+        if not served.served(served.resolve(chat)):raise ValueError('topic_chat_not_served')
+        if not self.connected():return {'state':'not_started','error_code':'telegram_not_connected'}
+        from telegram.error import BadRequest, Forbidden
+        async with self.action_lock:
+            receipt=self.receipts/('topic-'+body['id']+'.result')
+            if receipt.exists():return json.loads(receipt.read_bytes())
+            # A rename sends no message; it still runs under a class that is never learned (ADR-0256).
+            token,kind=DISPATCH_KEY.set('topic:'+body['id']+':'+uuid.uuid4().hex),SEND_CLASS.set('notice')
+            check=OUTBOUND_CHECK.set(topic_check(chat,topic,name))
+            try:
+                await self.bot.edit_forum_topic(int(chat),int(topic),name=name)
+                result={'state':'done'}
+            except Forbidden:result={'state':'failed','error_code':'no_permission'}
+            except BadRequest as error:
+                said=str(error).lower()
+                result=({'state':'done'} if 'not_modified' in said or 'not modified' in said else
+                        {'state':'failed','error_code':'no_permission'} if any(text in said for text in NO_TOPIC_RIGHTS) else
+                        {'state':'failed','error_code':'telegram_refused'})
+            except Exception:return {'state':'not_started','error_code':'telegram_topic_unconfirmed'}
+            finally:OUTBOUND_CHECK.reset(check);SEND_CLASS.reset(kind);DISPATCH_KEY.reset(token)
+            await asyncio.to_thread(immutable_file,self.receipts,'topic-'+body['id']+'.result',canonical(result))
             return result
 
     async def edit_notice(self,name,chat,text,markup):

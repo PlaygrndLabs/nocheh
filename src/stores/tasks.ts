@@ -27,7 +27,7 @@ import {deliveryNote,memberLane,recipientOf,skippedLine,skippedReference,type Me
 import {currentChats} from './chats.js';
 import {peopleNames} from './people-names.js';
 import {accountPeopleNames} from './entities.js';
-import {addDays,daysBetween,fitTaskStatuses,fittingStatus,nextRepeat,readRepeat,readTaskSettings,setOwnerTimeZone,stateOf,statusNamed,statusesOf,storedTaskSettings,type Repeat,type StatusCategory,type TaskSettings,type TaskStatus} from './task-settings.js';
+import {addDays,daysBetween,fitTaskStatuses,fittingStatus,nextRepeat,readRepeat,readTaskSettings,setOwnerTimeZone,stateOf,statusNamed,statusesOf,storedTaskSettings,topicNameWith,topicNameWithout,type Repeat,type StatusCategory,type TaskSettings,type TaskStatus} from './task-settings.js';
 
 export const taskSchema=`
 -- Dev mode: a list made before statuses existed is replaced, not converted.
@@ -81,6 +81,16 @@ ALTER TABLE owner_tasks ADD COLUMN IF NOT EXISTS project_since timestamptz;
 -- project, among the tasks that are not archived or in the trash (ADR-0393).
 ALTER TABLE owner_tasks ADD COLUMN IF NOT EXISTS tracks_topic boolean NOT NULL DEFAULT false;
 CREATE UNIQUE INDEX IF NOT EXISTS owner_tasks_topic ON owner_tasks(project_id,group_id) WHERE tracks_topic AND archived_at IS NULL AND deleted_at IS NULL;
+-- The stage Nocheh shows in a tracked topic's Telegram name (ADR-0394): the topic's own name (topic_base), the name
+-- Nocheh last gave it (topic_named), the name the chat directory held then (topic_seen: Telegram may never tell the bot
+-- of its own rename), and the last refusal (topic_problem, asked again later, less and less often, under a new id:
+-- topic_tries).
+ALTER TABLE owner_tasks ADD COLUMN IF NOT EXISTS topic_base text;
+ALTER TABLE owner_tasks ADD COLUMN IF NOT EXISTS topic_seen text;
+ALTER TABLE owner_tasks ADD COLUMN IF NOT EXISTS topic_named text;
+ALTER TABLE owner_tasks ADD COLUMN IF NOT EXISTS topic_problem text;
+ALTER TABLE owner_tasks ADD COLUMN IF NOT EXISTS topic_tries integer NOT NULL DEFAULT 0;
+ALTER TABLE owner_tasks ADD COLUMN IF NOT EXISTS topic_asked_at timestamptz;
 -- Who made the task, by their account (a chat_accounts id) when a person made it, in a group or the members' app (step
 -- 5): the members' app's "Mine" reads it. Null for the owner, Nocheh and a repeat.
 ALTER TABLE owner_tasks ADD COLUMN IF NOT EXISTS created_by_account text CHECK(created_by_account IS NULL OR created_by_account ~ '^[a-f0-9]{64}$');
@@ -405,7 +415,7 @@ const linked=(kind:string,column:string,match:string)=>`coalesce((SELECT json_ag
 /** A task's columns; `children` is the SQL condition, on the alias `c`, of the subtasks its counts take: a project's
  * chat counts only the subtasks on its list. */
 const columns=(children='true')=>`id,title,notes,status_id AS status,state,priority,to_char(start_on,'YYYY-MM-DD') AS start_on,to_char(start_time,'HH24:MI') AS start_time,
- to_char(due_on,'YYYY-MM-DD') AS due_on,to_char(due_time,'HH24:MI') AS due_time,repeat,repeated_to,parent_id,position,project_id,project_since,group_id,tracks_topic,tags,properties,external,
+ to_char(due_on,'YYYY-MM-DD') AS due_on,to_char(due_time,'HH24:MI') AS due_time,repeat,repeated_to,parent_id,position,project_id,project_since,group_id,tracks_topic,topic_problem,tags,properties,external,
  coalesce((SELECT json_agg(json_build_object('id',e.id,'name',e.name) ORDER BY lower(e.name),e.id) FROM owner_task_people p
   JOIN memory_entities e ON e.id=p.entity_id WHERE p.task_id=owner_tasks.id AND p.role='person'),'[]'::json) AS people,
  coalesce((SELECT json_agg(json_build_object('id',e.id,'name',e.name) ORDER BY lower(e.name),e.id) FROM owner_task_people p
@@ -530,7 +540,7 @@ const row=(value:any,view:View=null)=>{
   if(!value)return value;
   const {project_comments,made_on_list,finished_on_list,assignees_seen,...task}=value,reminders=task.reminders.map((item:any)=>({...item,at:new Date(item.at).toISOString()}));
   if(!view)return {...task,revision:Number(task.revision),reminders};
-  const {external:_external,source_event:_source,position:_position,people:_people,assignees:_assignees,created_by_account:_account,...seen}=task;
+  const {external:_external,source_event:_source,position:_position,people:_people,assignees:_assignees,created_by_account:_account,topic_problem:_problem,...seen}=task;
   // Assignees only by the Telegram name of one in a group of the project (assigneesSeen); every other is counted.
   const shown:AssigneesSeen=assignees_seen??{names:[],other:Array.isArray(task.assignees)?task.assignees.length:0,mine:false};
   return {...seen,assignees:shown.names.map(name=>({name})),assignees_other:shown.other,
@@ -1932,6 +1942,52 @@ export class TaskRepository {
    * ends 'failed' or 'uncertain' with a record in System › Health, and the next one goes on. Returns how many were
    * handled; one waiting for its group's turn counts none, so the worker never spins on them.
    */
+  /**
+   * Shows each tracked topic's stage at the end of its Telegram topic name, "Login page · Review" (ADR-0394), and takes
+   * it off again when the task stops tracking, leaves the list or the owner turns the setting off. Only a forum topic of
+   * a group Nocheh serves; a whole group's name is never changed. No message is sent: Telegram shows its own grey
+   * "changed the topic name" line. The topic's own name is whatever it is called without a stage at its end, so a
+   * rename by a person is kept. Telegram's no, such as a bot that may not manage topics, is kept on the task for the
+   * Topics tab and asked again later: after ten minutes, then twice as long each time, up to six hours. Returns how
+   * many renames were asked.
+   */
+  async showTopics():Promise<number> {
+    if(!this.delivery)return 0;
+    const rows=(await this.control.query(`SELECT id,project_id,group_id,status_id,tracks_topic AND archived_at IS NULL AND deleted_at IS NULL AS tracking,
+      topic_base,topic_named,topic_seen,topic_tries FROM owner_tasks WHERE group_id IS NOT NULL
+      AND (topic_named IS NOT NULL OR tracks_topic AND archived_at IS NULL AND deleted_at IS NULL)
+      AND (topic_problem IS NULL OR topic_asked_at<now()-least(interval '10 minutes'*power(2,greatest(topic_tries,1)-1),interval '6 hours')) ORDER BY id LIMIT 200`)).rows;
+    if(!rows.length)return 0;
+    const {settings}=await this.current(this.control),chats=await currentChats();
+    let handled=0;
+    for(const row of rows) {
+      // Only a forum topic of a group Nocheh serves in Telegram, whose name it has seen; a whole group's name is never touched.
+      const chat=chats.get(row.group_id),address=chat?.kind==='topic'?chats.appIds(chat.id,'telegram'):null;
+      if(!chat||!address?.topic||!chat.title||!chats.served(chat.id))continue;
+      // What the topic is called now, as far as Nocheh knows: the name it gave, until someone else renames the topic.
+      const ours=row.topic_named!==null&&(chat.title===row.topic_named||chat.title===row.topic_seen);
+      const shown:string=ours?row.topic_named:chat.title,base:string=ours?row.topic_base:topicNameWithout(chat.title,settings);
+      const stage=statusesOf(settings,row.project_id).find(item=>item.id===row.status_id)?.name;
+      const wanted=row.tracking&&settings.topic_names&&stage?topicNameWith(base,stage):base;
+      if(wanted===shown) {
+        // Nothing to change. A task that stopped tracking, with the topic's own name back, is forgotten here.
+        if(!row.tracking)await this.control.query('UPDATE owner_tasks SET topic_base=NULL,topic_named=NULL,topic_seen=NULL,topic_problem=NULL,topic_tries=0,topic_asked_at=NULL WHERE id=$1',[row.id]);
+        else await this.control.query('UPDATE owner_tasks SET topic_problem=NULL WHERE id=$1 AND topic_problem IS NOT NULL',[row.id]);
+        continue;
+      }
+      handled++;
+      let result:Record<string,unknown>;
+      try{result=await this.delivery.call('telegram.topic_name',{id:digest(canonical(['topic-name-v1',row.id,wanted,Number(row.topic_tries)])),
+        chat_id:address.chat,topic:address.topic,name:wanted},30000);}
+      catch{continue;}
+      if(result.state==='done')await this.control.query(`UPDATE owner_tasks SET topic_base=$2,topic_named=$3,topic_seen=$4,topic_problem=NULL,topic_tries=0,topic_asked_at=now() WHERE id=$1`,
+        [row.id,row.tracking?base:null,row.tracking?wanted:null,row.tracking?chat.title:null]);
+      // Telegram said no, such as a bot that may not manage topics: the Topics tab says so, and Nocheh asks again later.
+      else if(result.state==='failed')await this.control.query(`UPDATE owner_tasks SET topic_problem=$2,topic_tries=topic_tries+1,topic_asked_at=now() WHERE id=$1`,
+        [row.id,result.error_code==='no_permission'?'no_permission':'refused']);
+    }
+    return handled;
+  }
   async remind():Promise<number> {
     const owner=this.delivery?.owner();
     if(!this.delivery||!owner)return 0;

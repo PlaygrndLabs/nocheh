@@ -75,6 +75,17 @@ def leave_check(chat_id):
     return check
 
 
+def topic_check(chat_id, thread_id, name):
+    """Bind a topic rename to the one topic and the one name Nocheh was asked to show: editForumTopic there, with that
+    name, and no other request."""
+    def check(method, parameters):
+        if (method != 'editForumTopic' or set(parameters) != {'chat_id', 'message_thread_id', 'name'}
+                or str(parameters.get('chat_id')) != str(chat_id) or str(parameters.get('message_thread_id')) != str(thread_id)
+                or parameters.get('name') != name):
+            raise Held('telegram_delivery_audience_changed')
+    return check
+
+
 def reaction_check(chat_id, message_id, authorized):
     """Bind a working reaction to the one message a turn answers.
 

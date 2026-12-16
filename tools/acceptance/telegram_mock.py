@@ -344,7 +344,7 @@ class TelegramMock:
         files=dict(self.state['files']);faults=list(self.state['faults']);chats=dict(self.state.get('chats',{}))
         # Faults a scenario queued that the bot never used, dropped by method so they cannot answer a later scenario's call.
         drop=body.get('drop_faults',[])
-        if not isinstance(drop,list) or not all(method in ('sendMessage','getFile','getUpdates','leaveChat','getChatMember','setMessageReaction') for method in drop):
+        if not isinstance(drop,list) or not all(method in ('sendMessage','getFile','getUpdates','leaveChat','getChatMember','setMessageReaction','editForumTopic') for method in drop):
             raise ValueError('invalid_fixture_control')
         faults=[fault for fault in faults if fault['method'] not in drop]
         people=dict(self.state.get('people',{}));users=dict(self.state.get('users',{}))
@@ -372,7 +372,7 @@ class TelegramMock:
             files[row['file_id']]=row
         for row in body.get('faults',[]):
             if (not isinstance(row,dict) or set(row)-{'method','code','description','parameters'}
-                    or row.get('method') not in ('sendMessage','getFile','getUpdates','leaveChat','getChatMember','setMessageReaction')
+                    or row.get('method') not in ('sendMessage','getFile','getUpdates','leaveChat','getChatMember','setMessageReaction','editForumTopic')
                     or type(row.get('code')) is not int or not 400<=row['code']<=599
                     or not isinstance(row.get('description'),str) or len(row['description'])>200):raise ValueError('invalid_fixture_fault')
             parameters=row.get('parameters',{})
@@ -570,6 +570,18 @@ class TelegramMock:
             group=known.get('chat') or {'id':chat,'type':'supergroup',**({'title':title} if title else {})}
             self.emit(bot_status(self.next_update_id(),group,BOT_USER,known.get('status') or 'member','left'))
             self.state.setdefault('left',[]).append({'chat_id':chat,'at':time.time()});result=True
+        elif method=='editForumTopic':
+            # https://core.telegram.org/bots/api#editforumtopic: a forum topic's name, 1 to 128 characters; the bot must be
+            # an administrator that may manage topics. The fixture keeps each topic's name, refuses the same name again as
+            # Telegram does, and takes a queued fault for a bot without the right.
+            try:chat=int(data.get('chat_id'));topic=int(data.get('message_thread_id'))
+            except (TypeError,ValueError):return self.error(400,'Bad Request: message thread not found')
+            name=data.get('name')
+            if chat>=0 or topic<=0:return self.error(400,'Bad Request: message thread not found')
+            if not isinstance(name,str) or not 0<len(name)<=128:return self.error(400,'Bad Request: TOPIC_NAME_INVALID')
+            names=self.state.setdefault('topic_names',{})
+            if names.get(f'{chat}:{topic}')==name:return self.error(400,'Bad Request: TOPIC_NOT_MODIFIED')
+            names[f'{chat}:{topic}']=name;result=True
         elif method in ('setChatMenuButton','getChatMenuButton'):
             # https://core.telegram.org/bots/api#setchatmenubutton: a private chat's own button, or with no chat_id the
             # default every private chat without its own shows. Each set is recorded in order, so the tester sees what

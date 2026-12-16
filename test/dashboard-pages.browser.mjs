@@ -1202,6 +1202,19 @@ test('a topic is tracked from the Topics tab: its row changes stage, opens its t
   assert.equal(await choices.getByRole('option', {name: /Meteor watch/}).count(), 0);
   await search.fill('');
   await search.press('Escape');
+  // A topic Telegram would not let Nocheh rename says what to change (ADR-0394).
+  const listed = /\/api\/nocheh\/tasks\?.*topics=1/;
+  await page.route(listed, async route => {
+    const real = await (await route.fetch()).json();
+    for (const task of real.tasks) task.topic_problem = 'no_permission';
+    await route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify(real)});
+  });
+  await page.reload();
+  await row.getByText('Make Nocheh an admin of the group that can manage topics', {exact: false}).waitFor();
+  await page.unroute(listed);
+  await page.reload();
+  await row.waitFor();
+  assert.equal(await row.getByText('manage topics', {exact: false}).count(), 0);
   // The row is an ordinary task: it opens with its history.
   await row.getByRole('button', {name: 'Edit Meteor watch'}).click();
   const drawer = page.getByRole('dialog');
@@ -1214,6 +1227,27 @@ test('a topic is tracked from the Topics tab: its row changes stage, opens its t
   await page.getByText('No topic is tracked').waitFor();
   await page.getByRole('tab', {name: /^Open/}).click();
   await page.getByRole('table', {name: 'Tasks'}).getByText('Meteor watch', {exact: true}).first().waitFor();
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
+test('the stage in Telegram topic names is a switch in Settings, on until it is turned off', async () => {
+  const {page, problems} = await open('settings?view=tasks');
+  const bar = page.getByRole('region', {name: 'Save changes'});
+  const names = page.getByRole('switch', {name: 'Show the stage in Telegram topic names'});
+  assert.equal(await names.isChecked(), true);
+  await names.click();
+  await page.getByText('Off: tracked topics keep their own names.').waitFor();
+  await bar.getByRole('button', {name: 'Save'}).click();
+  await bar.getByText('No unsaved changes').waitFor();
+  await page.reload();
+  await page.getByText('Off: tracked topics keep their own names.').waitFor();
+  assert.equal(await names.isChecked(), false);
+  // On again, so the rest of the fixture is as it was.
+  await names.click();
+  await bar.getByRole('button', {name: 'Save'}).click();
+  await bar.getByText('No unsaved changes').waitFor();
+  assert.equal(await names.isChecked(), true);
   assert.deepEqual(problems, []);
   await page.close();
 });

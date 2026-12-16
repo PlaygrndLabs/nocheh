@@ -110,8 +110,10 @@ Nocheh is in development mode and not yet released. Everything below is built an
   workspace's groups. A project can have its own stages ([ADR-0392](docs/adr/0392-a-project-can-have-its-own-stages.md)).
   A task can track its topic, and the dashboard's Tasks page lists the tracked topics with their stage, who they wait
   on and their priority ([ADR-0393](docs/adr/0393-a-task-tracks-its-topic.md)); the members' app reads and writes the
-  same tasks. The owner's mini app has a Board tab for them; the members' app has none yet. Automatic updates from messages, the quiet Telegram side, branch
-  notices and bot commands are not built yet.
+  same tasks. The owner's mini app has a Board tab for them; the members' app has none yet. A tracked topic's stage shows at the end of its Telegram topic name,
+  with no message ([ADR-0394](docs/adr/0394-a-tracked-topics-stage-shows-in-its-name.md)); not yet checked on a live
+  group. A pinned status message, a link that opens the board, automatic updates from messages, branch notices and bot
+  commands are not built yet.
 
 </current>
 
