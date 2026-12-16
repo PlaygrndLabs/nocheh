@@ -235,7 +235,8 @@ test('the member listener checks every call in order and answers only with fixed
   for(const [identity,limit,status,error] of [[identityRow({tasks:'read'}),true,403,'task_read_only'],[identityRow(),false,429,'member_app_busy']] as const) {
     const other=make(identity,{limit}),otherBase=await listen(other.server);
     try {
-      for(const [path,body] of [['/tasks','{"operation_id":"o","project":"p","title":"t"}'],['/tasks/'+'b'.repeat(64),'{}'],['/tasks/'+'b'.repeat(64)+'/comments','{"operation_id":"o","text":"hi"}']] as const) {
+      for(const [path,body] of [['/tasks','{"operation_id":"o","project":"p","title":"t"}'],['/tasks/'+'b'.repeat(64),'{}'],['/tasks/'+'b'.repeat(64)+'/comments','{"operation_id":"o","text":"hi"}'],
+        ['/tasks/'+'b'.repeat(64)+'/revert','{"operation_id":"o","expected_version":"v","activity":"1","mode":"undo"}']] as const) {
         const answer=await fetch(otherBase+'/v1/member-app'+path,{method:'POST',headers:{'x-telegram-init-data':init},body});
         assert.equal(answer.status,status,path);assert.deepEqual(await answer.json(),{error},path);
       }
@@ -245,7 +246,7 @@ test('the member listener checks every call in order and answers only with fixed
     } finally {other.server.close();}
   }
   assert.equal(calls.length,before);
-  assert.equal(MEMBER_APP_WRITES_PER_10_MIN,60);assert.ok(MEMBER_APP_ROUTES.length===11);
+  assert.equal(MEMBER_APP_WRITES_PER_10_MIN,60);assert.ok(MEMBER_APP_ROUTES.length===12);
 });
 
 test('"Remind me" needs write access, Reminders to themselves, and the member\'s open private chat; the owner can switch reminders',()=>{
