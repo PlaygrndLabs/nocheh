@@ -57,10 +57,12 @@ export class ArchiveRepository {
     const client=await this.pool.connect();
     try {
       await client.query('BEGIN');
+      // No conflict target: id and source_key are both unique, and a target names only one of them. Two
+      // saves of one message at once would then fail on the other one instead of reading as a duplicate.
       const added=await client.query(`INSERT INTO events(id,source_key,channel,scope,source_id,revision,origin,kind,
         occurred_at,payload,payload_hash,original_text,search_text,wire,bot_id,source_descriptor,received_at)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,coalesce($17::timestamptz,now()))
-        ON CONFLICT(source_key) DO NOTHING RETURNING id`,
+        ON CONFLICT DO NOTHING RETURNING id`,
       [id,value.key,channel??'telegram',value.scope,value.source_id,value.revision,value.origin,value.kind,
         value.occurred_at,Buffer.from(canonical(value.payload)),inputHash,
         value.text===null?null:Buffer.from(value.text),(value.text??'').replaceAll('\0',''),
