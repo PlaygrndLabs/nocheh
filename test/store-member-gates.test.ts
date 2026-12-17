@@ -268,6 +268,20 @@ test('members are checked before every effect in their groups, the owner first, 
     await refused('a stranger',BOB,null);
     await refused('a paused member',MEMBER_GP,fixtureMemberDirectory({[MEMBER_GP_ID]:{state:'paused'}}));
     await refused('a member switched off there',MEMBER_GP,switchedOff(MEMBER_GP_ID,GP1));
+    // ADR-0403: a reply to the group's pinned task list is about the list, not a word to Nocheh, so by itself it gets no
+    // fixed reply. A reply to another of Nocheh's messages, or one that also names Nocheh, still does.
+    await stores.control.query('INSERT INTO task_status_messages(group_id,wanted,message_id) VALUES($1,true,501) ON CONFLICT(group_id) DO UPDATE SET message_id=501',[GP1]);
+    const replyTo=(message:number)=>({reply_to_message:{message_id:message,date:1700000000,chat:{id:Number(GP1),type:'supergroup'},from:{id:Number(bot),is_bot:true,first_name:'Fixture bot'},text:'Fixture list'}});
+    use(switchedOff(MEMBER_GP_ID,GP1));
+    const told=refusals.length;
+    assert.equal((await dispatch(GP1,MEMBER_GP,'the second one is finished',replyTo(501))).turn,false);
+    assert.equal(refusals.length,told,'a reply to the pinned task list gets no fixed reply');
+    await dispatch(GP1,MEMBER_GP,'what about this one?',replyTo(502));
+    assert.equal(refusals.length,told+1,'a reply to another message of Nocheh\'s still gets it');
+    await dispatch(GP1,MEMBER_GP,'Nocheh, close the second one',replyTo(501));
+    assert.equal(refusals.length,told+2,'and so does one that names Nocheh');
+    use(fixtureMemberDirectory());
+    await stores.control.query('DELETE FROM task_status_messages WHERE group_id=$1',[GP1]);
     // Once the owner gives themselves a People name, the fixed reply names them by it (ADR-0318).
     const ownerIdentity=telegramActor(OWNER),person=digest('owner-person:'+key);
     await stores.control.query('DELETE FROM memory_entity_bindings WHERE source_object_id=$1',[ownerIdentity.id]);

@@ -205,27 +205,32 @@ this off in **Settings › Tasks**
 
 Nocheh reads each message, edit and reaction in a project's groups, and keeps that project's
 tasks current: the stage, the priority, who a task waits on and what blocks it. It sends no
-message. Only what you and your members write moves a task. Each change is in the task's history
+message. Only what you and your members write moves a task, and a member's message counts also
+when their talk with Nocheh in the group is off. Each change is in the task's history
 as made by Nocheh, and you can undo it there. A change it is not sure of waits for you on the
 Tasks page's **Updates** tab. Turn this off with **Update tasks from group messages** in
 **Settings › Tasks** ([ADR-0395](adr/0395-tasks-follow-what-the-groups-say.md)).
 
 ## Status message in a group
 
-On the Tasks page's **Topics** tab, pick a project and turn on **Status message in the group** for
-one of its groups. Nocheh sends one message there that lists the group's open tasks by stage, with
+Open the group in **Chats**, go to its **Memory and project** tab and turn on **Pin task list in
+this group**. The same switch is on the Tasks page's **Topics** tab, for every group of the project
+you pick there. Nocheh sends one message there that lists the group's open tasks by stage, with
 who each waits on (⏳), what blocks it (⛔) and a high priority. It pins the message and edits it in
 place as tasks change, without sound. This is off until you turn it on, and it is the only message
 Nocheh sends for it. Make the bot an admin of the group with the right to pin messages; without it
-the message stays unpinned and the tab says so. Turn the switch off and Nocheh removes the message
+the message stays unpinned and the switch says so; once the bot has the right, Nocheh pins the
+message by itself within 10 minutes. A group with no task of its own is shown its project's open
+tasks. Turn the switch off and Nocheh removes the message
 ([ADR-0396](adr/0396-a-group-keeps-one-pinned-status-message.md)).
 
 ### Open board button
 
-The status message can carry one button, **Open board**. Anyone in the group taps it and the
-project's board opens on their phone, so a task moves with a tap and nobody has to write. A member
-sees the project's board, or its tasks when the group has no tracked topic. You are passed on to
-your own page. Anyone else sees a closed page.
+The status message has one button, **Open board**. Anyone in the group taps it and the
+project's board opens on their phone, so a task moves with a tap and nobody has to write. The board
+shows the project's tracked topics by stage, or its open tasks by stage when it tracks no topic. A
+member sees the project's board. You are passed on to your own page. Anyone else sees a closed
+page.
 
 Telegram opens a page from a group only through the bot's main Mini App, so set that once:
 
@@ -234,13 +239,14 @@ Telegram opens a page from a group only through the bot's main Mini App, so set 
    BotFather's chat menus name the same setting **Bot Settings › Configure Mini App › Enable Mini
    App**.
 3. Give it the **Members' app** address from **Settings › Telegram › Mini app**, such as
-   `https://nocheh.example.com/m/`. Leave the bot's menu button as it is.
-4. On the Tasks page's **Topics** tab, turn on **"Open board" button under it** for each group
-   that should have it. The button appears within 10 minutes.
+   `https://nocheh.example.com/m/`. Leave the bot's menu button as it is. Your own address works
+   too: each of the two pages passes the other's people on.
 
-The button is off until you turn it on, one group at a time, and a group has it only together
-with its status message. Change its label in **Settings › Instructions**, under **Task tracker
-words in a group** ([ADR-0398](adr/0398-a-status-message-can-open-the-board.md)).
+The button has no switch of its own. It appears within 10 minutes under every pinned task list,
+and a group has it only together with that message. Change its label in **Settings ›
+Instructions**, under **Task tracker words in a group**
+([ADR-0398](adr/0398-a-status-message-can-open-the-board.md),
+[ADR-0402](adr/0402-one-switch-pins-a-groups-task-list.md)).
 
 ## Task commands in a group
 

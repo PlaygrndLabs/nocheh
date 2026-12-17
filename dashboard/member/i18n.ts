@@ -54,7 +54,8 @@ export const memberWords = {
   comments_count: '{count} comments',
   unnamed_group: 'Unnamed group',
 
-  board_empty: 'No topic is tracked in this project yet. A tracked topic shows here with the stage its work is at.',
+  board_empty:
+    'Nothing here yet. This project’s tracked topics show here by stage. When it tracks none, its open tasks do.',
   board_waits_on: 'waits on {people}',
   board_waits_on_nobody: 'waits on nobody',
   board_stage: 'Stage',

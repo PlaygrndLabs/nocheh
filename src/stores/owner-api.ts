@@ -71,7 +71,7 @@ export class OwnerStorageApi {
     if(path==='/v1/tasks/archive-finished'&&method==='POST')return s.tasks.archiveFinished(principal,input);
     // What auto update changed from group messages, and the changes it left for the owner (ADR-0395).
     if(path==='/v1/tasks/updates'&&method==='GET')return s.taskReads.list(principal,{show:q.get('show'),scope:q.get('scope')});
-    if(path==='/v1/tasks/status-messages'&&method==='GET')return s.taskStatus.list(principal,{scope:q.get('scope')});
+    if(path==='/v1/tasks/status-messages'&&method==='GET')return s.taskStatus.list(principal,{scope:q.get('scope'),group:q.get('group')});
     if(path==='/v1/tasks/status-messages'&&method==='POST')return s.taskStatus.set(principal,input);
     // A project's repository connection: on with a new secret, or off (ADR-0400).
     if(path==='/v1/tasks/code'&&method==='GET')return s.taskCode.status(principal,{scope:q.get('scope')});

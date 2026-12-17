@@ -100,6 +100,22 @@ class StatusMessageTests(unittest.IsolatedAsyncioTestCase):
             service.bot.answers['pinChatMessage'] = [BadRequest('Bad Request: not enough rights to manage pinned messages in the chat')]
             self.assertEqual(await service.show_status({'id': ID, 'chat_id': GROUP, 'text': TEXT}), {'state': 'done', 'message_id': 501, 'pinned': False})
 
+    async def test_a_message_it_could_not_pin_is_pinned_later_when_storage_asks(self):
+        # ADR-0403: once the bot has the right, the same message is pinned without sound; until then the answer says no.
+        with tempfile.TemporaryDirectory() as folder:
+            service = self.service(Path(folder))
+            service.bot.answers['editMessageText'] = [BadRequest('Bad Request: message is not modified')] * 2
+            service.bot.answers['pinChatMessage'] = [BadRequest('Bad Request: not enough rights to manage pinned messages in the chat')]
+            body = {'chat_id': GROUP, 'text': TEXT, 'message_id': 77, 'pin': True}
+            self.assertEqual(await service.show_status({**body, 'id': ID}), {'state': 'done', 'message_id': 77, 'pinned': False})
+            self.assertEqual(await service.show_status({**body, 'id': 'b' * 64}), {'state': 'done', 'message_id': 77, 'pinned': True})
+            self.assertEqual(self.methods(service), ['editMessageText', 'pinChatMessage'] * 2)
+            self.assertEqual(service.bot.calls[-1], ('pinChatMessage', {'chat_id': int(GROUP), 'message_id': 77, 'disable_notification': True}))
+            for bad in ({'id': ID, 'chat_id': GROUP, 'text': TEXT, 'pin': True}, {'id': ID, 'chat_id': GROUP, 'text': TEXT, 'message_id': 77, 'pin': 'yes'},
+                        {'id': ID, 'chat_id': GROUP, 'message_id': 77, 'remove': True, 'pin': True}):
+                with self.subTest(bad), self.assertRaisesRegex(ValueError, 'invalid_status_message'):
+                    await service.show_status(bad)
+
     async def test_its_message_is_edited_in_place_and_sent_again_only_when_it_is_gone(self):
         with tempfile.TemporaryDirectory() as folder:
             service = self.service(Path(folder))

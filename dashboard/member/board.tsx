@@ -2,6 +2,9 @@
  * The Board tab: the topics a project tracks (ADR-0393), one line each, under the stage its work is at. A line says
  * who the topic waits on and its priority; with write access its stage changes from the line. Tapping a line opens
  * the task behind it, with its history. One project at a time, the same one as the Tasks tab.
+ *
+ * A project that tracks no topic shows its open tasks the same way (ADR-0402), so a group without topics has a
+ * board too, and a group's "Open board" button always has something to open.
  */
 import * as React from 'react';
 import {ChevronDown, Flag} from 'lucide-react';
@@ -32,6 +35,8 @@ export function MemberBoard({me, onMe}: {me: MemberMe; onMe: () => void}) {
   const toast = useToast();
   const [project, setProject] = React.useState<string | null>(() => pickProject(me, readUi().project));
   const [page, setPage] = React.useState<MemberTaskPage | null>(null);
+  /** What the page lists: the project's tracked topics, or its open tasks when it tracks none. */
+  const [kind, setKind] = React.useState<'topics' | 'tasks'>('topics');
   const [board, setBoard] = React.useState<Board>(emptyBoard);
   const [failed, setFailed] = React.useState(false);
   const [more, setMore] = React.useState(false);
@@ -51,18 +56,27 @@ export function MemberBoard({me, onMe}: {me: MemberMe; onMe: () => void}) {
     if (!project) return;
     let live = true;
     setFailed(false);
-    memberApi.tasks({project, topics: true}).then(
-      value => {
-        if (!live) return;
-        setPage(value);
-        setBoard({statuses: value.statuses ?? [], columns: value.columns ?? []});
-      },
-      error => {
-        if (!live) return;
-        setPage(null);
-        if (problem(error)) setFailed(true);
-      },
-    );
+    memberApi
+      .tasks({project, topics: true})
+      // No tracked topic: the board is the project's open tasks by stage.
+      .then(async topics =>
+        topics.tasks.length
+          ? {value: topics, kind: 'topics' as const}
+          : {value: await memberApi.tasks({project, state: 'open'}), kind: 'tasks' as const},
+      )
+      .then(
+        ({value, kind}) => {
+          if (!live) return;
+          setPage(value);
+          setKind(kind);
+          setBoard({statuses: value.statuses ?? [], columns: value.columns ?? []});
+        },
+        error => {
+          if (!live) return;
+          setPage(null);
+          if (problem(error)) setFailed(true);
+        },
+      );
     return () => {
       live = false;
     };
@@ -73,7 +87,9 @@ export function MemberBoard({me, onMe}: {me: MemberMe; onMe: () => void}) {
     if (!project || !page?.next) return;
     setMore(true);
     try {
-      const next = await memberApi.tasks({project, topics: true, cursor: page.next});
+      const next = await memberApi.tasks(
+        kind === 'topics' ? {project, topics: true, cursor: page.next} : {project, state: 'open', cursor: page.next},
+      );
       setPage({...page, tasks: [...page.tasks, ...next.tasks], next: next.next});
     } catch {
       setFailed(true);

@@ -4,9 +4,9 @@
  * group at a time; without that, Nocheh sends nothing. The text holds no word of Nocheh's own: the project's name, the
  * owner's stage and priority names, the tasks' titles and people's names, with signs between them.
  *
- * The message may carry one button, "Open board" (ADR-0398): a link that opens the bot's main Mini App, the members'
- * page, on the group's project. The owner turns it on for one group at a time, and it shows only while the bot has
- * a main Mini App, which the owner sets once in BotFather.
+ * The message carries one button, "Open board" (ADR-0398): a link that opens the bot's main Mini App, the members'
+ * page, on the Board of the group's project. It comes with the message, with no switch of its own (ADR-0402), and
+ * shows only while the bot has a main Mini App, which the owner sets once in BotFather.
  */
 import type pg from 'pg';
 import {admin,type Reader} from '../access.js';
@@ -22,7 +22,7 @@ import type {TaskRepository} from './tasks.js';
 /**
  * One row per group the owner ever turned a status message on for. `wanted` is the owner's switch. `message_id` is the
  * message in Telegram, `shown` the digest of the text it holds, with its button when it has one, `pinned` whether
- * Telegram pinned it. `button` is the owner's switch for the "Open board" button under it (ADR-0398). `problem` is why
+ * Telegram pinned it. `problem` is why
  * the last try changed nothing: Telegram refused it (no_permission, refused), or a new message's answer never came
  * (unconfirmed), which is never sent again until the owner turns the switch off and on. `seq` names each request
  * once: it grows with every answer Telegram gave and every turn of the switch. `failed` counts refusals in a row.
@@ -40,7 +40,6 @@ CREATE TABLE IF NOT EXISTS task_status_messages(
   asked_at timestamptz,
   updated_at timestamptz NOT NULL DEFAULT now()
 );
-ALTER TABLE task_status_messages ADD COLUMN IF NOT EXISTS button boolean NOT NULL DEFAULT false;
 `;
 
 /** How many tasks a status message lists before it only counts the rest. */
@@ -49,11 +48,13 @@ export const STATUS_TASKS=30;
 const STATUS_LENGTH=4000;
 
 export type StatusState='off'|'waiting'|'shown'|'not_pinned'|'no_permission'|'refused'|'unconfirmed';
-export type StatusGroup={id:string;name:string|null;on:boolean;state:StatusState;button:boolean};
+export type StatusGroup={id:string;name:string|null;on:boolean;state:StatusState};
 /** `app`: whether the bot has a main Mini App for the button to open; null while Telegram has not said. */
 export type StatusList={groups:StatusGroup[];app:boolean|null};
 /** Telegram shows a button's label on one line; a longer one is cut. */
 const BUTTON_LENGTH=40;
+/** How often Nocheh asks Telegram again to pin a message it could not pin, until the bot has the right. */
+const REPIN_MINUTES=10;
 type StatusView={stages:readonly {id:string;name:string}[];priorities:readonly {level:number;name:string}[];tasks:readonly any[];more:boolean};
 
 const cut=(text:unknown,max:number):string=>{
@@ -106,11 +107,19 @@ export class TaskStatusRepository {
 
   /**
    * The Telegram groups of one project that Nocheh is on in, each with the owner's switch and what became of its
-   * status message and its switch for the button, and whether the bot has a main Mini App for that button to open
-   * (GET /v1/tasks/status-messages?scope=<project>).
+   * status message, and whether the bot has a main Mini App for the message's button to open
+   * (GET /v1/tasks/status-messages?scope=<project>, or ?group=<group> for that one group alone).
    */
-  async list(principal:Reader,input:{scope?:string|null}={}):Promise<StatusList> {
+  async list(principal:Reader,input:{scope?:string|null;group?:string|null}={}):Promise<StatusList> {
     admin(principal);
+    // One group, for its own page: its project is looked up here, so the page asks one question (ADR-0402).
+    if(input.group!=null) {
+      const group=input.group;
+      if(typeof group!=='string'||!group||group.length>200)throw new HttpError(400,'invalid_status_message');
+      const project=(await this.control.query(`SELECT project_id FROM project_assignments WHERE space_id=$1 AND mode='assigned'`,[group])).rows[0]?.project_id;
+      const all=project?await this.answer(project):{groups:[],app:null};
+      return {...all,groups:all.groups.filter(row=>row.id===group)};
+    }
     const project=input.scope??'';
     if(!/^[a-f0-9]{64}$/.test(project))throw new HttpError(400,'invalid_task_scope');
     return this.answer(project);
@@ -123,35 +132,33 @@ export class TaskStatusRepository {
 
   private async groups(project:string):Promise<StatusGroup[]> {
     const chats=await currentChats();
-    const rows=(await this.control.query(`SELECT a.space_id,m.wanted,m.message_id,m.pinned,m.problem,m.button FROM project_assignments a
+    const rows=(await this.control.query(`SELECT a.space_id,m.wanted,m.message_id,m.pinned,m.problem FROM project_assignments a
       JOIN projects p ON p.id=a.project_id AND p.state='active' LEFT JOIN task_status_messages m ON m.group_id=a.space_id
       WHERE a.project_id=$1 AND a.mode='assigned' ORDER BY a.space_id`,[project])).rows;
     return rows.flatMap(row=>{
       const chat=chats.get(row.space_id);
       if(!chat||chat.kind!=='group'||!chats.served(chat.id)||!chats.appIds(chat.id,'telegram'))return [];
-      return [{id:chat.id,name:chat.title??null,on:row.wanted===true,state:stateOf(row),button:row.button===true}];
+      return [{id:chat.id,name:chat.title??null,on:row.wanted===true,state:stateOf(row)}];
     }).sort((a,b)=>(a.name??'').localeCompare(b.name??'')||a.id.localeCompare(b.id));
   }
 
   /**
-   * The owner turns one group's status message on or off, and with `button` its "Open board" button (POST
-   * /v1/tasks/status-messages {group, on, button?}). Only a Telegram group of an active project that Nocheh is on in.
-   * Turning either turns a new page: an earlier refusal is forgotten and the next pass asks Telegram again. Off removes
-   * the message on the next pass; the button's switch is kept for when the message is turned on again.
+   * The owner turns one group's status message on or off (POST /v1/tasks/status-messages {group, on}). Only a
+   * Telegram group of an active project that Nocheh is on in. A turn starts a new page: an earlier refusal is
+   * forgotten and the next pass asks Telegram again. Off removes the message on the next pass.
    */
   async set(principal:Reader,body:unknown):Promise<StatusList> {
     admin(principal);
     const input=object(body);
-    if(Object.keys(input).some(field=>!['group','on','button','operation_id'].includes(field))||typeof input.group!=='string'||typeof input.on!=='boolean'
-      ||input.button!==undefined&&typeof input.button!=='boolean')throw new HttpError(400,'invalid_status_message');
+    if(Object.keys(input).some(field=>!['group','on','operation_id'].includes(field))||typeof input.group!=='string'||typeof input.on!=='boolean')
+      throw new HttpError(400,'invalid_status_message');
     const found=(await this.control.query(`SELECT a.project_id FROM project_assignments a JOIN projects p ON p.id=a.project_id AND p.state='active'
       WHERE a.space_id=$1 AND a.mode='assigned'`,[input.group])).rows[0];
     const chats=await currentChats(),chat=chats.get(input.group);
     if(!found||!chat||chat.kind!=='group'||!chats.served(chat.id)||!chats.appIds(chat.id,'telegram'))throw new HttpError(404,'status_group_not_found');
-    await this.control.query(`INSERT INTO task_status_messages(group_id,wanted,button) VALUES($1,$2,coalesce($3::boolean,false)) ON CONFLICT(group_id) DO UPDATE
-      SET wanted=$2,button=coalesce($3::boolean,task_status_messages.button),problem=NULL,failed=0,asked_at=NULL,seq=task_status_messages.seq+1,updated_at=now()
-      WHERE task_status_messages.wanted IS DISTINCT FROM $2 OR $3::boolean IS DISTINCT FROM task_status_messages.button AND $3::boolean IS NOT NULL
-        OR task_status_messages.problem IS NOT NULL`,[chat.id,input.on,input.button??null]);
+    await this.control.query(`INSERT INTO task_status_messages(group_id,wanted) VALUES($1,$2) ON CONFLICT(group_id) DO UPDATE
+      SET wanted=$2,problem=NULL,failed=0,asked_at=NULL,seq=task_status_messages.seq+1,updated_at=now()
+      WHERE task_status_messages.wanted IS DISTINCT FROM $2 OR task_status_messages.problem IS NOT NULL`,[chat.id,input.on]);
     return this.answer(found.project_id);
   }
 
@@ -161,57 +168,56 @@ export class TaskStatusRepository {
    * is not on in now is left as it is until it is. A refusal is asked again later: after ten minutes, then twice as
    * long each time, up to six hours. Returns how many requests were made.
    *
-   * A group whose button is on gets it while the bot has a main Mini App: the link opens the Board when the group has
-   * a tracked topic, and the project's tasks otherwise. The message is edited when the button appears, changes or
-   * goes. While Telegram has not said which bot this is, such a group waits: its button is never taken away on a guess.
+   * The message has its button while the bot has a main Mini App: the link opens the Board of the group's project.
+   * The message is edited when the button appears, changes or goes. While Telegram has not said which bot this is, a
+   * group waits: its button is never taken away on a guess.
    */
   async show():Promise<number> {
     if(!this.call)return 0;
-    const rows=(await this.control.query(`SELECT m.group_id,m.wanted,m.message_id,m.shown,m.seq,m.button,a.project_id,p.name AS project FROM task_status_messages m
+    const rows=(await this.control.query(`SELECT m.group_id,m.wanted,m.message_id,m.shown,m.seq,a.project_id,p.name AS project,
+        NOT m.pinned AND m.asked_at<now()-interval '${REPIN_MINUTES} minutes' AS repin FROM task_status_messages m
       LEFT JOIN project_assignments a ON a.space_id=m.group_id AND a.mode='assigned' LEFT JOIN projects p ON p.id=a.project_id AND p.state='active'
       WHERE m.problem IS NULL OR m.problem<>'unconfirmed' AND m.asked_at<now()-least(interval '10 minutes'*power(2,greatest(m.failed,1)-1),interval '6 hours')
       ORDER BY m.group_id LIMIT 200`)).rows;
     if(!rows.length)return 0;
     const chats=await currentChats();
-    // Read at most once a pass, and only when a group's button is on.
+    // Read at most once a pass.
     let bot:Awaited<ReturnType<typeof this.identity>>|undefined,label:string|undefined;
     let asked=0;
     for(const row of rows) {
       const chat=chats.get(row.group_id),address=chat?.kind==='group'&&chats.served(chat.id)?chats.appIds(chat.id,'telegram'):null;
       const wanted=row.wanted===true&&typeof row.project==='string',message=row.message_id===null?null:Number(row.message_id);
-      // Once nothing is left in Telegram the row goes, unless it keeps the button's switch for a group still in its project.
-      const kept=row.button===true&&typeof row.project==='string';
+      // Once nothing is left in Telegram the row goes.
       if(!wanted&&message===null) {
-        if(!kept)await this.control.query('DELETE FROM task_status_messages WHERE group_id=$1 AND seq=$2',[row.group_id,row.seq]);
+        await this.control.query('DELETE FROM task_status_messages WHERE group_id=$1 AND seq=$2',[row.group_id,row.seq]);
         continue;
       }
       if(!address)continue;
       const id=digest(canonical(['status-message-v1',row.group_id,Number(row.seq)]));
-      let text:string|null=null,shown:string|null=null,button:{text:string;url:string}|null=null;
+      let text:string|null=null,shown:string|null=null,button:{text:string;url:string}|null=null,repin=false;
       if(wanted) {
         const view=await this.tasks.seenIn(row.project_id,row.group_id);
         text=statusText(row.project,view);
-        if(row.button===true) {
-          if(bot===undefined)bot=await this.identity();
-          if(!bot?.username)continue;
-          if(bot.main_app) {
-            label??=[...labeledLines(taskGroupTexts,(await ownerPrompts(this.control))['tasks.group_texts']).board!.trim()].slice(0,BUTTON_LENGTH).join('').trim();
-            button={text:label,url:boardLink(bot.username,{tab:view.tasks.some(task=>task.tracks_topic===true)?'board':'tasks',project:row.project_id})};
-          }
+        if(bot===undefined)bot=await this.identity();
+        if(!bot?.username)continue;
+        if(bot.main_app) {
+          label??=[...labeledLines(taskGroupTexts,(await ownerPrompts(this.control))['tasks.group_texts']).board!.trim()].slice(0,BUTTON_LENGTH).join('').trim();
+          button={text:label,url:boardLink(bot.username,{tab:'board',project:row.project_id})};
         }
         shown=button?digest(canonical([text,button])):digest(text);
-        if(message!==null&&shown===row.shown)continue;
+        // A message Telegram would not let Nocheh pin is pinned later, by itself, once the bot has the right (ADR-0403).
+        repin=message!==null&&row.repin===true;
+        if(message!==null&&shown===row.shown&&!repin)continue;
       }
       asked++;
       let result:Record<string,unknown>;
-      try{result=await this.call('telegram.pinned_status',{id,chat_id:address.chat,...(message!==null?{message_id:message}:{}),...(text!==null?{text}:{remove:true}),...(button?{button}:{})},30000);}
+      try{result=await this.call('telegram.pinned_status',{id,chat_id:address.chat,...(message!==null?{message_id:message}:{}),...(text!==null?{text}:{remove:true}),...(button?{button}:{}),...(repin?{pin:true}:{})},30000);}
       catch{continue;}
       // Each answer is written only over the row it was asked for: a turn of the switch meanwhile starts over.
       const mine=[row.group_id,row.seq];
       // A message nobody wants is forgotten once Telegram answered, whatever it said: it is gone, or cannot be reached.
       if(!wanted) {
-        if(result.state==='done'||result.state==='failed')await this.control.query(kept?`UPDATE task_status_messages SET message_id=NULL,shown=NULL,pinned=false,
-          problem=NULL,failed=0,seq=seq+1,asked_at=NULL,updated_at=now() WHERE group_id=$1 AND seq=$2`:'DELETE FROM task_status_messages WHERE group_id=$1 AND seq=$2',mine);
+        if(result.state==='done'||result.state==='failed')await this.control.query('DELETE FROM task_status_messages WHERE group_id=$1 AND seq=$2',mine);
       }
       else if(result.state==='done'&&Number.isSafeInteger(result.message_id))await this.control.query(`UPDATE task_status_messages SET message_id=$3,shown=$4,
         pinned=CASE WHEN $5::boolean IS NULL THEN pinned ELSE $5::boolean END,problem=NULL,failed=0,seq=seq+1,asked_at=now(),updated_at=now() WHERE group_id=$1 AND seq=$2`,

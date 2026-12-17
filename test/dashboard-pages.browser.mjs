@@ -1351,70 +1351,66 @@ test('the stage in Telegram topic names is a switch in Settings, on until it is 
   await page.close();
 });
 
-test('a group’s status message is a switch on a project’s Topics tab, off until it is turned on', async () => {
+test('a group’s pinned task list is one switch, on a project’s Topics tab and on the group’s own page, off until it is turned on', async () => {
   const {page, problems} = await open('tasks?view=topics&list=' + '8'.repeat(64));
   const row = page
-    .getByRole('list', {name: 'Status messages'})
+    .getByRole('list', {name: 'Pinned task lists'})
     .getByRole('listitem')
     .filter({hasText: 'Aurora planning'});
-  const turn = row.getByRole('switch', {name: 'Status message in Aurora planning'});
-  await row.getByText('Off: Nocheh sends no status message here.').waitFor();
+  const turn = row.getByRole('switch', {name: 'Pin task list in Aurora planning'});
+  await row.getByText('Off: Nocheh sends no message here.').waitFor();
   assert.equal(await turn.isChecked(), false);
+  // ADR-0402: one switch. The "Open board" button comes with the message and has no switch of its own.
+  assert.equal(await row.getByRole('switch').count(), 1);
   // On: Nocheh pins one message in that group, and the row says what became of it.
   await turn.click();
-  await page.getByText('Nocheh will pin a status message in Aurora planning.').waitFor();
-  await row.getByText('On. The message is pinned in the group.').waitFor();
+  await page.getByText('Nocheh will pin the task list in Aurora planning.').waitFor();
+  await row.getByText('On. The task list is pinned in the group.').waitFor();
   assert.equal(await turn.isChecked(), true);
   // A message Telegram would not let Nocheh pin says what to change (ADR-0396).
   const listed = /\/api\/nocheh\/tasks\/status-messages\?/;
-  await page.route(listed, async route => {
-    const real = await (await route.fetch()).json();
-    for (const group of real.groups) group.state = 'not_pinned';
-    await route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify(real)});
-  });
+  const answerWith = change =>
+    page.route(listed, async route => {
+      const real = await (await route.fetch()).json();
+      await route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify(change(real))});
+    });
+  await answerWith(real => ({...real, groups: real.groups.map(group => ({...group, state: 'not_pinned'}))}));
   await page.reload();
-  await row.getByText('Make Nocheh an admin that can pin messages', {exact: false}).waitFor();
+  await row.getByText('Make Nocheh an admin of the group that can pin messages', {exact: false}).waitFor();
   await page.unroute(listed);
+  // The button under the message waits for the bot's main Mini App, and the row says where to set it.
+  await answerWith(real => ({...real, app: false}));
   await page.reload();
-  await row.getByText('On. The message is pinned in the group.').waitFor();
-  // ADR-0398: the "Open board" button has its own switch under the message's, and says what it still waits for.
-  const button = row.getByRole('switch', {name: 'Open board button in Aurora planning'});
-  assert.deepEqual([await button.isChecked(), await button.isDisabled()], [false, false]);
-  await row.getByText('Off. On, anyone in the group opens the project’s board', {exact: false}).waitFor();
-  await button.click();
-  await page.getByText('Saved. The button shows in Aurora planning once the bot has a main Mini App.').waitFor();
-  await row.getByText('Not shown yet: the bot has no main Mini App.', {exact: false}).waitFor();
-  assert.equal(await button.isChecked(), true);
+  await row
+    .getByText('Its “Open board” button is not shown yet: the bot has no main Mini App.', {exact: false})
+    .waitFor();
   assert.equal(
     await row.getByRole('link', {name: 'Settings › Telegram › Mini app'}).getAttribute('href'),
     '#settings?view=telegram&tab=miniapp',
   );
-  // Once the bot has a main Mini App, the row says who the button serves.
-  await page.route(listed, async route => {
-    const real = await (await route.fetch()).json();
-    await route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify({...real, app: true})});
-  });
-  await page.reload();
-  await row.getByText('On. Members open the project’s board from it; anyone else sees a closed page.').waitFor();
   await page.unroute(listed);
-  // Off again: the message is removed, and its button's switch waits for it, keeping the owner's choice.
-  await turn.click();
-  await page.getByText('Nocheh removes its status message from Aurora planning.').waitFor();
-  await row.getByText('Off: Nocheh sends no status message here.').waitFor();
-  await row.getByText('Turn the status message on first: the button sits under it.').waitFor();
-  assert.deepEqual([await button.isChecked(), await button.isDisabled()], [true, true]);
-  // The fixture is as it was: the message on, the button off, the message off.
-  await turn.click();
-  await row.getByText('On. The message is pinned in the group.').waitFor();
-  await button.click();
-  await page.getByText('The status message in Aurora planning loses its button.').waitFor();
-  assert.equal(await button.isChecked(), false);
-  await turn.click();
-  await row.getByText('Off: Nocheh sends no status message here.').waitFor();
+  // Once the bot has one, the row says who the button serves.
+  await answerWith(real => ({...real, app: true}));
+  await page.reload();
+  await row.getByText('Its “Open board” button opens the project’s board for members', {exact: false}).waitFor();
+  await page.unroute(listed);
+  // The same switch is on the group's own page in Chats, under its project.
+  await page.goto(origin + '/#chats?chat=-10042&tab=memory');
+  const card = page.getByRole('region', {name: 'Pin task list in this group'});
+  const own = card.getByRole('switch', {name: 'Pin task list in Aurora planning'});
+  await card.getByText('On. The task list is pinned in the group.').waitFor();
+  assert.equal(await own.isChecked(), true);
+  // Off again there: the message is removed, and the Topics tab says the same. The fixture is as it was.
+  await own.click();
+  await page.getByText('Nocheh removes its task list from Aurora planning.').waitFor();
+  await card.getByText('Off: Nocheh sends no message here.').waitFor();
+  await page.goto(origin + '/#tasks?view=topics&list=' + '8'.repeat(64));
+  await row.getByText('Off: Nocheh sends no message here.').waitFor();
+  assert.equal(await turn.isChecked(), false);
   // The switches belong to one project's groups: every list together shows none.
   await page.goto(origin + '/#tasks?view=topics');
   await page.locator('#topic-list').waitFor();
-  assert.equal(await page.getByRole('list', {name: 'Status messages'}).count(), 0);
+  assert.equal(await page.getByRole('list', {name: 'Pinned task lists'}).count(), 0);
   assert.deepEqual(problems, []);
   await page.close();
 });
@@ -5137,20 +5133,25 @@ test('the members’ app follows only http(s) links and shows the rest as text',
   await page.close();
 });
 
-test('a group’s “Open board” button opens the members’ app on that project’s board or tasks, once', async () => {
+test('a group’s “Open board” button opens the members’ app on that project’s Board, once', async () => {
   await resetMembers();
   const garden = memberProjectId('garden');
   // The Board of the project the button names, not the first project the app would open on.
   const {page, problems} = await openMember(201, {start: boardStart('b', garden)});
   assert.equal(await memberTab(page, 'Board').getAttribute('aria-current'), 'page');
-  await page.getByRole('region', {name: 'Garden redesign'}).waitFor();
+  // This project tracks no topic, so its Board shows its open tasks by stage.
+  await page
+    .getByRole('region', {name: 'Garden redesign'})
+    .getByRole('listitem')
+    .filter({hasText: 'Measure the beds'})
+    .waitFor();
   assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('nocheh.member-ui')).project), garden);
   assert.equal(new URL(page.url()).hash, '', 'the address is left bare');
   // Only that launch asks for the board: the page loaded again opens on Tasks, on the project it remembers.
   await page.reload();
   await memberProject(page, 'Garden redesign').waitFor();
   assert.equal(await memberTab(page, 'Tasks').getAttribute('aria-current'), 'page');
-  // A group with no tracked topic asks for the project's tasks.
+  // A button pinned before the Board showed plain tasks asks for the project's tasks, and still gets them.
   await openMember(201, {page, start: boardStart('t', memberProjectId('studio'))});
   await memberProject(page, 'Studio launch').waitFor();
   assert.equal(await memberTab(page, 'Tasks').getAttribute('aria-current'), 'page');
@@ -5186,6 +5187,40 @@ test('the owner who presses a group’s “Open board” button is passed on to 
     [null, null],
   );
   assert.deepEqual(problems, []);
+  await page.close();
+});
+
+test('a member who lands on the owner’s page is passed on to the members’ app, once, on the project the button named', async () => {
+  await resetMembers();
+  const garden = memberProjectId('garden');
+  // The bot's main Mini App may be the owner's address: a group's "Open board" button then opens this page for everyone.
+  const address =
+    '/mini/#tgWebAppData=' + encodeURIComponent(memberLaunch(201, {start: boardStart('b', garden)})) + lightTelegram;
+  const {page, problems} = await openPhone(address);
+  await page.waitForURL(url => url.pathname === '/mini/m/');
+  assert.equal(await memberTab(page, 'Board').getAttribute('aria-current'), 'page');
+  await page
+    .getByRole('region', {name: 'Garden redesign'})
+    .getByRole('listitem')
+    .filter({hasText: 'Measure the beds'})
+    .waitFor();
+  // The owner's page kept nothing of the member's launch, and no sign-in.
+  assert.deepEqual(
+    await page.evaluate(() => [
+      sessionStorage.getItem('nocheh.telegram-launch'),
+      localStorage.getItem('nocheh.mini-session'),
+    ]),
+    [null, null],
+  );
+  // The same launch is handed on once: opened on the owner's page again, the page says whose it is.
+  await page.goto('about:blank');
+  await page.goto(origin + address);
+  await page.getByText('This page is for the owner').waitFor();
+  assert.equal(await page.locator('#mini-password').count(), 0);
+  assert.deepEqual(
+    problems.filter(problem => !/403/.test(problem)),
+    [],
+  );
   await page.close();
 });
 
@@ -6013,7 +6048,7 @@ test('the mini app opens on Tasks: one list picker, short rows, a tick to finish
   await task.getByRole('button', {name: 'All fields'}).click();
   await page.getByRole('dialog', {name: 'Task', exact: true}).getByLabel('Repeat').waitFor();
   await page.keyboard.press('Escape');
-  await task.getByRole('button', {name: 'Close'}).click();
+  await task.getByRole('button', {name: 'Back'}).click();
   await page.getByRole('region', {name: 'In progress'}).getByRole('listitem').filter({hasText: title}).waitFor();
 
   // The tick finishes it; Done lists it and the tick there reopens it.
@@ -6033,7 +6068,13 @@ test('the mini app’s Board lists tracked topics by project and by stage, moves
   const {page, problems, nav} = await openMini();
   await nav.getByRole('link', {name: 'Board'}).click();
   await nav.locator('a[aria-current="page"]', {hasText: 'Board'}).waitFor();
-  await page.getByText('No topic is tracked').waitFor();
+  // Every project together: a project that tracks no topic shows its open tasks, so the Board is never empty (ADR-0402).
+  await page.getByText('A project that tracks no topic shows its open tasks.').waitFor();
+  await page
+    .getByRole('region', {name: 'Studio launch'})
+    .getByRole('listitem')
+    .filter({hasText: 'Label the seed trays'})
+    .waitFor();
   // Tracking is one pick: the project, then a group or one of its topics.
   await page.getByRole('button', {name: 'Track a topic'}).click();
   const track = page.getByRole('dialog', {name: 'Track a topic'});
@@ -6074,12 +6115,23 @@ test('the mini app’s Board lists tracked topics by project and by stage, moves
   await line.getByRole('button', {name: /^Meteor watch/}).click();
   const task = page.getByRole('dialog', {name: 'Meteor watch', exact: true});
   await task.getByText('Status: To do → In progress').waitFor();
-  await task.getByRole('button', {name: 'Close'}).click();
+  await task.getByRole('button', {name: 'Back'}).click();
   // Stopping takes the line away and keeps the task in its list.
   await line.getByRole('button', {name: /^Stage of Meteor watch/}).click();
   await stage.getByRole('button', {name: 'Stop tracking'}).click();
   await page.getByText('Meteor watch is no longer tracked. Its task stays in its list.').waitFor();
-  await page.getByText('No topic is tracked').waitFor();
+  // The project tracks no topic now, so its Board shows its open tasks by stage, with no tracking to stop.
+  await page.getByText('No topic is tracked in this project, so its open tasks are shown, by stage.').waitFor();
+  // (An earlier test may have left a task of the same name there, so the first line stands for it.)
+  const plain = page.getByRole('region', {name: 'In progress'}).getByRole('listitem').filter({hasText: 'Meteor watch'});
+  await plain.first().waitFor();
+  await plain
+    .first()
+    .getByRole('button', {name: /^Stage of Meteor watch/})
+    .click();
+  await stage.getByRole('radio', {name: 'In progress', checked: true}).waitFor();
+  assert.equal(await stage.getByRole('button', {name: 'Stop tracking'}).count(), 0);
+  await page.keyboard.press('Escape');
   assert.deepEqual(problems, []);
   await page.close();
 });

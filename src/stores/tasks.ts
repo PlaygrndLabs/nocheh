@@ -2007,7 +2007,10 @@ export class TaskRepository {
    * `more` says the list is longer than the 200 read.
    */
   async seenIn(project:string,group:string):Promise<{stages:TaskStatus[];priorities:TaskSettings['priorities'];tasks:any[];more:boolean}> {
-    const page=await this.page({scope:project,group,state:'open',parent:'top',sort:'priority',limit:'200'},project);
+    let page=await this.page({scope:project,group,state:'open',parent:'top',sort:'priority',limit:'200'},project);
+    // A group with no task of its own is shown its project's open tasks (ADR-0403): the list is the project's, and every
+    // group of it may read all of it (ADR-0276), so an empty answer would say "all done" while work is open.
+    if(!page.tasks.length)page=await this.page({scope:project,state:'open',parent:'top',sort:'priority',limit:'200'},project);
     return {stages:page.settings.statuses,priorities:page.settings.priorities,tasks:page.tasks,more:page.next!==null};
   }
   /**

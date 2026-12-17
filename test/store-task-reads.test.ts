@@ -13,7 +13,7 @@ import {honchoEngine} from '../src/memory/honcho.js';
 import {connectStores,initializeStoreDatabases} from '../src/stores/connections.js';
 import {READ_TRIES,readAnswer} from '../src/stores/task-reads.js';
 import {fixtureServices} from './fixture-agent.js';
-import {ALI,GP1,GP1_TOPIC,GP1_TOPIC_KEY,GP4,GP_GROUP_IDS,MEMBER_GP,MEMBER_GP_ACCOUNT,NG_GROUP_IDS,OWNER,P1,fixtureChats,fixtureDirectory,memberAppMembers,
+import {ALI,GP1,GP1_TOPIC,GP1_TOPIC_KEY,GP4,GP_GROUP_IDS,MEMBER_GP,MEMBER_GP_ACCOUNT,MEMBER_GP_ID,NG_GROUP_IDS,OWNER,P1,fixtureChats,fixtureDirectory,memberAppMembers,
   seedAssignee,seedChats,seedGroups,seedMembers} from './fixture-groups.js';
 
 const served=[...GP_GROUP_IDS,...NG_GROUP_IDS],owner:Reader={admin:true,scope:null};
@@ -191,6 +191,22 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     assert.equal(await s.taskReads.run(),3);
     assert.deepEqual([(await row(stranger.id)).reason,(await row(elsewhere.id)).reason,(await row(privately.id)).reason],['sender_not_allowed','no_project','not_a_group']);
     assert.equal(asked.length,before,'none of them is sent to the model');
+    // ADR-0403: a member's message counts whether or not they may talk to Nocheh in the group, since a read answers
+    // nobody. A paused member's does not.
+    const earlier=answer;answer={changes:[]};
+    const talkOff=installMembersForTest(memberAppMembers({[MEMBER_GP_ID]:{group_talk:false}}));
+    try {
+      const silent=await say(MEMBER_GP,'The refund page is on my list now',8,{name:'Mira'});
+      assert.equal(await s.taskReads.run(),1);
+      assert.deepEqual([(await row(silent.id)).state,asked.length],['done',before+1],'read, with group talk off');
+    } finally{talkOff();}
+    const pausedNow=installMembersForTest(memberAppMembers({[MEMBER_GP_ID]:{state:'paused'}}));
+    try {
+      const away=await say(MEMBER_GP,'Login page is done, close it',8,{name:'Mira'});
+      assert.equal(await s.taskReads.run(),1);
+      assert.deepEqual([(await row(away.id)).reason,asked.length],['sender_not_allowed',before+1]);
+    } finally{pausedNow();}
+    answer=earlier;
 
     // The model does not answer: asked again later, a little later each time, then given up on. An odd answer counts the same.
     answer=Error('runtime_unavailable');

@@ -92,7 +92,8 @@ const shownRow=(row:any):ReadRow=>({event:row.event_id,at:new Date(row.updated_a
 type Deps={control:pg.Pool;archive:ArchiveRepository;access:SourceAccessRepository;guards:GuardRepository;contexts:LearningContextRepository;
   prepared:PreparedContextRepository;preparation:PreparationRepository;projects:ProjectRepository;tasks:TaskRepository;call:RuntimeCall;
   detect:(text:string,background?:boolean)=>Promise<unknown>;serviceToken:string;
-  /** Who wrote a message of a group, as a task turn names them; 403 member_access_changed for anyone who may not use Nocheh there. */
+  /** Who wrote a message of a group, as a task turn names them: the owner or an active member, whether or not the member may
+   *  talk to Nocheh there (ADR-0403); 403 member_access_changed for anyone else. */
   sender:(event:string,chat:string)=>Promise<Sender>};
 
 export class TaskReadRepository {

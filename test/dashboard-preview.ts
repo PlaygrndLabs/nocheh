@@ -871,6 +871,10 @@ const server=createServer((req,res)=>{void(async()=>{
  if(req.method==='GET'&&path==='/assets/mini.js'){res.setHeader('content-type','text/javascript');res.end(await readFile('dashboard/dist/mini.js'));return;}
  const miniRoute=path.match(/^\/api\/mini\/(session|sign-in|sign-out)$/)?.[1];
  if(miniRoute){const token=String(req.headers['x-nocheh-mini-session']??'');
+  // The preview checks no signature; a launch that names a user other than the synthetic owner (42) is refused as the
+  // real page refuses it, so the hand-over to the members' page can be tried.
+  let launcher='';try{launcher=String(JSON.parse(new URLSearchParams(String(req.headers['x-telegram-init-data']??'')).get('user')??'null')?.id??'');}catch{}
+  if(launcher&&launcher!=='42')return json(res,403,{error:'owner_required'});
   if(miniRoute==='session')return json(res,200,{state:await ownerLock.check(token,'phone')});
   if(miniRoute==='sign-out'){await ownerLock.signOut(token);return json(res,200,{ok:true});}
   try{return json(res,200,await ownerLock.signIn((await readJson(req) as any).password,'phone:42'));}
@@ -1081,7 +1085,7 @@ const server=createServer((req,res)=>{void(async()=>{
   if(route==='/tasks')return json(res,200,await tasks.list(taskOwner,taskQuery(url.searchParams)));
   if(route==='/tasks/settings')return json(res,200,await tasks.settings(taskOwner));
   if(route==='/tasks/updates')return json(res,200,await taskReads.list(taskOwner,{show:url.searchParams.get('show'),scope:url.searchParams.get('scope')}));
-  if(route==='/tasks/status-messages')return json(res,200,await taskStatus.list(taskOwner,{scope:url.searchParams.get('scope')}));
+  if(route==='/tasks/status-messages')return json(res,200,await taskStatus.list(taskOwner,{scope:url.searchParams.get('scope'),group:url.searchParams.get('group')}));
   if(route==='/tasks/code')return json(res,200,await taskCode.status(taskOwner,{scope:url.searchParams.get('scope')}));
   if(route==='/background-jobs')return json(res,200,{jobs:backgroundJobs,members:memberSpend()});
   if(route==='/background-jobs/settings')return json(res,200,jobLimits);
@@ -1246,8 +1250,7 @@ const server=createServer((req,res)=>{void(async()=>{
   if(route==='/tasks/archive-finished')return json(res,200,await tasks.archiveFinished(taskOwner,body));
   if(route==='/tasks/status-messages') {
     await taskStatus.set(taskOwner,body);
-    await pool.query('UPDATE task_status_messages SET message_id=501,pinned=true WHERE wanted');await pool.query('DELETE FROM task_status_messages WHERE NOT wanted AND NOT button');
-    await pool.query('UPDATE task_status_messages SET message_id=NULL,pinned=false WHERE NOT wanted');
+    await pool.query('UPDATE task_status_messages SET message_id=501,pinned=true WHERE wanted');await pool.query('DELETE FROM task_status_messages WHERE NOT wanted');
     const project=(await pool.query('SELECT project_id FROM project_assignments WHERE space_id=$1',[body.group])).rows[0]?.project_id;
     return json(res,200,await taskStatus.list(taskOwner,{scope:project}));
   }

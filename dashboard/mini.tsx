@@ -65,6 +65,28 @@ const tabs: {id: MiniPage; title: string; Icon: React.ComponentType<{className?:
   {id: 'more', title: 'More', Icon: MoreHorizontal},
 ];
 
+/** The address Telegram opened this page with, kept only to hand a launch that is not the owner's on (ADR-0403). */
+let launchAddress = '';
+const HANDED_KEY = 'nocheh.mini-handed';
+/**
+ * This page is the owner's. When Telegram opens it for someone else, as a group's "Open board" button does when the
+ * bot's main Mini App is this address, the launch Telegram just gave is handed to the members' page, one folder down,
+ * which checks it itself: a member gets their app, anyone else its closed page. Each launch is handed on once, so two
+ * pages that disagree about who the owner is can never pass it back and forth. This page keeps none of it.
+ */
+function openMembersPage(): boolean {
+  if (!launchAddress) return false;
+  try {
+    if (sessionStorage.getItem(HANDED_KEY) === launchAddress) return false;
+    sessionStorage.setItem(HANDED_KEY, launchAddress);
+    sessionStorage.removeItem('nocheh.telegram-launch');
+  } catch {
+    return false;
+  }
+  location.replace(new URL('m/', location.href).pathname + '#' + launchAddress);
+  return true;
+}
+
 /**
  * Telegram hands the signed launch data to the page in the address. Keep it
  * for this visit only, then leave the address to the mini app's own pages.
@@ -72,6 +94,7 @@ const tabs: {id: MiniPage; title: string; Icon: React.ComponentType<{className?:
 function launchData(): string {
   const params = new URLSearchParams(location.hash.replace(/^#/, ''));
   const fresh = params.get('tgWebAppData');
+  if (fresh) launchAddress = location.hash.replace(/^#/, '');
   try {
     if (fresh) sessionStorage.setItem('nocheh.telegram-launch', fresh);
     const theme = JSON.parse(params.get('tgWebAppThemeParams') || 'null');
@@ -126,7 +149,7 @@ function showLook(look: Look) {
 }
 
 const SESSION_KEY = 'nocheh.mini-session';
-type LockState = 'checking' | 'signed_in' | 'signed_out' | 'no_password' | 'unavailable';
+type LockState = 'checking' | 'signed_in' | 'signed_out' | 'no_password' | 'unavailable' | 'not_owner';
 
 /** Keeps this phone's mini app sign-in, so the password is asked once per phone. */
 function rememberSession(token: string | null) {
@@ -223,6 +246,11 @@ function Locked({children}: {children: React.ReactNode}) {
     setState('checking');
     try {
       const {status, value} = await miniCall('session');
+      // Someone else's launch: their own page takes it, or this one says whose it is.
+      if (status === 403 && value.error === 'owner_required') {
+        if (!openMembersPage()) setState('not_owner');
+        return;
+      }
       if (status !== 200) throw new Error(value.error);
       if (value.state !== 'signed_in') rememberSession(null);
       setState(value.state === 'signed_in' || value.state === 'no_password' ? value.state : 'signed_out');
@@ -252,6 +280,10 @@ function Locked({children}: {children: React.ReactNode}) {
       {state === 'no_password' ? (
         <Notice tone="warn" title="Create your password first">
           The mini app opens only with your Nocheh password. Open the dashboard once to create it.
+        </Notice>
+      ) : state === 'not_owner' ? (
+        <Notice tone="info" title="This page is for the owner">
+          Close it and open Nocheh again from the menu button in your own chat with it.
         </Notice>
       ) : (
         <Notice
@@ -479,6 +511,7 @@ function MiniApp({launched}: {launched: boolean}) {
   // Health and the archive are reached from More, so More stays lit on them.
   const underMore = page === 'problems' || (page === 'tasks' && /[?&]view=(dropped|archive|trash)(&|$)/.test(hash));
   const lit = (id: MiniPage) => (id === 'more' ? page === 'more' || underMore : page === id && !underMore);
+  const kept = page === 'tasks' || page === 'board' ? new URLSearchParams(hash.split('?')[1] ?? '').get('list') : null;
   const waiting = useInboxCount();
   const monitoring = useResource<any>('/monitoring', 30000);
   const unwell = issues(monitoring.data).length > 0;
@@ -508,7 +541,14 @@ function MiniApp({launched}: {launched: boolean}) {
           {tabs.map(({id, title, Icon}) => (
             <a
               key={id}
-              href={'#' + id}
+              // Tasks and Board keep the chosen project between them, so the Board opens on the project you were on.
+              href={
+                '#' +
+                id +
+                (kept && (id === 'tasks' || (id === 'board' && kept !== 'personal'))
+                  ? '?list=' + encodeURIComponent(kept)
+                  : '')
+              }
               aria-current={lit(id) ? 'page' : undefined}
               className={cn(
                 'relative flex flex-1 flex-col items-center gap-0.5 py-2 text-[11px] font-medium',

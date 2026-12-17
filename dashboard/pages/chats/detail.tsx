@@ -24,6 +24,7 @@ import {MemoryCard} from './memory';
 import {MembersHere} from './people';
 import {NochehHere} from './presence';
 import {PrivateChatProject, ProjectCard, useProjectUnanswered} from './project';
+import {GroupStatusMessage} from '../tasks/status-messages';
 import {RoleAndSkills} from './role-skills';
 import {chatHref, useChat, useChats, type Telegram} from './shared';
 import {ToolSwitches} from './tools';
@@ -222,6 +223,8 @@ export function ChatDetail({space, telegram}: {space: string; telegram: Telegram
             <PrivateChatProject chat={chat} yours={chat.owner === true} />
           )}
         </div>
+        {/* A group of a project can keep its task list pinned (ADR-0402); the card shows only for such a group. */}
+        {chat.kind === 'group' && on && <GroupStatusMessage chat={space} />}
       </SubPanel>
     </div>
   );

@@ -560,7 +560,13 @@ export class TelegramDispatchRepository {
     // took the message in, as build() reads it: in every app its envelope names it, so a reply to it counts there too.
     const botId=typeof bot==='string'||typeof bot==='number'?String(bot):'',text=typeof message.text==='string'?message.text:typeof message.caption==='string'?message.caption:null;
     try {
-      if(!groupTurn(this.groupReplies,groupAddressing(payload,botId),text,await this.identity(app),true))return;
+      // A reply to the group's pinned task list is about the list, not a word to Nocheh: by itself it gets no fixed
+      // reply (ADR-0403). One that also names Nocheh still does.
+      let facts=groupAddressing(payload,botId);
+      const replied=Number(message.reply_to_message?.message_id);
+      if(facts?.direct&&Number.isSafeInteger(replied)&&replied>0&&
+        (await this.control.query('SELECT 1 FROM task_status_messages WHERE group_id=$1 AND message_id=$2',[group,replied])).rows.length)facts={...facts,direct:false};
+      if(!groupTurn(this.groupReplies,facts,text,await this.identity(app),true))return;
       // The owner by their People name, or "the owner" without one (ADR-0318).
       await this.groupRefusal(common,message,'not_allowed',withOwnerName(texts['telegram.not_allowed']??notAllowedReply,await ownerPublicName(this.control,policy.owner_id).catch(()=>null)));
     } catch {/* Best effort: the message stays archived either way. */}

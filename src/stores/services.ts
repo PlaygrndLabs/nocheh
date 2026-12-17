@@ -176,7 +176,9 @@ export function storageServices(stores:StorePools,options:{dataDir:string;detect
   // since the turn began gets 403 member_access_changed, so their turn in flight writes no task or reminder; a member
   // whose tasks are read only gets a read-only turn, which lists and reads but adds, changes, comments on and sets
   // reminders on nothing.
-  const sender=async(event:string,chat:string):Promise<{actor:TaskActor;account:string|null;readOnly?:true}>=>{
+  // `reads` is auto update's own question (ADR-0403): a project's tasks follow what its group says, so an active
+  // member's message counts whether or not they may talk to Nocheh there; nobody is answered by a read.
+  const sender=async(event:string,chat:string,reads=false):Promise<{actor:TaskActor;account:string|null;readOnly?:true}>=>{
     const row=(await stores.archive.query('SELECT payload,channel FROM events WHERE id=$1',[event])).rows[0],app=row.channel as ChatApp;
     // Who reacted, for a reaction: auto update reads those too (ADR-0395).
     let from:any=null;try{const payload=JSON.parse(row.payload.toString());from=(payload.message??payload.edited_message)?.from??payload.message_reaction?.user;}catch{}
@@ -184,7 +186,9 @@ export function storageServices(stores:StorePools,options:{dataDir:string;detect
     const name=[from?.first_name,from?.last_name].filter(part=>typeof part==='string').join(' ').replace(/\s+/g,' ').trim().slice(0,100);
     const account=from?.id===undefined||from?.id===null?null:appAccount(app,String(from.id));
     const directory=await freshMembers();
-    if(!account||!directory.talks(account,chat,chatDirectory()))throw new HttpError(403,'member_access_changed');
+    const group=chatDirectory().groupOf(chat);
+    const allowed=reads?directory.memberOf(account)?.state==='active'&&group!==null&&chatDirectory().served(group):directory.talks(account,chat,chatDirectory());
+    if(!account||!allowed)throw new HttpError(403,'member_access_changed');
     return {actor:name?{kind:'member',name}:{kind:'member'},account,...(directory.tasks(account)==='read'?{readOnly:true as const}:{})};
   };
   // A member's private chat (D14): one view per active project assigned one of the groups bindReads resolved for this
@@ -250,7 +254,7 @@ export function storageServices(stores:StorePools,options:{dataDir:string;detect
   },{call:options.runtime,owner:()=>ownerChat(options.policy()),policy:options.policy,record:send=>chatSends.recordLocal(send)});
   // Auto update (ADR-0395): each message of a project's group is read once for what it says about that project's tasks.
   const taskReads=new TaskReadRepository({control:stores.control,archive,access,guards,contexts,prepared,preparation,projects,tasks,call:options.runtime,detect,
-    serviceToken:options.serviceToken??'',sender});
+    serviceToken:options.serviceToken??'',sender:(event,chat)=>sender(event,chat,true)});
   // A group's status message (ADR-0396): one pinned message of its open tasks, only where the owner turned it on.
   const taskStatus=new TaskStatusRepository(stores.control,tasks,options.runtime);
   const taskCode=new TaskCodeRepository(stores.control,projects,options.runtime);

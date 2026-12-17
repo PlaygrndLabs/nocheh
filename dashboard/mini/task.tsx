@@ -6,6 +6,7 @@ import * as React from 'react';
 import {useState} from 'react';
 import {
   Archive,
+  ArrowLeft,
   ArchiveRestore,
   Ban,
   Flag,
@@ -108,8 +109,9 @@ export function PhoneTask({
       title={task?.title ?? 'Task'}
       header={
         <div className="flex items-center justify-between gap-2 px-1.5 pt-1">
-          <Button variant="ghost" className="h-11 px-3 text-[15px] text-accent-text" onClick={onClose}>
-            Close
+          {/* "Close" read as closing the task itself, so the way back to the list is an arrow. */}
+          <Button variant="ghost" size="icon" className="size-11" aria-label="Back" onClick={onClose}>
+            <ArrowLeft aria-hidden />
           </Button>
           <span className="min-w-0 truncate text-[13px] text-muted" dir="auto">
             {where}
