@@ -30,8 +30,9 @@ import {
 } from 'lucide-react';
 import {resolveRoute, type PageId} from './lib/routes';
 import {useHash, useParam} from './lib/navigation';
-import {pageTitles, tabLinks} from './lib/page-tabs';
+import {hiddenPages, pageTitles, tabLinks, type MenuPage} from './lib/page-tabs';
 import {useResource} from './lib/resource';
+import {useSettings} from './lib/settings';
 import {useInboxCount} from './lib/inbox';
 import {issues} from './lib/system-health';
 import {cn} from './lib/utils';
@@ -165,6 +166,9 @@ function Navigation({
   const inbox = useInboxCount();
   // Everything System › Health says needs a look, so a problem is seen without a Telegram notice.
   const problems = issues(useResource<any>('/monitoring', 15000).data).length;
+  // Pages the owner took out of the menu in Settings › Features (ADR-0397); the page that is open always shows.
+  const hidden = hiddenPages(useSettings().saved('NOCHEH_MENU_HIDDEN'));
+  const shown = nav.filter(item => 'href' in item || item.id === page || !hidden.includes(item.id as MenuPage));
   const view = useParam('view');
   const [isOpen, toggleGroup] = useOpenGroups(page);
   const theme = useTheme();
@@ -207,7 +211,7 @@ function Navigation({
         <SearchButton onClick={onSearch} compact={collapsed} />
       </div>
       <nav aria-label="Main" className="-mx-1 flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-1 pb-3">
-        {nav.map(item => {
+        {shown.map(item => {
           const {title, Icon} = item;
           if ('href' in item)
             return (

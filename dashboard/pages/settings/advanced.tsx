@@ -6,6 +6,7 @@ import {whatsappKeys} from './whatsapp';
 import {speedKeys} from './speed';
 import {privacyKeys} from './privacy';
 import {retireKey} from '../memory/retire-old-facts';
+import {featureKeys} from './features';
 
 const modelKey = (key: string) =>
   /^NOCHEH_(PROVIDER|MODEL|PROVIDERS|PROVIDER_KEYS|(REPLY|MEMORY|GUARD|EMBEDDING)_(PROVIDER|MODEL))$/.test(key) ||
@@ -19,7 +20,7 @@ export function advancedKeys(data: SettingsView | null): string[] {
       f =>
         f.editable &&
         !modelKey(f.key) &&
-        ![...telegramKeys, ...whatsappKeys, ...speedKeys, ...privacyKeys, retireKey].includes(f.key),
+        ![...telegramKeys, ...whatsappKeys, ...speedKeys, ...privacyKeys, ...featureKeys, retireKey].includes(f.key),
     )
     .map(f => f.key);
 }

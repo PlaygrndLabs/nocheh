@@ -339,6 +339,24 @@ class ConfigurationTests(unittest.TestCase):
         for bad in ('0','9','two','-1'):
             with patch.dict(os.environ,{'NOCHEH_PARALLEL_RUNS':bad}),self.assertRaises(ValueError,msg=bad):parallel('NOCHEH_PARALLEL_RUNS',4)
 
+    def test_owner_chooses_the_pages_of_the_menu_and_the_choice_works_without_a_restart(self):
+        import re
+        from tools.operations.installation.configuration import DEFAULTS,MENU_PAGES,ROOT,validate
+        from tools.operations.installation.settings import EDITABLE,LIVE,service_revision
+        self.assertEqual(DEFAULTS['NOCHEH_MENU_HIDDEN'],'')
+        self.assertIn('NOCHEH_MENU_HIDDEN',EDITABLE&LIVE)
+        # The dashboard offers exactly the pages this setting takes.
+        offered=re.search(r"menuPages = \[([^\]]*)\]",(ROOT/'dashboard/lib/page-tabs.ts').read_text()).group(1)
+        self.assertEqual(tuple(re.findall(r"'([a-z]+)'",offered)),MENU_PAGES)
+        with tempfile.TemporaryDirectory() as folder:
+            values=initialize(Path(folder))
+            for good in ('','keys','schedules,keys,usage,connections',','.join(MENU_PAGES)):
+                validate({**values,'NOCHEH_MENU_HIDDEN':good})
+            for bad in ('settings','home','tasks','keys,keys','keys, usage','keys,','Keys','all'):
+                with self.subTest(bad=bad),self.assertRaisesRegex(ValueError,'NOCHEH_MENU_HIDDEN'):
+                    validate({**values,'NOCHEH_MENU_HIDDEN':bad})
+            self.assertEqual(service_revision({**values,'NOCHEH_MENU_HIDDEN':'keys'}),service_revision(values))
+
     def test_owner_sets_delivery_log_retention_for_hermes_and_the_telegram_bot(self):
         import yaml
         from tools.operations.installation.configuration import ROOT,validate

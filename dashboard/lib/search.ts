@@ -36,6 +36,8 @@ const text = (value: string): SearchTarget => ({text: value});
 const settings: Setting[] = [
   ['Your time zone', 'general', null, id('owner-time-zone'), 'timezone clock time zone'],
   ['Theme', 'general', null, id('dashboard-theme'), 'appearance dark light mode night colours colors look'],
+  ['Parts of Nocheh', 'features', null, text('Parts of Nocheh'), 'features on off what this install uses'],
+  ['Pages in the menu', 'features', null, text('Pages in the menu'), 'hide show sidebar navigation tracker'],
   ['Telegram on/off', 'telegram', null, id('telegram-enabled'), 'bot connect turn on off'],
   ['Bot token', 'telegram', null, id('telegram-token'), 'telegram key botfather'],
   ['Your Telegram user ID', 'telegram', null, id('telegram-owner'), 'owner account'],

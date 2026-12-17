@@ -17,6 +17,8 @@ INSTALLATION_ROOT = Path(os.environ.get('NOCHEH_INSTALLATION_ROOT', ROOT)).resol
 DEFAULT_STATE = INSTALLATION_ROOT / 'data/local'
 # The dashboard and executor reach Docker through this socket, as a member of its group (ADR-0048).
 DOCKER_SOCKET = Path('/var/run/docker.sock')
+# The dashboard pages that may leave the menu (ADR-0397). The other pages always show: they hold what needs the owner.
+MENU_PAGES = ('schedules', 'members', 'keys', 'messages', 'memory', 'usage', 'connections')
 DEFAULTS = {
     'NOCHEH_CONFIG_VERSION': '1', 'NOCHEH_WORKSPACE': workspaces.DEFAULT, 'NOCHEH_PORT': '8780', 'NOCHEH_MODEL': 'claude-sonnet-5-5',
     'NOCHEH_GUARD_MODE': 'on', 'NOCHEH_SECURITY_RUNTIME': 'isolated', 'NOCHEH_MEMORY_CONTEXT': 'evidence',
@@ -24,7 +26,7 @@ DEFAULTS = {
     'TELEGRAM_GROUP_REPLIES': 'addressed', 'TELEGRAM_BOT_NAMES': 'Nocheh,نوچه', 'TELEGRAM_TOPIC_MEMORY': 'group', 'TELEGRAM_TYPING': 'true', 'TELEGRAM_REACTIONS': 'true',
     'TELEGRAM_PROBLEM_NOTICES': 'false', 'NOCHEH_QUIET_HOURS': '', 'NOCHEH_DASHBOARD_URL': '',
     'WHATSAPP_ENABLED': 'false', 'WHATSAPP_OWNER_ID': '', 'WHATSAPP_TYPING': 'true', 'WHATSAPP_REACTIONS': 'true',
-    'NOCHEH_MONTHLY_LIMIT_USD': '',
+    'NOCHEH_MONTHLY_LIMIT_USD': '', 'NOCHEH_MENU_HIDDEN': '',
     'POSTGRES_PASSWORD': '', 'SERVICE_TOKEN': '',
     'NOCHEH_STORAGE_LAYOUT': 'original-only-v1',
     'NOCHEH_ARCHIVE_PASSWORD': '', 'NOCHEH_DERIVED_PASSWORD': '', 'NOCHEH_CONTROL_PASSWORD': '',
@@ -253,6 +255,10 @@ def validate(values):
     # One monthly dollar limit over every model call (ADR-0298); empty is off.
     if not re.fullmatch(r'(?:[1-9]\d{0,4}|100000)?',str(values.get('NOCHEH_MONTHLY_LIMIT_USD',''))):
         raise ValueError('NOCHEH_MONTHLY_LIMIT_USD must be whole dollars from 1 to 100000, or empty')
+    # Dashboard pages the owner took out of the menu (ADR-0397): names from MENU_PAGES, each once; empty shows them all.
+    hidden=[name for name in str(values.get('NOCHEH_MENU_HIDDEN','')).split(',') if name]
+    if set(hidden)-set(MENU_PAGES) or len(set(hidden))!=len(hidden) or ','.join(hidden)!=str(values.get('NOCHEH_MENU_HIDDEN','')):
+        raise ValueError('NOCHEH_MENU_HIDDEN must name pages from '+', '.join(MENU_PAGES)+', each once and separated by commas, or be empty')
     if values.get('NOCHEH_DASHBOARD_URL') and not re.fullmatch(r'https?://[^\s/?#]+(?:/[^\s?#]*)?',values['NOCHEH_DASHBOARD_URL'][:300]):
         raise ValueError('NOCHEH_DASHBOARD_URL must be an http or https address such as https://nocheh.example.com')
     names=[name.strip() for name in str(values.get('TELEGRAM_BOT_NAMES','')).split(',') if name.strip()]

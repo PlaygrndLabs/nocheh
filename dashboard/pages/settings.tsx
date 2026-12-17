@@ -12,6 +12,7 @@ import {PrivacySettings, privacyKeys} from './settings/privacy';
 import {AssistantSettings} from './settings/assistant';
 import {TaskSettingsPanel} from './settings/tasks';
 import {GeneralSettings} from './settings/general';
+import {FeatureSettings, featureKeys} from './settings/features';
 import {MachineSettings} from './settings/machines';
 import {AdvancedSettings, advancedKeys} from './settings/advanced';
 import {loadSettings} from '../lib/settings';
@@ -30,17 +31,19 @@ export default function Settings() {
   const sectionOf = (key: string): (typeof views)[number] =>
     modelKey(key)
       ? 'models'
-      : telegramKeys.includes(key)
-        ? 'telegram'
-        : whatsappKeys.includes(key)
-          ? 'whatsapp'
-          : speedKeys.includes(key)
-            ? 'speed'
-            : privacyKeys.includes(key)
-              ? 'privacy'
-              : advancedKeys(settings.data).includes(key)
-                ? 'advanced'
-                : 'telegram';
+      : featureKeys.includes(key)
+        ? 'features'
+        : telegramKeys.includes(key)
+          ? 'telegram'
+          : whatsappKeys.includes(key)
+            ? 'whatsapp'
+            : speedKeys.includes(key)
+              ? 'speed'
+              : privacyKeys.includes(key)
+                ? 'privacy'
+                : advancedKeys(settings.data).includes(key)
+                  ? 'advanced'
+                  : 'telegram';
   const editedIn = new Set(edited.map(sectionOf));
 
   let body: React.ReactNode;
@@ -60,6 +63,7 @@ export default function Settings() {
     body = (
       <>
         {settings.error && <LoadError what="the latest settings" onRetry={() => void loadSettings()} />}
+        {view === 'features' && <FeatureSettings />}
         {view === 'telegram' && <TelegramSettings />}
         {view === 'whatsapp' && <WhatsAppSettings />}
         {view === 'models' && <ModelSettings />}

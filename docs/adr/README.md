@@ -196,6 +196,7 @@ Nocheh is a personal AI brain. It owns the original archive, the rules, the secr
 - A service connects to a project, shared by its groups, or to a person, used only in their private chat; groups have no connections of their own ([0268](0268-notion-per-project-or-person.md)).
 - GitHub connects to a project only, for code jobs and read-only live lookups in its groups ([0269](0269-github-per-project.md), [0270](0270-github-live-lookups.md)).
 - Connections is its own page with Yours, Projects and GitHub app tabs ([0271](0271-connections-page.md)).
+- Settings › Features lists the parts an install uses, each with its state and the page that switches it, and the owner chooses which pages show in the menu; a hidden page still opens and nothing it shows is turned off ([0397](0397-the-owner-chooses-the-pages-of-the-menu.md)).
 - The owner's Gmail is read only, from the owner's own Google keys ([0272](0272-gmail-read-only.md)).
 - Google Sheets connect to the owner or a project, each opening picked or all sheets; reads run, and a change asks on a card whose rule covers only the person who asked, in that chat ([0332](0332-google-sheets-for-you-or-a-project.md)). On the dashboard, a connection lists its account's sheets by name through Drive's file names to pick from; paste-a-link stays, and the agent gets no list ([0337](0337-pick-sheets-from-a-list.md)).
 

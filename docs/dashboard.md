@@ -48,9 +48,18 @@ flowchart LR
 | Connections | **Yours** (your Notion, Gmail, Google Sheets and GitHub repositories), **Projects** and **GitHub app** ([ADR-0271](adr/0271-connections-page.md), [ADR-0332](adr/0332-google-sheets-for-you-or-a-project.md)). |
 | Usage | Model calls, tokens and cost by part and model, and reply speed by stage. |
 | System | **Health** (a red count in the menu shows what needs a look), **Background work**, **Sent to apps**, **Machine log**, **Backups**, **Databases** (read only). |
-| Settings | General (your time zone, the dashboard's light or dark theme), Telegram, Models, Speed, Privacy & data, Assistant, Tasks (statuses, each project's own stages, priorities, your columns, and whether a tracked topic's stage shows in its Telegram name), Machines and Advanced. |
+| Settings | General (your time zone, the dashboard's light or dark theme), Features (each part of Nocheh with its state and where it is switched, and which pages show in the menu), Telegram, Models, Speed, Privacy & data, Assistant, Tasks (statuses, each project's own stages, priorities, your columns, and whether a tracked topic's stage shows in its Telegram name), Machines and Advanced. |
 
 Old links such as `#activity`, `#archive` or `#sharing` open the page that now holds that content.
+
+## A shorter menu
+
+**Settings › Features** shows what this install uses: each part of Nocheh with its state and a
+link to the page that switches it. Under **Pages in the menu**, turn off a page you don't use,
+or press **Tracker pages only** to keep the pages a task tracker needs, then **Save**. Hiding a
+page turns nothing off: its work goes on, and its address, links and the search still open it.
+Home, Inbox, Tasks, Chats, System and Settings always show
+([ADR-0397](adr/0397-the-owner-chooses-the-pages-of-the-menu.md)).
 
 ## Save changes
 

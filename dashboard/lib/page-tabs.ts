@@ -21,6 +21,15 @@ export const pageTitles: Record<PageId, string> = {
   settings: 'Settings',
 };
 
+/**
+ * The pages the owner may take out of the menu in Settings › Features (ADR-0397); the same list as MENU_PAGES in
+ * tools/operations/installation/configuration.py. Every other page always shows.
+ */
+export const menuPages = ['schedules', 'members', 'keys', 'messages', 'memory', 'usage', 'connections'] as const;
+export type MenuPage = (typeof menuPages)[number];
+/** The saved setting NOCHEH_MENU_HIDDEN as the pages it names. */
+export const hiddenPages = (value: string): MenuPage[] => menuPages.filter(page => value.split(',').includes(page));
+
 export const pageTabs = {
   inbox: {waiting: 'Waiting', allowed: 'Allowed actions', history: 'History'},
   tasks: {
@@ -55,6 +64,7 @@ export const pageTabs = {
   connections: {yours: 'Yours', projects: 'Projects', github: 'GitHub app'},
   settings: {
     general: 'General',
+    features: 'Features',
     telegram: 'Telegram',
     whatsapp: 'WhatsApp',
     models: 'Models',

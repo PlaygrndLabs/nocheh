@@ -15,6 +15,7 @@ export const settingLabels: Record<string, string> = {
   WHATSAPP_REACTIONS: 'React in WhatsApp',
   NOCHEH_QUIET_HOURS: 'Quiet hours',
   NOCHEH_MONTHLY_LIMIT_USD: 'Monthly spending limit',
+  NOCHEH_MENU_HIDDEN: 'Pages in the menu',
   NOCHEH_DASHBOARD_URL: 'Dashboard address',
   NOCHEH_MINI_APP_URL: 'Mini app address',
   CLOUDFLARE_TUNNEL_TOKEN: 'Mini app tunnel token',

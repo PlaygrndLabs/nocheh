@@ -61,10 +61,18 @@ const routes = [
   ['messages?view=import', 'Messages'],
   ...['people', 'projects', 'notes', 'longterm'].map(view => ['memory?view=' + view, 'Memory']),
   ...['work', 'sends', 'machines', 'backups', 'databases'].map(view => ['system?view=' + view, 'System']),
-  ...['general', 'telegram', 'models', 'speed', 'privacy', 'assistant', 'tasks', 'machines', 'advanced'].map(view => [
-    'settings?view=' + view,
-    'Settings',
-  ]),
+  ...[
+    'general',
+    'features',
+    'telegram',
+    'models',
+    'speed',
+    'privacy',
+    'assistant',
+    'tasks',
+    'machines',
+    'advanced',
+  ].map(view => ['settings?view=' + view, 'Settings']),
   // The sub-tabs of the two longest pages.
   ...['tools', 'jobs', 'instructions'].map(tab => ['settings?view=assistant&tab=' + tab, 'Settings']),
   ...['role', 'tools', 'memory'].map(tab => ['chats?chat=-10042&tab=' + tab, 'Chats']),
@@ -238,6 +246,7 @@ test('the sidebar lists the open page’s tabs and opens any page’s tab direct
     (await settingsTabs.getByRole('link').allTextContents()).map(text => text.trim()),
     [
       'General',
+      'Features',
       'Telegram',
       'WhatsApp',
       'Models',
@@ -259,6 +268,95 @@ test('the sidebar lists the open page’s tabs and opens any page’s tab direct
   assert.equal(await nav.getByRole('list').count(), 0);
   await page.getByRole('button', {name: 'Expand navigation'}).click();
   await page.evaluate(() => localStorage.removeItem('nocheh.sidebar-groups.v1'));
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
+test('Settings › Features lists the parts of Nocheh with their state and chooses the pages of the menu', async () => {
+  const {page, problems} = await open('settings?view=features');
+  const main = page.getByRole('main');
+  const nav = page.getByRole('navigation', {name: 'Main'});
+  const bar = page.getByRole('region', {name: 'Save changes'});
+  const save = async () => {
+    await bar.getByRole('button', {name: 'Save'}).click();
+    await bar.getByText('No unsaved changes').waitFor();
+  };
+  // Each part shows its state and the page that switches it.
+  const parts = main.getByRole('region', {name: 'Parts of Nocheh'});
+  const part = title => parts.locator('[data-setting-row]').filter({has: page.getByText(title, {exact: true})});
+  await part('Secret check').getByText('On', {exact: true}).waitFor();
+  await part('WhatsApp').getByText('Off', {exact: true}).waitFor();
+  await part('Machines').getByText('On', {exact: true}).waitFor();
+  await part('Acting without asking').getByText('Ask me first').waitFor();
+  assert.equal(
+    await part('Long-term memory').getByRole('link', {name: 'Memory › Long-term memory'}).getAttribute('href'),
+    '#memory?view=longterm',
+  );
+  assert.equal(
+    await part('Machines').getByRole('link', {name: 'Settings › Machines'}).getAttribute('href'),
+    '#settings?view=machines',
+  );
+  // The two task switches are the saved values of Settings › Tasks, saved from the same Save.
+  const stage = parts.getByRole('switch', {name: 'Stage in Telegram topic names'});
+  assert.equal(await parts.getByRole('switch', {name: 'Update tasks from group messages'}).isChecked(), true);
+  assert.equal(await stage.isChecked(), true);
+  await stage.click();
+  await bar.getByText('1 unsaved change').waitFor();
+  await save();
+  await page.goto(origin + '/#settings?view=tasks');
+  const inTasks = main.getByRole('switch', {name: 'Show the stage in Telegram topic names'});
+  await inTasks.waitFor();
+  assert.equal(await inTasks.isChecked(), false);
+  await page.goto(origin + '/#settings?view=features');
+  await stage.waitFor();
+  assert.equal(await stage.isChecked(), false);
+  await stage.click();
+  await save();
+  assert.equal(await stage.isChecked(), true);
+
+  // Pages leave the menu once the choice is saved; the pages that hold what needs the owner are not offered.
+  const menu = main.getByRole('region', {name: 'Pages in the menu'});
+  assert.deepEqual(
+    (await menu.getByRole('switch').evaluateAll(all => all.map(item => item.getAttribute('aria-label')))).map(name =>
+      name.replace(/^Show (.*) in the menu$/, '$1'),
+    ),
+    ['Schedules', 'Members', 'Keys', 'Messages', 'Memory', 'Usage', 'Connections'],
+  );
+  // The pages of the menu, without the tabs listed under the open page.
+  const listed = async () =>
+    (await nav.locator(':scope > div > div > a').allTextContents()).map(text => text.trim().replace(/\d+$/, ''));
+  await menu.getByRole('button', {name: 'Tracker pages only'}).click();
+  for (const name of ['Schedules', 'Keys', 'Usage', 'Connections'])
+    assert.equal(await menu.getByRole('switch', {name: `Show ${name} in the menu`}).isChecked(), false, name);
+  await menu.getByText('Not saved').waitFor();
+  assert.deepEqual(
+    await listed(),
+    pages.map(([, title]) => title),
+    'nothing leaves before Save',
+  );
+  await save();
+  const kept = ['Home', 'Inbox', 'Tasks', 'Chats', 'Members', 'Messages', 'Memory', 'System', 'Settings'];
+  assert.deepEqual(await listed(), kept);
+  // A hidden page still opens by its address, and shows in the menu while it is open.
+  await page.goto(origin + '/#keys');
+  await page.locator('main h1', {hasText: 'Keys'}).waitFor();
+  assert.equal(await nav.getByRole('link', {name: 'Keys'}).getAttribute('aria-current'), 'page');
+  // One switch brings a page back; "Show every page" brings them all.
+  await page.goto(origin + '/#settings?view=features');
+  await menu.getByRole('switch', {name: 'Show Usage in the menu'}).click();
+  await save();
+  assert.deepEqual(await listed(), [...kept.slice(0, 7), 'Usage', ...kept.slice(7)]);
+  await menu.getByRole('button', {name: 'Show every page'}).click();
+  await save();
+  assert.deepEqual(
+    await listed(),
+    pages.map(([, title]) => title),
+  );
+  assert.equal(await menu.getByRole('button', {name: 'Show every page'}).isDisabled(), true);
+  // The choice is no row of Advanced: it has its own place.
+  await page.goto(origin + '/#settings?view=advanced');
+  await main.getByRole('heading', {name: 'Advanced'}).waitFor();
+  assert.equal(await main.getByText('NOCHEH_MENU_HIDDEN').count(), 0);
   assert.deepEqual(problems, []);
   await page.close();
 });
