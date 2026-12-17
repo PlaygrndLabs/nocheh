@@ -40,6 +40,7 @@ import {memoryAccessSchema} from './memory-access-schema.js';
 import {ownerAutonomySchema} from './owner-autonomy.js';
 import {taskSchema} from './tasks.js';
 import {taskReadSchema} from './task-reads.js';
+import {taskStatusSchema} from './task-status.js';
 import {notionSchema} from './notion.js';
 import {sheetsSchema} from './sheets.js';
 import {chatToolSchema} from './chat-tools.js';
@@ -183,6 +184,7 @@ ${memoryAccessSchema}
 ${ownerAutonomySchema}
 ${taskSchema}
 ${taskReadSchema}
+${taskStatusSchema}
 ${notionSchema}
 ${sheetsSchema}
 ${chatToolSchema}

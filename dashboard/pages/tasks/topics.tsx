@@ -14,6 +14,7 @@ import {useFeedback} from '../../ui/overlay';
 import {ChatPicker} from '../chats/chat-picker';
 import {useCommand, when} from '../memory/shared';
 import {ListField} from './fields';
+import {StatusMessages} from './status-messages';
 import {priorityOf, scopeName, statusOf, statusesOf, type Scope, type Task, type TaskSettings} from './model';
 
 /** A topic or group by its own name; the group a topic is in shows beside it, not in it. */
@@ -240,6 +241,8 @@ export function Topics({
           </Empty>
         )}
       </Card>
+      {/* A status message belongs to one project's group, so the switches show on a project's list. */}
+      {/^[a-f0-9]{64}$/.test(scope) && <StatusMessages key={'status:' + scope} scope={scope} />}
     </>
   );
 }

@@ -14,6 +14,7 @@ import {OwnerLock} from '../src/owner-lock.js';
 import {tmpdir} from 'node:os';
 import {TaskRepository,taskQuery,taskSchema} from '../src/stores/tasks.js';
 import {TaskReadRepository,taskReadSchema} from '../src/stores/task-reads.js';
+import {TaskStatusRepository,taskStatusSchema} from '../src/stores/task-status.js';
 import {NotionRepository,notionSchema,notionTarget} from '../src/stores/notion.js';
 import {SheetsRepository,sheetsSchema,sheetsTarget} from '../src/stores/sheets.js';
 import {sheetOf} from '../src/sheets-arguments.js';
@@ -203,7 +204,7 @@ await initialize(pool);
 await pool.query(workflowSeenSchema);
 await ownerLock.create('preview-password');
 // The real task store on the preview's disposable database; no chat turn ever reaches it here.
-await pool.query('DROP TABLE IF EXISTS task_reads,owner_task_requests,owner_task_operations,owner_task_people,owner_task_links,owner_task_reminder_batches,owner_task_writers,owner_task_reminders,owner_task_comments,owner_task_activity,owner_task_attachments,owner_tasks,owner_task_settings,owner_notion,connections,chat_tool_settings,sheet_links,sheet_connections');await pool.query(controlPolicySchema);await pool.query(controlEntitySchema);await pool.query(taskSchema);await pool.query(taskReadSchema);await pool.query(notionSchema);await pool.query(chatToolSchema);
+await pool.query('DROP TABLE IF EXISTS task_status_messages,task_reads,owner_task_requests,owner_task_operations,owner_task_people,owner_task_links,owner_task_reminder_batches,owner_task_writers,owner_task_reminders,owner_task_comments,owner_task_activity,owner_task_attachments,owner_tasks,owner_task_settings,owner_notion,connections,chat_tool_settings,sheet_links,sheet_connections');await pool.query(controlPolicySchema);await pool.query(controlEntitySchema);await pool.query(taskSchema);await pool.query(taskReadSchema);await pool.query(taskStatusSchema);await pool.query(notionSchema);await pool.query(chatToolSchema);
 // A reminder's "Set by" line reads the owner's reminder lines and the people Telegram showed: empty here, so the built-in
 // lines and the name kept with the reminder are used.
 await pool.query(promptSchema);await pool.query(chatSchema);await pool.query(chatRecordSchema);
@@ -278,6 +279,8 @@ await pool.query(`UPDATE owner_tasks SET origin='app',created_by='{"kind":"membe
 // What auto update read in the studio's group (ADR-0395): one change it made, and two it was unsure of. The list and the
 // owner's answers run on the real store; nothing here reads a message or calls a model.
 const taskReads=new TaskReadRepository({control:pool,tasks} as unknown as ConstructorParameters<typeof TaskReadRepository>[0]);
+// A group's status message (ADR-0396): the real switches; no Telegram here, so a message turned on counts as pinned at once.
+const taskStatus=new TaskStatusRepository(pool,tasks);
 await pool.query(`INSERT INTO task_reads(event_id,state,project_id,group_id,applied,unsure,updated_at) VALUES ($1,'done',$3,'-10042',$4,'[]',now()-interval '2 hours'),($2,'done',$3,'-10042','[]',$5,now()-interval '20 minutes')`,
   ['e1'.repeat(32),'e2'.repeat(32),studio,
     JSON.stringify([{task:seedTrays.id,title:'Label the seed trays',created:false,fields:{stage:'doing'},shown:{stage:'In progress'},why:'Mira says she started labelling the trays.'}]),
@@ -1070,6 +1073,7 @@ const server=createServer((req,res)=>{void(async()=>{
   if(route==='/tasks')return json(res,200,await tasks.list(taskOwner,taskQuery(url.searchParams)));
   if(route==='/tasks/settings')return json(res,200,await tasks.settings(taskOwner));
   if(route==='/tasks/updates')return json(res,200,await taskReads.list(taskOwner,{show:url.searchParams.get('show'),scope:url.searchParams.get('scope')}));
+  if(route==='/tasks/status-messages')return json(res,200,await taskStatus.list(taskOwner,{scope:url.searchParams.get('scope')}));
   if(route==='/background-jobs')return json(res,200,{jobs:backgroundJobs,members:memberSpend()});
   if(route==='/background-jobs/settings')return json(res,200,jobLimits);
   if(route==='/machines')return json(res,200,machineList(mode));
@@ -1219,6 +1223,12 @@ const server=createServer((req,res)=>{void(async()=>{
   if(jobStop){const job=backgroundJobs.find(row=>row.id===jobStop[1]);if(!job)throw new HttpError(404,'job_not_found');
    if(job.machine&&['running','reporting'].includes(job.state))job.machine_cleanup='pending';job.state='stopping';return json(res,200,{id:job.id,state:'stopping'});}
   if(route==='/tasks/archive-finished')return json(res,200,await tasks.archiveFinished(taskOwner,body));
+  if(route==='/tasks/status-messages') {
+    await taskStatus.set(taskOwner,body);
+    await pool.query('UPDATE task_status_messages SET message_id=501,pinned=true WHERE wanted');await pool.query('DELETE FROM task_status_messages WHERE NOT wanted');
+    const project=(await pool.query('SELECT project_id FROM project_assignments WHERE space_id=$1',[body.group])).rows[0]?.project_id;
+    return json(res,200,await taskStatus.list(taskOwner,{scope:project}));
+  }
   const taskUpdate=route.match(/^\/tasks\/updates\/([a-f0-9]{64})$/);
   if(taskUpdate)return json(res,200,await taskReads.resolve(taskOwner,taskUpdate[1]!,body));
   const taskChange=route.match(/^\/tasks\/([a-f0-9]{64})(?:\/(comments|delete|revert))?$/);

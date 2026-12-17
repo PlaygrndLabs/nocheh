@@ -1,0 +1,178 @@
+/**
+ * A group's status message (ADR-0396): one message in a project's group that lists the group's open tasks by stage, as
+ * that project's chats see them, pinned and then edited in place as the tasks change. The owner turns it on for one
+ * group at a time; without that, Nocheh sends nothing. The text holds no word of Nocheh's own: the project's name, the
+ * owner's stage and priority names, the tasks' titles and people's names, with signs between them.
+ */
+import type pg from 'pg';
+import {admin,type Reader} from '../access.js';
+import {canonical,digest} from '../archive.js';
+import {HttpError,object} from '../http.js';
+import type {RuntimeCall} from '../runtime.js';
+import {currentChats} from './chats.js';
+import type {TaskRepository} from './tasks.js';
+
+/**
+ * One row per group the owner ever turned a status message on for. `wanted` is the owner's switch. `message_id` is the
+ * message in Telegram, `shown` the digest of the text it holds, `pinned` whether Telegram pinned it. `problem` is why
+ * the last try changed nothing: Telegram refused it (no_permission, refused), or a new message's answer never came
+ * (unconfirmed), which is never sent again until the owner turns the switch off and on. `seq` names each request
+ * once: it grows with every answer Telegram gave and every turn of the switch. `failed` counts refusals in a row.
+ */
+export const taskStatusSchema=`
+CREATE TABLE IF NOT EXISTS task_status_messages(
+  group_id text PRIMARY KEY,
+  wanted boolean NOT NULL DEFAULT true,
+  message_id bigint CHECK(message_id>0),
+  shown text,
+  pinned boolean NOT NULL DEFAULT false,
+  problem text CHECK(problem IN ('no_permission','refused','unconfirmed')),
+  seq integer NOT NULL DEFAULT 0 CHECK(seq>=0),
+  failed integer NOT NULL DEFAULT 0 CHECK(failed>=0),
+  asked_at timestamptz,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+`;
+
+/** How many tasks a status message lists before it only counts the rest. */
+export const STATUS_TASKS=30;
+/** Telegram takes 4096 UTF-16 units in a message; a status message stays under this. */
+const STATUS_LENGTH=4000;
+
+export type StatusState='off'|'waiting'|'shown'|'not_pinned'|'no_permission'|'refused'|'unconfirmed';
+export type StatusGroup={id:string;name:string|null;on:boolean;state:StatusState};
+type StatusView={stages:readonly {id:string;name:string}[];priorities:readonly {level:number;name:string}[];tasks:readonly any[];more:boolean};
+
+const cut=(text:unknown,max:number):string=>{
+  const chars=[...String(text??'').replace(/\s+/g,' ').trim()];
+  return chars.length>max?chars.slice(0,max-1).join('')+'…':chars.join('');
+};
+
+/**
+ * The text of a group's status message: the project's name, then each stage that holds a task, in board order, with
+ * its tasks, highest priority first. A task's line holds its title, after ⏳ who it waits on (up to three names, then
+ * how many more), after ⛔ the open tasks that block it (up to two), and the name of its priority when that is one of
+ * the two highest. Past STATUS_TASKS tasks, or Telegram's length, the last line counts the rest. A group with no open
+ * task shows ✓.
+ */
+export function statusText(project:string,view:StatusView):string {
+  const head='📋 '+cut(project,100);
+  if(!view.tasks.length)return head+'\n\n✓';
+  const line=(task:any):string=>{
+    const names=(Array.isArray(task.assignees)?task.assignees:[]).map((item:any)=>cut(item?.name,40)).filter(Boolean) as string[];
+    const hidden=Math.max(names.length-3,0)+(Number(task.assignees_other)||0);
+    const waits=names.length||hidden?' ⏳ '+[...names.slice(0,3),...(hidden?['+'+hidden]:[])].join(', '):'';
+    const blockers=(Array.isArray(task.blocked_by)?task.blocked_by:[]).filter((item:any)=>item?.state==='open');
+    const blocked=blockers.length?' ⛔ '+[...blockers.slice(0,2).map((item:any)=>cut(item.title,40)),...(blockers.length>2?['+'+(blockers.length-2)]:[])].join(', '):'';
+    const level=Number(task.priority),named=level>=3?view.priorities.find(item=>item.level===level)?.name:undefined;
+    return '• '+cut(task.title,80)+waits+blocked+(named?' · '+cut(named,30):'');
+  };
+  const build=(count:number):string=>{
+    const shown=view.tasks.slice(0,count),lines=[head];
+    for(const stage of view.stages) {
+      const here=shown.filter(task=>task.status===stage.id);
+      if(here.length)lines.push('',cut(stage.name,60),...here.map(line));
+    }
+    const rest=view.tasks.length-shown.length;
+    if(rest>0||view.more)lines.push('','+'+rest+(view.more?'+':''));
+    return lines.join('\n');
+  };
+  for(let count=Math.min(view.tasks.length,STATUS_TASKS);;count--) {
+    const text=build(count);
+    if(text.length<=STATUS_LENGTH||count===0)return text;
+  }
+}
+
+const stateOf=(row:any):StatusState=>row?.wanted!==true?'off':row.problem?row.problem as StatusState:row.message_id===null?'waiting':row.pinned===true?'shown':'not_pinned';
+
+export class TaskStatusRepository {
+  constructor(private readonly control:pg.Pool,private readonly tasks:Pick<TaskRepository,'seenIn'>,private readonly call?:RuntimeCall){}
+
+  /**
+   * The Telegram groups of one project that Nocheh is on in, each with the owner's switch and what became of its
+   * status message (GET /v1/tasks/status-messages?scope=<project>).
+   */
+  async list(principal:Reader,input:{scope?:string|null}={}):Promise<{groups:StatusGroup[]}> {
+    admin(principal);
+    const project=input.scope??'';
+    if(!/^[a-f0-9]{64}$/.test(project))throw new HttpError(400,'invalid_task_scope');
+    return {groups:await this.groups(project)};
+  }
+
+  private async groups(project:string):Promise<StatusGroup[]> {
+    const chats=await currentChats();
+    const rows=(await this.control.query(`SELECT a.space_id,m.wanted,m.message_id,m.pinned,m.problem FROM project_assignments a
+      JOIN projects p ON p.id=a.project_id AND p.state='active' LEFT JOIN task_status_messages m ON m.group_id=a.space_id
+      WHERE a.project_id=$1 AND a.mode='assigned' ORDER BY a.space_id`,[project])).rows;
+    return rows.flatMap(row=>{
+      const chat=chats.get(row.space_id);
+      if(!chat||chat.kind!=='group'||!chats.served(chat.id)||!chats.appIds(chat.id,'telegram'))return [];
+      return [{id:chat.id,name:chat.title??null,on:row.wanted===true,state:stateOf(row)}];
+    }).sort((a,b)=>(a.name??'').localeCompare(b.name??'')||a.id.localeCompare(b.id));
+  }
+
+  /**
+   * The owner turns one group's status message on or off (POST /v1/tasks/status-messages {group, on}). Only a Telegram
+   * group of an active project that Nocheh is on in. Turning it turns a new page: an earlier refusal is forgotten and
+   * the next pass asks Telegram again. Off removes the message on the next pass.
+   */
+  async set(principal:Reader,body:unknown):Promise<{groups:StatusGroup[]}> {
+    admin(principal);
+    const input=object(body);
+    if(Object.keys(input).some(field=>!['group','on','operation_id'].includes(field))||typeof input.group!=='string'||typeof input.on!=='boolean')
+      throw new HttpError(400,'invalid_status_message');
+    const found=(await this.control.query(`SELECT a.project_id FROM project_assignments a JOIN projects p ON p.id=a.project_id AND p.state='active'
+      WHERE a.space_id=$1 AND a.mode='assigned'`,[input.group])).rows[0];
+    const chats=await currentChats(),chat=chats.get(input.group);
+    if(!found||!chat||chat.kind!=='group'||!chats.served(chat.id)||!chats.appIds(chat.id,'telegram'))throw new HttpError(404,'status_group_not_found');
+    await this.control.query(`INSERT INTO task_status_messages(group_id,wanted) VALUES($1,$2) ON CONFLICT(group_id) DO UPDATE
+      SET wanted=$2,problem=NULL,failed=0,asked_at=NULL,seq=task_status_messages.seq+1,updated_at=now()
+      WHERE task_status_messages.wanted IS DISTINCT FROM $2 OR task_status_messages.problem IS NOT NULL`,[chat.id,input.on]);
+    return {groups:await this.groups(found.project_id)};
+  }
+
+  /**
+   * One pass (worker stage `status`): each wanted group's message is sent, or edited when its text changed, and each
+   * message nobody wants any more is removed: the owner turned it off, or its group left its project. A group Nocheh
+   * is not on in now is left as it is until it is. A refusal is asked again later: after ten minutes, then twice as
+   * long each time, up to six hours. Returns how many requests were made.
+   */
+  async show():Promise<number> {
+    if(!this.call)return 0;
+    const rows=(await this.control.query(`SELECT m.group_id,m.wanted,m.message_id,m.shown,m.seq,a.project_id,p.name AS project FROM task_status_messages m
+      LEFT JOIN project_assignments a ON a.space_id=m.group_id AND a.mode='assigned' LEFT JOIN projects p ON p.id=a.project_id AND p.state='active'
+      WHERE m.problem IS NULL OR m.problem<>'unconfirmed' AND m.asked_at<now()-least(interval '10 minutes'*power(2,greatest(m.failed,1)-1),interval '6 hours')
+      ORDER BY m.group_id LIMIT 200`)).rows;
+    if(!rows.length)return 0;
+    const chats=await currentChats();
+    let asked=0;
+    for(const row of rows) {
+      const chat=chats.get(row.group_id),address=chat?.kind==='group'&&chats.served(chat.id)?chats.appIds(chat.id,'telegram'):null;
+      const wanted=row.wanted===true&&typeof row.project==='string',message=row.message_id===null?null:Number(row.message_id);
+      if(!wanted&&message===null) {await this.control.query('DELETE FROM task_status_messages WHERE group_id=$1 AND seq=$2',[row.group_id,row.seq]);continue;}
+      if(!address)continue;
+      const id=digest(canonical(['status-message-v1',row.group_id,Number(row.seq)]));
+      let text:string|null=null,shown:string|null=null;
+      if(wanted) {
+        text=statusText(row.project,await this.tasks.seenIn(row.project_id,row.group_id));shown=digest(text);
+        if(message!==null&&shown===row.shown)continue;
+      }
+      asked++;
+      let result:Record<string,unknown>;
+      try{result=await this.call('telegram.pinned_status',{id,chat_id:address.chat,...(message!==null?{message_id:message}:{}),...(text!==null?{text}:{remove:true})},30000);}
+      catch{continue;}
+      // Each answer is written only over the row it was asked for: a turn of the switch meanwhile starts over.
+      const mine=[row.group_id,row.seq];
+      // A message nobody wants is forgotten once Telegram answered, whatever it said: it is gone, or cannot be reached.
+      if(!wanted) {if(result.state==='done'||result.state==='failed')await this.control.query('DELETE FROM task_status_messages WHERE group_id=$1 AND seq=$2',mine);}
+      else if(result.state==='done'&&Number.isSafeInteger(result.message_id))await this.control.query(`UPDATE task_status_messages SET message_id=$3,shown=$4,
+        pinned=CASE WHEN $5::boolean IS NULL THEN pinned ELSE $5::boolean END,problem=NULL,failed=0,seq=seq+1,asked_at=now(),updated_at=now() WHERE group_id=$1 AND seq=$2`,
+        [...mine,result.message_id,shown,typeof result.pinned==='boolean'?result.pinned:null]);
+      else if(result.state==='failed')await this.control.query(`UPDATE task_status_messages SET problem=$3,failed=failed+1,seq=seq+1,asked_at=now(),updated_at=now()
+        WHERE group_id=$1 AND seq=$2`,[...mine,result.error_code==='no_permission'?'no_permission':'refused']);
+      else if(result.state==='ambiguous')await this.control.query(`UPDATE task_status_messages SET problem='unconfirmed',asked_at=now(),updated_at=now()
+        WHERE group_id=$1 AND seq=$2`,mine);
+    }
+    return asked;
+  }
+}

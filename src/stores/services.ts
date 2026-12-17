@@ -5,6 +5,7 @@ import {SheetsRepository} from './sheets.js';
 import {ChatToolSettingsRepository} from './chat-tools.js';
 import {TaskRepository,type TaskActor,type TaskView} from './tasks.js';
 import {TaskReadRepository} from './task-reads.js';
+import {TaskStatusRepository} from './task-status.js';
 import {readSetGroups,readSetOf,recallScope,servedGroups} from '../spaces.js';
 import {memberTaskViews as memberTaskViewsOf} from './member-task-views.js';
 import {PromptRepository} from '../prompts.js';
@@ -248,6 +249,8 @@ export function storageServices(stores:StorePools,options:{dataDir:string;detect
   // Auto update (ADR-0395): each message of a project's group is read once for what it says about that project's tasks.
   const taskReads=new TaskReadRepository({control:stores.control,archive,access,guards,contexts,prepared,preparation,projects,tasks,call:options.runtime,detect,
     serviceToken:options.serviceToken??'',sender});
+  // A group's status message (ADR-0396): one pinned message of its open tasks, only where the owner turned it on.
+  const taskStatus=new TaskStatusRepository(stores.control,tasks,options.runtime);
   const jobs=new BackgroundJobRepository(access,derived,prepared,turns,sources,telegramActions,options.runtime,options.agent,detect,options.serviceToken??'');
   const actionCommands=new ActionCommandRepository(access,telegramActions,controlledActions,options.runtime,jobs,tasks,privateAnswers,chatAdds,scheduleNotices,actionBecause),machines=new MachineRepository(access,jobs);
   const controlledExecution=new ControlledExecutionRepository(controlledActions);
@@ -261,7 +264,7 @@ export function storageServices(stores:StorePools,options:{dataDir:string;detect
   // The owner's Members routes (step 3, src/stores/member-api.ts).
   const members:MemberRepository=new Members(stores.control,options.policy);
   const keys=new KeyRepository(stores.control,options.policy,jobs);
-  return {agent:options.agent,actionBecause,chats,chatAdds,scheduleNotices,members,keys,jobs,machines,ownerAutonomy,notion,sheets,chatTools,tasks,taskReads,prompts,telegramChats,telegramTopics,stores,archive,operations,derived,guards,selections,attachments,reprocessing,preparation,voices,prepared,turns,access,retirements,reactions,sources,projects,entities,sharing,learned,contexts,provenance,
+  return {agent:options.agent,actionBecause,chats,chatAdds,scheduleNotices,members,keys,jobs,machines,ownerAutonomy,notion,sheets,chatTools,tasks,taskReads,taskStatus,prompts,telegramChats,telegramTopics,stores,archive,operations,derived,guards,selections,attachments,reprocessing,preparation,voices,prepared,turns,access,retirements,reactions,sources,projects,entities,sharing,learned,contexts,provenance,
     configuration:new RuntimeConfigurationRepository(stores.control),
     browserCapture:new BrowserCaptureRepository(options.dataDir,options.policy),
     browserDelivery,

@@ -86,6 +86,24 @@ def topic_check(chat_id, thread_id, name):
     return check
 
 
+def status_check(chat_id, text, sent):
+    """Bind a group's status message (ADR-0396) to the one chat and the one text Nocheh was asked to show: a new message
+    with that text, outside any topic and with no buttons; an edit of the message storage named, or of the one just
+    sent, to that text; and pinning, unpinning or deleting that same message. `sent` holds the message's id, which the
+    send fills in. No other request passes."""
+    def check(method, parameters):
+        here = str(parameters.get('chat_id')) == str(chat_id) and parameters.get('reply_markup') is None
+        same = sent.get('message_id') is not None and str(parameters.get('message_id')) == str(sent['message_id'])
+        if not here or not (
+                method == 'sendMessage' and text is not None and parameters.get('text') == text
+                and parameters.get('message_thread_id') is None and parameters.get('direct_messages_topic_id') is None
+                and parameters.get('reply_parameters') is None
+                or method == 'editMessageText' and same and text is not None and parameters.get('text') == text
+                or method in ('pinChatMessage', 'unpinChatMessage', 'deleteMessage') and same):
+            raise Held('telegram_delivery_audience_changed')
+    return check
+
+
 def reaction_check(chat_id, message_id, authorized):
     """Bind a working reaction to the one message a turn answers.
 

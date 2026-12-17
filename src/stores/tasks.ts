@@ -1995,6 +1995,15 @@ export class TaskRepository {
     return handled;
   }
   /**
+   * A group's open tasks as its project's chats see them (ADR-0276), highest priority first, with the project's stages
+   * and the priority names: what the group's status message shows (ADR-0396). A topic's tasks count as its group's.
+   * `more` says the list is longer than the 200 read.
+   */
+  async seenIn(project:string,group:string):Promise<{stages:TaskStatus[];priorities:TaskSettings['priorities'];tasks:any[];more:boolean}> {
+    const page=await this.page({scope:project,group,state:'open',parent:'top',sort:'priority',limit:'200'},project);
+    return {stages:page.settings.statuses,priorities:page.settings.priorities,tasks:page.tasks,more:page.next!==null};
+  }
+  /**
    * What auto update reads of one project before it asks about a message of `group`, a group or topic of it (ADR-0395);
    * null while the owner has it off. The project's stages and the priority names; its tasks that are open, or were
    * closed in the last two days, those labelled with `group` first, each with who it waits on and what blocks it; and

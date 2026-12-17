@@ -1252,6 +1252,44 @@ test('the stage in Telegram topic names is a switch in Settings, on until it is 
   await page.close();
 });
 
+test('a group’s status message is a switch on a project’s Topics tab, off until it is turned on', async () => {
+  const {page, problems} = await open('tasks?view=topics&list=' + '8'.repeat(64));
+  const row = page
+    .getByRole('list', {name: 'Status messages'})
+    .getByRole('listitem')
+    .filter({hasText: 'Aurora planning'});
+  const turn = row.getByRole('switch', {name: 'Status message in Aurora planning'});
+  await row.getByText('Off: Nocheh sends no status message here.').waitFor();
+  assert.equal(await turn.isChecked(), false);
+  // On: Nocheh pins one message in that group, and the row says what became of it.
+  await turn.click();
+  await page.getByText('Nocheh will pin a status message in Aurora planning.').waitFor();
+  await row.getByText('On. The message is pinned in the group.').waitFor();
+  assert.equal(await turn.isChecked(), true);
+  // A message Telegram would not let Nocheh pin says what to change (ADR-0396).
+  const listed = /\/api\/nocheh\/tasks\/status-messages\?/;
+  await page.route(listed, async route => {
+    const real = await (await route.fetch()).json();
+    for (const group of real.groups) group.state = 'not_pinned';
+    await route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify(real)});
+  });
+  await page.reload();
+  await row.getByText('Make Nocheh an admin that can pin messages', {exact: false}).waitFor();
+  await page.unroute(listed);
+  await page.reload();
+  await row.getByText('On. The message is pinned in the group.').waitFor();
+  // Off again: the message is removed, and the fixture is as it was.
+  await turn.click();
+  await page.getByText('Nocheh removes its status message from Aurora planning.').waitFor();
+  await row.getByText('Off: Nocheh sends no status message here.').waitFor();
+  // The switches belong to one project's groups: every list together shows none.
+  await page.goto(origin + '/#tasks?view=topics');
+  await page.locator('#topic-list').waitFor();
+  assert.equal(await page.getByRole('list', {name: 'Status messages'}).count(), 0);
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
 test('auto update is a switch in Settings, on until it is turned off; its Updates tab holds what waits for an answer', async () => {
   const {page, problems} = await open('settings?view=tasks');
   const bar = page.getByRole('region', {name: 'Save changes'});

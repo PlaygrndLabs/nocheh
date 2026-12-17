@@ -116,7 +116,7 @@ Nocheh is in development mode and not yet released. Everything below is built an
   group. Tasks follow what the groups say ([ADR-0395](docs/adr/0395-tasks-follow-what-the-groups-say.md)): the reader,
   its switch in Settings › Tasks, on by default, and the Tasks › Updates tab are built. `tools/acceptance/task_read_eval.py`
   asks a real model about synthetic group messages and counts wrong and missed changes: it found none of either in
-  66 reads. Not yet measured on a live group's messages. A pinned status message, a link that opens the board, branch notices and bot commands are not built
+  66 reads. Not yet measured on a live group's messages. A group's pinned status message is built, off until the owner turns it on for a group ([ADR-0396](docs/adr/0396-a-group-keeps-one-pinned-status-message.md)); not yet checked on a live group. A link that opens the board, branch notices and bot commands are not built
   yet.
 
 </current>

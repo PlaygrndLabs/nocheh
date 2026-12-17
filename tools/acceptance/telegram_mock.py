@@ -582,6 +582,17 @@ class TelegramMock:
             names=self.state.setdefault('topic_names',{})
             if names.get(f'{chat}:{topic}')==name:return self.error(400,'Bad Request: TOPIC_NOT_MODIFIED')
             names[f'{chat}:{topic}']=name;result=True
+        elif method in ('pinChatMessage','unpinChatMessage','deleteMessage'):
+            # https://core.telegram.org/bots/api#pinchatmessage, #unpinchatmessage, #deletemessage, as a group's status
+            # message uses them (ADR-0396): only a message this bot sent that is still there. The fixture keeps which
+            # message each chat has pinned and drops a deleted one, so an edit of it is refused as Telegram does.
+            found=self.find(data)
+            if found is None:return self.error(400,'Bad Request: message to '+{'pinChatMessage':'pin','unpinChatMessage':'unpin','deleteMessage':'delete'}[method]+' not found')
+            chat=str(found['message']['chat']['id']);pinned=self.state.setdefault('pinned',{})
+            if method=='pinChatMessage':pinned[chat]=found['message']['message_id']
+            elif pinned.get(chat)==found['message']['message_id']:pinned.pop(chat)
+            if method=='deleteMessage':self.state['sent'].remove(found)
+            result=True
         elif method in ('setChatMenuButton','getChatMenuButton'):
             # https://core.telegram.org/bots/api#setchatmenubutton: a private chat's own button, or with no chat_id the
             # default every private chat without its own shows. Each set is recorded in order, so the tester sees what

@@ -210,6 +210,16 @@ as made by Nocheh, and you can undo it there. A change it is not sure of waits f
 Tasks page's **Updates** tab. Turn this off with **Update tasks from group messages** in
 **Settings › Tasks** ([ADR-0395](adr/0395-tasks-follow-what-the-groups-say.md)).
 
+## Status message in a group
+
+On the Tasks page's **Topics** tab, pick a project and turn on **Status message in the group** for
+one of its groups. Nocheh sends one message there that lists the group's open tasks by stage, with
+who each waits on (⏳), what blocks it (⛔) and a high priority. It pins the message and edits it in
+place as tasks change, without sound. This is off until you turn it on, and it is the only message
+Nocheh sends for it. Make the bot an admin of the group with the right to pin messages; without it
+the message stays unpinned and the tab says so. Turn the switch off and Nocheh removes the message
+([ADR-0396](adr/0396-a-group-keeps-one-pinned-status-message.md)).
+
 ## Answer privately
 
 A group answer uses only that group. When Nocheh answers your own question in a group whose
