@@ -1376,7 +1376,7 @@ test('a group’s pinned task list is one switch, on a project’s Topics tab an
     });
   await answerWith(real => ({...real, groups: real.groups.map(group => ({...group, state: 'not_pinned'}))}));
   await page.reload();
-  await row.getByText('Make Nocheh an admin of the group that can pin messages', {exact: false}).waitFor();
+  await row.getByText('an admin of the group with the “Pin messages” right', {exact: false}).waitFor();
   await page.unroute(listed);
   // The button under the message waits for the bot's main Mini App, and the row says where to set it.
   await answerWith(real => ({...real, app: false}));
