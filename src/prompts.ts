@@ -330,8 +330,11 @@ export type SourceText='said'|'reaction'|'person_not_allowed'|'anonymous'|'forwa
 export function sourceLines(text:string|undefined):Record<SourceText,string> {
   return checkedLines('memory.source_texts',sourceTexts,text) as Record<SourceText,string>;
 }
-/** The words Nocheh's task tracker shows in a group: the button under a group's status message (ADR-0398). */
-export const taskGroupTexts=['board: 📋 Open board'].join('\n');
+/** The words Nocheh's task tracker shows in a group: the button under a group's status message (ADR-0398), and the
+ * replies of /status and /track that need words (ADR-0399). */
+export const taskGroupTexts=['board: 📋 Open board','no_project: This group is not in a project yet, so it has no task list.',
+  'read_only: You can read this project’s tasks, but not change them.',
+  'track_usage: Send /track with a title, or reply to a message with /track. In a topic, /track alone tracks the topic.'].join('\n');
 /** Sent to the owner's private chat once an import's messages are all prepared. */
 export const importReady='✅ Import ready: {chats}\n{messages} messages are saved, read and checked for secrets. You can ask about them now.\n⚠️ {failed} of them could not be prepared; see System › Health.';
 /** A message to the owner's private chat about new or worse problems, one line each. */

@@ -241,6 +241,23 @@ The button is off until you turn it on, one group at a time, and a group has it 
 with its status message. Change its label in **Settings › Instructions**, under **Task tracker
 words in a group** ([ADR-0398](adr/0398-a-status-message-can-open-the-board.md)).
 
+## Task commands in a group
+
+Two commands work in a project's group or topic. Nocheh answers them at once, without the agent,
+and only for you and the members who may use Nocheh in that group.
+
+| Command | What it does |
+| --- | --- |
+| `/status` | Shows the group's open tasks by stage, as the status message does |
+| `/track Fix the login page` | Adds a task with that title, in the group or topic you sent it in |
+| `/track` as a reply to a message | Adds a task titled with that message's first line |
+| `/track` alone in a topic | Starts tracking the topic, by its name |
+
+A member whose tasks are **Read only** can use `/status` only. Everything else needs no command:
+write in the group as usual, or tap the board. Change the three replies that have words in
+**Settings › Instructions**, under **Task tracker words in a group**
+([ADR-0399](adr/0399-two-commands-for-a-groups-tasks.md)).
+
 ## Answer privately
 
 A group answer uses only that group. When Nocheh answers your own question in a group whose

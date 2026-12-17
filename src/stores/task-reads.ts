@@ -15,6 +15,7 @@ import {closeSubject} from './one-time-keys.js';
 import type {PreparationRepository} from './preparation.js';
 import type {PreparedContextRepository} from './prepared-context.js';
 import type {ProjectRepository} from './projects.js';
+import {isTaskCommand} from './task-commands.js';
 import type {AutoView,TaskActor,TaskRepository} from './tasks.js';
 
 /**
@@ -194,6 +195,10 @@ export class TaskReadRepository {
     // What Nocheh may not learn from it does not read here either: a hidden message, a superseded reaction, Nocheh's own
     // cards and notices, a bare bot command.
     if(!await s.access.canLearn(source.reference,binding)||await s.access.notLearned(source.reference))return {state:'skipped',reason:'not_read'};
+    // A /status or /track message already did what it asks (ADR-0399): read here too, a /track would add its task twice.
+    const row=(await s.archive.pool.query('SELECT payload FROM events WHERE id=$1',[id])).rows[0];
+    let words:unknown;try{words=JSON.parse(row.payload.toString())?.message?.text;}catch{}
+    if(isTaskCommand(words))return {state:'skipped',reason:'task_command'};
     const ready=await s.preparation.status(id);
     if(ready.state==='failed')return {state:'skipped',reason:'not_prepared'};
     if(ready.state!=='completed')return {state:'waiting'};

@@ -1,0 +1,141 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import pg from 'pg';
+import {digest} from '../src/archive.js';
+import type {Reader} from '../src/access.js';
+import {chatDirectory,installChatsForTest} from '../src/chats.js';
+import {installMembersForTest} from '../src/members.js';
+import {honchoEngine} from '../src/memory/honcho.js';
+import {connectStores,initializeStoreDatabases} from '../src/stores/connections.js';
+import {isTaskCommand,taskCommand} from '../src/stores/task-commands.js';
+import {fixtureServices,fixtureTelegram,type FakeCall} from './fixture-agent.js';
+import {GP1,GP1_TOPIC,GP1_TOPIC_KEY,GP4,GP_GROUP_IDS,MEMBER_GP,MEMBER_GP_ACCOUNT,MEMBER_GP_ID,NG_GROUP_IDS,OWNER,P1,fixtureChats,memberAppMembers,seedChats,seedGroups,
+  seedMembers} from './fixture-groups.js';
+
+const served=[...GP_GROUP_IDS,...NG_GROUP_IDS],owner:Reader={admin:true,scope:null};
+
+test('/status and /track are read as commands only when they are this bot\'s own, and never from a forward',()=>{
+  assert.deepEqual(taskCommand({text:'/status'},'Nocheh_Bot'),{name:'status',title:''});
+  assert.deepEqual(taskCommand({text:' /Track   Fix the\n login  page '},null),{name:'track',title:'Fix the login page'});
+  assert.deepEqual(taskCommand({text:'/track@nocheh_bot Ship it'},'Nocheh_Bot'),{name:'track',title:'Ship it'});
+  assert.deepEqual(taskCommand({text:'/status@Nocheh_Bot'},'Nocheh_Bot'),{name:'status',title:''});
+  // A command that names a bot waits until this bot knows its own name, and is left alone when it names another.
+  assert.equal(taskCommand({text:'/status@Nocheh_Bot'},null),'unknown_bot');
+  assert.equal(taskCommand({text:'/status@Another_Bot'},'Nocheh_Bot'),null);
+  for(const text of ['status','/statusnow','/tracker x','please /track this','/start','/track@ x',7,null,undefined])assert.equal(taskCommand({text},'Nocheh_Bot'),null,String(text));
+  assert.equal(taskCommand(null,'Nocheh_Bot'),null);
+  // A forward carries words from elsewhere: it never runs a command (ADR-0250).
+  assert.equal(taskCommand({text:'/track Fix it',forward_origin:{type:'user',sender_user:{id:9,first_name:'Someone'},date:1700000000}},'Nocheh_Bot'),null);
+  // Auto update leaves every such message alone, whichever bot it names.
+  for(const text of ['/status','/track Fix it','/track@Another_Bot x','  /STATUS  '])assert.equal(isTaskCommand(text),true,text);
+  for(const text of ['track this','/tracking',7,null])assert.equal(isTaskCommand(text),false,String(text));
+});
+
+// ADR-0399: fixed replies in a project's group, from storage alone. No agent runs.
+test('/status answers with the group\'s tasks and /track adds one, with no agent and once per message',
+ {skip:process.env.NOCHEH_STORES_FIXTURE!=='1',timeout:300000},async()=>{
+  const config:pg.PoolConfig={host:process.env.PGHOST!,user:'nocheh',database:'nocheh',password:process.env.PGPASSWORD!};
+  const check=new pg.Client(config);await check.connect();try{assert.equal((await check.query("SELECT current_setting('cluster_name') AS name")).rows[0].name,'nocheh-stores-fixture');}finally{await check.end();}
+  const passwords={archive:digest('archive-fixture'),derived:digest('derived-fixture'),control:digest('control-fixture')};await initializeStoreDatabases(config,passwords);
+  const stores=connectStores(config,passwords),db=stores.control,root=await mkdtemp(join(tmpdir(),'nocheh-task-commands-')),base=Date.now(),key='task-commands:'+base;
+  const policy={enabled:true,owner_id:OWNER,owner_chat:OWNER,group_ids:served};
+  // The topic has a name in Telegram, which the directory knows.
+  const known=fixtureChats(served);known.chats.find(chat=>chat.id===GP1_TOPIC)!.title='Login flow';
+  const restoreChats=installChatsForTest(chatDirectory(known)),restoreMembers=installMembersForTest(memberAppMembers());
+  const started:unknown[]=[],replies:Record<string,any>[]=[];
+  const runtime:FakeCall=async(operation,input)=>{
+    if(operation==='guard.detect')return {literals:[]};
+    assert.equal(operation,'run.start');started.push(input);return {state:'done',stage:'delivery'};
+  };
+  const telegram=fixtureTelegram((operation,input)=>{if(operation==='telegram.reply')replies.push(JSON.parse(JSON.stringify(input)));});
+  const s=fixtureServices(stores,{dataDir:root,detectorVersion:'fixture',serviceToken:digest('task-commands:'+base),policy:()=>policy,runtime,telegram,
+    memoryEngine:honchoEngine(async()=>{throw Error('no memory provider');}),groupReplies:{mode:'addressed',names:['Nocheh']}});
+  const authority=(family:string)=>db.query('SELECT epoch FROM workflow_owners WHERE family=$1',[family]).then(r=>({owner:'inngest' as const,epoch:Number(r.rows[0].epoch)}));
+  let update=base;
+  /** One group message through capture, preparation and its turn; returns the turn's state and the reply it sent. */
+  const say=async(text:string,more:Record<string,unknown>={},from:string=OWNER,chat:string=GP1)=>{
+    update++;
+    const message={message_id:update,date:1700000000,chat:{id:Number(chat),type:'supergroup'},from:{id:Number(from),is_bot:false,first_name:from===OWNER?'Owner':'Mira'},text,...more};
+    const id=(await s.capture.capture({version:1,key:`telegram:123456:update:${update}`,origin:'live',kind:'telegram_update',bot_id:'123456',scope:chat,
+      source_id:String(update),revision:'1',occurred_at:null,text,payload:{update_id:update,message}})).source.reference.id;
+    assert.equal((await s.preparation.run(id,async()=>{throw Error('unexpected download');},'fixture',s.detect,await authority('preparation'))).state,'completed');
+    const before=replies.length,result=await s.telegram.run(id,await authority('telegram'));
+    return {id,state:result.state,reply:replies.slice(before),code:(await db.query('SELECT error_code FROM dispatches WHERE event_id=$1',[id])).rows[0]?.error_code??null};
+  };
+  try {
+    await s.guards.reconcile();await s.guards.setMode('on');
+    await seedChats(db,known);await seedMembers(db,memberAppMembers());await seedGroups(db);
+    await db.query('DELETE FROM owner_tasks');await db.query("UPDATE owner_task_settings SET settings='{}'::jsonb");
+    await s.tasks.create(owner,{operation_id:key+':api',title:'Payment API',scope:P1,group:GP1,priority:4});
+    const made=async()=>(await db.query(`SELECT title,group_id,tracks_topic,origin,created_by->>'kind' AS by,created_by_account AS account,source_event FROM owner_tasks
+      WHERE origin='chat' ORDER BY created_at,title`)).rows;
+    const answer=(said:Awaited<ReturnType<typeof say>>)=>[said.state,said.reply.map(item=>[item.chat_id,item.text,item.send_class,item.presence])];
+
+    // /status: the group's open tasks by stage, as its status message shows them, to the owner and to a member.
+    const listed=await say('/status');
+    assert.deepEqual(answer(listed),['completed',[[GP1,'📋 P1\n\nTo do\n• Payment API · Urgent','card',false]]]);
+    assert.equal((await say('/status@Nocheh_Bot',{},MEMBER_GP)).reply[0]?.text,'📋 P1\n\nTo do\n• Payment API · Urgent');
+    // Another bot's command is an ordinary message: in a group that answers only what addresses Nocheh, it gets no turn.
+    const other=await say('/status@Another_Bot');
+    assert.deepEqual([other.state,other.code,other.reply],['skipped','not_addressed',[]]);
+
+    // /track <title>: a task with those words, where it was sent, by who sent it, from that message.
+    const fix=await say('/track  Fix the\n login page');
+    assert.deepEqual(answer(fix),['completed',[[GP1,'📌 Fix the login page · To do','card',false]]]);
+    const call=await say('/track@Nocheh_Bot Call the printer',{},MEMBER_GP);
+    assert.equal(call.reply[0]?.text,'📌 Call the printer · To do');
+    // As a reply to a message: that message's first line is the title.
+    const posters=await say('/track',{reply_to_message:{message_id:5,date:1700000000,chat:{id:Number(GP1),type:'supergroup'},
+      from:{id:Number(MEMBER_GP),is_bot:false,first_name:'Mira'},text:'  We need new posters before Friday \nand flyers too'}});
+    assert.equal(posters.reply[0]?.text,'📌 We need new posters before Friday · To do');
+    assert.deepEqual(await made(),[
+      {title:'Fix the login page',group_id:GP1,tracks_topic:false,origin:'chat',by:'owner',account:null,source_event:fix.id},
+      {title:'Call the printer',group_id:GP1,tracks_topic:false,origin:'chat',by:'member',account:MEMBER_GP_ACCOUNT,source_event:call.id},
+      {title:'We need new posters before Friday',group_id:GP1,tracks_topic:false,origin:'chat',by:'owner',account:null,source_event:posters.id}]);
+    // One message adds one task, whatever is built again.
+    const again=await s.tasks.track({event:fix.id,project:P1,group:GP1,actor:{kind:'owner'},account:null},{title:'Fix the login page'});
+    assert.equal((await made()).length,3);assert.equal(again.title,'Fix the login page');
+
+    // /track alone in a topic starts tracking the topic, by its name. Telegram names the topic's first service message
+    // as what the command replies to; it has no words. Sent again, it answers with the same task.
+    const inTopic={message_thread_id:Number(GP1_TOPIC_KEY),is_topic_message:true,
+      reply_to_message:{message_id:7,date:1700000000,chat:{id:Number(GP1),type:'supergroup'},forum_topic_created:{name:'Login flow',icon_color:7322096}}};
+    assert.equal((await say('/track',inTopic)).reply[0]?.text,'📌 Login flow · To do');
+    assert.equal((await say('/track',inTopic,MEMBER_GP)).reply[0]?.text,'📌 Login flow · To do');
+    assert.deepEqual((await made()).filter(row=>row.tracks_topic).map(row=>[row.title,row.group_id]),[['Login flow',GP1_TOPIC]]);
+    // With a title, a task of the topic like any other.
+    assert.equal((await say('/track Reset password email',inTopic)).reply[0]?.text,'📌 Reset password email · To do');
+    assert.deepEqual((await made()).filter(row=>row.title==='Reset password email').map(row=>[row.group_id,row.tracks_topic]),[[GP1_TOPIC,false]]);
+
+    // Nothing to add: the owner's own words say how, and the owner can change them.
+    assert.match((await say('/track')).reply[0]?.text,/^Send \/track with a title/);
+    await db.query(`UPDATE owner_prompts SET texts=texts||jsonb_build_object('tasks.group_texts',$1::text)`,['track_usage: عنوان را بعد از /track بنویسید.']);
+    assert.equal((await say('/track')).reply[0]?.text,'عنوان را بعد از /track بنویسید.');
+    await db.query(`UPDATE owner_prompts SET texts=texts-'tasks.group_texts'`);
+    // A forward never runs a command (ADR-0250): it is an ordinary message.
+    const forwarded=await say('/track Not mine',{forward_origin:{type:'user',sender_user:{id:9,is_bot:false,first_name:'Someone'},date:1700000000}});
+    assert.deepEqual([forwarded.state,forwarded.code,forwarded.reply],['skipped','not_addressed',[]]);
+    // A member whose tasks are read only reads the list and adds nothing.
+    const count=(await made()).length,readOnly=installMembersForTest(memberAppMembers({[MEMBER_GP_ID]:{tasks:'read'}}));
+    try {
+      assert.match((await say('/track Not allowed',{},MEMBER_GP)).reply[0]?.text,/^You can read this project’s tasks/);
+      assert.match((await say('/status',{},MEMBER_GP)).reply[0]?.text,/^📋 P1/);
+    } finally {readOnly();}
+    // A group in no project has no list.
+    assert.match((await say('/status',{},OWNER,GP4)).reply[0]?.text,/^This group is not in a project yet/);
+    assert.match((await say('/track Nowhere',{},OWNER,GP4)).reply[0]?.text,/^This group is not in a project yet/);
+    assert.equal((await made()).length,count);
+
+    // Auto update leaves a command's message alone: read too, a /track would add its task twice (ADR-0395).
+    for(let pass=0;pass<6;pass++)await s.taskReads.run();
+    const read=async(id:string)=>{const row=(await db.query('SELECT state,reason FROM task_reads WHERE event_id=$1',[id])).rows[0];return [row.state,row.reason];};
+    assert.deepEqual([await read(fix.id),await read(call.id)],[['skipped','task_command'],['skipped','task_command']]);
+    // A command with no other words is never read at all (ADR-0346).
+    assert.deepEqual([await read(listed.id),await read(posters.id)],[['skipped','not_read'],['skipped','not_read']]);
+    // No agent ran for any of it.
+    assert.equal(started.length,0);
+  } finally {restoreMembers();restoreChats();await s.prepared.settled();await stores.close();await rm(root,{recursive:true,force:true});}
+});

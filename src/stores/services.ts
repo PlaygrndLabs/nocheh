@@ -6,6 +6,7 @@ import {ChatToolSettingsRepository} from './chat-tools.js';
 import {TaskRepository,type TaskActor,type TaskView} from './tasks.js';
 import {TaskReadRepository} from './task-reads.js';
 import {TaskStatusRepository} from './task-status.js';
+import {TaskCommands} from './task-commands.js';
 import {readSetGroups,readSetOf,recallScope,servedGroups} from '../spaces.js';
 import {memberTaskViews as memberTaskViewsOf} from './member-task-views.js';
 import {PromptRepository} from '../prompts.js';
@@ -274,7 +275,8 @@ export function storageServices(stores:StorePools,options:{dataDir:string;detect
     controlledActions,controlledExecution,memoryAccess,memoryMap,
     chatSends,
     privateAnswers,
-    telegramActions,actionCommands,telegram:new TelegramDispatchRepository(archive,access,sources,derived,guards,preparation,prepared,turns,actionCommands,memoryAccess,options.runtime,options.agent,options.serviceToken??'',detect,options.groupReplies??groupReplies(process.env),privateAnswers),
+    telegramActions,actionCommands,telegram:new TelegramDispatchRepository(archive,access,sources,derived,guards,preparation,prepared,turns,actionCommands,memoryAccess,options.runtime,options.agent,options.serviceToken??'',detect,options.groupReplies??groupReplies(process.env),privateAnswers,
+      new TaskCommands(stores.control,projects,tasks,sender)),
     continuations:new ActionContinuationRepository(archive,access,derived,guards,prepared,turns,options.agent,options.serviceToken??'',options.runtime),
     memberAsks,memberAskTurns:new OwnerMemberAskTurns(memberAsks,archive,access,derived,guards,prepared,turns,options.agent,options.serviceToken??'',options.runtime),
     capture,sourcePortability,imports:new ImportRepository(sourcePortability,access,{call:options.runtime,owner:()=>ownerChat(options.policy())}),derivativePortability,ownerPortability:new OwnerPortabilityRepository(stores),legacyImports:new LegacyImportRepository(sourcePortability,derivativePortability),

@@ -10,6 +10,7 @@ import {HttpError} from '../http.js';
 import type {RuntimeCall} from '../runtime.js';
 import type {Agent,TurnReceipt} from '../agent/agent.js';
 import {groupReplies as replySettings,groupTurn,identityCache,type GroupReplies} from '../telegram-addressing.js';
+import {taskCommand,type TaskCommands} from './task-commands.js';
 import {observation,type Observation} from '../workflows/pipeline.js';
 import {chatFamily,enterFamily,leaveFamily,releaseOperation,type ExecutionAuthority} from '../workflows/store.js';
 import type {ArchiveRepository,SourceReference} from './archive.js';
@@ -159,7 +160,7 @@ export class TelegramDispatchRepository {
     readonly derived:DerivedRepository,readonly guards:GuardRepository,readonly preparation:PreparationRepository,
     readonly prepared:PreparedContextRepository,readonly turns:RuntimeTurnRepository,readonly actions:ActionCommandRepository,
     readonly memoryAccess:MemoryAccessRepository,readonly call:RuntimeCall,readonly agent:Agent,readonly token:string,readonly detect:(text:string)=>Promise<unknown>,
-    readonly groupReplies:GroupReplies=replySettings(process.env),readonly answers?:PrivateAnswerRepository){}
+    readonly groupReplies:GroupReplies=replySettings(process.env),readonly answers?:PrivateAnswerRepository,readonly taskCommands?:TaskCommands){}
   private get control(){return this.access.stores.control;}
   /** The bot's own username and display name in each app, which address it in groups there. */
   private readonly identities=new Map<ChatApp,ReturnType<typeof identityCache>>();
@@ -708,7 +709,7 @@ export class TelegramDispatchRepository {
     return {reference,input};
   }
   private async build(source:SourceReference,attempt:number,others:string[]=[]):Promise<{reference:DerivativeReference;input:Input}|Observation|'not_addressed'|'member_daily_limit'> {
-    const original=(await this.archive.pool.query('SELECT source_key,payload,scope,channel,bot_id FROM events WHERE id=$1',[source.id])).rows[0];
+    const original=(await this.archive.pool.query('SELECT source_key,payload,scope,channel,bot_id,origin FROM events WHERE id=$1',[source.id])).rows[0];
     // The app the message came in through: the turn answers there, through the same door (ADR-0252).
     const app=original.channel as ChatApp;
     if(!isChatApp(app))return observation('skipped','admission');
@@ -780,24 +781,34 @@ export class TelegramDispatchRepository {
       if(addressing&&other)addressing={direct:addressing.direct||other.direct,handles:[...new Set([...addressing.handles,...other.handles])].sort().slice(0,20)};
     }
     // A group message nobody addressed to the bot stays archived without a turn; the next turn sees it as recent.
-    let groupMember:Member|null=null;
+    let groupMember:Member|null=null,fixed:string|null=null;
     if(!scope.owner&&scope.member===undefined) {
       const identity=await this.identity(app).catch(()=>null);
-      // Until the bot knows its own name and @username, a mention of either cannot be recognized; skipping the message
-      // for good on that guess would lose it, so the decision waits for the bot.
-      if(!groupTurn(this.groupReplies,addressing,text,identity))return identity?'not_addressed':observation('waiting','admission',0,Date.now()+10000,'prerequisite');
-      // A member's addressed turn counts against their daily message cap; the owner's never does (step 3). Over it, they get
-      // the owner's fixed reply, at most once a UTC day per group, and no turn.
-      groupMember=isOwnerIn(this.access.policy(),app,scope.user_id)?null:members().memberOf(appAccount(app,scope.user_id));
-      if(groupMember&&await this.overDailyCap(groupMember.id,source.id)) {
-        const message=payload.message,texts=await ownerPrompts(this.control);
-        try{await this.groupRefusal({app,event_id:source.id,chat_id:original.scope,message_id:String(message.message_id),user_id:scope.user_id},message,'daily_limit',
-          texts['telegram.member_daily_limit']??memberDailyLimitReply);}catch{/* Best effort: the message stays archived either way. */}
-        return 'member_daily_limit';
+      // /status and /track in a project's group (ADR-0399) get a fixed reply, whoever the message addresses, and count
+      // against no daily cap: no agent runs. One in an album, or sent to another bot, is an ordinary message.
+      const command=this.taskCommands&&app==='telegram'&&original.origin==='live'&&!parts.length?taskCommand(payload.message,identity?.username):null;
+      if(command==='unknown_bot')return observation('waiting','admission',0,Date.now()+10000,'prerequisite');
+      if(command) {
+        fixed=await this.taskCommands!.reply({event:source.id,message:payload.message,space,command});
+        if(fixed===null)return 'not_addressed';
+      }
+      else {
+        // Until the bot knows its own name and @username, a mention of either cannot be recognized; skipping the message
+        // for good on that guess would lose it, so the decision waits for the bot.
+        if(!groupTurn(this.groupReplies,addressing,text,identity))return identity?'not_addressed':observation('waiting','admission',0,Date.now()+10000,'prerequisite');
+        // A member's addressed turn counts against their daily message cap; the owner's never does (step 3). Over it, they get
+        // the owner's fixed reply, at most once a UTC day per group, and no turn.
+        groupMember=isOwnerIn(this.access.policy(),app,scope.user_id)?null:members().memberOf(appAccount(app,scope.user_id));
+        if(groupMember&&await this.overDailyCap(groupMember.id,source.id)) {
+          const message=payload.message,texts=await ownerPrompts(this.control);
+          try{await this.groupRefusal({app,event_id:source.id,chat_id:original.scope,message_id:String(message.message_id),user_id:scope.user_id},message,'daily_limit',
+            texts['telegram.member_daily_limit']??memberDailyLimitReply);}catch{/* Best effort: the message stays archived either way. */}
+          return 'member_daily_limit';
+        }
       }
     }
     // Command authority comes from the original owner DM, never a guarded edit.
-    const reply=refusal??await this.actions.controlReply(source),control=reply===null?null:await this.prepared.prepare(principal,reply,this.detect);
+    const reply=refusal??fixed??await this.actions.controlReply(source),control=reply===null?null:await this.prepared.prepare(principal,reply,this.detect);
     const untranscribed=await this.untranscribedEarlier(source,space);
     const personal=scope.owner||scope.member!==undefined;
     // Everyone but the owner reads the sender and anyone a forward came from by their People names; the owner's own chat

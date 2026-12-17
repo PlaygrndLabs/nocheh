@@ -2057,6 +2057,17 @@ export class TaskRepository {
       :await this.change(operation,change.task,{...change.body,expected_revision:change.revision},context);
     return {id:(result as {id:string}).id,revision:Number((result as {revision:unknown}).revision)};
   }
+  /**
+   * A task a person asked for with /track in a project's group or topic (ADR-0399): an ordinary new task by that
+   * person, from their message, labelled with where it was sent. One message adds at most one task.
+   */
+  async track(read:{event:string;project:string;group:string;actor:TaskActor;account:string|null},body:{title:string;tracks_topic?:boolean}):Promise<{id:string;title:string;status:string}> {
+    const chat=read.group,group=directory().groupOf(chat)??chat;
+    const setter:Setter=read.actor.kind==='member'?{by:'person',account:read.account,name:read.actor.name??null,chat,group}:{by:'owner',account:null,name:null,chat,group};
+    const context:Context={origin:'chat',actor:read.actor,source:read.event,within:read.project,chat:true,setter};
+    const made=await this.insert('track:'+digest(canonical(['task-track-v1',read.event])),{...body,scope:read.project,group:chat},context) as {id:string;title:string;status:string};
+    return {id:made.id,title:made.title,status:made.status};
+  }
   async remind():Promise<number> {
     const owner=this.delivery?.owner();
     if(!this.delivery||!owner)return 0;
