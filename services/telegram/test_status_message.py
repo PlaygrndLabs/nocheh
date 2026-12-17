@@ -12,22 +12,25 @@ from unittest.mock import patch
 from telegram.error import BadRequest, Forbidden, NetworkError
 
 from .capture import OUTBOUND_CHECK, DISPATCH_KEY, SEND_CLASS, Held
-from .checks import status_button, status_check
+from .checks import status_bold, status_button, status_check
 from .gateway import TelegramService
 from .sends import class_of, kind_of
 from .settings import Policy
 
 OWNER, GROUP, STRANGER = '111', '-1001234567890', '-1009876543210'
 ID = 'a' * 64
-TEXT = '📋 Studio launch\n\nReview\n• Login page ⏳ Ali'
+TEXT = 'Studio launch\n\nReview\n• Login page\n   @ali_fixture'
+# The project's name and the stage's, in bold (ADR-0409).
+BOLD = [{'type': 'bold', 'offset': 0, 'length': 13}, {'type': 'bold', 'offset': 15, 'length': 6}]
 BOT_NAME = 'synthetic_fixture_bot'
-BUTTON = {'text': '📋 Open board', 'url': 'https://t.me/' + BOT_NAME + '?startapp=b' + 'A' * 43}
+BUTTON = {'text': 'Open board', 'url': 'https://t.me/' + BOT_NAME + '?startapp=b' + 'A' * 43}
 KEYBOARD = {'inline_keyboard': [[BUTTON]]}
 
 
-def keyboard(markup):
-    """A request's buttons as Telegram gets them: absent without any."""
-    return {} if markup is None else {'reply_markup': markup.to_dict()}
+def keyboard(markup, entities=None):
+    """A request's buttons and formatting as Telegram gets them: each absent without any."""
+    return {**({} if markup is None else {'reply_markup': markup.to_dict()}),
+            **({} if entities is None else {'entities': [{'type': item.type, 'offset': item.offset, 'length': item.length} for item in entities]})}
 
 
 class Bot:
@@ -61,13 +64,13 @@ class Bot:
         if isinstance(answer, Exception): raise answer
         return answer
 
-    async def send_message(self, chat_id, text, parse_mode=None, disable_notification=None, link_preview_options=None, reply_markup=None):
-        self.answer('sendMessage', {'chat_id': chat_id, 'text': text, 'disable_notification': disable_notification, **keyboard(reply_markup)})
+    async def send_message(self, chat_id, text, parse_mode=None, entities=None, disable_notification=None, link_preview_options=None, reply_markup=None):
+        self.answer('sendMessage', {'chat_id': chat_id, 'text': text, 'disable_notification': disable_notification, **keyboard(reply_markup, entities)})
         self.next_id += 1
         return SimpleNamespace(message_id=self.next_id)
 
-    async def edit_message_text(self, text, chat_id=None, message_id=None, parse_mode=None, link_preview_options=None, reply_markup=None):
-        return self.answer('editMessageText', {'chat_id': chat_id, 'message_id': message_id, 'text': text, **keyboard(reply_markup)})
+    async def edit_message_text(self, text, chat_id=None, message_id=None, parse_mode=None, entities=None, link_preview_options=None, reply_markup=None):
+        return self.answer('editMessageText', {'chat_id': chat_id, 'message_id': message_id, 'text': text, **keyboard(reply_markup, entities)})
 
     async def pin_chat_message(self, chat_id, message_id, disable_notification=None):
         return self.answer('pinChatMessage', {'chat_id': chat_id, 'message_id': message_id, 'disable_notification': disable_notification})
@@ -187,6 +190,34 @@ class StatusMessageTests(unittest.IsolatedAsyncioTestCase):
                 ('editMessageText', {'chat_id': int(GROUP), 'message_id': 501, 'text': TEXT, 'reply_markup': KEYBOARD}),
                 ('editMessageText', {'chat_id': int(GROUP), 'message_id': 501, 'text': TEXT})])
 
+    async def test_the_message_shows_in_bold_only_the_stretches_storage_asks_for(self):
+        # ADR-0409: the project's name and each stage's are bold, on a new message and on every edit; an edit without
+        # any goes back to plain text. A name written as @username is Telegram's own to link.
+        with tempfile.TemporaryDirectory() as folder:
+            service = self.service(Path(folder))
+            await service.show_status({'id': ID, 'chat_id': GROUP, 'text': TEXT, 'entities': BOLD, 'button': BUTTON})
+            await service.show_status({'id': 'b' * 64, 'chat_id': GROUP, 'text': TEXT, 'message_id': 501, 'entities': BOLD})
+            await service.show_status({'id': 'c' * 64, 'chat_id': GROUP, 'text': TEXT, 'message_id': 501})
+            self.assertEqual([call for call in service.bot.calls if call[0] != 'pinChatMessage'], [
+                ('sendMessage', {'chat_id': int(GROUP), 'text': TEXT, 'disable_notification': True, 'reply_markup': KEYBOARD, 'entities': BOLD}),
+                ('editMessageText', {'chat_id': int(GROUP), 'message_id': 501, 'text': TEXT, 'entities': BOLD}),
+                ('editMessageText', {'chat_id': int(GROUP), 'message_id': 501, 'text': TEXT})])
+            calls, size = len(service.bot.calls), len(TEXT) + 300
+            for bad in ('bold', [], [{'type': 'bold', 'offset': 0}], [{'type': 'italic', 'offset': 0, 'length': 3}],
+                        [{'type': 'text_link', 'offset': 0, 'length': 3, 'url': 'https://example.test/'}], [{'type': 'bold', 'offset': 0, 'length': 3, 'url': 'https://example.test/'}],
+                        [{'type': 'text_mention', 'offset': 0, 'length': 3}], [{'type': 'bold', 'offset': -1, 'length': 3}], [{'type': 'bold', 'offset': 0, 'length': 0}],
+                        [{'type': 'bold', 'offset': '0', 'length': 3}], [{'type': 'bold', 'offset': 0, 'length': True}], [{'type': 'bold', 'offset': size - 1, 'length': 2}],
+                        [{'type': 'bold', 'offset': 0, 'length': 5}, {'type': 'bold', 'offset': 4, 'length': 3}], [{'type': 'bold', 'offset': 6, 'length': 2}, {'type': 'bold', 'offset': 0, 'length': 3}],
+                        [{'type': 'bold', 'offset': index, 'length': 1} for index in range(0, 202, 2)]):
+                with self.subTest(bad), self.assertRaisesRegex(ValueError, 'invalid_status_message'):
+                    await service.show_status({'id': 'd' * 64, 'chat_id': GROUP, 'text': TEXT + 'x' * 300, 'message_id': 501, 'entities': bad})
+            with self.assertRaisesRegex(ValueError, 'invalid_status_message'):
+                await service.show_status({'id': 'd' * 64, 'chat_id': GROUP, 'message_id': 501, 'remove': True, 'entities': BOLD})
+            self.assertEqual(len(service.bot.calls), calls)
+            # Offsets count UTF-16 units, as Telegram does.
+            self.assertEqual(len(status_bold([{'type': 'bold', 'offset': 0, 'length': 9}], len('Studio 🚀'.encode('utf-16-le')) // 2)), 1)
+            self.assertIsNone(status_bold(None, 0))
+
     async def test_only_a_link_to_this_bots_own_app_is_a_button(self):
         with tempfile.TemporaryDirectory() as folder:
             service = self.service(Path(folder))
@@ -301,6 +332,20 @@ class StatusMessageTests(unittest.IsolatedAsyncioTestCase):
                 with_button(method, parameters)
         with self.assertRaises(Held):
             check('editMessageText', {'chat_id': int(GROUP), 'message_id': 77, 'text': TEXT, 'reply_markup': KEYBOARD})
+        # With bold stretches, the message and its edits carry exactly those, and nothing else is formatted.
+        fake = [SimpleNamespace(type=item['type'], offset=item['offset'], length=item['length']) for item in BOLD]
+        with_bold = status_check(GROUP, TEXT, {'message_id': 77}, None, fake)
+        with_bold('sendMessage', {'chat_id': int(GROUP), 'text': TEXT, 'entities': BOLD})
+        with_bold('editMessageText', {'chat_id': int(GROUP), 'message_id': 77, 'text': TEXT, 'entities': BOLD})
+        with_bold('pinChatMessage', {'chat_id': int(GROUP), 'message_id': 77})
+        link = {'type': 'text_link', 'offset': 0, 'length': 13, 'url': 'https://example.test/'}
+        for entities in (None, BOLD[:1], BOLD + [{'type': 'bold', 'offset': 24, 'length': 3}], [link, BOLD[1]], [{**BOLD[0], 'url': 'https://example.test/'}, BOLD[1]],
+                         [{**BOLD[0], 'type': 'text_mention'}, BOLD[1]]):
+            for method, more in (('sendMessage', {}), ('editMessageText', {'message_id': 77})):
+                with self.subTest(method=method, entities=entities), self.assertRaises(Held):
+                    with_bold(method, {'chat_id': int(GROUP), 'text': TEXT, **more, **({} if entities is None else {'entities': entities})})
+        with self.assertRaises(Held):
+            check('editMessageText', {'chat_id': int(GROUP), 'message_id': 77, 'text': TEXT, 'entities': BOLD})
         # A removal admits no text at all.
         gone = status_check(GROUP, None, {'message_id': 77})
         gone('deleteMessage', {'chat_id': int(GROUP), 'message_id': 77})

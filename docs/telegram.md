@@ -221,8 +221,11 @@ that instead ([ADR-0406](adr/0406-a-to-do-list-in-a-group-is-read-as-tasks.md)).
 
 Open the group in **Chats**, go to its **Memory and project** tab and turn on **Pin task list in
 this group**. The same switch is on the Tasks page's **Topics** tab, for every group of the project
-you pick there. Nocheh sends one message there that lists the group's open tasks by stage, with
-who each waits on (⏳), what blocks it (⛔) and a high priority. It pins the message and edits it in
+you pick there. Nocheh sends one message there that lists the group's open tasks by stage. The
+project's name and each stage are bold. Each task has a line with its title and, under it, who it
+waits on, a high priority and what blocks it. Someone with a Telegram username is written as
+@username, so Telegram links them
+([ADR-0409](adr/0409-a-task-list-reads-as-a-plain-formatted-list.md)). It pins the message and edits it in
 place as tasks change, without sound. This is off until you turn it on, and it is the only message
 Nocheh sends for it. Make the bot an admin of the group with the **Pin messages** right: Telegram
 lets a bot pin only as an admin, and the members' "Pin messages" permission is not enough. You can also

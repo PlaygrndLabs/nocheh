@@ -17,7 +17,7 @@ import {forwardOrigin} from '../forwarded.js';
 import {HttpError} from '../http.js';
 import {labeledLines,ownerPrompts,taskGroupTexts} from '../prompts.js';
 import type {ProjectRepository} from './projects.js';
-import {statusText} from './task-status.js';
+import {statusText,statusWords} from './task-status.js';
 import type {TaskActor,TaskRepository} from './tasks.js';
 
 export type TaskCommand={name:'status'|'track';title:string};
@@ -70,7 +70,8 @@ export class TaskCommands {
     const project=(await this.projects.effective(space)).project;
     if(!project||project.state!=='active')return texts.no_project!;
     const group=directory().groupOf(space)??space;
-    if(command.name==='status')return statusText(project.name,await this.tasks.seenIn(project.id,group));
+    // A reply is a new message: it names people in plain words, so it calls nobody (ADR-0409).
+    if(command.name==='status')return statusText(project.name,await this.tasks.seenIn(project.id,group),statusWords(texts));
     if(from.readOnly)return texts.read_only!;
     const replied=(input.message as {reply_to_message?:{text?:unknown;caption?:unknown}}|null)?.reply_to_message;
     // In a topic, Telegram names the topic's first service message as what every message replies to: it has no words.

@@ -11,7 +11,7 @@ import {installMembersForTest} from '../src/members.js';
 import {honchoEngine} from '../src/memory/honcho.js';
 import {connectStores,initializeStoreDatabases} from '../src/stores/connections.js';
 import {boardLink,boardStart,readBoardStart} from '../src/board-link.js';
-import {STATUS_TASKS,TaskStatusRepository,statusText} from '../src/stores/task-status.js';
+import {STATUS_TASKS,TaskStatusRepository,statusMessage,statusText} from '../src/stores/task-status.js';
 import {fixtureServices} from './fixture-agent.js';
 import {ALI,GP1,GP1_TOPIC,GP2,GP3,GP4,GP_GROUP_IDS,NG_GROUP_IDS,OWNER,P1,P2,fixtureChats,fixtureDirectory,memberAppMembers,seedAssignee,seedChats,seedGroups,
   seedMembers} from './fixture-groups.js';
@@ -21,23 +21,37 @@ const stages=[{id:'todo',name:'To do'},{id:'doing',name:'In progress'},{id:'revi
 const priorities=[0,1,2,3,4].map(level=>({level,name:['No priority','Low','Medium','High','Urgent'][level]!}));
 const task=(title:string,status:string,more:Record<string,unknown>={})=>({title,status,priority:0,assignees:[],assignees_other:0,blocked_by:[],...more});
 
-test('a status message lists open tasks by stage with who they wait on, what blocks them and a high priority, in no words of its own',()=>{
-  assert.equal(statusText('Studio launch',{stages,priorities,tasks:[],more:false}),'📋 Studio launch\n\n✓');
-  const text=statusText(' Studio\n launch ',{stages,priorities,more:false,tasks:[
+const words={blocked:'blocked by',none:'No open tasks.'};
+
+// ADR-0409: bold headings, one line per task with a second line for who it waits on, its priority and what blocks it.
+test('a status message lists open tasks by stage with who they wait on, a high priority and what blocks them, with no sign but its bullets',()=>{
+  assert.equal(statusText('Studio launch',{stages,priorities,tasks:[],more:false},words),'Studio launch\n\nNo open tasks.');
+  const view={stages,priorities,more:false,handles:{Ali:'ali_fixture',Omid:'omid_fixture'},tasks:[
     task('Payment API','doing',{priority:4,blocked_by:[{title:'Sign the contract',state:'open'},{title:'Closed one',state:'done'}]}),
     task('Login page','review',{assignees:[{name:'Ali'},{name:'Sara'},{name:'Mira'},{name:'Omid'}],assignees_other:2,priority:3}),
     task('Write the docs','doing',{assignees:[],assignees_other:1,priority:2}),
-    task('A stage that is gone','archived-stage')]});
-  assert.equal(text,['📋 Studio launch','','In progress','• Payment API ⛔ Sign the contract · Urgent','• Write the docs ⏳ +1','','Review','• Login page ⏳ Ali, Sara, Mira, +3 · High'].join('\n'));
+    task('A stage that is gone','archived-stage')]};
+  const lines=(login:string)=>['Studio launch','','In progress','• Payment API','   Urgent · blocked by Sign the contract','• Write the docs','   +1','','Review','• Login page',login].join('\n');
+  // A reply names people in plain words; the message that is edited in place mentions those Telegram gave a username.
+  assert.equal(statusText(' Studio\n launch ',view,words),lines('   Ali, Sara, Mira, +3 · High'));
+  const made=statusMessage(' Studio\n launch ',view,words,true);
+  assert.equal(made.text,lines('   @ali_fixture, Sara, Mira, +3 · High'));
+  assert.deepEqual(made.entities.map(item=>[item.type,made.text.slice(item.offset,item.offset+item.length)]),[['bold','Studio launch'],['bold','In progress'],['bold','Review']]);
+  assert.deepEqual(statusMessage('Studio launch',{stages,priorities,tasks:[],more:false},words,true).entities,[{type:'bold',offset:0,length:13}]);
+  // Offsets count UTF-16 units, as Telegram does: a sign outside the basic plane counts two.
+  const wide=statusMessage('Studio 🚀',{stages,priorities,tasks:[task('One','todo')],more:false},words);
+  assert.deepEqual(wide.entities,[{type:'bold',offset:0,length:9},{type:'bold',offset:11,length:5}]);
+  // The owner's words are the owner's: without one for "blocked by", the blockers stand alone.
+  assert.ok(statusText('P',{...view,tasks:view.tasks.slice(0,1)},{blocked:'',none:''}).endsWith('   Urgent · Sign the contract'));
   // Past the cap, and past Telegram's length, the last line counts the rest; '+' after it says there are more still.
   const many=Array.from({length:STATUS_TASKS+5},(_,index)=>task('Task '+index,'todo'));
-  const capped=statusText('P',{stages,priorities,tasks:many,more:false}).split('\n');
+  const capped=statusText('P',{stages,priorities,tasks:many,more:false},words).split('\n');
   assert.deepEqual([capped.length,capped.at(-1)],[3+STATUS_TASKS+2,'+5']);
-  assert.equal(statusText('P',{stages,priorities,tasks:many,more:true}).split('\n').at(-1),'+5+');
+  assert.equal(statusText('P',{stages,priorities,tasks:many,more:true},words).split('\n').at(-1),'+5+');
   const long=statusText('P',{stages,priorities,more:false,tasks:Array.from({length:STATUS_TASKS},(_,index)=>
-    task('T'.repeat(200)+index,'todo',{assignees:[{name:'N'.repeat(60)},{name:'M'.repeat(60)},{name:'O'.repeat(60)}],blocked_by:[{title:'B'.repeat(60),state:'open'},{title:'C'.repeat(60),state:'open'}]}))});
+    task('T'.repeat(200)+index,'todo',{assignees:[{name:'N'.repeat(60)},{name:'M'.repeat(60)},{name:'O'.repeat(60)}],blocked_by:[{title:'B'.repeat(60),state:'open'},{title:'C'.repeat(60),state:'open'}]}))},words);
   assert.ok(long.length<=4000&&/\n\+\d+$/.test(long),'a long list stays under Telegram\'s length');
-  assert.ok(long.includes('• '+'T'.repeat(79)+'… ⏳ '+'N'.repeat(39)+'…'),'long titles and names are cut');
+  assert.ok(long.includes('• '+'T'.repeat(79)+'…\n   '+'N'.repeat(39)+'…'),'long titles and names are cut');
 });
 
 test('the "Open board" link names a tab and a project in one short value that reads back, and nothing else reads as one',()=>{
@@ -84,6 +98,7 @@ test('a group\'s status message is sent once it is turned on, edited when its ta
     await seedChats(db,fixtureChats(served));await seedMembers(db,memberAppMembers());await seedGroups(db);
     await db.query('DELETE FROM task_status_messages');await db.query('DELETE FROM owner_tasks');await db.query("UPDATE owner_task_settings SET settings='{}'::jsonb");
     const ali=await seedAssignee(db,'Ali the reviewer',ALI,'Ali T',[GP1]);
+    await db.query(`UPDATE chat_accounts SET username='ali_fixture' WHERE external_id=$1`,[ALI]);
     const api=await add('api',{title:'Payment API',scope:P1,group:GP1,priority:4});
     const login=await add('login',{title:'Login page',scope:P1,group:GP1_TOPIC,tracks_topic:true,assignees:[ali]});
     await add('elsewhere',{title:'Another group\'s task',scope:P1,group:GP2});
@@ -115,8 +130,12 @@ test('a group\'s status message is sent once it is turned on, edited when its ta
     // On: one message, in the group itself, with the group's tasks and its topics' as the project's chats see them.
     assert.equal((await s.taskStatus.set(owner,{group:GP1,on:true})).groups.find(item=>item.id===GP1)?.state,'waiting');
     assert.equal(await s.taskStatus.show(),1);
-    const text='📋 P1\n\nTo do\n• Payment API · Urgent\n• Login page ⏳ Ali the reviewer';
-    assert.deepEqual({...calls[0],id:null},{id:null,chat_id:GP1,text});
+    const text='P1\n\nTo do\n• Payment API\n   Urgent\n• Login page\n   @ali_fixture';
+    const bold=[{type:'bold',offset:0,length:2},{type:'bold',offset:4,length:5}];
+    assert.deepEqual({...calls[0],id:null},{id:null,chat_id:GP1,text,entities:bold});
+    // ADR-0409: the message mentions the person Telegram gave a username; the view names them as the project's chats do.
+    const seen=await s.tasks.seenIn(P1,GP1);
+    assert.deepEqual([seen.handles,seen.tasks.find(task=>task.title==='Login page')?.assignees],[{'Ali the reviewer':'ali_fixture'},[{name:'Ali the reviewer'}]]);
     assert.match(calls[0]!.id,/^[a-f0-9]{64}$/);
     assert.deepEqual([await state(GP1),(await row(GP1)).message_id],['shown',501]);
     // Nothing changed: nothing is asked.
@@ -126,7 +145,7 @@ test('a group\'s status message is sent once it is turned on, edited when its ta
     answer={state:'done',message_id:501};
     await s.tasks.update(owner,api.id,{operation_id:key+':done',expected_revision:api.revision,state:'done'});
     assert.equal(await s.taskStatus.show(),1);
-    assert.deepEqual({...calls[1],id:null},{id:null,chat_id:GP1,message_id:501,text:'📋 P1\n\nTo do\n• Login page ⏳ Ali the reviewer'});
+    assert.deepEqual({...calls[1],id:null},{id:null,chat_id:GP1,message_id:501,text:'P1\n\nTo do\n• Login page\n   @ali_fixture',entities:bold});
     assert.notEqual(calls[1]!.id,calls[0]!.id);
     assert.equal(await state(GP1),'shown');
 
@@ -205,8 +224,8 @@ test('a group\'s status message is sent once it is turned on, edited when its ta
     const plain=new TaskStatusRepository(db,s.tasks,runtime as never);
     answer={state:'done',message_id:810,pinned:true};
     assert.equal(await plain.show(),1);
-    const open='📋 P1\n\nTo do\n• Login page ⏳ Ali the reviewer\n• Write the docs\n• Ship it';
-    assert.deepEqual([calls.length,{...calls.at(-1),id:null}],[sentBefore+1,{id:null,chat_id:GP1,text:open}]);
+    const open='P1\n\nTo do\n• Login page\n   @ali_fixture\n• Write the docs\n• Ship it';
+    assert.deepEqual([calls.length,{...calls.at(-1),id:null}],[sentBefore+1,{id:null,chat_id:GP1,text:open,entities:bold}]);
     assert.equal((await plain.list(owner,{scope:P1})).app,false);
     // The owner sets the app in BotFather: the same message is edited and now carries the button, which opens the Board.
     identity={...known,main_app:true};
@@ -214,7 +233,7 @@ test('a group\'s status message is sent once it is turned on, edited when its ta
     const ready=new TaskStatusRepository(db,s.tasks,runtime as never);
     answer={state:'done',message_id:810};
     assert.equal(await ready.show(),1);
-    assert.deepEqual({...calls.at(-1),id:null},{id:null,chat_id:GP1,message_id:810,text:open,button:{text:'📋 Open board',url:link+'b'+packed}});
+    assert.deepEqual({...calls.at(-1),id:null},{id:null,chat_id:GP1,message_id:810,text:open,entities:bold,button:{text:'Open board',url:link+'b'+packed}});
     assert.equal((await ready.list(owner,{scope:P1})).app,true);
     assert.equal(await ready.show(),0);
     // The owner's own label, cut to what a button shows.
@@ -223,11 +242,11 @@ test('a group\'s status message is sent once it is turned on, edited when its ta
     assert.deepEqual([[...calls.at(-1)!.button.text].length<=40,calls.at(-1)!.button.text.startsWith('تابلو تابلو'),calls.at(-1)!.button.text===calls.at(-1)!.button.text.trim()],[true,true,true]);
     await db.query(`UPDATE owner_prompts SET texts=texts-'tasks.group_texts'`);
     assert.equal(await ready.show(),1);
-    assert.equal(calls.at(-1)!.button.text,'📋 Open board');
+    assert.equal(calls.at(-1)!.button.text,'Open board');
     // The button opens the Board whether or not the group has a tracked topic: the Board shows either.
     await s.tasks.update(owner,login.id,{operation_id:key+':login-done',expected_revision:login.revision,state:'done'});
     assert.equal(await ready.show(),1);
-    assert.deepEqual([calls.at(-1)!.text,calls.at(-1)!.button.url],['📋 P1\n\nTo do\n• Write the docs\n• Ship it',link+'b'+packed]);
+    assert.deepEqual([calls.at(-1)!.text,calls.at(-1)!.button.url],['P1\n\nTo do\n• Write the docs\n• Ship it',link+'b'+packed]);
     const unchanged=(await row(GP1)).seq;
     await ready.set(owner,{group:GP1,on:true});
     assert.equal((await row(GP1)).seq,unchanged,'the same choice again changes nothing');
@@ -256,7 +275,7 @@ test('a group\'s status message is sent once it is turned on, edited when its ta
     await s.taskStatus.set(owner,{group:GP2,on:true});
     answer={state:'done',message_id:900,pinned:true};
     assert.equal(await s.taskStatus.show(),1);
-    assert.equal(calls.at(-1)!.text,'📋 P1\n\nTo do\n• Another group\'s task');
+    assert.equal(calls.at(-1)!.text,'P1\n\nTo do\n• Another group\'s task');
     await db.query(`UPDATE project_assignments SET mode='none',project_id=NULL WHERE space_id=$1`,[GP2]);
     answer={state:'done'};
     assert.equal(await s.taskStatus.show(),1);

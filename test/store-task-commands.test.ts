@@ -76,8 +76,8 @@ test('/status answers with the group\'s tasks and /track adds one, with no agent
 
     // /status: the group's open tasks by stage, as its status message shows them, to the owner and to a member.
     const listed=await say('/status');
-    assert.deepEqual(answer(listed),['completed',[[GP1,'📋 P1\n\nTo do\n• Payment API · Urgent','card',false]]]);
-    assert.equal((await say('/status@Nocheh_Bot',{},MEMBER_GP)).reply[0]?.text,'📋 P1\n\nTo do\n• Payment API · Urgent');
+    assert.deepEqual(answer(listed),['completed',[[GP1,'P1\n\nTo do\n• Payment API\n   Urgent','card',false]]]);
+    assert.equal((await say('/status@Nocheh_Bot',{},MEMBER_GP)).reply[0]?.text,'P1\n\nTo do\n• Payment API\n   Urgent');
     // Another bot's command is an ordinary message: in a group that answers only what addresses Nocheh, it gets no turn.
     const other=await say('/status@Another_Bot');
     assert.deepEqual([other.state,other.code,other.reply],['skipped','not_addressed',[]]);
@@ -122,7 +122,7 @@ test('/status answers with the group\'s tasks and /track adds one, with no agent
     const count=(await made()).length,readOnly=installMembersForTest(memberAppMembers({[MEMBER_GP_ID]:{tasks:'read'}}));
     try {
       assert.match((await say('/track Not allowed',{},MEMBER_GP)).reply[0]?.text,/^You can read this project’s tasks/);
-      assert.match((await say('/status',{},MEMBER_GP)).reply[0]?.text,/^📋 P1/);
+      assert.match((await say('/status',{},MEMBER_GP)).reply[0]?.text,/^P1\n\nTo do/);
     } finally {readOnly();}
     // A group in no project has no list.
     assert.match((await say('/status',{},OWNER,GP4)).reply[0]?.text,/^This group is not in a project yet/);

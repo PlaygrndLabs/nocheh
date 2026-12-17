@@ -1,8 +1,8 @@
 /**
  * A group's status message (ADR-0396): one message in a project's group that lists the group's open tasks by stage, as
  * that project's chats see them, pinned and then edited in place as the tasks change. The owner turns it on for one
- * group at a time; without that, Nocheh sends nothing. The text holds no word of Nocheh's own: the project's name, the
- * owner's stage and priority names, the tasks' titles and people's names, with signs between them.
+ * group at a time; without that, Nocheh sends nothing. The text holds the project's name, the owner's stage and
+ * priority names, the tasks' titles, the people they wait on, and two words the owner can change (ADR-0409).
  *
  * The message carries one button, "Open board" (ADR-0398): a link that opens the bot's main Mini App, the members'
  * page, on the Board of the group's project. It comes with the message, with no switch of its own (ADR-0402), and
@@ -21,7 +21,7 @@ import type {TaskRepository} from './tasks.js';
 
 /**
  * One row per group the owner ever turned a status message on for. `wanted` is the owner's switch. `message_id` is the
- * message in Telegram, `shown` the digest of the text it holds, with its button when it has one, `pinned` whether
+ * message in Telegram, `shown` the digest of the text it holds, with its bold stretches and its button, `pinned` whether
  * Telegram pinned it. `problem` is why
  * the last try changed nothing: Telegram refused it (no_permission, refused), or a new message's answer never came
  * (unconfirmed), which is never sent again until the owner turns the switch off and on. `seq` names each request
@@ -55,47 +55,77 @@ export type StatusList={groups:StatusGroup[];app:boolean|null};
 const BUTTON_LENGTH=40;
 /** How often Nocheh asks Telegram again to pin a message it could not pin, until the bot has the right. */
 const REPIN_MINUTES=10;
-type StatusView={stages:readonly {id:string;name:string}[];priorities:readonly {level:number;name:string}[];tasks:readonly any[];more:boolean};
+/** `handles`: the Telegram username of someone a task waits on, by the name the task shows them under. */
+export type StatusView={stages:readonly {id:string;name:string}[];priorities:readonly {level:number;name:string}[];tasks:readonly any[];more:boolean;
+  handles?:Readonly<Record<string,string>>};
+/** A task's second line starts under its title's first letter. */
+const DETAIL_INDENT='   ';
 
 const cut=(text:unknown,max:number):string=>{
   const chars=[...String(text??'').replace(/\s+/g,' ').trim()];
   return chars.length>max?chars.slice(0,max-1).join('')+'…':chars.join('');
 };
 
+/** A stretch of a status message that Telegram shows in bold: `offset` and `length` count UTF-16 units, as Telegram does. */
+export type StatusBold={type:'bold';offset:number;length:number};
+/** The owner's words a status message needs (tasks.group_texts): before the tasks that block one, and for an empty list. */
+export type StatusWords={blocked:string;none:string};
+
 /**
- * The text of a group's status message: the project's name, then each stage that holds a task, in board order, with
- * its tasks, highest priority first. A task's line holds its title, after ⏳ who it waits on (up to three names, then
- * how many more), after ⛔ the open tasks that block it (up to two), and the name of its priority when that is one of
- * the two highest. Past STATUS_TASKS tasks, or Telegram's length, the last line counts the rest. A group with no open
- * task shows ✓.
+ * A group's status message (ADR-0409): the project's name in bold, then each stage that holds a task, in board order,
+ * its name in bold, with its tasks, highest priority first. A task has a line with its title and, when there is more
+ * to say, a second line under it: who it waits on (up to three, then how many more), the name of its priority when
+ * that is one of the two highest, and after the owner's word the open tasks that block it (up to two). With `mention`,
+ * someone the view knows a Telegram username for is written as @username, which Telegram links to them; anyone else,
+ * and everyone without `mention`, by the name the project's chats see. Past STATUS_TASKS tasks, or Telegram's length,
+ * the last line counts the rest. A group with no open task shows the owner's word for that. The only signs are the
+ * list's bullets.
  */
-export function statusText(project:string,view:StatusView):string {
-  const head='📋 '+cut(project,100);
-  if(!view.tasks.length)return head+'\n\n✓';
-  const line=(task:any):string=>{
-    const names=(Array.isArray(task.assignees)?task.assignees:[]).map((item:any)=>cut(item?.name,40)).filter(Boolean) as string[];
+export function statusMessage(project:string,view:StatusView,words:StatusWords,mention=false):{text:string;entities:StatusBold[]} {
+  const head=cut(project,100)||'-',handles=mention?view.handles??{}:{};
+  const who=(name:unknown):string=>typeof name==='string'&&Object.hasOwn(handles,name)?'@'+handles[name]:cut(name,40);
+  const detail=(task:any):string=>{
+    const names=(Array.isArray(task.assignees)?task.assignees:[]).map((item:any)=>who(item?.name)).filter(Boolean) as string[];
     const hidden=Math.max(names.length-3,0)+(Number(task.assignees_other)||0);
-    const waits=names.length||hidden?' ⏳ '+[...names.slice(0,3),...(hidden?['+'+hidden]:[])].join(', '):'';
+    const waits=names.length||hidden?[...names.slice(0,3),...(hidden?['+'+hidden]:[])].join(', '):'';
+    const level=Number(task.priority),named=level>=3?cut(view.priorities.find(item=>item.level===level)?.name,30):'';
     const blockers=(Array.isArray(task.blocked_by)?task.blocked_by:[]).filter((item:any)=>item?.state==='open');
-    const blocked=blockers.length?' ⛔ '+[...blockers.slice(0,2).map((item:any)=>cut(item.title,40)),...(blockers.length>2?['+'+(blockers.length-2)]:[])].join(', '):'';
-    const level=Number(task.priority),named=level>=3?view.priorities.find(item=>item.level===level)?.name:undefined;
-    return '• '+cut(task.title,80)+waits+blocked+(named?' · '+cut(named,30):'');
+    const blocked=blockers.length?[cut(words.blocked,40),[...blockers.slice(0,2).map((item:any)=>cut(item.title,40)),...(blockers.length>2?['+'+(blockers.length-2)]:[])].join(', ')].filter(Boolean).join(' '):'';
+    return [waits,named,blocked].filter(Boolean).join(' · ');
   };
-  const build=(count:number):string=>{
-    const shown=view.tasks.slice(0,count),lines=[head];
+  const build=(count:number):{text:string;entities:StatusBold[]}=>{
+    const shown=view.tasks.slice(0,count),lines:{text:string;bold?:true}[]=[{text:head,bold:true}];
+    if(!view.tasks.length)lines.push({text:''},{text:cut(words.none,100)||'-'});
     for(const stage of view.stages) {
       const here=shown.filter(task=>task.status===stage.id);
-      if(here.length)lines.push('',cut(stage.name,60),...here.map(line));
+      if(!here.length)continue;
+      lines.push({text:''},{text:cut(stage.name,60)||'-',bold:true});
+      for(const task of here) {
+        const more=detail(task);
+        lines.push({text:'• '+cut(task.title,80)},...(more?[{text:DETAIL_INDENT+more}]:[]));
+      }
     }
     const rest=view.tasks.length-shown.length;
-    if(rest>0||view.more)lines.push('','+'+rest+(view.more?'+':''));
-    return lines.join('\n');
+    if(rest>0||view.more)lines.push({text:''},{text:'+'+rest+(view.more?'+':'')});
+    const entities:StatusBold[]=[];
+    let offset=0;
+    for(const line of lines) {
+      if(line.bold)entities.push({type:'bold',offset,length:line.text.length});
+      offset+=line.text.length+1;
+    }
+    return {text:lines.map(line=>line.text).join('\n'),entities};
   };
   for(let count=Math.min(view.tasks.length,STATUS_TASKS);;count--) {
-    const text=build(count);
-    if(text.length<=STATUS_LENGTH||count===0)return text;
+    const made=build(count);
+    if(made.text.length<=STATUS_LENGTH||count===0)return made;
   }
 }
+
+/** The same list in plain text, people by name: the reply to /status (ADR-0399), a new message that mentions nobody. */
+export const statusText=(project:string,view:StatusView,words:StatusWords):string=>statusMessage(project,view,words).text;
+
+/** The owner's words for a status message, from the saved tasks.group_texts. */
+export const statusWords=(texts:Record<string,string|undefined>):StatusWords=>({blocked:texts.blocked??'',none:texts.none??''});
 
 const stateOf=(row:any):StatusState=>row?.wanted!==true?'off':row.problem?row.problem as StatusState:row.message_id===null?'waiting':row.pinned===true?'shown':'not_pinned';
 
@@ -182,7 +212,7 @@ export class TaskStatusRepository {
     if(!rows.length)return 0;
     const chats=await currentChats();
     // Read at most once a pass.
-    let bot:Awaited<ReturnType<typeof this.identity>>|undefined,label:string|undefined;
+    let bot:Awaited<ReturnType<typeof this.identity>>|undefined,texts:Record<string,string>|undefined;
     let asked=0;
     for(const row of rows) {
       const chat=chats.get(row.group_id),address=chat?.kind==='group'&&chats.served(chat.id)?chats.appIds(chat.id,'telegram'):null;
@@ -194,17 +224,17 @@ export class TaskStatusRepository {
       }
       if(!address)continue;
       const id=digest(canonical(['status-message-v1',row.group_id,Number(row.seq)]));
-      let text:string|null=null,shown:string|null=null,button:{text:string;url:string}|null=null,repin=false;
+      let text:string|null=null,shown:string|null=null,button:{text:string;url:string}|null=null,repin=false,bold:StatusBold[]=[];
       if(wanted) {
         const view=await this.tasks.seenIn(row.project_id,row.group_id);
-        text=statusText(row.project,view);
+        texts??=labeledLines(taskGroupTexts,(await ownerPrompts(this.control))['tasks.group_texts']);
+        // The message is edited in place, so a person it names is written as a mention (ADR-0409).
+        ({text,entities:bold}=statusMessage(row.project,view,statusWords(texts),true));
         if(bot===undefined)bot=await this.identity();
         if(!bot?.username)continue;
-        if(bot.main_app) {
-          label??=[...labeledLines(taskGroupTexts,(await ownerPrompts(this.control))['tasks.group_texts']).board!.trim()].slice(0,BUTTON_LENGTH).join('').trim();
-          button={text:label,url:boardLink(bot.username,{tab:'board',project:row.project_id})};
-        }
-        shown=button?digest(canonical([text,button])):digest(text);
+        const label=[...texts.board!.trim()].slice(0,BUTTON_LENGTH).join('').trim();
+        if(bot.main_app)button={text:label,url:boardLink(bot.username,{tab:'board',project:row.project_id})};
+        shown=digest(canonical([text,bold,button]));
         // A message Telegram would not let Nocheh pin is pinned later, by itself, once the bot has the right (ADR-0403).
         // While its text is unchanged that ask says so (`same`), and no edit is sent with it (ADR-0407).
         repin=message!==null&&row.repin===true;
@@ -212,7 +242,7 @@ export class TaskStatusRepository {
       }
       asked++;
       let result:Record<string,unknown>;
-      try{result=await this.call('telegram.pinned_status',{id,chat_id:address.chat,...(message!==null?{message_id:message}:{}),...(text!==null?{text}:{remove:true}),...(button?{button}:{}),...(repin?{pin:true,...(shown===row.shown?{same:true}:{})}:{})},30000);}
+      try{result=await this.call('telegram.pinned_status',{id,chat_id:address.chat,...(message!==null?{message_id:message}:{}),...(text!==null?{text,...(bold.length?{entities:bold}:{})}:{remove:true}),...(button?{button}:{}),...(repin?{pin:true,...(shown===row.shown?{same:true}:{})}:{})},30000);}
       catch{continue;}
       // Each answer is written only over the row it was asked for: a turn of the switch meanwhile starts over.
       const mine=[row.group_id,row.seq];

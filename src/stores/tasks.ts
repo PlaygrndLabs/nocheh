@@ -1282,7 +1282,7 @@ export class TaskRepository {
    * every other assignee, unbound or elsewhere, is only counted. `accounts` are the reading member's own: an assignee
    * bound to one of them makes the task theirs. The owner reads every assignee as stored, so nothing is set for them.
    */
-  private async assigneesSeen(db:Pick<pg.Pool,'query'>,found:readonly any[],view:View,accounts:readonly string[]=[]):Promise<void> {
+  private async assigneesSeen(db:Pick<pg.Pool,'query'>,found:readonly any[],view:View,accounts:readonly string[]=[],handles?:Map<string,string|null>):Promise<void> {
     if(!view)return;
     const rows=found.filter(value=>value&&Array.isArray(value.assignees));
     const ids=(value:any):string[]=>value.assignees.map((item:any)=>item?.id).filter((id:unknown):id is string=>typeof id==='string'&&hex.test(id));
@@ -1301,10 +1301,18 @@ export class TaskRepository {
           WHERE b.entity_id=ANY($1::text[]) AND b.binding_kind='source_identity' AND b.state IN ('exact','confirmed') ORDER BY b.entity_id,k.id`,
         [wanted,groups,mine])).rows;
       const chosen=await accountPeopleNames(db,bound.filter(item=>item.shown===true).map(item=>item.account));
+      const users=new Map<string,string>();
       for(const item of bound) {
         if(item.mine===true)ours.add(item.entity_id);
         const name=item.shown===true?chosen.get(item.account)??telegramName(item.display_name,item.username):null;
         if(name!==null&&!named.has(item.entity_id))named.set(item.entity_id,name);
+        const user=item.shown===true?telegramUsername(item.username):null;
+        if(user&&!users.has(item.entity_id))users.set(item.entity_id,user);
+      }
+      // A name stands for one username only while every person shown under it has that same one.
+      if(handles)for(const [entity,name] of named) {
+        const user=users.get(entity)??null;
+        handles.set(name,handles.has(name)&&handles.get(name)!==user?null:user);
       }
     }
     for(const value of rows) {
@@ -1334,11 +1342,12 @@ export class TaskRepository {
   }
 
   private page(input:ListInput,within:string|null,member:readonly string[]):Promise<MemberTaskPage>;
-  private page(input:ListInput,within?:string|null):Promise<any>;
+  private page(input:ListInput,within?:string|null,member?:undefined,handles?:Map<string,string|null>):Promise<any>;
   /** One page of a list. With `member` (the accounts of the member reading, ADR-0265 D6), the page is the members' shape:
    * each task named field by field (memberTask), the tags of the tasks they see, and nothing else, so no count, no other
-   * list and no settings, the owner's time zone among them. 'closed' lists the done and the dropped. */
-  private async page(input:ListInput,within:string|null=null,member?:readonly string[]):Promise<any> {
+   * list and no settings, the owner's time zone among them. 'closed' lists the done and the dropped. `handles` is filled
+   * with the usernames of the people the page's tasks show (assigneesSeen). */
+  private async page(input:ListInput,within:string|null=null,member?:readonly string[],handles?:Map<string,string|null>):Promise<any> {
     const state=input.state||'open',count=limit(input.limit,100,200),offset=input.after?Number(input.after):0;
     if(state!=='all'&&state!=='closed'&&!states.includes(state))throw new HttpError(400,'invalid_task_state');
     if(!Number.isSafeInteger(offset)||offset<0)throw new HttpError(400,'invalid_cursor');
@@ -1398,7 +1407,7 @@ export class TaskRepository {
     const rows=(await this.control.query(`SELECT ${seen?seenFields(view,seen):fields} FROM owner_tasks WHERE ${base} AND ${parent} AND ${places[place as keyof typeof places]} AND ${chosen} AND ${window}
       ORDER BY ${orders[sort]} LIMIT ${p(count+1)}::int OFFSET ${p(offset)}::int`,values)).rows;
     const next=rows.length>count?String(offset+count):null;
-    await this.assigneesSeen(this.control,rows.slice(0,count),view,member);
+    await this.assigneesSeen(this.control,rows.slice(0,count),view,member,handles);
     if(member&&view){const key=await this.versionKey();return {tasks:rows.slice(0,count).map(value=>memberTask(value,view,member,key)),next,tags:(await this.tagsSeen(every,project,view)).map(item=>item.name as string),
       ...memberBoardWords(settings,view.project)};}
     // Every list with its open count: personal first, then each active project with the chats that see its list. A
@@ -2004,14 +2013,18 @@ export class TaskRepository {
   /**
    * A group's open tasks as its project's chats see them (ADR-0276), highest priority first, with the project's stages
    * and the priority names: what the group's status message shows (ADR-0396). A topic's tasks count as its group's.
-   * `more` says the list is longer than the 200 read.
+   * `more` says the list is longer than the 200 read. `handles` holds the Telegram username of each person a task
+   * shows, by the name it shows them under, for the message to mention them by (ADR-0409): only where Telegram gave
+   * one, and never for a name two people with different usernames share.
    */
-  async seenIn(project:string,group:string):Promise<{stages:TaskStatus[];priorities:TaskSettings['priorities'];tasks:any[];more:boolean}> {
-    let page=await this.page({scope:project,group,state:'open',parent:'top',sort:'priority',limit:'200'},project);
+  async seenIn(project:string,group:string):Promise<{stages:TaskStatus[];priorities:TaskSettings['priorities'];tasks:any[];more:boolean;handles:Record<string,string>}> {
+    let found=new Map<string,string|null>();
+    let page=await this.page({scope:project,group,state:'open',parent:'top',sort:'priority',limit:'200'},project,undefined,found);
     // A group with no task of its own is shown its project's open tasks (ADR-0403): the list is the project's, and every
     // group of it may read all of it (ADR-0276), so an empty answer would say "all done" while work is open.
-    if(!page.tasks.length)page=await this.page({scope:project,state:'open',parent:'top',sort:'priority',limit:'200'},project);
-    return {stages:page.settings.statuses,priorities:page.settings.priorities,tasks:page.tasks,more:page.next!==null};
+    if(!page.tasks.length)page=await this.page({scope:project,state:'open',parent:'top',sort:'priority',limit:'200'},project,undefined,found=new Map());
+    const handles=Object.fromEntries([...found].filter((item):item is [string,string]=>item[1]!==null));
+    return {stages:page.settings.statuses,priorities:page.settings.priorities,tasks:page.tasks,more:page.next!==null,handles};
   }
   /**
    * What auto update reads of one project before it asks about a message of `group`, a group or topic of it (ADR-0395);

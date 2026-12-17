@@ -101,17 +101,40 @@ def status_button(button, username):
     return InlineKeyboardMarkup([[InlineKeyboardButton(label, url=url)]])
 
 
-def status_check(chat_id, text, sent, markup=None):
+def status_bold(entities, length):
+    """The formatting a group's status message may carry (ADR-0409): stretches of its plain text in bold, such as the
+    project's name and each stage's, one after another and inside the text, at most Telegram's 100. Nothing else: no
+    link, and no mention of Nocheh's making."""
+    if entities is None: return None
+    from telegram import MessageEntity
+    if not isinstance(entities, list) or not 0 < len(entities) <= 100: raise ValueError('invalid_status_message')
+    made, end = [], 0
+    for item in entities:
+        if not isinstance(item, dict) or set(item) != {'type', 'offset', 'length'} or item['type'] != 'bold': raise ValueError('invalid_status_message')
+        offset, size = item['offset'], item['length']
+        if type(offset) is not int or type(size) is not int or not end <= offset < offset + size <= length: raise ValueError('invalid_status_message')
+        made.append(MessageEntity('bold', offset, size))
+        end = offset + size
+    return made
+
+
+def status_check(chat_id, text, sent, markup=None, bold=None):
     """Bind a group's status message (ADR-0396) to the one chat and the one text Nocheh was asked to show: a new message
     with that text, outside any topic; an edit of the message storage named, or of the one just sent, to that text;
     and pinning, unpinning or deleting that same message. The message and its edit carry `markup`, the one button
-    storage asked for (ADR-0398), or no button at all. `sent` holds the message's id, which the send fills in. No other
-    request passes."""
+    storage asked for (ADR-0398), or no button at all, and `bold`, the stretches storage asked to show in bold
+    (ADR-0409), or no formatting at all. `sent` holds the message's id, which the send fills in. No other request
+    passes."""
     expected = None if markup is None else markup.to_dict()
+    spans = [('bold', item.offset, item.length) for item in bold or []]
 
     def check(method, parameters):
         here, keyboard = str(parameters.get('chat_id')) == str(chat_id), parameters.get('reply_markup')
         shown = keyboard == expected or expected is not None and hasattr(keyboard, 'to_dict') and keyboard.to_dict() == expected
+        # Formatting as the request carries it: exactly the bold stretches asked for, each with no field of its own.
+        carried = [item.to_dict() if hasattr(item, 'to_dict') else item for item in parameters.get('entities') or []]
+        shown = shown and all(isinstance(item, dict) and set(item) == {'type', 'offset', 'length'} for item in carried) and [
+            (item['type'], item['offset'], item['length']) for item in carried] == spans
         same = sent.get('message_id') is not None and str(parameters.get('message_id')) == str(sent['message_id'])
         if not here or not (
                 method == 'sendMessage' and text is not None and parameters.get('text') == text and shown

@@ -330,10 +330,10 @@ export type SourceText='said'|'reaction'|'person_not_allowed'|'anonymous'|'forwa
 export function sourceLines(text:string|undefined):Record<SourceText,string> {
   return checkedLines('memory.source_texts',sourceTexts,text) as Record<SourceText,string>;
 }
-/** The words Nocheh's task tracker shows in a group: the button under a group's status message (ADR-0398), the
- * replies of /status and /track that need words (ADR-0399), and what became of a merge request in news of a branch
- * (ADR-0401). */
-export const taskGroupTexts=['board: 📋 Open board','no_project: This group is not in a project yet, so it has no task list.',
+/** The words Nocheh's task tracker shows in a group: the button under a group's status message (ADR-0398), the words
+ * of the list itself, before the tasks that block one and for a list with no open task (ADR-0409), the replies of
+ * /status and /track that need words (ADR-0399), and what became of a merge request in news of a branch (ADR-0401). */
+export const taskGroupTexts=['board: Open board','blocked: blocked by','none: No open tasks.','no_project: This group is not in a project yet, so it has no task list.',
   'read_only: You can read this project’s tasks, but not change them.',
   'track_usage: Send /track with a title, or reply to a message with /track. In a topic, /track alone tracks the topic.',
   'merge_opened: opened','merge_merged: merged','merge_closed: closed'].join('\n');
