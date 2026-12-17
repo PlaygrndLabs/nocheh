@@ -264,6 +264,7 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     assert.equal(await s.taskReads.run(),2);
     assert.equal(asked.length,listAsked+1);
     assert.deepEqual([asked.at(-1)!.message.from,shown().posted,item('Refund flow').now,item('Refund flow').done,item('Search filters').now],['Mira',undefined,'ticked',true,undefined]);
+    assert.deepEqual([item('Old cleanup').task,item('Old cleanup').new],[undefined,undefined],'an item the notice is not about, with no task, cannot be added by this read');
     assert.deepEqual([(await row(tick.id)).applied.map((entry:any)=>[entry.task,entry.fields]),(await row(tickEdit.id)).reason],[[[refund.id,{stage:'done'}]],'list_unchanged']);
     assert.equal((await s.tasks.get(owner,refund.id)).status,'done');
     // The owner unticks it: open again.
@@ -290,12 +291,13 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     const addedNotice=await list(MEMBER_GP,'Mira',17,'Sprint 12',edited,{of:posted.message,added:[8]}),stale=await list(MEMBER_GP,'Mira',15,'Sprint 12',sprint,{edit:posted.message});
     assert.equal(await s.taskReads.run(),2);
     assert.deepEqual([(await row(addedNotice.id)).reason,(await row(stale.id)).reason,asked.length],['list_unchanged','list_read_newer',listAsked]);
-    // A tick on a list Nocheh never read: the notice carries the list, so the item is read with the task titled like it.
-    answer={changes:[]};
+    // A tick on a list Nocheh never read: the notice carries the list, so it is read whole, with what was just ticked.
+    answer={changes:[change('n1',[])]};
     const old=await list(OWNER,'Owner',18,'کارهای هفته',[{id:1,text:'payment api',done:OWNER},{id:2,text:'Dark mode'}],{of:424242,done:[1]});
     assert.equal(await s.taskReads.run(),1);
-    assert.deepEqual([shown().title,item('payment api').now,/^t\d+$/.test(item('payment api').task),item('Dark mode').new],['کارهای هفته','ticked',true,'n1']);
-    assert.deepEqual([(await row(old.id)).state,(await kept(424242)).items['1'].task],['done',api.id]);
+    assert.deepEqual([shown().title,shown().posted,item('payment api').now,/^t\d+$/.test(item('payment api').task),item('Dark mode').new],['کارهای هفته',true,'ticked',true,'n1']);
+    read=await row(old.id);
+    assert.deepEqual([read.applied.map((entry:any)=>entry.title),(await kept(424242)).items['1'].task,(await kept(424242)).items['2'].task],[['Dark mode'],api.id,read.applied[0].task]);
 
     // The model does not answer: asked again later, a little later each time, then given up on. An odd answer counts the same.
     answer=Error('runtime_unavailable');

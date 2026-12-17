@@ -31,8 +31,9 @@ add notice ─── compare ─► added ─┘                        (one per
    (`n1`) to add its task by.
 2. What the sender just did is marked on the item (`now`): `ticked` or `unticked` from the tick notice, which names
    who did it; `added` and `renamed` from comparing an edit with what the last read kept; tasks whose items an edit
-   took off are listed as `removed`. An edit of a list never read before is read whole, like a new list (`posted`).
-   A tick notice carries the list itself, so a tick on a list never read before still finds its task by title.
+   took off are listed as `removed`. A list never read before is read whole, like a new list (`posted`), whichever
+   update shows it first; a notice carries the list itself and still marks what was just done. In a list read before,
+   only an item the update is about carries an id to add its task by, so a tick on one item adds no task for another.
 3. The model decides what each mark means. The instruction (`tasks.auto_update`) tells it to follow what the list's
    title or an earlier message says a tick, an untick or a removal means for the team, and otherwise: a ticked item
    is finished, an unticked one is open again, a renamed item renames its task, a removed item changes nothing. No
@@ -55,8 +56,8 @@ add notice ─── compare ─► added ─┘                        (one per
 - A team whose list title states its own tick rule gets that rule; a list with no rule gets "ticked is finished".
 - A reworded item keeps its task. An item taken off the list leaves its task as it is unless the list says what
   removal means.
-- A to-do list posted before this decision has no kept state. Its first edit is read whole, and its first tick is
-  read with the list the notice carries; either way its items find their tasks by title.
+- A to-do list posted before this decision has no kept state. Its first edit, tick or added item reads it whole:
+  its items find their tasks by title, and the unticked ones with none get one.
 - An untick's own edit does not say who unticked; only the notice does, so ticks are read from notices alone.
 - The real-model check (`tools/acceptance/task_read_eval.py`) holds list cases in English and Persian, with and
   without a tick rule in the title.

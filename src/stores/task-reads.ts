@@ -328,20 +328,22 @@ export class TaskReadRepository {
         const same=byTitle.get(fold(item.text))??[],open=same.filter(task=>task.state==='open');
         return same.length===1?same[0]!.id:open.length===1?open[0]!.id:null;
       };
-      // A list never read before is read whole, whatever the update says happened to it.
-      const whole=event.what==='posted'||event.what==='edited'&&!state;
+      // A list never read before is read whole, whichever update shows it first; a notice still says what was just done.
+      const whole=event.what==='posted'||!state;
       const ticked=new Set(event.ticked),unticked=new Set(event.unticked),added=new Set(event.added);
-      const now=(item:ListItem):string|null=>whole?null:event.what==='ticks'?ticked.has(item.id)?'ticked':unticked.has(item.id)?'unticked':null
-        :!known[item.id]?event.what==='edited'||added.has(item.id)?'added':null:event.what==='edited'&&known[item.id]!.h!==itemHash(item.text)?'renamed':null;
+      const now=(item:ListItem):string|null=>event.what==='ticks'?ticked.has(item.id)?'ticked':unticked.has(item.id)?'unticked':null
+        :event.what==='added'?added.has(item.id)&&!known[item.id]?'added':null
+        :whole?null:!known[item.id]?'added':known[item.id]!.h!==itemHash(item.text)?'renamed':null;
       const kept:ListKept={message:event.message,version:Math.max(event.version,state?.version??0),items:{},fresh:{}};
       const items=event.items.map(item=>{
         const task=taskOf(item),did=now(item),who=item.by?byAccount.get(appAccount(app,item.by.id)??''):undefined;
         kept.items[item.id]={h:itemHash(item.text),task};
+        // Only an item this read is about can get its task: every item of a list read whole, else the ones just touched.
         let fresh:string|undefined;
-        if(!task){fresh='n'+(Object.keys(kept.fresh).length+1);kept.fresh[fresh]={item:item.id,title:item.text};}
+        if(!task&&(whole||did)){fresh='n'+(Object.keys(kept.fresh).length+1);kept.fresh[fresh]={item:item.id,title:item.text};}
         seen.push(item.text);if(item.by?.name)seen.push(item.by.name);
         return {text:item.text,done:item.done,...(item.done&&item.by?.name?{done_by:item.by.name}:{}),...(item.done&&who?{done_by_person:who}:{}),
-          ...(task?{task:taskName.get(task)}:{new:fresh}),...(did?{now:did}:{})};
+          ...(task?{task:taskName.get(task)}:fresh?{new:fresh}:{}),...(did?{now:did}:{})};
       });
       // Items an edit took off the list, by the task each stood for.
       const present=new Set(event.items.map(item=>item.id));
