@@ -1276,7 +1276,8 @@ test('auto update is a switch in Settings, on until it is turned off; its Update
   await page.getByRole('tab', {name: 'Updates 2'}).waitFor();
   const table = page.getByRole('table', {name: 'Updates'});
   const priority = table.getByRole('row', {name: /Draft the launch announcement/});
-  await priority.getByText('Priority: Urgent').waitFor();
+  // Level 4 keeps whatever name an earlier test gave it in Settings.
+  await priority.getByText(/^Priority: (Urgent|Now)$/).waitFor();
   await priority.getByText('The launch may have moved to this week.').waitFor();
   await priority.getByText('Aurora planning · Studio launch').waitFor();
   assert.match(
@@ -1307,7 +1308,7 @@ test('auto update is a switch in Settings, on until it is turned off; its Update
   const change = drawer
     .getByRole('list', {name: 'History'})
     .getByRole('listitem')
-    .filter({hasText: /→ Urgent/});
+    .filter({hasText: /→ (Urgent|Now)/});
   await change.waitFor();
   // Undone from the task's history, like any change.
   await change.getByRole('button', {name: /^Undo/}).click();
