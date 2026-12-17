@@ -53,9 +53,9 @@ filling them in. Extends [ADR-0390](0390-a-task-change-can-be-undone.md) (a chan
 - It needs no memory engine: it reads the archive and the task list only.
 - Each read message costs one short model call. Messages that cannot change a task cost none.
 - "Waits on" can only name a person People knows, which happens once that person has spoken where Nocheh reads.
-- The setting is off until the owner turns it on. `tools/acceptance/task_read_eval.py` asks a real model about
+- The setting is on until the owner turns it off. `tools/acceptance/task_read_eval.py` asks a real model about
   synthetic group messages with the production instruction and counts the changes it gets wrong and the ones it
-  misses; that is the check before the setting is turned on for a workspace.
+  misses; it is the check to repeat after a change to the instruction, the answer format or the model.
 - A wrong change is undone from the task's history. The Updates tab lists every change it made under All changes.
 - Checks: `test/store-task-reads.test.ts`, `services/hermes/test_task_reads.py`,
   `test/dashboard-pages.browser.mjs`; with a real model, `tools/acceptance/task_read_eval.py`.

@@ -1252,10 +1252,14 @@ test('the stage in Telegram topic names is a switch in Settings, on until it is 
   await page.close();
 });
 
-test('auto update is a switch in Settings, off until it is turned on; its Updates tab holds what waits for an answer', async () => {
+test('auto update is a switch in Settings, on until it is turned off; its Updates tab holds what waits for an answer', async () => {
   const {page, problems} = await open('settings?view=tasks');
   const bar = page.getByRole('region', {name: 'Save changes'});
   const auto = page.getByRole('switch', {name: 'Keep tasks current from group messages'});
+  assert.equal(await auto.isChecked(), true);
+  await auto.click();
+  await bar.getByRole('button', {name: 'Save'}).click();
+  await bar.getByText('No unsaved changes').waitFor();
   assert.equal(await auto.isChecked(), false);
   await page.getByText('Off: tasks change only when someone changes them.').waitFor();
   // Off: the Updates tab says so, counts nothing and leads to the switch.
@@ -1305,16 +1309,11 @@ test('auto update is a switch in Settings, off until it is turned on; its Update
     .getByRole('listitem')
     .filter({hasText: /→ Urgent/});
   await change.waitFor();
-  // Undone from the task's history, like any change; and the switch off again, so the rest of the fixture is as it was.
+  // Undone from the task's history, like any change.
   await change.getByRole('button', {name: /^Undo/}).click();
   await page.getByRole('status').filter({hasText: 'Change undone.'}).waitFor();
   await drawer.getByRole('button', {name: 'Close'}).click();
   await drawer.waitFor({state: 'detached'});
-  await page.goto(origin + '/#settings?view=tasks');
-  await auto.click();
-  await bar.getByRole('button', {name: 'Save'}).click();
-  await bar.getByText('No unsaved changes').waitFor();
-  assert.equal(await auto.isChecked(), false);
   assert.deepEqual(problems, []);
   await page.close();
 });

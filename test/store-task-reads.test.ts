@@ -72,12 +72,13 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     const api=await add('api',{title:'Payment API',scope:P1,group:GP1,priority:2});
     await add('other',{title:'Personal errand'});
 
-    // Off until the owner turns it on: a message asks for no read.
+    // On until the owner turns it off. Off: a message asks for no read. On again: the next one does.
+    let settings=await s.tasks.settings(owner);
+    assert.equal(settings.auto_update,true);
+    settings=await s.tasks.saveSettings(owner,{revision:settings.revision,auto_update:false});
     const quiet=await say(OWNER,'Nothing reads this',0);
     assert.equal(await row(quiet.id),undefined);
     assert.equal(await s.taskReads.run(),0);
-    let settings=await s.tasks.settings(owner);
-    assert.equal(settings.auto_update,false);
     settings=await s.tasks.saveSettings(owner,{revision:settings.revision,auto_update:true});
     assert.equal(settings.auto_update,true);
 

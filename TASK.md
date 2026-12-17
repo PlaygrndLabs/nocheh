@@ -114,9 +114,9 @@ Nocheh is in development mode and not yet released. Everything below is built an
   same tasks. The owner's mini app and the members' app each have a Board tab for them. A tracked topic's stage shows at the end of its Telegram topic name,
   with no message ([ADR-0394](docs/adr/0394-a-tracked-topics-stage-shows-in-its-name.md)); not yet checked on a live
   group. Tasks follow what the groups say ([ADR-0395](docs/adr/0395-tasks-follow-what-the-groups-say.md)): the reader,
-  its switch in Settings › Tasks and the Tasks › Updates tab are built. The switch is off by default, against the
-  spec's "on by default", until the reader is measured with a real model: `tools/acceptance/task_read_eval.py` asks
-  it about synthetic group messages and counts wrong and missed changes; it has not run yet. A pinned status message, a link that opens the board, branch notices and bot commands are not built
+  its switch in Settings › Tasks, on by default, and the Tasks › Updates tab are built. `tools/acceptance/task_read_eval.py`
+  asks a real model about synthetic group messages and counts wrong and missed changes: it found none of either in
+  66 reads. Not yet measured on a live group's messages. A pinned status message, a link that opens the board, branch notices and bot commands are not built
   yet.
 
 </current>

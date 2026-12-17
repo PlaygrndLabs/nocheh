@@ -45,7 +45,7 @@ export const defaultTaskSettings:TaskSettings={
   time_zone:'UTC',
   project_statuses:{},
   topic_names:true,
-  auto_update:false,
+  auto_update:true,
 };
 /** A topic's Telegram name with its stage at the end, "Login page · Review", within Telegram's 128 characters: a long
  * name is cut, never the stage. */
