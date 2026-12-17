@@ -140,8 +140,10 @@ export async function ingest(pool: pg.Pool, value: Envelope, dispatch=true): Pro
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    // No conflict target: id and source_key are both unique, and a target names only one of them. Two
+    // saves of one message at once would then fail on the other one instead of reading as a duplicate.
     const added = await client.query(`INSERT INTO events(id,source_key,channel,scope,source_id,revision,origin,kind,occurred_at,payload,payload_hash,original_text,search_text,wire,bot_id)
-      VALUES($1,$2,$15,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) ON CONFLICT(source_key) DO NOTHING RETURNING id`,
+      VALUES($1,$2,$15,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) ON CONFLICT DO NOTHING RETURNING id`,
     [id,value.key,value.scope,value.source_id,value.revision,value.origin,value.kind,value.occurred_at,payload,contentHash,
       value.text === null ? null : Buffer.from(value.text), (value.text ?? '').replaceAll('\0',''),
       value.wire_base64 === undefined ? null : Buffer.from(value.wire_base64,'base64'),value.bot_id,value.channel ?? 'telegram']);

@@ -129,7 +129,13 @@ test('real PostgreSQL: additive migration preserves legacy originals, receipts a
 });
 
 test('real PostgreSQL: concurrent observations deduplicate without merging platforms, tenants or object kinds',{skip:!process.env.PGHOST},async()=>{
-  await fixture(async pool=>{
+  await fixture(async(pool,other)=>{
+    // Many rounds in the second schema: two saves of one message at once must never fail on the events id.
+    for(let round=0;round<30;round++) {
+      const saves=await Promise.allSettled(Array.from({length:8},()=>ingest(other,event(`race-${round}`),false)));
+      assert.deepEqual(saves.filter(save=>save.status==='rejected').map(save=>String(save.reason?.constraint??save.reason)),[],`round ${round}`);
+      assert.equal(saves.filter(save=>save.status==='fulfilled'&&!save.value.duplicate).length,1);
+    }
     const first=event('same-import');
     const {source:_source,...withoutSource}=first;
     await assert.rejects(ingest(pool,withoutSource),{code:'source_descriptor_required'});
