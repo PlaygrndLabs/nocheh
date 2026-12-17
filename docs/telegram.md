@@ -225,7 +225,9 @@ you pick there. Nocheh sends one message there that lists the group's open tasks
 who each waits on (⏳), what blocks it (⛔) and a high priority. It pins the message and edits it in
 place as tasks change, without sound. This is off until you turn it on, and it is the only message
 Nocheh sends for it. Make the bot an admin of the group with the **Pin messages** right: Telegram
-lets a bot pin only as an admin, and the members' "Pin messages" permission is not enough. Without it
+lets a bot pin only as an admin, and the members' "Pin messages" permission is not enough. You can also
+pin the message yourself: Nocheh keeps editing that same message and counts it as pinned
+([ADR-0408](adr/0408-a-task-list-pinned-by-hand-counts-as-pinned.md)). Without either
 the message stays unpinned and the switch says so; once the bot has the right, Nocheh pins the
 message by itself within 10 minutes. A group with no task of its own is shown its project's open
 tasks. Turn the switch off and Nocheh removes the message

@@ -25,7 +25,7 @@ const states: Record<StatusState, {text: string; problem?: boolean}> = {
   waiting: {text: 'On. The message is on its way.'},
   shown: {text: 'On. The task list is pinned in the group.'},
   not_pinned: {
-    text: 'The message is in the group, but not pinned. Telegram lets a bot pin only when it is an admin of the group with the “Pin messages” right: the members’ “Pin messages” permission is not enough for a bot. Once Nocheh is such an admin, it pins the message by itself within 10 minutes.',
+    text: 'The message is in the group, but not pinned. Telegram lets a bot pin only when it is an admin of the group with the “Pin messages” right: the members’ “Pin messages” permission is not enough for a bot. Once Nocheh is such an admin, it pins the message by itself within 10 minutes. Or pin the message yourself in the group: Nocheh keeps editing that same message, and this notice goes away within 10 minutes.',
     problem: true,
   },
   no_permission: {text: 'Nocheh may not send or change messages in this group. It tries again later.', problem: true},

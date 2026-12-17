@@ -938,6 +938,14 @@ class TelegramService:
         status=getattr(found,'status',None)
         return status=='creator' or status=='administrator' and getattr(found,'can_pin_messages',None) is True
 
+    async def pinned_now(self, chat, message):
+        """Whether a message is the group's pinned message now, asked of Telegram (getChat names the newest pinned
+        message): true when someone pinned Nocheh's message by hand (ADR-0408). A read, never a send. Anything Telegram
+        does not answer plainly is a no."""
+        try:found=await self.bot.get_chat(int(chat))
+        except Exception:return False
+        return getattr(getattr(found,'pinned_message',None),'message_id',None)==message
+
     async def show_status(self, body):
         """A group's one status message (ADR-0396), when storage asks: the text storage built, in a group that is served
         now, outside any topic. With message_id, that message is edited in place. Without one, or when that message is
@@ -1004,6 +1012,8 @@ class TelegramService:
                             if await self.may_pin(chat):
                                 try:await self.bot.pin_chat_message(int(chat),message,disable_notification=True);result['pinned']=True
                                 except Exception:pass
+                            # A message someone pinned by hand is pinned: nothing more is asked for it (ADR-0408).
+                            elif await self.pinned_now(chat,message):result['pinned']=True
                     else:
                         await asyncio.to_thread(immutable_file,self.receipts,name+'.intent',canonical({'status_id':body['id']}))
                         sending=DISPATCH_KEY.set('status:'+body['id'])

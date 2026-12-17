@@ -54,6 +54,13 @@ class Bot:
         if isinstance(answer, Exception): raise answer
         return answer
 
+    async def get_chat(self, chat_id):
+        # A read too. No message is pinned in the group unless a test says which.
+        queued = self.answers.get('getChat') or []
+        answer = queued.pop(0) if queued else SimpleNamespace(pinned_message=None)
+        if isinstance(answer, Exception): raise answer
+        return answer
+
     async def send_message(self, chat_id, text, parse_mode=None, disable_notification=None, link_preview_options=None, reply_markup=None):
         self.answer('sendMessage', {'chat_id': chat_id, 'text': text, 'disable_notification': disable_notification, **keyboard(reply_markup)})
         self.next_id += 1
@@ -132,6 +139,12 @@ class StatusMessageTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.methods(service), [])
             self.assertEqual(await service.show_status({**body, 'same': True, 'id': 'd' * 64}), {'state': 'done', 'message_id': 77, 'pinned': True})
             self.assertEqual(self.methods(service), ['pinChatMessage'])
+            # ADR-0408: a bot that may not pin finds its message pinned by hand, and says so without a request of its own.
+            # Another message pinned there, or no answer from Telegram, is still "not pinned".
+            service.bot.answers['getChatMember'] = [SimpleNamespace(status='member')] * 3
+            service.bot.answers['getChat'] = [SimpleNamespace(pinned_message=SimpleNamespace(message_id=12)), TimeoutError(), SimpleNamespace(pinned_message=SimpleNamespace(message_id=77))]
+            self.assertEqual([(await service.show_status({**body, 'same': True, 'id': digit * 64}))['pinned'] for digit in '789'], [False, False, True])
+            self.assertEqual(self.methods(service), ['pinChatMessage'], 'nothing was sent for it')
             self.assertEqual(service.bot.calls[-1], ('pinChatMessage', {'chat_id': int(GROUP), 'message_id': 77, 'disable_notification': True}))
             for bad in ({'id': ID, 'chat_id': GROUP, 'text': TEXT, 'pin': True}, {'id': ID, 'chat_id': GROUP, 'text': TEXT, 'message_id': 77, 'pin': 'yes'},
                         {'id': ID, 'chat_id': GROUP, 'message_id': 77, 'remove': True, 'pin': True}, {'id': ID, 'chat_id': GROUP, 'text': TEXT, 'message_id': 77, 'same': True},
