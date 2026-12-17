@@ -20,7 +20,8 @@ from services.durable import canonical, digest, immutable_file
 # The dispatch key a request ran under names the kind of send it was.
 KINDS = (('telegram:', 'reply'), ('action:', 'approved_send'), ('approval:', 'approval_card'), ('approval-settle:', 'card_update'),
          ('approval-answer:', 'button_answer'), ('refusal:', 'refusal'), ('notice:', 'notice'), ('notice-edit:', 'notice_update'), ('leave:', 'leave'),
-         ('topic:', 'topic_name'), ('status:', 'status_message'), ('status-edit:', 'status_message'))
+         ('topic:', 'topic_name'), ('status:', 'status_message'), ('status-edit:', 'status_message'),
+         ('group-notice:', 'group_notice'))
 # What kind of message Nocheh sent, kept with each delivered message (ADR-0256): replies and reports are learned, while
 # cards, card updates, refusals, notices, reminders and member_read (the owner's answer about a member's private chat,
 # step 4b) are not. src/send-classes.ts holds the same list.
@@ -30,7 +31,8 @@ SEND_CLASSES = ('reply', 'follow_up', 'private_answer', 'job_report', 'scheduled
 # still names a class that is never learned, so nothing it ever returns could be learned as Nocheh's words.
 DEFAULT_CLASSES = (('telegram:', 'reply'), ('action:', 'approved_post'), ('approval:', 'card'), ('approval-settle:', 'card_update'),
                    ('approval-answer:', 'card_update'), ('refusal:', 'refusal'), ('notice:', 'notice'), ('notice-edit:', 'card_update'),
-                   ('control:', 'card'), ('leave:', 'notice'), ('topic:', 'notice'), ('status:', 'notice'), ('status-edit:', 'notice'))
+                   ('control:', 'card'), ('leave:', 'notice'), ('topic:', 'notice'), ('status:', 'notice'), ('status-edit:', 'notice'),
+                   ('group-notice:', 'notice'))
 # Telegram's description decides a refusal's code, first hit wins; its HTTP status is the fallback.
 REJECTIONS = ((('bot was blocked',), 'bot_blocked'), (('user is deactivated',), 'user_deactivated'),
               (('bot was kicked', 'bot is not a member'), 'bot_removed'), (('chat not found',), 'chat_not_found'),

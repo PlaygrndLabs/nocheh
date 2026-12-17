@@ -24,7 +24,7 @@ from services.durable import canonical, digest, immutable_file
 from . import settings
 from .capture import Capture, DISPATCH_KEY, OUTBOUND_CHECK, SEND_ANSWERS, SEND_CLASS, held
 from .checks import (EYES, NOT_TRANSMITTED, THUMBS_DOWN, THUMBS_UP, answer_button, approval_links, check_action_policy, check_delivery_policy, check_leave_policy, check_notice_policy,
-                     SCHEDULE_CALLBACK, delivery_failure, leave_check, no_preview, notice_buttons, outbound_check, reaction_check, status_button, status_check, topic_check, render_reply_citations, verify_turn_credential)
+                     SCHEDULE_CALLBACK, delivery_failure, group_notice_check, leave_check, no_preview, notice_buttons, outbound_check, reaction_check, status_button, status_check, topic_check, render_reply_citations, verify_turn_credential)
 from .quiet import QuietHours
 from .sends import GONE, NO_TOPIC_RIGHTS, STATUS_GONE, route_class
 
@@ -1001,6 +1001,45 @@ class TelegramService:
                 return {'state':'failed','error_code':'no_permission' if any(part in said for part in NO_TOPIC_RIGHTS+GONE) else 'telegram_refused'}
             except Exception:
                 return {'state':'ambiguous'} if (self.receipts/(name+'.intent')).exists() else {'state':'not_started','error_code':'telegram_status_unconfirmed'}
+            finally:OUTBOUND_CHECK.reset(check);SEND_CLASS.reset(kind);DISPATCH_KEY.reset(token)
+            await asyncio.to_thread(immutable_file,self.receipts,name+'.result',canonical(result))
+            return result
+
+    def group_notice(self, body):
+        return self.call(self.post_group_notice(body))
+
+    async def post_group_notice(self, body):
+        """News of a branch for a task's group or topic (ADR-0401), when storage asks: the text storage built, as one
+        plain message in a group that is served now, in the topic storage named or outside any. It carries no button
+        and no link preview. At most once by its id: the answer is kept, and a message whose answer never came is
+        unclear and is never sent again."""
+        chat,text,thread=str(body.get('chat_id') or ''),body.get('text'),body.get('thread_id')
+        if (set(body)-{'id','chat_id','thread_id','text'} or not HEX.fullmatch(str(body.get('id',''))) or not CHAT.fullmatch(chat) or int(chat)>=0
+                or thread is not None and (type(thread) is not int or not 0<thread<2**53)
+                or not isinstance(text,str) or text!=text.strip() or not 0<len(text.encode('utf-16-le'))//2<=4096):
+            raise ValueError('invalid_group_notice')
+        served=await asyncio.to_thread(self.policy.current,None,5.0,lambda served:served.served(served.resolve(chat)))
+        if not served.available:return {'state':'not_started','error_code':'served_list_unavailable'}
+        if not served.served(served.resolve(chat)):raise ValueError('group_notice_chat_not_served')
+        if not self.connected():return {'state':'not_started','error_code':'telegram_not_connected'}
+        from telegram.error import BadRequest, Forbidden
+        async with self.action_lock:
+            name='group-notice-'+body['id']
+            receipt=self.receipts/(name+'.result')
+            if receipt.exists():return json.loads(receipt.read_bytes())
+            if (self.receipts/(name+'.intent')).exists():return {'state':'ambiguous'}
+            await asyncio.to_thread(immutable_file,self.receipts,name+'.intent',canonical({'notice_id':body['id']}))
+            token,kind=DISPATCH_KEY.set('group-notice:'+body['id']),SEND_CLASS.set('notice')
+            check=OUTBOUND_CHECK.set(group_notice_check(chat,thread,text))
+            try:
+                posted=await self.bot.send_message(int(chat),text,parse_mode=None,link_preview_options=no_preview(),
+                                                   **({} if thread is None else {'message_thread_id':thread}))
+                result={'state':'done','message_id':posted.message_id}
+            except (BadRequest,Forbidden) as error:
+                # Telegram said no before anything was sent.
+                said=str(error).lower()
+                result={'state':'failed','error_code':'no_permission' if isinstance(error,Forbidden) or any(part in said for part in NO_TOPIC_RIGHTS+GONE) else 'telegram_refused'}
+            except Exception:return {'state':'ambiguous'}
             finally:OUTBOUND_CHECK.reset(check);SEND_CLASS.reset(kind);DISPATCH_KEY.reset(token)
             await asyncio.to_thread(immutable_file,self.receipts,name+'.result',canonical(result))
             return result

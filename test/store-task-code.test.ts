@@ -11,10 +11,10 @@ import {honchoEngine} from '../src/memory/honcho.js';
 import {connectStores,initializeStoreDatabases} from '../src/stores/connections.js';
 import {MEMBER_RECHECK_HOURS,joinedGroups} from '../src/stores/member-reads.js';
 import {memberTaskViews} from '../src/stores/member-task-views.js';
-import {branchName,taskBranches} from '../src/stores/task-code.js';
+import {NOTICE_MINUTES,NOTICE_TRIES,branchName,taskBranches} from '../src/stores/task-code.js';
 import type {MemberAppPrincipal} from '../src/stores/tasks.js';
 import {fixtureServices} from './fixture-agent.js';
-import {GP1,GP_GROUP_IDS,MEMBER_GP_ACCOUNT,MEMBER_GP_CHAT,MEMBER_GP_ID,NG_GROUP_IDS,OWNER,P1,P2,fixtureChats,fixtureDirectory,memberAppMembers,seedChats,seedGroups,
+import {GP1,GP1_TOPIC,GP_GROUP_IDS,MEMBER_GP_ACCOUNT,MEMBER_GP_CHAT,MEMBER_GP_ID,NG_GROUP_IDS,OWNER,P1,P2,fixtureChats,fixtureDirectory,memberAppMembers,seedChats,seedGroups,
   seedMembers} from './fixture-groups.js';
 
 const served=[...GP_GROUP_IDS,...NG_GROUP_IDS],owner:Reader={admin:true,scope:null};
@@ -38,8 +38,17 @@ test('a project\'s repository calls in with its secret, and a task shows the las
   const stores=connectStores(config,passwords),db=stores.control,root=await mkdtemp(join(tmpdir(),'nocheh-task-code-')),key='task-code:'+Date.now();
   const policy={enabled:true,owner_id:OWNER,owner_chat:OWNER,group_ids:served};
   const restoreChats=installChatsForTest(fixtureDirectory(served));
+  // What Telegram is asked to post, and what it answers.
+  const posted:Record<string,any>[]=[];let answer:Record<string,unknown>|Error={state:'done',message_id:900};
+  const runtime=async(operation:string,input:unknown)=>{
+    if(operation==='guard.detect')return {literals:[]};
+    assert.equal(operation,'telegram.group_notice');
+    posted.push(JSON.parse(JSON.stringify(input)));
+    if(answer instanceof Error)throw answer;
+    return answer;
+  };
   const s=fixtureServices(stores,{dataDir:root,detectorVersion:'fixture',serviceToken:digest('task-code-token'),policy:()=>policy,
-    runtime:async operation=>{if(operation==='guard.detect')return {literals:[]};throw Error('runtime_not_expected');},memoryEngine:honchoEngine(async()=>{throw Error('no memory provider');})});
+    runtime:runtime as never,telegram:runtime as never,memoryEngine:honchoEngine(async()=>{throw Error('no memory provider');})});
   const add=(name:string,body:Record<string,unknown>)=>s.tasks.create(owner,{operation_id:key+':'+name,...body});
   const at=(minutes:number)=>new Date(Date.UTC(2031,0,6,9,minutes)).toISOString();
   const push=(branch:string,minutes:number,more:Record<string,unknown>={})=>({kind:'push',branch,at:at(minutes),by:'Sam Reed',title:'Tidy the form',commits:2,...more});
@@ -48,7 +57,7 @@ test('a project\'s repository calls in with its secret, and a task shows the las
   try {
     await seedChats(db,fixtureChats(served));await seedMembers(db,memberAppMembers());await seedGroups(db);
     await db.query('UPDATE chat_memberships SET checked_at=now()');
-    await db.query('DELETE FROM task_code_branches');await db.query('DELETE FROM task_code_projects');await db.query('DELETE FROM owner_tasks');
+    await db.query('DELETE FROM task_code_notices');await db.query('DELETE FROM task_code_branches');await db.query('DELETE FROM task_code_projects');await db.query('DELETE FROM owner_tasks');
     const login=await add('login',{title:'Login page',scope:P1,group:GP1});
     const errand=await add('errand',{title:'Personal errand'});
 
@@ -62,9 +71,10 @@ test('a project\'s repository calls in with its secret, and a task shows the las
     await assert.rejects(s.taskCode.set({admin:false,scope:GP1} as any,{project:P1,on:true}),{status:403});
     await assert.rejects(s.taskCode.status({admin:false,scope:GP1} as any,{scope:P1}),{status:403});
     await assert.rejects(s.taskCode.status(owner,{scope:'personal'}),{code:'invalid_task_scope'});
-    for(const bad of [{},{project:P1},{project:'personal',on:true},{project:P1,on:'yes'},{project:P1,on:true,secret:'mine'}])await assert.rejects(s.taskCode.set(owner,bad),{code:'invalid_code_connection'});
+    for(const bad of [{},{project:P1},{project:'personal',on:true},{project:P1,on:'yes'},{project:P1,on:true,secret:'mine'},{project:P1,on:true,notices:{push:true}},{project:P1,notices:{}},{project:P1,notices:{tags:true}},
+      {project:P1,notices:{push:'yes'}}])await assert.rejects(s.taskCode.set(owner,bad),{code:'invalid_code_connection'});
     await assert.rejects(s.taskCode.set(owner,{project:digest('no such project'),on:true}),{code:'project_not_found'});
-    assert.deepEqual(await s.taskCode.status(owner,{scope:P1}),{connected:false,connected_at:null,received_at:null});
+    assert.deepEqual(await s.taskCode.status(owner,{scope:P1}),{connected:false,connected_at:null,received_at:null,notices:{push:false,merge:false}});
     const first=await s.taskCode.set(owner,{project:P1,on:true});
     assert.match(first.secret!,/^[A-Za-z0-9_-]{32}$/);
     assert.deepEqual([first.connected,first.received_at],[true,null]);
@@ -135,6 +145,57 @@ test('a project\'s repository calls in with its secret, and a task shows the las
     await call([]);
     assert.deepEqual((await db.query('SELECT branch FROM task_code_branches WHERE project_id=$1 ORDER BY branch',[P1])).rows.map(row=>row.branch),['feature/login']);
 
+    // News in the group (ADR-0401). Until the owner turns it on, a push and a merge request post nothing anywhere.
+    const waiting=async()=>(await db.query("SELECT kind,group_id,body,state,reason FROM task_code_notices ORDER BY created_at,id")).rows;
+    await assert.rejects(s.taskCode.set(owner,{project:digest('no such project'),notices:{push:true}}),{code:'code_not_connected'});
+    await call([push('feature/login',20),merge('feature/login',21,43,'opened',{title:'Second try'})]);
+    assert.deepEqual([await waiting(),await s.taskCode.notify(),posted],[[],0,[]]);
+    // On for merge requests only: a new one, and a new state of it, tell the group of the task that names the branch;
+    // the same state again, a push, and a branch no task names tell nobody.
+    assert.deepEqual((await s.taskCode.set(owner,{project:P1,notices:{merge:true}})).notices,{push:false,merge:true});
+    await call([merge('feature/login',22,43,'opened',{title:'Second try, updated'}),push('feature/login',23),merge('chore/fonts',23,50,'opened'),merge('feature/login',24,43,'merged',{title:'Second try'})]);
+    assert.deepEqual(await waiting(),[{kind:'merge',group_id:GP1,state:'pending',reason:null,
+      body:'🔀 !43 merged · Second try\nfeature/login · Sam Reed\n📌 Login page\nhttps://gitlab.example/shop/site/-/merge_requests/43'}]);
+    assert.equal(await s.taskCode.notify(),1);
+    assert.deepEqual(posted.map(({id,...rest})=>[/^[a-f0-9]{64}$/.test(id),rest]),[[true,{chat_id:GP1,text:(await waiting())[0].body}]]);
+    assert.deepEqual([(await waiting())[0].state,await s.taskCode.notify(),posted.length],['sent',0,1],'sent once');
+    // Pushes too: each to every group or topic whose task names the branch, with that task's title; a run of pushes
+    // that waits is one message. The owner's word for a merge request's state is used.
+    assert.deepEqual((await s.taskCode.set(owner,{project:P1,notices:{push:true}})).notices,{push:true,merge:true});
+    await add('topic',{title:'Login page copy',scope:P1,group:GP1_TOPIC,branches:['feature/login']});
+    await db.query(`UPDATE owner_prompts SET texts=texts||jsonb_build_object('tasks.group_texts',$1::text)`,['merge_closed: was closed']);
+    await db.query('DELETE FROM task_code_notices');posted.length=0;
+    await call([push('feature/login',25,{title:'First',commits:1})]);await call([push('feature/login',26,{title:'Tidy the form',commits:3,by:null}),merge('feature/login',27,43,'closed',{title:null,url:null})]);
+    assert.deepEqual((await waiting()).map(row=>[row.kind,row.group_id,row.body]).sort(),[
+      ['merge',GP1,'🔀 !43 was closed\nfeature/login · Sam Reed\n📌 Login page'],['merge',GP1_TOPIC,'🔀 !43 was closed\nfeature/login · Sam Reed\n📌 Login page copy'],
+      ['push',GP1,'⬆️ feature/login\nTidy the form (+2)\n📌 Login page'],['push',GP1_TOPIC,'⬆️ feature/login\nTidy the form (+2)\n📌 Login page copy']].sort());
+    assert.equal(await s.taskCode.notify(),4);
+    assert.deepEqual(posted.map(item=>[item.chat_id,item.thread_id??null]).sort(),[[GP1,null],[GP1,null],[GP1,7],[GP1,7]].sort(),'a topic\'s message names its topic');
+    await db.query(`UPDATE owner_prompts SET texts=texts-'tasks.group_texts'`);
+    // Telegram's refusal is final. An answer that never came is asked again a few times, then given up; late news is dropped.
+    await db.query('DELETE FROM task_code_notices');posted.length=0;
+    answer={state:'failed',error_code:'no_permission'};await call([merge('feature/login',28,44,'opened')]);
+    await db.query("DELETE FROM task_code_notices WHERE group_id<>$1",[GP1]);
+    assert.deepEqual([await s.taskCode.notify(),(await waiting()).map(row=>[row.state,row.reason]),await s.taskCode.notify()],[1,[['failed','no_permission']],0]);
+    await db.query('DELETE FROM task_code_notices');posted.length=0;
+    answer=Error('telegram unavailable');await call([merge('feature/login',29,44,'merged')]);
+    await db.query("DELETE FROM task_code_notices WHERE group_id<>$1",[GP1]);
+    for(let tries=1;tries<=NOTICE_TRIES;tries++) {
+      assert.equal(await s.taskCode.notify(),1);
+      assert.equal(await s.taskCode.notify(),0,'not before its next time');
+      await db.query('UPDATE task_code_notices SET next_at=now()');
+    }
+    assert.deepEqual([(await waiting()).map(row=>[row.state,row.reason]),await s.taskCode.notify(),posted.length],[[['failed','not_reached']],0,NOTICE_TRIES]);
+    await db.query('DELETE FROM task_code_notices');posted.length=0;answer={state:'done',message_id:901};
+    await call([merge('feature/login',30,44,'closed')]);
+    await db.query("UPDATE task_code_notices SET created_at=now()-make_interval(mins=>$1)",[NOTICE_MINUTES+1]);
+    assert.deepEqual([await s.taskCode.notify(),[...new Set((await waiting()).map(row=>row.reason))],posted],[0,['too_late'],[]]);
+    // A switch turned off drops what waited for it, and nothing new is made.
+    await call([merge('feature/login',31,45,'opened')]);
+    assert.deepEqual((await s.taskCode.set(owner,{project:P1,notices:{merge:false,push:false}})).notices,{push:false,merge:false});
+    await call([merge('feature/login',32,45,'merged'),push('feature/login',33)]);
+    assert.deepEqual([(await waiting()).filter(row=>row.state==='pending'),await s.taskCode.notify(),posted],[[],0,[]]);
+
     // An archived project takes no call; active again, it does.
     await db.query("UPDATE projects SET state='archived' WHERE id=$1",[P1]);
     await assert.rejects(call([]),{status:404});
@@ -142,7 +203,7 @@ test('a project\'s repository calls in with its secret, and a task shows the las
     assert.deepEqual(await call([]),{changed:0});
 
     // Off: the secret and what the repository said are forgotten, and the tasks keep the names people gave them.
-    assert.deepEqual(await s.taskCode.set(owner,{project:P1,on:false}),{connected:false,connected_at:null,received_at:null});
+    assert.deepEqual(await s.taskCode.set(owner,{project:P1,on:false}),{connected:false,connected_at:null,received_at:null,notices:{push:false,merge:false}});
     await assert.rejects(call([push('feature/login',40)]),{status:404});
     assert.deepEqual((await s.tasks.get(owner,login.id)).code,{branches:[{name:'feature/login',push:null,merge:null},{name:'not/pushed-yet',push:null,merge:null}],choices:[]});
     assert.equal((await db.query('SELECT count(*)::int AS n FROM task_code_branches WHERE project_id=$1',[P2])).rows[0].n,1,'another project keeps its own');

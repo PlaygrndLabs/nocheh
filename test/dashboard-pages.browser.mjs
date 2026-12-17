@@ -6249,6 +6249,15 @@ test('a project’s GitLab is turned on with an address and a secret shown once,
   await settings.reload();
   await gitlab.getByText('Connected', {exact: true}).waitFor();
   assert.equal(await gitlab.getByText('None yet').count(), 0);
+  // ADR-0401: the group hears of merge requests and pushes only once the owner turns each on; a turn is saved at once.
+  const merges = gitlab.getByRole('switch', {name: 'Tell the group about merge requests'}),
+    pushes = gitlab.getByRole('switch', {name: 'Tell the group about pushes'});
+  assert.deepEqual([await merges.isChecked(), await pushes.isChecked()], [false, false]);
+  await merges.click();
+  await settings.getByText('Saved.').first().waitFor();
+  await settings.reload();
+  await gitlab.getByText('On. When a merge request of a branch is opened', {exact: false}).waitFor();
+  assert.deepEqual([await merges.isChecked(), await pushes.isChecked()], [true, false]);
   await settings.goto(origin + '/#connections?view=projects');
   const row = settings
     .getByRole('table', {name: 'Projects’ connections'})

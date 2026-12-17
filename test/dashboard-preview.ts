@@ -1158,7 +1158,7 @@ const server=createServer((req,res)=>{void(async()=>{
   if(route==='/connections/notion/disconnect')return json(res,200,setNotionSignIn(body.project,signedOut()));
   // Turning a project's GitLab on answers its secret once (ADR-0400). The preview keeps it so that a made-up call from
   // GitLab can follow: POST /preview/gitlab-call {project} hands over a few made-up pushes and one merge request.
-  if(route==='/tasks/code'){const saved=await taskCode.set(taskOwner,body);if(saved.secret)gitlabSecrets.set(body.project,saved.secret);else gitlabSecrets.delete(body.project);return json(res,200,saved);}
+  if(route==='/tasks/code'){const saved=await taskCode.set(taskOwner,body);if(saved.secret)gitlabSecrets.set(body.project,saved.secret);else if(body.on===false)gitlabSecrets.delete(body.project);return json(res,200,saved);}
   if(route==='/preview/gitlab-call') {
     const secret=gitlabSecrets.get(body.project);if(!secret)throw new HttpError(404,'not_found');
     return json(res,200,await taskCode.hook(body.project,secret,{events:[

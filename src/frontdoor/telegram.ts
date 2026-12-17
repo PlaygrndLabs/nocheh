@@ -77,6 +77,9 @@ export function telegramAdapter(options: Options): RuntimeAdapter {
     // A group's status message (ADR-0396): {id, chat_id, text, message_id?, button?} or {id, chat_id, message_id, remove}, once by id.
     // `button` {text, url} is its "Open board" link to this bot's own main Mini App (ADR-0398).
     'telegram.pinned_status': '/internal/telegram/pinned',
+    // News of a branch for a task's group or topic (ADR-0401): {id, chat_id, thread_id?, text}, once by id, only where the
+    // owner turned it on.
+    'telegram.group_notice': '/internal/telegram/group-notice',
   };
   return {
     id: 'telegram',

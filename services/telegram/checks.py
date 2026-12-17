@@ -123,6 +123,19 @@ def status_check(chat_id, text, sent, markup=None):
     return check
 
 
+def group_notice_check(chat_id, thread_id, text):
+    """Bind news of a branch (ADR-0401) to the one group or topic and the one text Nocheh was asked to post: one new
+    message with that text there, with no button and in reply to nothing. No other request passes."""
+    def check(method, parameters):
+        thread = parameters.get('message_thread_id')
+        if (method != 'sendMessage' or str(parameters.get('chat_id')) != str(chat_id) or parameters.get('text') != text
+                or (None if thread is None else str(thread)) != (None if thread_id is None else str(thread_id))
+                or parameters.get('reply_markup') is not None or parameters.get('reply_parameters') is not None
+                or parameters.get('direct_messages_topic_id') is not None):
+            raise Held('telegram_delivery_audience_changed')
+    return check
+
+
 def reaction_check(chat_id, message_id, authorized):
     """Bind a working reaction to the one message a turn answers.
 

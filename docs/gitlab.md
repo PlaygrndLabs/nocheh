@@ -32,6 +32,25 @@ task names yet are one tap away; any other branch name can be typed. You change 
 on your phone and, for members who may change tasks, in the members' app. Each change is in the task's History and
 can be undone.
 
+## Tell the group
+
+The card has two switches, both off until you turn one on:
+
+- **Tell the group about merge requests**: when a merge request of a branch is opened, merged or closed, Nocheh posts
+  one short message in the group or topic of the task that names the branch.
+- **Tell the group about pushes**: the same for each push.
+
+```
+🔀 !42 opened · Seed tray labels            ⬆️ feature/seed-labels · Mira Chen
+feature/seed-labels · Mira Chen             Print the tray labels in two columns (+2)
+📌 Fit the greenhouse door sensor           📌 Fit the greenhouse door sensor
+https://gitlab.example/shop/site/-/merge_requests/42
+```
+
+A branch no task names, and a task in no group, tell nobody. To change the words "opened", "merged" and "closed",
+edit **Task tracker words in a group** in **Settings › Instructions**
+([ADR-0401](adr/0401-a-tasks-group-hears-about-its-branches.md)).
+
 ## What to know
 
 - A call made while Nocheh is off or cannot be reached is lost: GitLab does not send it again. The branch shows its
@@ -39,4 +58,4 @@ can be undone.
 - After several failed calls GitLab turns a webhook off. Press **Test** on GitLab's Webhooks page to turn it on again.
 - **New secret** replaces the secret; paste the new one into GitLab. **Disconnect** forgets the secret and what
   GitLab said. Tasks keep the branch names.
-- Nocheh sends no message to a group about a push or a merge request.
+- A notice is sent once. If Telegram cannot be reached for a few minutes, or refuses it, it is dropped.

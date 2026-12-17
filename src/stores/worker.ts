@@ -12,8 +12,8 @@ import {restoredInactive,storageHeartbeat} from './lifecycle.js';
 import type {StorageServices} from './services.js';
 
 export function startStorageCapture(s:StorageServices,config:Settings,interval=1000) {
-  const status:Record<string,string>={capture:'starting',sends:'starting',reconciliation:'starting',guards:'starting',outbox:'starting',heartbeat:'starting',timings:'starting',reminders:'starting',topics:'starting',pinned:'starting',reads:'starting',imports:'starting',voices:'starting',machines:'starting',answers:'starting',members:'starting',adds:'starting',failures:'starting',reviews:'starting'};
-  let publisher:ReturnType<typeof workflowClient>|undefined,configured=false,staleSourcesReconciled=false,strandedRequested=false,schedulesArmed=false,schedulesRevived=false,reviveLogged=false,lostChecked=0,started=new Date(),timingsExpired=0,sendsExpired=0,remindersChecked=0,topicsChecked=0,statusChecked=0,readsChecked=0,importsChecked=0,voicesChecked=0,machinesChecked=0,answersExpired=0,membersChecked=0,addsChecked=0,failuresChecked=0,reviewsSettled=false,settleTries=0,settleChecked=0;
+  const status:Record<string,string>={capture:'starting',sends:'starting',reconciliation:'starting',guards:'starting',outbox:'starting',heartbeat:'starting',timings:'starting',reminders:'starting',topics:'starting',pinned:'starting',notices:'starting',reads:'starting',imports:'starting',voices:'starting',machines:'starting',answers:'starting',members:'starting',adds:'starting',failures:'starting',reviews:'starting'};
+  let publisher:ReturnType<typeof workflowClient>|undefined,configured=false,staleSourcesReconciled=false,strandedRequested=false,schedulesArmed=false,schedulesRevived=false,reviveLogged=false,lostChecked=0,started=new Date(),timingsExpired=0,sendsExpired=0,remindersChecked=0,topicsChecked=0,statusChecked=0,noticesChecked=0,readsChecked=0,importsChecked=0,voicesChecked=0,machinesChecked=0,answersExpired=0,membersChecked=0,addsChecked=0,failuresChecked=0,reviewsSettled=false,settleTries=0,settleChecked=0;
   const jobs:Record<string,()=>Promise<unknown>>={
     capture:()=>drainSourceSpool(s.capture,config.dataDir),
     // The front doors' send records, in their own stage so an outage here never holds up source capture.
@@ -54,6 +54,8 @@ export function startStorageCapture(s:StorageServices,config:Settings,interval=1
     topics:async()=>{if(Date.now()-topicsChecked<15000)return;topicsChecked=Date.now();await s.tasks.showTopics();},
     // A group's status message (ADR-0396) is sent, edited when its tasks changed, or removed; only where the owner turned it on.
     pinned:async()=>{if(Date.now()-statusChecked<15000)return;statusChecked=Date.now();await s.taskStatus.show();},
+    // News of a branch goes to its task's group or topic (ADR-0401), only where the owner turned it on.
+    notices:async()=>{if(Date.now()-noticesChecked<5000)return;noticesChecked=Date.now();await s.taskCode.notify();},
     // Auto update (ADR-0395): the messages that wait are read for what they say about their project's tasks, in their own
     // stage, so a slow model never holds up capture; a full batch is followed by the next one at once.
     reads:async()=>{if(Date.now()-readsChecked<3000)return;if(await s.taskReads.run()<5)readsChecked=Date.now();},

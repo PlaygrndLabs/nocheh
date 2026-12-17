@@ -3,13 +3,27 @@
  * so the project's tasks show the last push and the merge request of the branches they name. The owner turns it on
  * here, then pastes one address and one secret into the GitLab project's webhook settings. The secret is shown once.
  * Nocheh keeps no key of GitLab's and never calls it.
+ *
+ * Two switches, both off until the owner turns one on, let Nocheh post a short message in a task's group or topic when
+ * a merge request of one of its branches changes, or on each push (ADR-0401).
  */
 import {useState} from 'react';
 import {Copy, KeyRound, Plug, Unplug} from 'lucide-react';
 import {refreshResources, useResource} from '../../lib/resource';
 import {useSettings} from '../../lib/settings';
 import {ago} from '../../lib/system-format';
-import {Badge, Button, Card, CardHeader, Facts, LoadError, LoadingRows, Notice, SettingRow} from '../../ui/core';
+import {
+  Badge,
+  Button,
+  Card,
+  CardHeader,
+  Facts,
+  LoadError,
+  LoadingRows,
+  Notice,
+  SettingRow,
+  Switch,
+} from '../../ui/core';
 import {useFeedback} from '../../ui/overlay';
 import {useCommand, when} from '../memory/shared';
 
@@ -17,6 +31,8 @@ export type CodeConnection = {
   connected: boolean;
   connected_at: string | null;
   received_at: string | null;
+  /** What the project's groups are told about (ADR-0401); both off until the owner turns one on. */
+  notices: {push: boolean; merge: boolean};
   secret?: string;
 };
 
@@ -89,6 +105,10 @@ export function GitlabConnection({project}: {project: {id: string; name: string}
     if (!saved) return;
     setSecret(saved.secret ?? null);
     feedback.toast(on ? 'New secret made. Paste it into GitLab now.' : 'GitLab disconnected.');
+  };
+  const tell = async (kind: 'push' | 'merge', on: boolean) => {
+    if (await command.run<CodeConnection>('/tasks/code', {project: project.id, notices: {[kind]: on}}))
+      feedback.toast('Saved.');
   };
   const disconnect = async () => {
     if (
@@ -235,6 +255,38 @@ export function GitlabConnection({project}: {project: {id: string; name: string}
                 <Button variant="ghost" disabled={command.busy} onClick={() => void disconnect()}>
                   <Unplug aria-hidden /> Disconnect
                 </Button>
+              </div>
+            </SettingRow>
+            <SettingRow
+              title="Tell the group about merge requests"
+              description={
+                (data.notices.merge ? 'On. ' : 'Off. ') +
+                'When a merge request of a branch is opened, merged or closed, Nocheh posts one short message in the group or topic of the task that names the branch. A branch no task names tells nobody.'
+              }
+            >
+              <div className="flex sm:justify-end">
+                <Switch
+                  checked={data.notices.merge}
+                  onChange={on => void tell('merge', on)}
+                  label="Tell the group about merge requests"
+                  disabled={command.busy}
+                />
+              </div>
+            </SettingRow>
+            <SettingRow
+              title="Tell the group about pushes"
+              description={
+                (data.notices.push ? 'On. ' : 'Off. ') +
+                'The same for each push to a branch a task names. Pushes come often, so this is one message per push.'
+              }
+            >
+              <div className="flex sm:justify-end">
+                <Switch
+                  checked={data.notices.push}
+                  onChange={on => void tell('push', on)}
+                  label="Tell the group about pushes"
+                  disabled={command.busy}
+                />
               </div>
             </SettingRow>
           </>

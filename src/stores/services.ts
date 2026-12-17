@@ -253,7 +253,7 @@ export function storageServices(stores:StorePools,options:{dataDir:string;detect
     serviceToken:options.serviceToken??'',sender});
   // A group's status message (ADR-0396): one pinned message of its open tasks, only where the owner turned it on.
   const taskStatus=new TaskStatusRepository(stores.control,tasks,options.runtime);
-  const taskCode=new TaskCodeRepository(stores.control);
+  const taskCode=new TaskCodeRepository(stores.control,projects,options.runtime);
   const jobs=new BackgroundJobRepository(access,derived,prepared,turns,sources,telegramActions,options.runtime,options.agent,detect,options.serviceToken??'');
   const actionCommands=new ActionCommandRepository(access,telegramActions,controlledActions,options.runtime,jobs,tasks,privateAnswers,chatAdds,scheduleNotices,actionBecause),machines=new MachineRepository(access,jobs);
   const controlledExecution=new ControlledExecutionRepository(controlledActions);

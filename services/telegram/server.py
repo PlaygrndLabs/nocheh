@@ -89,6 +89,7 @@ ROUTES = {
     '/internal/telegram/leave': lambda body: SERVICE.leave(body),
     '/internal/telegram/topic': lambda body: SERVICE.topic_name(body),
     '/internal/telegram/pinned': lambda body: SERVICE.pinned_status(body),
+    '/internal/telegram/group-notice': lambda body: SERVICE.group_notice(body),
     '/internal/telegram/member_status': lambda body: SERVICE.member_status(body),
     '/internal/telegram/chat': read_chat,
     '/internal/telegram/file': read_file,
