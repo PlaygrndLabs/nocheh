@@ -175,10 +175,30 @@ def meets(change, wanted):
     return True
 
 
-def score(expected, result):
+def as_stored(body, changes):
+    """The changes of a to-do list read as storage takes them: a "new" titled with the words of an item that has no task
+    is that item's task, and any other "new" is dropped."""
+    items = (body.get('message') or {}).get('checklist', {}).get('items')
+    if items is None:
+        return changes
+    fold = lambda text: ' '.join(str(text).casefold().split())
+    ids = {fold(entry['text']): entry['new'] for entry in items if 'new' in entry}
+    kept = []
+    for change in changes:
+        if change['task'] == 'new':
+            if fold(change.get('title', '')) not in ids:
+                continue
+            change = {**change, 'task': ids[fold(change['title'])], 'set': [field for field in change['set'] if field != 'title']}
+        kept.append(change)
+    return kept
+
+
+def score(expected, result, body=None):
     """`wrong` counts the changes storage would have made that no correct read makes; `missed` the wanted ones not made."""
     if 'error' in result:
         return {'pass': False, 'wrong': 0, 'missed': len(expected), 'unsure': 0, 'error': result['error']}
+    if body is not None:
+        result = {**result, 'changes': as_stored(body, result['changes'])}
     # A list item's new task needs no field: its title is the item's own words.
     made = [change for change in result['changes'] if change['sure'] and (change['set'] or re.fullmatch(r'n[1-9]\d?', change['task']))]
     missed = [wanted for wanted in expected if not any(meets(change, wanted) for change in made)]
@@ -210,7 +230,7 @@ def main():
         for round_ in range(args.repeat):
             for name, body, expected in CASES:
                 result = ask(spec['url'], spec['key'], model, args.reasoning_effort, body, args.timeout)
-                rows.append({'case': name, 'round': round_, **score(expected, result), 'seconds': result['seconds'],
+                rows.append({'case': name, 'round': round_, **score(expected, result, body), 'seconds': result['seconds'],
                              'usage': result.get('usage', {}), 'changes': result.get('changes', [])})
                 print(json.dumps({'model': model, 'case': name, 'round': round_, 'pass': rows[-1]['pass'], 'wrong': rows[-1]['wrong'],
                                   'missed': rows[-1]['missed'], 'seconds': result['seconds'], **({'error': result['error']} if 'error' in result else {})}), flush=True)

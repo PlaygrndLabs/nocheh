@@ -232,9 +232,10 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     const shown=()=>asked.at(-1)!.message.checklist,item=(text:string)=>shown().items.find((entry:any)=>entry.text===text);
     const sprint:Item[]=[{id:1,text:'Login page'},{id:2,text:'Refund flow'},{id:3,text:'گزارش ماهانه'},{id:4,text:'Search filters'},{id:5,text:'Email templates saffronpass'},
       {id:6,text:'صفحه پرداخت'},{id:7,text:'Old cleanup',done:MEMBER_GP}];
-    // The model adds a task for five items, tries one item twice, an item the list never held and a task of its own.
+    // The model adds a task for five items, tries one item twice (once more as a "new" with the item's words), an item
+    // the list never held and a task of its own.
     answer={changes:[change('n1',[]),change('n2',['priority'],{priority:3}),change('n3',['stage','title'],{stage:'doing',title:'Its own words'}),change('n4',[]),change('n5',[]),
-      change('n1',['stage'],{stage:'done'}),change('n9',[]),change('new',['title'],{title:'Refund flow'})]};
+      change('n1',['stage'],{stage:'done'}),change('n9',[]),change('new',['title'],{title:'Refund flow'}),change('new',['title'],{title:'Its own idea'})]};
     const tasksThen=await count(),posted=await list(MEMBER_GP,'Mira',14,'Sprint 12',sprint);
     assert.equal(await s.taskReads.run(),1);
     assert.equal(asked.at(-1)!.message.text,undefined,'a list goes as its items, not as text');
@@ -275,13 +276,14 @@ test('auto update reads each group message once and keeps the project\'s tasks c
 
     // Mira edits the list: one item reworded, one taken off, one added. The reworded item still stands for its task.
     const edited:Item[]=[...sprint.filter(entry=>entry.id!==4).map(entry=>entry.id===3?{...entry,text:'گزارش ماهانه فروش'}:entry),{id:8,text:'Release notes'}];
-    answers(()=>({changes:[change(item('گزارش ماهانه فروش').task,['title'],{title:'گزارش ماهانه فروش'}),change(item('Release notes').new,[]),
+    answers(()=>({changes:[change(item('گزارش ماهانه فروش').task,['title'],{title:'گزارش ماهانه فروش'}),change('new',['title','stage'],{title:'release  notes',stage:'doing'}),
       change(shown().removed[0].task,['stage'],{stage:'dropped',sure:false,why:'Its item left the list.'})]}));
     const rewrite=await list(MEMBER_GP,'Mira',17,'Sprint 12',edited,{edit:posted.message});
     assert.equal(await s.taskReads.run(),1);
     assert.deepEqual([asked.at(-1)!.message.edited,shown().posted,item('گزارش ماهانه فروش').now,item('Release notes').now,item('Login page').now,shown().removed.length],[true,undefined,'renamed','added',undefined,1]);
     read=await row(rewrite.id);
-    assert.deepEqual(read.applied.map((entry:any)=>[entry.created,entry.fields]),[[false,{title:'گزارش ماهانه فروش'}],[true,{title:'Release notes'}]]);
+    assert.deepEqual(read.applied.map((entry:any)=>[entry.created,entry.fields]),[[false,{title:'گزارش ماهانه فروش'}],[true,{title:'Release notes',stage:'doing'}]],
+      'a "new" titled with an item\'s words is that item\'s task, under the item\'s own words');
     assert.deepEqual(read.unsure.map((entry:any)=>[entry.task,entry.fields]),[[filters,{stage:'dropped'}]],'what taking an item off means is the reader\'s guess: it waits for the owner');
     assert.equal((await s.tasks.get(owner,report)).title,'گزارش ماهانه فروش');
     state=await kept(posted.message);

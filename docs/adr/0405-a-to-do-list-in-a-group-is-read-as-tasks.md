@@ -40,7 +40,9 @@ add notice ─── compare ─► added ─┘                        (one per
    meaning of a tick is written in code.
 4. A new task for an item (`n1`) is titled with the item's own words by storage, never the model's, and is added once
    per item. A list read may change one task per item, up to 30, the most a Telegram list holds; the limits of an
-   ordinary message (5 changes, 2 new tasks) do not apply to it. In a list read the model adds no task of its own.
+   ordinary message (5 changes, 2 new tasks) do not apply to it. A plain `new` in a list read that is titled with the
+   words of an item that has no task counts as that item's task; any other `new` is dropped, since a list brings no
+   new work but its items.
 5. Storage keeps, per list (`task_checklists`: group or topic, message), a digest of each item's words and the task it
    stands for, and when the update it last read happened. It keeps no words of the list. An update of a list older
    than the one last read is left unread (`list_read_newer`).

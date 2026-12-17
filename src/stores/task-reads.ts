@@ -401,12 +401,13 @@ export class TaskReadRepository {
     let added=0;const made=new Set<string>();
     // A to-do list may change one task per item; any other message at most READ_CHANGES.
     for(const [index,change] of asked.slice(0,list?LIST_ITEMS:READ_CHANGES).entries()) {
-      // A list item with no task yet: its task is new, titled with the item's own words, and added once.
-      const fresh=/^n/.test(change.task)?list?.fresh[change.task]:undefined;
+      // A list item with no task yet: its task is new, titled with the item's own words, and added once. A "new" titled
+      // with such an item's words is that item's task under another name.
+      const fresh=!list?undefined:change.task==='new'?Object.values(list.fresh).find(entry=>fold(entry.title)===fold(change.title)):list.fresh[change.task];
       const target=change.task==='new'||fresh?null:aliases.tasks[change.task],task=target?tasks.get(target):undefined;
       // A task or an item the question did not hold, or a field that names nothing it held, is the model's mistake: dropped.
       // So is a task of the model's own in a list read: a list brings no new work but its items.
-      if(change.task!=='new'&&!fresh&&!task||fresh&&made.has(fresh.item)||list&&change.task==='new')continue;
+      if(change.task!=='new'&&!fresh&&!task||fresh&&made.has(fresh.item)||list&&change.task==='new'&&!fresh)continue;
       if(fresh)made.add(fresh.item);
       const fields:ReadChange['fields']={},body:Record<string,unknown>={};
       let wrong=false;

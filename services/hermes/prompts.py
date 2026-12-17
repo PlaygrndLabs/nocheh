@@ -218,7 +218,7 @@ DEFAULTS = {
         'The task marked "tracks_this_topic" stands for the whole topic: its stage is the topic\'s stage. '
         'Set "sure" to true only when the message states the change plainly, such as work finished, merged, started, handed to someone or blocked by something. '
         'When it probably changes a task but the task or its new state is a guess, return the change with "sure": false; it is then shown to a person instead of applied. '
-        'Use only the ids given: a stage id for "stage", people ids for "waits_on", task ids for "task" and "blocked_by"; "task" is "new" for a new task. '
+        'Use only the ids given: a stage id for "stage", people ids for "waits_on", task ids for "task" and "blocked_by"; "task" is "new" for a new task, but for a to-do list item it is the item\'s own "new" id, such as "n1", never the word "new". '
         '"waits_on" and "blocked_by" replace the whole list: repeat the ones that stay. '
         '"set" lists exactly the fields this change sets, from "title", "stage", "priority", "waits_on", "blocked_by"; '
         'give every other field as "", 0 or []. A new task sets "title", short and in the language of the message, and whatever else the message says. '
