@@ -5660,7 +5660,7 @@ class ProductScenarios(Scenarios):
         # owner's private column or a comment from before it joined the board. The person assigned shows by their People
         # name, which is their name everywhere (ADR-0274).
         # With write they add, finish, trash and restore and comment, never with a stale version or a refused field; with
-        # read they read only. Launch data from the owner, a stranger, a group or another key is refused. The marks are
+        # read they read only. Launch data from the owner, a stranger, a channel or another key is refused; a group's opens. The marks are
         # saved for member_app_never_leaks.
         person, number = self.fresh_person(), str(self.f.ids())
         hidden = {'OTHERPROJECTMARK'+number: 'a task title of a project the member is in no group of', 'PERSONALMARK'+number: 'the owner\'s personal task',
@@ -5692,7 +5692,9 @@ class ProductScenarios(Scenarios):
                 # Who may open it at all.
                 self.member_app('owner_refused', '/me', OWNER, status=403, error='member_required')
                 self.member_app('stranger_closed', '/me', self.fresh_person(), status=403, error='member_app_closed')
-                self.member_app('group_launch_refused', '/me', launch=self.f.launch(person, chat_type='group'), status=401, error='member_app_launch_invalid')
+                # A group's "Open board" button opens the app from the group (ADR-0398); a channel never does.
+                self.member_app('group_launch_opens', '/me', launch=self.f.launch(person, chat_type='supergroup'))
+                self.member_app('channel_launch_refused', '/me', launch=self.f.launch(person, chat_type='channel'), status=401, error='member_app_launch_invalid')
                 self.member_app('other_key_refused', '/me', launch=self.f.launch(person, other_key=True), status=401, error='member_app_launch_invalid')
                 self.member_app('other_bot_refused', '/me', launch=self.f.launch(person, bot_id=654321), status=401, error='member_app_launch_invalid')
                 self.member_app('hour_old_launch_refused', '/me', launch=self.f.launch(person, auth_date=int(time.time())-3700), status=401,

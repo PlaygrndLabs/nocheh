@@ -196,7 +196,12 @@ try{console.log(JSON.stringify(launch.verifyLaunchUser(raw,check)));}catch(error
         self.assertEqual(verify(launch_data(self.user, now, self.seed, chat_type='sender'))['user_id'], '778')
         self.assertEqual(verify(raw.replace('%22id%22%3A778', '%22id%22%3A779')), {'error': 'telegram_launch_invalid'})
         self.assertEqual(verify(raw, launch_public_key(new_launch_key())), {'error': 'telegram_launch_invalid'})
-        self.assertEqual(verify(launch_data(self.user, now, self.seed, chat_type='group')), {'error': 'telegram_launch_invalid'})
+        # A group's "Open board" button opens the app from the group (ADR-0398); a channel or another person's chat never does.
+        for chat in ('group', 'supergroup'):
+            self.assertEqual(verify(launch_data(self.user, now, self.seed, chat_type=chat)),
+                             {'user_id': '778', 'auth_date': now, 'language_code': 'fa', 'chat_type': chat})
+        for chat in ('channel', 'private'):
+            self.assertEqual(verify(launch_data(self.user, now, self.seed, chat_type=chat)), {'error': 'telegram_launch_invalid'})
         self.assertEqual(verify(launch_data(self.user, now-3601, self.seed)), {'error': 'telegram_launch_expired'})
 
 
