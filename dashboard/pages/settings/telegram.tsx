@@ -501,8 +501,9 @@ export function TelegramSettings() {
                 description="A group’s pinned status message can carry a button that opens the project’s board on the phone. Telegram opens it only when the bot has a main Mini App. Set it once, then turn the button on per group at Tasks › Topics."
               >
                 <p className="text-[13px] text-muted">
-                  In <BotFather />, open /mybots › your bot › Bot Settings › Configure Mini App › Enable Mini App, and
-                  send it the Members’ app address above. You are passed on to your own page when you press the button.
+                  In <BotFather />, open your bot, then Mini Apps › Main App, turn it on, and give it the Members’ app
+                  address above. BotFather’s chat menus name it Bot Settings › Configure Mini App › Enable Mini App. You
+                  are passed on to your own page when you press the button.
                 </p>
               </SettingRow>
             )}

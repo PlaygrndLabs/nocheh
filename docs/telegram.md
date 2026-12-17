@@ -230,10 +230,11 @@ your own page. Anyone else sees a closed page.
 Telegram opens a page from a group only through the bot's main Mini App, so set that once:
 
 1. Set up the [mini app](#mini-app) first.
-2. In Telegram, open @BotFather and send `/mybots`. Pick your bot, then **Bot Settings ›
-   Configure Mini App › Enable Mini App**.
-3. Send it the **Members' app** address from **Settings › Telegram › Mini app**, such as
-   `https://nocheh.example.com/m/`.
+2. In Telegram, open @BotFather and pick your bot. Open **Mini Apps › Main App** and turn it on.
+   BotFather's chat menus name the same setting **Bot Settings › Configure Mini App › Enable Mini
+   App**.
+3. Give it the **Members' app** address from **Settings › Telegram › Mini app**, such as
+   `https://nocheh.example.com/m/`. Leave the bot's menu button as it is.
 4. On the Tasks page's **Topics** tab, turn on **"Open board" button under it** for each group
    that should have it. The button appears within 10 minutes.
 
