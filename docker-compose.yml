@@ -483,6 +483,8 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ${NOCHEH_STATE_DIR:-./data/local}/spool:/data/spool:ro
+      # The off-the-record worker deletes the files of a message it removes (ADR-0405).
+      - ${NOCHEH_STATE_DIR:-./data/local}/files:/data/files
     healthcheck:
       test: [CMD-SHELL, "test -f /tmp/nocheh-stores-ready && pg_isready -h 127.0.0.1 -U nocheh -d nocheh"]
       interval: 3s

@@ -27,6 +27,19 @@ export function connectStores(connection:pg.PoolConfig,passwords:StorePasswords)
   return {archive,derived,control,async close(){await Promise.all([archive.end(),derived.end(),control.end()]);}};
 }
 
+/**
+ * The installation administrator on each store, for a local maintenance worker only, never the app or an agent: the
+ * runtime roles cannot delete or rewrite archived rows.
+ */
+export function connectAdminStores(connection:pg.PoolConfig):StorePools {
+  const connect=(name:StoreName)=>{
+    const pool=new pg.Pool({...connection,database:databaseName(name),max:2,connectionTimeoutMillis:5000,statement_timeout:60000,idleTimeoutMillis:30000});
+    pool.on('connect',client=>client.on('error',()=>{}));pool.on('error',()=>{});return pool;
+  };
+  const archive=connect('archive'),derived=connect('derived'),control=connect('control');
+  return {archive,derived,control,async close(){await Promise.all([archive.end(),derived.end(),control.end()]);}};
+}
+
 /** Run only under installation bootstrap authority, never an agent capability. */
 export async function initializeStoreDatabases(connection:pg.PoolConfig,passwords:StorePasswords):Promise<void> {
   validatePasswords(passwords);

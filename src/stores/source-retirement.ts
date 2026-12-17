@@ -66,6 +66,14 @@ CREATE TABLE IF NOT EXISTS telegram_off_record_checks (
 ALTER TABLE telegram_off_record_checks DROP CONSTRAINT IF EXISTS telegram_off_record_checks_outcome_check;
 ALTER TABLE telegram_off_record_checks ADD CONSTRAINT telegram_off_record_checks_outcome_check CHECK(outcome IN ('hidden','not_archived','decided','invalid','not_allowed'));
 CREATE INDEX IF NOT EXISTS telegram_off_record_checks_hidden ON telegram_off_record_checks(checked_at) WHERE outcome='hidden';
+-- What the off-the-record worker removed for good (ADR-0405), and the event ids it removed.
+CREATE TABLE IF NOT EXISTS off_record_purges (
+ object_id text PRIMARY KEY,events integer NOT NULL,files integer NOT NULL,copies integer NOT NULL,records integer NOT NULL,
+ purged_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS off_record_purged_events (
+ event_id text PRIMARY KEY,object_id text NOT NULL,created_at timestamptz NOT NULL DEFAULT now()
+);
 `;
 
 /** A live Telegram message as memory reads it: its message, edited or not, without the edit time or file ids. */
@@ -132,7 +140,17 @@ export class SourceRetirementRepository {
         JOIN source_observations lo ON lo.revision_id=lr.id JOIN events le ON le.id=lo.event_id
         WHERE lr.object_id=r.object_id AND le.kind IN ('telegram_update','telegram_delivered_message') AND le.origin='live')`,[eventIds])).rows.map(row=>row.event_id as string));
   }
+  /** Of these ids, those of a message removed for good as off the record, which the archive no longer holds (ADR-0405). */
+  async purged(eventIds:readonly string[]):Promise<Set<string>> {
+    if(!eventIds.length)return new Set();
+    return new Set((await this.stores.control.query('SELECT event_id FROM off_record_purged_events WHERE event_id=ANY($1::text[])',
+      [[...new Set(eventIds)]])).rows.map(row=>row.event_id as string));
+  }
   async retiredEvents(eventIds:string[]):Promise<Set<string>> {
+    const purged=await this.purged(eventIds);
+    return new Set([...await this.retiredKept(eventIds),...purged]);
+  }
+  private async retiredKept(eventIds:string[]):Promise<Set<string>> {
     if(!eventIds.length)return new Set();
     const identities=(await this.archive.pool.query(`SELECT o.event_id,r.object_id FROM source_observations o
       JOIN source_revisions r ON r.id=o.revision_id JOIN source_objects x ON x.id=r.object_id
@@ -145,6 +163,10 @@ export class SourceRetirementRepository {
   }
   /** isRetired() for many events in one pair of reads: those whose message is retired, or that react to a retired message. */
   async retiredAmong(eventIds:readonly string[]):Promise<Set<string>> {
+    const purged=await this.purged(eventIds);
+    return new Set([...await this.retiredAmongKept(eventIds),...purged]);
+  }
+  private async retiredAmongKept(eventIds:readonly string[]):Promise<Set<string>> {
     const wanted=[...new Set(eventIds)];
     if(!wanted.length)return new Set();
     const rows=(await this.archive.pool.query(`SELECT o.event_id,r.object_id FROM source_observations o
@@ -167,8 +189,10 @@ export class SourceRetirementRepository {
     if(!wanted.length)return new Map();
     const objects=(await this.stores.control.query('SELECT object_id FROM source_retirements WHERE retired=true')).rows.map(row=>row.object_id as string);
     if(!objects.length)return new Map();
-    const events=(await this.archive.pool.query(`SELECT o.event_id FROM source_observations o JOIN source_revisions r ON r.id=o.revision_id
-      WHERE r.object_id=ANY($1::text[]) UNION SELECT event_id FROM source_relations WHERE kind='reaction_to' AND target_id=ANY($1::text[])`,[objects])).rows.map(row=>row.event_id as string);
+    // A message removed for good as off the record has left the archive; its ids are kept for this (ADR-0405).
+    const gone=(await this.stores.control.query('SELECT event_id FROM off_record_purged_events')).rows.map(row=>row.event_id as string);
+    const events=[...(await this.archive.pool.query(`SELECT o.event_id FROM source_observations o JOIN source_revisions r ON r.id=o.revision_id
+      WHERE r.object_id=ANY($1::text[]) UNION SELECT event_id FROM source_relations WHERE kind='reaction_to' AND target_id=ANY($1::text[])`,[objects])).rows.map(row=>row.event_id as string),...gone];
     if(!events.length)return new Map();
     return new Map((await this.stores.control.query(`SELECT r.session_id,min(r.created_at) AS first FROM memory_ingestion_receipts r
       WHERE r.session_id=ANY($1::text[]) AND EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_array_length(r.source_references)>0
@@ -205,7 +229,7 @@ export class SourceRetirementRepository {
     const rows=(await this.archive.pool.query(`SELECT r.object_id FROM source_observations o
       JOIN source_revisions r ON r.id=o.revision_id WHERE o.event_id=$1
       UNION SELECT target_id AS object_id FROM source_relations WHERE event_id=$1 AND kind='reaction_to'`,[reference.id])).rows;
-    if(!rows.length)return false;
+    if(!rows.length)return (await this.purged([reference.id])).size>0;
     return (await this.stores.control.query('SELECT 1 FROM source_retirements WHERE object_id=ANY($1::text[]) AND retired=true LIMIT 1',
       [rows.map(row=>row.object_id)])).rowCount!==0;
   }

@@ -29,7 +29,7 @@ type Retirement = {
 const hiddenBecause: Record<NonNullable<Retirement['authority']>, string> = {
   owner: '',
   telegram: 'Hidden by Nocheh because Telegram said this message was deleted. ',
-  off_record: 'Hidden by Nocheh because an edit marked this message #OTR (off the record). ',
+  off_record: 'Hidden by Nocheh because an edit or a reply marked this message #OTR (off the record). ',
 };
 
 export function HideControl({id}: {id: string}) {
@@ -129,7 +129,11 @@ export function HideControl({id}: {id: string}) {
       </div>
       <p className="text-[13px] text-muted">
         {state.retired
-          ? `${hiddenBecause[state.authority ?? 'owner']}The assistant won’t use this message or its edits in replies or learning. The original is still kept.`
+          ? `${hiddenBecause[state.authority ?? 'owner']}The assistant won’t use this message or its edits in replies or learning. ${
+              state.authority === 'off_record'
+                ? 'Within a few minutes it is removed for good, original included.'
+                : 'The original is still kept.'
+            }`
           : 'Hiding never deletes the original or recalls a reply already sent in Telegram. You can undo it.'}
       </p>
 

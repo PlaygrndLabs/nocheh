@@ -3,14 +3,15 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import pg from 'pg';
 import {canonical,digest,type Envelope} from '../src/archive.js';
-import {initializeStoreDatabases,connectStores} from '../src/stores/connections.js';
+import {initializeStoreDatabases,connectStores,connectAdminStores} from '../src/stores/connections.js';
+import {OffRecordPurge} from '../src/stores/off-record-purge.js';
 import {fixtureServices} from './fixture-agent.js';
 import {OwnerStorageApi} from '../src/stores/owner-api.js';
 import {SourceRetirementRepository} from '../src/stores/source-retirement.js';
 import {ArchiveRepository} from '../src/stores/archive.js';
 import {honchoEngine} from '../src/memory/honcho.js';
 import {drainSourceSpool} from '../src/stores/capture.js';
-import {mkdir,mkdtemp,rm,writeFile} from 'node:fs/promises';
+import {mkdir,mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
@@ -324,4 +325,76 @@ test('an edit that marks a message #OTR leaves only a mark, which hides the mess
     assert.equal((await stores.control.query(`SELECT c.outcome FROM telegram_off_record_checks c JOIN content_operations o ON o.id=c.operation_id
       WHERE o.operation_key LIKE $1`,[`%:${chat}:5:%`])).rows[0].outcome,'not_allowed');
   }finally{await stores.close();await rm(root,{recursive:true,force:true});}
+});
+
+test('a message hidden as off the record is removed for good: archive, files, copies in replies, saved records',
+  {skip:process.env.NOCHEH_STORES_FIXTURE!=='1',timeout:180000},async()=>{
+  const config={host:process.env.PGHOST!,user:'nocheh',database:'nocheh',password:process.env.PGPASSWORD!};
+  const passwords={archive:digest('archive-fixture'),derived:digest('derived-fixture'),control:digest('control-fixture')};
+  await initializeStoreDatabases(config,passwords);
+  const root=await mkdtemp(join(tmpdir(),'nocheh-off-record-purge-'));
+  const stores=connectStores(config,passwords),chat=String(-(Date.now()%1000000000+7000)),owner={admin:true,scope:null};
+  const s=fixtureServices(stores,{dataDir:root,detectorVersion:'fixture',policy:()=>({enabled:true,owner_id:'1',group_ids:[chat]}),
+    runtime:async()=>{throw Error('runtime_not_expected');},memoryEngine:honchoEngine(async()=>{throw Error('honcho_not_expected');})});
+  const prefix='purge:'+Date.now(),base=Date.now()%1000000000,where={id:Number(chat),type:'supergroup'},cleanup:(()=>Promise<void>)[]=[];
+  const secret='Synthetic secret: the blue widget costs forty two dollars';
+  const photo=[{file_id:'p'+base,file_unique_id:'u'+base,width:1,height:1}];
+  const marked={message_id:1,date:1700000000,chat:where,from:{id:7},caption:secret,photo};
+  const capture=async(value:Record<string,unknown>)=>(await s.capture.capture({version:1,origin:'live',bot_id:'fixture',scope:chat,occurred_at:null,...value} as Envelope)).source.reference;
+  try{
+    const message=await capture({key:'telegram:fixture:update:'+(base+1),kind:'telegram_update',source_id:'1',revision:String(base+1),text:secret,
+      payload:{update_id:base+1,message:marked}});
+    const wire=await capture({key:'telegram:fixture:wire:'+prefix,kind:'telegram_wire',source_id:'wire',revision:'0',text:null,
+      payload:{update_ids:[base+1,base+2]},wire_base64:Buffer.from(JSON.stringify({ok:true,result:[{update_id:base+1,message:marked}]})).toString('base64')});
+    const reply=await capture({key:'telegram:fixture:update:'+(base+2),kind:'telegram_update',source_id:'2',revision:String(base+2),text:'agreed',
+      payload:{update_id:base+2,message:{message_id:2,date:1700000001,chat:where,from:{id:8},text:'agreed',reply_to_message:marked,quote:{text:'blue widget',position:0}}}});
+    const kept=await capture({key:'telegram:fixture:update:'+(base+3),kind:'telegram_update',source_id:'3',revision:String(base+3),text:'Synthetic unrelated note about lunch plans today',
+      payload:{update_id:base+3,message:{message_id:3,date:1700000002,chat:where,from:{id:8},text:'Synthetic unrelated note about lunch plans today'}}});
+    // Its photo, saved in the file store.
+    const bytes=Buffer.from('synthetic photo bytes '+prefix),hash=digest(bytes);
+    await mkdir(join(root,'files'),{recursive:true});await writeFile(join(root,'files',hash),bytes);
+    await stores.archive.query('UPDATE artifacts SET file_hash=$2,byte_size=$3 WHERE event_id=$1',[message.id,hash,bytes.length]);
+    // A guarded copy of the reply, which holds the message it answers, and saved records that hold its id or words.
+    const guard=await s.guards.register(reply);
+    await stores.derived.query(`INSERT INTO guard_revisions(id,source_id,revision,content,search_text,input_hash,author,preparation_version,operation_id)
+      SELECT $2,id,1,input,$3,input_hash,'automatic','fixture',$4 FROM guard_sources WHERE id=$1`,[guard,digest(prefix+':rev'),secret,prefix+':rev']);
+    const record=async(name:string,text:string)=>{const id=digest(prefix+name);await stores.derived.query(`INSERT INTO derived_artifacts(id,event_id,kind,content,content_hash,provenance,
+      source_revision,input_hash,producer,producer_version,configuration_hash,operation_id,search_text) VALUES($1,$2,'runtime_context',$3,$4,'{}','0',$4,'fixture','1',$4,$5,$6)`,
+      [id,kept.id,Buffer.from(text),digest(text),prefix+name,text]);return id;};
+    const byId=await record(':id',`context [Archive source: nocheh:event:${message.id}]`),byWords=await record(':words',`earlier: ${secret}`),
+      other=await record(':other','Synthetic unrelated note about lunch plans today');
+
+    await s.retirements.set(owner,message.id,{retired:true,expected_revision:0,operation_id:prefix+':owner-hide'});
+    // The app's own roles cannot delete archived rows; the worker runs under the installation administrator.
+    const admin=connectAdminStores(config),purge=new OffRecordPurge(admin,root);
+    cleanup.push(()=>admin.close());
+    // Other tests share this database, so the worker may remove their marked messages too; only this one is checked.
+    const object=(await stores.control.query('SELECT object_id FROM source_retirements WHERE event_id=$1',[message.id])).rows[0].object_id as string;
+    const purged=async()=>(await stores.control.query('SELECT count(*)::int AS n FROM off_record_purges WHERE object_id=$1',[object])).rows[0].n as number;
+    while(await purge.run(20));
+    assert.equal(await purged(),0,'the owner\'s own hide is never removed for good');
+    await stores.control.query(`UPDATE source_retirements SET decision_authority='off_record',updated_at=now()-interval '1 hour' WHERE event_id=$1`,[message.id]);
+    while(await purge.run(20));
+    assert.equal(await purged(),1);
+
+    const left=(await stores.archive.query('SELECT id FROM events WHERE id=ANY($1::text[])',[[message.id,wire.id,reply.id,kept.id]])).rows.map(row=>row.id).sort();
+    assert.deepEqual(left,[reply.id,kept.id].sort(),'the message and the batch that carried it are gone');
+    const archived=(await stores.archive.query(`SELECT string_agg(convert_from(payload,'UTF8'),'') AS all FROM events WHERE scope=$1`,[chat])).rows[0].all as string;
+    assert.ok(!archived.includes('forty two'),'no copy of its words is left in the archive');
+    const carried=JSON.parse((await stores.archive.query('SELECT payload FROM events WHERE id=$1',[reply.id])).rows[0].payload.toString()).message;
+    assert.deepEqual([carried.reply_to_message,carried.quote,carried.text],[{message_id:1,chat:where,date:1700000000},undefined,'agreed']);
+    assert.equal((await stores.archive.query('SELECT count(*)::int AS n FROM artifacts WHERE file_hash=$1',[hash])).rows[0].n,0);
+    await assert.rejects(readFile(join(root,'files',hash)),'its file is deleted');
+    const guarded=(await stores.derived.query(`SELECT convert_from(s.input,'UTF8') AS input,convert_from(r.content,'UTF8') AS content,r.search_text
+      FROM guard_sources s JOIN guard_revisions r ON r.source_id=s.id WHERE s.id=$1`,[guard])).rows[0];
+    assert.ok(![guarded.input,guarded.content,guarded.search_text].some((text:string)=>text.includes('forty two')),'the reply\'s guarded copy is cut too');
+    assert.equal((await s.guards.register(reply)),guard,'and still matches the reply');
+    const contents=new Map((await stores.derived.query('SELECT id,content FROM derived_artifacts WHERE id=ANY($1::text[])',[[byId,byWords,other]])).rows.map(row=>[row.id,row.content.length]));
+    assert.deepEqual([contents.get(byId),contents.get(byWords),(contents.get(other)??0)>0],[0,0,true]);
+    assert.equal(await s.retirements.isRetired(message),true,'it stays hidden by id');
+    assert.deepEqual([...await s.retirements.retiredEvents([message.id,kept.id])],[message.id]);
+    assert.equal(await s.retirements.isRetired(kept),false);
+    assert.equal(await purge.run(),0,'removed once');
+    assert.equal(await purged(),1);
+  }finally{for(const close of cleanup)await close();await stores.close();await rm(root,{recursive:true,force:true});}
 });

@@ -4,7 +4,7 @@
 Proposed on 2026-12-17, at the owner's request: messages marked off the record are not read, processed or archived.
 Amends [ADR-0264](0264-groups-are-read-whole-from-everyone.md) (groups are read whole) and the archive's rule that every
 observed message is kept. Reuses the hide of [ADR-0319](0319-hide-a-message-telegram-says-is-gone.md) under a new
-authority. Removing an old message for good, rather than hiding it, is a later decision. Accepted once the owner merges it.
+authority. Removing an old message for good is [ADR-0405](0405-an-old-message-marked-otr-is-removed-for-good.md). Accepted once the owner merges it.
 </status>
 
 <context>
@@ -38,10 +38,10 @@ authority. Removing an old message for good, rather than hiding it, is a later d
 
 <consequences>
 - Nothing of a new #OTR message is stored, not even in the wire batch, so it cannot be brought back.
-- An old message marked later stays in the archive, hidden from the agent, memory and task reads, until it is removed
-  for good by a later decision. Like any hide, it pauses memory learning for a while.
+- An old message marked later is hidden from the agent, memory and task reads at once, and removed for good a few
+  minutes later ([ADR-0405](0405-an-old-message-marked-otr-is-removed-for-good.md)). Like any hide, it pauses memory
+  learning for a while.
 - A reply with words beside the tag keeps only itself out; it does not take back the message it answers.
-- Copies of an old message inside replies kept before it was marked stay in those replies' originals; the agent never
-  reads them, since learning and turns drop `reply_to_message` and a hidden message is never quoted.
+- Copies of an old message inside replies kept before it was marked are cut to its id when it is removed (ADR-0405).
 - The WhatsApp door does not yet leave such messages out.
 </consequences>

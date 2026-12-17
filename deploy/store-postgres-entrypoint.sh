@@ -6,11 +6,12 @@ rm -f "$ready"
 docker-entrypoint.sh "$@" &
 database_pid=$!
 retention_pid=
+purge_pid=
 schema_pid=
 
 stop_database() {
   trap - TERM INT
-  for pid in $schema_pid $retention_pid; do kill -TERM "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; done
+  for pid in $schema_pid $retention_pid $purge_pid; do kill -TERM "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; done
   kill -TERM "$database_pid" 2>/dev/null || true
   wait "$database_pid" 2>/dev/null || true
 }
@@ -81,5 +82,8 @@ fi
 if [ ! -e /data/spool/.restore-inactive ]; then
   node /app/dist/src/workflows/retention.js &
   retention_pid=$!
+  # A message marked #OTR after it was saved is removed for good a few minutes after its hide (ADR-0405).
+  node /app/dist/src/stores/off-record-purge.js &
+  purge_pid=$!
 fi
 wait "$database_pid"
