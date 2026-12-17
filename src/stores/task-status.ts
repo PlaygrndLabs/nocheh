@@ -206,12 +206,13 @@ export class TaskStatusRepository {
         }
         shown=button?digest(canonical([text,button])):digest(text);
         // A message Telegram would not let Nocheh pin is pinned later, by itself, once the bot has the right (ADR-0403).
+        // While its text is unchanged that ask says so (`same`), and no edit is sent with it (ADR-0407).
         repin=message!==null&&row.repin===true;
         if(message!==null&&shown===row.shown&&!repin)continue;
       }
       asked++;
       let result:Record<string,unknown>;
-      try{result=await this.call('telegram.pinned_status',{id,chat_id:address.chat,...(message!==null?{message_id:message}:{}),...(text!==null?{text}:{remove:true}),...(button?{button}:{}),...(repin?{pin:true}:{})},30000);}
+      try{result=await this.call('telegram.pinned_status',{id,chat_id:address.chat,...(message!==null?{message_id:message}:{}),...(text!==null?{text}:{remove:true}),...(button?{button}:{}),...(repin?{pin:true,...(shown===row.shown?{same:true}:{})}:{})},30000);}
       catch{continue;}
       // Each answer is written only over the row it was asked for: a turn of the switch meanwhile starts over.
       const mine=[row.group_id,row.seq];

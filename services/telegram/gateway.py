@@ -946,7 +946,8 @@ class TelegramService:
         Telegram no longer lets the bot delete it. With button {text, url}, the message carries that one button, a link
         to this bot's own main Mini App (ADR-0398); an edit without one takes the button away. With pin, an edited
         message is pinned again without sound, for one Nocheh could not pin when it was sent (ADR-0403), once Telegram
-        says the bot may pin there (may_pin, ADR-0407), and the answer says whether it is pinned now. At most once by its id:
+        says the bot may pin there (may_pin, ADR-0407), and the answer says whether it is pinned now; with same beside
+        pin, the message already holds the text and no edit is sent. At most once by its id:
         the answer is kept. An edit whose answer
         never came keeps no receipt and is tried again, since repeating it changes nothing; a new message whose answer
         never came is unclear and is never sent twice by the same id."""
@@ -955,8 +956,9 @@ class TelegramService:
                 or message is not None and (type(message) is not int or not 0<message<2**53) or remove and message is None
                 or not remove and (not isinstance(text,str) or text!=text.strip() or not 0<len(text.encode('utf-16-le'))//2<=4096)):
             raise ValueError('invalid_status_message')
-        if set(body)-{'id','chat_id','text','message_id','remove','button','pin'} or remove and body.get('button') is not None:raise ValueError('invalid_status_message')
+        if set(body)-{'id','chat_id','text','message_id','remove','button','pin','same'} or remove and body.get('button') is not None:raise ValueError('invalid_status_message')
         if body.get('pin') not in (None,True) or body.get('pin') and (remove or message is None):raise ValueError('invalid_status_message')
+        if body.get('same') not in (None,True) or body.get('same') and not body.get('pin'):raise ValueError('invalid_status_message')
         markup=status_button(body.get('button'),(self.identity or {}).get('username'))
         served=await asyncio.to_thread(self.policy.current,None,5.0,lambda served:served.served(served.resolve(chat)))
         if not served.available:return {'state':'not_started','error_code':'served_list_unavailable'}
@@ -982,8 +984,9 @@ class TelegramService:
                             except (BadRequest,Forbidden):pass
                     result={'state':'done'}
                 else:
-                    edited=False
-                    if message is not None:
+                    # With same, storage says the message already holds this text: only the pin is asked for, no edit is sent.
+                    edited=body.get('same') is True
+                    if message is not None and not edited:
                         try:
                             await edit_retried(lambda:self.bot.edit_message_text(text,chat_id=int(chat),message_id=message,parse_mode=None,
                                                                                  link_preview_options=no_preview(),reply_markup=markup))

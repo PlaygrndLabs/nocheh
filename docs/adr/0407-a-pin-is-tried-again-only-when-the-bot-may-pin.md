@@ -19,12 +19,16 @@ pinned later). Accepted once the owner merges it.
   admin with the "Pin messages" right. Anything else, and no clear answer, is "not pinned" with no pin tried.
 - The first pin, when the message is sent, is still tried once without asking, so one refusal says plainly what
   is missing.
+- An ask to pin again whose text is unchanged says so (`same` beside `pin` on `telegram.pinned_status`), and the
+  service sends no edit with it. A group whose bot may not pin then gets no request at all besides the read.
 - Storage keeps asking every ten minutes, so the message is pinned by itself within ten minutes of the bot getting
   the right. The switch keeps saying what right the bot needs.
 </decision>
 
 <consequences>
 - A group that keeps the bot without the right adds no more failed sends after the first one.
-- Each ask is one read and one edit that changes nothing, which Health does not count as a problem.
+- Each ask while the bot may not pin is one read: no send, no send record.
+- A message deleted in Telegram while it waits to be pinned is noticed at the next change of its text, as for a
+  pinned one.
 - Checks: `services/telegram/test_status_message.py`.
 </consequences>

@@ -125,9 +125,17 @@ class StatusMessageTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(service.bot.asked, [(int(GROUP), 123456)] * 4, 'it asks about itself')
             self.assertEqual(await service.show_status({**body, 'id': 'b' * 64}), {'state': 'done', 'message_id': 77, 'pinned': True})
             self.assertEqual(self.methods(service), ['editMessageText'] * 4 + ['pinChatMessage', 'editMessageText', 'pinChatMessage'])
+            # While the text is unchanged storage says so, and the ask sends no edit: nothing at all until the bot may pin.
+            service.bot.calls.clear()
+            service.bot.answers['getChatMember'] = [SimpleNamespace(status='member')]
+            self.assertEqual(await service.show_status({**body, 'same': True, 'id': 'c' * 64}), {'state': 'done', 'message_id': 77, 'pinned': False})
+            self.assertEqual(self.methods(service), [])
+            self.assertEqual(await service.show_status({**body, 'same': True, 'id': 'd' * 64}), {'state': 'done', 'message_id': 77, 'pinned': True})
+            self.assertEqual(self.methods(service), ['pinChatMessage'])
             self.assertEqual(service.bot.calls[-1], ('pinChatMessage', {'chat_id': int(GROUP), 'message_id': 77, 'disable_notification': True}))
             for bad in ({'id': ID, 'chat_id': GROUP, 'text': TEXT, 'pin': True}, {'id': ID, 'chat_id': GROUP, 'text': TEXT, 'message_id': 77, 'pin': 'yes'},
-                        {'id': ID, 'chat_id': GROUP, 'message_id': 77, 'remove': True, 'pin': True}):
+                        {'id': ID, 'chat_id': GROUP, 'message_id': 77, 'remove': True, 'pin': True}, {'id': ID, 'chat_id': GROUP, 'text': TEXT, 'message_id': 77, 'same': True},
+                        {**body, 'id': ID, 'same': 'yes'}):
                 with self.subTest(bad), self.assertRaisesRegex(ValueError, 'invalid_status_message'):
                     await service.show_status(bad)
 

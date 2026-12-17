@@ -174,7 +174,8 @@ test('a group\'s status message is sent once it is turned on, edited when its ta
     await db.query(`UPDATE task_status_messages SET asked_at=now()-interval '11 minutes' WHERE group_id=$1`,[GP1]);
     answer={state:'done',message_id:777,pinned:false};
     assert.equal(await s.taskStatus.show(),1);
-    assert.deepEqual([calls.at(-1)!.pin,calls.at(-1)!.message_id,typeof calls.at(-1)!.text,await state(GP1)],[true,777,'string','not_pinned']);
+    assert.deepEqual([calls.at(-1)!.pin,calls.at(-1)!.same,calls.at(-1)!.message_id,typeof calls.at(-1)!.text,await state(GP1)],[true,true,777,'string','not_pinned'],
+      'the text is unchanged, and the ask says so, so the service sends no edit with it (ADR-0407)');
     assert.equal(await s.taskStatus.show(),0);
     await db.query(`UPDATE task_status_messages SET asked_at=now()-interval '11 minutes' WHERE group_id=$1`,[GP1]);
     answer={state:'done',message_id:777,pinned:true};
