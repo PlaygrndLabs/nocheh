@@ -3,12 +3,19 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import pg from 'pg';
 import {canonical,digest,type Envelope} from '../src/archive.js';
-import {initializeStoreDatabases,connectStores} from '../src/stores/connections.js';
+import {initializeStoreDatabases,connectStores,connectAdminStores} from '../src/stores/connections.js';
+import {OffRecordPurge} from '../src/stores/off-record-purge.js';
+import {installMembersForTest} from '../src/members.js';
+import {telegramAccount} from '../src/assistant-policy.js';
 import {fixtureServices} from './fixture-agent.js';
 import {OwnerStorageApi} from '../src/stores/owner-api.js';
 import {SourceRetirementRepository} from '../src/stores/source-retirement.js';
 import {ArchiveRepository} from '../src/stores/archive.js';
 import {honchoEngine} from '../src/memory/honcho.js';
+import {drainSourceSpool} from '../src/stores/capture.js';
+import {mkdir,mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 
 test('owner retirement covers every message revision, preserves evidence and delivery, and can be undone',
   {skip:process.env.NOCHEH_STORES_FIXTURE!=='1',timeout:180000},async()=>{
@@ -264,4 +271,140 @@ test('a message Telegram says is gone is hidden with Nocheh\'s reply, each faile
     assert.equal(await s.retirements.isRetired(deleted),false);
     assert.equal(await s.retirements.isRetired(reply),true,'Undo of the message leaves its reply\'s own decision');
   }finally{await stores.close();}
+});
+
+test('an edit that marks a message #OTR leaves only a mark, which hides the message and Nocheh\'s reply once',
+  {skip:process.env.NOCHEH_STORES_FIXTURE!=='1',timeout:180000},async()=>{
+  const config={host:process.env.PGHOST!,user:'nocheh',database:'nocheh',password:process.env.PGPASSWORD!};
+  const passwords={archive:digest('archive-fixture'),derived:digest('derived-fixture'),control:digest('control-fixture')};
+  await initializeStoreDatabases(config,passwords);
+  const root=await mkdtemp(join(tmpdir(),'nocheh-off-record-'));
+  const stores=connectStores(config,passwords),chat=String(-(Date.now()%1000000000+5000)),owner={admin:true,scope:null};
+  const s=fixtureServices(stores,{dataDir:root,detectorVersion:'fixture',policy:()=>({enabled:true,owner_id:'1',group_ids:[chat]}),
+    runtime:async()=>{throw Error('runtime_not_expected');},memoryEngine:honchoEngine(async()=>{throw Error('honcho_not_expected');})});
+  const prefix='otr:'+Date.now(),base=Date.now()%1000000000,update=(id:number)=>'telegram:fixture:update:'+(base+id);
+  let restore=()=>{};
+  const capture=async(key:string,id:number,text:string,kind='telegram_update')=>(await s.capture.capture({version:1,key,origin:'live',bot_id:'fixture',
+    kind,scope:chat,source_id:String(id),revision:String(id),occurred_at:null,text,
+    payload:{update_id:base+id,message:{message_id:id,chat:{id:Number(chat),type:'supergroup'},from:kind==='telegram_update'?{id:7}:{id:99,is_bot:true},text}}} as Envelope)).source.reference;
+  // What the Telegram service writes for such an edit (services/telegram/capture.py): where and which, no words.
+  const mark=async(message:number,updateId:number,by?:number)=>{
+    const key=`telegram:fixture:off_record:${chat}:${message}:${updateId}`+(by===undefined?'':`:${by}`);
+    await mkdir(join(root,'spool','pending'),{recursive:true});
+    await writeFile(join(root,'spool','pending',digest(key)+'.json'),canonical({version:1,key,origin:'generated',bot_id:'fixture',kind:'telegram_off_record',
+      scope:chat,source_id:key,revision:'0',occurred_at:null,text:null,payload:{chat_id:chat,message_id:message}}));
+    await drainSourceSpool(s.capture,root);
+  };
+  try{
+    const marked=await capture(update(1),1,'Synthetic note about a price.');
+    const reply=await capture(prefix+':reply',2,'Noted the synthetic price.','telegram_delivered_message');
+    const id=digest(prefix+':delivery:1');
+    await stores.control.query(`INSERT INTO content_operations(id,generation,operation_key,kind,scope,input_hash)
+      VALUES($1,$2,$3,'outbound_result',$4,$5)`,[id,randomUUID(),'outbound:fixture:'+update(1)+':sendMessage:'+id,chat,id]);
+    await stores.control.query(`INSERT INTO capture_effect_receipts(operation_id,derived_id,state,sources) VALUES($1,$1,'delivered',$2)`,[id,JSON.stringify([{id:reply.id}])]);
+    const other=await capture(update(3),3,'Synthetic message nobody marked.');
+    await mark(1,base+10);
+    assert.equal((await stores.archive.query('SELECT count(*)::int AS n FROM events WHERE scope=$1',[chat])).rows[0].n,3,'the mark adds nothing to the archive');
+    await mark(50,base+11);
+
+    const hidden=await s.retirements.hideOffRecord();
+    assert.deepEqual(hidden.map(events=>events.sort()),[[marked.id,reply.id].sort()]);
+    assert.equal(await s.retirements.isRetired(marked),true);assert.equal(await s.retirements.isRetired(reply),true);
+    assert.equal(await s.retirements.isRetired(other),false);
+    const state=await s.retirements.get(owner,marked.id);
+    assert.deepEqual([state.authority,state.observation,state.history[0]?.decision_authority],['off_record','marked_off_record','off_record']);
+    assert.deepEqual(await s.retirements.hideOffRecord(),[],'each mark is checked once; one whose message is not archived waits');
+    await stores.control.query(`UPDATE content_operations SET created_at=now()-interval '1 hour' WHERE kind='telegram_off_record' AND scope=$1`,[chat]);
+    assert.deepEqual(await s.retirements.hideOffRecord(),[]);
+    assert.deepEqual((await stores.control.query(`SELECT c.outcome FROM telegram_off_record_checks c JOIN content_operations o ON o.id=c.operation_id
+      WHERE o.scope=$1 ORDER BY o.operation_key`,[chat])).rows.map(row=>row.outcome),['hidden','not_archived']);
+
+    // A reply that is only #OTR: its sender may remove their own message, the owner or an active member any; someone else
+    // (not a member, or a paused one) none.
+    const active=digest('otr-member-active'),paused=digest('otr-member-paused');
+    const row=(id:string,state:'active'|'paused')=>({id,state,group_talk:false,group_jobs:true,group_post_other:true,group_tools:true,tasks:'write' as const,private_chat:true});
+    restore=installMembersForTest({members:[row(active,'active'),row(paused,'paused')],chats:[],presence:[],owner_account:telegramAccount('1'),
+      accounts:[{account_id:telegramAccount('9')!,member_id:active},{account_id:telegramAccount('10')!,member_id:paused}]});
+    const own=await capture(update(4),4,'Synthetic message its sender takes back.'),others=await capture(update(5),5,'Synthetic message of another person.');
+    const owners=await capture(update(6),6,'Synthetic message the owner removes.'),members=await capture(update(8),8,'Synthetic message a member removes.');
+    const pausedOne=await capture(update(9),9,'Synthetic message a paused member cannot remove.');
+    await mark(4,base+12,7);await mark(5,base+13,8);await mark(6,base+14,1);await mark(8,base+15,9);await mark(9,base+16,10);
+    assert.deepEqual((await s.retirements.hideOffRecord()).map(events=>events.sort()),[[own.id],[owners.id],[members.id]]);
+    assert.equal(await s.retirements.isRetired(pausedOne),false);
+    assert.equal(await s.retirements.isRetired(others),false);
+    assert.equal((await stores.control.query(`SELECT c.outcome FROM telegram_off_record_checks c JOIN content_operations o ON o.id=c.operation_id
+      WHERE o.operation_key LIKE $1`,[`%:${chat}:5:%`])).rows[0].outcome,'not_allowed');
+  }finally{restore();await stores.close();await rm(root,{recursive:true,force:true});}
+});
+
+test('a message hidden as off the record is removed for good: archive, files, copies in replies, saved records',
+  {skip:process.env.NOCHEH_STORES_FIXTURE!=='1',timeout:180000},async()=>{
+  const config={host:process.env.PGHOST!,user:'nocheh',database:'nocheh',password:process.env.PGPASSWORD!};
+  const passwords={archive:digest('archive-fixture'),derived:digest('derived-fixture'),control:digest('control-fixture')};
+  await initializeStoreDatabases(config,passwords);
+  const root=await mkdtemp(join(tmpdir(),'nocheh-off-record-purge-'));
+  const stores=connectStores(config,passwords),chat=String(-(Date.now()%1000000000+7000)),owner={admin:true,scope:null};
+  const s=fixtureServices(stores,{dataDir:root,detectorVersion:'fixture',policy:()=>({enabled:true,owner_id:'1',group_ids:[chat]}),
+    runtime:async()=>{throw Error('runtime_not_expected');},memoryEngine:honchoEngine(async()=>{throw Error('honcho_not_expected');})});
+  const prefix='purge:'+Date.now(),base=Date.now()%1000000000,where={id:Number(chat),type:'supergroup'},cleanup:(()=>Promise<void>)[]=[];
+  const secret='Synthetic secret: the blue widget costs forty two dollars';
+  const photo=[{file_id:'p'+base,file_unique_id:'u'+base,width:1,height:1}];
+  const marked={message_id:1,date:1700000000,chat:where,from:{id:7},caption:secret,photo};
+  const capture=async(value:Record<string,unknown>)=>(await s.capture.capture({version:1,origin:'live',bot_id:'fixture',scope:chat,occurred_at:null,...value} as Envelope)).source.reference;
+  try{
+    const message=await capture({key:'telegram:fixture:update:'+(base+1),kind:'telegram_update',source_id:'1',revision:String(base+1),text:secret,
+      payload:{update_id:base+1,message:marked}});
+    const wire=await capture({key:'telegram:fixture:wire:'+prefix,kind:'telegram_wire',source_id:'wire',revision:'0',text:null,
+      payload:{update_ids:[base+1,base+2]},wire_base64:Buffer.from(JSON.stringify({ok:true,result:[{update_id:base+1,message:marked}]})).toString('base64')});
+    const reply=await capture({key:'telegram:fixture:update:'+(base+2),kind:'telegram_update',source_id:'2',revision:String(base+2),text:'agreed',
+      payload:{update_id:base+2,message:{message_id:2,date:1700000001,chat:where,from:{id:8},text:'agreed',reply_to_message:marked,quote:{text:'blue widget',position:0}}}});
+    const kept=await capture({key:'telegram:fixture:update:'+(base+3),kind:'telegram_update',source_id:'3',revision:String(base+3),text:'Synthetic unrelated note about lunch plans today',
+      payload:{update_id:base+3,message:{message_id:3,date:1700000002,chat:where,from:{id:8},text:'Synthetic unrelated note about lunch plans today'}}});
+    // Its photo, saved in the file store.
+    const bytes=Buffer.from('synthetic photo bytes '+prefix),hash=digest(bytes);
+    await mkdir(join(root,'files'),{recursive:true});await writeFile(join(root,'files',hash),bytes);
+    await stores.archive.query('UPDATE artifacts SET file_hash=$2,byte_size=$3 WHERE event_id=$1',[message.id,hash,bytes.length]);
+    // A guarded copy of the reply, which holds the message it answers, and saved records that hold its id or words.
+    const guard=await s.guards.register(reply);
+    await stores.derived.query(`INSERT INTO guard_revisions(id,source_id,revision,content,search_text,input_hash,author,preparation_version,operation_id)
+      SELECT $2,id,1,input,$3,input_hash,'automatic','fixture',$4 FROM guard_sources WHERE id=$1`,[guard,digest(prefix+':rev'),secret,prefix+':rev']);
+    const record=async(name:string,text:string)=>{const id=digest(prefix+name);await stores.derived.query(`INSERT INTO derived_artifacts(id,event_id,kind,content,content_hash,provenance,
+      source_revision,input_hash,producer,producer_version,configuration_hash,operation_id,search_text) VALUES($1,$2,'runtime_context',$3,$4,'{}','0',$4,'fixture','1',$4,$5,$6)`,
+      [id,kept.id,Buffer.from(text),digest(text),prefix+name,text]);return id;};
+    const byId=await record(':id',`context [Archive source: nocheh:event:${message.id}]`),byWords=await record(':words',`earlier: ${secret}`),
+      other=await record(':other','Synthetic unrelated note about lunch plans today');
+
+    await s.retirements.set(owner,message.id,{retired:true,expected_revision:0,operation_id:prefix+':owner-hide'});
+    // The app's own roles cannot delete archived rows; the worker runs under the installation administrator.
+    const admin=connectAdminStores(config),purge=new OffRecordPurge(admin,root);
+    cleanup.push(()=>admin.close());
+    // Other tests share this database, so the worker may remove their marked messages too; only this one is checked.
+    const object=(await stores.control.query('SELECT object_id FROM source_retirements WHERE event_id=$1',[message.id])).rows[0].object_id as string;
+    const purged=async()=>(await stores.control.query('SELECT count(*)::int AS n FROM off_record_purges WHERE object_id=$1',[object])).rows[0].n as number;
+    while(await purge.run(20));
+    assert.equal(await purged(),0,'the owner\'s own hide is never removed for good');
+    await stores.control.query(`UPDATE source_retirements SET decision_authority='off_record',updated_at=now()-interval '1 hour' WHERE event_id=$1`,[message.id]);
+    while(await purge.run(20));
+    assert.equal(await purged(),1);
+
+    const left=(await stores.archive.query('SELECT id FROM events WHERE id=ANY($1::text[])',[[message.id,wire.id,reply.id,kept.id]])).rows.map(row=>row.id).sort();
+    assert.deepEqual(left,[reply.id,kept.id].sort(),'the message and the batch that carried it are gone');
+    const archived=(await stores.archive.query(`SELECT string_agg(convert_from(payload,'UTF8'),'') AS all FROM events WHERE scope=$1`,[chat])).rows[0].all as string;
+    assert.ok(!archived.includes('forty two'),'no copy of its words is left in the archive');
+    const carried=JSON.parse((await stores.archive.query('SELECT payload FROM events WHERE id=$1',[reply.id])).rows[0].payload.toString()).message;
+    assert.deepEqual([carried.reply_to_message,carried.quote,carried.text],[{message_id:1,chat:where,date:1700000000},undefined,'agreed']);
+    assert.equal((await stores.archive.query('SELECT count(*)::int AS n FROM artifacts WHERE file_hash=$1',[hash])).rows[0].n,0);
+    await assert.rejects(readFile(join(root,'files',hash)),'its file is deleted');
+    const guarded=(await stores.derived.query(`SELECT convert_from(s.input,'UTF8') AS input,convert_from(r.content,'UTF8') AS content,r.search_text
+      FROM guard_sources s JOIN guard_revisions r ON r.source_id=s.id WHERE s.id=$1`,[guard])).rows[0];
+    assert.ok(![guarded.input,guarded.content,guarded.search_text].some((text:string)=>text.includes('forty two')),'the reply\'s guarded copy is cut too');
+    assert.equal((await s.guards.register(reply)),guard,'and still matches the reply');
+    const contents=new Map((await stores.derived.query('SELECT id,content FROM derived_artifacts WHERE id=ANY($1::text[])',[[byId,byWords,other]])).rows.map(row=>[row.id,row.content.length]));
+    assert.deepEqual([contents.get(byId),contents.get(byWords),(contents.get(other)??0)>0],[0,0,true]);
+    assert.equal(await s.retirements.isRetired(message),true,'it stays hidden by id');
+    assert.deepEqual([...await s.retirements.retiredEvents([message.id,kept.id])],[message.id]);
+    assert.equal(await s.retirements.isRetired(kept),false);
+    assert.equal(await purge.run(),0,'removed once');
+    assert.equal(await purged(),1);
+  }finally{for(const close of cleanup)await close();await stores.close();await rm(root,{recursive:true,force:true});}
 });

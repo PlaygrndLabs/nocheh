@@ -92,6 +92,85 @@ class CaptureTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(texts[9],'','a caption, even an empty one, stays the text')
         self.assertEqual([e['payload'] for e in events if e['kind']=='telegram_update' and e['payload']['update_id']==6],[changes[0]])
 
+    async def test_an_off_record_message_is_never_kept_and_the_library_sees_only_its_id(self):
+        chat={'id':-20,'type':'supergroup'};sender={'id':7,'is_bot':False,'first_name':'Sample'}
+        secret={'update_id':11,'message':{'message_id':30,'date':1700000000,'chat':chat,'from':sender,'text':'between us #otr the price is 40'}}
+        ordinary={'update_id':12,'message':{'message_id':31,'date':1700000001,'chat':chat,'from':sender,'text':'lunch at noon'}}
+        raw=json.dumps({'ok':True,'result':[secret,ordinary]}).encode()
+        request=instrument_request(Request((200,raw)),self.capture,polling=True)
+        status,returned=await request.do_request(url='https://api.telegram.org/botredacted/getUpdates')
+        self.assertEqual(json.loads(returned)['result'],[{'update_id':11},ordinary],'the library gets only the id, so the offset advances')
+        stored=b''.join(p.read_bytes() for p in (self.root/'pending').glob('*.json'))
+        self.assertNotIn(b'price',stored);self.assertNotIn(b'between',stored)
+        events=[json.loads(p.read_bytes()) for p in (self.root/'pending').glob('*.json')]
+        self.assertEqual([e['payload']['update_id'] for e in events if e['kind']=='telegram_update'],[12])
+        self.assertEqual(self.capture.polling['off_record_skipped'],1)
+
+    def test_off_record_spellings(self):
+        from services.off_record import off_record
+        for text in ('#OTR','#otr please','note #Otr','#OTR.','(#OTR)','＃ＯＴＲ','این #OTR است','first line\n#OTR'):
+            self.assertTrue(off_record(text),text)
+        for text in ('OTR','#OTRs','x#OTR','##OTR','#notr','#OTR_note','#خفق','',None):
+            self.assertFalse(off_record(text),text)
+        from services.off_record import only_off_record
+        self.assertEqual([only_off_record(t) for t in ('#OTR',' #otr! ','#OTR #OTR','#OTR ok','#OTR 1','ok')],[True,True,True,False,False,False])
+
+    async def test_an_album_with_an_off_record_caption_is_skipped_whole_also_in_a_later_poll(self):
+        chat={'id':-20,'type':'supergroup'};photo=[{'file_id':'p','file_unique_id':'u','width':1,'height':1}]
+        first={'update_id':13,'message':{'message_id':40,'date':1700000000,'chat':chat,'media_group_id':'g1','photo':photo}}
+        captioned={'update_id':14,'message':{'message_id':41,'date':1700000000,'chat':chat,'media_group_id':'g1','photo':photo,'caption':'#OTR'}}
+        later={'update_id':15,'message':{'message_id':42,'date':1700000000,'chat':chat,'media_group_id':'g1','photo':photo}}
+        other={'update_id':16,'message':{'message_id':43,'date':1700000000,'chat':chat,'media_group_id':'g2','photo':photo}}
+        self.capture.updates((200,json.dumps({'ok':True,'result':[first,captioned]}).encode()))
+        self.capture.updates((200,json.dumps({'ok':True,'result':[later,other]}).encode()))
+        events=[json.loads(p.read_bytes()) for p in (self.root/'pending').glob('*.json')]
+        self.assertEqual([e['payload']['update_id'] for e in events if e['kind']=='telegram_update'],[16])
+
+    async def test_a_reply_or_pin_keeps_only_the_id_of_an_off_record_message(self):
+        chat={'id':-20,'type':'supergroup'};sender={'id':7,'is_bot':False,'first_name':'Sample'}
+        quoted={'message_id':50,'date':1700000000,'chat':chat,'from':sender,'text':'salary is 90 #OTR'}
+        reply={'update_id':17,'message':{'message_id':51,'date':1700000001,'chat':chat,'from':sender,'text':'ok noted',
+               'reply_to_message':quoted,'quote':{'text':'salary is 90','position':0}}}
+        pin={'update_id':18,'message':{'message_id':52,'date':1700000002,'chat':chat,'from':sender,'pinned_message':quoted}}
+        plain={'update_id':19,'message':{'message_id':53,'date':1700000003,'chat':chat,'from':sender,'text':'sure',
+               'reply_to_message':{**quoted,'message_id':49,'text':'see you'}}}
+        result=self.capture.updates((200,json.dumps({'ok':True,'result':[reply,pin,plain]}).encode()))
+        stub={'message_id':50,'chat':chat,'date':1700000000}
+        sent=json.loads(result[1])['result']
+        self.assertEqual(sent[0]['message'],{**{k:v for k,v in reply['message'].items() if k!='quote'},'reply_to_message':stub})
+        self.assertEqual(sent[1]['message']['pinned_message'],stub)
+        self.assertEqual(sent[2],plain,'a reply to an ordinary message is unchanged')
+        stored=b''.join(p.read_bytes() for p in (self.root/'pending').glob('*.json'))
+        self.assertNotIn(b'salary',stored)
+        events=[json.loads(p.read_bytes()) for p in (self.root/'pending').glob('*.json')]
+        self.assertEqual(sorted(e['payload']['update_id'] for e in events if e['kind']=='telegram_update'),[17,18,19])
+
+    async def test_an_edit_that_adds_off_record_leaves_only_a_mark_of_which_message(self):
+        chat={'id':-20,'type':'supergroup'};sender={'id':7,'is_bot':False,'first_name':'Sample'}
+        edit={'update_id':20,'edited_message':{'message_id':60,'date':1700000000,'edit_date':1700000100,'chat':chat,'from':sender,'text':'the code is 1234 #OTR'}}
+        self.capture.updates((200,json.dumps({'ok':True,'result':[edit]}).encode()))
+        self.capture.updates((200,json.dumps({'ok':True,'result':[edit]}).encode()))
+        events=[json.loads(p.read_bytes()) for p in (self.root/'pending').glob('*.json')]
+        self.assertFalse([e for e in events if e['kind']=='telegram_update'])
+        marks=[e for e in events if e['kind']=='telegram_off_record']
+        self.assertEqual(len(marks),1,'a repeated poll leaves no second mark')
+        self.assertEqual((marks[0]['origin'],marks[0]['key'],marks[0]['scope'],marks[0]['text'],marks[0]['payload']),
+                         ('generated','telegram:testbot:off_record:-20:60:20','-20',None,{'chat_id':'-20','message_id':60}))
+        self.assertNotIn(b'1234',b''.join(p.read_bytes() for p in (self.root/'pending').glob('*.json')))
+
+    async def test_a_reply_that_is_only_the_tag_marks_the_message_it_answers(self):
+        chat={'id':-20,'type':'supergroup'};sender={'id':7,'is_bot':False,'first_name':'Sample'}
+        target={'message_id':70,'date':1700000000,'chat':chat,'from':sender,'text':'the address is 5 Main St'}
+        bare={'update_id':21,'message':{'message_id':71,'date':1700000001,'chat':chat,'from':sender,'text':' #OTR ','reply_to_message':target}}
+        worded={'update_id':22,'message':{'message_id':72,'date':1700000002,'chat':chat,'from':sender,'text':'mine too #OTR','reply_to_message':{**target,'message_id':69}}}
+        self.capture.updates((200,json.dumps({'ok':True,'result':[bare,worded]}).encode()))
+        events=[json.loads(p.read_bytes()) for p in (self.root/'pending').glob('*.json')]
+        self.assertFalse([e for e in events if e['kind']=='telegram_update'])
+        self.assertEqual([(e['key'],e['payload']) for e in events if e['kind']=='telegram_off_record'],
+                         [('telegram:testbot:off_record:-20:70:21:7',{'chat_id':'-20','message_id':70,'by':7})],
+                         'a reply with other words keeps only itself out')
+        self.assertNotIn(b'Main St',b''.join(p.read_bytes() for p in (self.root/'pending').glob('*.json')))
+
     async def test_disk_failure_never_returns_an_acknowledgeable_update(self):
         request=instrument_request(Request((200,b'{"ok":true,"result":[{"update_id":1}]}')),self.capture,polling=True)
         with patch.object(self.capture,'enqueue',side_effect=OSError('disk full')):

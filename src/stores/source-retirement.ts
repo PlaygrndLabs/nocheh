@@ -9,6 +9,8 @@ import {factRecords} from './fact-sources.js';
 import {OwnerCommands} from './owner-commands.js';
 import {archiveReplyPreviews} from './archive-reply-links.js';
 import {telegramMessageObject} from '../observed-source.js';
+import {members} from '../members.js';
+import {telegramAccount} from '../assistant-policy.js';
 
 /** Verbatim excerpts long enough to identify a reply that repeats a message. */
 export function quotedExcerpts(text:string):string[] {
@@ -18,9 +20,15 @@ export function quotedExcerpts(text:string):string[] {
 
 /**
  * Who hid a message: the owner, or Nocheh because Telegram said the message is gone when Nocheh replied to it, reacted
- * to it or edited it (ADR-0319).
+ * to it or edited it (ADR-0319), or because an edit marked it off the record with #OTR (ADR-0404).
  */
-export const retirementAuthorities=['owner','telegram'] as const;
+export const retirementAuthorities=['owner','telegram','off_record'] as const;
+type NochehAuthority=Exclude<typeof retirementAuthorities[number],'owner'>;
+/** A mark the Telegram service leaves when an edit puts #OTR on a message, or a reply that is only #OTR answers it: its chat
+ *  and message id, and for a reply who sent it; no words (ADR-0404). */
+const OFF_RECORD_KEY=/^telegram:[^:]+:off_record:(-?[0-9]{1,20}):([0-9]{1,20}):[0-9]{1,20}(?::([0-9]{1,20}))?$/;
+/** How long a mark waits for its message to reach the archive before it counts as never archived. */
+const OFF_RECORD_WAIT='5 minutes';
 const authorities=retirementAuthorities.map(value=>`'${value}'`).join(',');
 /** How far back a failed send is checked for a gone message, and how long after hiding one its later replies are hidden too. */
 const GONE_LOOKBACK='1 day',GONE_REPLIES='1 hour';
@@ -51,6 +59,23 @@ CREATE TABLE IF NOT EXISTS telegram_gone_checks (
  checked_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS telegram_gone_checks_hidden ON telegram_gone_checks(checked_at) WHERE outcome='hidden';
+-- ADR-0404: each mark that an edit put #OTR on a message is checked once.
+CREATE TABLE IF NOT EXISTS telegram_off_record_checks (
+ operation_id text PRIMARY KEY,object_id text,
+ outcome text NOT NULL CHECK(outcome IN ('hidden','not_archived','decided','invalid','not_allowed')),
+ checked_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE telegram_off_record_checks DROP CONSTRAINT IF EXISTS telegram_off_record_checks_outcome_check;
+ALTER TABLE telegram_off_record_checks ADD CONSTRAINT telegram_off_record_checks_outcome_check CHECK(outcome IN ('hidden','not_archived','decided','invalid','not_allowed'));
+CREATE INDEX IF NOT EXISTS telegram_off_record_checks_hidden ON telegram_off_record_checks(checked_at) WHERE outcome='hidden';
+-- What the off-the-record worker removed for good (ADR-0405), and the event ids it removed.
+CREATE TABLE IF NOT EXISTS off_record_purges (
+ object_id text PRIMARY KEY,events integer NOT NULL,files integer NOT NULL,copies integer NOT NULL,records integer NOT NULL,
+ purged_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS off_record_purged_events (
+ event_id text PRIMARY KEY,object_id text NOT NULL,created_at timestamptz NOT NULL DEFAULT now()
+);
 `;
 
 /** A live Telegram message as memory reads it: its message, edited or not, without the edit time or file ids. */
@@ -68,7 +93,8 @@ function withoutFileIds(value:unknown):unknown {
 }
 /** A retirement is an owner control decision, or Nocheh's when Telegram says a message it touched is gone (ADR-0319). */
 export class SourceRetirementRepository {
-  constructor(readonly stores:StorePools,readonly archive:ArchiveRepository){}
+  /** `owner` is the owner's Telegram account, who may mark any message off the record by a reply (ADR-0404). */
+  constructor(readonly stores:StorePools,readonly archive:ArchiveRepository,readonly owner:()=>string|null=()=>null){}
   private async identity(eventId:string):Promise<string> {
     const row=(await this.archive.pool.query(`SELECT r.object_id FROM events e
       JOIN source_observations o ON o.event_id=e.id JOIN source_revisions r ON r.id=o.revision_id
@@ -116,7 +142,17 @@ export class SourceRetirementRepository {
         JOIN source_observations lo ON lo.revision_id=lr.id JOIN events le ON le.id=lo.event_id
         WHERE lr.object_id=r.object_id AND le.kind IN ('telegram_update','telegram_delivered_message') AND le.origin='live')`,[eventIds])).rows.map(row=>row.event_id as string));
   }
+  /** Of these ids, those of a message removed for good as off the record, which the archive no longer holds (ADR-0405). */
+  async purged(eventIds:readonly string[]):Promise<Set<string>> {
+    if(!eventIds.length)return new Set();
+    return new Set((await this.stores.control.query('SELECT event_id FROM off_record_purged_events WHERE event_id=ANY($1::text[])',
+      [[...new Set(eventIds)]])).rows.map(row=>row.event_id as string));
+  }
   async retiredEvents(eventIds:string[]):Promise<Set<string>> {
+    const purged=await this.purged(eventIds);
+    return new Set([...await this.retiredKept(eventIds),...purged]);
+  }
+  private async retiredKept(eventIds:string[]):Promise<Set<string>> {
     if(!eventIds.length)return new Set();
     const identities=(await this.archive.pool.query(`SELECT o.event_id,r.object_id FROM source_observations o
       JOIN source_revisions r ON r.id=o.revision_id JOIN source_objects x ON x.id=r.object_id
@@ -129,6 +165,10 @@ export class SourceRetirementRepository {
   }
   /** isRetired() for many events in one pair of reads: those whose message is retired, or that react to a retired message. */
   async retiredAmong(eventIds:readonly string[]):Promise<Set<string>> {
+    const purged=await this.purged(eventIds);
+    return new Set([...await this.retiredAmongKept(eventIds),...purged]);
+  }
+  private async retiredAmongKept(eventIds:readonly string[]):Promise<Set<string>> {
     const wanted=[...new Set(eventIds)];
     if(!wanted.length)return new Set();
     const rows=(await this.archive.pool.query(`SELECT o.event_id,r.object_id FROM source_observations o
@@ -151,8 +191,10 @@ export class SourceRetirementRepository {
     if(!wanted.length)return new Map();
     const objects=(await this.stores.control.query('SELECT object_id FROM source_retirements WHERE retired=true')).rows.map(row=>row.object_id as string);
     if(!objects.length)return new Map();
-    const events=(await this.archive.pool.query(`SELECT o.event_id FROM source_observations o JOIN source_revisions r ON r.id=o.revision_id
-      WHERE r.object_id=ANY($1::text[]) UNION SELECT event_id FROM source_relations WHERE kind='reaction_to' AND target_id=ANY($1::text[])`,[objects])).rows.map(row=>row.event_id as string);
+    // A message removed for good as off the record has left the archive; its ids are kept for this (ADR-0405).
+    const gone=(await this.stores.control.query('SELECT event_id FROM off_record_purged_events')).rows.map(row=>row.event_id as string);
+    const events=[...(await this.archive.pool.query(`SELECT o.event_id FROM source_observations o JOIN source_revisions r ON r.id=o.revision_id
+      WHERE r.object_id=ANY($1::text[]) UNION SELECT event_id FROM source_relations WHERE kind='reaction_to' AND target_id=ANY($1::text[])`,[objects])).rows.map(row=>row.event_id as string),...gone];
     if(!events.length)return new Map();
     return new Map((await this.stores.control.query(`SELECT r.session_id,min(r.created_at) AS first FROM memory_ingestion_receipts r
       WHERE r.session_id=ANY($1::text[]) AND EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_array_length(r.source_references)>0
@@ -189,7 +231,7 @@ export class SourceRetirementRepository {
     const rows=(await this.archive.pool.query(`SELECT r.object_id FROM source_observations o
       JOIN source_revisions r ON r.id=o.revision_id WHERE o.event_id=$1
       UNION SELECT target_id AS object_id FROM source_relations WHERE event_id=$1 AND kind='reaction_to'`,[reference.id])).rows;
-    if(!rows.length)return false;
+    if(!rows.length)return (await this.purged([reference.id])).size>0;
     return (await this.stores.control.query('SELECT 1 FROM source_retirements WHERE object_id=ANY($1::text[]) AND retired=true LIMIT 1',
       [rows.map(row=>row.object_id)])).rowCount!==0;
   }
@@ -248,7 +290,8 @@ export class SourceRetirementRepository {
     const state=(await this.stores.control.query('SELECT retired,revision,event_id,decision_authority,updated_at FROM source_retirements WHERE object_id=$1',[id])).rows[0];
     const history=(await this.stores.control.query('SELECT revision,retired,event_id,decision_authority,created_at FROM source_retirement_history WHERE object_id=$1 ORDER BY revision DESC',[id])).rows;
     return {event_id:eventId,source_object_id:id,retired:state?.retired??false,revision:state?.revision??0,
-      authority:state?.decision_authority??'owner',observation:state?.decision_authority==='telegram'?'telegram_said_gone':'not_observed',updated_at:state?.updated_at??null,history,
+      authority:state?.decision_authority??'owner',observation:state?.decision_authority==='telegram'?'telegram_said_gone':
+        state?.decision_authority==='off_record'?'marked_off_record':'not_observed',updated_at:state?.updated_at??null,history,
       related_replies:await this.relatedReplies(eventId)};
   }
   /**
@@ -326,18 +369,63 @@ export class SourceRetirementRepository {
       const outcome=!event?'not_archived':await this.decided(object)?'decided':'hidden';
       const replies=outcome==='hidden'?await this.undecidedReplies(event!):[];
       const targets=[...(outcome==='hidden'?[{object,event:event!}]:[]),...replies];
-      await this.hideAll(`telegram-gone:${send.id}`,targets,async db=>{
+      await this.hideAll(`telegram-gone:${send.id}`,'telegram',targets,async db=>{
         await db.query(`INSERT INTO telegram_gone_checks(send_id,object_id,outcome) VALUES($1,$2,$3) ON CONFLICT(send_id) DO NOTHING`,[send.id,object,outcome]);
       });
       if(targets.length)hidden.push((await Promise.all(targets.map(target=>this.events(target.event)))).flat());
     }
-    // Nocheh's reply to a hidden message can land after it was hidden; it follows the message while that stays hidden by Nocheh.
-    const recent=(await this.stores.control.query(`SELECT DISTINCT c.object_id FROM telegram_gone_checks c JOIN source_retirements r ON r.object_id=c.object_id
-      WHERE c.outcome='hidden' AND c.checked_at>now()-interval '${GONE_REPLIES}' AND r.retired AND r.decision_authority='telegram'`)).rows;
+    hidden.push(...await this.hideLateReplies('telegram_gone_checks','telegram','telegram-gone-replies'));
+    return hidden;
+  }
+  /**
+   * Hide the messages an edit marked off the record with #OTR (ADR-0404). The Telegram service keeps no words of such an
+   * edit, only a mark of its chat and message id; each mark is checked once. Its message is hidden as the owner's hide
+   * would, with Nocheh's own direct replies to it, unless the owner already decided about it; the owner's Undo stands. A
+   * reply's mark counts only when its sender wrote that message or is the owner. A mark whose message is not archived yet
+   * waits a few minutes for it. Returns each hidden message's events, for the caller
+   * to stop a reply running for them.
+   */
+  async hideOffRecord(limit=20):Promise<string[][]> {
+    const hidden:string[][]=[];
+    const marks=(await this.stores.control.query(`SELECT o.id,o.operation_key,o.created_at>now()-interval '${OFF_RECORD_WAIT}' AS young
+      FROM content_operations o WHERE o.kind='telegram_off_record' AND NOT EXISTS (SELECT 1 FROM telegram_off_record_checks c WHERE c.operation_id=o.id)
+      ORDER BY o.created_at,o.id LIMIT $1`,[limit])).rows;
+    for(const mark of marks) {
+      const found=OFF_RECORD_KEY.exec(String(mark.operation_key));
+      const object=found?telegramMessageObject(found[1]!,found[2]!):null,event=object?await this.liveEvent(object):null;
+      if(object&&!event&&mark.young)continue;
+      const outcome=!object?'invalid':!event?'not_archived':found![3]&&!await this.mayMark(event,found![3])?'not_allowed':
+        await this.decided(object)?'decided':'hidden';
+      const replies=outcome==='hidden'?await this.undecidedReplies(event!):[];
+      const targets=[...(outcome==='hidden'?[{object:object!,event:event!}]:[]),...replies];
+      await this.hideAll(`telegram-off-record:${mark.id}`,'off_record',targets,async db=>{
+        await db.query(`INSERT INTO telegram_off_record_checks(operation_id,object_id,outcome) VALUES($1,$2,$3) ON CONFLICT(operation_id) DO NOTHING`,
+          [mark.id,object,outcome]);
+      });
+      if(targets.length)hidden.push((await Promise.all(targets.map(target=>this.events(target.event)))).flat());
+    }
+    hidden.push(...await this.hideLateReplies('telegram_off_record_checks','off_record','telegram-off-record-replies'));
+    return hidden;
+  }
+  /**
+   * Whether this Telegram account may mark this message off the record by a reply: the owner or an active member, any
+   * message; anyone else, only their own.
+   */
+  private async mayMark(eventId:string,by:string):Promise<boolean> {
+    if(by===this.owner()||members().memberOf(telegramAccount(by))?.state==='active')return true;
+    const row=(await this.archive.pool.query(`SELECT convert_from(payload,'UTF8')::jsonb AS payload FROM events WHERE id=$1`,[eventId])).rows[0];
+    const message=row?.payload?.message??row?.payload?.edited_message??row?.payload?.channel_post;
+    return String(message?.from?.id??'')===by;
+  }
+  /** Nocheh's reply to a message it hid can land after the hide; it follows the message while that stays hidden by Nocheh. */
+  private async hideLateReplies(checks:'telegram_gone_checks'|'telegram_off_record_checks',authority:NochehAuthority,operation:string):Promise<string[][]> {
+    const hidden:string[][]=[];
+    const recent=(await this.stores.control.query(`SELECT DISTINCT c.object_id FROM ${checks} c JOIN source_retirements r ON r.object_id=c.object_id
+      WHERE c.outcome='hidden' AND c.checked_at>now()-interval '${GONE_REPLIES}' AND r.retired AND r.decision_authority=$1`,[authority])).rows;
     for(const row of recent) {
       const event=await this.liveEvent(row.object_id),replies=event?await this.undecidedReplies(event):[];
       if(!replies.length)continue;
-      await this.hideAll(`telegram-gone-replies:${digest(replies.map(reply=>reply.object).sort().join(','))}`,replies);
+      await this.hideAll(`${operation}:${digest(replies.map(reply=>reply.object).sort().join(','))}`,authority,replies);
       hidden.push((await Promise.all(replies.map(reply=>this.events(reply.event)))).flat());
     }
     return hidden;
@@ -357,8 +445,8 @@ export class SourceRetirementRepository {
     for(const reply of replies){const object=await this.identity(reply.event_id);if(!await this.decided(object))result.push({object,event:reply.event_id});}
     return result;
   }
-  /** Hide these messages in one command, as the owner's hide does (set), under Telegram's authority; a message decided meanwhile is left as it is. */
-  private async hideAll(operationId:string,targets:{object:string;event:string}[],also?:(db:pg.PoolClient)=>Promise<void>):Promise<void> {
+  /** Hide these messages in one command, as the owner's hide does (set), under Nocheh's authority; a message decided meanwhile is left as it is. */
+  private async hideAll(operationId:string,authority:NochehAuthority,targets:{object:string;event:string}[],also?:(db:pg.PoolClient)=>Promise<void>):Promise<void> {
     if(!targets.length&&also){
       const db=await this.stores.control.connect();
       try{await also(db);}finally{db.release();}
@@ -366,18 +454,18 @@ export class SourceRetirementRepository {
     }
     const events=(await Promise.all(targets.map(target=>this.events(target.event)))).flat();
     await new OwnerCommands(this.stores.control).run({admin:true,scope:null},operationId,
-      {kind:'source_retirement',authority:'telegram',objects:targets.map(target=>target.object)},async db=>{
+      {kind:'source_retirement',authority,objects:targets.map(target=>target.object)},async db=>{
         for(const target of targets) {
-          const inserted=(await db.query(`INSERT INTO source_retirements(object_id,retired,revision,event_id,decision_authority) VALUES($1,true,1,$2,'telegram')
-            ON CONFLICT(object_id) DO NOTHING`,[target.object,target.event])).rowCount;
+          const inserted=(await db.query(`INSERT INTO source_retirements(object_id,retired,revision,event_id,decision_authority) VALUES($1,true,1,$2,$3)
+            ON CONFLICT(object_id) DO NOTHING`,[target.object,target.event,authority])).rowCount;
           if(!inserted)continue;
-          await db.query(`INSERT INTO source_retirement_history(object_id,revision,retired,event_id,operation_id,decision_authority) VALUES($1,1,true,$2,$3,'telegram')`,
-            [target.object,target.event,`${operationId}:${target.object}`]);
+          await db.query(`INSERT INTO source_retirement_history(object_id,revision,retired,event_id,operation_id,decision_authority) VALUES($1,1,true,$2,$3,$4)`,
+            [target.object,target.event,`${operationId}:${target.object}`,authority]);
         }
         await db.query(`UPDATE dispatches SET state='cancelled',error_code='source_retired',revision=revision+1,updated_at=now()
           WHERE event_id=ANY($1::text[]) AND state IN ('pending','failed') AND attempts=0`,[events]);
         await also?.(db);
-        return {authority:'telegram',objects:targets.map(target=>target.object)};
+        return {authority,objects:targets.map(target=>target.object)};
       },{notes:'all'});
   }
 }
