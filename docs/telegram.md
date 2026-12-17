@@ -211,6 +211,12 @@ as made by Nocheh, and you can undo it there. A change it is not sure of waits f
 Tasks page's **Updates** tab. Turn this off with **Update tasks from group messages** in
 **Settings › Tasks** ([ADR-0395](adr/0395-tasks-follow-what-the-groups-say.md)).
 
+A Telegram to-do list in the group is read too. Each item becomes a task with the item's words as
+its title, unless a task with that title is already there. Ticking an item finishes its task and
+unticking opens it again; rewording an item renames its task; a new item adds a task. When the
+list's title says what a tick means for your team, for example whose turn is next, Nocheh follows
+that instead ([ADR-0405](adr/0405-a-to-do-list-in-a-group-is-read-as-tasks.md)).
+
 ## Status message in a group
 
 Open the group in **Chats**, go to its **Memory and project** tab and turn on **Pin task list in
@@ -218,7 +224,8 @@ this group**. The same switch is on the Tasks page's **Topics** tab, for every g
 you pick there. Nocheh sends one message there that lists the group's open tasks by stage, with
 who each waits on (⏳), what blocks it (⛔) and a high priority. It pins the message and edits it in
 place as tasks change, without sound. This is off until you turn it on, and it is the only message
-Nocheh sends for it. Make the bot an admin of the group with the right to pin messages; without it
+Nocheh sends for it. Make the bot an admin of the group with the **Pin messages** right: Telegram
+lets a bot pin only as an admin, and the members' "Pin messages" permission is not enough. Without it
 the message stays unpinned and the switch says so; once the bot has the right, Nocheh pins the
 message by itself within 10 minutes. A group with no task of its own is shown its project's open
 tasks. Turn the switch off and Nocheh removes the message

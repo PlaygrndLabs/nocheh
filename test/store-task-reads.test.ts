@@ -21,9 +21,10 @@ const change=(task:string,set:string[],values:Record<string,unknown>={})=>({task
 
 test('the answer of a task read is taken only in its exact shape',()=>{
   assert.deepEqual(readAnswer({changes:[]}),[]);
+  assert.equal(readAnswer({changes:[change('n12',[])]})[0]!.task,'n12','a to-do list item that has no task yet');
   assert.equal(readAnswer({changes:[change('t12',['stage'],{stage:'done',why:'w'.repeat(500)})]})[0]!.why.length,200,'a long reason is cut');
   for(const bad of [{},{changes:{}},{changes:[{}]},{changes:[change('task-1',['stage'])]},{changes:[change('t1',['notes'])]},{changes:[change('t1',['stage'],{priority:'high'})]},
-    {changes:[change('t1',['stage'],{sure:'yes'})]},{changes:[change('t1',['waits_on'],{waits_on:'p1'})]},{changes:Array.from({length:21},()=>change('t1',['stage']))}])
+    {changes:[change('t1',['stage'],{sure:'yes'})]},{changes:[change('t1',['waits_on'],{waits_on:'p1'})]},{changes:Array.from({length:31},()=>change('t1',['stage']))},{changes:[change('n0',[])]},{changes:[change('n100',[])]}])
     assert.throws(()=>readAnswer(bad),{code:'task_read_answer_rejected'},JSON.stringify(bad).slice(0,80));
 });
 
@@ -207,6 +208,94 @@ test('auto update reads each group message once and keeps the project\'s tasks c
       assert.deepEqual([(await row(away.id)).reason,asked.length],['sender_not_allowed',before+1]);
     } finally{pausedNow();}
     answer=earlier;
+
+    // ADR-0404: a Telegram to-do list is read as its items. Each item with no task gets one, titled with the item's own
+    // words, in English or Persian, however many the list holds; an item that names a task stands for that task.
+    const person=(id:string,name:string)=>({id:Number(id),is_bot:false,first_name:name});
+    type Item={id:number;text:string;done?:string};
+    // The topic's list: posted, edited (`edit` is its message), or the notice that `from` ticked (`done`), unticked
+    // (`undone`) or added (`added`) items of the list `of`.
+    const list=async(from:string,name:string,at:number,title:string,items:Item[],{edit=0,of=0,done=[] as number[],undone=[] as number[],added=[] as number[]}={})=>{
+      const update=++serial,id=edit||update;
+      const base={date:start+at*60,chat:{id:Number(GP1),type:'supergroup',title:'Fixture group'},message_thread_id:Number(GP1_TOPIC_KEY),is_topic_message:true};
+      const tasks=items.map(item=>({id:item.id,text:item.text,...(item.done?{completed_by_user:person(item.done,'Mira'),completion_date:start}:{completion_date:0})}));
+      const checklist={title,tasks,others_can_add_tasks:true,others_can_mark_tasks_as_done:true},held={...base,message_id:of,from:person(MEMBER_GP,'Mira'),checklist};
+      const message=of?{...base,message_id:id,from:person(from,name),...(added.length?{checklist_tasks_added:{checklist_message:held,tasks:tasks.filter(task=>added.includes(task.id))}}
+          :{checklist_tasks_done:{checklist_message:held,marked_as_done_task_ids:done,marked_as_not_done_task_ids:undone}})}
+        :{...base,message_id:id,...(edit?{edit_date:start+at*60}:{}),from:person(from,name),checklist};
+      // As the front door takes a list's words (ADR-0354); a notice keeps none.
+      const text=of?null:[title,...items.map(item=>(item.done?'☑ ':'☐ ')+item.text)].join('\n');
+      const envelope:Envelope={version:1,key:key+':'+update,origin:'live',bot_id:key,kind:'telegram_update',scope:GP1,source_id:String(id),revision:String(update),
+        occurred_at:String(start+at*60),text,payload:{update_id:update,[edit?'edited_message':'message']:message}};
+      const reference=(await s.capture.capture(envelope)).source.reference;await s.guards.prepare(reference,'fixture',s.detect);return {...reference,message:id};
+    };
+    const shown=()=>asked.at(-1)!.message.checklist,item=(text:string)=>shown().items.find((entry:any)=>entry.text===text);
+    const sprint:Item[]=[{id:1,text:'Login page'},{id:2,text:'Refund flow'},{id:3,text:'گزارش ماهانه'},{id:4,text:'Search filters'},{id:5,text:'Email templates saffronpass'},
+      {id:6,text:'صفحه پرداخت'},{id:7,text:'Old cleanup',done:MEMBER_GP}];
+    // The model adds a task for five items, tries one item twice, an item the list never held and a task of its own.
+    answer={changes:[change('n1',[]),change('n2',['priority'],{priority:3}),change('n3',['stage','title'],{stage:'doing',title:'Its own words'}),change('n4',[]),change('n5',[]),
+      change('n1',['stage'],{stage:'done'}),change('n9',[]),change('new',['title'],{title:'Refund flow'})]};
+    const tasksThen=await count(),posted=await list(MEMBER_GP,'Mira',14,'Sprint 12',sprint);
+    assert.equal(await s.taskReads.run(),1);
+    assert.equal(asked.at(-1)!.message.text,undefined,'a list goes as its items, not as text');
+    assert.deepEqual([asked.at(-1)!.message.from,shown().title,shown().posted],['Mira','Sprint 12',true]);
+    const loginItem=item('Login page');
+    assert.deepEqual([loginItem.done,loginItem.new,/^t\d+$/.test(loginItem.task)],[false,undefined,true],'an item titled like a task is that task');
+    assert.deepEqual(shown().items.slice(1).map((entry:any)=>[entry.text,entry.done,entry.new,entry.now]),[['Refund flow',false,'n1',undefined],['گزارش ماهانه',false,'n2',undefined],
+      ['Search filters',false,'n3',undefined],['Email templates ***',false,'n4',undefined],['صفحه پرداخت',false,'n5',undefined],['Old cleanup',true,'n6',undefined]],'the secret check reads a list\'s items too');
+    assert.equal(item('Old cleanup').done_by,'Mira');
+    read=await row(posted.id);
+    assert.deepEqual(read.applied.map((entry:any)=>[entry.title,entry.created,entry.fields]),[['Refund flow',true,{title:'Refund flow'}],['گزارش ماهانه',true,{title:'گزارش ماهانه',priority:3}],
+      ['Search filters',true,{title:'Search filters',stage:'doing'}],['Email templates ***',true,{title:'Email templates ***'}],['صفحه پرداخت',true,{title:'صفحه پرداخت'}]],
+      'one task per item, past the limits of an ordinary message, each titled with the item\'s own words');
+    assert.deepEqual([read.unsure,await count()],[[],tasksThen+5]);
+    const refund=await s.tasks.get(owner,read.applied[0].task),report=read.applied[1].task as string,filters=read.applied[2].task as string;
+    assert.deepEqual([refund.group_id,refund.created_by,refund.source_event],[GP1_TOPIC,{kind:'nocheh'},posted.id]);
+    const kept=async(message:number)=>(await db.query('SELECT version,items FROM task_checklists WHERE group_id=$1 AND message_id=$2',[GP1_TOPIC,String(message)])).rows[0];
+    let state=await kept(posted.message);
+    assert.deepEqual([Object.keys(state.items),state.items['1'].task,state.items['2'].task,state.items['7'].task],[['1','2','3','4','5','6','7'],login.id,refund.id,null]);
+    assert.ok(!JSON.stringify(state).includes('Refund'),'the kept list holds no words');
+
+    // Mira ticks an item: the notice says who and which. The list's own edit for that tick says nothing new.
+    const ticked=sprint.map(entry=>entry.id===2?{...entry,done:MEMBER_GP}:entry);
+    answers(()=>({changes:[change(item('Refund flow').task,['stage'],{stage:'done'})]}));
+    const tick=await list(MEMBER_GP,'Mira',15,'Sprint 12',ticked,{of:posted.message,done:[2]}),tickEdit=await list(MEMBER_GP,'Mira',15,'Sprint 12',ticked,{edit:posted.message});
+    let listAsked=asked.length;
+    assert.equal(await s.taskReads.run(),2);
+    assert.equal(asked.length,listAsked+1);
+    assert.deepEqual([asked.at(-1)!.message.from,shown().posted,item('Refund flow').now,item('Refund flow').done,item('Search filters').now],['Mira',undefined,'ticked',true,undefined]);
+    assert.deepEqual([(await row(tick.id)).applied.map((entry:any)=>[entry.task,entry.fields]),(await row(tickEdit.id)).reason],[[[refund.id,{stage:'done'}]],'list_unchanged']);
+    assert.equal((await s.tasks.get(owner,refund.id)).status,'done');
+    // The owner unticks it: open again.
+    answers(()=>({changes:[change(item('Refund flow').task,['stage'],{stage:'todo'})]}));
+    await list(OWNER,'Owner',16,'Sprint 12',sprint,{of:posted.message,undone:[2]});
+    assert.equal(await s.taskReads.run(),1);
+    assert.deepEqual([asked.at(-1)!.message.from,item('Refund flow').now,(await s.tasks.get(owner,refund.id)).status],['Owner','unticked','todo']);
+
+    // Mira edits the list: one item reworded, one taken off, one added. The reworded item still stands for its task.
+    const edited:Item[]=[...sprint.filter(entry=>entry.id!==4).map(entry=>entry.id===3?{...entry,text:'گزارش ماهانه فروش'}:entry),{id:8,text:'Release notes'}];
+    answers(()=>({changes:[change(item('گزارش ماهانه فروش').task,['title'],{title:'گزارش ماهانه فروش'}),change(item('Release notes').new,[]),
+      change(shown().removed[0].task,['stage'],{stage:'dropped',sure:false,why:'Its item left the list.'})]}));
+    const rewrite=await list(MEMBER_GP,'Mira',17,'Sprint 12',edited,{edit:posted.message});
+    assert.equal(await s.taskReads.run(),1);
+    assert.deepEqual([asked.at(-1)!.message.edited,shown().posted,item('گزارش ماهانه فروش').now,item('Release notes').now,item('Login page').now,shown().removed.length],[true,undefined,'renamed','added',undefined,1]);
+    read=await row(rewrite.id);
+    assert.deepEqual(read.applied.map((entry:any)=>[entry.created,entry.fields]),[[false,{title:'گزارش ماهانه فروش'}],[true,{title:'Release notes'}]]);
+    assert.deepEqual(read.unsure.map((entry:any)=>[entry.task,entry.fields]),[[filters,{stage:'dropped'}]],'what taking an item off means is the reader\'s guess: it waits for the owner');
+    assert.equal((await s.tasks.get(owner,report)).title,'گزارش ماهانه فروش');
+    state=await kept(posted.message);
+    assert.deepEqual([Object.keys(state.items),state.items['3'].task,state.items['8'].task],[['1','2','3','5','6','7','8'],report,read.applied[1].task]);
+    // The notice of the added item, and an update of the list older than the one read, say nothing new.
+    listAsked=asked.length;
+    const addedNotice=await list(MEMBER_GP,'Mira',17,'Sprint 12',edited,{of:posted.message,added:[8]}),stale=await list(MEMBER_GP,'Mira',15,'Sprint 12',sprint,{edit:posted.message});
+    assert.equal(await s.taskReads.run(),2);
+    assert.deepEqual([(await row(addedNotice.id)).reason,(await row(stale.id)).reason,asked.length],['list_unchanged','list_read_newer',listAsked]);
+    // A tick on a list Nocheh never read: the notice carries the list, so the item is read with the task titled like it.
+    answer={changes:[]};
+    const old=await list(OWNER,'Owner',18,'کارهای هفته',[{id:1,text:'payment api',done:OWNER},{id:2,text:'Dark mode'}],{of:424242,done:[1]});
+    assert.equal(await s.taskReads.run(),1);
+    assert.deepEqual([shown().title,item('payment api').now,/^t\d+$/.test(item('payment api').task),item('Dark mode').new],['کارهای هفته','ticked',true,'n1']);
+    assert.deepEqual([(await row(old.id)).state,(await kept(424242)).items['1'].task],['done',api.id]);
 
     // The model does not answer: asked again later, a little later each time, then given up on. An odd answer counts the same.
     answer=Error('runtime_unavailable');

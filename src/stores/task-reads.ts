@@ -38,6 +38,13 @@ CREATE TABLE IF NOT EXISTS task_reads (
 );
 CREATE INDEX IF NOT EXISTS task_reads_pending ON task_reads(created_at,event_id) WHERE state='pending';
 CREATE INDEX IF NOT EXISTS task_reads_project ON task_reads(project_id,updated_at DESC) WHERE state='done';
+-- A to-do list of a group that auto update has read (ADR-0404): per item, the task it stands for and a digest of its
+-- words, so an edit of the list shows what was added, renamed or taken off. It keeps no words of the list.
+CREATE TABLE IF NOT EXISTS task_checklists (
+ group_id text NOT NULL,message_id text NOT NULL CHECK(message_id ~ '^[0-9]{1,20}$'),version bigint NOT NULL DEFAULT 0,
+ items jsonb NOT NULL DEFAULT '{}'::jsonb CHECK(jsonb_typeof(items)='object'),updated_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY(group_id,message_id)
+);
 `;
 
 /** A live chat message asks for a read in the transaction that first hands it off, while auto update is on: it is on
@@ -54,6 +61,8 @@ export const READ_WAIT_MINUTES=60;
 export const READ_TRIES=5;
 /** At most this many changes, and this many new tasks among them, are taken from one message. */
 export const READ_CHANGES=5,READ_NEW=2;
+/** A to-do list is read up to this many items, and may change one task per item (Telegram lets a list hold 30). */
+export const LIST_ITEMS=30;
 const FIELDS=['title','stage','priority','waits_on','blocked_by'] as const;
 type Field=typeof FIELDS[number];
 /** One change as the model answered it, read strictly: anything else in an answer refuses the whole answer. */
@@ -67,19 +76,53 @@ export type ReadChange={task:string|null;title:string;created:boolean;fields:Par
 /** One read as the owner's list shows it (GET /v1/tasks/updates). */
 export type ReadRow={event:string;at:string;project_id:string|null;group_id:string|null;applied:ReadChange[];unsure:(ReadChange&{index:number})[]};
 type Aliases={tasks:Record<string,string>;people:Record<string,string>};
+type ListItem={id:string;text:string;done:boolean;by:{id:string;name:string}|null};
+/**
+ * A Telegram to-do list as one update shows it (ADR-0404): posted, edited, or carried by the notice that someone
+ * ticked, unticked or added items. `version` is when the update happened, so an older one never overwrites a newer.
+ */
+export type ListEvent={what:'posted'|'edited'|'ticks'|'added';message:string;version:number;title:string;items:ListItem[];ticked:string[];unticked:string[];added:string[]};
+/** What is kept of a list between reads: per item id, a digest of its words and the task it stands for. */
+type ListState={version:number;items:Record<string,{h:string;task:string|null}>};
+/** A list read's own part of the kept answer: the state to keep once the answer is applied, and each item that has no
+ *  task yet under the short name the question gave it ("n1"), with the words its task would be titled with. */
+type ListKept=ListState&{message:string;fresh:Record<string,{item:string;title:string}>};
 type Sender={actor:TaskActor;account:string|null;readOnly?:true};
 type Outcome={state:'done';applied:ReadChange[];unsure:ReadChange[]}|{state:'skipped';reason:string}|{state:'waiting'};
 
 const cut=(text:unknown,limit:number):string=>{const chars=Array.from(typeof text==='string'?text.replace(/\s+/g,' ').trim():'');return chars.length<=limit?chars.join(''):chars.slice(0,limit-1).join('')+'…';};
+const fold=(text:string):string=>text.normalize('NFKC').toLocaleLowerCase().replace(/\s+/g,' ').trim();
+const itemHash=(text:string):string=>digest(canonical(['task-list-item-v1',text])).slice(0,16);
+/** The to-do list a Telegram update holds, read from its payload; null when it holds none, or none with a readable item. */
+export function checklistOf(payload:any):ListEvent|null {
+  const message=payload?.message,edited=payload?.edited_message,record=(value:unknown)=>value&&typeof value==='object'&&!Array.isArray(value);
+  const notice=record(message?.checklist_tasks_done)?message.checklist_tasks_done:record(message?.checklist_tasks_added)?message.checklist_tasks_added:null;
+  const carrier=record(edited?.checklist)?edited:record(message?.checklist)?message:record(notice?.checklist_message?.checklist)?notice.checklist_message:null;
+  if(!carrier||!Number.isSafeInteger(carrier.message_id)||carrier.message_id<0)return null;
+  const list=carrier.checklist,items:ListItem[]=[];
+  for(const task of Array.isArray(list.tasks)?list.tasks.slice(0,LIST_ITEMS):[]) {
+    const text=cut(task?.text,300),by=task?.completed_by_user;
+    if(!Number.isSafeInteger(task?.id)||!text)continue;
+    const name=cut([by?.first_name,by?.last_name].filter(part=>typeof part==='string').join(' '),100);
+    items.push({id:String(task.id),text,done:!!(task.completion_date||by||task.completed_by_chat),by:by?.id===undefined||by?.id===null?null:{id:String(by.id),name}});
+  }
+  if(!items.length)return null;
+  const ids=(value:unknown):string[]=>Array.isArray(value)?value.filter(id=>Number.isSafeInteger(id)).map(String):[];
+  const what=carrier===edited?'edited':carrier===message?'posted':message.checklist_tasks_done?'ticks':'added';
+  return {what,message:String(carrier.message_id),version:Number(edited?.edit_date??message?.date??0)||0,title:cut(list.title,300),items,
+    ticked:what==='ticks'?ids(notice.marked_as_done_task_ids):[],unticked:what==='ticks'?ids(notice.marked_as_not_done_task_ids):[],
+    added:what==='added'?(Array.isArray(notice.tasks)?notice.tasks:[]).map((task:any)=>task?.id).filter((id:unknown)=>Number.isSafeInteger(id)).map(String):[]};
+}
 const strings=(value:unknown,limit:number):string[]|null=>Array.isArray(value)&&value.length<=limit&&value.every(item=>typeof item==='string'&&item.length<=40)?[...new Set(value as string[])]:null;
-/** The model's answer, checked in full (TASK_READ contract): {"changes":[{task,set,title,stage,priority,waits_on,blocked_by,sure,why}]}. */
+/** The model's answer, checked in full (TASK_READ contract): {"changes":[{task,set,title,stage,priority,waits_on,blocked_by,sure,why}]}.
+ *  `task` is a listed task ("t1"), "new", or a to-do list item that has no task yet ("n1"). */
 export function readAnswer(value:unknown):Asked[] {
   const body=object(value),changes=body.changes;
-  if(!Array.isArray(changes)||changes.length>20)throw new HttpError(502,'task_read_answer_rejected');
+  if(!Array.isArray(changes)||changes.length>LIST_ITEMS)throw new HttpError(502,'task_read_answer_rejected');
   return changes.map(item=>{
     const row=item&&typeof item==='object'&&!Array.isArray(item)?item as Record<string,unknown>:null;
     const set=row?strings(row.set,FIELDS.length):null,waits=row?strings(row.waits_on,20):null,blocked=row?strings(row.blocked_by,20):null;
-    if(!row||typeof row.task!=='string'||!/^(new|t[1-9]\d{0,3})$/.test(row.task)||!set||set.some(field=>!(FIELDS as readonly string[]).includes(field))||!waits||!blocked
+    if(!row||typeof row.task!=='string'||!/^(new|t[1-9]\d{0,3}|n[1-9]\d?)$/.test(row.task)||!set||set.some(field=>!(FIELDS as readonly string[]).includes(field))||!waits||!blocked
       ||typeof row.title!=='string'||typeof row.stage!=='string'||!Number.isSafeInteger(row.priority)||typeof row.sure!=='boolean'||typeof row.why!=='string')
       throw new HttpError(502,'task_read_answer_rejected');
     return {task:row.task,set:set as Field[],title:row.title,stage:row.stage,priority:Number(row.priority),waits_on:waits,blocked_by:blocked,sure:row.sure,why:cut(row.why,200)};
@@ -198,7 +241,7 @@ export class TaskReadRepository {
     if(!await s.access.canLearn(source.reference,binding)||await s.access.notLearned(source.reference))return {state:'skipped',reason:'not_read'};
     // A /status or /track message already did what it asks (ADR-0399): read here too, a /track would add its task twice.
     const row=(await s.archive.pool.query('SELECT payload FROM events WHERE id=$1',[id])).rows[0];
-    let words:unknown;try{words=JSON.parse(row.payload.toString())?.message?.text;}catch{}
+    let words:unknown,raw:ListEvent|null=null;try{const payload=JSON.parse(row.payload.toString());words=payload?.message?.text;raw=checklistOf(payload);}catch{}
     if(isTaskCommand(words))return {state:'skipped',reason:'task_command'};
     const ready=await s.preparation.status(id);
     if(ready.state==='failed')return {state:'skipped',reason:'not_prepared'};
@@ -207,9 +250,9 @@ export class TaskReadRepository {
     let sender:Sender;
     try{sender=await s.sender(id,space);}
     catch(error){if(error instanceof HttpError&&error.status===403)return {state:'skipped',reason:'sender_not_allowed'};throw error;}
-    let asked:Asked[],aliases:Aliases;
-    const kept=saved&&typeof saved==='object'?saved as {changes?:unknown;aliases?:Aliases}:null;
-    if(kept?.aliases){asked=readAnswer({changes:kept.changes});aliases=kept.aliases;}
+    let asked:Asked[],aliases:Aliases,list:ListKept|null;
+    const kept=saved&&typeof saved==='object'?saved as {changes?:unknown;aliases?:Aliases;list?:ListKept|null}:null;
+    if(kept?.aliases){asked=readAnswer({changes:kept.changes});aliases=kept.aliases;list=kept.list??null;}
     else {
       let context:PreparedLearningContext;
       try{context=await s.contexts.prepare(source.reference,binding,{earlier:true});}
@@ -218,18 +261,30 @@ export class TaskReadRepository {
         if(error instanceof HttpError&&error.status===403)return {state:'skipped',reason:'not_read'};
         throw error;
       }
-      const built=this.question(source,space,project.name,view,context);
-      if(!built)return {state:'skipped',reason:'no_words'};
-      aliases=built.aliases;
+      // What an earlier read kept of this to-do list, when the message is one or reports on one.
+      const found=raw?(await s.control.query('SELECT version,items FROM task_checklists WHERE group_id=$1 AND message_id=$2',[space,raw.message])).rows[0]:null;
+      const built=this.question(source,space,project.name,view,context,found?{version:Number(found.version),items:found.items}:null);
+      if('skip' in built)return {state:'skipped',reason:built.skip};
+      aliases=built.aliases;list=built.list;
       asked=await this.ask(id,space,binding,built.payload,built.seen);
       // The answer is kept before anything changes, so a pass that dies here applies this answer, not another.
-      await s.control.query('UPDATE task_reads SET answer=$2 WHERE event_id=$1',[id,JSON.stringify({changes:asked,aliases})]);
+      await s.control.query('UPDATE task_reads SET answer=$2 WHERE event_id=$1',[id,JSON.stringify({changes:asked,aliases,...(list?{list}:{})})]);
     }
-    return this.apply(id,project.id,space,sender,view,aliases,asked);
+    const outcome=await this.apply(id,project.id,space,sender,view,aliases,asked,list);
+    // The list as this read left it; an older update of the list never replaces what a newer one kept.
+    if(list)await s.control.query(`INSERT INTO task_checklists(group_id,message_id,version,items) VALUES($1,$2,$3,$4)
+      ON CONFLICT (group_id,message_id) DO UPDATE SET items=CASE WHEN excluded.version>=task_checklists.version THEN excluded.items ELSE task_checklists.items END,
+        version=greatest(task_checklists.version,excluded.version),updated_at=now()`,[space,list.message,list.version,JSON.stringify(list.items)]);
+    return outcome;
   }
 
-  /** The question for one message: the project's tasks and people under short names, the messages before it, and the message. */
-  private question(source:CapturedSource,space:string,project:string,view:AutoView,context:PreparedLearningContext):{payload:Record<string,unknown>;aliases:Aliases;seen:string[]}|null {
+  /**
+   * The question for one message: the project's tasks and people under short names, the messages before it, and the
+   * message. A to-do list goes as its title and items (ADR-0404): each item with the task it stands for, or a short
+   * name to add its task by, and what the sender just did to it. `state` is what an earlier read kept of the list.
+   */
+  private question(source:CapturedSource,space:string,project:string,view:AutoView,context:PreparedLearningContext,state:ListState|null):
+    {payload:Record<string,unknown>;aliases:Aliases;seen:string[];list:ListKept|null}|{skip:string} {
     const app=isChatApp(source.channel)?source.channel:'telegram',chats=directory();
     const aliases:Aliases={tasks:{},people:{}},taskName=new Map<string,string>(),personName=new Map<string,string>(),byAccount=new Map<string,string>();
     view.people.forEach((person,index)=>{const name='p'+(index+1);aliases.people[name]=person.id;personName.set(person.id,name);for(const account of person.accounts)byAccount.set(account,name);});
@@ -247,7 +302,7 @@ export class TaskReadRepository {
       return {...(name?{from:name}:{}),...(known?{person:known}:{}),...(text?{text}:{}),...(kind==='edited_message'||kind==='edited_channel_post'?{edited:true}:{}),...(reaction.length?{reaction}:{})};
     };
     const own=context.observations.find(item=>item.source.id===source.reference.id);
-    if(!own)return null;
+    if(!own)return {skip:'no_words'};
     // The message an update is about, by the app's own id: an edited message comes as each of its versions, and the newest is read.
     const messageOf=(item:PreparedLearningContext['observations'][number])=>{
       const payload=(item.value as any)?.payload??{},message=payload.message??payload.edited_message??payload.channel_post??payload.edited_channel_post??payload.message_reaction;
@@ -260,7 +315,44 @@ export class TaskReadRepository {
       return [...kept.values()];
     };
     const earlier=new Set(context.earlier??[]),replied=new Set(context.replied_to??[]);
-    const message=brief(own,4000);
+    let message:Record<string,unknown>=brief(own,4000),list:ListKept|null=null;
+    const event=checklistOf((own.value as any)?.payload);
+    if(event) {
+      // An update of the list older than one already read says nothing new.
+      if(state&&(event.what==='posted'||event.what==='edited')&&state.version>event.version)return {skip:'list_read_newer'};
+      const known=state?.items??{},byTitle=new Map<string,AutoView['tasks']>();
+      for(const task of view.tasks){const key=fold(task.title);byTitle.set(key,[...byTitle.get(key)??[],task]);}
+      // The task an item stands for: the one an earlier read kept, else the only task, or the only open one, titled with the item's own words.
+      const taskOf=(item:ListItem):string|null=>{
+        const held=known[item.id]?.task;if(held&&taskName.has(held))return held;
+        const same=byTitle.get(fold(item.text))??[],open=same.filter(task=>task.state==='open');
+        return same.length===1?same[0]!.id:open.length===1?open[0]!.id:null;
+      };
+      // A list never read before is read whole, whatever the update says happened to it.
+      const whole=event.what==='posted'||event.what==='edited'&&!state;
+      const ticked=new Set(event.ticked),unticked=new Set(event.unticked),added=new Set(event.added);
+      const now=(item:ListItem):string|null=>whole?null:event.what==='ticks'?ticked.has(item.id)?'ticked':unticked.has(item.id)?'unticked':null
+        :!known[item.id]?event.what==='edited'||added.has(item.id)?'added':null:event.what==='edited'&&known[item.id]!.h!==itemHash(item.text)?'renamed':null;
+      const kept:ListKept={message:event.message,version:Math.max(event.version,state?.version??0),items:{},fresh:{}};
+      const items=event.items.map(item=>{
+        const task=taskOf(item),did=now(item),who=item.by?byAccount.get(appAccount(app,item.by.id)??''):undefined;
+        kept.items[item.id]={h:itemHash(item.text),task};
+        let fresh:string|undefined;
+        if(!task){fresh='n'+(Object.keys(kept.fresh).length+1);kept.fresh[fresh]={item:item.id,title:item.text};}
+        seen.push(item.text);if(item.by?.name)seen.push(item.by.name);
+        return {text:item.text,done:item.done,...(item.done&&item.by?.name?{done_by:item.by.name}:{}),...(item.done&&who?{done_by_person:who}:{}),
+          ...(task?{task:taskName.get(task)}:{new:fresh}),...(did?{now:did}:{})};
+      });
+      // Items an edit took off the list, by the task each stood for.
+      const present=new Set(event.items.map(item=>item.id));
+      const removed=event.what==='edited'&&state?Object.entries(known).filter(([item,held])=>!present.has(item)&&held.task&&taskName.has(held.task)).map(([,held])=>({task:taskName.get(held.task!)})):[];
+      // An edit that changed no item's words, such as a tick, which its own notice tells, leaves nothing to read.
+      if(!whole&&!removed.length&&!items.some(item=>'now' in item))return {skip:'list_unchanged'};
+      if(event.title)seen.push(event.title);
+      const {text:_text,...rest}=message as {text?:unknown};
+      message={...rest,checklist:{...(event.title?{title:event.title}:{}),...(whole?{posted:true}:{}),items,...(removed.length?{removed}:{})}};
+      list=kept;
+    }
     const others=context.observations.filter(item=>item.source.id!==source.reference.id);
     const before=newest(others.filter(item=>earlier.has(item.source.id))).map(item=>brief(item,300));
     const answers=newest(others.filter(item=>replied.has(item.source.id))).map(item=>brief(item,600));
@@ -269,7 +361,7 @@ export class TaskReadRepository {
     const about=on===null?[]:newest(others.filter(item=>!('message_reaction' in ((item.value as any)?.payload??{}))&&messageOf(item)===on))
       .map(item=>brief(item,600)).filter(item=>'text' in item);
     // A message with no words, and a reaction on nothing Nocheh can read, say nothing about a task.
-    if(!('text' in message)&&!('reaction' in message&&about.length))return null;
+    if(!('text' in message)&&!('checklist' in message)&&!('reaction' in message&&about.length))return {skip:'no_words'};
     const place=chats.get(space),group=place?.kind==='topic'?chats.get(chats.parentOf(space)??''):place;
     const payload={
       project,group:group?.title??null,topic:place?.kind==='topic'?place.title??null:null,
@@ -281,7 +373,7 @@ export class TaskReadRepository {
         ...(task.group===space?{here:true}:task.group?{place:chats.get(task.group)?.title??null}:{}),...(task.tracks_topic&&task.group===space?{tracks_this_topic:true}:{})})),
       earlier:before,...(answers.length?{replies_to:answers}:{}),...(about.length?{about}:{}),message,
     };
-    return {payload,aliases,seen};
+    return {payload,aliases,seen,list};
   }
 
   /** Asks the model, with no tools, under the filter's kind of one-time key, the owner's (ADR-0305), closed when the call returns. */
@@ -300,18 +392,25 @@ export class TaskReadRepository {
   }
 
   /** Each change the reader is sure of is written as Nocheh's; the others, and any the list refuses, are kept for the owner. */
-  private async apply(id:string,project:string,space:string,sender:Sender,view:AutoView,aliases:Aliases,asked:Asked[]):Promise<Outcome> {
+  private async apply(id:string,project:string,space:string,sender:Sender,view:AutoView,aliases:Aliases,asked:Asked[],list:ListKept|null=null):Promise<Outcome> {
     const applied:ReadChange[]=[],unsure:ReadChange[]=[],tasks=new Map(view.tasks.map(task=>[task.id,task]));
     const people=new Map(view.people.map(person=>[person.id,person.name])),titles=new Map(view.tasks.map(task=>[task.id,task.title]));
     const writer=sender.actor.kind==='owner'?{owner:true as const}:{account:sender.account,name:sender.actor.kind==='member'?sender.actor.name??null:null};
-    let added=0;
-    for(const [index,change] of asked.slice(0,READ_CHANGES).entries()) {
-      const target=change.task==='new'?null:aliases.tasks[change.task],task=target?tasks.get(target):undefined;
-      // A task the question did not hold, or a field that names nothing it held, is the model's mistake: dropped.
-      if(change.task!=='new'&&!task)continue;
+    let added=0;const made=new Set<string>();
+    // A to-do list may change one task per item; any other message at most READ_CHANGES.
+    for(const [index,change] of asked.slice(0,list?LIST_ITEMS:READ_CHANGES).entries()) {
+      // A list item with no task yet: its task is new, titled with the item's own words, and added once.
+      const fresh=/^n/.test(change.task)?list?.fresh[change.task]:undefined;
+      const target=change.task==='new'||fresh?null:aliases.tasks[change.task],task=target?tasks.get(target):undefined;
+      // A task or an item the question did not hold, or a field that names nothing it held, is the model's mistake: dropped.
+      // So is a task of the model's own in a list read: a list brings no new work but its items.
+      if(change.task!=='new'&&!fresh&&!task||fresh&&made.has(fresh.item)||list&&change.task==='new')continue;
+      if(fresh)made.add(fresh.item);
       const fields:ReadChange['fields']={},body:Record<string,unknown>={};
       let wrong=false;
+      if(fresh){fields.title=fresh.title;body.title=fresh.title;}
       for(const field of change.set) {
+        if(fresh&&field==='title')continue;
         if(field==='title'){const title=cut(change.title,300);if(!title)wrong=true;else{fields.title=title;body.title=title;}}
         else if(field==='stage'){if(!view.stages.some(stage=>stage.id===change.stage))wrong=true;else{fields.stage=change.stage;body.status=change.stage;}}
         else if(field==='priority'){if(change.priority<0||change.priority>4)wrong=true;else{fields.priority=change.priority;body.priority=change.priority;}}
@@ -333,10 +432,12 @@ export class TaskReadRepository {
       const entry:ReadChange={task:target??null,title:task?.title??fields.title!,created:!task,fields,why:change.why,...(Object.keys(shown).length?{shown}:{})};
       // Someone who may only read tasks changes none: what their message says waits for the owner.
       if(!change.sure||sender.readOnly){unsure.push(sender.readOnly&&change.sure?{...entry,problem:'sender_reads_only'}:entry);continue;}
-      if(!task&&++added>READ_NEW){unsure.push({...entry,problem:'too_many_new_tasks'});continue;}
+      if(!task&&!fresh&&++added>READ_NEW){unsure.push({...entry,problem:'too_many_new_tasks'});continue;}
       try {
-        const written=await this.s.tasks.autoApply({event:id,project,group:space,writer},{key:task?task.id:'new:'+index,task:task?.id??null,...(task?{revision:task.revision}:{}),body});
+        const written=await this.s.tasks.autoApply({event:id,project,group:space,writer},{key:task?task.id:fresh?'item:'+fresh.item:'new:'+index,task:task?.id??null,...(task?{revision:task.revision}:{}),body});
         applied.push({...entry,task:written.id});
+        // The item stands for its new task from now on, whatever either is renamed to.
+        if(fresh&&list!.items[fresh.item])list!.items[fresh.item]!.task=written.id;
         // A later change of the same message to the same task builds on this one.
         if(task)tasks.set(task.id,{...task,revision:written.revision});
       } catch(error) {
