@@ -178,7 +178,10 @@ export interface MemberTask {
   /** Set on the task that tracks a topic (or a whole group): the chat it tracks, by its Telegram title (ADR-0393). */
   topic?:{id:string;name:string|null};
   start_on:string|null;start_time:string|null;due_on:string|null;due_time:string|null;
-  tags:string[];properties:Record<string,unknown>;assignees:MemberAssignee[];assignees_other:number;subtasks:{open:number;total:number};comments:number;
+  tags:string[];
+  /** The branches its work is on, as people named them (ADR-0400). */
+  branches:string[];
+  properties:Record<string,unknown>;assignees:MemberAssignee[];assignees_other:number;subtasks:{open:number;total:number};comments:number;
   archived:boolean;trashed:boolean;mine:boolean;
   on_board_since:string|null;created_at?:string;updated_at:string;done_at:string|null;
   created_by?:MemberActor;finished_by?:MemberActor;
@@ -190,6 +193,16 @@ export interface MemberComment {id:string;body:string;author:MemberActor;created
 /** `id`, `undo` and `restore` come with a task read for the app: whether this member may undo the entry, or restore
  * the task to how it was right after it (ADR-0390). */
 export interface MemberActivity {at:string;actor:MemberActor;changes:Record<string,unknown>;id?:string;undo?:boolean;restore?:boolean}
+/** What a project's repository last said about one branch a task names (ADR-0400): its last push, and its merge
+ * request. Outside text, shown as it is. */
+export interface MemberCodeBranch {
+  name:string;
+  push:{at:string;by:string|null;title:string|null;commits:number|null}|null;
+  merge:{id:number;title:string|null;state:'opened'|'merged'|'closed';url:string|null;at:string|null}|null;
+}
+/** A task's code: the branches it names, and `choices`, the project's branches with something new that no task names
+ * yet, the newest first. */
+export interface MemberTaskCode {branches:MemberCodeBranch[];choices:string[]}
 /** A task in the drawer: the row, its notes, the links and subtasks the member sees, web links, and the comments and
  * history from when it joined the board. */
 export interface MemberDetail extends MemberTask {
@@ -197,6 +210,8 @@ export interface MemberDetail extends MemberTask {
   blocked_by:MemberTaskLink[];related:MemberTaskLink[];duplicate_of:MemberTaskLink[];children:MemberTaskLink[];
   attachments:{kind:'link';url:string;title:string}[];
   comment_list:MemberComment[];activity:MemberActivity[];
+  /** Null for a task on no project's list. */
+  code:MemberTaskCode|null;
 }
 /** A status a task may have, from the owner's task settings: `state` is what it means (open, done or dropped). */
 export interface MemberTaskStatus {id:string;name:string;state:'open'|'done'|'dropped'}
@@ -232,7 +247,7 @@ export function memberTaskQuery(params:URLSearchParams):MemberTaskQuery {
 /** The fields a member may set on a new task or change on one (D7). `group` null is the whole project; `parent` is a
  * task they see; `attachments` take web links only. */
 export const MEMBER_TASK_CREATE_FIELDS=['title','notes','status','priority','start_on','start_time','due_on','due_time','repeat','parent','group','tags',
-  'properties','blocked_by','related','duplicate_of','attachments','tracks_topic'] as const;
+  'properties','blocked_by','related','duplicate_of','attachments','tracks_topic','branches'] as const;
 export const MEMBER_TASK_PATCH_FIELDS=[...MEMBER_TASK_CREATE_FIELDS,'state','reminders','archived','trashed'] as const;
 /** Fields refused with 403 task_field_not_allowed (message attachments too; a person column inside `properties` answers
  * 400 unknown_task_property, as any column the page does not show). */

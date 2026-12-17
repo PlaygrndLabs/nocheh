@@ -10,6 +10,7 @@ import type {MemberDetail, MemberMe, MemberTaskLink, MemberTaskPatch} from '../.
 import {Badge, Button, Field, Input, Notice, Select, Skeleton, Textarea} from '../ui/core';
 import {memberApi, operationId} from './api';
 import type {Translate, WordKey} from './i18n';
+import {Branches} from './code';
 import {boardColumns, ColumnFields, columnPatch, ColumnValue, draftsOf, StatusField} from './columns';
 import {
   actorName,
@@ -42,6 +43,7 @@ const fieldWords: Record<string, WordKey> = {
   assignees: 'f_assignees',
   properties: 'f_columns',
   tags: 'f_tags',
+  branches: 'f_branches',
   group_id: 'f_group',
   parent_id: 'f_parent',
   blocked_by: 'f_links',
@@ -299,6 +301,16 @@ export function MemberTaskDrawer({
                 })}
               </ul>
             </Section>
+          )}
+          {!editing && (
+            <Branches
+              task={task}
+              write={write && !task.trashed}
+              busy={!!busy}
+              t={t}
+              moment={moment}
+              onChange={branches => change('branches', {branches}, 'saved')}
+            />
           )}
           <Reminders task={task} me={me} enabled={remind} busy={busy} onChange={change} />
           <Comments task={task} write={write} onSaved={setTask} onFailed={failed} onChanged={onChanged} />

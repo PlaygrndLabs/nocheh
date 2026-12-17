@@ -4,6 +4,7 @@ import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {HttpError,json} from './http.js';
+import {gitlabEvents} from './gitlab-hook.js';
 import {launchKey,MEMBER_LAUNCH_MAX_AGE,verifyLaunch,verifyLaunchUser,type LaunchCheck} from './telegram-launch.js';
 import {MEMBER_APP_BODY_MAX,MEMBER_APP_CORE_PREFIX,MEMBER_APP_PAGE,MEMBER_APP_PUBLIC_PREFIX,MEMBER_APP_QUERY_MAX,MEMBER_LAUNCH_HEADER,memberAppErrors,
   memberAppRoute} from './member-app-wire.js';
@@ -85,7 +86,19 @@ export class AppClient {
   call(method:string,route:string,launch:string,body?:Buffer) {
     return send(this.target,method,MEMBER_APP_CORE_PREFIX+route,{[MEMBER_LAUNCH_HEADER]:launch,...(body?{'content-type':'application/json'}:{})},body);
   }
+  /** What a project's repository said (ADR-0400): the events the door cut the call down to, with the secret the call
+   * came with. nocheh-app checks the secret against the project's own before it keeps anything. */
+  hook(project:string,secret:string,events:unknown[]) {
+    return send(this.target,'POST',CODE_HOOK_CORE_PREFIX+'/'+project,{[CODE_HOOK_SECRET_HEADER]:secret,'content-type':'application/json'},Buffer.from(JSON.stringify({events})));
+  }
 }
+
+/** Where GitLab calls for one project, on the mini app's public address: POST <address>/hooks/gitlab/<project id>. */
+export const CODE_HOOK_PUBLIC_PREFIX='/hooks/gitlab';
+/** The same call inward, on the members' listener of nocheh-app, and the header its secret travels in. */
+export const CODE_HOOK_CORE_PREFIX='/v1/code-hooks/gitlab',CODE_HOOK_SECRET_HEADER='x-nocheh-hook-secret';
+/** GitLab sends a push with up to twenty commits and their file lists; larger calls are refused unread. */
+const CODE_HOOK_BODY_MAX=2*1024*1024;
 
 async function readBody(req:IncomingMessage,max=1024*1024):Promise<Buffer> {
   const chunks:Buffer[]=[];let size=0;
@@ -156,6 +169,7 @@ async function handle(options:MiniAppOptions,sessions:MiniAppSessions,req:Incomi
     return json(res,status,{...pick('token'),...pick('error'),...pick('until'),...pick('tries_left')});
   }
   if(path.startsWith(MEMBER_APP_PUBLIC_PREFIX+'/'))return member(options,req,res,url);
+  if(path.startsWith(CODE_HOOK_PUBLIC_PREFIX+'/'))return codeHook(options,req,res,url);
   if(path.startsWith('/api/nocheh/')) {
     const route=path.slice('/api/nocheh'.length);
     if(!miniAppRoute(method,route)||url.search.length>600)throw new HttpError(404,'not_found');
@@ -208,6 +222,27 @@ async function member(options:MiniAppOptions,req:IncomingMessage,res:ServerRespo
   // Only the answer itself goes back: JSON, never stored, and no header nocheh-app might add.
   res.writeHead(result.status,{'content-type':'application/json; charset=utf-8','cache-control':'no-store'});
   res.end(result.body);
+}
+
+/**
+ * GitLab's call for one project (ADR-0400): `POST /hooks/gitlab/<project id>` with the project's secret in GitLab's own
+ * `X-Gitlab-Token` header. The door holds no secret and decides nothing: it cuts the call down to a few fixed fields
+ * (gitlabEvents) and hands those, with the secret, to nocheh-app, which checks it. Every refusal there answers 404 here,
+ * so a caller never learns which projects exist; a call that says nothing Nocheh keeps is still checked, so GitLab's
+ * Test button tells the owner whether the address and the secret are right.
+ */
+async function codeHook(options:MiniAppOptions,req:IncomingMessage,res:ServerResponse,url:URL) {
+  const project=url.pathname.slice(CODE_HOOK_PUBLIC_PREFIX.length+1),secret=req.headers['x-gitlab-token'];
+  if(req.method!=='POST'||url.search||!/^[a-f0-9]{64}$/.test(project)||typeof secret!=='string'||!/^[A-Za-z0-9_-]{20,200}$/.test(secret))throw new HttpError(404,'not_found');
+  if(!options.app)throw new HttpError(503,'code_hook_unavailable');
+  let payload:unknown;
+  try{payload=JSON.parse((await readBody(req,CODE_HOOK_BODY_MAX)).toString('utf8'));}catch(error){if(error instanceof HttpError)throw error;throw new HttpError(400,'invalid_json');}
+  const result=await options.app.hook(project,secret,gitlabEvents(payload,(options.now??Date.now)()));
+  res.setHeader('cache-control','no-store');
+  if(result.status===200)return json(res,200,{ok:true});
+  // GitLab turns a webhook off after repeated failures: only a failure of Nocheh's own answers 5xx.
+  if(result.status>=500)throw new HttpError(503,'code_hook_unavailable');
+  throw new HttpError(404,'not_found');
 }
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href) {

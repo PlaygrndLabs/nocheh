@@ -12,6 +12,7 @@ import {LinkButton} from '../ui/link-button';
 import {Page, Tabs} from '../ui/page';
 import {ConnectionSettings, notionAccount} from './settings/connections';
 import {GithubConnection} from './settings/github';
+import {ProjectGitlab} from './settings/gitlab';
 import {GmailConnection} from './settings/gmail';
 import {ProjectSheets, SheetsConnection} from './settings/sheets';
 
@@ -83,7 +84,7 @@ function ProjectConnections() {
       <CardHeader
         id="project-connections-title"
         title="Projects’ connections"
-        description="Each project’s own Notion, GitHub and Google Sheets. Everyone who talks to Nocheh in a project’s groups can use them, and so can your private chat. Groups in no project and other projects never reach them. Open a project to change its connections."
+        description="Each project’s own Notion, GitHub and Google Sheets. Everyone who talks to Nocheh in a project’s groups can use them, and so can your private chat. Groups in no project and other projects never reach them. GitLab says whether the project’s GitLab reports pushes and merge requests to its tasks. Open a project to change its connections."
       />
       <div className="mt-3 border-t border-line">
         {listed.length ? (
@@ -94,6 +95,7 @@ function ProjectConnections() {
                 <Th scope="col">Notion</Th>
                 <Th scope="col">GitHub</Th>
                 <Th scope="col">Google Sheets</Th>
+                <Th scope="col">GitLab</Th>
                 <Th scope="col">
                   <span className="sr-only">Open</span>
                 </Th>
@@ -113,6 +115,9 @@ function ProjectConnections() {
                     </Td>
                     <Td>
                       <ProjectSheets project={project.id} />
+                    </Td>
+                    <Td>
+                      <ProjectGitlab project={project.id} />
                     </Td>
                     <Td className="py-1.5 text-right whitespace-nowrap">
                       <LinkButton size="sm" href={'#memory?view=projects&project=' + encodeURIComponent(project.id)}>

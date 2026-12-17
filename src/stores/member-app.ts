@@ -20,6 +20,7 @@ import {memberTaskViews} from './member-task-views.js';
 import {reloadMembers} from './members.js';
 import {issueScheduleGrant,memberTimeZoneValue,setMemberTimeZone} from './schedules.js';
 import type {MemberAppPrincipal,TaskRepository} from './tasks.js';
+import type {TaskCodeRepository} from './task-code.js';
 
 /*
  * The members' app's own listener in nocheh-app (step 5, ADR-0265 D2-D4, D13). nocheh-miniapp forwards the member page's
@@ -57,6 +58,8 @@ export interface MemberAppServices {
   /** The agent's schedule list and actions, as the owner's Schedules page calls them (members' schedules). */
   schedules?:(input:Record<string,unknown>)=>Promise<Record<string,unknown>>;
   dataDir?:string;
+  /** A project's repository calls in through this listener too, with the project's own secret (ADR-0400). */
+  code?:Pick<TaskCodeRepository,'hook'>;
 }
 /** The public bot id and the key launch data is checked with (launchKey); `now` for tests. */
 export interface MemberAppOptions {botId:string;key:KeyObject;now?:()=>number}
@@ -233,6 +236,15 @@ async function handle(services:MemberAppServices,options:MemberAppOptions,req:In
   const url=new URL(req.url??'/','http://member.invalid'),method=req.method??'';
   // 1. No bearer of any kind: no turn pass or service token is ever read here.
   if(req.headers.authorization!==undefined)throw refuse('noBearer',400);
+  // A project's repository calling in through the same door (ADR-0400): no launch, the project's own secret instead,
+  // checked by the store before anything is kept.
+  const hook=method==='POST'&&!url.search?url.pathname.match(/^\/v1\/code-hooks\/gitlab\/([a-f0-9]{64})$/):null;
+  if(hook) {
+    if(!services.code)throw new HttpError(404,'not_found');
+    const raw=await readBody(req);
+    if(services.dataDir)assertStorageActive(services.dataDir);
+    return json(res,200,await services.code.hook(hook[1]!,req.headers['x-nocheh-hook-secret'],parse(raw)));
+  }
   // 2. Only the members' app routes; only GET tasks takes a query.
   const route=url.pathname.startsWith(MEMBER_APP_CORE_PREFIX+'/')?memberAppRoute(method,url.pathname.slice(MEMBER_APP_CORE_PREFIX.length)):null;
   if(!route||url.search&&route.name!=='tasks'||url.search.length>MEMBER_APP_QUERY_MAX)throw new HttpError(404,'not_found');

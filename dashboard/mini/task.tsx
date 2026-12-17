@@ -23,6 +23,7 @@ import {useFeedback} from '../ui/overlay';
 import {ChoiceChips, overlayControl, Sheet, ValueRow} from '../ui/phone';
 import {useCommand} from '../pages/memory/shared';
 import {Comments, History} from '../pages/tasks/drawer';
+import {TaskBranches} from '../pages/tasks/code';
 import {
   day,
   priorityOf,
@@ -342,6 +343,11 @@ export function PhoneTask({
           <Card className="px-3.5 py-3">
             <Comments task={task} readOnly={trashed} />
           </Card>
+          {task.code && (
+            <Card className="px-3.5 pb-3 [&>section]:border-t-0 [&>section]:pt-3">
+              <TaskBranches task={task} readOnly={trashed} />
+            </Card>
+          )}
           <Card className="px-3.5 py-3">
             <History task={task} settings={settings} />
           </Card>

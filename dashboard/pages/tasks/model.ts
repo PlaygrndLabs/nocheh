@@ -48,6 +48,8 @@ export type Task = {
   /** Why Telegram refused the topic's rename, when it did: 'no_permission' or 'refused' (ADR-0394). */
   topic_problem?: string | null;
   tags: string[];
+  /** The branches its work is on, as people named them (ADR-0400). */
+  branches: string[];
   properties: Record<string, unknown>;
   external: Record<string, string>;
   people: Person[];
@@ -89,7 +91,22 @@ export type Detail = Omit<Task, 'subtasks' | 'comments'> & {
   }[];
   /** How many tasks sit under it at every level, archived and in the trash too; a move takes them all. */
   descendants?: number;
+  /** What the project's repository last said about the branches the task names, and the branches nobody named yet
+   * (ADR-0400). Null when the task names none and its project has no repository. */
+  code: TaskCode | null;
 };
+export type CodeBranch = {
+  name: string;
+  push: {at: string; by: string | null; title: string | null; commits: number | null} | null;
+  merge: {
+    id: number;
+    title: string | null;
+    state: 'opened' | 'merged' | 'closed';
+    url: string | null;
+    at: string | null;
+  } | null;
+};
+export type TaskCode = {branches: CodeBranch[]; choices: string[]};
 
 /** Where a comment or a history entry was written, after its author: nothing for the dashboard. */
 export const originPlace = (origin: string): string =>

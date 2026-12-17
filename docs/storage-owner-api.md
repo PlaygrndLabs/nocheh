@@ -104,6 +104,14 @@ not show, a person column included), 409 `member_reminders_unavailable` and 409
 `conflict`. `POST /internal/notices/authorize`, with the service token, is the
 bot's one-time check before a task reminder goes into a member's own private
 chat; it always answers 200 `{allowed}`.
+
+The same listener takes what a project's GitLab said
+([ADR-0400](adr/0400-a-task-shows-its-branches-from-gitlab.md)):
+`POST /v1/code-hooks/gitlab/<project id>` with the call's secret in
+`x-nocheh-hook-secret` and the few fields `nocheh-miniapp` kept of the call. An
+unknown project, a project that is off and a wrong secret all answer 404
+`not_found`. The owner turns a project's connection on and off with
+`GET` and `POST /v1/tasks/code` on this API.
 </routes>
 
 <cli>

@@ -7,6 +7,7 @@
  */
 import {ProjectGithub} from '../settings/github';
 import {NotionConnection} from '../settings/connections';
+import {GitlabConnection} from '../settings/gitlab';
 import {SheetsConnection} from '../settings/sheets';
 import {useState} from 'react';
 import {FolderKanban, Pencil, Plus, Sparkles} from 'lucide-react';
@@ -481,6 +482,8 @@ function ProjectDetail({
           <ProjectGithub project={{id: project.id, name: project.name}} />
           {/* The project's own Google Sheets, used in its groups and your private chat (ADR-0332). */}
           <SheetsConnection project={{id: project.id, name: project.name}} />
+          {/* The project's GitLab repository, whose pushes and merge requests its tasks show (ADR-0400). */}
+          <GitlabConnection project={{id: project.id, name: project.name}} />
           {context.decisions.total > 0 && (
             <section>
               <h3 className="mb-2 text-sm font-semibold">Waiting for you</h3>

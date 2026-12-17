@@ -47,7 +47,7 @@ const stopCleanUp=services.memoryDashboard.startCleanUp(()=>!restoredInactive(co
 if(config.honchoEnabled)void services.memory.attachByDefault().catch(error=>console.warn(JSON.stringify({event:'memory_default_attach_failed',code:error?.code??'unknown'})));
 // The members' app's own listener (ADR-0265 D3): only /v1/member-app/*, reached by nocheh-miniapp alone.
 // A member's own schedules go through the same agent operation as the owner's Schedules page (members' schedules).
-const memberApp=memberAppServer({control:services.stores.control,tasks:services.tasks,policy:()=>services.access.policy(),call,dataDir:config.dataDir,
+const memberApp=memberAppServer({control:services.stores.control,tasks:services.tasks,code:services.taskCode,policy:()=>services.access.policy(),call,dataDir:config.dataDir,
   ...(services.agent.manageSchedules?{schedules:agentOperation(services.agent,'manageSchedules')}:{})},
   {botId:memberBot,key:memberKey});
 memberApp.listen(MEMBER_APP_PORT,config.host,()=>console.log(JSON.stringify({event:'member_app_ready',port:MEMBER_APP_PORT})));

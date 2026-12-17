@@ -39,6 +39,7 @@ import {
 import {Drawer, useFeedback} from '../../ui/overlay';
 import {ChatPicker} from '../chats/chat-picker';
 import {errorWords, useCommand, when} from '../memory/shared';
+import {TaskBranches} from './code';
 import {ListField, PeopleField, TagsField, withPending} from './fields';
 import {
   actorName,
@@ -635,6 +636,7 @@ function TaskForm({
       </Field>
       <LinksField task={task} draft={draft} set={set} />
       <AttachmentsField attachments={draft.attachments} onAttachments={value => set('attachments', value)} />
+      <TaskBranches task={task} editing={editing} readOnly={readOnly} />
       {!readOnly && <Subtasks task={task} settings={settings} onOpen={onOpen} />}
       <Comments task={task} readOnly={readOnly} />
       <History task={task} settings={settings} editing={editing} />
@@ -1311,6 +1313,7 @@ const fieldNames: Record<string, string> = {
   group_id: 'Group',
   parent_id: 'Parent task',
   tags: 'Tags',
+  branches: 'Branches',
   properties: 'Columns',
   external: 'Outside links',
   people: 'People',

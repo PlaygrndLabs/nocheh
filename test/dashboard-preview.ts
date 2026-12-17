@@ -15,6 +15,7 @@ import {tmpdir} from 'node:os';
 import {TaskRepository,taskQuery,taskSchema} from '../src/stores/tasks.js';
 import {TaskReadRepository,taskReadSchema} from '../src/stores/task-reads.js';
 import {TaskStatusRepository,taskStatusSchema} from '../src/stores/task-status.js';
+import {TaskCodeRepository} from '../src/stores/task-code.js';
 import {NotionRepository,notionSchema,notionTarget} from '../src/stores/notion.js';
 import {SheetsRepository,sheetsSchema,sheetsTarget} from '../src/stores/sheets.js';
 import {sheetOf} from '../src/sheets-arguments.js';
@@ -204,7 +205,7 @@ await initialize(pool);
 await pool.query(workflowSeenSchema);
 await ownerLock.create('preview-password');
 // The real task store on the preview's disposable database; no chat turn ever reaches it here.
-await pool.query('DROP TABLE IF EXISTS task_status_messages,task_reads,owner_task_requests,owner_task_operations,owner_task_people,owner_task_links,owner_task_reminder_batches,owner_task_writers,owner_task_reminders,owner_task_comments,owner_task_activity,owner_task_attachments,owner_tasks,owner_task_settings,owner_notion,connections,chat_tool_settings,sheet_links,sheet_connections');await pool.query(controlPolicySchema);await pool.query(controlEntitySchema);await pool.query(taskSchema);await pool.query(taskReadSchema);await pool.query(taskStatusSchema);await pool.query(notionSchema);await pool.query(chatToolSchema);
+await pool.query('DROP TABLE IF EXISTS task_code_branches,task_code_projects,task_status_messages,task_reads,owner_task_requests,owner_task_operations,owner_task_people,owner_task_links,owner_task_reminder_batches,owner_task_writers,owner_task_reminders,owner_task_comments,owner_task_activity,owner_task_attachments,owner_tasks,owner_task_settings,owner_notion,connections,chat_tool_settings,sheet_links,sheet_connections');await pool.query(controlPolicySchema);await pool.query(controlEntitySchema);await pool.query(taskSchema);await pool.query(taskReadSchema);await pool.query(taskStatusSchema);await pool.query(notionSchema);await pool.query(chatToolSchema);
 // A reminder's "Set by" line reads the owner's reminder lines and the people Telegram showed: empty here, so the built-in
 // lines and the name kept with the reminder are used.
 await pool.query(promptSchema);await pool.query(chatSchema);await pool.query(chatRecordSchema);
@@ -226,6 +227,9 @@ await pool.query("INSERT INTO chat_tool_settings(space_id,browser) VALUES('-1004
 type NotionSignIn={connected:boolean;method:string|null;workspace:string|null;account_name:string|null;account_email:string|null;connected_at:number|null;reconnect:boolean};
 // One sign-in per Notion connection, as the management service keeps them: '' is the owner's own, else a project's id (ADR-0268).
 const notionSignIns=new Map<string,NotionSignIn>(),signedOut=():NotionSignIn=>({connected:false,method:null,workspace:null,account_name:null,account_email:null,connected_at:null,reconnect:false});
+// A project's GitLab (ADR-0400): the real store, and a made-up call from GitLab on request.
+const taskCode=new TaskCodeRepository(pool),gitlabSecrets=new Map<string,string>();
+const previewMoment=(hours:number)=>new Date(Date.now()-hours*3600000).toISOString();
 const notionSignIn=(project:unknown)=>notionSignIns.get(typeof project==='string'?project:'')??signedOut();
 const setNotionSignIn=(project:unknown,value:NotionSignIn)=>{notionSignIns.set(typeof project==='string'?project:'',value);return value;};
 // The owner's own Gmail (ADR-0272): the saved client and the sign-in, never a secret.
@@ -1078,6 +1082,7 @@ const server=createServer((req,res)=>{void(async()=>{
   if(route==='/tasks/settings')return json(res,200,await tasks.settings(taskOwner));
   if(route==='/tasks/updates')return json(res,200,await taskReads.list(taskOwner,{show:url.searchParams.get('show'),scope:url.searchParams.get('scope')}));
   if(route==='/tasks/status-messages')return json(res,200,await taskStatus.list(taskOwner,{scope:url.searchParams.get('scope')}));
+  if(route==='/tasks/code')return json(res,200,await taskCode.status(taskOwner,{scope:url.searchParams.get('scope')}));
   if(route==='/background-jobs')return json(res,200,{jobs:backgroundJobs,members:memberSpend()});
   if(route==='/background-jobs/settings')return json(res,200,jobLimits);
   if(route==='/machines')return json(res,200,machineList(mode));
@@ -1151,6 +1156,17 @@ const server=createServer((req,res)=>{void(async()=>{
   if(route==='/connections/notion/token'){if(body.token!=='synthetic-notion-token')throw new HttpError(400,'notion_token_refused');
     return json(res,200,setNotionSignIn(body.project,{connected:true,method:'token',workspace:null,account_name:'Sample Owner',account_email:null,connected_at:Math.floor(Date.now()/1000),reconnect:false}));}
   if(route==='/connections/notion/disconnect')return json(res,200,setNotionSignIn(body.project,signedOut()));
+  // Turning a project's GitLab on answers its secret once (ADR-0400). The preview keeps it so that a made-up call from
+  // GitLab can follow: POST /preview/gitlab-call {project} hands over a few made-up pushes and one merge request.
+  if(route==='/tasks/code'){const saved=await taskCode.set(taskOwner,body);if(saved.secret)gitlabSecrets.set(body.project,saved.secret);else gitlabSecrets.delete(body.project);return json(res,200,saved);}
+  if(route==='/preview/gitlab-call') {
+    const secret=gitlabSecrets.get(body.project);if(!secret)throw new HttpError(404,'not_found');
+    return json(res,200,await taskCode.hook(body.project,secret,{events:[
+      {kind:'push',branch:'feature/seed-labels',at:previewMoment(2),by:'Mira Chen',title:'Print the tray labels in two columns',commits:3},
+      {kind:'merge_request',branch:'feature/seed-labels',at:previewMoment(1),by:'Mira Chen',title:'Seed tray labels',id:42,state:'opened',url:'https://gitlab.example/shop/site/-/merge_requests/42'},
+      {kind:'push',branch:'fix/greenhouse-door',at:previewMoment(30),by:'Sam Reed',title:'Close the door sensor loop',commits:1},
+      {kind:'push',branch:'chore/update-fonts',at:previewMoment(50),by:'Sam Reed',title:'Update the font files',commits:2}]}));
+  }
   if(route==='/connections/gmail/client'){if(typeof body.client_id!=='string'||!/^\d+-[a-z0-9]+\.apps\.googleusercontent\.com$/.test(body.client_id.trim())||typeof body.client_secret!=='string'||body.client_secret.trim().length<8)throw new HttpError(400,'invalid_gmail_client');
     gmail={...gmail,client:body.client_id.trim(),...(gmail.client===body.client_id.trim()?{}:{connected:false,email:null,connected_at:null})};return json(res,200,gmail);}
   if(route==='/connections/gmail/start'){if(!gmail.client)throw new HttpError(400,'gmail_client_missing');if(body.redirect!==new URL(String(body.redirect)).origin+'/?connect=gmail')throw new HttpError(400,'invalid_gmail_redirect');

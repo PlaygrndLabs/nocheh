@@ -25,6 +25,7 @@ import {MEMBER_RECHECK_HOURS,recheckMemberAppGroups} from './member-reads.js';
 import {reloadMembers} from './members.js';
 import {deliveryNote,memberLane,recipientOf,skippedLine,skippedReference,type MemberSend,type ReminderSkip} from './task-reminder-delivery.js';
 import {currentChats} from './chats.js';
+import {codeOf,taskBranches,taskCodeSchema} from './task-code.js';
 import {peopleNames} from './people-names.js';
 import {accountPeopleNames} from './entities.js';
 import {addDays,daysBetween,fitTaskStatuses,fittingStatus,nextRepeat,readRepeat,readTaskSettings,setOwnerTimeZone,stateOf,statusNamed,statusesOf,storedTaskSettings,topicNameWith,topicNameWithout,type Repeat,type StatusCategory,type TaskSettings,type TaskStatus} from './task-settings.js';
@@ -80,6 +81,7 @@ ALTER TABLE owner_tasks ADD COLUMN IF NOT EXISTS project_since timestamptz;
 -- The task that tracks its topic (or group): the one row the topic board shows for it. At most one a topic in a
 -- project, among the tasks that are not archived or in the trash (ADR-0393).
 ALTER TABLE owner_tasks ADD COLUMN IF NOT EXISTS tracks_topic boolean NOT NULL DEFAULT false;
+ALTER TABLE owner_tasks ADD COLUMN IF NOT EXISTS branches text[] NOT NULL DEFAULT '{}' CHECK(cardinality(branches)<=10);
 CREATE UNIQUE INDEX IF NOT EXISTS owner_tasks_topic ON owner_tasks(project_id,group_id) WHERE tracks_topic AND archived_at IS NULL AND deleted_at IS NULL;
 -- The stage Nocheh shows in a tracked topic's Telegram name (ADR-0394): the topic's own name (topic_base), the name
 -- Nocheh last gave it (topic_named), the name the chat directory held then (topic_seen: Telegram may never tell the bot
@@ -265,6 +267,7 @@ CREATE TABLE IF NOT EXISTS owner_task_requests (
 -- The group the task would be labelled with: null for a task set on the project itself. Every chat of the project
 -- sees the task whatever its group, and the card names them all (ADR-0276).
 ALTER TABLE owner_task_requests ADD COLUMN IF NOT EXISTS group_id text;
+${taskCodeSchema}
 `;
 
 export type TaskState='open'|'done'|'dropped';
@@ -415,7 +418,7 @@ const linked=(kind:string,column:string,match:string)=>`coalesce((SELECT json_ag
 /** A task's columns; `children` is the SQL condition, on the alias `c`, of the subtasks its counts take: a project's
  * chat counts only the subtasks on its list. */
 const columns=(children='true')=>`id,title,notes,status_id AS status,state,priority,to_char(start_on,'YYYY-MM-DD') AS start_on,to_char(start_time,'HH24:MI') AS start_time,
- to_char(due_on,'YYYY-MM-DD') AS due_on,to_char(due_time,'HH24:MI') AS due_time,repeat,repeated_to,parent_id,position,project_id,project_since,group_id,tracks_topic,topic_problem,tags,properties,external,
+ to_char(due_on,'YYYY-MM-DD') AS due_on,to_char(due_time,'HH24:MI') AS due_time,repeat,repeated_to,parent_id,position,project_id,project_since,group_id,tracks_topic,topic_problem,tags,branches,properties,external,
  coalesce((SELECT json_agg(json_build_object('id',e.id,'name',e.name) ORDER BY lower(e.name),e.id) FROM owner_task_people p
   JOIN memory_entities e ON e.id=p.entity_id WHERE p.task_id=owner_tasks.id AND p.role='person'),'[]'::json) AS people,
  coalesce((SELECT json_agg(json_build_object('id',e.id,'name',e.name) ORDER BY lower(e.name),e.id) FROM owner_task_people p
@@ -635,7 +638,7 @@ function memberTask(value:any,view:NonNullable<View>,accounts:readonly string[],
     // The topic (or group) a task tracks, by its Telegram title, for the topic board.
     ...(seen.tracks_topic===true&&typeof seen.group_id==='string'?{topic:{id:seen.group_id,name:directory().get(seen.group_id)?.title??null}}:{}),
     start_on:seen.start_on??null,start_time:seen.start_time??null,due_on:seen.due_on??null,due_time:seen.due_time??null,
-    tags:[...seen.tags??[]],properties:{...seen.properties},assignees:(seen.assignees??[]).map((item:{name:string})=>({name:item.name})),
+    tags:[...seen.tags??[]],branches:[...seen.branches??[]],properties:{...seen.properties},assignees:(seen.assignees??[]).map((item:{name:string})=>({name:item.name})),
     assignees_other:Number(seen.assignees_other??0),subtasks:{open:Number(seen.subtasks?.open??0),total:Number(seen.subtasks?.total??0)},comments:Number(seen.comments??0),
     archived:!!seen.archived_at,trashed:!!seen.deleted_at,
     mine:(typeof value.created_by_account==='string'&&accounts.includes(value.created_by_account))||reminders.some(own)||value.assignees_seen?.mine===true,
@@ -651,16 +654,16 @@ const memberBoardWords=(settings:TaskSettings,project:string):{statuses:MemberTa
     ...(item.type==='select'||item.type==='multi_select'?{options:item.options.map(option=>({id:option.id,name:option.name}))}:{})}))});
 /** The history a member sees of a task: these changes only, a parent or the task repeated from as changed, never
  * which, assignees only as changed, and people and outside ids never. */
-const memberChanges=new Set(['created','undone','tracks_topic','title','notes','status_id','state','priority','start_on','start_time','due_on','due_time','repeat','tags','properties','assignees',
+const memberChanges=new Set(['created','undone','tracks_topic','title','notes','status_id','state','priority','start_on','start_time','due_on','due_time','repeat','tags','branches','properties','assignees',
   'parent_id','project_id','group_id','archived','trashed','blocked_by','related','duplicate_of','attachments','reminders','repeated_from','reminded','reminder_failed']);
 const memberLink=(item:any):MemberTaskLink=>({id:item.id,title:item.title,state:item.state});
 /** A task in the members' drawer (ADR-0265 D6): the row (memberTask), its notes and repeat, the links and subtasks the
  * reader sees, its web links, and its comments and history from when it joined the board (detail() cut them). */
-function memberDetail(found:any,view:NonNullable<View>,accounts:readonly string[],key:Buffer,parts:{related:any[];duplicate_of:any[];children:any[];comments:any[];activity:any[]}):MemberDetail {
+function memberDetail(found:any,view:NonNullable<View>,accounts:readonly string[],key:Buffer,parts:{related:any[];duplicate_of:any[];children:any[];comments:any[];activity:any[];code:MemberDetail['code']}):MemberDetail {
   const seen=row(found,view),once=(items:any[])=>[...new Map(items.map(item=>[item.id,item])).values()];
   return {...memberTask(found,view,accounts,key),notes:typeof seen.notes==='string'?seen.notes:'',repeat:seen.repeat&&typeof seen.repeat==='object'?{...seen.repeat}:null,
     blocked_by:(seen.blocked_by??[]).map(memberLink),related:once(parts.related).map(memberLink),duplicate_of:parts.duplicate_of.map(memberLink),
-    children:parts.children.map(memberLink),
+    children:parts.children.map(memberLink),code:parts.code,
     attachments:(seen.attachments??[]).filter((item:any)=>item.kind==='link').map((item:any)=>({kind:'link' as const,url:String(item.url),title:String(item.title??'')})),
     comment_list:parts.comments.map((item:any):MemberComment=>({id:item.id,body:item.body,author:memberActor(item.author),created_at:iso(item.created_at)!})),
     activity:parts.activity.map((item:any):MemberActivity=>({at:iso(item.at)!,actor:memberActor(item.actor),changes:Object.fromEntries(Object.entries(item.changes??{})
@@ -689,7 +692,7 @@ export const taskQuery=(params:URLSearchParams):ListInput=>Object.fromEntries(
 
 /** What the owner's edit asks for, read and checked against the task settings. */
 type Patch={title?:string;notes?:string;status_id?:string;priority?:number;start_on?:string|null;start_time?:string|null;due_on?:string|null;due_time?:string|null;
-  repeat?:unknown;parent_id?:string|null;position?:number;project_id?:string|null;group_id?:string|null;tags?:string[];properties?:Record<string,unknown>;
+  repeat?:unknown;parent_id?:string|null;position?:number;project_id?:string|null;group_id?:string|null;tags?:string[];branches?:string[];properties?:Record<string,unknown>;
   external?:Record<string,string>;people?:string[];assignees?:string[];reminders?:string[];blocked_by?:string[];related?:string[];duplicate_of?:string[];
   attachments?:Attachment[];archived?:boolean;trashed?:boolean;state?:TaskState;tracks_topic?:boolean};
 /** What auto update reads of a project (TaskRepository.autoView, ADR-0395). A person carries their accounts so the
@@ -699,7 +702,7 @@ export type AutoView={stages:TaskStatus[];priorities:TaskSettings['priorities'];
 /** At most this many tasks and people of a project are shown to one read. */
 export const AUTO_TASKS=60,AUTO_PEOPLE=40;
 const editable=['title','notes','status','state','priority','start_on','start_time','due_on','due_time','repeat','parent','scope','group','people','assignees','tags',
-  'properties','reminders','blocked_by','related','duplicate_of','attachments','tracks_topic'];
+  'properties','reminders','blocked_by','related','duplicate_of','attachments','tracks_topic','branches'];
 
 /**
  * The owner's task lists in the control store. The dashboard and mini app edit
@@ -1455,11 +1458,13 @@ export class TaskRepository {
     const flags=versions?revertible(entries,member&&view?before=>memberMayRevert(before,view):undefined):null;
     const activity=entries.map(({joined,before:_before,...item})=>({...(view?{...item,changes:boardChange(item.changes,view,joined===true)}:item),...flags?.get(item.id)}));
     // The owner learns how many tasks sit under it at every level, archived and in the trash too: a move takes them all.
-    if(member&&view)return memberDetail(found,view,member,await this.versionKey(),{related:visible([...related_to,...related_from]),duplicate_of:visible(task.duplicate_of),children:subtasks,comments,activity});
+    // What the project's repository last said about the branches the task names (ADR-0400).
+    const code=await codeOf(this.control,found.project_id,found.branches);
+    if(member&&view)return memberDetail(found,view,member,await this.versionKey(),{related:visible([...related_to,...related_from]),duplicate_of:visible(task.duplicate_of),children:subtasks,comments,activity,code});
     const descendants=within?{}:{descendants:Number((await this.control.query(`WITH RECURSIVE down AS (SELECT id FROM owner_tasks WHERE parent_id=$1
       UNION SELECT t.id FROM owner_tasks t JOIN down ON t.parent_id=down.id) SELECT count(*)::int AS count FROM down`,[id])).rows[0].count)};
     return {...rest,blocking:visible(task.blocking),related:visible([...related_to,...related_from]),duplicate_of:visible(task.duplicate_of),
-      duplicates:visible(task.duplicates),parent,subtasks,comments,activity,...descendants};
+      duplicates:visible(task.duplicates),parent,subtasks,comments,activity,code,...descendants};
   }
 
   /** The fields a request sets, checked and in stored form; nothing is written yet. */
@@ -1498,6 +1503,7 @@ export class TaskRepository {
       if(context.within&&patch.group_id!==null&&!seesGroup(await this.view(this.control,context.within),patch.group_id))throw new HttpError(403,'task_group_denied');
     }
     if(body.tags!==undefined)patch.tags=tags(body.tags);
+    if(body.branches!==undefined)patch.branches=taskBranches(body.branches);
     if(body.people!==undefined)patch.people=ids(body.people,'invalid_task_people');
     if(body.assignees!==undefined)patch.assignees=ids(body.assignees,'invalid_task_assignees');
     if(body.blocked_by!==undefined)patch.blocked_by=ids(body.blocked_by,'invalid_task_links');
@@ -1583,14 +1589,14 @@ export class TaskRepository {
       this.checkDates({start_on:patch.start_on??null,start_time:patch.start_time??null,due_on:patch.due_on??null,due_time:patch.due_time??null});
       const finished=status.category==='done'||status.category==='cancelled';
       await db.query(`INSERT INTO owner_tasks(id,title,notes,status_id,state,priority,start_on,start_time,due_on,due_time,repeat,parent_id,position,project_id,group_id,tags,
-        properties,external,origin,source_event,created_by,done_at,finished_by,project_since,created_by_account,tracks_topic)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,${finished?'now()':'NULL'},$22,CASE WHEN $14::text IS NULL THEN NULL ELSE now() END,$23,$24)`,
+        properties,external,origin,source_event,created_by,done_at,finished_by,project_since,created_by_account,tracks_topic,branches)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,${finished?'now()':'NULL'},$22,CASE WHEN $14::text IS NULL THEN NULL ELSE now() END,$23,$24,$25)`,
         [id,patch.title,patch.notes??'',status.id,stateOf(status.category),patch.priority??0,patch.start_on??null,patch.start_time??null,patch.due_on??null,patch.due_time??null,
           patch.repeat?JSON.stringify(patch.repeat):null,patch.parent_id??null,position,project,grouped,patch.tags??[],
           JSON.stringify(Object.fromEntries(Object.entries(patch.properties??{}).filter(([,value])=>value!==null))),JSON.stringify(patch.external??{}),
           context.origin,context.source,JSON.stringify(context.actor),finished?JSON.stringify(context.actor):null,
           // Who made it, by their account, when a person did, in a group or the members' app: the app's "Mine" reads it.
-          context.setter.by==='person'?context.setter.account:null,patch.tracks_topic===true]).catch(topicTaken);
+          context.setter.by==='person'?context.setter.account:null,patch.tracks_topic===true,patch.branches??[]]).catch(topicTaken);
       await this.attach(db,id,patch,context,true,settings.time_zone,{});
       if(!ownerHere(context.setter))await this.written(db,id,context.setter,['title',...(patch.notes?['notes']:[]),...(patch.due_on||patch.due_time?['due']:[]),...(finished?['closed']:[])]);
       await db.query('INSERT INTO owner_task_operations(operation_id,task_id,request_hash) VALUES($1,$2,$3)',[operation,id,hash]);
@@ -1662,7 +1668,7 @@ export class TaskRepository {
       await db.query('BEGIN');
       const prior=await this.replay(db,operation,hash,context);if(prior){await db.query('COMMIT');return prior;}
       const current=(await db.query(`SELECT id,title,notes,status_id,state,priority,to_char(start_on,'YYYY-MM-DD') AS start_on,to_char(start_time,'HH24:MI') AS start_time,
-        to_char(due_on,'YYYY-MM-DD') AS due_on,to_char(due_time,'HH24:MI') AS due_time,repeat,repeated_to,parent_id,position,project_id,project_since,group_id,tracks_topic,tags,properties,
+        to_char(due_on,'YYYY-MM-DD') AS due_on,to_char(due_time,'HH24:MI') AS due_time,repeat,repeated_to,parent_id,position,project_id,project_since,group_id,tracks_topic,tags,branches,properties,
         archived_at,deleted_at,revision FROM owner_tasks WHERE id=$1 FOR UPDATE`,[id])).rows[0];
       // Another list's task is not found from a project's chat, so its existence stays private.
       if(!current||!sees(this.reader(context),current))throw new HttpError(404,'task_not_found');
@@ -1687,6 +1693,7 @@ export class TaskRepository {
       if(patch.repeat!==undefined)scalar('repeat',patch.repeat);
       if(patch.position!==undefined&&patch.position!==Number(current.position))set.position=patch.position;
       if(patch.tags!==undefined)scalar('tags',patch.tags,false);
+      if(patch.branches!==undefined)scalar('branches',patch.branches,false);
       if(patch.external!==undefined)scalar('external',patch.external,false);
       if(patch.properties!==undefined){
         const merged={...current.properties};for(const [key,value] of Object.entries(patch.properties))if(value===null)delete merged[key];else merged[key]=value;

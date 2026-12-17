@@ -113,7 +113,7 @@ npm ci
 3. In **Settings › Telegram**, paste the bot token, message your bot, press **Find my ID**, then turn Telegram on.
 4. Say hello in your private chat. Add Nocheh to a group from your Telegram account, and add people on the **Members** page.
 
-Home shows a **Get started** checklist of what is still missing. Details: [Telegram](docs/telegram.md), [WhatsApp](docs/whatsapp.md), [model providers](docs/provider.md).
+Home shows a **Get started** checklist of what is still missing. Details: [Telegram](docs/telegram.md), [WhatsApp](docs/whatsapp.md), [GitLab](docs/gitlab.md), [model providers](docs/provider.md).
 
 ## Run it
 

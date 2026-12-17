@@ -17,7 +17,7 @@ import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {HttpError,json,object,readJson} from '../src/http.js';
 import {MEMBER_APP_PUBLIC_PREFIX,MEMBER_LAUNCH_HEADER,MEMBER_TASK_CREATE_FIELDS,MEMBER_TASK_PATCH_FIELDS,MEMBER_TASK_REFUSED_FIELDS,
-  memberAppErrors,memberAppRoute,memberTaskQuery,type MemberActor,type MemberComment,type MemberDetail,type MemberMe,type MemberMeGroup,
+  memberAppErrors,memberAppRoute,memberTaskQuery,type MemberActor,type MemberCodeBranch,type MemberTaskCode,type MemberComment,type MemberDetail,type MemberMe,type MemberMeGroup,
   type MemberReminder,type MemberRemindersState,type MemberSchedule,type MemberTask,type MemberTaskColumn,type MemberTaskStatus} from '../src/member-app-wire.js';
 
 /** The member page's policy, as nocheh-miniapp sends it: the owner page's, with Trusted Types required. */
@@ -53,7 +53,7 @@ const members:Member[]=[
  {telegram:'204',name:'Tom',state:'paused',tasks:'write',private_chat:true,reminders:true,groups:['-30001']},
  {telegram:'205',name:'Noor',state:'active',tasks:'write',private_chat:true,reminders:true,groups:[]},
 ];
-type Stored=Omit<MemberDetail,'version'|'mine'|'reminders'|'subtasks'|'children'|'comments'>&{revision:number;made_by:string|null;
+type Stored=Omit<MemberDetail,'version'|'mine'|'reminders'|'subtasks'|'children'|'comments'|'code'>&{revision:number;made_by:string|null;
  reminders:{id:string;at:string;by:string}[];others:number;comment_count?:number};
 type State={tasks:Stored[];signedOut:Map<string,number>;receipts:Map<string,{request:string;result:unknown}>;schedules:MemberSchedule[];timeZone:string|null};
 const SCHEDULE_LIMIT=5;
@@ -61,14 +61,14 @@ let state:State;
 const day=(days:number)=>new Date(Date.now()+days*864e5).toISOString().slice(0,10);
 const at=(days:number)=>new Date(Math.floor((Date.now()+days*864e5)/60000)*60000).toISOString();
 function task(id:string,fields:Partial<Stored>&Pick<Stored,'title'|'project'|'group'>):Stored {
- return {id:hex('task:'+id),parent_id:null,status:'s-todo',state:'open',priority:0,start_on:null,start_time:null,due_on:null,due_time:null,tags:[],properties:{},assignees:[],assignees_other:0,
+ return {id:hex('task:'+id),parent_id:null,status:'s-todo',state:'open',priority:0,start_on:null,start_time:null,due_on:null,due_time:null,tags:[],branches:[],properties:{},assignees:[],assignees_other:0,
   archived:false,trashed:false,on_board_since:at(-20),updated_at:at(-1),done_at:null,notes:'',repeat:null,blocked_by:[],related:[],duplicate_of:[],
   attachments:[],comment_list:[],activity:[{at:at(-20),actor:{kind:'owner'},changes:{created:true}}],revision:1,made_by:null,reminders:[],others:0,...fields};
 }
 /** A fresh copy of the synthetic boards; tests reset to it. */
 function seed():State {
  const S=PREVIEW_MEMBER_PROJECTS.studio,G=PREVIEW_MEMBER_PROJECTS.garden;
- const posters=task('posters',{title:'Print the launch posters',project:S,group:'-30001',status:'s-print',priority:3,due_on:day(2),tags:['Print'],
+ const posters=task('posters',{title:'Print the launch posters',project:S,group:'-30001',status:'s-print',priority:3,due_on:day(2),tags:['Print'],branches:['feature/launch-posters'],
   assignees:[{name:'Ravi'},{name:'Sana'}],assignees_other:2,properties:{'c-size':'o-a2','c-rooms':['o-hall','o-yard'],'c-signed':true},
   notes:'Matte paper, A2.\nAsk the print shop for a proof first.',made_by:'201',created_at:at(-3),created_by:{kind:'member',name:'Lena'},
   comment_list:[{id:hex('comment:1'),body:'Use the matte paper.',author:{kind:'owner'},created_at:at(-2)}],
@@ -124,11 +124,22 @@ function row(member:Member,item:Stored):MemberTask {
   reminders:{mine:reminders.filter(reminder=>reminder.by===member.telegram).map(reminder=>({id:reminder.id,at:reminder.at,state:'pending' as const})),
    others:others+reminders.filter(reminder=>reminder.by!==member.telegram).length}};
 }
+/** What the preview's made-up repository last said about a few branches (ADR-0400). */
+const PREVIEW_BRANCHES:Record<string,Omit<MemberCodeBranch,'name'>>={
+ 'feature/launch-posters':{push:{at:at(-0.1),by:'Mira Chen',title:'Set the poster bleed to 3 mm',commits:3},
+  merge:{id:42,title:'Launch posters: print-ready files',state:'opened',url:'https://gitlab.example/shop/site/-/merge_requests/42',at:at(-0.2)}},
+ 'fix/seed-labels':{push:{at:at(-2),by:'Sam Reed',title:'Escape label text',commits:1},merge:null},
+ 'chore/update-fonts':{push:{at:at(-3),by:'Sam Reed',title:'Update the font files',commits:2},merge:null},
+};
+function previewCode(item:Stored):MemberTaskCode {
+ const named=new Set(state.tasks.filter(other=>other.project===item.project&&!other.trashed).flatMap(other=>other.branches));
+ return {branches:item.branches.map(name=>({name,...(PREVIEW_BRANCHES[name]??{push:null,merge:null})})),choices:Object.keys(PREVIEW_BRANCHES).filter(name=>!named.has(name))};
+}
 function detail(member:Member,item:Stored):MemberDetail {
  const link=(other:Stored)=>({id:other.id,title:other.title,state:other.state});
  return {...row(member,item),notes:item.notes,repeat:item.repeat,blocked_by:[],related:[],duplicate_of:[],attachments:item.attachments.map(entry=>({...entry})),
   children:state.tasks.filter(other=>other.parent_id===item.id&&!other.trashed&&visible(member,other)).map(link),
-  comment_list:item.comment_list.map(entry=>({...entry})),
+  comment_list:item.comment_list.map(entry=>({...entry})),code:previewCode(item),
   // The newest change can be undone, and the task restored to any entry whose later changes were all kept.
   activity:item.activity.map((entry,index,all)=>({...entry,...(entry.id?{undo:index===all.length-1,restore:index<all.length-1&&all.slice(index+1).every(later=>later.id)}:{})}))};
 }
@@ -195,6 +206,7 @@ function apply(who:Who,item:Stored,fields:Record<string,unknown>,mark:Record<str
     if(entry===null)delete next[id];else next[id]=entry;
    }
    item.properties=next;changes.properties={to:true};
+  } else if(key==='branches'){if(!Array.isArray(value)||value.some(name=>typeof name!=='string'||!/^[A-Za-z0-9_][A-Za-z0-9_.\/+@#-]*$/.test(name)))throw new HttpError(400,'invalid_task_branch');item.branches=value.map(String);changes.branches=true;
   } else if(key==='tags'){if(!Array.isArray(value))throw new HttpError(400,'invalid_task_tags');item.tags=value.map(String);changes.tags={to:item.tags};}
   else if(['title','notes','due_on','due_time','parent'].includes(key)){
    const target=key==='parent'?'parent_id':key;(item as any)[target]=value;changes[target]={to:value};

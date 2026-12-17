@@ -1,0 +1,203 @@
+/**
+ * A project's code repository tells its tasks about pushes and merge requests (ADR-0400). A task names the branches
+ * its work is on (`owner_tasks.branches`, a field like its tags). The repository's host, GitLab, calls Nocheh: the
+ * owner turns the connection on for one project, gets one address and one secret, and pastes both into the GitLab
+ * project's webhook settings. Nocheh keeps no key of GitLab's and never calls it.
+ *
+ * A call comes in at the installation's one public door, the mini app's server, which cuts it down to a few fixed
+ * fields (src/gitlab-hook.ts) and hands those inward with the secret GitLab sent. Here the secret is checked against
+ * the project's own, and only then is anything kept.
+ *
+ * Storage keeps one row per branch of a project: its last push and its merge request. Nothing is kept of the history
+ * between. A task shows the rows of the branches it names, and the branches nobody named yet are offered to it, so a
+ * branch is linked with one tap and no typing.
+ *
+ * What a host says is outside text: it is shown as it is, to people who see the project's tasks, and goes to no model.
+ */
+import {createHash,randomBytes,timingSafeEqual} from 'node:crypto';
+import type pg from 'pg';
+import {admin,type Reader} from '../access.js';
+import {HttpError,object} from '../http.js';
+import type {MemberCodeBranch,MemberTaskCode} from '../member-app-wire.js';
+
+/**
+ * `task_code_projects`: the projects the owner turned the connection on for. `secret` is the SHA-256 of the secret
+ * GitLab sends with each call; the secret itself is shown to the owner once and never kept. `received_at` is when a
+ * call last came in with it. `task_code_branches`: one row per branch a project's repository said something
+ * about. `pushed_*` is its last push, `merge_*` its merge request as last seen. A row no task names goes thirty days
+ * after it last changed.
+ */
+export const taskCodeSchema=`
+CREATE TABLE IF NOT EXISTS task_code_projects(
+  project_id text PRIMARY KEY CHECK(project_id~'^[a-f0-9]{64}$'),
+  secret text NOT NULL CHECK(secret~'^[a-f0-9]{64}$'),
+  connected_at timestamptz NOT NULL DEFAULT now(),
+  received_at timestamptz
+);
+CREATE TABLE IF NOT EXISTS task_code_branches(
+  project_id text NOT NULL CHECK(project_id~'^[a-f0-9]{64}$'),
+  branch text NOT NULL CHECK(length(branch) BETWEEN 1 AND 200),
+  pushed_at timestamptz,
+  pushed_by text,
+  push_title text,
+  push_commits integer CHECK(push_commits>=0),
+  merge_id integer CHECK(merge_id>0),
+  merge_title text,
+  merge_state text CHECK(merge_state IN ('opened','merged','closed')),
+  merge_url text,
+  merge_at timestamptz,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY(project_id,branch)
+);
+`;
+
+/** A task names at most this many branches. */
+export const TASK_BRANCHES=10;
+/** One call carries at most this many events. */
+export const CODE_EVENTS=200;
+/** A task is offered at most this many branches nobody named yet. */
+const CODE_CHOICES=12;
+/** A branch name as git and GitLab take it, kept simple: no spaces, no "..", no leading dash, slash or dot. */
+const BRANCH=/^[A-Za-z0-9_][A-Za-z0-9_.\/+@#-]{0,199}$/;
+
+export const branchName=(value:unknown):string|null=>
+  typeof value==='string'&&BRANCH.test(value)&&!value.includes('..')&&!value.includes('//')&&!/[\/.]$/.test(value)&&!value.endsWith('.lock')?value:null;
+
+/** The branches a task names: up to ten, each once, in the order given. */
+export function taskBranches(value:unknown):string[] {
+  if(value===undefined||value===null)return [];
+  if(!Array.isArray(value)||value.length>TASK_BRANCHES)throw new HttpError(400,'invalid_task_branches');
+  const kept:string[]=[];
+  for(const item of value) {
+    const name=branchName(typeof item==='string'?item.trim():item);
+    if(!name)throw new HttpError(400,'invalid_task_branch');
+    if(!kept.includes(name))kept.push(name);
+  }
+  return kept;
+}
+
+/** What a task shows of its code: each branch it names with what the repository last said about it, and `choices`,
+ * the project's branches with something new that no task names yet, the newest first. */
+export type CodeBranch=MemberCodeBranch;
+export type TaskCode=MemberTaskCode;
+type CodeMerge=NonNullable<CodeBranch['merge']>;
+
+const iso=(value:unknown):string|null=>value?new Date(value as string).toISOString():null;
+const shown=(row:any):Omit<CodeBranch,'name'>=>({
+  push:row?.pushed_at?{at:iso(row.pushed_at)!,by:row.pushed_by??null,title:row.push_title??null,commits:row.push_commits===null?null:Number(row.push_commits)}:null,
+  merge:row?.merge_id?{id:Number(row.merge_id),title:row.merge_title??null,state:row.merge_state,url:row.merge_url??null,at:iso(row.merge_at)}:null});
+
+/** A task's code (TaskCode). Null for a task that names no branch and is on no list of a project with a repository:
+ * there is nothing to show and nothing to pick. */
+export async function codeOf(db:Pick<pg.Pool,'query'>,project:unknown,branches:unknown):Promise<TaskCode|null> {
+  const names=Array.isArray(branches)?branches.filter((item):item is string=>typeof item==='string'):[];
+  const connected=typeof project==='string'&&!!(await db.query('SELECT 1 FROM task_code_projects WHERE project_id=$1',[project])).rowCount;
+  if(!connected&&!names.length)return null;
+  if(typeof project!=='string')return {branches:names.map(name=>({name,push:null,merge:null})),choices:[]};
+  const rows=names.length?(await db.query('SELECT * FROM task_code_branches WHERE project_id=$1 AND branch=ANY($2::text[])',[project,names])).rows:[];
+  const choices=(await db.query(`SELECT c.branch FROM task_code_branches c WHERE c.project_id=$1 AND NOT EXISTS (SELECT 1 FROM owner_tasks t
+    WHERE t.project_id=c.project_id AND t.deleted_at IS NULL AND c.branch=ANY(t.branches)) ORDER BY greatest(c.pushed_at,c.merge_at) DESC NULLS LAST,c.branch LIMIT $2`,[project,CODE_CHOICES])).rows;
+  return {branches:names.map(name=>({name,...shown(rows.find(row=>row.branch===name))})),choices:choices.map(row=>row.branch as string)};
+}
+
+export type CodeEvent={kind:'push'|'merge_request';branch:string;at:string;by:string|null;title:string|null;commits:number|null;id:number|null;state:CodeMerge['state']|null;url:string|null};
+
+const words=(value:unknown,max:number):string|null=>{
+  if(typeof value!=='string')return null;
+  const text=[...value.replace(/[\u0000-\u001f\u007f]+/g,' ').replace(/\s+/g,' ').trim()].slice(0,max).join('');
+  return text||null;
+};
+/** A web address a person may open: plain https, no sign-in inside it. */
+const link=(value:unknown):string|null=>{
+  if(typeof value!=='string'||value.length>500)return null;
+  try{const url=new URL(value);return url.protocol==='https:'&&!url.username&&!url.password?url.href:null;}catch{return null;}
+};
+
+function event(value:unknown):CodeEvent {
+  const refuse=():never=>{throw new HttpError(400,'invalid_code_event');};
+  const item=object(value),branch=branchName(item.branch),at=typeof item.at==='string'?Date.parse(item.at):NaN;
+  if(item.kind!=='push'&&item.kind!=='merge_request'||!branch||!Number.isFinite(at))return refuse();
+  const merge=item.kind==='merge_request';
+  if(merge&&(!Number.isSafeInteger(item.id)||Number(item.id)<=0||Number(item.id)>2147483647||!['opened','merged','closed'].includes(String(item.state))))return refuse();
+  const commits=Number.isSafeInteger(item.commits)&&Number(item.commits)>=0&&Number(item.commits)<=1000000?Number(item.commits):null;
+  return {kind:item.kind,branch,at:new Date(at).toISOString(),by:words(item.by,120),title:words(item.title,300),commits:merge?null:commits,
+    id:merge?Number(item.id):null,state:merge?item.state as CodeMerge['state']:null,url:merge?link(item.url):null};
+}
+
+/** What the owner sees of a project's connection (CodeConnection): never the secret, except right after it is made. */
+export type CodeConnection={connected:boolean;connected_at:string|null;received_at:string|null;secret?:string};
+/** A secret as Nocheh makes it and GitLab sends it back. */
+export const HOOK_SECRET=/^[A-Za-z0-9_-]{20,200}$/;
+const hashed=(secret:string):Buffer=>createHash('sha256').update(secret).digest();
+
+export class TaskCodeRepository {
+  constructor(private readonly control:pg.Pool){}
+
+  private async state(project:string):Promise<CodeConnection> {
+    const row=(await this.control.query('SELECT connected_at,received_at FROM task_code_projects WHERE project_id=$1',[project])).rows[0];
+    return {connected:!!row,connected_at:iso(row?.connected_at),received_at:iso(row?.received_at)};
+  }
+
+  /** One project's connection (GET /v1/tasks/code?scope=<project>). */
+  async status(principal:Reader,input:{scope?:string|null}):Promise<CodeConnection> {
+    admin(principal);
+    if(!/^[a-f0-9]{64}$/.test(input.scope??''))throw new HttpError(400,'invalid_task_scope');
+    return this.state(input.scope!);
+  }
+
+  /**
+   * The owner turns one project's connection on or off (POST /v1/tasks/code {project, on}). On makes a new secret and
+   * answers it once: the owner pastes it into GitLab, and only its hash is kept. On again makes another, and the one
+   * before stops working. Off forgets the secret and what the repository said; the tasks keep the branch names people
+   * gave them.
+   */
+  async set(principal:Reader,body:unknown):Promise<CodeConnection> {
+    admin(principal);
+    const input=object(body);
+    if(Object.keys(input).some(field=>!['project','on','operation_id'].includes(field))||typeof input.project!=='string'||!/^[a-f0-9]{64}$/.test(input.project)
+      ||typeof input.on!=='boolean')throw new HttpError(400,'invalid_code_connection');
+    if(!input.on) {
+      await this.control.query('DELETE FROM task_code_projects WHERE project_id=$1',[input.project]);
+      await this.control.query('DELETE FROM task_code_branches WHERE project_id=$1',[input.project]);
+      return this.state(input.project);
+    }
+    if(!(await this.control.query("SELECT 1 FROM projects WHERE id=$1 AND state='active'",[input.project])).rowCount)throw new HttpError(404,'project_not_found');
+    const secret=randomBytes(24).toString('base64url');
+    await this.control.query(`INSERT INTO task_code_projects(project_id,secret) VALUES($1,$2) ON CONFLICT(project_id) DO UPDATE SET secret=$2,connected_at=now(),received_at=NULL`,
+      [input.project,hashed(secret).toString('hex')]);
+    return {...await this.state(input.project),secret};
+  }
+
+  /**
+   * One call from a project's repository, already cut down to events by the public door, with the secret it came
+   * with. A project that is not connected, is not active, or has another secret answers the same 404: a caller learns
+   * nothing about which projects exist. Each event names a branch: a push with when, who, how many commits and the
+   * last commit's first line; a merge request with its number, title, state and address. A branch keeps only the
+   * newest of each, so the same call delivered twice changes nothing. Answers how many rows changed.
+   */
+  async hook(project:string,secret:unknown,body:unknown):Promise<{changed:number}> {
+    const refused=new HttpError(404,'not_found');
+    if(!/^[a-f0-9]{64}$/.test(project)||typeof secret!=='string'||!HOOK_SECRET.test(secret))throw refused;
+    const row=(await this.control.query(`SELECT c.secret FROM task_code_projects c JOIN projects p ON p.id=c.project_id AND p.state='active' WHERE c.project_id=$1`,[project])).rows[0];
+    if(!row||!timingSafeEqual(hashed(secret),Buffer.from(row.secret,'hex')))throw refused;
+    const input=object(body);
+    if(Object.keys(input).some(field=>field!=='events')||!Array.isArray(input.events)||input.events.length>CODE_EVENTS)throw new HttpError(400,'invalid_code_events');
+    const events=input.events.map(event);
+    await this.control.query('UPDATE task_code_projects SET received_at=now() WHERE project_id=$1',[project]);
+    let changed=0;
+    for(const item of events) {
+      changed+=item.kind==='push'
+        ?(await this.control.query(`INSERT INTO task_code_branches AS c(project_id,branch,pushed_at,pushed_by,push_title,push_commits) VALUES($1,$2,$3,$4,$5,$6)
+          ON CONFLICT(project_id,branch) DO UPDATE SET pushed_at=$3,pushed_by=$4,push_title=$5,push_commits=$6,updated_at=now()
+          WHERE c.pushed_at IS NULL OR c.pushed_at<$3`,[project,item.branch,item.at,item.by,item.title,item.commits])).rowCount??0
+        :(await this.control.query(`INSERT INTO task_code_branches AS c(project_id,branch,merge_id,merge_title,merge_state,merge_url,merge_at) VALUES($1,$2,$3,$4,$5,$6,$7)
+          ON CONFLICT(project_id,branch) DO UPDATE SET merge_id=$3,merge_title=$4,merge_state=$5,merge_url=$6,merge_at=$7,updated_at=now()
+          WHERE c.merge_at IS NULL OR c.merge_at<$7 OR c.merge_at=$7 AND (c.merge_id,c.merge_state) IS DISTINCT FROM ($3,$5)`,
+          [project,item.branch,item.id,item.title,item.state,item.url,item.at])).rowCount??0;
+    }
+    // A branch nobody named in a month, with nothing new, is forgotten.
+    await this.control.query(`DELETE FROM task_code_branches c WHERE c.project_id=$1 AND c.updated_at<now()-interval '30 days' AND NOT EXISTS (SELECT 1 FROM owner_tasks t
+      WHERE t.project_id=c.project_id AND t.deleted_at IS NULL AND c.branch=ANY(t.branches))`,[project]);
+    return {changed};
+  }
+}

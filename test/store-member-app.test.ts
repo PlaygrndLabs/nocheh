@@ -135,10 +135,10 @@ test('the members\' app reads each board\'s whole project list, every group\'s t
     assert.deepEqual(party.subtasks,{open:2,total:2},'every subtask, whatever its group');
     assert.deepEqual((await s.tasks.memberGet(mira,onP1.id)).children.map(item=>item.id).sort(),[otherSub.id,seenSub.id].sort());
     // Exactly the fields the contract names.
-    const fields=['id','version','project','group','parent_id','title','status','state','priority','start_on','start_time','due_on','due_time','tags','properties','subtasks',
+    const fields=['id','version','project','group','parent_id','title','status','state','priority','start_on','start_time','due_on','due_time','tags','branches','properties','subtasks',
       'assignees','assignees_other','comments','archived','trashed','mine','on_board_since','created_at','updated_at','done_at','created_by','finished_by','reminders'];
     for(const task of page.tasks)assert.deepEqual(Object.keys(task).filter(key=>!fields.includes(key)),[],task.title);
-    assert.deepEqual(Object.keys(detail).filter(key=>![...fields,'notes','repeat','blocked_by','related','duplicate_of','children','attachments','comment_list','activity'].includes(key)),[]);
+    assert.deepEqual(Object.keys(detail).filter(key=>![...fields,'notes','repeat','blocked_by','related','duplicate_of','children','attachments','comment_list','activity','code'].includes(key)),[]);
 
     // A group not confirmed within MEMBER_RECHECK_HOURS no longer brings a board; GP1 still does, with the whole list.
     await db.query(`UPDATE chat_memberships SET checked_at=now()-interval '7 hours' WHERE chat_id=$1 AND account_id=$2`,[GP3,MEMBER_GP_ACCOUNT]);

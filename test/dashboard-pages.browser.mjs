@@ -6131,3 +6131,186 @@ test('the mini app keeps Health, the archive and trash, the look and signing out
   assert.deepEqual(problems, []);
   await page.close();
 });
+
+test('the members’ app shows a task’s branches with their last push and merge request, and links one with a tap', async () => {
+  // ADR-0400: the branches a task names, what the project’s repository last said of each, and the ones no task names yet.
+  await resetMembers();
+  const {page, problems, answers} = await openMember(201);
+  await page.getByText('Print the launch posters').click();
+  const drawer = page.getByRole('dialog', {name: 'Print the launch posters'});
+  const branches = drawer.getByRole('region', {name: 'Branches'});
+  const named = branches.getByRole('listitem').filter({hasText: 'feature/launch-posters'});
+  await named.getByRole('link', {name: 'Merge request !42'}).waitFor();
+  assert.equal(
+    await named.getByRole('link', {name: 'Merge request !42'}).getAttribute('href'),
+    'https://gitlab.example/shop/site/-/merge_requests/42',
+  );
+  await named.getByText('Open', {exact: true}).waitFor();
+  await named.getByText('Launch posters: print-ready files').waitFor();
+  await named.getByText(/Last push .+ by Mira Chen: Set the poster bleed to 3 mm/).waitFor();
+  // The branches pushed lately that no task names are one tap away; any other name can be typed.
+  await branches.getByText('Pushed lately and on no task yet. Tap one to put it on this task.').waitFor();
+  await branches.getByRole('button', {name: 'chore/update-fonts'}).waitFor();
+  await branches.getByRole('button', {name: 'fix/seed-labels'}).click();
+  await page.getByText('Saved.').first().waitFor();
+  const picked = branches.getByRole('listitem').filter({hasText: 'fix/seed-labels'});
+  await picked.getByText(/Last push .+ by Sam Reed: Escape label text/).waitFor();
+  assert.equal(await branches.getByRole('button', {name: 'fix/seed-labels', exact: true}).count(), 0);
+  assert.ok(answers.some(({body}) => body.includes('"branches":["feature/launch-posters","fix/seed-labels"]')));
+  const add = branches.getByRole('button', {name: 'Add'});
+  await branches.getByLabel('Branch name').fill('not a branch');
+  assert.equal(await add.isDisabled(), true);
+  await branches.getByLabel('Branch name').fill('spike/new-idea');
+  await add.click();
+  await branches
+    .getByRole('listitem')
+    .filter({hasText: 'spike/new-idea'})
+    .getByText('Nothing pushed yet, as far as GitLab said.')
+    .waitFor();
+  await branches.getByRole('button', {name: 'Remove branch spike/new-idea'}).click();
+  await branches.getByRole('listitem').filter({hasText: 'spike/new-idea'}).waitFor({state: 'detached'});
+  await drawer.getByRole('list', {name: 'History'}).getByText('Changed branches', {exact: false}).first().waitFor();
+  await page.close();
+  // With read access the branches show, and nothing can be changed.
+  const reader = await openMember(202);
+  await reader.page.getByText('Print the launch posters').click();
+  const seen = reader.page
+    .getByRole('dialog', {name: 'Print the launch posters'})
+    .getByRole('region', {name: 'Branches'});
+  await seen.getByText('feature/launch-posters').waitFor();
+  assert.equal(await seen.getByRole('button').count(), 0);
+  assert.deepEqual([...problems, ...reader.problems], []);
+  await reader.page.close();
+  await resetMembers();
+});
+
+test('a project’s GitLab is turned on with an address and a secret shown once, and a task then shows its branches', async () => {
+  // ADR-0400: GitLab calls Nocheh on the mini app’s public address; the owner pastes the address and the secret there.
+  const aurora = 'ab'.repeat(32),
+    studio = '8'.repeat(64);
+  const {page, problems} = await open('memory?view=projects&project=' + aurora);
+  const card = page
+    .getByRole('dialog', {name: 'Aurora field guide'})
+    .getByRole('region', {name: 'GitLab for this project'});
+  // Without a saved public address there is nowhere for GitLab to call.
+  await card.getByText('Off', {exact: true}).waitFor();
+  await card.getByText('none is saved yet', {exact: false}).waitFor();
+  assert.equal(await card.getByRole('button', {name: 'Turn on'}).isDisabled(), true);
+  await page.close();
+
+  // With one saved (answered here for this page only, so no setting is left changed).
+  const withAddress = async hash => {
+    const opened = await newPage({viewport: {width: 1440, height: 900}});
+    await opened.route('**/api/nocheh/settings', async route => {
+      if (route.request().method() !== 'GET') return route.continue();
+      const response = await route.fetch(),
+        body = await response.json();
+      for (const field of body.fields)
+        if (field.key === 'NOCHEH_MINI_APP_URL') field.value = 'https://mini.example/app/';
+      await route.fulfill({response, json: body});
+    });
+    opened.on('pageerror', error => problems.push('page error: ' + error.message));
+    await opened.goto(origin + '/#' + hash);
+    await opened.locator('main h1').first().waitFor();
+    return opened;
+  };
+  const post = (on, path, body) =>
+    on.evaluate(
+      ([path, body]) =>
+        fetch('/api/nocheh' + path, {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json', 'X-Nocheh-CSRF': window.__NOCHEH_CSRF__ ?? ''},
+          body: JSON.stringify(body),
+        }).then(answer => answer.json()),
+      [path, body],
+    );
+  const settings = await withAddress('memory?view=projects&project=' + aurora);
+  const gitlab = settings
+    .getByRole('dialog', {name: 'Aurora field guide'})
+    .getByRole('region', {name: 'GitLab for this project'});
+  await gitlab.getByRole('button', {name: 'Turn on'}).click();
+  await gitlab.getByText('Waiting for GitLab').waitFor();
+  await gitlab.getByText('Copy the secret now').waitFor();
+  assert.equal(
+    await gitlab.getByLabel('Webhook address').innerText(),
+    'https://mini.example/app/hooks/gitlab/' + aurora,
+  );
+  const secret = await gitlab.getByLabel('Secret', {exact: true}).innerText();
+  assert.match(secret, /^[A-Za-z0-9_-]{32}$/);
+  await gitlab.getByText('Tick Push events and Merge request events', {exact: false}).waitFor();
+  await gitlab.getByText('None yet').waitFor();
+  // After a reload the secret is gone for good; the address stays.
+  await settings.reload();
+  await gitlab.getByText('Hidden. It was shown once, when it was made.').waitFor();
+  assert.equal(await gitlab.getByText(secret).count(), 0);
+  await gitlab.getByLabel('Webhook address').waitFor();
+  // GitLab's first call shows on the card and on the Connections page.
+  await post(settings, '/preview/gitlab-call', {project: aurora});
+  await settings.reload();
+  await gitlab.getByText('Connected', {exact: true}).waitFor();
+  assert.equal(await gitlab.getByText('None yet').count(), 0);
+  await settings.goto(origin + '/#connections?view=projects');
+  const row = settings
+    .getByRole('table', {name: 'Projects’ connections'})
+    .getByRole('row')
+    .filter({hasText: 'Aurora field guide'});
+  // The GitLab column is the fifth: Project, Notion, GitHub, Google Sheets, GitLab.
+  await row.getByRole('cell').nth(4).getByText('On', {exact: true}).waitFor();
+  // A new secret replaces the old one, and Disconnect ends it.
+  await settings.goto(origin + '/#memory?view=projects&project=' + aurora);
+  await gitlab.getByRole('button', {name: 'New secret'}).click();
+  await settings
+    .getByRole('dialog', {name: 'Make a new secret?'})
+    .getByRole('button', {name: 'Make a new secret'})
+    .click();
+  await gitlab.getByText('Copy the secret now').waitFor();
+  assert.notEqual(await gitlab.getByLabel('Secret', {exact: true}).innerText(), secret);
+  await gitlab.getByRole('button', {name: 'Disconnect'}).click();
+  await settings.getByRole('dialog', {name: 'Disconnect GitLab?'}).getByRole('button', {name: 'Disconnect'}).click();
+  await gitlab.getByText('Off', {exact: true}).waitFor();
+  await settings.close();
+
+  // A task of a connected project offers the branches GitLab named; one tap puts one on the task.
+  const tasks = await withAddress('tasks?list=' + studio);
+  const made = await post(tasks, '/tasks', {
+    operation_id: crypto.randomUUID(),
+    title: 'Fit the greenhouse door sensor',
+    scope: studio,
+  });
+  await post(tasks, '/tasks/code', {project: studio, on: true});
+  await post(tasks, '/preview/gitlab-call', {project: studio});
+  await tasks.reload();
+  await tasks
+    .getByRole('row')
+    .filter({hasText: 'Fit the greenhouse door sensor'})
+    .getByRole('button', {name: 'Edit “Fit the greenhouse door sensor”'})
+    .click();
+  const branches = tasks.getByRole('dialog').getByRole('region', {name: 'Branches'});
+  await branches.getByText('Pushed lately and on no task yet. Tap one to put it on this task.').waitFor();
+  assert.deepEqual(
+    await branches
+      .getByRole('button', {name: /\//})
+      .allInnerTexts()
+      .then(names => names.map(name => name.trim())),
+    ['feature/seed-labels', 'fix/greenhouse-door', 'chore/update-fonts'],
+  );
+  await branches.getByRole('button', {name: 'feature/seed-labels'}).click();
+  const named = branches.getByRole('list', {name: 'Branches of this task'}).getByRole('listitem');
+  await named.getByRole('link', {name: 'Merge request !42'}).waitFor();
+  await named.getByText('Seed tray labels').waitFor();
+  await named.getByText(/3 commits by Mira Chen .+: Print the tray labels in two columns/).waitFor();
+  assert.equal(await branches.getByRole('button', {name: 'feature/seed-labels', exact: true}).count(), 0);
+  await tasks.getByRole('dialog').getByRole('list', {name: 'History'}).getByText('Changed branches').waitFor();
+  // Unsaved edits in the form make the branches wait, so the two never mix.
+  await tasks.locator('#task-panel-title').fill('Fit the door sensor');
+  await branches.getByText('Save or discard your edits to change the branches.').waitFor();
+  assert.equal(await branches.getByRole('button', {name: 'fix/greenhouse-door'}).isDisabled(), true);
+  await tasks.locator('#task-panel-title').fill('Fit the greenhouse door sensor');
+  await branches.getByRole('button', {name: 'Remove branch feature/seed-labels'}).click();
+  await named.waitFor({state: 'detached'});
+  // Left as it was found: the connection off and the task gone.
+  await post(tasks, '/tasks/code', {project: studio, on: false});
+  await post(tasks, '/tasks/' + made.id + '/delete', {});
+  assert.deepEqual(problems, []);
+  await tasks.close();
+});
