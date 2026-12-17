@@ -108,9 +108,9 @@ class CaptureTests(unittest.IsolatedAsyncioTestCase):
 
     def test_off_record_spellings(self):
         from services.off_record import off_record
-        for text in ('#OTR','#otr please','note #Otr','#OTR.','(#OTR)','＃ＯＴＲ','#خفق','این #خفق است','first line\n#OTR'):
+        for text in ('#OTR','#otr please','note #Otr','#OTR.','(#OTR)','＃ＯＴＲ','این #OTR است','first line\n#OTR'):
             self.assertTrue(off_record(text),text)
-        for text in ('OTR','#OTRs','x#OTR','##OTR','#notr','#OTR_note','#خفقان','',None):
+        for text in ('OTR','#OTRs','x#OTR','##OTR','#notr','#OTR_note','#خفق','',None):
             self.assertFalse(off_record(text),text)
         from services.off_record import only_off_record
         self.assertEqual([only_off_record(t) for t in ('#OTR',' #otr! ','#OTR #OTR','#OTR ok','#OTR 1','ok')],[True,True,True,False,False,False])

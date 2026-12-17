@@ -1,7 +1,6 @@
 """Messages marked off the record (ADR-0404): Nocheh never keeps, reads or answers them.
 
-A message is off the record when its words hold #OTR as a hashtag of its own, in any case, or the same keys typed on a
-Persian keyboard (#خفق). A longer hashtag (#OTRs) or a word joined to it (x#OTR) does not count. Words are read after
+A message is off the record when its words hold #OTR as a hashtag of its own, in any case. A longer hashtag (#OTRs) or a word joined to it (x#OTR) does not count. Words are read after
 NFKC, so a full-width ＃ or letter counts too.
 
 A reply that is nothing but the tag also asks for the message it answers to be removed; the app decides whether its sender
@@ -12,7 +11,7 @@ from __future__ import annotations
 import re
 import unicodedata
 
-OFF_RECORD = re.compile(r'(?<![\w#])#(?:otr|خفق)(?!\w)', re.IGNORECASE)
+OFF_RECORD = re.compile(r'(?<![\w#])#otr(?!\w)', re.IGNORECASE)
 
 
 def off_record(text):

@@ -18,8 +18,8 @@ authority. Removing an old message for good, rather than hiding it, is a later d
 </context>
 
 <decision>
-- A message is off the record when its text or caption holds `#OTR` as a hashtag of its own, in any case, or the same
-  keys typed on a Persian keyboard (`#خفق`), after NFKC (`services/off_record.py`).
+- A message is off the record when its text or caption holds `#OTR` as a hashtag of its own, in any case, after NFKC
+  (`services/off_record.py`).
 - The Telegram service leaves such a message out before it writes anything (`Capture.off_record`,
   `services/telegram/capture.py`). The Telegram library and the stored wire batch get only its `update_id`, so polling
   advances and nothing answers, reacts or reads it. Every photo of an album whose caption is off the record is left out,

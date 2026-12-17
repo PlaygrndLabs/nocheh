@@ -59,7 +59,7 @@ class ArchiveTests(unittest.TestCase):
         messages=[
             {'id':1,'type':'message','text':'kept'},
             {'id':2,'type':'message','text':['between us ',{'type':'hashtag','text':'#OTR'}]},
-            {'id':3,'type':'message','text':'#خفق'},
+            {'id':3,'type':'message','text':'#otr'},
             {'id':4,'type':'message','text':'#OTRs is a longer tag'},
         ]
         document={'id':100,'type':'private_supergroup','name':'Quiet','messages':messages}
