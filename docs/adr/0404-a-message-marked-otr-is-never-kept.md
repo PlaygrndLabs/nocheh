@@ -30,7 +30,7 @@ authority. Removing an old message for good is [ADR-0405](0405-an-old-message-ma
   kind `telegram_off_record` keyed by chat, message id, update id and, for a reply, the replier's account. Within
   seconds `SourceRetirementRepository.hideOffRecord` hides that message as the owner's hide does, with Nocheh's direct
   replies to it, under authority `off_record`; each mark is checked once (`telegram_off_record_checks`). A reply's mark
-  counts only when its sender wrote the message or is the owner. A message the owner already decided about keeps the
+  counts when its sender is the owner, an active member, or wrote the message. A message the owner already decided about keeps the
   owner's decision; the owner's Undo stands. A mark whose message is not archived yet waits five minutes for it.
 - An edit that takes the tag off a message that was never kept is kept from then on, as any edit.
 - A Telegram Desktop export's messages that are off the record are never imported.

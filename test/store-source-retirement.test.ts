@@ -5,6 +5,8 @@ import pg from 'pg';
 import {canonical,digest,type Envelope} from '../src/archive.js';
 import {initializeStoreDatabases,connectStores,connectAdminStores} from '../src/stores/connections.js';
 import {OffRecordPurge} from '../src/stores/off-record-purge.js';
+import {installMembersForTest} from '../src/members.js';
+import {telegramAccount} from '../src/assistant-policy.js';
 import {fixtureServices} from './fixture-agent.js';
 import {OwnerStorageApi} from '../src/stores/owner-api.js';
 import {SourceRetirementRepository} from '../src/stores/source-retirement.js';
@@ -281,6 +283,7 @@ test('an edit that marks a message #OTR leaves only a mark, which hides the mess
   const s=fixtureServices(stores,{dataDir:root,detectorVersion:'fixture',policy:()=>({enabled:true,owner_id:'1',group_ids:[chat]}),
     runtime:async()=>{throw Error('runtime_not_expected');},memoryEngine:honchoEngine(async()=>{throw Error('honcho_not_expected');})});
   const prefix='otr:'+Date.now(),base=Date.now()%1000000000,update=(id:number)=>'telegram:fixture:update:'+(base+id);
+  let restore=()=>{};
   const capture=async(key:string,id:number,text:string,kind='telegram_update')=>(await s.capture.capture({version:1,key,origin:'live',bot_id:'fixture',
     kind,scope:chat,source_id:String(id),revision:String(id),occurred_at:null,text,
     payload:{update_id:base+id,message:{message_id:id,chat:{id:Number(chat),type:'supergroup'},from:kind==='telegram_update'?{id:7}:{id:99,is_bot:true},text}}} as Envelope)).source.reference;
@@ -316,15 +319,22 @@ test('an edit that marks a message #OTR leaves only a mark, which hides the mess
     assert.deepEqual((await stores.control.query(`SELECT c.outcome FROM telegram_off_record_checks c JOIN content_operations o ON o.id=c.operation_id
       WHERE o.scope=$1 ORDER BY o.operation_key`,[chat])).rows.map(row=>row.outcome),['hidden','not_archived']);
 
-    // A reply that is only #OTR: its sender may remove their own message, the owner any; someone else none.
+    // A reply that is only #OTR: its sender may remove their own message, the owner or an active member any; someone else
+    // (not a member, or a paused one) none.
+    const active=digest('otr-member-active'),paused=digest('otr-member-paused');
+    const row=(id:string,state:'active'|'paused')=>({id,state,group_talk:false,group_jobs:true,group_post_other:true,group_tools:true,tasks:'write' as const,private_chat:true});
+    restore=installMembersForTest({members:[row(active,'active'),row(paused,'paused')],chats:[],presence:[],owner_account:telegramAccount('1'),
+      accounts:[{account_id:telegramAccount('9')!,member_id:active},{account_id:telegramAccount('10')!,member_id:paused}]});
     const own=await capture(update(4),4,'Synthetic message its sender takes back.'),others=await capture(update(5),5,'Synthetic message of another person.');
-    const owners=await capture(update(6),6,'Synthetic message the owner removes.');
-    await mark(4,base+12,7);await mark(5,base+13,8);await mark(6,base+14,1);
-    assert.deepEqual((await s.retirements.hideOffRecord()).map(events=>events.sort()),[[own.id],[owners.id]]);
+    const owners=await capture(update(6),6,'Synthetic message the owner removes.'),members=await capture(update(8),8,'Synthetic message a member removes.');
+    const pausedOne=await capture(update(9),9,'Synthetic message a paused member cannot remove.');
+    await mark(4,base+12,7);await mark(5,base+13,8);await mark(6,base+14,1);await mark(8,base+15,9);await mark(9,base+16,10);
+    assert.deepEqual((await s.retirements.hideOffRecord()).map(events=>events.sort()),[[own.id],[owners.id],[members.id]]);
+    assert.equal(await s.retirements.isRetired(pausedOne),false);
     assert.equal(await s.retirements.isRetired(others),false);
     assert.equal((await stores.control.query(`SELECT c.outcome FROM telegram_off_record_checks c JOIN content_operations o ON o.id=c.operation_id
       WHERE o.operation_key LIKE $1`,[`%:${chat}:5:%`])).rows[0].outcome,'not_allowed');
-  }finally{await stores.close();await rm(root,{recursive:true,force:true});}
+  }finally{restore();await stores.close();await rm(root,{recursive:true,force:true});}
 });
 
 test('a message hidden as off the record is removed for good: archive, files, copies in replies, saved records',

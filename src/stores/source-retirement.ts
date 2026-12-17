@@ -9,6 +9,8 @@ import {factRecords} from './fact-sources.js';
 import {OwnerCommands} from './owner-commands.js';
 import {archiveReplyPreviews} from './archive-reply-links.js';
 import {telegramMessageObject} from '../observed-source.js';
+import {members} from '../members.js';
+import {telegramAccount} from '../assistant-policy.js';
 
 /** Verbatim excerpts long enough to identify a reply that repeats a message. */
 export function quotedExcerpts(text:string):string[] {
@@ -405,9 +407,12 @@ export class SourceRetirementRepository {
     hidden.push(...await this.hideLateReplies('telegram_off_record_checks','off_record','telegram-off-record-replies'));
     return hidden;
   }
-  /** Whether this Telegram account may mark this message off the record by a reply: the owner, or whoever sent it. */
+  /**
+   * Whether this Telegram account may mark this message off the record by a reply: the owner or an active member, any
+   * message; anyone else, only their own.
+   */
   private async mayMark(eventId:string,by:string):Promise<boolean> {
-    if(by===this.owner())return true;
+    if(by===this.owner()||members().memberOf(telegramAccount(by))?.state==='active')return true;
     const row=(await this.archive.pool.query(`SELECT convert_from(payload,'UTF8')::jsonb AS payload FROM events WHERE id=$1`,[eventId])).rows[0];
     const message=row?.payload?.message??row?.payload?.edited_message??row?.payload?.channel_post;
     return String(message?.from?.id??'')===by;
