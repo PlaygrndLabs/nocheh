@@ -946,7 +946,7 @@ class TelegramService:
         Telegram no longer lets the bot delete it. With button {text, url}, the message carries that one button, a link
         to this bot's own main Mini App (ADR-0398); an edit without one takes the button away. With pin, an edited
         message is pinned again without sound, for one Nocheh could not pin when it was sent (ADR-0403), once Telegram
-        says the bot may pin there (may_pin, ADR-0406), and the answer says whether it is pinned now. At most once by its id:
+        says the bot may pin there (may_pin, ADR-0407), and the answer says whether it is pinned now. At most once by its id:
         the answer is kept. An edit whose answer
         never came keeps no receipt and is tried again, since repeating it changes nothing; a new message whose answer
         never came is unclear and is never sent twice by the same id."""
@@ -996,7 +996,7 @@ class TelegramService:
                         result={'state':'done','message_id':message}
                         if body.get('pin'):
                             # Asked first whether the bot may pin, which is a read: a pin Telegram would refuse is not
-                            # tried, so waiting for the right adds no failed send (ADR-0406).
+                            # tried, so waiting for the right adds no failed send (ADR-0407).
                             result['pinned']=False
                             if await self.may_pin(chat):
                                 try:await self.bot.pin_chat_message(int(chat),message,disable_notification=True);result['pinned']=True

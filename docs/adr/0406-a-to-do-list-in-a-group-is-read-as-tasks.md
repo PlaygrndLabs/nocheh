@@ -1,4 +1,4 @@
-# ADR-0405: A to-do list in a project's group is read as tasks
+# ADR-0406: A to-do list in a project's group is read as tasks
 
 <status>
 Proposed on 2026-12-17, after the owner said the tracker follows everything a group does about its work, Telegram

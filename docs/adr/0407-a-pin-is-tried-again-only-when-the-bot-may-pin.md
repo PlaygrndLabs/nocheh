@@ -1,4 +1,4 @@
-# ADR-0406: A pin is tried again only when Telegram says the bot may pin
+# ADR-0407: A pin is tried again only when Telegram says the bot may pin
 
 <status>
 Proposed on 2026-12-17, after a group's task list stayed unpinned for hours in a group where the bot was no admin.

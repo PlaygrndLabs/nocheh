@@ -110,7 +110,7 @@ class StatusMessageTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_message_it_could_not_pin_is_pinned_later_when_storage_asks(self):
         # ADR-0403: once the bot has the right, the same message is pinned without sound; until then the answer says no.
-        # ADR-0406: whether it has the right is asked first, so a pin Telegram would refuse is never tried.
+        # ADR-0407: whether it has the right is asked first, so a pin Telegram would refuse is never tried.
         with tempfile.TemporaryDirectory() as folder:
             service = self.service(Path(folder))
             service.bot.answers['editMessageText'] = [BadRequest('Bad Request: message is not modified')] * 5

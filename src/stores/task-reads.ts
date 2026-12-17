@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS task_reads (
 );
 CREATE INDEX IF NOT EXISTS task_reads_pending ON task_reads(created_at,event_id) WHERE state='pending';
 CREATE INDEX IF NOT EXISTS task_reads_project ON task_reads(project_id,updated_at DESC) WHERE state='done';
--- A to-do list of a group that auto update has read (ADR-0404): per item, the task it stands for and a digest of its
+-- A to-do list of a group that auto update has read (ADR-0406): per item, the task it stands for and a digest of its
 -- words, so an edit of the list shows what was added, renamed or taken off. It keeps no words of the list.
 CREATE TABLE IF NOT EXISTS task_checklists (
  group_id text NOT NULL,message_id text NOT NULL CHECK(message_id ~ '^[0-9]{1,20}$'),version bigint NOT NULL DEFAULT 0,
@@ -78,7 +78,7 @@ export type ReadRow={event:string;at:string;project_id:string|null;group_id:stri
 type Aliases={tasks:Record<string,string>;people:Record<string,string>};
 type ListItem={id:string;text:string;done:boolean;by:{id:string;name:string}|null};
 /**
- * A Telegram to-do list as one update shows it (ADR-0404): posted, edited, or carried by the notice that someone
+ * A Telegram to-do list as one update shows it (ADR-0406): posted, edited, or carried by the notice that someone
  * ticked, unticked or added items. `version` is when the update happened, so an older one never overwrites a newer.
  */
 export type ListEvent={what:'posted'|'edited'|'ticks'|'added';message:string;version:number;title:string;items:ListItem[];ticked:string[];unticked:string[];added:string[]};
@@ -280,7 +280,7 @@ export class TaskReadRepository {
 
   /**
    * The question for one message: the project's tasks and people under short names, the messages before it, and the
-   * message. A to-do list goes as its title and items (ADR-0404): each item with the task it stands for, or a short
+   * message. A to-do list goes as its title and items (ADR-0406): each item with the task it stands for, or a short
    * name to add its task by, and what the sender just did to it. `state` is what an earlier read kept of the list.
    */
   private question(source:CapturedSource,space:string,project:string,view:AutoView,context:PreparedLearningContext,state:ListState|null):

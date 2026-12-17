@@ -209,7 +209,7 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     } finally{pausedNow();}
     answer=earlier;
 
-    // ADR-0404: a Telegram to-do list is read as its items. Each item with no task gets one, titled with the item's own
+    // ADR-0406: a Telegram to-do list is read as its items. Each item with no task gets one, titled with the item's own
     // words, in English or Persian, however many the list holds; an item that names a task stands for that task.
     const person=(id:string,name:string)=>({id:Number(id),is_bot:false,first_name:name});
     type Item={id:number;text:string;done?:string};
