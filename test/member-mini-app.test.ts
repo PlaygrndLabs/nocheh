@@ -38,14 +38,21 @@ async function console_(run:()=>Promise<void>):Promise<string> {
   return lines.join('\n');
 }
 
-test('a member launch lasts an hour and the owner\'s a day; a launch from a group is never a member\'s',()=>{
+test('a member launch lasts an hour and the owner\'s a day; a launch from a channel or another person\'s chat is never a member\'s',()=>{
   const key=publicKey,now=Date.now(),old=String(Math.floor(now/1000)-2*3600);
   assert.equal(MEMBER_LAUNCH_MAX_AGE,3600);assert.equal(OWNER_LAUNCH_MAX_AGE,86400);
   assert.equal(verifyLaunchUser(memberLaunch(),{botId,key,maxAgeSeconds:MEMBER_LAUNCH_MAX_AGE}).user_id,member,'any Telegram user');
   assert.throws(()=>verifyLaunchUser(launch({auth_date:old,user:user(member)}),{botId,key,maxAgeSeconds:MEMBER_LAUNCH_MAX_AGE,now}),{status:401});
   assert.equal(verifyLaunch(launch({auth_date:old,user:user(ownerId)}),{botId,ownerId,key,now}).user_id,ownerId,'two hours is fine for the owner');
-  for(const chat of ['group','supergroup','channel','private'])
+  for(const chat of ['channel','private'])
     assert.throws(()=>verifyLaunchUser(memberLaunch({chat_type:chat}),{botId,key,maxAgeSeconds:MEMBER_LAUNCH_MAX_AGE}),{status:401},chat);
+  for(const chat of ['group','supergroup'])
+    assert.equal(verifyLaunchUser(memberLaunch({chat_type:chat}),{botId,key,maxAgeSeconds:MEMBER_LAUNCH_MAX_AGE}).user_id,member,chat);
+  // A group's "Open board" button (ADR-0398): Telegram signs the chat's kind and what the link asked for into the launch,
+  // for a member and for the owner, who is handed on to the owner's page with it.
+  const pressed={chat_type:'supergroup',chat_instance:'-4242424242',start_param:'b'+'A'.repeat(43)};
+  assert.deepEqual(verifyLaunchUser(memberLaunch(pressed),{botId,key,maxAgeSeconds:MEMBER_LAUNCH_MAX_AGE}).chat_type,'supergroup');
+  assert.equal(verifyLaunch(launch({auth_date:String(Math.floor(now/1000)),user:user(ownerId),...pressed}),{botId,ownerId,key,now}).user_id,ownerId);
 });
 
 test('nocheh-app and nocheh-miniapp refuse to start with a fixture launch key outside the installation fixture',()=>{
@@ -117,7 +124,7 @@ test('nocheh-miniapp serves the member page with Trusted Types and forwards only
       await refused('/api/member/me',{method:'POST',headers:{'x-telegram-init-data':init}},404);
       await refused('/api/member/me',{},401,'member_app_launch_invalid');
       await refused('/api/member/me',{headers:{'x-telegram-init-data':launch({auth_date:String(seconds()-MEMBER_LAUNCH_MAX_AGE-120),user:user(member)})}},401,'member_app_launch_invalid');
-      await refused('/api/member/me',{headers:{'x-telegram-init-data':memberLaunch({chat_type:'group'})}},401,'member_app_launch_invalid');
+      await refused('/api/member/me',{headers:{'x-telegram-init-data':memberLaunch({chat_type:'channel'})}},401,'member_app_launch_invalid');
       await refused('/api/member/me',{headers:{'x-telegram-init-data':launch({auth_date:String(seconds()),user:user(member)},generateKeyPairSync('ed25519').privateKey)}},401,'member_app_launch_invalid');
       // The owner has their own page; their launch opens nothing here.
       await refused('/api/member/me',{headers:{'x-telegram-init-data':memberLaunch({},ownerId)}},403,'member_required');
@@ -190,7 +197,7 @@ test('the member listener checks every call in order and answers only with fixed
       for(const path of ['/health','/v1/owner/tasks','/v1/member-app/settings','/v1/member-app/tasks/'+'b'.repeat(64)+'/audience','/v1/member-app/me?x=1'])
         assert.equal((await fetch(base+path,{headers:{'x-telegram-init-data':init}})).status,404,path);
       await refused(await fetch(base+'/v1/member-app/me'),401,'member_app_launch_invalid');
-      await refused(await ask('/me',{headers:{'x-telegram-init-data':memberLaunch({chat_type:'supergroup'})}}),401,'member_app_launch_invalid');
+      await refused(await ask('/me',{headers:{'x-telegram-init-data':memberLaunch({chat_type:'private'})}}),401,'member_app_launch_invalid');
       await refused(await ask('/me',{headers:{'x-telegram-init-data':launch({auth_date:String(seconds()-MEMBER_LAUNCH_MAX_AGE-60),user:user(member)})}}),401,'member_app_launch_invalid');
       await refused(await ask('/me',{headers:{'x-telegram-init-data':memberLaunch({},ownerId)}}),403,'member_required');
       await refused(await ask('/tasks',{method:'POST',body:'x'.repeat(MEMBER_APP_BODY_MAX+1)}),413,'body_too_large');

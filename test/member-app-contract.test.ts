@@ -25,7 +25,7 @@ const now=1_800_000_000_000,at=(secondsAgo:number)=>String(now/1000-secondsAgo);
 const user=(id:string|number,extra:Record<string,unknown>={})=>JSON.stringify({id,first_name:'Mira',...extra});
 const member={botId,key:publicKey,now,maxAgeSeconds:MEMBER_LAUNCH_MAX_AGE};
 
-test('a member\'s launch is any Telegram user\'s, for an hour, from the menu or their own chat only',()=>{
+test('a member\'s launch is any Telegram user\'s, for an hour, from the menu, their own chat or a group',()=>{
   assert.equal(MEMBER_LAUNCH_MAX_AGE,3600);assert.equal(OWNER_LAUNCH_MAX_AGE,86400);
   assert.deepEqual(verifyLaunchUser(launch({auth_date:at(60),query_id:'q1',user:user(701,{language_code:'FA'})}),member),
     {user_id:'701',auth_date:now/1000-60,language_code:'fa'});
@@ -35,7 +35,11 @@ test('a member\'s launch is any Telegram user\'s, for an hour, from the menu or 
   assert.equal(verifyLaunchUser(launch({auth_date:at(3599),user:user(701)}),member).user_id,'701');
   assert.throws(()=>verifyLaunchUser(launch({auth_date:at(3601),user:user(701)}),member),{status:401,code:'telegram_launch_expired'},'over an hour');
   assert.throws(()=>verifyLaunchUser(launch({auth_date:at(-61),user:user(701)}),member),{code:'telegram_launch_expired'},'from the future');
-  for(const chatType of ['group','supergroup','channel','private',''])
+  // A link in a group opens it too (ADR-0398): the user is still the one Telegram signed.
+  for(const chatType of ['group','supergroup'] as const)
+    assert.deepEqual(verifyLaunchUser(launch({auth_date:at(60),chat_type:chatType,chat_instance:'5',start_param:'b'+'a'.repeat(64),user:user(701)}),member),
+      {user_id:'701',auth_date:now/1000-60,chat_type:chatType});
+  for(const chatType of ['channel','private',''])
     assert.throws(()=>verifyLaunchUser(launch({auth_date:at(60),chat_type:chatType,user:user(701)}),member),{status:401,code:'telegram_launch_invalid'},chatType);
   assert.throws(()=>verifyLaunchUser(launch({auth_date:at(60),user:user(701)},generateKeyPairSync('ed25519').privateKey),member),{code:'telegram_launch_invalid'},'not Telegram\'s');
   assert.throws(()=>verifyLaunchUser(launch({auth_date:at(60),user:user(701)},privateKey,'5550002'),member),{code:'telegram_launch_invalid'},'another bot');

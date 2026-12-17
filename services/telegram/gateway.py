@@ -24,7 +24,7 @@ from services.durable import canonical, digest, immutable_file
 from . import settings
 from .capture import Capture, DISPATCH_KEY, OUTBOUND_CHECK, SEND_ANSWERS, SEND_CLASS, held
 from .checks import (EYES, NOT_TRANSMITTED, THUMBS_DOWN, THUMBS_UP, answer_button, approval_links, check_action_policy, check_delivery_policy, check_leave_policy, check_notice_policy,
-                     SCHEDULE_CALLBACK, delivery_failure, leave_check, no_preview, notice_buttons, outbound_check, reaction_check, status_check, topic_check, render_reply_citations, verify_turn_credential)
+                     SCHEDULE_CALLBACK, delivery_failure, leave_check, no_preview, notice_buttons, outbound_check, reaction_check, status_button, status_check, topic_check, render_reply_citations, verify_turn_credential)
 from .quiet import QuietHours
 from .sends import GONE, NO_TOPIC_RIGHTS, STATUS_GONE, route_class
 
@@ -934,7 +934,9 @@ class TelegramService:
         now, outside any topic. With message_id, that message is edited in place. Without one, or when that message is
         gone from Telegram, a new one is sent without sound and then pinned without sound; a bot that may not pin still
         leaves the message, and the answer says it is not pinned. With remove, the message is deleted, or unpinned when
-        Telegram no longer lets the bot delete it. At most once by its id: the answer is kept. An edit whose answer
+        Telegram no longer lets the bot delete it. With button {text, url}, the message carries that one button, a link
+        to this bot's own main Mini App (ADR-0398); an edit without one takes the button away. At most once by its id:
+        the answer is kept. An edit whose answer
         never came keeps no receipt and is tried again, since repeating it changes nothing; a new message whose answer
         never came is unclear and is never sent twice by the same id."""
         chat,text,message,remove=str(body.get('chat_id') or ''),body.get('text'),body.get('message_id'),body.get('remove')
@@ -942,6 +944,8 @@ class TelegramService:
                 or message is not None and (type(message) is not int or not 0<message<2**53) or remove and message is None
                 or not remove and (not isinstance(text,str) or text!=text.strip() or not 0<len(text.encode('utf-16-le'))//2<=4096)):
             raise ValueError('invalid_status_message')
+        if set(body)-{'id','chat_id','text','message_id','remove','button'} or remove and body.get('button') is not None:raise ValueError('invalid_status_message')
+        markup=status_button(body.get('button'),(self.identity or {}).get('username'))
         served=await asyncio.to_thread(self.policy.current,None,5.0,lambda served:served.served(served.resolve(chat)))
         if not served.available:return {'state':'not_started','error_code':'served_list_unavailable'}
         if not served.served(served.resolve(chat)):raise ValueError('status_chat_not_served')
@@ -955,7 +959,7 @@ class TelegramService:
             sent={'message_id':message}
             # An edit, a pin and a removal may be repeated, so each attempt has its own journal entry; the send has one.
             token,kind=DISPATCH_KEY.set('status-edit:'+body['id']+':'+uuid.uuid4().hex),SEND_CLASS.set('notice')
-            check=OUTBOUND_CHECK.set(status_check(chat,None if remove else text,sent))
+            check=OUTBOUND_CHECK.set(status_check(chat,None if remove else text,sent,markup))
             try:
                 if remove:
                     try:await self.bot.delete_message(int(chat),message)
@@ -970,7 +974,7 @@ class TelegramService:
                     if message is not None:
                         try:
                             await edit_retried(lambda:self.bot.edit_message_text(text,chat_id=int(chat),message_id=message,parse_mode=None,
-                                                                                 link_preview_options=no_preview()))
+                                                                                 link_preview_options=no_preview(),reply_markup=markup))
                             edited=True
                         except BadRequest as error:
                             said=str(error).lower()
@@ -981,7 +985,7 @@ class TelegramService:
                         await asyncio.to_thread(immutable_file,self.receipts,name+'.intent',canonical({'status_id':body['id']}))
                         sending=DISPATCH_KEY.set('status:'+body['id'])
                         try:
-                            try:posted=await self.bot.send_message(int(chat),text,parse_mode=None,disable_notification=True,link_preview_options=no_preview())
+                            try:posted=await self.bot.send_message(int(chat),text,parse_mode=None,disable_notification=True,link_preview_options=no_preview(),reply_markup=markup)
                             except (BadRequest,Forbidden):
                                 # Telegram said no before anything was sent: the same id may ask again later.
                                 (self.receipts/(name+'.intent')).unlink(missing_ok=True)

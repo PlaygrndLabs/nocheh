@@ -21,9 +21,14 @@ export const MEMBER_LAUNCH_MAX_AGE=3600;
 /** Launch data longer than this is refused unread. */
 export const LAUNCH_MAX_BYTES=8192;
 
-/** Who opened a Mini App, as the signed launch data says. `chat_type` is absent for the menu button and 'sender' for a
- * direct link in the user's own chat with the bot; any other value is refused before this is returned. */
-export interface LaunchUser {user_id:string;auth_date:number;language_code?:string;chat_type?:'sender'}
+/** Where a members' launch may come from besides the menu button: a link in the user's own chat with the bot, or one in
+ * a group, such as the board button of a group's status message (ADR-0398). */
+export const MEMBER_LAUNCH_CHATS=['sender','group','supergroup'] as const;
+export type LaunchChat=typeof MEMBER_LAUNCH_CHATS[number];
+/** Who opened a Mini App, as the signed launch data says. `chat_type` is absent for the menu button, 'sender' for a
+ * link in the user's own chat with the bot and 'group' or 'supergroup' for a link in a group; any other value is refused
+ * before this is returned. Whoever tapped the link is the user Telegram signed, wherever the link was. */
+export interface LaunchUser {user_id:string;auth_date:number;language_code?:string;chat_type?:LaunchChat}
 export type LaunchUserCheck={botId:string;key:KeyObject;maxAgeSeconds:number;now?:number};
 /** The owner's check: the owner's Telegram user id besides the bot and the key. */
 export type LaunchCheck={botId:string;ownerId:string;key:KeyObject;now?:number;maxAgeSeconds?:number};
@@ -51,16 +56,17 @@ function signedLaunch(raw:string,check:{botId:string;key:KeyObject;maxAgeSeconds
 
 /**
  * Checks launch data for any Telegram user, within `maxAgeSeconds` (MEMBER_LAUNCH_MAX_AGE for the members' app): every
- * check verifyLaunch makes, and a `chat_type` other than absent or 'sender' (a launch from a group or another person's
- * chat) is refused. Throws HttpError 401 telegram_launch_required, telegram_launch_invalid or telegram_launch_expired;
+ * check verifyLaunch makes, and a `chat_type` other than absent or one of MEMBER_LAUNCH_CHATS (a launch from a channel
+ * or another person's chat) is refused. Throws HttpError 401 telegram_launch_required, telegram_launch_invalid or telegram_launch_expired;
  * it never says whether the user is anyone Nocheh knows.
  */
 export function verifyLaunchUser(raw:string,check:LaunchUserCheck):LaunchUser {
   const launch=signedLaunch(raw,check);
   if(!TELEGRAM_ID.test(launch.id))throw new HttpError(401,'telegram_launch_invalid');
   const chatType=launch.params.get('chat_type');
-  if(chatType!==null&&chatType!=='sender')throw new HttpError(401,'telegram_launch_invalid');
-  return {user_id:launch.id,auth_date:launch.issued,...(launch.language?{language_code:launch.language}:{}),...(chatType==='sender'?{chat_type:'sender' as const}:{})};
+  const chat=MEMBER_LAUNCH_CHATS.find(item=>item===chatType);
+  if(chatType!==null&&!chat)throw new HttpError(401,'telegram_launch_invalid');
+  return {user_id:launch.id,auth_date:launch.issued,...(launch.language?{language_code:launch.language}:{}),...(chat?{chat_type:chat}:{})};
 }
 
 /**

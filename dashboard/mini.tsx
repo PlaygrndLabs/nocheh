@@ -31,6 +31,7 @@ import {setParams} from './lib/routes';
 import {decisionLabels, type DecisionKind} from './lib/supervision';
 import {applyLook, lookNames, looks, toLook, type Look} from './lib/look';
 import {cn} from './lib/utils';
+import {readBoardStart} from '../src/board-link';
 import {
   Badge,
   Button,
@@ -76,8 +77,16 @@ function launchData(): string {
     const theme = JSON.parse(params.get('tgWebAppThemeParams') || 'null');
     if (theme?.bg_color) sessionStorage.setItem('nocheh.telegram-theme', theme.bg_color);
   } catch {}
+  // A group's "Open board" button (ADR-0398) asks for one project's board or tasks; Telegram signs what it asks into
+  // the launch, and the members' page hands that launch on when the owner pressed it.
+  const board = fresh ? readBoardStart(new URLSearchParams(fresh).get('start_param')) : null;
   // A problem notice's Open button asks for the Health page.
-  const start = new URLSearchParams(location.search).get('page') === 'problems' ? '#problems' : '#tasks';
+  const start =
+    new URLSearchParams(location.search).get('page') === 'problems'
+      ? '#problems'
+      : board
+        ? `#${board.tab}?list=${board.project}`
+        : '#tasks';
   if (fresh) history.replaceState(null, '', location.pathname + start);
   try {
     return fresh || sessionStorage.getItem('nocheh.telegram-launch') || '';

@@ -220,6 +220,27 @@ Nocheh sends for it. Make the bot an admin of the group with the right to pin me
 the message stays unpinned and the tab says so. Turn the switch off and Nocheh removes the message
 ([ADR-0396](adr/0396-a-group-keeps-one-pinned-status-message.md)).
 
+### Open board button
+
+The status message can carry one button, **Open board**. Anyone in the group taps it and the
+project's board opens on their phone, so a task moves with a tap and nobody has to write. A member
+sees the project's board, or its tasks when the group has no tracked topic. You are passed on to
+your own page. Anyone else sees a closed page.
+
+Telegram opens a page from a group only through the bot's main Mini App, so set that once:
+
+1. Set up the [mini app](#mini-app) first.
+2. In Telegram, open @BotFather and send `/mybots`. Pick your bot, then **Bot Settings ›
+   Configure Mini App › Enable Mini App**.
+3. Send it the **Members' app** address from **Settings › Telegram › Mini app**, such as
+   `https://nocheh.example.com/m/`.
+4. On the Tasks page's **Topics** tab, turn on **"Open board" button under it** for each group
+   that should have it. The button appears within 10 minutes.
+
+The button is off until you turn it on, one group at a time, and a group has it only together
+with its status message. Change its label in **Settings › Instructions**, under **Task tracker
+words in a group** ([ADR-0398](adr/0398-a-status-message-can-open-the-board.md)).
+
 ## Answer privately
 
 A group answer uses only that group. When Nocheh answers your own question in a group whose

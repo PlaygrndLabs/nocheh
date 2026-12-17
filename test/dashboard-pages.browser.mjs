@@ -9,6 +9,7 @@
 import {test, before, after} from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {existsSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {basename, join} from 'node:path';
@@ -1376,9 +1377,39 @@ test('a group’s status message is a switch on a project’s Topics tab, off un
   await page.unroute(listed);
   await page.reload();
   await row.getByText('On. The message is pinned in the group.').waitFor();
-  // Off again: the message is removed, and the fixture is as it was.
+  // ADR-0398: the "Open board" button has its own switch under the message's, and says what it still waits for.
+  const button = row.getByRole('switch', {name: 'Open board button in Aurora planning'});
+  assert.deepEqual([await button.isChecked(), await button.isDisabled()], [false, false]);
+  await row.getByText('Off. On, anyone in the group opens the project’s board', {exact: false}).waitFor();
+  await button.click();
+  await page.getByText('Saved. The button shows in Aurora planning once the bot has a main Mini App.').waitFor();
+  await row.getByText('Not shown yet: the bot has no main Mini App.', {exact: false}).waitFor();
+  assert.equal(await button.isChecked(), true);
+  assert.equal(
+    await row.getByRole('link', {name: 'Settings › Telegram › Mini app'}).getAttribute('href'),
+    '#settings?view=telegram&tab=miniapp',
+  );
+  // Once the bot has a main Mini App, the row says who the button serves.
+  await page.route(listed, async route => {
+    const real = await (await route.fetch()).json();
+    await route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify({...real, app: true})});
+  });
+  await page.reload();
+  await row.getByText('On. Members open the project’s board from it; anyone else sees a closed page.').waitFor();
+  await page.unroute(listed);
+  // Off again: the message is removed, and its button's switch waits for it, keeping the owner's choice.
   await turn.click();
   await page.getByText('Nocheh removes its status message from Aurora planning.').waitFor();
+  await row.getByText('Off: Nocheh sends no status message here.').waitFor();
+  await row.getByText('Turn the status message on first: the button sits under it.').waitFor();
+  assert.deepEqual([await button.isChecked(), await button.isDisabled()], [true, true]);
+  // The fixture is as it was: the message on, the button off, the message off.
+  await turn.click();
+  await row.getByText('On. The message is pinned in the group.').waitFor();
+  await button.click();
+  await page.getByText('The status message in Aurora planning loses its button.').waitFor();
+  assert.equal(await button.isChecked(), false);
+  await turn.click();
   await row.getByText('Off: Nocheh sends no status message here.').waitFor();
   // The switches belong to one project's groups: every list together shows none.
   await page.goto(origin + '/#tasks?view=topics');
@@ -4428,12 +4459,20 @@ test('Settings lists the member private chat texts and the local laws line, each
  * Lena (201) reads and writes, Ravi (202) only reads, Sana (203) has her private chat off, Tom (204) is paused, Noor
  * (205) is in no group, 42 is the owner.
  */
-const memberLaunch = (id, {auth = Math.floor(Date.now() / 1000), language = 'en'} = {}) =>
+const memberLaunch = (id, {auth = Math.floor(Date.now() / 1000), language = 'en', start} = {}) =>
   new URLSearchParams({
     user: JSON.stringify({id, first_name: 'Synthetic', language_code: language}),
     auth_date: String(auth),
+    // A group's "Open board" button (ADR-0398): Telegram adds the chat's kind and what the link asked for.
+    ...(start ? {chat_type: 'supergroup', chat_instance: '-4242424242', start_param: start} : {}),
     hash: '0'.repeat(64),
   }).toString();
+/** What an "Open board" link asks for: the tab's letter and the project's id in 43 characters. */
+const boardStart = (tab, project) => tab + Buffer.from(project, 'hex').toString('base64url');
+const memberProjectId = name =>
+  createHash('sha256')
+    .update('preview-member:project:' + name)
+    .digest('hex');
 const resetMembers = () => fetch(origin + '/__preview/member/reset', {method: 'POST'});
 /** The member page for one launch, recording errors, every member API answer and every storage key it touches. */
 async function openMember(id, options = {}) {
@@ -5098,13 +5137,64 @@ test('the members’ app follows only http(s) links and shows the rest as text',
   await page.close();
 });
 
+test('a group’s “Open board” button opens the members’ app on that project’s board or tasks, once', async () => {
+  await resetMembers();
+  const garden = memberProjectId('garden');
+  // The Board of the project the button names, not the first project the app would open on.
+  const {page, problems} = await openMember(201, {start: boardStart('b', garden)});
+  assert.equal(await memberTab(page, 'Board').getAttribute('aria-current'), 'page');
+  await page.getByRole('region', {name: 'Garden redesign'}).waitFor();
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('nocheh.member-ui')).project), garden);
+  assert.equal(new URL(page.url()).hash, '', 'the address is left bare');
+  // Only that launch asks for the board: the page loaded again opens on Tasks, on the project it remembers.
+  await page.reload();
+  await memberProject(page, 'Garden redesign').waitFor();
+  assert.equal(await memberTab(page, 'Tasks').getAttribute('aria-current'), 'page');
+  // A group with no tracked topic asks for the project's tasks.
+  await openMember(201, {page, start: boardStart('t', memberProjectId('studio'))});
+  await memberProject(page, 'Studio launch').waitFor();
+  assert.equal(await memberTab(page, 'Tasks').getAttribute('aria-current'), 'page');
+  await page.getByRole('region', {name: 'Studio launch'}).getByText('Print the launch posters').waitFor();
+  // A project that is not one of the member's boards, or a value Nocheh never wrote, opens the app as the menu does.
+  for (const start of [boardStart('b', memberProjectId('hidden')), 'b' + 'A'.repeat(42), 'board']) {
+    await openMember(201, {page, start});
+    await memberProject(page, 'Studio launch').waitFor();
+    assert.equal(await memberTab(page, 'Tasks').getAttribute('aria-current'), 'page', start);
+  }
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
+test('the owner who presses a group’s “Open board” button is passed on to their own page, on that project', async () => {
+  await resetMembers();
+  const project = '8'.repeat(64);
+  const {page, problems} = await openPhone(
+    '/mini/m/#tgWebAppData=' + encodeURIComponent(memberLaunch(42, {start: boardStart('b', project)})) + lightTelegram,
+  );
+  // The members' page shows the owner nothing and keeps nothing; the owner's page signs the phone in as it always does.
+  await page.locator('#mini-password').fill('preview-password');
+  await page.getByRole('button', {name: 'Sign in'}).click();
+  const nav = page.getByRole('navigation', {name: 'Main'});
+  assert.equal(await nav.getByRole('link', {name: 'Board'}).getAttribute('aria-current'), 'page');
+  assert.equal(new URL(page.url()).pathname + new URL(page.url()).hash, '/mini/#board?list=' + project);
+  await page.getByRole('button', {name: 'Project: Studio launch. Change project'}).waitFor();
+  assert.deepEqual(
+    await page.evaluate(() => [
+      sessionStorage.getItem('nocheh.member-launch'),
+      localStorage.getItem('nocheh.member-ui'),
+    ]),
+    [null, null],
+  );
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
 test('the members’ app is closed to strangers and paused members, asks for a new launch, and stops for the owner', async () => {
   await resetMembers();
   for (const [who, options, heading] of [
     [204, {}, 'This app is closed for you'],
     [999, {}, 'This app is closed for you'],
     [201, {auth: Math.floor(Date.now() / 1000) - 2 * 3600}, 'Open me again from the menu button'],
-    [42, {}, 'This page is for members'],
   ]) {
     const {page, problems} = await openMember(who, options);
     await page.getByRole('heading', {name: heading}).waitFor();
@@ -5126,6 +5216,18 @@ test('the members’ app is closed to strangers and paused members, asks for a n
   const page = await browser.newPage({viewport: {width: 390, height: 844}});
   await page.goto(origin + '/m/');
   await page.getByRole('heading', {name: 'Open this from Telegram'}).waitFor();
+  // The owner is never shown the members' page: a launch Telegram just gave is handed to the owner's own page, one
+  // folder up (the preview's dashboard, here), and nothing of it is kept (ADR-0398).
+  await page.goto('about:blank');
+  await page.goto(origin + '/m/#tgWebAppData=' + encodeURIComponent(memberLaunch(42)));
+  await page.waitForURL(url => url.pathname === '/' && url.hash.startsWith('#tgWebAppData='));
+  assert.deepEqual(
+    await page.evaluate(() => [
+      sessionStorage.getItem('nocheh.member-launch'),
+      localStorage.getItem('nocheh.member-ui'),
+    ]),
+    [null, null],
+  );
   await page.close();
 });
 

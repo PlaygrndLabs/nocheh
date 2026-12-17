@@ -10,7 +10,8 @@ import {installChatsForTest} from '../src/chats.js';
 import {installMembersForTest} from '../src/members.js';
 import {honchoEngine} from '../src/memory/honcho.js';
 import {connectStores,initializeStoreDatabases} from '../src/stores/connections.js';
-import {STATUS_TASKS,statusText} from '../src/stores/task-status.js';
+import {boardLink,boardStart,readBoardStart} from '../src/board-link.js';
+import {STATUS_TASKS,TaskStatusRepository,statusText} from '../src/stores/task-status.js';
 import {fixtureServices} from './fixture-agent.js';
 import {ALI,GP1,GP1_TOPIC,GP2,GP4,GP_GROUP_IDS,NG_GROUP_IDS,OWNER,P1,P2,fixtureChats,fixtureDirectory,memberAppMembers,seedAssignee,seedChats,seedGroups,
   seedMembers} from './fixture-groups.js';
@@ -39,6 +40,21 @@ test('a status message lists open tasks by stage with who they wait on, what blo
   assert.ok(long.includes('• '+'T'.repeat(79)+'… ⏳ '+'N'.repeat(39)+'…'),'long titles and names are cut');
 });
 
+test('the "Open board" link names a tab and a project in one short value that reads back, and nothing else reads as one',()=>{
+  const project='0123456789abcdef'.repeat(4),packed=Buffer.from(project,'hex').toString('base64url');
+  assert.equal(boardStart({tab:'board',project}),'b'+packed);
+  assert.equal(boardStart({tab:'tasks',project}),'t'+packed);
+  assert.equal(packed.length,43,'well inside what a Telegram link carries');
+  assert.equal(boardLink('synthetic_fixture_bot',{tab:'board',project}),'https://t.me/synthetic_fixture_bot?startapp=b'+packed);
+  assert.deepEqual(readBoardStart('b'+packed),{tab:'board',project});
+  assert.deepEqual(readBoardStart('t'+packed),{tab:'tasks',project});
+  for(const project of ['0'.repeat(64),'f'.repeat(64)])assert.deepEqual(readBoardStart(boardStart({tab:'tasks',project})),{tab:'tasks',project});
+  // The last character of 43 holds two spare bits: only the spelling Nocheh writes is read.
+  for(const bad of [undefined,null,7,'','b','x'+packed,'b'+packed+'A','b'+packed.slice(1),'b'+packed.slice(0,42)+'*','b'+packed.slice(0,42)+'B',' b'+packed,project])
+    assert.equal(readBoardStart(bad),null,String(bad));
+  assert.throws(()=>boardStart({tab:'board',project:'personal'}),/invalid_board_project/);
+});
+
 // ADR-0396: one pinned message per group, only where the owner turned it on, edited in place as the tasks change.
 test('a group\'s status message is sent once it is turned on, edited when its tasks change, and removed when it is turned off',
  {skip:process.env.NOCHEH_STORES_FIXTURE!=='1',timeout:300000},async()=>{
@@ -49,14 +65,18 @@ test('a group\'s status message is sent once it is turned on, edited when its ta
   const policy={enabled:true,owner_id:OWNER,owner_chat:OWNER,group_ids:served};
   const restoreChats=installChatsForTest(fixtureDirectory(served)),restoreMembers=installMembersForTest(memberAppMembers());
   const calls:Record<string,any>[]=[];let answer:Record<string,unknown>|Error={state:'done',message_id:501,pinned:true};
-  const s=fixtureServices(stores,{dataDir:root,detectorVersion:'fixture',serviceToken:digest('task-status-token'),policy:()=>policy,
-    runtime:async(operation,input)=>{
+  // What the Telegram service says of its bot; null while it cannot be reached.
+  let identity:Record<string,unknown>|null=null;
+  const runtime=async(operation:string,input:unknown)=>{
+      if(operation==='telegram.identity') {if(!identity)throw Error('telegram unavailable');return identity;}
       assert.equal(operation,'telegram.pinned_status');
       calls.push(JSON.parse(JSON.stringify(input)));
       if(answer instanceof Error)throw answer;
       return answer;
-    },memoryEngine:honchoEngine(async()=>{throw Error('no memory provider');})});
-  const row=async(group:string)=>(await db.query('SELECT wanted,message_id::int AS message_id,pinned,problem,seq,failed FROM task_status_messages WHERE group_id=$1',[group])).rows[0];
+    };
+  const s=fixtureServices(stores,{dataDir:root,detectorVersion:'fixture',serviceToken:digest('task-status-token'),policy:()=>policy,
+    runtime:runtime as never,telegram:runtime as never,memoryEngine:honchoEngine(async()=>{throw Error('no memory provider');})});
+  const row=async(group:string)=>(await db.query('SELECT wanted,message_id::int AS message_id,pinned,problem,seq,failed,button FROM task_status_messages WHERE group_id=$1',[group])).rows[0];
   const add=(name:string,body:Record<string,unknown>)=>s.tasks.create(owner,{operation_id:key+':'+name,...body});
   const state=async(group:string)=>(await s.taskStatus.list(owner,{scope:P1})).groups.find(item=>item.id===group)?.state;
   const due=(group:string)=>db.query(`UPDATE task_status_messages SET asked_at=now()-interval '7 hours' WHERE group_id=$1`,[group]);
@@ -65,19 +85,19 @@ test('a group\'s status message is sent once it is turned on, edited when its ta
     await db.query('DELETE FROM task_status_messages');await db.query('DELETE FROM owner_tasks');await db.query("UPDATE owner_task_settings SET settings='{}'::jsonb");
     const ali=await seedAssignee(db,'Ali the reviewer',ALI,'Ali T',[GP1]);
     const api=await add('api',{title:'Payment API',scope:P1,group:GP1,priority:4});
-    await add('login',{title:'Login page',scope:P1,group:GP1_TOPIC,tracks_topic:true,assignees:[ali]});
+    const login=await add('login',{title:'Login page',scope:P1,group:GP1_TOPIC,tracks_topic:true,assignees:[ali]});
     await add('elsewhere',{title:'Another group\'s task',scope:P1,group:GP2});
     await add('errand',{title:'Personal errand'});
 
     // Nothing is sent until the owner turns it on for a group: the list names the project's groups, all off.
     assert.equal(await s.taskStatus.show(),0);
     const listed=(await s.taskStatus.list(owner,{scope:P1})).groups;
-    assert.ok(listed.some(item=>item.id===GP1&&item.name==='GP1'&&!item.on&&item.state==='off'));
+    assert.ok(listed.some(item=>item.id===GP1&&item.name==='GP1'&&!item.on&&item.state==='off'&&!item.button));
     assert.ok(!listed.some(item=>item.id===GP4||item.id===GP1_TOPIC),'only the project\'s own groups, never a topic');
     assert.deepEqual((await s.taskStatus.list(owner,{scope:P2})).groups,[]);
     await assert.rejects(s.taskStatus.list({admin:false,scope:GP1} as any,{scope:P1}),{status:403});
     await assert.rejects(s.taskStatus.list(owner,{scope:'personal'}),{code:'invalid_task_scope'});
-    for(const bad of [{group:GP1},{group:GP1,on:'yes'},{group:GP1,on:true,text:'mine'},{on:true}])await assert.rejects(s.taskStatus.set(owner,bad),{code:'invalid_status_message'});
+    for(const bad of [{group:GP1},{group:GP1,on:'yes'},{group:GP1,on:true,text:'mine'},{on:true},{group:GP1,on:true,button:'yes'}])await assert.rejects(s.taskStatus.set(owner,bad),{code:'invalid_status_message'});
     // A group of no project and a topic take none.
     for(const group of [GP4,GP1_TOPIC,'-1009999999999'])await assert.rejects(s.taskStatus.set(owner,{group,on:true}),{code:'status_group_not_found'});
     assert.equal(calls.length,0);
@@ -146,6 +166,74 @@ test('a group\'s status message is sent once it is turned on, edited when its ta
     assert.deepEqual({...calls.at(-1),id:null},{id:null,chat_id:GP1,message_id:777,remove:true});
     assert.equal(await row(GP1),undefined);
     assert.equal(await s.taskStatus.show(),0);
+
+    // ADR-0398: the "Open board" button, one switch per group. While Telegram has not said which bot this is, the
+    // group waits: nothing is sent on a guess.
+    const turned=await s.taskStatus.set(owner,{group:GP1,on:true,button:true});
+    assert.deepEqual([turned.app,turned.groups.find(item=>item.id===GP1)?.button,turned.groups.find(item=>item.id===GP2)?.button],[null,true,false]);
+    const sentBefore=calls.length;
+    assert.equal(await s.taskStatus.show(),0);
+    // A bot without a main Mini App: the message goes out without the button, and the list says the app is missing.
+    identity={state:'connected',bot_id:'123456',username:'synthetic_fixture_bot',first_name:'Synthetic',main_app:false};
+    answer={state:'done',message_id:810,pinned:true};
+    assert.equal(await s.taskStatus.show(),1);
+    const open='📋 P1\n\nTo do\n• Login page ⏳ Ali the reviewer\n• Write the docs\n• Ship it';
+    assert.deepEqual([calls.length,{...calls.at(-1),id:null}],[sentBefore+1,{id:null,chat_id:GP1,text:open}]);
+    assert.equal((await s.taskStatus.list(owner,{scope:P1})).app,false);
+    // The owner sets the app in BotFather: the same message is edited and now carries the button, which opens the
+    // Board, since the group has a tracked topic.
+    identity={...identity,main_app:true};
+    const packed=Buffer.from(P1,'hex').toString('base64url'),link='https://t.me/synthetic_fixture_bot?startapp=';
+    const ready=new TaskStatusRepository(db,s.tasks,runtime as never);
+    answer={state:'done',message_id:810};
+    assert.equal(await ready.show(),1);
+    assert.deepEqual({...calls.at(-1),id:null},{id:null,chat_id:GP1,message_id:810,text:open,button:{text:'📋 Open board',url:link+'b'+packed}});
+    assert.equal((await ready.list(owner,{scope:P1})).app,true);
+    assert.equal(await ready.show(),0);
+    // The owner's own label, cut to what a button shows.
+    await db.query(`UPDATE owner_prompts SET texts=texts||jsonb_build_object('tasks.group_texts',$1::text)`,['board: '+'تابلو '.repeat(10)]);
+    assert.equal(await ready.show(),1);
+    assert.deepEqual([[...calls.at(-1)!.button.text].length<=40,calls.at(-1)!.button.text.startsWith('تابلو تابلو'),calls.at(-1)!.button.text===calls.at(-1)!.button.text.trim()],[true,true,true]);
+    await db.query(`UPDATE owner_prompts SET texts=texts-'tasks.group_texts'`);
+    assert.equal(await ready.show(),1);
+    assert.equal(calls.at(-1)!.button.text,'📋 Open board');
+    // No tracked topic is open in the group any more: the button opens the project's tasks.
+    await s.tasks.update(owner,login.id,{operation_id:key+':login-done',expected_revision:login.revision,state:'done'});
+    assert.equal(await ready.show(),1);
+    assert.deepEqual([calls.at(-1)!.text,calls.at(-1)!.button.url],['📋 P1\n\nTo do\n• Write the docs\n• Ship it',link+'t'+packed]);
+    // The button's switch off: the message stays and loses it. On again brings it back.
+    assert.equal((await ready.set(owner,{group:GP1,on:true,button:false})).groups.find(item=>item.id===GP1)?.button,false);
+    assert.equal(await ready.show(),1);
+    assert.deepEqual([calls.at(-1)!.button,calls.at(-1)!.message_id],[undefined,810]);
+    const unchanged=(await row(GP1)).seq;
+    await ready.set(owner,{group:GP1,on:true,button:false});
+    await ready.set(owner,{group:GP1,on:true});
+    assert.equal((await row(GP1)).seq,unchanged,'the same choice again changes nothing');
+    await ready.set(owner,{group:GP1,on:true,button:true});
+    assert.equal(await ready.show(),1);
+    assert.equal(calls.at(-1)!.button.url,link+'t'+packed);
+    // The message off: it is removed, and the group keeps its choice of button for the next time it is turned on.
+    await ready.set(owner,{group:GP1,on:false});
+    answer={state:'done'};
+    assert.equal(await ready.show(),1);
+    assert.deepEqual({...calls.at(-1),id:null},{id:null,chat_id:GP1,message_id:810,remove:true});
+    assert.deepEqual([(await row(GP1)).message_id,(await row(GP1)).button,await state(GP1)],[null,true,'off']);
+    assert.equal(await ready.show(),0);
+    await ready.set(owner,{group:GP1,on:true});
+    answer={state:'done',message_id:820,pinned:true};
+    assert.equal(await ready.show(),1);
+    assert.deepEqual([calls.at(-1)!.message_id,calls.at(-1)!.button.url],[undefined,link+'t'+packed]);
+    // The bot loses its main Mini App: the button goes from the message.
+    identity={...identity,main_app:false};
+    const gone=new TaskStatusRepository(db,s.tasks,runtime as never);
+    answer={state:'done',message_id:820};
+    assert.equal(await gone.show(),1);
+    assert.deepEqual([calls.at(-1)!.message_id,calls.at(-1)!.button],[820,undefined]);
+    // Off for good, button and all: the row goes.
+    await gone.set(owner,{group:GP1,on:false,button:false});
+    answer={state:'done'};
+    assert.equal(await gone.show(),1);
+    assert.equal(await row(GP1),undefined);
 
     // A group that leaves its project loses its message too.
     await s.taskStatus.set(owner,{group:GP2,on:true});

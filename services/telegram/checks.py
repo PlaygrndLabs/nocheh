@@ -86,20 +86,39 @@ def topic_check(chat_id, thread_id, name):
     return check
 
 
-def status_check(chat_id, text, sent):
+def status_button(button, username):
+    """The one button a group's status message may carry (ADR-0398): a link that opens this bot's own main Mini App,
+    `https://t.me/<this bot>?startapp=<what to open>`, under a short label. Any other link is refused: the message
+    stays pinned in a group, so it never leads anywhere but Nocheh's own page."""
+    if button is None: return None
+    from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+    if not isinstance(button, dict) or set(button) != {'text', 'url'}: raise ValueError('invalid_status_message')
+    label, url = button['text'], button['url']
+    if (not isinstance(label, str) or label != label.strip() or not 0 < len(label) <= 40 or not isinstance(url, str)
+            or not isinstance(username, str) or not re.fullmatch(r'[A-Za-z0-9_]{3,64}', username)
+            or not re.fullmatch(r'https://t\.me/' + re.escape(username) + r'\?startapp=[A-Za-z0-9_-]{1,64}', url)):
+        raise ValueError('invalid_status_message')
+    return InlineKeyboardMarkup([[InlineKeyboardButton(label, url=url)]])
+
+
+def status_check(chat_id, text, sent, markup=None):
     """Bind a group's status message (ADR-0396) to the one chat and the one text Nocheh was asked to show: a new message
-    with that text, outside any topic and with no buttons; an edit of the message storage named, or of the one just
-    sent, to that text; and pinning, unpinning or deleting that same message. `sent` holds the message's id, which the
-    send fills in. No other request passes."""
+    with that text, outside any topic; an edit of the message storage named, or of the one just sent, to that text;
+    and pinning, unpinning or deleting that same message. The message and its edit carry `markup`, the one button
+    storage asked for (ADR-0398), or no button at all. `sent` holds the message's id, which the send fills in. No other
+    request passes."""
+    expected = None if markup is None else markup.to_dict()
+
     def check(method, parameters):
-        here = str(parameters.get('chat_id')) == str(chat_id) and parameters.get('reply_markup') is None
+        here, keyboard = str(parameters.get('chat_id')) == str(chat_id), parameters.get('reply_markup')
+        shown = keyboard == expected or expected is not None and hasattr(keyboard, 'to_dict') and keyboard.to_dict() == expected
         same = sent.get('message_id') is not None and str(parameters.get('message_id')) == str(sent['message_id'])
         if not here or not (
-                method == 'sendMessage' and text is not None and parameters.get('text') == text
+                method == 'sendMessage' and text is not None and parameters.get('text') == text and shown
                 and parameters.get('message_thread_id') is None and parameters.get('direct_messages_topic_id') is None
                 and parameters.get('reply_parameters') is None
-                or method == 'editMessageText' and same and text is not None and parameters.get('text') == text
-                or method in ('pinChatMessage', 'unpinChatMessage', 'deleteMessage') and same):
+                or method == 'editMessageText' and same and text is not None and parameters.get('text') == text and shown
+                or method in ('pinChatMessage', 'unpinChatMessage', 'deleteMessage') and same and keyboard is None):
             raise Held('telegram_delivery_audience_changed')
     return check
 

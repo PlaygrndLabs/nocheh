@@ -121,7 +121,8 @@ class ServiceTests(unittest.TestCase):
         wait(lambda: any((self.root / 'spool/pending').glob('*.json')) and self.mock.state['offset'] == 6)
         events = [json.loads(path.read_bytes()) for path in (self.root / 'spool/pending').glob('*.json')]
         self.assertIn(f'telegram:{BOT_ID}:update:5', [event['key'] for event in events])
-        self.assertEqual(self.service.identify(), {'state': 'connected', 'bot_id': BOT_ID, 'username': 'synthetic_fixture_bot', 'first_name': 'Synthetic'})
+        self.assertEqual(self.service.identify(), {'state': 'connected', 'bot_id': BOT_ID, 'username': 'synthetic_fixture_bot', 'first_name': 'Synthetic',
+                                                   'main_app': False})
         self.assertEqual(self.service.health()['state'], 'connected')
         # What getMe says the bot may do shows in health.
         health = self.service.health()

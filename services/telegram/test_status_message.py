@@ -1,5 +1,6 @@
 """A group's one status message (ADR-0396): sent without sound and pinned in a served group, edited in place by its
-message id, sent again when Telegram no longer has it, removed when storage asks, and never sent twice by one id."""
+message id, sent again when Telegram no longer has it, removed when storage asks, and never sent twice by one id. It
+may carry one button, a link to this bot's own main Mini App (ADR-0398)."""
 import asyncio
 import json
 import tempfile
@@ -11,7 +12,7 @@ from unittest.mock import patch
 from telegram.error import BadRequest, Forbidden, NetworkError
 
 from .capture import OUTBOUND_CHECK, DISPATCH_KEY, SEND_CLASS, Held
-from .checks import status_check
+from .checks import status_button, status_check
 from .gateway import TelegramService
 from .sends import class_of, kind_of
 from .settings import Policy
@@ -19,6 +20,14 @@ from .settings import Policy
 OWNER, GROUP, STRANGER = '111', '-1001234567890', '-1009876543210'
 ID = 'a' * 64
 TEXT = '📋 Studio launch\n\nReview\n• Login page ⏳ Ali'
+BOT_NAME = 'synthetic_fixture_bot'
+BUTTON = {'text': '📋 Open board', 'url': 'https://t.me/' + BOT_NAME + '?startapp=b' + 'A' * 43}
+KEYBOARD = {'inline_keyboard': [[BUTTON]]}
+
+
+def keyboard(markup):
+    """A request's buttons as Telegram gets them: absent without any."""
+    return {} if markup is None else {'reply_markup': markup.to_dict()}
 
 
 class Bot:
@@ -37,13 +46,13 @@ class Bot:
         if isinstance(answer, Exception): raise answer
         return answer
 
-    async def send_message(self, chat_id, text, parse_mode=None, disable_notification=None, link_preview_options=None):
-        self.answer('sendMessage', {'chat_id': chat_id, 'text': text, 'disable_notification': disable_notification})
+    async def send_message(self, chat_id, text, parse_mode=None, disable_notification=None, link_preview_options=None, reply_markup=None):
+        self.answer('sendMessage', {'chat_id': chat_id, 'text': text, 'disable_notification': disable_notification, **keyboard(reply_markup)})
         self.next_id += 1
         return SimpleNamespace(message_id=self.next_id)
 
-    async def edit_message_text(self, text, chat_id=None, message_id=None, parse_mode=None, link_preview_options=None):
-        return self.answer('editMessageText', {'chat_id': chat_id, 'message_id': message_id, 'text': text})
+    async def edit_message_text(self, text, chat_id=None, message_id=None, parse_mode=None, link_preview_options=None, reply_markup=None):
+        return self.answer('editMessageText', {'chat_id': chat_id, 'message_id': message_id, 'text': text, **keyboard(reply_markup)})
 
     async def pin_chat_message(self, chat_id, message_id, disable_notification=None):
         return self.answer('pinChatMessage', {'chat_id': chat_id, 'message_id': message_id, 'disable_notification': disable_notification})
@@ -59,6 +68,7 @@ class StatusMessageTests(unittest.IsolatedAsyncioTestCase):
     def service(self, root):
         value = TelegramService(Policy.of(True, OWNER, [GROUP]), '123456:synthetic', root / 'spool', root / 'state')
         value.status, value.action_lock, value.bot = 'connected', asyncio.Lock(), Bot()
+        value.identity = {'bot_id': '123456', 'username': BOT_NAME, 'first_name': 'Synthetic', 'main_app': True}
         return value
 
     def methods(self, service):
@@ -110,6 +120,45 @@ class StatusMessageTests(unittest.IsolatedAsyncioTestCase):
             with patch('services.telegram.gateway.EDIT_RETRY_WAIT', 0):
                 self.assertEqual(await service.show_status(body), {'state': 'not_started', 'error_code': 'telegram_status_unconfirmed'})
             self.assertEqual(await service.show_status(body), {'state': 'done', 'message_id': 501})
+
+    async def test_the_message_carries_the_one_button_storage_asks_for_and_loses_it_when_storage_stops(self):
+        with tempfile.TemporaryDirectory() as folder:
+            service = self.service(Path(folder))
+            self.assertEqual(await service.show_status({'id': ID, 'chat_id': GROUP, 'text': TEXT, 'button': BUTTON}),
+                             {'state': 'done', 'message_id': 501, 'pinned': True})
+            self.assertEqual(service.bot.calls[0], ('sendMessage', {'chat_id': int(GROUP), 'text': TEXT, 'disable_notification': True, 'reply_markup': KEYBOARD}))
+            self.assertEqual(service.bot.calls[1], ('pinChatMessage', {'chat_id': int(GROUP), 'message_id': 501, 'disable_notification': True}))
+            # An edit keeps the button; an edit without one takes it away, as Telegram does for an edit with no keyboard.
+            await service.show_status({'id': 'b' * 64, 'chat_id': GROUP, 'text': TEXT, 'message_id': 501, 'button': BUTTON})
+            await service.show_status({'id': 'c' * 64, 'chat_id': GROUP, 'text': TEXT, 'message_id': 501})
+            self.assertEqual(service.bot.calls[2:], [
+                ('editMessageText', {'chat_id': int(GROUP), 'message_id': 501, 'text': TEXT, 'reply_markup': KEYBOARD}),
+                ('editMessageText', {'chat_id': int(GROUP), 'message_id': 501, 'text': TEXT})])
+
+    async def test_only_a_link_to_this_bots_own_app_is_a_button(self):
+        with tempfile.TemporaryDirectory() as folder:
+            service = self.service(Path(folder))
+            link = BUTTON['url']
+            for bad in ('yes', {'text': 'Open'}, {**BUTTON, 'callback': 'x'}, {'text': '', 'url': link}, {'text': ' Open ', 'url': link},
+                        {'text': 'x' * 41, 'url': link}, {'text': 7, 'url': link}, {'text': 'Open', 'url': 7},
+                        {'text': 'Open', 'url': 'https://example.test/?startapp=b1'}, {'text': 'Open', 'url': 'https://t.me/another_bot?startapp=b1'},
+                        {'text': 'Open', 'url': 'http://t.me/' + BOT_NAME + '?startapp=b1'}, {'text': 'Open', 'url': 'https://t.me/' + BOT_NAME},
+                        {'text': 'Open', 'url': 'https://t.me/' + BOT_NAME + '?startapp='}, {'text': 'Open', 'url': link + '&x=1'},
+                        {'text': 'Open', 'url': link + '\n'}, {'text': 'Open', 'url': 'https://t.me/' + BOT_NAME + '/app?startapp=b1'},
+                        {'text': 'Open', 'url': 'https://t.me/' + BOT_NAME + '?startapp=' + 'b' * 65}):
+                with self.subTest(bad), self.assertRaisesRegex(ValueError, 'invalid_status_message'):
+                    await service.show_status({'id': ID, 'chat_id': GROUP, 'text': TEXT, 'button': bad})
+            for bad in ({'id': ID, 'chat_id': GROUP, 'message_id': 77, 'remove': True, 'button': BUTTON}, {'id': ID, 'chat_id': GROUP, 'text': TEXT, 'extra': 1}):
+                with self.subTest(bad), self.assertRaisesRegex(ValueError, 'invalid_status_message'):
+                    await service.show_status(bad)
+            # A bot whose name is not known yet has no link of its own.
+            for identity in (None, {'bot_id': '1'}, {'bot_id': '1', 'username': 'x/../y'}):
+                service.identity = identity
+                with self.subTest(identity=identity), self.assertRaisesRegex(ValueError, 'invalid_status_message'):
+                    await service.show_status({'id': ID, 'chat_id': GROUP, 'text': TEXT, 'button': BUTTON})
+            self.assertEqual(service.bot.calls, [])
+            self.assertEqual(status_button(BUTTON, BOT_NAME).to_dict(), KEYBOARD)
+            self.assertIsNone(status_button(None, None))
 
     async def test_a_new_message_whose_answer_never_came_is_unclear_and_never_sent_twice(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -186,6 +235,20 @@ class StatusMessageTests(unittest.IsolatedAsyncioTestCase):
                                    ('deleteMessage', {'chat_id': int(STRANGER), 'message_id': 77})):
             with self.subTest(method=method, parameters=parameters), self.assertRaises(Held):
                 check(method, parameters)
+        # With a button, the message and its edits carry exactly that button; pinning and deleting carry none.
+        with_button = status_check(GROUP, TEXT, {'message_id': 77}, status_button(BUTTON, BOT_NAME))
+        with_button('sendMessage', {'chat_id': int(GROUP), 'text': TEXT, 'reply_markup': KEYBOARD})
+        with_button('editMessageText', {'chat_id': int(GROUP), 'message_id': 77, 'text': TEXT, 'reply_markup': KEYBOARD})
+        with_button('pinChatMessage', {'chat_id': int(GROUP), 'message_id': 77})
+        other = {'inline_keyboard': [[{'text': 'Open', 'url': 'https://example.test/'}]]}
+        for method, parameters in (('sendMessage', {'chat_id': int(GROUP), 'text': TEXT}), ('sendMessage', {'chat_id': int(GROUP), 'text': TEXT, 'reply_markup': other}),
+                                   ('editMessageText', {'chat_id': int(GROUP), 'message_id': 77, 'text': TEXT}),
+                                   ('editMessageText', {'chat_id': int(GROUP), 'message_id': 77, 'text': TEXT, 'reply_markup': other}),
+                                   ('pinChatMessage', {'chat_id': int(GROUP), 'message_id': 77, 'reply_markup': KEYBOARD})):
+            with self.subTest(method=method, parameters=parameters), self.assertRaises(Held):
+                with_button(method, parameters)
+        with self.assertRaises(Held):
+            check('editMessageText', {'chat_id': int(GROUP), 'message_id': 77, 'text': TEXT, 'reply_markup': KEYBOARD})
         # A removal admits no text at all.
         gone = status_check(GROUP, None, {'message_id': 77})
         gone('deleteMessage', {'chat_id': int(GROUP), 'message_id': 77})

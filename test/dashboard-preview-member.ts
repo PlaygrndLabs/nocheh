@@ -212,7 +212,9 @@ function writer(who:Who) {if(who.member.tasks!=='write')throw new HttpError(403,
 /** Answers `/m/`, the member page's script, the members' API and the preview's own test hooks; false for anything else. */
 export async function memberAppPreview(req:IncomingMessage,res:ServerResponse,url:URL):Promise<boolean> {
  const path=url.pathname,method=req.method??'GET';
- if(method==='GET'&&(path==='/m/'||path==='/m/index.html')){
+ // nocheh-miniapp serves the members' page one folder under the owner's; the preview's owner page is at /mini/, so
+ // /mini/m/ is the members' page as the owner's page sees it (ADR-0398).
+ if(method==='GET'&&(path==='/m/'||path==='/m/index.html'||path==='/mini/m/')){
   res.writeHead(200,{'content-type':'text/html; charset=utf-8','cache-control':'no-cache','content-security-policy':MEMBER_PAGE_CSP});
   res.end(await readFile('dashboard/dist/member.html'));return true;}
  if(method==='GET'&&path==='/assets/member.js'){

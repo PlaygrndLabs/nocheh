@@ -30,7 +30,7 @@ import {memberAddRequest,memberChangeRequest,memberRemoveRequest,memberSettingsR
 import type {KeyList,KeyStopCounts,KeyStopResult} from '../src/key-wire.js';
 import {keyStopRequest} from '../src/stores/keys.js';
 import type {ChatState} from '../src/chat-wire.js';
-import {labeledPlaceholders,memberPrivateDailyLimitReply,memberReadFrame,memberReadTexts,membersLocalLaws,notAllowedPrivateReply,promptProblem,promptSchema,reminderTexts,scheduleNoticeTexts,sourceTexts} from '../src/prompts.js';
+import {labeledPlaceholders,memberPrivateDailyLimitReply,memberReadFrame,memberReadTexts,membersLocalLaws,notAllowedPrivateReply,promptProblem,promptSchema,reminderTexts,scheduleNoticeTexts,sourceTexts,taskGroupTexts} from '../src/prompts.js';
 import {matchesArchiveFilters} from '../src/archive-filters.js';
 import {archiveScopes,otherPrivate,parentSpace} from '../src/spaces.js';
 import {chatSchema} from '../src/stores/chat-schema.js';
@@ -280,7 +280,11 @@ await pool.query(`UPDATE owner_tasks SET origin='app',created_by='{"kind":"membe
 // owner's answers run on the real store; nothing here reads a message or calls a model.
 const taskReads=new TaskReadRepository({control:pool,tasks} as unknown as ConstructorParameters<typeof TaskReadRepository>[0]);
 // A group's status message (ADR-0396): the real switches; no Telegram here, so a message turned on counts as pinned at once.
-const taskStatus=new TaskStatusRepository(pool,tasks);
+// The preview's bot has no main Mini App yet, so an "Open board" button waits for the owner's BotFather step (ADR-0398).
+const taskStatus=new TaskStatusRepository(pool,tasks,async operation=>{
+  if(operation==='telegram.identity')return {state:'connected',bot_id:'123456',username:'synthetic_fixture_bot',first_name:'Synthetic',main_app:false};
+  throw new Error('no Telegram in the preview');
+});
 await pool.query(`INSERT INTO task_reads(event_id,state,project_id,group_id,applied,unsure,updated_at) VALUES ($1,'done',$3,'-10042',$4,'[]',now()-interval '2 hours'),($2,'done',$3,'-10042','[]',$5,now()-interval '20 minutes')`,
   ['e1'.repeat(32),'e2'.repeat(32),studio,
     JSON.stringify([{task:seedTrays.id,title:'Label the seed trays',created:false,fields:{stage:'doing'},shown:{stage:'In progress'},why:'Mira says she started labelling the trays.'}]),
@@ -367,7 +371,7 @@ const prompts={revision:'prompts-1',limit:20000,placeholders:{'learning.interpre
     'telegram.private_answer_texts':'button: 🔒 Answer privately\nonly_asker: Only the person who asked can use this button.',
     'memory.evidence':'Memory evidence is supplied as source-labelled data.','memory.notes_review':'Maintain useful private memory.',
     'guard.secret_check':'Find secret values. Return only JSON.','sharing.group_filter':'You prepare knowledge for a shared group.','images.read':'Write out the text in this image, then describe it.','tasks.auto_update':'Say what the new message changes in the task list. Return only JSON.',
-    'learning.interpret':'Interpret permitted conversation evidence. Cite {trigger_id} from {citable_ids}.','tasks.reminder_texts':reminderTexts,'memory.source_texts':sourceTexts,
+    'learning.interpret':'Interpret permitted conversation evidence. Cite {trigger_id} from {citable_ids}.','tasks.reminder_texts':reminderTexts,'tasks.group_texts':taskGroupTexts,'memory.source_texts':sourceTexts,
     'telegram.member_daily_limit':'Sorry, that is all for today. Ask again tomorrow.','telegram.group_tools_texts':'allowed_follow_up: Allowed by this group; it runs now and its answer follows.\nallowed: Allowed by this group; it runs now.',
     // Step 4: a member's private chat, its daily-limit and not-allowed replies, and the owner-only local laws line.
     'reply.member':'This is the private chat of a member the owner added. It only reads. If asked who can see this chat, say the owner can read it.',
@@ -1226,7 +1230,8 @@ const server=createServer((req,res)=>{void(async()=>{
   if(route==='/tasks/archive-finished')return json(res,200,await tasks.archiveFinished(taskOwner,body));
   if(route==='/tasks/status-messages') {
     await taskStatus.set(taskOwner,body);
-    await pool.query('UPDATE task_status_messages SET message_id=501,pinned=true WHERE wanted');await pool.query('DELETE FROM task_status_messages WHERE NOT wanted');
+    await pool.query('UPDATE task_status_messages SET message_id=501,pinned=true WHERE wanted');await pool.query('DELETE FROM task_status_messages WHERE NOT wanted AND NOT button');
+    await pool.query('UPDATE task_status_messages SET message_id=NULL,pinned=false WHERE NOT wanted');
     const project=(await pool.query('SELECT project_id FROM project_assignments WHERE space_id=$1',[body.group])).rows[0]?.project_id;
     return json(res,200,await taskStatus.list(taskOwner,{scope:project}));
   }

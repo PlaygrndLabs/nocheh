@@ -76,6 +76,10 @@ class Poller:
 
     def abilities(self, me):
         self.service.abilities = {key: value for key in ABILITIES if isinstance(value := getattr(me, key, None), bool)}
+        # Whether the owner gave the bot a main Mini App in BotFather: a group's status message carries its
+        # "Open board" button only then (ADR-0398), since the button's link opens that app.
+        if self.service.identity is not None:
+            self.service.identity = {**self.service.identity, 'main_app': getattr(me, 'has_main_web_app', None) is True}
         self.checked = self.clock()
 
     def recheck(self):

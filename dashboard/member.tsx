@@ -18,6 +18,7 @@ import {
   dropLaunch,
   forgetAll,
   keepLaunch,
+  openOwnerPage,
   showLook,
   takeLaunch,
   telegramEvent,
@@ -74,12 +75,22 @@ function MemberApp({launch}: {launch: Launch}) {
   const [me, setMe] = React.useState<MemberMe | null>(null);
   const [tab, setTab] = React.useState<Tab>('tasks');
   const [focus, setFocus] = React.useState<TasksFocus>({});
+  // What a group's "Open board" button asked for, used once: later loads leave the member where they went.
+  const start = React.useRef(launch.start);
 
   const load = React.useCallback(async () => {
     try {
       const value = await memberApi.me();
       // Kept only now that the member listener took it: an owner's or a closed launch is never stored.
       keepLaunch(launch.data);
+      const asked = start.current;
+      start.current = null;
+      // Only a board the member has: any other project opens the app as the menu button does.
+      if (asked && value.projects.some(project => project.id === asked.project)) {
+        writeUi({project: asked.project});
+        setFocus(asked.tab === 'tasks' ? {project: asked.project, at: Date.now()} : {});
+        setTab(asked.tab);
+      }
       setMe(value);
       setState('ready');
     } catch (error) {
@@ -94,13 +105,14 @@ function MemberApp({launch}: {launch: Launch}) {
       const screen = (event as CustomEvent<Screen>).detail;
       if (screen === 'reopen') dropLaunch();
       else forgetAll();
+      if (screen === 'owner' && openOwnerPage(launch)) return;
       setMe(null);
       setState(screen);
     };
     window.addEventListener(SCREEN_EVENT, ended);
     if (launch.data) void load();
     return () => window.removeEventListener(SCREEN_EVENT, ended);
-  }, [launch.data, load]);
+  }, [launch, load]);
 
   const signedOut = React.useCallback(() => {
     forgetAll();

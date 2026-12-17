@@ -4,7 +4,8 @@ export type GroupReplies={readonly mode:'addressed'|'all';readonly names:readonl
 /** What in a captured group message can address the bot: a reply to it or a tap on its name, and the @usernames it names. */
 export type AddressingFacts={readonly direct:boolean;readonly handles:readonly string[]};
 /** The bot's own names, as its front door reports them. */
-export type BotIdentity={readonly username?:string|null;readonly first_name?:string|null};
+/** `main_app`: the owner gave the bot a main Mini App in BotFather, which a group's "Open board" button opens (ADR-0398). */
+export type BotIdentity={readonly username?:string|null;readonly first_name?:string|null;readonly main_app?:boolean};
 
 /** Used when the setting is absent; the owner may change or remove them. */
 export const defaultBotNames='Nocheh,نوچه';
@@ -49,7 +50,7 @@ export function identityCache(read:()=>Promise<Record<string,unknown>>,ttl=60000
     if(Date.now()<until)return value;
     pending??=read().then(found=>{
       const text=(field:unknown)=>typeof field==='string'&&field?field:null;
-      const next={username:text(found.username),first_name:text(found.first_name)};
+      const next={username:text(found.username),first_name:text(found.first_name),main_app:found.main_app===true};
       if(next.username||next.first_name){value=next;until=Date.now()+ttl;}
       return next.username||next.first_name?next:value;
     },()=>value).finally(()=>{pending=null;});

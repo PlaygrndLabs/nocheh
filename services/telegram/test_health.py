@@ -123,12 +123,14 @@ class HealthTests(unittest.IsolatedAsyncioTestCase):
             async def get_me():
                 answer = answers[-1]
                 if isinstance(answer, Exception): raise answer
-                return SimpleNamespace(id=123456, username='synthetic_fixture_bot', first_name='Synthetic', can_read_all_group_messages=answer)
+                return SimpleNamespace(id=123456, username='synthetic_fixture_bot', first_name='Synthetic', can_read_all_group_messages=answer,
+                                       has_main_web_app=answer)
             service.bot.get_me = get_me
             poller = Poller(service, clock=lambda: now[0])
             await poller.connect()
             poller.menu.cancel()
             self.assertIs(service.health()['can_read_all_group_messages'], False)
+            self.assertIs(service.identify()['main_app'], False)
             answers.append(True)
             now[0] += ABILITY_CHECK - 1
             poller.recheck()
@@ -137,11 +139,16 @@ class HealthTests(unittest.IsolatedAsyncioTestCase):
             poller.recheck()
             await poller.asking
             self.assertIs(service.health()['can_read_all_group_messages'], True, 'Group Privacy turned off shows without a restart')
+            # A main Mini App the owner set in BotFather is known the same way (ADR-0398), and stays out of health.
+            self.assertEqual({key: value for key, value in service.identify().items() if key != 'state'},
+                             {'bot_id': '123456', 'username': 'synthetic_fixture_bot', 'first_name': 'Synthetic', 'main_app': True})
+            self.assertNotIn('main_app', service.health())
             answers.append(NetworkError('connection refused for 123456:secret-token'))
             now[0] += ABILITY_CHECK
             poller.recheck()
             await poller.asking
             self.assertIs(service.health()['can_read_all_group_messages'], True, 'a failed ask keeps what health showed')
+            self.assertIs(service.identify()['main_app'], True)
             self.assertEqual(service.status, 'connected', 'a failed ask never touches polling')
 
     def test_connected_needs_a_recent_poll(self):

@@ -82,10 +82,10 @@ test('group reply settings default to addressed and reject malformed values',()=
 test('the bot\'s identity is read once a minute and an unknown one never blocks a turn',async()=>{
   let reads=0,answer:Record<string,unknown>={username:'nocheh_bot',first_name:'Nocheh'};
   const identity=identityCache(async()=>{reads++;if(answer.fail)throw Error('down');return answer;},60000);
-  assert.deepEqual(await identity(),{username:'nocheh_bot',first_name:'Nocheh'});await identity();assert.equal(reads,1);
+  assert.deepEqual(await identity(),{username:'nocheh_bot',first_name:'Nocheh',main_app:false});await identity();assert.equal(reads,1);
   const failing=identityCache(async()=>{reads++;throw Error('down');});assert.equal(await failing(),null);
   answer={state:'starting'};const empty=identityCache(async()=>answer,60000);assert.equal(await empty(),null);
-  answer={username:'late_bot'};assert.deepEqual(await empty(),{username:'late_bot',first_name:null},'an identity not yet loaded is asked for again');
+  answer={username:'late_bot',main_app:true};assert.deepEqual(await empty(),{username:'late_bot',first_name:null,main_app:true},'an identity not yet loaded is asked for again');
 });
 
 test('a reply goes to the asking message in its topic, with the agent\'s and the bot\'s timings',()=>{

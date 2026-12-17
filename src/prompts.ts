@@ -13,7 +13,7 @@ import type {groupToolsTextLabels,memberReminderTextLabels} from './member-wire.
  */
 export const promptKeys=['reply.common','reply.owner','reply.group','reply.private','reply.member','memory.limited','memory.evidence','memory.notes_review','memory.source_texts',
   'guard.secret_check','sharing.group_filter','learning.interpret','telegram.not_allowed','telegram.not_allowed_private','telegram.approval_card','telegram.approval_action',
-  'telegram.approval_task','telegram.approval_texts','telegram.action_continued','telegram.private_answer','telegram.private_answer_texts','tasks.reminder','tasks.reminder_texts','tasks.auto_update','imports.ready','system.problems','system.problem_buttons','images.read',
+  'telegram.approval_task','telegram.approval_texts','telegram.action_continued','telegram.private_answer','telegram.private_answer_texts','tasks.reminder','tasks.reminder_texts','tasks.auto_update','tasks.group_texts','imports.ready','system.problems','system.problem_buttons','images.read',
   'background.job','background.resume','background.restart','background.limit','background.card','background.texts','background.box','background.repo','background.machine',
   'background.member_spend','background.member_paused','background.member_texts','telegram.chat_adds','telegram.member_daily_limit','telegram.group_tools_texts',
   'telegram.member_private_daily_limit','members.local_laws','reply.member_read','telegram.member_read','telegram.member_read_texts',
@@ -330,6 +330,8 @@ export type SourceText='said'|'reaction'|'person_not_allowed'|'anonymous'|'forwa
 export function sourceLines(text:string|undefined):Record<SourceText,string> {
   return checkedLines('memory.source_texts',sourceTexts,text) as Record<SourceText,string>;
 }
+/** The words Nocheh's task tracker shows in a group: the button under a group's status message (ADR-0398). */
+export const taskGroupTexts=['board: 📋 Open board'].join('\n');
 /** Sent to the owner's private chat once an import's messages are all prepared. */
 export const importReady='✅ Import ready: {chats}\n{messages} messages are saved, read and checked for secrets. You can ask about them now.\n⚠️ {failed} of them could not be prepared; see System › Health.';
 /** A message to the owner's private chat about new or worse problems, one line each. */
@@ -511,7 +513,7 @@ export function stepLine(text:string|undefined,step:unknown):string|undefined {
 /** Texts Nocheh uses itself; the runtime never receives them. */
 const nochehTexts:Partial<Record<PromptKey,string>>={'learning.interpret':learningPrompt,'telegram.not_allowed':notAllowedReply,'telegram.not_allowed_private':notAllowedPrivateReply,
   'telegram.approval_card':approvalCard,'telegram.approval_action':approvalAction,'telegram.approval_task':approvalTask,'telegram.approval_texts':approvalTexts,'telegram.action_continued':actionContinued,
-  'telegram.private_answer':privateAnswerFrame,'telegram.private_answer_texts':privateAnswerTexts,'tasks.reminder':taskReminder,'tasks.reminder_texts':reminderTexts,'memory.source_texts':sourceTexts,'imports.ready':importReady,'system.problems':problemNotice,'system.problem_buttons':problemButtons,
+  'telegram.private_answer':privateAnswerFrame,'telegram.private_answer_texts':privateAnswerTexts,'tasks.reminder':taskReminder,'tasks.reminder_texts':reminderTexts,'tasks.group_texts':taskGroupTexts,'memory.source_texts':sourceTexts,'imports.ready':importReady,'system.problems':problemNotice,'system.problem_buttons':problemButtons,
   'background.job':backgroundJob,'background.resume':backgroundResume,'background.restart':backgroundRestart,'background.limit':backgroundLimit,'background.card':backgroundCard,'background.texts':backgroundTexts,
   'background.box':backgroundBox,'background.repo':backgroundRepo,'background.machine':backgroundMachine,
   'background.member_spend':backgroundMemberSpend,'background.member_paused':backgroundMemberPaused,'background.member_texts':backgroundMemberTexts,

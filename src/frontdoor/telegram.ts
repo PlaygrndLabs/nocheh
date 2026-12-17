@@ -74,7 +74,8 @@ export function telegramAdapter(options: Options): RuntimeAdapter {
     'telegram.member_status': '/internal/telegram/member_status',
     // A tracked topic's stage in its Telegram name (ADR-0394): {id, chat_id, topic, name}, once by id, no message sent.
     'telegram.topic_name': '/internal/telegram/topic',
-    // A group's status message (ADR-0396): {id, chat_id, text, message_id?} or {id, chat_id, message_id, remove}, once by id.
+    // A group's status message (ADR-0396): {id, chat_id, text, message_id?, button?} or {id, chat_id, message_id, remove}, once by id.
+    // `button` {text, url} is its "Open board" link to this bot's own main Mini App (ADR-0398).
     'telegram.pinned_status': '/internal/telegram/pinned',
   };
   return {

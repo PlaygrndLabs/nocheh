@@ -200,6 +200,11 @@ export const instructions: {key: string; title: string; hint: string}[] = [
     hint: 'Used when “Update tasks from group messages” is on in Settings › Tasks. It tells the model how to read one group message and say what it changes in the project’s tasks. Keep the JSON answer it asks for: Nocheh checks that answer and drops anything else.',
   },
   {
+    key: 'tasks.group_texts',
+    title: 'Task tracker words in a group',
+    hint: 'One “name: text” line each. board is the button under a group’s status message, which opens the project’s board on the phone; it shows up to 40 characters. A line you remove keeps its default.',
+  },
+  {
     key: 'tasks.reminder',
     title: 'Task reminder',
     hint: 'Sent to your private chat when a task reminder is due. {title} is the task, {due} its due day, {list} its project and {notes} its notes. A line whose value is missing is left out. Reminders set or changed in a group start with lines from “Reminder lines: who set it and where”.',

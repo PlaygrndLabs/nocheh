@@ -3,10 +3,13 @@
  * page takes it and strips the address at once. It is kept, in this page's own sessionStorage key, only once the member
  * listener has accepted it, so an owner or a closed launch is never stored. The page never reads the owner page's keys.
  */
+import {readBoardStart, type BoardStart} from '../../src/board-link';
 import {MEMBER_APP_STORAGE_KEYS} from '../../src/member-app-wire';
 import {applyLook, toLook, type Look} from '../lib/look';
 
-export type Launch = {data: string; fresh: boolean; theme: string | null};
+/** `start`: what a group's "Open board" button asked for (ADR-0398), on the launch that button made and no later one.
+ * `address`: what Telegram put in the address for a fresh launch, to hand on to the owner's own page. */
+export type Launch = {data: string; fresh: boolean; theme: string | null; start: BoardStart | null; address: string};
 
 const read = (store: () => Storage, key: string): string | null => {
   try {
@@ -33,7 +36,20 @@ export function takeLaunch(): Launch {
   } catch {}
   if (location.hash) history.replaceState(null, '', location.pathname + location.search);
   const data = fresh || read(() => sessionStorage, MEMBER_APP_STORAGE_KEYS.launch) || '';
-  return {data, fresh: !!fresh, theme};
+  // Telegram signs the link's value into the launch; an unsigned copy in the address is not read.
+  const start = fresh ? readBoardStart(new URLSearchParams(fresh).get('start_param')) : null;
+  return {data, fresh: !!fresh, theme, start, address: fresh ? hash : ''};
+}
+
+/**
+ * The owner opened the members' page, as a group's "Open board" button does for everyone (ADR-0398): this page shows
+ * the owner nothing, and hands the launch Telegram just gave to the owner's own page, one folder up, which checks it
+ * itself. Only a fresh launch is handed on; this page keeps none of it.
+ */
+export function openOwnerPage(launch: Launch): boolean {
+  if (!launch.fresh || !launch.address) return false;
+  location.replace(new URL('../', location.href).pathname + '#' + launch.address);
+  return true;
 }
 
 /** Keeps the launch for this visit, once the member listener accepted it. */
