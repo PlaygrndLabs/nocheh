@@ -29,8 +29,9 @@ export class CaptureCoordinator {
     // manifests commit with it in the same archive transaction. Import transport
     // stays recorded, so recovery cannot dispatch an old Telegram update.
     if(intake.state!=='ready')await client.query("UPDATE source_intakes SET state='ready' WHERE event_id=$1",[source.reference.id]);
-    await client.query(`INSERT INTO capture_handoffs(event_id,source_revision,payload_hash) VALUES($1,$2,$3)
-      ON CONFLICT DO NOTHING`,[source.reference.id,source.reference.revision,source.reference.input_hash]);
+    // Every original is handed off again by later sweeps (reconcile); only its first hand-off finds no row here.
+    const first=(await client.query(`INSERT INTO capture_handoffs(event_id,source_revision,payload_hash) VALUES($1,$2,$3)
+      ON CONFLICT DO NOTHING`,[source.reference.id,source.reference.revision,source.reference.input_hash])).rowCount===1;
     const previous=(await client.query('SELECT source_revision,payload_hash FROM capture_handoffs WHERE event_id=$1',[source.reference.id])).rows[0];
     if(previous.source_revision!==source.reference.revision||previous.payload_hash!==source.reference.input_hash)
       throw new HttpError(409,'capture_handoff_conflict');
@@ -46,8 +47,10 @@ export class CaptureCoordinator {
     if(intake.transport==='capture'&&source.origin==='live'&&source.kind!=='telegram_wire') {
       await requestWorkflow(client,'memory_review','source:'+source.reference.id);
       if(isChatMessage(source))await requestWorkflow(client,chatFamily,source.reference.id);
-      // While auto update is on, the message is read for what it says about its project's tasks (ADR-0395).
-      await requestTaskRead(client,source);
+      // While auto update is on, a new message is read for what it says about its project's tasks (ADR-0395). Asked
+      // only at its first hand-off: a message that came in before auto update existed, or while it was off, is never
+      // read later, however often it is handed off again.
+      if(first)await requestTaskRead(client,source);
     }
     for(const id of source.artifact_ids)await client.query(`INSERT INTO attachment_retrievals(artifact_id,event_id)
       VALUES($1,$2) ON CONFLICT DO NOTHING`,[id,source.reference.id]);

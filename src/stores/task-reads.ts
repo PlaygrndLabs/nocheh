@@ -40,8 +40,8 @@ CREATE INDEX IF NOT EXISTS task_reads_pending ON task_reads(created_at,event_id)
 CREATE INDEX IF NOT EXISTS task_reads_project ON task_reads(project_id,updated_at DESC) WHERE state='done';
 `;
 
-/** A live chat message asks for a read in the transaction that hands it off, while auto update is on: it is on until
- * the owner turns it off. */
+/** A live chat message asks for a read in the transaction that first hands it off, while auto update is on: it is on
+ * until the owner turns it off. The caller asks once per message, so turning auto update on reads no earlier message. */
 export async function requestTaskRead(client:Pick<pg.PoolClient,'query'>,source:CapturedSource):Promise<void> {
   if(source.origin!=='live'||!isChatMessage(source))return;
   await client.query(`INSERT INTO task_reads(event_id) SELECT $1 WHERE coalesce((SELECT (settings->>'auto_update')::boolean FROM owner_task_settings WHERE singleton),true)
