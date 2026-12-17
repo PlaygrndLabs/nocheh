@@ -1,4 +1,5 @@
 # Every test suite, on each pull request and on main: python3 -m tools.development.check_all.
+# The sections run side by side in three jobs, each with the same set-up; the job named "checks" passes only when all do.
 # Synthetic data and made-up credentials only. No repository secrets, no model calls, no write access.
 name: Checks
 
@@ -15,8 +16,20 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  checks:
+  suite:
+    name: ${{ matrix.section }}
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - section: node
+            run: --only node
+          - section: browser
+            run: --only browser
+          # The load section compiles with the Hermes Python that --setup makes.
+          - section: python
+            run: --setup --only load python
     timeout-minutes: 75
     env:
       NODE_VERSION: 26.13.1
@@ -60,13 +73,26 @@ jobs:
             pg_isready -h 127.0.0.1 -p "$port"
           done
 
-      - name: Run every suite
-        run: python3 -m tools.development.check_all --setup
+      - name: Run the ${{ matrix.section }} tests
+        run: python3 -m tools.development.check_all ${{ matrix.run }}
 
       - name: Keep the results
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: test-results
+          name: test-results-${{ matrix.section }}
           path: data/test-results/
           retention-days: 14
+
+  # One result for the whole run, under the name the checks have always had.
+  checks:
+    needs: suite
+    # A run cancelled by a newer push is left out rather than shown as failed.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every section passed
+        run: test "$RESULT" = success
+        env:
+          RESULT: ${{ needs.suite.result }}

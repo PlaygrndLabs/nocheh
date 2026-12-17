@@ -276,7 +276,8 @@ def main():
     known = json.loads(KNOWN.read_text())
     results = ROOT / 'data/test-results' / time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())
     results.mkdir(parents=True)
-    if {'node', 'browser'} & set(sections) and not args.no_build:
+    # The Python section reads dist/ too (test_telegram_mock_members runs the built Telegram launch check).
+    if {'node', 'browser', 'python'} & set(sections) and not args.no_build:
         run(['npm', 'run', 'build'], check=True, stdout=subprocess.DEVNULL)
     summary = {}
     for section in sections:
