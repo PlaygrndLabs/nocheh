@@ -207,7 +207,9 @@ and `test/`. `--setup` makes its two Python environments under `data/test-env/`.
 A failure listed with its reason in `test/known-failures.json` is shown but does
 not fail the run; any other failure does, and a listed test that passes again is
 named so it comes off the list. GitHub runs it on every pull request and on main
-(`.github/workflows/checks.yml`), with synthetic data and no secrets.
+(`.github/workflows/checks.yml`), with synthetic data and no secrets: the node,
+browser and Python sections in three jobs side by side, and one `checks` result
+that passes only when all three do.
 
 Before an upgrade of Hermes or Honcho goes live, `check_all --setup --only upstream`
 runs their own tests at the pinned revisions on Nocheh's Python and Postgres
