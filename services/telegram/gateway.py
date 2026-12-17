@@ -929,6 +929,15 @@ class TelegramService:
     def pinned_status(self, body):
         return self.call(self.show_status(body))
 
+    async def may_pin(self, chat):
+        """Whether Telegram lets this bot pin in a group, asked of Telegram (getChatMember about the bot itself): its
+        creator, or an admin with the "Pin messages" right. A read, never a send: nothing is journaled. Anything
+        Telegram does not answer plainly is a no."""
+        try:found=await self.bot.get_chat_member(int(chat),int(self.bot_id))
+        except Exception:return False
+        status=getattr(found,'status',None)
+        return status=='creator' or status=='administrator' and getattr(found,'can_pin_messages',None) is True
+
     async def show_status(self, body):
         """A group's one status message (ADR-0396), when storage asks: the text storage built, in a group that is served
         now, outside any topic. With message_id, that message is edited in place. Without one, or when that message is
@@ -936,8 +945,8 @@ class TelegramService:
         leaves the message, and the answer says it is not pinned. With remove, the message is deleted, or unpinned when
         Telegram no longer lets the bot delete it. With button {text, url}, the message carries that one button, a link
         to this bot's own main Mini App (ADR-0398); an edit without one takes the button away. With pin, an edited
-        message is pinned again without sound, for one Nocheh could not pin when it was sent (ADR-0403), and the answer
-        says whether it is pinned now. At most once by its id:
+        message is pinned again without sound, for one Nocheh could not pin when it was sent (ADR-0403), once Telegram
+        says the bot may pin there (may_pin, ADR-0406), and the answer says whether it is pinned now. At most once by its id:
         the answer is kept. An edit whose answer
         never came keeps no receipt and is tried again, since repeating it changes nothing; a new message whose answer
         never came is unclear and is never sent twice by the same id."""
@@ -986,8 +995,12 @@ class TelegramService:
                     if edited:
                         result={'state':'done','message_id':message}
                         if body.get('pin'):
-                            try:await self.bot.pin_chat_message(int(chat),message,disable_notification=True);result['pinned']=True
-                            except Exception:result['pinned']=False
+                            # Asked first whether the bot may pin, which is a read: a pin Telegram would refuse is not
+                            # tried, so waiting for the right adds no failed send (ADR-0406).
+                            result['pinned']=False
+                            if await self.may_pin(chat):
+                                try:await self.bot.pin_chat_message(int(chat),message,disable_notification=True);result['pinned']=True
+                                except Exception:pass
                     else:
                         await asyncio.to_thread(immutable_file,self.receipts,name+'.intent',canonical({'status_id':body['id']}))
                         sending=DISPATCH_KEY.set('status:'+body['id'])

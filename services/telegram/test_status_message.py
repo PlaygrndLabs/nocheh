@@ -33,7 +33,7 @@ def keyboard(markup):
 class Bot:
     """The four requests a status message makes, as Telegram answers them: the next queued answer, or success."""
     def __init__(self):
-        self.calls, self.answers, self.keys, self.classes, self.next_id = [], {}, [], [], 500
+        self.calls, self.answers, self.keys, self.classes, self.next_id, self.asked = [], {}, [], [], 500, []
 
     def answer(self, method, parameters):
         # The bound outbound check admits only the status message's own requests, as the capture boundary asks it.
@@ -43,6 +43,14 @@ class Bot:
         self.classes.append(SEND_CLASS.get())
         queued = self.answers.get(method) or []
         answer = queued.pop(0) if queued else True
+        if isinstance(answer, Exception): raise answer
+        return answer
+
+    async def get_chat_member(self, chat_id, user_id):
+        # A read: it passes no outbound check and leaves no send. The bot is an admin that may pin unless a test says otherwise.
+        self.asked.append((chat_id, user_id))
+        queued = self.answers.get('getChatMember') or []
+        answer = queued.pop(0) if queued else SimpleNamespace(status='administrator', can_pin_messages=True)
         if isinstance(answer, Exception): raise answer
         return answer
 
@@ -102,14 +110,21 @@ class StatusMessageTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_message_it_could_not_pin_is_pinned_later_when_storage_asks(self):
         # ADR-0403: once the bot has the right, the same message is pinned without sound; until then the answer says no.
+        # ADR-0406: whether it has the right is asked first, so a pin Telegram would refuse is never tried.
         with tempfile.TemporaryDirectory() as folder:
             service = self.service(Path(folder))
-            service.bot.answers['editMessageText'] = [BadRequest('Bad Request: message is not modified')] * 2
+            service.bot.answers['editMessageText'] = [BadRequest('Bad Request: message is not modified')] * 5
+            # An ordinary member, an admin without the right, no answer from Telegram; then an admin who may pin, whose
+            # pin Telegram still refuses once; then one it lets through.
+            service.bot.answers['getChatMember'] = [SimpleNamespace(status='member'), SimpleNamespace(status='administrator', can_pin_messages=False), TimeoutError()]
             service.bot.answers['pinChatMessage'] = [BadRequest('Bad Request: not enough rights to manage pinned messages in the chat')]
             body = {'chat_id': GROUP, 'text': TEXT, 'message_id': 77, 'pin': True}
-            self.assertEqual(await service.show_status({**body, 'id': ID}), {'state': 'done', 'message_id': 77, 'pinned': False})
+            for attempt in '1234':
+                self.assertEqual(await service.show_status({**body, 'id': attempt * 64}), {'state': 'done', 'message_id': 77, 'pinned': False})
+            self.assertEqual(self.methods(service), ['editMessageText'] * 4 + ['pinChatMessage'], 'no pin is tried while the bot may not pin')
+            self.assertEqual(service.bot.asked, [(int(GROUP), 123456)] * 4, 'it asks about itself')
             self.assertEqual(await service.show_status({**body, 'id': 'b' * 64}), {'state': 'done', 'message_id': 77, 'pinned': True})
-            self.assertEqual(self.methods(service), ['editMessageText', 'pinChatMessage'] * 2)
+            self.assertEqual(self.methods(service), ['editMessageText'] * 4 + ['pinChatMessage', 'editMessageText', 'pinChatMessage'])
             self.assertEqual(service.bot.calls[-1], ('pinChatMessage', {'chat_id': int(GROUP), 'message_id': 77, 'disable_notification': True}))
             for bad in ({'id': ID, 'chat_id': GROUP, 'text': TEXT, 'pin': True}, {'id': ID, 'chat_id': GROUP, 'text': TEXT, 'message_id': 77, 'pin': 'yes'},
                         {'id': ID, 'chat_id': GROUP, 'message_id': 77, 'remove': True, 'pin': True}):
