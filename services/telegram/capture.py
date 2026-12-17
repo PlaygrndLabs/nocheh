@@ -10,12 +10,14 @@ import logging
 import re
 import time
 import uuid
+from collections import OrderedDict
 from datetime import datetime, timezone
 from pathlib import Path
 from time import perf_counter
 from urllib.parse import urlsplit
 
 from services.durable import canonical, digest, immutable_file
+from services.off_record import off_record, only_off_record
 from .sends import Sends, class_of
 
 DISPATCH_KEY = contextvars.ContextVar('nocheh_dispatch_key', default=None)
@@ -44,6 +46,34 @@ def message_text(message):
     return message.get('text', message.get('caption')) if 'text' in message or 'caption' in message else checklist_text(message.get('checklist'))
 
 
+# The message kinds of an update, and the messages one carries inside it, quoted or pinned (src/archive.ts nestedMessages).
+MESSAGE_KINDS = ('message', 'edited_message', 'channel_post', 'edited_channel_post')
+EDIT_KINDS = ('edited_message', 'edited_channel_post')
+NESTED = ('reply_to_message', 'external_reply', 'pinned_message')
+# Albums marked off the record, remembered for a while so photos of one that come in a later poll are skipped too.
+OFF_RECORD_ALBUMS = 500
+
+
+def message_stub(message):
+    """What is kept of a message marked off the record that another message quotes or pins: where it is and its id, no
+    words, files or sender."""
+    return {key: message[key] for key in ('message_id', 'chat', 'date', 'message_thread_id') if key in message}
+
+
+def without_off_record(message):
+    """A message with each message it carries that is marked off the record cut to its stub, and a reply's quote of one
+    left out; None when nothing changes."""
+    changed = dict(message)
+    for key in NESTED:
+        nested = message.get(key)
+        if isinstance(nested, dict) and off_record(message_text(nested)):
+            changed[key] = message_stub(nested)
+            changed.pop('quote', None)
+    if isinstance(message.get('quote'), dict) and off_record(message['quote'].get('text')):
+        changed.pop('quote', None)
+    return changed if changed != message else None
+
+
 class Held(RuntimeError):
     """A request this boundary did not let out, or whose outcome is already settled.
 
@@ -65,6 +95,7 @@ class Capture:
     def __init__(self, root: Path, bot_id: str, recover=True):
         self.root, self.bot_id = root, bot_id
         self.polling = {'last_poll_at': None, 'last_update_at': None, 'error_code': None}
+        self.albums = OrderedDict()
         self.sends = Sends(root, bot_id)
         # Only the service that sends recovers; discovery sends nothing and must not stamp the
         # service's in-flight sends as ambiguous.
@@ -101,22 +132,67 @@ class Capture:
                 'kind': kind, 'scope': str(scope), 'source_id': source_id or key,
                 'revision': str(revision), 'occurred_at': None, 'text': text, 'payload': payload}
 
+    def off_record(self, updates):
+        """Leave out what is marked off the record (ADR-0404), before anything is written. A new message so marked, or a
+        photo of an album one is, becomes its bare update_id: nothing reads it, nothing answers it, and the offset still
+        advances. An edit that marks an earlier message, or a reply that is only the tag, becomes a content-free mark of
+        which message is off the record now, which the app removes it by. A message another one quotes or pins is cut to its id. Returns the updates to pass on, the ids of
+        those left out, and the marks."""
+        for update in updates:
+            message = next((update[k] for k in MESSAGE_KINDS if isinstance(update.get(k), dict)), None)
+            if message and off_record(message_text(message)) and isinstance(message.get('media_group_id'), str):
+                self.albums[message['media_group_id']] = True
+                self.albums.move_to_end(message['media_group_id'])
+        while len(self.albums) > OFF_RECORD_ALBUMS: self.albums.popitem(last=False)
+        kept, skipped, marks = [], set(), []
+        for update in updates:
+            kind = next((k for k in MESSAGE_KINDS if isinstance(update.get(k), dict)), None)
+            message = update.get(kind) if kind else None
+            if message is not None and (off_record(message_text(message)) or message.get('media_group_id') in self.albums):
+                kept.append({'update_id': update['update_id']})
+                skipped.add(update['update_id'])
+                self.polling['off_record_skipped'] = self.polling.get('off_record_skipped', 0) + 1
+                chat = message.get('chat', {}).get('id')
+                if chat is None: continue
+                if kind in EDIT_KINDS and type(message.get('message_id')) is int:
+                    marks.append((update['update_id'], str(chat), message['message_id'], None))
+                # A reply that is only the tag asks to remove the message it answers; the app checks who may.
+                target, sender = message.get('reply_to_message'), message.get('from', {}).get('id')
+                if kind not in EDIT_KINDS and only_off_record(message_text(message)) and isinstance(target, dict) and \
+                        type(target.get('message_id')) is int and type(sender) is int:
+                    marks.append((update['update_id'], str(chat), target['message_id'], sender))
+                continue
+            changed = without_off_record(message) if message is not None else None
+            kept.append({**update, kind: changed} if changed is not None else update)
+        return kept, skipped, marks
+
     def updates(self, result):
+        """Capture a getUpdates answer; returns the answer the Telegram library gets, without what is off the record."""
         status, raw = result
         if status != 200:
-            return
+            return result
         decoded = json.loads(raw)
         if not decoded.get('ok'):
-            return
-        if decoded.get('result'):
+            return result
+        updates, skipped, marks = self.off_record(decoded.get('result') or [])
+        if updates != (decoded.get('result') or []):
+            raw = json.dumps({**decoded, 'result': updates}).encode()
+            result = status, raw
+        if updates:
             batch = self.event(f'telegram:{self.bot_id}:wire:{digest(raw)}', 'telegram_wire',
-                               {'update_ids': [u['update_id'] for u in decoded['result']]})
+                               {'update_ids': [u['update_id'] for u in updates]})
             batch['wire_base64'] = base64.b64encode(raw).decode()
             batch['origin'] = 'live'
             self.enqueue(batch)
-        for update in decoded.get('result', []):
+        for update_id, chat, message_id, by in marks:
+            # Only where, which and who asked: the app removes that message as off the record now (ADR-0404).
+            key = f'telegram:{self.bot_id}:off_record:{chat}:{message_id}:{update_id}' + (f':{by}' if by is not None else '')
+            self.enqueue(self.event(key, 'telegram_off_record', {'chat_id': chat, 'message_id': message_id, **({'by': by} if by is not None else {})}, chat))
+        for update in updates:
+            if update['update_id'] in skipped:
+                continue
             key = f"telegram:{self.bot_id}:update:{update['update_id']}"
-            message = next((update[k] for k in ('message','edited_message','channel_post','edited_channel_post') if k in update), {})
+            message = next((update[k] for k in MESSAGE_KINDS if k in update), {})
             other = update.get('callback_query', {}).get('message', {}) or update.get('message_reaction', {}) or update.get('message_reaction_count', {}) or update.get('my_chat_member', {}) or update.get('chat_member', {}) or update.get('chat_join_request', {}) or update.get('stopped_message_generation', {})
             source = message or other
             value = self.event(key, 'telegram_update', update, source.get('chat', {}).get('id', 'system'),
@@ -124,6 +200,7 @@ class Capture:
             source_date = source.get('edit_date', source.get('date'))
             value.update(origin='live', occurred_at=str(source_date) if source_date is not None else None)
             self.enqueue(value)
+        return result
 
     def outbound(self, method, parameters, dispatch_key):
         base = f"outbound:{self.bot_id}:{dispatch_key}:{method}:{digest(canonical(parameters))}"
@@ -244,7 +321,7 @@ def instrument_request(request, capture: Capture, polling=False):
                     if method == 'getUpdates':
                         capture.polling['network_ms']=round((perf_counter()-started)*1000)
                         captured=perf_counter()
-                        await asyncio.to_thread(capture.updates, result)
+                        result = await asyncio.to_thread(capture.updates, result)
                         capture.polling['capture_ms']=round((perf_counter()-captured)*1000)
                         result = parseable_updates(result, capture.polling)
                         status, raw = result

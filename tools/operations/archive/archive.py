@@ -10,6 +10,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from services.off_record import off_record
+
 ROOT=REPO_ROOT
 # The largest file the archive takes in one piece. A bigger file in an export is left out (ADR-0352).
 MAX_FILE=50*1024*1024
@@ -116,6 +118,8 @@ def desktop_records(document,root,scope=None,scope_map=None):
         metadata={k:v for k,v in chat.items() if k!='messages'}
         topics=desktop_topics(chat['messages'])
         for message in chat['messages']:
+            # A message marked off the record with #OTR is never imported, as it is never captured live (ADR-0404).
+            if off_record(desktop_text(message)): continue
             revision=digest(canonical(message))
             key=f"telegram-desktop:{chat_type}:{chat_id}:{message['id']}:{revision}"
             event_id=digest(key)

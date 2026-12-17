@@ -400,6 +400,10 @@ function Connections({m}: {m: any}) {
                           (status.telegram_details?.last_poll_at
                             ? `Last checked for messages ${ago(status.telegram_details.last_poll_at)}`
                             : ''),
+                        // Messages marked #OTR are never kept; only their number since the bot started shows (ADR-0404).
+                        status.telegram_details?.off_record_skipped
+                          ? `${status.telegram_details.off_record_skipped} #OTR skipped since start`
+                          : '',
                       ]
                         .filter(Boolean)
                         .join(' · ') || undefined

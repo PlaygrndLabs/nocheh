@@ -9,6 +9,10 @@ import {OwnerStorageApi} from '../src/stores/owner-api.js';
 import {SourceRetirementRepository} from '../src/stores/source-retirement.js';
 import {ArchiveRepository} from '../src/stores/archive.js';
 import {honchoEngine} from '../src/memory/honcho.js';
+import {drainSourceSpool} from '../src/stores/capture.js';
+import {mkdir,mkdtemp,rm,writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 
 test('owner retirement covers every message revision, preserves evidence and delivery, and can be undone',
   {skip:process.env.NOCHEH_STORES_FIXTURE!=='1',timeout:180000},async()=>{
@@ -264,4 +268,60 @@ test('a message Telegram says is gone is hidden with Nocheh\'s reply, each faile
     assert.equal(await s.retirements.isRetired(deleted),false);
     assert.equal(await s.retirements.isRetired(reply),true,'Undo of the message leaves its reply\'s own decision');
   }finally{await stores.close();}
+});
+
+test('an edit that marks a message #OTR leaves only a mark, which hides the message and Nocheh\'s reply once',
+  {skip:process.env.NOCHEH_STORES_FIXTURE!=='1',timeout:180000},async()=>{
+  const config={host:process.env.PGHOST!,user:'nocheh',database:'nocheh',password:process.env.PGPASSWORD!};
+  const passwords={archive:digest('archive-fixture'),derived:digest('derived-fixture'),control:digest('control-fixture')};
+  await initializeStoreDatabases(config,passwords);
+  const root=await mkdtemp(join(tmpdir(),'nocheh-off-record-'));
+  const stores=connectStores(config,passwords),chat=String(-(Date.now()%1000000000+5000)),owner={admin:true,scope:null};
+  const s=fixtureServices(stores,{dataDir:root,detectorVersion:'fixture',policy:()=>({enabled:true,owner_id:'1',group_ids:[chat]}),
+    runtime:async()=>{throw Error('runtime_not_expected');},memoryEngine:honchoEngine(async()=>{throw Error('honcho_not_expected');})});
+  const prefix='otr:'+Date.now(),base=Date.now()%1000000000,update=(id:number)=>'telegram:fixture:update:'+(base+id);
+  const capture=async(key:string,id:number,text:string,kind='telegram_update')=>(await s.capture.capture({version:1,key,origin:'live',bot_id:'fixture',
+    kind,scope:chat,source_id:String(id),revision:String(id),occurred_at:null,text,
+    payload:{update_id:base+id,message:{message_id:id,chat:{id:Number(chat),type:'supergroup'},from:kind==='telegram_update'?{id:7}:{id:99,is_bot:true},text}}} as Envelope)).source.reference;
+  // What the Telegram service writes for such an edit (services/telegram/capture.py): where and which, no words.
+  const mark=async(message:number,updateId:number,by?:number)=>{
+    const key=`telegram:fixture:off_record:${chat}:${message}:${updateId}`+(by===undefined?'':`:${by}`);
+    await mkdir(join(root,'spool','pending'),{recursive:true});
+    await writeFile(join(root,'spool','pending',digest(key)+'.json'),canonical({version:1,key,origin:'generated',bot_id:'fixture',kind:'telegram_off_record',
+      scope:chat,source_id:key,revision:'0',occurred_at:null,text:null,payload:{chat_id:chat,message_id:message}}));
+    await drainSourceSpool(s.capture,root);
+  };
+  try{
+    const marked=await capture(update(1),1,'Synthetic note about a price.');
+    const reply=await capture(prefix+':reply',2,'Noted the synthetic price.','telegram_delivered_message');
+    const id=digest(prefix+':delivery:1');
+    await stores.control.query(`INSERT INTO content_operations(id,generation,operation_key,kind,scope,input_hash)
+      VALUES($1,$2,$3,'outbound_result',$4,$5)`,[id,randomUUID(),'outbound:fixture:'+update(1)+':sendMessage:'+id,chat,id]);
+    await stores.control.query(`INSERT INTO capture_effect_receipts(operation_id,derived_id,state,sources) VALUES($1,$1,'delivered',$2)`,[id,JSON.stringify([{id:reply.id}])]);
+    const other=await capture(update(3),3,'Synthetic message nobody marked.');
+    await mark(1,base+10);
+    assert.equal((await stores.archive.query('SELECT count(*)::int AS n FROM events WHERE scope=$1',[chat])).rows[0].n,3,'the mark adds nothing to the archive');
+    await mark(50,base+11);
+
+    const hidden=await s.retirements.hideOffRecord();
+    assert.deepEqual(hidden.map(events=>events.sort()),[[marked.id,reply.id].sort()]);
+    assert.equal(await s.retirements.isRetired(marked),true);assert.equal(await s.retirements.isRetired(reply),true);
+    assert.equal(await s.retirements.isRetired(other),false);
+    const state=await s.retirements.get(owner,marked.id);
+    assert.deepEqual([state.authority,state.observation,state.history[0]?.decision_authority],['off_record','marked_off_record','off_record']);
+    assert.deepEqual(await s.retirements.hideOffRecord(),[],'each mark is checked once; one whose message is not archived waits');
+    await stores.control.query(`UPDATE content_operations SET created_at=now()-interval '1 hour' WHERE kind='telegram_off_record' AND scope=$1`,[chat]);
+    assert.deepEqual(await s.retirements.hideOffRecord(),[]);
+    assert.deepEqual((await stores.control.query(`SELECT c.outcome FROM telegram_off_record_checks c JOIN content_operations o ON o.id=c.operation_id
+      WHERE o.scope=$1 ORDER BY o.operation_key`,[chat])).rows.map(row=>row.outcome),['hidden','not_archived']);
+
+    // A reply that is only #OTR: its sender may remove their own message, the owner any; someone else none.
+    const own=await capture(update(4),4,'Synthetic message its sender takes back.'),others=await capture(update(5),5,'Synthetic message of another person.');
+    const owners=await capture(update(6),6,'Synthetic message the owner removes.');
+    await mark(4,base+12,7);await mark(5,base+13,8);await mark(6,base+14,1);
+    assert.deepEqual((await s.retirements.hideOffRecord()).map(events=>events.sort()),[[own.id],[owners.id]]);
+    assert.equal(await s.retirements.isRetired(others),false);
+    assert.equal((await stores.control.query(`SELECT c.outcome FROM telegram_off_record_checks c JOIN content_operations o ON o.id=c.operation_id
+      WHERE o.operation_key LIKE $1`,[`%:${chat}:5:%`])).rows[0].outcome,'not_allowed');
+  }finally{await stores.close();await rm(root,{recursive:true,force:true});}
 });

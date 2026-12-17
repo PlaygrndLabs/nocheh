@@ -101,7 +101,7 @@ export function storageServices(stores:StorePools,options:{dataDir:string;detect
   // Voice notes archived before transcription was set up keep their readings; an earlier request still completes.
   const reprocessing=new ReprocessingRepository(stores,archive,derived,guards,options.dataDir,[transcription,extraction,...(options.transcription?[]:[archivedVoice()])]);
   const preparation=new PreparationRepository(attachments,reprocessing,guards,selections,transcription,extraction);
-  const retirements=new SourceRetirementRepository(stores,archive);
+  const retirements=new SourceRetirementRepository(stores,archive,()=>{const owner=options.policy().owner_id;return owner==null?null:String(owner);});
   const reactions=new ReactionStateRepository(archive,stores.control);
   const access=new SourceAccessRepository(stores,archive,guards,options.policy,retirements,reactions);
   const prepared=new PreparedContextRepository(derived,guards,async(principal,binding)=>{

@@ -55,6 +55,16 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(events[0]['payload']['message'],messages[0],'the exported message itself is unchanged')
         self.assertEqual([event['text'] for event in events[1:]],['','plain words',''])
 
+    def test_an_off_record_message_is_never_imported(self):
+        messages=[
+            {'id':1,'type':'message','text':'kept'},
+            {'id':2,'type':'message','text':['between us ',{'type':'hashtag','text':'#OTR'}]},
+            {'id':3,'type':'message','text':'#خفق'},
+            {'id':4,'type':'message','text':'#OTRs is a longer tag'},
+        ]
+        document={'id':100,'type':'private_supergroup','name':'Quiet','messages':messages}
+        self.assertEqual([record['event']['source_id'] for record,_ in desktop_records(document,Path('.'),scope='-100100')],['1','4'])
+
     def test_forum_topics_follow_reply_chains_to_their_topic_created_message(self):
         messages=[
             {'id':1,'type':'service','action':'migrate_from_group'},
