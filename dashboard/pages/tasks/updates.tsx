@@ -10,9 +10,16 @@ import {href} from '../../lib/routes';
 import {Badge, Button, Card, Empty, LoadingRows, Segmented, Table, Td, Th} from '../../ui/core';
 import {useFeedback} from '../../ui/overlay';
 import {useCommand, when} from '../memory/shared';
-import {priorityOf, scopeName, statusOf, type Scope, type TaskSettings} from './model';
+import {day, priorityOf, scopeName, statusOf, type Scope, type TaskSettings} from './model';
 
-type Fields = Partial<{title: string; stage: string; priority: number; waits_on: string[]; blocked_by: string[]}>;
+type Fields = Partial<{
+  title: string;
+  stage: string;
+  priority: number;
+  waits_on: string[];
+  blocked_by: string[];
+  due: string;
+}>;
 export type UpdateChange = {
   task: string | null;
   title: string;
@@ -57,6 +64,7 @@ export function changeWords(change: UpdateChange, settings: TaskSettings | undef
     parts.push(`Waits on: ${(shown?.waits_on ?? fields.waits_on.map(() => 'Someone')).join(', ') || 'Nobody'}`);
   if (fields.blocked_by)
     parts.push(`Blocked by: ${(shown?.blocked_by ?? fields.blocked_by.map(() => 'A task')).join(', ') || 'Nothing'}`);
+  if (fields.due !== undefined) parts.push(`Due: ${day(fields.due)}`);
   return parts.join(' · ') || (change.created ? 'Add this task' : '');
 }
 

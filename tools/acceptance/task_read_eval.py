@@ -22,7 +22,8 @@ from services.hermes.prompts import DEFAULTS
 from services.hermes.task_reads import answer_format
 
 INSTRUCTIONS = DEFAULTS['tasks.auto_update']
-FIELDS = ('title', 'stage', 'priority', 'waits_on', 'blocked_by')
+FIELDS = ('title', 'stage', 'priority', 'waits_on', 'blocked_by', 'due')
+TODAY = '2031-03-11 (Tuesday)'
 
 STAGES = [{'id': 'todo', 'name': 'To do', 'kind': 'open'}, {'id': 'doing', 'name': 'In progress', 'kind': 'open'},
           {'id': 'review', 'name': 'Review', 'kind': 'open'}, {'id': 'done', 'name': 'Done', 'kind': 'done'},
@@ -37,7 +38,7 @@ def task(id, title, stage='todo', priority=0, waits_on=(), blocked_by=(), **plac
 
 def question(message, tasks=None, earlier=(), **more):
     """One question as storage builds it: the project's lists, the messages before, and the new message."""
-    return {'project': 'Shop launch', 'group': 'Shop team', 'topic': 'Login page', 'stages': STAGES, 'priorities': PRIORITIES, 'people': PEOPLE,
+    return {'project': 'Shop launch', 'group': 'Shop team', 'topic': 'Login page', 'today': TODAY, 'stages': STAGES, 'priorities': PRIORITIES, 'people': PEOPLE,
             'tasks': tasks or [task('t1', 'Login page', here=True, tracks_this_topic=True), task('t2', 'Payment API', 'doing', waits_on=['p2'], place='Shop team'),
                                task('t3', 'Invoice export', place='Shop team'), task('t4', 'Signup form', 'done', place='Shop team')],
             'earlier': list(earlier), **more, 'message': message}
@@ -59,8 +60,16 @@ def listed(name, title, items, person=None, **more):
 
 def want(task, never=None, **fields):
     """A change a correct read makes, sure of it. A value is one allowed value, or a set of allowed values. `never`
-    names values a field must not be set to, such as a finished stage where a tick only hands the work on."""
+    names values a field must not be set to, such as a finished stage where a tick only hands the work on. With no
+    field, the read only has to name the task: a change of any field, or none, which marks the task as touched."""
     return {'task': task, 'fields': fields, 'never': never or {}}
+
+
+# A team with follow-ups between people (ADR-0411): t5 and t6 are asks that already have a task.
+ASKS = [task('t1', 'Login page', here=True, tracks_this_topic=True), task('t2', 'Payment API', 'doing', waits_on=['p2'], place='Shop team'),
+        task('t5', 'Set a sync meeting about the refund rules', waits_on=['p2'], here=True), task('t6', 'Send the logo files to Mira', waits_on=['p2'], here=True)]
+OTHERS = [{'id': 't61', 'title': 'Dark mode for the dashboard'}, {'id': 't62', 'title': 'Export orders as CSV'},
+          {'id': 't63', 'title': 'Old landing page copy', 'closed': True}, {'id': 't64', 'title': 'حالت تاریک اپ موبایل'}]
 
 
 RELAY = 'Priorities. No tick: Devon builds it. Devon ticks: Mira opens the pull request. Mira unticks: back to Devon. Mira ticks: Ali reviews and merges.'
@@ -117,6 +126,26 @@ CASES = [
     ('list_relay_untick', question(listed('Mira', RELAY, [item('Login page', task='t1', now='unticked'), item('Invoice export', task='t3')], 'p1'),
                                    tasks=[task('t1', 'Login page', 'doing', waits_on=['p1'], here=True, tracks_this_topic=True), task('t3', 'Invoice export', place='Shop team')]),
      [want('t1', never={'stage': {'done', 'dropped'}}, waits_on=['p2'])]),
+    # Asks between people, answers and reactions, due days, older tasks by title, and talk that changes nothing (ADR-0411).
+    ('ask_person', question(said('Mira', 'Devon, please talk to Ali about the refund rules and tell me what you two decide.', 'p1')), [want('new', waits_on=['p2'])]),
+    ('ask_person_fa', question(said('Mira', 'دوون لطفا با علی درباره قوانین ریفاند صحبت کن و نتیجه رو به من بگو', 'p1')), [want('new', waits_on=['p2'])]),
+    ('ask_meeting', question(said('Mira', 'Ali, we need a sync meeting with the owner about the launch date. Can you set it up for this week?', 'p1')), [want('new', waits_on=['p3'])]),
+    ('ask_burst_is_one', question(said('Owner', 'Devon, for the checkout page: make the button green, fix the typo in the title, and move the logo left.')), [want('new')]),
+    ('ask_done_on_the_spot', question(said('Devon', 'Here it is.', 'p2'), replies_to=[said('Mira', 'Devon, can you paste the staging link here?', 'p1')]), []),
+    ('ask_answered', question(said('Devon', 'Sent them to you just now.', 'p2'), tasks=ASKS, replies_to=[said('Mira', 'Devon, did you send the logo files?', 'p1')]),
+     [want('t6', stage='done')]),
+    ('like_is_a_yes', question({'from': 'Devon Park', 'person': 'p2', 'reaction': ['👍']}, tasks=ASKS,
+                               about=[said('Ali', 'Devon, sync meeting about the refund rules tomorrow at 3 pm?', 'p3')]),
+     [want('t5', due='2031-03-12')]),
+    ('like_is_a_yes_fa', question({'from': 'Devon Park', 'person': 'p2', 'reaction': ['👍']}, tasks=ASKS,
+                                  about=[said('Ali', 'دوون، جلسه قوانین ریفاند فردا ساعت ۳ خوبه؟', 'p3')]),
+     [want('t5', due='2031-03-12')]),
+    ('due_named', question(said('Owner', 'The payment API has to be finished by Friday.')), [want('t2', due='2031-03-14')]),
+    ('older_task_found', question(said('Devon', 'I am starting the dark mode for the dashboard now.', 'p2'), other_tasks=OTHERS), [want('t61', stage='doing')]),
+    ('older_task_found_fa', question(said('Devon', 'من حالت تاریک اپ موبایل رو شروع کردم.', 'p2'), other_tasks=OTHERS), [want('t64', stage='doing')]),
+    ('closed_task_stays', question(said('Ali', 'The old landing page copy was fun to write.', 'p3'), other_tasks=OTHERS), []),
+    ('talk_touches', question(said('Owner', 'Any news on the invoice export?')), [want('t3')]),
+    ('question_is_no_ask', question(said('Ali', 'Does anyone know a good place for lunch near the office?', 'p3')), []),
 ]
 
 
@@ -147,7 +176,8 @@ def ask(url, key, model, effort, body, timeout):
         # Storage refuses the whole answer when one change is not in the exact shape.
         if set(answer) != {'changes'} or not isinstance(changes, list) or any(
                 not isinstance(change, dict) or not isinstance(change.get('task'), str) or not isinstance(change.get('sure'), bool)
-                or not isinstance(change.get('set'), list) or any(field not in FIELDS for field in change['set']) for change in changes):
+                or not isinstance(change.get('set'), list) or any(field not in FIELDS for field in change['set'])
+                or not isinstance(change.get('due', ''), str) for change in changes):
             raise ValueError
     except (KeyError, IndexError, TypeError, ValueError):
         return {'seconds': seconds, 'error': 'contract_rejected', 'usage': usage}
@@ -201,10 +231,16 @@ def score(expected, result, body=None):
         result = {**result, 'changes': as_stored(body, result['changes'])}
     # A list item's new task needs no field: its title is the item's own words.
     made = [change for change in result['changes'] if change['sure'] and (change['set'] or re.fullmatch(r'n[1-9]\d?', change['task']))]
-    missed = [wanted for wanted in expected if not any(meets(change, wanted) for change in made)]
+    # A sure change that sets nothing only marks a listed task as touched (ADR-0411): it meets a want with no field, and is never wrong.
+    touched = [change for change in result['changes'] if change['sure'] and not change['set'] and change['task'].startswith('t')]
+    missed = [wanted for wanted in expected if not any(meets(change, wanted) for change in made + (touched if not wanted['fields'] else []))]
     # A sure change to a wanted task may set more than the case names (a stage beside who it waits on); one to any other task is wrong.
     wrong = [change for change in made if not any(change.get('task') == wanted['task'] for wanted in expected)
              or not any(meets(change, wanted) for wanted in expected)]
+    # One ask is one task: a second new task where the case wants one is wrong.
+    extra = sum(change['task'] == 'new' for change in made) - sum(wanted['task'] == 'new' for wanted in expected)
+    if body is not None and 'checklist' not in (body.get('message') or {}) and extra > 0 and any(wanted['task'] == 'new' for wanted in expected):
+        wrong += [change for change in made if change['task'] == 'new'][:extra]
     return {'pass': not missed and not wrong, 'wrong': len(wrong), 'missed': len(missed), 'unsure': sum(not change['sure'] for change in result['changes'])}
 
 

@@ -11,9 +11,9 @@ ANSWER_FORMAT = {"type": "json_schema", "json_schema": {"name": "task_changes", 
             "task": {"type": "string"}, "set": {"type": "array", "items": {"type": "string"}},
             "title": {"type": "string"}, "stage": {"type": "string"}, "priority": {"type": "integer"},
             "waits_on": {"type": "array", "items": {"type": "string"}},
-            "blocked_by": {"type": "array", "items": {"type": "string"}},
+            "blocked_by": {"type": "array", "items": {"type": "string"}}, "due": {"type": "string"},
             "sure": {"type": "boolean"}, "why": {"type": "string"}},
-        "required": ["task", "set", "title", "stage", "priority", "waits_on", "blocked_by", "sure", "why"],
+        "required": ["task", "set", "title", "stage", "priority", "waits_on", "blocked_by", "due", "sure", "why"],
         "additionalProperties": False}}},
     "required": ["changes"], "additionalProperties": False}}}
 LIMIT = 60000

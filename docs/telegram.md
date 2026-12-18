@@ -235,7 +235,9 @@ the message stays unpinned and the switch says so; once the bot has the right, N
 message by itself within 10 minutes. A group with no task of its own is shown its project's open
 tasks. The list holds the current tasks only: an open task nobody touched for 30 days (Settings ›
 Tasks sets the days) waits in the backlog, and the list's last line counts those, such as
-"Backlog: 12" ([ADR-0410](adr/0410-quiet-tasks-wait-in-a-backlog.md)). Turn the switch off and Nocheh removes the message
+"Backlog: 12" ([ADR-0410](adr/0410-quiet-tasks-wait-in-a-backlog.md)). Tasks show by priority, and within
+one priority in the order of the group's newest to-do list
+([ADR-0412](adr/0412-a-groups-newest-to-do-list-orders-its-tasks.md)). Turn the switch off and Nocheh removes the message
 ([ADR-0396](adr/0396-a-group-keeps-one-pinned-status-message.md)).
 
 ### Open board button

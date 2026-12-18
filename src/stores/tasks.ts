@@ -691,15 +691,22 @@ type ListInput={state?:string;scope?:string;tag?:string;group?:string;person?:st
 /**
  * Whether a task is on the current part of its list (ADR-0410), as SQL over the task `a` names: a project's open task
  * is current while something happened to it in the last `days` days (a change, a comment, or a change to one of its
- * subtasks), while its priority is the highest, or while its start or due day lies between `days` days ago and two
- * weeks ahead. Every other open task of a project is in the backlog. A personal task and a finished one are always
+ * subtasks), while its priority is the highest, while its start or due day lies between `days` days ago and two
+ * weeks ahead, or while it is an item of the newest to-do list of a group (ADR-0412). Every other open task of a
+ * project is in the backlog. A personal task and a finished one are always
  * current, and with 0 days every task is. `today` is the owner's day as YYYY-MM-DD.
  */
+/** A task's place on the newest to-do list of a group that holds it as an item (ADR-0406), counted from 0 in the
+ * list's own order; null for a task on no such list (ADR-0412). `a` names the task. */
+const listSpotSql=(a:string):string=>`(SELECT min(coalesce((item.value->>'n')::int,0)) FROM task_checklists list CROSS JOIN LATERAL jsonb_each(list.items) item
+  WHERE item.value->>'task'=${a||'owner_tasks.'}id AND NOT EXISTS (SELECT 1 FROM task_checklists later WHERE later.group_id=list.group_id
+    AND (length(later.message_id),later.message_id)>(length(list.message_id),list.message_id)))`;
 const currentSql=(a:string,days:number,today:string):string=>{
   if(!Number.isSafeInteger(days)||days<0||!/^\d{4}-\d{2}-\d{2}$/.test(today))throw new HttpError(500,'task_clock_unavailable');
   if(!days)return 'true';
   const since=`now()-interval '${days} days'`,near=`BETWEEN '${today}'::date-${days} AND '${today}'::date+14`;
   return `(${a}project_id IS NULL OR ${a}state<>'open' OR ${a}priority>=4 OR ${a}updated_at>${since} OR coalesce(${a}due_on ${near},false) OR coalesce(${a}start_on ${near},false)
+    OR ${listSpotSql(a)} IS NOT NULL
     OR EXISTS (SELECT 1 FROM owner_tasks part WHERE part.parent_id=${a||'owner_tasks.'}id AND part.deleted_at IS NULL AND part.updated_at>${since}))`;
 };
 /** A task listing's filters, read from the address. */
@@ -713,10 +720,14 @@ type Patch={title?:string;notes?:string;status_id?:string;priority?:number;start
   attachments?:Attachment[];archived?:boolean;trashed?:boolean;state?:TaskState;tracks_topic?:boolean};
 /** What auto update reads of a project (TaskRepository.autoView, ADR-0395). A person carries their accounts so the
  * reader can tell who wrote a message; only their id and name go to the model. */
-export type AutoTask={id:string;revision:number;title:string;status:string;state:TaskState;priority:number;group:string|null;tracks_topic:boolean;assignees:string[];blocked_by:string[]};
-export type AutoView={stages:TaskStatus[];priorities:TaskSettings['priorities'];tasks:AutoTask[];people:{id:string;name:string;accounts:string[]}[]};
-/** At most this many tasks and people of a project are shown to one read. */
-export const AUTO_TASKS=60,AUTO_PEOPLE=40;
+/** `brief`: one of the project's other tasks, past the AUTO_TASKS a read is shown in full; a read is shown its title only. */
+export type AutoTask={id:string;revision:number;title:string;status:string;state:TaskState;priority:number;group:string|null;tracks_topic:boolean;assignees:string[];blocked_by:string[];
+  due:string|null;brief?:true};
+/** `today` is the owner's day as YYYY-MM-DD, for a read to work a spoken day out from. */
+export type AutoView={stages:TaskStatus[];priorities:TaskSettings['priorities'];tasks:AutoTask[];people:{id:string;name:string;accounts:string[]}[];today:string};
+/** At most this many tasks and people of a project are shown to one read in full, and this many more tasks by title
+ *  alone, so a read finds an older task before it adds a new one (ADR-0411). */
+export const AUTO_TASKS=60,AUTO_PEOPLE=40,AUTO_TITLES=240;
 const editable=['title','notes','status','state','priority','start_on','start_time','due_on','due_time','repeat','parent','scope','group','people','assignees','tags',
   'properties','reminders','blocked_by','related','duplicate_of','attachments','tracks_topic','branches'];
 
@@ -1373,7 +1384,7 @@ export class TaskRepository {
     const place=input.in||'active',when=input.when||'',sort=input.sort||(state==='open'?'due':'finished');
     if(!['active','archive','trash'].includes(place))throw new HttpError(400,'invalid_task_place');
     if(!['','today','upcoming'].includes(when))throw new HttpError(400,'invalid_task_when');
-    if(!['due','manual','priority','created','updated','title','finished'].includes(sort))throw new HttpError(400,'invalid_task_sort');
+    if(!['due','manual','priority','listed','created','updated','title','finished'].includes(sort))throw new HttpError(400,'invalid_task_sort');
     if(!['','current','backlog'].includes(input.focus||''))throw new HttpError(400,'invalid_task_filter');
     const {settings}=await this.current(this.control),today=await this.today(this.control,settings.time_zone);
     // Open counts count the current part of each list; the backlog has its own count (ADR-0410).
@@ -1415,6 +1426,8 @@ export class TaskRepository {
     const orders:Record<string,string>={
       due:`coalesce(least(due_on,start_on),due_on,start_on) ASC NULLS LAST,coalesce(due_time,start_time) ASC NULLS LAST,priority DESC,position,created_at,id`,
       manual:'position,created_at,id',priority:'priority DESC,due_on ASC NULLS LAST,position,created_at,id',
+      // By priority, and within one priority in the order of the group's newest to-do list (ADR-0412).
+      listed:`priority DESC,${listSpotSql('')} ASC NULLS LAST,due_on ASC NULLS LAST,position,created_at,id`,
       created:'created_at DESC,id',updated:'updated_at DESC,id',title:'lower(title),id',
       finished:`CASE state WHEN 'open' THEN 0 ELSE 1 END,coalesce(done_at,updated_at) DESC,id`};
     // Lists count the tasks at the top of each list; Today and Upcoming count subtasks too, as they show them.
@@ -2043,7 +2056,7 @@ export class TaskRepository {
    */
   async seenIn(project:string,group:string):Promise<{stages:TaskStatus[];priorities:TaskSettings['priorities'];tasks:any[];more:boolean;handles:Record<string,string>;backlog:number}> {
     let found=new Map<string,string|null>();
-    const asked={scope:project,state:'open',parent:'top',sort:'priority',limit:'200',focus:'current'};
+    const asked={scope:project,state:'open',parent:'top',sort:'listed',limit:'200',focus:'current'};
     let page=await this.page({...asked,group},project,undefined,found);
     // A group with no task of its own is shown its project's open tasks (ADR-0403): the list is the project's, and every
     // group of it may read all of it (ADR-0276), so an empty answer would say "all done" while work is open.
@@ -2054,20 +2067,22 @@ export class TaskRepository {
   /**
    * What auto update reads of one project before it asks about a message of `group`, a group or topic of it (ADR-0395);
    * null while the owner has it off. The project's stages and the priority names; its tasks that are open, or were
-   * closed in the last two days, those labelled with `group` first, each with who it waits on and what blocks it; and
-   * the people of the project's groups that People knows, by the names its chats see.
+   * closed in the last two days, those labelled with `group` first, each with who it waits on and what blocks it, the
+   * ones past AUTO_TASKS marked `brief`; and the people of the project's groups that People knows, by the names its
+   * chats see.
    */
   async autoView(project:string,group:string):Promise<AutoView|null> {
     const {settings}=await this.current(this.control);
     if(!settings.auto_update)return null;
-    const tasks=(await this.control.query(`SELECT t.id,t.revision,t.title,t.status_id,t.state,t.priority,t.group_id,t.tracks_topic,
+    const tasks=(await this.control.query(`SELECT t.id,t.revision,t.title,t.status_id,t.state,t.priority,t.group_id,t.tracks_topic,to_char(t.due_on,'YYYY-MM-DD') AS due,
         coalesce((SELECT array_agg(p.entity_id ORDER BY p.entity_id) FROM owner_task_people p WHERE p.task_id=t.id AND p.role='assignee'),'{}') AS assignees,
         coalesce((SELECT array_agg(l.other_id ORDER BY l.other_id) FROM owner_task_links l JOIN owner_tasks o ON o.id=l.other_id AND o.project_id=t.project_id AND o.deleted_at IS NULL
           WHERE l.task_id=t.id AND l.kind='blocked_by'),'{}') AS blocked_by
       FROM owner_tasks t WHERE t.project_id=$1 AND t.archived_at IS NULL AND t.deleted_at IS NULL AND (t.state='open' OR t.done_at>now()-interval '2 days')
-      ORDER BY t.group_id IS NOT DISTINCT FROM $2 DESC,t.state='open' DESC,t.updated_at DESC,t.id LIMIT $3`,[project,group,AUTO_TASKS])).rows
-      .map(row=>({id:row.id as string,revision:Number(row.revision),title:row.title as string,status:row.status_id as string,state:row.state as TaskState,priority:Number(row.priority),
-        group:row.group_id as string|null,tracks_topic:row.tracks_topic===true,assignees:row.assignees as string[],blocked_by:row.blocked_by as string[]}));
+      ORDER BY t.group_id IS NOT DISTINCT FROM $2 DESC,t.state='open' DESC,t.updated_at DESC,t.id LIMIT $3`,[project,group,AUTO_TASKS+AUTO_TITLES])).rows
+      .map((row,index):AutoTask=>({id:row.id as string,revision:Number(row.revision),title:row.title as string,status:row.status_id as string,state:row.state as TaskState,priority:Number(row.priority),
+        group:row.group_id as string|null,tracks_topic:row.tracks_topic===true,assignees:row.assignees as string[],blocked_by:row.blocked_by as string[],due:row.due as string|null,
+        ...(index>=AUTO_TASKS?{brief:true as const}:{})}));
     const groups=[...await projectGroupSet(this.control,project)];
     // As a project's chat sees who a task waits on (assigneesSeen): someone in one of its groups now, by the name its chats see.
     const bound=groups.length?(await this.control.query(`WITH present AS (SELECT DISTINCT s.account_id FROM chat_memberships s JOIN chat_accounts a ON a.id=s.account_id
@@ -2086,7 +2101,13 @@ export class TaskRepository {
       if(known)known.accounts.push(item.account);
       else if(name!==null&&people.size<AUTO_PEOPLE)people.set(item.entity_id,{id:item.entity_id,name,accounts:[item.account]});
     }
-    return {stages:statusesOf(settings,project),priorities:settings.priorities,tasks,people:[...people.values()]};
+    return {stages:statusesOf(settings,project),priorities:settings.priorities,tasks,people:[...people.values()],today:await this.today(this.control,settings.time_zone)};
+  }
+  /** A read found these tasks of `project` talked about with nothing to change (ADR-0411): each counts as touched now, so
+   *  it stays on, or comes back to, the current part of its list (ADR-0410). Nothing else of a task changes, and its
+   *  history gets no entry. */
+  async autoTouch(project:string,tasks:readonly string[]):Promise<void> {
+    if(tasks.length)await this.control.query(`UPDATE owner_tasks SET updated_at=now() WHERE id=ANY($2::text[]) AND project_id=$1 AND deleted_at IS NULL AND archived_at IS NULL`,[project,[...tasks]]);
   }
   /**
    * One change auto update makes (ADR-0395): Nocheh's own, from one message (`event`) of `group`, a group or topic of

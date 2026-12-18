@@ -61,14 +61,17 @@ export const READ_WAIT_MINUTES=60;
 export const READ_TRIES=5;
 /** At most this many changes, and this many new tasks among them, are taken from one message. */
 export const READ_CHANGES=5,READ_NEW=2;
+/** The room the titles of a project's other tasks may take in one question, which holds 60,000 in all. */
+const OTHER_TITLES_ROOM=20000;
 /** A to-do list is read up to this many items, and may change one task per item (Telegram lets a list hold 30). */
 export const LIST_ITEMS=30;
-const FIELDS=['title','stage','priority','waits_on','blocked_by'] as const;
+const FIELDS=['title','stage','priority','waits_on','blocked_by','due'] as const;
 type Field=typeof FIELDS[number];
-/** One change as the model answered it, read strictly: anything else in an answer refuses the whole answer. */
-type Asked={task:string;set:Field[];title:string;stage:string;priority:number;waits_on:string[];blocked_by:string[];sure:boolean;why:string};
+/** One change as the model answered it, read strictly: anything else in an answer refuses the whole answer. `due` is a
+ *  day as YYYY-MM-DD, or '' (ADR-0411); an answer kept from before it had the field reads as ''. */
+type Asked={task:string;set:Field[];title:string;stage:string;priority:number;waits_on:string[];blocked_by:string[];due:string;sure:boolean;why:string};
 /** What a read changed or was unsure of, as its row keeps it for the owner. `fields` holds only what the change sets. */
-export type ReadChange={task:string|null;title:string;created:boolean;fields:Partial<{title:string;stage:string;priority:number;waits_on:string[];blocked_by:string[]}>;why:string;problem?:string;
+export type ReadChange={task:string|null;title:string;created:boolean;fields:Partial<{title:string;stage:string;priority:number;waits_on:string[];blocked_by:string[];due:string}>;why:string;problem?:string;
   /** The names of what `fields` holds by id, as the question gave them. */
   shown?:Partial<{stage:string;waits_on:string[];blocked_by:string[]}>;
   /** What the owner did with a change that waited for them, and when. */
@@ -82,8 +85,9 @@ type ListItem={id:string;text:string;done:boolean;by:{id:string;name:string}|nul
  * ticked, unticked or added items. `version` is when the update happened, so an older one never overwrites a newer.
  */
 export type ListEvent={what:'posted'|'edited'|'ticks'|'added';message:string;version:number;title:string;items:ListItem[];ticked:string[];unticked:string[];added:string[]};
-/** What is kept of a list between reads: per item id, a digest of its words and the task it stands for. */
-type ListState={version:number;items:Record<string,{h:string;task:string|null}>};
+/** What is kept of a list between reads: per item id, a digest of its words, the task it stands for and its place in
+ *  the list, counted from 0 (ADR-0412). */
+type ListState={version:number;items:Record<string,{h:string;task:string|null;n?:number}>};
 /** A list read's own part of the kept answer: the state to keep once the answer is applied, and each item that has no
  *  task yet under the short name the question gave it ("n1"), with the words its task would be titled with. */
 type ListKept=ListState&{message:string;fresh:Record<string,{item:string;title:string}>};
@@ -114,7 +118,9 @@ export function checklistOf(payload:any):ListEvent|null {
     added:what==='added'?(Array.isArray(notice.tasks)?notice.tasks:[]).map((task:any)=>task?.id).filter((id:unknown)=>Number.isSafeInteger(id)).map(String):[]};
 }
 const strings=(value:unknown,limit:number):string[]|null=>Array.isArray(value)&&value.length<=limit&&value.every(item=>typeof item==='string'&&item.length<=40)?[...new Set(value as string[])]:null;
-/** The model's answer, checked in full (TASK_READ contract): {"changes":[{task,set,title,stage,priority,waits_on,blocked_by,sure,why}]}.
+/** A day a read may set: a real calendar day, written YYYY-MM-DD. */
+const isDay=(value:string):boolean=>/^\d{4}-\d{2}-\d{2}$/.test(value)&&!Number.isNaN(Date.parse(value+'T00:00:00Z'))&&new Date(value+'T00:00:00Z').toISOString().slice(0,10)===value;
+/** The model's answer, checked in full (TASK_READ contract): {"changes":[{task,set,title,stage,priority,waits_on,blocked_by,due,sure,why}]}.
  *  `task` is a listed task ("t1"), "new", or a to-do list item that has no task yet ("n1"). */
 export function readAnswer(value:unknown):Asked[] {
   const body=object(value),changes=body.changes;
@@ -123,14 +129,18 @@ export function readAnswer(value:unknown):Asked[] {
     const row=item&&typeof item==='object'&&!Array.isArray(item)?item as Record<string,unknown>:null;
     const set=row?strings(row.set,FIELDS.length):null,waits=row?strings(row.waits_on,20):null,blocked=row?strings(row.blocked_by,20):null;
     if(!row||typeof row.task!=='string'||!/^(new|t[1-9]\d{0,3}|n[1-9]\d?)$/.test(row.task)||!set||set.some(field=>!(FIELDS as readonly string[]).includes(field))||!waits||!blocked
-      ||typeof row.title!=='string'||typeof row.stage!=='string'||!Number.isSafeInteger(row.priority)||typeof row.sure!=='boolean'||typeof row.why!=='string')
+      ||typeof row.title!=='string'||typeof row.stage!=='string'||!Number.isSafeInteger(row.priority)||typeof row.sure!=='boolean'||typeof row.why!=='string'
+      ||row.due!==undefined&&(typeof row.due!=='string'||row.due.length>40))
       throw new HttpError(502,'task_read_answer_rejected');
-    return {task:row.task,set:set as Field[],title:row.title,stage:row.stage,priority:Number(row.priority),waits_on:waits,blocked_by:blocked,sure:row.sure,why:cut(row.why,200)};
+    return {task:row.task,set:set as Field[],title:row.title,stage:row.stage,priority:Number(row.priority),waits_on:waits,blocked_by:blocked,due:typeof row.due==='string'?row.due:'',sure:row.sure,why:cut(row.why,200)};
   });
 }
 
-const shownRow=(row:any):ReadRow=>({event:row.event_id,at:new Date(row.updated_at).toISOString(),project_id:row.project_id??null,group_id:row.group_id??null,
-  applied:row.applied as ReadChange[],unsure:(row.unsure as ReadChange[]).map((entry,index)=>({...entry,index}))});
+/** `gone` holds the tasks that are in the trash or deleted: a change that waits for one of them is left out (ADR-0412). */
+const shownRow=(row:any,gone?:ReadonlySet<string>):ReadRow=>({event:row.event_id,at:new Date(row.updated_at).toISOString(),project_id:row.project_id??null,group_id:row.group_id??null,
+  applied:row.applied as ReadChange[],unsure:(row.unsure as ReadChange[]).map((entry,index)=>({...entry,index})).filter(entry=>entry.resolved||!entry.task||!gone?.has(entry.task))});
+/** A waiting change of a read `r`, as SQL over its entry `u`: not answered yet, and its task, when it names one, is still on a list. */
+const WAITS=`NOT u ? 'resolved' AND (u->>'task' IS NULL OR EXISTS (SELECT 1 FROM owner_tasks t WHERE t.id=u->>'task' AND t.deleted_at IS NULL))`;
 
 type Deps={control:pg.Pool;archive:ArchiveRepository;access:SourceAccessRepository;guards:GuardRepository;contexts:LearningContextRepository;
   prepared:PreparedContextRepository;preparation:PreparationRepository;projects:ProjectRepository;tasks:TaskRepository;call:RuntimeCall;
@@ -145,7 +155,8 @@ export class TaskReadRepository {
   /**
    * What auto update changed, and what it was unsure of, newest first (GET /v1/tasks/updates). `show` 'needs' (the
    * default) lists only the reads that hold a change still waiting for the owner; 'all' lists every read that changed
-   * or held something. `needs` counts the waiting changes of the list asked for, whatever `show` is.
+   * or held something. `needs` counts the waiting changes of the list asked for, whatever `show` is. A waiting change
+   * whose task went to the trash is neither shown nor counted.
    */
   async list(principal:Reader,input:{show?:string|null;scope?:string|null}={}):Promise<{updates:ReadRow[];needs:number}> {
     admin(principal);
@@ -153,11 +164,15 @@ export class TaskReadRepository {
     if(show!=='needs'&&show!=='all')throw new HttpError(400,'invalid_task_update_filter');
     // The personal list has no group, so nothing is read for it.
     if(scope!=='all'&&scope!=='personal'&&!/^[a-f0-9]{64}$/.test(scope))throw new HttpError(400,'invalid_task_scope');
-    const waiting=`EXISTS (SELECT 1 FROM jsonb_array_elements(r.unsure) u WHERE NOT u ? 'resolved')`,within=`($1='all' OR r.project_id=$1)`;
+    const waiting=`EXISTS (SELECT 1 FROM jsonb_array_elements(r.unsure) u WHERE ${WAITS})`,within=`($1='all' OR r.project_id=$1)`;
     const rows=(await this.s.control.query(`SELECT r.event_id,r.project_id,r.group_id,r.applied,r.unsure,r.updated_at FROM task_reads r WHERE r.state='done' AND ${within}
       AND ${show==='needs'?waiting:`(jsonb_array_length(r.applied)>0 OR jsonb_array_length(r.unsure)>0)`} ORDER BY r.updated_at DESC,r.event_id LIMIT 100`,[scope])).rows;
-    const needs=Number((await this.s.control.query(`SELECT count(*) FROM task_reads r,jsonb_array_elements(r.unsure) u WHERE r.state='done' AND ${within} AND NOT u ? 'resolved'`,[scope])).rows[0].count);
-    return {updates:rows.map(shownRow),needs};
+    const needs=Number((await this.s.control.query(`SELECT count(*) FROM task_reads r,jsonb_array_elements(r.unsure) u WHERE r.state='done' AND ${within} AND ${WAITS}`,[scope])).rows[0].count);
+    // A change that waits for a task someone put in the trash since has nothing left to change: it is not shown.
+    const named=[...new Set(rows.flatMap(row=>(row.unsure as ReadChange[]).map(entry=>entry.task).filter((task):task is string=>!!task)))];
+    const gone=new Set<string>(named.length?(await this.s.control.query(`SELECT wanted.id FROM unnest($1::text[]) wanted(id) WHERE NOT EXISTS (SELECT 1 FROM owner_tasks t WHERE t.id=wanted.id AND t.deleted_at IS NULL)`,
+      [named])).rows.map(row=>row.id as string):[]);
+    return {updates:rows.map(row=>shownRow(row,gone)).filter(row=>show==='all'||row.unsure.some(entry=>!entry.resolved)),needs};
   }
   /**
    * The owner's answer to one change that waited for them (POST /v1/tasks/updates/:event): `apply` makes it, as the
@@ -174,7 +189,7 @@ export class TaskReadRepository {
     let task=entry.task;
     if(action==='apply') {
       const fields=entry.fields,change={...(fields.title!==undefined?{title:fields.title}:{}),...(fields.stage!==undefined?{status:fields.stage}:{}),...(fields.priority!==undefined?{priority:fields.priority}:{}),
-        ...(fields.waits_on?{assignees:fields.waits_on}:{}),...(fields.blocked_by?{blocked_by:fields.blocked_by}:{})};
+        ...(fields.waits_on?{assignees:fields.waits_on}:{}),...(fields.blocked_by?{blocked_by:fields.blocked_by}:{}),...(fields.due!==undefined?{due_on:fields.due}:{})};
       // The same press again finds the same operation, so a change is never made twice.
       const operation_id='update:'+digest(canonical(['task-update-answer-v1',event,index]));
       if(entry.task===null)task=((await this.s.tasks.create(principal,{operation_id,...change,scope:found.project_id,group:found.group_id})) as {id:string}).id;
@@ -335,9 +350,9 @@ export class TaskReadRepository {
         :event.what==='added'?added.has(item.id)&&!known[item.id]?'added':null
         :whole?null:!known[item.id]?'added':known[item.id]!.h!==itemHash(item.text)?'renamed':null;
       const kept:ListKept={message:event.message,version:Math.max(event.version,state?.version??0),items:{},fresh:{}};
-      const items=event.items.map(item=>{
+      const items=event.items.map((item,spot)=>{
         const task=taskOf(item),did=now(item),who=item.by?byAccount.get(appAccount(app,item.by.id)??''):undefined;
-        kept.items[item.id]={h:itemHash(item.text),task};
+        kept.items[item.id]={h:itemHash(item.text),task,n:spot};
         // Only an item this read is about can get its task: every item of a list read whole, else the ones just touched.
         let fresh:string|undefined;
         if(!task&&(whole||did)){fresh='n'+(Object.keys(kept.fresh).length+1);kept.fresh[fresh]={item:item.id,title:item.text};}
@@ -365,14 +380,27 @@ export class TaskReadRepository {
     // A message with no words, and a reaction on nothing Nocheh can read, say nothing about a task.
     if(!('text' in message)&&!('checklist' in message)&&!('reaction' in message&&about.length))return {skip:'no_words'};
     const place=chats.get(space),group=place?.kind==='topic'?chats.get(chats.parentOf(space)??''):place;
+    // The other tasks' titles fit a share of the question: the reader counts a letter outside ASCII as six.
+    const titled:{id:string;title:string;closed?:true}[]=[];let room=OTHER_TITLES_ROOM;
+    for(const task of view.tasks) {
+      if(!task.brief)continue;
+      const title=cut(task.title,80),size=40+[...title].reduce((sum,char)=>sum+(char.charCodeAt(0)<128?1:6*char.length),0);
+      if(size>room)break;
+      room-=size;titled.push({id:taskName.get(task.id)!,title,...(task.state==='open'?{}:{closed:true as const})});
+    }
     const payload={
       project,group:group?.title??null,topic:place?.kind==='topic'?place.title??null:null,
       stages:view.stages.map(stage=>({id:stage.id,name:stage.name,kind:stage.category})),
       priorities:view.priorities.map(priority=>({level:priority.level,name:priority.name})),
       people:view.people.map(person=>({id:personName.get(person.id),name:person.name})),
-      tasks:view.tasks.map(task=>({id:taskName.get(task.id),title:task.title,stage:task.status,priority:task.priority,
+      // The day a spoken day ("tomorrow", "by Friday") is worked out from, in the owner's time zone.
+      today:view.today+' ('+['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'][new Date(view.today+'T00:00:00Z').getUTCDay()]+')',
+      tasks:view.tasks.filter(task=>!task.brief).map(task=>({id:taskName.get(task.id),title:task.title,stage:task.status,priority:task.priority,
         waits_on:task.assignees.map(person=>personName.get(person)).filter(Boolean),blocked_by:task.blocked_by.map(other=>taskName.get(other)).filter(Boolean),
+        ...(task.due?{due:task.due}:{}),
         ...(task.group===space?{here:true}:task.group?{place:chats.get(task.group)?.title??null}:{}),...(task.tracks_topic&&task.group===space?{tracks_this_topic:true}:{})})),
+      // The project's other tasks, by title alone: enough to find one a message is about before a new one is added.
+      ...(titled.length?{other_tasks:titled}:{}),
       earlier:before,...(answers.length?{replies_to:answers}:{}),...(about.length?{about}:{}),message,
     };
     return {payload,aliases,seen,list};
@@ -398,7 +426,7 @@ export class TaskReadRepository {
     const applied:ReadChange[]=[],unsure:ReadChange[]=[],tasks=new Map(view.tasks.map(task=>[task.id,task]));
     const people=new Map(view.people.map(person=>[person.id,person.name])),titles=new Map(view.tasks.map(task=>[task.id,task.title]));
     const writer=sender.actor.kind==='owner'?{owner:true as const}:{account:sender.account,name:sender.actor.kind==='member'?sender.actor.name??null:null};
-    let added=0;const made=new Set<string>();
+    let added=0;const made=new Set<string>(),touched=new Set<string>();
     // A to-do list may change one task per item; any other message at most READ_CHANGES.
     for(const [index,change] of asked.slice(0,list?LIST_ITEMS:READ_CHANGES).entries()) {
       // A list item with no task yet: its task is new, titled with the item's own words, and added once. A "new" titled
@@ -418,9 +446,10 @@ export class TaskReadRepository {
         else if(field==='stage'){if(!view.stages.some(stage=>stage.id===change.stage))wrong=true;else{fields.stage=change.stage;body.status=change.stage;}}
         else if(field==='priority'){if(change.priority<0||change.priority>4)wrong=true;else{fields.priority=change.priority;body.priority=change.priority;}}
         else if(field==='waits_on'){const people=change.waits_on.map(name=>aliases.people[name]);if(people.some(person=>!person))wrong=true;else{fields.waits_on=people as string[];body.assignees=people;}}
+        else if(field==='due'){if(!isDay(change.due))wrong=true;else{fields.due=change.due;body.due_on=change.due;}}
         else {const others=change.blocked_by.map(name=>aliases.tasks[name]);if(others.some(other=>!other||other===target))wrong=true;else{fields.blocked_by=others as string[];body.blocked_by=others;}}
       }
-      if(wrong||!Object.keys(body).length||!task&&!fields.title)continue;
+      if(wrong||!task&&!fields.title)continue;
       // What the task already says is no change.
       if(task) {
         if(fields.title===task.title){delete fields.title;delete body.title;}
@@ -428,7 +457,9 @@ export class TaskReadRepository {
         if(fields.priority===task.priority){delete fields.priority;delete body.priority;}
         if(fields.waits_on&&[...fields.waits_on].sort().join()===[...task.assignees].sort().join()){delete fields.waits_on;delete body.assignees;}
         if(fields.blocked_by&&[...fields.blocked_by].sort().join()===[...task.blocked_by].sort().join()){delete fields.blocked_by;delete body.blocked_by;}
-        if(!Object.keys(body).length)continue;
+        if(fields.due===task.due){delete fields.due;delete body.due_on;}
+        // A message the reader is sure is about a task, with nothing of it to change, still shows the task is alive (ADR-0411).
+        if(!Object.keys(body).length){if(change.sure&&!sender.readOnly)touched.add(task.id);continue;}
       }
       const shown:NonNullable<ReadChange['shown']>={...(fields.stage?{stage:view.stages.find(stage=>stage.id===fields.stage)?.name??fields.stage}:{}),
         ...(fields.waits_on?{waits_on:fields.waits_on.map(person=>people.get(person)??'Someone')}:{}),...(fields.blocked_by?{blocked_by:fields.blocked_by.map(other=>titles.get(other)??'A task')}:{})};
@@ -450,6 +481,7 @@ export class TaskReadRepository {
         unsure.push({...entry,problem:/^[a-z][a-z0-9_]{0,59}$/.test(error.code)?error.code:'refused'});
       }
     }
+    await this.s.tasks.autoTouch(project,[...touched].filter(task=>!applied.some(entry=>entry.task===task)));
     return {state:'done',applied,unsure};
   }
 }

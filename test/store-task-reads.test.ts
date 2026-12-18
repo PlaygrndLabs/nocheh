@@ -12,17 +12,22 @@ import {installMembersForTest} from '../src/members.js';
 import {honchoEngine} from '../src/memory/honcho.js';
 import {connectStores,initializeStoreDatabases} from '../src/stores/connections.js';
 import {READ_TRIES,readAnswer} from '../src/stores/task-reads.js';
+import {AUTO_TASKS} from '../src/stores/tasks.js';
 import {fixtureServices} from './fixture-agent.js';
 import {ALI,GP1,GP1_TOPIC,GP1_TOPIC_KEY,GP4,GP_GROUP_IDS,MEMBER_GP,MEMBER_GP_ACCOUNT,MEMBER_GP_ID,NG_GROUP_IDS,OWNER,P1,fixtureChats,fixtureDirectory,memberAppMembers,
   seedAssignee,seedChats,seedGroups,seedMembers} from './fixture-groups.js';
 
 const served=[...GP_GROUP_IDS,...NG_GROUP_IDS],owner:Reader={admin:true,scope:null};
-const change=(task:string,set:string[],values:Record<string,unknown>={})=>({task,set,title:'',stage:'',priority:0,waits_on:[],blocked_by:[],sure:true,why:'The message says so.',...values});
+const change=(task:string,set:string[],values:Record<string,unknown>={})=>({task,set,title:'',stage:'',priority:0,waits_on:[],blocked_by:[],due:'',sure:true,why:'The message says so.',...values});
 
 test('the answer of a task read is taken only in its exact shape',()=>{
   assert.deepEqual(readAnswer({changes:[]}),[]);
   assert.equal(readAnswer({changes:[change('n12',[])]})[0]!.task,'n12','a to-do list item that has no task yet');
   assert.equal(readAnswer({changes:[change('t12',['stage'],{stage:'done',why:'w'.repeat(500)})]})[0]!.why.length,200,'a long reason is cut');
+  // ADR-0411: a change may set the day a task is due; an answer kept from before the field existed reads without one.
+  assert.equal(readAnswer({changes:[change('t1',['due'],{due:'2031-05-06'})]})[0]!.due,'2031-05-06');
+  const {due:_due,...older}=change('t1',['stage'],{stage:'done'});assert.equal(readAnswer({changes:[older]})[0]!.due,'');
+  assert.throws(()=>readAnswer({changes:[change('t1',['due'],{due:20310506})]}),{code:'task_read_answer_rejected'});
   for(const bad of [{},{changes:{}},{changes:[{}]},{changes:[change('task-1',['stage'])]},{changes:[change('t1',['notes'])]},{changes:[change('t1',['stage'],{priority:'high'})]},
     {changes:[change('t1',['stage'],{sure:'yes'})]},{changes:[change('t1',['waits_on'],{waits_on:'p1'})]},{changes:Array.from({length:31},()=>change('t1',['stage']))},{changes:[change('n0',[])]},{changes:[change('n100',[])]}])
     assert.throws(()=>readAnswer(bad),{code:'task_read_answer_rejected'},JSON.stringify(bad).slice(0,80));
@@ -144,6 +149,11 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     await assert.rejects(s.taskReads.resolve(owner,merged.id,{index:3,action:'apply'}),{code:'task_update_not_found'});
     await assert.rejects(s.taskReads.resolve(owner,merged.id,{index:0,action:'keep'}),{code:'invalid_task_update_answer'});
     await assert.rejects(s.taskReads.list({admin:false,scope:GP1} as any),{status:403});
+    // ADR-0412: a change that waits for a task someone put in the trash is neither shown nor counted; back with the task.
+    await db.query('UPDATE owner_tasks SET deleted_at=now() WHERE id=$1',[api.id]);
+    assert.deepEqual([(await s.taskReads.list(owner)).needs,(await s.taskReads.list(owner)).updates.length,(await s.taskReads.list(owner,{show:'all'})).updates[0]!.unsure.length],[0,0,0]);
+    await db.query('UPDATE owner_tasks SET deleted_at=NULL WHERE id=$1',[api.id]);
+    assert.equal((await s.taskReads.list(owner)).needs,1);
     const answered=await s.taskReads.resolve(owner,merged.id,{index:0,action:'apply'});
     assert.equal(answered.unsure[0]!.resolved,'applied');
     const raised=await s.tasks.get(owner,api.id);
@@ -256,6 +266,13 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     let state=await kept(posted.message);
     assert.deepEqual([Object.keys(state.items),state.items['1'].task,state.items['2'].task,state.items['7'].task],[['1','2','3','4','5','6','7'],login.id,refund.id,null]);
     assert.ok(!JSON.stringify(state).includes('Refund'),'the kept list holds no words');
+    // ADR-0412: the tasks of a group's newest to-do list keep the list's order within one priority, and stay on the
+    // current part of the project's list however long nothing happens to them.
+    assert.deepEqual([state.items['1'].n,state.items['2'].n,state.items['7'].n],[0,1,6]);
+    await db.query(`UPDATE owner_tasks SET updated_at=now()-interval '90 days',priority=0 WHERE project_id=$1`,[P1]);
+    const spots=await s.tasks.seenIn(P1,GP1);
+    assert.deepEqual([spots.tasks.slice(0,4).map(task=>task.id),spots.backlog>0],[[login.id,refund.id,report,filters],true],'the list\'s items, in its order; the rest of the project waits in the backlog');
+    await db.query(`UPDATE owner_tasks SET updated_at=now() WHERE project_id=$1`,[P1]);
 
     // Mira ticks an item: the notice says who and which. The list's own edit for that tick says nothing new.
     const ticked=sprint.map(entry=>entry.id===2?{...entry,done:MEMBER_GP}:entry);
@@ -300,6 +317,37 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     assert.deepEqual([shown().title,shown().posted,item('payment api').now,/^t\d+$/.test(item('payment api').task),item('Dark mode').new],['کارهای هفته',true,'ticked',true,'n1']);
     read=await row(old.id);
     assert.deepEqual([read.applied.map((entry:any)=>entry.title),(await kept(424242)).items['1'].task,(await kept(424242)).items['2'].task],[['Dark mode'],api.id,read.applied[0].task]);
+
+    // ADR-0411: the question says what day it is; a read may set the day a task is due, and never a day that does not exist.
+    const named=(title:string):string=>[...asked.at(-1)!.tasks,...(asked.at(-1)!.other_tasks??[])].find((entry:any)=>entry.title===title).id;
+    const answerFor=(build:()=>unknown[])=>{answer={get changes(){return build();}};};
+    answerFor(()=>[change(named('Payment API'),['due'],{due:'2031-05-06'}),change(named('Login page'),['due'],{due:'2031-02-30'})]);
+    const dated=await say(OWNER,'The payment API must be ready by the sixth of May',14,{name:'Owner'});
+    assert.equal(await s.taskReads.run(),1);
+    assert.match(asked.at(-1)!.today,/^\d{4}-\d{2}-\d{2} \((Sun|Mon|Tues|Wednes|Thurs|Fri|Satur)day\)$/);
+    assert.deepEqual((await row(dated.id)).applied.map((entry:any)=>[entry.title,entry.fields]),[['Payment API',{due:'2031-05-06'}]]);
+    assert.equal(((await s.tasks.get(owner,api.id)) as any).due_on,'2031-05-06');
+    // A message that is plainly about a task and changes nothing of it marks the task as touched, with no entry in its
+    // history, so it stays on the current part of its list (ADR-0410). A guess touches nothing.
+    const age=async(id:string)=>Number((await db.query('SELECT extract(epoch FROM now()-updated_at) AS age,revision FROM owner_tasks WHERE id=$1',[id])).rows[0].age);
+    await db.query(`UPDATE owner_tasks SET updated_at=now()-interval '40 days' WHERE id=ANY($1)`,[[api.id,login.id]]);
+    const revisionBefore=((await s.tasks.get(owner,api.id)) as any).revision;
+    answerFor(()=>[change(named('Payment API'),[]),change(named('Login page'),[],{sure:false})]);
+    const talk=await say(MEMBER_GP,'Any news on the payment API?',15,{name:'Mira'});
+    assert.equal(await s.taskReads.run(),1);
+    assert.deepEqual([(await row(talk.id)).applied,(await row(talk.id)).unsure],[[],[]]);
+    assert.ok(await age(api.id)<60&&await age(login.id)>86400,'only the task the reader is sure of');
+    assert.equal(((await s.tasks.get(owner,api.id)) as any).revision,revisionBefore);
+    // A project with more tasks than a read is shown in full gives the rest by title alone, and a read can still change one.
+    for(let index=0;index<AUTO_TASKS;index++)await add('more-'+index,{title:'Filler work '+index,scope:P1,group:GP1_TOPIC});
+    await db.query(`UPDATE owner_tasks SET updated_at=now()-interval '50 days' WHERE id=$1`,[api.id]);
+    answerFor(()=>[change(named('Payment API'),['priority'],{priority:3})]);
+    const found=await say(OWNER,'The payment API is important now',16,{name:'Owner'});
+    assert.equal(await s.taskReads.run(),1);
+    assert.equal(asked.at(-1)!.tasks.length,AUTO_TASKS);
+    assert.ok(asked.at(-1)!.other_tasks.some((entry:any)=>entry.title==='Payment API'&&Object.keys(entry).join()==='id,title'),'an older task goes by title alone');
+    assert.deepEqual((await row(found.id)).applied.map((entry:any)=>[entry.title,entry.fields]),[['Payment API',{priority:3}]]);
+    await db.query(`DELETE FROM owner_tasks WHERE title LIKE 'Filler work %'`);
 
     // The model does not answer: asked again later, a little later each time, then given up on. An odd answer counts the same.
     answer=Error('runtime_unavailable');
