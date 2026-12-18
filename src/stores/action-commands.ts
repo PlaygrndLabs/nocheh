@@ -28,6 +28,7 @@ import type {PrivateAnswerRepository} from './private-answers.js';
 import {currentChats} from './chats.js';
 import {chatAddButton,type ChatAddChoice,type ChatAdds} from './chat-adds.js';
 import {scheduleButton,type ScheduleChoice,type ScheduleNotices} from './schedule-notices.js';
+import {updateButton,type TaskUpdateCards} from './task-update-cards.js';
 import type {ActionBecause} from './action-because.js';
 
 type ActionKind='telegram'|'controlled'|'background'|'list'|'task';
@@ -138,7 +139,7 @@ const listed=(action:{kind:string;arguments:Record<string,any>;summary?:string|n
 export class ActionCommandRepository {
   constructor(readonly access:SourceAccessRepository,readonly telegram:TelegramActionRepository,readonly tools:ControlledActionRepository,
     readonly call?:RuntimeCall,readonly jobs?:BackgroundJobRepository,readonly tasks?:TaskRepository,readonly answers?:PrivateAnswerRepository,
-    readonly adds?:ChatAdds,readonly schedules?:ScheduleNotices,readonly because?:ActionBecause){}
+    readonly adds?:ChatAdds,readonly schedules?:ScheduleNotices,readonly because?:ActionBecause,readonly updates?:TaskUpdateCards){}
   /** Whose words asked for an action, quoted, for its card in the owner's private chat (ADR-0294); null for a run Nocheh
    *  started itself, such as a schedule's or a job's, whose card names it as where it was asked. */
   private async askedLine(kind:'telegram'|'controlled',id:string,line:Record<ApprovalText,string>):Promise<string|null> {
@@ -730,6 +731,8 @@ export class ActionCommandRepository {
     if(added&&typeof query.id==='string')return this.chatAddPressed(query,added[1] as ChatAddChoice,added[2]!,source);
     const schedule=typeof query?.data==='string'?scheduleButton.exec(query.data):null;
     if(schedule&&typeof query.id==='string')return this.schedulePressed(query,schedule[1] as ScheduleChoice,schedule[2]!,schedule[3]!,source);
+    const update=typeof query?.data==='string'?updateButton.exec(query.data):null;
+    if(update&&typeof query.id==='string')return this.updatePressed(query,update[1] as 'a'|'d',update[2]!,source);
     const privately=typeof query?.data==='string'?answerButton.exec(query.data):null;
     if(privately&&typeof query.id==='string')return this.answerPressed(privately[1]!,query,source);
     if(!data||typeof query.id!=='string')return false;
@@ -901,6 +904,14 @@ export class ActionCommandRepository {
   }
   /** Pause or Delete under the message after a reply set a schedule (ADR-0266): only the owner's press in their private
    *  chat acts, as for Retry failed. */
+  /** Apply or Dismiss on a change auto update was not sure of (ADR-0416): only the owner's press in their private chat. */
+  private async updatePressed(query:any,choice:'a'|'d',key:string,source:SourceReference):Promise<boolean> {
+    const chat=String(query.message?.chat?.id??''),policy=this.access.policy(),owner=ownerChat(policy),{line}=await this.texts();
+    const presser=String(query.from?.id??''),home=telegramChat(chat);
+    const reply=!owner||!policy.owner_id||presser!==policy.owner_id||home!==owner?line.only_owner:this.updates?await this.updates.press(choice,key,source.id):line.changed;
+    await this.approval({kind:'answer',chat_id:chat,callback_query_id:query.id,text:Array.from(reply).slice(0,200).join('')},10000);
+    return true;
+  }
   private async schedulePressed(query:any,choice:ScheduleChoice,store:string,job:string,source:SourceReference):Promise<boolean> {
     const chat=String(query.message?.chat?.id??''),policy=this.access.policy(),owner=ownerChat(policy);
     const lines=scheduleNoticeLines((await ownerPrompts(this.access.stores.control))['schedules.notice_texts']);

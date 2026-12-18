@@ -12,6 +12,7 @@ import {installMembersForTest} from '../src/members.js';
 import {honchoEngine} from '../src/memory/honcho.js';
 import {connectStores,initializeStoreDatabases} from '../src/stores/connections.js';
 import {READ_TRIES,readAnswer} from '../src/stores/task-reads.js';
+import {updateCardId} from '../src/stores/task-update-cards.js';
 import {AUTO_TASKS} from '../src/stores/tasks.js';
 import {fixtureServices} from './fixture-agent.js';
 import {ALI,GP1,GP1_TOPIC,GP1_TOPIC_KEY,GP4,GP_GROUP_IDS,MEMBER_GP,MEMBER_GP_ACCOUNT,MEMBER_GP_ID,NG_GROUP_IDS,OWNER,P1,fixtureChats,fixtureDirectory,memberAppMembers,
@@ -44,10 +45,12 @@ test('auto update reads each group message once and keeps the project\'s tasks c
   // Mira (MEMBER_GP) is a member who talks in GP1 and may change tasks.
   const restoreChats=installChatsForTest(fixtureDirectory(served)),restoreMembers=installMembersForTest(memberAppMembers());
   const restore=()=>{restoreMembers();restoreChats();};
-  const asked:Record<string,any>[]=[],learned:Record<string,any>[]=[],scanned:Record<string,any>[]=[];let scanAnswer:(question:any)=>unknown[]=()=>[];let answer:unknown={changes:[]},note:unknown='Work moves from build to review; a like on a plan means yes.';
+  const asked:Record<string,any>[]=[],learned:Record<string,any>[]=[],scanned:Record<string,any>[]=[],notices:Record<string,any>[]=[],pressed:string[]=[];let scanAnswer:(question:any)=>unknown[]=()=>[];let answer:unknown={changes:[]},note:unknown='Work moves from build to review; a like on a plan means yes.';
   const s=fixtureServices(stores,{dataDir:root,detectorVersion:'fixture',serviceToken:token,policy:()=>policy,
     runtime:async(operation,input)=>{
       if(operation==='guard.detect')return {literals:String(input.text).includes('saffronpass')?['saffronpass']:[]};
+      if(operation==='telegram.notice'){notices.push(JSON.parse(JSON.stringify(input)));return {state:'done'};}
+      if(operation==='telegram.approval'){pressed.push(String(input.text));return {state:'done'};}
       assert.equal(operation,'tasks.read');
       // The call carries the filter's kind of one-time key, the owner's, bound to the message's own conversation.
       const actor=reader({headers:{authorization:'Bearer '+input.archive_credential}} as IncomingMessage,token);
@@ -403,6 +406,48 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     const waitingNow=(await s.taskReads.list(owner,{scope:P1})).updates.flatMap(update=>update.unsure.filter(entry=>!entry.resolved&&entry.task===api.id));
     assert.deepEqual(waitingNow.map(entry=>entry.why),['Waits for review.']);
     await assert.rejects(s.taskReads.resolve(owner,guessed.id,{index:0,action:'apply'}),(error:any)=>error.status===409,'a replaced change is no longer answered');
+
+    // Each change that waits goes to the owner's private chat with Apply and Dismiss (ADR-0416); one replaced before it
+    // went is never sent.
+    notices.length=0;await s.taskUpdateCards.run();
+    const card=(id:string)=>notices.filter(notice=>notice.id===updateCardId(id,0));
+    assert.equal(card(guessed.id).length,0);
+    assert.equal((await db.query('SELECT state FROM task_update_cards WHERE id=$1',[updateCardId(guessed.id,0)])).rows[0].state,'skipped');
+    const sent=card(newer.id)[0]!;
+    assert.equal(sent.chat_id,OWNER,'only the owner\'s private chat');
+    assert.match(sent.text,/Not sure about this change in “P1”/);
+    assert.match(sent.text,/Task: “Payment API”\nStage: .+\n\nWhy: Waits for review\./);
+    assert.deepEqual(sent.buttons.flat().map((button:any)=>button.callback),['nua'+updateCardId(newer.id,0).slice(0,40),'nud'+updateCardId(newer.id,0).slice(0,40)]);
+    notices.length=0;await s.taskUpdateCards.run();
+    assert.equal(notices.length,0,'sent once');
+    // A later message replaces it: the sent message says so and loses its buttons; the newest one goes.
+    answerFor(()=>[change(named('Payment API'),['stage'],{stage:'doing',sure:false,why:'Back in progress.'})]);
+    const newest=await say(OWNER,'Payment API needs one more change',54,{name:'Owner'});
+    assert.equal(await s.taskReads.run(),1);
+    await s.taskUpdateCards.run();
+    const replaced=card(newer.id)[0]!;
+    assert.deepEqual([replaced.edit,replaced.buttons],[true,undefined]);
+    assert.match(replaced.text,/replaced this change\.$/);
+    assert.equal(card(newest.id).length,1);
+    // The owner's Dismiss answers it as the Updates tab does, and the message says so; a second press changes nothing.
+    // Only the owner's press in their private chat answers it.
+    const press=async(from:string,data:string)=>{
+      const update=++serial,payload={update_id:update,callback_query:{id:'query-'+update,from:{id:Number(from),is_bot:false,first_name:'Someone'},chat_instance:'1',data,
+        message:{message_id:7,date:start,chat:{id:Number(OWNER),type:'private'},reply_markup:{inline_keyboard:[[{text:'Dismiss',callback_data:data}]]}}}};
+      const envelope:Envelope={version:1,key:key+':'+update,origin:'live',bot_id:key,kind:'telegram_update',scope:OWNER,source_id:String(update),revision:String(update),occurred_at:String(start),text:null,payload};
+      const source=(await s.capture.capture(envelope)).source.reference;
+      assert.equal(await s.actionCommands.callback(source),true);return pressed.at(-1);
+    };
+    notices.length=0;
+    assert.equal(await press(MEMBER_GP,'nud'+updateCardId(newest.id,0).slice(0,40)),'Only the owner can approve or reject this.');
+    assert.equal((await row(newest.id)).unsure[0].resolved,undefined);
+    assert.equal(await press(OWNER,'nud'+updateCardId(newest.id,0).slice(0,40)),'❌ Dismissed. The task stays as it is.');
+    assert.equal((await row(newest.id)).unsure[0].resolved,'dismissed');
+    assert.deepEqual([notices.length,notices[0]!.edit],[1,true]);
+    assert.match(notices[0]!.text,/Dismissed\. The task stays as it is\.$/);
+    assert.equal(await s.taskUpdateCards.press('a',updateCardId(newest.id,0).slice(0,40),'press-2'),'This change was already answered.');
+    assert.equal((await s.tasks.get(owner,api.id)).status,'todo','nothing changed');
+    while(await s.taskReads.run());
 
     // A history scan the owner approved (ADR-0414) reads the group's messages that auto update did not read, a window at
     // a time, and writes what it is sure of, dated by those messages so it waits in the backlog.

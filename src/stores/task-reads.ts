@@ -18,6 +18,7 @@ import type {ProjectRepository} from './projects.js';
 import {isTaskCommand} from './task-commands.js';
 import type {AutoView,ScanPlan,TaskActor,TaskRepository} from './tasks.js';
 import type {GuardBinding} from './guards.js';
+import {TaskUpdateCards} from './task-update-cards.js';
 
 /**
  * Auto update (ADR-0395): while the owner has it on, each message, edit and reaction a served group receives is read
@@ -534,6 +535,8 @@ export class TaskReadRepository {
           await this.s.control.query(`UPDATE task_reads SET state='done',reason=NULL,applied=$2,unsure=$3,updated_at=now() WHERE event_id=$1`,
             [id,JSON.stringify(outcome.applied),JSON.stringify(outcome.unsure)]);
           await this.supersede(id,[...outcome.applied,...outcome.unsure].map(entry=>entry.task).filter((task):task is string=>!!task));
+          // Each change it was unsure of goes to the owner's private chat with Apply and Dismiss (ADR-0416).
+          await TaskUpdateCards.queue(this.s.control,id,outcome.unsure);
         }
         settled++;
       } catch(error) {

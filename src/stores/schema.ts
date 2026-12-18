@@ -40,6 +40,7 @@ import {memoryAccessSchema} from './memory-access-schema.js';
 import {ownerAutonomySchema} from './owner-autonomy.js';
 import {taskSchema} from './tasks.js';
 import {taskReadSchema} from './task-reads.js';
+import {taskUpdateCardSchema} from './task-update-cards.js';
 import {taskStatusSchema} from './task-status.js';
 import {notionSchema} from './notion.js';
 import {sheetsSchema} from './sheets.js';
@@ -184,6 +185,7 @@ ${memoryAccessSchema}
 ${ownerAutonomySchema}
 ${taskSchema}
 ${taskReadSchema}
+${taskUpdateCardSchema}
 ${taskStatusSchema}
 ${notionSchema}
 ${sheetsSchema}

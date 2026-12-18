@@ -12,8 +12,8 @@ import {restoredInactive,storageHeartbeat} from './lifecycle.js';
 import type {StorageServices} from './services.js';
 
 export function startStorageCapture(s:StorageServices,config:Settings,interval=1000) {
-  const status:Record<string,string>={capture:'starting',sends:'starting',reconciliation:'starting',guards:'starting',outbox:'starting',heartbeat:'starting',timings:'starting',reminders:'starting',topics:'starting',pinned:'starting',notices:'starting',reads:'starting',workflows:'starting',scans:'starting',imports:'starting',voices:'starting',machines:'starting',answers:'starting',members:'starting',adds:'starting',failures:'starting',reviews:'starting'};
-  let publisher:ReturnType<typeof workflowClient>|undefined,configured=false,staleSourcesReconciled=false,strandedRequested=false,schedulesArmed=false,schedulesRevived=false,reviveLogged=false,lostChecked=0,started=new Date(),timingsExpired=0,sendsExpired=0,remindersChecked=0,topicsChecked=0,statusChecked=0,noticesChecked=0,readsChecked=0,workflowsChecked=0,scansChecked=0,importsChecked=0,voicesChecked=0,machinesChecked=0,answersExpired=0,membersChecked=0,addsChecked=0,failuresChecked=0,reviewsSettled=false,settleTries=0,settleChecked=0;
+  const status:Record<string,string>={capture:'starting',sends:'starting',reconciliation:'starting',guards:'starting',outbox:'starting',heartbeat:'starting',timings:'starting',reminders:'starting',topics:'starting',pinned:'starting',notices:'starting',reads:'starting',workflows:'starting',scans:'starting',cards:'starting',imports:'starting',voices:'starting',machines:'starting',answers:'starting',members:'starting',adds:'starting',failures:'starting',reviews:'starting'};
+  let publisher:ReturnType<typeof workflowClient>|undefined,configured=false,staleSourcesReconciled=false,strandedRequested=false,schedulesArmed=false,schedulesRevived=false,reviveLogged=false,lostChecked=0,started=new Date(),timingsExpired=0,sendsExpired=0,remindersChecked=0,topicsChecked=0,statusChecked=0,noticesChecked=0,readsChecked=0,workflowsChecked=0,scansChecked=0,cardsChecked=0,importsChecked=0,voicesChecked=0,machinesChecked=0,answersExpired=0,membersChecked=0,addsChecked=0,failuresChecked=0,reviewsSettled=false,settleTries=0,settleChecked=0;
   const jobs:Record<string,()=>Promise<unknown>>={
     capture:()=>drainSourceSpool(s.capture,config.dataDir),
     // The front doors' send records, in their own stage so an outage here never holds up source capture.
@@ -64,6 +64,9 @@ export function startStorageCapture(s:StorageServices,config:Settings,interval=1
     workflows:async()=>{if(Date.now()-workflowsChecked<60000)return;workflowsChecked=Date.now();await s.taskReads.learnWorkflows();},
     // A history scan the owner approved reads its next window of past messages (ADR-0414); a done window is followed by the next at once.
     scans:async()=>{if(Date.now()-scansChecked<5000)return;if(!await s.taskReads.scanNext())scansChecked=Date.now();},
+    // A change auto update was not sure of goes to the owner's private chat with Apply and Dismiss, and its message says
+    // how it ended once answered or replaced (ADR-0416).
+    cards:async()=>{if(Date.now()-cardsChecked<5000)return;cardsChecked=Date.now();await s.taskUpdateCards.run();},
     // An import becomes ready once its messages are prepared; the owner hears about it once.
     imports:async()=>{if(Date.now()-importsChecked<30000)return;await s.imports.settle();importsChecked=Date.now();},
     // Voice notes saved before transcription was set up are transcribed a few at a time.

@@ -200,7 +200,13 @@ export const approvalTexts=[
   'task_private_scan: What it finds waits in the backlog, not on the pinned lists, and each change is in its task’s history with Undo. Nothing is posted in the groups.',
   'task_scan_started: ✅ Approved. Nocheh reads the messages now; what it finds goes to the backlog.',
   'task_done: ✅ Approved and changed.','task_rejected: ❌ Rejected. Nothing changed.',
-  'task_changed: 🚫 Not changed: the task, its list or the chats that see it changed after it was asked. Ask again if you still want it.'].join('\n');
+  'task_changed: 🚫 Not changed: the task, its list or the chats that see it changed after it was asked. Ask again if you still want it.',
+  'update_card: 📋 Not sure about this change in {project}, from {place}.','update_new: New task: {title}','update_task: Task: {title}',
+  'update_title: Title: {value}','update_stage: Stage: {value}','update_priority: Priority: {value}','update_waits: Waits on: {value}',
+  'update_blocked: Blocked by: {value}','update_due: Due: {value}','update_why: Why: {why}','update_none: none',
+  'update_apply: ✅ Apply','update_dismiss: ❌ Dismiss','update_applied: ✅ Applied.','update_dismissed: ❌ Dismissed. The task stays as it is.',
+  'update_replaced: ↪️ A later message about this task replaced this change.','update_gone: 🚫 The task is no longer on the list, so nothing changed.',
+  'update_decided: This change was already answered.','update_failed: ⚠️ It could not be applied. Look at it in the dashboard’s Tasks › Updates.'].join('\n');
 /** Starts an operation's follow-up turn in the chat that asked, as a reply to the asking message. {actions} lists ids, tools and states only. */
 export const actionContinued=['[Operations ended] Operations you asked for while answering this conversation have ended:','{actions}',
   'Read each one with mcp__nocheh__action_status, then give the answer it was for, here, in the language of the conversation. If one was rejected, failed or could not be confirmed, say so in one short line instead.',
@@ -211,6 +217,8 @@ export type ApprovalText='approve'|'reject'|'allow_once'|'allow_here'|'allow_alw
   'failed_action'|'unsure'|'not_run'|'read_closed'|'marked_ran'|'marked_not_run'|'marked_sent'|'marked_not_sent'|'reason_sign_in'|'reason_unreachable'|'reason_turned_off'|'reason_refused'|'reason_changed'|'reason_cancelled'|'reason_stopped'|'reason_sandbox'|'reason_other'|
   'from_job'|'from_schedule'|'from_schedule_in'|'asked_you'|'asked_member'|'unnamed_member'|'list'|'list_part'|'list_note'|'list_long'|'list_inbox'|'list_done'|'list_some'|'list_partly'|'list_partly_rejected'|'only_owner'|'only_requester'|'changed'|'decided'|'stop'|'stopping_job'|'job_ended'|'only_stop'|
   'task_add'|'task_move'|'task_move_family'|'task_change'|'task_comment'|'task_scan'|'task_no_chats'|'task_later'|'task_private_move'|'task_private_family'|'task_private_parts'|'task_private_scan'|'task_scan_started'|'task_done'|'task_rejected'|'task_changed'|
+  'update_card'|'update_new'|'update_task'|'update_title'|'update_stage'|'update_priority'|'update_waits'|'update_blocked'|'update_due'|'update_why'|'update_none'|
+  'update_apply'|'update_dismiss'|'update_applied'|'update_dismissed'|'update_replaced'|'update_gone'|'update_decided'|'update_failed'|
   'group_chat'|'topic_name'|'person_chat'|'person_chat_more'|'person_chat_other'|'unnamed_person'|'unknown_chat'|'not_served'|'name_project'|'name_id'|
   'not_sent'|'reason_not_served'|'reason_settings_changed'|'reason_member_changed'|'reason_app_unavailable'|'schedule_not_sent'|'schedule_not_run'|'schedule_failed'|'job_report_not_sent';
 /** The labeled lines, with any line the owner removed or left empty taken from the default, and so is a stored line
@@ -229,7 +237,9 @@ export function labeledLines(defaults:string,text:string|undefined):Record<strin
 export const labeledPlaceholders:Partial<Record<PromptKey,Readonly<Record<string,readonly string[]>>>>={
   'telegram.approval_texts':{group_chat:['{name}'],topic_name:['{name}'],person_chat:['{name}','{group}'],person_chat_more:['{name}','{group}','{count}'],
     person_chat_other:['{name}'],unnamed_person:['{id}'],name_project:['{name}','{project}'],name_id:['{name}','{id}'],not_sent:['{reason}'],
-    schedule_not_sent:['{chat}','{reason}'],schedule_not_run:['{chat}','{reason}'],schedule_failed:['{title}','{chat}'],job_report_not_sent:['{chat}','{reason}']},
+    schedule_not_sent:['{chat}','{reason}'],schedule_not_run:['{chat}','{reason}'],schedule_failed:['{title}','{chat}'],job_report_not_sent:['{chat}','{reason}'],
+    update_card:['{project}','{place}'],update_new:['{title}'],update_task:['{title}'],update_title:['{value}'],update_stage:['{value}'],update_priority:['{value}'],
+    update_waits:['{value}'],update_blocked:['{value}'],update_due:['{value}'],update_why:['{why}']},
   'background.texts':{machine_reads:['{place}','{size}'],notion_pages:['{pages}'],machine_changed:['{machine_name}','{files}'],machine_unchecked:['{machine_name}'],files_changed:['{files}']},
   'tasks.reminder_texts':{person:['{name}'],person_gone:['{name}'],set_by:['{who}','{place}'],written_by:['{who}','{place}','{fields}'],
     closed_by:['{who}','{place}'],merged:['{count}','{place}'],more_waiting:['{count}'],note_line:['{line}'],removed_in_group:['{count}','{times}']},

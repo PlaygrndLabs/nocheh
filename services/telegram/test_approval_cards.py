@@ -458,6 +458,20 @@ class ApprovalCardTests(unittest.IsolatedAsyncioTestCase):
                     await gateway.send_notice({**notice,'id':'b'*64,'buttons':[{'text':'Pause','callback':bad}]})
             self.assertEqual(len(sent),2)
 
+    async def test_an_unsure_task_change_carries_apply_and_dismiss(self):
+        # A change auto update was not sure of (ADR-0416): the same pattern storage sends and handles (updateButton).
+        with tempfile.TemporaryDirectory() as folder:
+            sent=[];edits=[];gateway=self.gateway(Path(folder),sent,edits)
+            key='ab'*20
+            notice={'id':'a'*64,'chat_id':'123','text':'📋 Not sure about this change',
+                    'buttons':[[{'text':'Apply','callback':'nua'+key},{'text':'Dismiss','callback':'nud'+key}]]}
+            self.assertEqual(await gateway.send_notice(notice),{'state':'done'})
+            self.assertEqual([[button.callback_data for button in row] for row in sent[0][3].inline_keyboard],[['nua'+key,'nud'+key]])
+            for bad in ('nux'+key,'nua'+key[:-1],'nua'+key.upper(),'nua'+key+'0','nu'):
+                with self.subTest(bad),self.assertRaises(ValueError):
+                    await gateway.send_notice({**notice,'id':'b'*64,'buttons':[{'text':'Apply','callback':bad}]})
+            self.assertEqual(len(sent),1)
+
     async def test_a_sent_notice_is_edited_in_place_and_only_that_one(self):
         from telegram.error import BadRequest, Forbidden
         with tempfile.TemporaryDirectory() as folder:
