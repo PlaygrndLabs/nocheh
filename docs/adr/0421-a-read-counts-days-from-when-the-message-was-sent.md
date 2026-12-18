@@ -1,4 +1,4 @@
-# ADR-0419: A read counts days from when the message was sent
+# ADR-0421: A read counts days from when the message was sent
 
 <status>
 Proposed on 2026-12-18, when the owner chose to read a day's group messages again with newer rules. Refines

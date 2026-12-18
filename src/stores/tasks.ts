@@ -2122,7 +2122,7 @@ export class TaskRepository {
    * ones past AUTO_TASKS marked `brief`; and the people of the project's groups that People knows, by the names its
    * chats see.
    */
-  /** `at`, when given, is when the message was sent: its "today", so a day it names counts from then (ADR-0419). */
+  /** `at`, when given, is when the message was sent: its "today", so a day it names counts from then (ADR-0421). */
   async autoView(project:string,group:string,at?:Date):Promise<AutoView|null> {
     const {settings}=await this.current(this.control);
     if(!settings.auto_update)return null;
