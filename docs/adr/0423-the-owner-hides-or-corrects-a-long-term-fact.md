@@ -28,6 +28,8 @@ fact in long-term memory before relying on it alone.
    is then hidden with the reason `corrected` ("You corrected it"). Asked again, the plugin answers the correction it
    already made.
 4. Owner routes: `POST /v1/memory/facts/hide` (`ids`, up to 50) and `POST /v1/memory/facts/correct` (`id`, `text`).
+5. A person on Memory › People shows the five newest long-term facts about them, with the same Hide and Correct, and
+   links to all of them. With Facts learning off, the person's own Facts say they no longer grow.
 
 ## Consequences
 

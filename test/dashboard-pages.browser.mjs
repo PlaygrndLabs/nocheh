@@ -5604,7 +5604,7 @@ test('Facts, People and Inbox review name each original next to its link', async
     .first();
   await unlinked.getByText('Source not recorded', {exact: true}).waitFor();
   assert.equal(await unlinked.locator('a[href^="#messages?source="]').count(), 0);
-  const learned = people.getByRole('link', {name: 'What long-term memory learned about Mira Chen'});
+  const learned = people.getByRole('link', {name: 'Everything long-term memory learned about Mira Chen'});
   assert.equal(await learned.getAttribute('href'), '#memory?view=longterm&about=' + '1'.repeat(64));
   await people.close();
   const {page: inbox, problems: inboxProblems} = await open('inbox?kind=memory_access&decision=' + '4'.repeat(64));
@@ -6522,6 +6522,48 @@ test('A long-term fact can be hidden or corrected, and both come back from Hidde
   await list.getByText(tour).waitFor({state: 'detached'});
   await page.goto(origin + '/#memory?view=longterm&tab=facts');
   await facts.getByText(tour).waitFor();
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
+test('A person on People shows what long-term memory learned, with Hide, and says when Facts learning is off (ADR-0423)', async () => {
+  const {page, problems} = await open('memory?view=people&person=' + '1'.repeat(64));
+  const learned = page.getByRole('list', {name: 'Long-term facts'});
+  const photo = 'Mira took photos from the ridge.';
+  await learned.getByText(photo).waitFor();
+  assert.deepEqual(
+    (await learned.locator('li p[dir="auto"]').allTextContents()).sort(),
+    ['Mira took photos from the ridge.', 'Mira wants to check the Kp forecast before the trip.'],
+    'only facts about this person',
+  );
+  assert.equal(await page.getByText('Facts learning is off', {exact: false}).count(), 0, 'no note while it is on');
+  const hidden = page.waitForRequest(
+    request => request.method() === 'POST' && request.url().endsWith('/memory/facts/hide'),
+  );
+  await learned.getByRole('button', {name: 'Hide: ' + photo}).click();
+  assert.deepEqual((await hidden).postDataJSON().ids, ['f4'.repeat(32)]);
+  await learned.getByText(photo).waitFor({state: 'detached'});
+  // Bring it back, so later pages see the preview as it was.
+  await page.goto(origin + '/#memory?view=longterm&tab=cleanup');
+  const list = page.getByRole('table', {name: 'Hidden facts'});
+  await list.getByRole('row').filter({hasText: photo}).getByRole('button', {name: 'Bring back'}).click();
+  await list.getByText(photo).waitFor({state: 'detached'});
+  // With Facts learning off, the person's own Facts say they no longer grow.
+  await page.goto(origin + '/#memory?view=facts');
+  const toggle = page.getByRole('switch', {name: 'Learn Facts and People facts'});
+  await toggle.click();
+  await page.getByText('New messages are learned by long-term memory only.', {exact: true}).waitFor();
+  await page.goto(origin + '/#memory?view=people&person=' + '1'.repeat(64));
+  await page
+    .getByText('Facts learning is off, so this list doesn’t grow. Long-term memory keeps learning below.', {
+      exact: true,
+    })
+    .waitFor();
+  if (process.env.NOCHEH_SCREENSHOT_DIR)
+    await page.getByRole('dialog').screenshot({path: process.env.NOCHEH_SCREENSHOT_DIR + '/person-long-term.png'});
+  await page.goto(origin + '/#memory?view=facts');
+  await toggle.click();
+  await page.getByText('New messages are learned into Facts and People facts again.', {exact: true}).waitFor();
   assert.deepEqual(problems, []);
   await page.close();
 });

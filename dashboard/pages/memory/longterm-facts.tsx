@@ -3,7 +3,7 @@
  * where it came from; and how many facts name their exact messages (ADR-0261 step 4). The owner can hide a fact or correct
  * its words (ADR-0423); either keeps the old one under Clean up › Hidden facts.
  */
-import {useState} from 'react';
+import {useState, type ReactNode} from 'react';
 import {apiPost} from '../../lib/api';
 import {useParam} from '../../lib/navigation';
 import {setParams} from '../../lib/routes';
@@ -63,21 +63,7 @@ export function LongTermFacts() {
     60000,
   );
   const counted = coverage.data?.coverage;
-  const feedback = useFeedback();
-  const [busy, setBusy] = useState('');
-  const [correcting, setCorrecting] = useState<Fact | null>(null);
-  const hide = async (fact: Fact) => {
-    setBusy(fact.id);
-    try {
-      await apiPost('/memory/facts/hide', {ids: [fact.id]});
-      feedback.toast('Hidden. Replies don’t use it; bring it back from Clean up › Hidden facts.');
-      void refreshResources();
-    } catch (failure) {
-      feedback.toast(errorWords(failure), 'bad');
-    } finally {
-      setBusy('');
-    }
-  };
+  const editing = useFactEditing();
   // The server hands facts 25 at a time; the table shows ROWS of them, so the page stays near one screen.
   const filter = chat + '\u0000' + about;
   const [part, setPart] = useState({filter, page: 0, index: 0});
@@ -162,14 +148,7 @@ export function LongTermFacts() {
           </thead>
           <tbody className="max-sm:block">
             {shown.map(fact => (
-              <FactRow
-                key={fact.id}
-                fact={fact}
-                busy={busy === fact.id}
-                disabled={!!busy}
-                onHide={() => void hide(fact)}
-                onCorrect={() => setCorrecting(fact)}
-              />
+              <FactRow key={fact.id} fact={fact} editing={editing} />
             ))}
           </tbody>
         </Table>
@@ -180,15 +159,65 @@ export function LongTermFacts() {
         onPage={next => turn(next > cursor.page * PARTS + index)}
         labels={['Newer', 'Older']}
       />
-      <Dialog
-        open={!!correcting}
-        onOpenChange={open => !open && setCorrecting(null)}
-        title="Correct this fact"
-        description="Write it as it should be. Replies use your words from now on; the old fact is kept under Clean up › Hidden facts."
-      >
-        {correcting && <CorrectForm key={correcting.id} fact={correcting} onDone={() => setCorrecting(null)} />}
-      </Dialog>
+      {editing.dialog}
     </Card>
+  );
+}
+
+/** Hide and Correct for long-term facts (ADR-0423), shared by Long-term › Facts and a person on People. */
+export type FactEditing = {busy: string; hide: (fact: Fact) => void; correct: (fact: Fact) => void; dialog: ReactNode};
+
+export function useFactEditing(): FactEditing {
+  const feedback = useFeedback();
+  const [busy, setBusy] = useState('');
+  const [correcting, setCorrecting] = useState<Fact | null>(null);
+  const hide = async (fact: Fact) => {
+    setBusy(fact.id);
+    try {
+      await apiPost('/memory/facts/hide', {ids: [fact.id]});
+      feedback.toast('Hidden. Replies don’t use it; bring it back from Clean up › Hidden facts.');
+      void refreshResources();
+    } catch (failure) {
+      feedback.toast(errorWords(failure), 'bad');
+    } finally {
+      setBusy('');
+    }
+  };
+  const dialog = (
+    <Dialog
+      open={!!correcting}
+      onOpenChange={open => !open && setCorrecting(null)}
+      title="Correct this fact"
+      description="Write it as it should be. Replies use your words from now on; the old fact is kept under Clean up › Hidden facts."
+    >
+      {correcting && <CorrectForm key={correcting.id} fact={correcting} onDone={() => setCorrecting(null)} />}
+    </Dialog>
+  );
+  return {busy, hide: fact => void hide(fact), correct: setCorrecting, dialog};
+}
+
+/** The Correct and Hide buttons of one fact. */
+export function FactButtons({fact, editing}: {fact: Fact; editing: FactEditing}) {
+  return (
+    <div className="flex gap-2 sm:justify-end">
+      <Button
+        size="sm"
+        disabled={!!editing.busy}
+        onClick={() => editing.correct(fact)}
+        aria-label={'Correct: ' + fact.text}
+      >
+        Correct
+      </Button>
+      <Button
+        size="sm"
+        busy={editing.busy === fact.id}
+        disabled={!!editing.busy}
+        onClick={() => editing.hide(fact)}
+        aria-label={'Hide: ' + fact.text}
+      >
+        Hide
+      </Button>
+    </div>
   );
 }
 
@@ -247,19 +276,7 @@ function CorrectForm({fact, onDone}: {fact: Fact; onDone: () => void}) {
 
 /** One fact as a table row: its words, when it was learned and how its source is known, and its originals. On a
  *  phone the cells stack. */
-function FactRow({
-  fact,
-  busy,
-  disabled,
-  onHide,
-  onCorrect,
-}: {
-  fact: Fact;
-  busy: boolean;
-  disabled: boolean;
-  onHide: () => void;
-  onCorrect: () => void;
-}) {
+function FactRow({fact, editing}: {fact: Fact; editing: FactEditing}) {
   const badge = factBadge(fact);
   return (
     <tr className="max-sm:block max-sm:border-b max-sm:border-line max-sm:py-2">
@@ -279,14 +296,7 @@ function FactRow({
         <OriginalList originals={fact.originals} more={fact.more} label="Where it came from" />
       </Td>
       <Td className="max-sm:block max-sm:border-0 max-sm:py-1 sm:w-48 sm:text-right">
-        <div className="flex gap-2 sm:justify-end">
-          <Button size="sm" disabled={disabled} onClick={onCorrect} aria-label={'Correct: ' + fact.text}>
-            Correct
-          </Button>
-          <Button size="sm" busy={busy} disabled={disabled} onClick={onHide} aria-label={'Hide: ' + fact.text}>
-            Hide
-          </Button>
-        </div>
+        <FactButtons fact={fact} editing={editing} />
       </Td>
     </tr>
   );

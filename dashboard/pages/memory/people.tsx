@@ -4,8 +4,9 @@
  */
 import {useState, type ReactNode} from 'react';
 import {ChevronRight, Eye, Pencil, Search, Share2, UserRound} from 'lucide-react';
+import {factsReasonText, type FactsPage} from '../../lib/memory-sources';
 import {useParam} from '../../lib/navigation';
-import {OriginalNames} from '../../lib/originals';
+import {OriginalNames, sentAt} from '../../lib/originals';
 import {href, setParams} from '../../lib/routes';
 import {refreshResources, useResource} from '../../lib/resource';
 import {
@@ -29,6 +30,7 @@ import {
   Textarea,
 } from '../../ui/core';
 import {Drawer, useFeedback} from '../../ui/overlay';
+import {FactButtons, useFactEditing} from './longterm-facts';
 import {CONFLICT_TEXT, certainty, EvidenceLinks, useChats, useCommand, useCursorPages, useDebounced} from './shared';
 
 type Entity = {
@@ -271,6 +273,7 @@ function PersonDetail({
 }) {
   const names = useNames();
   const grants = useResource<{grants: Grant[]}>('/memory-access/grants?after=', 30000);
+  const learning = useResource<{enabled: boolean}>('/memory/facts-learning', 60000);
   const facts = claims.filter(claim => !claim.object_entity_id);
   const relationships = claims.filter(claim => claim.object_entity_id);
   const sharedFor = (claim: Claim) =>
@@ -287,6 +290,11 @@ function PersonDetail({
 
       <section>
         <h3 className="mb-2 text-sm font-semibold">What Nocheh knows</h3>
+        {learning.data?.enabled === false && (
+          <p className="mb-2 text-[13px] text-muted">
+            Facts learning is off, so this list doesn’t grow. Long-term memory keeps learning below.
+          </p>
+        )}
         {facts.length === 0 ? (
           <p className="text-[13px] text-muted">No facts about this person yet.</p>
         ) : (
@@ -297,6 +305,8 @@ function PersonDetail({
           </ul>
         )}
       </section>
+
+      {entity.state === 'active' && <PersonLongTermFacts entity={entity} />}
 
       <section>
         <h3 className="mb-2 text-sm font-semibold">Relationships</h3>
@@ -330,17 +340,56 @@ function PersonDetail({
 
       {data.partial && <Notice>Only the first 200 facts are shown.</Notice>}
       {grants.error && <p className="text-[13px] text-muted">Couldn’t check which chats may use these facts.</p>}
-      {entity.state === 'active' && (
-        <a
-          className="block text-[13px] text-accent-text hover:underline"
-          href={href('memory', {view: 'longterm', about: entity.id})}
-        >
-          What long-term memory learned about {entity.name}
-        </a>
-      )}
       <MergePerson entity={entity} />
       <Technical value={{entity, bindings: data.bindings}} />
     </div>
+  );
+}
+
+/** How many of a person's newest long-term facts the panel shows; the rest are a link away. */
+const PERSON_FACTS = 5;
+
+/** What long-term memory learned about this person, newest first: the facts replies read. Hide and Correct work as on
+ *  Long-term › Facts (ADR-0423). */
+function PersonLongTermFacts({entity}: {entity: Entity}) {
+  const page = useResource<FactsPage>(
+    '/memory/facts?' + new URLSearchParams({chat: '', person: entity.id, after: ''}),
+    60000,
+  );
+  const editing = useFactEditing();
+  const facts = (page.data?.facts ?? []).slice(0, PERSON_FACTS);
+  return (
+    <section>
+      <h3 className="mb-2 text-sm font-semibold">What long-term memory learned</h3>
+      {page.error && !page.data ? (
+        <LoadError what="long-term facts" error={page.error} onRetry={() => void refreshResources()} />
+      ) : !page.data ? (
+        <LoadingRows rows={2} />
+      ) : facts.length === 0 ? (
+        <p className="text-[13px] text-muted">{factsReasonText(page.data.reason, 'list')}</p>
+      ) : (
+        <ul aria-label="Long-term facts" className="space-y-3">
+          {facts.map(fact => (
+            <li key={fact.id} className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+              <div className="min-w-0">
+                <p dir="auto" className="break-words text-[13px]">
+                  {fact.text}
+                </p>
+                <p className="text-xs text-muted">{sentAt(fact.learned_at)}</p>
+              </div>
+              <FactButtons fact={fact} editing={editing} />
+            </li>
+          ))}
+        </ul>
+      )}
+      <a
+        className="mt-2 block text-[13px] text-accent-text hover:underline"
+        href={href('memory', {view: 'longterm', about: entity.id})}
+      >
+        Everything long-term memory learned about {entity.name}
+      </a>
+      {editing.dialog}
+    </section>
   );
 }
 

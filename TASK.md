@@ -200,7 +200,8 @@ Checks and follow-ups:
   and a wall copy made by Honcho's backfill: the person's fact and the wall's copy carry the new words with an
   embedding, the old ones are listed as corrected, a second correction chains, Hide and Restore move a fact with its
   copy, and re-adding the chat to the wall brings back no old words. Left before the company trial: on a synthetic
-  install, a group reply uses the corrected words.
+  install, a group reply uses the corrected words. People shows each person's newest long-term facts with the same
+  buttons (browser-tested on the preview).
 - A reworded Fact starts no memory sweep ([ADR-0361](docs/adr/0361-a-reworded-fact-starts-no-memory-sweep.md)): on the
   development install, after the update, "Replace long-term memory" reaches Ready, the epoch moves only on rewordings and
   owner changes, and open background work drains; no `invalid_learning_batch` job keeps retrying.
