@@ -1418,8 +1418,8 @@ export class TaskRepository {
     return {settings:storedTaskSettings(row?.settings),revision:Number(row?.revision??0)};
   }
   /** Today, as a calendar day in the owner's task time zone. */
-  private async today(db:Pick<pg.Pool,'query'>,zone:string):Promise<string> {
-    return (await db.query(`SELECT to_char(now() AT TIME ZONE $1,'YYYY-MM-DD') AS day`,[zone])).rows[0].day;
+  private async today(db:Pick<pg.Pool,'query'>,zone:string,at?:Date):Promise<string> {
+    return (await db.query(`SELECT to_char(coalesce($2::timestamptz,now()) AT TIME ZONE $1,'YYYY-MM-DD') AS day`,[zone,at?.toISOString()??null])).rows[0].day;
   }
 
   private page(input:ListInput,within:string|null,member:readonly string[]):Promise<MemberTaskPage>;
@@ -2122,7 +2122,8 @@ export class TaskRepository {
    * ones past AUTO_TASKS marked `brief`; and the people of the project's groups that People knows, by the names its
    * chats see.
    */
-  async autoView(project:string,group:string):Promise<AutoView|null> {
+  /** `at`, when given, is when the message was sent: its "today", so a day it names counts from then (ADR-0419). */
+  async autoView(project:string,group:string,at?:Date):Promise<AutoView|null> {
     const {settings}=await this.current(this.control);
     if(!settings.auto_update)return null;
     const tasks=(await this.control.query(`SELECT t.id,t.revision,t.title,t.status_id,t.state,t.priority,t.group_id,t.tracks_topic,to_char(t.due_on,'YYYY-MM-DD') AS due,t.updated_at,
@@ -2152,7 +2153,7 @@ export class TaskRepository {
       if(known)known.accounts.push(item.account);
       else if(name!==null&&people.size<AUTO_PEOPLE)people.set(item.entity_id,{id:item.entity_id,name,accounts:[item.account]});
     }
-    return {stages:statusesOf(settings,project),priorities:settings.priorities,tasks,people:[...people.values()],today:await this.today(this.control,settings.time_zone)};
+    return {stages:statusesOf(settings,project),priorities:settings.priorities,tasks,people:[...people.values()],today:await this.today(this.control,settings.time_zone,at)};
   }
   /** A read found these tasks of `project` talked about with nothing to change (ADR-0411): each counts as touched now, so
    *  it stays on, or comes back to, the current part of its list (ADR-0410). Nothing else of a task changes, and its
