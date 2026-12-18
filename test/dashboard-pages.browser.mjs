@@ -6481,3 +6481,47 @@ test('Facts learning turns off and on at once from Memory › Facts (ADR-0422)',
   assert.deepEqual(problems, []);
   await page.close();
 });
+
+test('A long-term fact can be hidden or corrected, and both come back from Hidden facts (ADR-0423)', async () => {
+  const {page, problems} = await open('memory?view=longterm&tab=facts');
+  const facts = page.getByRole('table', {name: 'Facts', exact: true});
+  const tour = 'You booked the 21:30 aurora tour for Friday.';
+  const harbour = 'The aurora tour leaves from the harbour car park.';
+  await facts.getByText(tour).waitFor();
+  // Hide: gone from the list at once, kept under Clean up › Hidden facts.
+  const hidden = page.waitForRequest(
+    request => request.method() === 'POST' && request.url().endsWith('/memory/facts/hide'),
+  );
+  await page.getByRole('button', {name: 'Hide: ' + tour}).click();
+  assert.deepEqual((await hidden).postDataJSON().ids, ['f1'.repeat(32)]);
+  await page
+    .getByText('Hidden. Replies don’t use it; bring it back from Clean up › Hidden facts.', {exact: true})
+    .waitFor();
+  await facts.getByText(tour).waitFor({state: 'detached'});
+  // Correct: the owner's words replace the fact; the old words are kept hidden too.
+  await page.getByRole('button', {name: 'Correct: ' + harbour}).click();
+  const dialog = page.getByRole('dialog', {name: 'Correct this fact'});
+  const box = dialog.getByRole('textbox', {name: 'Fact'});
+  assert.equal(await box.inputValue(), harbour);
+  assert.equal(
+    await dialog.getByRole('button', {name: 'Save correction'}).isDisabled(),
+    true,
+    'unchanged words save nothing',
+  );
+  await box.fill('The aurora tour leaves from the old harbour gate.');
+  await dialog.getByRole('button', {name: 'Save correction'}).click();
+  await page.getByText('Corrected. Replies use your words from now on.', {exact: true}).waitFor();
+  await facts.getByText('The aurora tour leaves from the old harbour gate.').waitFor();
+  await facts.getByText(harbour).waitFor({state: 'detached'});
+  // Both wait under Hidden facts with why, and Bring back returns the hidden one.
+  await page.goto(origin + '/#memory?view=longterm&tab=cleanup');
+  const list = page.getByRole('table', {name: 'Hidden facts'});
+  await list.getByRole('row').filter({hasText: tour}).getByText('You hid it').waitFor();
+  await list.getByRole('row').filter({hasText: harbour}).getByText('You corrected it').waitFor();
+  await list.getByRole('row').filter({hasText: tour}).getByRole('button', {name: 'Bring back'}).click();
+  await list.getByText(tour).waitFor({state: 'detached'});
+  await page.goto(origin + '/#memory?view=longterm&tab=facts');
+  await facts.getByText(tour).waitFor();
+  assert.deepEqual(problems, []);
+  await page.close();
+});

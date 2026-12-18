@@ -23,7 +23,9 @@ export type EngineWriteInput={author:string;content:string;occurredAt?:string|un
 export type ForgetStep={done:boolean;removed:number;waiting?:true};
 /** A fact the engine retired and keeps hidden: `reason` is `replaced` (a newer fact took its place) or `unused`; `wall`
  *  when it is a memory wall's copy (`copyOf` names the person's own fact). */
-export type HiddenFact={id:string;content:string;participant:string;wall:boolean;copyOf:string|null;reason:'replaced'|'unused';hiddenAt:string|null;createdAt:string};
+/** Why a fact is hidden: a newer one replaced it, it went unused, or the owner hid or corrected it (ADR-0423). */
+export type HiddenReason='replaced'|'unused'|'owner'|'corrected';
+export type HiddenFact={id:string;content:string;participant:string;wall:boolean;copyOf:string|null;reason:HiddenReason;hiddenAt:string|null;createdAt:string};
 /** `exactCitations` per fact: true when it cites the writes it came from, false when only its whole learning batch
  * is known, null when it brings no writes. */
 export type EngineTrace={facts:{id:string;parents:string[];deleted:boolean;exactCitations:boolean|null}[];writes:{id:string;receipt:string}[];limitations:string[]};
@@ -113,6 +115,11 @@ export type MemoryEngine={
   /** Hide, as unused, up to `limit` facts (with their wall copies) that nothing learned, read or said again since `before`;
    *  answers how many rows it hid. */
   hideUnused?(space:string,before:Date,limit:number):Promise<number>;
+  /** The owner hides facts, each with its wall copies (ADR-0423); answers the rows hidden. */
+  hideFacts?(space:string,ids:readonly string[]):Promise<string[]>;
+  /** The owner's words replace a fact and its wall copies, which are hidden as corrected (ADR-0423); answers the new
+   *  fact's id. Asked again for the same fact, it answers the same new fact. */
+  correctFact?(space:string,id:string,text:string):Promise<string>;
 
   // Corrections and deletions, one bounded step per call.
   /** Delete facts learned from a session, then the session itself. `removed` counts the facts each step deleted, the

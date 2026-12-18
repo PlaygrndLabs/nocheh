@@ -512,6 +512,8 @@ export function storageServer(s:StorageServices,config:Settings,call:RuntimeCall
     if(req.method==='POST'&&path==='/v1/memory/facts-learning')return json(res,200,await s.memoryDashboard.saveFactsLearning(principal,await readJson(req)));
     if(req.method==='GET'&&path==='/v1/memory/hidden')return json(res,200,await s.memoryDashboard.hidden(principal,url.searchParams.get('after')??''));
     if(req.method==='POST'&&path==='/v1/memory/hidden/restore')return json(res,200,await s.memoryDashboard.restore(principal,await readJson(req)));
+    if(req.method==='POST'&&path==='/v1/memory/facts/hide')return json(res,200,await s.memoryDashboard.hideFacts(principal,await readJson(req)));
+    if(req.method==='POST'&&path==='/v1/memory/facts/correct')return json(res,200,await s.memoryDashboard.correctFact(principal,await readJson(req)));
     if(req.method==='GET'&&path==='/v1/memory/originals')return json(res,200,await s.originals.lookup(principal,url.searchParams.getAll('id')));
     // A message's facts are asked of long-term memory itself, so they sit outside Messages' live paths (/events/).
     if(req.method==='GET'&&path==='/v1/memory/message-facts')return json(res,200,await s.memoryDashboard.learned(principal,url.searchParams.get('id')??''));

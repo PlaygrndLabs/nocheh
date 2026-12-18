@@ -1,6 +1,6 @@
 /**
- * Memory › Long-term memory › Clean up › Hidden facts: facts a clean-up hid (ADR-0298, ADR-0299). They are kept, never deleted, and Bring back
- * makes one visible again, with its group copies.
+ * Memory › Long-term memory › Clean up › Hidden facts: facts a clean-up hid (ADR-0298, ADR-0299) or the owner hid or
+ * corrected (ADR-0423). They are kept, never deleted, and Bring back makes one visible again, with its group copies.
  */
 import {useState} from 'react';
 import {apiPost} from '../../lib/api';
@@ -16,13 +16,18 @@ export type HiddenFact = {
   text: string;
   about: string | null;
   where: 'everywhere' | 'group';
-  reason: 'replaced' | 'unused';
+  reason: 'replaced' | 'unused' | 'owner' | 'corrected';
   hidden_at: string | null;
   learned_at: string;
 };
 type HiddenPage = {facts: HiddenFact[]; next: string | null; reason?: FactsReason};
 
-const why = {replaced: 'A newer fact replaced it', unused: 'Not used for the days you set'};
+const why = {
+  replaced: 'A newer fact replaced it',
+  unused: 'Not used for the days you set',
+  owner: 'You hid it',
+  corrected: 'You corrected it',
+};
 
 export function HiddenFacts() {
   const cursor = useCursorPages('hidden');
@@ -46,7 +51,7 @@ export function HiddenFacts() {
     <Card>
       <CardHeader
         title="Hidden facts"
-        description="Facts hidden by a clean-up. They are kept, not deleted. Replies don’t use them until you bring one back."
+        description="Facts hidden by a clean-up, or that you hid or corrected. They are kept, not deleted. Replies don’t use them until you bring one back."
       />
       {page.error && !page.data ? (
         <CardBody>

@@ -429,3 +429,63 @@ class SessionDescendantTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('session_name IS DISTINCT FROM :session', DESCENDANTS_SQL)
         self.assertIn('deleted_at IS NULL OR d.deleted_at>=', DESCENDANTS_SQL, 'hidden conclusions are walked through too')
         self.assertIn('tree.depth<8', DESCENDANTS_SQL)
+
+
+class OwnerFactTests(unittest.IsolatedAsyncioTestCase):
+    async def test_the_owner_hides_a_fact_with_its_wall_copies(self):
+        from .provenance import HIDDEN_AT, HIDE_FAMILY_SQL, HIDDEN_REASONS, fact_ids, hidden_page
+        self.assertEqual(fact_ids({'ids': ['a'*21, 'a'*21]}, 'invalid_hide_request'), ['a'*21])
+        for bad in [{}, {'ids': []}, {'ids': ['x']}, {'ids': ['a'*21]*51}, {'ids': ['a'*21], 'more': 1}, None]:
+            with self.assertRaisesRegex(ValueError, 'invalid_hide_request'): fact_ids(bad, 'invalid_hide_request')
+        # Hidden as the clean-ups hide, so Hidden facts lists it and it can be brought back; a wall copy hides its family.
+        self.assertIn(HIDDEN_AT, HIDE_FAMILY_SQL)
+        self.assertIn("COALESCE(internal_metadata->>'copied_from', id) AS family", HIDE_FAMILY_SQL)
+        self.assertIn("internal_metadata->>'copied_from' IN (SELECT family FROM chosen)", HIDE_FAMILY_SQL)
+        self.assertIn('workspace_name=:workspace', HIDE_FAMILY_SQL)
+        self.assertEqual(HIDDEN_REASONS, ('replaced', 'unused', 'owner', 'corrected'))
+        row = lambda reason: {'id': 'a'*21, 'content': 'c', 'level': 'explicit', 'observer': 'p', 'observed': 'p', 'created_at': '2026-01-01',
+                              'reason': reason, 'hidden_at': '2026-12-18T00:00:00Z', 'copied_from': None}
+        self.assertEqual([hidden_page([row(reason)], 1)['items'][0]['reason'] for reason in ('owner', 'corrected', 'odd')],
+                         ['owner', 'corrected', 'replaced'])
+
+    async def test_a_correction_replaces_a_fact_and_each_wall_copy_and_is_made_once(self):
+        from .provenance import LINK_CORRECTION_SQL, correct_fact, correction_request
+        self.assertEqual(correction_request({'id': 'a'*21, 'content': '  Works at the new studio.  '}), ('a'*21, 'Works at the new studio.'))
+        for bad in [{'id': 'a'*21}, {'id': 'x', 'content': 'c'}, {'id': 'a'*21, 'content': '   '}, {'id': 'a'*21, 'content': 'c'*2001},
+                    {'id': 'a'*21, 'content': 1}, {'id': 'a'*21, 'content': 'c', 'more': 1}]:
+            with self.assertRaisesRegex(ValueError, 'invalid_correction_request'): correction_request(bad)
+        old, copy, new, new_copy = 'o'*21, 'c'*21, 'n'*21, 'm'*21
+        calls = []
+        state = {'corrected': None}
+
+        async def family_of(value): return {old: old, copy: old}.get(value)
+        async def corrected(family): return state['corrected']
+        async def load(family, limit):
+            return [{'id': old, 'observer': 'person_x', 'observed': 'person_x', 'session_name': 's'*64, 'copied_from': None},
+                    {'id': copy, 'observer': 'scope.w1', 'observed': 'person_x', 'session_name': 's'*64, 'copied_from': old}]
+        async def create(targets, words): calls.append(('create', targets, words)); return [new, new_copy]
+        async def link(root, family, ids): calls.append(('link', root, family, ids))
+        async def hide(families, reason): calls.append(('hide', families, reason)); return [old, copy]
+
+        # Asked from a wall copy, the whole family is corrected: a new fact for the person and one for the wall.
+        self.assertEqual(await correct_fact(copy, 'Works at the new studio.', family_of, corrected, load, create, link, hide),
+                         {'id': new, 'hidden': [old, copy]})
+        self.assertEqual(calls, [('create', [('person_x', 'person_x', 's'*64), ('scope.w1', 'person_x', 's'*64)], 'Works at the new studio.'),
+                                 ('link', new, old, [new, new_copy]), ('hide', [old], 'corrected')])
+        self.assertIn("'copied_from',CAST(:root AS text)", LINK_CORRECTION_SQL, 'the new copies belong to the new fact')
+        # Asked again, it answers the correction already made and makes nothing.
+        calls.clear(); state['corrected'] = new
+        self.assertEqual(await correct_fact(old, 'Works at the new studio.', family_of, corrected, load, create, link, hide), {'id': new, 'hidden': []})
+        self.assertEqual(calls, [])
+        # An unknown fact, or one whose own fact is gone, is not found; nothing is made.
+        state['corrected'] = None
+        with self.assertRaisesRegex(LookupError, 'fact_not_found'):
+            await correct_fact('z'*21, 'w', family_of, corrected, load, create, link, hide)
+        async def copies_only(family, limit): return (await load(family, limit))[1:]
+        with self.assertRaisesRegex(LookupError, 'fact_not_found'):
+            await correct_fact(old, 'w', family_of, corrected, copies_only, create, link, hide)
+        # Honcho making fewer facts than asked stops before anything is hidden.
+        async def short(targets, words): return [new]
+        with self.assertRaisesRegex(RuntimeError, 'correction_not_created'):
+            await correct_fact(old, 'w', family_of, corrected, load, short, link, hide)
+        self.assertEqual(calls, [])

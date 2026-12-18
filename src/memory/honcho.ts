@@ -298,7 +298,7 @@ export class HonchoEngine implements MemoryEngine {
     if(!found||!Array.isArray(found.items)||found.items.length>options.size||!(found.next===null||(typeof found.next==='string'&&found.next.length<=80)))throw new HttpError(502,'invalid_honcho_hidden');
     const facts:HiddenFact[]=found.items.map((item:any)=>{
       if(!nativeId(item?.id)||typeof item.content!=='string'||item.content.length>65535||typeof item.observed!=='string'||typeof item.observer!=='string'
-        ||!['replaced','unused'].includes(item.reason)||!(item.copied_from===null||nativeId(item.copied_from)))throw new HttpError(502,'invalid_honcho_hidden');
+        ||!['replaced','unused','owner','corrected'].includes(item.reason)||!(item.copied_from===null||nativeId(item.copied_from)))throw new HttpError(502,'invalid_honcho_hidden');
       return {id:item.id,content:item.content,participant:item.observed,wall:item.observer.startsWith('scope.'),copyOf:item.copied_from??null,
         reason:item.reason,hiddenAt:typeof item.hidden_at==='string'?item.hidden_at:null,createdAt:String(item.created_at)};
     });
@@ -309,6 +309,18 @@ export class HonchoEngine implements MemoryEngine {
     const found=await this.call(this.base(space)+'/nocheh/hidden/restore',{ids});
     if(!Array.isArray(found?.restored)||found.restored.some((id:unknown)=>!nativeId(id)))throw new HttpError(502,'invalid_honcho_restore');
     return found.restored as string[];
+  }
+  async hideFacts(space:string,ids:readonly string[]) {
+    if(!ids.length||ids.length>50||ids.some(id=>!nativeId(id)))throw new HttpError(400,'invalid_hide_request');
+    const found=await this.call(this.base(space)+'/nocheh/hide',{ids});
+    if(!Array.isArray(found?.hidden)||found.hidden.some((id:unknown)=>!nativeId(id)))throw new HttpError(502,'invalid_honcho_hide');
+    return found.hidden as string[];
+  }
+  async correctFact(space:string,id:string,text:string) {
+    if(!nativeId(id)||!text.trim()||text.trim().length>2000)throw new HttpError(400,'invalid_correction_request');
+    const found=await this.call(this.base(space)+'/nocheh/correct',{id,content:text.trim()});
+    if(!nativeId(found?.id))throw new HttpError(502,'invalid_honcho_correction');
+    return found.id as string;
   }
   async markUsed(space:string,ids:readonly string[]) {
     const wanted=[...new Set(ids)].filter(nativeId);

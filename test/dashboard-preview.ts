@@ -786,10 +786,12 @@ const messagesFixture=(()=>{
 // The unused-facts rule (ADR-0299): off, with use tracked for the last 40 days.
 let cleanUp:{hide_unused_days:number|null;tracking_since:string;starts_at:string|null;swept_at:string|null;last_hidden:number|null;revision:number}=
   {hide_unused_days:null,tracking_since:new Date(Date.now()-40*86400000).toISOString(),starts_at:null,swept_at:null,last_hidden:null,revision:0};
+// Long-term facts the owner hid or corrected (ADR-0423), by id, so Bring back returns them to the list.
+const ownerHidden=new Map<string,any>();
 // Facts learning (ADR-0422): on.
 let factsLearning:{enabled:boolean;changed_at:string|null;revision:number}={enabled:true,changed_at:null,revision:0};
 // Facts a clean-up hid (ADR-0298): kept, and brought back from Memory › Long-term › Facts.
-const hiddenFacts:{id:string;text:string;about:string|null;where:'everywhere'|'group';reason:'replaced'|'unused';hidden_at:string|null;learned_at:string}[]=[
+const hiddenFacts:{id:string;text:string;about:string|null;where:'everywhere'|'group';reason:'replaced'|'unused'|'owner'|'corrected';hidden_at:string|null;learned_at:string}[]=[
   {id:'h'.repeat(20)+'1',text:'Works at the old studio downtown.',about:'Sam Rivera',where:'everywhere',reason:'replaced',hidden_at:'2026-11-20T09:12:00Z',learned_at:'2026-03-02T10:00:00Z'},
   {id:'h'.repeat(20)+'2',text:'Prefers the 7:00 standup.',about:'Sam Rivera',where:'group',reason:'replaced',hidden_at:'2026-11-19T18:40:00Z',learned_at:'2026-04-11T08:30:00Z'},
   {id:'h'.repeat(20)+'3',text:'Was reading a book about tide pools.',about:null,where:'everywhere',reason:'unused',hidden_at:'2026-11-18T04:00:00Z',learned_at:'2026-05-01T12:00:00Z'},
@@ -833,7 +835,7 @@ const sourcesFixture=(()=>{
   [voiceId,{facts:[],reason:'unavailable'}]]);
  const notes:Record<string,{day:string|null;originals:any[]}>={own:{day:'2026-11-12',originals:[original(ids.tour),original(ids.packing)]},
   forward:{day:'2026-11-14',originals:[original(ids.booking),original(ids.photo)]},turn:{day:null,originals:[original(id)]}};
- return {notes,handle(req:any,res:any,route:string,url:URL):boolean{
+ return {notes,facts,handle(req:any,res:any,route:string,url:URL):boolean{
   if(req.method!=='GET')return false;
   const thread=/^\/events\/([a-f0-9]{64})\/thread$/.exec(route);
   if(thread){json(res,200,threads.get(thread[1]!)??empty);return true;}
@@ -1290,7 +1292,25 @@ const server=createServer((req,res)=>{void(async()=>{
     if(!asked.length||asked.length>50)throw new HttpError(400,'invalid_restore_request');
     const restored=hiddenFacts.filter(f=>asked.includes(f.id)).map(f=>f.id);
     for(const id of restored)hiddenFacts.splice(hiddenFacts.findIndex(f=>f.id===id),1);
+    // A fact the owner hid or corrected here comes back to the long-term list.
+    for(const id of restored){const kept=ownerHidden.get(id);if(kept){sourcesFixture.facts.push(kept);ownerHidden.delete(id);}}
     return json(res,200,{restored});}
+  // The owner hides a long-term fact or corrects its words (ADR-0423); the old one is kept under Hidden facts.
+  if(route==='/memory/facts/hide'||route==='/memory/facts/correct'){
+    const asked:string[]=route==='/memory/facts/hide'?(Array.isArray(body.ids)?body.ids:[]):[body.id],text=typeof body.text==='string'?body.text.trim():'';
+    if(!asked.length||asked.length>50)throw new HttpError(400,'invalid_hide_request');
+    if(route==='/memory/facts/correct'&&(!text||text.length>2000))throw new HttpError(400,'invalid_correction_request');
+    const found=sourcesFixture.facts.filter(f=>asked.includes(f.fact.id));
+    if(route==='/memory/facts/correct'&&!found.length)throw new HttpError(404,'fact_not_found');
+    for(const entry of found){
+      sourcesFixture.facts.splice(sourcesFixture.facts.indexOf(entry),1);ownerHidden.set(entry.fact.id,entry);
+      hiddenFacts.unshift({id:entry.fact.id,text:entry.fact.text,about:null,where:'everywhere',reason:route==='/memory/facts/hide'?'owner':'corrected',
+        hidden_at:new Date().toISOString(),learned_at:entry.fact.learned_at});
+    }
+    if(route==='/memory/facts/hide')return json(res,200,{hidden:found.length});
+    const made={...found[0]!,fact:{...found[0]!.fact,id:randomUUID().replace(/-/g,'').slice(0,21),text,learned_at:new Date().toISOString(),originals:[],more:0,
+      exact:false,batch:false,label:null,at:null}};
+    sourcesFixture.facts.unshift(made);return json(res,200,{id:made.fact.id});}
   if(route==='/honcho/budget'&&'thinking_limit_cents' in body){if(body.expected_revision!==honchoBudget.revision)throw new HttpError(409,'budget_revision_conflict');const cents=body.thinking_limit_cents;
    if(cents!==null&&(!Number.isInteger(cents)||cents<0||cents>honchoBudget.max_thinking_limit_cents))throw new HttpError(400,'invalid_thinking_limit');
    Object.assign(honchoBudget,{thinking_limit_cents:cents,thinking_limit_usd:cents===null?null:cents/100,thinking_remaining_usd:cents===null?null:Math.max(0,cents/100-honchoBudget.thinking_spent_usd),revision:honchoBudget.revision+1});return json(res,200,honchoBudget);}

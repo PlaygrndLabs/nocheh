@@ -2,7 +2,7 @@ import type pg from 'pg';
 import {admin,type Reader} from '../access.js';
 import {ownerChat,type AssistantPolicy} from '../assistant-policy.js';
 import {HttpError} from '../http.js';
-import {engineId,type EngineFact,type ParticipantFact} from '../memory/engine.js';
+import {engineId,type EngineFact,type HiddenReason,type ParticipantFact} from '../memory/engine.js';
 import {parentSpace} from '../spaces.js';
 import type {TagBy} from '../source-tags.js';
 import {memoryPeerId} from './entities.js';
@@ -23,7 +23,7 @@ export type DashboardFact={id:string;text:string;learned_at:string;exact:boolean
   originals:Original[];more:number};
 /** A hidden fact as the dashboard lists it: whom it is about (null when no People name is known), `group` when it is a
  *  group memory wall's copy, why and when it was hidden, and when it was first learned. */
-export type HiddenDashboardFact={id:string;text:string;about:string|null;where:'everywhere'|'group';reason:'replaced'|'unused';hidden_at:string|null;learned_at:string};
+export type HiddenDashboardFact={id:string;text:string;about:string|null;where:'everywhere'|'group';reason:HiddenReason;hidden_at:string|null;learned_at:string};
 /** The unused-facts rule as the dashboard shows it: `hide_unused_days` null when off; `starts_at` is the first day it can
  *  hide anything (once facts' use has been tracked for its days). */
 export type CleanUp={hide_unused_days:number|null;tracking_since:string;starts_at:string|null;swept_at:string|null;last_hidden:number|null;revision:number};
@@ -237,6 +237,36 @@ export class MemoryDashboard {
     if(!space)throw new HttpError(409,'memory_not_connected');
     if(!this.engine.restoreFacts)throw new HttpError(409,'memory_restore_not_supported');
     return {restored:await this.engine.restoreFacts(space.id,ids)};
+  }
+  /** The owner hides facts, each with its group wall copies (ADR-0423): kept, listed under Hidden facts, and brought back
+   *  from there. Answers how many rows were hidden. */
+  async hideFacts(principal:Reader,body:unknown):Promise<{hidden:number}> {
+    admin(principal);
+    const ids=(body as any)?.ids;
+    if(!body||typeof body!=='object'||Object.keys(body).some(key=>!['ids','operation_id'].includes(key))
+      ||!Array.isArray(ids)||!ids.length||ids.length>50||ids.some(id=>!engineId(id)))throw new HttpError(400,'invalid_hide_request');
+    const space=await this.memory.dashboardSpace();
+    if(!space)throw new HttpError(409,'memory_not_connected');
+    if(!this.engine.hideFacts)throw new HttpError(409,'memory_hide_not_supported');
+    const hidden=await this.engine.hideFacts(space.id,ids);
+    console.log(JSON.stringify({event:'memory_owner_hide',engine:this.engine.id,hidden:hidden.length}));
+    return {hidden:hidden.length};
+  }
+  /** The owner's words replace a fact and its group wall copies (ADR-0423); the old ones are hidden as corrected. Words that
+   *  hold a secret are refused, as everything memory keeps is checked first. Answers the new fact's id. */
+  async correctFact(principal:Reader,body:unknown):Promise<{id:string}> {
+    admin(principal);
+    const id=(body as any)?.id,raw=(body as any)?.text,text=typeof raw==='string'?raw.trim():'';
+    if(!body||typeof body!=='object'||Object.keys(body).some(key=>!['id','text','operation_id'].includes(key))
+      ||!engineId(id)||!text||text.length>2000)throw new HttpError(400,'invalid_correction_request');
+    const found=await this.memory.detect(text);
+    if(Array.isArray(found)&&found.length)throw new HttpError(422,'memory_correction_secret');
+    const space=await this.memory.dashboardSpace();
+    if(!space)throw new HttpError(409,'memory_not_connected');
+    if(!this.engine.correctFact)throw new HttpError(409,'memory_correction_not_supported');
+    const made=await this.engine.correctFact(space.id,id,text);
+    console.log(JSON.stringify({event:'memory_owner_correction',engine:this.engine.id}));
+    return {id:made};
   }
 
   /** The coverage line: how many live facts cite their messages, know only their learning batch, or neither. */

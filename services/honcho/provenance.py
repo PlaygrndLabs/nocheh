@@ -328,6 +328,74 @@ RESTORE_HIDDEN_SQL = '''UPDATE documents SET deleted_at=NULL,
     AND (id=ANY(:ids) OR internal_metadata->>'copied_from'=ANY(:ids)) RETURNING id'''
 
 
+# The owner hides a fact or corrects it (ADR-0423). A fact and its memory wall copies are one family, hidden whole, as the
+# clean-ups hide (ADR-0298), so it can be brought back the same way.
+HIDE_FAMILY_SQL = '''WITH chosen AS (
+    SELECT DISTINCT COALESCE(internal_metadata->>'copied_from', id) AS family FROM documents
+    WHERE workspace_name=:workspace AND id=ANY(:ids) AND deleted_at IS NULL
+)
+UPDATE documents SET deleted_at=''' + HIDDEN_AT + ''', internal_metadata=internal_metadata||jsonb_build_object('nocheh_hidden',
+    jsonb_build_object('reason',CAST(:reason AS text),'at',''' + NOW_TEXT + '''))
+    WHERE workspace_name=:workspace AND deleted_at IS NULL
+    AND (id IN (SELECT family FROM chosen) OR internal_metadata->>'copied_from' IN (SELECT family FROM chosen)) RETURNING id'''
+# Which family a fact belongs to, hidden or not, so a correction asked again finds the one it already made.
+FAMILY_OF_SQL = '''SELECT COALESCE(internal_metadata->>'copied_from', id) FROM documents
+    WHERE workspace_name=:workspace AND id=:id AND (deleted_at IS NULL OR deleted_at>=''' + HIDDEN_FLOOR + ''')'''
+CORRECTED_SQL = '''SELECT id FROM documents WHERE workspace_name=:workspace AND deleted_at IS NULL
+    AND internal_metadata->>'copied_from' IS NULL AND internal_metadata->'nocheh_correction'->>'of'=:family LIMIT 1'''
+# A family's live rows: the fact itself first, then its wall copies.
+FAMILY_SQL = '''SELECT id, observer, observed, session_name, internal_metadata->>'copied_from' AS copied_from FROM documents
+    WHERE workspace_name=:workspace AND deleted_at IS NULL AND (id=:family OR internal_metadata->>'copied_from'=:family)
+    ORDER BY internal_metadata->>'copied_from' IS NOT NULL, id LIMIT :limit'''
+# The correction's own fact names what it corrects; each of its wall copies names it, as Honcho's own copies do.
+LINK_CORRECTION_SQL = '''UPDATE documents SET internal_metadata=internal_metadata||CASE WHEN id=:root
+    THEN jsonb_build_object('nocheh_correction',jsonb_build_object('of',CAST(:family AS text),'at',''' + NOW_TEXT + '''))
+    ELSE jsonb_build_object('copied_from',CAST(:root AS text)) END
+    WHERE workspace_name=:workspace AND id=ANY(:ids)'''
+FAMILY_LIMIT = 100
+CORRECTION_CHARACTERS = 2000
+
+
+def fact_ids(body, error):
+    if not isinstance(body, dict) or set(body) != {'ids'} or not isinstance(body['ids'], list) or not 1 <= len(body['ids']) <= 50 \
+            or any(not isinstance(v, str) or not NATIVE_ID.fullmatch(v) for v in body['ids']):
+        raise ValueError(error)
+    return list(dict.fromkeys(body['ids']))
+
+
+def correction_request(body):
+    if not isinstance(body, dict) or set(body) != {'id', 'content'} or not isinstance(body['id'], str) \
+            or not NATIVE_ID.fullmatch(body['id']) or not isinstance(body['content'], str):
+        raise ValueError('invalid_correction_request')
+    content = body['content'].strip()
+    if not 1 <= len(content) <= CORRECTION_CHARACTERS:
+        raise ValueError('invalid_correction_request')
+    return body['id'], content
+
+
+async def correct_fact(identifier, content, family_of, corrected, load, create, link, hide):
+    """The owner's words replace a fact: a new fact with them is made for the fact's own peer and for each of its wall
+    copies, in the same sessions, then the old family is hidden as corrected. Asked again, it answers the correction it
+    already made. ``create`` makes one fact per (observer, observed, session) with the words and gives their ids in that
+    order; ``link`` names the old family on the new fact and the new fact on its copies; ``hide`` hides families."""
+    family = await family_of(identifier)
+    if family is None:
+        raise LookupError('fact_not_found')
+    done = await corrected(family)
+    if done:
+        return {'id': done, 'hidden': []}
+    rows = await load(family, FAMILY_LIMIT + 1)
+    if not rows or rows[0]['id'] != family:
+        raise LookupError('fact_not_found')
+    if len(rows) > FAMILY_LIMIT:
+        raise ValueError('fact_family_too_large')
+    created = await create([(row['observer'], row['observed'], row['session_name']) for row in rows], content)
+    if len(created) != len(rows) or any(not isinstance(v, str) or not NATIVE_ID.fullmatch(v) for v in created):
+        raise RuntimeError('correction_not_created')
+    await link(created[0], family, created)
+    return {'id': created[0], 'hidden': await hide([family], 'corrected')}
+
+
 async def session_descendants(body, load, release=None):
     """Conclusions outside a session that were derived from it, so deleting the session leaves none behind. ``load``
     gives (id, hidden) pairs, hidden first; the hidden ones are handed to ``release`` and only live ones are returned
@@ -464,11 +532,15 @@ def hidden_cursor(after):
     return at, identifier
 
 
+# Why a fact is hidden: a newer one replaced it, it went unused, the owner hid it, or the owner corrected it.
+HIDDEN_REASONS = ('replaced', 'unused', 'owner', 'corrected')
+
+
 def hidden_page(rows, limit):
     """One page of hidden facts as the owner's dashboard lists them."""
     items = [{'id': r['id'], 'content': r['content'], 'level': r['level'], 'observer': r['observer'], 'observed': r['observed'],
               'created_at': r['created_at'].isoformat() if hasattr(r['created_at'], 'isoformat') else str(r['created_at']),
-              'reason': r['reason'] if r['reason'] in ('replaced', 'unused') else 'replaced', 'hidden_at': r['hidden_at'] or None,
+              'reason': r['reason'] if r['reason'] in HIDDEN_REASONS else 'replaced', 'hidden_at': r['hidden_at'] or None,
               'copied_from': r['copied_from']} for r in rows[:limit]]
     last = rows[limit - 1] if len(rows) > limit else None
     return {'items': items, 'next': (last['hidden_at'] or '') + ' ' + last['id'] if last else None}
@@ -500,10 +572,7 @@ def hide_unused_request(body, now):
 
 
 def restore_ids(body):
-    if not isinstance(body, dict) or set(body) != {'ids'} or not isinstance(body['ids'], list) or not 1 <= len(body['ids']) <= 50 \
-            or any(not isinstance(v, str) or not NATIVE_ID.fullmatch(v) for v in body['ids']):
-        raise ValueError('invalid_restore_request')
-    return list(dict.fromkeys(body['ids']))
+    return fact_ids(body, 'invalid_restore_request')
 
 
 def install(app):
@@ -655,5 +724,53 @@ def install(app):
         hidden = [row[0] for row in result.all()]
         await db.commit()
         return {'hidden': len(hidden)}
+
+    @router.post('/hide')
+    async def hide(workspace_id: str, body: dict = Body(...), db: AsyncSession = write_db):
+        try: ids = fact_ids(body, 'invalid_hide_request')
+        except ValueError as error: raise HTTPException(status_code=400, detail=str(error)) from None
+        result = await db.execute(text(HIDE_FAMILY_SQL), {'workspace': workspace_id, 'ids': ids, 'reason': 'owner'})
+        hidden = [row[0] for row in result.all()]
+        await db.commit()
+        return {'hidden': hidden}
+
+    @router.post('/correct')
+    async def correct(workspace_id: str, body: dict = Body(...), db: AsyncSession = write_db):
+        from src import crud, schemas
+        try: identifier, content = correction_request(body)
+        except ValueError as error: raise HTTPException(status_code=400, detail=str(error)) from None
+
+        async def family_of(value):
+            return (await db.execute(text(FAMILY_OF_SQL), {'workspace': workspace_id, 'id': value})).scalar_one_or_none()
+
+        async def corrected(family):
+            return (await db.execute(text(CORRECTED_SQL), {'workspace': workspace_id, 'family': family})).scalar_one_or_none()
+
+        async def load(family, limit):
+            result = await db.execute(text(FAMILY_SQL), {'workspace': workspace_id, 'family': family, 'limit': limit})
+            return [dict(row) for row in result.mappings()]
+
+        async def create(targets, words):
+            # Honcho's own way of adding facts: it checks the peers and sessions and embeds the words.
+            made = await crud.create_observations(db, [schemas.ConclusionCreate(content=words, observer_id=observer, observed_id=observed,
+                                                                                session_id=session) for observer, observed, session in targets],
+                                                  workspace_name=workspace_id)
+            return [document.id for document in made]
+
+        async def link(root, family, ids):
+            await db.execute(text(LINK_CORRECTION_SQL), {'workspace': workspace_id, 'root': root, 'family': family, 'ids': ids})
+
+        async def hide_family(families, reason):
+            result = await db.execute(text(HIDE_FAMILY_SQL), {'workspace': workspace_id, 'ids': families, 'reason': reason})
+            hidden = [row[0] for row in result.all()]
+            await db.commit()
+            return hidden
+
+        try:
+            return await correct_fact(identifier, content, family_of, corrected, load, create, link, hide_family)
+        except LookupError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from None
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from None
 
     app.include_router(router)

@@ -195,6 +195,10 @@ Checks and follow-ups:
   pass as often and misremember nothing new). Then a four-day trial with it off on the company install, after a backup,
   compared with the four days before: reply quality, notes reviews, and learning cost. The owner decides after the trial;
   nothing of the layer is removed before that.
+- Hide and Correct on long-term facts ([ADR-0423](docs/adr/0423-the-owner-hides-or-corrects-a-long-term-fact.md)): the
+  plugin's correction runs Honcho's own way of adding facts, which only a real Honcho can check. Before the company
+  trial, on a synthetic install: correct a fact that has a group wall copy, then check that the person's fact and the
+  wall's copy both carry the new words, the old ones are listed as corrected, and a group reply uses the new words.
 - A reworded Fact starts no memory sweep ([ADR-0361](docs/adr/0361-a-reworded-fact-starts-no-memory-sweep.md)): on the
   development install, after the update, "Replace long-term memory" reaches Ready, the epoch moves only on rewordings and
   owner changes, and open background work drains; no `invalid_learning_batch` job keeps retrying.
