@@ -132,7 +132,7 @@ CASES = [
                                    tasks=[task('t1', 'Login page', 'doing', waits_on=['p1'], here=True, tracks_this_topic=True), task('t3', 'Invoice export', place='Shop team')]),
      [want('t1', never={'stage': {'done', 'dropped'}}, waits_on=['p2'])]),
     # Asks between people, answers and reactions, due days, older tasks by title, and talk that changes nothing (ADR-0411).
-    ('ask_person', question(said('Mira', 'Devon, please talk to Ali about the refund rules and tell me what you two decide.', 'p1')), [want('new', waits_on=['p2'])]),
+    ('ask_person', question(said('Mira', 'Devon, please talk to Ali about the refund rules and tell me what you two decide.', 'p1')), [want('new', never={'stage': {'done', 'dropped'}}, waits_on=['p2'])]),
     ('ask_person_fa', question(said('Mira', 'دوون لطفا با علی درباره قوانین ریفاند صحبت کن و نتیجه رو به من بگو', 'p1')), [want('new', waits_on=['p2'])]),
     ('ask_meeting', question(said('Mira', 'Ali, we need a sync meeting with the owner about the launch date. Can you set it up for this week?', 'p1')), [want('new', waits_on=['p3'])]),
     ('ask_burst_is_one', question(said('Owner', 'Devon, for the checkout page: make the button green, fix the typo in the title, and move the logo left.')), [want('new')]),
@@ -153,7 +153,7 @@ CASES = [
     ('question_is_no_ask', question(said('Ali', 'Does anyone know a good place for lunch near the office?', 'p3')), []),
     ('report_no_task', question(said('Devon', 'Finished the invoice PDF layout, only the footer is left.', 'p2'), tasks=ASKS),
      [want('new', waits_on=['p2'])]),
-    ('report_no_task_fa', question(said('Devon', 'فیلتر تاریخ رو به صفحه سفارش‌ها اضافه کردم', 'p2'), tasks=ASKS), [want('new')]),
+    ('report_no_task_fa', question(said('Devon', 'فیلتر تاریخ رو به صفحه سفارش‌ها اضافه کردم', 'p2'), tasks=ASKS), [want('new', never={'stage': {'done', 'dropped'}})]),
     ('urgent_ask', question(said('Mira', 'Urgent: Devon, the checkout has to accept gift cards. Please do it today.', 'p1'), tasks=ASKS),
      [want('new', waits_on=['p2'], priority={3, 4})]),
     ('workflow_followed', question(said('Devon', 'Login page shipped.', 'p2'), workflow=WORKFLOW),
