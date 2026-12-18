@@ -119,9 +119,13 @@ test('learning reads the earlier messages of its own conversation, briefly, and 
       'nothing is learned from an earlier message alone');
 
     // ADR-0380: one model call with the fixed instruction cached; the message's own part names the trigger and citable ids.
-    const sent:{system:string;user:string}[]=[];let model:string|null=JSON.stringify(response);
+    // ADR-0418: the second look is the same reasoner with its own fixed instruction; it is told apart by that.
+    const sent:{system:string;user:string}[]=[],checks:{system:string;user:string}[]=[];let model:string|null=JSON.stringify(response),verdicts:unknown=null;
     const single=new ContextualLearningRepository(contexts,derived,guards,learned,new MemoryProvenanceRepository(stores,archive,guards,honchoEngine(call)),
-      honchoEngine(call,'',async input=>{sent.push(input);return model;}));
+      honchoEngine(call,'',async input=>{
+        if(input.system.startsWith('You check what a memory learner')){checks.push(input);return JSON.stringify(verdicts);}
+        sent.push(input);return model;
+      }));
     asked='';
     const next=await say('The fix is on the staging page now',120);
     const nextJob=(await single.request(next,workspace,space))!;await single.run(nextJob,detect,authority);
@@ -134,9 +138,24 @@ test('learning reads the earlier messages of its own conversation, briefly, and 
     assert.ok(sent[0]!.user.endsWith('- an earlier note'));
     const saved=async(job:string)=>(await stores.derived.query("SELECT provenance FROM derived_artifacts WHERE operation_id=$1",['learning-result:'+job])).rows[0].provenance.configuration;
     assert.equal((await saved(nextJob)).method,'single_call');
+    assert.equal(checks.length,1,'the answer is checked');
+    assert.deepEqual((await saved(nextJob)).check,{error:'check_invalid'},'a second look with no verdicts leaves every item in');
+    // The second look drops what the message itself is not about; what it dropped stays with the result.
     const after=await say('Second message on the same topic',121);
-    await single.run((await single.request(after,workspace,space))!,detect,authority);
+    const fact=(subject:string,text:string)=>({kind:'state',subject,text,scope:{kind:'conversation',id:space},uncertainty:'supported',conflicts:[],evidence_ids:[after.id]});
+    model=JSON.stringify({interpretations:[fact('Staging page','The fix is on the staging page.'),fact('Release day','The fix shipped right after the review.')]});
+    verdicts={verdicts:[{item:'interpretations[0]',keep:true,why:'said'},{item:'interpretations[1]',keep:false,why:'order not shown'}]};
+    const afterJob=(await single.request(after,workspace,space))!;await single.run(afterJob,detect,authority);
     assert.equal(sent[1]!.system,sent[0]!.system,'every message shares the cached part');
+    assert.equal(checks[1]!.system,checks[0]!.system,'and so does the second look');
+    assert.ok(checks[1]!.user.startsWith('EVIDENCE\n{"citable_ids":['),'it reads the same evidence');
+    assert.ok(!checks[1]!.user.includes('an earlier note'),'but not the memory notes');
+    assert.match(checks[1]!.user,/\nITEMS\ninterpretations\[0\]: \{.*\ninterpretations\[1\]: \{/);
+    const afterCheck=(await saved(afterJob)).check;
+    assert.equal(afterCheck.items,2);assert.deepEqual(afterCheck.dropped.map((d:any)=>[d.item,d.why,d.value.subject]),[['interpretations[1]','order not shown','Release day']]);
+    const subjects=(await stores.derived.query(`SELECT e.subject FROM learned_entries e WHERE e.scope_id=$1 AND e.active_revision IS NOT NULL`,[space])).rows.map(r=>r.subject);
+    assert.ok(subjects.includes('Staging page')&&!subjects.includes('Release day'),'only the kept item is learned');
+    model=JSON.stringify(response);verdicts=null;
     await single.run((await single.request(answer,workspace,space))!,detect,authority);
     assert.ok(sent[2]!.user.includes('"replied_to":['+JSON.stringify(question.id)+']'),'the question names the message replied to');
     assert.ok(sent[2]!.system.includes('replied_to, when present'));

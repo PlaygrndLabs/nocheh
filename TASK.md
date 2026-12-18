@@ -187,6 +187,9 @@ Checks and follow-ups:
   before merge, compare about 40 real messages' saved learning results with the new call's results on the owner's
   machine (ship only if at least as good). After the update, check on the company install that learning results show
   `method: single_call`, that the meter's memory rows show cache reads, and that learning input per message falls.
+- Learning checks what it took before saving ([ADR-0418](docs/adr/0418-learning-checks-what-it-took-before-saving.md)):
+  after the update, check on the company install that learning results show `check` with items and drops, read the dropped
+  items and their reasons for wrongly dropped useful ones, and compare the cost per message with before.
 - A reworded Fact starts no memory sweep ([ADR-0361](docs/adr/0361-a-reworded-fact-starts-no-memory-sweep.md)): on the
   development install, after the update, "Replace long-term memory" reaches Ready, the epoch moves only on rewordings and
   owner changes, and open background work drains; no `invalid_learning_batch` job keeps retrying.
