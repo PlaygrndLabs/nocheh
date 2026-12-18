@@ -572,7 +572,9 @@ export class TaskReadRepository {
     if(!groupSpace(space))return {state:'skipped',reason:'not_a_group'};
     const project=(await s.projects.effective(space)).project;
     if(!project||project.state!=='active')return {state:'skipped',reason:'no_project'};
-    const view=await s.tasks.autoView(project.id,space);
+    // A day the message names ("tomorrow") counts from when it was sent, also when it is read later (ADR-0419).
+    const sent=(await s.access.stores.archive.query('SELECT occurred_at FROM events WHERE id=$1',[id])).rows[0]?.occurred_at;
+    const view=await s.tasks.autoView(project.id,space,typeof sent==='string'&&/^[0-9]{1,12}$/.test(sent)?new Date(Number(sent)*1000):undefined);
     if(!view)return {state:'skipped',reason:'turned_off'};
     await s.control.query('UPDATE task_reads SET project_id=$2,group_id=$3 WHERE event_id=$1',[id,project.id,space]);
     // What Nocheh may not learn from it does not read here either: a hidden message, a superseded reaction, Nocheh's own
