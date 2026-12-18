@@ -29,7 +29,7 @@ export type UpdateChange = {
   problem?: string;
   /** The names of what `fields` holds by id, as the message was read. */
   shown?: Partial<{stage: string; waits_on: string[]; blocked_by: string[]}>;
-  resolved?: 'applied' | 'dismissed';
+  resolved?: 'applied' | 'dismissed' | 'superseded';
 };
 export type UpdateRow = {
   event: string;
@@ -165,6 +165,8 @@ function ChangeRow({
           <div className="flex justify-end">
             {change.resolved === 'dismissed' ? (
               <Badge>Dismissed</Badge>
+            ) : change.resolved === 'superseded' ? (
+              <Badge>Replaced by a later message</Badge>
             ) : change.resolved === 'applied' ? (
               <Badge tone="good">Applied by you</Badge>
             ) : (

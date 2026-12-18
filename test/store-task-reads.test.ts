@@ -392,6 +392,18 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     assert.deepEqual([noted.note,noted.written_by],['','nocheh']);
     await assert.rejects(s.taskReads.workflow(owner,OWNER),(error:any)=>error.status===400);
 
+    // A later message about a task replaces the change that still waits from an earlier one (ADR-0415): one per task waits.
+    answerFor(()=>[change(named('Payment API'),['stage'],{stage:'done',sure:false,why:'Maybe finished.'})]);
+    const guessed=await say(OWNER,'Payment API branch is up',52,{name:'Owner'});
+    assert.equal(await s.taskReads.run(),1);
+    answerFor(()=>[change(named('Payment API'),['stage'],{stage:'waiting',sure:false,why:'Waits for review.'})]);
+    const newer=await say(OWNER,'Payment API branch is up, second part',53,{name:'Owner'});
+    assert.equal(await s.taskReads.run(),1);
+    assert.deepEqual([(await row(guessed.id)).unsure[0].resolved,(await row(newer.id)).unsure[0].resolved],['superseded',undefined]);
+    const waitingNow=(await s.taskReads.list(owner,{scope:P1})).updates.flatMap(update=>update.unsure.filter(entry=>!entry.resolved&&entry.task===api.id));
+    assert.deepEqual(waitingNow.map(entry=>entry.why),['Waits for review.']);
+    await assert.rejects(s.taskReads.resolve(owner,guessed.id,{index:0,action:'apply'}),(error:any)=>error.status===409,'a replaced change is no longer answered');
+
     // A history scan the owner approved (ADR-0414) reads the group's messages that auto update did not read, a window at
     // a time, and writes what it is sure of, dated by those messages so it waits in the backlog.
     const scanId=digest(key+':scan');

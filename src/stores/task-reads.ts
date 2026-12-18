@@ -103,8 +103,9 @@ type Asked={task:string;set:Field[];title:string;stage:string;priority:number;wa
 export type ReadChange={task:string|null;title:string;created:boolean;fields:Partial<{title:string;stage:string;priority:number;waits_on:string[];blocked_by:string[];due:string}>;why:string;problem?:string;
   /** The names of what `fields` holds by id, as the question gave them. */
   shown?:Partial<{stage:string;waits_on:string[];blocked_by:string[]}>;
-  /** What the owner did with a change that waited for them, and when. */
-  resolved?:'applied'|'dismissed';resolved_at?:string};
+  /** What the owner did with a change that waited for them, and when; 'superseded' when a later message read about
+   *  the same task replaced it (ADR-0415). */
+  resolved?:'applied'|'dismissed'|'superseded';resolved_at?:string};
 /** One read as the owner's list shows it (GET /v1/tasks/updates). */
 export type ReadRow={event:string;at:string;project_id:string|null;group_id:string|null;applied:ReadChange[];unsure:(ReadChange&{index:number})[]};
 type Aliases={tasks:Record<string,string>;people:Record<string,string>};
@@ -529,8 +530,11 @@ export class TaskReadRepository {
           continue;
         }
         if(outcome.state==='skipped')await this.settle(id,'skipped',outcome.reason);
-        else await this.s.control.query(`UPDATE task_reads SET state='done',reason=NULL,applied=$2,unsure=$3,updated_at=now() WHERE event_id=$1`,
-          [id,JSON.stringify(outcome.applied),JSON.stringify(outcome.unsure)]);
+        else {
+          await this.s.control.query(`UPDATE task_reads SET state='done',reason=NULL,applied=$2,unsure=$3,updated_at=now() WHERE event_id=$1`,
+            [id,JSON.stringify(outcome.applied),JSON.stringify(outcome.unsure)]);
+          await this.supersede(id,[...outcome.applied,...outcome.unsure].map(entry=>entry.task).filter((task):task is string=>!!task));
+        }
         settled++;
       } catch(error) {
         // The model, its provider or a store did not answer: asked again later, a little later each time, then given up on.
@@ -540,6 +544,18 @@ export class TaskReadRepository {
       }
     }
     return settled;
+  }
+  /**
+   * A later message about a task says where it stands now (ADR-0415): a change that still waits for the owner from an
+   * earlier message about the same task is put aside as replaced, so only the newest one per task waits. It stays in
+   * All changes.
+   */
+  private async supersede(id:string,tasks:string[]):Promise<void> {
+    if(!tasks.length)return;
+    await this.s.control.query(`UPDATE task_reads r SET unsure=(SELECT jsonb_agg(CASE WHEN NOT u ? 'resolved' AND u->>'task'=ANY($2::text[])
+        THEN u||jsonb_build_object('resolved','superseded','resolved_at',now()) ELSE u END ORDER BY n) FROM jsonb_array_elements(r.unsure) WITH ORDINALITY x(u,n))
+      WHERE r.state='done' AND r.event_id<>$1 AND r.created_at<=(SELECT created_at FROM task_reads WHERE event_id=$1)
+        AND EXISTS (SELECT 1 FROM jsonb_array_elements(r.unsure) u WHERE NOT u ? 'resolved' AND u->>'task'=ANY($2::text[]))`,[id,[...new Set(tasks)]]);
   }
   private async settle(id:string,state:'skipped'|'failed',reason:string):Promise<void> {
     await this.s.control.query('UPDATE task_reads SET state=$2,reason=$3,updated_at=now() WHERE event_id=$1',[id,state,reason]);
