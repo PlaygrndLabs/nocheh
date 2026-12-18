@@ -8,14 +8,14 @@ Git contains source code, configuration needed to build and deploy it, documenta
 | `bin/` | Owner command launcher |
 | `dashboard/` | Owner dashboard source |
 | `deploy/` | Dockerfiles, synthetic acceptance overlays, and pinned upstream revisions |
-| `docs/` | Specifications support, decisions, procedures, and non-identifying status summaries |
+| `docs/` | Guides, decisions (ADRs), research notes and procedures |
 | `services/` | Telegram bot service (`services/telegram`), Hermes runtime, agent launcher and plugin; Honcho service code |
 | `src/` | TypeScript application services, including the WhatsApp front door (`src/whatsapp`) |
 | `test/` | Tests and explicitly synthetic fixtures |
 | `tools/` | CLI routing, operations, runtime helpers, acceptance harnesses, development tools, and build helpers |
 | Root Compose files and manifests, `AGENTS.md`, `SPECS.md`, `TASK.md`, `LICENSE` | Operating and development Compose configuration, build inputs, and authoritative project context |
 
-The former top-level `compatibility/` mixed these roles. Its reusable scripts are under `tools/acceptance`, Compose overlays under `deploy/acceptance`, and its historical findings under `docs/acceptance`.
+The former top-level `compatibility/` mixed these roles. Its reusable scripts are under `tools/acceptance` and its Compose overlays under `deploy/acceptance`; Git history keeps its old findings.
 
 | Ignored local path | Contents |
 | --- | --- |

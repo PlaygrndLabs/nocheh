@@ -448,7 +448,7 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     assert.equal(await s.taskUpdateCards.press('a',updateCardId(newest.id,0).slice(0,40),'press-2'),'This change was already answered.');
     assert.equal((await s.tasks.get(owner,api.id)).status,'todo','nothing changed');
     while(await s.taskReads.run());
-    // Outside a to-do list, a new task the model names like a list item ("n1") is still a new task (ADR-0418).
+    // Outside a to-do list, a new task the model names like a list item ("n1") is still a new task (ADR-0419).
     answerFor(()=>[change('n1',['title'],{title:'Gift card checkout'})]);
     const named1=await say(OWNER,'Mira, the checkout must take gift cards',55,{name:'Owner'});
     assert.equal(await s.taskReads.run(),1);

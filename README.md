@@ -25,7 +25,7 @@ flowchart LR
   CORE -- "agent socket" --> AGENT["Agent<br/>Hermes today"]
   AGENT -- "data tools (MCP),<br/>checked per chat" --> CORE
   CORE -- "memory socket" --> MEM["Memory engine<br/>Honcho today"]
-  CORE --> CONN["Connections<br/>Notion, Gmail, GitHub"]
+  CORE --> CONN["Connections<br/>Notion, Gmail, Google Sheets,<br/>GitHub, GitLab"]
 ```
 
 | Part | Job | Today |
@@ -41,12 +41,13 @@ flowchart LR
 - **Reads what you send.** Documents and photos become text, voice notes are transcribed.
 - **Remembers.** It learns people, projects and how each group works, like ✅ meaning "done".
 - **Keeps your tasks.** "Remind me to renew the domain on Friday" becomes a task with a reminder.
+- **Tracks a team's work.** In a project's groups it keeps the tasks current from what people say, with a pinned task list and a board on everyone's phone.
 - **Keeps audiences apart.** Each chat sees only what it may see. See [Who sees what](#who-sees-what).
 - **Masks secrets.** Passwords, keys and tokens are masked before any model, memory or search sees them.
 - **Asks before it acts.** Sending to another chat or running a tool waits for your Approve on a card.
 - **Handles big work.** A job too big for one reply runs in the background after you approve its cost.
 - **Works on your machines.** It runs approved jobs on your own VM or server over SSH.
-- **Forgets on request.** Hide a message and Nocheh stops using it, also in what it learned.
+- **Forgets on request.** Hide a message and Nocheh stops using it, also in what it learned. A message marked `#OTR` is never saved, and marking an old one removes it for good.
 - **Stays yours.** Import old chats, export everything in a portable format, and back up every day.
 
 Full list with examples: [docs/features.md](docs/features.md).

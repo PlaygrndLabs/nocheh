@@ -28,6 +28,7 @@ flowchart LR
   HOME --> TASKS["Tasks"]
   HOME --> SCHED["Schedules"]
   HOME --> CHATS["Chats<br/>who sees what"] --> MEMBERS["Members"]
+  HOME --> KEYS["Keys<br/>stop everything"]
   HOME --> MSG["Messages<br/>originals, import"] --> MEM["Memory<br/>facts, people, projects"]
   HOME --> CONN["Connections"]
   HOME --> USAGE["Usage"]
@@ -43,6 +44,7 @@ flowchart LR
 | Schedules | Every chat's schedules in one table, with Pause, Resume, Run now, Delete and each schedule's runs ([Schedules](#schedules)). |
 | Chats | One page per chat or topic: who can talk there, what it remembers, which tools it may use, its role, skills and project, and the switch that turns Nocheh on or off in a group. Also your sharing rules between groups. |
 | Members | Everyone besides you who may talk to Nocheh, with their switches and the daily message cap ([Telegram › Members](telegram.md#members)). |
+| Keys | Each person's open keys: every reply or run gets its own short-lived key that ends with it. **Stop everything now** ends every key, waiting card, follow-up, run and job at once, then gives the agent a new login ([ADR-0307](adr/0307-keys-list-and-stop-everything-now.md)). |
 | Messages | Every original message with its masked copy, files, transcripts, reactions and thread. **Hide from assistant** and Undo. Other people's private chats sit under **Members' chats**. **Import** brings in Telegram Desktop exports. |
 | Memory | **Facts**, **People** and **Projects** (a project's page also connects its GitLab project, [GitLab](gitlab.md)); **Assistant notes** per chat; **Long-term memory** (Honcho today) with its budget and the facts it learned. |
 | Connections | **Yours** (your Notion, Gmail, Google Sheets and GitHub repositories), **Projects** (each project's connections, with whether its GitLab is on) and **GitHub app** ([ADR-0271](adr/0271-connections-page.md), [ADR-0332](adr/0332-google-sheets-for-you-or-a-project.md)). |

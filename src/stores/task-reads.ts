@@ -739,7 +739,7 @@ export class TaskReadRepository {
     let added=0;const made=new Set<string>(),touched=new Set<string>();
     // A to-do list may change one task per item; any other message at most READ_CHANGES.
     for(const [index,given] of asked.slice(0,list?LIST_ITEMS:scan?SCAN_CHANGES:READ_CHANGES).entries()) {
-      // Outside a list read there are no item ids: a new task named like one ("n1") is a plain new task, not lost (ADR-0418).
+      // Outside a list read there are no item ids: a new task named like one ("n1") is a plain new task, not lost (ADR-0419).
       const change=!list&&given.task.startsWith('n')&&given.task!=='new'&&!Object.hasOwn(aliases.tasks,given.task)?{...given,task:'new'}:given;
       // A list item with no task yet: its task is new, titled with the item's own words, and added once. A "new" titled
       // with such an item's words is that item's task under another name.

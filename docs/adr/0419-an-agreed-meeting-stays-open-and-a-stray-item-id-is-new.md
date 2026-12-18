@@ -1,9 +1,9 @@
-# ADR-0418: An agreed meeting stays open, and a stray item id is a new task
+# ADR-0419: An agreed meeting stays open, and a stray item id is a new task
 
 <status>
 Proposed on 2026-12-18, after the second real-model check of the task read instruction (50 cases, three runs each:
 148 passed, 2 wrong changes). Refines [ADR-0411](0411-a-read-finds-older-tasks-and-asks-between-people.md) and
-[ADR-0406](0406-to-do-lists-are-read-as-tasks.md). Accepted once the owner merges it.
+[ADR-0406](0406-a-to-do-list-in-a-group-is-read-as-tasks.md). Accepted once the owner merges it.
 </status>
 
 <context>

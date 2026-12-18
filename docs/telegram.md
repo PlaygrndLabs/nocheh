@@ -314,6 +314,18 @@ be taken back. When Telegram says a message is gone (a reply, reaction or edit f
 `message_not_found`), Nocheh hides it by itself, with Undo
 ([ADR-0319](adr/0319-hide-a-message-telegram-says-is-gone.md)).
 
+## Off the record
+
+Put `#OTR` in a message, as a word of its own in any case, and Nocheh never saves, reads or answers
+it. An album whose caption has it is left out whole. A reply to such a message is kept, cut to the
+message's id. To take back an older message, edit it to add `#OTR`, or reply to it with only
+`#OTR`; a reply counts from you, an active member or whoever wrote the message. Nocheh hides it with
+its direct replies within seconds, then removes it for good two minutes later: the message, its
+files and what memory learned from it. Backups keep it until they expire. An imported Telegram
+Desktop export leaves out its messages marked `#OTR`. WhatsApp messages can't be marked yet
+([ADR-0404](adr/0404-a-message-marked-otr-is-never-kept.md),
+[ADR-0405](adr/0405-an-old-message-marked-otr-is-removed-for-good.md)).
+
 ## Send records
 
 Every request `nocheh-telegram` sends to Telegram, reactions included, leaves one record with no

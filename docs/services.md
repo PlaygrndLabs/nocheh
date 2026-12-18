@@ -8,8 +8,8 @@ Docker administration access is explicitly owner-authorized.
 
 <layout>
 
-One Compose project contains 17 continuously running containers when Honcho is
-enabled, 19 with the Telegram mini app, and one more with pgweb. In the original-only layout, database initialization
+One Compose project contains 18 continuously running containers when Honcho is
+enabled, 20 with the Telegram mini app, and one more with pgweb. In the original-only layout, database initialization
 runs inside `nocheh-db` before it reports healthy. The legacy layout retains
 its application startup initialization.
 Temporary isolated agent containers are additional.
@@ -24,6 +24,7 @@ Temporary isolated agent containers are additional.
 | `nocheh-telegram` | The Telegram bot: the only service holding its token; polls Telegram, shows typing and reactions, sends replies, cards and notices | Docker / running |
 | `nocheh-whatsapp` | The WhatsApp front door: a linked device of a spare number and the only service holding its keys; receives messages, shows typing and reactions, sends replies ([whatsapp.md](whatsapp.md)) | Docker / running (idle while WhatsApp is off) |
 | `hermes` | The agent behind the agent socket, with its native dashboard; the helper services for voice notes, images and the secret check | Docker / running |
+| `nocheh-reader` | Parses the files people send (documents to text, pictures and recordings encoded again), each in a login of its own, with no network, no key and no state ([ADR-0285](adr/0285-files-are-parsed-by-a-separate-reader.md)) | Docker / running |
 | `hermes-agent-sb` | Launch sealed turn containers and job boxes; only agent infrastructure container mounting the Docker socket | Docker / running |
 | `nocheh-machines` | Run the commands of jobs the owner approved on the owner's machines over SSH; the only service holding their keys | Docker / running |
 | `inngest-server` | Workflow scheduling, retries, waits and inspection UI | Docker / running |
@@ -33,7 +34,7 @@ Temporary isolated agent containers are additional.
 | `honcho-postgres` | Memory, vectors and derivation jobs | Docker / running when enabled |
 | `honcho-redis` | Memory cache | Docker / running when enabled |
 | `honcho-provider-gateway` | Controlled model access and embedding spending records | Docker / running when enabled |
-| `nocheh-miniapp` | Telegram mini app (Home, Inbox, Tasks) and the door a project's GitLab calls ([GitLab](gitlab.md)); holds no credentials | Docker / running when set up |
+| `nocheh-miniapp` | Telegram mini app (Tasks, Board, Inbox, Schedules and More, and the members' app at `/m/`) and the door a project's GitLab calls ([GitLab](gitlab.md)); holds no credentials | Docker / running when set up |
 | `nocheh-tunnel` | Tunnel connector; reaches only the mini app | Docker / running when set up |
 | `pgweb-archive` | Read-only database viewer | Docker / optional-stopped |
 | `honcho-cli` | One-shot memory inspection | Docker / optional-stopped |
@@ -86,7 +87,7 @@ flowchart TB
     Telegram[Telegram] <--> Bot
     WhatsApp[WhatsApp] <--> Door
     Telegram -.->|mini app| Tunnel --> MiniApp --> Dashboard
-    subgraph Docker["Local Docker Compose · 17 services, 19 with the mini app"]
+    subgraph Docker["Local Docker Compose · 18 services, 20 with the mini app"]
         Dashboard["nocheh-dashboard :8783"]
         Executor["nocheh-executor<br/>imports · approved tools · receipt recovery"]
         App["nocheh-app<br/>API · capture · publisher · workflow handlers"]
@@ -97,6 +98,7 @@ flowchart TB
         Door["nocheh-whatsapp<br/>the WhatsApp linked device"]
         Hermes["hermes<br/>the agent · native dashboard"]
         Launcher[hermes-agent-sb]
+        Reader["nocheh-reader<br/>reads files · no network, no key"]
         Security["nocheh-security<br/>broker and guard"]
         Machines["nocheh-machines :8789<br/>machine keys · SSH commands"]
         Memory[honcho-api]
@@ -122,6 +124,7 @@ flowchart TB
     Engine --> Queue
     App -->|prepared work| Hermes
     Hermes --> Launcher
+    Hermes -->|files to read| Reader
     Launcher --> Agents[Temporary isolated Docker agents]
     Launcher --> Box[Sealed job boxes · no network]
     Agents --> Security
