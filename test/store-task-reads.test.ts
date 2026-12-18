@@ -44,7 +44,7 @@ test('auto update reads each group message once and keeps the project\'s tasks c
   // Mira (MEMBER_GP) is a member who talks in GP1 and may change tasks.
   const restoreChats=installChatsForTest(fixtureDirectory(served)),restoreMembers=installMembersForTest(memberAppMembers());
   const restore=()=>{restoreMembers();restoreChats();};
-  const asked:Record<string,any>[]=[],learned:Record<string,any>[]=[];let answer:unknown={changes:[]},note:unknown='Work moves from build to review; a like on a plan means yes.';
+  const asked:Record<string,any>[]=[],learned:Record<string,any>[]=[],scanned:Record<string,any>[]=[];let scanAnswer:(question:any)=>unknown[]=()=>[];let answer:unknown={changes:[]},note:unknown='Work moves from build to review; a like on a plan means yes.';
   const s=fixtureServices(stores,{dataDir:root,detectorVersion:'fixture',serviceToken:token,policy:()=>policy,
     runtime:async(operation,input)=>{
       if(operation==='guard.detect')return {literals:String(input.text).includes('saffronpass')?['saffronpass']:[]};
@@ -53,6 +53,7 @@ test('auto update reads each group message once and keeps the project\'s tasks c
       const actor=reader({headers:{authorization:'Bearer '+input.archive_credential}} as IncomingMessage,token);
       assert.deepEqual([actor.purpose,actor.scope],['filter',null]);
       if(input.mode==='workflow'){learned.push(JSON.parse(JSON.stringify(input.question)));if(note instanceof Error)throw note;return {note};}
+      if(input.mode==='scan'){scanned.push(JSON.parse(JSON.stringify(input.question)));return {changes:scanAnswer(scanned.at(-1)!)};}
       asked.push({...JSON.parse(JSON.stringify(input.question)),bound:(await s.turns.binding(actor)).scope});
       if(answer instanceof Error)throw answer;
       return {changes:(answer as {changes:unknown}).changes};
@@ -390,6 +391,40 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     noted=await s.taskReads.saveWorkflow(owner,{group:GP1,expected_revision:(await flow()).revision,note:''});
     assert.deepEqual([noted.note,noted.written_by],['','nocheh']);
     await assert.rejects(s.taskReads.workflow(owner,OWNER),(error:any)=>error.status===400);
+
+    // A history scan the owner approved (ADR-0414) reads the group's messages that auto update did not read, a window at
+    // a time, and writes what it is sure of, dated by those messages so it waits in the backlog.
+    const scanId=digest(key+':scan');
+    await db.query(`INSERT INTO task_scans(id,project_id,groups,until) VALUES($1,$2,$3,now()+interval '2 years')`,[scanId,P1,[GP1]]);
+    await db.query(`UPDATE owner_tasks SET updated_at=now()+interval '3 years' WHERE id=$1`,[api.id]);
+    scanAnswer=question=>{
+      const id=(title:string)=>question.tasks.find((task:any)=>task.title===title).id;
+      return [change('new',['title','stage'],{title:'Review every step',stage:'doing'}),change(id('Payment API'),['stage'],{stage:'done'}),
+        change('new',['title'],{title:'Maybe a launch party',sure:false})];
+    };
+    while(await s.taskReads.scanNext());
+    assert.equal(scanned.length,1,'one window holds them all');
+    const window=scanned[0]!;
+    assert.ok(window.messages.some((entry:any)=>entry.text==='Step 0 goes to review')&&window.messages.some((entry:any)=>entry.text==='Step 29 goes to review'));
+    assert.ok(!window.messages.some((entry:any)=>entry.text==='Liked the plan'),'what auto update read is not read again');
+    assert.deepEqual([window.workflow,window.today.slice(0,4),window.history.from<window.history.to],[undefined,'2027',true],'read on the day of its last message');
+    assert.ok(!JSON.stringify(window).includes('saffronpass')&&!/[a-f0-9]{64}/.test(JSON.stringify(window)),'secret-checked, and no ids');
+    const done=(await db.query('SELECT state,messages,windows,added,changed,left_out FROM task_scans WHERE id=$1',[scanId])).rows[0];
+    assert.deepEqual([done.state,done.windows,done.added,done.changed,done.left_out],['done',1,1,0,1],'a task changed after the messages stays as it is; a guess is left out');
+    assert.ok(done.messages>=30);
+    const review=(await db.query(`SELECT id,status_id,extract(epoch FROM now()-updated_at)/86400 AS age FROM owner_tasks WHERE title='Review every step'`)).rows[0];
+    assert.equal(review.status_id,'doing');
+    assert.ok(Number(review.age)>30,'what a scan finds waits in the backlog');
+    assert.equal((await s.tasks.get(owner,api.id)).status,'todo');
+    assert.equal((await s.tasks.get(owner,review.id)).activity[0].actor.kind,'nocheh','in history, with Undo, as Nocheh\'s');
+    // The owner sees each scan and can stop one; what it wrote stays.
+    const second=digest(key+':scan-2');
+    await db.query(`INSERT INTO task_scans(id,project_id,groups,until) VALUES($1,$2,$3,now())`,[second,P1,[GP1]]);
+    assert.deepEqual(await s.taskReads.stopScan(owner,second),{id:second,state:'stopped'});
+    assert.equal(await s.taskReads.scanNext(),false);
+    const shownScans=(await s.taskReads.scans(owner,P1)).scans;
+    assert.deepEqual(shownScans.map(scan=>[scan.state,scan.added]),[['stopped',0],['done',1]]);
+    await db.query(`UPDATE owner_tasks SET updated_at=now() WHERE id=$1`,[api.id]);
 
     // The model does not answer: asked again later, a little later each time, then given up on. An odd answer counts the same.
     answer=Error('runtime_unavailable');

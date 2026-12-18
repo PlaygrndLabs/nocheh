@@ -13,7 +13,7 @@ import type {groupToolsTextLabels,memberReminderTextLabels} from './member-wire.
  */
 export const promptKeys=['reply.common','reply.owner','reply.group','reply.private','reply.member','memory.limited','memory.evidence','memory.notes_review','memory.source_texts',
   'guard.secret_check','sharing.group_filter','learning.interpret','telegram.not_allowed','telegram.not_allowed_private','telegram.approval_card','telegram.approval_action',
-  'telegram.approval_task','telegram.approval_texts','telegram.action_continued','telegram.private_answer','telegram.private_answer_texts','tasks.reminder','tasks.reminder_texts','tasks.auto_update','tasks.workflow','tasks.group_texts','imports.ready','system.problems','system.problem_buttons','images.read',
+  'telegram.approval_task','telegram.approval_texts','telegram.action_continued','telegram.private_answer','telegram.private_answer_texts','tasks.reminder','tasks.reminder_texts','tasks.auto_update','tasks.workflow','tasks.scan','tasks.group_texts','imports.ready','system.problems','system.problem_buttons','images.read',
   'background.job','background.resume','background.restart','background.limit','background.card','background.texts','background.box','background.repo','background.machine',
   'background.member_spend','background.member_paused','background.member_texts','telegram.chat_adds','telegram.member_daily_limit','telegram.group_tools_texts',
   'telegram.member_private_daily_limit','members.local_laws','reply.member_read','telegram.member_read','telegram.member_read_texts',
@@ -193,10 +193,12 @@ export const approvalTexts=[
   'decided: This request was already decided or can no longer change. Review it in the dashboard Inbox.',
   'task_add: Add a task to the list of {project}','task_move: Move a task into the list of {project}',
   'task_move_family: Move a task, with {count} under it, into the list of {project}','task_change: Change a task in the list of {project}',
-  'task_comment: Comment on a task in the list of {project}','task_no_chats: no chat yet','task_later: Chats you add to this project later will see it too.',
+  'task_comment: Comment on a task in the list of {project}','task_scan: Read the past messages of {project} and add the work they show to its list','task_no_chats: no chat yet','task_later: Chats you add to this project later will see it too.',
   'task_private_move: Its earlier comments and history, the archived messages attached to it, its IDs in outside tools such as Notion and the columns you have not shared stay private.',
   'task_private_family: Their earlier comments and history, the archived messages attached to them, their IDs in outside tools such as Notion and the columns you have not shared stay private.',
   'task_private_parts: The archived messages attached to it and the columns you have not shared stay private.',
+  'task_private_scan: What it finds waits in the backlog, not on the pinned lists, and each change is in its task’s history with Undo. Nothing is posted in the groups.',
+  'task_scan_started: ✅ Approved. Nocheh reads the messages now; what it finds goes to the backlog.',
   'task_done: ✅ Approved and changed.','task_rejected: ❌ Rejected. Nothing changed.',
   'task_changed: 🚫 Not changed: the task, its list or the chats that see it changed after it was asked. Ask again if you still want it.'].join('\n');
 /** Starts an operation's follow-up turn in the chat that asked, as a reply to the asking message. {actions} lists ids, tools and states only. */
@@ -208,7 +210,7 @@ export type ApprovalText='approve'|'reject'|'allow_once'|'allow_here'|'allow_alw
   'kind_shell'|'kind_browser'|'kind_tools'|'details'|'ai_says'|'long_address'|'sends'|
   'failed_action'|'unsure'|'not_run'|'read_closed'|'marked_ran'|'marked_not_run'|'marked_sent'|'marked_not_sent'|'reason_sign_in'|'reason_unreachable'|'reason_turned_off'|'reason_refused'|'reason_changed'|'reason_cancelled'|'reason_stopped'|'reason_sandbox'|'reason_other'|
   'from_job'|'from_schedule'|'from_schedule_in'|'asked_you'|'asked_member'|'unnamed_member'|'list'|'list_part'|'list_note'|'list_long'|'list_inbox'|'list_done'|'list_some'|'list_partly'|'list_partly_rejected'|'only_owner'|'only_requester'|'changed'|'decided'|'stop'|'stopping_job'|'job_ended'|'only_stop'|
-  'task_add'|'task_move'|'task_move_family'|'task_change'|'task_comment'|'task_no_chats'|'task_later'|'task_private_move'|'task_private_family'|'task_private_parts'|'task_done'|'task_rejected'|'task_changed'|
+  'task_add'|'task_move'|'task_move_family'|'task_change'|'task_comment'|'task_scan'|'task_no_chats'|'task_later'|'task_private_move'|'task_private_family'|'task_private_parts'|'task_private_scan'|'task_scan_started'|'task_done'|'task_rejected'|'task_changed'|
   'group_chat'|'topic_name'|'person_chat'|'person_chat_more'|'person_chat_other'|'unnamed_person'|'unknown_chat'|'not_served'|'name_project'|'name_id'|
   'not_sent'|'reason_not_served'|'reason_settings_changed'|'reason_member_changed'|'reason_app_unavailable'|'schedule_not_sent'|'schedule_not_run'|'schedule_failed'|'job_report_not_sent';
 /** The labeled lines, with any line the owner removed or left empty taken from the default, and so is a stored line

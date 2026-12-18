@@ -267,6 +267,9 @@ CREATE TABLE IF NOT EXISTS owner_task_requests (
 -- The group the task would be labelled with: null for a task set on the project itself. Every chat of the project
 -- sees the task whatever its group, and the card names them all (ADR-0276).
 ALTER TABLE owner_task_requests ADD COLUMN IF NOT EXISTS group_id text;
+-- A scan of a project's past messages (ADR-0414) waits for the owner's card like a change.
+ALTER TABLE owner_task_requests DROP CONSTRAINT IF EXISTS owner_task_requests_action_check;
+ALTER TABLE owner_task_requests ADD CONSTRAINT owner_task_requests_action_check CHECK(action IN ('add','update','comment','scan'));
 ${taskCodeSchema}
 `;
 
@@ -722,8 +725,12 @@ type Patch={title?:string;notes?:string;status_id?:string;priority?:number;start
  * reader can tell who wrote a message; only their id and name go to the model. */
 /** `brief`: one of the project's other tasks, past the AUTO_TASKS a read is shown in full; a read is shown its title only. */
 export type AutoTask={id:string;revision:number;title:string;status:string;state:TaskState;priority:number;group:string|null;tracks_topic:boolean;assignees:string[];blocked_by:string[];
-  due:string|null;brief?:true};
+  due:string|null;brief?:true;
+  /** When anything last happened to it, as epoch milliseconds: a history scan (ADR-0414) changes no task touched after the messages it reads. */
+  touched?:number};
 /** `today` is the owner's day as YYYY-MM-DD, for a read to work a spoken day out from. */
+/** What a history scan would read (ADR-0414): the project's groups, about how many messages, and in how many model calls. */
+export type ScanPlan={groups:string[];messages:number;windows:number};
 export type AutoView={stages:TaskStatus[];priorities:TaskSettings['priorities'];tasks:AutoTask[];people:{id:string;name:string;accounts:string[]}[];today:string};
 /** At most this many tasks and people of a project are shown to one read in full, and this many more tasks by title
  *  alone, so a read finds an older task before it adds a new one (ADR-0411). */
@@ -1093,6 +1100,33 @@ export class TaskRepository {
     return this.marked(turn,await this.held(turn,'comment',id,operation,body,await this.discuss(operation,id,body,this.chatContext(turn))));
   }
   /**
+   * A history scan of a project (ADR-0414), asked in the owner's private chat: it reads the project's past group messages
+   * and writes the work they show into the backlog. It always waits for the owner's card, which says how many messages
+   * and model calls it takes; `plan` counts them. Asking again in the same turn returns the same request.
+   */
+  async chatScan(principal:Reader,input:unknown,plan:(project:string,since:string|null)=>Promise<ScanPlan>) {
+    const turn=this.writable(await this.chatTurn(principal)),body=exact(input,['scope','since']);
+    if(turn.project!==null||turn.group!==null||turn.views!==undefined||(turn.actor?.kind??'owner')!=='owner')throw new HttpError(403,'task_scan_owner_only');
+    const project=typeof body.scope==='string'&&hex.test(body.scope)?body.scope:null,since=body.since===undefined||body.since===null?null:body.since;
+    if(!project||since!==null&&(typeof since!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(since)||Number.isNaN(Date.parse(since+'T00:00:00Z'))))throw new HttpError(400,'invalid_task_scan');
+    const found=(await this.control.query(`SELECT state FROM projects WHERE id=$1`,[project])).rows[0];
+    if(found?.state!=='active')throw new HttpError(404,'task_scope_not_found');
+    const counted=await plan(project,since);
+    if(!counted.groups.length)throw new HttpError(409,'task_scan_no_groups');
+    const operation=digest('chat-scan:'+turn.source.reference.id+':'+canonical({project,since}));
+    const id=digest(canonical(['owner-task-request-v1',operation])),value={scope:project,since,...counted};
+    const fingerprint=digest(canonical(['owner-task-scan-v1',id,value]));
+    await this.control.query(`INSERT INTO owner_task_requests(id,action,task_id,operation_id,body,project_id,group_id,joining,chats,preview,source_reference,fingerprint)
+      VALUES($1,'scan',NULL,$2,$3,$4,NULL,false,$5,'{}'::jsonb,$6,$7) ON CONFLICT(id) DO NOTHING`,
+      [id,operation,JSON.stringify(value),project,counted.groups,JSON.stringify(turn.source.reference),fingerprint]);
+    const row=(await this.control.query('SELECT state FROM owner_task_requests WHERE id=$1',[id])).rows[0];
+    const base={request_id:id,action:'scan',project_id:project,messages:counted.messages,model_calls:counted.windows};
+    if(row.state==='proposed')return {state:'proposed',...base,note:'Nothing is read yet: the owner approves the scan on a card first. Once approved it runs by itself; what it finds goes to the project\'s backlog.'};
+    if(row.state==='done')return {state:'done',...base,note:'The owner approved this scan; it runs by itself and writes what it finds to the project\'s backlog.'};
+    return {state:row.state==='rejected'?'rejected':'changed',...base,note:'Nothing was read: the owner did not approve this scan.'};
+  }
+
+  /**
    * A chat turn's answer, marked so a note written after it says whose words it read.
    * A group or topic turn's answer is marked `other_groups: true` when it shows a task (listed, read, its parent,
    * subtasks or linked tasks) labelled with a group or topic outside what that chat shares what it knows with, or a list
@@ -1209,6 +1243,13 @@ export class TaskRepository {
     const row=(await this.control.query('SELECT r.*,p.name AS project_name FROM owner_task_requests r LEFT JOIN projects p ON p.id=r.project_id WHERE r.id=$1',[id])).rows[0];
     if(!row)throw new HttpError(404,'action_not_found');
     const {settings}=await this.current(this.control),preview=row.preview,body=row.body as Record<string,unknown>;
+    // A history scan's card names what it reads and what it costs, and that what it finds waits in the backlog (ADR-0414).
+    if(row.action==='scan') {
+      const read=[];for(const chat of row.chats as string[])read.push(await space(chat));
+      return {id:row.id,state:row.state as string,fingerprint:row.fingerprint as string,source_reference:row.source_reference,chats:row.chats as string[],
+        change:'scan' as const,project:row.project_name as string|null,group:null,audience:'project' as const,subtasks:0,private:'scan' as const,
+        fields:{Reads:read,...(body.since?{Since:body.since}:{}),Messages:Number(body.messages),'Model calls':Number(body.windows)} as Record<string,unknown>};
+    }
     const names=(items:{name?:string;title?:string}[]|undefined)=>items?.length?items.map(item=>item.name??item.title??''):null;
     const at=(on:string|null,time:string|null)=>on?on+(time?' '+time:''):null;
     // The chats never read people or person columns (ADR-0265 D6), so the card shows neither. They read assignees only
@@ -1263,9 +1304,9 @@ export class TaskRepository {
     const moving=row.action==='update'&&row.joining,grouped=row.group_id!==null&&row.group_id!==undefined;
     const moved=moving?(family.length?'move_family' as const:'move' as const):null;
     return {id:row.id,state:row.state as string,fingerprint:row.fingerprint as string,source_reference:row.source_reference,chats:row.chats as string[],
-      change:(row.action==='add'?'add':row.action==='comment'?'comment':moved??'change') as 'add'|'move'|'move_family'|'change'|'comment',
+      change:(row.action==='add'?'add':row.action==='comment'?'comment':moved??'change') as 'add'|'move'|'move_family'|'change'|'comment'|'scan',
       project:row.project_name as string|null,group:grouped?row.group_id as string:null,audience:'project' as const,subtasks:family.length,
-      private:moving?(family.length?'family' as const:'move' as const):hidden?'parts' as const:null,fields};
+      private:(moving?(family.length?'family':'move'):hidden?'parts':null) as 'family'|'move'|'parts'|'scan'|null,fields};
   }
   /** A card too long for Telegram never applies its change from chat: a shortened card would not show it exactly. */
   async refuse(principal:Reader,id:string) {
@@ -1288,7 +1329,17 @@ export class TaskRepository {
       if(row.fingerprint!==input.fingerprint)throw new HttpError(409,'action_proposal_changed');
       if(row.state!=='proposed')throw new HttpError(409,'action_already_decided');
       let state='rejected',task:string|null=null,code:string|null=null;
-      if(input.decision==='approve') {
+      if(input.decision==='approve'&&row.action==='scan') {
+        // Approved, the scan runs by itself from now on, up to the messages saved before this moment (ADR-0414).
+        const project=(await db.query(`SELECT state FROM projects WHERE id=$1`,[row.project_id])).rows[0];
+        if(project?.state!=='active'){state='changed';code='task_scope_not_found';}
+        else {
+          await db.query(`INSERT INTO task_scans(id,project_id,groups,since,until) VALUES($1,$2,$3,$4,now()) ON CONFLICT(id) DO NOTHING`,
+            [row.id,row.project_id,row.chats,row.body.since?row.body.since+'T00:00:00Z':null]);
+          state='done';
+        }
+      }
+      else if(input.decision==='approve') {
         const context:Context={origin:'chat',actor:{kind:'owner'},source:String(row.source_reference?.id??'')||null,within:null,chat:true,setter:OWNER_HERE,
           approved:{project:row.project_id,group:row.group_id??null,chats:row.chats,family:row.family??null,revision:row.revision===null?null:Number(row.revision)}};
         try {
@@ -1299,7 +1350,7 @@ export class TaskRepository {
       }
       await db.query('UPDATE owner_task_requests SET state=$2,result_task=$3,error_code=$4,decided_at=now() WHERE id=$1',[row.id,state,task,code]);
       await db.query('COMMIT');
-      return {id:row.id as string,state,...(task?{task_id:task}:{}),...(code?{error:code}:{})};
+      return {id:row.id as string,state,...(task?{task_id:task}:{}),...(code?{error:code}:{}),...(row.action==='scan'?{scan:true}:{})};
     }catch(error){await db.query('ROLLBACK');throw error;}finally{db.release();}
   }
 
@@ -2074,7 +2125,7 @@ export class TaskRepository {
   async autoView(project:string,group:string):Promise<AutoView|null> {
     const {settings}=await this.current(this.control);
     if(!settings.auto_update)return null;
-    const tasks=(await this.control.query(`SELECT t.id,t.revision,t.title,t.status_id,t.state,t.priority,t.group_id,t.tracks_topic,to_char(t.due_on,'YYYY-MM-DD') AS due,
+    const tasks=(await this.control.query(`SELECT t.id,t.revision,t.title,t.status_id,t.state,t.priority,t.group_id,t.tracks_topic,to_char(t.due_on,'YYYY-MM-DD') AS due,t.updated_at,
         coalesce((SELECT array_agg(p.entity_id ORDER BY p.entity_id) FROM owner_task_people p WHERE p.task_id=t.id AND p.role='assignee'),'{}') AS assignees,
         coalesce((SELECT array_agg(l.other_id ORDER BY l.other_id) FROM owner_task_links l JOIN owner_tasks o ON o.id=l.other_id AND o.project_id=t.project_id AND o.deleted_at IS NULL
           WHERE l.task_id=t.id AND l.kind='blocked_by'),'{}') AS blocked_by
@@ -2082,7 +2133,7 @@ export class TaskRepository {
       ORDER BY t.group_id IS NOT DISTINCT FROM $2 DESC,t.state='open' DESC,t.updated_at DESC,t.id LIMIT $3`,[project,group,AUTO_TASKS+AUTO_TITLES])).rows
       .map((row,index):AutoTask=>({id:row.id as string,revision:Number(row.revision),title:row.title as string,status:row.status_id as string,state:row.state as TaskState,priority:Number(row.priority),
         group:row.group_id as string|null,tracks_topic:row.tracks_topic===true,assignees:row.assignees as string[],blocked_by:row.blocked_by as string[],due:row.due as string|null,
-        ...(index>=AUTO_TASKS?{brief:true as const}:{})}));
+        ...(index>=AUTO_TASKS?{brief:true as const}:{}),touched:new Date(row.updated_at).getTime()}));
     const groups=[...await projectGroupSet(this.control,project)];
     // As a project's chat sees who a task waits on (assigneesSeen): someone in one of its groups now, by the name its chats see.
     const bound=groups.length?(await this.control.query(`WITH present AS (SELECT DISTINCT s.account_id FROM chat_memberships s JOIN chat_accounts a ON a.id=s.account_id
@@ -2106,8 +2157,21 @@ export class TaskRepository {
   /** A read found these tasks of `project` talked about with nothing to change (ADR-0411): each counts as touched now, so
    *  it stays on, or comes back to, the current part of its list (ADR-0410). Nothing else of a task changes, and its
    *  history gets no entry. */
-  async autoTouch(project:string,tasks:readonly string[]):Promise<void> {
-    if(tasks.length)await this.control.query(`UPDATE owner_tasks SET updated_at=now() WHERE id=ANY($2::text[]) AND project_id=$1 AND deleted_at IS NULL AND archived_at IS NULL`,[project,[...tasks]]);
+  async autoTouch(project:string,tasks:readonly string[],at:Date|null=null):Promise<void> {
+    // A history scan's touch (ADR-0414) is as old as its messages, and never makes a task look older than it is.
+    if(tasks.length)await this.control.query(`UPDATE owner_tasks SET updated_at=greatest(updated_at,coalesce($3,now())) WHERE id=ANY($2::text[]) AND project_id=$1 AND deleted_at IS NULL AND archived_at IS NULL`,
+      [project,[...tasks],at]);
+  }
+  /**
+   * What a history scan (ADR-0414) wrote is dated by its messages: a task it added was raised at `raised`, and every task
+   * it wrote or touched counts as touched at `at`, never later than now and never earlier than it was. A scan is asked
+   * to keep what it finds off the current part of the list, so `at` is at most `current_days` ago when that is on.
+   */
+  async scanned(project:string,added:readonly string[],changed:readonly {id:string;before:number}[],raised:Date,at:Date):Promise<void> {
+    const {settings}=await this.current(this.control),days=settings.current_days??30;
+    const cap=days>0?new Date(Date.now()-(days+1)*86400000):new Date(),when=at<cap?at:cap;
+    if(added.length)await this.control.query(`UPDATE owner_tasks SET created_at=least(created_at,$3),updated_at=$4 WHERE id=ANY($2::text[]) AND project_id=$1`,[project,[...added],raised,when]);
+    for(const task of changed)await this.control.query(`UPDATE owner_tasks SET updated_at=greatest($3::timestamptz,$4::timestamptz) WHERE id=$2 AND project_id=$1`,[project,task.id,new Date(task.before),when]);
   }
   /**
    * One change auto update makes (ADR-0395): Nocheh's own, from one message (`event`) of `group`, a group or topic of

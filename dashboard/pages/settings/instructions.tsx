@@ -205,6 +205,11 @@ export const instructions: {key: string; title: string; hint: string}[] = [
     hint: 'Used while “Update tasks from group messages” is on. About once a week Nocheh gives the model a group’s recent messages and asks for a short note on how the team works there: who hands work to whom, what its signals mean, how it sets priority. Each group message is then read with that note. You see and can rewrite each group’s note on its page in Chats. Keep the JSON answer it asks for.',
   },
   {
+    key: 'tasks.scan',
+    title: 'Reading a project’s past messages for tasks',
+    hint: 'Used when you ask Nocheh in your private chat to read a project’s past messages for tasks and approve its card. It tells the model how to read a few dozen past messages at once and say what work they show. What it finds waits in the backlog. Keep the JSON answer it asks for: Nocheh checks that answer and drops anything else.',
+  },
+  {
     key: 'tasks.group_texts',
     title: 'Task tracker words in a group',
     hint: 'One “name: text” line each. board is the button under a group’s status message, which opens the project’s board on the phone; it shows up to 40 characters. blocked is written before the tasks that block one in that message, none is shown when the group has no open task, and backlog is written before the count of the open tasks that wait in the backlog. The others answer /status and /track in a group: no_project when the group is in no project, read_only to a member who may only read tasks, and track_usage when /track has nothing to add. merge_opened, merge_merged and merge_closed say what became of a merge request when a project’s GitLab tells its group. A line you remove keeps its default.',

@@ -32,7 +32,9 @@ def answer_format(base_url, schema=ANSWER_FORMAT):
 def read_tasks(credentials, model, body):
     """Ask what one group message changes in its project's tasks. Nocheh checks the answer and writes the changes;
     this only asks, and counts the call under its own usage part. With "mode": "workflow" it asks instead for a short
-    note on how the group works, from its own messages (ADR-0413); Nocheh keeps the note and gives it to each read."""
+    note on how the group works, from its own messages (ADR-0413); Nocheh keeps the note and gives it to each read.
+    With "mode": "scan" it asks what a window of a group's past messages, together, shows of the task list (ADR-0414),
+    in the same answer as a read."""
     from .request_boundary import install
     from .compatibility_patch import install as native_gate
     from .usage import record, response_usage
@@ -40,8 +42,8 @@ def read_tasks(credentials, model, body):
     if not getattr(httpx.Client._send_single_request, '_nocheh_boundary', False):
         install();native_gate()
     question, mode = body.get('question'), body.get('mode', 'read')
-    # A workflow question carries many messages; it is measured in characters, as Nocheh measured it.
-    if mode not in ('read', 'workflow') or not isinstance(question, dict) or \
+    # A workflow or history scan question carries many messages; it is measured in characters, as Nocheh measured it.
+    if mode not in ('read', 'workflow', 'scan') or not isinstance(question, dict) or \
             len(json.dumps(question, ensure_ascii=mode == 'read')) > LIMIT:
         raise ValueError('invalid_task_read_input')
     workflow = mode == 'workflow'
@@ -51,7 +53,7 @@ def read_tasks(credentials, model, body):
     response, failed = None, True
     try:
         response = _call_subscription(credentials, model, [
-            {'role': 'system', 'content': text(body.get('prompts'), 'tasks.workflow' if workflow else 'tasks.auto_update')},
+            {'role': 'system', 'content': text(body.get('prompts'), {'read': 'tasks.auto_update', 'workflow': 'tasks.workflow', 'scan': 'tasks.scan'}[mode])},
             {'role': 'user', 'content': json.dumps(question, ensure_ascii=False)}],
             answer_format(base_url, NOTE_FORMAT if workflow else ANSWER_FORMAT))
         result = json.loads(response.choices[0].message.content)

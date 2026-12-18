@@ -327,6 +327,7 @@ async function tasks(args:Value,context:ToolContext) {
       return size(value)<=24000?value:text({...otherGroups(answer),excerpt:cut(value,0,22000),truncated:true,note:'Narrow the list with filters or after.'});
     }
     if(action==='add')return text(await request(context,'/v1/owner/tasks',pick(args,taskFields)));
+    if(action==='scan')return text(await request(context,'/v1/owner/tasks/scans',pick(args,['scope','since'])));
     const task=String(own(args,'id')?args.id:'');
     if((action==='get'||action==='update'||action==='comment')&&!hex.test(task))return text({error:'invalid_task_id'});
     if(action==='get') {
@@ -714,8 +715,12 @@ export const mcpTools:readonly McpTool[]=[
     'In the owner private conversation, a change that a project\'s chats would see (adding a task to a project\'s list, moving one into it, a comment on '+
     'one of its tasks, or changing anything on them but status, priority, start and due days and times, group label, archive and trash) waits for the owner\'s card, '+
     'which shows every task under a task that moves in: the '+
-    'result has state proposed, and nothing changes until the owner approves it.',
-    inputSchema:shape({action:{type:'string',enum:['list','get','add','update','comment']},state:{type:'string',enum:['open','done','dropped','all']},
+    'result has state proposed, and nothing changes until the owner approves it. '+
+    'action=scan, only in the owner private conversation, reads a project\'s past group messages (scope is the project id; since, a YYYY-MM-DD day, '+
+    'to start from) and adds the work they show to that project\'s list, in its backlog: use it when the owner asks to build or fill a project\'s '+
+    'task list from its chat history. It always posts a card that says how many messages and model calls it takes; nothing is read until the owner '+
+    'approves, and then it runs by itself.',
+    inputSchema:shape({action:{type:'string',enum:['list','get','add','update','comment','scan']},since:day,state:{type:'string',enum:['open','done','dropped','all']},
       when:{type:'string',enum:['today','upcoming']},sort:{type:'string',enum:['due','priority','manual','created','updated']},
       id:{type:'string'},expected_revision:{type:'integer',minimum:1},title:{type:'string',maxLength:300},
       notes:{type:'string',maxLength:20000},status:{type:'string'},priority:{type:['integer','string']},

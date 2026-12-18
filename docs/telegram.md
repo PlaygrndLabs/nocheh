@@ -218,6 +218,15 @@ The note is on the group's page in Chats under **How this group works**: rewrite
 wrong, and Nocheh keeps your words; **Learn again** asks Nocheh to write it afresh
 ([ADR-0413](adr/0413-each-group-has-a-learned-workflow-note.md)).
 
+To build a project's full list from what its groups said before, ask Nocheh in your private chat,
+such as "read the Launch groups' history and fill its task list". Nocheh posts one card that says
+which groups it reads, how many messages and how many model calls it takes. Nothing is read until
+you approve. Then it reads the messages a few dozen at a time and adds the work they show, finished
+work too. What it finds waits in the backlog, so the pinned list stays short; a task comes back to
+it once someone talks about it. It never changes a task that changed after those messages, and each
+change is in its task's history with Undo. Tasks › Updates shows how far it got, with **Stop**
+([ADR-0414](adr/0414-a-history-scan-fills-the-backlog.md)).
+
 A Telegram to-do list in the group is read too. Each item becomes a task with the item's words as
 its title, unless a task with that title is already there. Ticking an item finishes its task and
 unticking opens it again; rewording an item renames its task; a new item adds a task. When the

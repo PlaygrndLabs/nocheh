@@ -92,5 +92,18 @@ class TaskReadTests(unittest.TestCase):
             call.assert_not_called()
 
 
+    def test_a_scan_question_asks_by_its_own_instruction_for_changes_in_the_reads_shape(self):
+        seen = {}
+
+        def call(credentials, model, messages, response_format=None):
+            seen.update(system=messages[0]['content'], format=response_format)
+            return reply({'changes': [{'task': 'new', 'set': ['title'], 'title': 'Order the lens'}]})
+        question = {'project': 'Observatory', 'messages': [{'from': 'Ana', 'text': 'لنز رو سفارش بدیم'}] * 600}
+        with patch('services.hermes.task_reads._call_subscription', side_effect=call), patch('services.hermes.usage.record'):
+            result = read_tasks(self.credentials, 'fixture-model', {'mode': 'scan', 'question': question})
+        self.assertEqual(result, {'changes': [{'task': 'new', 'set': ['title'], 'title': 'Order the lens'}]})
+        self.assertIn('past group chat', seen['system'])
+        self.assertEqual(seen['format'], ANSWER_FORMAT)
+
 if __name__ == '__main__':
     unittest.main()

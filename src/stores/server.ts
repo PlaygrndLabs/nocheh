@@ -276,6 +276,9 @@ export function storageServer(s:StorageServices,config:Settings,call:RuntimeCall
     const withIds=async(value:unknown)=>{if(!principal.admin)await s.prepared.allowIds(principal,value);json(res,200,value);};
     if(req.method==='GET'&&path==='/v1/owner/tasks')return withIds(await s.tasks.chatList(principal,taskQuery(url.searchParams)));
     if(req.method==='POST'&&path==='/v1/owner/tasks')return withIds(await s.actionCommands.offer('task',await s.tasks.chatCreate(principal,await readJson(req,64*1024))));
+    // A history scan of a project, asked in the owner's private chat, waits for its card (ADR-0414).
+    if(req.method==='POST'&&path==='/v1/owner/tasks/scans')return withIds(await s.actionCommands.offer('task',
+      await s.tasks.chatScan(principal,await readJson(req,4*1024),(project,since)=>s.taskReads.scanPlan(project,since))));
     const chatTask=path.match(/^\/v1\/owner\/tasks\/([a-f0-9]{64})(\/comments)?$/);
     if(req.method==='GET'&&chatTask&&!chatTask[2])return withIds(await s.tasks.chatGet(principal,chatTask[1]!));
     if(req.method==='POST'&&chatTask)return withIds(await s.actionCommands.offer('task',

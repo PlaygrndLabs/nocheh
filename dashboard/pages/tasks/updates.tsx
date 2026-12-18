@@ -177,6 +177,85 @@ function ChangeRow({
   );
 }
 
+type Scan = {
+  id: string;
+  project: string;
+  project_name: string | null;
+  state: 'running' | 'done' | 'stopped' | 'failed';
+  groups: number;
+  group_at: number;
+  messages: number;
+  windows: number;
+  added: number;
+  changed: number;
+  left_out: number;
+  problem: string | null;
+  created_at: string;
+  finished_at: string | null;
+};
+
+/** How far a scan got, in words. */
+function scanWords(scan: Scan): string {
+  const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  const found = `${count(scan.messages, 'message', 'messages')} read, ${count(scan.added, 'task', 'tasks')} added, ${scan.changed} changed${scan.left_out ? `, ${count(scan.left_out, 'guess', 'guesses')} left out` : ''}.`;
+  if (scan.state === 'running')
+    return `Reading${scan.groups > 1 ? ` group ${scan.group_at} of ${scan.groups}` : ''}: ${found}${scan.problem ? ' A try failed; it tries again by itself.' : ''}`;
+  if (scan.state === 'done') return `Done: ${found}`;
+  if (scan.state === 'failed') return `Stopped after failing several times: ${found}`;
+  return `Stopped: ${found}`;
+}
+
+/**
+ * History scans (ADR-0414): each one the owner approved, and how far it got, with Stop while it runs. What a scan finds
+ * waits in the backlog; each change is in its task's history with Undo.
+ */
+function Scans({scope}: {scope: string}) {
+  const list = useResource<{scans: Scan[]}>(`/tasks/scans?scope=${encodeURIComponent(scope)}`, 15000);
+  const command = useCommand();
+  const feedback = useFeedback();
+  const scans = list.data?.scans ?? [];
+  if (!scans.length) return null;
+  return (
+    <Card aria-label="History scans">
+      <div className="px-5 py-3">
+        <p className="font-medium">Reading past messages</p>
+        <p className="mt-0.5 text-xs text-muted">
+          Ask Nocheh in your private chat to read a project’s past messages for tasks. What it finds waits in the
+          backlog, and each change is in its task’s history with Undo.
+        </p>
+      </div>
+      <ul className="divide-y divide-line border-t border-line">
+        {scans.map(scan => (
+          <li key={scan.id} className="flex items-center justify-between gap-4 px-5 py-3">
+            <div className="min-w-0">
+              <p className="text-sm font-medium break-words" dir="auto">
+                {scan.project_name ?? 'A project'}
+              </p>
+              <p className={scan.state === 'failed' ? 'mt-0.5 text-xs text-warn' : 'mt-0.5 text-xs text-muted'}>
+                {scanWords(scan)}
+              </p>
+            </div>
+            {scan.state === 'running' && (
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={command.busy}
+                onClick={() =>
+                  void command.run(`/tasks/scans/${scan.id}/stop`, {}).then(done => {
+                    feedback.toast(done ? 'Stopped. What it wrote stays.' : 'That did not stop it. Try again.');
+                  })
+                }
+              >
+                Stop
+              </Button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
 export function Updates({
   on,
   scope,
@@ -228,6 +307,7 @@ export function Updates({
           ]}
         />
       </div>
+      <Scans scope={scope} />
       <Card>
         {!list.data ? (
           !list.error && (

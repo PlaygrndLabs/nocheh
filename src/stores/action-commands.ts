@@ -523,7 +523,7 @@ export class ActionCommandRepository {
       chats:(places.length?places.join(', '):line.task_no_chats)+'. '+line.task_later,private:request.private?line[`task_private_${request.private}`]:null,fields:slot});
     const card=linked(filled.replaceAll(slot,()=>fields(request.fields)),urls);
     if(card.text.length>cardLimit-outcomeRoom||card.links.length>entityLimit)return null;
-    return {...card,line,state:request.state,fingerprint:request.fingerprint,source:request.source_reference};
+    return {...card,line,state:request.state,fingerprint:request.fingerprint,source:request.source_reference,change:request.change};
   }
   /** Approve and Reject buttons on a held task change, in the owner's private chat; there, the reply to the request. */
   private async offerTask<T extends Record<string,any>>(result:T):Promise<T> {
@@ -549,7 +549,7 @@ export class ActionCommandRepository {
   private async settleTask(id:string,seen?:Seen) {
     const owner=ownerChat(this.access.policy());if(!owner||!this.tasks)return;
     const card=await this.taskCard(id);if(!card)return;
-    const outcome=card.state==='done'?card.line.task_done:card.state==='rejected'?card.line.task_rejected:card.state==='changed'?card.line.task_changed:null;
+    const outcome=card.state==='done'?(card.change==='scan'?card.line.task_scan_started:card.line.task_done):card.state==='rejected'?card.line.task_rejected:card.state==='changed'?card.line.task_changed:null;
     if(outcome)await this.post(owner,{kind:'settle',id,text:`${card.text}\n\n${outcome}`,links:card.links,...seenIn(seen,owner)});
   }
   /** Where a job's card goes: the chat and topic where it was asked, or the owner's private chat when the owner approves a
@@ -768,7 +768,7 @@ export class ActionCommandRepository {
         // Only the owner decides a task card; its change is made as the owner's own, from their private chat (ADR-0243).
         if(!this.tasks){await answer(line.changed);return true;}
         const result=await this.tasks.decide(owner,body);
-        reply=result.state==='rejected'?line.task_rejected:result.state==='changed'?line.task_changed:line.task_done;
+        reply=result.state==='rejected'?line.task_rejected:result.state==='changed'?line.task_changed:result.scan?line.task_scan_started:line.task_done;
       }
       else {
         const result=kind==='telegram'?await this.telegram.decide(owner,body,source):await this.tools.decide(owner,body,source);

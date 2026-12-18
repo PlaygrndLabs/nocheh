@@ -119,6 +119,22 @@ test('the owner keeps task lists from the dashboard and their private chat; an u
     const roof=await s.tasks.get(owner,approved.task_id!);
     assert.deepEqual([roof.project_id,roof.created_by,roof.origin,roof.source_event],[house,{kind:'owner'},'chat',turn.id],'approved, it is the owner\'s own task from their private chat');
     assert.equal((await s.tasks.chatCreate(chat,{title:'Fix the roof',scope:house})).id,roof.id,'the same call again in that turn returns the task');
+    // A scan of a project's past messages always waits for the owner's card, which says what it reads (ADR-0414).
+    const plan=async()=>({groups:[group],messages:120,windows:3});
+    const scan=await s.tasks.chatScan(chat,{scope:house,since:'2030-01-01'},plan);
+    assert.deepEqual([scan.state,scan.action,scan.messages,scan.model_calls],['proposed','scan',120,3]);
+    assert.equal((await s.tasks.chatScan(chat,{scope:house,since:'2030-01-01'},plan)).request_id,scan.request_id,'the same call in one turn reuses its request');
+    await assert.rejects(s.tasks.chatScan(chat,{scope:house,since:'January'},plan),{code:'invalid_task_scan'});
+    await assert.rejects(s.tasks.chatScan(fromGroup,{scope:house},plan),{status:403},'only the owner\'s private chat asks for one');
+    await assert.rejects(s.tasks.chatScan(chat,{scope:house},async()=>({groups:[],messages:0,windows:0})),{code:'task_scan_no_groups'});
+    const scanCard=await s.tasks.request(owner,scan.request_id,async place=>'Group '+place);
+    assert.deepEqual([scanCard.change,scanCard.private,scanCard.fields.Messages,scanCard.fields['Model calls'],scanCard.fields.Since,scanCard.chats],['scan','scan',120,3,'2030-01-01',[group]]);
+    assert.equal((await stores.control.query('SELECT count(*)::int AS count FROM task_scans WHERE id=$1',[scan.request_id])).rows[0].count,0,'nothing runs before the owner approves');
+    const scanPrint=(await stores.control.query('SELECT fingerprint FROM owner_task_requests WHERE id=$1',[scan.request_id])).rows[0].fingerprint;
+    assert.deepEqual(await s.tasks.decide(owner,{id:scan.request_id,fingerprint:scanPrint,decision:'approve'}),{id:scan.request_id,state:'done',scan:true});
+    const started=(await stores.control.query('SELECT project_id,groups,state,since FROM task_scans WHERE id=$1',[scan.request_id])).rows[0];
+    assert.deepEqual([started.project_id,started.groups,started.state,new Date(started.since).toISOString()],[house,[group],'running','2030-01-01T00:00:00.000Z']);
+    assert.equal((await s.tasks.chatScan(chat,{scope:house,since:'2030-01-01'},plan)).state,'done');
     await assert.rejects(s.tasks.create(owner,{operation_id:key+':old',title:'Old',scope:retired}),{code:'task_project_archived'});
     await assert.rejects(s.tasks.create(owner,{operation_id:key+':none',title:'None',scope:digest('none')}),{code:'task_project_not_found'});
     await assert.rejects(s.tasks.create(owner,{operation_id:key+':bad',title:'Bad',scope:'house'}),{code:'invalid_task_scope'});
@@ -1050,6 +1066,16 @@ test('from the owner\'s private chat, a change a project\'s chats would see wait
     assert.equal((await s.tasks.chatCreate(chat,body)).id,made.id,'asked again in that turn, it is the same task');
     assert.equal(await s.actionCommands.callback(await press(yes)),true);
     assert.equal(last('answer').text,'This request was already decided or can no longer change. Review it in the dashboard Inbox.');
+    // A scan of the list's past messages: one card that says what it reads and costs; Approve starts it (ADR-0414).
+    const scanAsk=await s.tasks.chatScan(chat,{scope:launch},async()=>({groups:[group],messages:80,windows:2}));
+    await s.actionCommands.offer('task',scanAsk);const scanCard=last('card');
+    assert.equal(scanCard.text,'📋 Read the past messages of “Launch” and add the work they show to its list\n👥 Seen in “Launch team”. Chats you add to this project later will see it too.\n'+
+      '🔒 What it finds waits in the backlog, not on the pinned lists, and each change is in its task’s history with Undo. Nothing is posted in the groups.\n\nReads: Launch team\nMessages: 80\nModel calls: 2');
+    const [[,scanYes]]=scanCard.buttons;
+    assert.equal(await s.actionCommands.callback(await press(scanYes)),true);
+    const begun='✅ Approved. Nocheh reads the messages now; what it finds goes to the backlog.';
+    assert.deepEqual([last('answer').text,last('settle').text],[begun,scanCard.text+'\n\n'+begun]);
+    assert.equal((await stores.control.query('SELECT state FROM task_scans WHERE id=$1',[scanAsk.request_id])).rows[0].state,'running');
 
     // Status, priority and dates change at once; other changes wait for a card that shows the task and the change.
     const started=await s.actionCommands.offer('task',await s.tasks.chatUpdate(chat,made.id,{expected_revision:made.revision,status:'doing',priority:2,due_on:'2030-01-04'}));

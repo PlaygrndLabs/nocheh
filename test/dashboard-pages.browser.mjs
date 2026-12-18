@@ -1430,12 +1430,54 @@ test('a group’s page shows how the group works, and the owner’s own note is 
   await card.getByRole('button', {name: 'Learn again'}).click();
   await page.getByText('Nocheh learns it again from the group’s messages now.').waitFor();
   await card.getByText('Learned by Nocheh', {exact: false}).waitFor();
-  assert.equal(await note.inputValue(), 'Builders hand work to review; a tick on the plan list means the next person’s turn.');
+  assert.equal(
+    await note.inputValue(),
+    'Builders hand work to review; a tick on the plan list means the next person’s turn.',
+  );
   // An emptied note is gone, and the fixture is as it was.
   await note.fill('');
   await card.getByRole('button', {name: 'Save'}).click();
   await page.getByText('Cleared. Nocheh learns it again.').waitFor();
   await card.getByText('Not learned yet.', {exact: false}).waitFor();
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
+test('a history scan the owner approved shows on the Updates tab with how far it got, and Stop while it runs', async () => {
+  const {page, problems} = await open('tasks?view=updates');
+  const id = 'a'.repeat(64);
+  const scan = {
+    id,
+    project: '8'.repeat(64),
+    project_name: 'Aurora field guide',
+    state: 'running',
+    groups: 2,
+    group_at: 1,
+    messages: 120,
+    windows: 3,
+    added: 7,
+    changed: 2,
+    left_out: 1,
+    problem: null,
+    created_at: '2030-01-01T00:00:00Z',
+    finished_at: null,
+  };
+  await page.route(/\/api\/nocheh\/tasks\/scans\?/, route =>
+    route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify({scans: [scan]})}),
+  );
+  let stopped = false;
+  await page.route(/\/api\/nocheh\/tasks\/scans\/a{64}\/stop$/, route => {
+    stopped = true;
+    return route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify({id, state: 'stopped'})});
+  });
+  await page.reload();
+  const card = page.getByRole('region', {name: 'History scans'});
+  await card
+    .getByText('Reading group 1 of 2: 120 messages read, 7 tasks added, 2 changed, 1 guess left out.')
+    .waitFor();
+  await card.getByRole('button', {name: 'Stop'}).click();
+  await page.getByText('Stopped. What it wrote stays.').waitFor();
+  assert.equal(stopped, true);
   assert.deepEqual(problems, []);
   await page.close();
 });
