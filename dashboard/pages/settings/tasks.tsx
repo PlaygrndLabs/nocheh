@@ -256,6 +256,7 @@ export function TaskSettingsPanel() {
       project_statuses: draft.project_statuses ?? {},
       topic_names: draft.topic_names !== false,
       auto_update: draft.auto_update !== false,
+      current_days: draft.current_days ?? 30,
     }) !==
       JSON.stringify({
         statuses: data.statuses,
@@ -264,6 +265,7 @@ export function TaskSettingsPanel() {
         project_statuses: data.project_statuses ?? {},
         topic_names: data.topic_names !== false,
         auto_update: data.auto_update !== false,
+        current_days: data.current_days ?? 30,
       });
   useDraftSource({
     id: 'task-settings',
@@ -286,6 +288,7 @@ export function TaskSettingsPanel() {
           priorities: draft.priorities.map(item => ({...item, name: item.name.trim()})),
           topic_names: draft.topic_names !== false,
           auto_update: draft.auto_update !== false,
+          current_days: draft.current_days ?? 30,
           properties: draft.properties.map(item => ({
             ...item,
             name: item.name.trim(),
@@ -412,6 +415,34 @@ export function TaskSettingsPanel() {
           checked={value.auto_update !== false}
           onChange={next => edit({...value, auto_update: next})}
         />
+        {/* The backlog (ADR-0410): a project's quiet open tasks leave its current list by themselves. */}
+        <Card>
+          <CardHeader
+            title="Backlog"
+            description="An open task of a project that nobody touched for this many days moves to the backlog. The group’s task list and the Open tab show the current tasks and only count the backlog. A task comes back by itself when something happens to it. Tasks with the highest priority, or a start or due day that is near, always stay current."
+          />
+          <div className="flex flex-wrap items-center gap-2 border-t border-line px-5 py-3">
+            <label htmlFor="current-days" className="text-sm">
+              Days without a change
+            </label>
+            <Input
+              id="current-days"
+              type="number"
+              className="w-24"
+              min={0}
+              max={365}
+              step={1}
+              value={value.current_days ?? 30}
+              onChange={event =>
+                edit({
+                  ...value,
+                  current_days: Math.min(Math.max(Math.trunc(Number(event.target.value) || 0), 0), 365),
+                })
+              }
+            />
+            <span className="text-sm text-muted">0 keeps every open task current.</span>
+          </div>
+        </Card>
       </SubPanel>
 
       <SubPanel id="priorities" current={tab}>

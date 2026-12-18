@@ -28,4 +28,8 @@ test('a topic name carries its stage at the end, within Telegram\'s 128 characte
   assert.equal(readTaskSettings({}).topic_names,true);assert.equal(storedTaskSettings({}).topic_names,true);
   assert.equal(readTaskSettings({topic_names:false}).topic_names,false);assert.equal(storedTaskSettings({topic_names:false}).topic_names,false);
   assert.throws(()=>readTaskSettings({topic_names:'no'}),{code:'invalid_task_settings'});
+  // ADR-0410: a quiet task moves to the backlog after 30 days unless the owner sets other days; 0 turns the backlog off.
+  assert.equal(readTaskSettings({}).current_days,30);assert.equal(storedTaskSettings({current_days:0}).current_days,0);
+  assert.equal(readTaskSettings({current_days:365}).current_days,365);assert.equal(storedTaskSettings({current_days:'soon'}).current_days,30);
+  for(const bad of [-1,366,1.5,'7',null])assert.throws(()=>readTaskSettings({current_days:bad}),{code:'invalid_task_settings'});
 });

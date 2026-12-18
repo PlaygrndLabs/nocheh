@@ -1,6 +1,6 @@
 /**
  * The Telegram Mini App: Tasks, Inbox, Schedules and More on the owner's phone, inside Telegram. It opens on Tasks,
- * laid out for a phone (dashboard/mini); More holds Health, the archive and trash, the look and sign-out. It uses the
+ * laid out for a phone (dashboard/mini); More holds Health, the backlog, the archive and trash, the look and sign-out. It uses the
  * same owner API as the dashboard; Settings and the rest of System stay on the dashboard at home. Each phone signs in
  * once with the owner's Nocheh password, the same as the dashboard's.
  *
@@ -394,8 +394,8 @@ function MiniMore() {
               ? `${list.length} ${list.length === 1 ? 'thing needs' : 'things need'} a look`
               : 'Everything is running'}
         </MoreLink>
-        <MoreLink href="#tasks?view=archive" icon={Archive} title="Archive and trash">
-          Dropped, archived and deleted tasks
+        <MoreLink href="#tasks?view=backlog" icon={Archive} title="Backlog, archive and trash">
+          Quiet, dropped, archived and deleted tasks
         </MoreLink>
       </Card>
       <LookChoice />
@@ -509,7 +509,8 @@ function MiniApp({launched}: {launched: boolean}) {
   const page: MiniPage =
     key === 'board' || key === 'inbox' || key === 'schedules' || key === 'more' || key === 'problems' ? key : 'tasks';
   // Health and the archive are reached from More, so More stays lit on them.
-  const underMore = page === 'problems' || (page === 'tasks' && /[?&]view=(dropped|archive|trash)(&|$)/.test(hash));
+  const underMore =
+    page === 'problems' || (page === 'tasks' && /[?&]view=(backlog|dropped|archive|trash)(&|$)/.test(hash));
   const lit = (id: MiniPage) => (id === 'more' ? page === 'more' || underMore : page === id && !underMore);
   const kept = page === 'tasks' || page === 'board' ? new URLSearchParams(hash.split('?')[1] ?? '').get('list') : null;
   const waiting = useInboxCount();

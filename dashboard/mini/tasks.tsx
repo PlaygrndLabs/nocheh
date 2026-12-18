@@ -35,9 +35,9 @@ import {RowActions, useTaskActions} from '../pages/tasks/row';
 import {AddTask} from './add';
 import {PhoneTask} from './task';
 
-/** What the page's switch shows, and what More's "Archive and trash" shows. */
+/** What the page's switch shows, and what More's "Backlog, archive and trash" shows. */
 const mainViews = ['open', 'today', 'upcoming', 'done'] as const;
-const keptViews = ['dropped', 'archive', 'trash'] as const;
+const keptViews = ['backlog', 'dropped', 'archive', 'trash'] as const;
 type View = (typeof mainViews)[number] | (typeof keptViews)[number];
 const isKept = (view: View): view is (typeof keptViews)[number] => (keptViews as readonly string[]).includes(view);
 /** The most the owner API lists at once; a longer list says so and is narrowed by list, tag or search. */
@@ -215,7 +215,7 @@ export function PhoneTasks() {
                   <ArrowLeft aria-hidden />
                 </a>
               </Button>
-              <h1 className="truncate text-xl font-bold tracking-tight">Archive and trash</h1>
+              <h1 className="truncate text-xl font-bold tracking-tight">Backlog, archive and trash</h1>
             </div>
           ) : (
             <PickerButton

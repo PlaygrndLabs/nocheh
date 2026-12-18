@@ -65,6 +65,8 @@ function task(id:string,fields:Partial<Stored>&Pick<Stored,'title'|'project'|'gr
   archived:false,trashed:false,on_board_since:at(-20),updated_at:at(-1),done_at:null,notes:'',repeat:null,blocked_by:[],related:[],duplicate_of:[],
   attachments:[],comment_list:[],activity:[{at:at(-20),actor:{kind:'owner'},changes:{created:true}}],revision:1,made_by:null,reminders:[],others:0,...fields};
 }
+/** An open task nothing happened to for 30 days is in its board's backlog (ADR-0410). */
+const quiet=(item:Stored):boolean=>Date.now()-Date.parse(item.updated_at)>30*864e5;
 /** A fresh copy of the synthetic boards; tests reset to it. */
 function seed():State {
  const S=PREVIEW_MEMBER_PROJECTS.studio,G=PREVIEW_MEMBER_PROJECTS.garden;
@@ -84,6 +86,8 @@ function seed():State {
   task('flyer',{title:'Old flyer draft',project:S,group:'-30001',trashed:true}),
   // Another group's task on the same board: one list for the whole project, whatever its group (ADR-0276).
   task('banner',{title:'Proof the banner',project:S,group:'-30006',topic:{id:'-30006',name:'Print crew'}}),
+  // Left alone for longer than the 30 days: in the backlog, not on the open list (ADR-0410).
+  task('props',{title:'Sort the old props',project:S,group:null,updated_at:at(-45)}),
   task('beds',{title:'Measure the beds',project:G,group:'-30002',due_on:day(5)}),
   // A project the preview's members are in none of the groups of: nothing of it may ever show.
   task('hidden',{title:'HIDDENMARK budget sheet',project:PREVIEW_MEMBER_PROJECTS.hidden,group:'-30005'}),
@@ -252,7 +256,7 @@ export async function memberAppPreview(req:IncomingMessage,res:ServerResponse,ur
    const query=memberTaskQuery(url.searchParams);
    if(!me(member).projects.some(project=>project.id===query.project))throw new HttpError(404,'project_not_found');
    if(query.group&&!inProject(query.group,query.project))throw new HttpError(400,memberAppErrors.filterNotAllowed);
-   const all=state.tasks.filter(item=>item.project===query.project&&visible(member,item)&&(query.trash?item.trashed:!item.trashed&&(query.state==='done'?item.state!=='open':item.state==='open')));
+   const all=state.tasks.filter(item=>item.project===query.project&&visible(member,item)&&(query.trash?item.trashed:!item.trashed&&(query.state==='done'?item.state!=='open':item.state==='open'&&(query.topics||quiet(item)===(query.state==='backlog')))));
    const tags=[...new Set(all.flatMap(item=>item.tags))].sort();
    const rows=all.filter(item=>(!query.group||item.group===query.group)&&(!query.tag||item.tags.includes(query.tag))&&(!query.topics||!!item.topic)).map(item=>row(member,item)).filter(item=>!query.mine||item.mine);
    const from=Number(query.cursor??0);

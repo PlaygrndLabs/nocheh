@@ -224,8 +224,9 @@ export interface MemberTaskPage {tasks:MemberTask[];next:string|null;tags:string
 /** GET /reminders: every pending reminder the member set, on tasks they still see. */
 export interface MemberReminder {id:string;at:string;task:{id:string;title:string;project:string}}
 
-/** GET /tasks filters. `project` is required (one board at a time); state defaults to open; trash lists the trash. */
-export interface MemberTaskQuery {project:string;group?:string;mine?:true;state?:'open'|'done';trash?:true;tag?:string;cursor?:string;topics?:true}
+/** GET /tasks filters. `project` is required (one board at a time); state defaults to open, which lists the current part
+ * of the list, and 'backlog' lists the open tasks that left it (ADR-0410); trash lists the trash. */
+export interface MemberTaskQuery {project:string;group?:string;mine?:true;state?:'open'|'done'|'backlog';trash?:true;tag?:string;cursor?:string;topics?:true}
 const QUERY_KEYS=['project','group','mine','state','trash','tag','cursor','topics'];
 /** Reads GET /tasks filters from the address. Any other key (such as person), a repeated key or a bad value is refused
  * with 400 task_filter_not_allowed (thrown as {status,code}, which HttpError matches). */
@@ -238,7 +239,7 @@ export function memberTaskQuery(params:URLSearchParams):MemberTaskQuery {
   const group=params.get('group');if(group!==null){if(!group||group.length>256)refuse();query.group=group;}
   const flag=(key:'mine'|'trash'|'topics')=>{const value=params.get(key);if(value===null)return;if(value!=='1')refuse();query[key]=true;};
   flag('mine');flag('trash');flag('topics');
-  const state=params.get('state');if(state!==null){if(state!=='open'&&state!=='done')refuse();query.state=state as 'open'|'done';}
+  const state=params.get('state');if(state!==null){if(state!=='open'&&state!=='done'&&state!=='backlog')refuse();query.state=state as 'open'|'done'|'backlog';}
   const tag=params.get('tag');if(tag!==null){if(!tag.trim()||tag.length>40)refuse();query.tag=tag;}
   const cursor=params.get('cursor');if(cursor!==null){if(!/^\d{1,9}$/.test(cursor))refuse();query.cursor=cursor;}
   return query;

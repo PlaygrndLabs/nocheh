@@ -57,7 +57,9 @@ const BUTTON_LENGTH=40;
 const REPIN_MINUTES=10;
 /** `handles`: the Telegram username of someone a task waits on, by the name the task shows them under. */
 export type StatusView={stages:readonly {id:string;name:string}[];priorities:readonly {level:number;name:string}[];tasks:readonly any[];more:boolean;
-  handles?:Readonly<Record<string,string>>};
+  handles?:Readonly<Record<string,string>>;
+  /** How many open tasks of the list are in its backlog, which the message only counts (ADR-0410). */
+  backlog?:number};
 /** A task's second line starts under its title's first letter. */
 const DETAIL_INDENT='   ';
 
@@ -68,8 +70,9 @@ const cut=(text:unknown,max:number):string=>{
 
 /** A stretch of a status message that Telegram shows in bold: `offset` and `length` count UTF-16 units, as Telegram does. */
 export type StatusBold={type:'bold';offset:number;length:number};
-/** The owner's words a status message needs (tasks.group_texts): before the tasks that block one, and for an empty list. */
-export type StatusWords={blocked:string;none:string};
+/** The owner's words a status message needs (tasks.group_texts): before the tasks that block one, for an empty list,
+ * and before the count of the backlog. */
+export type StatusWords={blocked:string;none:string;backlog:string};
 
 /**
  * A group's status message (ADR-0409): the project's name in bold, then each stage that holds a task, in board order,
@@ -78,8 +81,9 @@ export type StatusWords={blocked:string;none:string};
  * that is one of the two highest, and after the owner's word the open tasks that block it (up to two). With `mention`,
  * someone the view knows a Telegram username for is written as @username, which Telegram links to them; anyone else,
  * and everyone without `mention`, by the name the project's chats see. Past STATUS_TASKS tasks, or Telegram's length,
- * the last line counts the rest. A group with no open task shows the owner's word for that. The only signs are the
- * list's bullets.
+ * a line counts the rest. A group with no open task shows the owner's word for that. The list holds the current tasks
+ * only: when open tasks wait in the backlog, the last line is the owner's word for it and how many (ADR-0410). The
+ * only signs are the list's bullets.
  */
 export function statusMessage(project:string,view:StatusView,words:StatusWords,mention=false):{text:string;entities:StatusBold[]} {
   const head=cut(project,100)||'-',handles=mention?view.handles??{}:{};
@@ -95,7 +99,8 @@ export function statusMessage(project:string,view:StatusView,words:StatusWords,m
   };
   const build=(count:number):{text:string;entities:StatusBold[]}=>{
     const shown=view.tasks.slice(0,count),lines:{text:string;bold?:true}[]=[{text:head,bold:true}];
-    if(!view.tasks.length)lines.push({text:''},{text:cut(words.none,100)||'-'});
+    const backlog=Math.max(Math.trunc(Number(view.backlog)||0),0);
+    if(!view.tasks.length&&!backlog)lines.push({text:''},{text:cut(words.none,100)||'-'});
     for(const stage of view.stages) {
       const here=shown.filter(task=>task.status===stage.id);
       if(!here.length)continue;
@@ -107,6 +112,7 @@ export function statusMessage(project:string,view:StatusView,words:StatusWords,m
     }
     const rest=view.tasks.length-shown.length;
     if(rest>0||view.more)lines.push({text:''},{text:'+'+rest+(view.more?'+':'')});
+    if(backlog)lines.push({text:''},{text:(cut(words.backlog,40)||'-')+': '+backlog});
     const entities:StatusBold[]=[];
     let offset=0;
     for(const line of lines) {
@@ -125,7 +131,7 @@ export function statusMessage(project:string,view:StatusView,words:StatusWords,m
 export const statusText=(project:string,view:StatusView,words:StatusWords):string=>statusMessage(project,view,words).text;
 
 /** The owner's words for a status message, from the saved tasks.group_texts. */
-export const statusWords=(texts:Record<string,string|undefined>):StatusWords=>({blocked:texts.blocked??'',none:texts.none??''});
+export const statusWords=(texts:Record<string,string|undefined>):StatusWords=>({blocked:texts.blocked??'',none:texts.none??'',backlog:texts.backlog??''});
 
 const stateOf=(row:any):StatusState=>row?.wanted!==true?'off':row.problem?row.problem as StatusState:row.message_id===null?'waiting':row.pinned===true?'shown':'not_pinned';
 

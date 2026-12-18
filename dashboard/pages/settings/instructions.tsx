@@ -202,7 +202,7 @@ export const instructions: {key: string; title: string; hint: string}[] = [
   {
     key: 'tasks.group_texts',
     title: 'Task tracker words in a group',
-    hint: 'One “name: text” line each. board is the button under a group’s status message, which opens the project’s board on the phone; it shows up to 40 characters. blocked is written before the tasks that block one in that message, and none is shown when the group has no open task. The others answer /status and /track in a group: no_project when the group is in no project, read_only to a member who may only read tasks, and track_usage when /track has nothing to add. merge_opened, merge_merged and merge_closed say what became of a merge request when a project’s GitLab tells its group. A line you remove keeps its default.',
+    hint: 'One “name: text” line each. board is the button under a group’s status message, which opens the project’s board on the phone; it shows up to 40 characters. blocked is written before the tasks that block one in that message, none is shown when the group has no open task, and backlog is written before the count of the open tasks that wait in the backlog. The others answer /status and /track in a group: no_project when the group is in no project, read_only to a member who may only read tasks, and track_usage when /track has nothing to add. merge_opened, merge_merged and merge_closed say what became of a merge request when a project’s GitLab tells its group. A line you remove keeps its default.',
   },
   {
     key: 'tasks.reminder',

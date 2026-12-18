@@ -38,6 +38,7 @@ export const memberWords = {
   more_fields: 'More fields',
   filter_mine: 'Mine',
   filter_open: 'Open',
+  filter_backlog: 'Backlog',
   filter_done: 'Done',
   filter_trash: 'Trash',
   filter_group: 'Group',

@@ -36,6 +36,7 @@ export const pageTabs = {
     open: 'Open',
     today: 'Today',
     upcoming: 'Upcoming',
+    backlog: 'Backlog',
     board: 'Board',
     topics: 'Topics',
     updates: 'Updates',

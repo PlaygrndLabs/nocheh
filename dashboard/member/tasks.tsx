@@ -33,7 +33,7 @@ import {
 
 /** Where the Groups tab sends the member: a project, filtered to one group. `at` makes each tap count. */
 export type TasksFocus = {project?: string; group?: string; at?: number};
-type View = 'open' | 'done' | 'trash';
+type View = 'open' | 'backlog' | 'done' | 'trash';
 
 const pickProject = (me: MemberMe, wanted: string | undefined) =>
   me.projects.some(project => project.id === wanted) ? wanted! : (me.projects[0]?.id ?? null);
@@ -80,6 +80,7 @@ export function MemberTasks({me, focus, onMe}: {me: MemberMe; focus: TasksFocus;
     if (mine) value.mine = true;
     if (view === 'trash') value.trash = true;
     else if (view === 'done') value.state = 'done';
+    else if (view === 'backlog') value.state = 'backlog';
     if (tag) value.tag = tag;
     return value;
   }, [project, group, mine, view, tag, groupIds]);
@@ -205,6 +206,7 @@ export function MemberTasks({me, focus, onMe}: {me: MemberMe; focus: TasksFocus;
           onChange={setView}
           options={[
             {value: 'open', label: t('filter_open')},
+            {value: 'backlog', label: t('filter_backlog')},
             {value: 'done', label: t('filter_done')},
             {value: 'trash', label: t('filter_trash')},
           ]}

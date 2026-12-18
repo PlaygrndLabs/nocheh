@@ -134,13 +134,16 @@ export type TaskSettings = {
   topic_names?: boolean;
   /** Nocheh keeps a project's tasks current from its groups' messages (ADR-0395); off until the owner turns it on. */
   auto_update?: boolean;
+  /** After how many quiet days a project's open task moves to the backlog (ADR-0410); 0 keeps every task current. */
+  current_days?: number;
 };
 /** A list: 'personal', or a project's own list, with the groups and topics that see it. */
 export type Scope = {id: string; name: string | null; open: number; chats?: string[]};
 export type TaskPage = {
   tasks: Task[];
   next: string | null;
-  counts: Record<TaskState | 'today' | 'upcoming' | 'archive' | 'trash', number>;
+  /** `open` counts the current part of each list; `backlog` the open tasks that left it (ADR-0410). */
+  counts: Record<TaskState | 'today' | 'upcoming' | 'backlog' | 'archive' | 'trash', number>;
   scopes: Scope[];
   tags: {name: string; open: number}[];
   settings: TaskSettings;
@@ -206,13 +209,15 @@ export const priorityOf = (settings: TaskSettings | undefined, level: number) =>
 
 /** The ways the Tasks pages list tasks: the dashboard's tabs, which the mini app shares. */
 export type TaskView =
-  'open' | 'today' | 'upcoming' | 'board' | 'topics' | 'updates' | 'done' | 'dropped' | 'archive' | 'trash';
-/** What each of them asks the owner API for. */
+  'open' | 'today' | 'upcoming' | 'backlog' | 'board' | 'topics' | 'updates' | 'done' | 'dropped' | 'archive' | 'trash';
+/** What each of them asks the owner API for. Open and the board hold the current part of a list; a project's open
+ * tasks that were left alone for long are under Backlog (ADR-0410). */
 export const taskQueries: Record<TaskView, string> = {
-  open: 'state=open&parent=top',
+  open: 'state=open&parent=top&focus=current',
   today: 'state=open&when=today',
   upcoming: 'state=open&when=upcoming',
-  board: 'state=all&parent=top&sort=manual',
+  backlog: 'state=open&parent=top&focus=backlog',
+  board: 'state=all&parent=top&sort=manual&focus=current',
   topics: 'state=all&parent=top&topics=1&sort=priority',
   // The Updates tab lists what auto update read, not tasks; the page still asks for its lists and settings.
   updates: 'state=open&parent=top',
@@ -225,6 +230,7 @@ export const emptyTasks: Record<TaskView, string> = {
   open: 'Nothing to do',
   today: 'Nothing due today',
   upcoming: 'Nothing coming up in the next two weeks',
+  backlog: 'Nothing in the backlog',
   board: 'Nothing on the board',
   topics: 'No topic is tracked',
   updates: 'Nothing needs a look',

@@ -21,7 +21,10 @@ export type TaskSettings={statuses:TaskStatus[];priorities:TaskPriority[];proper
   /** A tracked topic's stage shows at the end of its Telegram topic name (ADR-0394). */
   topic_names:boolean;
   /** Nocheh reads each message of a project's groups and keeps that project's tasks current from it (ADR-0395). */
-  auto_update:boolean};
+  auto_update:boolean;
+  /** After how many days without a change an open task of a project leaves the current part of its list for the
+   *  backlog (ADR-0410); 0 keeps every open task current. */
+  current_days:number};
 
 export const categories:StatusCategory[]=['not_started','active','done','cancelled'];
 export const colors:TaskColor[]=['neutral','info','warn','good','bad','accent'];
@@ -46,6 +49,7 @@ export const defaultTaskSettings:TaskSettings={
   project_statuses:{},
   topic_names:true,
   auto_update:true,
+  current_days:30,
 };
 /** A topic's Telegram name with its stage at the end, "Login page · Review", within Telegram's 128 characters: a long
  * name is cut, never the stage. */
@@ -92,10 +96,13 @@ function readStatuses(value:unknown):TaskStatus[] {
 }
 
 /** The owner's settings, checked as a whole; any part left out keeps its default. */
+/** The longest a quiet task may stay on the current part of its list. */
+export const CURRENT_DAYS_MOST=365;
 export function readTaskSettings(input:unknown):TaskSettings {
   const body=object(input);
-  if(Object.keys(body).some(field=>!['statuses','priorities','properties','time_zone','project_statuses','topic_names','auto_update'].includes(field)))throw new HttpError(400,'unknown_task_setting');
+  if(Object.keys(body).some(field=>!['statuses','priorities','properties','time_zone','project_statuses','topic_names','auto_update','current_days'].includes(field)))throw new HttpError(400,'unknown_task_setting');
   for(const flag of ['topic_names','auto_update'])if(body[flag]!==undefined&&typeof body[flag]!=='boolean')throw new HttpError(400,'invalid_task_settings');
+  if(body.current_days!==undefined&&!(Number.isSafeInteger(body.current_days)&&(body.current_days as number)>=0&&(body.current_days as number)<=CURRENT_DAYS_MOST))throw new HttpError(400,'invalid_task_settings');
   const statuses=body.statuses===undefined?defaultTaskSettings.statuses:readStatuses(body.statuses);
   // A project's own stages follow the same rules as the statuses; a project left out, or set to null, has none.
   const project_statuses=body.project_statuses===undefined?defaultTaskSettings.project_statuses:(()=>{
@@ -127,14 +134,15 @@ export function readTaskSettings(input:unknown):TaskSettings {
   })();
   return {statuses,priorities,properties,time_zone:body.time_zone===undefined?defaultTaskSettings.time_zone:timeZone(body.time_zone),project_statuses,
     topic_names:body.topic_names===undefined?defaultTaskSettings.topic_names:body.topic_names as boolean,
-    auto_update:body.auto_update===undefined?defaultTaskSettings.auto_update:body.auto_update as boolean};
+    auto_update:body.auto_update===undefined?defaultTaskSettings.auto_update:body.auto_update as boolean,
+    current_days:body.current_days===undefined?defaultTaskSettings.current_days:body.current_days as number};
 }
 
 /** Stored settings over the defaults; a stored part that no longer reads keeps the default. */
 export function storedTaskSettings(value:unknown):TaskSettings {
   const stored=value&&typeof value==='object'&&!Array.isArray(value)?value as Record<string,unknown>:{};
   const settings={...defaultTaskSettings};
-  for(const part of ['statuses','priorities','properties','time_zone','project_statuses','topic_names','auto_update'] as const)
+  for(const part of ['statuses','priorities','properties','time_zone','project_statuses','topic_names','auto_update','current_days'] as const)
     if(stored[part]!==undefined)try{(settings as any)[part]=(readTaskSettings({[part]:stored[part]}) as any)[part];}catch{}
   return settings;
 }

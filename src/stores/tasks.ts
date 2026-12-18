@@ -683,12 +683,28 @@ type ListInput={state?:string;scope?:string;tag?:string;group?:string;person?:st
   /** '1': only the tasks that track a topic (the topic board). */
   topics?:string;
   in?:string;when?:string;sort?:string;q?:string;after?:string;limit?:string|null;
+  /** 'current': only the current part of each list; 'backlog': only its backlog (currentSql, ADR-0410). */
+  focus?:string;
   /** Never read from an address (taskQuery): only the tasks these accounts made or set a reminder on (the members' app's
    *  "Mine"). */
   mine?:readonly string[]};
+/**
+ * Whether a task is on the current part of its list (ADR-0410), as SQL over the task `a` names: a project's open task
+ * is current while something happened to it in the last `days` days (a change, a comment, or a change to one of its
+ * subtasks), while its priority is the highest, or while its start or due day lies between `days` days ago and two
+ * weeks ahead. Every other open task of a project is in the backlog. A personal task and a finished one are always
+ * current, and with 0 days every task is. `today` is the owner's day as YYYY-MM-DD.
+ */
+const currentSql=(a:string,days:number,today:string):string=>{
+  if(!Number.isSafeInteger(days)||days<0||!/^\d{4}-\d{2}-\d{2}$/.test(today))throw new HttpError(500,'task_clock_unavailable');
+  if(!days)return 'true';
+  const since=`now()-interval '${days} days'`,near=`BETWEEN '${today}'::date-${days} AND '${today}'::date+14`;
+  return `(${a}project_id IS NULL OR ${a}state<>'open' OR ${a}priority>=4 OR ${a}updated_at>${since} OR coalesce(${a}due_on ${near},false) OR coalesce(${a}start_on ${near},false)
+    OR EXISTS (SELECT 1 FROM owner_tasks part WHERE part.parent_id=${a||'owner_tasks.'}id AND part.deleted_at IS NULL AND part.updated_at>${since}))`;
+};
 /** A task listing's filters, read from the address. */
 export const taskQuery=(params:URLSearchParams):ListInput=>Object.fromEntries(
-  ['state','scope','tag','group','person','status','priority','parent','topics','in','when','sort','q','after','limit'].map(key=>[key,key==='limit'?params.get(key):params.get(key)??''])) as ListInput;
+  ['state','scope','tag','group','person','status','priority','parent','topics','in','when','sort','q','after','limit','focus'].map(key=>[key,key==='limit'?params.get(key):params.get(key)??''])) as ListInput;
 
 /** What the owner's edit asks for, read and checked against the task settings. */
 type Patch={title?:string;notes?:string;status_id?:string;priority?:number;start_on?:string|null;start_time?:string|null;due_on?:string|null;due_time?:string|null;
@@ -733,14 +749,17 @@ export class TaskRepository {
   async memberList(principal:MemberAppPrincipal,query:MemberTaskQuery):Promise<MemberTaskPage> {
     const keys=['project','group','mine','state','trash','tag','cursor','topics'];
     if(!query||typeof query!=='object'||Object.keys(query).some(key=>!keys.includes(key)))throw new HttpError(400,memberAppErrors.filterNotAllowed);
+    if(query.state==='backlog'&&query.trash)throw new HttpError(400,memberAppErrors.filterNotAllowed);
     const view=this.memberView(principal,query.project);
     if(query.cursor!==undefined&&!/^\d{1,9}$/.test(String(query.cursor)))throw new HttpError(400,memberAppErrors.filterNotAllowed);
-    // Open by default; Done lists the done and the dropped; the trash lists every state unless one is asked.
-    const state=query.state==='done'?'closed':query.state==='open'||!query.trash?'open':'all';
+    // Open by default, and then only the current part of the list; Backlog lists the rest of the open (ADR-0410); Done
+    // lists the done and the dropped; the trash lists every state unless one is asked.
+    const state=query.state==='done'?'closed':query.state==='open'||query.state==='backlog'||!query.trash?'open':'all';
+    const focus=query.trash||query.topics||state!=='open'?null:query.state==='backlog'?'backlog':'current';
     // A board lists the tasks at its top; subtasks show in the drawer.
     const input:ListInput={scope:view.project,state,parent:'top',in:query.trash===true?'trash':'active',...(query.group!==undefined?{group:query.group}:{}),
       ...(query.tag!==undefined?{tag:query.tag}:{}),...(query.mine===true?{mine:this.memberAccounts(principal)}:{}),...(query.cursor!==undefined?{after:String(query.cursor)}:{}),
-      ...(query.topics===true?{topics:'1'}:{})};
+      ...(query.topics===true?{topics:'1'}:{}),...(focus?{focus}:{})};
     return this.page(input,view.project,this.memberAccounts(principal));
   }
   /** One task the member sees (GET /tasks/:id); 404 task_not_found for any other, whether or not it exists. */
@@ -1355,7 +1374,10 @@ export class TaskRepository {
     if(!['active','archive','trash'].includes(place))throw new HttpError(400,'invalid_task_place');
     if(!['','today','upcoming'].includes(when))throw new HttpError(400,'invalid_task_when');
     if(!['due','manual','priority','created','updated','title','finished'].includes(sort))throw new HttpError(400,'invalid_task_sort');
+    if(!['','current','backlog'].includes(input.focus||''))throw new HttpError(400,'invalid_task_filter');
     const {settings}=await this.current(this.control),today=await this.today(this.control,settings.time_zone);
+    // Open counts count the current part of each list; the backlog has its own count (ADR-0410).
+    const current=currentSql('',settings.current_days,today),focus=input.focus==='current'?current:input.focus==='backlog'?`NOT ${current}`:'true';
     const view=await this.view(this.control,within,settings);
     const values:unknown[]=[],p=(value:unknown)=>{values.push(value);return '$'+values.length;},filters:string[]=['true'];
     // 'all' lists every scope; 'personal' only the owner's own life tasks; a project id only that project.
@@ -1397,14 +1419,15 @@ export class TaskRepository {
       finished:`CASE state WHEN 'open' THEN 0 ELSE 1 END,coalesce(done_at,updated_at) DESC,id`};
     // Lists count the tasks at the top of each list; Today and Upcoming count subtasks too, as they show them.
     const live=places.active,top=`${topLevel} AND ${places.active}`;
-    const counts=member?null:(await this.control.query(`SELECT count(*) FILTER (WHERE ${top} AND state='open')::int AS open,count(*) FILTER (WHERE ${top} AND state='done')::int AS done,
+    const counts=member?null:(await this.control.query(`SELECT count(*) FILTER (WHERE ${top} AND state='open' AND ${current})::int AS open,
+      count(*) FILTER (WHERE ${top} AND NOT ${current})::int AS backlog,count(*) FILTER (WHERE ${top} AND state='done')::int AS done,
       count(*) FILTER (WHERE ${top} AND state='dropped')::int AS dropped,count(*) FILTER (WHERE ${live} AND state='open' AND ${isToday})::int AS today,
       count(*) FILTER (WHERE ${live} AND state='open' AND ${isUpcoming})::int AS upcoming,count(*) FILTER (WHERE ${topLevel} AND ${places.archive})::int AS archive,
       count(*) FILTER (WHERE ${trashTop} AND ${places.trash})::int AS trash FROM owner_tasks WHERE ${base}`,values.slice())).rows[0];
     // The parent and state bind after the counts, which take neither.
     const parent=input.parent==='top'?(place==='trash'?trashTop:topLevel):input.parent?`parent_id=${p(input.parent)}::text`:'true';
     const chosen=state==='all'?'true':state==='closed'?`state<>'open'`:`state=${p(state)}::text`;
-    const rows=(await this.control.query(`SELECT ${seen?seenFields(view,seen):fields} FROM owner_tasks WHERE ${base} AND ${parent} AND ${places[place as keyof typeof places]} AND ${chosen} AND ${window}
+    const rows=(await this.control.query(`SELECT ${seen?seenFields(view,seen):fields} FROM owner_tasks WHERE ${base} AND ${parent} AND ${places[place as keyof typeof places]} AND ${chosen} AND ${window} AND ${focus}
       ORDER BY ${orders[sort]} LIMIT ${p(count+1)}::int OFFSET ${p(offset)}::int`,values)).rows;
     const next=rows.length>count?String(offset+count):null;
     await this.assigneesSeen(this.control,rows.slice(0,count),view,member,handles);
@@ -1412,7 +1435,7 @@ export class TaskRepository {
       ...memberBoardWords(settings,view.project)};}
     // Every list with its open count: personal first, then each active project with the chats that see its list. A
     // project's chat counts only its own list.
-    const open=`count(t.id) FILTER (WHERE t.state='open' AND t.deleted_at IS NULL AND t.archived_at IS NULL)::int AS open`;
+    const open=`count(t.id) FILTER (WHERE t.state='open' AND t.deleted_at IS NULL AND t.archived_at IS NULL AND ${currentSql('t.',settings.current_days,today)})::int AS open`;
     const scopes=view?(await this.control.query(`SELECT p.id,p.name,${open} FROM projects p LEFT JOIN owner_tasks t ON ${seesSql('t.','p.id')} WHERE p.id=$1 GROUP BY p.id,p.name`,
       [view.project])).rows
       :(await this.control.query(`SELECT 'personal' AS id,NULL AS name,${open},'{}'::text[] AS chats FROM (SELECT 1) one LEFT JOIN owner_tasks t ON t.project_id IS NULL
@@ -2015,16 +2038,18 @@ export class TaskRepository {
    * and the priority names: what the group's status message shows (ADR-0396). A topic's tasks count as its group's.
    * `more` says the list is longer than the 200 read. `handles` holds the Telegram username of each person a task
    * shows, by the name it shows them under, for the message to mention them by (ADR-0409): only where Telegram gave
-   * one, and never for a name two people with different usernames share.
+   * one, and never for a name two people with different usernames share. Only the current part of the list is shown
+   * (ADR-0410); `backlog` counts the open tasks of the same list that are in its backlog.
    */
-  async seenIn(project:string,group:string):Promise<{stages:TaskStatus[];priorities:TaskSettings['priorities'];tasks:any[];more:boolean;handles:Record<string,string>}> {
+  async seenIn(project:string,group:string):Promise<{stages:TaskStatus[];priorities:TaskSettings['priorities'];tasks:any[];more:boolean;handles:Record<string,string>;backlog:number}> {
     let found=new Map<string,string|null>();
-    let page=await this.page({scope:project,group,state:'open',parent:'top',sort:'priority',limit:'200'},project,undefined,found);
+    const asked={scope:project,state:'open',parent:'top',sort:'priority',limit:'200',focus:'current'};
+    let page=await this.page({...asked,group},project,undefined,found);
     // A group with no task of its own is shown its project's open tasks (ADR-0403): the list is the project's, and every
     // group of it may read all of it (ADR-0276), so an empty answer would say "all done" while work is open.
-    if(!page.tasks.length)page=await this.page({scope:project,state:'open',parent:'top',sort:'priority',limit:'200'},project,undefined,found=new Map());
+    if(!page.counts.open&&!page.counts.backlog)page=await this.page(asked,project,undefined,found=new Map());
     const handles=Object.fromEntries([...found].filter((item):item is [string,string]=>item[1]!==null));
-    return {stages:page.settings.statuses,priorities:page.settings.priorities,tasks:page.tasks,more:page.next!==null,handles};
+    return {stages:page.settings.statuses,priorities:page.settings.priorities,tasks:page.tasks,more:page.next!==null,handles,backlog:page.counts.backlog};
   }
   /**
    * What auto update reads of one project before it asks about a message of `group`, a group or topic of it (ADR-0395);

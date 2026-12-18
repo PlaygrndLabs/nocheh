@@ -21,7 +21,7 @@ const stages=[{id:'todo',name:'To do'},{id:'doing',name:'In progress'},{id:'revi
 const priorities=[0,1,2,3,4].map(level=>({level,name:['No priority','Low','Medium','High','Urgent'][level]!}));
 const task=(title:string,status:string,more:Record<string,unknown>={})=>({title,status,priority:0,assignees:[],assignees_other:0,blocked_by:[],...more});
 
-const words={blocked:'blocked by',none:'No open tasks.'};
+const words={blocked:'blocked by',none:'No open tasks.',backlog:'Backlog'};
 
 // ADR-0409: bold headings, one line per task with a second line for who it waits on, its priority and what blocks it.
 test('a status message lists open tasks by stage with who they wait on, a high priority and what blocks them, with no sign but its bullets',()=>{
@@ -42,7 +42,7 @@ test('a status message lists open tasks by stage with who they wait on, a high p
   const wide=statusMessage('Studio 🚀',{stages,priorities,tasks:[task('One','todo')],more:false},words);
   assert.deepEqual(wide.entities,[{type:'bold',offset:0,length:9},{type:'bold',offset:11,length:5}]);
   // The owner's words are the owner's: without one for "blocked by", the blockers stand alone.
-  assert.ok(statusText('P',{...view,tasks:view.tasks.slice(0,1)},{blocked:'',none:''}).endsWith('   Urgent · Sign the contract'));
+  assert.ok(statusText('P',{...view,tasks:view.tasks.slice(0,1)},{blocked:'',none:'',backlog:''}).endsWith('   Urgent · Sign the contract'));
   // Past the cap, and past Telegram's length, the last line counts the rest; '+' after it says there are more still.
   const many=Array.from({length:STATUS_TASKS+5},(_,index)=>task('Task '+index,'todo'));
   const capped=statusText('P',{stages,priorities,tasks:many,more:false},words).split('\n');
@@ -52,6 +52,12 @@ test('a status message lists open tasks by stage with who they wait on, a high p
     task('T'.repeat(200)+index,'todo',{assignees:[{name:'N'.repeat(60)},{name:'M'.repeat(60)},{name:'O'.repeat(60)}],blocked_by:[{title:'B'.repeat(60),state:'open'},{title:'C'.repeat(60),state:'open'}]}))},words);
   assert.ok(long.length<=4000&&/\n\+\d+$/.test(long),'a long list stays under Telegram\'s length');
   assert.ok(long.includes('• '+'T'.repeat(79)+'…\n   '+'N'.repeat(39)+'…'),'long titles and names are cut');
+  // ADR-0410: the backlog is only counted, in the last line, under the owner's word for it; a list whose open tasks are
+  // all in the backlog does not say that nothing is open.
+  assert.equal(statusText('P',{stages,priorities,tasks:[task('One','todo')],more:false,backlog:12},words),'P\n\nTo do\n• One\n\nBacklog: 12');
+  assert.equal(statusText('P',{stages,priorities,tasks:[],more:false,backlog:3},words),'P\n\nBacklog: 3');
+  assert.equal(statusText('P',{stages,priorities,tasks:many,more:false,backlog:2},words).split('\n').slice(-3).join('|'),'+5||Backlog: 2');
+  assert.equal(statusText('P',{stages,priorities,tasks:[],more:false,backlog:0},words),'P\n\nNo open tasks.');
 });
 
 test('the "Open board" link names a tab and a project in one short value that reads back, and nothing else reads as one',()=>{
@@ -109,6 +115,40 @@ test('a group\'s status message is sent once it is turned on, edited when its ta
     assert.deepEqual(await titles(GP2),['Another group\'s task']);
     const whole=await titles(GP3);
     assert.ok(whole.includes('Login page')&&whole.includes('Another group\'s task')&&!whole.includes('Personal errand'),whole.join());
+
+    // ADR-0410: an open task nothing happened to for longer than the owner's days is in the backlog, which a group's
+    // list only counts. The highest priority, a day that is near and a subtask that changed keep a task current.
+    const parts=async(group:string)=>{const view=await s.tasks.seenIn(P1,group);return [view.tasks.map(task=>task.title as string).sort(),view.backlog];};
+    const quiet=(title:string,days=31)=>db.query(`UPDATE owner_tasks SET updated_at=now()-make_interval(days=>$2::int) WHERE title=$1`,[title,days]);
+    const old=await add('old',{title:'Old idea',scope:P1,group:GP1}),dated=await add('dated',{title:'Dated work',scope:P1,group:GP1,due_on:new Date(Date.now()+5*86400000).toISOString().slice(0,10)});
+    const parent=await add('parent',{title:'Parent work',scope:P1,group:GP1});
+    await add('part',{title:'A fresh part',scope:P1,group:GP1,parent:parent.id});
+    assert.deepEqual(await parts(GP1),[['Dated work','Login page','Old idea','Parent work','Payment API'],0]);
+    for(const title of ['Payment API','Login page','Old idea','Dated work','Parent work','Another group\'s task','Personal errand'])await quiet(title);
+    assert.deepEqual(await parts(GP1),[['Dated work','Parent work','Payment API'],2],'urgent, due soon and a changed subtask stay');
+    // A group whose own tasks are all in the backlog is not shown the project's list in their place.
+    assert.deepEqual(await parts(GP2),[[],1]);
+    assert.deepEqual(await parts(GP3),[['Dated work','Parent work','Payment API'],3]);
+    const listed410=async(query:Record<string,string>)=>{const page=await s.tasks.list(owner,{parent:'top',...query});return [page.tasks.map((task:any)=>task.title as string).sort(),page.counts.open,page.counts.backlog];};
+    assert.deepEqual(await listed410({scope:P1,focus:'backlog'}),[['Another group\'s task','Login page','Old idea'],3,3]);
+    assert.deepEqual(await listed410({scope:P1,focus:'current'}),[['Dated work','Parent work','Payment API'],3,3]);
+    assert.equal((await listed410({scope:P1}))[0].length,6,'without the filter a list holds both');
+    // A personal task is never in a backlog, however long it was left alone.
+    assert.deepEqual(await listed410({scope:'personal',focus:'backlog'}),[[],1,0]);
+    assert.equal((await s.tasks.list(owner,{scope:P1})).scopes.find((item:any)=>item.id===P1).open,4,'a list\'s open count counts its current tasks, subtasks too');
+    await assert.rejects(s.tasks.list(owner,{focus:'old'}),{code:'invalid_task_filter'});
+    // Anything that happens to a task brings it back; a comment counts.
+    await s.tasks.comment(owner,old.id,{operation_id:key+':old-note',text:'Still wanted'});
+    assert.deepEqual((await parts(GP1))[1],1);
+    // The owner sets the days; with 0 nothing is ever in the backlog.
+    await quiet('Old idea',10);
+    await db.query(`UPDATE owner_task_settings SET settings='{"current_days":7}'::jsonb`);
+    assert.deepEqual(await parts(GP1),[['Dated work','Parent work','Payment API'],2]);
+    await db.query(`UPDATE owner_task_settings SET settings='{"current_days":0}'::jsonb`);
+    assert.deepEqual((await parts(GP1))[1],0);
+    await db.query(`UPDATE owner_task_settings SET settings='{}'::jsonb`);
+    for(const id of [old.id,dated.id,parent.id])await db.query('DELETE FROM owner_tasks WHERE id=$1 OR parent_id=$1',[id]);
+    await db.query('UPDATE owner_tasks SET updated_at=now()');
 
     // Nothing is sent until the owner turns it on for a group: the list names the project's groups, all off.
     assert.equal(await s.taskStatus.show(),0);

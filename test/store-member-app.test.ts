@@ -115,6 +115,12 @@ test('the members\' app reads each board\'s whole project list, every group\'s t
     assert.deepEqual((await s.tasks.memberList(mira,{project:P1,group:GP2})).tasks.map(task=>task.id),[inGp2.id],'any group of P1 filters');
     assert.deepEqual((await s.tasks.memberList(mira,{project:P1,group:GP4})).tasks,[],'a group outside P1 finds nothing');
     assert.deepEqual((await s.tasks.memberList(mira,{project:P1,tag:'print'})).tasks.map(task=>task.id),[inGp3.id]);
+    // ADR-0410: a task left alone for longer than the owner's days is under Backlog, and no longer on the open list.
+    await db.query(`UPDATE owner_tasks SET updated_at=now()-interval '31 days' WHERE id=$1`,[inGp3.id]);
+    assert.deepEqual((await s.tasks.memberList(mira,{project:P1,group:GP3})).tasks,[]);
+    assert.deepEqual((await s.tasks.memberList(mira,{project:P1,state:'backlog'})).tasks.map(task=>task.id),[inGp3.id]);
+    await assert.rejects(s.tasks.memberList(mira,{project:P1,state:'backlog',trash:true}),{status:400,code:'task_filter_not_allowed'});
+    await db.query('UPDATE owner_tasks SET updated_at=now() WHERE id=$1',[inGp3.id]);
 
     // The joined task: no people, assignees or person column, only shared columns, no comment or history from before.
     const row=page.tasks.find(task=>task.id===joined.id)!,detail=await s.tasks.memberGet(mira,joined.id);

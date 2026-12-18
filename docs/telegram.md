@@ -233,7 +233,9 @@ pin the message yourself: Nocheh keeps editing that same message and counts it a
 ([ADR-0408](adr/0408-a-task-list-pinned-by-hand-counts-as-pinned.md)). Without either
 the message stays unpinned and the switch says so; once the bot has the right, Nocheh pins the
 message by itself within 10 minutes. A group with no task of its own is shown its project's open
-tasks. Turn the switch off and Nocheh removes the message
+tasks. The list holds the current tasks only: an open task nobody touched for 30 days (Settings ›
+Tasks sets the days) waits in the backlog, and the list's last line counts those, such as
+"Backlog: 12" ([ADR-0410](adr/0410-quiet-tasks-wait-in-a-backlog.md)). Turn the switch off and Nocheh removes the message
 ([ADR-0396](adr/0396-a-group-keeps-one-pinned-status-message.md)).
 
 ### Open board button
@@ -267,7 +269,7 @@ and only for you and the members who may use Nocheh in that group.
 
 | Command | What it does |
 | --- | --- |
-| `/status` | Shows the group's open tasks by stage, as the status message does |
+| `/status` | Shows the group's current open tasks by stage and counts its backlog, as the status message does |
 | `/track Fix the login page` | Adds a task with that title, in the group or topic you sent it in |
 | `/track` as a reply to a message | Adds a task titled with that message's first line |
 | `/track` alone in a topic | Starts tracking the topic, by its name |

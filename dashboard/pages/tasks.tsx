@@ -272,6 +272,9 @@ export default function Tasks() {
           {view === 'open' &&
             !query &&
             'Add a task above, or ask Nocheh in your private chat to remember something for you.'}
+          {view === 'backlog' &&
+            !query &&
+            'Open tasks of a project that nobody touched for a while wait here. One comes back to Open by itself when something happens to it.'}
           {view === 'trash' && 'Tasks in the trash can be restored, or deleted for good.'}
         </Empty>
       </Card>

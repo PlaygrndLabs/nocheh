@@ -4576,7 +4576,13 @@ test('the members’ app shows only the member’s boards, with remembered proje
   await page.getByRole('dialog').getByRole('button', {name: 'Close'}).click();
   await page.getByRole('radio', {name: 'Trash'}).click();
   await page.getByText('Old flyer draft').waitFor();
+  // A task left alone for long is under Backlog, not on the open list (ADR-0410).
+  await page.getByRole('radio', {name: 'Backlog'}).click();
+  await settles(list.getByRole('listitem'), 1);
+  await list.getByText('Sort the old props').waitFor();
   await page.getByRole('radio', {name: 'Open'}).click();
+  await list.getByText('Print the launch posters').waitFor();
+  assert.equal(await list.getByText('Sort the old props').count(), 0);
   // Tags and groups are behind one Filters button; a filter that is on shows under the switch and comes off in a tap.
   await chooseMemberFilter(page, 'Tag', 'Print');
   await settles(list.getByRole('listitem'), 1);
@@ -6163,15 +6169,15 @@ test('the mini app keeps Health, the archive and trash, the look and signing out
   await page.getByRole('heading', {name: 'Health', level: 1}).waitFor();
   assert.equal(await more.getAttribute('aria-current'), 'page');
   await page.getByRole('link', {name: 'Back to More'}).click();
-  // Dropped, archived and deleted tasks live here, not on the Tasks page.
-  await page.getByRole('link', {name: /^Archive and trash/}).click();
-  await page.getByRole('heading', {name: 'Archive and trash', level: 1}).waitFor();
+  // The backlog and the dropped, archived and deleted tasks live here, not on the Tasks page.
+  await page.getByRole('link', {name: /^Backlog, archive and trash/}).click();
+  await page.getByRole('heading', {name: 'Backlog, archive and trash', level: 1}).waitFor();
   assert.equal(await more.getAttribute('aria-current'), 'page');
   assert.equal(await nav.getByRole('link', {name: 'Tasks'}).getAttribute('aria-current'), null);
   const kept = page.getByRole('radiogroup', {name: 'Show'});
   assert.deepEqual(
     (await kept.getByRole('radio').allInnerTexts()).map(text => text.replace(/\s*\d+$/, '')),
-    ['Dropped', 'Archive', 'Trash'],
+    ['Backlog', 'Dropped', 'Archive', 'Trash'],
   );
   assert.equal(await page.getByRole('button', {name: /^Add a task/}).count(), 0);
   await kept.getByRole('radio', {name: /^Trash/}).click();
