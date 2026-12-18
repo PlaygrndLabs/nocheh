@@ -211,6 +211,13 @@ as made by Nocheh, and you can undo it there. A change it is not sure of waits f
 Tasks page's **Updates** tab. Turn this off with **Update tasks from group messages** in
 **Settings › Tasks** ([ADR-0395](adr/0395-tasks-follow-what-the-groups-say.md)).
 
+Nocheh also learns how each group works from its own messages: who hands work to whom, what a
+tick or a word means for the team, how it sets priority. Once a group has 30 messages it writes a
+short note on that, learns it again about once a week, and reads every new message there with it.
+The note is on the group's page in Chats under **How this group works**: rewrite it when it is
+wrong, and Nocheh keeps your words; **Learn again** asks Nocheh to write it afresh
+([ADR-0413](adr/0413-each-group-has-a-learned-workflow-note.md)).
+
 A Telegram to-do list in the group is read too. Each item becomes a task with the item's words as
 its title, unless a task with that title is already there. Ticking an item finishes its task and
 unticking opens it again; rewording an item renames its task; a new item adds a task. When the

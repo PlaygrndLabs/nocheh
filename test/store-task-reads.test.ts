@@ -44,7 +44,7 @@ test('auto update reads each group message once and keeps the project\'s tasks c
   // Mira (MEMBER_GP) is a member who talks in GP1 and may change tasks.
   const restoreChats=installChatsForTest(fixtureDirectory(served)),restoreMembers=installMembersForTest(memberAppMembers());
   const restore=()=>{restoreMembers();restoreChats();};
-  const asked:Record<string,any>[]=[];let answer:unknown={changes:[]};
+  const asked:Record<string,any>[]=[],learned:Record<string,any>[]=[];let answer:unknown={changes:[]},note:unknown='Work moves from build to review; a like on a plan means yes.';
   const s=fixtureServices(stores,{dataDir:root,detectorVersion:'fixture',serviceToken:token,policy:()=>policy,
     runtime:async(operation,input)=>{
       if(operation==='guard.detect')return {literals:String(input.text).includes('saffronpass')?['saffronpass']:[]};
@@ -52,6 +52,7 @@ test('auto update reads each group message once and keeps the project\'s tasks c
       // The call carries the filter's kind of one-time key, the owner's, bound to the message's own conversation.
       const actor=reader({headers:{authorization:'Bearer '+input.archive_credential}} as IncomingMessage,token);
       assert.deepEqual([actor.purpose,actor.scope],['filter',null]);
+      if(input.mode==='workflow'){learned.push(JSON.parse(JSON.stringify(input.question)));if(note instanceof Error)throw note;return {note};}
       asked.push({...JSON.parse(JSON.stringify(input.question)),bound:(await s.turns.binding(actor)).scope});
       if(answer instanceof Error)throw answer;
       return {changes:(answer as {changes:unknown}).changes};
@@ -348,6 +349,47 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     assert.ok(asked.at(-1)!.other_tasks.some((entry:any)=>entry.title==='Payment API'&&Object.keys(entry).join()==='id,title'),'an older task goes by title alone');
     assert.deepEqual((await row(found.id)).applied.map((entry:any)=>[entry.title,entry.fields]),[['Payment API',{priority:3}]]);
     await db.query(`DELETE FROM owner_tasks WHERE title LIKE 'Filler work %'`);
+
+    // How the group works (ADR-0413): a note learned from its own messages, once it has enough, and read with each message.
+    const flow=()=>s.taskReads.workflow(owner,GP1);
+    assert.equal(await s.taskReads.learnWorkflows(10),0,'too few messages yet');
+    assert.deepEqual([(await flow()).note,learned.length],['',0]);
+    assert.equal(await s.taskReads.learnWorkflows(10),0,'looked at again a day later, not at once');
+    for(let index=0;index<30;index++)await say(index%2?MEMBER_GP:OWNER,'Step '+index+' goes to review',20+index,{name:index%2?'Mira':'Owner',topic:index%3?GP1_TOPIC_KEY:null});
+    await db.query(`DELETE FROM task_reads WHERE state='pending'`);
+    await db.query(`UPDATE task_workflows SET next_at=now() WHERE group_id=$1`,[GP1]);
+    assert.equal(await s.taskReads.learnWorkflows(10),1);
+    const lesson=learned[0]!;
+    assert.deepEqual([lesson.project,lesson.messages.at(-1).text,lesson.messages.at(-1).from],['P1','Step 29 goes to review','Mira'],'newest last');
+    assert.ok(lesson.messages.length>=30&&lesson.messages.some((entry:any)=>entry.topic)&&lesson.messages.some((entry:any)=>!entry.topic),'the group and its topics');
+    assert.ok(!JSON.stringify(lesson).includes('saffronpass')&&!/[a-f0-9]{64}/.test(JSON.stringify(lesson)),'secret-checked, and no ids');
+    let noted=await flow();
+    assert.deepEqual([noted.note,noted.written_by,noted.messages>=30],[note,'nocheh',true]);
+    assert.equal(await s.taskReads.learnWorkflows(10),0,'not again before a week');
+    answerFor(()=>[]);
+    await say(MEMBER_GP,'Liked the plan',51,{name:'Mira'});
+    assert.equal(await s.taskReads.run(),1);
+    assert.equal(asked.at(-1)!.workflow,note,'a topic\'s message is read with its group\'s note');
+    // The owner's own note is never replaced; an old revision is refused; Learn again hands it back to Nocheh.
+    await assert.rejects(s.taskReads.saveWorkflow(owner,{group:GP1,expected_revision:noted.revision-1,note:'Old'}),(error:any)=>error.status===409);
+    noted=await s.taskReads.saveWorkflow(owner,{group:GP1,expected_revision:noted.revision,note:'  Reviews wait on Ali.  ',operation_id:'x'});
+    assert.deepEqual([noted.note,noted.written_by],['Reviews wait on Ali.','owner']);
+    await db.query(`UPDATE task_workflows SET next_at=now()-interval '1 day',written_at=now()-interval '30 days' WHERE group_id=$1`,[GP1]);
+    assert.equal(await s.taskReads.learnWorkflows(10),0);
+    note='Reviews go to the reviewer.';
+    noted=await s.taskReads.saveWorkflow(owner,{group:GP1_TOPIC,expected_revision:noted.revision,learn:true});
+    assert.deepEqual([noted.group,noted.note,noted.written_by],[GP1,'Reviews wait on Ali.','nocheh'],'a topic shows its group\'s; the note stays until the new one');
+    assert.equal(await s.taskReads.learnWorkflows(10),1);
+    assert.equal(learned.at(-1)!.earlier_note,'Reviews wait on Ali.');
+    assert.equal((await flow()).note,'Reviews go to the reviewer.');
+    // A failed try is noted with its reason and tried again later; an emptied note is gone.
+    note=Error('runtime_unavailable');noted=await s.taskReads.saveWorkflow(owner,{group:GP1,expected_revision:(await flow()).revision,learn:true});
+    assert.equal(await s.taskReads.learnWorkflows(10),0);
+    assert.deepEqual([(await flow()).problem!==null,(await flow()).note],[true,'Reviews go to the reviewer.']);
+    assert.equal(await s.taskReads.learnWorkflows(10),0,'not at once');
+    noted=await s.taskReads.saveWorkflow(owner,{group:GP1,expected_revision:(await flow()).revision,note:''});
+    assert.deepEqual([noted.note,noted.written_by],['','nocheh']);
+    await assert.rejects(s.taskReads.workflow(owner,OWNER),(error:any)=>error.status===400);
 
     // The model does not answer: asked again later, a little later each time, then given up on. An odd answer counts the same.
     answer=Error('runtime_unavailable');

@@ -17,35 +17,50 @@ ANSWER_FORMAT = {"type": "json_schema", "json_schema": {"name": "task_changes", 
         "additionalProperties": False}}},
     "required": ["changes"], "additionalProperties": False}}}
 LIMIT = 60000
+# A workflow note (ADR-0413): one short text, learned from a group's own messages.
+NOTE_FORMAT = {"type": "json_schema", "json_schema": {"name": "task_workflow", "strict": True, "schema": {
+    "type": "object", "properties": {"note": {"type": "string"}}, "required": ["note"], "additionalProperties": False}}}
+NOTE_LIMIT = 2000
 
 
-def answer_format(base_url):
+def answer_format(base_url, schema=ANSWER_FORMAT):
     """The schema on Anthropic, as the secret check asks for its own; other providers keep the prompt's contract alone."""
     from urllib.parse import urlsplit
-    return ANSWER_FORMAT if urlsplit(base_url or '').hostname == 'api.anthropic.com' else None
+    return schema if urlsplit(base_url or '').hostname == 'api.anthropic.com' else None
 
 
 def read_tasks(credentials, model, body):
     """Ask what one group message changes in its project's tasks. Nocheh checks the answer and writes the changes;
-    this only asks, and counts the call under its own usage part."""
+    this only asks, and counts the call under its own usage part. With "mode": "workflow" it asks instead for a short
+    note on how the group works, from its own messages (ADR-0413); Nocheh keeps the note and gives it to each read."""
     from .request_boundary import install
     from .compatibility_patch import install as native_gate
     from .usage import record, response_usage
     import httpx
     if not getattr(httpx.Client._send_single_request, '_nocheh_boundary', False):
         install();native_gate()
-    question = body.get('question')
-    if not isinstance(question, dict) or len(json.dumps(question)) > LIMIT:
+    question, mode = body.get('question'), body.get('mode', 'read')
+    # A workflow question carries many messages; it is measured in characters, as Nocheh measured it.
+    if mode not in ('read', 'workflow') or not isinstance(question, dict) or \
+            len(json.dumps(question, ensure_ascii=mode == 'read')) > LIMIT:
         raise ValueError('invalid_task_read_input')
+    workflow = mode == 'workflow'
     from .archive_tools import ARCHIVE_CREDENTIAL
     binding = ARCHIVE_CREDENTIAL.set(body.get('archive_credential'))
     base_url = getattr(credentials, 'base_url', '')
     response, failed = None, True
     try:
         response = _call_subscription(credentials, model, [
-            {'role': 'system', 'content': text(body.get('prompts'), 'tasks.auto_update')},
-            {'role': 'user', 'content': json.dumps(question, ensure_ascii=False)}], answer_format(base_url))
+            {'role': 'system', 'content': text(body.get('prompts'), 'tasks.workflow' if workflow else 'tasks.auto_update')},
+            {'role': 'user', 'content': json.dumps(question, ensure_ascii=False)}],
+            answer_format(base_url, NOTE_FORMAT if workflow else ANSWER_FORMAT))
         result = json.loads(response.choices[0].message.content)
+        if workflow:
+            if not isinstance(result, dict) or set(result) != {'note'} or not isinstance(result['note'], str) or \
+                    not result['note'].strip() or len(result['note']) > NOTE_LIMIT:
+                raise ValueError('task_workflow_contract_rejected')
+            failed = False
+            return {'note': result['note'].strip()}
         if not isinstance(result, dict) or set(result) != {'changes'} or not isinstance(result['changes'], list):
             raise ValueError('task_read_contract_rejected')
         failed = False

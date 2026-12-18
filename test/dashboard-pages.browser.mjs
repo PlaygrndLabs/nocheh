@@ -1415,6 +1415,31 @@ test('a group’s pinned task list is one switch, on a project’s Topics tab an
   await page.close();
 });
 
+test('a group’s page shows how the group works, and the owner’s own note is kept until Nocheh is asked to learn it again', async () => {
+  const {page, problems} = await open('chats?chat=-10042&tab=memory');
+  const card = page.getByRole('region', {name: 'How this group works'});
+  await card.getByText('Not learned yet.', {exact: false}).waitFor();
+  const note = card.getByRole('textbox', {name: 'Workflow note'});
+  assert.equal(await card.getByRole('button', {name: 'Save'}).isDisabled(), true);
+  await note.fill('Builders hand work to review; a tick on the plan list means the next person’s turn.');
+  await card.getByRole('button', {name: 'Save'}).click();
+  await page.getByText('Saved. Nocheh reads messages here with your note.').waitFor();
+  await card.getByText('Written by you', {exact: false}).waitFor();
+  if (process.env.NOCHEH_SHOT) await card.screenshot({path: process.env.NOCHEH_SHOT});
+  // Learn again hands it back to Nocheh; the note stays until a new one is written.
+  await card.getByRole('button', {name: 'Learn again'}).click();
+  await page.getByText('Nocheh learns it again from the group’s messages now.').waitFor();
+  await card.getByText('Learned by Nocheh', {exact: false}).waitFor();
+  assert.equal(await note.inputValue(), 'Builders hand work to review; a tick on the plan list means the next person’s turn.');
+  // An emptied note is gone, and the fixture is as it was.
+  await note.fill('');
+  await card.getByRole('button', {name: 'Save'}).click();
+  await page.getByText('Cleared. Nocheh learns it again.').waitFor();
+  await card.getByText('Not learned yet.', {exact: false}).waitFor();
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
 test('auto update is a switch in Settings, on until it is turned off; its Updates tab holds what waits for an answer', async () => {
   const {page, problems} = await open('settings?view=tasks');
   const bar = page.getByRole('region', {name: 'Save changes'});

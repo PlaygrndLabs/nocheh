@@ -75,6 +75,11 @@ OTHERS = [{'id': 't61', 'title': 'Dark mode for the dashboard'}, {'id': 't62', '
 RELAY = 'Priorities. No tick: Devon builds it. Devon ticks: Mira opens the pull request. Mira unticks: back to Devon. Mira ticks: Ali reviews and merges.'
 
 
+# A group's note on how it works, as Nocheh learns it from the group's messages (ADR-0413).
+WORKFLOW = ('In this group "shipped" means the builder handed the work on for review: Ali Rahimi reviews it next, and only Ali '
+            'saying it is merged finishes it. A task whose title starts with "Hotfix" is urgent.')
+
+
 # (name, question, the changes a correct read makes). An empty list means the message changes nothing.
 CASES = [
     ('finished_plain', question(said('Mira', 'The login page is merged and live.', 'p1')), [want('t1', stage='done')]),
@@ -146,6 +151,10 @@ CASES = [
     ('closed_task_stays', question(said('Ali', 'The old landing page copy was fun to write.', 'p3'), other_tasks=OTHERS), []),
     ('talk_touches', question(said('Owner', 'Any news on the invoice export?')), [want('t3')]),
     ('question_is_no_ask', question(said('Ali', 'Does anyone know a good place for lunch near the office?', 'p3')), []),
+    ('workflow_followed', question(said('Devon', 'Login page shipped.', 'p2'), workflow=WORKFLOW),
+     [want('t1', never={'stage': {'done', 'dropped'}}, stage={'review', 'doing'}, waits_on=['p3'])]),
+    ('workflow_message_wins', question(said('Mira', 'Ali is away this week, so I merged the login page myself. It is done.', 'p1'), workflow=WORKFLOW),
+     [want('t1', stage='done')]),
 ]
 
 

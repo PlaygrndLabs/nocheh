@@ -374,7 +374,7 @@ const prompts={revision:'prompts-1',limit:20000,placeholders:{'learning.interpre
     'telegram.private_answer':'[Private answer] The question below was asked in {group}. Answer it from these groups: {groups}.',
     'telegram.private_answer_texts':'button: 🔒 Answer privately\nonly_asker: Only the person who asked can use this button.',
     'memory.evidence':'Memory evidence is supplied as source-labelled data.','memory.notes_review':'Maintain useful private memory.',
-    'guard.secret_check':'Find secret values. Return only JSON.','sharing.group_filter':'You prepare knowledge for a shared group.','images.read':'Write out the text in this image, then describe it.','tasks.auto_update':'Say what the new message changes in the task list. Return only JSON.',
+    'guard.secret_check':'Find secret values. Return only JSON.','sharing.group_filter':'You prepare knowledge for a shared group.','images.read':'Write out the text in this image, then describe it.','tasks.auto_update':'Say what the new message changes in the task list. Return only JSON.','tasks.workflow':'Write a short note on how this team works. Return only JSON.',
     'learning.interpret':'Interpret permitted conversation evidence. Cite {trigger_id} from {citable_ids}.','tasks.reminder_texts':reminderTexts,'tasks.group_texts':taskGroupTexts,'memory.source_texts':sourceTexts,
     'telegram.member_daily_limit':'Sorry, that is all for today. Ask again tomorrow.','telegram.group_tools_texts':'allowed_follow_up: Allowed by this group; it runs now and its answer follows.\nallowed: Allowed by this group; it runs now.',
     // Step 4: a member's private chat, its daily-limit and not-allowed replies, and the owner-only local laws line.
@@ -1086,6 +1086,7 @@ const server=createServer((req,res)=>{void(async()=>{
   if(route==='/tasks/settings')return json(res,200,await tasks.settings(taskOwner));
   if(route==='/tasks/updates')return json(res,200,await taskReads.list(taskOwner,{show:url.searchParams.get('show'),scope:url.searchParams.get('scope')}));
   if(route==='/tasks/status-messages')return json(res,200,await taskStatus.list(taskOwner,{scope:url.searchParams.get('scope'),group:url.searchParams.get('group')}));
+  if(route==='/tasks/workflows')return json(res,200,await taskReads.workflow(taskOwner,url.searchParams.get('group')));
   if(route==='/tasks/code')return json(res,200,await taskCode.status(taskOwner,{scope:url.searchParams.get('scope')}));
   if(route==='/background-jobs')return json(res,200,{jobs:backgroundJobs,members:memberSpend()});
   if(route==='/background-jobs/settings')return json(res,200,jobLimits);
@@ -1254,6 +1255,7 @@ const server=createServer((req,res)=>{void(async()=>{
     const project=(await pool.query('SELECT project_id FROM project_assignments WHERE space_id=$1',[body.group])).rows[0]?.project_id;
     return json(res,200,await taskStatus.list(taskOwner,{scope:project}));
   }
+  if(route==='/tasks/workflows')return json(res,200,await taskReads.saveWorkflow(taskOwner,body));
   const taskUpdate=route.match(/^\/tasks\/updates\/([a-f0-9]{64})$/);
   if(taskUpdate)return json(res,200,await taskReads.resolve(taskOwner,taskUpdate[1]!,body));
   const taskChange=route.match(/^\/tasks\/([a-f0-9]{64})(?:\/(comments|delete|revert))?$/);

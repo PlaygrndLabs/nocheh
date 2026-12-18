@@ -56,7 +56,7 @@ export const chatSeedColumns:readonly SeedColumn[]=[
   column('control','owner_task_reminders','set_in_chat_id'),column('control','owner_task_reminders','set_in_group_id'),column('control','owner_task_reminders','deliver_chat'),
   column('control','owner_task_requests','group_id'),column('control','owner_task_requests','chats','text_array'),
   column('control','owner_task_writers','chat_id'),column('control','owner_task_writers','group_id'),
-  column('control','owner_tasks','group_id'),column('control','task_checklists','group_id'),column('control','task_code_notices','group_id'),column('control','task_reads','group_id'),column('control','task_status_messages','group_id'),
+  column('control','owner_tasks','group_id'),column('control','task_checklists','group_id'),column('control','task_code_notices','group_id'),column('control','task_reads','group_id'),column('control','task_status_messages','group_id'),column('control','task_workflows','group_id'),
   column('control','private_answers','from_chat_id'),column('control','private_answers','reply_chat_id'),column('control','private_answers','read_chats','text_array'),
   column('control','project_assignments','space_id'),
   column('control','runtime_turns','space_id'),

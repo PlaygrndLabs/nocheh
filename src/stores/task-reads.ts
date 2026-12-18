@@ -2,11 +2,11 @@ import {randomBytes} from 'node:crypto';
 import type pg from 'pg';
 import {admin,type Reader} from '../access.js';
 import {appAccount} from '../assistant-policy.js';
-import {chats as directory,isChatApp,isChatMessage} from '../chats.js';
+import {chatUpdateSql,chats as directory,isChatApp,isChatMessage} from '../chats.js';
 import {canonical,digest} from '../archive.js';
 import {HttpError,object} from '../http.js';
 import type {RuntimeCall} from '../runtime.js';
-import {groupSpace} from '../spaces.js';
+import {archiveScopes,groupSpace,parentSpace} from '../spaces.js';
 import type {ArchiveRepository,CapturedSource} from './archive.js';
 import type {SourceAccessRepository} from './access.js';
 import type {GuardRepository} from './guards.js';
@@ -17,6 +17,7 @@ import type {PreparedContextRepository} from './prepared-context.js';
 import type {ProjectRepository} from './projects.js';
 import {isTaskCommand} from './task-commands.js';
 import type {AutoView,TaskActor,TaskRepository} from './tasks.js';
+import type {GuardBinding} from './guards.js';
 
 /**
  * Auto update (ADR-0395): while the owner has it on, each message, edit and reaction a served group receives is read
@@ -40,6 +41,15 @@ CREATE INDEX IF NOT EXISTS task_reads_pending ON task_reads(created_at,event_id)
 CREATE INDEX IF NOT EXISTS task_reads_project ON task_reads(project_id,updated_at DESC) WHERE state='done';
 -- A to-do list of a group that auto update has read (ADR-0406): per item, the task it stands for and a digest of its
 -- words, so an edit of the list shows what was added, renamed or taken off. It keeps no words of the list.
+-- How a group works, as a short note (ADR-0413): learned by Nocheh from the group's own messages, or written by the
+-- owner, whose note Nocheh never replaces. Auto update reads it with every message of the group and its topics.
+CREATE TABLE IF NOT EXISTS task_workflows (
+ group_id text PRIMARY KEY,
+ note text NOT NULL DEFAULT '' CHECK(length(note)<=2000),
+ written_by text NOT NULL DEFAULT 'nocheh' CHECK(written_by IN ('nocheh','owner')),
+ messages integer NOT NULL DEFAULT 0,tries integer NOT NULL DEFAULT 0,problem text CHECK(problem IS NULL OR problem ~ '^[a-z][a-z0-9_]{0,59}$'),
+ next_at timestamptz NOT NULL DEFAULT now(),written_at timestamptz,revision integer NOT NULL DEFAULT 0,updated_at timestamptz NOT NULL DEFAULT now()
+);
 CREATE TABLE IF NOT EXISTS task_checklists (
  group_id text NOT NULL,message_id text NOT NULL CHECK(message_id ~ '^[0-9]{1,20}$'),version bigint NOT NULL DEFAULT 0,
  items jsonb NOT NULL DEFAULT '{}'::jsonb CHECK(jsonb_typeof(items)='object'),updated_at timestamptz NOT NULL DEFAULT now(),
@@ -55,6 +65,10 @@ export async function requestTaskRead(client:Pick<pg.PoolClient,'query'>,source:
     ON CONFLICT DO NOTHING`,[source.reference.id]);
 }
 
+/** A workflow note (ADR-0413) is learned from up to this many of a group's newest messages with words, each cut to
+ *  WORKFLOW_TEXT characters, within WORKFLOW_ROOM characters in all; a group with fewer than WORKFLOW_FEWEST has none
+ *  yet. Nocheh learns its own note again after WORKFLOW_DAYS days. */
+export const WORKFLOW_MESSAGES=400,WORKFLOW_TEXT=300,WORKFLOW_ROOM=45000,WORKFLOW_FEWEST=30,WORKFLOW_DAYS=7,WORKFLOW_NOTE=2000;
 /** A message waits this long for its conversation, its files and its secret check before it is left unread. */
 export const READ_WAIT_MINUTES=60;
 /** A read the model did not answer is asked again this many times, a little later each time. */
@@ -206,6 +220,116 @@ export class TaskReadRepository {
     return shownRow(marked);
   }
 
+  /**
+   * A group's workflow note as the owner sees it (GET /v1/tasks/workflows?group=): what it says, whether Nocheh learned
+   * it or the owner wrote it, from how many messages, when, and why the last try failed. A group or topic of no project
+   * has none; a topic shows its group's.
+   */
+  async workflow(principal:Reader,group:unknown):Promise<{group:string;note:string;written_by:'nocheh'|'owner';messages:number;written_at:string|null;problem:string|null;learning:boolean;revision:number}> {
+    admin(principal);
+    const chat=typeof group==='string'&&groupSpace(group)?parentSpace(group)??group:null;
+    if(!chat)throw new HttpError(400,'invalid_task_workflow');
+    // Only a group assigned to an active project has one, as only those are learned.
+    if(!(await this.s.control.query(`SELECT 1 FROM project_assignments a JOIN projects p ON p.id=a.project_id AND p.state='active' WHERE a.space_id=$1 AND a.mode='assigned'`,[chat])).rowCount)
+      throw new HttpError(404,'task_workflow_not_found');
+    const row=(await this.s.control.query('SELECT note,written_by,messages,written_at,problem,next_at<=now() AS due,revision FROM task_workflows WHERE group_id=$1',[chat])).rows[0];
+    return {group:chat,note:row?.note??'',written_by:row?.written_by??'nocheh',messages:Number(row?.messages??0),written_at:row?.written_at?new Date(row.written_at).toISOString():null,
+      problem:row?.problem??null,learning:!row||row.due===true&&row.written_by==='nocheh'&&!row.written_at,revision:Number(row?.revision??0)};
+  }
+  /**
+   * The owner's word on a group's workflow note (POST /v1/tasks/workflows {group, expected_revision, note} or
+   * {group, expected_revision, learn:true}): a note of their own, which Nocheh then never replaces, or Nocheh to learn it
+   * again from the group's messages now, which also hands an owner's note back to Nocheh.
+   */
+  async saveWorkflow(principal:Reader,input:unknown) {
+    admin(principal);
+    const body=object(input),keys=Object.keys(body);
+    if(keys.some(key=>!['group','expected_revision','note','learn','operation_id'].includes(key))||!Number.isSafeInteger(body.expected_revision)||(body.note===undefined)===(body.learn===undefined)
+      ||body.learn!==undefined&&body.learn!==true||body.note!==undefined&&(typeof body.note!=='string'||body.note.length>WORKFLOW_NOTE))throw new HttpError(400,'invalid_task_workflow');
+    const shown=await this.workflow(principal,body.group);
+    if(shown.revision!==body.expected_revision)throw new HttpError(409,'task_workflow_changed');
+    const note=typeof body.note==='string'?body.note.trim():null;
+    // An emptied note is gone and Nocheh's to learn again; Learn again keeps the note there is until the new one is written.
+    const owner=note!==null&&note!=='',replace=note!==null;
+    await this.s.control.query(`INSERT INTO task_workflows(group_id,note,written_by,written_at,next_at,revision) VALUES($1,$2,$3,CASE WHEN $3='owner' THEN now() END,now(),1)
+      ON CONFLICT(group_id) DO UPDATE SET note=CASE WHEN $4 THEN $2 ELSE task_workflows.note END,written_by=$3,written_at=CASE WHEN $3='owner' THEN now() END,
+        next_at=now(),tries=0,problem=NULL,revision=task_workflows.revision+1,updated_at=now()`,[shown.group,owner?note:'',owner?'owner':'nocheh',replace]);
+    return this.workflow(principal,shown.group);
+  }
+  /**
+   * Learns the workflow notes that are due (ADR-0413), at most `limit` in one pass: a group of an active project, with
+   * auto update on, that has no note yet, or a note of Nocheh's older than WORKFLOW_DAYS. An owner's note is never
+   * replaced. A failed try is tried again later, a little later each time. Returns how many it wrote.
+   */
+  async learnWorkflows(limit=1):Promise<number> {
+    if(!(await this.s.tasks.settings({admin:true,scope:null})).auto_update)return 0;
+    const assigned=(await this.s.control.query(`SELECT a.space_id AS group_id,p.id AS project,p.name FROM project_assignments a JOIN projects p ON p.id=a.project_id AND p.state='active'
+      LEFT JOIN task_workflows w ON w.group_id=a.space_id
+      WHERE a.mode='assigned' AND (w.group_id IS NULL OR w.next_at<=now() AND (w.written_by='nocheh' AND (w.written_at IS NULL OR w.written_at<now()-make_interval(days=>$1))))
+      ORDER BY w.next_at NULLS FIRST,a.space_id LIMIT 50`,[WORKFLOW_DAYS])).rows.filter(row=>groupSpace(row.group_id)&&!parentSpace(row.group_id));
+    let written=0;
+    for(const row of assigned.slice(0,limit)) {
+      try {
+        const done=await this.learnWorkflow(row.group_id,row.name);
+        if(done)written++;
+      } catch(error) {
+        const code=error instanceof HttpError&&/^[a-z][a-z0-9_]{0,59}$/.test(error.code)?error.code:'task_workflow_failed';
+        await this.s.control.query(`INSERT INTO task_workflows(group_id,tries,problem,next_at) VALUES($1,1,$2,now()+interval '10 minutes')
+          ON CONFLICT(group_id) DO UPDATE SET tries=task_workflows.tries+1,problem=$2,next_at=now()+least(interval '10 minutes'*power(2,task_workflows.tries),interval '1 day'),updated_at=now()`,[row.group_id,code]);
+      }
+    }
+    return written;
+  }
+  /** One group's note, from its newest messages and those of its topics as the group reads them, secret-checked. A
+   *  group with too few messages is looked at again a day later. Returns whether a note was written. */
+  private async learnWorkflow(group:string,project:string):Promise<boolean> {
+    const s=this.s,binding=await s.guards.state(),principal=s.access.principal(group),chats=directory();
+    const rows=(await s.archive.pool.query(`SELECT id,revision,payload_hash,at FROM (SELECT DISTINCT ON (r.object_id) e.id,e.revision,e.payload_hash,e.payload,e.received_at,
+        to_timestamp(e.occurred_at::bigint) AS at FROM events e JOIN source_observations o ON o.event_id=e.id JOIN source_revisions r ON r.id=o.revision_id
+        WHERE e.scope=ANY($1::text[]) AND ${chatUpdateSql('e')} AND e.origin<>'generated' AND e.occurred_at ~ '^[0-9]{1,12}$'
+        ORDER BY r.object_id,e.received_at DESC,e.id DESC) latest
+      WHERE convert_from(payload,'UTF8')::jsonb ?| $2::text[] ORDER BY at DESC,id DESC LIMIT $3`,[archiveScopes([group]),['message','edited_message'],WORKFLOW_MESSAGES*3])).rows;
+    const messages:Record<string,unknown>[]=[],seen:string[]=[],topics=new Set<string>(),lists=new Set<string>();
+    let room=WORKFLOW_ROOM,newest:{id:string;space:string}|null=null;
+    for(const row of rows) {
+      if(messages.length>=WORKFLOW_MESSAGES||room<=0)break;
+      const reference={store:'archive' as const,kind:'event' as const,id:row.id as string,revision:row.revision,input_hash:row.payload_hash};
+      const space=await s.access.space(reference);
+      if(!space||(parentSpace(space)??space)!==group)continue;
+      if(!await s.access.canRead(principal,reference,binding)||await s.access.notLearned(reference))continue;
+      const guarded=await s.guards.read('events:'+row.id,binding as GuardBinding).catch(error=>{if(error instanceof HttpError&&error.status===409)return null;throw error;});
+      if(!guarded)continue;
+      const value=guarded.value as any,payload=value?.payload??{},message=payload.message??payload.edited_message??{};
+      const name=cut([message.from?.first_name,message.from?.last_name].filter((part:unknown)=>typeof part==='string').join(' '),100);
+      const list=checklistOf(payload);
+      const words=list?cut([list.title,...list.items.slice(0,12).map(item=>(item.done?'[x] ':'[ ] ')+item.text)].join(' | '),WORKFLOW_TEXT*2):cut(value?.text,WORKFLOW_TEXT);
+      if(!words)continue;
+      // A topic goes by its name, or by its number while Telegram has not given the name.
+      const shownTopic=space!==group?chats.get(space):undefined,topic=shownTopic?shownTopic.title??(shownTopic.topic_key?'Topic '+shownTopic.topic_key:null):null;
+      const entry={at:new Date(row.at).toISOString().slice(0,16).replace('T',' '),...(topic?{topic}:{}),...(name?{from:name}:{}),...(list?{checklist:true}:{}),text:words};
+      room-=JSON.stringify(entry).length;if(room<0)break;
+      messages.push(entry);seen.push(words);if(name)seen.push(name);if(topic){seen.push(topic);topics.add(topic);}if(list?.title)lists.add(list.title);
+      newest??={id:row.id,space};
+    }
+    if(messages.length<WORKFLOW_FEWEST||!newest) {
+      await s.control.query(`INSERT INTO task_workflows(group_id,next_at) VALUES($1,now()+interval '1 day') ON CONFLICT(group_id) DO UPDATE SET next_at=now()+interval '1 day',updated_at=now()`,[group]);
+      return false;
+    }
+    const kept=(await s.control.query(`SELECT note FROM task_workflows WHERE group_id=$1 AND written_by='nocheh' AND note<>''`,[group])).rows[0]?.note as string|undefined;
+    const place=chats.get(group),view=await s.tasks.autoView((await s.projects.effective(group)).project!.id,group);
+    if(!view)return false;
+    const payload={project,group:place?.title??null,topics:[...topics],stages:view.stages.map(stage=>stage.name),...(kept?{earlier_note:kept}:{}),messages:messages.reverse()};
+    if(place?.title)seen.push(place.title);seen.push(project,...view.stages.map(stage=>stage.name));
+    const response=await this.call(newest.id,newest.space,binding,payload,seen,{mode:'workflow'});
+    const note=cut(typeof (response as any)?.note==='string'?(response as any).note:'',WORKFLOW_NOTE);
+    if(!note)throw new HttpError(502,'task_workflow_answer_rejected');
+    // An owner's note written while this one was learned stays.
+    await s.control.query(`INSERT INTO task_workflows(group_id,note,written_by,messages,written_at,revision) VALUES($1,$2,'nocheh',$3,now(),1)
+      ON CONFLICT(group_id) DO UPDATE SET note=$2,messages=$3,written_at=now(),tries=0,problem=NULL,next_at=now(),revision=task_workflows.revision+1,updated_at=now()
+      WHERE task_workflows.written_by='nocheh'`,[group,note,messages.length]);
+    return true;
+  }
+
   /** Reads the messages that wait, oldest first, at most `limit` in one pass; returns how many it settled. */
   async run(limit=5):Promise<number> {
     let settled=0;
@@ -278,7 +402,9 @@ export class TaskReadRepository {
       }
       // What an earlier read kept of this to-do list, when the message is one or reports on one.
       const found=raw?(await s.control.query('SELECT version,items FROM task_checklists WHERE group_id=$1 AND message_id=$2',[space,raw.message])).rows[0]:null;
-      const built=this.question(source,space,project.name,view,context,found?{version:Number(found.version),items:found.items}:null);
+      // How this group works, as its note says (ADR-0413): a topic reads its group's.
+      const workflow=(await s.control.query(`SELECT note FROM task_workflows WHERE group_id=$1 AND note<>''`,[parentSpace(space)??space])).rows[0]?.note as string|undefined;
+      const built=this.question(source,space,project.name,view,context,found?{version:Number(found.version),items:found.items}:null,workflow??null);
       if('skip' in built)return {state:'skipped',reason:built.skip};
       aliases=built.aliases;list=built.list;
       asked=await this.ask(id,space,binding,built.payload,built.seen);
@@ -298,7 +424,7 @@ export class TaskReadRepository {
    * message. A to-do list goes as its title and items (ADR-0406): each item with the task it stands for, or a short
    * name to add its task by, and what the sender just did to it. `state` is what an earlier read kept of the list.
    */
-  private question(source:CapturedSource,space:string,project:string,view:AutoView,context:PreparedLearningContext,state:ListState|null):
+  private question(source:CapturedSource,space:string,project:string,view:AutoView,context:PreparedLearningContext,state:ListState|null,workflow:string|null=null):
     {payload:Record<string,unknown>;aliases:Aliases;seen:string[];list:ListKept|null}|{skip:string} {
     const app=isChatApp(source.channel)?source.channel:'telegram',chats=directory();
     const aliases:Aliases={tasks:{},people:{}},taskName=new Map<string,string>(),personName=new Map<string,string>(),byAccount=new Map<string,string>();
@@ -389,7 +515,7 @@ export class TaskReadRepository {
       room-=size;titled.push({id:taskName.get(task.id)!,title,...(task.state==='open'?{}:{closed:true as const})});
     }
     const payload={
-      project,group:group?.title??null,topic:place?.kind==='topic'?place.title??null:null,
+      project,group:group?.title??null,topic:place?.kind==='topic'?place.title??null:null,...(workflow?{workflow}:{}),
       stages:view.stages.map(stage=>({id:stage.id,name:stage.name,kind:stage.category})),
       priorities:view.priorities.map(priority=>({level:priority.level,name:priority.name})),
       people:view.people.map(person=>({id:personName.get(person.id),name:person.name})),
@@ -408,17 +534,21 @@ export class TaskReadRepository {
 
   /** Asks the model, with no tools, under the filter's kind of one-time key, the owner's (ADR-0305), closed when the call returns. */
   private async ask(id:string,space:string,binding:{generation:string;epoch:number},payload:Record<string,unknown>,seen:string[]):Promise<Asked[]> {
+    return readAnswer(await this.call(id,space,binding,payload,seen));
+  }
+  /** One question to the reader; `extra` goes beside it, such as the workflow note's mode (ADR-0413). */
+  private async call(id:string,space:string,binding:{generation:string;epoch:number},payload:Record<string,unknown>,seen:string[],extra:Record<string,unknown>={}):Promise<unknown> {
     const s=this.s;
     if(s.serviceToken.length<24)throw new HttpError(503,'runtime_signing_unavailable');
     const actor:Reader={admin:false,scope:null,space,turnEvent:id,purpose:'filter',generation:binding.generation,guard_epoch:binding.epoch};
     // The messages' words were read through the secret check already; everything else in the question is checked here.
     await s.prepared.allow(actor,seen);
-    const checked=await s.prepared.prepare(actor,payload,s.detect) as Record<string,unknown>,subject='task-read:'+id;
+    const checked=await s.prepared.prepare(actor,payload,s.detect) as Record<string,unknown>,subject=(extra.mode==='workflow'?'task-workflow:':'task-read:')+id;
     const credential=await s.prepared.audience.turn(s.serviceToken,actor,id,Date.now()+180000,{kind:'filter',subject,attempt:randomBytes(8).toString('hex'),person:'owner'});
     let response:Record<string,unknown>;
-    try{response=await s.call('tasks.read',{question:checked,archive_credential:credential},120000);}
+    try{response=await s.call('tasks.read',{...extra,question:checked,archive_credential:credential},120000);}
     finally{await closeSubject(s.control,'filter',subject,'filter_finished');}
-    return readAnswer(response);
+    return response;
   }
 
   /** Each change the reader is sure of is written as Nocheh's; the others, and any the list refuses, are kept for the owner. */
