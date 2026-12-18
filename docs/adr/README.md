@@ -212,6 +212,7 @@ Nocheh is a personal AI brain. It owns the original archive, the rules, the secr
 - Only the newest change per task waits for the owner, and auto update adds a task for reported work no task covers and is sure of an urgent ask ([0415](0415-one-waiting-change-per-task-and-reported-work.md)).
 - Each change auto update is not sure of comes to the owner's private chat with Apply and Dismiss, and its message says how it ended ([0416](0416-unsure-task-changes-come-to-the-owners-private-chat.md)).
 - A workflow note never makes a plain message unsure, news asked on a task keeps it current, and a report of built work waits at review, not done ([0417](0417-a-note-never-makes-a-plain-message-unsure.md)).
+- An agreed meeting or plan stays open with its day as due, and a new task named like a list item outside a list is still added ([0418](0418-an-agreed-meeting-stays-open-and-a-stray-item-id-is-new.md)).
 - A project's group has two commands with fixed replies and no agent: `/status` lists the group's open tasks, and `/track` adds a task or starts tracking a topic ([0399](0399-two-commands-for-a-groups-tasks.md)).
 - A task names its branches, and a project's GitLab calls Nocheh on each push and merge request, so the task shows each branch's last push and merge request; Nocheh never calls GitLab ([0400](0400-a-task-shows-its-branches-from-gitlab.md)).
 - A task's group or topic can be told about its branches' merge requests and pushes, each a switch per project that is off until the owner turns it on ([0401](0401-a-tasks-group-hears-about-its-branches.md)).

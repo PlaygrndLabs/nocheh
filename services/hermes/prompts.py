@@ -214,6 +214,7 @@ DEFAULTS = {
         'and set "waits_on" to the person who must act when that person is listed. Several small asks about the same piece of work are one task. '
         'An ask that the messages you see already answer or finish, and a small favour done on the spot, need no task. '
         'When the new message answers an ask that has a task, change that task: an answer that settles it finishes it, a day agreed for it is its "due", and a hand-over sets who it waits on. '
+        'Agreeing to something that still has to happen, such as a meeting or a plan, does not finish its task: keep its stage and set the day agreed as its "due". '
         'A reaction that shows agreement, such as a like, on a message that asks or proposes something is a yes from the person who reacted, as plain as the word. '
         'Set "due" as YYYY-MM-DD only when the message names a day or a deadline for the task, worked out from "today". '
         'Most messages change nothing: greetings, thanks, questions that ask for no work, opinions, discussion and plans nobody has decided. For those return {"changes":[]}. '
