@@ -110,6 +110,11 @@ export const instructions: {key: string; title: string; hint: string}[] = [
     hint: 'Tells long-term memory what to learn from each message. Keep {trigger_id} and {citable_ids}; Nocheh fills them in.',
   },
   {
+    key: 'learning.check',
+    title: 'Checking what was learned',
+    hint: 'A second look at what was learned from each message: anything the message itself isn’t about, or that guesses an order, a meaning or who did what, is left out before it is saved.',
+  },
+  {
     key: 'sharing.group_filter',
     title: 'Group sharing filter',
     hint: 'Decides what private knowledge a sharing rule set to Filter automatically may pass on to a group. That rule’s privacy notes are added after it. It sees only the words that were searched for, at most the 12 longest and in sorted order, never the question as it was asked.',

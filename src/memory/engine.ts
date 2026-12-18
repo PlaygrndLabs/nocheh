@@ -89,6 +89,9 @@ export type MemoryEngine={
    *  or a wall limits the notes as it limits `ask`. Null when the engine cannot learn this way: Nocheh then uses `ask`. */
   learn?(space:string,participant:string,request:{instruction:string;evidence:string;about:string;format:Record<string,unknown>;
     sessions:string[]|null;wall?:string}):Promise<{text:string;notes:number}|null>;
+  /** A second look at what `learn` answered (ADR-0418): the model reads `instruction` (fixed, cached) and `evidence` (the
+   *  message's evidence and the items to check) and answers its verdicts as text. Null when the engine cannot be asked so. */
+  check?(space:string,request:{instruction:string;evidence:string}):Promise<string|null>;
   /** Writes that match by meaning, best first. */
   search(space:string,query:string,options:{limit:number;sessions:string[]|null;wall?:string}):Promise<{id:string;receipt:string}[]>;
 

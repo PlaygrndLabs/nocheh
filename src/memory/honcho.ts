@@ -241,6 +241,11 @@ export class HonchoEngine implements MemoryEngine {
       user:request.evidence+(notes?'\n\n'+notesHeading+'\n'+notes:'')});
     return text===null?null:{text:answerObject(text),notes:notes.length};
   }
+  async check(space:string,request:{instruction:string;evidence:string}) {
+    if(!this.reason)return null;
+    const text=await this.reason({space,system:request.instruction,user:request.evidence});
+    return text===null?null:answerObject(text);
+  }
   async search(space:string,query:string,options:{limit:number;sessions:string[]|null;wall?:string}) {
     if(options.wall!==undefined&&!wallName.test(options.wall))throw new HttpError(400,'invalid_memory_wall');
     const found=await this.call(this.base(space)+'/search',{query,limit:options.limit,

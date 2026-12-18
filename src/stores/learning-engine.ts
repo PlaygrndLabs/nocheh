@@ -2,7 +2,7 @@ import {MemoryWalls} from './memory-walls.js';
 import type pg from 'pg';
 import {canonical,digest} from '../archive.js';
 import {HttpError,string} from '../http.js';
-import {learningInstruction,ownerPrompts} from '../prompts.js';
+import {learningCheckPrompt,learningInstruction,ownerPrompts} from '../prompts.js';
 import type {MemoryEngine} from '../memory/engine.js';
 import {learningResult,learningResultSchema,parseInterpretations,triggeredInterpretations,type LearningRejection} from '../interpretations.js';
 import {enterFamily,leaveFamily,releaseOperation,requestWorkflow,type ExecutionAuthority} from '../workflows/store.js';
@@ -27,6 +27,39 @@ const queued=`EXISTS(SELECT 1 FROM workflow_registry w WHERE w.family='memory_re
  * out or join repeats. Then other evidence keeps only its text, then rules
  * are left out from the end, then the trigger keeps only its text, then other evidence is left out from
  * the end; anything longer cannot be asked. The instruction lists the evidence the query still shows. */
+/** The lists of a learning answer whose items the second look checks, in the order it names them. */
+const checkedLists=['interpretations','entity_claims','entity_suggestions'] as const;
+export type LearningCheck={items:number;dropped:{item:string;why:string;value:unknown}[]}|{error:'check_unavailable'|'check_invalid'};
+
+/**
+ * The second look at a learning answer (ADR-0418): the memory model reads the message's evidence and each item, named by
+ * its list and place, and keeps or drops it. Answers the answer without the dropped items, and what was dropped and why. An
+ * answer with nothing to check, or one that is not JSON, is left as it is for the checks after it; a second look that
+ * cannot be asked or answers no verdict for exactly these items leaves every item in, as learning was before it.
+ */
+export async function checkLearned(engine:Pick<MemoryEngine,'check'>,space:string,instruction:string,evidence:string,text:string):
+  Promise<{text:string;check:LearningCheck}|null> {
+  if(!engine.check)return null;
+  let answer:any;try{answer=JSON.parse(text);}catch{return null;}
+  if(!answer||typeof answer!=='object'||Array.isArray(answer))return null;
+  const items=checkedLists.flatMap(list=>Array.isArray(answer[list])?answer[list].map((value:unknown,index:number)=>({list,index,item:`${list}[${index}]`,value})):[]);
+  if(!items.length)return null;
+  const listing=items.map(entry=>entry.item+': '+JSON.stringify(entry.value)).join('\n');
+  let found:string|null,verdicts:any;
+  try {found=await engine.check(space,{instruction,evidence:'EVIDENCE\n'+evidence+'\n\nITEMS\n'+listing});}
+  catch(error) {
+    console.warn(JSON.stringify({event:'memory_learning_check_failed',code:error instanceof HttpError?error.code:'unknown'}));
+    return {text,check:{error:'check_unavailable'}};
+  }
+  if(found===null)return {text,check:{error:'check_unavailable'}};
+  try {verdicts=JSON.parse(found)?.verdicts;} catch {verdicts=null;}
+  if(!Array.isArray(verdicts)||verdicts.length!==items.length||verdicts.some((verdict,index)=>verdict?.item!==items[index]!.item||typeof verdict?.keep!=='boolean'))
+    return {text,check:{error:'check_invalid'}};
+  const dropped=items.filter((_,index)=>verdicts[index].keep===false);
+  for(const list of checkedLists)if(Array.isArray(answer[list]))answer[list]=answer[list].filter((_:unknown,index:number)=>!dropped.some(entry=>entry.list===list&&entry.index===index));
+  return {text:JSON.stringify(answer),check:{items:items.length,dropped:dropped.map((entry,index)=>({item:entry.item,why:Array.from(String(verdicts[items.indexOf(entry)]?.why??'')).slice(0,200).join(''),value:entry.value}))}};
+}
+
 export function learningQuery(instruction:string|((citable:string[])=>string),context:Pick<PreparedLearningContext,'source'|'space'|'projects'|'organization_context'|'entities'|'observations'|'rules'|'limitations'|'earlier'|'album'|'replied_to'>,
   limits:MemoryEngine['questionLimits']):string {
   const textOnly=(item:PreparedLearningContext['observations'][number])=>({...item,value:{text:(item.value as {text?:unknown})?.text??null}});
@@ -214,7 +247,7 @@ export class ContextualLearningRepository {
         const operation='learning-result:'+id;
         let result=await this.derived.checkpoint(operation);
         if(!result) {
-          const prompt=(await ownerPrompts(this.contexts.access.stores.control))['learning.interpret'];
+          const prompts=await ownerPrompts(this.contexts.access.stores.control),prompt=prompts['learning.interpret'];
           // The chat's saved guesses as they are now, after any learning that finished since this input was prepared.
           const facts=await this.contexts.savedFacts(context,job.binding);if(facts.length)context.entities.facts=facts;
           // And the saved claims as they are now, those resting on these messages first (ADR-0372).
@@ -234,7 +267,13 @@ export class ContextualLearningRepository {
             const query=learningQuery(citable=>fixed+'\n'+canonical({trigger_id:context.source.id,citable_ids:citable}),context,this.engine.questionLimits);
             const about=context.evidence.find(item=>item.reference.id===context.source.id)?.text??'';
             const learned=await this.engine.learn(job.workspace,peer,{instruction:fixed,evidence:query.slice(fixed.length+1),about,format:learningResultSchema,...scope});
-            if(learned){response=learned;configuration={method:'single_call',notes_characters:learned.notes,peer};}
+            if(learned) {
+              // A second look keeps only what the message itself is about (ADR-0418); what it drops is kept with the result.
+              const checked=await checkLearned(this.engine,job.workspace,prompts['learning.check']??learningCheckPrompt,
+                query.slice(fixed.length+1),learned.text);
+              response={text:checked?.text??learned.text};
+              configuration={method:'single_call',notes_characters:learned.notes,peer,...checked?{check:checked.check}:{}};
+            }
           }
           // An engine or memory model that cannot learn so asks the engine's own chat, as before ADR-0380.
           response??=await this.engine.ask(job.workspace,peer,
