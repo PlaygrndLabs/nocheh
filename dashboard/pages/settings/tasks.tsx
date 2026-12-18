@@ -233,6 +233,10 @@ export function TaskSettingsPanel() {
     if (!chat) return 'a group';
     return chat.kind === 'topic' && chat.parent_name ? `${chatName(chat)} · ${chat.parent_name}` : chatName(chat);
   };
+  // The notice is written when the box is ticked, so it waits until the lists and the names of their chats are known:
+  // before that it would say no chat sees a list, or name a chat as "a group".
+  const shareReady =
+    !!lists.data && (lists.data.scopes ?? []).every(scope => (scope.chats ?? []).every(space => chats.settled(space)));
   const [draft, setDraft] = useState<TaskSettings | null>(null);
   const [revision, setRevision] = useState<string | null>(null);
   const [list, setList] = useState('');
@@ -552,6 +556,7 @@ export function TaskSettingsPanel() {
                         type="checkbox"
                         className="size-4 accent-[var(--accent)]"
                         checked={!!property.shared}
+                        disabled={!property.shared && !shareReady}
                         onChange={async event => {
                           const shared = event.target.checked;
                           const name = property.name.trim() ? `“${property.name.trim()}”` : 'this column';

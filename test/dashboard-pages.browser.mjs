@@ -2292,7 +2292,14 @@ test('moving a task into a project’s list names the chats that will see it fir
   await panel.getByRole('button', {name: 'Save'}).click();
   await ask.getByRole('button', {name: 'Move'}).click();
   await page.getByRole('status').filter({hasText: 'Task saved.'}).waitFor();
-  // A column stays private to the owner until it is shared with project chats.
+  // A column stays private to the owner until it is shared with project chats. The lists its notice names come late,
+  // as on a slow connection: the box waits for them, so the notice never says that no chat sees a list.
+  const lists = /\/api\/nocheh\/tasks\?limit=1$/;
+  await page.route(lists, async route => {
+    const real = await route.fetch();
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    await route.fulfill({response: real});
+  });
   await page.goto(origin + '/#settings?view=tasks&tab=columns');
   await page.getByRole('button', {name: 'Add column'}).click();
   const columns = page.getByRole('list', {name: 'Your columns'});
@@ -2312,6 +2319,7 @@ test('moving a task into a project’s list names the chats that will see it fir
       {exact: false},
     )
     .waitFor();
+  await page.unroute(lists);
   await share.getByRole('button', {name: 'Cancel'}).click();
   await share.waitFor({state: 'detached'});
   assert.equal(await shared.isChecked(), false, 'cancelled, it stays private');
