@@ -106,6 +106,13 @@ const elsewhere: {
     keywords: 'honcho clean-up',
   },
   {title: 'Hide unused facts', page: 'memory', params: {}, target: text('Hide unused facts'), keywords: 'clean-up'},
+  {
+    title: 'Learn Facts and People facts',
+    page: 'memory',
+    params: {},
+    target: id('memory-facts-learning'),
+    keywords: 'facts learning off switch people facts',
+  },
 ];
 
 const settingsTabLabel = (view: string) => (pageTabs.settings as Record<string, string>)[view]!;

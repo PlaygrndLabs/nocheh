@@ -14,6 +14,7 @@ import {LearnedMemoryRepository,type LearnedPublication} from './learned.js';
 import {LearningContextRepository,type LearningContextOptions,type PreparedLearningContext} from './learning-context.js';
 import {evidencePeerId,memoryPeerId} from './entities.js';
 import {ownerChat} from '../assistant-policy.js';
+import {factsLearningOn} from './facts-learning.js';
 
 const protocol='honcho-contextual-learning-v1';
 /** A saved reasoning result is never rerun, so a result that fails these checks fails identically on every retry. */
@@ -165,10 +166,11 @@ export class ContextualLearningRepository {
   }
 
   /** A source's learning that an authorization epoch stopped before it finished is asked again under the current one.
-   * Only the newest job of each memory audience counts; a finished one, an unusable saved result or current work is left alone. */
+   * Only the newest job of each memory audience counts; a finished one, an unusable saved result or current work is left alone.
+   * With Facts learning off (ADR-0422) none is asked again. */
   async renew(source:SourceReference):Promise<string[]> {
-    const binding=await this.guards.state();
-    const stale=(await this.contexts.access.stores.control.query(`SELECT DISTINCT ON (j.workspace,j.audience) j.workspace,j.audience,j.state,j.error_code,j.binding=$2::jsonb AS current,
+    const binding=await this.guards.state(),on=await factsLearningOn(this.contexts.access.stores.control);
+    const stale=!on?[]:(await this.contexts.access.stores.control.query(`SELECT DISTINCT ON (j.workspace,j.audience) j.workspace,j.audience,j.state,j.error_code,j.binding=$2::jsonb AS current,
       ${queued} AS queued
       FROM interpretation_jobs j JOIN memory_generations g ON g.id=j.workspace AND g.installation_generation=$3 AND g.state<>'retired'
       WHERE j.source_reference->>'id'=$1 ORDER BY j.workspace,j.audience,j.created_at DESC,j.id DESC`,[source.id,JSON.stringify(binding),binding.generation])).rows

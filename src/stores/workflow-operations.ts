@@ -10,6 +10,7 @@ import type {GuardBinding} from './guards.js';
 import {nativeReconcileLimit} from './native-review.js';
 import {terminalLearningCodes} from './learning-engine.js';
 import {albumSettleMs} from './albums.js';
+import {factsLearningOn} from './facts-learning.js';
 import {advanceReactionEpoch} from './reaction-state.js';
 import {outsideChat,ownerChat,preparedMemberChat,settleChat} from '../assistant-policy.js';
 
@@ -313,6 +314,8 @@ export function storageWorkflowOperations(s:StorageServices,call:RuntimeCall):Pa
         // Imported history is read and summarized by Honcho, without a learning question about each old message. A pin of
         // Nocheh's own card, notice or reminder alone asks none either, and says why, as its notes review step does.
         if(ready.source.origin==='import')return observation('completed','sync');
+        // With Facts learning off (ADR-0422), long-term memory still learns the message above; no learning question is asked.
+        if(!await factsLearningOn(control))return observation('completed','sync',0,Date.now(),'facts_off');
         // A photo album is learned once, by its lead, after every part arrived and was prepared; the other parts ask
         // nothing (ADR-0377).
         const album=await s.learning.albumParts(ready.source.reference,ready.binding);

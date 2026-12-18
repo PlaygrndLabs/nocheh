@@ -6456,3 +6456,28 @@ test('a project’s GitLab is turned on with an address and a secret shown once,
   assert.deepEqual(problems, []);
   await tasks.close();
 });
+
+test('Facts learning turns off and on at once from Memory › Facts (ADR-0422)', async () => {
+  const {page, problems} = await open('memory?view=facts');
+  const toggle = page.getByRole('switch', {name: 'Learn Facts and People facts'});
+  await toggle.waitFor();
+  assert.equal(await toggle.getAttribute('aria-checked'), 'true', 'on by default');
+  const saved = page.waitForRequest(
+    request => request.method() === 'POST' && request.url().endsWith('/memory/facts-learning'),
+  );
+  await toggle.click();
+  const body = (await saved).postDataJSON();
+  assert.deepEqual([body.enabled, body.expected_revision], [false, 0]);
+  await page.getByText('New messages are learned by long-term memory only.', {exact: true}).waitFor();
+  await page.getByText(/^Off since .*: new messages are learned by long-term memory only\./).waitFor();
+  assert.equal(await toggle.getAttribute('aria-checked'), 'false');
+  if (process.env.NOCHEH_SCREENSHOT_DIR)
+    await page
+      .locator('[aria-labelledby="memory-facts-learning-title"]')
+      .screenshot({path: process.env.NOCHEH_SCREENSHOT_DIR + '/facts-learning-off.png'});
+  await toggle.click();
+  await page.getByText('New messages are learned into Facts and People facts again.', {exact: true}).waitFor();
+  assert.equal(await toggle.getAttribute('aria-checked'), 'true');
+  assert.deepEqual(problems, []);
+  await page.close();
+});

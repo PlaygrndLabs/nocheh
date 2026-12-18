@@ -9,6 +9,7 @@ import {memoryPeerId} from './entities.js';
 import type {GuardBinding} from './guards.js';
 import type {NativeMemoryRepository} from './native-memory.js';
 import {bindingMoved,countMemoryStep} from './note-sources.js';
+import {readFactsLearning,saveFactsLearning,type FactsLearning} from './facts-learning.js';
 import type {Original,OwnerOriginals} from './owner-originals.js';
 
 /**
@@ -180,6 +181,15 @@ export class MemoryDashboard {
       WHERE singleton AND revision=$2 RETURNING *`,[days,revision])).rows[0];
     if(!row)throw new HttpError(409,'clean_up_revision_conflict');
     return cleanUpView(row);
+  }
+  /** Whether new messages are learned into Facts and People facts (ADR-0422). */
+  async factsLearning(principal:Reader):Promise<FactsLearning> {
+    admin(principal);
+    return readFactsLearning(this.stores.control);
+  }
+  async saveFactsLearning(principal:Reader,body:unknown):Promise<FactsLearning> {
+    admin(principal);
+    return saveFactsLearning(this.stores.control,body);
   }
   /**
    * One sweep of the unused-facts rule, at most once a day across every process: facts (with their wall copies) that no

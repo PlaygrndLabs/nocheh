@@ -265,6 +265,10 @@ test('silent Honcho learning uses authorized relationship evidence and recovers 
     await stores.control.query("UPDATE interpretation_jobs SET state='running',attempts=1 WHERE id=$1",[resized]);await bump();
     assert.deepEqual(await learning.renew(nod),[],'a running job whose workflow is open is left to run');
     await stores.control.query("UPDATE workflow_registry SET state='skipped' WHERE family='memory_review' AND job_id=$1",['interpret:'+resized]);
+    // With Facts learning off (ADR-0422), nothing is asked again.
+    await stores.control.query('UPDATE memory_facts_learning SET enabled=false');
+    try{assert.deepEqual(await learning.renew(nod),[],'Facts learning is off');}
+    finally{await stores.control.query('UPDATE memory_facts_learning SET enabled=true');}
     const [orphaned]=await learning.renew(nod);assert.ok(orphaned&&orphaned!==resized,'a job left running by a restart is asked again');
     assert.deepEqual(await learning.renew(thumbs),[],'finished learning is not asked again');
     assert.deepEqual(await learning.renew(wave),[],'an unusable saved result stays closed');

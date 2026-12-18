@@ -204,3 +204,33 @@ test('a pin of Nocheh\'s card alone asks for no learning, and its long-term memo
   assert.deepEqual((await operations.honcho!('source:'+pin,authority)).state,'completed','a part that failed to prepare holds nothing up');
   assert.deepEqual(requests,[pin,pin,pin],'only the lead asked, once');
 });
+
+test('with Facts learning off, long-term memory still learns a message and no learning question is asked (ADR-0422)',async()=>{
+  let enabled:boolean|null=false;const written:string[]=[],requests:string[]=[];
+  const client={release:()=>{},query:async(sql:string)=>{
+    if(sql.includes('pg_try_advisory_lock_shared'))return {rows:[{locked:true}]};
+    if(sql.includes('FROM workflow_owners'))return {rows:[{owner:'inngest',admission:true,epoch:1}]};
+    if(sql.includes('FROM memory_engine_connection'))return {rows:[{attached:true}]};
+    if(sql.includes('FROM memory_facts_learning'))return {rows:enabled===null?[]:[{enabled}]};
+    return {rows:[]};
+  }};
+  const source=digest('synthetic-facts-off'),binding={generation:'1',epoch:1,mode:'on'};
+  const services:any={stores:{control:{connect:async()=>client,query:client.query}},guards:{state:async()=>binding,assertCurrent:async()=>{}},
+    archive:{captured:async(id:string)=>({reference:{id},origin:'live'})},
+    access:{space:async()=>'5001',canLearn:async()=>true,notLearned:async()=>null,policy:()=>({owner_id:'5001'})},
+    preparation:{status:async()=>({state:'completed'})},
+    learning:{request:async(found:{id:string})=>{requests.push(found.id);return digest('synthetic-learning-job');},albumParts:async()=>({parts:[],settling:false})},
+    memory:{editSettling:async()=>0,queueSource:async(found:{id:string})=>{written.push(found.id);return [{audience:'owner',workspace:'w',receipts:['r']}];},settled:async()=>true}};
+  const operations=storageWorkflowOperations(services,async()=>{throw Error('no runtime calls');});
+  const authority={owner:'inngest' as const,epoch:1};
+  const off=await operations.honcho!('source:'+source,authority);
+  assert.deepEqual([off.state,off.waiting_reason],['completed','facts_off']);safeMetadata(off);
+  assert.deepEqual([written,requests],[[source],[]],'written to long-term memory, nothing asked');
+  // On again, or never set: the message is learned as before.
+  for(const value of [true,null]) {
+    enabled=value;
+    const on=await operations.honcho!('source:'+source,authority);
+    assert.deepEqual([on.state,on.waiting_reason],['completed',null]);
+  }
+  assert.deepEqual(requests,[source,source]);
+});

@@ -19,6 +19,7 @@ import {REVIEW_BODY_SLICE,REVIEW_FRAGMENT_LIMIT,reviewBody,reviewFragment,ruleBu
 import {NoteSourceRepository} from './note-sources.js';
 import {repliesElsewhere} from '../observed-source.js';
 import type {NotLearnedReason} from '../send-classes.js';
+import {factsLearningOn} from './facts-learning.js';
 
 export const nativeReviewSchema=`
 CREATE TABLE IF NOT EXISTS native_review_jobs (
@@ -222,15 +223,17 @@ export class NativeReviewRepository {
    * that one review, so a note it writes can still read as the owner's. In a batch of the owner's own typing and
    * Nocheh's own learned messages, the rules resting on another person's message, a forward or a file are left out of it
    * the same way, so its notes stay Nocheh's; a rule learned from the owner's own typing stays there, since such a
-   * review's notes are never the owner's. Turns and every other review still read them.
+   * review's notes are never the owner's. Turns and every other review still read them. With Facts learning off
+   * (ADR-0422), every review reads only the rules the owner wrote; that cut is not counted as left out for the owner's label.
    */
   private async batch(source:SourceReference,context:PreparedLearningContext,collect:Required<LearningContextOptions>['collect']) {
-    const versions=collect.versions,inputs=(version:InterpretationVersion)=>collect.inputs.get(version.id)??[];
+    const ownRule=(version:InterpretationVersion)=>version.author==='owner';
+    const learning=await factsLearningOn(this.control);
+    const versions=learning?collect.versions:collect.versions.filter(ownRule),inputs=(version:InterpretationVersion)=>collect.inputs.get(version.id)??[];
     const learnedFrom=(version:InterpretationVersion)=>inputs(version).filter(id=>id.startsWith('events:')).map(id=>id.slice('events:'.length));
     const told=(version:InterpretationVersion)=>inputs(version).every(id=>id.startsWith('events:')||id.startsWith('derived_artifacts:'));
     const classes=await this.sources.classesFor([...context.observations.map(item=>item.source.id),...versions.flatMap(learnedFrom)]);
     const typed=(id:string)=>{const found=classes.get(id);return !!found&&ownerTyped(found.facts);};
-    const ownRule=(version:InterpretationVersion)=>version.author==='owner';
     // Whose words a rule rests on, besides the owner's and Nocheh's learned messages, which name nobody: a message or an
     // input that can't be told is another person's.
     const others=(version:InterpretationVersion)=>{
@@ -250,7 +253,7 @@ export class NativeReviewRepository {
       rules:!read.length?'none':read.every(ownRule)?'owner':'others',rule_buckets:ruleBuckets.filter((bucket:RuleBucket)=>buckets.has(bucket)),
       left_out:{sender_not_allowed:collect.dropped.length,rule_sender_not_allowed:collect.refused.length,rules_left_out_for_owner_label:left,
         quote_not_traced:collect.untraced?.length??0}};
-    return {provenance,rules:left?applicableInterpretations(read):context.rules,
+    return {provenance,rules:left||!learning?applicableInterpretations(read):context.rules,
       limitations:left?[...context.limitations,'rules_left_out_for_owner_label']:context.limitations};
   }
   /** Why a source's notes review should not run, or null: Nocheh's own card or notice (ADR-0256), a bare command or the

@@ -185,6 +185,7 @@ const reasons: Record<string, string> = {
   nocheh_membership: 'Telegram’s note that Nocheh joined or left a group: kept, not learned',
   sender_not_allowed: 'From someone not allowed there: kept out of your notes, still in group memory',
   target_not_allowed: 'A reaction to someone not allowed there: kept out of your notes, still in group memory',
+  facts_off: 'Facts learning is off: long-term memory learned it, Facts and People facts did not',
 };
 export const reason = (value: string | null | undefined): string => (value ? (reasons[value] ?? readable(value)) : '');
 
@@ -462,7 +463,8 @@ export const whatsappStates: Record<string, {label: string; tone: Tone}> = {
 
 const whatsappReasons: Record<string, string> = {
   whatsapp_logged_out: 'WhatsApp ended the link. Link the spare phone again in Settings › WhatsApp.',
-  whatsapp_restricted: 'WhatsApp restricted the spare number, or banned it. Check WhatsApp on that phone, then link it again.',
+  whatsapp_restricted:
+    'WhatsApp restricted the spare number, or banned it. Check WhatsApp on that phone, then link it again.',
   whatsapp_version_refused: 'WhatsApp refused this version of Nocheh. Update Nocheh: it tries again once it restarts.',
   whatsapp_connection_replaced: 'Another copy of Nocheh connected with the same link. Stop it, then restart WhatsApp.',
   whatsapp_reconnect_paused: 'WhatsApp couldn’t reconnect many times in a row, so Nocheh waits before trying again.',

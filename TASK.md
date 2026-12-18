@@ -190,6 +190,11 @@ Checks and follow-ups:
 - Learning checks what it took before saving ([ADR-0418](docs/adr/0418-learning-checks-what-it-took-before-saving.md)):
   after the update, check on the company install that learning results show `check` with items and drops, read the dropped
   items and their reasons for wrongly dropped useful ones, and compare the cost per message with before.
+- Facts learning can be turned off ([ADR-0422](docs/adr/0422-facts-learning-can-be-turned-off.md)): on by default. Before
+  any trial, run the fake-Telegram reply batches on the owner's machine with it on and off (keep it off only if replies
+  pass as often and misremember nothing new). Then a four-day trial with it off on the company install, after a backup,
+  compared with the four days before: reply quality, notes reviews, and learning cost. The owner decides after the trial;
+  nothing of the layer is removed before that.
 - A reworded Fact starts no memory sweep ([ADR-0361](docs/adr/0361-a-reworded-fact-starts-no-memory-sweep.md)): on the
   development install, after the update, "Replace long-term memory" reaches Ready, the epoch moves only on rewordings and
   owner changes, and open background work drains; no `invalid_learning_batch` job keeps retrying.

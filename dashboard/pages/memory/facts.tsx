@@ -4,6 +4,7 @@
  */
 import {useEffect, useState} from 'react';
 import {HideUnusedCard} from './retire-old-facts';
+import {FactsLearningCard} from './facts-learning';
 import {Lightbulb, Search} from 'lucide-react';
 import {useParam} from '../../lib/navigation';
 import {setParams} from '../../lib/routes';
@@ -205,8 +206,9 @@ export function Facts() {
         />
       </Card>
 
-      {/* Nocheh's rule for long-term memory's facts (ADR-0299). */}
-      <div className="mt-5">
+      {/* Whether new messages are learned here at all (ADR-0422), then Nocheh's rule for long-term memory's facts (ADR-0299). */}
+      <div className="mt-5 space-y-5">
+        <FactsLearningCard />
         <HideUnusedCard />
       </div>
 

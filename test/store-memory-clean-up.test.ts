@@ -5,6 +5,7 @@ import {digest} from '../src/archive.js';
 import type {Reader} from '../src/access.js';
 import {connectStores,initializeStoreDatabases} from '../src/stores/connections.js';
 import {MemoryDashboard} from '../src/stores/memory-dashboard.js';
+import {factsLearningOn} from '../src/stores/facts-learning.js';
 
 test('the unused-facts rule: off by default, saved with its revision, and a daily sweep that waits for its days of tracking (ADR-0299)',
  {skip:process.env.NOCHEH_STORES_FIXTURE!=='1',timeout:120000},async()=>{
@@ -57,6 +58,36 @@ test('the unused-facts rule: off by default, saved with its revision, and a dail
     assert.equal(off.hide_unused_days,null);
   } finally {
     await stores.control.query('UPDATE memory_clean_up SET hide_unused_days=NULL,swept_at=NULL,last_hidden=NULL');
+    await stores.close();
+  }
+});
+
+test('Facts learning: on by default, the owner only, saved with its revision (ADR-0422)',
+ {skip:process.env.NOCHEH_STORES_FIXTURE!=='1',timeout:120000},async()=>{
+  const config:pg.PoolConfig={host:process.env.PGHOST!,user:'nocheh',database:'nocheh',password:process.env.PGPASSWORD!};
+  const passwords={archive:digest('archive-fixture'),derived:digest('derived-fixture'),control:digest('control-fixture')};await initializeStoreDatabases(config,passwords);
+  const stores=connectStores(config,passwords);
+  const dashboard=new MemoryDashboard(stores,{} as any,null as any,()=>({}) as any);
+  const admin:Reader={admin:true,scope:null};
+  try {
+    await stores.control.query('UPDATE memory_facts_learning SET enabled=true,changed_at=NULL');
+    const start=await dashboard.factsLearning(admin);
+    assert.deepEqual([start.enabled,start.changed_at],[true,null],'on by default');
+    assert.equal(await factsLearningOn(stores.control),true);
+    await assert.rejects(dashboard.factsLearning({admin:false,scope:null} as Reader),/owner_required/,'the owner only');
+    await assert.rejects(dashboard.saveFactsLearning({admin:false,scope:null} as Reader,{enabled:false,expected_revision:start.revision}),/owner_required/);
+    for(const bad of [{enabled:'false',expected_revision:start.revision},{enabled:false},{enabled:false,expected_revision:start.revision,more:1},null])
+      await assert.rejects(dashboard.saveFactsLearning(admin,bad),/invalid_facts_learning_request/,JSON.stringify(bad));
+    const off=await dashboard.saveFactsLearning(admin,{enabled:false,expected_revision:start.revision,operation_id:'op'});
+    assert.deepEqual([off.enabled,off.revision],[false,start.revision+1]);assert.ok(off.changed_at,'when it was turned off');
+    assert.equal(await factsLearningOn(stores.control),false);
+    await assert.rejects(dashboard.saveFactsLearning(admin,{enabled:true,expected_revision:start.revision}),/facts_learning_revision_conflict/);
+    const same=await dashboard.saveFactsLearning(admin,{enabled:false,expected_revision:off.revision});
+    assert.equal(same.changed_at,off.changed_at,'saving the same choice keeps when it changed');
+    const on=await dashboard.saveFactsLearning(admin,{enabled:true,expected_revision:same.revision});
+    assert.equal(on.enabled,true);assert.equal(await factsLearningOn(stores.control),true);
+  } finally {
+    await stores.control.query('UPDATE memory_facts_learning SET enabled=true');
     await stores.close();
   }
 });

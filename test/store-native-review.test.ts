@@ -827,6 +827,16 @@ test('people not allowed there stay out of the owner\'s notes, with the rules, q
     assert.ok(bobInput.text.includes('BOBRULE')&&bobInput.text.includes('ALICERULE'));assert.ok(!bobInput.text.includes('rules_left_out_for_owner_label'));
     assert.deepEqual(await recorded(bobs),[{version:1,source:bobs.id,events:[{id:bobs.id,class:'person_message'}],owner_account_only:false,rules:'others',
       rule_buckets:['person'],left_out:left(0,1)}]);
+    // With Facts learning off (ADR-0422), every review reads only the rules the owner wrote, and that is not counted as
+    // left out for the owner's label.
+    await stores.control.query('UPDATE memory_facts_learning SET enabled=false');
+    try {
+      const quiet=await say(80,456,'Bob: who brings snacks?'),quietInput=await input(((await services.reviews.queue(quiet)).ids)[0]!);
+      assert.ok(quietInput.text.includes('OWNERRULE'));assert.ok(!quietInput.text.includes('BOBRULE')&&!quietInput.text.includes('ALICERULE'));
+      assert.ok(!quietInput.text.includes('rules_left_out_for_owner_label'));
+      assert.deepEqual(await recorded(quiet),[{version:1,source:quiet.id,events:[{id:quiet.id,class:'person_message'}],owner_account_only:false,rules:'owner',
+        rule_buckets:[],left_out:left(0,1)}]);
+    } finally {await stores.control.query('UPDATE memory_facts_learning SET enabled=true');}
     const ownRead=JSON.stringify((await services.contexts.prepare(own,await services.guards.state())).rules);
     assert.ok(ownRead.includes('BOBRULE')&&ownRead.includes('ALICERULE'));
     // A rule is judged by the messages code recorded it was learned from, never by what the model cited: one learned from
