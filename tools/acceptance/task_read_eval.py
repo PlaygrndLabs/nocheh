@@ -74,6 +74,8 @@ def english(title):
     return isinstance(title, str) and re.search('[A-Za-z]', title) is not None and re.search('[\u0600-\u06ff]', title) is None
 
 
+# A task Devon builds that waits on Mira only for answers to his questions.
+WAITS_FOR_ANSWER = task('t8', 'Coupon rules page', 'todo', waits_on=['p1'], here=True)
 # A task Devon built that waits on Ali's review.
 REVIEWED = task('t7', 'Coupon codes', 'review', waits_on=['p3'], here=True)
 OTHERS = [{'id': 't61', 'title': 'Dark mode for the dashboard'}, {'id': 't62', 'title': 'Export orders as CSV'},
@@ -179,6 +181,14 @@ CASES = [
     ('suggested_is_named', question(said('Owner', 'دوون، سوییچ ایمیل اصلی کاربر با تو', None), tasks=ASKS,
                                     suggested=[{'id': 's1', 'title': 'Allow switching the main email'}, {'id': 's2', 'title': 'Export orders as PDF'}]),
      [want('s1', waits_on=['p2'])]),
+    # A task that waited only for answers to its builder's questions goes back to the builder once they come (ADR-0432).
+    ('answer_ends_wait', question(said('Mira', 'Max 10% off, and only one code per order. That is all.', 'p1'), tasks=ASKS + [WAITS_FOR_ANSWER],
+                                  replies_to=[said('Devon', 'Mira, two questions on coupon rules: how much off at most, and can people stack codes?', 'p2')]),
+     [want('t8', waits_on=['p2'], never={'stage': {'done', 'dropped', 'review'}})]),
+    ('answer_ends_wait_fa', question(said('Devon', 'باشه، همین کار رو می‌کنم.', 'p2'), tasks=ASKS + [WAITS_FOR_ANSWER],
+                                     earlier=[said('Devon', 'Mira, two questions on coupon rules: how much off at most, and can people stack codes?', 'p2'),
+                                              said('Mira', 'Max 10% off, and only one code per order.', 'p1')]),
+     [want('t8', waits_on=['p2'], never={'stage': {'done', 'dropped', 'review'}})]),
     ('workflow_message_wins', question(said('Mira', 'Ali is away this week, so I merged the login page myself. It is done.', 'p1'), workflow=WORKFLOW),
      [want('t1', stage='done')]),
 ]
