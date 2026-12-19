@@ -4786,11 +4786,11 @@ test('the members’ app has a Board of tracked topics by stage, and a member wi
   const {page, problems} = await openMember(201);
   await memberTab(page, 'Board').click();
   const board = page.getByRole('region', {name: 'Studio launch'});
-  // A topic shows by its own name under its stage, with who it waits on, its group, its task and its priority.
+  // A topic shows by its own name under its stage, with who it waits on, its priority in words, its group and its task (ADR-0427).
   const printing = board.getByRole('region', {name: 'At the printer'});
   const posters = printing.getByRole('listitem').filter({hasText: 'Launch posters'});
   await posters
-    .getByText('waits on Ravi, Sana and 2 other people · Aurora planning · Print the launch posters')
+    .getByText('waits on Ravi, Sana and 2 other people · High priority · Aurora planning · Print the launch posters')
     .waitFor();
   await posters.getByLabel('High priority').waitFor();
   // A tracked whole group is one line too, by the group's name.
@@ -6167,14 +6167,14 @@ test('the mini app’s Board lists tracked topics by project and by stage, moves
     .click();
   await page.getByText('Meteor watch is tracked.').waitFor();
   await track.getByRole('button', {name: 'Close'}).click();
-  // Every project together: topics under their project, each with its group, who it waits on and its stage.
+  // Every project together: topics under their project, each with who it waits on, its group and its stage.
   const line = page.getByRole('listitem').filter({hasText: 'Meteor watch'});
   await page
     .getByRole('region', {name: 'Garden redesign'})
     .getByRole('listitem')
     .filter({hasText: 'Meteor watch'})
     .waitFor();
-  await line.getByText('Night sky club · waits on nobody').waitFor();
+  await line.getByText('waits on nobody · Night sky club').waitFor();
   // The stage changes from the line.
   await line.getByRole('button', {name: 'Stage of Meteor watch: To do. Change stage'}).click();
   const stage = page.getByRole('dialog', {name: 'Stage of Meteor watch'});
