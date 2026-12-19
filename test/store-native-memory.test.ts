@@ -9,7 +9,7 @@ import type {Reader} from '../src/access.js';
 import {connectStores,initializeStoreDatabases,type StorePasswords} from '../src/stores/connections.js';
 import {fixtureServices} from './fixture-agent.js';
 import {storageGuardService} from '../src/stores/guard-service.js';
-import {NativeMemoryRepository,assistantPeer,editSettleMs,materialPeer,materialSessionKey,searchTagged} from '../src/stores/native-memory.js';
+import {NativeMemoryRepository,assistantPeer,editSettleMs,materialPeer,materialSessionKey,recallFinishMs,searchTagged} from '../src/stores/native-memory.js';
 import type {SourceReference} from '../src/stores/archive.js';
 import {captureEvidence} from '../src/stores/generated-capture.js';
 import {honchoPointer,honchoSource} from '../src/source-labels.js';
@@ -260,6 +260,70 @@ test('a failed ask of the owner\'s forwards and files keeps the other answers, s
   const cut=await memory.recall(owner,'Where is the trip?') as any;
   assert.ok(recorded.startsWith('[related through speaker → person_a]\n🎉'));assert.ok(recorded.length<=20000);assert.doesNotMatch(recorded,/[\ud800-\udbff]$/);
   assert.ok(cut.sources.at(-1).limitations.includes('recall_answer_cut'));
+});
+
+test('a recall with a deadline answers with the asks in time and names the late ones; with none in time it says so',async t=>{
+  t.after(installChatsForTest(recallChats()));
+  const workspace=digest('late-asks-workspace'),root={store:'archive',kind:'event',id:digest('late-asks-root'),revision:'1',input_hash:digest('late-asks-root-hash')};
+  const sleep=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms));
+  // How long each participant's ask takes, and whether it then fails.
+  let delays:Record<string,number>={},failing=new Set<string>();let peers=['person_a','person_b'],asks=0;
+  const counted:unknown[][]=[],outputs:any[]=[];let recorded='';
+  const control={query:async(sql:string,values:unknown[])=>{
+    if(sql.includes('r.peer_id=$2'))return {rowCount:1,rows:[{}]};
+    if(sql.includes('memory_problem_days')){counted.push([...values]);return {rowCount:1,rows:[]};}
+    throw Error('unexpected_control_query');
+  }};
+  const contexts={access:{stores:{control},policy:()=>({owner_id:'123'}),recall:(principal:Reader)=>({space:principal.space,group:'-100'})},
+    guards:{prepareContext:async()=>null,read:async()=>({value:{text:recorded}})}};
+  const derived={record:async(input:any)=>{if(input.kind==='memory_result'&&input.operation_id.startsWith('native-recall-output')){recorded=input.content.toString();outputs.push(input);}
+    return {store:'derived',kind:'artifact',id:digest(input.operation_id),input_hash:digest(input.content)};}};
+  const binding={generation:'fixture',epoch:1,mode:'on'};
+  const prepared={audience:{assert:async()=>binding},prepare:async(_actor:unknown,query:string)=>query,root:async()=>root,allow:async()=>{}};
+  const provenance={sessions:async()=>[],read:async()=>({conclusions:[],evidence:[],limitations:[],exact_citations:false})};
+  const memory=new NativeMemoryRepository(contexts as any,derived as any,prepared as any,provenance as any,honchoEngine(async(path:string)=>{
+    const peer=/\/peers\/([^/]+)\/chat$/.exec(path)![1]!;asks++;
+    await sleep(delays[peer]??0);
+    if(failing.has(peer))throw new HttpError(503,'honcho_down');
+    return {content:'Answer from '+peer};
+  }),async()=>[]);
+  Object.assign(memory as any,{workspace:async()=>({id:workspace}),relevantOwnerCorrections:async()=>[],correcting:async()=>false,
+    current:async()=>({row:{id:workspace,state:'ready',last_ready_at:new Date()},binding,principal:{}}),
+    connectedPeers:async()=>({items:peers.map(peer=>({peer,path:'speaker → '+peer})),partial:false})});
+  const owner={admin:false,scope:null,space:'123',turnEvent:root.id} as Reader;
+  const late='(memory did not answer about this in time; search the archive for it if it matters)';
+  // Person B and the forwards answer after the deadline, and B then fails: A's answer is used, B and the forwards are each
+  // named under their header as not answered in time, and the recall does not wait for them.
+  delays={person_b:1500,[materialPeer]:1500};failing=new Set(['person_b']);
+  let started=Date.now();
+  const partial=await memory.recall(owner,'Where is the trip?',{waitMs:recallFinishMs+300}) as any;
+  assert.ok(Date.now()-started<1200,'the recall answers by its deadline');
+  const blocks=recorded.split('\n\n');
+  assert.equal(blocks[0],'[related through speaker → person_a]\nAnswer from person_a');
+  assert.equal(blocks[1],'[related through speaker → person_b]\n'+late);
+  assert.ok(blocks[2]!.startsWith('[related through the owner\'s forwards and files')&&blocks[2]!.endsWith('\n'+late),String(blocks[2]));
+  assert.equal(blocks.length,3);
+  const limitations=partial.sources.at(-1).limitations;
+  assert.ok(limitations.includes('recall_not_in_time'));assert.ok(!limitations.includes('forwards_unavailable'),'a late forwards ask did not fail');
+  assert.deepEqual(counted,[],'nor is a late forwards ask counted');
+  assert.equal(outputs.at(-1).configuration.not_in_time,2);assert.equal(outputs.at(-1).configuration.forwards_and_files,undefined);
+  // The late asks finish, and B fails, with nowhere to go.
+  await sleep(1600);
+  // None in time: limited memory that says memory did not answer in time.
+  delays={person_a:1500,person_b:1500,[materialPeer]:1500};failing=new Set();started=Date.now();
+  const none=await memory.recall(owner,'Where is the trip?',{waitMs:recallFinishMs+300}) as any;
+  assert.ok(Date.now()-started<1200);
+  assert.equal(none.limited_memory,true);assert.deepEqual(none.sources,[]);assert.deepEqual(none.limitations,['recall_not_in_time']);
+  assert.match(none.note,/did not answer in time/);
+  await sleep(1600);
+  // No time left before the asks: nothing is asked.
+  asks=0;const skipped=await memory.recall(owner,'Where is the trip?',{waitMs:recallFinishMs-1}) as any;
+  assert.equal(asks,0);assert.deepEqual(skipped.limitations,['recall_not_in_time']);
+  // Without a deadline the recall waits for every ask, as before.
+  delays={person_b:300};const whole=await memory.recall(owner,'Where is the trip?') as any;
+  assert.ok(!whole.sources.at(-1).limitations.includes('recall_not_in_time'));
+  assert.equal(recorded.split('\n\n').length,3);assert.ok(!recorded.includes(late));
+  assert.equal(counted.length,1,'a forwards ask that answered in time is counted, as before');
 });
 
 test('recall asks Honcho for evidence and points the agent at the archived messages behind the conclusions it read',async t=>{

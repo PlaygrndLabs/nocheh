@@ -49,8 +49,23 @@ const headers={summary:'[conversation summary]',speaker:'[what is known about th
   materialSummary:'[summary of messages the owner forwarded from other people]',
   material:'[from forwards (other people\'s words) and files the owner sent (their contents, not the owner\'s typed words)]',
   materialRecall:'[related through the owner\'s forwards and files: information other people or files wrote, not the owner\'s words]',
-  ownerNote:'[the owner\'s private note about {name}: only the owner reads it; never repeat it in a group or to anyone else]'};
+  ownerNote:'[the owner\'s private note about {name}: only the owner reads it; never repeat it in a group or to anyone else]',
+  notInTime:'(memory did not answer about this in time; search the archive for it if it matters)'};
 const limited:{sources:never[];limited_memory:boolean;note:string;syncing?:boolean}={sources:[],limited_memory:true,note:'Long-term memory is limited. Current context, native notes and archive search remain available.'};
+/** Said when no asked memory answered by the recall's deadline (ADR-0429). */
+const notInTime={...limited,note:'Long-term memory did not answer in time. Current context, native notes and archive search remain available.'};
+/** What a recall with a deadline keeps of it for the steps after its asks: the answers' evidence, their secret check and
+ *  the facts they read (ADR-0429). */
+export const recallFinishMs=20000;
+/** Stands for an ask that had not answered by the recall's deadline. */
+const late:unique symbol=Symbol('late');
+/** An ask's answer, or `late` if it has none by `by` (ms since the epoch). A late ask is left to finish unseen: its
+ *  answer or failure is handled by the race and goes nowhere. */
+function inTime<T>(answer:Promise<T>,by:number):Promise<T|typeof late> {
+  let timer:NodeJS.Timeout|undefined;
+  const expired=new Promise<typeof late>(resolve=>{timer=setTimeout(resolve,Math.max(0,by-Date.now()),late);});
+  return Promise.race([answer,expired]).finally(()=>clearTimeout(timer));
+}
 /** Said while an owner change pauses long-term memory. It names no change: one turn's pause says nothing about any fact,
  *  and an agent told of a correction doubted earlier answers that had nothing to do with it (ADR-0339). */
 const correcting={...limited,syncing:true,note:'Long-term memory is paused for a few minutes of routine upkeep; it does not mean any fact changed. Current context, native notes and archive search remain available.'};
@@ -1539,8 +1554,11 @@ export class NativeMemoryRepository {
       return {references:read.evidence,limitations:['evidence_lists_conclusions_read_not_relied_on',...read.limitations,...limitations]};
     } catch {return {references:[],limitations:['evidence_unavailable',...limitations]};}
   }
-  async recall(principal:Reader,query:string) {
+  /** With `waitMs`, the recall answers within that time (ADR-0429): asks that have not answered when
+   *  `recallFinishMs` of it is left are left out, each named under its header as not answered in time. */
+  async recall(principal:Reader,query:string,options:{waitMs?:number}={}) {
     string(query,2000);
+    const answerBy=options.waitMs===undefined?undefined:Date.now()+options.waitMs-recallFinishMs;
     const binding=await this.prepared.audience.assert(principal),workspace=await this.workspace(binding);
     // Plain search only for a bound reader: the engine's answers cite no exact messages (ADR-0249, step 4). The same for a
     // machine job's run, which reads only what its card showed (machine jobs' reads).
@@ -1573,18 +1591,28 @@ export class NativeMemoryRepository {
       if(asked.length)await this.current(id);
       // The forwards-and-files ask fails on its own: the people and projects asked keep their answers, the result says
       // what is missing, and the stores count it for the owner's notice. Any other failed ask fails the recall, as before.
-      const responses=await Promise.all(asked.map(item=>{
+      // With a deadline, each ask has until recallFinishMs before it (ADR-0429): one that has not answered by then is left
+      // out and named as not answered in time, and the asks that did answer are used, rather than the caller getting
+      // nothing when the slowest is late. No time left at all asks nothing.
+      const asking=Date.now();
+      const responses=answerBy!==undefined&&answerBy<=asking?asked.map(():typeof late=>late):await Promise.all(asked.map(item=>{
         const ask=this.engine.ask(id,item.peer,String(question),{sessions,...wall?{wall}:{},evidence:true});
         // Why, by code and status only, so a failed ask can be traced (the count alone says nothing of the cause).
         const failed=(error:unknown)=>{console.warn(JSON.stringify({event:'memory_forwards_ask_failed',engine:this.engine.id,
           code:error instanceof HttpError?error.code:error instanceof Error&&/^[a-z_]{3,80}$/.test(error.message)?error.message:'memory_forwards_ask_error',
           status:error instanceof HttpError?error.status:null,question_length:String(question).length}));return null;};
-        return item.peer===materialPeer?ask.then(response=>typeof response.text==='string'?response:failed(new HttpError(502,'memory_forwards_no_text')),failed):ask;
+        const answer=item.peer===materialPeer?ask.then(response=>typeof response.text==='string'?response:failed(new HttpError(502,'memory_forwards_no_text')),failed):ask;
+        return answerBy===undefined?answer:inTime(answer,answerBy);
       }));
-      const read=asked.flatMap((item,index)=>responses[index]?[{item,response:responses[index]!}]:[]);
-      const forwards=asked.some(item=>item.peer===materialPeer)?read.some(({item})=>item.peer===materialPeer):null;
+      const slow=asked.filter((_,index)=>responses[index]===late);
+      // How long the asks took and how many were late, by count only, so a slow recall can be traced.
+      if(answerBy!==undefined)console.info(JSON.stringify({event:'memory_recall_asks',engine:this.engine.id,asked:asked.length,
+        not_in_time:slow.length,waited_ms:Date.now()-asking,allowed_ms:Math.max(0,answerBy-asking)}));
+      const read=asked.flatMap((item,index)=>{const response=responses[index];return response&&response!==late?[{item,response}]:[];});
+      // A forwards ask that was late did not fail: only one that answered, or failed, in time counts.
+      const forwards=asked.some((item,index)=>item.peer===materialPeer&&responses[index]!==late)?read.some(({item})=>item.peer===materialPeer):null;
       if(forwards!==null)await countMemoryStep(this.control,'memory_read',forwards);
-      const missing=forwards===false?['forwards_unavailable']:[];
+      const missing=[...forwards===false?['forwards_unavailable']:[],...slow.length?['recall_not_in_time']:[]];
       // Whole answers, each under its header, up to 20,000 characters: the last ones that do not fit are left out, and a
       // first one alone too long is cut, so no answer is ever without its header.
       for(const {item,response} of read) {
@@ -1596,14 +1624,16 @@ export class NativeMemoryRepository {
       // The owner's private notes about the people asked about, only in the owner's own recall (ADR-0274): never in a
       // group's, a member's or the memory engine's.
       const notes=audience==='owner'?await this.ownerNotes(principal,connected.people??[]):[];
+      // Each late ask under its own header, so the agent knows what memory did not answer about (ADR-0429).
+      const unanswered=slow.map(item=>`${item.head}\n${headers.notInTime}`);
       if(!answers.length&&!notes.length)return corrections.length?{sources:corrections,limited_memory:false,syncing,...missing.length?{limitations:missing}:{}}:
-        missing.length?{...limited,limitations:missing}:{...limited,note:'No authorized person or project memory matched this request.'};
+        slow.length?{...notInTime,limitations:missing}:missing.length?{...limited,limitations:missing}:{...limited,note:'No authorized person or project memory matched this request.'};
       const included=read.slice(0,answers.length);
       const evidence=await this.evidence(id,audience,included.map(({response})=>response),current.binding,principal,group);
       const limitations=['reasoning_response_has_no_exact_conclusion_citations',...evidence.limitations,...missing,...cut?['recall_answer_cut']:[]];
-      const output=await this.derived.record({operation_id:'native-recall-output:'+requestId,source:root,parents:[input],kind:'memory_result',content:Buffer.from([...answers,...notes].join('\n\n')),
+      const output=await this.derived.record({operation_id:'native-recall-output:'+requestId,source:root,parents:[input],kind:'memory_result',content:Buffer.from([...answers,...unanswered,...notes].join('\n\n')),
         producer:this.engine.id,producer_version:this.protocol,configuration:{workspace:id,audience,reasoning_level:'low',peers:connected.items.slice(0,4),
-          ...(included.some(({item})=>item.peer===materialPeer)?{forwards_and_files:true}:{})},
+          ...(included.some(({item})=>item.peer===materialPeer)?{forwards_and_files:true}:{}),...(slow.length?{not_in_time:slow.length}:{})},
         provenance:{partial:connected.partial,evidence:evidence.references,limitations}});
       await this.current(id);await this.guards.prepareContext(output,this.protocol,actor,this.prepared,this.detect);
       const value=(await this.guards.read('derived_artifacts:'+output.id,current.binding)).value as {text:string};

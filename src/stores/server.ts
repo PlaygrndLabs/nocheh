@@ -542,8 +542,11 @@ export function storageServer(s:StorageServices,config:Settings,call:RuntimeCall
     if(req.method==='POST'&&['/v1/memory/longterm/context','/v1/memory/longterm/recall'].includes(path)) {
       if(principal.admin)throw new HttpError(403,'scoped_memory_context_required');await s.turns.binding(principal);
       const body=object(await readJson(req));
+      // How long the recall's caller waits, if it says (ADR-0429): the recall answers with what is ready by then.
+      const wait=body.wait_ms===undefined?undefined:Number(body.wait_ms);
+      if(wait!==undefined&&(!Number.isSafeInteger(wait)||wait<1||wait>615000))throw new HttpError(400,'invalid_wait');
       return result(path.endsWith('/context')?await s.memory.context(principal):
-        await timed(s.stores.control,principal.turnEvent,'longterm_recall','nocheh',()=>s.memory.recall(principal,string(body.query??'',2000))),true);
+        await timed(s.stores.control,principal.turnEvent,'longterm_recall','nocheh',()=>s.memory.recall(principal,string(body.query??'',2000),wait===undefined?{}:{waitMs:wait})),true);
     }
     if(path==='/v1/memory/longterm/search'&&req.method==='POST') {
       if(principal.admin)throw new HttpError(403,'scoped_memory_context_required');await s.turns.binding(principal);

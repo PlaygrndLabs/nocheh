@@ -60,12 +60,18 @@ const clamp=(value:number,low:number,high:number)=>Math.min(high,Math.max(low,va
 /** A value worth sending, as a truthy Python value. */
 const given=(value:unknown)=>value!==undefined&&value!==null&&value!==''&&value!==false&&value!==0;
 
+/** What a memory recall leaves of its turn for the agent to read the answer, write its reply and check delivery policy
+ *  (ADR-0429): a reply after a long recall once needed more than 45 s. */
+export const recallAnswerMs=60000;
+/** How much sooner than the tool stops waiting the recall itself is asked to answer, so its answer is never in transit
+ *  when the tool gives up (ADR-0429). */
+export const recallTransitMs=5000;
 /** A tool waits as long as its route can take: a long memory recall up to the turn's own end, the secret-checked routes a minute. */
 export function timeoutFor(path:string,deadline?:number,now=Date.now()):number {
   if(path===memoryRoutes.recall) {
     // Leave time for the agent to reason and check delivery policy.
-    const left=deadline===undefined?615000:Math.min(615000,Math.floor(deadline*1000-now-45000));
-    if(left<=0){const error=new Error('memory_recall_turn_budget_exhausted');error.name='TimeoutError';throw error;}
+    const left=deadline===undefined?615000:Math.min(615000,Math.floor(deadline*1000-now-recallAnswerMs));
+    if(left<=recallTransitMs){const error=new Error('memory_recall_turn_budget_exhausted');error.name='TimeoutError';throw error;}
     return left;
   }
   return ['/v1/context/prepare',memoryRoutes.search,'/v1/tools/propose'].includes(path)||path.startsWith('/v1/jobs/')||path.startsWith('/v1/tools/actions/')?60000:15000;
@@ -128,7 +134,9 @@ async function memorySearch(args:Value,context:ToolContext) {
 
 async function memoryRecall(args:Value,context:ToolContext) {
   try {
-    const result=record(await request(context,memoryRoutes.recall,{query:own(args,'query')?args.query:''}));
+    // The recall is told how long it has, so it answers with what is ready in time rather than nothing (ADR-0429).
+    const wait=timeoutFor(memoryRoutes.recall,context.deadline);
+    const result=record(await request(context,memoryRoutes.recall,{query:own(args,'query')?args.query:'',wait_ms:wait-recallTransitMs},wait));
     // The owner also gets the agent's own notes beside long-term memory.
     if(context.principal.scope===null)result.native=await request(context,memoryRoutes.notes,args);
     return text(result);

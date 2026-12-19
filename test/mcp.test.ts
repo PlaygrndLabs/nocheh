@@ -182,9 +182,12 @@ test('a long memory recall fits the turn, and the secret-checked routes get a mi
   assert.ok(timeoutFor(memoryRoutes.recall)>600000);
   for(const path of ['/v1/context/prepare',memoryRoutes.search,'/v1/tools/propose','/v1/tools/actions/'+ID,'/v1/jobs/start'])assert.equal(timeoutFor(path),60000,path);
   for(const path of ['/v1/tools/actions','/v1/search?q=synthetic','/v1/owner/tasks'])assert.equal(timeoutFor(path),15000,path);
-  // Time is left for the agent to reason and check delivery policy.
-  const left=timeoutFor(memoryRoutes.recall,now/1000+100,now);assert.ok(left>50000&&left<56000,String(left));
-  assert.throws(()=>timeoutFor(memoryRoutes.recall,now/1000+44,now),{name:'TimeoutError'});
+  // A minute is left for the agent to read the answer, write its reply and check delivery policy (ADR-0429).
+  const left=timeoutFor(memoryRoutes.recall,now/1000+100,now);assert.ok(left>39000&&left<=40000,String(left));
+  assert.throws(()=>timeoutFor(memoryRoutes.recall,now/1000+59,now),{name:'TimeoutError'});
+  // A recall needs some time of its own beyond the answer's transit.
+  assert.throws(()=>timeoutFor(memoryRoutes.recall,now/1000+65,now),{name:'TimeoutError'});
+  assert.equal(timeoutFor(memoryRoutes.recall,now/1000+70,now),10000);
   // The turn process names its deadline; a value it could not have set is ignored.
   const header=(value:string)=>({headers:{'x-nocheh-turn-deadline':value}}) as unknown as IncomingMessage;
   assert.equal(turnDeadline(header(String((now+100000)/1000)),now),Math.floor((now+100000)/1000));
@@ -199,12 +202,17 @@ test('a long memory recall fits the turn, and the secret-checked routes get a mi
 });
 
 test('memory recall skips a call the turn has no time for, and the owner also gets the agent\'s own notes',async()=>{
-  const short=fake(()=>({sources:[]}),{scope:null,admin:false},{deadline:Date.now()/1000+44});
+  const short=fake(()=>({sources:[]}),{scope:null,admin:false},{deadline:Date.now()/1000+59});
   assert.deepEqual(await run('memory_recall',{query:'Synthetic recall'},short.context),{error:'owner_memory_unavailable'});
   assert.equal(short.calls.length,0);
   const owner=fake(call=>call.path===memoryRoutes.recall?{sources:[{kind:'memory_inference'}]}:{notes:[]},{scope:null,admin:false});
   assert.deepEqual(await run('memory_recall',{query:'Synthetic recall',limit:5},owner.context),{sources:[{kind:'memory_inference'}],native:{notes:[]}});
-  assert.deepEqual(owner.calls.map(call=>[call.path,call.body]),[[memoryRoutes.recall,{query:'Synthetic recall'}],[memoryRoutes.notes,{query:'Synthetic recall',limit:5}]]);
+  // The recall is told how long it has, a little less than the tool waits, so its answer is never lost in transit (ADR-0429).
+  assert.deepEqual(owner.calls.map(call=>[call.path,call.body]),[[memoryRoutes.recall,{query:'Synthetic recall',wait_ms:610000}],[memoryRoutes.notes,{query:'Synthetic recall',limit:5}]]);
+  const timed=fake(call=>call.path===memoryRoutes.recall?{sources:[]}:{notes:[]},{scope:null,admin:false},{deadline:Date.now()/1000+160});
+  await run('memory_recall',{query:'Synthetic recall'},timed.context);
+  const wait=(timed.calls[0]!.body as {wait_ms:number}).wait_ms;assert.ok(wait>90000&&wait<=95000,String(wait));
+  assert.equal(timed.calls[0]!.timeout,wait+5000,'the tool waits a little longer than the recall is told');
   const group=fake(()=>({sources:[]}));
   assert.deepEqual(await run('memory_recall',{query:'Synthetic recall'},group.context),{sources:[]});
   assert.equal(group.calls.length,1,'a group reads only long-term memory for its audience');
