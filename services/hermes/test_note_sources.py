@@ -94,6 +94,20 @@ class RecordTests(unittest.TestCase):
         found=sources.inherited({'memory':['Short one.'],'user':[]},{'memory':[],'user':['short  ONE.']},{key('memory','Short one.'):{'origins':[FORWARD],'more':0,'at':None}},[])
         self.assertEqual(found,{key('user','short  ONE.'):[FORWARD]})
 
+    def test_a_note_that_repeats_an_earlier_notes_id_with_one_character_wrong_still_comes_from_it(self):
+        # ADR-0424: a run of 32 hex characters is the id, so a copy with one character dropped, added or changed matches.
+        cited=__import__('hashlib').sha256(b'synthetic message').hexdigest()
+        before={'memory':['Kite: Juniper. Source: nocheh:event:'+cited,'Owner drinks tea.'],'user':[]}
+        for copy in (cited[:40]+cited[41:],cited[:5]+'0'+cited[5:],cited[:63]+('0' if cited[63]!='0' else '1'),cited.upper()):
+            with self.subTest(copy=copy):
+                text='Kite name is Juniper (nocheh:event:'+copy+').'
+                self.assertEqual(sources.id_parents(before,{**before,'user':[text]}),{key('user',text):[key('memory',before['memory'][0])]})
+        other=__import__('hashlib').sha256(b'another message').hexdigest()
+        for text in ('Kite name is Juniper (nocheh:event:'+other+').','Kite name is Juniper.'):
+            with self.subTest(text=text):self.assertEqual(sources.id_parents(before,{**before,'user':[text]}),{})
+        # A note already there before the run is no copy of anything.
+        self.assertEqual(sources.id_parents(before,before),{})
+
     def test_a_note_keeps_ten_sources_and_counts_the_rest_as_unknown(self):
         with tempfile.TemporaryDirectory() as folder:
             many=['Old note number %d with words.'%i for i in range(12)]

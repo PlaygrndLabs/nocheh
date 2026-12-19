@@ -624,3 +624,69 @@ class OwnerRecallBeforeTheNextTurnTests(unittest.TestCase):
                     self.assertEqual([hit['text'] for hit in hits if hit['kind']=='native_note'],['Juniper: rain on Friday'])
             hits=recall(root,{'query':'Juniper','limit':20},retirements=Lookup(retired=(),answered=()))['hits']
             self.assertEqual(len([hit for hit in hits if hit['kind']=='native_note']),2,'nothing retired, nothing skipped')
+
+
+class RewrittenNoteTests(unittest.TestCase):
+    """A note a run writes from an earlier note keeps what that note rested on, and a review's notes rest on the review
+    (ADR-0424), so a withdrawn message leaves them however the model copied, or failed to copy, its id."""
+    KITE=__import__('hashlib').sha256(b'synthetic kite message').hexdigest()
+    REVIEW,LATER_REVIEW=__import__('hashlib').sha256(b'synthetic review').hexdigest(),__import__('hashlib').sha256(b'synthetic later review').hexdigest()
+    OWN="Owner's kite is named "+FACT+'. Source: nocheh:event:'+KITE
+
+    def setUp(self):
+        from . import note_sources
+        from .retired_history import save_dependencies
+        self.folder=tempfile.TemporaryDirectory();self.profile=Path(self.folder.name);(self.profile/'memories').mkdir()
+        self.write(['Owner prefers short answers.'],[self.OWN])
+        turn={'by':'turn','event':self.KITE,'channel':'telegram','at':'2026-11-08','reads':[],'complete':True}
+        note_sources.save(self.profile,{note_sources.key('user',self.OWN):{'origins':[turn],'more':0,'at':'2026-11-08'}})
+        save_dependencies(self.profile,'1:before',{note_sources.key('user',self.OWN):{'turn':[self.KITE],'sources':[]}})
+
+    def tearDown(self):self.folder.cleanup()
+
+    def write(self,memory,user):
+        for name,items in (('MEMORY.md',memory),('USER.md',user)):(self.profile/'memories'/name).write_text(NOTE_DELIMITER.join(items))
+
+    def notes(self):
+        from .note_sources import entries
+        return entries(self.profile)
+
+    def review(self,memory,user,ops,review=None):
+        """A notes review that leaves the notes as given; the owner's own note reads as the owner's (trusted)."""
+        from . import note_sources
+        before=self.notes()
+        watch={'before':before,'last':None,'sources':{},'trusted':frozenset({note_sources.key('user',self.OWN)})}
+        self.write(memory,user)
+        note_sources.after(self.profile,watch,{'by':'review','review':review or self.REVIEW},ops)
+
+    def test_a_review_note_that_copies_the_owners_citation_with_a_character_dropped_leaves_with_the_message(self):
+        dropped=self.KITE[:40]+self.KITE[41:]
+        copy='Kite name: '+FACT+' (nocheh:event:'+dropped+', edited message).'
+        self.review(['Owner prefers short answers.'],[self.OWN,copy],[{'action':'add','target':'user','content':copy}])
+        # Nothing withdrawn: everything stays.
+        self.assertEqual(withhold_retired(self.profile/'state.db',Lookup(retired=(),answered=()),self.profile/'memories'),0)
+        self.assertEqual(self.notes()['user'],[self.OWN,copy])
+        self.assertEqual(withhold_retired(self.profile/'state.db',Lookup(retired=(self.KITE,),answered=(),revision='2:withdrawn'),self.profile/'memories'),2)
+        self.assertEqual(self.notes(),{'memory':['Owner prefers short answers.'],'user':[]})
+
+    def test_a_review_that_replaces_the_owners_note_in_new_words_passes_on_what_it_rested_on(self):
+        reworded='Their kite: '+FACT+'.'
+        self.review(['Owner prefers short answers.'],[reworded],[{'action':'replace','target':'user','old_text':'kite is named','content':reworded}])
+        self.assertEqual(withhold_retired(self.profile/'state.db',Lookup(retired=(self.KITE,),answered=(),revision='2:withdrawn'),self.profile/'memories'),1)
+        self.assertEqual(self.notes()['user'],[])
+
+    def test_a_review_note_leaves_when_storage_reads_the_review_as_hidden_whatever_it_cites(self):
+        for cited in (self.KITE[:63],'***'):
+            with self.subTest(cited=cited):
+                note='Kite: '+FACT+' (nocheh:event:'+cited+').'
+                self.review(['Owner prefers short answers.'],[note],[{'action':'remove','target':'user','old_text':'kite is named'},
+                                                                      {'action':'add','target':'user','content':note}],review=self.LATER_REVIEW)
+                # Storage reads a review as hidden when any message of its batch is (ADR-0292).
+                withhold_retired(self.profile/'state.db',Lookup(retired=(self.LATER_REVIEW,),answered=(),revision='2:'+cited),self.profile/'memories')
+                self.assertEqual(self.notes()['user'],[])
+                self.write(['Owner prefers short answers.'],[self.OWN])
+
+    def test_an_unrelated_note_of_the_same_review_stays(self):
+        self.review(['Owner prefers short answers.','Owner drinks tea.'],[self.OWN],[{'action':'add','target':'memory','content':'Owner drinks tea.'}])
+        withhold_retired(self.profile/'state.db',Lookup(retired=(self.KITE,),answered=(),revision='2:withdrawn'),self.profile/'memories')
+        self.assertEqual(self.notes(),{'memory':['Owner prefers short answers.','Owner drinks tea.'],'user':[]})
