@@ -149,6 +149,10 @@ Checks and follow-ups:
 - A quiet epoch waits for a running notes review ([ADR-0387](docs/adr/0387-a-quiet-epoch-waits-for-a-running-notes-review.md)):
   once live on the company install, read only: notes reviews of edited messages end done, not uncertain, and Fact
   retirements and reactions still publish within minutes.
+- A copied note keeps what its source note rested on ([ADR-0424](docs/adr/0424-a-copied-note-keeps-what-its-source-note-rested-on.md)):
+  run the Facts-off real-model check again; `retired_fact` and `retired_fact_fresh` must pass. Notes written before
+  the change keep only what was recorded then, and notes whose ids the secret check masked cite nothing: on an install
+  with such notes, list them read only and ask the owner before removing any.
 - Memory pause after an owner change ([ADR-0342](docs/adr/0342-a-correction-sweep-queues-only-projections-that-can-be-written.md)):
   measure the pause again on the owner's install after a few hides. Still slowing it: the memory review's full re-check
   during the pause, and a long chat's old copy waiting behind its new copy before Honcho removes it.

@@ -31,7 +31,9 @@ a turn whose delivered answer is retired, or when it is exactly the text a
 withheld turn's memory tool call wrote. Notes carried from an earlier guard
 epoch's profile leave the rows of the turns that wrote them behind, so what
 each such turn rests on is kept beside the notes (``DEPENDENCIES``) and checked
-the same way (ADR-0292).
+the same way (ADR-0292). So is what each note a run adds rests on beyond its own
+words: its notes review, and what an earlier note it came from rested on, which
+a citation the model copied wrong or a masked id cannot show (ADR-0424).
 """
 import fcntl
 import json
@@ -437,6 +439,41 @@ def add_dependencies(profile,before,turn=(),sources=()):
         depends[name]={'turn':sorted(set(item['turn'])|set(turn)),'sources':sorted(set(item['sources'])|set(sources))}
     save_dependencies(profile,None,depends)
     return len(new)
+
+
+def inherit_dependencies(profile,before,after,records,ops=None,origin=None):
+    """Record what each note a run added rests on beyond its own words (ADR-0424). A notes review's notes rest on the
+    review, which storage reads as hidden when any message of its batch is. A note also rests on what each earlier note it
+    came from rested on, whoever wrote that one, the owner included: the note a replace or patch the run asked for changed,
+    every note it removed when what it asked for is not known (note_sources.parents), and a note whose message id it
+    repeats, even with a character dropped or changed (note_sources.id_parents). What an earlier note rested on is its own
+    entry here, the turns and reviews its source record names (ADR-0257) and the ids it cites. So neither a citation the
+    model copied wrong nor a note rewritten in new words keeps a hidden message's content. Run under the notes lock.
+    Returns how many notes got a new entry."""
+    from .note_sources import id_parents,key,parents
+    if before is None or after is None:return 0
+    review=origin.get('review') if isinstance(origin,dict) and origin.get('by')=='review' else None
+    review=review if isinstance(review,str) and HEX.fullmatch(review) else None
+    through,copies=parents(before,after,ops,text=False),id_parents(before,after)
+    # parents() names every added note, with or without one it came from.
+    added=[name for name in through if review or through[name] or copies.get(name)]
+    if not added:return 0
+    depends=load_dependencies(profile,strict=True)['entries']
+    texts={key(target,entry):entry for target,items in before.items() for entry in items}
+    changed=0
+    for name in added:
+        turn,sources=set(),{review} if review else set()
+        for parent in set(through[name])|set(copies.get(name,())):
+            item=depends.get(parent,{'turn':[],'sources':[]})
+            turn|=set(item['turn']);sources|=set(item['sources'])|set(IDENTIFIER.findall(texts.get(parent,'')))
+            for found in (records.get(parent) or {}).get('origins',()):
+                if found.get('by')=='turn':turn.add(found['event'])
+                elif found.get('by')=='review':sources.add(found['review'])
+        item=depends.get(name,{'turn':[],'sources':[]})
+        merged={'turn':sorted(set(item['turn'])|turn),'sources':sorted(set(item['sources'])|sources)}
+        if (merged['turn'] or merged['sources']) and merged!=item:depends[name]=merged;changed+=1
+    if changed:save_dependencies(profile,None,depends)
+    return changed
 
 
 def entry_dependencies(found,notes):

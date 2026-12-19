@@ -330,7 +330,7 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     const dated=await say(OWNER,'The payment API must be ready by the sixth of May',14,{name:'Owner'});
     assert.equal(await s.taskReads.run(),1);
     assert.match(asked.at(-1)!.today,/^\d{4}-\d{2}-\d{2} \((Sun|Mon|Tues|Wednes|Thurs|Fri|Satur)day\)$/);
-    assert.equal(asked.at(-1)!.today,'2027-01-15 (Friday)','the day the message was sent, also when it is read later (ADR-0419)');
+    assert.equal(asked.at(-1)!.today,'2027-01-15 (Friday)','the day the message was sent, also when it is read later (ADR-0421)');
     assert.deepEqual((await row(dated.id)).applied.map((entry:any)=>[entry.title,entry.fields]),[['Payment API',{due:'2031-05-06'}]]);
     assert.equal(((await s.tasks.get(owner,api.id)) as any).due_on,'2031-05-06');
     // A message that is plainly about a task and changes nothing of it marks the task as touched, with no entry in its

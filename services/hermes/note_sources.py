@@ -42,6 +42,10 @@ RUN=32
 SHORT_COPY=12
 IDENTIFIER=re.compile(r'(?<![a-f0-9])[a-f0-9]{64}(?![a-f0-9])')
 FULL=re.compile(r'[a-f0-9]{64}')
+# A run of this many hex characters two notes share is the same message id (id_parents): one character dropped, added or
+# changed in a 64-character id still leaves a run this long on one side of it.
+ID_RUN=32
+HEX_RUN=re.compile(r'[a-f0-9]{%d,}'%ID_RUN)
 DAY=re.compile(r'\d{4}-\d{2}-\d{2}')
 # A note's ref in a turn's evidence: the first 12 hex of its key, which archive_read {note} opens in that turn (ADR-0261).
 REF=re.compile(r'[a-f0-9]{12}')
@@ -240,17 +244,19 @@ def _capped(origins):
     return unique[:ORIGINS],max(len(unique)-ORIGINS,0)
 
 
-def inherited(before,after,records,ops=None,trusted=frozenset()):
-    """The origins each note that `after` adds to `before` keeps from earlier notes, by its key."""
+def parents(before,after,ops=None,trusted=frozenset(),text=True):
+    """The earlier notes each note that `after` adds to `before` came from, by key, in the order found: the note a replace
+    or patch the run asked for changed, every removed note when what the run asked for is not known, and, with `text`,
+    any earlier note it shares a long run of text or a distinctive token with, unless that note is in `trusted`."""
     old={key(target,entry):(target,entry) for target,items in before.items() for entry in items}
     new={key(target,entry):(target,entry) for target,items in after.items() for entry in items}
     added=[name for name in new if name not in old]
     found={name:[] for name in added}
     if not added:return found
     if ops is None:
-        # What the run asked for is not known: each new note keeps every removed note's origins.
+        # What the run asked for is not known: each new note came from every removed note.
         for gone in (name for name in old if name not in new):
-            for name in added:found[name]+=_origins(records,gone)
+            for name in added:found[name].append(gone)
     else:
         for op in ops:
             if not isinstance(op,dict) or op.get('action') not in ('replace','patch') or not isinstance(op.get('old_text'),str) or not op['old_text'].strip():continue
@@ -261,16 +267,50 @@ def inherited(before,after,records,ops=None,trusted=frozenset()):
             made=_result(entry,op)
             # A result that cannot be told apart is any new note of that file.
             names=[name for name in added if new[name]==(target,made)] or [name for name in added if new[name][0]==target]
-            for name in names:found[name]+=_origins(records,key(target,entry))
-    # A new note that carries an earlier note's text keeps its origins, unless that note reads as the owner's own.
-    earlier=[(name,_plain(text)) for name,(_,text) in old.items() if name not in trusted]
+            for name in names:found[name].append(key(target,entry))
+    earlier=[(name,_plain(text)) for name,(_,text) in old.items() if name not in trusted] if text else []
     if earlier:
         runs={name:_runs(plain) for name,plain in earlier};tokens={name:_tokens(plain) for name,plain in earlier}
         for name in added:
             plain=_plain(new[name][1]);mine=_runs(plain);marks=_tokens(plain)
-            for source,text in earlier:
-                if plain==text or mine&runs[source] or marks&tokens[source]:found[name]+=_origins(records,source)
+            for source,other in earlier:
+                if plain==other or mine&runs[source] or marks&tokens[source]:found[name].append(source)
+    return found
+
+
+def inherited(before,after,records,ops=None,trusted=frozenset()):
+    """The origins each note that `after` adds to `before` keeps from earlier notes, by its key. A new note that carries
+    an earlier note's text keeps its origins, unless that note reads as the owner's own."""
+    found={name:[origin for parent in keys for origin in _origins(records,parent)] for name,keys in parents(before,after,ops,trusted).items()}
     return {name:[origin for index,origin in enumerate(origins) if origin not in origins[:index]] for name,origins in found.items()}
+
+
+def _id_runs(text):
+    """Every run of ID_RUN hex characters in a note's text, in its compatibility form and without case."""
+    found=set()
+    for match in HEX_RUN.finditer(unicodedata.normalize('NFKC',text).casefold()):
+        run=match.group()
+        found|={run[start:start+ID_RUN] for start in range(len(run)-ID_RUN+1)}
+    return found
+
+
+def id_parents(before,after):
+    """For each note that `after` adds to `before`, by key, the earlier notes whose message id it repeats: a run of ID_RUN
+    hex characters they share. A copy of an id with one character dropped, added or changed still shares one, so a note
+    that copies an earlier note's citation imperfectly still comes from it (ADR-0424)."""
+    old={key(target,entry):_id_runs(entry) for target,items in before.items() for entry in items}
+    old={name:runs for name,runs in old.items() if runs}
+    found={}
+    if not old:return found
+    known={key(target,entry) for target,items in before.items() for entry in items}
+    for target,items in after.items():
+        for entry in items:
+            name=key(target,entry)
+            if name in known:continue
+            mine=_id_runs(entry)
+            hit=[parent for parent,runs in old.items() if mine&runs] if mine else []
+            if hit:found[name]=hit
+    return found
 
 
 def record(profile,before,after,origin,ops=None,trusted=frozenset(),now=None):
@@ -661,11 +701,17 @@ def before(profile,space=None,database=None,turn_event=None):
 
 
 def after(profile,watch,origin,ops=None):
-    """Record who wrote the notes a run added or changed. Notes changed while the lock could not be had are recorded
-    as unknown. Never fails the run."""
+    """Record who wrote the notes a run added or changed, and what they rest on besides the message a turn answered
+    (retired_history.inherit_dependencies, ADR-0424). Notes changed while the lock could not be had are recorded as
+    unknown. Never fails the run."""
     try:
         with held(profile) as locked:
             found=entries(profile)
+            if locked and watch['before'] is not None and found is not None:
+                try:
+                    from .retired_history import inherit_dependencies
+                    inherit_dependencies(profile,watch['before'],found,load(profile),ops,origin)
+                except Exception:failed('record')
         if not locked:failed('lock');origin={'by':'unknown'}
         return record(profile,watch['before'],found,origin,ops,watch['trusted'])
     except Exception:

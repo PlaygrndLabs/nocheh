@@ -18,6 +18,16 @@ test('masking preserves every unselected character including Unicode, casing, wh
   assert.throws(()=>literalSpans('original',['rewritten']),{code:'detector_contract_rejected'});
 });
 
+test("nocheh's own message and memory references are never masked; the same hex anywhere else is (ADR-0424)",()=>{
+  const id='7d1f'.repeat(16),other='0b9e'.repeat(16);
+  const text=`Kite: Juniper. Source: nocheh:event:${id}. Record nocheh:memory:${other}. Key ${id} and nocheh:event:${id}0 and nocheh:event:x${id}`;
+  assert.equal(mask(text,literalSpans(text,[id,other])).text,
+    `Kite: Juniper. Source: nocheh:event:${id}. Record nocheh:memory:${other}. Key *** and nocheh:event:***0 and nocheh:event:x***`);
+  assert.equal(mask(text,literalSpans(text,[`nocheh:event:${id}`])).text,text.replace(`nocheh:event:${id}0`,'***0'));
+  // A finding only ever seen as a reference is still a valid finding; it just masks nothing.
+  assert.deepEqual(literalSpans(`nocheh:event:${id}`,[id]),[]);
+});
+
 test('off skips detection; on guards every destination',async()=>{
   let calls=0;const detect=async()=>{calls++;throw Error('unavailable');};
   const payload={model:'untrusted-name',messages:[{content:'pass: 123456'}]};

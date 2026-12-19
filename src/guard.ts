@@ -4,13 +4,21 @@ import { HttpError, object, string } from './http.js';
 
 export type GuardMode='off'|'on';
 export const DETECTOR_VERSION='gpt-literals-v2+patterns-v1';
-export const POLICY_VERSION='exact-spans-v1';
+export const POLICY_VERSION='exact-spans-v2';
 export interface Span {start:number;end:number}
 export interface GuardPolicy {mode:GuardMode;detectorVersion:string}
 
 export function requiresGuard(policy:GuardPolicy,destination:string):boolean {
   if (!['off','on'].includes(policy.mode)) throw new HttpError(400,'invalid_guard_mode');
   return policy.mode==='on';
+}
+/** Nocheh's own reference to an archived message or a long-term memory record, as notes and turns cite them. Its 64-hex
+ *  id looks like a key to the secret check, but it is no secret, and a hidden one can no longer link a Hermes note to the
+ *  message it came from, so a withdrawal could not find the note (ADR-0424). */
+const OWN_REFERENCE=/^nocheh:(?:event|memory):[a-f0-9]{64}$/,OWN_PREFIX=/nocheh:(?:event|memory):$/,HEX_ID=/^[a-f0-9]{64}$/;
+function ownReference(text:string,literal:string,start:number):boolean {
+  const id=OWN_REFERENCE.test(literal)?start+literal.length-64:HEX_ID.test(literal)?start:-1;
+  return id>=0&&OWN_PREFIX.test(text.slice(Math.max(0,id-14),id))&&!/[a-f0-9]/.test(text[id+64]??'');
 }
 export function literalSpans(text:string,literals:unknown):Span[] {
   if (!Array.isArray(literals) || literals.length>1000) throw new HttpError(503,'detector_contract_rejected');
@@ -20,7 +28,8 @@ export function literalSpans(text:string,literals:unknown):Span[] {
     let from=0;
     while (from<=text.length-literal.length) {
       const start=text.indexOf(literal,from);if (start<0) break;
-      spans.push({start,end:start+literal.length});from=start+1;
+      from=start+1;if (ownReference(text,literal,start)) continue;
+      spans.push({start,end:start+literal.length});
       if (spans.length>10000) throw new HttpError(413,'too_many_secret_spans');
     }
   }
