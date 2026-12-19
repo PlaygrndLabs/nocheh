@@ -111,7 +111,11 @@ export type ReadChange={task:string|null;title:string;created:boolean;fields:Par
   resolved?:'applied'|'dismissed'|'superseded';resolved_at?:string};
 /** One read as the owner's list shows it (GET /v1/tasks/updates). */
 export type ReadRow={event:string;at:string;project_id:string|null;group_id:string|null;applied:ReadChange[];unsure:(ReadChange&{index:number})[]};
-type Aliases={tasks:Record<string,string>;people:Record<string,string>};
+/** `suggested`: a new task an earlier read suggested that still waits for the owner, by its short name ("s1"): where
+ *  the suggestion is kept, and its title (ADR-0428). */
+type Aliases={tasks:Record<string,string>;people:Record<string,string>;suggested?:Record<string,{event:string;index:number;title:string}>};
+/** How many waiting new-task suggestions a read is shown at most, newest first. */
+const SUGGESTED_SHOWN=10;
 type ListItem={id:string;text:string;done:boolean;by:{id:string;name:string}|null};
 /**
  * A Telegram to-do list as one update shows it (ADR-0406): posted, edited, or carried by the notice that someone
@@ -199,7 +203,7 @@ export function readAnswer(value:unknown):Asked[] {
   return changes.map(item=>{
     const row=item&&typeof item==='object'&&!Array.isArray(item)?item as Record<string,unknown>:null;
     const set=row?strings(row.set,FIELDS.length):null,waits=row?strings(row.waits_on,20):null,blocked=row?strings(row.blocked_by,20):null;
-    if(!row||typeof row.task!=='string'||!/^(new|t[1-9]\d{0,3}|n[1-9]\d?)$/.test(row.task)||!set||set.some(field=>!(FIELDS as readonly string[]).includes(field))||!waits||!blocked
+    if(!row||typeof row.task!=='string'||!/^(new|t[1-9]\d{0,3}|[ns][1-9]\d?)$/.test(row.task)||!set||set.some(field=>!(FIELDS as readonly string[]).includes(field))||!waits||!blocked
       ||typeof row.title!=='string'||typeof row.stage!=='string'||!Number.isSafeInteger(row.priority)||typeof row.sure!=='boolean'||typeof row.why!=='string'
       ||row.due!==undefined&&(typeof row.due!=='string'||row.due.length>40))
       throw new HttpError(502,'task_read_answer_rejected');
@@ -610,7 +614,11 @@ export class TaskReadRepository {
       const found=raw?(await s.control.query('SELECT version,items FROM task_checklists WHERE group_id=$1 AND message_id=$2',[space,raw.message])).rows[0]:null;
       // How this group works, as its note says (ADR-0413): a topic reads its group's.
       const workflow=(await s.control.query(`SELECT note FROM task_workflows WHERE group_id=$1 AND note<>''`,[parentSpace(space)??space])).rows[0]?.note as string|undefined;
-      const built=this.question(source,space,project.name,view,context,found?{version:Number(found.version),items:found.items}:null,workflow??null);
+      // New tasks earlier reads suggested that still wait for the owner (ADR-0428): this message may be about one of them.
+      const suggested=(await s.control.query(`SELECT r.event_id,(x.n-1)::int AS index,x.u->>'title' AS title FROM task_reads r,jsonb_array_elements(r.unsure) WITH ORDINALITY x(u,n)
+        WHERE r.state='done' AND r.project_id=$1 AND r.event_id<>$2 AND x.u->'task'='null'::jsonb AND NOT x.u ? 'resolved' AND coalesce(x.u->>'title','')<>''
+        ORDER BY r.updated_at DESC,r.event_id,x.n LIMIT ${SUGGESTED_SHOWN}`,[project.id,id])).rows.map(row=>({event:row.event_id as string,index:Number(row.index),title:row.title as string}));
+      const built=this.question(source,space,project.name,view,context,found?{version:Number(found.version),items:found.items}:null,workflow??null,suggested);
       if('skip' in built)return {state:'skipped',reason:built.skip};
       aliases=built.aliases;list=built.list;
       asked=await this.ask(id,space,binding,built.payload,built.seen);
@@ -630,7 +638,8 @@ export class TaskReadRepository {
    * message. A to-do list goes as its title and items (ADR-0406): each item with the task it stands for, or a short
    * name to add its task by, and what the sender just did to it. `state` is what an earlier read kept of the list.
    */
-  private question(source:CapturedSource,space:string,project:string,view:AutoView,context:PreparedLearningContext,state:ListState|null,workflow:string|null=null):
+  private question(source:CapturedSource,space:string,project:string,view:AutoView,context:PreparedLearningContext,state:ListState|null,workflow:string|null=null,
+    suggested:readonly {event:string;index:number;title:string}[]=[]):
     {payload:Record<string,unknown>;aliases:Aliases;seen:string[];list:ListKept|null}|{skip:string} {
     const app=isChatApp(source.channel)?source.channel:'telegram',chats=directory();
     const {aliases,taskName,byAccount}=named(view);
@@ -710,8 +719,11 @@ export class TaskReadRepository {
     // A message with no words, and a reaction on nothing Nocheh can read, say nothing about a task.
     if(!('text' in message)&&!('checklist' in message)&&!('reaction' in message&&about.length))return {skip:'no_words'};
     const place=chats.get(space),group=place?.kind==='topic'?chats.get(chats.parentOf(space)??''):place;
+    // Waiting new-task suggestions go by short names, so the reader can say a message is about one instead of adding it twice.
+    if(suggested.length)aliases.suggested=Object.fromEntries(suggested.map((entry,index)=>['s'+(index+1),entry]));
     const payload={
       project,group:group?.title??null,topic:place?.kind==='topic'?place.title??null:null,...listPart(view,space,view.today,workflow),
+      ...(suggested.length?{suggested:suggested.map((entry,index)=>({id:'s'+(index+1),title:cut(entry.title,120)}))}:{}),
       earlier:before,...(answers.length?{replies_to:answers}:{}),...(about.length?{about}:{}),message,
     };
     return {payload,aliases,seen,list};
@@ -742,11 +754,15 @@ export class TaskReadRepository {
     const applied:ReadChange[]=[],unsure:ReadChange[]=[],tasks=new Map(view.tasks.map(task=>[task.id,task]));
     const people=new Map(view.people.map(person=>[person.id,person.name])),titles=new Map(view.tasks.map(task=>[task.id,task.title]));
     const writer=sender.actor.kind==='owner'?{owner:true as const}:{account:sender.account,name:sender.actor.kind==='member'?sender.actor.name??null:null};
-    let added=0;const made=new Set<string>(),touched=new Set<string>();
+    let added=0;const made=new Set<string>(),touched=new Set<string>(),replaced:{event:string;index:number}[]=[];
     // A to-do list may change one task per item; any other message at most READ_CHANGES.
     for(const [index,given] of asked.slice(0,list?LIST_ITEMS:scan?SCAN_CHANGES:READ_CHANGES).entries()) {
       // Outside a list read there are no item ids: a new task named like one ("n1") is a plain new task, not lost (ADR-0419).
-      const change=!list&&given.task.startsWith('n')&&given.task!=='new'&&!Object.hasOwn(aliases.tasks,given.task)?{...given,task:'new'}:given;
+      const named=!list&&given.task.startsWith('n')&&given.task!=='new'&&!Object.hasOwn(aliases.tasks,given.task)?{...given,task:'new'}:given;
+      // A waiting suggestion the message is about (ADR-0428) is added as a new task, by its title unless the change sets
+      // one, and the suggestion is replaced: it is not added a second time when the owner presses Apply.
+      const from=!list&&aliases.suggested&&Object.hasOwn(aliases.suggested,named.task)?aliases.suggested[named.task]!:null;
+      const change:Asked=from?{...named,task:'new',...(named.set.includes('title')&&named.title.trim()?{}:{title:from.title,set:[...named.set.filter(field=>field!=='title'),'title']})}:named;
       // A list item with no task yet: its task is new, titled with the item's own words, and added once. A "new" titled
       // with such an item's words is that item's task under another name.
       const fresh=!list?undefined:change.task==='new'?Object.values(list.fresh).find(entry=>fold(entry.title)===fold(change.title)):list.fresh[change.task];
@@ -790,6 +806,7 @@ export class TaskReadRepository {
         ...(fields.waits_on?{waits_on:task.assignees.map(person=>people.get(person)??'Someone')}:{}),
         ...(fields.blocked_by?{blocked_by:task.blocked_by.map(other=>titles.get(other)??'A task')}:{})};
       const entry:ReadChange={task:target??null,title:task?.title??fields.title!,created:!task,fields,why:change.why,...(Object.keys(shown).length?{shown}:{}),...(Object.keys(was).length?{was}:{})};
+      if(from)replaced.push(from);
       // Someone who may only read tasks changes none: what their message says waits for the owner.
       if(!change.sure||sender.readOnly){unsure.push(sender.readOnly&&change.sure?{...entry,problem:'sender_reads_only'}:entry);continue;}
       if(!task&&!fresh&&++added>(scan?SCAN_NEW:READ_NEW)){unsure.push({...entry,problem:'too_many_new_tasks'});continue;}
@@ -808,6 +825,9 @@ export class TaskReadRepository {
       }
     }
     await this.s.tasks.autoTouch(project,[...touched].filter(task=>!applied.some(entry=>entry.task===task)),scan?new Date(scan.before):null);
+    // Each suggestion this read took up is replaced, as a later message about a listed task replaces its (ADR-0415).
+    for(const entry of replaced)await this.s.control.query(`UPDATE task_reads SET unsure=jsonb_set(unsure,ARRAY[$2::text],(unsure->$2::int)||jsonb_build_object('resolved','superseded','resolved_at',now()))
+      WHERE event_id=$1 AND state='done' AND event_id<>$3 AND NOT (unsure->$2::int) ? 'resolved'`,[entry.event,entry.index,id]);
     return {state:'done',applied,unsure};
   }
 }

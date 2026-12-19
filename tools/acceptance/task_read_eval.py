@@ -175,6 +175,10 @@ CASES = [
      [want('new', title=english, never={'stage': {'done', 'dropped'}})]),
     ('title_language_list', question(listed('Mira', 'کارهای این هفته', [item('صفحه پرداخت', new='n1')], 'p1', posted=True), title_language='English'),
      [want('n1', title=english)]),
+    # A new task an earlier message only suggested (ADR-0428): a message about the same work, in another language, names it.
+    ('suggested_is_named', question(said('Owner', 'دوون، سوییچ ایمیل اصلی کاربر با تو', None), tasks=ASKS,
+                                    suggested=[{'id': 's1', 'title': 'Allow switching the main email'}, {'id': 's2', 'title': 'Export orders as PDF'}]),
+     [want('s1', waits_on=['p2'])]),
     ('workflow_message_wins', question(said('Mira', 'Ali is away this week, so I merged the login page myself. It is done.', 'p1'), workflow=WORKFLOW),
      [want('t1', stage='done')]),
 ]
@@ -270,7 +274,8 @@ def score(expected, result, body=None):
     if body is not None:
         result = {**result, 'changes': as_stored(body, result['changes'])}
     # A list item's new task needs no field: its title is the item's own words.
-    made = [change for change in result['changes'] if change['sure'] and (change['set'] or re.fullmatch(r'n[1-9]\d?', change['task']))]
+    # A waiting suggestion named ("s1") is added with its own title, so it needs no field either (ADR-0428).
+    made = [change for change in result['changes'] if change['sure'] and (change['set'] or re.fullmatch(r'[ns][1-9]\d?', change['task']))]
     # A sure change that sets nothing only marks a listed task as touched (ADR-0411): it meets a want with no field, and is never wrong.
     touched = [change for change in result['changes'] if change['sure'] and not change['set'] and change['task'].startswith('t')]
     missed = [wanted for wanted in expected if not wanted.get('optional') and not any(meets(change, wanted) for change in made + (touched if not wanted['fields'] else []))]

@@ -500,6 +500,24 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     answerFor(()=>[]);await say(OWNER,'Thanks all',61,{name:'Owner'});
     assert.equal(await s.taskReads.run(),1);
     assert.equal(asked.at(-1)!.title_language,undefined,'none while the owner has not chosen one');
+    // A new task an earlier read only suggested goes to each later read (ADR-0428): one about the same work names it, the
+    // task is added once, by the suggestion's title, and the suggestion is replaced, so Apply adds no second one.
+    answerFor(()=>[change('new',['title'],{title:'Switch the main email',sure:false,why:'Who builds it is unclear.'})]);
+    const suggesting=await say(OWNER,'We also need to switch the main email',62,{name:'Owner'});
+    assert.equal(await s.taskReads.run(),1);
+    answerFor(()=>[change('s1',['stage'],{stage:'doing'})]);
+    const taking=await say(OWNER,'Ali, the email switch is yours',63,{name:'Owner'});
+    const tasksBeforeTaking=await count();
+    assert.equal(await s.taskReads.run(),1);
+    assert.deepEqual(asked.at(-1)!.suggested,[{id:'s1',title:'Switch the main email'}]);
+    assert.deepEqual((await row(taking.id)).applied.map((entry:any)=>[entry.title,entry.created]),[['Switch the main email',true]]);
+    assert.equal((await row(suggesting.id)).unsure[0].resolved,'superseded');
+    assert.equal(await count(),tasksBeforeTaking+1);
+    await assert.rejects(s.taskReads.resolve(owner,suggesting.id,{index:0,action:'apply'}),(error:any)=>error.status===409,'Apply adds no second task');
+    assert.equal(await count(),tasksBeforeTaking+1);
+    answerFor(()=>[]);await say(OWNER,'Thanks',64,{name:'Owner'});
+    assert.equal(await s.taskReads.run(),1);
+    assert.equal(asked.at(-1)!.suggested,undefined,'a replaced suggestion is shown no more');
 
     // A history scan the owner approved (ADR-0414) reads the group's messages that auto update did not read, a window at
     // a time, and writes what it is sure of, dated by those messages so it waits in the backlog.
