@@ -14,7 +14,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends bash coreutils 
     git config --system core.deltaBaseCacheLimit 32m && \
     find / -xdev -type f -perm /6000 -exec chmod ug-s {} + && \
     test -z "$(find / -xdev -type f -perm /6000)"
-COPY tools/runtime/box_server.py tools/runtime/box_put.py tools/runtime/box_repo.py tools/runtime/repo_fetch.py /opt/box/
+# Readable by the box user whatever modes the checkout has.
+COPY --chmod=u=rwX,go=rX tools/runtime/box_server.py tools/runtime/box_put.py tools/runtime/box_repo.py tools/runtime/repo_fetch.py /opt/box/
 
 # Flattened, so the box keeps none of the base image's variables: it has only those the launcher sets.
 FROM scratch

@@ -73,9 +73,11 @@ WORKDIR /app
 COPY --from=build --chown=node:node /app/package.json ./
 COPY --from=build --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/dist ./dist
-COPY tools ./tools
-COPY services ./services
-COPY deploy ./deploy
+# Root-owned and readable by all, whatever modes the checkout has: a checkout written under a tight umask would
+# otherwise copy in files only root can read, which the services (NOCHEH_UID) then fail to import.
+COPY --chmod=u=rwX,go=rX tools ./tools
+COPY --chmod=u=rwX,go=rX services ./services
+COPY --chmod=u=rwX,go=rX deploy ./deploy
 COPY --from=development /app/dashboard/dist ./dashboard/dist
 ENV PYTHONDONTWRITEBYTECODE=1 NOCHEH_CONTAINER=1 HOME=/tmp
 ENTRYPOINT ["python3", "-m", "tools.runtime.container_service"]
