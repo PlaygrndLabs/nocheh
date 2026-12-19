@@ -36,6 +36,7 @@ const owner:Reader={scope:null,admin:true};
 const idValue=(value:unknown)=>{const id=string(value,64);if(!/^[a-f0-9]{64}$/.test(id))throw new HttpError(400,'invalid_action_id');return id;};
 export {actionArguments} from './action-arguments.js';
 import {actionArguments} from './action-arguments.js';
+import {searchText} from './stores/search-words.js';
 
 type Row={guard_epoch:string|null;job_id:string|null;security_decision:Decision|null;id:string;event_id:string;scope:string;profile:string;kind:string;arguments:Buffer;fingerprint:string;state:string;
  decision_event_id:string|null;permission_id:string|null;actor:string|null;result:Buffer|null;result_id:string|null;error_code:string|null};
@@ -210,7 +211,7 @@ export async function finishControlled(pool:pg.Pool,value:unknown) {
     if(!['running','ambiguous'].includes(row.state))throw new HttpError(409,'action_not_running');
     const derived=digest(canonical({action:id,content:digest(content)}));
     await client.query(`INSERT INTO derived_artifacts(id,event_id,kind,content,provenance,search_text)
-      VALUES($1,$2,'controlled_action_result',$3,$4,$5) ON CONFLICT DO NOTHING`,[derived,row.event_id,content,{guard_epoch:row.guard_epoch===null?null:Number(row.guard_epoch),action_id:id,kind:row.kind,profile:row.profile,fingerprint:row.fingerprint,permission_id:row.permission_id},content.toString().replaceAll('\0','').slice(0,100000)]);
+      VALUES($1,$2,'controlled_action_result',$3,$4,$5) ON CONFLICT DO NOTHING`,[derived,row.event_id,content,{guard_epoch:row.guard_epoch===null?null:Number(row.guard_epoch),action_id:id,kind:row.kind,profile:row.profile,fingerprint:row.fingerprint,permission_id:row.permission_id},searchText(content.toString())]);
     const state=row.state==='ambiguous'?'ambiguous':input.state;
     await client.query('UPDATE controlled_actions SET state=$2,result=$3,result_id=$4,updated_at=now() WHERE id=$1',[id,state,content,derived]);
     await recordEffect(client,effect(row),(state==='done'?'completed':state) as EffectState,row.security_decision??await evaluate(client,effect(row)),row.event_id,row.permission_id??undefined);

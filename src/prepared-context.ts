@@ -5,6 +5,7 @@ import {guardState,replaceValues,textValues} from './guarded.js';
 import {literalSpans,mask,patternSpans,splitText,DETECTOR_VERSION} from './guard.js';
 import {HttpError} from './http.js';
 import {releaseOperation} from './workflows/store.js';
+import {searchText} from './stores/search-words.js';
 
 export const contextSchema=`CREATE TABLE IF NOT EXISTS guard_context_values (
  id text PRIMARY KEY,audience text NOT NULL,epoch bigint NOT NULL,content bytea NOT NULL);
@@ -102,11 +103,11 @@ export async function prepareContext(pool:pg.Pool,principal:Reader,value:unknown
       await client.query(`INSERT INTO derived_artifacts(id,event_id,kind,content,search_text,provenance)
         SELECT id,$1,'runtime_context',content,search_text,$2::jsonb
         FROM unnest($3::text[],$4::bytea[],$5::text[]) AS batch(id,content,search_text) ON CONFLICT DO NOTHING`,
-        [principal.turnEvent,JSON.stringify(provenance),records.map(r=>r.derivedId),records.map(r=>Buffer.from(r.text)),records.map(r=>r.text.replaceAll('\0',''))]);
+        [principal.turnEvent,JSON.stringify(provenance),records.map(r=>r.derivedId),records.map(r=>Buffer.from(r.text)),records.map(r=>searchText(r.text))]);
       await client.query(`INSERT INTO guard_revisions(id,source_id,revision,content,search_text,input_hash,author,preparation_version)
         SELECT id,source_id,1,content,search_text,input_hash,'automatic',$1
         FROM unnest($2::text[],$3::text[],$4::bytea[],$5::text[],$6::text[]) AS batch(id,source_id,content,search_text,input_hash) ON CONFLICT DO NOTHING`,
-        [DETECTOR_VERSION,records.map(r=>digest(r.sourceId+':1')),records.map(r=>r.sourceId),records.map(r=>Buffer.from(canonical(r.result))),records.map(r=>r.guarded.replaceAll('\0','')),records.map(r=>r.hash)]);
+        [DETECTOR_VERSION,records.map(r=>digest(r.sourceId+':1')),records.map(r=>r.sourceId),records.map(r=>Buffer.from(canonical(r.result))),records.map(r=>searchText(r.guarded)),records.map(r=>r.hash)]);
       await client.query(`UPDATE guard_sources s SET input=batch.input,input_hash=batch.hash,active_revision=1,state='ready',error_code=NULL
         FROM unnest($1::text[],$2::bytea[],$3::text[]) AS batch(id,input,hash) WHERE s.id=batch.id AND s.active_revision IS NULL`,
         [records.map(r=>r.sourceId),records.map(r=>Buffer.from(canonical(r.input))),records.map(r=>r.hash)]);

@@ -6,6 +6,7 @@ import {secret} from '../config.js';
 import {canonical,digest} from '../archive.js';
 import {textValues} from '../guarded.js';
 import {connectAdminStores,type StorePools} from './connections.js';
+import {searchText} from './search-words.js';
 
 /** How long after its hide a message is removed: a reply that was running for it has stopped by then. */
 const PURGE_AFTER='2 minutes';
@@ -139,7 +140,7 @@ export class OffRecordPurge {
       const cut=withoutMessage(value?.payload,chat,messageId);
       const content={...value,payload:cut.payload};
       await derived.query('UPDATE guard_revisions SET content=$2,search_text=$3,input_hash=$4 WHERE id=$1',
-        [revision.id,Buffer.from(canonical(content)),textValues(content).join('\n').replaceAll('\0',''),hash]);
+        [revision.id,Buffer.from(canonical(content)),searchText(textValues(content).join('\n')),hash]);
     }
     await derived.query('DELETE FROM guard_fragments WHERE source_id=$1',[id]);
   }

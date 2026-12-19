@@ -9,6 +9,7 @@ import {GuardRepository} from './guards.js';
 import type {StorePools} from './connections.js';
 import {timed} from './stage-timings.js';
 import type {RuntimeCall} from '../runtime.js';
+import {characters,firstCharacters} from '../file-text.js';
 
 export interface DerivationEngine {
   readonly name:string;readonly version:string;readonly outputKind:'transcript'|'extracted_text';
@@ -53,6 +54,40 @@ export function readingKind(file:ReadManifest):string {
     if(mime.startsWith(kind+'/')||(!mime.startsWith('audio/')&&!mime.startsWith('video/')&&!mime.startsWith('image/')&&pattern.test(name)))return kind;
   return file.kind;
 }
+/** A file whose read text is longer than this gets a short summary on top of it when it is saved (ADR-0425). */
+export const SUMMARIZED=2000;
+/** How a file's summary opens its read text. A model wrote it from the file, so whoever reads it reads it as the file's. */
+export const SUMMARY_OPENING='[Summary of this file, written when it was saved: ';
+// The summary is written from at most 20,000 of a file's characters, and kept to a few sentences.
+const SUMMARY_FROM=20000,SUMMARY_KEPT=600;
+// A longer file's summary reads its start, middle and end, so a subject deep in it shows in the summary too.
+const SUMMARY_PARTS=[10000,5000,5000] as const;
+/** The parts of a file's text its summary is written from, each with the character it starts at: the whole text, or a
+ *  long file's start, middle and end. */
+export function summaryParts(text:string):{from:number,text:string}[] {
+  const chars=Array.from(text),length=chars.length,[start,middle,end]=SUMMARY_PARTS;
+  if(length<=SUMMARY_FROM)return [{from:0,text}];
+  return [[0,start],[Math.max(start,Math.floor((length-middle)/2)),middle],[length-end,end]]
+    .map(([from,count])=>({from:from!,text:chars.slice(from,from!+count!).join('')}));
+}
+// Talk recorded in a chat is no file: a voice note and a round video get no summary.
+const TALK=['voice','voice_message','video_note','video_message'];
+/** A file's read text with a short summary of it on top, written once on the secret check's model (ADR-0425). Short text
+ *  needs none, and a summary never holds a file back: on any failure the text is kept without one. */
+async function summarized(runtime:RuntimeCall,text:string,name:string):Promise<string> {
+  const length=characters(text);
+  if(length<=SUMMARIZED)return text;
+  try {
+    const result=await runtime('file.summarize',{parts:summaryParts(text),name:firstCharacters(name,1000),characters:length},20000);
+    const summary=typeof result.summary==='string'?firstCharacters(result.summary.replace(/\s+/g,' ').replaceAll('[','(').replaceAll(']',')').trim(),SUMMARY_KEPT):'';
+    return summary?`${SUMMARY_OPENING}${summary}]\n\n${text}`:text;
+  }catch{return text;}
+}
+/** A file's read text without the summary on top of it: learning reads the file's own words only (ADR-0425). */
+export function withoutSummary(text:string):string {
+  const end=text.startsWith(SUMMARY_OPENING)?text.indexOf(']\n\n'):-1;
+  return end<0?text:text.slice(end+3);
+}
 /** Files are read by the runtime's own readers (Hermes): documents (Word, Excel, PowerPoint, old
  * Office, OpenDocument, RTF, EPUB and PDF) by its document reader, and photos and images by its
  * vision tool with the Images model of Settings › Models. Small plain UTF-8 text is read here as it is;
@@ -71,10 +106,12 @@ export function documentExtraction(runtime:RuntimeCall):DerivationEngine {
       return {kind:'extraction_status',text:SIGHTS[String(result.state)]??SIGHTS.failed!};
     }
     if(bytes.length<=200000&&!bytes.includes(0)&&!isPdf(bytes)) {
-      try{return new TextDecoder('utf-8',{fatal:true}).decode(bytes);}catch{/* a binary document goes to the reader */}
+      let text:string|null=null;
+      try{text=new TextDecoder('utf-8',{fatal:true}).decode(bytes);}catch{/* a binary document goes to the reader */}
+      if(text!==null)return summarized(runtime,text,name);
     }
     const result=await runtime('file.extract',{bytes_base64:bytes.toString('base64'),name,mime_type:mime},180000);
-    if(result.state==='done'&&typeof result.text==='string'&&result.text)return result.text;
+    if(result.state==='done'&&typeof result.text==='string'&&result.text)return summarized(runtime,result.text,name);
     return {kind:'extraction_status',text:READINGS[String(result.state)]??READINGS.unreadable!};
   }};
 }
@@ -122,7 +159,8 @@ export function voiceTranscription(runtime:RuntimeCall):DerivationEngine {
     const duration=file.metadata.duration,kind=readingKind(file);
     const result=await runtime('voice.transcribe',{bytes_base64:bytes.toString('base64'),name:text('file_name')||text('relative_path'),
       mime_type:text('mime_type'),kind,...(typeof duration==='number'&&duration>=0?{duration}:{})},840000);
-    if(result.state==='done'&&typeof result.text==='string'&&result.text)return result.text;
+    if(result.state==='done'&&typeof result.text==='string'&&result.text)
+      return TALK.includes(kind)?result.text:summarized(runtime,result.text,text('file_name')||text('relative_path'));
     if(result.state==='failed'&&RETRY.has(String(result.reason)))throw new HttpError(503,'transcription_unavailable');
     const statuses=VIDEOS.includes(kind)?SCREENINGS:HEARINGS;
     return {kind:'extraction_status',text:statuses[String(result.state)]??statuses.failed!};

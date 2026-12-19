@@ -16,6 +16,7 @@ import {allowPrepared} from './prepared-context.js';
 import {enterFamily,leaveFamily,releaseOperation,type ExecutionAuthority} from './workflows/store.js';
 import {recordSchedule} from './workflows/schedules.js';
 import {ownerChat} from './assistant-policy.js';
+import {searchText} from './stores/search-words.js';
 
 export const managedRunSchema=`CREATE TABLE IF NOT EXISTS managed_runs (
   event_id text PRIMARY KEY REFERENCES events(id),
@@ -147,7 +148,7 @@ export async function finishRun(pool:pg.Pool,input:unknown) {
       await client.query('COMMIT');return {event_id:event,state:row.state,duplicate:true};
     }
     await client.query(`INSERT INTO derived_artifacts(id,event_id,kind,content,search_text,provenance) VALUES($1,$2,$6,$3,$4,$5) ON CONFLICT DO NOTHING`,
-      [resultId,event,content,text.replaceAll('\0',''),JSON.stringify(capturedProvenance),row.channel==='scheduler'?'scheduled_result':'browser_result']);
+      [resultId,event,content,searchText(text),JSON.stringify(capturedProvenance),row.channel==='scheduler'?'scheduled_result':'browser_result']);
     // A late durable receipt is retained as evidence, but cannot turn an expired
     // lease into a claim that execution was continuously supervised.
     const current=(await client.query('SELECT epoch FROM guard_state WHERE singleton FOR SHARE')).rows[0];

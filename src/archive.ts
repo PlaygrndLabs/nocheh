@@ -6,6 +6,7 @@ import {chatFamily,requestWorkflow} from './workflows/store.js';
 import {chatUpdateSql,isChatMessage} from './chats.js';
 import {isDoorApp} from './chat-wire.js';
 import {projectSource, sourceDescriptor, sourceLabel, type SourceDescriptor} from './source-model.js';
+import {searchText} from './stores/search-words.js';
 
 export const digest = (value: string | Uint8Array): string => createHash('sha256').update(value).digest('hex');
 export function canonical(value: unknown): string {
@@ -145,7 +146,7 @@ export async function ingest(pool: pg.Pool, value: Envelope, dispatch=true): Pro
     const added = await client.query(`INSERT INTO events(id,source_key,channel,scope,source_id,revision,origin,kind,occurred_at,payload,payload_hash,original_text,search_text,wire,bot_id)
       VALUES($1,$2,$15,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) ON CONFLICT DO NOTHING RETURNING id`,
     [id,value.key,value.scope,value.source_id,value.revision,value.origin,value.kind,value.occurred_at,payload,contentHash,
-      value.text === null ? null : Buffer.from(value.text), (value.text ?? '').replaceAll('\0',''),
+      value.text === null ? null : Buffer.from(value.text), searchText(value.text ?? ''),
       value.wire_base64 === undefined ? null : Buffer.from(value.wire_base64,'base64'),value.bot_id,value.channel ?? 'telegram']);
     if (!added.rowCount) {
       const previous = await client.query<{payload_hash:string}>('SELECT payload_hash FROM events WHERE id=$1',[id]);

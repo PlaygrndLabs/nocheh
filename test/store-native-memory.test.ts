@@ -18,7 +18,7 @@ import {honchoEngine} from '../src/memory/honcho.js';
 import {memoryWallName} from '../src/stores/memory-walls.js';
 import {installChatsForTest} from '../src/chats.js';
 import {legacyDirectory} from './fixture-groups.js';
-import {VOICE_ARCHIVED} from '../src/stores/reprocessing.js';
+import {SUMMARY_OPENING,VOICE_ARCHIVED} from '../src/stores/reprocessing.js';
 
 /** The chats the recall and search cases below name, as the seeder makes their rows (ADR-0252). */
 const recallChats=()=>legacyDirectory(['-100','-100/topic/3','-200'],{owner:'123',served:['-100','-200']});
@@ -1042,11 +1042,12 @@ test('forwards and files the owner sent are kept apart from the owner\'s own wor
       assert.deepEqual(ownerWrites.filter(row=>row.content.includes(mark)).map(row=>[row.record,row.session,row.content]),[],'no owner write holds '+mark);
     // A long file is learned from its start, so learning never sends a model all of a book (ADR-0420).
     const book=await say('123',123,{document:{file_id:key+':book',file_unique_id:'b',file_name:'book.txt'}});
-    await read(book,'extracted_text','BOOKMARK '+'b'.repeat(60000)+' BOOKEND');queued.push(...await services.memory.queueSource(book));
+    // Memory learns the file's own words, never the summary on top of them (ADR-0425).
+    await read(book,'extracted_text',SUMMARY_OPENING+'SUMMARYMARK a made-up book.]\n\nBOOKMARK '+'b'.repeat(60000)+' BOOKEND');queued.push(...await services.memory.queueSource(book));
     const writes=(await stores.control.query("SELECT prepared_id FROM memory_ingestion_receipts WHERE source_reference->>'id'=$1 AND retired_at IS NULL",[book.id])).rows;
     const learnedBook=(await stores.derived.query('SELECT content FROM derived_artifacts WHERE id=ANY($1::text[])',[writes.map(row=>row.prepared_id)])).rows.map(row=>row.content.toString()).join('');
     assert.ok(writes.length>=5,'a long record is written in parts');
-    assert.ok(learnedBook.includes('BOOKMARK')&&!learnedBook.includes('BOOKEND'));
+    assert.ok(learnedBook.includes('BOOKMARK')&&!learnedBook.includes('BOOKEND')&&!learnedBook.includes('SUMMARYMARK'));
     assert.ok(learnedBook.includes("[Only the first 50,000 of this file's 60,017 characters are here.]"));
     // A video's speech is someone else's words, like an audio file's (ADR-0350). A video with no speech is learned from its
     // caption alone; one not read yet, or a voice note archived until a voice provider has a key, still waits.

@@ -13,7 +13,9 @@ cost depends on the messages and the models.
 
 Voice notes, and the speech in videos, are transcribed at import when Settings › Models has a voice
 provider with a key, priced per minute of audio from the export's own durations. Each photo or image is read once
-with the Images model, priced at typical tokens for one image and its text.
+with the Images model, priced at typical tokens for one image and its text. A file whose read text is longer than 2,000
+characters gets a short summary on the Secret check model (ADR-0425); which files are that long shows only once they
+are read, so every document, audio and video file is counted, at typical tokens for one summary: an upper bound.
 """
 import math
 from datetime import datetime, timedelta, timezone
@@ -39,6 +41,9 @@ LEARNING_CHECKS_PER_CALL = 2
 # Typical tokens (input, output) of reading one image: the image at the model's usual size, the
 # instruction, and its text and description.
 IMAGE_TOKENS = (1800, 300)
+# Typical tokens (input, output) of one file summary: the instruction and up to 20,000 characters of the file's text, and
+# two or three sentences.
+SUMMARY_TOKENS = (5000, 150)
 
 
 def recent(state, now=None, rows=honcho_rows):
@@ -57,8 +62,8 @@ def voice(values, notes, seconds, videos=0, video_seconds=0):
             'cost_usd': round(math.ceil((seconds + video_seconds) / 60) * MODELS[route.model], 2)}
 
 
-def estimate(state, messages, characters, call=None, now=None, voice_notes=0, voice_seconds=0, images=0, videos=0, video_seconds=0):
-    if any(type(value) is not int or value < 0 for value in (messages, characters, voice_notes, voice_seconds, images, videos, video_seconds)):
+def estimate(state, messages, characters, call=None, now=None, voice_notes=0, voice_seconds=0, images=0, videos=0, video_seconds=0, files=0):
+    if any(type(value) is not int or value < 0 for value in (messages, characters, voice_notes, voice_seconds, images, videos, video_seconds, files)):
         raise ValueError('invalid_learning_estimate')
     from tools.operations.installation.configuration import load
     values = load(state); known = provider_routes.providers(values)
@@ -82,7 +87,8 @@ def estimate(state, messages, characters, call=None, now=None, voice_notes=0, vo
     learned_check = row('guard', LEARNING_CHECKS_PER_CALL * honcho_calls if guarded else 0,
                         (per_call[1] / LEARNING_CHECKS_PER_CALL + CHECK_PROMPT_TOKENS, check_output))
     pictures = row('image', images, IMAGE_TOKENS)
-    priced = [check, row('memory', honcho_calls, per_call), learned_check, pictures]
+    summaries = row('guard', files, SUMMARY_TOKENS)
+    priced = [check, row('memory', honcho_calls, per_call), learned_check, pictures, summaries]
     if call is None:
         from tools.operations.archive.archive import API
         call = API().call
@@ -104,4 +110,6 @@ def estimate(state, messages, characters, call=None, now=None, voice_notes=0, vo
             'secret_check': {'cost_usd': None if secret is None else round(secret, 2), 'calls': check_calls},
             'voice': voice(values, voice_notes, voice_seconds, videos, video_seconds),
             'images': {'count': images, 'model': pictures['model'],
-                       'cost_usd': None if known_cost(costs[3]) is None else round(known_cost(costs[3]), 2)}}
+                       'cost_usd': None if known_cost(costs[3]) is None else round(known_cost(costs[3]), 2)},
+            'summaries': {'files': files, 'model': summaries['model'],
+                          'cost_usd': None if known_cost(costs[4]) is None else round(known_cost(costs[4]), 2)}}
