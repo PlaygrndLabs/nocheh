@@ -5692,9 +5692,10 @@ class ProductScenarios(Scenarios):
                 # Who may open it at all.
                 self.member_app('owner_refused', '/me', OWNER, status=403, error='member_required')
                 self.member_app('stranger_closed', '/me', self.fresh_person(), status=403, error='member_app_closed')
-                # A group's "Open board" button opens the app from the group (ADR-0398); a channel never does.
+                # A group's "Open board" button opens the app from the group (ADR-0398), and the chat list's "Open" button
+                # from whichever chat is open, a channel included (ADR-0430).
                 self.member_app('group_launch_opens', '/me', launch=self.f.launch(person, chat_type='supergroup'))
-                self.member_app('channel_launch_refused', '/me', launch=self.f.launch(person, chat_type='channel'), status=401, error='member_app_launch_invalid')
+                self.member_app('channel_launch_opens', '/me', launch=self.f.launch(person, chat_type='channel'))
                 self.member_app('other_key_refused', '/me', launch=self.f.launch(person, other_key=True), status=401, error='member_app_launch_invalid')
                 self.member_app('other_bot_refused', '/me', launch=self.f.launch(person, bot_id=654321), status=401, error='member_app_launch_invalid')
                 self.member_app('hour_old_launch_refused', '/me', launch=self.f.launch(person, auth_date=int(time.time())-3700), status=401,

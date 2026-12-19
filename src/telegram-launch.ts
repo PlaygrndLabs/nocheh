@@ -21,13 +21,14 @@ export const MEMBER_LAUNCH_MAX_AGE=3600;
 /** Launch data longer than this is refused unread. */
 export const LAUNCH_MAX_BYTES=8192;
 
-/** Where a members' launch may come from besides the menu button: a link in the user's own chat with the bot, or one in
- * a group, such as the board button of a group's status message (ADR-0398). */
-export const MEMBER_LAUNCH_CHATS=['sender','group','supergroup'] as const;
-export type LaunchChat=typeof MEMBER_LAUNCH_CHATS[number];
-/** Who opened a Mini App, as the signed launch data says. `chat_type` is absent for the menu button, 'sender' for a
- * link in the user's own chat with the bot and 'group' or 'supergroup' for a link in a group; any other value is refused
- * before this is returned. Whoever tapped the link is the user Telegram signed, wherever the link was. */
+/** The chat kinds Telegram names in launch data (https://core.telegram.org/bots/webapps#webappinitdata). A launch may
+ * come from any of them (ADR-0430): Telegram Desktop's "Open" button in the chat list, and a bot profile's, sign
+ * whichever chat is open at that moment, a channel or another person's chat included. */
+export const LAUNCH_CHATS=['sender','private','group','supergroup','channel'] as const;
+export type LaunchChat=typeof LAUNCH_CHATS[number];
+/** Who opened a Mini App, as the signed launch data says. `chat_type` is absent for the menu button and otherwise names
+ * the chat the app was opened from; a kind Telegram has not documented is left out. Whoever opened it is the user
+ * Telegram signed, wherever that was, so the chat never decides who the user is or what they read. */
 export interface LaunchUser {user_id:string;auth_date:number;language_code?:string;chat_type?:LaunchChat}
 export type LaunchUserCheck={botId:string;key:KeyObject;maxAgeSeconds:number;now?:number};
 /** The owner's check: the owner's Telegram user id besides the bot and the key. */
@@ -56,16 +57,13 @@ function signedLaunch(raw:string,check:{botId:string;key:KeyObject;maxAgeSeconds
 
 /**
  * Checks launch data for any Telegram user, within `maxAgeSeconds` (MEMBER_LAUNCH_MAX_AGE for the members' app): every
- * check verifyLaunch makes, and a `chat_type` other than absent or one of MEMBER_LAUNCH_CHATS (a launch from a channel
- * or another person's chat) is refused. Throws HttpError 401 telegram_launch_required, telegram_launch_invalid or telegram_launch_expired;
- * it never says whether the user is anyone Nocheh knows.
+ * check verifyLaunch makes, whichever chat it was opened from (ADR-0430). Throws HttpError 401 telegram_launch_required,
+ * telegram_launch_invalid or telegram_launch_expired; it never says whether the user is anyone Nocheh knows.
  */
 export function verifyLaunchUser(raw:string,check:LaunchUserCheck):LaunchUser {
   const launch=signedLaunch(raw,check);
   if(!TELEGRAM_ID.test(launch.id))throw new HttpError(401,'telegram_launch_invalid');
-  const chatType=launch.params.get('chat_type');
-  const chat=MEMBER_LAUNCH_CHATS.find(item=>item===chatType);
-  if(chatType!==null&&!chat)throw new HttpError(401,'telegram_launch_invalid');
+  const chat=LAUNCH_CHATS.find(item=>item===launch.params.get('chat_type'));
   return {user_id:launch.id,auth_date:launch.issued,...(launch.language?{language_code:launch.language}:{}),...(chat?{chat_type:chat}:{})};
 }
 
