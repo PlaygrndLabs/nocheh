@@ -20,6 +20,24 @@ RECORDINGS = {'voice_message', 'audio_file', 'video_message'}
 VIDEOS = {'video_file'}
 # Export media types kept as originals only; other images are read.
 UNREAD = {'sticker', 'animation', 'video_file'}
+# Audio, video and pictures sent as plain files are read as what they are (ADR-0420, src/stores/reprocessing.ts readingKind).
+AUDIO_NAMES = {'.mp3', '.m4a', '.aac', '.ogg', '.oga', '.opus', '.wav', '.flac', '.wma', '.amr', '.aif', '.aiff', '.caf', '.weba', '.mka'}
+VIDEO_NAMES = {'.mp4', '.m4v', '.mov', '.mkv', '.webm', '.avi', '.wmv', '.3gp', '.mpg', '.mpeg', '.flv', '.mts', '.m2ts'}
+IMAGE_NAMES = {'.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp', '.tif', '.tiff', '.heic', '.heif', '.avif'}
+
+
+def reading_kind(artifact):
+    """What an export's file is read as: its preview picture never; a plain file by its MIME type, else its name."""
+    if str(artifact.get('source_ref', '')).startswith('desktop:thumbnail:'):
+        return 'thumbnail'
+    if artifact['kind'] != 'file':
+        return artifact['kind']
+    mime = str(artifact['metadata'].get('mime_type') or '').split(';')[0].strip().lower()
+    name = PurePosixPath(str(artifact['metadata'].get('relative_path') or '')).suffix.lower()
+    for kind, names in (('audio', AUDIO_NAMES), ('video', VIDEO_NAMES), ('image', IMAGE_NAMES)):
+        if mime.startswith(kind + '/') or (not mime.startswith(('audio/', 'video/', 'image/')) and name in names):
+            return kind
+    return 'file'
 
 
 def safe_name(name):
@@ -131,12 +149,12 @@ def inspect(directory, mapping=None):
             size = sizes.get(path) or (path.stat().st_size if path.is_file() else None)
             if size is None: missing += 1
             else: too_large[artifact['metadata']['relative_path']] = size
-        if any(a['kind'] in RECORDINGS and a['state'] == 'pending' for a in record['artifacts']):
+        kinds = [reading_kind(a) for a in record['artifacts'] if a['state'] == 'pending']
+        if any(kind in RECORDINGS or kind == 'audio' for kind in kinds):
             voices += 1; seconds += length
-        elif any(a['kind'] in VIDEOS and a['state'] == 'pending' for a in record['artifacts']):
+        elif any(kind in VIDEOS or kind == 'video' for kind in kinds):
             videos += 1; video_seconds += length
-        images += sum(a['state'] == 'pending' and a['kind'] not in UNREAD and (a['kind'] == 'photo' or
-                      str(a['metadata'].get('mime_type') or '').lower().startswith('image/')) for a in record['artifacts'])
+        images += sum(kind in ('photo', 'image') for kind in kinds)
     # The import copies the export and its files into the archive.
     check_room(directory, stored)
     for chat in chats:

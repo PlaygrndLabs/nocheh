@@ -164,6 +164,21 @@ async function backgroundJob(args:Value,context:ToolContext) {
 /** The longest archive_read result: what an original adds about its thread is left out, last first, to stay within it,
  *  and what it showed before is never cut further (ADR-0261). */
 export const ARCHIVE_READ_LIMIT=16000;
+/** How much of a file's or recording's text archive_read shows from a given character (ADR-0420). */
+const READ_ON=10000;
+/** Where a long text holds the words asked for, as written, case aside: up to five passages of about 600 characters, each
+ *  with the character it starts at, so the agent reads on from there (ADR-0420). */
+function passages(content:string,words:string):{from:number;text:string}[] {
+  const pattern=new RegExp(words.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'giu'),found:{from:number;text:string}[]=[];
+  let last=-Infinity,index=0,at=0;
+  for(const match of content.matchAll(pattern)) {
+    at+=size(content.slice(index,match.index));index=match.index;
+    if(at<last+600)continue;
+    const from=Math.max(0,at-300);found.push({from,text:cut(content,from,at+size(match[0])+300)});last=at;
+    if(found.length>=5)break;
+  }
+  return found;
+}
 /** One related message as archive_read shows it: its id, tag, by and the reader's own copy of its text, cut short. */
 function related(value:unknown,limit:number) {
   const item=record(value),source=String(item.source??'');
@@ -206,6 +221,10 @@ async function archiveRead(args:Value,context:ToolContext) {
     const source=id.startsWith('nocheh:event:')?id.slice('nocheh:event:'.length):id;
     if(!hex.test(source))throw new Error('invalid_source');
     const replies=clamp(integer(args.replies,3),0,10),chain=clamp(integer(args.chain,1),0,5);
+    // A long file's text reads on by page from a character (ADR-0420); without from, its start shows.
+    const from=args.from===undefined||args.from===null?null:Math.max(0,integer(args.from,0));
+    const find=args.find===undefined||args.find===null||args.find===''?null:args.find;
+    if(find!==null&&(typeof find!=='string'||!find.trim()||find.length>200))throw new Error('invalid_find');
     const found=record(await request(context,'/v1/events/'+source+query({replies:String(replies),chain:String(chain)}))),event=record(found.event),body=String(event.text||'');
     // Full raw payloads stay in the authenticated archive and export. Model context is bounded and labels generated content apart.
     const result:Value={source:found.source,scope:event.scope,origin:event.origin,kind:event.kind,text:cut(body,0,12000),truncated:size(body)>12000,
@@ -214,7 +233,10 @@ async function archiveRead(args:Value,context:ToolContext) {
       artifacts:list(found.artifacts).slice(0,50).map(value=>{const item=record(value);return {id:item.id,kind:item.kind,state:item.state};}),
       derived:list(found.derived).slice(0,5).map(value=>{const item=record(value);
         if(typeof item.content_base64!=='string')throw new Error('invalid_derived');
-        return {id:item.id,kind:item.kind,text:cut(Buffer.from(item.content_base64,'base64').toString('utf8'),0,2000),
+        const content=Buffer.from(item.content_base64,'base64').toString('utf8'),length=size(content),start=from??0,end=start+(from===null?2000:READ_ON);
+        const shown=find!==null?{found:passages(content,find.trim()),characters:length}:
+          {text:cut(content,start,end),...(length>2000||from!==null?{characters:length}:{}),...(length>end?{next:end}:{})};
+        return {id:item.id,kind:item.kind,...shown,
           provenance:cut(typeof item.provenance==='string'?item.provenance:String(text(item.provenance)),0,1000)};})};
     // Who · where · when, and the thread around it (ADR-0261), as storage names them for this reader.
     if(typeof found.tag!=='string')return text(result);
@@ -608,9 +630,12 @@ export const mcpTools:readonly McpTool[]=[
     'A recalled fact opens by its memory id and number (id=nocheh:memory:<id> fact=<n>, from a memory block or memory_recall\'s facts_source): its text, '+
     'by, at and its sources, each openable as a message; without fact, the first facts\' numbers and tags. A fact whose source was retired, or that memory '+
     'no longer holds, is unavailable. A native note in this turn\'s memory evidence opens by its ref (note=<ref>, in place of id): the messages it was written from, '+
-    'up to 5, each with tag and by and openable as a message; a ref opens only in the turn whose evidence showed it.',
+    'up to 5, each with tag and by and openable as a message; a ref opens only in the turn whose evidence showed it. '+
+    'A message\'s derived items are the text read from its files and recordings: each shows its first 2,000 characters; from=<n> shows 10,000 from character n. '+
+    'characters says how many a long one has and next where the following page starts: read on with from=next until there is no next. '+
+    'In a long text, find=<words> shows instead up to 5 passages that hold those words as written, each with the from it starts at; try one distinctive word when a longer find misses.',
     inputSchema:shape({id:{type:'string'},fact:{type:'integer',minimum:1,maximum:200},note:{type:'string',pattern:'^[a-f0-9]{12}$'},
-      replies:{type:'integer',minimum:0,maximum:10},chain:{type:'integer',minimum:0,maximum:5}}),run:archiveRead},
+      replies:{type:'integer',minimum:0,maximum:10},chain:{type:'integer',minimum:0,maximum:5},from:{type:'integer',minimum:0},find:{type:'string',maxLength:200}}),run:archiveRead},
   {name:'archive_page',description:'Read a conversation in time order, oldest first, one page at a time: messages, edits, reactions, replies and the text of their files and voice notes. '+
     'Use it to go through a period (from and to as YYYY-MM-DD) or a whole chat; pass next as after for the following page until complete is true. '+
     'position says how many of the chat\'s records are read through. Only the owner may name another chat, by an ID from mcp__nocheh__owner_read. '+

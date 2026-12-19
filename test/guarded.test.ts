@@ -4,7 +4,7 @@ import pg from 'pg';
 import {initialize} from '../src/database.js';
 import {ingest,digest,type Envelope} from '../src/archive.js';
 import {guardedValue,prepareGuarded,prepareValues,editGuarded,guardedHistory,inspectGuarded,inspectRevision,browseData,replaceValues,requestFields,structureOnly,textValues} from '../src/guarded.js';
-import {literalSpans,mask,patternSpans} from '../src/guard.js';
+import {literalSpans,mask,patternSpans,splitText} from '../src/guard.js';
 
 test('PostgreSQL guarded projections preserve originals, survive retries/restarts, and never authorize learning',{skip:!process.env.PGHOST},async()=>{
   const connection={host:process.env.PGHOST,user:'nocheh',database:'nocheh',password:process.env.PGPASSWORD};
@@ -128,4 +128,26 @@ test('a guarded copy keeps its source\'s keys when a finding is part of one, and
   const prepared=await prepareValues(client,[{id:'fixture-source',input}],'fixture',async()=>['text']);
   assert.deepEqual(JSON.parse(JSON.stringify(prepared.get('fixture-source'))),
     {text:'Please *** me the gate code.',kind:'runtime_con***',provenance:{purpose:'assistant','***':'plain'}});
+});
+
+test('a long text\'s secret check runs a few batches at once, and keeps every batch that came back when one fails (ADR-0420)',async()=>{
+  const inserts:string[]=[];
+  const client={query:async(sql:string,values?:unknown[])=>{if(sql.startsWith('INSERT INTO guard_fragments'))inserts.push(String(values![0]));return {rows:[]};}} as unknown as pg.PoolClient;
+  const long=Array.from({length:24000},(_,n)=>'word'+n).join(' ');
+  let active=0,most=0,calls=0;
+  const detect=(fail?:number)=>async(text:string)=>{
+    const call=++calls;active++;most=Math.max(most,active);
+    await new Promise(resolve=>setTimeout(resolve,20));active--;
+    if(call===fail)throw new Error('checker down');
+    return text.includes('word77 ')?['word77']:[];
+  };
+  const prepared=await prepareValues(client,[{id:'long-source',input:{text:long}}],'fixture',detect());
+  const pieces=[...new Set(textValues({text:long}))].flatMap(value=>splitText(value)).length;
+  assert.ok(calls>3,'the text needs more than one round');assert.equal(most,3,'at most three checks run at once');
+  assert.equal(inserts.length,pieces,'every piece is saved');
+  assert.match((prepared.get('long-source') as {text:string}).text,/word76 \*\*\* word78/);
+  inserts.length=0;calls=0;most=0;
+  await assert.rejects(prepareValues(client,[{id:'long-source',input:{text:long}}],'fixture',detect(2)),/checker down/);
+  assert.equal(calls,3,'a failed round stops before the next round');
+  assert.ok(inserts.length>=4&&inserts.length<pieces,'the two batches of the round that came back are saved, so a retry checks only what is left');
 });

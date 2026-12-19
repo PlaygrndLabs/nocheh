@@ -39,8 +39,10 @@ MIME = {'audio/ogg': '.ogg', 'audio/opus': '.opus', 'audio/mpeg': '.mp3', 'audio
         'audio/x-m4a': '.m4a', 'audio/m4a': '.m4a', 'audio/aac': '.aac', 'audio/wav': '.wav', 'audio/x-wav': '.wav',
         'audio/wave': '.wav', 'audio/webm': '.webm', 'audio/flac': '.flac', 'audio/x-flac': '.flac', 'video/mp4': '.mp4',
         'video/webm': '.webm'}
-# A video's container is told apart by its bytes, so any video without a known name or MIME type is read as MP4.
-KINDS = {'voice': '.ogg', 'video_note': '.mp4', 'video': '.mp4', 'video_file': '.mp4'}
+# A container is told apart by its bytes, so any recording without a known name or MIME type is read by its kind:
+# a video as MP4 and audio, such as audio or video sent as a plain file (ADR-0420), as MP3.
+KINDS = {'voice': '.ogg', 'voice_message': '.ogg', 'audio': '.mp3', 'audio_file': '.mp3', 'video_note': '.mp4',
+         'video_message': '.mp4', 'video': '.mp4', 'video_file': '.mp4'}
 # Videos whose speech is transcribed, as Nocheh names them (src/stores/reprocessing.ts VIDEOS), and the longest one
 # transcribed: a longer video keeps its original only, so one long recording never runs past the time limit or the bill.
 VIDEOS = {'video', 'video_file'}

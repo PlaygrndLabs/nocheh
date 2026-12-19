@@ -7,7 +7,7 @@ import {observation,type Observation} from '../workflows/pipeline.js';
 import {enterFamily,leaveFamily,releaseOperation,type ExecutionAuthority} from '../workflows/store.js';
 import {AttachmentRepository} from './attachments.js';
 import {GuardRepository} from './guards.js';
-import {ARCHIVED,RECORDINGS,ReprocessingRepository,type DerivationEngine} from './reprocessing.js';
+import {ARCHIVED,isRecording,ReprocessingRepository,type DerivationEngine} from './reprocessing.js';
 import {SelectionRepository} from './selections.js';
 import type {SourceReference} from './archive.js';
 
@@ -24,7 +24,7 @@ export class PreparationRepository {
     const source=await this.attachments.archive.captured(eventId);
     // A file too large to download is settled as a reference only; it has no bytes, text or guard source to wait for.
     const tooLarge=await this.attachments.tooLarge(eventId);
-    const manifests=(await this.stores.archive.query('SELECT id,kind,file_hash FROM artifacts WHERE event_id=$1 ORDER BY id',[eventId])).rows
+    const manifests=(await this.stores.archive.query('SELECT id,kind,source_ref,metadata,file_hash FROM artifacts WHERE event_id=$1 ORDER BY id',[eventId])).rows
       .filter(m=>m.file_hash||!tooLarge.has(m.id));
     const missing=manifests.filter(m=>!m.file_hash);
     if(missing.length) {
@@ -38,7 +38,7 @@ export class PreparationRepository {
       WHERE s.event_id=$1 AND s.kind IN ('transcript','extracted_text','extraction_status')`,[eventId])).rows;
     const pending=manifests.filter(m=>!selected.some(s=>s.artifact_id===m.id));
     for(const manifest of pending) {
-      const engine=RECORDINGS.includes(manifest.kind)?this.transcription:this.extraction;
+      const engine=isRecording(manifest)?this.transcription:this.extraction;
       const id=digest('reprocess:initial:'+manifest.id+':'+digest(engine.name+':'+engine.version));
       const job=(await this.stores.control.query('SELECT attempts,error_code FROM reprocess_jobs WHERE id=$1',[id])).rows[0];
       if(job?.error_code==='invalid_transcription_response')return observation('failed','transcription',job.attempts);
@@ -73,7 +73,7 @@ export class PreparationRepository {
       const check=job?(text:string)=>detect(text,true):(text:string)=>detect(text);
       await this.guards.register(source);
       await this.attachments.fetch(eventId,fetchFile,authority);
-      const manifests=(await this.stores.archive.query('SELECT id,kind,file_hash FROM artifacts WHERE event_id=$1 ORDER BY id',[eventId])).rows;
+      const manifests=(await this.stores.archive.query('SELECT id,kind,source_ref,metadata,file_hash FROM artifacts WHERE event_id=$1 ORDER BY id',[eventId])).rows;
       for(const manifest of manifests.filter(m=>m.file_hash)) {
         const file=await this.attachments.file(manifest.id);
         await this.guards.register(file);
@@ -82,7 +82,7 @@ export class PreparationRepository {
           WHERE s.artifact_id=$1 AND s.kind IN ('transcript','extracted_text','extraction_status') LIMIT 1`,[file.id])).rows[0];
         if(!selected) {
           // Every file is read whole, whoever sent it (ADR-0264).
-          const engine=RECORDINGS.includes(manifest.kind)?this.transcription:this.extraction;
+          const engine=isRecording(manifest)?this.transcription:this.extraction;
           const request=await this.reprocessing.request(file,engine.name,engine.version,{},'initial:'+file.id+':'+digest(engine.name+':'+engine.version));
           const output=await this.reprocessing.run(request,detectorVersion,check,authority);
           if(output)try {await this.selections.activate(output,null,digest('initial-selection:'+output.id),'automatic');}

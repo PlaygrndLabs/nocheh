@@ -1040,6 +1040,14 @@ test('forwards and files the owner sent are kept apart from the owner\'s own wor
     const ownerWrites=(await Promise.all([typed,ownForward,voice,forward,document,bare,quote,about].map(written))).flat().filter(row=>row.writer===ownerPeer);
     for(const mark of ['FORWARDMARK','FILEMARK','BAREMARK','QUOTEMARK'])
       assert.deepEqual(ownerWrites.filter(row=>row.content.includes(mark)).map(row=>[row.record,row.session,row.content]),[],'no owner write holds '+mark);
+    // A long file is learned from its start, so learning never sends a model all of a book (ADR-0420).
+    const book=await say('123',123,{document:{file_id:key+':book',file_unique_id:'b',file_name:'book.txt'}});
+    await read(book,'extracted_text','BOOKMARK '+'b'.repeat(60000)+' BOOKEND');queued.push(...await services.memory.queueSource(book));
+    const writes=(await stores.control.query("SELECT prepared_id FROM memory_ingestion_receipts WHERE source_reference->>'id'=$1 AND retired_at IS NULL",[book.id])).rows;
+    const learnedBook=(await stores.derived.query('SELECT content FROM derived_artifacts WHERE id=ANY($1::text[])',[writes.map(row=>row.prepared_id)])).rows.map(row=>row.content.toString()).join('');
+    assert.ok(writes.length>=5,'a long record is written in parts');
+    assert.ok(learnedBook.includes('BOOKMARK')&&!learnedBook.includes('BOOKEND'));
+    assert.ok(learnedBook.includes("[Only the first 50,000 of this file's 60,017 characters are here.]"));
     // A video's speech is someone else's words, like an audio file's (ADR-0350). A video with no speech is learned from its
     // caption alone; one not read yet, or a voice note archived until a voice provider has a key, still waits.
     const video=(id:string,caption:string)=>({caption,video:{file_id:key+':'+id,file_unique_id:id,duration:20,mime_type:'video/mp4'}});

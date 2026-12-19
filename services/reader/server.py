@@ -31,6 +31,9 @@ SOCKET = os.environ.get('NOCHEH_READER_SOCKET', '/run/reader/reader.sock')
 UIDS = tuple(int(value) for value in os.environ.get('NOCHEH_READER_UIDS', '61001,61002').split(',') if value.strip())
 LIMIT = 50 * 1024 * 1024
 HEAD = 64 * 1024
+# An answer's head line carries a document's text: at most 1,000,000 characters (services/hermes/document_text.py TEXT_LIMIT),
+# each at most 6 bytes once written as JSON.
+ANSWER = 8 * 1024 * 1024
 # The most a child may hand back after its head line.
 MADE = 40 * 1024 * 1024
 # How long a file may take, by kind, and how long a request waits for a free login; a request that finds none in time

@@ -10,11 +10,12 @@ import {GuardRepository,type GuardBinding} from './guards.js';
 import {LearnedMemoryRepository,type PreparedDependency} from './learned.js';
 import {ProjectRepository} from './projects.js';
 import {SelectionRepository,selectionId} from './selections.js';
-import {ARCHIVED,RECORDINGS} from './reprocessing.js';
+import {ARCHIVED,isRecording} from './reprocessing.js';
 import {EntityRepository,type EntityContext,type KnownPeople,type SavedClaim,type SavedClaims,type WaitingCards} from './entities.js';
 import {cutHeld,embeddedMessages,heldBy,heldKey,heldWithin,type Held} from '../source-facts.js';
 import {albumMembers,albumSettleMs} from './albums.js';
 import {telegramTopicId} from '../chats-telegram.js';
+import {FileTextBudget} from '../file-text.js';
 
 /** Facts learning already saved here that are not rules (guesses), read when a learning question is asked, so it leaves
  *  out what one already says (ADR-0366); only present when there are any. */
@@ -259,7 +260,7 @@ export class LearningContextRepository {
     const unquote=[...dropped].some(id=>targets.has(id));
     const dependencies:PreparedDependency[]=[],evidence:LearningEvidence[]=[],observations:PreparedLearningContext['observations']=[],unpinned:string[]=[],unquoted:string[]=[],unheld:string[]=[],
       untraced:string[]=[];
-    let emptyPin=false,topicRoot:string|null=null;
+    let emptyPin=false,topicRoot:string|null=null;const budget=new FileTextBudget();
     for(const reference of references.values()) {
       const id='events:'+reference.id,guarded=await this.guards.read(id,binding),value=guarded.value as any;
       dependencies.push({source_id:id,revision:guarded.revision,value_hash:digest(canonical(value))});
@@ -267,14 +268,16 @@ export class LearningContextRepository {
       const selected=(await this.access.stores.derived.query(`SELECT artifact_id,kind FROM derivative_selections WHERE event_id=$1
         AND kind IN ('transcript','extracted_text') AND active_revision IS NOT NULL ORDER BY id LIMIT 31`,[reference.id])).rows;
       if(selected.length>30)throw new HttpError(409,'learning_derivative_limit');
-      const media=(await this.access.stores.archive.query('SELECT id FROM artifacts WHERE event_id=$1 AND kind=ANY($2::text[])',[reference.id,RECORDINGS])).rows;
+      const media=(await this.access.stores.archive.query('SELECT id,kind,source_ref,metadata FROM artifacts WHERE event_id=$1',[reference.id])).rows.filter(isRecording);
       const unheard=media.map(m=>m.id as string).filter(id=>!selected.some(s=>s.artifact_id===id&&s.kind==='transcript'));
       if(unheard.length&&await this.awaitsTranscript(reference.id,unheard))throw new HttpError(409,'derivative_selection_pending');
       for(const selection of selected) {
         const current=await this.selections.current(reference.id,selection.artifact_id,selection.kind,binding);
         dependencies.push({source_id:'derived_artifacts:'+current.id,revision:current.guard_revision,value_hash:digest(canonical(current.value)),
           selection:{id:selectionId(reference.id,selection.artifact_id,selection.kind),revision:current.revision}});
-        derivatives.push({kind:selection.kind,id:current.id,value:current.value});texts.push(String((current.value as any).text??''));
+        // A long file's text is learned from its start: files share one budget, the message's own first (ADR-0420).
+        const value=selection.kind==='extracted_text'&&typeof (current.value as any)?.text==='string'?{...(current.value as any),text:budget.take((current.value as any).text)}:current.value;
+        derivatives.push({kind:selection.kind,id:current.id,value});texts.push(String((value as any).text??''));
       }
       // Nested replies can contain another topic's text. Resolve their independent
       // source references instead of smuggling embedded target content into this scope.

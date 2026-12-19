@@ -69,17 +69,22 @@ class ImportJobTests(unittest.TestCase):
                  'media_type':'voice_message','duration_seconds':40},
                 {'id':3,'type':'message','date':'2026-10-09T09:02:00','text':'Synthetic text','photo':'photos/a.jpg'},
                 {'id':4,'type':'message','date':'2026-10-09T09:03:00','text':'','file':'stickers/s.webp','media_type':'sticker','mime_type':'image/webp'},
-                {'id':5,'type':'message','date':'2026-10-09T09:04:00','text':'','file':'files/scan.png','mime_type':'image/png'},
+                {'id':5,'type':'message','date':'2026-10-09T09:04:00','text':'','file':'files/scan.png','mime_type':'image/png',
+                 'thumbnail':'files/scan.png_thumb.jpg'},
                 {'id':6,'type':'message','date':'2026-10-09T09:05:00','text':'Synthetic talk','file':'video_files/clip.mp4',
                  'media_type':'video_file','mime_type':'video/mp4','duration_seconds':130,'thumbnail':'video_files/clip.mp4_thumb.jpg'},
                 {'id':7,'type':'message','date':'2026-10-09T09:06:00','text':'','file':'(File not included. Change data exporting settings to download.)',
-                 'media_type':'video_file','mime_type':'video/mp4','duration_seconds':600}]}
-            for name in ('photos/a.jpg','stickers/s.webp','files/scan.png','video_files/clip.mp4'):
+                 'media_type':'video_file','mime_type':'video/mp4','duration_seconds':600},
+                # Audio and pictures sent as plain files are read as what they are; a preview picture never is (ADR-0420).
+                {'id':8,'type':'message','date':'2026-10-09T09:07:00','text':'','file':'files/talk.m4a','mime_type':'audio/mp4','duration_seconds':20},
+                {'id':9,'type':'message','date':'2026-10-09T09:08:00','text':'','file':'files/IMG_0001.HEIC'}]}
+            for name in ('photos/a.jpg','stickers/s.webp','files/scan.png','files/scan.png_thumb.jpg','video_files/clip.mp4',
+                         'files/talk.m4a','files/IMG_0001.HEIC'):
                 (upload/name).parent.mkdir(parents=True,exist_ok=True); (upload/name).write_bytes(b'synthetic image')
             (upload/'result.json').write_text(json.dumps(document))
             preview=inspect(root)
-            self.assertEqual((preview['voice_notes'],preview['voice_seconds']),(1,75),'a voice note without its file is not transcribed')
-            self.assertEqual(preview['image_files'],2,'a photo and an image file are read; a sticker and a video are not')
+            self.assertEqual((preview['voice_notes'],preview['voice_seconds']),(2,95),'a voice note without its file is not transcribed')
+            self.assertEqual(preview['image_files'],3,'a photo and two image files are read; a sticker, a video and a preview picture are not')
             self.assertEqual((preview['videos'],preview['video_seconds']),(1,130),'a video’s speech is transcribed when its file is included')
 
     def test_zip_paths_symlinks_and_duplicate_members_are_rejected(self):

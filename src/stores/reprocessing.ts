@@ -12,7 +12,7 @@ import type {RuntimeCall} from '../runtime.js';
 
 export interface DerivationEngine {
   readonly name:string;readonly version:string;readonly outputKind:'transcript'|'extracted_text';
-  run(bytes:Buffer,metadata:{kind:string;metadata:Record<string,unknown>},configuration:Record<string,unknown>):Promise<string|{kind:'extraction_status';text:string}>;
+  run(bytes:Buffer,metadata:ReadManifest,configuration:Record<string,unknown>):Promise<string|{kind:'extraction_status';text:string}>;
 }
 
 /** A PDF is never decoded as plain text, even when its bytes happen to be valid UTF-8. */
@@ -30,18 +30,40 @@ const SIGHTS:Record<string,string>={
   failed:'This image could not be read; its original file is kept.'};
 /** Videos whose speech is transcribed (ADR-0350): Telegram's and WhatsApp's own kind and a Telegram Desktop export's. */
 export const VIDEOS:readonly string[]=['video','video_file'];
-// Stickers and animations keep their original only; a video is never read as a document, only its speech is transcribed.
-const UNREAD=['sticker','animation',...VIDEOS];
+// Stickers, animations and the preview pictures chat apps make of a file keep their original only; a video is never
+// read as a document, only its speech is transcribed.
+const UNREAD=['sticker','animation','thumbnail',...VIDEOS];
+
+/** What a file's manifest says of it: its kind, where it came from and its app's details. */
+export interface ReadManifest {kind:string;source_ref?:string|null;metadata:Record<string,unknown>}
+/** Plain files: a document sent in Telegram or WhatsApp, and a file of a Telegram Desktop export. */
+const PLAIN=['document','file'];
+const AUDIO=/\.(mp3|m4a|aac|ogg|oga|opus|wav|flac|wma|amr|aiff?|caf|weba|mka)$/i,MOVIES=/\.(mp4|m4v|mov|mkv|webm|avi|wmv|3gp|mpe?g|flv|mts|m2ts)$/i,
+  PICTURES=/\.(jpe?g|png|gif|webp|bmp|tiff?|heic|heif|avif)$/i;
+const fileName=(file:ReadManifest)=>[file.metadata.file_name,file.metadata.relative_path].find(value=>typeof value==='string') as string|undefined??'';
+const fileMime=(file:ReadManifest)=>typeof file.metadata.mime_type==='string'?file.metadata.mime_type.split(';')[0]!.trim().toLowerCase():'';
+/** What a file is read as (ADR-0420). A preview picture a chat app made of a file is never read. Audio, video and
+ *  pictures sent as plain files are read as the recording or image they are, by their MIME type, else their name;
+ *  every other file keeps its own kind. */
+export function readingKind(file:ReadManifest):string {
+  if(['thumbnail','thumb'].includes(file.kind)||file.source_ref?.startsWith('desktop:thumbnail:'))return 'thumbnail';
+  if(!PLAIN.includes(file.kind))return file.kind;
+  const mime=fileMime(file),name=fileName(file);
+  for(const [kind,pattern] of [['audio',AUDIO],['video',MOVIES],['image',PICTURES]] as const)
+    if(mime.startsWith(kind+'/')||(!mime.startsWith('audio/')&&!mime.startsWith('video/')&&!mime.startsWith('image/')&&pattern.test(name)))return kind;
+  return file.kind;
+}
 /** Files are read by the runtime's own readers (Hermes): documents (Word, Excel, PowerPoint, old
  * Office, OpenDocument, RTF, EPUB and PDF) by its document reader, and photos and images by its
- * vision tool with the Images model of Settings › Models. Plain UTF-8 text is read here. */
+ * vision tool with the Images model of Settings › Models. Small plain UTF-8 text is read here as it is;
+ * longer text, text in another encoding and ZIP files go to the reader too (ADR-0420). */
 export function documentExtraction(runtime:RuntimeCall):DerivationEngine {
   return {name:'runtime-documents',version:'2',outputKind:'extracted_text',async run(bytes,file,configuration){
     if(Object.keys(configuration).length)throw new HttpError(400,'unsupported_extraction_configuration');
-    const name=[file.metadata.file_name,file.metadata.relative_path].find(value=>typeof value==='string')??'';
+    const name=fileName(file),kind=readingKind(file);
     const mime=typeof file.metadata.mime_type==='string'?file.metadata.mime_type:'';
-    if(UNREAD.includes(file.kind))return {kind:'extraction_status',text:READINGS.unsupported!};
-    if(['photo','image'].includes(file.kind)||/^image\//i.test(mime)) {
+    if(UNREAD.includes(kind))return {kind:'extraction_status',text:READINGS.unsupported!};
+    if(['photo','image'].includes(kind)||/^image\//i.test(mime)) {
       const result=await runtime('image.read',{bytes_base64:bytes.toString('base64'),name,mime_type:mime},360000);
       if(result.state==='done'&&typeof result.text==='string'&&result.text)return result.text;
       if(result.state==='failed'&&['provider_error','rate_limited','timed_out'].includes(String(result.reason)))
@@ -59,6 +81,8 @@ export function documentExtraction(runtime:RuntimeCall):DerivationEngine {
 
 /** Recordings to transcribe: Telegram's own kinds and the media types of a Telegram Desktop export, videos included. */
 export const RECORDINGS:readonly string[]=['voice','audio','video_note','voice_message','audio_file','video_message',...VIDEOS];
+/** A file transcribed rather than read: a recording, or audio or video sent as a plain file (ADR-0420). */
+export const isRecording=(file:ReadManifest)=>RECORDINGS.includes(readingKind(file));
 /** Voice notes saved before transcription was set up keep their original bytes and this status. */
 export const VOICE_ARCHIVED='Voice note archived; transcription is not available.';
 /** A video saved before transcription was set up keeps its original file and this status. */
@@ -95,12 +119,12 @@ export function voiceTranscription(runtime:RuntimeCall):DerivationEngine {
     if(Object.keys(configuration).length)throw new HttpError(400,'unsupported_transcription_configuration');
     const text=(name:string)=>typeof file.metadata[name]==='string'?file.metadata[name] as string:'';
     // Telegram's stated length is the sender's to set: a usage hint only.
-    const duration=file.metadata.duration;
+    const duration=file.metadata.duration,kind=readingKind(file);
     const result=await runtime('voice.transcribe',{bytes_base64:bytes.toString('base64'),name:text('file_name')||text('relative_path'),
-      mime_type:text('mime_type'),kind:file.kind,...(typeof duration==='number'&&duration>=0?{duration}:{})},840000);
+      mime_type:text('mime_type'),kind,...(typeof duration==='number'&&duration>=0?{duration}:{})},840000);
     if(result.state==='done'&&typeof result.text==='string'&&result.text)return result.text;
     if(result.state==='failed'&&RETRY.has(String(result.reason)))throw new HttpError(503,'transcription_unavailable');
-    const statuses=VIDEOS.includes(file.kind)?SCREENINGS:HEARINGS;
+    const statuses=VIDEOS.includes(kind)?SCREENINGS:HEARINGS;
     return {kind:'extraction_status',text:statuses[String(result.state)]??statuses.failed!};
   }};
 }
@@ -154,7 +178,7 @@ export class ReprocessingRepository {
       else {
         await client.query("UPDATE reprocess_jobs SET state='running',attempts=attempts+1,error_code=NULL,updated_at=now() WHERE id=$1",[id]);
         if(!/^[a-f0-9]{64}$/.test(file.input_hash))throw new HttpError(409,'file_reference_conflict');
-        const manifest=(await this.stores.archive.query('SELECT kind,metadata,event_id,file_hash,byte_size FROM artifacts WHERE id=$1',[file.id])).rows[0];
+        const manifest=(await this.stores.archive.query('SELECT kind,source_ref,metadata,event_id,file_hash,byte_size FROM artifacts WHERE id=$1',[file.id])).rows[0];
         if(!manifest||manifest.event_id!==file.event.id||manifest.file_hash!==file.input_hash||Number(manifest.byte_size)!==file.byte_size)
           throw new HttpError(409,'file_reference_conflict');
         const bytes=await readFile(join(this.dataDir,'files',file.input_hash));

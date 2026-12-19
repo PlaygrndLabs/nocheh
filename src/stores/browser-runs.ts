@@ -14,6 +14,7 @@ import {ManagedExecutionRepository,managedIdentity as identity,managedEventId as
 import {RuntimeProfileRepository} from './runtime-profiles.js';
 import {runtimeProfile} from './runtime-profile.js';
 import {ownerChat} from '../assistant-policy.js';
+import {shareFileText} from '../file-text.js';
 export {managedStorageSchema} from './managed-execution.js';
 
 const protocol='managed-browser-v2';
@@ -102,6 +103,9 @@ export class BrowserRunRepository extends ManagedExecutionRepository {
       const extracted=selected.derived.find(d=>d.artifact_id===file.id&&d.kind==='extracted_text');
       files.push({id:file.id,sha256:hash,name:typeof file.metadata.file_name==='string'?file.metadata.file_name:'Attachment',
         kind:row.binding.mode==='off'&&file.kind==='image'?'image':'file',text:extracted?Buffer.from(extracted.content_base64,'base64').toString():null});}
+    // Files' texts share one budget in the turn; the agent reads the rest of a long one by page (ADR-0420).
+    const texts=shareFileText(files.map(file=>file.text as string|null),(_,from)=>`Read on with mcp__nocheh__archive_read id=nocheh:event:${row.event_id} from=${from}, or find a passage with find=<words>.`);
+    for(const [index,file] of files.entries())file.text=texts[index];
     const input:Input={principal,text:selected.event.text??'',transcripts,files,source_key:'nocheh:event:'+row.event_id};
     const reference=await this.derived.record({operation_id:'browser-input:'+row.event_id,source:row.source_reference,kind:'runtime_context',
       content:Buffer.from(canonical(input)),producer:'nocheh',producer_version:protocol,configuration:{binding:row.binding,profile:row.logical_profile},
