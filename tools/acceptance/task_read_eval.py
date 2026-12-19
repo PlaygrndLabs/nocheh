@@ -220,11 +220,12 @@ def meets(change, wanted):
 
 
 def as_stored(body, changes):
-    """The changes of a to-do list read as storage takes them: a "new" titled with the words of an item that has no task
-    is that item's task, and any other "new" is dropped."""
+    """The changes as storage takes them. In a to-do list read, a "new" titled with the words of an item that has no task
+    is that item's task, and any other "new" is dropped. In any other read, a task named like an item ("n1") is a new
+    task (ADR-0419)."""
     items = (body.get('message') or {}).get('checklist', {}).get('items')
     if items is None:
-        return changes
+        return [{**change, 'task': 'new'} if change['task'].startswith('n') and change['task'] != 'new' else change for change in changes]
     fold = lambda text: ' '.join(str(text).casefold().split())
     ids = {fold(entry['text']): entry['new'] for entry in items if 'new' in entry}
     kept = []
