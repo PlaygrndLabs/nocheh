@@ -15,7 +15,8 @@ Refines [ADR-0411](0411-a-read-finds-older-tasks-and-asks-between-people.md). Ac
 - `tasks.auto_update`: a task that waits on someone only for an answer or a decision waits no more once a message gives
   that answer, or the person who asked takes one as settled. The read sets who it waits on back to whoever does the work
   next, usually the person who asked, moves it back to the stage of that work when its stage only says it waits, and is
-  sure of it. The rule names no words, team or stage.
+  sure of it, also when the answer is in an earlier message and the new message only accepts it. The rule names no
+  words, team or stage.
 - `tools/acceptance/task_read_eval.py`: cases `answer_ends_wait` and `answer_ends_wait_fa` (56 cases).
 </decision>
 
