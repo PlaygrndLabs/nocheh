@@ -304,7 +304,7 @@ test('Telegram workflow dispatch uses current prepared derivatives and durable s
     native.set(stepped.reference.id,{state:'running',step:'messages'});await due(stepped.reference.id);
     assert.equal((await run(stepped.reference.id)).state,'running');
     const preview=sends.filter(item=>item.input.event_id===stepped.reference.id&&item.operation==='telegram.presence');
-    assert.deepEqual(preview.map(item=>item.input.status??null),[null,'🔎 Searching messages…'],'no line before the first tool, then the step\'s line');
+    assert.deepEqual(preview.map(item=>item.input.status??null),[null,'🔎 Searching messages'],'no line before the first tool, then the step\'s line');
     stopPress=true;await due(stepped.reference.id);
     assert.equal((await run(stepped.reference.id)).state,'cancelled');stopPress=false;
     assert.ok(calls.some(c=>c.input.event_id===stepped.reference.id&&c.operation==='run.cancel'),'Stop cancels the running turn');
