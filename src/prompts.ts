@@ -216,7 +216,7 @@ export const approvalTexts=[
   'task_scan_started: ✅ Approved. Nocheh reads the messages now; what it finds goes to the backlog.',
   'task_done: ✅ Approved and changed.','task_rejected: ❌ Rejected. Nothing changed.',
   'task_changed: 🚫 Not changed: the task, its list or the chats that see it changed after it was asked. Ask again if you still want it.',
-  'update_card: 📋 Not sure about this change in {project}, from {place}.','update_new: New task: {title}','update_task: Task: {title}',
+  'update_card: Should I make this change? From {place}, in {project}.','update_new: New task: {title}','update_task: Task: {title}',
   'update_title: Title: {value}','update_stage: Stage: {value}','update_priority: Priority: {value}','update_waits: Waits on: {value}',
   'update_blocked: Blocked by: {value}','update_due: Due: {value}','update_why: Why: {why}','update_none: none',
   'update_apply: ✅ Apply','update_dismiss: ❌ Dismiss','update_applied: ✅ Applied.','update_dismissed: ❌ Dismissed. The task stays as it is.',

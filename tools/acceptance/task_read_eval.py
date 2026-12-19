@@ -58,16 +58,19 @@ def listed(name, title, items, person=None, **more):
     return {'from': name, **({'person': person} if person else {}), 'checklist': {'title': title, **more, 'items': items}}
 
 
-def want(task, never=None, **fields):
+def want(task, never=None, optional=False, **fields):
     """A change a correct read makes, sure of it. A value is one allowed value, or a set of allowed values. `never`
-    names values a field must not be set to, such as a finished stage where a tick only hands the work on. With no
-    field, the read only has to name the task: a change of any field, or none, which marks the task as touched."""
-    return {'task': task, 'fields': fields, 'never': never or {}}
+    names values a field must not be set to, such as a finished stage where a tick only hands the work on; a list
+    value is named as a tuple of its sorted items. With no field, the read only has to name the task: a change of any
+    field, or none, which marks the task as touched. An `optional` change is right when made and not missed when not."""
+    return {'task': task, 'fields': fields, 'never': never or {}, 'optional': optional}
 
 
 # A team with follow-ups between people (ADR-0411): t5 and t6 are asks that already have a task.
 ASKS = [task('t1', 'Login page', here=True, tracks_this_topic=True), task('t2', 'Payment API', 'doing', waits_on=['p2'], place='Shop team'),
         task('t5', 'Set a sync meeting about the refund rules', waits_on=['p2'], here=True), task('t6', 'Send the logo files to Mira', waits_on=['p2'], here=True)]
+# A task Devon built that waits on Ali's review.
+REVIEWED = task('t7', 'Coupon codes', 'review', waits_on=['p3'], here=True)
 OTHERS = [{'id': 't61', 'title': 'Dark mode for the dashboard'}, {'id': 't62', 'title': 'Export orders as CSV'},
           {'id': 't63', 'title': 'Old landing page copy', 'closed': True}, {'id': 't64', 'title': 'حالت تاریک اپ موبایل'}]
 
@@ -158,6 +161,10 @@ CASES = [
      [want('new', waits_on=['p2'], priority={3, 4})]),
     ('workflow_followed', question(said('Devon', 'Login page shipped.', 'p2'), workflow=WORKFLOW),
      [want('t1', never={'stage': {'done', 'dropped'}}, stage={'review', 'doing'}, waits_on=['p3'])]),
+    # Work promised for after a release does not move a task that waits on its review (ADR-0426). Changing nothing is
+    # right; so is touching the task or adding one for the later work.
+    ('later_work_keeps_waits', question(said('Devon', 'I will fix the review bot notes on the coupon codes after we ship v1.', 'p2'), tasks=ASKS + [REVIEWED]),
+     [want('t7', optional=True, never={'waits_on': {('p2',)}, 'stage': {'todo', 'doing', 'done', 'dropped'}}), want('new', optional=True, waits_on=['p2'])]),
     ('workflow_message_wins', question(said('Mira', 'Ali is away this week, so I merged the login page myself. It is done.', 'p1'), workflow=WORKFLOW),
      [want('t1', stage='done')]),
 ]
@@ -198,11 +205,16 @@ def ask(url, key, model, effort, body, timeout):
     return {'seconds': seconds, 'changes': changes, 'usage': usage}
 
 
+def settled(value):
+    """A value as `never` names it: a list as the tuple of its sorted items."""
+    return tuple(sorted(value)) if isinstance(value, list) else value
+
+
 def meets(change, wanted):
     """Whether one answered change is the wanted one: the same task, and each wanted field set to an allowed value."""
     if change.get('task') != wanted['task']:
         return False
-    if any(field in change.get('set', ()) and change.get(field) in values for field, values in wanted.get('never', {}).items()):
+    if any(field in change.get('set', ()) and settled(change.get(field)) in values for field, values in wanted.get('never', {}).items()):
         return False
     for field, allowed in wanted['fields'].items():
         if field not in change.get('set', ()):
@@ -248,7 +260,7 @@ def score(expected, result, body=None):
     made = [change for change in result['changes'] if change['sure'] and (change['set'] or re.fullmatch(r'n[1-9]\d?', change['task']))]
     # A sure change that sets nothing only marks a listed task as touched (ADR-0411): it meets a want with no field, and is never wrong.
     touched = [change for change in result['changes'] if change['sure'] and not change['set'] and change['task'].startswith('t')]
-    missed = [wanted for wanted in expected if not any(meets(change, wanted) for change in made + (touched if not wanted['fields'] else []))]
+    missed = [wanted for wanted in expected if not wanted.get('optional') and not any(meets(change, wanted) for change in made + (touched if not wanted['fields'] else []))]
     # A sure change to a wanted task may set more than the case names (a stage beside who it waits on); one to any other task is wrong.
     wrong = [change for change in made if not any(change.get('task') == wanted['task'] for wanted in expected)
              or not any(meets(change, wanted) for wanted in expected)]
