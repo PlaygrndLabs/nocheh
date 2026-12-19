@@ -532,10 +532,11 @@ export function scheduleNoticeLines(text:string|undefined):Record<ScheduleNotice
 }
 /** The live preview in a private chat while a reply is written (ADR-0343): one "name: text" line for each kind of tool
  * the agent may start, shown with a Stop button from its first tool until the reply arrives. Code picks the line from the
- * kind alone (services/hermes/turn_steps.py STEPS), never from what the tool was asked. */
-export const stepTexts=['memory: 🧠 Checking memory…','messages: 🔎 Searching messages…','web: 🌐 Reading the web…','notion: 📒 Checking Notion…',
-  'github: 🐙 Checking GitHub…','gmail: 📧 Checking email…','sheets: 📊 Checking Google Sheets…','tasks: ✅ Checking tasks…',
-  'schedule: ⏰ Working on a schedule…','tools: 🛠 Working on it…'].join('\n');
+ * kind alone (services/hermes/turn_steps.py STEPS), never from what the tool was asked. No line ends in "…": Telegram
+ * adds its own moving dots after a draft. */
+export const stepTexts=['memory: 🧠 Checking memory','messages: 🔎 Searching messages','web: 🌐 Reading the web','notion: 📒 Checking Notion',
+  'github: 🐙 Checking GitHub','gmail: 📧 Checking email','sheets: 📊 Checking Google Sheets','tasks: ✅ Checking tasks',
+  'schedule: ⏰ Working on a schedule','tools: 🛠 Working on it'].join('\n');
 export const turnSteps=['memory','messages','web','notion','github','gmail','sheets','tasks','schedule','tools'] as const;
 export type TurnStep=typeof turnSteps[number];
 /** The live preview's line for a running turn's step, or undefined when it names none Nocheh knows. A line the owner

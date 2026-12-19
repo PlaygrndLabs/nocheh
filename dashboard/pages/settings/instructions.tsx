@@ -177,7 +177,7 @@ export const instructions: {key: string; title: string; hint: string}[] = [
   {
     key: 'telegram.step_texts',
     title: 'Live preview while a reply is written',
-    hint: 'In a Telegram private chat, once the agent starts its first tool, a short line shows what it is doing, with a Stop button, until the answer replaces it. Groups keep showing typing. One “name: text” line each, picked only by the kind of tool: memory, messages (your archive), web, notion, github, gmail, sheets, tasks, schedule, and tools for any other. Each shows as one line of up to 200 characters. Stop ends the reply unanswered. The “Show typing while working” switch on the Telegram page turns it off with typing. A line you remove keeps its default.',
+    hint: 'In a Telegram private chat, once the agent starts its first tool, a short line shows what it is doing, with a Stop button, until the answer replaces it. Groups keep showing typing. One “name: text” line each, picked only by the kind of tool: memory, messages (your archive), web, notion, github, gmail, sheets, tasks, schedule, and tools for any other. Each shows as one line of up to 200 characters; Telegram adds moving dots after it, so don’t end a line with “…”. Stop ends the reply unanswered. The “Show typing while working” switch on the Telegram page turns it off with typing. A line you remove keeps its default.',
   },
   {
     key: 'telegram.private_answer',

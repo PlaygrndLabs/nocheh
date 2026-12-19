@@ -16,9 +16,9 @@ test('every step the agent can name has a line, and only those',()=>{
   assert.ok((promptKeys as readonly string[]).includes('telegram.step_texts'));
   assert.equal(promptProblem('telegram.step_texts',stepTexts),null);
   for(const step of turnSteps)assert.ok(stepLine(undefined,step)?.trim(),step);
-  assert.equal(stepLine(undefined,'messages'),'🔎 Searching messages…');
+  assert.equal(stepLine(undefined,'messages'),'🔎 Searching messages');
   assert.equal(stepLine('messages: Looking through your chats\nweb:','messages'),'Looking through your chats','the owner\'s line is used');
-  assert.equal(stepLine('messages: Looking through your chats\nweb:','web'),'🌐 Reading the web…','an empty line keeps its default');
+  assert.equal(stepLine('messages: Looking through your chats\nweb:','web'),'🌐 Reading the web','an empty line keeps its default');
   for(const unknown of ['terminal','constructor','__proto__',undefined,7])assert.equal(stepLine(undefined,unknown),undefined,String(unknown));
 });
 
@@ -29,7 +29,7 @@ test('the preview line is one plain line the bot takes, and never stops a check 
     const running=(step?:string):TurnReceipt=>({state:'running',...(step?{step}:{})});
     const chat=(space:string)=>({principal:{space},body:{},binding:{}}) as any,mine=chat(OWNER);
     assert.equal(await stepStatus(control({}),running(),mine),undefined,'nothing before the first tool');
-    assert.equal(await stepStatus(control({}),running('web'),mine),'🌐 Reading the web…');
+    assert.equal(await stepStatus(control({}),running('web'),mine),'🌐 Reading the web');
     assert.equal(await stepStatus(control({}),running('unknown'),mine),undefined);
     for(const space of [GP1,GP1_TOPIC,'unknown-chat'])assert.equal(await stepStatus(control({}),running('web'),chat(space)),undefined,'a group or topic keeps typing');
     assert.equal(await stepStatus(control({'telegram.step_texts':'web: \tReading\u0085 pages now '}),running('web'),mine),'Reading  pages now');
@@ -43,9 +43,9 @@ test('only Telegram gets the line, and Stop on it comes back to the caller',asyn
   const seen:Record<string,unknown>[]=[];let answer:Record<string,unknown>|Error={state:'shown'};
   const call=async(_operation:string,input:Record<string,unknown>)=>{seen.push(input);if(answer instanceof Error)throw answer;return answer;};
   const target=(app:'telegram'|'whatsapp')=>({app,id:'reply-1',chat_id:'42',message_id:'7',archive_credential:'pass'}) as any;
-  assert.equal(await showPresence(call as any,target('telegram'),'🔎 Searching messages…'),null);
-  assert.equal(seen.at(-1)!.status,'🔎 Searching messages…');
-  await showPresence(call as any,target('whatsapp'),'🔎 Searching messages…');
+  assert.equal(await showPresence(call as any,target('telegram'),'🔎 Searching messages'),null);
+  assert.equal(seen.at(-1)!.status,'🔎 Searching messages');
+  await showPresence(call as any,target('whatsapp'),'🔎 Searching messages');
   assert.equal(seen.at(-1)!.status,undefined,'WhatsApp keeps plain typing');
   await showPresence(call as any,target('telegram'));
   assert.equal('status' in seen.at(-1)!,false,'no line before the first tool');
