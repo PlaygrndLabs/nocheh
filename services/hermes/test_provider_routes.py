@@ -106,6 +106,29 @@ class ProviderRouteTests(unittest.TestCase):
         save(self.state, {'NOCHEH_REPLY_BACKUP_MODEL': 'claude-haiku-5-5'}, view(self.state)['revision'])
         self.assertEqual(load(self.state)['NOCHEH_REPLY_BACKUP_MODEL'], 'claude-haiku-5-5')
 
+    def test_a_memory_lookup_model_needs_anthropic_as_the_memory_provider(self):
+        values = load(self.state)
+        self.assertEqual(routes.lookup_model(values), routes.route(values, 'memory').model)
+        with self.assertRaisesRegex(ValueError, "needs Anthropic's API"):
+            routes.validate({**values, 'NOCHEH_MEMORY_LOOKUP_MODEL': 'claude-haiku-5-5'})
+        values.update(NOCHEH_PROVIDER='anthropic', NOCHEH_MODEL='claude-sonnet-5-5', ANTHROPIC_API_KEY='synthetic-anthropic-key')
+        self.assertEqual(routes.lookup_model(values), 'claude-sonnet-5-5')
+        # Elsewhere learning asks Honcho's chat too, so the lookup model would change what memory learns (ADR-0431).
+        openai = {**values, 'NOCHEH_MEMORY_PROVIDER': 'openai', 'OPENAI_API_KEY': 'synthetic-openai-key', 'NOCHEH_MEMORY_MODEL': 'gpt-5.6-sol'}
+        with self.assertRaisesRegex(ValueError, "needs Anthropic's API"):
+            routes.validate({**openai, 'NOCHEH_MEMORY_LOOKUP_MODEL': 'gpt-5.6-mini'})
+        with self.assertRaisesRegex(ValueError, 'needs a model name'):
+            routes.validate({**values, 'NOCHEH_MEMORY_LOOKUP_MODEL': 'bad name!'})
+        values['NOCHEH_MEMORY_LOOKUP_MODEL'] = 'claude-haiku-5-5'
+        routes.validate(values)
+        self.assertEqual(routes.lookup_model(values), 'claude-haiku-5-5')
+        # Settings › Models may save it.
+        from tools.operations.installation.configuration import write_env, env_path
+        write_env(env_path(self.state), {**load(self.state), 'NOCHEH_PROVIDER': 'anthropic', 'NOCHEH_MODEL': 'claude-sonnet-5-5',
+                                         'ANTHROPIC_API_KEY': 'synthetic-anthropic-key'})
+        save(self.state, {'NOCHEH_MEMORY_LOOKUP_MODEL': 'claude-haiku-5-5'}, view(self.state)['revision'])
+        self.assertEqual(load(self.state)['NOCHEH_MEMORY_LOOKUP_MODEL'], 'claude-haiku-5-5')
+
     def test_invalid_providers_and_missing_keys_are_refused(self):
         values = load(self.state)
         bad = [

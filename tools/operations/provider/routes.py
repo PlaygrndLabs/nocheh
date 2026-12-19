@@ -33,7 +33,7 @@ PARTS = {
 DEFAULTS = {
     'NOCHEH_PROVIDER': '',
     'NOCHEH_REPLY_PROVIDER': '', 'NOCHEH_REPLY_MODEL': '', 'NOCHEH_REPLY_BACKUP_MODEL': '',
-    'NOCHEH_MEMORY_PROVIDER': '', 'NOCHEH_MEMORY_MODEL': '',
+    'NOCHEH_MEMORY_PROVIDER': '', 'NOCHEH_MEMORY_MODEL': '', 'NOCHEH_MEMORY_LOOKUP_MODEL': '',
     'NOCHEH_GUARD_PROVIDER': '', 'NOCHEH_GUARD_MODEL': '',
     'NOCHEH_IMAGE_PROVIDER': '', 'NOCHEH_IMAGE_MODEL': '',
     'NOCHEH_PROVIDERS': '[]', 'NOCHEH_PROVIDER_KEYS': '{}', 'ANTHROPIC_API_KEY': '',
@@ -193,6 +193,11 @@ def backup_model(values):
     return model if model and route(values, 'reply').configured else ''
 
 
+def lookup_model(values):
+    """The model memory lookups use (Honcho's chat, ADR-0431), on the memory provider; the memory model when none is set."""
+    return (values.get('NOCHEH_MEMORY_LOOKUP_MODEL') or '').strip() or route(values, 'memory').model
+
+
 def validate(values):
     known = providers(values)
     keys(values)
@@ -219,6 +224,14 @@ def validate(values):
             raise ValueError('The backup reply model needs a model name')
         if backup == reply.model:
             raise ValueError('The backup reply model must differ from the replies model')
+    lookup = (values.get('NOCHEH_MEMORY_LOOKUP_MODEL') or '').strip()
+    if lookup:
+        # Only on Anthropic's own API does memory learning make its own call; elsewhere it asks Honcho's chat too, so a
+        # lookup model there would also change what memory learns (ADR-0431).
+        if urlsplit(route(values, 'memory').url).hostname != 'api.anthropic.com':
+            raise ValueError("A memory lookup model needs Anthropic's API as the memory provider")
+        if not MODEL.fullmatch(lookup):
+            raise ValueError('The memory lookup model needs a model name')
     embedding_route(values)
     transcription_route(values)
 

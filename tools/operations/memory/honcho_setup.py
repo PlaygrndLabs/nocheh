@@ -74,6 +74,8 @@ def initialize(provider_state=PROVIDER_STATE):
     values=read_env(env_path(provider_state))
     settings={**DEFAULTS,**values}
     reasoning=routes.route(settings,'memory');embedded=routes.embedding_route(settings)
+    # Honcho's chat answers memory lookups; Honcho is built to run it on a small model (ADR-0431).
+    lookup=routes.lookup_model(settings) if reasoning.configured else reasoning.model
     embedding=embeddings({**settings,'NOCHEH_EMBEDDING_URL':embedded.url})
     for directory in ('','ledger'):
         (state/directory).mkdir(parents=True,exist_ok=True,mode=0o700)
@@ -94,11 +96,12 @@ def initialize(provider_state=PROVIDER_STATE):
     token=(state/'internal_token').read_text().strip()
     password=(state/'database_password').read_text().strip()
     # A changed key or address recreates the egress container, which reads keys at start.
-    revision=hashlib.sha256('\0'.join((reasoning.url,reasoning.model,reasoning_key,embedding.url,embedding.model,
+    revision=hashlib.sha256('\0'.join((reasoning.url,reasoning.model,lookup,reasoning_key,embedding.url,embedding.model,
                                          (state/'temporary_embedding_key').read_text())).encode()).hexdigest()[:16]
     (state/'meter.env').write_text(f'NOCHEH_EMBEDDING_PROVIDER={embedded.provider}\nNOCHEH_EMBEDDING_MODEL={embedding.model}\n'
                                    f'NOCHEH_EMBEDDING_URL={embedded.url}\nNOCHEH_REASONING_URL={reasoning.url}\n'
-                                   f'NOCHEH_REASONING_PROVIDER={reasoning.provider}\nNOCHEH_REASONING_MODEL={reasoning.model}\nNOCHEH_REASONING_KEY={reasoning_key}\n'
+                                   f'NOCHEH_REASONING_PROVIDER={reasoning.provider}\nNOCHEH_REASONING_MODEL={reasoning.model}\nNOCHEH_LOOKUP_MODEL={lookup}\n'
+                                   f'NOCHEH_REASONING_KEY={reasoning_key}\n'
                                    f'NOCHEH_ROUTE_REVISION={revision}\nNOCHEH_METER_SOURCE={source_revision(meter_sources())}\n')
     env={'DB_CONNECTION_URI':f'postgresql+psycopg://experiment:{password}@database:5432/honcho_experiment',
          'CACHE_URL':'redis://redis:6379/0?suppress=true','CACHE_ENABLED':'true',
@@ -124,10 +127,10 @@ def initialize(provider_state=PROVIDER_STATE):
          'EMBEDDING_MODEL_CONFIG__MODEL':embedding.model,
          'EMBEDDING_MODEL_CONFIG__OVERRIDES__BASE_URL':'http://meter:8790/v1',
          'EMBEDDING_MODEL_CONFIG__OVERRIDES__API_KEY_ENV':'NOCHEH_HONCHO_INTERNAL_TOKEN'}
-    model=reasoning.model
-    prefixes=['DERIVER_MODEL_CONFIG','SUMMARY_MODEL_CONFIG','DREAM_DEDUCTION_MODEL_CONFIG','DREAM_INDUCTION_MODEL_CONFIG']
-    prefixes += [f'DIALECTIC_LEVELS__{level}__MODEL_CONFIG' for level in DIALECTIC_LEVELS]
-    for prefix in prefixes:
+    # Learning's own Honcho parts keep the memory model; every chat level answers lookups with the lookup model.
+    prefixes=[(prefix,reasoning.model) for prefix in ('DERIVER_MODEL_CONFIG','SUMMARY_MODEL_CONFIG','DREAM_DEDUCTION_MODEL_CONFIG','DREAM_INDUCTION_MODEL_CONFIG')]
+    prefixes += [(f'DIALECTIC_LEVELS__{level}__MODEL_CONFIG',lookup) for level in DIALECTIC_LEVELS]
+    for prefix,model in prefixes:
         env.update({prefix+'__TRANSPORT':'openai',prefix+'__MODEL':model,
                     prefix+'__OVERRIDES__BASE_URL':'http://meter:8790/v1',
                     prefix+'__OVERRIDES__API_KEY_ENV':'NOCHEH_HONCHO_INTERNAL_TOKEN'})

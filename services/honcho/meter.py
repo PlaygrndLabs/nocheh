@@ -24,6 +24,8 @@ except ModuleNotFoundError:
 
 MODEL = 'text-embedding-3-small'
 REASONING_MODEL = os.environ.get('NOCHEH_REASONING_MODEL') or os.environ.get('NOCHEH_MODEL', 'claude-sonnet-5-5')
+# The model Honcho's chat answers memory lookups with, on the same provider (ADR-0431); the memory model when none is set.
+LOOKUP_MODEL = os.environ.get('NOCHEH_LOOKUP_MODEL') or REASONING_MODEL
 PILOT_LIMIT_MICRODOLLARS = 5_000_000
 MAX_MONTHLY_LIMIT_CENTS = 1_500
 # The memory thinking spending limit: off until the owner turns it on (ADR-0279).
@@ -477,7 +479,7 @@ def validate(route, payload, embedding=None):
         if payload.get('encoding_format','float') not in ('float','base64'): raise Rejected('encoding_denied')
         payload={**payload,'dimensions':embedding.dimensions}
     elif route == '/v1/chat/completions':
-        if payload.get('model') != REASONING_MODEL: raise Rejected('reasoning_model_denied')
+        if payload.get('model') not in (REASONING_MODEL, LOOKUP_MODEL): raise Rejected('reasoning_model_denied')
         if not isinstance(payload.get('messages'),list): raise Rejected('messages_required')
         # Covers Honcho's own output caps (long session summaries ask for 6000).
         for field in ('max_tokens','max_completion_tokens'):
@@ -609,7 +611,9 @@ class Egress:
         if paid and not self.paid_key: raise Rejected('temporary_embedding_key_missing')
         data=json.dumps(payload,ensure_ascii=False).encode()
         if len(data)>1024*1024: raise Rejected('request_too_large')
-        call=self.ledger.reserve(route,data,self.embedding,None if paid else REASONING_MODEL)  # fsync transaction BEFORE any egress
+        # Each reasoning call is held and priced at its own model, the memory model or the lookup model (ADR-0431).
+        model=None if paid else payload.get('model') or REASONING_MODEL
+        call=self.ledger.reserve(route,data,self.embedding,model)  # fsync transaction BEFORE any egress
         start=time.monotonic();status=502;usage=None;outcome='transport_error'
         url=self.embedding.url if paid else (self.reasoning_url+route.removeprefix('/v1'))
         try:
@@ -651,7 +655,7 @@ class Egress:
             return 502,'application/json',b'{"error":{"message":"honcho_upstream_unavailable"}}'
         finally:
             self.ledger.finish(call,status,time.monotonic()-start,usage,outcome,provider=self.providers.get(route,''),
-                               model=self.embedding.model if paid else REASONING_MODEL)
+                               model=self.embedding.model if paid else model)
 
 
 def handler(egress):

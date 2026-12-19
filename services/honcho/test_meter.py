@@ -609,6 +609,26 @@ class BudgetTests(unittest.TestCase):
             self.assertNotIn('private words',json.dumps(ledger.usage('2000-01-01')))
 
 
+    def test_lookup_model_is_admitted_held_and_priced_as_itself(self):
+        # Honcho's chat answers lookups on the lookup model; learning keeps the memory model (ADR-0431).
+        with patch(__package__+'.meter.LOOKUP_MODEL','claude-haiku-5-5'):
+            self.assertEqual(validate('/v1/chat/completions',{'model':'claude-haiku-5-5','messages':[]})['model'],'claude-haiku-5-5')
+            self.assertEqual(validate('/v1/chat/completions',{'model':REASONING_MODEL,'messages':[]})['model'],REASONING_MODEL)
+            with self.assertRaisesRegex(Rejected,'reasoning_model_denied'):
+                validate('/v1/chat/completions',{'model':'claude-opus-5-5','messages':[]})
+            with self.assertRaisesRegex(Rejected,'reasoning_model_denied'):
+                validate('/v1/messages',{'model':'claude-haiku-5-5','max_tokens':100,'messages':[{'role':'user','content':'x'}]})
+            with tempfile.TemporaryDirectory() as root:
+                ledger=Ledger(Path(root)/'budget.sqlite')
+                egress=Egress(ledger,'internal','temporary',Transport(),reasoning_key='honcho-client',reasoning_url=GATEWAY,
+                              providers={'/v1/chat/completions':'anthropic'})
+                egress.send('/v1/chat/completions',{'model':'claude-haiku-5-5','messages':[{'role':'user','content':'x'}]})
+                egress.send('/v1/chat/completions',{'model':REASONING_MODEL,'messages':[{'role':'user','content':'x'}]})
+                rows={row['model']:row for row in ledger.usage('2000-01-01')}
+                self.assertEqual((rows['claude-haiku-5-5']['calls'],rows['claude-haiku-5-5']['cost_microdollars']),(1,1))
+                self.assertEqual((rows[REASONING_MODEL]['calls'],rows[REASONING_MODEL]['cost_microdollars']),(1,20))
+
+
 class MessagesRouteTests(unittest.TestCase):
     """Nocheh's memory learning asks Anthropic's Messages API directly, through the same meter (ADR-0380)."""
     ANTHROPIC='https://api.anthropic.com/v1'

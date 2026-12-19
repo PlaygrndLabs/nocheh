@@ -753,6 +753,7 @@ function ModelChoices({providers, name}: {providers: Provider[]; name: (id: stri
           <PartRow key={part.id} part={part} providers={providers} name={name} providerOptions={providerOptions} />
         ))}
         <BackupRow providers={providers} name={name} />
+        <LookupRow providers={providers} />
         <div className="grid gap-3 border-t border-line px-5 py-2.5 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1.2fr)] sm:items-start">
           <div>
             <p className="text-sm font-medium">Memory search</p>
@@ -951,6 +952,50 @@ function BackupRow({providers, name}: {providers: Provider[]; name: (id: string)
           disabled={settings.busy || !provider}
           inherit="None"
           onChange={value => settings.set('NOCHEH_REPLY_BACKUP_MODEL', value)}
+        />
+      </Field>
+    </div>
+  );
+}
+
+/** The model Honcho's chat answers the agent's memory lookups with, on the memory provider (ADR-0431). */
+function LookupRow({providers}: {providers: Provider[]}) {
+  const settings = useSettings();
+  const provider = settings.value('NOCHEH_MEMORY_PROVIDER') || settings.value('NOCHEH_PROVIDER');
+  const found = providers.find(p => p.id === provider);
+  const listing = useProviderModels(found);
+  // Only there does memory learning make its own call, so lookups can move without changing what memory learns.
+  const anthropic = (() => {
+    try {
+      return !!found?.url && new URL(found.url).hostname === 'api.anthropic.com';
+    } catch {
+      return false;
+    }
+  })();
+  const lookup = settings.value('NOCHEH_MEMORY_LOOKUP_MODEL');
+  return (
+    <div className="grid gap-3 border-t border-line px-5 py-2.5 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1.2fr)] sm:items-start">
+      <div>
+        <p className="text-sm font-medium">Memory lookups</p>
+        <p className="text-[13px] text-muted">
+          Answers the agent's questions to memory. Memory is built to run these on a small, fast model. Leave empty to
+          use the memory model. Needs Anthropic as the memory provider.
+        </p>
+      </div>
+      <p className="text-[13px] text-muted sm:pt-2">Same as memory</p>
+      <Field
+        labelHidden
+        label="Memory lookup model"
+        htmlFor="memory-lookup-model"
+        error={lookup && !anthropic ? 'Needs Anthropic as the memory provider.' : undefined}
+      >
+        <ModelInput
+          id="memory-lookup-model"
+          value={lookup}
+          listing={provider ? listing : null}
+          disabled={settings.busy || (!lookup && !anthropic)}
+          inherit="Same as memory"
+          onChange={value => settings.set('NOCHEH_MEMORY_LOOKUP_MODEL', value)}
         />
       </Field>
     </div>

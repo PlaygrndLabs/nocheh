@@ -29,6 +29,7 @@ export const settingLabels: Record<string, string> = {
   NOCHEH_REPLY_BACKUP_MODEL: 'Backup for replies',
   NOCHEH_MEMORY_PROVIDER: 'Memory provider',
   NOCHEH_MEMORY_MODEL: 'Memory model',
+  NOCHEH_MEMORY_LOOKUP_MODEL: 'Memory lookups model',
   NOCHEH_GUARD_PROVIDER: 'Secret check provider',
   NOCHEH_GUARD_MODEL: 'Secret check model',
   NOCHEH_IMAGE_PROVIDER: 'Images provider',

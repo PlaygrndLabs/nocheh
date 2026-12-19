@@ -73,6 +73,31 @@ class HonchoSetupTests(unittest.TestCase):
             for level in ('minimal', 'low', 'medium', 'high', 'max'):
                 self.assertEqual(values[f'DIALECTIC_LEVELS__{level}__MODEL_CONFIG__STRUCTURED_OUTPUT_MODE'], 'json_object')
 
+    def test_setup_answers_lookups_with_the_lookup_model_and_learns_with_the_memory_model(self):
+        from tools.operations.installation.configuration import env_path, initialize, read_env, write_env
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            initialize(state)
+            with patch('tools.operations.memory.honcho_setup.state_for', return_value=state / 'honcho'):
+                write_env(env_path(state), {**read_env(env_path(state)), 'NOCHEH_PROVIDER': 'anthropic',
+                                            'NOCHEH_MODEL': 'claude-sonnet-5-5', 'ANTHROPIC_API_KEY': 'synthetic-key'})
+                honcho_setup.initialize(state)
+                values, meter = read_env(state / 'honcho/honcho.env'), read_env(state / 'honcho/meter.env')
+                # Without a lookup model every part keeps the memory model, as before ADR-0431.
+                self.assertEqual(values['DIALECTIC_LEVELS__low__MODEL_CONFIG__MODEL'], 'claude-sonnet-5-5')
+                self.assertEqual(meter['NOCHEH_LOOKUP_MODEL'], 'claude-sonnet-5-5')
+                revision = meter['NOCHEH_ROUTE_REVISION']
+                write_env(env_path(state), {**read_env(env_path(state)), 'NOCHEH_MEMORY_LOOKUP_MODEL': 'claude-haiku-5-5'})
+                honcho_setup.initialize(state)
+                values, meter = read_env(state / 'honcho/honcho.env'), read_env(state / 'honcho/meter.env')
+                for level in ('minimal', 'low', 'medium', 'high', 'max'):
+                    self.assertEqual(values[f'DIALECTIC_LEVELS__{level}__MODEL_CONFIG__MODEL'], 'claude-haiku-5-5')
+                for prefix in ('DERIVER', 'SUMMARY', 'DREAM_DEDUCTION', 'DREAM_INDUCTION'):
+                    self.assertEqual(values[prefix + '_MODEL_CONFIG__MODEL'], 'claude-sonnet-5-5')
+                self.assertEqual((meter['NOCHEH_REASONING_MODEL'], meter['NOCHEH_LOOKUP_MODEL']), ('claude-sonnet-5-5', 'claude-haiku-5-5'))
+                # The meter restarts to admit the new model.
+                self.assertNotEqual(meter['NOCHEH_ROUTE_REVISION'], revision)
+
     def test_setup_keeps_peer_cards_and_dreams_off(self):
         from tools.operations.installation.configuration import initialize, read_env, write_env
         with tempfile.TemporaryDirectory() as folder:
