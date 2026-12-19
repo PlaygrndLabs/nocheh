@@ -463,7 +463,7 @@ class ApprovalCardTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as folder:
             sent=[];edits=[];gateway=self.gateway(Path(folder),sent,edits)
             key='ab'*20
-            notice={'id':'a'*64,'chat_id':'123','text':'📋 Not sure about this change',
+            notice={'id':'a'*64,'chat_id':'123','text':'Should I make this change?',
                     'buttons':[[{'text':'Apply','callback':'nua'+key},{'text':'Dismiss','callback':'nud'+key}]]}
             self.assertEqual(await gateway.send_notice(notice),{'state':'done'})
             self.assertEqual([[button.callback_data for button in row] for row in sent[0][3].inline_keyboard],[['nua'+key,'nud'+key]])

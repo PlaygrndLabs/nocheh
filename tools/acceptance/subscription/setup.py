@@ -20,10 +20,15 @@ def checkout(name, spec):
     destination = WORK / "upstreams" / name
     if not destination.exists():
         destination.mkdir(parents=True)
-        run("git", "init", str(destination))
-        run("git", "remote", "add", "origin", spec["repository"], cwd=destination)
-        run("git", "fetch", "--depth", "1", "origin", spec["revision"], cwd=destination)
-        run("git", "checkout", "--detach", spec["revision"], cwd=destination)
+        try:
+            run("git", "init", str(destination))
+            run("git", "remote", "add", "origin", spec["repository"], cwd=destination)
+            run("git", "fetch", "--depth", "1", "origin", spec["revision"], cwd=destination)
+            run("git", "checkout", "--detach", spec["revision"], cwd=destination)
+        except subprocess.CalledProcessError:
+            # A half-made checkout would fail every later run; the next run fetches it again.
+            shutil.rmtree(destination)
+            raise
     if (destination/".git").is_dir():
         actual = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=destination, text=True).strip()
         if actual != spec["revision"]:

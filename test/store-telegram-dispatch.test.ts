@@ -465,9 +465,9 @@ test('an album gets one turn with every part, answered on its first part',
       source_id:String(update),revision:'1',occurred_at:null,text:extra.caption??null,payload:{update_id:update,message}})).source.reference.id;
   };
   const part=(name:string,extra:any={})=>capture({media_group_id:'album-'+base,document:{file_id:name+base,file_unique_id:name+base,file_name:name+'.txt'},...extra});
-  const prepare=async(id:string)=>{
+  const prepare=async(id:string,more='')=>{
     for(const row of (await stores.archive.query('SELECT id FROM artifacts WHERE event_id=$1',[id])).rows)
-      await services.attachments.commit(row.id,Buffer.from('Text of '+row.id.slice(0,8)));
+      await services.attachments.commit(row.id,Buffer.from('Text of '+row.id.slice(0,8)+more));
     return services.preparation.run(id,async()=>{throw Error('unexpected download');},'fixture',services.detect,await authority('preparation'));
   };
   const run=async(id:string)=>services.telegram.run(id,await authority('telegram'));
@@ -476,7 +476,8 @@ test('an album gets one turn with every part, answered on its first part',
     const second=await part('second'),first=await part('first',{caption:'Nocheh, what do these say?'}),third=await part('third');
     // Telegram order decides the first part, not capture order.
     await archiveAdmin.query("UPDATE events SET payload=convert_to(jsonb_set(convert_from(payload,'UTF8')::jsonb,'{update_id}',to_jsonb($2::bigint))::text,'UTF8') WHERE id=$1",[second,serial+1]);
-    for(const id of [first,second,third])assert.equal((await prepare(id)).state,'completed');
+    // The first part's file is long: the turn takes its start and says how to read on (ADR-0420).
+    for(const id of [first,second,third])assert.equal((await prepare(id,id===first?'\n'+'x'.repeat(60000):'')).state,'completed');
     assert.equal((await run(first)).state,'waiting','a part that just arrived may still have siblings on the way');
     await archiveAdmin.query("UPDATE events SET received_at=received_at-interval '5 seconds' WHERE id=ANY($1::text[])",[[first,second,third]]);
     assert.equal((await run(third)).state,'skipped');
@@ -487,6 +488,9 @@ test('an album gets one turn with every part, answered on its first part',
     assert.equal(input.event_id,first);assert.equal(input.text,'Nocheh, what do these say?');
     assert.equal(input.files.length,3,'the turn carries every part\'s file');
     assert.ok(input.files.every((file:any)=>file.text?.startsWith('Text of ')));
+    const long=input.files.filter((file:any)=>file.text.length>100);
+    assert.equal(long.length,1,'the short files are whole');
+    assert.match(long[0].text,new RegExp(`x\\n\\n\\[Only the first 49,968 of this file's 60,017 characters are here\\. Read on with mcp__nocheh__archive_read id=nocheh:event:${first} from=49968, or find a passage with find=<words>\\.\\]$`));
     assert.deepEqual(input.album_events,[third,second]);
     const binding=await services.guards.state();
     const principal={admin:false,scope:group,space:group,turnEvent:first,generation:binding.generation,guard_epoch:binding.epoch,revision:binding.epoch};

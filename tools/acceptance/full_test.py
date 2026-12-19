@@ -222,15 +222,23 @@ BUILDS = [('services', 'nocheh-services:tester', ['--target', 'runtime']),
           ('box', 'nocheh-box:tester', ['-f', 'deploy/box.Dockerfile']),
           # The Telegram mini app's edge and its pages (ADR-0265).
           ('miniapp', 'nocheh-miniapp:tester', ['--target', 'mini-app'])]
+# The pinned Hermes source the Hermes image builds from. data/ is not tracked, so a fresh worktree has none: fetch it
+# the way ./bin/nocheh build does. A checkout already at the pin is left as it is.
+HERMES_SOURCE = [sys.executable, '-c', 'from tools.acceptance.subscription.setup import LOCK, checkout; '
+                 'checkout("hermes-agent", LOCK["hermes"])']
 
 
 def build_images(log):
     """Build the checkout's images under tester tags; the live tags are never touched."""
+    tags = {role: tag for role, tag, _ in BUILDS}
+    steps = [step('hermes_source', HERMES_SOURCE, log)]
+    if not steps[0]['passed']:
+        return steps, tags
     ids = ['--build-arg', 'LOCAL_UID='+str(os.getuid()), '--build-arg', 'LOCAL_GID='+str(os.getgid())]
-    steps = [step('build_'+role, ['docker', 'build', '-t', tag]+options+ids+['.'], log) for role, tag, options in BUILDS]
+    steps += [step('build_'+role, ['docker', 'build', '-t', tag]+options+ids+['.'], log) for role, tag, options in BUILDS]
     steps.append(step('build_browser', ['docker', 'build', '-t', BROWSER_IMAGE, '-f', 'deploy/acceptance/browser.Dockerfile', 'deploy/acceptance'], log))
     steps.append(step('build_vm_fixture', ['docker', 'build', '-t', VM_IMAGE, '-f', 'deploy/acceptance/vm-fixture.Dockerfile', 'deploy/acceptance'], log))
-    return steps, {role: tag for role, tag, _ in BUILDS}
+    return steps, tags
 
 
 def free_port():

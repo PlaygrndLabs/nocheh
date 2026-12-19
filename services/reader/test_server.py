@@ -86,6 +86,17 @@ class ReaderTests(unittest.TestCase):
             self.assertEqual((found.format, found.size), ('PNG', (683, 2048)))
             self.assertNotIn('exif', found.info)
 
+    def test_an_iphone_photo_sent_as_a_file_is_read(self):
+        from PIL import Image
+        from pillow_heif import register_heif_opener
+        register_heif_opener()
+        made = io.BytesIO()
+        Image.new('RGB', (64, 48), (20, 120, 30)).save(made, 'HEIF')
+        with Running():
+            head, png = reader_client.read('image', made.getvalue(), {'name': 'IMG_0001.HEIC', 'mime_type': 'image/heic'})
+        self.assertEqual((head['state'], head['width'], head['height']), ('done', 64, 48))
+        self.assertTrue(png.startswith(reader_client.MAGIC['png']))
+
     def test_broken_and_oversized_pictures(self):
         with Running():
             self.assertEqual(reader_client.read('image', b'not a picture', {}), ({'state': 'unreadable', 'size': 0}, b''))
@@ -132,6 +143,17 @@ class ReaderTests(unittest.TestCase):
     def test_recording_without_a_known_format(self):
         with Running():
             self.assertEqual(reader_client.read('audio', b'abc', {'name': 'note.xyz'})[0]['state'], 'unsupported')
+            # Audio sent as a plain file is read by its bytes, whatever its name says (ADR-0420).
+            head, made = reader_client.read('audio', recording(1), {'name': 'note.xyz', 'kind': 'audio'})
+        self.assertEqual(head['state'], 'done')
+        self.assertTrue(made.startswith(reader_client.MAGIC['ogg']))
+
+    def test_a_long_documents_text_comes_back_whole(self):
+        # Text longer than a request's head once failed every time and was tried again forever.
+        text = 'Synthetic garden club minutes, line of notes سلام\n' * 8000
+        with Running():
+            head, made = reader_client.read('document', text.encode(), {'name': 'minutes.txt'})
+        self.assertEqual((head['state'], head['text'], made), ('done', text, b''))
 
     def test_unknown_document(self):
         with Running():

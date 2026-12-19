@@ -57,7 +57,9 @@ class VoiceTextTests(unittest.TestCase):
         self.assertEqual(voice_text.suffix({'name': 'video_files/clip.mov', 'mime_type': 'video/quicktime', 'kind': 'video_file'}), '.mp4',
                          'a video in any container is read, its bytes telling the container apart')
         self.assertEqual(voice_text.suffix({'name': '', 'mime_type': 'video/webm', 'kind': 'video'}), '.webm')
-        self.assertEqual(self.read({'success': True, 'transcript': 'x'}, name='a.bin', kind='audio'), ({'state': 'unsupported'}, []))
+        # Audio sent as a plain file is told apart by its bytes too, whatever its name says (ADR-0420).
+        self.assertEqual(self.read({'success': True, 'transcript': 'x'}, name='a.bin', kind='audio')[1][0][0], 'voice.mp3')
+        self.assertEqual(self.read({'success': True, 'transcript': 'x'}, name='a.bin', kind='sticker'), ({'state': 'unsupported'}, []))
 
     def test_failures_say_whether_a_retry_can_help(self):
         cases = {'Connection error: Request timed out.': ('timed_out', 'timeout'), 'Connection error: refused': ('provider_error', 'connection'),

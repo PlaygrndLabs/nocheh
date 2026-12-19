@@ -187,6 +187,19 @@ test('every recording is transcribed whole, whoever sent it: someone not allowed
     };
     const video=(await capture.capture(clip({chat:group,from:person(789)}))).source;
     assert.deepEqual(await prepare(video.reference.id),whole,'a video someone not allowed sent');
+    // Audio sent as a plain file is transcribed as audio, and the preview picture Telegram made of it is never read (ADR-0420).
+    const named=key+':'+(++count);
+    const sent=(await capture.capture({version:1,key:named,origin:'live',bot_id:'fixture',kind:'telegram_update',scope:'-20',source_id:named,revision:'1',
+      occurred_at:null,text:null,payload:{update_id:count,message:{message_id:count,date:1,chat:group,from:person(789),document:{file_id:named,
+        file_unique_id:'u'+count,file_name:'talk.m4a',mime_type:'audio/mp4',thumbnail:{file_id:named+':thumb',file_unique_id:'t'+count,width:90,height:90}}}}})).source;
+    asked.length=0;
+    assert.equal((await preparation.run(sent.reference.id,fetch,'fixture',async()=>[],authority)).state,'completed');
+    assert.deepEqual(asked.map(input=>[input.kind,input.name,input.mime_type]),[['audio','talk.m4a','audio/mp4']],'only the file is transcribed, as audio');
+    const binding=await guards.state();
+    assert.equal(((await selections.current(sent.reference.id,digest(sent.reference.id+':'+named),'transcript',binding)).value as any).text,
+      'Synthetic note: bring the folding chairs');
+    assert.equal(((await selections.current(sent.reference.id,digest(sent.reference.id+':'+named+':thumb'),'extraction_status',binding)).value as any).text,
+      'Text extraction is unavailable for this original file.');
     // Voice notes and videos archived while no provider was chosen are transcribed whole later, too.
     configured=false;
     const waiting=(await capture.capture(voice({chat:group,from:person(789)}))).source;

@@ -399,7 +399,9 @@ machine pass `--build`: the development stack runs its own source-watched
 images, so the installation's `:local` images can be older than the checkout.
 `--build` builds the checkout's services, management, store, Hermes and box images
 under `:tester` tags, refreshes the browser image, and tests those; the live
-tags are never rebuilt. `--upgrade` checks an upgrade instead: the copy starts on
+tags are never rebuilt. It first fetches the pinned Hermes source into
+`data/compat/upstreams/hermes-agent` when it is missing, as `./bin/nocheh build`
+does, so it also works from a fresh worktree. `--upgrade` checks an upgrade instead: the copy starts on
 the installation's own images, the scenarios fill it, then the checkout's images
 replace them in place. Every table's rows in each store and Hermes state.db, and
 the kept files, must still be there, and each chat must still have its history.

@@ -232,9 +232,12 @@ class LiveChats:
         """One message and its turn: waits for the turn to close and returns its reply, joined when split, with what
         else was sent since. `reply=False` expects no turn and no reply at all; 'optional' allows choosing silence."""
         before = len(self.f.sent())
+        started = time.monotonic()
         update = self.send(chat, text, sender, mention, extra)
         event = self.s.captured(update)
         dispatch = self.s.finished(event, seconds=TURN_SECONDS)
+        # From sending to the turn's end: the reply's time, the file's reading and secret check included.
+        seconds = round(time.monotonic() - started, 1)
         time.sleep(3)
         sent = self.f.sent()[before:]
         number = update['message']['message_id']
@@ -243,7 +246,7 @@ class LiveChats:
                  'replies': [item for item in quoting if not self.s.is_card(item)],
                  'cards': [item for item in sent if self.s.is_card(item)]}
         found['text'] = '\n'.join(item['message'].get('text') or '' for item in found['replies'])
-        row.setdefault('turns', []).append({'asked': text, 'state': dispatch['state'], 'error': dispatch['error'],
+        row.setdefault('turns', []).append({'asked': text, 'seconds': seconds, 'state': dispatch['state'], 'error': dispatch['error'],
                                             'attempts': dispatch['attempts'], 'answer': found['text'][:1500],
                                             'cards': [(item['message'].get('text') or '')[:500] for item in found['cards']]})
         if reply == 'optional':
@@ -413,6 +416,22 @@ class LiveChats:
             self.expect(row, len([line for line in found['text'].splitlines() if line.strip()]) <= 2 and len(found['text']) <= 400,
                         'not_one_line')
         self.check('b1_pdf_one_line', 1, pdf)
+
+        def long_pdf(row):
+            # A 150-page report whose answer sits on page 120, far past the start a reply sees: the agent finds it in the
+            # file (ADR-0420). Its seconds, beside b1_pdf_one_line's, show what a long file adds to a reply.
+            pages = [['Garden club report page %d line %d: routine notes about seeds, tools and watering.' % (page, line)
+                      for line in range(45)] for page in range(150)]
+            pages[119][20] = 'Note: the garden club picnic moves to Lake Harrow on June 9.'
+            content = synthetic_pdf(None, pages)
+            file_id = 'live-long-pdf-' + str(self.f.ids())
+            self.f.control({'files': [{'file_id': file_id, 'file_unique_id': 'u' + file_id, 'file_path': 'documents/' + file_id + '.pdf',
+                                       'file_size': len(content), 'bytes_base64': base64.b64encode(content).decode()}]})
+            found = self.ask(row, OWNER, None, extra={'caption': 'Where does the garden club picnic move to? One line.', 'document': {
+                'file_id': file_id, 'file_unique_id': 'u' + file_id, 'file_name': 'club-report.pdf', 'mime_type': 'application/pdf',
+                'file_size': len(content)}})
+            self.expect(row, mentions(found['text'], 'harrow'), 'missing:harrow')
+        self.check('b1_long_pdf', 1, long_pdf)
 
         def queue(row):
             # Three questions sent together: each gets its own reply, quoting it, in order (queue mode).

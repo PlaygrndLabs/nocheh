@@ -104,6 +104,8 @@ type Asked={task:string;set:Field[];title:string;stage:string;priority:number;wa
 export type ReadChange={task:string|null;title:string;created:boolean;fields:Partial<{title:string;stage:string;priority:number;waits_on:string[];blocked_by:string[];due:string}>;why:string;problem?:string;
   /** The names of what `fields` holds by id, as the question gave them. */
   shown?:Partial<{stage:string;waits_on:string[];blocked_by:string[]}>;
+  /** What the task said before, by name, for each field the change sets, so its card shows from what to what (ADR-0426). */
+  was?:Partial<{title:string;stage:string;priority:number;waits_on:string[];blocked_by:string[];due:string}>;
   /** What the owner did with a change that waited for them, and when; 'superseded' when a later message read about
    *  the same task replaced it (ADR-0415). */
   resolved?:'applied'|'dismissed'|'superseded';resolved_at?:string};
@@ -779,7 +781,12 @@ export class TaskReadRepository {
       }
       const shown:NonNullable<ReadChange['shown']>={...(fields.stage?{stage:view.stages.find(stage=>stage.id===fields.stage)?.name??fields.stage}:{}),
         ...(fields.waits_on?{waits_on:fields.waits_on.map(person=>people.get(person)??'Someone')}:{}),...(fields.blocked_by?{blocked_by:fields.blocked_by.map(other=>titles.get(other)??'A task')}:{})};
-      const entry:ReadChange={task:target??null,title:task?.title??fields.title!,created:!task,fields,why:change.why,...(Object.keys(shown).length?{shown}:{})};
+      const was:NonNullable<ReadChange['was']>=!task?{}:{...(fields.title!==undefined?{title:task.title}:{}),
+        ...(fields.stage!==undefined?{stage:view.stages.find(stage=>stage.id===task.status)?.name??task.status}:{}),
+        ...(fields.priority!==undefined?{priority:task.priority}:{}),...(fields.due!==undefined?{due:task.due??''}:{}),
+        ...(fields.waits_on?{waits_on:task.assignees.map(person=>people.get(person)??'Someone')}:{}),
+        ...(fields.blocked_by?{blocked_by:task.blocked_by.map(other=>titles.get(other)??'A task')}:{})};
+      const entry:ReadChange={task:target??null,title:task?.title??fields.title!,created:!task,fields,why:change.why,...(Object.keys(shown).length?{shown}:{}),...(Object.keys(was).length?{was}:{})};
       // Someone who may only read tasks changes none: what their message says waits for the owner.
       if(!change.sure||sender.readOnly){unsure.push(sender.readOnly&&change.sure?{...entry,problem:'sender_reads_only'}:entry);continue;}
       if(!task&&!fresh&&++added>(scan?SCAN_NEW:READ_NEW)){unsure.push({...entry,problem:'too_many_new_tasks'});continue;}

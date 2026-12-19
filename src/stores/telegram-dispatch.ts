@@ -36,6 +36,7 @@ import {ownerTimeZone} from './task-settings.js';
 import type {Tag,TagBy} from '../source-tags.js';
 import {closeSubject} from './one-time-keys.js';
 import {botState,cancelReply,turnApp,deliveredReceipt,finishPresence,replyOutcome,replyTarget,sendReply,showPresence,stepStatus,unansweredFinish,withdrawReply,type ReplyButton} from './telegram-reply.js';
+import {shareFileText} from '../file-text.js';
 
 export const telegramDispatchSchema=`
 CREATE TABLE IF NOT EXISTS dispatches (
@@ -597,6 +598,7 @@ export class TelegramDispatchRepository {
    */
   private async contents(album:[string,Awaited<ReturnType<SourceRepository['read']>>][],binding:GuardBinding,originals:boolean) {
     const transcripts:string[]=[],files:any[]=[],parents:DerivativeReference[]=[];let tooLarge=0;
+    const events:string[]=[];
     for(const [id,part] of album) {
       for(const result of part.derived) {
         const row=(await this.derived.pool.query('SELECT content_hash FROM derived_artifacts WHERE id=$1',[result.id])).rows[0];
@@ -611,8 +613,12 @@ export class TelegramDispatchRepository {
         const extracted=part.derived.find(d=>d.artifact_id===file.id&&d.kind==='extracted_text');
         files.push({id:file.id,name:typeof file.metadata?.file_name==='string'?file.metadata.file_name:'Attachment',sha256:hash,
           kind:originals&&binding.mode==='off'&&file.kind==='photo'?'image':'file',text:extracted?Buffer.from(extracted.content_base64,'base64').toString():null});
+        events.push(id);
       }
     }
+    // Files' texts share one budget in the turn; the agent reads the rest of a long one by page (ADR-0420).
+    const texts=shareFileText(files.map(file=>file.text),(index,from)=>`Read on with mcp__nocheh__archive_read id=nocheh:event:${events[index]} from=${from}, or find a passage with find=<words>.`);
+    for(const [index,file] of files.entries())file.text=texts[index];
     const text=album.map(([,part])=>part.event.text).filter((value):value is string=>typeof value==='string'&&value.length>0).join('\n\n')||null;
     return {transcripts,files,parents,tooLarge,text};
   }

@@ -293,6 +293,31 @@ test('an archived source keeps reaction removal and bounded current source links
   assert.deepEqual(await run('archive_read',{id:ID},fake(()=>new Status(404)).context),{error:'archive_source_unavailable'});
 });
 
+test('a long file\'s text reads on by page from a character (ADR-0420)',async()=>{
+  const content='😃'+'z'.repeat(24999),record:any={source:'nocheh:event:'+ID,event:{scope:'-1',origin:'live',kind:'telegram_update',text:'',payload:{}},artifacts:[],
+    derived:[{id:'d1',kind:'extracted_text',content_base64:Buffer.from(content).toString('base64'),provenance:{}},
+      {id:'d2',kind:'extraction_status',content_base64:Buffer.from('short').toString('base64'),provenance:{}}]};
+  const read=fake(()=>record),derived=async(args:Record<string,unknown>)=>(await run('archive_read',{id:ID,...args},read.context)).derived;
+  const [start,status]=await derived({});
+  assert.equal(start.text,'😃'+'z'.repeat(1999));assert.equal(start.characters,25000);assert.equal(start.next,2000);
+  assert.deepEqual([status.text,status.characters,status.next],['short',undefined,undefined],'a short text reads as before');
+  const page=(await derived({from:2000}))[0];
+  assert.equal(page.text,'z'.repeat(10000));assert.equal(page.characters,25000);assert.equal(page.next,12000);
+  const last=(await derived({from:20000}))[0];
+  assert.equal(last.text,'z'.repeat(5000));assert.equal(last.next,undefined,'the last page has no next');
+  assert.equal((await derived({from:90000}))[0].text,'');
+  assert.match(tool('archive_read').description,/from=<n> shows 10,000 from character n/);
+  // A passage deep in a long text is found by its words, with the character to read on from.
+  const deep='a'.repeat(30000)+' The picnic moves to Lake Harrow. '+'b'.repeat(30000)+' Lake HARROW again.';
+  record.derived=[{id:'d1',kind:'extracted_text',content_base64:Buffer.from(deep).toString('base64'),provenance:{}}];
+  const [hit]=await derived({find:'lake harrow'});
+  assert.equal(hit.characters,deep.length);assert.equal(hit.text,undefined);assert.equal(hit.found.length,2);
+  assert.equal(hit.found[0].from,30021-300);assert.match(hit.found[0].text,/The picnic moves to Lake Harrow\./);
+  assert.match(hit.found[1].text,/Lake HARROW again\.$/);
+  assert.deepEqual((await derived({find:'nowhere'}))[0].found,[]);
+  assert.deepEqual(await run('archive_read',{id:ID,find:'x'.repeat(201)},read.context),{error:'archive_source_unavailable'});
+});
+
 test('an archived message opens with its source and its thread, within 16,000 characters (ADR-0261)',async()=>{
   const B='b'.repeat(64),C='c'.repeat(64),D='d'.repeat(64);
   const item=(id:string,text:string)=>({source:'nocheh:event:'+id,tag:'“Bob” · this chat · 2026-11-03 14:12 UTC',by:'person',text});
@@ -336,7 +361,7 @@ test('an archived message opens with its source and its thread, within 16,000 ch
   assert.equal(idle.calls.length,0);
   assert.deepEqual(await run('archive_read',{id:'nocheh:grant:'+ID},fake(()=>new Status(403)).context),{error:'archive_source_unavailable'},'a private answer gets none');
   assert.match(tool('archive_read').description,/reply_to \(the message it replies to\)/);
-  assert.deepEqual(Object.keys((tool('archive_read').inputSchema as any).properties),['id','fact','note','replies','chain']);
+  assert.deepEqual(Object.keys((tool('archive_read').inputSchema as any).properties),['id','fact','note','replies','chain','from','find']);
 });
 
 test('archive_read opens a note in this turn\'s evidence by its ref: up to 5 tagged messages, never a broken one (ADR-0261)',async()=>{

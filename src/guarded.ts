@@ -129,6 +129,8 @@ export function guardedText(fragment:string,literals:readonly string[]):string {
   return mask(fragment,[...literalSpans(fragment,literals.filter(v=>fragment.includes(v))),...patternSpans(fragment)]).text;
 }
 
+/** Secret-check batches of one preparation sent at once: the checker's default number of slots (ADR-0420). */
+const CHECKS_AT_ONCE=3;
 export async function prepareValues(client:pg.PoolClient,items:{id:string;input:unknown}[],version:string,detect:(text:string)=>Promise<unknown>) {
   const key=(id:string,fragment:string)=>digest(canonical({id,version,hash:digest(fragment)}));
   const sources=new Map<string,{input:unknown;pieces:Map<string,string[]>}>();
@@ -152,23 +154,38 @@ export async function prepareValues(client:pg.PoolClient,items:{id:string;input:
     else if(owners.has(entry.fragment))owners.get(entry.fragment)!.add(entry.id);
     else owners.set(entry.fragment,new Set([entry.id]));
   }
-  const missing=[...owners.keys()];
+  const missing=[...owners.keys()],batches:string[][]=[];
   while(missing.length) {
     const batch:string[]=[];let length=0;
     while(missing.length && length+missing[0]!.length<50000){const part=missing.shift()!;batch.push(part);length+=part.length+32;}
-    const literals=await detect(batch.join('\n⟪NOCHEH_FIELD_BOUNDARY⟫\n'));
-    if(!Array.isArray(literals)||literals.length>1000||literals.some(v=>typeof v!=='string'||!v||!batch.some(text=>text.includes(v))))throw new HttpError(503,'detector_contract_rejected');
-    await client.query('BEGIN');
-    try {
-      for(const fragment of batch) {
-        const guarded=guardedText(fragment,literals);
-        for(const id of owners.get(fragment)!) {
-          await client.query('INSERT INTO guard_fragments(id,source_id,input_hash,preparation_version,content) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING',[key(id,fragment),id,digest(fragment),version,Buffer.from(guarded)]);
-          prepared.set(key(id,fragment),guarded);
-        }
+    batches.push(batch);
+  }
+  // A long text's batches are checked a few at once, so a long file waits for a third as many rounds; the checker's own
+  // slots still bound how many checks run at once across Nocheh (ADR-0420). Every batch whose check came back is saved,
+  // even when another of its round failed, so a retry checks only what is left.
+  for(let round=0;round<batches.length;round+=CHECKS_AT_ONCE) {
+    const wave=batches.slice(round,round+CHECKS_AT_ONCE);let failure:unknown=null;
+    const found=await Promise.allSettled(wave.map(batch=>detect(batch.join('\n⟪NOCHEH_FIELD_BOUNDARY⟫\n'))));
+    for(const [index,batch] of wave.entries()) {
+      const result=found[index]!;
+      if(result.status==='rejected'){failure??=result.reason;continue;}
+      const literals=result.value;
+      if(!Array.isArray(literals)||literals.length>1000||literals.some(v=>typeof v!=='string'||!v||!batch.some(text=>text.includes(v)))) {
+        failure??=new HttpError(503,'detector_contract_rejected');continue;
       }
-      await client.query('COMMIT');
-    }catch(error){await client.query('ROLLBACK');throw error;}
+      await client.query('BEGIN');
+      try {
+        for(const fragment of batch) {
+          const guarded=guardedText(fragment,literals);
+          for(const id of owners.get(fragment)!) {
+            await client.query('INSERT INTO guard_fragments(id,source_id,input_hash,preparation_version,content) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING',[key(id,fragment),id,digest(fragment),version,Buffer.from(guarded)]);
+            prepared.set(key(id,fragment),guarded);
+          }
+        }
+        await client.query('COMMIT');
+      }catch(error){await client.query('ROLLBACK');throw error;}
+    }
+    if(failure)throw failure;
   }
   // Object keys are the source's structure, such as a runtime context's `text` field: a finding never masks them, only the
   // fixed secret patterns do, so a finding that is part of a key cannot break the guarded copy (ADR-0251).

@@ -5,7 +5,7 @@ made, if any, on stdout. It holds no key and reaches no network; what it parses 
 gives back is text, or a picture or recording it encoded itself:
 
 - document: the text, read by Hermes's own document reader (services/hermes/document_text.py read()).
-- image: the picture decoded and encoded again as a PNG of at most MAX_SIDE pixels a side, turned the way its EXIF says.
+- image: the picture (HEIC too) decoded and encoded again as a PNG of at most MAX_SIDE pixels a side, turned the way its EXIF says.
 - audio: the recording's length and its sound encoded again as mono Ogg Opus, without its metadata, any picture or
   video; a video with no sound at all is `silent`.
 """
@@ -37,6 +37,12 @@ def image(data, hint):
     import warnings
     from PIL import Image, ImageOps
     Image.MAX_IMAGE_PIXELS = MAX_PIXELS
+    try:
+        # iPhone photos sent as files are HEIC (ADR-0420); Hermes bundles this opener for its own vision tool.
+        from pillow_heif import register_heif_opener
+        register_heif_opener()
+    except ImportError:
+        pass
     try:
         with warnings.catch_warnings():
             # Pillow only warns between MAX_PIXELS and twice that; any picture above it is refused.

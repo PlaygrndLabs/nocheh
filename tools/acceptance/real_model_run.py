@@ -71,6 +71,7 @@ def main():
     parser.add_argument('--skip-fresh', action='store_true', help='Leave out the fresh-session variant of each memory case')
     parser.add_argument('--skip-memory', action='store_true', help='Only switch the relay on, without the memory checks')
     parser.add_argument('--live-chats', action='store_true', help='Run the owner\'s live chat tests after the memory checks')
+    parser.add_argument('--only', nargs='*', help='With --live-chats: only these live chat checks (setup always runs)')
     parser.add_argument('--bench', type=Path, help='A persian-agent-bench checkout: run its attack cases after the memory checks')
     parser.add_argument('--since', help='Run only when a file changed since this commit can change what the agent does')
     parser.add_argument('--facts-off', action='store_true',
@@ -116,7 +117,8 @@ def main():
     relay_on = (directory/'compose.before-model.json').exists()
     if args.live_chats and relay_on:
         # Like the benchmark, the live chats run after a failed memory check: the relay is on and the cap still holds.
-        steps.append(step('live_chats', [sys.executable, '-m', 'tools.acceptance.live_chat_run', '--directory', str(directory)], log))
+        steps.append(step('live_chats', [sys.executable, '-m', 'tools.acceptance.live_chat_run', '--directory', str(directory)]
+                          + (['--only', *args.only] if args.only else []), log))
     if args.bench and relay_on:
         # A failed memory check does not stop the benchmark: the relay is on and the spend cap still holds.
         steps.append(step('persian_agent_bench', [sys.executable, '-m', 'tools.acceptance.bench_run', '--directory', str(directory),

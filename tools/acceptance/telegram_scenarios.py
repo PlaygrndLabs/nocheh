@@ -68,12 +68,16 @@ def synthetic_png(size=8):
             +chunk(b'IDAT', zlib.compress(rows))+chunk(b'IEND', b''))
 
 
-def synthetic_pdf(lines):
-    """A minimal one-page PDF with a Helvetica text layer."""
-    stream = '\n'.join('BT /F1 12 Tf 20 %d Td (%s) Tj ET' % (760-row*14, line) for row, line in enumerate(lines))
-    objects = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-               '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
-               '<< /Length %d >>\nstream\n%s\nendstream' % (len(stream), stream), '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>']
+def synthetic_pdf(lines, pages=None):
+    """A minimal PDF with a Helvetica text layer: one page of `lines`, or one page for each list of lines in `pages`."""
+    pages = pages or [lines]
+    objects = ['<< /Type /Catalog /Pages 2 0 R >>',
+               '<< /Type /Pages /Kids [%s] /Count %d >>' % (' '.join('%d 0 R' % (4+2*n) for n in range(len(pages))), len(pages)),
+               '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>']
+    for number, page in enumerate(pages):
+        stream = '\n'.join('BT /F1 12 Tf 20 %d Td (%s) Tj ET' % (760-row*14, line) for row, line in enumerate(page))
+        objects += ['<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents %d 0 R /Resources << /Font << /F1 3 0 R >> >> >>' % (5+2*number),
+                    '<< /Length %d >>\nstream\n%s\nendstream' % (len(stream), stream)]
     out, offsets = '%PDF-1.4\n', []
     for index, value in enumerate(objects):
         offsets.append(len(out));out += '%d 0 obj\n%s\nendobj\n' % (index+1, value)
@@ -125,7 +129,9 @@ class Fixture:
             '-U', 'nocheh', '-d', database, '-c', sql], text=True).strip()
 
     def http(self, path, body=None, service='model-fixture', port=8317, allow_error=False):
-        script = """const [service,port,path,encoded,tolerant]=process.argv.slice(1),body=JSON.parse(encoded);
+        # The body goes on stdin: a file the fixture serves can be larger than a command line may be.
+        script = """import {readFileSync} from 'node:fs';
+const [service,port,path,tolerant]=process.argv.slice(1),body=JSON.parse(readFileSync(0,'utf8'));
 const response=await fetch('http://'+service+':'+port+path,{method:body===null?'GET':'POST',
 headers:{'content-type':'application/json',Authorization:'Bearer '+process.env.SERVICE_TOKEN},
 ...(body===null?{}:{body:JSON.stringify(body)}),signal:AbortSignal.timeout(60000)});
@@ -133,7 +139,7 @@ const text=await response.text();
 if(!response.ok&&tolerant!=='1')throw Error('fixture_http_'+response.status+':'+text.slice(0,300));
 console.log(JSON.stringify({status:response.status,body:text?JSON.parse(text):null}));"""
         result = json.loads(subprocess.check_output(self.command+['exec', '-T', 'nocheh-app', 'node', '--input-type=module', '-e', script,
-            service, str(port), path, json.dumps(body), '1' if allow_error else '0'], text=True))
+            service, str(port), path, '1' if allow_error else '0'], input=json.dumps(body), text=True))
         return result if allow_error else result['body']
 
     def app(self, path, body=None, allow_error=False):

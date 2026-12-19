@@ -5,7 +5,7 @@ import json
 import os
 import socket
 
-from services.reader.server import HEAD, MADE, SECONDS, WAIT
+from services.reader.server import ANSWER, MADE, SECONDS, WAIT
 
 SOCKET = 'NOCHEH_READER_SOCKET'
 # What a made file must start with, checked before Hermes hands it on.
@@ -31,7 +31,7 @@ def read(kind, data, hint):
             head = {'kind': kind, 'hint': {key: value for key, value in hint.items() if isinstance(value, str)}, 'size': len(data)}
             connection.sendall(json.dumps(head).encode() + b'\n' + data)
             stream = connection.makefile('rb')
-            answer = json.loads(stream.readline(HEAD))
+            answer = json.loads(stream.readline(ANSWER))
             size = answer.get('size') if isinstance(answer, dict) else None
             if type(size) is not int or not 0 <= size <= MADE:
                 raise ReaderUnavailable('invalid answer')
