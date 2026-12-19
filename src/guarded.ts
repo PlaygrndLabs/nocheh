@@ -9,6 +9,7 @@ import {actionReviews} from './action-review-summary.js';
 import {legacyArchiveReplyPreviews} from './stores/archive-reply-links.js';
 import {sourceContentTypes} from './source-content.js';
 import {reactionPreview} from './reaction-preview.js';
+import {searchText} from './stores/search-words.js';
 
 // The archive is evidence. These independently versioned projections are disposable
 // except for owner revisions, which must be retained and never overwritten by jobs.
@@ -217,7 +218,7 @@ export async function prepareGuarded(pool:pg.Pool,detect:(text:string)=>Promise<
         const current=(await client.query('SELECT active_revision FROM guard_sources WHERE id=$1 FOR UPDATE',[source.id])).rows[0];
         if(current.active_revision===null) {
           await client.query(`INSERT INTO guard_revisions(id,source_id,revision,content,search_text,input_hash,author,preparation_version)
-            VALUES($1,$2,1,$3,$4,$5,'automatic',$6)`,[digest(source.id+':1'),source.id,Buffer.from(canonical(output)),textValues(output).join('\n').replaceAll('\0',''),inputHash,version]);
+            VALUES($1,$2,1,$3,$4,$5,'automatic',$6)`,[digest(source.id+':1'),source.id,Buffer.from(canonical(output)),searchText(textValues(output).join('\n')),inputHash,version]);
           await client.query("UPDATE guard_sources SET state='ready',active_revision=1,error_code=NULL WHERE id=$1",[source.id]);
         }
         await client.query('COMMIT');
@@ -299,7 +300,7 @@ export async function editGuarded(pool:pg.Pool,principal:Reader,eventId:string,i
     const original=source.input?JSON.parse(source.input.toString()):await sourceInput(client,source);
     const inputHash=digest(canonical(original)),revision=(expected as number|null??0)+1;
     await client.query(`INSERT INTO guard_revisions(id,source_id,revision,content,search_text,input_hash,author,preparation_version)
-      VALUES($1,$2,$3,$4,$5,$6,'owner','owner-edit-v1')`,[digest(id+':'+revision),id,revision,Buffer.from(serialized),textValues(value).join('\n').replaceAll('\0',''),inputHash]);
+      VALUES($1,$2,$3,$4,$5,$6,'owner','owner-edit-v1')`,[digest(id+':'+revision),id,revision,Buffer.from(serialized),searchText(textValues(value).join('\n')),inputHash]);
     await client.query("UPDATE guard_sources SET state='ready',input=$2,input_hash=$3,active_revision=$4,error_code=NULL WHERE id=$1",[id,Buffer.from(canonical(original)),inputHash,revision]);
     const epoch=(await client.query('UPDATE guard_state SET epoch=epoch+1 RETURNING epoch')).rows[0].epoch;
     await client.query('INSERT INTO guard_invalidations(source_id,epoch) VALUES($1,$2)',[id,epoch]);
@@ -351,7 +352,7 @@ export async function restoreGuarded(pool:pg.Pool,eventId:string,input:unknown) 
     else if(source.kind==='artifacts'){string(value.kind,100);object(value.metadata);}else{string(value.text,4000000);string(value.kind,100);object(value.provenance);}
     if(existing.length){const old=existing[index];if(old.content.toString()!==serialized||old.author!==r.author||old.input_hash!==inputHash||old.preparation_version!==r.preparation_version)throw new HttpError(409,'guard_restore_conflict');}
     else{await client.query(`INSERT INTO guard_revisions(id,source_id,revision,content,search_text,input_hash,author,preparation_version,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-     [digest(id+':'+r.revision),id,r.revision,Buffer.from(serialized),textValues(value).join('\n').replaceAll('\0',''),inputHash,r.author,string(r.preparation_version,256),r.created_at]);changed=true;}
+     [digest(id+':'+r.revision),id,r.revision,Buffer.from(serialized),searchText(textValues(value).join('\n')),inputHash,r.author,string(r.preparation_version,256),r.created_at]);changed=true;}
    }
    await client.query("UPDATE guard_sources SET input=$2,input_hash=$3,active_revision=$4,state='ready',error_code=NULL WHERE id=$1",[id,Buffer.from(canonical(original)),inputHash,entry.active_revision]);
   }

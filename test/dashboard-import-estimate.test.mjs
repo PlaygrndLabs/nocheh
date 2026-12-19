@@ -7,7 +7,7 @@ const load = async entry => {
   const compiled = await build({entryPoints: [entry], bundle: true, write: false, format: 'esm', platform: 'node'});
   return import('data:text/javascript;base64,' + Buffer.from(compiled.outputFiles[0].text).toString('base64'));
 };
-const {voiceCostLabel} = await load('dashboard/lib/messages-format.ts');
+const {voiceCostLabel, summariesCostLabel} = await load('dashboard/lib/messages-format.ts');
 
 test('the import line counts voice notes and videos, each with its minutes', () => {
   const voice = {
@@ -38,4 +38,17 @@ test('the import line counts voice notes and videos, each with its minutes', () 
   );
   assert.equal(voiceCostLabel({configured: true, notes: 0, minutes: 0, videos: 0, video_minutes: 0, cost_usd: 0}), '');
   assert.equal(voiceCostLabel(null), '');
+});
+
+test('the import line for file summaries names the rule and the most it costs', () => {
+  assert.equal(
+    summariesCostLabel({files: 12, model: 'guard-model', cost_usd: 0.01}),
+    'Files with more than 2,000 characters of text get a short summary, at most $0.01 for these 12 files.',
+  );
+  assert.equal(
+    summariesCostLabel({files: 1, model: 'guard-model', cost_usd: null}),
+    'Files with more than 2,000 characters of text get a short summary.',
+  );
+  assert.equal(summariesCostLabel({files: 0, model: 'guard-model', cost_usd: 0}), '');
+  assert.equal(summariesCostLabel(null), '');
 });

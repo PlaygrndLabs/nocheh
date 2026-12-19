@@ -11,6 +11,7 @@ export function hermesAdapter(options: Options): RuntimeAdapter {
     'memory.filter':'/internal/memory/filter',
     'usage.price':'/internal/usage/price',
     'file.extract':'/internal/extract',
+    'file.summarize':'/internal/file/summarize',
     'voice.transcribe':'/internal/transcribe',
     'image.read':'/internal/image',
     'tasks.read':'/internal/tasks/read',

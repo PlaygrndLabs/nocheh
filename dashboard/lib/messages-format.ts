@@ -353,6 +353,9 @@ export type ImportJob = {
     } | null;
     /** Photos and images in the export: each is read once, with the Images model. */
     images?: {count: number; model: string; cost_usd: number | null} | null;
+    /** Documents, audio and video files in the export: each one whose read text is longer than 2,000 characters gets a
+     *  short summary on the Secret check model, so this counts them all and its cost is the most it can be. */
+    summaries?: {files: number; model: string; cost_usd: number | null} | null;
     /** A rough cost to learn these messages; null when it couldn't be worked out. */
     learning?: {
       cost_usd: number | null;
@@ -430,6 +433,13 @@ export function imagesCostLabel(images: NonNullable<ImportJob['preview']>['image
   if (!images || !images.count) return '';
   const count = `${images.count.toLocaleString()} images are read for their text`;
   return images.cost_usd === null ? `${count}.` : `${count}, about ${dollars(images.cost_usd)}.`;
+}
+/** The file summaries line: how many files may get one and the most that costs. */
+export function summariesCostLabel(summaries: NonNullable<ImportJob['preview']>['summaries']): string {
+  if (!summaries || !summaries.files) return '';
+  const files = `${summaries.files.toLocaleString()} file${summaries.files === 1 ? '' : 's'}`;
+  const rule = 'Files with more than 2,000 characters of text get a short summary';
+  return summaries.cost_usd === null ? `${rule}.` : `${rule}, at most ${dollars(summaries.cost_usd)} for these ${files}.`;
 }
 /** The learning cost line under the learning choice. */
 export function learningCostLabel(learning: NonNullable<ImportJob['preview']>['learning']): string {

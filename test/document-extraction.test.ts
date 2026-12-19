@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {documentExtraction,isRecording,readingKind} from '../src/stores/reprocessing.js';
+import {SUMMARY_OPENING,documentExtraction,isRecording,readingKind,voiceTranscription,withoutSummary} from '../src/stores/reprocessing.js';
 
 test('documents go to the runtime reader with their name and type, and plain text stays local', async () => {
   const calls:Record<string,unknown>[]=[];let answer:Record<string,unknown>={state:'done',text:'Synthetic slide text'};
@@ -59,4 +59,41 @@ test('a file is read as what it is: plain audio, video and pictures by type or n
   const long=Buffer.from('Synthetic minutes line\n'.repeat(20000));
   assert.equal(await engine.run(long,{kind:'document',metadata:{file_name:'minutes.txt'}},{}),'A made-up reading','long text goes to the reader');
   assert.deepEqual(calls.map(([operation,input])=>[operation,input.name]),[['image.read','IMG_0001.HEIC'],['file.extract','minutes.txt']]);
+});
+
+test('a file over 2,000 characters gets a short summary on top of its text, and never waits on one (ADR-0425)', async () => {
+  const calls:[string,Record<string,unknown>][]=[];let summary:()=>Promise<Record<string,unknown>>=async()=>({summary:'An invoice [17]\n\nfor lanterns.'});
+  let read='';
+  const engine=documentExtraction(async(operation,input)=>{calls.push([operation,input]);
+    return operation==='file.summarize'?summary():{state:'done',text:read};});
+  const short='Short synthetic note.'.padEnd(2000,'.');
+  assert.equal(await engine.run(Buffer.from(short),{kind:'document',metadata:{file_name:'short.txt'}},{}),short,'a short file needs none');
+  assert.equal(calls.length,0);
+  const text='Lantern invoice line\n'.repeat(120);
+  const summarized=await engine.run(Buffer.from(text),{kind:'document',metadata:{file_name:'invoice.txt'}},{});
+  assert.equal(summarized,`${SUMMARY_OPENING}An invoice (17) for lanterns.]\n\n${text}`);
+  assert.deepEqual(calls[0],['file.summarize',{text,name:'invoice.txt',characters:text.length}]);
+  assert.equal(withoutSummary(summarized as string),text,'memory learns the file\'s own words');
+  assert.equal(withoutSummary(text),text);
+  assert.equal(withoutSummary(`${SUMMARY_OPENING}Pays [secret 1]]\n\n${text}`),text,'a masked word at the end of a summary');
+  // A long file's summary is written from its start; the reader's text keeps every character.
+  read='Ledger line with an amount\n'.repeat(2000);calls.length=0;
+  const ledger=await engine.run(Buffer.from('%PDF-1.4 synthetic'),{kind:'document',metadata:{file_name:'ledger.pdf'}},{}) as string;
+  assert.ok(ledger.endsWith(read));
+  assert.deepEqual(calls[1]![1],{text:read.slice(0,20000),name:'ledger.pdf',characters:read.length});
+  for(const failure of [async()=>{throw new Error('provider down');},async()=>({summary:'  '}),async()=>({})]) {
+    summary=failure;
+    assert.equal(await engine.run(Buffer.from(text),{kind:'document',metadata:{file_name:'invoice.txt'}},{}),text,'the text is kept without a summary');
+  }
+});
+
+test('an audio or video file\'s long transcript gets a summary; a voice note\'s never does (ADR-0425)', async () => {
+  const transcript='Synthetic meeting talk about the harbor lanterns. '.repeat(60),asked:string[]=[];
+  const engine=voiceTranscription(async(operation)=>{asked.push(operation);
+    return operation==='file.summarize'?{summary:'A meeting about lanterns.'}:{state:'done',text:transcript};});
+  assert.equal(await engine.run(Buffer.from('OggS'),{kind:'voice',metadata:{}},{}),transcript);
+  assert.equal(await engine.run(Buffer.from('OggS'),{kind:'video_message',metadata:{}},{}),transcript,'a round video is talk too');
+  assert.equal(await engine.run(Buffer.from('ID3'),{kind:'document',metadata:{file_name:'meeting.mp3',mime_type:'audio/mpeg'}},{}),
+    `${SUMMARY_OPENING}A meeting about lanterns.]\n\n${transcript}`);
+  assert.deepEqual(asked,['voice.transcribe','voice.transcribe','voice.transcribe','file.summarize']);
 });

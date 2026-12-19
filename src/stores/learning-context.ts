@@ -10,7 +10,7 @@ import {GuardRepository,type GuardBinding} from './guards.js';
 import {LearnedMemoryRepository,type PreparedDependency} from './learned.js';
 import {ProjectRepository} from './projects.js';
 import {SelectionRepository,selectionId} from './selections.js';
-import {ARCHIVED,isRecording} from './reprocessing.js';
+import {ARCHIVED,isRecording,withoutSummary} from './reprocessing.js';
 import {EntityRepository,type EntityContext,type KnownPeople,type SavedClaim,type SavedClaims,type WaitingCards} from './entities.js';
 import {cutHeld,embeddedMessages,heldBy,heldKey,heldWithin,type Held} from '../source-facts.js';
 import {albumMembers,albumSettleMs} from './albums.js';
@@ -275,8 +275,10 @@ export class LearningContextRepository {
         const current=await this.selections.current(reference.id,selection.artifact_id,selection.kind,binding);
         dependencies.push({source_id:'derived_artifacts:'+current.id,revision:current.guard_revision,value_hash:digest(canonical(current.value)),
           selection:{id:selectionId(reference.id,selection.artifact_id,selection.kind),revision:current.revision}});
-        // A long file's text is learned from its start: files share one budget, the message's own first (ADR-0420).
-        const value=selection.kind==='extracted_text'&&typeof (current.value as any)?.text==='string'?{...(current.value as any),text:budget.take((current.value as any).text)}:current.value;
+        // A long file's text is learned from its start: files share one budget, the message's own first (ADR-0420). Memory
+        // learns the file's own words, never the summary a model wrote on top of them (ADR-0425).
+        const read=typeof (current.value as any)?.text==='string'?withoutSummary((current.value as any).text):null;
+        const value=read===null?current.value:{...(current.value as any),text:selection.kind==='extracted_text'?budget.take(read):read};
         derivatives.push({kind:selection.kind,id:current.id,value});texts.push(String((value as any).text??''));
       }
       // Nested replies can contain another topic's text. Resolve their independent

@@ -57,8 +57,22 @@ test('source-only retrieval keeps derivative links, independent relationship loo
     const context=await derived.record({operation_id:key+':context',source:target,kind:'runtime_context',content:Buffer.from('runtime_context silverrush'),producer:'fixture',producer_version:'1',configuration:{}});
     await guards.prepare(transcript,'fixture',async()=>[]);await guards.prepare(context,'fixture',async()=>[]);
     await selections.activate(transcript,null,digest(key+':activate'),'automatic');
-    assert.equal((await sources.search(owner,'silverrush')).length,0);
-    assert.equal((await sources.search(await principal('-321'),'silverrush')).length,0);
+    const away=await derived.record({operation_id:key+':away',source:foreign,kind:'transcript',content:Buffer.from('Foreign silverrush'),producer:'fixture',producer_version:'1',configuration:{}});
+    await guards.prepare(away,'fixture',async()=>[]);await selections.activate(away,null,digest(key+':activate-away'),'automatic');
+    const document=(await archive.capture(event(':document','-321',{message_id:sequence+8,chat:{id:-321,type:'group'},from:{id:45,first_name:'Mira'},caption:'numbers',
+      document:{file_id:key+':file',file_unique_id:key+':unique',file_name:'tidewater_q3.budget.xlsx'}}))).source.reference;
+    await guards.prepare(document,'fixture',async()=>[]);
+    // A message is found by its file too (ADR-0425): the text read from it, never a runtime context, and its file's name.
+    assert.deepEqual((await sources.search(owner,'silverrush')).map(row=>row.id).sort(),[target.id,foreign.id].sort());
+    const inFile=await sources.search(await principal('-321'),'silverrush');
+    assert.deepEqual(inFile.map(row=>row.id),[target.id],'another group\'s file stays apart');
+    assert.deepEqual(inFile[0]!.file,{text:'Derivative silverrush',characters:21});
+    assert.ok(!('file' in (await sources.search(await principal('-321'),'quillmarsh')).find(row=>row.id===target.id)!),'a hit found by its own text has no file');
+    for(const words of ['budget','tidewater xlsx','tidewater_q3.budget.xlsx','Mira budget']) {
+      const [hit,...rest]=await sources.search(await principal('-321'),words);
+      assert.equal(hit?.id,document.id,words);assert.deepEqual(rest,[]);assert.deepEqual(hit.file,{name:'tidewater_q3.budget.xlsx'});
+    }
+    assert.deepEqual(await sources.search(await principal('-321'),'runtime_context'),[]);
     assert.equal((await sources.search(owner,'quillmarsh')).find(row=>row.id===target.id)?.transcript_preview,'Derivative silverrush');
     const scoped=await principal('-321'),hits=await sources.search(scoped,'quillmarsh');
     assert.ok(hits.some(row=>row.id===target.id));assert.ok(!hits.some(row=>row.id===topic.id));
