@@ -731,7 +731,9 @@ export type AutoTask={id:string;revision:number;title:string;status:string;state
 /** `today` is the owner's day as YYYY-MM-DD, for a read to work a spoken day out from. */
 /** What a history scan would read (ADR-0414): the project's groups, about how many messages, and in how many model calls. */
 export type ScanPlan={groups:string[];messages:number;windows:number};
-export type AutoView={stages:TaskStatus[];priorities:TaskSettings['priorities'];tasks:AutoTask[];people:{id:string;name:string;accounts:string[]}[];today:string};
+export type AutoView={stages:TaskStatus[];priorities:TaskSettings['priorities'];tasks:AutoTask[];people:{id:string;name:string;accounts:string[]}[];today:string;
+  /** The language the owner wants new and renamed titles in, when set (ADR-0427). */
+  title_language?:string};
 /** At most this many tasks and people of a project are shown to one read in full, and this many more tasks by title
  *  alone, so a read finds an older task before it adds a new one (ADR-0411). */
 export const AUTO_TASKS=60,AUTO_PEOPLE=40,AUTO_TITLES=240;
@@ -2153,7 +2155,8 @@ export class TaskRepository {
       if(known)known.accounts.push(item.account);
       else if(name!==null&&people.size<AUTO_PEOPLE)people.set(item.entity_id,{id:item.entity_id,name,accounts:[item.account]});
     }
-    return {stages:statusesOf(settings,project),priorities:settings.priorities,tasks,people:[...people.values()],today:await this.today(this.control,settings.time_zone,at)};
+    return {stages:statusesOf(settings,project),priorities:settings.priorities,tasks,people:[...people.values()],today:await this.today(this.control,settings.time_zone,at),
+      ...(settings.title_language?{title_language:settings.title_language}:{})};
   }
   /** A read found these tasks of `project` talked about with nothing to change (ADR-0411): each counts as touched now, so
    *  it stays on, or comes back to, the current part of its list (ADR-0410). Nothing else of a task changes, and its

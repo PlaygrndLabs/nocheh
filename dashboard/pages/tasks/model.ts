@@ -136,6 +136,8 @@ export type TaskSettings = {
   auto_update?: boolean;
   /** After how many quiet days a project's open task moves to the backlog (ADR-0410); 0 keeps every task current. */
   current_days?: number;
+  /** The language auto update writes titles in, such as "English" (ADR-0427); empty keeps each message's language. */
+  title_language?: string;
 };
 /** A list: 'personal', or a project's own list, with the groups and topics that see it. */
 export type Scope = {id: string; name: string | null; open: number; chats?: string[]};

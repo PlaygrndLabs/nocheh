@@ -485,6 +485,21 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     const named1=await say(OWNER,'Mira, the checkout must take gift cards',55,{name:'Owner'});
     assert.equal(await s.taskReads.run(),1);
     assert.deepEqual((await row(named1.id)).applied.map((entry:any)=>[entry.title,entry.created]),[['Gift card checkout',true]]);
+    // The owner's title language (ADR-0427) goes with each question, and a list item's task may take the item's words in
+    // it; a language is named with letters only.
+    settings=await s.tasks.settings(owner);
+    await assert.rejects(s.tasks.saveSettings(owner,{revision:settings.revision,title_language:'English 2'}),(error:any)=>error.status===400);
+    settings=await s.tasks.saveSettings(owner,{revision:settings.revision,title_language:'  English '});
+    assert.equal(settings.title_language,'English');
+    answerFor(()=>[change('n1',['title'],{title:'Checkout page'})]);
+    const translated=await list(MEMBER_GP,'Mira',60,'کارهای فردا',[{id:1,text:'صفحه تسویه'}]);
+    assert.equal(await s.taskReads.run(),1);
+    assert.equal(asked.at(-1)!.title_language,'English');
+    assert.deepEqual((await row(translated.id)).applied.map((entry:any)=>[entry.title,entry.created]),[['Checkout page',true]]);
+    settings=await s.tasks.saveSettings(owner,{revision:settings.revision,title_language:''});
+    answerFor(()=>[]);await say(OWNER,'Thanks all',61,{name:'Owner'});
+    assert.equal(await s.taskReads.run(),1);
+    assert.equal(asked.at(-1)!.title_language,undefined,'none while the owner has not chosen one');
 
     // A history scan the owner approved (ADR-0414) reads the group's messages that auto update did not read, a window at
     // a time, and writes what it is sure of, dated by those messages so it waits in the backlog.

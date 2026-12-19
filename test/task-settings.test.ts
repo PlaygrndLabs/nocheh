@@ -32,4 +32,8 @@ test('a topic name carries its stage at the end, within Telegram\'s 128 characte
   assert.equal(readTaskSettings({}).current_days,30);assert.equal(storedTaskSettings({current_days:0}).current_days,0);
   assert.equal(readTaskSettings({current_days:365}).current_days,365);assert.equal(storedTaskSettings({current_days:'soon'}).current_days,30);
   for(const bad of [-1,366,1.5,'7',null])assert.throws(()=>readTaskSettings({current_days:bad}),{code:'invalid_task_settings'});
+  // A title language by name, in any script, or none (ADR-0427).
+  assert.equal(readTaskSettings({}).title_language,'');assert.equal(readTaskSettings({title_language:'  British  English '}).title_language,'British English');
+  assert.equal(readTaskSettings({title_language:'فارسی'}).title_language,'فارسی');assert.equal(storedTaskSettings({title_language:7}).title_language,'');
+  for(const bad of ['English!','x'.repeat(41),7,null])assert.throws(()=>readTaskSettings({title_language:bad}),{code:'invalid_task_settings'});
 });

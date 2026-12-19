@@ -76,6 +76,8 @@ function Line({
   const details = [
     list,
     task.assignees.map(person => person.name).join(', '),
+    // The priority in words too, not only as a flag's color.
+    !!task.priority && priority?.name,
     waiting.length &&
       open &&
       `waits on ${waiting[0]!.title}${waiting.length > 1 ? ` and ${waiting.length - 1} more` : ''}`,

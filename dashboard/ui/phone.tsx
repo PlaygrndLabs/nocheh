@@ -262,7 +262,8 @@ export function TaskLine({
             {title}
           </span>
           {meta && (
-            <span className="block truncate text-[12.5px] text-muted" dir="auto">
+            // Every detail stays readable: the line wraps instead of cutting off who the task waits on.
+            <span className="line-clamp-3 block text-[12.5px] break-words text-muted" dir="auto">
               {meta}
             </span>
           )}

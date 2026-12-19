@@ -261,6 +261,7 @@ export function TaskSettingsPanel() {
       topic_names: draft.topic_names !== false,
       auto_update: draft.auto_update !== false,
       current_days: draft.current_days ?? 30,
+      title_language: draft.title_language ?? '',
     }) !==
       JSON.stringify({
         statuses: data.statuses,
@@ -270,6 +271,7 @@ export function TaskSettingsPanel() {
         topic_names: data.topic_names !== false,
         auto_update: data.auto_update !== false,
         current_days: data.current_days ?? 30,
+        title_language: data.title_language ?? '',
       });
   useDraftSource({
     id: 'task-settings',
@@ -293,6 +295,7 @@ export function TaskSettingsPanel() {
           topic_names: draft.topic_names !== false,
           auto_update: draft.auto_update !== false,
           current_days: draft.current_days ?? 30,
+          title_language: (draft.title_language ?? '').trim(),
           properties: draft.properties.map(item => ({
             ...item,
             name: item.name.trim(),
@@ -418,7 +421,23 @@ export function TaskSettingsPanel() {
           offText="Off: tasks change only when someone changes them."
           checked={value.auto_update !== false}
           onChange={next => edit({...value, auto_update: next})}
-        />
+        >
+          {/* The language of the titles it writes (ADR-0427): empty keeps each message's own language. */}
+          <div className="flex flex-wrap items-center gap-2 px-5 py-3">
+            <label htmlFor="title-language" className="text-sm">
+              Write task titles in
+            </label>
+            <Input
+              id="title-language"
+              className="w-40"
+              maxLength={40}
+              placeholder="Each message’s language"
+              value={value.title_language ?? ''}
+              onChange={event => edit({...value, title_language: event.target.value})}
+            />
+            <span className="text-sm text-muted">Such as English. Titles of tasks it adds or renames from now on.</span>
+          </div>
+        </ToggleCard>
         {/* The backlog (ADR-0410): a project's quiet open tasks leave its current list by themselves. */}
         <Card>
           <CardHeader

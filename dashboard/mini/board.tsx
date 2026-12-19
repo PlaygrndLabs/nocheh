@@ -61,7 +61,14 @@ function TopicLine({
   return (
     <TaskLine
       title={topic}
-      meta={[...detail, waits ? `waits on ${waits}` : 'waits on nobody'].join(' · ')}
+      meta={[
+        waits ? `waits on ${waits}` : 'waits on nobody',
+        // The priority in words too, not only as a flag's color.
+        !!task.priority && priority?.name,
+        ...detail,
+      ]
+        .filter(Boolean)
+        .join(' · ')}
       faded={task.state === 'dropped'}
       aside={
         !!task.priority &&

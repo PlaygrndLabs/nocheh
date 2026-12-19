@@ -157,6 +157,8 @@ function listPart(view:AutoView,space:string,today:string,workflow:string|null) 
     people:view.people.map(person=>({id:personName.get(person.id),name:person.name})),
     // The day a spoken day is worked out from, in the owner's time zone.
     today:dayWords(today),
+    // The language the owner wants titles in, when they chose one (ADR-0427).
+    ...(view.title_language?{title_language:view.title_language}:{}),
     tasks:view.tasks.filter(task=>!task.brief).map(task=>({id:taskName.get(task.id),title:task.title,stage:task.status,priority:task.priority,
       waits_on:task.assignees.map(person=>personName.get(person)).filter(Boolean),blocked_by:task.blocked_by.map(other=>taskName.get(other)).filter(Boolean),
       ...(task.due?{due:task.due}:{}),
@@ -759,7 +761,8 @@ export class TaskReadRepository {
       let wrong=false;
       if(fresh){fields.title=fresh.title;body.title=fresh.title;}
       for(const field of change.set) {
-        if(fresh&&field==='title')continue;
+        // A list item's task is titled with the item's words, or with them in the owner's title language (ADR-0427).
+        if(fresh&&field==='title'){const title=view.title_language?cut(change.title,300):'';if(title){fields.title=title;body.title=title;}continue;}
         if(field==='title'){const title=cut(change.title,300);if(!title)wrong=true;else{fields.title=title;body.title=title;}}
         else if(field==='stage'){if(!view.stages.some(stage=>stage.id===change.stage))wrong=true;else{fields.stage=change.stage;body.status=change.stage;}}
         else if(field==='priority'){if(change.priority<0||change.priority>4)wrong=true;else{fields.priority=change.priority;body.priority=change.priority;}}

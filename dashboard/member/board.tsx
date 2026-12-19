@@ -168,8 +168,10 @@ export function MemberBoard({me, onMe}: {me: MemberMe; onMe: () => void}) {
                   key={task.id}
                   title={name}
                   meta={[
-                    // Who it waits on comes first: a long line is cut at its end.
+                    // Who it waits on comes first, then the priority.
                     waits ? t('board_waits_on', {people: waits}) : t('board_waits_on_nobody'),
+                    // The priority in words too, not only as a flag's color.
+                    task.priority > 0 && task.priority <= 4 ? t(('priority_' + task.priority) as WordKey) : null,
                     // The group a topic is in; a tracked whole group is its own name already.
                     task.group && task.topic?.id !== task.group ? groupTitle(me, task.group, t) : null,
                     task.title !== name ? task.title : null,

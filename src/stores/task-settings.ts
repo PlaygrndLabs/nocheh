@@ -24,7 +24,10 @@ export type TaskSettings={statuses:TaskStatus[];priorities:TaskPriority[];proper
   auto_update:boolean;
   /** After how many days without a change an open task of a project leaves the current part of its list for the
    *  backlog (ADR-0410); 0 keeps every open task current. */
-  current_days:number};
+  current_days:number;
+  /** The language auto update writes the titles of the tasks it adds or renames in, such as "English" (ADR-0427); ''
+   *  writes each in the language of its message. */
+  title_language:string};
 
 export const categories:StatusCategory[]=['not_started','active','done','cancelled'];
 export const colors:TaskColor[]=['neutral','info','warn','good','bad','accent'];
@@ -50,6 +53,7 @@ export const defaultTaskSettings:TaskSettings={
   topic_names:true,
   auto_update:true,
   current_days:30,
+  title_language:'',
 };
 /** A topic's Telegram name with its stage at the end, "Login page · Review", within Telegram's 128 characters: a long
  * name is cut, never the stage. */
@@ -100,7 +104,9 @@ function readStatuses(value:unknown):TaskStatus[] {
 export const CURRENT_DAYS_MOST=365;
 export function readTaskSettings(input:unknown):TaskSettings {
   const body=object(input);
-  if(Object.keys(body).some(field=>!['statuses','priorities','properties','time_zone','project_statuses','topic_names','auto_update','current_days'].includes(field)))throw new HttpError(400,'unknown_task_setting');
+  if(Object.keys(body).some(field=>!['statuses','priorities','properties','time_zone','project_statuses','topic_names','auto_update','current_days','title_language'].includes(field)))throw new HttpError(400,'unknown_task_setting');
+  // A language by its name, in any script: letters, spaces, brackets and hyphens.
+  if(body.title_language!==undefined&&!(typeof body.title_language==='string'&&/^[\p{L}\p{M} ()-]{0,40}$/u.test(body.title_language.trim())))throw new HttpError(400,'invalid_task_settings');
   for(const flag of ['topic_names','auto_update'])if(body[flag]!==undefined&&typeof body[flag]!=='boolean')throw new HttpError(400,'invalid_task_settings');
   if(body.current_days!==undefined&&!(Number.isSafeInteger(body.current_days)&&(body.current_days as number)>=0&&(body.current_days as number)<=CURRENT_DAYS_MOST))throw new HttpError(400,'invalid_task_settings');
   const statuses=body.statuses===undefined?defaultTaskSettings.statuses:readStatuses(body.statuses);
@@ -135,14 +141,15 @@ export function readTaskSettings(input:unknown):TaskSettings {
   return {statuses,priorities,properties,time_zone:body.time_zone===undefined?defaultTaskSettings.time_zone:timeZone(body.time_zone),project_statuses,
     topic_names:body.topic_names===undefined?defaultTaskSettings.topic_names:body.topic_names as boolean,
     auto_update:body.auto_update===undefined?defaultTaskSettings.auto_update:body.auto_update as boolean,
-    current_days:body.current_days===undefined?defaultTaskSettings.current_days:body.current_days as number};
+    current_days:body.current_days===undefined?defaultTaskSettings.current_days:body.current_days as number,
+    title_language:body.title_language===undefined?defaultTaskSettings.title_language:(body.title_language as string).trim().replace(/\s+/g,' ')};
 }
 
 /** Stored settings over the defaults; a stored part that no longer reads keeps the default. */
 export function storedTaskSettings(value:unknown):TaskSettings {
   const stored=value&&typeof value==='object'&&!Array.isArray(value)?value as Record<string,unknown>:{};
   const settings={...defaultTaskSettings};
-  for(const part of ['statuses','priorities','properties','time_zone','project_statuses','topic_names','auto_update','current_days'] as const)
+  for(const part of ['statuses','priorities','properties','time_zone','project_statuses','topic_names','auto_update','current_days','title_language'] as const)
     if(stored[part]!==undefined)try{(settings as any)[part]=(readTaskSettings({[part]:stored[part]}) as any)[part];}catch{}
   return settings;
 }

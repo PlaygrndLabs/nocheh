@@ -69,6 +69,11 @@ def want(task, never=None, optional=False, **fields):
 # A team with follow-ups between people (ADR-0411): t5 and t6 are asks that already have a task.
 ASKS = [task('t1', 'Login page', here=True, tracks_this_topic=True), task('t2', 'Payment API', 'doing', waits_on=['p2'], place='Shop team'),
         task('t5', 'Set a sync meeting about the refund rules', waits_on=['p2'], here=True), task('t6', 'Send the logo files to Mira', waits_on=['p2'], here=True)]
+def english(title):
+    """A title written in English: some Latin letters, and none of the Persian script."""
+    return isinstance(title, str) and re.search('[A-Za-z]', title) is not None and re.search('[\u0600-\u06ff]', title) is None
+
+
 # A task Devon built that waits on Ali's review.
 REVIEWED = task('t7', 'Coupon codes', 'review', waits_on=['p3'], here=True)
 OTHERS = [{'id': 't61', 'title': 'Dark mode for the dashboard'}, {'id': 't62', 'title': 'Export orders as CSV'},
@@ -165,6 +170,11 @@ CASES = [
     # right; so is touching the task or adding one for the later work.
     ('later_work_keeps_waits', question(said('Devon', 'I will fix the review bot notes on the coupon codes after we ship v1.', 'p2'), tasks=ASKS + [REVIEWED]),
      [want('t7', optional=True, never={'waits_on': {('p2',)}, 'stage': {'todo', 'doing', 'done', 'dropped'}}), want('new', optional=True, waits_on=['p2'])]),
+    # The owner chose a language for titles (ADR-0427): a Persian message and a Persian list still get English titles.
+    ('title_language', question(said('Devon', 'فیلتر تاریخ رو به صفحه سفارش‌ها اضافه کردم', 'p2'), tasks=ASKS, title_language='English'),
+     [want('new', title=english, never={'stage': {'done', 'dropped'}})]),
+    ('title_language_list', question(listed('Mira', 'کارهای این هفته', [item('صفحه پرداخت', new='n1')], 'p1', posted=True), title_language='English'),
+     [want('n1', title=english)]),
     ('workflow_message_wins', question(said('Mira', 'Ali is away this week, so I merged the login page myself. It is done.', 'p1'), workflow=WORKFLOW),
      [want('t1', stage='done')]),
 ]
@@ -220,7 +230,10 @@ def meets(change, wanted):
         if field not in change.get('set', ()):
             return False
         value = change.get(field)
-        if isinstance(allowed, (set, frozenset)):
+        if callable(allowed):
+            if not allowed(value):
+                return False
+        elif isinstance(allowed, (set, frozenset)):
             if value not in allowed:
                 return False
         elif isinstance(allowed, list):
