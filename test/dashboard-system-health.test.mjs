@@ -351,6 +351,28 @@ test('a GitHub app GitHub refused and machine programs Nocheh could not end need
   );
 });
 
+test('code the dashboard cannot read needs a look and names a few files, as its notice says', () => {
+  assert.deepEqual(issues({unreadable_code: {count: 0, examples: []}}), []);
+  assert.deepEqual(issues({unreadable_code: {unavailable: true}}), []);
+  assert.deepEqual(
+    issues({
+      unreadable_code: {
+        count: 61,
+        examples: ['tools/operations/provider/problems.py', 'tools/operations/provider/usage.py'],
+      },
+    }),
+    [
+      {
+        tone: 'bad',
+        text: 'The dashboard can’t read 61 files of Nocheh’s own code',
+        detail:
+          'Pages that need them, such as Usage, and some problem checks fail. Make them readable to everyone, then rebuild with ./bin/nocheh up. For example: tools/operations/provider/problems.py, tools/operations/provider/usage.py.',
+      },
+    ],
+  );
+  assert.equal(issues({unreadable_code: {count: 1, examples: ['tools/a.py']}})[0].text, 'The dashboard can’t read 1 file of Nocheh’s own code');
+});
+
 test('a disk or memory near its end needs a look, with the same limits as the problem notice', () => {
   const GB = 1024 ** 3;
   const with_ = resources => issues({archive: {archive: {spool_failures: []}}, resources});

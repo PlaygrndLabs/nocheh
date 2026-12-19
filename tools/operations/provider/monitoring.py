@@ -1,10 +1,11 @@
 """Read-only owner monitoring. No source text, credentials or provider bodies."""
 import json
+import os
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
-from tools.operations.installation.configuration import load, compose
+from tools.operations.installation.configuration import ROOT, load, compose
 from tools.operations.provider import routes as provider_routes
 from tools.operations.archive.archive import API
 from tools.operations.installation.services import containers,describe,host_status
@@ -26,6 +27,12 @@ INTERNAL_KEYS = (
     ('NOCHEH_BOX_TOKEN', 'Sealed job box', 'Lets the launcher read a job’s chat copy and the live box list from the broker'),
     ('NOCHEH_MACHINE_TOKEN', 'Machine control', 'Lets Nocheh ask its machine service to run approved jobs on your machines'),
 )
+
+
+# The folders Nocheh's own code runs from in the dashboard's image (Dockerfile, management stage), and what in them is
+# not Nocheh's own code.
+CODE_FOLDERS = ('tools', 'services', 'deploy', 'dist', 'dashboard/dist')
+NOT_CODE = ('node_modules', '__pycache__')
 
 
 # The stores' memory steps (src/stores/note-sources.ts MemoryProblemKind) and the notice line each has of its own.
@@ -60,6 +67,7 @@ def status(state):
     result['backups']=attempt(lambda:backup_health(state,config))
     result['machines']=attempt(lambda:machine_health())
     result['resources']=attempt(lambda:resource_health(state))
+    result['unreadable_code']=attempt(lambda:unreadable_code())
     result['keys']=internal_keys(config)
     result['checked_at']=datetime.now(timezone.utc).isoformat()
     result['telegram_enabled']=config.get('TELEGRAM_ENABLED')=='true'
@@ -137,6 +145,24 @@ def routes(config):
     return [{'part':route.part,'label':labels[route.part],'provider':route.provider,
              'provider_name':known[route.provider]['name'] if route.configured else '',
              'model':route.model if route.configured else '','configured':ready(route)} for route in selected]
+
+
+def unreadable_code(root=ROOT, shown=3):
+    """Nocheh's own program files and folders this service can't read, such as files an image copied from a checkout
+    written under a tight umask. An operation that imports one fails, and its page, such as Usage, shows only an error,
+    so Health names them. Repository paths only, never data."""
+    root = Path(root)
+    found = []
+    def refused(error):
+        if isinstance(error, PermissionError): found.append(error.filename)
+    for folder in CODE_FOLDERS:
+        for directory, folders, files in os.walk(root / folder, onerror=refused):
+            folders[:] = [name for name in folders if not name.startswith('.') and name not in NOT_CODE]
+            for name in files:
+                path = os.path.join(directory, name)
+                if not os.path.islink(path) and not os.access(path, os.R_OK): found.append(path)
+    paths = sorted(Path(path).relative_to(root).as_posix() for path in found)
+    return {'count': len(paths), 'examples': paths[:shown]}
 
 
 def model_problems(state, now=None):

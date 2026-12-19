@@ -1130,7 +1130,7 @@ class BoxWiringTests(unittest.TestCase):
                          {'core.symlinks':'false','core.hooksPath':'/dev/null','core.fsmonitor':'false','protocol.allow':'never','pack.threads':'1',
                           'index.threads':'1','checkout.workers':'1','core.deltaBaseCacheLimit':'32m'})
         self.assertLess(build.index('git config --system'),build.index('find / -xdev -type f -perm /6000 -exec'),'the setuid sweep runs last')
-        self.assertIn('COPY tools/runtime/box_server.py tools/runtime/box_put.py tools/runtime/box_repo.py tools/runtime/repo_fetch.py /opt/box/',build)
+        self.assertIn('COPY --chmod=u=rwX,go=rX tools/runtime/box_server.py tools/runtime/box_put.py tools/runtime/box_repo.py tools/runtime/repo_fetch.py /opt/box/',build)
         self.assertNotRegex(text,r'(?m)^\s*ENV\b');self.assertIn('test -z "$(find / -xdev -type f -perm /6000)"',text)
 
     def test_installer_generates_a_separate_box_token(self):

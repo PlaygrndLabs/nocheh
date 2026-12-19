@@ -18,7 +18,8 @@ ENV LD_LIBRARY_PATH=/opt/sqlite/lib PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
     HERMES_HOME=/workspace/data/local/hermes
 ARG HERMES_REVISION=caafe5389ae585ef77387a962aee05b1bcf17029
 ARG HERMES_VERSION=0.23.3
-COPY --from=hermes_source . /opt/hermes
+# Readable by the nocheh user whatever modes the fetched checkout has.
+COPY --from=hermes_source --chmod=u=rwX,go=rX . /opt/hermes
 COPY deploy/hermes-plugin-requirements.txt /tmp/hermes-plugin-requirements.txt
 # The pinned upstream supports only Python 3.14; keep the interpreter explicit
 # because newer uv releases default to a later Python. The upstream stamp

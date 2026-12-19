@@ -1,4 +1,5 @@
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -275,6 +276,25 @@ class MonitoringTests(unittest.TestCase):
         self.assertNotIn('private-name',json.dumps(result))
 
 
+    @unittest.skipIf(os.geteuid()==0,'root reads every file')
+    def test_code_files_this_service_cant_read_are_counted_by_their_repository_paths(self):
+        # A checkout written under a tight umask, copied into an image as root's: the dashboard can't import those files.
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            for name in ('tools/operations/provider/usage.py','tools/ok.py','tools/locked/inner.py','services/hermes/ok.py',
+                         'deploy/ok.txt','dist/src/ok.js','tools/node_modules/x/other.js','tools/.venv/other.py','data/private.txt'):
+                path=root/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text('x')
+            closed=[root/'tools/operations/provider/usage.py',root/'tools/node_modules/x/other.js',root/'tools/.venv/other.py',
+                    root/'data/private.txt',root/'tools/locked']
+            for path in closed:path.chmod(0o300 if path.is_dir() else 0o200)
+            try:
+                found=monitoring.unreadable_code(root)
+                self.assertEqual(monitoring.unreadable_code(root,shown=1)['examples'],['tools/locked'])
+            finally:
+                for path in closed:path.chmod(0o700)
+        # Only Nocheh's own code counts: not its dependencies, hidden folders or data.
+        self.assertEqual(found,{'count':2,'examples':['tools/locked','tools/operations/provider/usage.py']})
+
     def test_partial_outage_retains_model_routes_and_safe_telegram_incident(self):
         with tempfile.TemporaryDirectory() as folder:
             state=Path(folder);(state/'telegram').mkdir();(state/'hermes').mkdir()
@@ -292,6 +312,7 @@ class MonitoringTests(unittest.TestCase):
                  patch.object(monitoring.API,'call',side_effect=ConnectionError('private failure')):
                 result=monitoring.status(state)
             self.assertEqual(result['archive'],{'unavailable':True})
+            self.assertEqual(result['unreadable_code'],{'count':0,'examples':[]},'this checkout reads all its own code')
             routes={row['part']:row for row in result['routes']}
             self.assertEqual((routes['reply']['provider_name'],routes['reply']['model'],routes['reply']['configured']),('Synthetic gateway','synthetic-model',True))
             self.assertEqual((routes['memory']['provider'],routes['memory']['configured']),('',False))

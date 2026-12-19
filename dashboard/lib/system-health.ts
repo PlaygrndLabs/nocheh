@@ -372,6 +372,20 @@ export function issues(m: any): Issue[] {
       link: href('system', {view: 'machines'}),
       action: 'Machine log',
     });
+  // Nocheh's own program files the dashboard can't read, such as from a checkout written under a tight umask: a page
+  // that needs one, such as Usage, shows only an error, and some of these checks go missing.
+  const code = m.unreadable_code;
+  if (typeof code?.count === 'number' && code.count > 0) {
+    const them = code.count === 1 ? 'it' : 'them';
+    const examples: string[] = Array.isArray(code.examples) ? code.examples : [];
+    list.push({
+      tone: 'bad',
+      text: `The dashboard can’t read ${count(code.count)} ${code.count === 1 ? 'file' : 'files'} of Nocheh’s own code`,
+      detail:
+        `Pages that need ${them}, such as Usage, and some problem checks fail. Make ${them} readable to everyone, then rebuild with ./bin/nocheh up.` +
+        (examples.length ? ` For example: ${examples.join(', ')}.` : ''),
+    });
+  }
   list.push(...backupIssues(m));
   list.push(...resourceIssues(m));
   return list;

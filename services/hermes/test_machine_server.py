@@ -748,6 +748,21 @@ class MachineWiringTests(unittest.TestCase):
         self.assertIn('ARG LOCAL_UID=1000',base);self.assertIn('getent passwd ${LOCAL_UID}',base);self.assertIn('useradd --no-log-init --uid ${LOCAL_UID}',base)
         self.assertLess(base.index('apt-get install'),base.index('ARG LOCAL_UID'),'a uid change keeps the cached packages')
 
+    def test_images_copy_nocheh_code_readable_whatever_modes_the_checkout_has(self):
+        # A checkout written under a tight umask holds files only its owner reads. A plain COPY makes them root's, and the
+        # services, which run as another user, then fail to import them: the dashboard's Usage page broke so.
+        from tools.operations.installation.configuration import ROOT
+        def copies(text):return [line for line in text.splitlines() if line.startswith('COPY ') and ('--from=' not in line or '--from=hermes_source' in line)]
+        text=(ROOT/'Dockerfile').read_text();management=text.split(' AS management\n',1)[1].split('\nFROM ',1)[0]
+        hermes=(ROOT/'deploy/hermes.Dockerfile').read_text()
+        found=copies(management)+copies((ROOT/'deploy/box.Dockerfile').read_text())+copies((ROOT/'deploy/tools.Dockerfile').read_text())+\
+            [line for line in copies(hermes) if '--from=hermes_source' in line]
+        self.assertEqual(len(found),6,found)
+        for line in found:self.assertIn(' --chmod=u=rwX,go=rX ',line)
+        # Hermes's own copies of Nocheh's code belong to the user that runs it.
+        self.assertEqual([line for line in copies(hermes) if ' tools ' in line or ' services ' in line],
+                         ['COPY --chown=${LOCAL_UID}:${LOCAL_GID} services ./services','COPY --chown=${LOCAL_UID}:${LOCAL_GID} tools ./tools'])
+
     def test_the_machine_service_starts_without_the_state_folder(self):
         from tools.runtime import container_service
         with patch.dict(os.environ,{},clear=False) as env,patch('tools.runtime.machine_server.main',return_value=7) as main:

@@ -397,6 +397,22 @@ class ProblemNoticeTests(unittest.TestCase):
         self.check(NOW + 86640, machines(0))
         self.assertEqual(self.edits[-1]['resolved'][0][:9], 'Fixed at ')
 
+    def test_code_the_dashboard_cant_read_is_news_and_clears_once_it_reads_all(self):
+        # Before, an unreadable module only made the checks that import it quietly unavailable (Usage, model warnings).
+        code = lambda count: {**monitoring(), 'unreadable_code': {'count': count, 'examples': ['tools/operations/provider/usage.py'][:count]}}
+        self.check(NOW, code(0))
+        self.check(NOW + 120, code(2))
+        self.assertEqual(self.sent[-1]['problems'], ['The dashboard can’t read 2 files of Nocheh’s own code, so pages that need '
+                                                     'them, such as Usage, and some problem checks fail. Make them readable to '
+                                                     'everyone, then rebuild with ./bin/nocheh up.'])
+        self.check(NOW + 240, code(2))
+        self.assertEqual(len(self.sent), 1, 'the same files are no news')
+        # The check itself failed: the line stays open.
+        self.check(NOW + 360, {**monitoring(), 'unreadable_code': {'unavailable': True}})
+        self.assertEqual(self.edits, [])
+        self.check(NOW + 480, code(0))
+        self.assertEqual(self.edits[-1]['resolved'][0][:9], 'Fixed at ')
+
     def test_a_disk_filling_up_is_news_each_percent_and_low_memory_once_until_it_clears(self):
         gb = 1024 ** 3
         room = {'disk_total': 60 * gb, 'disk_free': 27 * gb, 'memory_total': 4 * gb, 'memory_available': int(1.6 * gb),

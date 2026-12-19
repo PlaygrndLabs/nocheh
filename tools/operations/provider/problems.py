@@ -40,7 +40,7 @@ SOURCES = {'application': 'application', 'service': 'services', 'models': 'route
            'reader': 'readers', 'notes': 'notes', 'memory_read': 'notes', 'note_labels': 'store_notes', 'forwards_read': 'store_notes',
            'source_tags': 'store_notes', 'note_refs': 'store_notes',
            'backup': 'backups', 'backup_unreadable': 'backups', 'backup_skipped': 'backups', 'offsite': 'backups', 'offsite_skipped': 'backups',
-           'machine_cleanup': 'machines', 'disk_low': 'resources', 'memory_low': 'resources'}
+           'machine_cleanup': 'machines', 'disk_low': 'resources', 'memory_low': 'resources', 'unreadable_code': 'code'}
 # Near out of room (ADR-0345): free disk under a tenth of the disk or 5 GiB, whichever is more, or free memory and swap
 # together under a tenth of the memory, where the machine starts to stop programs.
 DISK_FREE_SHARE = 0.10
@@ -235,6 +235,10 @@ def problems(monitoring, usage_rows, today):
         memory, left = room.get('memory_total') or 0, (room.get('memory_available') or 0) + (room.get('swap_free') or 0)
         if memory and left < memory * MEMORY_FREE_SHARE:
             add('memory_low', 1, 'memory_low', free=left, total=memory)
+    # Nocheh's own program files the dashboard can't read: pages and checks that import one fail with only an error.
+    code = monitoring.get('unreadable_code')
+    if isinstance(code, dict) and type(code.get('count')) is int:
+        add('unreadable_code', code['count'], 'unreadable_code')
     return found
 
 
@@ -352,6 +356,10 @@ def text(problem, new, zone='UTC'):
     if kind == 'memory_low':
         return (f"Memory is nearly used up: {problem['free'] / GIB:.1f} GB of {problem['total'] / GIB:.1f} GB left, swap "
                 'included. Services may be stopped. Give the machine more memory or stop what you don’t need.')
+    if kind == 'unreadable_code':
+        return (f"The dashboard can’t read {_plural(count, 'file', 'files')} of Nocheh’s own code, so pages that need "
+                f"{'it' if count == 1 else 'them'}, such as Usage, and some problem checks fail. Make "
+                f"{'it' if count == 1 else 'them'} readable to everyone, then rebuild with ./bin/nocheh up.")
     if kind == 'backup':
         reason = BACKUP_REASONS.get(problem.get('reason'), BACKUP_REASONS['backup_failed'])
         if count == 1:
@@ -478,6 +486,9 @@ def readable(monitoring):
     room = monitoring.get('resources')
     if isinstance(room, dict) and not room.get('unavailable'):
         found.add('resources')
+    code = monitoring.get('unreadable_code')
+    if isinstance(code, dict) and type(code.get('count')) is int:
+        found.add('code')
     if ((monitoring.get('runtime') or {}).get('status') or {}).get('telegram') == 'connected':
         found.add('telegram')
     if ((monitoring.get('runtime') or {}).get('status') or {}).get('whatsapp') == 'connected':
