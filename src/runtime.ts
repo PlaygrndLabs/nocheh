@@ -5,7 +5,7 @@ import { HttpError } from './http.js';
  * own state go through the agent socket instead (ADR-0234). */
 export const runtimeOperations = ['source.file', 'guard.detect', 'action.execute', 'memory.filter','telegram.chat','telegram.approval',
   'telegram.refusal','telegram.notice','telegram.status','telegram.identity','telegram.presence','telegram.reply','telegram.leave','telegram.member_status','telegram.topic_name','telegram.pinned_status','telegram.group_notice',
-  'usage.price','file.extract','voice.transcribe','image.read','tasks.read'] as const;
+  'usage.price','file.extract','file.summarize','voice.transcribe','image.read','tasks.read'] as const;
 export type RuntimeOperation = typeof runtimeOperations[number];
 export type RuntimeCall = (operation: RuntimeOperation, input: Record<string, unknown>, timeout?: number) => Promise<Record<string, unknown>>;
 export interface RuntimeAdapter {

@@ -95,3 +95,33 @@ test('original-byte reprocessing preserves both versions, owner guards, selectio
     assert.ok(jobs.every(job=>job.state==='done'));
   } finally {await stores.close();await rm(root,{recursive:true,force:true});}
 });
+
+test('a long file of mostly different words saves its text, and its search words come from its first 150,000 characters',
+  {skip:process.env.NOCHEH_STORES_FIXTURE!=='1',timeout:300000},async()=>{
+  const config:pg.PoolConfig={host:process.env.PGHOST!,user:'nocheh',database:'nocheh',password:process.env.PGPASSWORD!};
+  const passwords:StorePasswords={archive:digest('archive-fixture'),derived:digest('derived-fixture'),control:digest('control-fixture')};
+  await initializeStoreDatabases(config,passwords);
+  const stores=connectStores(config,passwords),archive=new ArchiveRepository(stores.archive),derived=new DerivedRepository(stores.derived,archive);
+  const guards=new GuardRepository(stores,archive);
+  const root=await mkdtemp(join(tmpdir(),'nocheh-unique-words-')),key=`unique-words-fixture:${Date.now()}`,bytes=Buffer.from('synthetic log bytes');
+  // About 1.3 million characters of different words: PostgreSQL refuses search words this many take (over 1 MB).
+  const text=Array.from({length:40000},(_,index)=>digest('line:'+index).slice(0,32)).join(' ');
+  const engines:DerivationEngine[]=[{name:'fixture-reader',version:'1',outputKind:'extracted_text',async run(){return text;}}];
+  const reprocess=new ReprocessingRepository(stores,archive,derived,guards,root,engines);
+  const event:Envelope={version:1,key,origin:'live',bot_id:'fixture',kind:'telegram_update',scope:'fixture',source_id:key,revision:'1',occurred_at:null,text:null,
+    payload:{message:{document:{file_id:key,file_name:'service.log'}}}};
+  try {
+    await guards.reconcile();await guards.setMode('on');
+    const captured=await archive.capture(event),hash=await storeBytes(root,bytes);
+    const file=await archive.attach(captured.source.artifact_ids[0]!,hash,bytes.length);
+    const job=await reprocess.request(file,'fixture-reader','1',{},key+':read');
+    const result=await reprocess.run(job,'fixture',async()=>[],{owner:'inngest',epoch:1});assert.ok(result);
+    assert.equal(((await guards.read('derived_artifacts:'+result.id,await guards.state())).value as any).text,text,'the whole text is kept');
+    const words=async(table:string,where:string,word:string)=>(await stores.derived.query(`SELECT count(*)::int AS found FROM ${table} WHERE ${where}
+      AND to_tsvector('simple',search_text) @@ plainto_tsquery('simple',$2)`,[result.id,word])).rows[0].found;
+    const early=digest('line:10').slice(0,32),late=digest('line:39000').slice(0,32);
+    assert.equal(await words('derived_artifacts','id=$1',early),1);
+    assert.equal(await words('guard_revisions',"source_id='derived_artifacts:'||$1",early),1);
+    assert.equal(await words('derived_artifacts','id=$1',late),0,'words past the first 150,000 characters are read with archive_read, not searched');
+  } finally {await stores.close();await rm(root,{recursive:true,force:true});}
+});

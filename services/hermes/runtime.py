@@ -208,6 +208,10 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == '/internal/image':
             from .image_text import read_image
             return read_image(body)
+        if self.path == '/internal/file/summarize':
+            # A short summary of a file's read text (ADR-0425), on the secret check's model, which reads that text anyway.
+            from .file_summary import summarize
+            return summarize(resolve_credentials('guard'),part_model('guard'),body)
         if self.path == '/internal/memory/filter':
             from .privacy import filter_knowledge
             return filter_knowledge(resolve_credentials(),MODEL,body)

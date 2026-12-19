@@ -11,6 +11,7 @@ import { storeBytes } from './storage.js';
 import {guardState,guardedValue,exportGuarded,restoreGuarded} from './guarded.js';
 import {contextAudience,allowPrepared} from './prepared-context.js';
 import {legacyArchiveReplyPreviews} from './stores/archive-reply-links.js';
+import {searchText} from './stores/search-words.js';
 
 export function limit(value:unknown,fallback=20,max=50):number {
   const n=value===null || value===undefined ? fallback : Number(value);
@@ -147,7 +148,7 @@ export async function importRecord(pool:pg.Pool,value:unknown,restoreCopies=fals
       || previous.rows[0].event_id!==result.id || previous.rows[0].kind!==d.kind || previous.rows[0].artifact_id!==artifactId
       || (d.created_at!==undefined && previous.rows[0].created_at.toISOString()!==new Date(string(d.created_at,100)).toISOString()))) throw new HttpError(409,'derived_identity_conflict');
     await pool.query(`INSERT INTO derived_artifacts(id,event_id,artifact_id,kind,content,provenance,created_at,search_text) VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(id) DO NOTHING`,
-      [id,result.id,artifactId,string(d.kind,100),content,JSON.stringify(provenance),d.created_at ?? new Date().toISOString(),content.toString().replaceAll('\0','')]);
+      [id,result.id,artifactId,string(d.kind,100),content,JSON.stringify(provenance),d.created_at ?? new Date().toISOString(),searchText(content.toString())]);
   }
   if(restoreCopies&&record.guarded)await restoreGuarded(pool,result.id,record.guarded);
   return result;

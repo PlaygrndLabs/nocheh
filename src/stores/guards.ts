@@ -12,6 +12,7 @@ import {OperationRepository} from './operations.js';
 import type {Reader} from '../access.js';
 import type {PreparedContextRepository} from './prepared-context.js';
 import {refreshChatsOnEpoch} from '../chats.js';
+import {searchText} from './search-words.js';
 
 export type GuardReference=SourceReference|FileReference|DerivativeReference;
 export interface GuardBinding {generation:string;epoch:number;mode:'on'|'off'}
@@ -164,7 +165,7 @@ export class GuardRepository {
       const revision=Number((await client.query('SELECT coalesce(max(revision),0)+1 AS revision FROM guard_revisions WHERE source_id=$1',[id])).rows[0].revision);
       await client.query(`INSERT INTO guard_revisions(id,source_id,revision,content,search_text,input_hash,author,preparation_version,operation_id,expected_revision)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,[digest(`${id}:${revision}`),id,revision,Buffer.from(serialized),
-        textValues(value).join('\n').replaceAll('\0',''),source.input_hash,author,version,operationId,expected]);
+        searchText(textValues(value).join('\n')),source.input_hash,author,version,operationId,expected]);
       await client.query('COMMIT');return {source_id:id,revision,operation_id:operationId,expected_revision:expected};
     } catch(error) {await client.query('ROLLBACK');throw error;}
     finally {client.release();}

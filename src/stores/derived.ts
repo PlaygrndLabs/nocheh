@@ -3,6 +3,7 @@ import {canonical,digest} from '../archive.js';
 import {HttpError} from '../http.js';
 import {ArchiveRepository,type SourceReference,type FileReference} from './archive.js';
 import {OperationRepository,type OperationReference} from './operations.js';
+import {searchText} from './search-words.js';
 
 export interface DerivativeInput {
   operation_id:string;source:SourceReference|OperationReference;file?:FileReference;kind:string;content:Buffer;
@@ -84,7 +85,7 @@ export class DerivedRepository {
       source_revision,input_hash,producer,producer_version,configuration_hash,operation_id,search_text,operation_reference)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) ON CONFLICT DO NOTHING`,
     [id,original?.id??null,input.file?.id??null,input.kind,input.content,contentHash,JSON.stringify(provenance),original?.revision??'0',
-      inputHash,input.producer,input.producer_version,configurationHash,input.operation_id,input.content.toString('utf8').replaceAll('\0',''),
+      inputHash,input.producer,input.producer_version,configurationHash,input.operation_id,searchText(input.content.toString('utf8')),
       original?null:JSON.stringify(input.source)]);
     const stored=(await db.query('SELECT * FROM derived_artifacts WHERE operation_id=$1',[input.operation_id])).rows[0];
     if(stored?.imported)throw new HttpError(409,'imported_result_not_execution_receipt');

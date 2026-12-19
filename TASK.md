@@ -196,6 +196,9 @@ Checks and follow-ups:
   items and their reasons for wrongly dropped useful ones, and compare the cost per message with before.
 - Files of every type ([ADR-0420](docs/adr/0420-files-of-every-type-are-read-and-long-ones-in-parts.md)): after the
   update, read only: an import's estimate counts audio and video sent as files.
+- File summaries and search by file ([ADR-0425](docs/adr/0425-a-file-has-a-short-summary-and-is-found-by-its-name-and-text.md)):
+  time a reply to a long file on the development install with real models before the company update; after the update,
+  read only: Usage shows "File summaries" with no failures, and a saved long file's text starts with its summary.
 - A reworded Fact starts no memory sweep ([ADR-0361](docs/adr/0361-a-reworded-fact-starts-no-memory-sweep.md)): on the
   development install, after the update, "Replace long-term memory" reaches Ready, the epoch moves only on rewordings and
   owner changes, and open background work drains; no `invalid_learning_batch` job keeps retrying.

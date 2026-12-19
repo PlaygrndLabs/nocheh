@@ -270,6 +270,11 @@ export const instructions: {key: string; title: string; hint: string}[] = [
     hint: 'Sent with each photo or image when it is saved, live or imported. Its answer is checked for secrets and becomes the image’s searchable text.',
   },
   {
+    key: 'files.summarize',
+    title: 'Summarizing files',
+    hint: 'Sent with the text of each file longer than 2,000 characters when it is saved, live or imported, on the Secret check model. Its answer goes at the top of the file’s text, is checked for secrets, and is searchable.',
+  },
+  {
     key: 'background.job',
     title: 'Background job: first message',
     hint: 'Starts an approved background job in its own session. {instruction} is what the person asked; {title}, {chat}, {period}, {size} and {limits} are filled in.',

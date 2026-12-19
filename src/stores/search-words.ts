@@ -6,6 +6,8 @@
  * mapped. The maddah mark stays, since آ and ا are different letters. The indexes are built on the same expression, so a
  * search still uses them.
  */
+import {firstCharacters} from '../file-text.js';
+
 const MAPPED:readonly (readonly [string,string])[]=[
   ['ي','ی'],['ى','ی'],['ك','ک'],['ۀ','ه'],
   ...Array.from({length:10},(_,digit)=>[String.fromCharCode(0x06F0+digit),String(digit)] as const),
@@ -26,3 +28,19 @@ export const lexicalAnyQuery=(value:string)=>`replace(${lexicalQuery(value)}::te
 const FOLD=new Map<string,string>([...MAPPED,...DROPPED.map(mark=>[mark,''] as const)]);
 /** A text folded the same way in code, for comparing two spellings outside SQL. */
 export const foldText=(text:string)=>[...text].map(char=>FOLD.get(char)??char).join('');
+/** The most characters of a text that its search words are made from (ADR-0425). PostgreSQL refuses search words that
+ *  take over 1 MB, which a long file of mostly different words, such as a log or a list of ids, reaches: its text could
+ *  not be saved and its message's reply would wait. One word takes at most about 6 bytes for each character it uses, so
+ *  150,000 characters stay under that; the agent still reads and finds in the whole text with archive_read. */
+export const SEARCHED_CHARACTERS=150000;
+/** A word PostgreSQL's parser keeps as one because a dot or a slash joins its parts: a file name (IMG_2041.HEIC,
+ *  q3-budget.xlsx), a path, an address or a version number. Each test looks at three characters, so a long text without
+ *  spaces is read once, never again from each of its characters. */
+const JOINED=/[\p{L}\p{N}][./][\p{L}\p{N}]/u;
+/** The text a row's search words are made from: its first SEARCHED_CHARACTERS characters, without NUL characters, with the
+ *  parts of every joined word added once on their own, so a file is found by any word of its name (ADR-0425). */
+export function searchText(text:string):string {
+  const kept=firstCharacters(text.replaceAll('\0',''),SEARCHED_CHARACTERS),parts=new Set<string>();
+  for(const word of kept.split(/\s+/))if(JOINED.test(word))for(const part of word.split(/[^\p{L}\p{N}]+/u))if(part)parts.add(part);
+  return parts.size?firstCharacters(kept+'\n'+[...parts].join(' '),SEARCHED_CHARACTERS):kept;
+}
