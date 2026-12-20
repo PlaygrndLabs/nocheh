@@ -16,7 +16,9 @@ ANSWER_FORMAT = {"type": "json_schema", "json_schema": {"name": "task_changes", 
         "required": ["task", "set", "title", "stage", "priority", "waits_on", "blocked_by", "due", "notes", "item", "sure", "why"],
         "additionalProperties": False}}},
     "required": ["changes"], "additionalProperties": False}}}
-LIMIT = 60000
+# A read's question holds the chat before its message (ADR-0438): at most this many characters, as JSON with its words
+# unescaped, which keeps the request well under the provider gateway's size limit.
+LIMIT = 200000
 # A workflow note (ADR-0413): one short text, learned from a group's own messages.
 NOTE_FORMAT = {"type": "json_schema", "json_schema": {"name": "task_workflow", "strict": True, "schema": {
     "type": "object", "properties": {"note": {"type": "string"}}, "required": ["note"], "additionalProperties": False}}}
@@ -42,20 +44,21 @@ def read_tasks(credentials, model, body):
     if not getattr(httpx.Client._send_single_request, '_nocheh_boundary', False):
         install();native_gate()
     question, mode = body.get('question'), body.get('mode', 'read')
-    # A workflow or history scan question carries many messages; it is measured in characters, as Nocheh measured it.
+    # Every question is measured in characters, as Nocheh measures it.
     if mode not in ('read', 'workflow', 'scan') or not isinstance(question, dict) or \
-            len(json.dumps(question, ensure_ascii=mode == 'read')) > LIMIT:
+            len(json.dumps(question, ensure_ascii=False)) > LIMIT:
         raise ValueError('invalid_task_read_input')
     workflow = mode == 'workflow'
     from .archive_tools import ARCHIVE_CREDENTIAL
     binding = ARCHIVE_CREDENTIAL.set(body.get('archive_credential'))
     base_url = getattr(credentials, 'base_url', '')
-    response, failed = None, True
+    response, failed, usage = None, True, None
     try:
         response = _call_subscription(credentials, model, [
             {'role': 'system', 'content': text(body.get('prompts'), {'read': 'tasks.auto_update', 'workflow': 'tasks.workflow', 'scan': 'tasks.scan'}[mode])},
             {'role': 'user', 'content': json.dumps(question, ensure_ascii=False)}],
             answer_format(base_url, NOTE_FORMAT if workflow else ANSWER_FORMAT))
+        usage = response_usage(response, model, base_url)
         result = json.loads(response.choices[0].message.content)
         if workflow:
             if not isinstance(result, dict) or set(result) != {'note'} or not isinstance(result['note'], str) or \
@@ -66,9 +69,10 @@ def read_tasks(credentials, model, body):
         if not isinstance(result, dict) or set(result) != {'changes'} or not isinstance(result['changes'], list):
             raise ValueError('task_read_contract_rejected')
         failed = False
-        return {'changes': result['changes']}
+        # The tokens it took go back with the answer, for a trial read to report (ADR-0438).
+        return {'changes': result['changes'], 'usage': {name: value for name, value in usage.items() if isinstance(value, (int, float))}}
     finally:
         ARCHIVE_CREDENTIAL.reset(binding)
         # Nocheh's usage tracker: the provider's reported tokens, priced by Hermes. It never fails the read.
-        record('task_updates', response_usage(response, model, base_url) if response is not None else {'calls': 1}, model, failed,
+        record('task_updates', usage or (response_usage(response, model, base_url) if response is not None else {'calls': 1}), model, failed,
                reason=None if not failed else 'bad_answer' if response is not None else 'provider_error')

@@ -196,6 +196,8 @@ type Scan = {
   changed: number;
   left_out: number;
   problem: string | null;
+  /** A rebuild of the project's list (ADR-0437): updates from messages wait until it ends. */
+  rebuild: boolean;
   created_at: string;
   finished_at: string | null;
 };
@@ -205,7 +207,7 @@ function scanWords(scan: Scan): string {
   const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
   const found = `${count(scan.messages, 'message', 'messages')} read, ${count(scan.added, 'task', 'tasks')} added, ${scan.changed} changed${scan.left_out ? `, ${count(scan.left_out, 'guess', 'guesses')} left out` : ''}.`;
   if (scan.state === 'running')
-    return `Reading${scan.groups > 1 ? ` group ${scan.group_at} of ${scan.groups}` : ''}: ${found}${scan.problem ? ' A try failed; it tries again by itself.' : ''}`;
+    return `Reading${scan.groups > 1 ? ` group ${scan.group_at} of ${scan.groups}` : ''}: ${found}${scan.problem ? ' A try failed; it tries again by itself.' : ''}${scan.rebuild ? ' Updates from messages wait until it ends.' : ''}`;
   if (scan.state === 'done') return `Done: ${found}`;
   if (scan.state === 'failed') return `Stopped after failing several times: ${found}`;
   return `Stopped: ${found}`;
@@ -236,6 +238,7 @@ function Scans({scope}: {scope: string}) {
             <div className="min-w-0">
               <p className="text-sm font-medium break-words" dir="auto">
                 {scan.project_name ?? 'A project'}
+                {scan.rebuild ? ' (rebuild)' : ''}
               </p>
               <p className={scan.state === 'failed' ? 'mt-0.5 text-xs text-warn' : 'mt-0.5 text-xs text-muted'}>
                 {scanWords(scan)}

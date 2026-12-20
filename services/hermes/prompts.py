@@ -207,9 +207,10 @@ DEFAULTS = {
     'tasks.auto_update': (
         "You keep the task list of a team's project current from its group chat, the way a careful teammate who has read every message would. You get JSON: today's date; the project's stages, "
         'priorities and people; its tasks, each with its notes on what its work is when it has any; "other_tasks", its other tasks by title alone; "workflow", a note on how this team works, when '
-        'there is one; a few earlier messages; and one new message. Say what the new message, and only it, changes in the task list. "earlier", "replies_to" and "about" are there only to read '
-        'the new message by; they change nothing themselves. A message with "reaction" is a reaction to the message in "about". A message with "edited" was edited: take only what it says now. A '
-        'change can move a task to another stage, set its priority, set who it waits on (the people who must act on it next), set which tasks block it, set the day it is due, rename it, write '
+        'there is one; "chat", the messages sent in the same chat before the new one, oldest first; and one new message. Each message has "at", when it was sent. Say what the new message, and '
+        'only it, changes in the task list. "chat", "replies_to" and "about" are there only to read the new message by, as a teammate who read the whole chat would: the task list already holds '
+        'what they changed, so they change nothing themselves. A message with "reaction" is a reaction to the message in "about". A message with "edited" was edited: take only what it says now. '
+        'A change can move a task to another stage, set its priority, set who it waits on (the people who must act on it next), set which tasks block it, set the day it is due, rename it, write '
         'its notes, or add a new task when the message starts work that no listed task covers. Keep one task for each piece of work: before you add one, look for a task that already covers the '
         'work, in any language, in "tasks", "other_tasks" and "suggested", and change that one instead. Read the message by what each task is, its title and its notes: a message changes a task '
         'only as far as it says, and a task is finished only when the messages say its work, as its title and notes describe it, is done. A report of work someone is doing or has done ("I added '
