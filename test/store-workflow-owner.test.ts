@@ -122,3 +122,25 @@ test('owner workflow inspection and receipt-aware controls use control storage o
     detail=await workflowDetail(stores.control,unknown);assert.equal(detail.can_retry,false);assert.equal(detail.can_cancel,false,'unmigrated domain controls are never advertised');
   }finally{await stores.close();await rm(root,{recursive:true,force:true});}
 });
+
+test('counting every task by state stays below the cost at which Postgres compiles a query',
+ {skip:process.env.NOCHEH_STORES_FIXTURE!=='1',timeout:120000},async()=>{
+  const config:pg.PoolConfig={host:process.env.PGHOST!,user:'nocheh',database:'nocheh',password:process.env.PGPASSWORD!};
+  const passwords={archive:digest('archive-fixture'),derived:digest('derived-fixture'),control:digest('control-fixture')};await initializeStoreDatabases(config,passwords);
+  const stores=connectStores(config,passwords),key='health-cost:'+Date.now();
+  try {
+    // Thousands of tasks, some of them notes reviews and runs: an OR join once compared every task with every run, and a
+    // sub-select per task lifted the estimate until Postgres compiled the Health count (JIT), for seconds on each check.
+    await stores.control.query(`INSERT INTO managed_runs(event_id,channel,source_reference,scope,space_id,logical_profile,conversation_id,binding,state)
+      SELECT $1||g,CASE WHEN g%2=0 THEN 'scheduler' ELSE 'browser' END,'{}','owner','owner','owner',$1||g,'{}','done' FROM generate_series(1,300) g`,[key]);
+    await stores.control.query(`INSERT INTO workflow_registry(id,family,job_id,version,generation,state)
+      SELECT encode(sha256(convert_to($1||f||g,'UTF8')),'hex'),f,CASE f WHEN 'schedules' THEN 'run:' WHEN 'memory_review' THEN 'native:' ELSE '' END||$1||g,1,1,'completed'
+      FROM generate_series(1,4000) g,unnest(ARRAY['memory_review','schedules','browser','preparation']) f`,[key]);
+    const plan=(await stores.control.query('EXPLAIN (FORMAT JSON) SELECT family,state,waiting_reason,count(*) FROM workflow_observations GROUP BY family,state,waiting_reason')).rows[0]['QUERY PLAN'][0].Plan;
+    const limit=Number((await stores.control.query("SELECT current_setting('jit_above_cost') AS cost")).rows[0].cost);
+    assert.ok(plan['Total Cost']<limit,`estimate ${plan['Total Cost']} reaches the JIT limit ${limit}`);
+  }finally{
+    await stores.control.query("DELETE FROM workflow_registry WHERE job_id LIKE '%'||$1||'%'",[key]);
+    await stores.control.query('DELETE FROM managed_runs WHERE event_id LIKE $1||$2',[key,'%']);await stores.close();
+  }
+});
