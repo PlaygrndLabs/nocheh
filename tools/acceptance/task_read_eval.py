@@ -342,10 +342,11 @@ def meets(change, wanted):
 def as_stored(body, changes):
     """The changes as storage takes them. In a to-do list read, a "new" that names an item with no task in "item", or is
     titled with such an item's words, is that item's task, and any other "new" is dropped. In any other read, a task
-    named like an item ("n1") is a new task (ADR-0419)."""
+    named like an item ("n1") is a new task (ADR-0419). A new task has nothing to keep, so each field a change filled
+    describes it, whether "set" lists it or not (ADR-0435)."""
     items = (body.get('message') or {}).get('checklist', {}).get('items')
     if items is None:
-        return [{**change, 'task': 'new'} if change['task'].startswith('n') and change['task'] != 'new' else change for change in changes]
+        return [filled_in(body, {**change, 'task': 'new'} if change['task'].startswith('n') and change['task'] != 'new' else change) for change in changes]
     fold = lambda text: ' '.join(str(text).casefold().split())
     ids = {fold(entry['text']): entry['new'] for entry in items if 'new' in entry}
     kept = []
@@ -357,8 +358,19 @@ def as_stored(body, changes):
                 change = {**change, 'task': ids[fold(change['title'])], 'set': [field for field in change['set'] if field != 'title']}
             else:
                 continue
-        kept.append(change)
+        kept.append(filled_in(body, change))
     return kept
+
+
+def filled_in(body, change):
+    """A change to a new task with each field it filled listed in "set". A list item's task takes a title of the
+    model's only when the owner chose a title language, and a suggestion's keeps its own unless "set" names "title"."""
+    if change['task'].startswith('t'):
+        return change
+    item = re.fullmatch(r'n[1-9]\d?', change['task'])
+    more = [field for field in FIELDS if field not in change['set'] and (field != 'title' or change['task'] == 'new' or item and body.get('title_language'))
+            and (change.get(field).strip() if isinstance(change.get(field), str) else change.get(field))]
+    return {**change, 'set': [*change['set'], *more]} if more else change
 
 
 def score(expected, result, body=None):

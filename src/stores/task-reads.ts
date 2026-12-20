@@ -811,7 +811,12 @@ export class TaskReadRepository {
       const fields:ReadChange['fields']={},body:Record<string,unknown>={};
       let wrong=false;
       if(fresh){fields.title=fresh.title;body.title=fresh.title;}
-      for(const field of change.set) {
+      // A new task has nothing to keep, so each field the reader filled describes it, whether "set" lists it or not (ADR-0435).
+      // Such a field that names nothing is left out and costs the change nothing.
+      const implied=task?[]:FIELDS.filter(field=>!change.set.includes(field)&&(field==='title'?!!change.title.trim():field==='stage'?!!change.stage
+        :field==='priority'?change.priority!==0:field==='due'?!!change.due:field==='notes'?!!change.notes.trim():change[field].length>0));
+      for(const [at,field] of [...change.set,...implied].entries()) {
+        const before:boolean=wrong;
         // A list item's task is titled with the item's words, or with them in the owner's title language (ADR-0427).
         if(fresh&&field==='title'){const title=view.title_language?cut(change.title,300):'';if(title){fields.title=title;body.title=title;}continue;}
         if(field==='title'){const title=cut(change.title,300);if(!title)wrong=true;else{fields.title=title;body.title=title;}}
@@ -822,6 +827,7 @@ export class TaskReadRepository {
         // A task's notes say what its work is (ADR-0435): empty notes change nothing, and notes a person wrote stay theirs.
         else if(field==='notes'){const notes=cut(change.notes,NOTES_WRITTEN);if(notes&&!task?.notes_kept){fields.notes=notes;body.notes=notes;}}
         else {const others=change.blocked_by.map(name=>aliases.tasks[name]);if(others.some(other=>!other||other===target))wrong=true;else{fields.blocked_by=others as string[];body.blocked_by=others;}}
+        if(at>=change.set.length)wrong=before;
       }
       if(wrong||!task&&!fields.title)continue;
       // What the task already says is no change.

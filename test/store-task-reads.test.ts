@@ -181,12 +181,14 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     assert.deepEqual((await s.taskReads.list(owner,{show:'all',scope:P1})).updates.map(item=>item.event),[merged.id]);
     assert.deepEqual((await s.taskReads.list(owner,{show:'all',scope:'f'.repeat(64)})).updates,[]);
 
-    // A member starts new work: the task is added to the topic, by Nocheh, from her message.
-    answer={changes:[change('new',['title','stage','notes'],{title:'Invoice export',stage:'doing',notes:'Mira builds the invoice export: PDF and CSV.'})]};
+    // A member starts new work: the task is added to the topic, by Nocheh, from her message. A new task has nothing to
+    // keep, so a field the reader filled describes it even when "set" leaves it out; one that names nobody is left out.
+    answer={changes:[change('new',['title','notes'],{title:'Invoice export',stage:'doing',waits_on:['p99'],notes:'Mira builds the invoice export: PDF and CSV.'})]};
     const started=await say(MEMBER_GP,'I am starting on the invoice export now',5,{name:'Mira'});
     assert.equal(await s.taskReads.run(),1);
     read=await row(started.id);
     assert.equal(read.applied.length,1);
+    assert.deepEqual(read.applied[0].fields,{title:'Invoice export',stage:'doing',notes:'Mira builds the invoice export: PDF and CSV.'});
     const invoice=await s.tasks.get(owner,read.applied[0].task);
     assert.deepEqual([invoice.title,invoice.status,invoice.project_id,invoice.group_id,invoice.created_by,invoice.source_event],
       ['Invoice export','doing',P1,GP1_TOPIC,{kind:'nocheh'},started.id]);

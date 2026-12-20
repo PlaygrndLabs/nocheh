@@ -28,6 +28,10 @@ and [ADR-0433](0433-auto-update-asks-nobody-and-history-says-why.md). Accepted o
   names the task and `item` the item's id ("n1"). The item stands for that task from then on (`task_checklists`), and
   no second task is added for it. A "new" that names an item with no task in `item` is that item's task, as one
   titled with the item's words is.
+- A new task has nothing to keep, so each field a change filled describes it, whether `set` lists it or not: a reader
+  that filled who a new task waits on, but listed only its title and notes, lost the wait. A filled field that names
+  nothing is left out and costs the change nothing. A list item's task keeps the item's words as its title unless the
+  owner chose a title language, and a suggestion's task keeps its own title unless `set` names `title`.
 - `tasks.auto_update` and `tasks.scan` read like a careful teammate who read every message, and keep the general
   rules they had: what a task is; one task per piece of work, found in any language before one is added; reports and
   asks as work; an answer or a decision given, or something a person was to confirm, ends a wait and the task goes
@@ -55,6 +59,6 @@ and [ADR-0433](0433-auto-update-asks-nobody-and-history-says-why.md). Accepted o
   without notes gets them only when a message adds to its work; a rebuild from the messages gives every task its notes.
 - A read's question grows by at most 400 characters per task shown in full, usually much less.
 - A reading mistake is fixed by what the reader is shown or by a general sentence, never by a sentence naming the case.
-- Checks: store tests for notes written, shown, kept when a person wrote them, and for an item that names a listed
-  task; Hermes tests for the answer format; the real-model eval before merge.
+- Checks: store tests for notes written, shown, kept when a person wrote them, for an item that names a listed
+  task, and for a new task's filled fields; Hermes tests for the answer format; the real-model eval before merge.
 </consequences>
