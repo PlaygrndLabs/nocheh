@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type pg from 'pg';
-import { HttpError, object, string } from './http.js';
+import { HttpError, isBase64, object, string } from './http.js';
 import { eventSpace } from './spaces.js';
 import {chatFamily,requestWorkflow} from './workflows/store.js';
 import {chatUpdateSql,isChatMessage} from './chats.js';
@@ -96,7 +96,7 @@ export function envelope(value: unknown): Envelope {
   if (v.text !== null) string(v.text, 2000000);
   if (v.occurred_at !== null) string(v.occurred_at, 100);
   object(v.payload);
-  if (v.wire_base64 !== undefined && !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(string(v.wire_base64, 16000000))) throw new HttpError(400,'invalid_wire');
+  if (v.wire_base64 !== undefined && !isBase64(string(v.wire_base64, 16000000))) throw new HttpError(400,'invalid_wire');
   return v as unknown as Envelope;
 }
 /** Another message quoted inside an update: its files belong to that message, not to this one. */

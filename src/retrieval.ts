@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { Reader } from './access.js';
 import {assertAudience} from './access.js';
 import { type Envelope, digest, envelope, ingest, canonical } from './archive.js';
-import { HttpError, object, string } from './http.js';
+import { HttpError, isBase64, object, string } from './http.js';
 import {actionReviews} from './action-review-summary.js';
 import {matchesArchiveFilters,type ArchiveFilters} from './archive-filters.js';
 import { storeBytes } from './storage.js';
@@ -155,7 +155,7 @@ export async function importRecord(pool:pg.Pool,value:unknown,restoreCopies=fals
 }
 export function decodeBytes(value:unknown,max=50*1024*1024):Buffer {
   const encoded=string(value,Math.ceil(max/3)*4);
-  if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded)) throw new HttpError(400,'invalid_base64');
+  if (!isBase64(encoded)) throw new HttpError(400,'invalid_base64');
   const bytes=Buffer.from(encoded,'base64'); if (bytes.length>max) throw new HttpError(413,'body_too_large'); return bytes;
 }
 export async function uploadArtifact(pool:pg.Pool,root:string,id:string,value:unknown) {

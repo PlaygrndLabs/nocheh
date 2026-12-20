@@ -27,6 +27,16 @@ export function string(value: unknown, max = 100000): string {
   if (typeof value !== 'string' || value.length > max) throw new HttpError(400, 'invalid_string');
   return value;
 }
+const base64Chars = new Uint8Array(128);
+for (const c of 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/') base64Chars[c.charCodeAt(0)] = 1;
+/** Padded standard base64: whole 4-character groups, the last one may end in `=` or `==`; the empty string counts.
+ * A plain loop, because the equivalent regular expression overflows the stack on inputs above about 4 million characters. */
+export function isBase64(value: string): boolean {
+  if (value.length % 4) return false;
+  const end = value.length - (value.endsWith('==') ? 2 : value.endsWith('=') ? 1 : 0);
+  for (let i = 0; i < end; i++) if (!base64Chars[value.charCodeAt(i)]) return false;
+  return true;
+}
 export function json(res: ServerResponse, status: number, value: unknown): void {
   res.writeHead(status, {'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store'});
   res.end(JSON.stringify(value));
