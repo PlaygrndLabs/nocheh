@@ -358,6 +358,11 @@ class Board:
             items.append(shown)
         return {**{key: value for key, value in message['checklist'].items() if key != 'items'}, 'items': items}, fresh
 
+    def snapshot(self):
+        """Each task's fields as they stand, and the messages that changed it, to score a message by what it left."""
+        return {task_id: {**{key: copy.deepcopy(task[key]) for key in ('title', 'stage', 'priority', 'waits_on', 'blocked_by', 'due')},
+                          'by': [entry.get('message_id') for entry in task['history']]} for task_id, task in self.tasks.items()}
+
     def story(self, task):
         found = self.tasks.get(task)
         if not found:
@@ -489,7 +494,8 @@ def run_day_session(provider, model, day, carry, gap=BATCH_GAP):
             got = board.apply(own, message, fresh[message['id']])
             made += got[0]
             left += got[1]
-            per_message[message['id']] = {'changes': own, 'fresh': fresh[message['id']], **({'error': error} if error else {})}
+            per_message[message['id']] = {'changes': own, 'fresh': fresh[message['id']], 'after': board.snapshot(), 'left_out': len(got[1]),
+                                          **({'error': error} if error else {})}
             seen.add(message['id'])
         last_answer = {'made': made, 'left_out': left}
         largest = max(largest, session.size())
@@ -517,8 +523,9 @@ def run_day_read(provider, model, day, earlier_count):
             body['message'] = brief(message, 4000)
         result = ask_read(provider, model, body, usage, clock_of(message['at']))
         changes = result.get('changes', [])
-        board.apply(changes, message, fresh)
-        per_message[message['id']] = {'changes': changes, 'fresh': fresh, **({'error': result['error']} if 'error' in result else {})}
+        left = board.apply(changes, message, fresh)[1]
+        per_message[message['id']] = {'changes': changes, 'fresh': fresh, 'after': board.snapshot(), 'left_out': len(left),
+                                      **({'error': result['error']} if 'error' in result else {})}
     return per_message, board, usage, {'turns': len(messages)}
 
 
@@ -538,44 +545,66 @@ def ask_read(provider, model, body, usage, clock):
 
 
 def score_day(day, per_message, board):
-    """Each message's changes against what it expects. A wanted task "item:<words>" is the to-do list item with those
-    words, by the id the tracker was shown for it; "@label" is the task the tracker added where that label was wanted.
-    A change to a labelled task the tracker never added is missed."""
+    """Each message by what it left on the board. A wanted field is met when the task holds an allowed value once the
+    message is read, whether this message set it or it held already; a want with no field is met when the tracker named
+    the task for this message, sure, changing it or not. A wanted "new" is met by a task added at this message. Wrong
+    is a change this message made to a task it expects nothing of, a task it added that nobody wanted, and a task left
+    in a state its want says never. A wanted task "item:<words>" is the to-do list item with those words; "@label" is the
+    task the tracker added where that label was wanted, and a want of a task it never added is missed."""
     bound, rows = {}, []
     fold = board.fold
     for message in day['messages']:
         result = per_message.get(message['id'], {})
-        fresh = result.get('fresh') or {}
+        after, fresh = result.get('after') or {}, result.get('fresh') or {}
         by_words = {fold(words): name for name, words in fresh.items()}
-        expected = []
+        added = [task_id for task_id, task in after.items() if task['by'] and task['by'][0] == message['id']
+                 and task_id not in {key for key in (day_task['id'] for day_task in day['tasks'])}]
+        changed = {task_id for task_id, task in after.items() if message['id'] in task['by']} - set(added)
+        named = {change['task'] for change in result.get('changes', []) if change.get('sure')}
+        missed = wrong = 0
+        wanted_ids, used_new = set(), set()
         for wanted in message.get('expect', []):
             task = wanted['task']
             if task.startswith('@'):
                 task = bound.get(task, task)
-            elif task.startswith('item:'):
-                task = by_words.get(fold(task[5:]), task)
-            expected.append({'task': task, 'fields': {field: set(value) if isinstance(value, list) and field not in ('waits_on', 'blocked_by') else value
-                                                      for field, value in wanted.get('fields', {}).items()},
-                             'never': {field: {tuple(sorted(item)) if isinstance(item, list) else item for item in value}
-                                       for field, value in wanted.get('never', {}).items()}, 'optional': wanted.get('optional', False),
-                             '_label': wanted.get('label'), '_words': wanted['task'][5:] if wanted['task'].startswith('item:') else None})
+            words = task[5:] if task.startswith('item:') else None
+            if task == 'new' or words is not None:
+                # A task added at this message for it: the one titled with the item's words, or any not yet counted.
+                choices = [task_id for task_id in added if task_id not in used_new and (words is None or fold(after[task_id]['title']) == fold(words))]
+                task = choices[0] if choices else None
+                if task:
+                    used_new.add(task)
+                    if wanted.get('label'):
+                        bound[wanted['label']] = task
+            if task:
+                wanted_ids.add(task)
+            state = after.get(task) if task else None
+            ok = state is not None
+            for field, allowed in (wanted.get('fields') or {}).items():
+                value = state.get(field) if state else None
+                if field in ('waits_on', 'blocked_by'):
+                    ok = ok and sorted(value or []) == sorted(allowed)
+                elif isinstance(allowed, list):
+                    ok = ok and value in allowed
+                else:
+                    ok = ok and value == allowed
+            if not wanted.get('fields') and wanted['task'] != 'new' and words is None:
+                ok = ok and (task in named or task in changed)
+            broken = state is not None and any((tuple(sorted(state.get(field) or [])) if isinstance(state.get(field), list) else state.get(field))
+                                               in {tuple(sorted(item)) if isinstance(item, list) else item for item in values}
+                                               for field, values in (wanted.get('never') or {}).items())
+            if broken:
+                wrong += 1
+                ok = False
+            if not ok and not wanted.get('optional'):
+                missed += 1
+        wrong += len(changed - wanted_ids) + len([task_id for task_id in added if task_id not in used_new])
         if 'error' in result:
-            scored = {'pass': False, 'wrong': 0, 'missed': len([wanted for wanted in expected if not wanted['optional']]), 'unsure': 0, 'error': result['error']}
+            row = {'pass': False, 'wrong': wrong, 'missed': missed, 'unsure': 0, 'error': result['error']}
         else:
-            # A "new" titled with a fresh item's words is that item's task, as storage takes it.
-            changes = [{**change, 'task': by_words[fold(change.get('title', ''))]} if change['task'] == 'new' and fold(change.get('title', '')) in by_words
-                       else change for change in result.get('changes', [])]
-            scored = reader.score(expected, {'changes': changes})
-        # Each label names the task this tracker added for it at this message, if it added one.
-        for wanted in expected:
-            if not wanted['_label']:
-                continue
-            made = [entry for entry in board.tasks.values() if entry['history'] and entry['history'][0].get('message_id') == message['id']
-                    and 'title' in entry['history'][0]['set'] and (wanted['_words'] is None or fold(entry['title']) == fold(wanted['_words']))]
-            if made:
-                bound[wanted['_label']] = made[0]['id']
+            row = {'pass': not missed and not wrong, 'wrong': wrong, 'missed': missed, 'unsure': result.get('left_out', 0)}
         if message.get('score', True):
-            rows.append({'message': message['id'], **scored, 'changes': result.get('changes', [])})
+            rows.append({'message': message['id'], **row, 'changes': result.get('changes', [])})
     return rows
 
 
