@@ -353,7 +353,7 @@ def as_stored(body, changes):
 def score(expected, result, body=None):
     """`wrong` counts the changes storage would have made that no correct read makes; `missed` the wanted ones not made."""
     if 'error' in result:
-        return {'pass': False, 'wrong': 0, 'missed': len(expected), 'unsure': 0, 'new_tasks': 0, 'with_notes': 0, 'error': result['error']}
+        return {'pass': False, 'wrong': 0, 'missed': len(expected), 'unsure': 0, 'new_tasks': 0, 'with_notes': 0, 'notes_only': 0, 'error': result['error']}
     if body is not None:
         result = {**result, 'changes': as_stored(body, result['changes'])}
     # A list item's new task needs no field: its title is the item's own words.
@@ -361,6 +361,11 @@ def score(expected, result, body=None):
     made = [change for change in result['changes'] if change['sure'] and (change['set'] or re.fullmatch(r'[ns][1-9]\d?', change['task']))]
     # A sure change that sets nothing only marks a listed task as touched (ADR-0411): it meets a want with no field, and is never wrong.
     touched = [change for change in result['changes'] if change['sure'] and not change['set'] and change['task'].startswith('t')]
+    # A sure change that sets only a listed task's notes writes down what its work is (ADR-0435): like a touch, never wrong
+    # by itself; it is counted, and it meets no want of a field.
+    noted = [change for change in made if change['set'] == ['notes'] and change['task'].startswith('t')]
+    made = [change for change in made if change not in noted]
+    touched += noted
     missed = [wanted for wanted in expected if not wanted.get('optional') and not any(meets(change, wanted) for change in made + (touched if not wanted['fields'] else []))]
     # A sure change to a wanted task may set more than the case names (a stage beside who it waits on); one to any other task is wrong.
     wrong = [change for change in made if not any(change.get('task') == wanted['task'] for wanted in expected)
@@ -371,7 +376,7 @@ def score(expected, result, body=None):
         wrong += [change for change in made if change['task'] == 'new'][:extra]
     added = [change for change in made if re.fullmatch(r'new|n[1-9]\d?', change['task'])]
     return {'pass': not missed and not wrong, 'wrong': len(wrong), 'missed': len(missed), 'unsure': sum(not change['sure'] for change in result['changes']),
-            'new_tasks': len(added), 'with_notes': sum(has_notes(change) for change in added)}
+            'new_tasks': len(added), 'with_notes': sum(has_notes(change) for change in added), 'notes_only': len(noted)}
 
 
 def main():
@@ -405,6 +410,7 @@ def main():
             'calls': len(rows), 'passed': sum(row['pass'] for row in rows), 'wrong_changes': sum(row['wrong'] for row in rows),
             'missed_changes': sum(row['missed'] for row in rows), 'left_out': sum(row['unsure'] for row in rows),
             'new_tasks_with_notes': f"{sum(row['with_notes'] for row in rows)}/{sum(row['new_tasks'] for row in rows)}",
+            'notes_only_changes': sum(row['notes_only'] for row in rows),
             'errors': sum('error' in row for row in rows), 'median_seconds': statistics.median(times) if times else None,
             'failed_cases': sorted({row['case'] for row in rows if not row['pass']})}}
         print(json.dumps({'model': model, **results['models'][model]['summary']}), flush=True)
