@@ -15,13 +15,15 @@ import {keepNotes,type NotesKept} from './notes-epochs.js';
  * `epoch` may instead be a check of the change's result, for a command that can find nothing to change (ADR-0367).
  * A command that changes what chats may read but nothing a sweep checks, such as the owner's change to a People claim,
  * passes `refresh: false`: it moves the epoch, asks for no Honcho or memory review refresh, and never holds memory (ADR-0370).
+ * `refresh` may instead be a check of the change's result, for a command that asks for a refresh only when memory may
+ * hold something it changes, such as Nocheh's hide of its own message that memory never learned (ADR-0439).
  * A command whose epoch takes nothing away from a chat passes `notes` to let chats keep their Hermes notes across it:
  * every chat (`all`), or only the owner's private chat (`owner`) when it can take something away from a group. Without it
  * every chat's notes start fresh (ADR-0292). */
 export class OwnerCommands {
   constructor(readonly control:pg.Pool){}
   async run<T>(principal:Reader,operationId:string,request:unknown,change:(client:pg.PoolClient)=>Promise<T>,
-    options:{holdsMemory?:boolean;epoch?:boolean|((result:T)=>boolean);notes?:NotesKept;refresh?:boolean}={}):Promise<T> {
+    options:{holdsMemory?:boolean;epoch?:boolean|((result:T)=>boolean);notes?:NotesKept;refresh?:boolean|((result:T)=>boolean)}={}):Promise<T> {
     admin(principal);string(operationId,200);if(!operationId.trim())throw new HttpError(400,'operation_id_required');
     const hash=digest(canonical(request)),client=await this.control.connect();
     try {
@@ -39,7 +41,7 @@ export class OwnerCommands {
       }
       const result=await change(client),moves=typeof options.epoch==='function'?options.epoch(result):options.epoch!==false;
       const epoch=moves?Number((await client.query('UPDATE guard_state SET epoch=epoch+1 WHERE singleton RETURNING epoch')).rows[0].epoch):Number(guard.epoch);
-      const refresh=moves&&options.refresh!==false;
+      const refresh=moves&&(typeof options.refresh==='function'?options.refresh(result):options.refresh!==false);
       if(refresh){await requestWorkflow(client,'honcho','refresh',epoch);await requestWorkflow(client,'memory_review','refresh',epoch);}
       if(moves&&options.notes)await keepNotes(client,epoch,options.notes);
       await client.query('INSERT INTO owner_commands(id,request_hash,result,epoch,holds_memory) VALUES($1,$2,$3,$4,$5)',[operationId,hash,JSON.stringify(result),epoch,refresh&&options.holdsMemory!==false]);

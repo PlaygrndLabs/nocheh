@@ -95,6 +95,9 @@ export function withoutFileIds(value:unknown):unknown {
 export class SourceRetirementRepository {
   /** `owner` is the owner's Telegram account, who may mark any message off the record by a reply (ADR-0404). */
   constructor(readonly stores:StorePools,readonly archive:ArchiveRepository,readonly owner:()=>string|null=()=>null){}
+  /** Why memory never learns a message (SourceAccessRepository.notLearned), given once source access exists. Until then
+   *  every message counts as one memory may have learned. */
+  notLearned:(reference:SourceReference)=>Promise<string|null>=async()=>null;
   private async identity(eventId:string):Promise<string> {
     const row=(await this.archive.pool.query(`SELECT r.object_id FROM events e
       JOIN source_observations o ON o.event_id=e.id JOIN source_revisions r ON r.id=o.revision_id
@@ -474,8 +477,12 @@ export class SourceRetirementRepository {
       return;
     }
     const events=(await Promise.all(targets.map(target=>this.events(target.event)))).flat();
+    // Nocheh's own message that memory never learns asks for no memory pass when nothing memory holds names it (ADR-0439).
+    const own=await this.neverLearned(events),reactions=own?await this.reactionEvents(targets.map(target=>target.object)):[];
+    let held=true;
     await new OwnerCommands(this.stores.control).run({admin:true,scope:null},operationId,
       {kind:'source_retirement',authority,objects:targets.map(target=>target.object)},async db=>{
+        held=!own||await this.named(db,[...events,...reactions]);
         for(const target of targets) {
           const inserted=(await db.query(`INSERT INTO source_retirements(object_id,retired,revision,event_id,decision_authority) VALUES($1,true,1,$2,$3)
             ON CONFLICT(object_id) DO NOTHING`,[target.object,target.event,authority])).rowCount;
@@ -487,6 +494,35 @@ export class SourceRetirementRepository {
           WHERE event_id=ANY($1::text[]) AND state IN ('pending','failed') AND attempts=0`,[events]);
         await also?.(db);
         return {authority,objects:targets.map(target=>target.object)};
-      },{notes:'all'});
+      },{notes:'all',refresh:()=>held});
+  }
+  /** Whether every one of these events is Nocheh's own message that memory never learns, such as its card or notice
+   *  (ADR-0256): no Honcho write, learning or notes review is ever asked for it. */
+  private async neverLearned(events:readonly string[]):Promise<boolean> {
+    if(!events.length)return false;
+    for(const id of new Set(events)) {
+      let source;
+      try{source=await this.archive.captured(id);}catch(error){if(error instanceof HttpError&&error.status===404)return false;throw error;}
+      if(!await this.notLearned(source.reference))return false;
+    }
+    return true;
+  }
+  /** The events that react to these messages: hiding a message retires its reactions too (retiredAmong). */
+  private async reactionEvents(objects:readonly string[]):Promise<string[]> {
+    if(!objects.length)return [];
+    return (await this.archive.pool.query(`SELECT event_id FROM source_relations WHERE kind='reaction_to' AND target_id=ANY($1::text[])`,
+      [[...new Set(objects)]])).rows.map(row=>row.event_id as string);
+  }
+  /**
+   * Whether anything long-term memory holds or works on names one of these events: a Honcho write that is not retired
+   * (as its message or as evidence, which the correction sweep checks), a learning job or a notes review. Read inside the
+   * hide's own command, after it holds the guard state.
+   */
+  private async named(db:pg.PoolClient,events:readonly string[]):Promise<boolean> {
+    if(!events.length)return false;
+    return (await db.query(`SELECT EXISTS (SELECT 1 FROM memory_ingestion_receipts r WHERE r.retired_at IS NULL AND (r.source_reference->>'id'=ANY($1::text[])
+        OR EXISTS (SELECT 1 FROM jsonb_array_elements(r.source_references) evidence(value) WHERE evidence.value->>'id'=ANY($1::text[]))))
+      OR EXISTS (SELECT 1 FROM interpretation_jobs WHERE source_reference->>'id'=ANY($1::text[]))
+      OR EXISTS (SELECT 1 FROM native_review_jobs WHERE source_reference->>'id'=ANY($1::text[])) AS named`,[[...new Set(events)]])).rows[0].named===true;
   }
 }

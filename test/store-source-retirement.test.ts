@@ -13,6 +13,7 @@ import {SourceRetirementRepository} from '../src/stores/source-retirement.js';
 import {ArchiveRepository} from '../src/stores/archive.js';
 import {honchoEngine} from '../src/memory/honcho.js';
 import {drainSourceSpool} from '../src/stores/capture.js';
+import {captureEvidence} from '../src/stores/generated-capture.js';
 import {mkdir,mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -270,6 +271,55 @@ test('a message Telegram says is gone is hidden with Nocheh\'s reply, each faile
     assert.deepEqual(await s.retirements.hideGone(),[]);
     assert.equal(await s.retirements.isRetired(deleted),false);
     assert.equal(await s.retirements.isRetired(reply),true,'Undo of the message leaves its reply\'s own decision');
+  }finally{await stores.close();}
+});
+
+test('a gone message memory never learned, such as Nocheh\'s own card, is hidden with no memory pass; one memory holds asks for it',
+  {skip:process.env.NOCHEH_STORES_FIXTURE!=='1',timeout:180000},async()=>{
+  const config={host:process.env.PGHOST!,user:'nocheh',database:'nocheh',password:process.env.PGPASSWORD!};
+  const passwords={archive:digest('archive-fixture'),derived:digest('derived-fixture'),control:digest('control-fixture')};
+  await initializeStoreDatabases(config,passwords);
+  const stores=connectStores(config,passwords),chat=String(Date.now()%1000000000+7000),bot=4242;
+  const s=fixtureServices(stores,{dataDir:'/tmp/nocheh-retirement-unlearned',detectorVersion:'fixture',policy:()=>({enabled:true,owner_id:chat,group_ids:[]}),
+    runtime:async()=>{throw Error('runtime_not_expected');},memoryEngine:honchoEngine(async()=>{throw Error('honcho_not_expected');})});
+  const prefix='unlearned:'+Date.now(),base=Date.now()%1000000000;
+  // Nocheh's own notice as the bot captured it: its delivered original carries the class the notice route stamped.
+  const notice=async(id:number)=>{
+    const message={message_id:id,date:1700000000+id,chat:{id:Number(chat),type:'private'},from:{id:bot,is_bot:true,first_name:'Nocheh'},text:'Should I make this change? Synthetic.'};
+    const delivered:Envelope={version:1,key:`${prefix}:notice:${id}`,origin:'generated',bot_id:'fixture',kind:'outbound_result',scope:chat,source_id:`${prefix}:notice:${id}`,
+      revision:'0',occurred_at:null,text:null,payload:{intent_key:`${prefix}:intent:${id}`,method:'sendMessage',state:'delivered',status:200,send_class:'notice',
+        wire_base64:Buffer.from(JSON.stringify({ok:true,result:message})).toString('base64')}};
+    return (await s.capture.capture(captureEvidence(delivered).originals[0]!)).source.reference;
+  };
+  let sent=0;
+  const failed=async(message:number,method:'editMessageText'|'setMessageReaction')=>(await stores.control.query(`INSERT INTO chat_sends(record_key,channel,at,kind,method,chat,message_id,state,status,error_code)
+    VALUES($1,'telegram',now(),$2,$3,$4,$5,'failed',400,'message_not_found') RETURNING id`,[`send:telegram::${digest(prefix+':send:'+sent++).slice(0,32)}`,
+      method==='editMessageText'?'edit':'reaction',method,chat,String(message)])).rows[0].id;
+  // What each hide asked of memory: whether it holds memory, and which refreshes its epoch asked for.
+  const asked=async(send:string)=>{
+    const command=(await stores.control.query('SELECT epoch,holds_memory FROM owner_commands WHERE id=$1',[`telegram-gone:${send}`])).rows[0];
+    const refresh=(await stores.control.query(`SELECT family FROM workflow_registry WHERE job_id='refresh' AND generation=$1 ORDER BY family`,[command.epoch])).rows.map(row=>row.family);
+    return {holds:command.holds_memory,refresh};
+  };
+  try{
+    const card=await notice(20);
+    const person=(await s.capture.capture({version:1,key:'telegram:fixture:update:'+(base+1),origin:'live',bot_id:'fixture',kind:'telegram_update',scope:chat,source_id:'1',revision:'1',
+      occurred_at:null,text:'Synthetic note from the owner.',payload:{update_id:base+1,message:{message_id:1,chat:{id:Number(chat),type:'private'},from:{id:Number(chat)},text:'Synthetic note from the owner.'}}} as Envelope)).source.reference;
+    // A notice that memory holds as evidence: the owner's reply to it was written to long-term memory with it.
+    const quoted=await notice(21),generation=digest(prefix+':generation');
+    await stores.control.query(`INSERT INTO memory_generations(id,installation_generation,guard_epoch,audience) VALUES($1,gen_random_uuid(),1,'owner')`,[generation]);
+    await stores.control.query(`INSERT INTO memory_ingestion_receipts(id,generation,source_reference,source_references,guard_source_id,prepared_id,content_hash,state)
+      VALUES($1,$2,$3,$4,'events:fixture','fixture','fixture','done')`,[digest(prefix+':receipt'),generation,JSON.stringify({id:digest(prefix+':owner-reply')}),
+        JSON.stringify([{id:digest(prefix+':owner-reply')},{id:quoted.id}])]);
+    const before=(await s.guards.state()).epoch;
+    const cardSend=await failed(20,'editMessageText'),personSend=await failed(1,'setMessageReaction'),quotedSend=await failed(21,'editMessageText');
+
+    assert.deepEqual((await s.retirements.hideGone()).map(events=>events.sort()),[[card.id],[person.id],[quoted.id]]);
+    for(const reference of [card,person,quoted])assert.equal(await s.retirements.isRetired(reference),true);
+    assert.equal((await s.guards.state()).epoch,before+3,'each hide still moves the epoch, so no reply reads the hidden message');
+    assert.deepEqual(await asked(cardSend),{holds:false,refresh:[]},'a notice memory never learned asks for no Honcho sweep or archive pass');
+    assert.deepEqual(await asked(personSend),{holds:true,refresh:['honcho','memory_review']},'a person\'s message is hidden as before');
+    assert.deepEqual(await asked(quotedSend),{holds:true,refresh:['honcho','memory_review']},'a notice a memory write rests on is corrected as before');
   }finally{await stores.close();}
 });
 

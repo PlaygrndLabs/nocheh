@@ -105,6 +105,7 @@ export function storageServices(stores:StorePools,options:{dataDir:string;detect
   const retirements=new SourceRetirementRepository(stores,archive,()=>{const owner=options.policy().owner_id;return owner==null?null:String(owner);});
   const reactions=new ReactionStateRepository(archive,stores.control);
   const access=new SourceAccessRepository(stores,archive,guards,options.policy,retirements,reactions);
+  retirements.notLearned=reference=>access.notLearned(reference);
   const prepared=new PreparedContextRepository(derived,guards,async(principal,binding)=>{
     try {
       const captured=await archive.captured(principal.turnEvent!),source=captured.reference;
