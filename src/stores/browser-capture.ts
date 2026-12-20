@@ -2,7 +2,7 @@ import {join} from 'node:path';
 import {admin,type Reader} from '../access.js';
 import {canonical,digest,envelope,type Envelope} from '../archive.js';
 import type {AssistantPolicy} from '../assistant-policy.js';
-import {HttpError,object,string} from '../http.js';
+import {HttpError,isBase64,object,string} from '../http.js';
 import {parentSpace,servedGroup,validateSpace} from '../spaces.js';
 import {immutableFile,storeBytes} from '../storage.js';
 import type {OriginalManifest} from './archive.js';
@@ -39,7 +39,7 @@ export class BrowserCaptureRepository {
     const prepared:{name:string;kind:string;sha256:string;bytes:number;content:Buffer}[]=[];let total=0;
     for(const input of files) {
       const file=object(input),name=string(file.name,255),kind=string(file.kind,32),encoded=string(file.bytes_base64,36*1024*1024);
-      if(!name||/[\x00-\x1f/\\]/.test(name)||!['file','image','voice','audio'].includes(kind)||! /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded))throw new HttpError(400,'invalid_attachment');
+      if(!name||/[\x00-\x1f/\\]/.test(name)||!['file','image','voice','audio'].includes(kind)||!isBase64(encoded))throw new HttpError(400,'invalid_attachment');
       const bytes=Buffer.from(encoded,'base64');total+=bytes.length;if(total>25*1024*1024)throw new HttpError(413,'attachment_limit');
       prepared.push({name,kind,sha256:digest(bytes),bytes:bytes.length,content:bytes});
     }

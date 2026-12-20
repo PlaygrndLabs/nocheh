@@ -1,7 +1,7 @@
 import type pg from 'pg';
 import {canonical,digest,ingest} from './archive.js';
 import {runInput} from './run-source.js';
-import {HttpError,object,string} from './http.js';
+import {HttpError,isBase64,object,string} from './http.js';
 import {turnToken} from './access.js';
 import {immutableFile} from './storage.js';
 import {join} from 'node:path';
@@ -72,7 +72,7 @@ async function captureRunInput(pool:pg.Pool,config:Settings,input:unknown,channe
   let total=0;
   for(const item of files) {
     const file=object(item),name=string(file.name,255),kind=string(file.kind,32),encoded=string(file.bytes_base64,36*1024*1024);
-    if(!name||/[\x00-\x1f/\\]/.test(name)||!['file','image','voice','audio'].includes(kind)||! /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded))throw new HttpError(400,'invalid_attachment');
+    if(!name||/[\x00-\x1f/\\]/.test(name)||!['file','image','voice','audio'].includes(kind)||!isBase64(encoded))throw new HttpError(400,'invalid_attachment');
     const bytes=Buffer.from(encoded,'base64');total+=bytes.length;
     if(!bytes.length||total>25*1024*1024)throw new HttpError(413,'attachment_limit');
     const hash=digest(bytes);await immutableFile(join(config.dataDir,'files'),hash,bytes);
