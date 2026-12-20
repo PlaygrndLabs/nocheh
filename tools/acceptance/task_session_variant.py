@@ -15,8 +15,7 @@ import json
 import time
 from tools.acceptance import task_session_eval as session_eval
 
-DAY_START_HOUR = 4
-READ_BEFORE = 20
+READ_BEFORE = session_eval.READ_BEFORE
 _state = {'provider': None, 'model': None, 'sessions': {}}
 
 
@@ -28,9 +27,7 @@ def configure(spec, model, effort='low', timeout=180):
 
 
 def _day(at):
-    """The day a message belongs to: days turn at 04:00, as a Hermes daily session's do."""
-    moment = time.mktime(time.strptime(at[:16], '%Y-%m-%d %H:%M')) - DAY_START_HOUR * 3600
-    return time.strftime('%Y-%m-%d', time.localtime(moment))
+    return session_eval.day_of(at)
 
 
 def _key(entry):
@@ -79,19 +76,10 @@ def answer(question):
         shown['about'] = question['about']
     new.append(shown)
 
-    def lookup(name, args):
-        if name == 'task_story':
-            task = next((task for task in question.get('tasks', []) if task.get('id') == args.get('task')), None)
-            return {'error': 'task_not_found'} if task is None else {**task, 'history': task.get('history', [])}
-        older = held['older']
-        words = str(args.get('words') or '').casefold().split()
-        before = str(args.get('before') or '')
-        if before:
-            older = [entry for entry in older if entry['at'] < before]
-        if words:
-            older = [entry for entry in older if all(word in json.dumps(entry, ensure_ascii=False).casefold() for word in words)]
-        limit = args.get('limit') if isinstance(args.get('limit'), int) else 20
-        return {'messages': older[-max(1, min(limit, 30)):]}
+    def story(task_id):
+        task = next((task for task in question.get('tasks', []) if task.get('id') == task_id), None)
+        return {'error': 'task_not_found'} if task is None else {**task, 'history': task.get('history', [])}
+    lookup = session_eval.chat_lookup(held['older'], story)
 
     try:
         changes = session.turn(new, None, lookup, time.time())

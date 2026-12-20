@@ -17,12 +17,13 @@ Two kinds of input:
     python3 -m tools.acceptance.task_session_eval --upstream <private provider file> --model claude-haiku-5-5 \\
         --tracker session --tracker read:6 --cases --day tools/acceptance/task_days/<name>.json
 
-A tracker is `session` or `read:K`, today's reader with K earlier messages (6 as storage reads; `read:day` for every
-earlier message of the day). Results go to an ignored directory. Cost is counted at Anthropic's prices from the tokens
+A tracker is `session` or `read:K`, today's reader with K earlier messages (`read:day` for every earlier message of
+the day, `read:all` for the group's older messages too). Results go to an ignored directory. Cost is counted at Anthropic's prices from the tokens
 the provider reports; the session's cost is also modelled with the prompt cache Hermes uses (five-minute marks at the
 end of each request), as the provider's OpenAI-compatible route may report none.
 """
 import argparse
+import calendar
 import copy
 import json
 import re
@@ -48,14 +49,20 @@ SESSION = (
     'the group\'s new messages in the order they came, each with an id such as "m12", its time, who sent it, and its words, '
     'or the reaction or edit it is; and "your_last_answer", what of your last answer was made on the board, with the id of '
     'each task you added. Read each new message with everything before it in this conversation, and say what it changes in '
-    'the task list by the rules below. In the rules, "the new message" is each new message in turn, and "earlier" is '
-    'everything before it in this conversation; "reply_to" names the message it answers, "on" the message a reaction is '
+    'the task list by the rules below. In the rules, "the new message" is each new message in turn, and the messages '
+    'before it ("chat" or "earlier" there) are everything before it in this conversation; "reply_to" names the message it answers, "on" the message a reaction is '
     'on and "edits" the message an edit changes. When reading a message rightly depends on something this conversation '
     "does not show, look it up: task_story gives one task's notes and the messages and changes in its history, and "
     "chat_history gives the group's older messages, by words or before a time. Look up only what you need. Answer each turn "
     'with ONLY the JSON the rules give, where each change also names "message": the id of the new message that shows it; '
     'at most 5 changes for each message, or for a to-do list one per item.\n\nThe rules:\n')
 INSTRUCTIONS = SESSION + RULES
+# The reader's question holds the chat before its message, each with its time (ADR-0438), or, before that, a few earlier
+# messages; questions built here follow the rules in use.
+CHAT = '"chat"' in RULES
+# A session's day turns at 04:00, as a Hermes daily session's does; it opens with the last messages before its day.
+DAY_START_HOUR = 4
+READ_BEFORE = 20
 TOOLS = [
     {'type': 'function', 'function': {'name': 'task_story', 'description': "One task's notes, and its history: each change, "
      'when, by whom and why, with the words of the message that made it.', 'parameters': {
@@ -261,7 +268,7 @@ class Session:
 def case_session(body):
     """A case's question as a session: the board and the earlier messages in the first turn, the message as the next.
     Returns (board view, read before, new messages)."""
-    view = {key: value for key, value in body.items() if key not in ('earlier', 'replies_to', 'about', 'message', 'suggested')}
+    view = {key: value for key, value in body.items() if key not in ('earlier', 'chat', 'replies_to', 'about', 'message', 'suggested')}
     if body.get('suggested'):
         view['suggested'] = body['suggested']
     read_before, number = [], 0
@@ -272,21 +279,54 @@ def case_session(body):
         return 'e' + str(number)
     for entry in body.get('earlier', []):
         keep(entry)
+    older = []
+    if body.get('chat'):
+        # As a day's session holds it: the day's chat and the last messages before the day; older ones by lookup.
+        day = day_of(body['message']['at'])
+        before = [entry for entry in body['chat'] if day_of(entry['at']) < day]
+        older = before[:-READ_BEFORE] if len(before) > READ_BEFORE else []
+        for entry in body['chat'][len(older):]:
+            keep(entry)
     message = {'id': 'm1', **body['message']}
     if body.get('replies_to'):
         message['reply_to'] = [keep(entry) for entry in body['replies_to']][-1]
     if body.get('about'):
         message['on'] = [keep(entry) for entry in body['about']][-1]
-    return view, read_before, [message]
+    return view, read_before, [message], older
+
+
+def day_of(at):
+    """The day a message's time belongs to, for a session whose day turns at DAY_START_HOUR."""
+    moment = calendar.timegm(time.strptime(at[:16], '%Y-%m-%d %H:%M')) - DAY_START_HOUR * 3600
+    return time.strftime('%Y-%m-%d', time.gmtime(moment))
+
+
+def chat_lookup(older, task_story):
+    """The session's tools over what it does not hold: `older` messages, oldest first, each with "at" (and "id" when it
+    has one), and `task_story(task id)`."""
+    def lookup(name, args):
+        if name == 'task_story':
+            return task_story(str(args.get('task', '')))
+        found = list(older)
+        before, words, limit = str(args.get('before') or ''), str(args.get('words') or '').casefold().split(), args.get('limit')
+        if before:
+            ids = [entry.get('id') for entry in found]
+            found = found[:ids.index(before)] if before in ids else [entry for entry in found if entry['at'] < before]
+        if words:
+            found = [entry for entry in found if all(word in json.dumps(entry, ensure_ascii=False).casefold() for word in words)]
+        return {'messages': found[-max(1, min(limit if isinstance(limit, int) else 20, 30)):]}
+    return lookup
 
 
 def run_case(provider, model, name, body, expected):
     usage, session = Usage(), None
     session = Session(provider, model, usage, TOOLS)
-    view, read_before, new = case_session(body)
+    view, read_before, new, older = case_session(body)
     session.start(view, read_before)
-    lookup = lambda tool, args: {'notes': next((task.get('notes', '') for task in body['tasks'] if task['id'] == args.get('task')), ''), 'history': []} \
-        if tool == 'task_story' else {'messages': []}
+    def story(task_id):
+        task = next((task for task in body['tasks'] if task['id'] == task_id), None)
+        return {'error': 'task_not_found'} if task is None else {'notes': task.get('notes', ''), 'history': task.get('history', [])}
+    lookup = chat_lookup(older, story)
     try:
         changes = session.turn(new, None, lookup, 0.0)
         result = {'changes': changes}
@@ -301,8 +341,11 @@ def run_case(provider, model, name, body, expected):
 # -- A day of a group, read by each tracker ---------------------------------------------------------------------------
 
 def brief(message, limit=300):
-    """A message as a question shows it: who sent it, and its words, reaction or list."""
-    kept = {key: message[key] for key in ('from', 'person') if message.get(key)}
+    """A message as a question shows it: when (with the chat, ADR-0438), who sent it, and its words, reaction or list."""
+    kept = {key: message[key] for key in (('at',) if CHAT else ()) + ('from', 'person') if message.get(key)}
+    if message.get('checklist') and CHAT:
+        kept['checklist'] = {'title': message['checklist'].get('title', ''), 'items': [
+            {'text': item['text'], 'done': bool(item.get('done'))} for item in message['checklist'].get('items', [])]}
     if message.get('text'):
         kept['text'] = reader_cut(message['text'], limit)
     if message.get('reaction'):
@@ -452,19 +495,9 @@ def shown(message, board):
 
 
 def history_lookup(day, board, before_ids):
-    def lookup(name, args):
-        if name == 'task_story':
-            return board.story(str(args.get('task', '')))
-        older = list(day.get('history', [])) + [message for message in day['messages'] if message['id'] in before_ids]
-        before, words, limit = str(args.get('before') or ''), str(args.get('words') or '').casefold().split(), args.get('limit') or 20
-        if before:
-            ids = [message['id'] for message in older]
-            older = older[:ids.index(before)] if before in ids else [message for message in older if message['at'] < before]
-        if words:
-            older = [message for message in older if all(word in json.dumps(message, ensure_ascii=False).casefold() for word in words)]
-        return {'messages': [{key: message[key] for key in ('id', 'at', 'from', 'text', 'reaction', 'on', 'reply_to') if message.get(key)}
-                             for message in older[-max(1, min(int(limit) if isinstance(limit, int) else 20, 30)):]]}
-    return lookup
+    older = [{key: message[key] for key in ('id', 'at', 'from', 'text', 'reaction', 'on', 'reply_to') if message.get(key)}
+             for message in list(day.get('history', [])) + [message for message in day['messages'] if message['id'] in before_ids]]
+    return chat_lookup(older, board.story)
 
 
 def run_day_session(provider, model, day, carry, gap=BATCH_GAP):
@@ -504,21 +537,23 @@ def run_day_session(provider, model, day, carry, gap=BATCH_GAP):
 
 
 def run_day_read(provider, model, day, earlier_count):
-    """Today's reader over the day: one question per message, with its `earlier_count` earlier messages (None: all of the day)."""
+    """Today's reader over the day: one question per message, with its `earlier_count` earlier messages (None: all of the
+    day; 'all': the group's older messages too, as a week of chat holds them)."""
     usage, board, per_message = Usage(), Board(day), {}
     messages = day['messages']
     by_id = {message['id']: message for message in list(day.get('history', [])) + messages}
     for index, message in enumerate(messages):
-        before = messages[:index] if earlier_count is None else messages[max(0, index - earlier_count):index]
+        before = list(day.get('history', [])) + messages[:index] if earlier_count == 'all' else messages[:index] \
+            if earlier_count is None else messages[max(0, index - earlier_count):index]
         fresh = {}
-        body = {**board.view(), 'earlier': [brief(entry) for entry in before]}
+        body = {**board.view(), ('chat' if CHAT else 'earlier'): [brief(entry) for entry in before]}
         if message.get('reply_to') and message['reply_to'] in by_id:
             body['replies_to'] = [brief(by_id[message['reply_to']], 600)]
         if message.get('on') and message['on'] in by_id:
             body['about'] = [brief(by_id[message['on']], 600)]
         if message.get('checklist'):
             listed, fresh = board.checklist(message)
-            body['message'] = {**{key: message[key] for key in ('from', 'person') if message.get(key)}, 'checklist': listed}
+            body['message'] = {**{key: message[key] for key in (('at',) if CHAT else ()) + ('from', 'person') if message.get(key)}, 'checklist': listed}
         else:
             body['message'] = brief(message, 4000)
         result = ask_read(provider, model, body, usage, clock_of(message['at']))
@@ -622,7 +657,7 @@ def main():
     parser.add_argument('--upstream', required=True, type=Path, help='Owner-authorized private provider file; never printed.')
     parser.add_argument('--model', action='append', required=True)
     parser.add_argument('--tracker', action='append', default=None,
-                        help='session[:G] (a turn waits for G quiet seconds, 60 by default), or read:K (read:6 as storage; read:day).')
+                        help='session[:G] (a turn waits for G quiet seconds, 60 by default), or read:K (K earlier messages; read:day; read:all).')
     parser.add_argument('--cases', action='store_true', help="Run the reader's cases as short sessions.")
     parser.add_argument('--day', action='append', type=Path, default=[], help='A day file; repeat for each.')
     parser.add_argument('--carry', type=int, default=20, help="Older messages a day's session starts with.")
@@ -635,7 +670,7 @@ def main():
     if not args.cases and not args.day:
         parser.error('nothing to run: give --cases and/or --day')
     for tracker in trackers:
-        if not re.fullmatch(r'session(:\d{1,4})?|read:(day|\d{1,3})', tracker):
+        if not re.fullmatch(r'session(:\d{1,4})?|read:(day|all|\d{1,3})', tracker):
             parser.error('unknown tracker ' + tracker)
     try:
         spec = json.loads(read_upstream(args.upstream).read_text())['chat']
@@ -673,7 +708,7 @@ def main():
                         per_message, board, usage, extra = run_day_session(provider, model, day, args.carry, gap)
                     else:
                         count = tracker.split(':')[1]
-                        per_message, board, usage, extra = run_day_read(provider, model, day, None if count == 'day' else int(count))
+                        per_message, board, usage, extra = run_day_read(provider, model, day, None if count == 'day' else count if count == 'all' else int(count))
                     rows = score_day(day, per_message, board)
                     run = {'model': model, 'tracker': tracker, 'input': name, 'round': round_, 'rows': rows,
                            'board': {task_id: {key: task[key] for key in ('title', 'stage', 'waits_on', 'due', 'notes')} for task_id, task in board.tasks.items()},
