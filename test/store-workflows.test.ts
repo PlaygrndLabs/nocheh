@@ -41,6 +41,39 @@ test('memory work leaves admission capacity for incoming replies',async()=>{
   assert.equal((await operations.preparation!('fixture',authority)).state,'completed');
 });
 
+test('imported history takes both slots only while no live work ran, and a live operation takes the first one it frees',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:1000000});
+  const calls:string[]=[],gates=new Map<string,()=>void>(),settled=()=>new Promise(resolve=>setImmediate(resolve));
+  const operation=async(job:string)=>{calls.push(job);await new Promise<void>(resolve=>gates.set(job,resolve));return observation('completed','preparation');};
+  const operations=boundStorageOperations({preparation:operation,telegram:operation,honcho:operation},2,
+    async(family,job)=>family==='preparation'&&job.startsWith('import'),60000);
+  const authority={owner:'inngest' as const,epoch:1};
+  const first=operations.preparation!('import-1',authority),second=operations.preparation!('import-2',authority);
+  await settled();assert.deepEqual(calls,['import-1','import-2'],'with no live work, an import reads two files at once');
+  const live=operations.preparation!('live',authority);
+  await settled();assert.deepEqual(calls,['import-1','import-2'],'a live message waits for a slot in the process');
+  const later=operations.preparation!('import-3',authority),memory=operations.honcho!('memory',authority);
+  gates.get('import-1')!();await first;await settled();
+  assert.deepEqual(calls,['import-1','import-2','live'],'the freed slot goes to the live message first');
+  t.mock.timers.tick(1000);
+  assert.equal((await later).state,'waiting','an import starts no read while live work runs');
+  assert.equal((await memory).state,'waiting');
+  gates.get('import-2')!();gates.get('live')!();await Promise.all([second,live]);
+  const alone=operations.preparation!('import-4',authority);
+  await settled();const fifth=operations.preparation!('import-5',authority);await settled();t.mock.timers.tick(1000);
+  assert.equal((await fifth).state,'waiting','after live work an import reads one file at a time');
+  const reply=operations.telegram!('reply',authority);
+  await settled();assert.ok(calls.includes('reply'),'live work beside an import starts at once');
+  gates.get('import-4')!();gates.get('reply')!();await Promise.all([alone,reply]);
+  t.mock.timers.tick(60000);
+  const quiet=[operations.preparation!('import-6',authority),operations.preparation!('import-7',authority)];
+  await settled();assert.deepEqual(calls.slice(-2),['import-6','import-7'],'once all is quiet again, an import reads two files at once');
+  const eighth=operations.preparation!('import-8',authority);await settled();
+  gates.get('import-6')!();await quiet[0];await settled();
+  assert.equal(calls.at(-1),'import-8','a waiting import read takes the slot another frees');
+  gates.get('import-7')!();gates.get('import-8')!();await Promise.all([quiet[1],eighth]);
+});
+
 test('background callbacks hand off in order without holding reply capacity or abandoned reservations',async t=>{
   t.mock.timers.enable({apis:['Date','setTimeout'],now:1000});
   let release!:()=>void;const held=new Promise<void>(resolve=>{release=resolve;}),calls:string[]=[];

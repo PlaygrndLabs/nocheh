@@ -24,40 +24,66 @@ const pending=new Set(['guard_transition_pending','guard_preparation_pending','g
 export const foregroundFamilies:ReadonlySet<WorkflowFamily>=new Set(['preparation','telegram','browser','schedules','actions','background']);
 export const backgroundFamilies=(families:Iterable<WorkflowFamily>)=>new Set([...families].filter(family=>!foregroundFamilies.has(family)));
 
-/** Bound admission before borrowing any pool connection, including nested publication work. */
-export function boundStorageOperations(operations:Partial<Record<WorkflowFamily,WorkflowOperation>>,maximum=2) {
+/** How long after the last live operation imported history keeps to the background slot (ADR-0440). */
+export const historyQuietMs=300000;
+/** How long a live operation waits in the process for a slot imported history holds before it asks the engine again. */
+const liveWaitMs=30000;
+
+/** Bound admission before borrowing any pool connection, including nested publication work. `later` names the work of a
+ *  foreground family that no reply waits for, such as preparing a message an import brought (ADR-0440): while live work
+ *  ran in the last `quietMs` it is admitted as background work, so live work keeps a slot; when all is quiet it may take
+ *  both, and a live operation that then finds both taken waits here for the first one free. */
+export function boundStorageOperations(operations:Partial<Record<WorkflowFamily,WorkflowOperation>>,maximum=2,
+  later:((family:WorkflowFamily,job:string)=>Promise<boolean>)|null=null,quietMs=historyQuietMs) {
   if(!Number.isSafeInteger(maximum)||maximum<1||maximum>2)throw Error('invalid_storage_workflow_concurrency');
-  let active=0;
+  let active=0,history=0,liveAt=-Infinity;
   // At most one live callback waits for the background slot. A historical
   // retry hint cannot reserve an idle slot while its Inngest step is asleep.
-  let backgroundWaiter:{start:()=>void}|null=null;
+  let backgroundWaiter:{start:()=>void;old:boolean}|null=null;
+  // At most one live operation waits for a slot imported history holds; it takes the next free one before anything else.
+  let liveWaiter:{start:()=>void}|null=null;
+  const quiet=()=>Date.now()-liveAt>=quietMs;
+  const handoff=(waiter:'live'|'background',timeoutMs:number,start:()=>Promise<Observation>,refused:()=>Observation,old=false)=>
+    new Promise<Observation>((resolve,reject)=>{
+      const entry={start:()=>{clearTimeout(timeout);void start().then(resolve,reject);},old};
+      const timeout=setTimeout(()=>{
+        if(waiter==='live'&&liveWaiter===entry)liveWaiter=null;
+        if(waiter==='background'&&backgroundWaiter===entry)backgroundWaiter=null;
+        resolve(refused());
+      },timeoutMs);
+      if(waiter==='live')liveWaiter=entry;else backgroundWaiter=entry;
+    });
   return Object.fromEntries(Object.entries(operations).map(([family,operation])=>[family,async(...args:Parameters<WorkflowOperation>)=>{
     // Initial replies must retain one admission slot while memory derivation
     // and reviews run in the background. No pool connection is held while waiting.
-    const immediate=foregroundFamilies.has(family as WorkflowFamily),limit=immediate?maximum:Math.max(1,maximum-1);
+    const foreground=foregroundFamilies.has(family as WorkflowFamily);
+    const old=foreground&&!!later&&await later(family as WorkflowFamily,args[0]),immediate=foreground&&!old;
+    const limit=immediate?maximum:Math.max(1,maximum-1);
     const run=async()=>{
-      active++;try{return await operation(...args);}finally{
-        active--;
-        if(active<Math.max(1,maximum-1)&&backgroundWaiter) {
+      active++;if(old)history++;
+      try{return await operation(...args);}finally{
+        active--;if(old)history--;
+        if(active<maximum&&liveWaiter){const next=liveWaiter;liveWaiter=null;next.start();}
+        else if(backgroundWaiter&&(active<Math.max(1,maximum-1)||backgroundWaiter.old&&active<maximum&&quiet())) {
           const next=backgroundWaiter;backgroundWaiter=null;next.start();
         }
       }
     };
-    if(immediate)return active>=limit?waiting('admission','receipt_pending',2000):run();
-    if(active<limit&&!backgroundWaiter)return run();
+    if(immediate) {
+      liveAt=Date.now();
+      if(active<limit)return run();
+      const refused=()=>waiting('admission','receipt_pending',2000);
+      // Asking the engine again would queue behind every waiting import run, so the slot an import frees comes here.
+      return history&&!liveWaiter?handoff('live',liveWaitMs,run,refused):refused();
+    }
+    if(old&&!liveWaiter&&active<maximum&&quiet())return run();
+    if(active<limit&&!backgroundWaiter&&!liveWaiter)return run();
     if(backgroundWaiter)return waiting('admission','receipt_pending',10000);
     // This is a bounded handoff within an already admitted Inngest step, not
     // another retry loop. No database connection is borrowed while waiting.
-    // One pending callback plus at most two operations leaves a worker slot
-    // free under the pipeline's worker concurrency limit.
-    return new Promise<Observation>((resolve,reject)=>{
-      const entry={start:()=>{clearTimeout(timeout);void run().then(resolve,reject);}};
-      const timeout=setTimeout(()=>{
-        if(backgroundWaiter===entry)backgroundWaiter=null;
-        resolve(waiting('admission','receipt_pending',10000));
-      },1000);
-      backgroundWaiter=entry;
-    });
+    // One pending callback of each kind plus at most two operations leaves
+    // worker slots free under the pipeline's worker concurrency limit.
+    return handoff('background',1000,run,()=>waiting('admission','receipt_pending',10000),old);
   }])) as Partial<Record<WorkflowFamily,WorkflowOperation>>;
 }
 
@@ -362,6 +388,22 @@ export function storageWorkflowOperations(s:StorageServices,call:RuntimeCall):Pa
         Math.max(Date.now()+1000,row.next_attempt.getTime()),row.state==='done'?null:'receipt_pending');
     },
   };
+  // Preparing a message an import brought, its files read and its secrets checked, is old history no reply waits for: it
+  // yields its slots to live work, as its secret checks already wait behind those for replies (ADR-0440). An event's
+  // origin never changes, so each one is looked up once.
+  const imported=new Map<string,boolean>();
+  const later=async(family:WorkflowFamily,job:string)=>{
+    if(family!=='preparation'||!/^[a-f0-9]{64}$/.test(job))return false;
+    let known=imported.get(job);
+    if(known===undefined) {
+      // A lookup that fails leaves the work where it was; the operation itself meets the same store.
+      const row=(await s.archive.pool.query("SELECT origin='import' AS imported FROM events WHERE id=$1",[job]).catch(()=>null))?.rows[0];
+      if(!row)return false;
+      if(imported.size>=20000)imported.clear();
+      imported.set(job,known=row.imported===true);
+    }
+    return known;
+  };
   return boundStorageOperations(Object.fromEntries(Object.entries(operations).map(([family,operation])=>[family,async(...args:Parameters<WorkflowOperation>)=>{
     try{return await operation(...args);}catch(error){
       if(error instanceof HttpError) {
@@ -374,5 +416,5 @@ export function storageWorkflowOperations(s:StorageServices,call:RuntimeCall):Pa
       }
       throw error;
     }
-  }])));
+  }])),2,later);
 }
