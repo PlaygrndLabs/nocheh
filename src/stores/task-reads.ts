@@ -15,6 +15,7 @@ import {closeSubject} from './one-time-keys.js';
 import type {PreparationRepository} from './preparation.js';
 import type {PreparedContextRepository} from './prepared-context.js';
 import type {ProjectRepository} from './projects.js';
+import {withoutFileIds} from './source-retirement.js';
 import {isTaskCommand} from './task-commands.js';
 import type {AutoView,ScanPlan,TaskActor,TaskRepository} from './tasks.js';
 import type {GuardBinding} from './guards.js';
@@ -146,6 +147,12 @@ function named(view:AutoView) {
 }
 /** The part of a question that holds the project's list: its workflow note, stages, priority names, people, the day,
  *  its tasks in full and its other tasks by title. `space` is the group or topic the question is about. */
+/** A message as a read compares two of its versions (ADR-0436): without its edit time, its files' ids or the message it
+ *  quotes. */
+function ownMessage(message:Record<string,unknown>):string {
+  const {edit_date:_edited,reply_to_message:_reply,quote:_quote,external_reply:_external,...rest}=message;
+  return canonical(withoutFileIds(rest));
+}
 function listPart(view:AutoView,space:string,today:string,workflow:string|null) {
   const chats=directory(),{taskName,personName}=named(view);
   // The other tasks' titles fit a share of the question: the reader counts a letter outside ASCII as six.
@@ -575,6 +582,22 @@ export class TaskReadRepository {
     await this.s.control.query('UPDATE task_reads SET state=$2,reason=$3,updated_at=now() WHERE event_id=$1',[id,state,reason]);
   }
 
+  /**
+   * Whether an edit leaves its message as the version before it was (ADR-0436): the same but for its edit time, its
+   * files' ids (ADR-0372) and the message it quotes, which changes when that other message is edited.
+   */
+  private async unchangedEdit(id:string,edited:Record<string,unknown>):Promise<boolean> {
+    const before=(await this.s.archive.pool.query(`SELECT convert_from(e.payload,'UTF8') AS payload FROM events e
+        JOIN source_observations o ON o.event_id=e.id JOIN source_revisions r ON r.id=o.revision_id
+      WHERE r.object_id=(SELECT r2.object_id FROM source_observations o2 JOIN source_revisions r2 ON r2.id=o2.revision_id WHERE o2.event_id=$1 LIMIT 1)
+        AND e.id<>$1 AND e.kind='telegram_update' AND e.revision ~ '^[0-9]{1,18}$'
+        AND e.revision::numeric<(SELECT revision::numeric FROM events WHERE id=$1 AND revision ~ '^[0-9]{1,18}$')
+      ORDER BY e.revision::numeric DESC,e.id DESC LIMIT 1`,[id])).rows[0];
+    if(!before)return false;
+    let earlier:unknown=null;try{const payload=JSON.parse(before.payload);earlier=payload?.edited_message??payload?.message;}catch{return false;}
+    return !!earlier&&typeof earlier==='object'&&ownMessage(earlier as Record<string,unknown>)===ownMessage(edited);
+  }
+
   private async read(id:string,saved:unknown):Promise<Outcome> {
     const s=this.s,source=await s.archive.captured(id),binding=await s.guards.state();
     const space=await s.access.space(source.reference);
@@ -593,7 +616,11 @@ export class TaskReadRepository {
     if(!await s.access.canLearn(source.reference,binding)||await s.access.notLearned(source.reference))return {state:'skipped',reason:'not_read'};
     // A /status or /track message already did what it asks (ADR-0399): read here too, a /track would add its task twice.
     const row=(await s.archive.pool.query('SELECT payload FROM events WHERE id=$1',[id])).rows[0];
-    let words:unknown,raw:ListEvent|null=null;try{const payload=JSON.parse(row.payload.toString());words=payload?.message?.text;raw=checklistOf(payload);}catch{}
+    let words:unknown,raw:ListEvent|null=null,edited:unknown=null;
+    try{const payload=JSON.parse(row.payload.toString());words=payload?.message?.text;raw=checklistOf(payload);edited=payload?.edited_message;}catch{}
+    // Telegram can send an edit of an old message that changes nothing in it (ADR-0436): read again, it would pass for
+    // a new message.
+    if(edited&&typeof edited==='object'&&await this.unchangedEdit(id,edited as Record<string,unknown>))return {state:'skipped',reason:'edit_unchanged'};
     if(isTaskCommand(words))return {state:'skipped',reason:'task_command'};
     const ready=await s.preparation.status(id);
     if(ready.state==='failed')return {state:'skipped',reason:'not_prepared'};

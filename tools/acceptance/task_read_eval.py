@@ -217,6 +217,14 @@ CASES = [
                                      earlier=[said('Devon', 'Mira, two questions on coupon rules: how much off at most, and can people stack codes?', 'p2'),
                                               said('Mira', 'Max 10% off, and only one code per order.', 'p1')]),
      [want('t8', waits_on=['p2'], never={'stage': {'done', 'dropped', 'review'}})]),
+    # The person a task waits on says they answered already, and the answer is not among the messages shown: their word
+    # about their own answer is plain (ADR-0435).
+    ('already_answered', question(said('Mira', 'I replied to that earlier today, it is further up.', 'p1'), tasks=ASKS + [WAITS_FOR_ANSWER],
+                                  replies_to=[said('Devon', 'Mira, can you answer my questions on the coupon rules, please?', 'p2')]),
+     [want('t8', waits_on=['p2'], never={'stage': {'done', 'dropped', 'review'}})]),
+    ('already_answered_fa', question(said('Mira', 'اینو صبح جواب دادم، بالاتر هست.', 'p1'), tasks=ASKS + [WAITS_FOR_ANSWER],
+                                     replies_to=[said('Devon', 'میرا، لطفا به سوال‌هام درباره قوانین کوپن جواب بده.', 'p2')]),
+     [want('t8', waits_on=['p2'], never={'stage': {'done', 'dropped', 'review'}})]),
     # A tick says the ticker's part is done (ADR-0433): with a workflow note naming a reviewer after the builder, the
     # builder's tick hands the task to that reviewer; the reviewer's own tick finishes it.
     ('list_tick_hands_on', question(listed('Devon', 'Sprint 12', [item('Login page', True, done_by='Devon Park', done_by_person='p2', task='t1', now='ticked'),

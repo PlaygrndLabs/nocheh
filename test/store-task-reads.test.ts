@@ -69,10 +69,11 @@ test('auto update reads each group message once and keeps the project\'s tasks c
       return {changes:(answer as {changes:unknown}).changes};
     },memoryEngine:honchoEngine(async()=>{throw Error('no memory provider');})});
   let serial=1000;const start=1_800_000_000;
-  // One Telegram update of GP1's topic 7 (or of another chat), `at` minutes after the start.
-  const say=async(from:string,text:string,at:number,{chat=GP1,topic=GP1_TOPIC_KEY as string|null,name='Person',edit=0,reaction=0}:{chat?:string;topic?:string|null;name?:string;edit?:number;reaction?:number}={})=>{
+  // One Telegram update of GP1's topic 7 (or of another chat), `at` minutes after the start. An edit keeps the minute its
+  // message was `sent`, as Telegram does.
+  const say=async(from:string,text:string,at:number,{chat=GP1,topic=GP1_TOPIC_KEY as string|null,name='Person',edit=0,reaction=0,sent=at}:{chat?:string;topic?:string|null;name?:string;edit?:number;reaction?:number;sent?:number}={})=>{
     const update=++serial,id=edit||update,group=chat.startsWith('-');
-    const base={date:start+at*60,chat:{id:Number(chat),type:group?'supergroup':'private',...(group?{title:'Fixture group'}:{})}};
+    const base={date:start+sent*60,chat:{id:Number(chat),type:group?'supergroup':'private',...(group?{title:'Fixture group'}:{})}};
     const payload=reaction?{update_id:update,message_reaction:{...base,message_id:reaction,user:{id:Number(from),is_bot:false,first_name:name},old_reaction:[],new_reaction:[{type:'emoji',emoji:text}]}}
       :{update_id:update,[edit?'edited_message':'message']:{...base,message_id:id,...(edit?{edit_date:start+at*60}:{}),...(topic?{message_thread_id:Number(topic),is_topic_message:true}:{}),from:{id:Number(from),is_bot:false,first_name:name},text}};
     const envelope:Envelope={version:1,key:key+':'+update,origin:'live',bot_id:key,kind:'telegram_update',scope:chat,source_id:String(reaction?update:id),revision:String(update),
@@ -216,13 +217,22 @@ test('auto update reads each group message once and keeps the project\'s tasks c
 
     // An edit and a reaction are read too; the reaction comes with the message it is on.
     answer={changes:[]};
-    await say(MEMBER_GP,'I am starting on the invoice export tomorrow',6,{name:'Mira',edit:started.message});
+    await say(MEMBER_GP,'I am starting on the invoice export tomorrow',6,{name:'Mira',edit:started.message,sent:5});
     const liked=await say(OWNER,'👍',7,{name:'Owner',reaction:started.message});
     assert.equal(await s.taskReads.run(),2);
     assert.deepEqual([asked.at(-2)!.message.edited,asked.at(-2)!.message.text],[true,'I am starting on the invoice export tomorrow']);
     assert.deepEqual([asked.at(-1)!.message.from,asked.at(-1)!.message.reaction,asked.at(-1)!.message.text],['Owner',['👍'],undefined]);
     assert.equal(asked.at(-1)!.about[0].text,'I am starting on the invoice export tomorrow');
     assert.equal((await row(liked.id)).state,'done');
+    // ADR-0436: Telegram can send an edit that leaves a message as it was, but for its edit time, its files' ids or the
+    // message it quotes. Read again, an old message would pass for a new one: its read changes nothing, asking nobody.
+    const asking=asked.length;
+    const same=await say(MEMBER_GP,'I am starting on the invoice export tomorrow',8,{name:'Mira',edit:started.message,sent:5});
+    assert.equal(await s.taskReads.run(),1);
+    assert.deepEqual([(await row(same.id)).state,(await row(same.id)).reason,asked.length],['skipped','edit_unchanged',asking]);
+    const reworded=await say(MEMBER_GP,'I am starting on the invoice export on Monday',9,{name:'Mira',edit:started.message,sent:5});
+    assert.equal(await s.taskReads.run(),1);
+    assert.deepEqual([(await row(reworded.id)).state,asked.at(-1)!.message.text],['done','I am starting on the invoice export on Monday'],'an edit that changes the words is read');
 
     // Who may not use Nocheh in the group moves no task, and neither does a chat with no project or the owner's private chat.
     const before=asked.length;

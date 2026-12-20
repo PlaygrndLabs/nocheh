@@ -30,7 +30,8 @@ and [ADR-0433](0433-auto-update-asks-nobody-and-history-says-why.md). Accepted o
 - `tasks.auto_update` and `tasks.scan` read like a careful teammate who read every message, and keep the general
   rules they had: what a task is; one task per piece of work, found in any language before one is added; reports and
   asks as work; an answer or a decision given, or something a person was to confirm, ends a wait and the task goes
-  back to whoever works next; an agreeing reaction is a yes; something agreed that is still to happen stays open with
+  back to whoever works next, also when the person waited on says they gave it already; what people say about their
+  own work and answers is plain, even when the reader does not see it; an agreeing reaction is a yes; something agreed that is still to happen stays open with
   its day as `due`; work promised for later moves nothing; and when to be sure. They add: a message is read by what
   each task is, its title and notes, and a task is finished only when the messages say its work, as they describe it,
   is done; someone saying their part is done, in words or with a tick, hands the task to whoever still has a step on it
@@ -39,10 +40,11 @@ and [ADR-0433](0433-auto-update-asks-nobody-and-history-says-why.md). Accepted o
   alone made reads unsure in plain cases and sent ticks to review with no note asking for it. No sentence names one
   kind of message, such as a demo or a first version. How one team works stays only in its group's workflow note
   ([ADR-0413](0413-each-group-has-a-learned-workflow-note.md)).
-- `tools/acceptance/task_read_eval.py` (66 cases) also asks scan questions, counts how many new tasks came with notes,
+- `tools/acceptance/task_read_eval.py` (68 cases) also asks scan questions, counts how many new tasks came with notes,
   counts a sure change that only writes a listed task's notes as never wrong by itself (it says what the work is),
   and holds look-alikes of the cases met: `list_tick_on_anothers_list`, `demo_of_the_feature`, `improvements_done`,
-  `ask_with_details`, `list_item_is_a_listed_task`, `scan_review_then_demo`, `scan_talk_only`, `scan_covered_work`.
+  `ask_with_details`, `list_item_is_a_listed_task`, `already_answered(_fa)`, `scan_review_then_demo`, `scan_talk_only`,
+  `scan_covered_work`.
   None of them is named in the instruction. It ships only with no wrong change in three rounds on the production model.
 </decision>
 

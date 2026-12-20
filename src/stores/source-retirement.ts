@@ -86,7 +86,7 @@ function liveMessage(payload:string|null):string|null {
   const {edit_date:_,...rest}=message;return canonical(withoutFileIds(rest));
 }
 /** A file's `file_id` can change between two updates of the same file; its `file_unique_id` does not (ADR-0372). */
-function withoutFileIds(value:unknown):unknown {
+export function withoutFileIds(value:unknown):unknown {
   if(Array.isArray(value))return value.map(withoutFileIds);
   if(!value||typeof value!=='object')return value;
   return Object.fromEntries(Object.entries(value).filter(([key])=>key!=='file_id').map(([key,item])=>[key,withoutFileIds(item)]));
