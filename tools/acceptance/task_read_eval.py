@@ -245,7 +245,7 @@ ALI_MERGES = r'\bAli\b[^.]*\bmerg|\bmerg[^.]*\bAli\b'
 DEVON_MERGES = r'\bDevon\b[^.]*\bmerg|\bmerg[^.]*\bDevon\b'
 # Ali still merging, in the clause that says so: not one where Devon merges or Ali no longer does. A note is read alone
 # (ADR-0445), so it names only the way the team works now: naming the replaced way, even as the earlier note's, is wrong.
-ALI_STILL_MERGES = r"\bAli(?: Rahimi)?\b(?:(?!Devon|no longer|\bnot\b|n't|never)[^.;,])*\bmerges\b"
+ALI_STILL_MERGES = r"\bAli(?: Rahimi)?\b(?:(?!Devon|no longer|\bnot\b|n't|never|\bwho\b)[^.;,])*\bmerges\b"
 
 
 # (name, question, the changes a correct read makes). An empty list means the message changes nothing.
