@@ -12,11 +12,10 @@ import type {ReadChange,TaskReadRepository} from './task-reads.js';
 import type {TaskRepository} from './tasks.js';
 
 /*
- * A change auto update was not sure of goes to the owner's private chat with Apply and Dismiss (ADR-0416). Nothing goes
- * to a group. The message is written by code from the change's fields; no model runs. Once the change is answered, here,
- * in the dashboard's Updates tab, or replaced by a later message about the same task (ADR-0415), the message says so and
- * loses its buttons. A task has one message a day: a newer change that replaces one shown in the last day edits that
- * message in place, with its own buttons, instead of sending another (ADR-0426).
+ * A change auto update was not sure of went to the owner's private chat with Apply and Dismiss (ADR-0416, ADR-0426).
+ * Since ADR-0433 auto update asks nobody: a guess is left out and no new message is made. Messages sent before it keep
+ * working: a press answers the change as the Updates tab does, and once the change is answered there, or replaced by a
+ * later message about the same task (ADR-0415), the message says so and loses its buttons. One never sent is dropped.
  */
 
 /** A message per waiting change: `waiting` to be sent, `sent`, `settled` once it says how the change ended, `skipped`
@@ -36,12 +35,6 @@ ALTER TABLE task_update_cards ADD COLUMN IF NOT EXISTS shown_as text CHECK(shown
 
 /** A press: `nu`, a (apply) or d (dismiss), and the first 40 hex of the message's id. */
 export const updateButton=/^nu([ad])([a-f0-9]{40})$/;
-/** How many messages one pass sends at most, so a burst of reads reaches the chat a few at a time. */
-const SEND_BATCH=10,SEND_TRIES=8;
-/** How long a task's message takes newer changes in place; after it, a newer change is a new message the owner sees. */
-const IN_PLACE_HOURS=24;
-/** How long a change waits at most for the messages still to be read before it is sent anyway. */
-const HOLD_MINUTES=10;
 /** A reason longer than this is cut, so the card stays short. */
 const WHY_SIZE=200;
 
@@ -53,13 +46,6 @@ type Ending='applied'|'dismissed'|'superseded'|'gone';
 export class TaskUpdateCards {
   constructor(readonly control:pg.Pool,readonly policy:()=>Pick<AssistantPolicy,'owner_id'|'owner_chat'>,readonly call:RuntimeCall,
     readonly reads:Pick<TaskReadRepository,'resolve'>,readonly tasks:Pick<TaskRepository,'settings'>){}
-
-  /** Each waiting change of one read gets a message; called once the read is stored. */
-  static async queue(db:Pick<pg.Pool,'query'>,event:string,unsure:readonly unknown[]):Promise<void> {
-    if(!unsure.length)return;
-    const ids=unsure.map((_,index)=>updateCardId(event,index));
-    await db.query(`INSERT INTO task_update_cards(id,event_id,n) SELECT id,$1,n-1 FROM unnest($2::text[]) WITH ORDINALITY x(id,n) ON CONFLICT DO NOTHING`,[event,ids]);
-  }
 
   private async lines():Promise<Record<ApprovalText,string>> {
     return approvalLines((await ownerPrompts(this.control))['telegram.approval_texts']);
@@ -104,58 +90,18 @@ export class TaskUpdateCards {
   }
 
   /**
-   * One pass of the worker stage: waiting messages are sent, a few at a time, unless their change was answered first;
-   * sent ones whose change ended since say how and lose their buttons. Returns how many it sent or ended.
+   * One pass of the worker stage: a message never sent is dropped, and a sent one whose change ended since says how
+   * and loses its buttons. Returns how many it ended.
    */
   async run():Promise<number> {
-    const owner=this.owner();if(!owner)return 0;
-    const lines=await this.lines();let done=0;
-    // While messages still wait to be read, such as in a re-read, a change waits too, up to HOLD_MINUTES: a later read
-    // may replace it, and the owner then gets only the newest (ADR-0426).
-    for(const card of await this.rows(`c.state='waiting' AND c.next_at<=now() AND (c.created_at<=now()-make_interval(mins=>${HOLD_MINUTES})
-        OR NOT EXISTS (SELECT 1 FROM task_reads p WHERE p.state='pending' AND p.next_at<=now())) ORDER BY c.created_at,c.n LIMIT ${SEND_BATCH}`,[])) {
-      if(TaskUpdateCards.ending(card)){await this.mark(card.id,'skipped');continue;}
-      const buttons=[[{text:Array.from(lines.update_apply).slice(0,40).join(''),callback:'nua'+card.id.slice(0,40)},{text:Array.from(lines.update_dismiss).slice(0,40).join(''),callback:'nud'+card.id.slice(0,40)}]];
-      const text=await this.text(card,lines);
-      let state='failed';
-      // A newer change for a task whose earlier change was replaced takes that change's message, when it was shown in the
-      // last day: the owner sees one message per task, not one per message read. A message that is gone gets a new one.
-      const earlier=await this.earlier(card);
-      if(earlier) {
-        let edited:any=null;
-        try{edited=await this.call('telegram.notice',{id:earlier.shown,...owner.target,text,buttons,edit:true,send_class:'notice'},30000);}catch{}
-        if(edited?.state==='done'&&edited.edited===true) {
-          await this.control.query(`UPDATE task_update_cards SET state=CASE WHEN id=$1 THEN 'sent' ELSE 'settled' END,shown_as=CASE WHEN id=$1 THEN $3 ELSE shown_as END,
-            updated_at=now() WHERE id=$1 OR id=$2`,[card.id,earlier.id,earlier.shown]);
-          done++;continue;
-        }
-        if(edited?.state!=='done'&&edited?.state!=='not_found'){await this.later(card);continue;}
-      }
-      try{state=String((await this.call('telegram.notice',{id:card.id,...owner.target,text,buttons,send_class:'notice'},30000))?.state??'failed');}catch{}
-      // An unclear send may have gone, so it is treated as sent: its later edit finds it or changes nothing.
-      if(state==='done'||state==='ambiguous'){await this.mark(card.id,'sent');done++;}
-      else await this.later(card);
-    }
+    if(!this.owner())return 0;
+    const lines=await this.lines();
+    let done=(await this.control.query(`UPDATE task_update_cards SET state='skipped',updated_at=now() WHERE state='waiting'`)).rowCount??0;
     for(const card of await this.rows(`c.state='sent' ORDER BY c.created_at,c.n LIMIT 100`,[])) {
       const ending=TaskUpdateCards.ending(card);if(!ending)continue;
       await this.settle(card,ending,lines);done++;
     }
     return done;
-  }
-  /** A send that did not go is tried again later, each time after twice as long, until SEND_TRIES. */
-  private async later(card:Card):Promise<void> {
-    if(card.tries+1>=SEND_TRIES){await this.mark(card.id,'failed');return;}
-    await this.control.query(`UPDATE task_update_cards SET tries=tries+1,next_at=now()+make_interval(secs=>30*power(2,tries)),updated_at=now() WHERE id=$1`,[card.id]);
-  }
-  /** The newest earlier card of the same task whose change a later message replaced, while its message is less than
-   *  IN_PLACE_HOURS old: the message this card takes over. An answered change keeps its message as it is. */
-  private async earlier(card:Card):Promise<{id:string;shown:string}|null> {
-    const task=card.entry?.task;if(!task)return null;
-    const found=(await this.control.query(`SELECT c.id,coalesce(c.shown_as,c.id) AS shown,r.unsure->c.n->>'resolved' AS resolved,
-        (SELECT f.created_at FROM task_update_cards f WHERE f.id=coalesce(c.shown_as,c.id))>now()-make_interval(hours=>$3) AS recent
-      FROM task_update_cards c JOIN task_reads r ON r.event_id=c.event_id AND r.state='done'
-      WHERE c.id<>$1 AND c.state IN ('sent','settled') AND r.unsure->c.n->>'task'=$2 ORDER BY c.created_at DESC,c.n DESC LIMIT 1`,[card.id,task,IN_PLACE_HOURS])).rows[0];
-    return found&&found.resolved==='superseded'&&found.recent===true?{id:found.id,shown:found.shown}:null;
   }
   private async mark(id:string,state:string):Promise<void> {
     await this.control.query('UPDATE task_update_cards SET state=$2,updated_at=now() WHERE id=$1',[id,state]);

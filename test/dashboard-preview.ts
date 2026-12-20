@@ -296,6 +296,9 @@ await pool.query(`INSERT INTO task_reads(event_id,state,project_id,group_id,appl
       {task:null,title:'Order more seed trays',created:true,fields:{title:'Order more seed trays'},why:'Devon may be asking for more trays.'}])]);
 await pool.query(`INSERT INTO owner_task_comments(id,task_id,body,author,origin) VALUES($2,$1,'Trays are in the shed.','{"kind":"member","name":"Mira Chen"}'::jsonb,'app')`,[seedTrays.id,'e3'.repeat(32)]);
 await pool.query(`INSERT INTO owner_task_activity(task_id,actor,origin,changes) VALUES($1,'{"kind":"member","name":"Mira Chen"}'::jsonb,'app','{"tags":{"from":[],"to":["Garden"]}}'::jsonb)`,[seedTrays.id]);
+// Auto update's change keeps the message it read and its reason (ADR-0433).
+await pool.query(`INSERT INTO owner_task_activity(task_id,actor,origin,changes,source,at) VALUES($1,'{"kind":"nocheh"}'::jsonb,'chat','{"status_id":{"from":"todo","to":"doing"}}'::jsonb,$2,now()-interval '2 hours')`,
+  [seedTrays.id,JSON.stringify({event:'e1'.repeat(32),by:'person',account:null,name:'Mira Chen',why:'Mira says she started labelling the trays.'})]);
 await pool.query(`INSERT INTO owner_task_reminders(id,task_id,remind_at,state,set_by,set_by_account_id,set_by_name,set_via) VALUES
   ($2,$1,date_trunc('minute',now())+interval '3 days','pending','person',$3,'Mira Chen','app')`,[seedTrays.id,'e4'.repeat(32),accountIdFor('telegram','73')]);
 const client=await pool.connect();try{

@@ -35,7 +35,7 @@ import {useCommand} from './memory/shared';
 import {Board} from './tasks/board';
 import {TaskDrawer} from './tasks/drawer';
 import {Topics} from './tasks/topics';
-import {Updates, type UpdatePage, type UpdateShow} from './tasks/updates';
+import {Updates, type UpdateShow} from './tasks/updates';
 import {Chips, ListField, TagsField, withPending} from './tasks/fields';
 import {
   addDays,
@@ -106,12 +106,8 @@ export default function Tasks() {
   const tags = list.data?.tags ?? [];
   const settings = list.data?.settings;
   const today = list.data?.today;
-  // The Updates tab counts the changes that wait for the owner, while auto update is on (ADR-0395).
-  const [updateShow, setUpdateShow] = useState<UpdateShow>('needs');
-  const updates = useResource<UpdatePage>(
-    settings?.auto_update ? `/tasks/updates?show=needs&scope=${encodeURIComponent(scope)}` : null,
-    60000,
-  );
+  // Auto update asks nobody (ADR-0433): the Updates tab shows every change first, and counts none.
+  const [updateShow, setUpdateShow] = useState<UpdateShow>('all');
   const groupName = (space: string) => {
     // What a chat is comes from the chat directory, never from its id (ADR-0252).
     const chat = chats.find(space);
@@ -315,12 +311,7 @@ export default function Tasks() {
           tabs={views.map(id => ({
             id,
             label: pageTabs.tasks[id],
-            count:
-              id === 'board' || id === 'topics'
-                ? null
-                : id === 'updates'
-                  ? updates.data?.needs || null
-                  : (counts?.[id] ?? null),
+            count: id === 'board' || id === 'topics' || id === 'updates' ? null : (counts?.[id] ?? null),
           }))}
         />
       }

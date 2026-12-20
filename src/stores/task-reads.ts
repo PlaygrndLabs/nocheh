@@ -18,7 +18,6 @@ import type {ProjectRepository} from './projects.js';
 import {isTaskCommand} from './task-commands.js';
 import type {AutoView,ScanPlan,TaskActor,TaskRepository} from './tasks.js';
 import type {GuardBinding} from './guards.js';
-import {TaskUpdateCards} from './task-update-cards.js';
 
 /**
  * Auto update (ADR-0395): while the owner has it on, each message, edit and reaction a served group receives is read
@@ -543,8 +542,6 @@ export class TaskReadRepository {
           await this.s.control.query(`UPDATE task_reads SET state='done',reason=NULL,applied=$2,unsure=$3,updated_at=now() WHERE event_id=$1`,
             [id,JSON.stringify(outcome.applied),JSON.stringify(outcome.unsure)]);
           await this.supersede(id,[...outcome.applied,...outcome.unsure].map(entry=>entry.task).filter((task):task is string=>!!task));
-          // Each change it was unsure of goes to the owner's private chat with Apply and Dismiss (ADR-0416).
-          await TaskUpdateCards.queue(this.s.control,id,outcome.unsure);
         }
         settled++;
       } catch(error) {
@@ -748,7 +745,8 @@ export class TaskReadRepository {
     return response;
   }
 
-  /** Each change the reader is sure of is written as Nocheh's; the others, and any the list refuses, are kept for the owner. */
+  /** Each change the reader is sure of is written as Nocheh's; the others, and any the list refuses, are left out: kept in
+   *  the Updates tab, where the owner may still apply one, and asked of nobody (ADR-0433). */
   private async apply(id:string,project:string,space:string,sender:Sender,view:AutoView,aliases:Aliases,asked:Asked[],list:ListKept|null=null,
     scan:{before:number}|null=null):Promise<Outcome> {
     const applied:ReadChange[]=[],unsure:ReadChange[]=[],tasks=new Map(view.tasks.map(task=>[task.id,task]));
@@ -807,11 +805,11 @@ export class TaskReadRepository {
         ...(fields.blocked_by?{blocked_by:task.blocked_by.map(other=>titles.get(other)??'A task')}:{})};
       const entry:ReadChange={task:target??null,title:task?.title??fields.title!,created:!task,fields,why:change.why,...(Object.keys(shown).length?{shown}:{}),...(Object.keys(was).length?{was}:{})};
       if(from)replaced.push(from);
-      // Someone who may only read tasks changes none: what their message says waits for the owner.
+      // Someone who may only read tasks changes none: what their message says is left out.
       if(!change.sure||sender.readOnly){unsure.push(sender.readOnly&&change.sure?{...entry,problem:'sender_reads_only'}:entry);continue;}
       if(!task&&!fresh&&++added>(scan?SCAN_NEW:READ_NEW)){unsure.push({...entry,problem:'too_many_new_tasks'});continue;}
       try {
-        const written=await this.s.tasks.autoApply({event:id,project,group:space,writer},{key:task?task.id:fresh?'item:'+fresh.item:'new:'+index,task:task?.id??null,...(task?{revision:task.revision}:{}),body});
+        const written=await this.s.tasks.autoApply({event:id,project,group:space,writer},{key:task?task.id:fresh?'item:'+fresh.item:'new:'+index,task:task?.id??null,...(task?{revision:task.revision}:{}),body,why:change.why});
         applied.push({...entry,task:written.id});
         // The item stands for its new task from now on, whatever either is renamed to.
         if(fresh&&list!.items[fresh.item])list!.items[fresh.item]!.task=written.id;
@@ -819,7 +817,7 @@ export class TaskReadRepository {
         if(task)tasks.set(task.id,{...task,revision:written.revision});
       } catch(error) {
         if(!(error instanceof HttpError)||error.status>=500)throw error;
-        // The same change again after a pass that died is already in the list; anything else the list refused waits for the owner.
+        // The same change again after a pass that died is already in the list; anything else the list refused is left out.
         if(error.code==='task_operation_conflict')continue;
         unsure.push({...entry,problem:/^[a-z][a-z0-9_]{0,59}$/.test(error.code)?error.code:'refused'});
       }

@@ -229,6 +229,8 @@ export class OwnerPortabilityRepository {
       return cleared;
     }
     if(table==='owner_task_writers')return {...row,name:null};
+    // The name Telegram showed for who wrote the message an auto update change read (ADR-0433) stays out too.
+    if(table==='owner_task_activity'&&row.source&&typeof row.source==='object')return {...row,source:{...row.source as object,name:null}};
     return row;
   }
 }

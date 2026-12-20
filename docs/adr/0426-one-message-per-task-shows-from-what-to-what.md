@@ -4,6 +4,7 @@
 Proposed on 2026-12-19, after a re-read of a day's group messages sent the owner several messages about the same task
 within minutes. Refines [ADR-0416](0416-unsure-task-changes-come-to-the-owners-private-chat.md) and
 [ADR-0415](0415-one-waiting-change-per-task-and-reported-work.md). Accepted once the owner merges it.
+No new message is made since [ADR-0433](0433-auto-update-asks-nobody-and-history-says-why.md): auto update asks nobody.
 </status>
 
 <context>

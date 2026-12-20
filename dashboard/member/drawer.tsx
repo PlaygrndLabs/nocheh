@@ -349,6 +349,11 @@ export function MemberTaskDrawer({
                       )}
                     </span>
                     <span className="block">{historyLines(entry.changes, t).join('; ')}</span>
+                    {entry.why && (
+                      <span className="block text-muted" dir="auto">
+                        {t('history_why', {why: entry.why})}
+                      </span>
+                    )}
                   </li>
                 ))}
               </ul>

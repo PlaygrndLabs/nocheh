@@ -328,7 +328,7 @@ def main():
         times = [row['seconds'] for row in rows if 'error' not in row]
         results['models'][model] = {'rows': rows, 'summary': {
             'calls': len(rows), 'passed': sum(row['pass'] for row in rows), 'wrong_changes': sum(row['wrong'] for row in rows),
-            'missed_changes': sum(row['missed'] for row in rows), 'left_for_the_owner': sum(row['unsure'] for row in rows),
+            'missed_changes': sum(row['missed'] for row in rows), 'left_out': sum(row['unsure'] for row in rows),
             'errors': sum('error' in row for row in rows), 'median_seconds': statistics.median(times) if times else None,
             'failed_cases': sorted({row['case'] for row in rows if not row['pass']})}}
         print(json.dumps({'model': model, **results['models'][model]['summary']}), flush=True)

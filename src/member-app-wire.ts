@@ -191,8 +191,8 @@ export interface MemberTaskLink {id:string;title:string;state:'open'|'done'|'dro
 export interface MemberComment {id:string;body:string;author:MemberActor;created_at:string}
 /** One history entry from when the task joined this board, a group that is not one of the project's now shown as none. */
 /** `id`, `undo` and `restore` come with a task read for the app: whether this member may undo the entry, or restore
- * the task to how it was right after it (ADR-0390). */
-export interface MemberActivity {at:string;actor:MemberActor;changes:Record<string,unknown>;id?:string;undo?:boolean;restore?:boolean}
+ * the task to how it was right after it (ADR-0390). `why`: auto update's one-line reason for its change (ADR-0433). */
+export interface MemberActivity {at:string;actor:MemberActor;changes:Record<string,unknown>;why?:string;id?:string;undo?:boolean;restore?:boolean}
 /** What a project's repository last said about one branch a task names (ADR-0400): its last push, and its merge
  * request. Outside text, shown as it is. */
 export interface MemberCodeBranch {

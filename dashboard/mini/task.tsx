@@ -351,7 +351,7 @@ export function PhoneTask({
             </Card>
           )}
           <Card className="px-3.5 py-3">
-            <History task={task} settings={settings} />
+            <History task={task} settings={settings} openMessage={false} />
           </Card>
         </div>
       )}

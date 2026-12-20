@@ -1,7 +1,7 @@
 /**
  * Updates: what Nocheh changed in the tasks from group messages, and the changes it was not sure of (ADR-0395). A
  * change it made is an ordinary change of its task, so it is undone from that task's history. One it was not sure of
- * waits here: Apply makes it as the owner's own change, Dismiss leaves the task as it is.
+ * is left out and asked of nobody (ADR-0433); it stays here: Apply makes it as the owner's own change, Dismiss clears it.
  */
 import * as React from 'react';
 import {Check, MessageSquare, Sparkles, X} from 'lucide-react';
@@ -42,7 +42,7 @@ export type UpdateRow = {
 export type UpdatePage = {updates: UpdateRow[]; needs: number};
 export type UpdateShow = 'needs' | 'all';
 
-/** Why a change Nocheh was sure of still waits. */
+/** Why a change Nocheh was sure of was left out. */
 const problems: Record<string, string> = {
   sender_reads_only: 'Its sender may only read tasks.',
   too_many_new_tasks: 'One message adds at most two tasks on its own.',
@@ -287,7 +287,7 @@ export function Updates({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-[13px] text-muted">
           {on ? (
-            'Nocheh reads each message in your projects’ groups and keeps their tasks current. A change it made is undone from the task’s history.'
+            'Nocheh reads each message in your projects’ groups and keeps their tasks current by itself. A change it made is undone from the task’s history; a guess is left out.'
           ) : (
             <>
               Updates from group messages are off, so nothing new comes here. Turn them on in{' '}
@@ -304,7 +304,7 @@ export function Updates({
           value={show}
           onChange={onShow}
           options={[
-            {value: 'needs', label: 'Needs a look'},
+            {value: 'needs', label: 'Left out'},
             {value: 'all', label: 'All changes'},
           ]}
         />
@@ -362,9 +362,9 @@ export function Updates({
             </tbody>
           </Table>
         ) : (
-          <Empty icon={Sparkles} title={show === 'needs' ? 'Nothing needs a look' : 'Nothing has changed yet'}>
+          <Empty icon={Sparkles} title={show === 'needs' ? 'Nothing left out' : 'Nothing has changed yet'}>
             {show === 'needs'
-              ? 'A change Nocheh is not sure of waits here for you. The ones it made are under All changes.'
+              ? 'Nocheh asks nobody: a change it is not sure of is left out and kept here. Apply one if it was right.'
               : 'When a message in a project’s group changes a task, the change shows here.'}
           </Empty>
         )}

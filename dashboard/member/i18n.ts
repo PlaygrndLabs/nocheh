@@ -131,6 +131,7 @@ export const memberWords = {
   merge_closed: 'Closed',
   undo: 'Undo',
   restore_version: 'Restore this version',
+  history_why: 'Reason: {why}',
   undone: 'Change undone.',
   version_restored: 'Version restored.',
   cannot_put_back: 'That can’t be put back now. Something changed after it.',

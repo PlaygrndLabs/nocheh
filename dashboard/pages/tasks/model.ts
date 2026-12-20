@@ -86,6 +86,10 @@ export type Detail = Omit<Task, 'subtasks' | 'comments'> & {
     actor: Actor;
     origin: string;
     changes: Record<string, any>;
+    /** Auto update's one-line reason for its change (ADR-0433). */
+    why?: string;
+    /** The message auto update read for its change: who wrote it and the group it was sent in (ADR-0433). */
+    message?: {event: string; from: string | null; by: 'owner' | 'person'; place: string | null};
     undo?: boolean;
     restore?: boolean;
   }[];
@@ -235,7 +239,7 @@ export const emptyTasks: Record<TaskView, string> = {
   backlog: 'Nothing in the backlog',
   board: 'Nothing on the board',
   topics: 'No topic is tracked',
-  updates: 'Nothing needs a look',
+  updates: 'Nothing has changed yet',
   done: 'No done tasks',
   dropped: 'No dropped tasks',
   archive: 'Nothing archived',

@@ -19,7 +19,7 @@ import {MEMBER_TASK_CREATE_FIELDS,MEMBER_TASK_PATCH_FIELDS,MEMBER_TASK_REFUSED_F
 import type {MemberTasks} from '../member-wire.js';
 import {cardName} from '../action-text.js';
 import {fillLine,labelName,placeLabel,quotedName} from '../chat-labels.js';
-import {memberReminderText,mergedReminder,nameKeys,reminderText,setByLine,unitCut,wellFormed,whoKeySql,type MemberWords,type Names,type ReminderRow,type Words,
+import {memberReminderText,mergedReminder,nameKeys,personName,reminderText,setByLine,unitCut,wellFormed,whoKeySql,type MemberWords,type Names,type ReminderRow,type Words,
   type Writer} from '../task-reminder-text.js';
 import {MEMBER_RECHECK_HOURS,recheckMemberAppGroups} from './member-reads.js';
 import {reloadMembers} from './members.js';
@@ -218,6 +218,8 @@ CREATE TABLE IF NOT EXISTS owner_task_activity (
 CREATE INDEX IF NOT EXISTS owner_task_activity_task ON owner_task_activity(task_id,id DESC);
 -- What a change replaced, as the request that puts it back (ADR-0390); null for a change that cannot be put back.
 ALTER TABLE owner_task_activity ADD COLUMN IF NOT EXISTS before jsonb CHECK(before IS NULL OR jsonb_typeof(before)='object');
+-- The message an auto update change comes from, who wrote it and where, and its reason (ADR-0433); null for any other change.
+ALTER TABLE owner_task_activity ADD COLUMN IF NOT EXISTS source jsonb CHECK(source IS NULL OR jsonb_typeof(source)='object');
 -- Step 5 (ADR-0265 D7): the members' app writes with origin 'app'. A store made before it has the three origin checks
 -- without it, under the names Postgres gave them: each check on origin that lacks 'app' is dropped and made again.
 DO $$DECLARE item record;BEGIN
@@ -374,7 +376,12 @@ export type ReminderRecord={kind:'notice';chat:string|null;state:'failed'|'uncer
 type Approved={project:string;group:string|null;chats:string[];family:string|null;revision:number|null};
 /** `within`: in a project's chat, the members' app or a member's private chat, the project whose whole list it reads
  * and changes (ADR-0276). */
-type Context={origin:Origin;actor:TaskActor;source:string|null;within:string|null;chat:boolean;card?:boolean;approved?:Approved;setter:Setter};
+/** `why`: auto update's one-line reason for its change (ADR-0433), kept with the history entry beside the message it read. */
+type Context={origin:Origin;actor:TaskActor;source:string|null;within:string|null;chat:boolean;card?:boolean;approved?:Approved;setter:Setter;why?:string};
+/** The message a change of auto update comes from, and its reason, as its history entry keeps them (ADR-0433): the
+ *  message's event and who wrote it; where it was sent is its read's (task_reads.group_id). Null for any other change. */
+const readSource=(context:Context)=>context.actor.kind==='nocheh'&&context.origin==='chat'&&context.source?{event:context.source,
+  by:context.setter.by,account:context.setter.account,name:context.setter.name,...(context.why?{why:context.why}:{})}:null;
 /** Who reads a task: the owner (null), or a project's chat, which sees that project's whole list with the columns the
  * owner shares, and a task's group only when it is one of `groups`, the groups assigned to the project now (ADR-0276). */
 type View={project:string;shared:Set<string>;groups:ReadonlySet<string>}|null;
@@ -671,7 +678,7 @@ function memberDetail(found:any,view:NonNullable<View>,accounts:readonly string[
     comment_list:parts.comments.map((item:any):MemberComment=>({id:item.id,body:item.body,author:memberActor(item.author),created_at:iso(item.created_at)!})),
     activity:parts.activity.map((item:any):MemberActivity=>({at:iso(item.at)!,actor:memberActor(item.actor),changes:Object.fromEntries(Object.entries(item.changes??{})
       .filter(([key])=>memberChanges.has(key)).map(([key,change])=>[key,key==='parent_id'||key==='repeated_from'?true:change])),
-      ...(typeof item.undo==='boolean'?{id:String(item.id),undo:item.undo,restore:item.restore===true}:{})}))};
+      ...(typeof item.why==='string'?{why:item.why}:{}),...(typeof item.undo==='boolean'?{id:String(item.id),undo:item.undo,restore:item.restore===true}:{})}))};
 }
 /** A repeat in words, as a card shows it: "every 2 weeks on Mon, Thu, from when it is done". */
 const repeatWords=(repeat:{every:number;unit:string;weekdays?:number[];from:string})=>
@@ -1552,9 +1559,10 @@ export class TaskRepository {
     const since=`($2::boolean OR %s>=coalesce((SELECT project_since FROM owner_tasks WHERE id=$1),'infinity'::timestamptz))`;
     const comments=(await this.control.query(`SELECT id,body,author,origin,created_at FROM owner_task_comments WHERE task_id=$1 AND ${since.replace('%s','created_at')} ORDER BY created_at,id`,[id,!within])).rows;
     // History is ordered by the entry's number, not by the text sent for it: as text, 9 sorts after 10.
-    const entries=(await this.control.query(`SELECT id::text,at,actor,origin,changes,before,at=(SELECT project_since FROM owner_tasks WHERE id=$1) AS joined FROM owner_task_activity a WHERE task_id=$1 AND ${since.replace('%s','at')} ORDER BY a.id DESC LIMIT 100`,[id,!within])).rows;
+    const entries=(await this.control.query(`SELECT id::text,at,actor,origin,changes,before,source,at=(SELECT project_since FROM owner_tasks WHERE id=$1) AS joined FROM owner_task_activity a WHERE task_id=$1 AND ${since.replace('%s','at')} ORDER BY a.id DESC LIMIT 100`,[id,!within])).rows;
     const flags=versions?revertible(entries,member&&view?before=>memberMayRevert(before,view):undefined):null;
-    const activity=entries.map(({joined,before:_before,...item})=>({...(view?{...item,changes:boardChange(item.changes,view,joined===true)}:item),...flags?.get(item.id)}));
+    const read=await this.readSources(entries.map(item=>item.source),!view);
+    const activity=entries.map(({joined,before:_before,source:_source,...item},index)=>({...(view?{...item,changes:boardChange(item.changes,view,joined===true)}:item),...read[index],...flags?.get(item.id)}));
     // The owner learns how many tasks sit under it at every level, archived and in the trash too: a move takes them all.
     // What the project's repository last said about the branches the task names (ADR-0400).
     const code=await codeOf(this.control,found.project_id,found.branches);
@@ -1563,6 +1571,27 @@ export class TaskRepository {
       UNION SELECT t.id FROM owner_tasks t JOIN down ON t.parent_id=down.id) SELECT count(*)::int AS count FROM down`,[id])).rows[0].count)};
     return {...rest,blocking:visible(task.blocking),related:visible([...related_to,...related_from]),duplicate_of:visible(task.duplicate_of),
       duplicates:visible(task.duplicates),parent,subtasks,comments,activity,code,...descendants};
+  }
+
+  /**
+   * What a history entry of auto update shows of the message it read (ADR-0433): its reason to anyone who sees the
+   * entry, and to the owner (`owner`) also the message, who wrote it and the group it was sent in, to open it from.
+   */
+  private async readSources(sources:readonly unknown[],owner:boolean):Promise<({why?:string;message?:{event:string;from:string|null;by:'owner'|'person';place:string|null}})[]> {
+    const read=sources.map(value=>value&&typeof value==='object'?value as Record<string,unknown>:null);
+    const people=read.filter(item=>item?.by==='person').map(item=>whoOf('person',item!.account,item!.name));
+    const names=owner&&people.length?await this.names(this.control,directory(),people):null;
+    const events=owner?[...new Set(read.map(item=>item?.event).filter((event):event is string=>typeof event==='string'))]:[];
+    const chats=new Map(events.length?(await this.control.query('SELECT event_id,group_id FROM task_reads WHERE event_id=ANY($1::text[])',[events])).rows
+      .map(row=>[row.event_id as string,row.group_id as string|null]):[]);
+    return read.map(item=>{
+      if(!item)return {};
+      const why=typeof item.why==='string'&&item.why.trim()?{why:item.why.trim()}:{};
+      if(!owner||typeof item.event!=='string')return why;
+      const chat=chats.get(item.event)??null,by=item.by==='owner'?'owner' as const:'person' as const;
+      const from=by==='person'&&names?personName(whoOf('person',item.account,item.name),names):null;
+      return {...why,message:{event:item.event,from,by,place:chat?directory().get(directory().groupOf(chat)??chat)?.title??null:null}};
+    });
   }
 
   /** The fields a request sets, checked and in stored form; nothing is written yet. */
@@ -1698,7 +1727,7 @@ export class TaskRepository {
       await this.attach(db,id,patch,context,true,settings.time_zone,{});
       if(!ownerHere(context.setter))await this.written(db,id,context.setter,['title',...(patch.notes?['notes']:[]),...(patch.due_on||patch.due_time?['due']:[]),...(finished?['closed']:[])]);
       await db.query('INSERT INTO owner_task_operations(operation_id,task_id,request_hash) VALUES($1,$2,$3)',[operation,id,hash]);
-      await this.record(db,id,context.actor,context.origin,{created:true});
+      await this.record(db,id,context.actor,context.origin,{created:true},null,null,readSource(context));
       // A change held for the owner's card was checked in full here; it is undone and kept with how it would look.
       if(gate){const preview=await this.preview(db,id,gate,false);await db.query('ROLLBACK');return {held:{...gate,joining:true,preview,family:null,revision:null}} satisfies Held;}
       const created=await this.one(db,id,context);
@@ -1875,7 +1904,7 @@ export class TaskRepository {
         AND t.state='open' AND t.archived_at IS NULL AND t.deleted_at IS NULL`,[id]);
       // A move to another list or under another task changes who sees the task, so it is never put back from history.
       if(Object.keys(changes).length)await this.record(db,id,context.actor,context.origin,{...changes,...mark},since,
-        'scope' in back||'parent' in back||!Object.keys(back).length?null:back);
+        'scope' in back||'parent' in back||!Object.keys(back).length?null:back,readSource(context));
       if(status&&next==='done'&&opened&&!current.repeated_to&&('repeat' in set?set.repeat:current.repeat))await this.repeat(db,id,settings);
       await db.query('INSERT INTO owner_task_operations(operation_id,task_id,request_hash) VALUES($1,$2,$3)',[operation,id,hash]);
       if(gate){const preview={...await this.preview(db,id,gate,joining),task_title:current.title};await db.query('ROLLBACK');
@@ -2182,13 +2211,15 @@ export class TaskRepository {
    * `project`, written as an ordinary change in that project's list, so history keeps what it replaced and anyone who
    * may can undo it. `writer` is who wrote the message: the words a new task or a closing rests on are theirs, as a
    * reminder names them (ADR-0255). `key` names the change within its message, so the same change again changes
-   * nothing more. A new task (`task` null) is labelled with `group`.
+   * nothing more. A new task (`task` null) is labelled with `group`. `why`, the reader's one-line reason, is kept with
+   * the history entry beside the message (ADR-0433).
    */
   async autoApply(read:{event:string;project:string;group:string;writer:{owner:true}|{account:string|null;name:string|null}},
-    change:{key:string;task:string|null;revision?:number;body:Record<string,unknown>}):Promise<{id:string;revision:number}> {
+    change:{key:string;task:string|null;revision?:number;body:Record<string,unknown>;why?:string}):Promise<{id:string;revision:number}> {
     const chat=read.group,group=directory().groupOf(chat)??chat;
     const setter:Setter='owner' in read.writer?{by:'owner',account:null,name:null,chat,group}:{by:'person',account:read.writer.account,name:read.writer.name,chat,group};
-    const context:Context={origin:'chat',actor:{kind:'nocheh'},source:read.event,within:read.project,chat:true,setter};
+    const why=change.why?.trim().slice(0,200);
+    const context:Context={origin:'chat',actor:{kind:'nocheh'},source:read.event,within:read.project,chat:true,setter,...(why?{why}:{})};
     const operation='auto:'+digest(canonical(['task-auto-update-v1',read.event,change.key]));
     const result=change.task===null?await this.insert(operation,{...change.body,scope:read.project,group:chat},context)
       :await this.change(operation,change.task,{...change.body,expected_revision:change.revision},context);
@@ -2594,9 +2625,10 @@ export class TaskRepository {
   private async joined(db:pg.PoolClient,task:{id:string;project_id:string|null;project_since:unknown}) {
     if(task.project_id&&!task.project_since)await db.query('UPDATE owner_tasks SET project_since=now() WHERE id=$1 AND project_since IS NULL',[task.id]);
   }
-  private async record(db:Pick<pg.Pool,'query'>,id:string,actor:TaskActor,origin:string,changes:Record<string,unknown>,at:string|null=null,before:Record<string,unknown>|null=null) {
-    await db.query('INSERT INTO owner_task_activity(task_id,actor,origin,changes,at,before) VALUES($1,$2,$3,$4,coalesce($5::timestamptz,now()),$6)',
-      [id,JSON.stringify(actor),origin,JSON.stringify(changes),at,before&&JSON.stringify(before)]);
+  private async record(db:Pick<pg.Pool,'query'>,id:string,actor:TaskActor,origin:string,changes:Record<string,unknown>,at:string|null=null,before:Record<string,unknown>|null=null,
+    source:Record<string,unknown>|null=null) {
+    await db.query('INSERT INTO owner_task_activity(task_id,actor,origin,changes,at,before,source) VALUES($1,$2,$3,$4,coalesce($5::timestamptz,now()),$6,$7)',
+      [id,JSON.stringify(actor),origin,JSON.stringify(changes),at,before&&JSON.stringify(before),source&&JSON.stringify(source)]);
   }
   /** One task as the asking reader sees it; a project's chat does not find a task no longer on its list, such as one the
    * owner moved to another list since. */

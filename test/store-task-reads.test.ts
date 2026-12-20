@@ -132,16 +132,20 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     assert.deepEqual([read.state,read.project_id],['done',P1]);
     assert.deepEqual(read.applied,[{task:login.id,title:'Login page',created:false,fields:{stage:'doing',waits_on:[ali]},why:'The message says so.',shown:{stage:'In progress',waits_on:['Ali the reviewer']},was:{stage:'To do',waits_on:[]}}],
       'the row keeps the names the question gave, and what the task said before');
-    assert.deepEqual(read.unsure,[{task:api.id,title:'Payment API',created:false,fields:{priority:4},why:'It may be urgent now.',was:{priority:2}}],'a guess waits for the owner; a repeat and an unknown id or stage are dropped');
+    assert.deepEqual(read.unsure,[{task:api.id,title:'Payment API',created:false,fields:{priority:4},why:'It may be urgent now.',was:{priority:2}}],'a guess is left out; a repeat and an unknown id or stage are dropped');
     let task=await s.tasks.get(owner,login.id);
     assert.deepEqual([task.status,task.assignees.map((person:any)=>person.id)],['doing',[ali]]);
     assert.equal((await s.tasks.get(owner,api.id)).priority,2);
     const entry=task.activity[0];
     assert.deepEqual([entry.actor,entry.origin,entry.undo],[{kind:'nocheh'},'chat',true],'Nocheh\'s change, in history, with what it replaced');
+    // Its history entry names the message it read, who wrote it and where, and the reader's reason (ADR-0433).
+    assert.deepEqual([entry.why,entry.message.event,entry.message.by,entry.message.from],['The message says so.',merged.id,'owner',null]);
+    assert.equal(typeof entry.message.place,'string');
     // The owner undoes it from history, like any change.
     await s.tasks.revert(owner,login.id,{operation_id:key+':undo',expected_revision:task.revision,activity:entry.id,mode:'undo'});
     task=await s.tasks.get(owner,login.id);
     assert.deepEqual([task.status,task.assignees],['todo',[]]);
+    assert.deepEqual([task.activity[0].why,task.activity[0].message],[undefined,undefined],'the owner\'s undo reads no message');
     // The same read again, as after a pass that died before it was marked read: the kept answer, no second call, no second change.
     await db.query("UPDATE task_reads SET state='pending',next_at=now() WHERE event_id=$1",[merged.id]);
     assert.equal(await s.taskReads.run(),1);assert.equal(asked.length,2);
@@ -307,7 +311,7 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     read=await row(rewrite.id);
     assert.deepEqual(read.applied.map((entry:any)=>[entry.created,entry.fields]),[[false,{title:'گزارش ماهانه فروش'}],[true,{title:'Release notes',stage:'doing'}]],
       'a "new" titled with an item\'s words is that item\'s task, under the item\'s own words');
-    assert.deepEqual(read.unsure.map((entry:any)=>[entry.task,entry.fields]),[[filters,{stage:'dropped'}]],'what taking an item off means is the reader\'s guess: it waits for the owner');
+    assert.deepEqual(read.unsure.map((entry:any)=>[entry.task,entry.fields]),[[filters,{stage:'dropped'}]],'what taking an item off means is the reader\'s guess: it is left out');
     assert.equal((await s.tasks.get(owner,report)).title,'گزارش ماهانه فروش');
     state=await kept(posted.message);
     assert.deepEqual([Object.keys(state.items),state.items['3'].task,state.items['8'].task],[['1','2','3','5','6','7','8'],report,read.applied[1].task]);
@@ -409,36 +413,17 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     assert.deepEqual(waitingNow.map(entry=>entry.why),['Waits for review.']);
     await assert.rejects(s.taskReads.resolve(owner,guessed.id,{index:0,action:'apply'}),(error:any)=>error.status===409,'a replaced change is no longer answered');
 
-    // Each change that waits goes to the owner's private chat with Apply and Dismiss (ADR-0416); one replaced before it
-    // went is never sent.
+    // Auto update asks nobody (ADR-0433): a guess is left out and no message is made for it.
     notices.length=0;await s.taskUpdateCards.run();
-    const card=(id:string)=>notices.filter(notice=>notice.id===updateCardId(id,0));
-    assert.equal(card(guessed.id).length,0);
-    assert.equal((await db.query('SELECT state FROM task_update_cards WHERE id=$1',[updateCardId(guessed.id,0)])).rows[0].state,'skipped');
-    const sent=card(newer.id)[0]!;
-    assert.equal(sent.chat_id,OWNER,'only the owner\'s private chat');
-    assert.match(sent.text,/^Should I make this change\? From .+, in “P1”\./);
-    assert.match(sent.text,/Task: “Payment API”\nStage: To do → .+\n\nWhy: Waits for review\./,'from what to what');
-    assert.deepEqual(sent.buttons.flat().map((button:any)=>button.callback),['nua'+updateCardId(newer.id,0).slice(0,40),'nud'+updateCardId(newer.id,0).slice(0,40)]);
-    notices.length=0;await s.taskUpdateCards.run();
-    assert.equal(notices.length,0,'sent once');
-    // A later message replaces it: the newest change takes over the same message, with its own buttons, so the task
-    // has one message (ADR-0426); nothing new is sent.
+    assert.deepEqual([notices.length,Number((await db.query('SELECT count(*) FROM task_update_cards')).rows[0].count)],[0,0]);
     answerFor(()=>[change(named('Payment API'),['stage'],{stage:'doing',sure:false,why:'Back in progress.'})]);
     const newest=await say(OWNER,'Payment API needs one more change',54,{name:'Owner'});
     assert.equal(await s.taskReads.run(),1);
-    await s.taskUpdateCards.run();
-    const replaced=card(newer.id)[0]!;
-    assert.equal(card(newest.id).length,0,'no second message');
-    assert.equal(replaced.edit,true);
-    assert.match(replaced.text,/Stage: To do → .+\n\nWhy: Back in progress\.$/);
-    assert.deepEqual(replaced.buttons.flat().map((button:any)=>button.callback),['nua'+updateCardId(newest.id,0).slice(0,40),'nud'+updateCardId(newest.id,0).slice(0,40)]);
-    assert.deepEqual((await db.query('SELECT id,state,shown_as FROM task_update_cards WHERE id=ANY($1) ORDER BY state',[[updateCardId(newer.id,0),updateCardId(newest.id,0)]])).rows,
-      [{id:updateCardId(newest.id,0),state:'sent',shown_as:updateCardId(newer.id,0)},{id:updateCardId(newer.id,0),state:'settled',shown_as:null}]);
-    notices.length=0;await s.taskUpdateCards.run();
-    assert.equal(notices.length,0,'the replaced change does not write over its successor');
-    // The owner's Dismiss answers it as the Updates tab does, and the message says so; a second press changes nothing.
-    // Only the owner's press in their private chat answers it.
+    assert.equal((await s.tasks.get(owner,api.id)).status,'todo','nothing changed');
+    // A message sent before it still works: the owner's Dismiss answers its change as the Updates tab does, and the message
+    // says so; a second press changes nothing. Only the owner's press in their private chat answers it. One never sent
+    // is dropped.
+    await db.query(`INSERT INTO task_update_cards(id,event_id,n,state) VALUES($1,$2,0,'sent'),($3,$4,0,'waiting')`,[updateCardId(newest.id,0),newest.id,updateCardId(newer.id,0),newer.id]);
     const press=async(from:string,data:string)=>{
       const update=++serial,payload={update_id:update,callback_query:{id:'query-'+update,from:{id:Number(from),is_bot:false,first_name:'Someone'},chat_instance:'1',data,
         message:{message_id:7,date:start,chat:{id:Number(OWNER),type:'private'},reply_markup:{inline_keyboard:[[{text:'Dismiss',callback_data:data}]]}}}};
@@ -451,34 +436,12 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     assert.equal((await row(newest.id)).unsure[0].resolved,undefined);
     assert.equal(await press(OWNER,'nud'+updateCardId(newest.id,0).slice(0,40)),'❌ Dismissed. The task stays as it is.');
     assert.equal((await row(newest.id)).unsure[0].resolved,'dismissed');
-    assert.deepEqual([notices.length,notices[0]!.edit,notices[0]!.id],[1,true,updateCardId(newer.id,0)],'the message that shows it');
-    assert.match(notices[0]!.text,/Dismissed\. The task stays as it is\.$/);
+    assert.deepEqual([notices.length,notices[0]!.edit,notices[0]!.id],[1,true,updateCardId(newest.id,0)]);
+    assert.match(notices[0]!.text,/^Should I make this change\? From .+, in “P1”\.\nTask: “Payment API”\nStage: To do → .+\n\nWhy: Back in progress\.\n\n❌ Dismissed\. The task stays as it is\.$/);
     assert.equal(await s.taskUpdateCards.press('a',updateCardId(newest.id,0).slice(0,40),'press-2'),'This change was already answered.');
-    // A press on the replaced change's old buttons answers nothing and leaves the message as it is.
-    notices.length=0;
-    assert.equal(await s.taskUpdateCards.press('a',updateCardId(newer.id,0).slice(0,40),'press-3'),'This change was already answered.');
+    notices.length=0;await s.taskUpdateCards.run();
     assert.equal(notices.length,0);
-    // After an answer, a newer change for the task is a message of its own; one whose earlier message is gone too.
-    answerFor(()=>[]);while(await s.taskReads.run());
-    answerFor(()=>[change(named('Payment API'),['stage'],{stage:'doing',sure:false,why:'Started.'})]);
-    const later=await say(OWNER,'Payment API is getting urgent',56,{name:'Owner'});
-    assert.equal(await s.taskReads.run(),1);
-    // A message still to be read holds the change back, so a burst of reads ends in one message.
-    answerFor(()=>[]);await say(OWNER,'Lunch at one?',58,{name:'Owner'});
-    notices.length=0;await s.taskUpdateCards.run();
-    assert.equal(notices.length,0,'held while a read waits');
-    while(await s.taskReads.run());
-    notices.length=0;await s.taskUpdateCards.run();
-    assert.deepEqual(notices.map(notice=>[notice.id,notice.edit??false]),[[updateCardId(later.id,0),false]]);
-    assert.match(notices[0]!.text,/Stage: To do → .+\n/);
-    deleted.add(updateCardId(later.id,0));
-    answerFor(()=>[change(named('Payment API'),['stage'],{stage:'waiting',sure:false,why:'Waits again.'})]);
-    const after=await say(OWNER,'Payment API can wait a bit',57,{name:'Owner'});
-    assert.equal(await s.taskReads.run(),1);
-    notices.length=0;await s.taskUpdateCards.run();
-    assert.deepEqual(notices.map(notice=>[notice.id,notice.edit??false]),[[updateCardId(later.id,0),true],[updateCardId(after.id,0),false],[updateCardId(later.id,0),true]],
-      'tries the old message, sends a new one, then marks the old one replaced');
-    assert.equal((await s.tasks.get(owner,api.id)).status,'todo','nothing changed');
+    assert.deepEqual((await db.query('SELECT id,state FROM task_update_cards ORDER BY state')).rows,[{id:updateCardId(newest.id,0),state:'settled'},{id:updateCardId(newer.id,0),state:'skipped'}]);
     while(await s.taskReads.run());
     // Outside a to-do list, a new task the model names like a list item ("n1") is still a new task (ADR-0419).
     answerFor(()=>[change('n1',['title'],{title:'Gift card checkout'})]);

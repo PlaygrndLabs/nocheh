@@ -1482,7 +1482,7 @@ test('a history scan the owner approved shows on the Updates tab with how far it
   await page.close();
 });
 
-test('auto update is a switch in Settings, on until it is turned off; its Updates tab holds what waits for an answer', async () => {
+test('auto update is a switch in Settings, on until it is turned off; its Updates tab keeps what it left out', async () => {
   const {page, problems} = await open('settings?view=tasks');
   const bar = page.getByRole('region', {name: 'Save changes'});
   const auto = page.getByRole('switch', {name: 'Keep tasks current from group messages'});
@@ -1501,9 +1501,11 @@ test('auto update is a switch in Settings, on until it is turned off; its Update
   await bar.getByRole('button', {name: 'Save'}).click();
   await bar.getByText('No unsaved changes').waitFor();
   assert.equal(await auto.isChecked(), true);
-  // On: the tab counts the changes that wait, and lists them with the message they came from.
+  // On: auto update asks nobody (ADR-0433), so the tab counts nothing; Left out lists its guesses with the message they
+  // came from.
   await page.goto(origin + '/#tasks?view=updates');
-  await page.getByRole('tab', {name: 'Updates 2'}).waitFor();
+  await page.getByRole('tab', {name: 'Updates', exact: true}).waitFor();
+  await page.getByRole('radiogroup', {name: 'Show updates'}).getByText('Left out').click();
   const table = page.getByRole('table', {name: 'Updates'});
   const priority = table.getByRole('row', {name: /Draft the launch announcement/});
   // Level 4 keeps whatever name an earlier test gave it in Settings.
@@ -1521,11 +1523,9 @@ test('auto update is a switch in Settings, on until it is turned off; its Update
   await added.getByRole('button', {name: 'Dismiss the change to Order more seed trays'}).click();
   await page.getByText('Dismissed. The task stays as it is.').waitFor();
   await added.waitFor({state: 'detached'});
-  await page.getByRole('tab', {name: 'Updates 1'}).waitFor();
   await priority.getByRole('button', {name: 'Apply the change to Draft the launch announcement'}).click();
   await page.getByText('Draft the launch announcement is updated.').waitFor();
-  await page.getByText('Nothing needs a look').waitFor();
-  await page.getByRole('tab', {name: 'Updates', exact: true}).waitFor();
+  await page.getByText('Nothing left out').waitFor();
   // All changes keeps every one, with who decided it; a task opens from its row with the change in its history.
   await page.getByRole('radiogroup', {name: 'Show updates'}).getByText('All changes').click();
   const made = table.getByRole('row', {name: /Label the seed trays/});
@@ -1533,6 +1533,20 @@ test('auto update is a switch in Settings, on until it is turned off; its Update
   await made.getByText('By Nocheh').waitFor();
   await priority.getByText('Applied by you').waitFor();
   await added.getByText('Dismissed', {exact: true}).waitFor();
+  // A change Nocheh made shows in its task's history with the message it read and its reason.
+  await made.getByRole('button', {name: 'Label the seed trays'}).click();
+  const nochehs = page
+    .getByRole('dialog')
+    .getByRole('list', {name: 'History'})
+    .getByRole('listitem')
+    .filter({hasText: 'Reason: Mira says she started labelling the trays.'});
+  await nochehs.getByText(/^From a message by Mira Chen in .+/).waitFor();
+  assert.match(
+    await nochehs.getByRole('link', {name: 'Open the message'}).getAttribute('href'),
+    /#messages\?source=(e1){32}$/,
+  );
+  await page.getByRole('dialog').getByRole('button', {name: 'Close'}).click();
+  await page.getByRole('dialog').waitFor({state: 'detached'});
   await priority.getByRole('button', {name: 'Draft the launch announcement'}).click();
   const drawer = page.getByRole('dialog');
   const change = drawer

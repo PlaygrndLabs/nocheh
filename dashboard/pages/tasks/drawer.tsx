@@ -20,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import {apiGet} from '../../lib/api';
+import {href} from '../../lib/routes';
 import {Markdown} from '../../lib/markdown';
 import {useResource} from '../../lib/resource';
 import {cn} from '../../lib/utils';
@@ -1364,14 +1365,23 @@ function describe(changes: Record<string, any>, settings: TaskSettings | undefin
  * restored to how it was right after any entry (ADR-0390). Both wait while the form has unsaved edits, so a put-back
  * never mixes with them; the phone's task page saves each edit at once and has none.
  */
+/** Where an auto update change came from (ADR-0433): "From your message in Shop team". */
+function fromMessage(message: NonNullable<Detail['activity'][number]['message']>): string {
+  const who = message.by === 'owner' ? 'your message' : message.from ? `a message by ${message.from}` : 'a message';
+  return `From ${who}${message.place ? ` in ${message.place}` : ''}`;
+}
+
 export function History({
   task,
   settings,
   editing = false,
+  openMessage = true,
 }: {
   task: Detail;
   settings: TaskSettings | undefined;
   editing?: boolean;
+  /** Whether an entry links to the message it came from: the dashboard's Messages page, which the phone app has not. */
+  openMessage?: boolean;
 }) {
   const command = useCommand();
   const feedback = useFeedback();
@@ -1435,6 +1445,23 @@ export function History({
               )}
             </span>
             <span className="block text-fg">{describe(entry.changes, settings, task.project_id).join('; ')}</span>
+            {entry.message && (
+              <span className="block text-muted">
+                {fromMessage(entry.message)}
+                {openMessage && (
+                  <>
+                    {' · '}
+                    <a
+                      className="text-accent-text hover:underline"
+                      href={href('messages', {source: entry.message.event})}
+                    >
+                      Open the message
+                    </a>
+                  </>
+                )}
+              </span>
+            )}
+            {entry.why && <span className="block text-muted">Reason: {entry.why}</span>}
           </li>
         ))}
       </ul>
