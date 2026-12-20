@@ -15,8 +15,8 @@ quality of auto update depends on it. Refines [ADR-0395](0395-tasks-follow-what-
 </context>
 
 <decision>
-- Each read is shown `chat`: the messages people sent in the message's own chat or topic in the `CHAT_HOURS` (24)
-  before it, and at least the last `CHAT_LEAST` (30) from the 30 days before it whatever their age, oldest first. Each
+- Each read is shown `chat`: the messages people sent in the message's own chat or topic in the `CHAT_HOURS` (168,
+  a week) before it, and at least the last `CHAT_LEAST` (30) from the 30 days before it whatever their age, oldest first. Each
   is cut to 500 characters, and the newest that fit in 100,000 characters are kept. `chat` replaces `earlier`.
 - A message in `chat` is shown as a read would be shown it: only what may be read and learned, through the secret
   check, at its newest words from before the message (an edited one marked `edited`), with its voice note's words or
@@ -40,14 +40,16 @@ quality of auto update depends on it. Refines [ADR-0395](0395-tasks-follow-what-
   ask the same cases with several windows, and has cases where what the message is about was said hours or days
   before, in a busy chat or a quiet one, and where a long chat holds changes the list already shows:
   `far_ask_done(_fa)`, `quiet_chat_answer`, `answer_far_back`, `week_back_detail`, `no_reapply_chat(_fa)`.
-- The window is measured before it is chosen for good: the eval with `1:0:6` (the old window), `24:30` and `168:30`,
-  and the replay of real messages for cost, time and how many answers change. `CHAT_HOURS` changes to what wins.
+- The eval chose a week. On the production model, in three rounds of 75 cases: `1:0:6` (close to the old window)
+  was right in 69 to 70 with 2 to 3 wrong changes a round, `24:30` in 73 to 74 with one wrong change a round (a
+  detail given three days before), and `168:30` in 74 with none wrong. A replay of real messages on the company install
+  measures what a week costs in tokens and time and how many answers it changes, and may move `CHAT_HOURS`.
 </decision>
 
 <consequences>
 - A read understands short answers, hand-overs and "done" by what was said before them, also in a quiet chat.
-- A read's question grows from a few thousand characters to, in a busy day, tens of thousands: about $0.002 to $0.005
-  per read on the reader's model, and a little longer to answer. A week's window costs more again.
+- A read's question grows from a few thousand characters to, in a busy week, the 100,000-character room: about
+  $0.005 at most per read on the reader's model, and a little longer to answer.
 - Building the chat looks at each new message once; later reads reuse what it showed.
 - Checks: a store test that the chat holds this chat's messages only, oldest first, through the secret check, each
   edited message once at its newest words, within the window asked, and that a trial read keeps and applies nothing;

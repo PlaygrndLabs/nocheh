@@ -495,14 +495,14 @@ def main():
     parser.add_argument('--timeout', type=int, default=120)
     parser.add_argument('--output', type=Path, default=ROOT / 'data/acceptance/results/task-read-eval')
     # How much chat each read question holds (ADR-0438): HOURS[:LEAST[:MOST]]; repeat to compare several on the same cases.
-    # 1:0:6 is the few messages reads had before; production reads with 24:30.
-    parser.add_argument('--window', action='append', help='Chat window HOURS[:LEAST[:MOST]]; default 24:30.')
+    # 1:0:6 is the few messages reads had before; production reads with 168:30.
+    parser.add_argument('--window', action='append', help='Chat window HOURS[:LEAST[:MOST]]; default 168:30.')
     parser.add_argument('--case', action='append', help='Only this case; repeat for each.')
     args = parser.parse_args()
     if args.repeat < 1:
         parser.error('--repeat must be positive')
     windows = []
-    for text in args.window or ['24:30']:
+    for text in args.window or ['168:30']:
         parts = text.split(':')
         if not 1 <= len(parts) <= 3 or not all(part.isdigit() for part in parts):
             parser.error('--window takes HOURS[:LEAST[:MOST]]')

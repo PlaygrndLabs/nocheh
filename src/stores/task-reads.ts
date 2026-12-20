@@ -100,7 +100,7 @@ export const READ_CHANGES=5,READ_NEW=2;
 /** A read is shown the chat before its message (ADR-0438): what people sent in the message's own chat or topic in the
  *  CHAT_HOURS before it, and at least the last CHAT_LEAST messages of the CHAT_LEAST_DAYS before it whatever their age,
  *  oldest first, each cut to CHAT_TEXT characters; the newest that fit in CHAT_ROOM characters are kept. */
-export const CHAT_HOURS=24,CHAT_LEAST=30,CHAT_LEAST_DAYS=30,CHAT_TEXT=500,CHAT_ROOM=100000;
+export const CHAT_HOURS=168,CHAT_LEAST=30,CHAT_LEAST_DAYS=30,CHAT_TEXT=500,CHAT_ROOM=100000;
 /** How much chat a read is shown: the hours before its message, at least `least` messages, and at most `most`. */
 export type ChatWindow={hours:number;least:number;most?:number};
 /** At most this many of a chat's messages are looked at for one read; what each one shows a read is kept for the next. */
