@@ -1,0 +1,652 @@
+{
+ "project": "Shop launch",
+ "group": "Shop team",
+ "today": "2031-03-11 (Tuesday)",
+ "stages": [
+  {
+   "id": "todo",
+   "name": "To do",
+   "kind": "open"
+  },
+  {
+   "id": "doing",
+   "name": "In progress",
+   "kind": "open"
+  },
+  {
+   "id": "review",
+   "name": "Review",
+   "kind": "open"
+  },
+  {
+   "id": "done",
+   "name": "Done",
+   "kind": "done"
+  },
+  {
+   "id": "dropped",
+   "name": "Dropped",
+   "kind": "dropped"
+  }
+ ],
+ "priorities": [
+  {
+   "level": 0,
+   "name": "None"
+  },
+  {
+   "level": 1,
+   "name": "Low"
+  },
+  {
+   "level": 2,
+   "name": "Medium"
+  },
+  {
+   "level": 3,
+   "name": "High"
+  },
+  {
+   "level": 4,
+   "name": "Urgent"
+  }
+ ],
+ "people": [
+  {
+   "id": "p1",
+   "name": "Mira Chen"
+  },
+  {
+   "id": "p2",
+   "name": "Devon Park"
+  },
+  {
+   "id": "p3",
+   "name": "Ali Rahimi"
+  }
+ ],
+ "workflow": "Mira and Devon build. Ali reviews every pull request and merges it; a task is done once Ali merges it. A posted pull request link means the work waits for Ali's review.",
+ "tasks": [
+  {
+   "id": "t1",
+   "title": "Login page",
+   "stage": "doing",
+   "priority": 0,
+   "waits_on": [
+    "p2"
+   ],
+   "blocked_by": [],
+   "notes": "Login form with email and password, and a forgot-password link.",
+   "here": true
+  },
+  {
+   "id": "t2",
+   "title": "Payment API",
+   "stage": "doing",
+   "priority": 0,
+   "waits_on": [
+    "p2"
+   ],
+   "blocked_by": [],
+   "notes": "Connect checkout to the payment provider's API, sandbox first.",
+   "here": true
+  },
+  {
+   "id": "t3",
+   "title": "Invoice export",
+   "stage": "todo",
+   "priority": 0,
+   "waits_on": [
+    "p2"
+   ],
+   "blocked_by": [],
+   "notes": "Export a month of invoices as CSV for accounting.",
+   "here": true
+  },
+  {
+   "id": "t4",
+   "title": "Coupon rules page",
+   "stage": "todo",
+   "priority": 0,
+   "waits_on": [
+    "p1"
+   ],
+   "blocked_by": [],
+   "notes": "A page that explains how coupons work; needs the final coupon and refund rules.",
+   "here": true
+  },
+  {
+   "id": "t5",
+   "title": "Refund policy text",
+   "stage": "todo",
+   "priority": 0,
+   "waits_on": [
+    "p1"
+   ],
+   "blocked_by": [],
+   "notes": "The refund policy shown at checkout.",
+   "here": true
+  },
+  {
+   "id": "t6",
+   "title": "Order email template",
+   "stage": "done",
+   "priority": 0,
+   "waits_on": [],
+   "blocked_by": [],
+   "notes": "The email a buyer gets after an order.",
+   "here": true
+  }
+ ],
+ "history": [
+  {
+   "id": "h1",
+   "at": "2031-03-10 16:00",
+   "from": "Devon Park",
+   "text": "Login page is almost there, PR tomorrow morning."
+  },
+  {
+   "id": "h2",
+   "at": "2031-03-10 16:05",
+   "from": "Ali Rahimi",
+   "text": "Good. Mira, any news on the refund text?"
+  },
+  {
+   "id": "h3",
+   "at": "2031-03-10 16:07",
+   "from": "Mira Chen",
+   "text": "Stuck on the partial refund question, I will ask tomorrow."
+  },
+  {
+   "id": "h4",
+   "at": "2031-03-10 17:30",
+   "from": "Devon Park",
+   "text": "Ali merged the order email template, so that one is closed."
+  }
+ ],
+ "messages": [
+  {
+   "id": "m1",
+   "at": "2031-03-11 09:02",
+   "from": "Mira Chen",
+   "person": "p1",
+   "text": "Morning all"
+  },
+  {
+   "id": "m2",
+   "at": "2031-03-11 09:05",
+   "from": "Devon Park",
+   "person": "p2",
+   "text": "Login page PR is up: !41, Ali please review",
+   "expect": [
+    {
+     "task": "t1",
+     "fields": {
+      "stage": "review",
+      "waits_on": [
+       "p3"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "m3",
+   "at": "2031-03-11 09:06",
+   "from": "Devon Park",
+   "person": "p2",
+   "text": "Starting on the invoice export now",
+   "expect": [
+    {
+     "task": "t3",
+     "fields": {
+      "stage": "doing"
+     }
+    }
+   ]
+  },
+  {
+   "id": "m4",
+   "at": "2031-03-11 09:10",
+   "from": "Ali Rahimi",
+   "person": "p3",
+   "text": "Devon, please send me the staging server password before the demo tomorrow",
+   "expect": [
+    {
+     "task": "new",
+     "fields": {
+      "waits_on": [
+       "p2"
+      ]
+     },
+     "label": "@staging"
+    }
+   ]
+  },
+  {
+   "id": "m5",
+   "at": "2031-03-11 09:12",
+   "from": "Mira Chen",
+   "person": "p1",
+   "text": "Anyone want coffee? I am going down"
+  },
+  {
+   "id": "m6",
+   "at": "2031-03-11 09:20",
+   "from": "Mira Chen",
+   "person": "p1",
+   "text": "Ali, a question on refunds: do we allow partial refunds, or only full ones?",
+   "expect": [
+    {
+     "task": "t5",
+     "fields": {
+      "waits_on": [
+       "p3"
+      ]
+     },
+     "never": {
+      "stage": [
+       "done",
+       "dropped"
+      ]
+     },
+     "optional": true
+    }
+   ]
+  },
+  {
+   "id": "m7",
+   "at": "2031-03-11 09:25",
+   "from": "Devon Park",
+   "person": "p2",
+   "text": "Coffee yes please, oat milk"
+  },
+  {
+   "id": "m8",
+   "at": "2031-03-11 09:40",
+   "from": "Ali Rahimi",
+   "person": "p3",
+   "text": "Looking at the login PR now",
+   "expect": [
+    {
+     "task": "t1",
+     "never": {
+      "stage": [
+       "done",
+       "dropped",
+       "todo"
+      ]
+     },
+     "optional": true
+    }
+   ]
+  },
+  {
+   "id": "m9",
+   "at": "2031-03-11 10:05",
+   "from": "Devon Park",
+   "person": "p2",
+   "text": "Did anyone try the new dashboard of the payment provider? Looks nice"
+  },
+  {
+   "id": "m10",
+   "at": "2031-03-11 10:07",
+   "from": "Mira Chen",
+   "person": "p1",
+   "text": "Not yet. Maybe next quarter we move our reports there"
+  },
+  {
+   "id": "m11",
+   "at": "2031-03-11 10:30",
+   "from": "Ali Rahimi",
+   "person": "p3",
+   "text": "Devon, two comments on the PR: the error message is too vague, and the button should say Sign in",
+   "expect": [
+    {
+     "task": "t1",
+     "fields": {
+      "waits_on": [
+       "p2"
+      ]
+     },
+     "never": {
+      "stage": [
+       "done",
+       "dropped"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "m12",
+   "at": "2031-03-11 10:45",
+   "from": "Devon Park",
+   "person": "p2",
+   "text": "Fixed both, pushed",
+   "expect": [
+    {
+     "task": "t1",
+     "fields": {
+      "waits_on": [
+       "p3"
+      ]
+     },
+     "never": {
+      "stage": [
+       "done",
+       "dropped"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "m13",
+   "at": "2031-03-11 11:00",
+   "from": "Mira Chen",
+   "person": "p1",
+   "text": "Lunch at 12:30?"
+  },
+  {
+   "id": "m14",
+   "at": "2031-03-11 11:02",
+   "from": "Devon Park",
+   "person": "p2",
+   "text": "sure"
+  },
+  {
+   "id": "m15",
+   "at": "2031-03-11 11:30",
+   "from": "Devon Park",
+   "person": "p2",
+   "text": "Ali, sent you the staging password on the secure chat",
+   "expect": [
+    {
+     "task": "@staging",
+     "fields": {
+      "stage": "done"
+     }
+    }
+   ]
+  },
+  {
+   "id": "m16",
+   "at": "2031-03-11 12:40",
+   "from": "Ali Rahimi",
+   "person": "p3",
+   "text": "Partial is fine, but only within 14 days of the order.",
+   "expect": [
+    {
+     "task": "t5",
+     "never": {
+      "stage": [
+       "done",
+       "dropped"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "m17",
+   "at": "2031-03-11 13:30",
+   "from": "Devon Park",
+   "person": "p2",
+   "text": "Payment API PR is up too: !42",
+   "expect": [
+    {
+     "task": "t2",
+     "fields": {
+      "stage": "review",
+      "waits_on": [
+       "p3"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "m18",
+   "at": "2031-03-11 13:35",
+   "from": "Mira Chen",
+   "person": "p1",
+   "text": "Thanks Ali! Writing the refund text now",
+   "expect": [
+    {
+     "task": "t5",
+     "fields": {
+      "stage": "doing",
+      "waits_on": [
+       "p1"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "m19",
+   "at": "2031-03-11 14:10",
+   "from": "Devon Park",
+   "person": "p2",
+   "text": "Invoice export: the CSV works, PDF maybe later",
+   "expect": [
+    {
+     "task": "t3",
+     "never": {
+      "stage": [
+       "done",
+       "dropped"
+      ]
+     },
+     "optional": true
+    }
+   ]
+  },
+  {
+   "id": "m20",
+   "at": "2031-03-11 14:30",
+   "from": "Ali Rahimi",
+   "person": "p3",
+   "text": "Merged the first one. The second needs a retry on timeouts before I can merge it.",
+   "expect": [
+    {
+     "task": "t1",
+     "fields": {
+      "stage": "done"
+     }
+    },
+    {
+     "task": "t2",
+     "fields": {
+      "waits_on": [
+       "p2"
+      ]
+     },
+     "never": {
+      "stage": [
+       "done",
+       "dropped"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "m21",
+   "at": "2031-03-11 14:32",
+   "from": "Devon Park",
+   "person": "p2",
+   "text": "on it",
+   "expect": [
+    {
+     "task": "t2",
+     "never": {
+      "stage": [
+       "done",
+       "dropped"
+      ]
+     },
+     "optional": true
+    }
+   ]
+  },
+  {
+   "id": "m22",
+   "at": "2031-03-11 15:00",
+   "from": "Mira Chen",
+   "person": "p1",
+   "checklist": {
+    "title": "Friday release",
+    "items": [
+     {
+      "text": "Refund policy text",
+      "done": false
+     },
+     {
+      "text": "Coupon rules page",
+      "done": false
+     },
+     {
+      "text": "Release notes",
+      "done": false
+     }
+    ],
+    "posted": true
+   },
+   "expect": [
+    {
+     "task": "item:Release notes",
+     "label": "@notes"
+    }
+   ]
+  },
+  {
+   "id": "m23",
+   "at": "2031-03-11 15:30",
+   "from": "Ali Rahimi",
+   "person": "p3",
+   "text": "Mira, the coupon page has to wait for the refund text, it needs those rules",
+   "expect": [
+    {
+     "task": "t4",
+     "fields": {
+      "blocked_by": [
+       "t5"
+      ]
+     },
+     "never": {
+      "stage": [
+       "done",
+       "dropped"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "m24",
+   "at": "2031-03-11 16:10",
+   "from": "Mira Chen",
+   "person": "p1",
+   "text": "Refund text is done, Ali can you check it?",
+   "expect": [
+    {
+     "task": "t5",
+     "fields": {
+      "waits_on": [
+       "p3"
+      ]
+     },
+     "never": {
+      "stage": [
+       "done",
+       "dropped"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "m25",
+   "at": "2031-03-11 16:40",
+   "from": "Ali Rahimi",
+   "person": "p3",
+   "text": "Looks good, ship it",
+   "reply_to": "m24",
+   "expect": [
+    {
+     "task": "t5",
+     "fields": {
+      "stage": "done"
+     }
+    }
+   ]
+  },
+  {
+   "id": "m26",
+   "at": "2031-03-11 16:45",
+   "from": "Mira Chen",
+   "person": "p1",
+   "checklist": {
+    "title": "Friday release",
+    "items": [
+     {
+      "text": "Refund policy text",
+      "done": true,
+      "now": "ticked",
+      "done_by": "Mira Chen"
+     },
+     {
+      "text": "Coupon rules page",
+      "done": false
+     },
+     {
+      "text": "Release notes",
+      "done": false
+     }
+    ]
+   },
+   "list_of": "m22",
+   "expect": [
+    {
+     "task": "t5",
+     "fields": {
+      "stage": "done"
+     },
+     "optional": true
+    }
+   ]
+  },
+  {
+   "id": "m27",
+   "at": "2031-03-11 17:20",
+   "from": "Devon Park",
+   "person": "p2",
+   "text": "Retry added, pushed again",
+   "expect": [
+    {
+     "task": "t2",
+     "fields": {
+      "waits_on": [
+       "p3"
+      ]
+     },
+     "never": {
+      "stage": [
+       "done",
+       "dropped"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "m28",
+   "at": "2031-03-11 17:30",
+   "from": "Mira Chen",
+   "person": "p1",
+   "text": "Bye all, see you tomorrow"
+  }
+ ]
+}

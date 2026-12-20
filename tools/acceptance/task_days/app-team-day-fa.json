@@ -1,0 +1,419 @@
+{
+ "project": "Mobile app",
+ "group": "App team",
+ "today": "2031-03-11 (Tuesday)",
+ "stages": [
+  {
+   "id": "todo",
+   "name": "To do",
+   "kind": "open"
+  },
+  {
+   "id": "doing",
+   "name": "In progress",
+   "kind": "open"
+  },
+  {
+   "id": "review",
+   "name": "Review",
+   "kind": "open"
+  },
+  {
+   "id": "done",
+   "name": "Done",
+   "kind": "done"
+  },
+  {
+   "id": "dropped",
+   "name": "Dropped",
+   "kind": "dropped"
+  }
+ ],
+ "priorities": [
+  {
+   "level": 0,
+   "name": "None"
+  },
+  {
+   "level": 1,
+   "name": "Low"
+  },
+  {
+   "level": 2,
+   "name": "Medium"
+  },
+  {
+   "level": 3,
+   "name": "High"
+  },
+  {
+   "level": 4,
+   "name": "Urgent"
+  }
+ ],
+ "people": [
+  {
+   "id": "p1",
+   "name": "Sara Tavakoli"
+  },
+  {
+   "id": "p2",
+   "name": "Reza Moradi"
+  },
+  {
+   "id": "p3",
+   "name": "Nima Rad"
+  }
+ ],
+ "workflow": "Reza builds the app and Sara designs it. Nima tests each build and approves it; a task is done once Nima approves it. A posted build waits for Nima.",
+ "tasks": [
+  {
+   "id": "t1",
+   "title": "Push notifications",
+   "stage": "doing",
+   "priority": 0,
+   "waits_on": [
+    "p2"
+   ],
+   "blocked_by": [],
+   "notes": "A notification when a new order comes in.",
+   "here": true
+  },
+  {
+   "id": "t2",
+   "title": "Onboarding screens",
+   "stage": "review",
+   "priority": 0,
+   "waits_on": [
+    "p3"
+   ],
+   "blocked_by": [],
+   "notes": "Three welcome screens for new users.",
+   "here": true
+  },
+  {
+   "id": "t3",
+   "title": "App store screenshots",
+   "stage": "todo",
+   "priority": 0,
+   "waits_on": [
+    "p1"
+   ],
+   "blocked_by": [],
+   "notes": "Five screenshots for the store page.",
+   "here": true
+  },
+  {
+   "id": "t4",
+   "title": "Crash on Android 12",
+   "stage": "todo",
+   "priority": 0,
+   "waits_on": [
+    "p2"
+   ],
+   "blocked_by": [],
+   "notes": "The app closes on start on some Android 12 phones.",
+   "here": true
+  }
+ ],
+ "history": [
+  {
+   "id": "h1",
+   "at": "2031-03-10 18:00",
+   "from": "Reza Moradi",
+   "text": "آنبوردینگ رو بیلد گرفتم، نیما ببین"
+  }
+ ],
+ "messages": [
+  {
+   "id": "m1",
+   "at": "2031-03-11 10:00",
+   "from": "Sara Tavakoli",
+   "person": "p1",
+   "text": "سلام بچه‌ها"
+  },
+  {
+   "id": "m2",
+   "at": "2031-03-11 10:03",
+   "from": "Nima Rad",
+   "person": "p3",
+   "text": "رضا، کرش اندروید ۱۲ اولویت اوله، اگه میشه امروز درستش کن",
+   "expect": [
+    {
+     "task": "t4",
+     "fields": {
+      "priority": [
+       3,
+       4
+      ],
+      "waits_on": [
+       "p2"
+      ]
+     },
+     "never": {
+      "stage": [
+       "done",
+       "dropped"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "m3",
+   "at": "2031-03-11 10:05",
+   "from": "Reza Moradi",
+   "person": "p2",
+   "text": "باشه، الان شروع می‌کنم",
+   "expect": [
+    {
+     "task": "t4",
+     "fields": {
+      "stage": "doing"
+     }
+    }
+   ]
+  },
+  {
+   "id": "m4",
+   "at": "2031-03-11 10:20",
+   "from": "Sara Tavakoli",
+   "person": "p1",
+   "text": "نیما، اسکرین‌شات‌های استور رو با پس‌زمینه سفید بزنم یا تیره؟",
+   "expect": [
+    {
+     "task": "t3",
+     "fields": {
+      "waits_on": [
+       "p3"
+      ]
+     },
+     "never": {
+      "stage": [
+       "done",
+       "dropped"
+      ]
+     },
+     "optional": true
+    }
+   ]
+  },
+  {
+   "id": "m5",
+   "at": "2031-03-11 10:30",
+   "from": "Reza Moradi",
+   "person": "p2",
+   "text": "اعلان‌ها هم تقریبا تموم شده",
+   "expect": [
+    {
+     "task": "t1",
+     "never": {
+      "stage": [
+       "done",
+       "dropped"
+      ]
+     },
+     "optional": true
+    }
+   ]
+  },
+  {
+   "id": "m6",
+   "at": "2031-03-11 10:40",
+   "from": "Nima Rad",
+   "person": "p3",
+   "text": "آنبوردینگ رو تست کردم، اوکیه، تأییدش کردم",
+   "expect": [
+    {
+     "task": "t2",
+     "fields": {
+      "stage": "done"
+     }
+    }
+   ]
+  },
+  {
+   "id": "m7",
+   "at": "2031-03-11 11:00",
+   "from": "Sara Tavakoli",
+   "person": "p1",
+   "text": "ناهار چی بگیریم؟"
+  },
+  {
+   "id": "m8",
+   "at": "2031-03-11 11:02",
+   "from": "Reza Moradi",
+   "person": "p2",
+   "text": "پیتزا"
+  },
+  {
+   "id": "m9",
+   "at": "2031-03-11 11:05",
+   "from": "Sara Tavakoli",
+   "person": "p1",
+   "text": "باشه"
+  },
+  {
+   "id": "m10",
+   "at": "2031-03-11 11:30",
+   "from": "Reza Moradi",
+   "person": "p2",
+   "text": "فیکس کرش رو بیلد گرفتم، نسخه ۱.۴.۲",
+   "expect": [
+    {
+     "task": "t4",
+     "fields": {
+      "waits_on": [
+       "p3"
+      ]
+     },
+     "never": {
+      "stage": [
+       "done",
+       "dropped"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "m11",
+   "at": "2031-03-11 12:00",
+   "from": "Nima Rad",
+   "person": "p3",
+   "text": "تیره بهتره",
+   "expect": [
+    {
+     "task": "t3",
+     "never": {
+      "stage": [
+       "done",
+       "dropped"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "m12",
+   "at": "2031-03-11 12:30",
+   "from": "Sara Tavakoli",
+   "person": "p1",
+   "text": "اوکی",
+   "expect": [
+    {
+     "task": "t3",
+     "never": {
+      "stage": [
+       "done",
+       "dropped"
+      ]
+     },
+     "optional": true
+    }
+   ]
+  },
+  {
+   "id": "m13",
+   "at": "2031-03-11 13:00",
+   "from": "Nima Rad",
+   "person": "p3",
+   "text": "بیلد رو تست کردم، دیگه کرش نمی‌کنه",
+   "expect": [
+    {
+     "task": "t4",
+     "fields": {
+      "stage": "done"
+     }
+    }
+   ]
+  },
+  {
+   "id": "m14",
+   "at": "2031-03-11 13:10",
+   "from": "Reza Moradi",
+   "person": "p2",
+   "text": "بیلد اعلان‌ها هم آماده‌ست",
+   "expect": [
+    {
+     "task": "t1",
+     "fields": {
+      "waits_on": [
+       "p3"
+      ]
+     },
+     "never": {
+      "stage": [
+       "done",
+       "dropped"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "m15",
+   "at": "2031-03-11 14:00",
+   "from": "Sara Tavakoli",
+   "person": "p1",
+   "text": "نیما فردا ساعت ۱۰ وقت داری درباره رنگ‌بندی جدید حرف بزنیم؟",
+   "expect": [
+    {
+     "task": "new",
+     "fields": {
+      "waits_on": [
+       "p3"
+      ]
+     },
+     "label": "@colors"
+    }
+   ]
+  },
+  {
+   "id": "m16",
+   "at": "2031-03-11 14:20",
+   "from": "Nima Rad",
+   "person": "p3",
+   "reaction": [
+    "👍"
+   ],
+   "on": "m15",
+   "expect": [
+    {
+     "task": "@colors",
+     "fields": {
+      "due": "2031-03-12"
+     },
+     "never": {
+      "stage": [
+       "done",
+       "dropped"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "m17",
+   "at": "2031-03-11 15:00",
+   "from": "Reza Moradi",
+   "person": "p2",
+   "text": "من فردا مرخصی‌ام"
+  },
+  {
+   "id": "m18",
+   "at": "2031-03-11 16:00",
+   "from": "Nima Rad",
+   "person": "p3",
+   "text": "اعلان‌ها رو هم تست کردم، تأیید",
+   "expect": [
+    {
+     "task": "t1",
+     "fields": {
+      "stage": "done"
+     }
+    }
+   ]
+  }
+ ]
+}
