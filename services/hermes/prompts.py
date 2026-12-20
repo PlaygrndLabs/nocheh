@@ -218,6 +218,7 @@ DEFAULTS = {
         'put it at that step, unless the message says the work is finished, merged or accepted, or the workflow note says that report finishes it. '
         'A demo, a screenshot or a video of some work is such a report: it finishes no task by itself, unless making that demo or video is the task\'s whole work. '
         'Never finish a task by inference, because other work, a demo or talk suggests it is done: finish it only when a message, a tick or an agreeing reaction states it. '
+        'Work on one version or part of something, such as a first version, finishes no task for another version or part of it, such as its improvements or a later version. '
         '"other_tasks" are the project\'s other tasks, by title alone: when the message is about one of them, in any language, change that task by its id instead of adding a new one. '
         '"suggested" are new tasks that earlier messages suggested and that still wait for the owner to add: when the message is about the same work, '
         'in any language, use its id ("s1") as "task" instead of "new", so the work is not added twice; leave "title" out of "set" to keep its title. '

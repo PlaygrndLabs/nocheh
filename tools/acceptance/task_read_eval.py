@@ -199,9 +199,9 @@ CASES = [
                                                                    item('Invoice export', task='t3')], 'p3'), workflow=WORKFLOW,
                                        tasks=[task('t1', 'Login page', 'review', waits_on=['p3'], here=True, tracks_this_topic=True), task('t3', 'Invoice export', place='Shop team')]),
      [want('t1', stage='done')]),
-    # A demo of work is a report that it was built, never a reason to finish it by inference (ADR-0433); the task that
-    # asks for the video itself may finish by it, or wait.
-    ('demo_is_not_done', question(said('Devon', 'Here is a short demo video of the new coupon sharing page 🎬', 'p2'),
+    # A demo of work is a report that it was built, never a reason to finish it by inference, and a demo of a first
+    # version finishes no task for its improvements (ADR-0433); the task that asks for the video itself may finish by it.
+    ('demo_is_not_done', question(said('Devon', 'Here is a short demo video of coupon sharing v1 🎬', 'p2'),
                                   tasks=ASKS + [task('t9', 'Coupon sharing improvements', 'doing', waits_on=['p2'], here=True),
                                                 task('t10', 'Video for coupon sharing', waits_on=['p2'], here=True)]),
      [want('t9', optional=True, never={'stage': {'done', 'dropped'}}), want('t10', optional=True, never={'stage': {'dropped'}})]),
