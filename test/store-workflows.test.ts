@@ -52,12 +52,13 @@ test('imported history takes both slots only while no live work ran, and a live 
   await settled();assert.deepEqual(calls,['import-1','import-2'],'with no live work, an import reads two files at once');
   const live=operations.preparation!('live',authority);
   await settled();assert.deepEqual(calls,['import-1','import-2'],'a live message waits for a slot in the process');
-  const later=operations.preparation!('import-3',authority),memory=operations.honcho!('memory',authority);
+  // The import read may be refused at once or after the tick below: its 20-30 s count from when it was asked.
+  const asked=Date.now(),later=operations.preparation!('import-3',authority),memory=operations.honcho!('memory',authority);
   gates.get('import-1')!();await first;await settled();
   assert.deepEqual(calls,['import-1','import-2','live'],'the freed slot goes to the live message first');
   t.mock.timers.tick(1000);
   const refused=await later;assert.equal(refused.state,'waiting','an import starts no read while live work runs');
-  assert.ok(refused.next_attempt>=Date.now()+20000&&refused.next_attempt<=Date.now()+30000,'a refused import read asks again in 20-30 s');
+  assert.ok(refused.next_attempt>=asked+20000&&refused.next_attempt<=Date.now()+30000,'a refused import read asks again in 20-30 s');
   assert.equal((await memory).state,'waiting');assert.equal((await memory).next_attempt,Date.now()+10000,'memory work asks again in 10 s, as before');
   gates.get('import-2')!();gates.get('live')!();await Promise.all([second,live]);
   const alone=operations.preparation!('import-4',authority);
