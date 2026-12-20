@@ -19,6 +19,7 @@ type Fields = Partial<{
   waits_on: string[];
   blocked_by: string[];
   due: string;
+  notes: string;
 }>;
 export type UpdateChange = {
   task: string | null;
@@ -65,6 +66,9 @@ export function changeWords(change: UpdateChange, settings: TaskSettings | undef
   if (fields.blocked_by)
     parts.push(`Blocked by: ${(shown?.blocked_by ?? fields.blocked_by.map(() => 'A task')).join(', ') || 'Nothing'}`);
   if (fields.due !== undefined) parts.push(`Due: ${day(fields.due)}`);
+  // Notes say what the task's work is (ADR-0435): the start is enough here, the task shows them whole.
+  if (fields.notes !== undefined)
+    parts.push(`Notes: ${fields.notes.length > 80 ? fields.notes.slice(0, 79) + '…' : fields.notes}`);
   return parts.join(' · ') || (change.created ? 'Add this task' : '');
 }
 

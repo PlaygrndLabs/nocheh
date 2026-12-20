@@ -94,13 +94,16 @@ export const READ_CHANGES=5,READ_NEW=2;
 const OTHER_TITLES_ROOM=20000;
 /** A to-do list is read up to this many items, and may change one task per item (Telegram lets a list hold 30). */
 export const LIST_ITEMS=30;
-const FIELDS=['title','stage','priority','waits_on','blocked_by','due'] as const;
+const FIELDS=['title','stage','priority','waits_on','blocked_by','due','notes'] as const;
 type Field=typeof FIELDS[number];
 /** One change as the model answered it, read strictly: anything else in an answer refuses the whole answer. `due` is a
- *  day as YYYY-MM-DD, or '' (ADR-0411); an answer kept from before it had the field reads as ''. */
-type Asked={task:string;set:Field[];title:string;stage:string;priority:number;waits_on:string[];blocked_by:string[];due:string;sure:boolean;why:string};
+ *  day as YYYY-MM-DD, or '' (ADR-0411); `notes` what the task's work is (ADR-0435); `item`, in a to-do list read, the
+ *  item ("n1") a listed task stands for. An answer kept from before a field was asked for reads it as ''. */
+type Asked={task:string;set:Field[];title:string;stage:string;priority:number;waits_on:string[];blocked_by:string[];due:string;notes:string;item:string;sure:boolean;why:string};
+/** At most this many characters of a task's notes go to a read, and a read writes notes of at most NOTES_WRITTEN. */
+const NOTES_SHOWN=400,NOTES_WRITTEN=1000;
 /** What a read changed or was unsure of, as its row keeps it for the owner. `fields` holds only what the change sets. */
-export type ReadChange={task:string|null;title:string;created:boolean;fields:Partial<{title:string;stage:string;priority:number;waits_on:string[];blocked_by:string[];due:string}>;why:string;problem?:string;
+export type ReadChange={task:string|null;title:string;created:boolean;fields:Partial<{title:string;stage:string;priority:number;waits_on:string[];blocked_by:string[];due:string;notes:string}>;why:string;problem?:string;
   /** The names of what `fields` holds by id, as the question gave them. */
   shown?:Partial<{stage:string;waits_on:string[];blocked_by:string[]}>;
   /** What the task said before, by name, for each field the change sets, so its card shows from what to what (ADR-0426). */
@@ -164,7 +167,7 @@ function listPart(view:AutoView,space:string,today:string,workflow:string|null) 
     ...(view.title_language?{title_language:view.title_language}:{}),
     tasks:view.tasks.filter(task=>!task.brief).map(task=>({id:taskName.get(task.id),title:task.title,stage:task.status,priority:task.priority,
       waits_on:task.assignees.map(person=>personName.get(person)).filter(Boolean),blocked_by:task.blocked_by.map(other=>taskName.get(other)).filter(Boolean),
-      ...(task.due?{due:task.due}:{}),
+      ...(task.due?{due:task.due}:{}),...(task.notes.trim()?{notes:cut(task.notes,NOTES_SHOWN)}:{}),
       ...(task.group===space?{here:true}:task.group?{place:chats.get(task.group)?.title??null}:{}),...(task.tracks_topic&&task.group===space?{tracks_this_topic:true}:{})})),
     // The project's other tasks, by title alone: enough to find one a message is about before a new one is added.
     ...(titled.length?{other_tasks:titled}:{}),
@@ -204,9 +207,11 @@ export function readAnswer(value:unknown):Asked[] {
     const set=row?strings(row.set,FIELDS.length):null,waits=row?strings(row.waits_on,20):null,blocked=row?strings(row.blocked_by,20):null;
     if(!row||typeof row.task!=='string'||!/^(new|t[1-9]\d{0,3}|[ns][1-9]\d?)$/.test(row.task)||!set||set.some(field=>!(FIELDS as readonly string[]).includes(field))||!waits||!blocked
       ||typeof row.title!=='string'||typeof row.stage!=='string'||!Number.isSafeInteger(row.priority)||typeof row.sure!=='boolean'||typeof row.why!=='string'
-      ||row.due!==undefined&&(typeof row.due!=='string'||row.due.length>40))
+      ||row.due!==undefined&&(typeof row.due!=='string'||row.due.length>40)||row.notes!==undefined&&(typeof row.notes!=='string'||row.notes.length>NOTES_WRITTEN*4)
+      ||row.item!==undefined&&(typeof row.item!=='string'||!/^(n[1-9]\d?)?$/.test(row.item)))
       throw new HttpError(502,'task_read_answer_rejected');
-    return {task:row.task,set:set as Field[],title:row.title,stage:row.stage,priority:Number(row.priority),waits_on:waits,blocked_by:blocked,due:typeof row.due==='string'?row.due:'',sure:row.sure,why:cut(row.why,200)};
+    return {task:row.task,set:set as Field[],title:row.title,stage:row.stage,priority:Number(row.priority),waits_on:waits,blocked_by:blocked,due:typeof row.due==='string'?row.due:'',
+      notes:typeof row.notes==='string'?row.notes:'',item:typeof row.item==='string'?row.item:'',sure:row.sure,why:cut(row.why,200)};
   });
 }
 
@@ -263,7 +268,8 @@ export class TaskReadRepository {
     let task=entry.task;
     if(action==='apply') {
       const fields=entry.fields,change={...(fields.title!==undefined?{title:fields.title}:{}),...(fields.stage!==undefined?{status:fields.stage}:{}),...(fields.priority!==undefined?{priority:fields.priority}:{}),
-        ...(fields.waits_on?{assignees:fields.waits_on}:{}),...(fields.blocked_by?{blocked_by:fields.blocked_by}:{}),...(fields.due!==undefined?{due_on:fields.due}:{})};
+        ...(fields.waits_on?{assignees:fields.waits_on}:{}),...(fields.blocked_by?{blocked_by:fields.blocked_by}:{}),...(fields.due!==undefined?{due_on:fields.due}:{}),
+        ...(fields.notes!==undefined?{notes:fields.notes}:{})};
       // The same press again finds the same operation, so a change is never made twice.
       const operation_id='update:'+digest(canonical(['task-update-answer-v1',event,index]));
       if(entry.task===null)task=((await this.s.tasks.create(principal,{operation_id,...change,scope:found.project_id,group:found.group_id})) as {id:string}).id;
@@ -771,6 +777,9 @@ export class TaskReadRepository {
       // A history scan never changes a task that something happened to after the messages it read (ADR-0414).
       if(scan&&task&&(task.touched??0)>scan.before)continue;
       if(fresh)made.add(fresh.item);
+      // An item with no task yet whose work a listed task covers, in any language, stands for that task from now on (ADR-0435).
+      const covered=list&&task&&change.item&&change.sure&&!sender.readOnly?list.fresh[change.item]:undefined;
+      if(covered&&!made.has(covered.item)){made.add(covered.item);if(list!.items[covered.item])list!.items[covered.item]!.task=task!.id;}
       const fields:ReadChange['fields']={},body:Record<string,unknown>={};
       let wrong=false;
       if(fresh){fields.title=fresh.title;body.title=fresh.title;}
@@ -782,6 +791,8 @@ export class TaskReadRepository {
         else if(field==='priority'){if(change.priority<0||change.priority>4)wrong=true;else{fields.priority=change.priority;body.priority=change.priority;}}
         else if(field==='waits_on'){const people=change.waits_on.map(name=>aliases.people[name]);if(people.some(person=>!person))wrong=true;else{fields.waits_on=people as string[];body.assignees=people;}}
         else if(field==='due'){if(!isDay(change.due))wrong=true;else{fields.due=change.due;body.due_on=change.due;}}
+        // A task's notes say what its work is (ADR-0435): empty notes change nothing, and notes a person wrote stay theirs.
+        else if(field==='notes'){const notes=cut(change.notes,NOTES_WRITTEN);if(notes&&!task?.notes_kept){fields.notes=notes;body.notes=notes;}}
         else {const others=change.blocked_by.map(name=>aliases.tasks[name]);if(others.some(other=>!other||other===target))wrong=true;else{fields.blocked_by=others as string[];body.blocked_by=others;}}
       }
       if(wrong||!task&&!fields.title)continue;
@@ -793,6 +804,7 @@ export class TaskReadRepository {
         if(fields.waits_on&&[...fields.waits_on].sort().join()===[...task.assignees].sort().join()){delete fields.waits_on;delete body.assignees;}
         if(fields.blocked_by&&[...fields.blocked_by].sort().join()===[...task.blocked_by].sort().join()){delete fields.blocked_by;delete body.blocked_by;}
         if(fields.due===task.due){delete fields.due;delete body.due_on;}
+        if(fields.notes!==undefined&&fields.notes===cut(task.notes,NOTES_WRITTEN)){delete fields.notes;delete body.notes;}
         // A message the reader is sure is about a task, with nothing of it to change, still shows the task is alive (ADR-0411).
         if(!Object.keys(body).length){if(change.sure&&!sender.readOnly)touched.add(task.id);continue;}
       }

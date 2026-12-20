@@ -1,4 +1,4 @@
-"""Check auto update's reader (ADR-0395) on synthetic group messages with a real model.
+"""Check auto update's reader (ADR-0395), and a history scan's (ADR-0414), on synthetic group messages with a real model.
 
 Every request uses the production instruction and answer format, sent straight to an owner-authorized provider named
 in a private upstream file. Only synthetic text is sent. A case names the changes a correct read makes; the summary
@@ -21,8 +21,9 @@ from tools.paths import ROOT
 from services.hermes.prompts import DEFAULTS
 from services.hermes.task_reads import answer_format
 
-INSTRUCTIONS = DEFAULTS['tasks.auto_update']
-FIELDS = ('title', 'stage', 'priority', 'waits_on', 'blocked_by', 'due')
+# A read's instruction, and a history scan's for a question marked with '_mode': 'scan' (ADR-0414).
+INSTRUCTIONS = {'read': DEFAULTS['tasks.auto_update'], 'scan': DEFAULTS['tasks.scan']}
+FIELDS = ('title', 'stage', 'priority', 'waits_on', 'blocked_by', 'due', 'notes')
 TODAY = '2031-03-11 (Tuesday)'
 
 STAGES = [{'id': 'todo', 'name': 'To do', 'kind': 'open'}, {'id': 'doing', 'name': 'In progress', 'kind': 'open'},
@@ -32,8 +33,10 @@ PRIORITIES = [{'level': level, 'name': name} for level, name in enumerate(('None
 PEOPLE = [{'id': 'p1', 'name': 'Mira Chen'}, {'id': 'p2', 'name': 'Devon Park'}, {'id': 'p3', 'name': 'Ali Rahimi'}]
 
 
-def task(id, title, stage='todo', priority=0, waits_on=(), blocked_by=(), **place):
-    return {'id': id, 'title': title, 'stage': stage, 'priority': priority, 'waits_on': list(waits_on), 'blocked_by': list(blocked_by), **place}
+def task(id, title, stage='todo', priority=0, waits_on=(), blocked_by=(), notes=None, **place):
+    """A listed task as a read is shown it: its notes, when it has some, say what its work is (ADR-0435)."""
+    return {'id': id, 'title': title, 'stage': stage, 'priority': priority, 'waits_on': list(waits_on), 'blocked_by': list(blocked_by),
+            **({'notes': notes} if notes else {}), **place}
 
 
 def question(message, tasks=None, earlier=(), **more):
@@ -42,6 +45,20 @@ def question(message, tasks=None, earlier=(), **more):
             'tasks': tasks or [task('t1', 'Login page', here=True, tracks_this_topic=True), task('t2', 'Payment API', 'doing', waits_on=['p2'], place='Shop team'),
                                task('t3', 'Invoice export', place='Shop team'), task('t4', 'Signup form', 'done', place='Shop team')],
             'earlier': list(earlier), **more, 'message': message}
+
+
+def scan_question(messages, tasks=None, **more):
+    """A history scan's question (ADR-0414): the project's lists, and a window of past messages, oldest first, whose last
+    message's day is its "today"."""
+    day = messages[-1]['at'][:10]
+    return {'_mode': 'scan', 'project': 'Shop launch', 'group': 'Shop team', 'stages': STAGES, 'priorities': PRIORITIES, 'people': PEOPLE,
+            'today': day + ' (' + time.strftime('%A', time.strptime(day, '%Y-%m-%d')) + ')', 'tasks': tasks or [], **more,
+            'history': {'from': messages[0]['at'], 'to': messages[-1]['at']}, 'messages': messages}
+
+
+def at(when, name, text, person=None):
+    """One past message of a scan's window: when it was sent, who sent it and its words."""
+    return {'at': when, 'from': name, **({'person': person} if person else {}), 'text': text}
 
 
 def said(name, text, person=None, **more):
@@ -80,6 +97,17 @@ WAITS_FOR_ANSWER = task('t8', 'Coupon rules page', 'todo', waits_on=['p1'], here
 REVIEWED = task('t7', 'Coupon codes', 'review', waits_on=['p3'], here=True)
 OTHERS = [{'id': 't61', 'title': 'Dark mode for the dashboard'}, {'id': 't62', 'title': 'Export orders as CSV'},
           {'id': 't63', 'title': 'Old landing page copy', 'closed': True}, {'id': 't64', 'title': 'حالت تاریک اپ موبایل'}]
+
+
+# Work a teammate reviewed and asked to improve: its notes say what the work is (ADR-0435).
+SHARING = task('t9', 'Coupon sharing improvements', 'doing', waits_on=['p2'], here=True,
+               notes='What Ali asked for after reviewing the first version of coupon sharing: share by link, revoke a share, and a list of who has access.')
+
+
+def has_notes(change):
+    """Whether a change gives notes that say something: notes are free words, so the summary only counts the new tasks
+    that have them, and a case never fails for them."""
+    return 'notes' in change.get('set', ()) and isinstance(change.get('notes'), str) and len(change['notes'].strip()) >= 10
 
 
 RELAY = 'Priorities. No tick: Devon builds it. Devon ticks: Mira opens the pull request. Mira unticks: back to Devon. Mira ticks: Ali reviews and merges.'
@@ -201,12 +229,47 @@ CASES = [
      [want('t1', stage='done')]),
     ('workflow_message_wins', question(said('Mira', 'Ali is away this week, so I merged the login page myself. It is done.', 'p1'), workflow=WORKFLOW),
      [want('t1', stage='done')]),
+    # The builder ticks their own item on the reviewer's list: their part is done, and the note says the reviewer acts next.
+    ('list_tick_on_anothers_list', question(listed('Devon', "Ali's list", [item('Org settings behind a feature flag', True, done_by='Devon Park', done_by_person='p2', task='t11', now='ticked'),
+                                                                         item('Invoice export', task='t3')], 'p2'), workflow=WORKFLOW,
+                                            tasks=[task('t11', 'Org settings behind a feature flag', 'doing', waits_on=['p2'], here=True), task('t3', 'Invoice export', place='Shop team')]),
+     [want('t11', never={'stage': {'done', 'dropped'}}, waits_on=['p3'])]),
+    # Each task's notes say what its work is, so a message is read against them (ADR-0435): a demo of the feature leaves
+    # its improvements open, while a message that names the improvements done finishes them. No rule names demos.
+    ('demo_of_the_feature', question(said('Owner', 'Here is a short demo video of coupon sharing 🎬'), tasks=ASKS + [SHARING]),
+     [want('t9', optional=True, never={'stage': {'done', 'dropped'}})]),
+    ('improvements_done', question(said('Devon', 'Share by link, revoking a share and the access list are all merged now 🎉', 'p2'), tasks=ASKS + [SHARING]),
+     [want('t9', stage='done')]),
+    ('ask_with_details', question(said('Mira', 'Devon, please build the gift card page: buyers pick an amount from 10 to 100 and get a code by email.', 'p1'), tasks=ASKS),
+     [want('new', waits_on=['p2'])]),
+    # A list item whose work a listed task already covers, in another language, is that task: no second task (ADR-0435).
+    ('list_item_is_a_listed_task', question(listed('Mira', 'کارهای این هفته', [item('بهبودهای اشتراک‌گذاری کوپن', new='n1'), item('صفحه کارت هدیه', new='n2')], 'p1', posted=True),
+                                            tasks=ASKS + [SHARING]),
+     [want('t9', optional=True), want('n2')]),
+    # History scans (ADR-0414) read a window of past messages with the same judgement: the improvements a review asked
+    # for stay open after the first version is merged and shown; talk alone adds nothing; work a task covers changes it.
+    ('scan_review_then_demo', scan_question([
+        at('2031-02-02 10:00', 'Ali Rahimi', 'Reviewed coupon sharing v1, it works. For the next round: share by link, revoke a share, and a list of who has access.', 'p3'),
+        at('2031-02-02 10:06', 'Devon Park', 'Got it, I will do those after v1 is merged.', 'p2'),
+        at('2031-02-03 09:10', 'Mira Chen', 'Coupon sharing v1 is merged 🎉', 'p1'),
+        at('2031-02-05 16:00', 'Owner', 'Here is a short demo video of coupon sharing 🎬')], tasks=ASKS),
+     [want('new', never={'stage': {'done', 'dropped'}}), want('new', optional=True, stage='done')]),
+    ('scan_talk_only', scan_question([
+        at('2031-02-04 09:00', 'Mira Chen', 'Good morning everyone!', 'p1'),
+        at('2031-02-04 12:30', 'Ali Rahimi', 'Lunch at one?', 'p3'),
+        at('2031-02-04 12:31', 'Devon Park', 'Sure 👍', 'p2')], tasks=ASKS),
+     []),
+    ('scan_covered_work', scan_question([
+        at('2031-02-06 11:00', 'Devon Park', 'Started on share by link today.', 'p2'),
+        at('2031-02-06 11:20', 'Mira Chen', 'Nice, ping me when you want a review.', 'p1')], tasks=ASKS + [SHARING]),
+     [want('t9', never={'stage': {'done', 'dropped'}})]),
 ]
 
 
 def ask(url, key, model, effort, body, timeout):
-    request_body = {'model': model, 'messages': [{'role': 'system', 'content': INSTRUCTIONS},
-                                                 {'role': 'user', 'content': json.dumps(body, ensure_ascii=False)}]}
+    question = {key_: value for key_, value in body.items() if key_ != '_mode'}
+    request_body = {'model': model, 'messages': [{'role': 'system', 'content': INSTRUCTIONS[body.get('_mode', 'read')]},
+                                                 {'role': 'user', 'content': json.dumps(question, ensure_ascii=False)}]}
     if effort != 'omit':
         request_body['reasoning_effort'] = effort
     if schema := answer_format(url):
@@ -290,7 +353,7 @@ def as_stored(body, changes):
 def score(expected, result, body=None):
     """`wrong` counts the changes storage would have made that no correct read makes; `missed` the wanted ones not made."""
     if 'error' in result:
-        return {'pass': False, 'wrong': 0, 'missed': len(expected), 'unsure': 0, 'error': result['error']}
+        return {'pass': False, 'wrong': 0, 'missed': len(expected), 'unsure': 0, 'new_tasks': 0, 'with_notes': 0, 'error': result['error']}
     if body is not None:
         result = {**result, 'changes': as_stored(body, result['changes'])}
     # A list item's new task needs no field: its title is the item's own words.
@@ -302,11 +365,13 @@ def score(expected, result, body=None):
     # A sure change to a wanted task may set more than the case names (a stage beside who it waits on); one to any other task is wrong.
     wrong = [change for change in made if not any(change.get('task') == wanted['task'] for wanted in expected)
              or not any(meets(change, wanted) for wanted in expected)]
-    # One ask is one task: a second new task where the case wants one is wrong.
+    # One ask is one task: a second new task where the case wants one is wrong. A scan's window may hold several pieces of work.
     extra = sum(change['task'] == 'new' for change in made) - sum(wanted['task'] == 'new' for wanted in expected)
-    if body is not None and 'checklist' not in (body.get('message') or {}) and extra > 0 and any(wanted['task'] == 'new' for wanted in expected):
+    if body is not None and body.get('_mode') != 'scan' and 'checklist' not in (body.get('message') or {}) and extra > 0 and any(wanted['task'] == 'new' for wanted in expected):
         wrong += [change for change in made if change['task'] == 'new'][:extra]
-    return {'pass': not missed and not wrong, 'wrong': len(wrong), 'missed': len(missed), 'unsure': sum(not change['sure'] for change in result['changes'])}
+    added = [change for change in made if re.fullmatch(r'new|n[1-9]\d?', change['task'])]
+    return {'pass': not missed and not wrong, 'wrong': len(wrong), 'missed': len(missed), 'unsure': sum(not change['sure'] for change in result['changes']),
+            'new_tasks': len(added), 'with_notes': sum(has_notes(change) for change in added)}
 
 
 def main():
@@ -339,6 +404,7 @@ def main():
         results['models'][model] = {'rows': rows, 'summary': {
             'calls': len(rows), 'passed': sum(row['pass'] for row in rows), 'wrong_changes': sum(row['wrong'] for row in rows),
             'missed_changes': sum(row['missed'] for row in rows), 'left_out': sum(row['unsure'] for row in rows),
+            'new_tasks_with_notes': f"{sum(row['with_notes'] for row in rows)}/{sum(row['new_tasks'] for row in rows)}",
             'errors': sum('error' in row for row in rows), 'median_seconds': statistics.median(times) if times else None,
             'failed_cases': sorted({row['case'] for row in rows if not row['pass']})}}
         print(json.dumps({'model': model, **results['models'][model]['summary']}), flush=True)

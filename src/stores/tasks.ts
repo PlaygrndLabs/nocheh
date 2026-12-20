@@ -733,6 +733,8 @@ type Patch={title?:string;notes?:string;status_id?:string;priority?:number;start
 /** `brief`: one of the project's other tasks, past the AUTO_TASKS a read is shown in full; a read is shown its title only. */
 export type AutoTask={id:string;revision:number;title:string;status:string;state:TaskState;priority:number;group:string|null;tracks_topic:boolean;assignees:string[];blocked_by:string[];
   due:string|null;brief?:true;
+  /** What its work is, as its notes say (ADR-0435); `notes_kept` when a person wrote them, so a read never rewrites them. */
+  notes:string;notes_kept:boolean;
   /** When anything last happened to it, as epoch milliseconds: a history scan (ADR-0414) changes no task touched after the messages it reads. */
   touched?:number};
 /** `today` is the owner's day as YYYY-MM-DD, for a read to work a spoken day out from. */
@@ -2157,7 +2159,10 @@ export class TaskRepository {
   async autoView(project:string,group:string,at?:Date):Promise<AutoView|null> {
     const {settings}=await this.current(this.control);
     if(!settings.auto_update)return null;
-    const tasks=(await this.control.query(`SELECT t.id,t.revision,t.title,t.status_id,t.state,t.priority,t.group_id,t.tracks_topic,to_char(t.due_on,'YYYY-MM-DD') AS due,t.updated_at,
+    // Notes a person wrote, or last rewrote, are theirs: the newest entry that made or rewrote them was not Nocheh's.
+    const tasks=(await this.control.query(`SELECT t.id,t.revision,t.title,t.status_id,t.state,t.priority,t.group_id,t.tracks_topic,to_char(t.due_on,'YYYY-MM-DD') AS due,t.updated_at,t.notes,
+        t.notes<>'' AND coalesce((SELECT a.actor->>'kind' FROM owner_task_activity a WHERE a.task_id=t.id AND (a.changes ? 'notes' OR a.changes ? 'created')
+          ORDER BY a.id DESC LIMIT 1),'')<>'nocheh' AS notes_kept,
         coalesce((SELECT array_agg(p.entity_id ORDER BY p.entity_id) FROM owner_task_people p WHERE p.task_id=t.id AND p.role='assignee'),'{}') AS assignees,
         coalesce((SELECT array_agg(l.other_id ORDER BY l.other_id) FROM owner_task_links l JOIN owner_tasks o ON o.id=l.other_id AND o.project_id=t.project_id AND o.deleted_at IS NULL
           WHERE l.task_id=t.id AND l.kind='blocked_by'),'{}') AS blocked_by
@@ -2165,7 +2170,7 @@ export class TaskRepository {
       ORDER BY t.group_id IS NOT DISTINCT FROM $2 DESC,t.state='open' DESC,t.updated_at DESC,t.id LIMIT $3`,[project,group,AUTO_TASKS+AUTO_TITLES])).rows
       .map((row,index):AutoTask=>({id:row.id as string,revision:Number(row.revision),title:row.title as string,status:row.status_id as string,state:row.state as TaskState,priority:Number(row.priority),
         group:row.group_id as string|null,tracks_topic:row.tracks_topic===true,assignees:row.assignees as string[],blocked_by:row.blocked_by as string[],due:row.due as string|null,
-        ...(index>=AUTO_TASKS?{brief:true as const}:{}),touched:new Date(row.updated_at).getTime()}));
+        notes:row.notes as string,notes_kept:row.notes_kept===true,...(index>=AUTO_TASKS?{brief:true as const}:{}),touched:new Date(row.updated_at).getTime()}));
     const groups=[...await projectGroupSet(this.control,project)];
     // As a project's chat sees who a task waits on (assigneesSeen): someone in one of its groups now, by the name its chats see.
     const bound=groups.length?(await this.control.query(`WITH present AS (SELECT DISTINCT s.account_id FROM chat_memberships s JOIN chat_accounts a ON a.id=s.account_id

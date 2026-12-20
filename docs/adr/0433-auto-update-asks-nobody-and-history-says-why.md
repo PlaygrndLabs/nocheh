@@ -3,7 +3,8 @@
 <status>
 Proposed on 2026-12-20, after the owner asked that the tracker stop asking about changes and decide by itself.
 Replaces the asking of [ADR-0416](0416-unsure-task-changes-come-to-the-owners-private-chat.md) and
-[ADR-0426](0426-one-message-per-task-shows-from-what-to-what.md). Accepted once the owner merges it.
+[ADR-0426](0426-one-message-per-task-shows-from-what-to-what.md). Accepted once the owner merges it. Its tick rule
+is general judgement since [ADR-0435](0435-the-reader-reads-like-a-teammate.md).
 </status>
 
 <context>

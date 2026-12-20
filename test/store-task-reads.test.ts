@@ -29,7 +29,13 @@ test('the answer of a task read is taken only in its exact shape',()=>{
   assert.equal(readAnswer({changes:[change('t1',['due'],{due:'2031-05-06'})]})[0]!.due,'2031-05-06');
   const {due:_due,...older}=change('t1',['stage'],{stage:'done'});assert.equal(readAnswer({changes:[older]})[0]!.due,'');
   assert.throws(()=>readAnswer({changes:[change('t1',['due'],{due:20310506})]}),{code:'task_read_answer_rejected'});
-  for(const bad of [{},{changes:{}},{changes:[{}]},{changes:[change('task-1',['stage'])]},{changes:[change('t1',['notes'])]},{changes:[change('t1',['stage'],{priority:'high'})]},
+  // ADR-0435: a change may set a task's notes, and in a list read name the item a listed task stands for; an answer kept
+  // from before the fields existed reads them as ''.
+  const noted=readAnswer({changes:[change('t1',['notes'],{notes:'What the work is.',item:'n2'})]})[0]!;
+  assert.deepEqual([noted.notes,noted.item],['What the work is.','n2']);
+  assert.deepEqual([readAnswer({changes:[older]})[0]!.notes,readAnswer({changes:[older]})[0]!.item],['','']);
+  for(const bad of [{},{changes:{}},{changes:[{}]},{changes:[change('task-1',['stage'])]},{changes:[change('t1',['color'])]},{changes:[change('t1',['stage'],{priority:'high'})]},
+    {changes:[change('t1',['notes'],{notes:7})]},{changes:[change('t1',[],{item:'t2'})]},{changes:[change('t1',[],{item:'n0'})]},
     {changes:[change('t1',['stage'],{sure:'yes'})]},{changes:[change('t1',['waits_on'],{waits_on:'p1'})]},{changes:Array.from({length:31},()=>change('t1',['stage']))},{changes:[change('n0',[])]},{changes:[change('n100',[])]}])
     assert.throws(()=>readAnswer(bad),{code:'task_read_answer_rejected'},JSON.stringify(bad).slice(0,80));
 });
@@ -175,7 +181,7 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     assert.deepEqual((await s.taskReads.list(owner,{show:'all',scope:'f'.repeat(64)})).updates,[]);
 
     // A member starts new work: the task is added to the topic, by Nocheh, from her message.
-    answer={changes:[change('new',['title','stage'],{title:'Invoice export',stage:'doing'})]};
+    answer={changes:[change('new',['title','stage','notes'],{title:'Invoice export',stage:'doing',notes:'Mira builds the invoice export: PDF and CSV.'})]};
     const started=await say(MEMBER_GP,'I am starting on the invoice export now',5,{name:'Mira'});
     assert.equal(await s.taskReads.run(),1);
     read=await row(started.id);
@@ -184,6 +190,20 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     assert.deepEqual([invoice.title,invoice.status,invoice.project_id,invoice.group_id,invoice.created_by,invoice.source_event],
       ['Invoice export','doing',P1,GP1_TOPIC,{kind:'nocheh'},started.id]);
     assert.equal((await db.query('SELECT created_by_account FROM owner_tasks WHERE id=$1',[invoice.id])).rows[0].created_by_account,MEMBER_GP_ACCOUNT,'her words: the task counts as hers');
+    // ADR-0435: a task's notes say what its work is. The reader writes them for a task it adds and may rewrite its own;
+    // each later read is shown them; notes a person wrote stay theirs.
+    assert.equal(invoice.notes,'Mira builds the invoice export: PDF and CSV.');
+    await s.tasks.update(owner,api.id,{operation_id:key+':api-notes',expected_revision:(await s.tasks.get(owner,api.id)).revision,notes:'Card payments first, wallets later.'});
+    answer={get changes(){const shownTasks=asked.at(-1)!.tasks,id=(title:string)=>shownTasks.find((entry:any)=>entry.title===title).id;
+      return [change(id('Invoice export'),['notes'],{notes:'Mira builds the invoice export: PDF only.'}),change(id('Payment API'),['notes'],{notes:'Wallets first.'})];}};
+    const scoped=await say(MEMBER_GP,'Only the PDF for the invoice export, and wallets go first for payments',5,{name:'Mira'});
+    assert.equal(await s.taskReads.run(),1);
+    const notesShown=Object.fromEntries(asked.at(-1)!.tasks.map((entry:any)=>[entry.title,entry.notes]));
+    assert.deepEqual([notesShown['Invoice export'],notesShown['Payment API'],notesShown['Login page']],
+      ['Mira builds the invoice export: PDF and CSV.','Card payments first, wallets later.',undefined],'each task is shown with its notes, when it has some');
+    assert.deepEqual((await row(scoped.id)).applied.map((entry:any)=>[entry.title,entry.fields]),[['Invoice export',{notes:'Mira builds the invoice export: PDF only.'}]],
+      'Nocheh rewrites its own notes; the owner\'s stay');
+    assert.deepEqual([(await s.tasks.get(owner,invoice.id)).notes,(await s.tasks.get(owner,api.id)).notes],['Mira builds the invoice export: PDF only.','Card payments first, wallets later.']);
 
     // A new task the reader only guessed waits too; dismissed, it adds nothing.
     answer={changes:[change('new',['title'],{title:'Refund flow',sure:false,why:'It may be new work.'})]};
@@ -338,6 +358,12 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     assert.equal(asked.at(-1)!.today,'2027-01-15 (Friday)','the day the message was sent, also when it is read later (ADR-0421)');
     assert.deepEqual((await row(dated.id)).applied.map((entry:any)=>[entry.title,entry.fields]),[['Payment API',{due:'2031-05-06'}]]);
     assert.equal(((await s.tasks.get(owner,api.id)) as any).due_on,'2031-05-06');
+    // ADR-0435: an item whose work a listed task covers, in another language, is that task: the read names the task and
+    // the item, and the item stands for the task from now on, with no second task.
+    answerFor(()=>[change(named('Invoice export'),[],{item:'n1'})]);
+    const tasksNow=await count(),persian=await list(MEMBER_GP,'Mira',19,'فهرست',[{id:1,text:'خروجی فاکتور'}]);
+    assert.equal(await s.taskReads.run(),1);
+    assert.deepEqual([item('خروجی فاکتور').new,(await kept(persian.message)).items['1'].task,await count()],['n1',invoice.id,tasksNow]);
     // A message that is plainly about a task and changes nothing of it marks the task as touched, with no entry in its
     // history, so it stays on the current part of its list (ADR-0410). A guess touches nothing.
     const age=async(id:string)=>Number((await db.query('SELECT extract(epoch FROM now()-updated_at) AS age,revision FROM owner_tasks WHERE id=$1',[id])).rows[0].age);
