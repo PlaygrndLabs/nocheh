@@ -36,6 +36,7 @@ from tools.acceptance.model_rehearsal import read_upstream
 from tools.acceptance import task_read_eval as reader
 from tools.paths import ROOT
 from services.hermes.prompts import DEFAULTS
+from services.hermes.task_reads import ANSWER_FORMAT, answer_format
 
 RULES = DEFAULTS['tasks.auto_update']
 # What a session adds to the reader's rules: how its conversation goes and what it may look up. Nothing here says how
@@ -83,6 +84,12 @@ PRICES = {'claude-haiku-5-5': (0.10, 0.50), 'claude-sonnet-5-5': (2.00, 10.00), 
 LONG_PROMPT = {'claude-haiku-5-5': (100000, 5.0)}
 CACHE_SECONDS = 300
 TOOL_ROUNDS = 4
+# The session's answer under the reader's own strict schema, each change also naming its message; asked for where the
+# reader asks for its own (Anthropic).
+SESSION_FORMAT = copy.deepcopy(ANSWER_FORMAT)
+SESSION_FORMAT['json_schema']['name'] = 'task_session_changes'
+SESSION_FORMAT['json_schema']['schema']['properties']['changes']['items']['properties']['message'] = {'type': 'string'}
+SESSION_FORMAT['json_schema']['schema']['properties']['changes']['items']['required'].append('message')
 BATCH_GAP = 60
 BATCH_MOST = 10
 
@@ -102,11 +109,27 @@ class Provider:
 
     def __init__(self, url, key, effort, timeout):
         self.url, self.key, self.effort, self.timeout = url.rstrip('/'), key, effort, timeout
+        self.fallbacks = 0
 
-    def call(self, model, messages, tools=None):
+    def call(self, model, messages, tools=None, answer_now=False):
+        """With `answer_now`, the tools stay declared (the conversation holds their calls) but none may be called."""
         body = {'model': model, 'messages': messages}
         if tools:
             body['tools'] = tools
+            if answer_now:
+                body['tool_choice'] = 'none'
+        if schema := answer_format(self.url, SESSION_FORMAT if tools else ANSWER_FORMAT):
+            body['response_format'] = schema
+        try:
+            return self.send(body)
+        except CallFailed as error:
+            # A provider that refuses the schema or tool_choice beside tools is asked again without them, and counted.
+            if error.code != 'http_400' or not ({'tool_choice', 'response_format'} & set(body)):
+                raise
+            self.fallbacks += 1
+            return self.send({key: value for key, value in body.items() if key not in ('tool_choice', 'response_format')})
+
+    def send(self, body):
         if self.effort != 'omit':
             body['reasoning_effort'] = self.effort
         request = urllib.request.Request(self.url + '/chat/completions', data=json.dumps(body, ensure_ascii=False).encode(),
@@ -230,11 +253,11 @@ class Session:
         Returns the changes, or raises CallFailed or ValueError (a broken answer)."""
         body = {'new': new, **({'your_last_answer': last_answer} if last_answer else {})}
         self.messages.append({'role': 'user', 'content': json.dumps(body, ensure_ascii=False)})
-        for round_ in range(TOOL_ROUNDS + 1):
-            tools = TOOLS if round_ < TOOL_ROUNDS else None
+        # After TOOL_ROUNDS rounds of lookups the session must answer; a lookup asked for even then is refused once.
+        for round_ in range(TOOL_ROUNDS + 2):
             sizes = prefix_sizes(self.messages)
             try:
-                message, usage, seconds = self.provider.call(self.model, self.messages, tools)
+                message, usage, seconds = self.provider.call(self.model, self.messages, self.tools, answer_now=round_ >= TOOL_ROUNDS)
             except CallFailed as error:
                 self.usage.add(self.model, {}, error.seconds, sizes, clock, True)
                 raise
@@ -252,7 +275,8 @@ class Session:
                 name = call['function']['name']
                 try:
                     args = json.loads(call['function'].get('arguments') or '{}')
-                    result = lookup(name, args) if name in ('task_story', 'chat_history') and isinstance(args, dict) else {'error': 'unknown_tool'}
+                    result = {'error': 'no_more_lookups', 'say': 'Answer now with the JSON, from what you have.'} if round_ >= TOOL_ROUNDS else \
+                        lookup(name, args) if name in ('task_story', 'chat_history') and isinstance(args, dict) else {'error': 'unknown_tool'}
                 except ValueError:
                     result = {'error': 'invalid_arguments'}
                 self.looked_up.append(name)
@@ -722,6 +746,7 @@ def main():
                     results['runs'].append(run)
                     print(json.dumps({key: value for key, value in run.items() if key not in ('rows', 'board')}
                                      | {'summary': {key: value for key, value in run['summary'].items() if key != 'transcript'}}, ensure_ascii=False), flush=True)
+    results['schema_fallbacks'] = provider.fallbacks
     path = args.output / f'task-session-eval-{time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())}.json'
     path.write_text(json.dumps(results, ensure_ascii=False, indent=2) + '\n')
     print(json.dumps({'saved': str(path.relative_to(ROOT)) if path.is_relative_to(ROOT) else str(path)}))
