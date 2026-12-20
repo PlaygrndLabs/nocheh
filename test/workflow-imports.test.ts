@@ -3,15 +3,16 @@ import assert from 'node:assert/strict';
 import pg from 'pg';
 import {randomUUID} from 'node:crypto';
 import {initialize} from '../src/database.js';
-import {confirmImport,cancelImport,enterImportWrite,importConfiguration,reconcileImportReceipt} from '../src/workflows/imports.js';
+import {confirmImport,cancelImport,enterImportWrite,importBacklogFull,importBacklogLimit,importConfiguration,reconcileImportReceipt} from '../src/workflows/imports.js';
+import {storageImportSchema} from '../src/stores/imports.js';
 import {claimHostWorkflow,finishHostWorkflow,renewHostWorkflow} from '../src/workflows/host-coordinator.js';
-import {pauseFamily,switchFamily} from '../src/workflows/store.js';
+import {hash,pauseFamily,requestWorkflow,switchFamily} from '../src/workflows/store.js';
 
 test('host import authority survives lost receipts, lease expiry, cancellation and explicit resume',async()=>{
   const admin=new pg.Pool(),schema='workflow_imports_'+randomUUID().replaceAll('-','');await admin.query(`CREATE SCHEMA ${schema}`);
   const pool=new pg.Pool({options:`-c search_path=${schema}`,max:8});
   try{
-    await initialize(pool);const id=randomUUID(),input={id,configuration_hash:importConfiguration({sha256:'a'.repeat(64),messages:103},{},true),review_approved:true,total:103};
+    await initialize(pool);await pool.query(storageImportSchema);const id=randomUUID(),input={id,configuration_hash:importConfiguration({sha256:'a'.repeat(64),messages:103},{},true),review_approved:true,total:103};
     assert.equal((await confirmImport(pool,input)).owned,true,'fresh installs immediately use Inngest');
     await assert.rejects(enterImportWrite(pool,id,undefined,'legacy'),{code:'invalid_import_owner'});
     await pauseFamily(pool,'imports',1);await switchFamily(pool,'imports',1,'inngest');
@@ -64,7 +65,7 @@ test('a failed import batch keeps its plain reason until a batch finishes',async
   const admin=new pg.Pool(),schema='workflow_import_failure_'+randomUUID().replaceAll('-','');await admin.query(`CREATE SCHEMA ${schema}`);
   const pool=new pg.Pool({options:`-c search_path=${schema}`,max:8});
   try{
-    await initialize(pool);const id=randomUUID();
+    await initialize(pool);await pool.query(storageImportSchema);const id=randomUUID();
     await confirmImport(pool,{id,configuration_hash:importConfiguration({sha256:'c'.repeat(64),messages:60},{},false),review_approved:false,total:60});
     const workflow=(await pool.query("SELECT id FROM workflow_registry WHERE family='imports' AND job_id=$1",[id])).rows[0].id;
     const event={workflow_id:workflow,dispatch:1,family:'imports',run_id:'fixture-run'};
@@ -83,5 +84,46 @@ test('a failed import batch keeps its plain reason until a batch finishes',async
     const claim=await claimHostWorkflow(pool,event);
     await finishHostWorkflow(pool,{workflow_id:workflow,token:claim.token,import_token:claim.job.lease_token,result:{completed:50,duplicates:0,learning_after:0,complete:false}});
     assert.equal(await reason(),null,'a finished batch clears the reason');
+  }finally{await pool.end();await admin.query(`DROP SCHEMA ${schema} CASCADE`);await admin.end();}
+});
+
+test('an import takes no more messages while too many it took wait to be prepared',async()=>{
+  const admin=new pg.Pool(),schema='workflow_import_backlog_'+randomUUID().replaceAll('-','');await admin.query(`CREATE SCHEMA ${schema}`);
+  const pool=new pg.Pool({options:`-c search_path=${schema}`,max:8});
+  try{
+    await initialize(pool);await pool.query(storageImportSchema);const id=randomUUID();
+    await confirmImport(pool,{id,configuration_hash:importConfiguration({sha256:'d'.repeat(64),messages:300},{},false),review_approved:false,total:300});
+    const workflow=(await pool.query("SELECT id FROM workflow_registry WHERE family='imports' AND job_id=$1",[id])).rows[0].id;
+    const event={workflow_id:workflow,dispatch:1,family:'imports',run_id:'fixture-run'};
+    // Each message the import took gets its own preparation, as the archive asks for one with every new message.
+    const take=async(count:number,from:number)=>{
+      const client=await pool.connect();
+      try{for(let index=from;index<from+count;index++){const message=hash('message:'+index);
+        await pool.query('INSERT INTO import_sources(job_id,event_id,source_reference) VALUES($1,$2,$3)',[id,message,{store:'archive',kind:'event',id:message}]);
+        await requestWorkflow(client,'preparation',message);}}finally{client.release();}
+    };
+    const batch=async(completed:number)=>{
+      const claim=await claimHostWorkflow(pool,event);assert.equal(claim.claimed,true);
+      await finishHostWorkflow(pool,{workflow_id:workflow,token:claim.token,import_token:claim.job.lease_token,result:{completed,duplicates:0,learning_after:0,complete:completed===300}});
+    };
+    await take(50,0);await batch(50);
+    await take(importBacklogLimit-51,50);await batch(importBacklogLimit-1);
+    await take(1,importBacklogLimit-1);
+    const waiting=await claimHostWorkflow(pool,event);
+    assert.equal(waiting.claimed,false,'the import waits while its messages wait');
+    assert.equal(waiting.observation!.state,'waiting');assert.equal(waiting.observation!.stage,'import');
+    assert.equal(waiting.observation!.waiting_reason,'prerequisite');assert.ok(waiting.observation!.next_attempt>Date.now()+20000,'it looks again later, not at once');
+    assert.equal((await pool.query('SELECT lease_token FROM workflow_imports WHERE id=$1',[id])).rows[0].lease_token,null,'a waiting import holds no lease');
+    // A failed preparation is settled as well: it does not hold the import back.
+    await pool.query("UPDATE workflow_registry SET state='failed' WHERE family='preparation' AND job_id=$1",[hash('message:0')]);
+    await batch(importBacklogLimit+50);await take(50,importBacklogLimit);
+    assert.equal((await claimHostWorkflow(pool,event)).claimed,false);
+    assert.equal(await importBacklogFull(pool,id),true);
+    await pool.query("UPDATE workflow_imports SET completed=total WHERE id=$1",[id]);
+    assert.equal(await importBacklogFull(pool,id),false,'an import that took every message, and now only allows learning, never waits');
+    await pool.query("UPDATE workflow_imports SET completed=$2 WHERE id=$1",[id,importBacklogLimit+50]);
+    await pool.query("UPDATE workflow_registry SET state='completed' WHERE family='preparation' AND state<>'failed'");
+    await batch(300);
+    assert.equal((await claimHostWorkflow(pool,event)).observation?.state,'completed');
   }finally{await pool.end();await admin.query(`DROP SCHEMA ${schema} CASCADE`);await admin.end();}
 });

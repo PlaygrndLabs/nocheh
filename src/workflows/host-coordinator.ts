@@ -2,7 +2,7 @@
 import type pg from 'pg';
 import {HttpError,object} from '../http.js';
 import {claimWorkflow,closedStates,enterFamily,leaveFamily,releaseOperation} from './store.js';
-import {claimImportBatch,finishImportBatch} from './imports.js';
+import {claimImportBatch,finishImportBatch,importBacklogFull,importBacklogLook} from './imports.js';
 import {observation,type Observation} from './pipeline.js';
 import {workflowIdentity} from './client.js';
 import {continueWorkflow} from './engine.js';
@@ -20,6 +20,10 @@ export async function claimHostWorkflow(pool:pg.Pool,input:unknown) {
     const row=(await client.query("SELECT w.*,o.epoch FROM workflow_registry w JOIN workflow_owners o USING(family) WHERE w.id=$1 AND w.family=$2 FOR UPDATE OF w",[id,family])).rows[0];
     if(!row||row.dispatch!==dispatch){await client.query('COMMIT');return {claimed:false,observation:observation('skipped','admission')};}
     if(closedStates.includes(row.state)){await client.query('COMMIT');return {claimed:false,observation:observation(row.state,row.stage,row.attempts)};}
+    // The import waits while its messages wait to be prepared (ADR-0444).
+    if(family==='imports'&&await importBacklogFull(client,row.job_id)){
+      await client.query('COMMIT');return {claimed:false,observation:observation('waiting','import',row.attempts,Date.now()+importBacklogLook,'prerequisite')};
+    }
     const claim=await claimWorkflow(client,id,dispatch,String(b.run_id),row.epoch);
     const job=claim?(family==='imports'?await claimImportBatch(client,row.job_id,row.generation):{id:row.job_id}):null;
     if(!job){
