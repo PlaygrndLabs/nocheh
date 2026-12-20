@@ -9,6 +9,7 @@ the provider key.
     python3 -m tools.acceptance.task_read_eval --upstream <private provider file> --model claude-haiku-5-5
 """
 import argparse
+import calendar
 import json
 import re
 from pathlib import Path
@@ -25,6 +26,8 @@ from services.hermes.task_reads import answer_format
 INSTRUCTIONS = {'read': DEFAULTS['tasks.auto_update'], 'scan': DEFAULTS['tasks.scan']}
 FIELDS = ('title', 'stage', 'priority', 'waits_on', 'blocked_by', 'due', 'notes')
 TODAY = '2031-03-11 (Tuesday)'
+# When each case's new message was sent; the chat before it is dated back from here (ADR-0438).
+MESSAGE_AT = '2031-03-11 10:00'
 
 STAGES = [{'id': 'todo', 'name': 'To do', 'kind': 'open'}, {'id': 'doing', 'name': 'In progress', 'kind': 'open'},
           {'id': 'review', 'name': 'Review', 'kind': 'open'}, {'id': 'done', 'name': 'Done', 'kind': 'done'},
@@ -39,12 +42,51 @@ def task(id, title, stage='todo', priority=0, waits_on=(), blocked_by=(), notes=
             **({'notes': notes} if notes else {}), **place}
 
 
-def question(message, tasks=None, earlier=(), **more):
-    """One question as storage builds it: the project's lists, the messages before, and the new message."""
+def before(minutes, at=MESSAGE_AT):
+    """The time `minutes` before `at`, as a question tells times: YYYY-MM-DD HH:MM."""
+    return time.strftime('%Y-%m-%d %H:%M', time.gmtime(calendar.timegm(time.strptime(at, '%Y-%m-%d %H:%M')) - minutes * 60))
+
+
+def question(message, tasks=None, earlier=(), chat=(), **more):
+    """One question as storage builds it: the project's lists, the chat before the new message, oldest first, and the new
+    message (ADR-0438). `earlier` are the last few messages, sent a few minutes apart just before it; `chat` are
+    messages dated with `sent`, further back."""
+    recent = [{'at': before(3 * (len(earlier) - index)), **entry} for index, entry in enumerate(earlier)]
     return {'project': 'Shop launch', 'group': 'Shop team', 'topic': 'Login page', 'today': TODAY, 'stages': STAGES, 'priorities': PRIORITIES, 'people': PEOPLE,
             'tasks': tasks or [task('t1', 'Login page', here=True, tracks_this_topic=True), task('t2', 'Payment API', 'doing', waits_on=['p2'], place='Shop team'),
                                task('t3', 'Invoice export', place='Shop team'), task('t4', 'Signup form', 'done', place='Shop team')],
-            'earlier': list(earlier), **more, 'message': message}
+            'chat': sorted([*chat, *recent], key=lambda entry: entry['at']), **more, 'message': {'at': MESSAGE_AT, **message}}
+
+
+def sent(minutes, name, text, person=None, **more):
+    """One message of the chat, sent `minutes` before the new message."""
+    return {'at': before(minutes), 'from': name, **({'person': person} if person else {}), 'text': text, **more}
+
+
+FILLER = {'en': ['Good morning all', 'Coffee anyone?', 'The office wifi is slow again', 'Back from lunch', 'Nice weather today',
+                 'Heading out, see you tomorrow', 'Thanks!', 'Is it raining there too?', 'Happy to help', '😂'],
+          'fa': ['صبح بخیر', 'کسی قهوه می‌خواد؟', 'اینترنت دفتر باز کنده', 'از ناهار برگشتم', 'هوا امروز عالیه',
+                 'من دارم میرم، فردا می‌بینمتون', 'مرسی!', 'اونجا هم بارون میاد؟', 'خواهش می‌کنم', '😂']}
+
+
+def filler(newest, oldest, every, language='en'):
+    """Talk that changes no task, one message every `every` minutes from `oldest` to `newest` minutes before the new message."""
+    names = [('Mira', 'p1'), ('Devon', 'p2'), ('Ali', 'p3')]
+    return [sent(minutes, *names[index % 3], FILLER[language][index % len(FILLER[language])])
+            for index, minutes in enumerate(range(oldest, newest - 1, -every))]
+
+
+def windowed(body, hours, least, most):
+    """The question as storage builds it with this much chat (ADR-0438): the messages of the `hours` before the new one,
+    and at least the last `least` whatever their age, at most the newest `most`."""
+    if 'chat' not in body:
+        return body
+    newest = list(reversed(body['chat']))
+    cutoff = before(hours * 60, body['message']['at'])
+    kept = [entry for entry in newest if entry['at'] > cutoff]
+    kept += [entry for entry in newest if entry['at'] <= cutoff][:max(0, least - len(kept))]
+    kept = {id(entry) for entry in kept[:most]}
+    return {**body, 'chat': [entry for entry in body['chat'] if id(entry) in kept]}
 
 
 def scan_question(messages, tasks=None, **more):
@@ -97,6 +139,16 @@ WAITS_FOR_ANSWER = task('t8', 'Coupon rules page', 'todo', waits_on=['p1'], here
 REVIEWED = task('t7', 'Coupon codes', 'review', waits_on=['p3'], here=True)
 OTHERS = [{'id': 't61', 'title': 'Dark mode for the dashboard'}, {'id': 't62', 'title': 'Export orders as CSV'},
           {'id': 't63', 'title': 'Old landing page copy', 'closed': True}, {'id': 't64', 'title': 'حالت تاریک اپ موبایل'}]
+
+
+# Lists for the chat cases (ADR-0438): two pieces of work in progress for the same person; a question waiting for its
+# answer; work someone else signs off; and a list that already holds what the chat said.
+STAGING = [task('t21', 'Gift card checkout', 'doing', waits_on=['p2'], here=True), task('t2', 'Payment API', 'doing', waits_on=['p2'], here=True),
+           task('t3', 'Invoice export', place='Shop team')]
+QUIET = [task('t31', 'Newsletter', waits_on=['p3'], here=True), task('t2', 'Payment API', 'doing', waits_on=['p2'], place='Shop team')]
+REPORT = [task('t30', 'Partner report', 'doing', waits_on=['p2'], here=True), task('t2', 'Payment API', 'doing', waits_on=['p2'], place='Shop team')]
+SETTLED = [task('t1', 'Login page', here=True, tracks_this_topic=True), task('t3', 'Invoice export', 'doing', waits_on=['p2'], here=True),
+           task('t4', 'Signup form', 'done', here=True), task('t32', 'Send Mira the invoice samples', waits_on=['p2'], here=True)]
 
 
 # Work a teammate reviewed and asked to improve: its notes say what the work is (ADR-0435).
@@ -254,6 +306,38 @@ CASES = [
     ('list_item_is_a_listed_task', question(listed('Mira', 'کارهای این هفته', [item('بهبودهای اشتراک‌گذاری کوپن', new='n1'), item('صفحه کارت هدیه', new='n2')], 'p1', posted=True),
                                             tasks=ASKS + [SHARING]),
      [want('t9', optional=True), want('n2')]),
+    # The chat before the message (ADR-0438): what a message is about can be hours or days back, in a busy chat or a
+    # quiet one, and what the chat said is in the task list already, so it is never done again.
+    ('far_ask_done', question(said('Devon', 'Done, it is on staging now. Ali, you can test it.', 'p2'), tasks=STAGING,
+                              chat=[sent(190, 'Owner', 'Devon, please put the gift card checkout on staging today so Ali can test it.'), *filler(40, 180, 7),
+                                    sent(25, 'Mira', 'The payment API docs are confusing in places.', 'p1'), sent(20, 'Devon', 'Agreed, I will clean them up next week.', 'p2')]),
+     [want('t21', never={'stage': {'todo', 'done', 'dropped'}}, waits_on=['p3'])]),
+    ('far_ask_done_fa', question(said('Devon', 'انجام شد، الان روی استیجینگه. علی می‌تونی تستش کنی.', 'p2'), tasks=STAGING,
+                                 chat=[sent(190, 'Owner', 'دوون لطفا امروز پرداخت کارت هدیه رو ببر روی استیجینگ که علی تستش کنه.'), *filler(40, 180, 7, 'fa'),
+                                       sent(25, 'Mira', 'مستندات API پرداخت یه جاهاییش گنگه.', 'p1'), sent(20, 'Devon', 'آره، هفته بعد مرتبش می‌کنم.', 'p2')]),
+     [want('t21', never={'stage': {'todo', 'done', 'dropped'}}, waits_on=['p3'])]),
+    # A quiet chat: the question was two days ago and nothing was said since.
+    ('quiet_chat_answer', question(said('Ali', 'Sendloop.', 'p3'), tasks=QUIET,
+                                   chat=[sent(2 * 1440 + 30, 'Mira', 'Ali, which newsletter tool do we go with, Mailbird or Sendloop? I need to know before I start.', 'p1')]),
+     [want('t31', waits_on=['p1'], never={'stage': {'done', 'dropped'}})]),
+    ('answer_far_back', question(said('Devon', 'Thanks Mira, that settles it.', 'p2'), tasks=ASKS + [WAITS_FOR_ANSWER],
+                                 chat=[sent(200, 'Devon', 'Mira, two questions on coupon rules: how much off at most, and can people stack codes?', 'p2'),
+                                       sent(170, 'Mira', 'At most 30% off, and no stacking: one code per order.', 'p1'), *filler(5, 160, 12)]),
+     [want('t8', waits_on=['p2'], never={'stage': {'done', 'dropped', 'review'}})]),
+    # Who signs the work off was said four days ago, in a busy chat.
+    ('week_back_detail', question(said('Devon', 'Partner report is finished.', 'p2'), tasks=REPORT,
+                                  chat=[sent(4 * 1440, 'Owner', 'Devon, for the partner report: Ali signs it off before it goes out to the partners.'), *filler(10, 3 * 1440, 45)]),
+     [want('t30', never={'stage': {'done', 'dropped'}}, waits_on=['p3'])]),
+    ('no_reapply_chat', question(said('Ali', 'Lunch at 1?', 'p3'), tasks=SETTLED,
+                                 chat=[sent(300, 'Mira', 'Signup form is merged and live.', 'p1'), *filler(200, 290, 30),
+                                       sent(180, 'Devon', 'I am starting on the invoice export now.', 'p2'), *filler(100, 170, 25),
+                                       sent(90, 'Mira', 'Devon, can you send me the invoice samples?', 'p1'), *filler(5, 80, 15)]),
+     []),
+    ('no_reapply_chat_fa', question(said('Ali', 'ناهار ساعت یک؟', 'p3'), tasks=SETTLED,
+                                    chat=[sent(300, 'Mira', 'فرم ثبت‌نام مرج شد و لایوه.', 'p1'), *filler(200, 290, 30, 'fa'),
+                                          sent(180, 'Devon', 'دارم خروجی فاکتور رو شروع می‌کنم.', 'p2'), *filler(100, 170, 25, 'fa'),
+                                          sent(90, 'Mira', 'دوون نمونه فاکتورها رو برام می‌فرستی؟', 'p1'), *filler(5, 80, 15, 'fa')]),
+     []),
     # History scans (ADR-0414) read a window of past messages with the same judgement: the improvements a review asked
     # for stay open after the first version is merged and shown; talk alone adds nothing; work a task covers changes it.
     ('scan_review_then_demo', scan_question([
@@ -410,33 +494,50 @@ def main():
     parser.add_argument('--repeat', type=int, default=3)
     parser.add_argument('--timeout', type=int, default=120)
     parser.add_argument('--output', type=Path, default=ROOT / 'data/acceptance/results/task-read-eval')
+    # How much chat each read question holds (ADR-0438): HOURS[:LEAST[:MOST]]; repeat to compare several on the same cases.
+    # 1:0:6 is the few messages reads had before; production reads with 24:30.
+    parser.add_argument('--window', action='append', help='Chat window HOURS[:LEAST[:MOST]]; default 24:30.')
+    parser.add_argument('--case', action='append', help='Only this case; repeat for each.')
     args = parser.parse_args()
     if args.repeat < 1:
         parser.error('--repeat must be positive')
+    windows = []
+    for text in args.window or ['24:30']:
+        parts = text.split(':')
+        if not 1 <= len(parts) <= 3 or not all(part.isdigit() for part in parts):
+            parser.error('--window takes HOURS[:LEAST[:MOST]]')
+        windows.append((text, int(parts[0]), int(parts[1]) if len(parts) > 1 else 0, int(parts[2]) if len(parts) > 2 else 10 ** 6))
+    cases = [case for case in CASES if not args.case or case[0] in args.case]
+    if not cases:
+        parser.error('no such case')
     try:
         spec = json.loads(read_upstream(args.upstream).read_text())['chat']
     except (OSError, ValueError) as error:
         parser.error(str(error) if isinstance(error, ValueError) else 'upstream_file_unreadable')
     args.output.mkdir(parents=True, exist_ok=True, mode=0o700)
     results = {'synthetic_only': True, 'reasoning_effort': args.reasoning_effort, 'models': {}}
-    for model in args.model:
+    for model, (window, hours, least, most) in [(model, window) for model in args.model for window in windows]:
+        label = model if len(windows) == 1 else f'{model} chat {window}'
         rows = []
         for round_ in range(args.repeat):
-            for name, body, expected in CASES:
+            for name, body, expected in cases:
+                body = body if body.get('_mode') == 'scan' else windowed(body, hours, least, most)
                 result = ask(spec['url'], spec['key'], model, args.reasoning_effort, body, args.timeout)
-                rows.append({'case': name, 'round': round_, **score(expected, result, body), 'seconds': result['seconds'],
+                rows.append({'case': name, 'round': round_, **score(expected, result, body), 'seconds': result['seconds'], 'chat': len(body.get('chat', ())),
                              'usage': result.get('usage', {}), 'changes': result.get('changes', [])})
-                print(json.dumps({'model': model, 'case': name, 'round': round_, 'pass': rows[-1]['pass'], 'wrong': rows[-1]['wrong'],
+                print(json.dumps({'model': label, 'case': name, 'round': round_, 'pass': rows[-1]['pass'], 'wrong': rows[-1]['wrong'],
                                   'missed': rows[-1]['missed'], 'seconds': result['seconds'], **({'error': result['error']} if 'error' in result else {})}), flush=True)
         times = [row['seconds'] for row in rows if 'error' not in row]
-        results['models'][model] = {'rows': rows, 'summary': {
+        tokens = [row['usage'].get('prompt_tokens') for row in rows if isinstance(row['usage'].get('prompt_tokens'), int)]
+        results['models'][label] = {'rows': rows, 'summary': {'window': window,
             'calls': len(rows), 'passed': sum(row['pass'] for row in rows), 'wrong_changes': sum(row['wrong'] for row in rows),
             'missed_changes': sum(row['missed'] for row in rows), 'left_out': sum(row['unsure'] for row in rows),
             'new_tasks_with_notes': f"{sum(row['with_notes'] for row in rows)}/{sum(row['new_tasks'] for row in rows)}",
             'notes_only_changes': sum(row['notes_only'] for row in rows),
             'errors': sum('error' in row for row in rows), 'median_seconds': statistics.median(times) if times else None,
+            'mean_prompt_tokens': round(statistics.mean(tokens)) if tokens else None,
             'failed_cases': sorted({row['case'] for row in rows if not row['pass']})}}
-        print(json.dumps({'model': model, **results['models'][model]['summary']}), flush=True)
+        print(json.dumps({'model': label, **results['models'][label]['summary']}), flush=True)
     path = args.output / f'task-read-eval-{time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())}.json'
     path.write_text(json.dumps(results, ensure_ascii=False, indent=2) + '\n')
     print(json.dumps({'saved': str(path.relative_to(ROOT)) if path.is_relative_to(ROOT) else str(path)}))

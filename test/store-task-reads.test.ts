@@ -130,9 +130,11 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     assert.deepEqual(question.stages.map((stage:any)=>stage.id),['todo','doing','waiting','done','dropped']);
     // Whoever People knows is named by their short name too, so the model can tell who speaks.
     const {person:speaker,...said}=question.message;
-    assert.deepEqual(said,{from:'Owner',text:'Login page is merged, Ali please review it'});
+    assert.deepEqual(said,{at:'2027-01-15 08:02',from:'Owner',text:'Login page is merged, Ali please review it'},'with when it was sent, in the owner\'s time zone');
     assert.ok(question.people.some((person:any)=>person.id===speaker));
-    assert.equal(question.earlier.length,2);
+    // The chat before the message, oldest first, with who sent each and when, through the secret check (ADR-0438).
+    assert.deepEqual(question.chat.map((entry:any)=>[entry.at,entry.from,entry.text]),[['2027-01-15 08:00','Person','Nothing reads this'],
+      ['2027-01-15 08:01','Mira','I pushed the login fix, *** is the test password']]);
     assert.ok(!JSON.stringify(question).includes('saffronpass'));
     assert.ok(!/[a-f0-9]{64}/.test(JSON.stringify(question)),'tasks and people go under short names, never their ids');
     let read=await row(merged.id);
@@ -566,6 +568,32 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     const shownScans=(await s.taskReads.scans(owner,P1)).scans;
     assert.deepEqual(shownScans.map(scan=>[scan.state,scan.added]),[['stopped',0],['done',1]]);
     await db.query(`UPDATE owner_tasks SET updated_at=now() WHERE id=$1`,[api.id]);
+
+    // ADR-0438: a trial read asks with as much chat as the owner names, and keeps and applies nothing.
+    const apiBefore=(await s.tasks.get(owner,api.id)).status,talkBefore=await row(talk.id),taskCount=await count();
+    answerFor(()=>[change(named('Payment API'),['stage'],{stage:'done'})]);
+    const trial=await s.taskReads.trial(owner,{event:talk.id,hours:1}) as any;
+    assert.equal(trial.state,'trial');
+    assert.deepEqual(trial.changes.map((entry:any)=>entry.stage),['done']);
+    assert.equal(trial.question.message.text,'Any news on the payment API?');
+    const chat=trial.question.chat;
+    assert.ok(chat.length>=8&&trial.chat===chat.length);
+    assert.ok(chat.every((entry:any,index:number)=>index===0||entry.at>=chat[index-1].at),'oldest first');
+    assert.ok(!chat.some((entry:any)=>entry.text==='Login page is done'),'another chat\'s messages are not shown');
+    const reworded2=chat.filter((entry:any)=>/^I am starting on the invoice export/.test(entry.text));
+    assert.deepEqual(reworded2,[{at:'2027-01-15 08:05',from:'Mira',person:reworded2[0]?.person,text:'I am starting on the invoice export on Monday',edited:true}],
+      'an edited message once, at its newest words, when it was sent');
+    assert.ok(!JSON.stringify(trial.question).includes('saffronpass'));
+    // At most `most`, the newest; a quiet hour still shows the last `least`.
+    assert.deepEqual(((await s.taskReads.trial(owner,{event:talk.id,hours:0,least:2})) as any).question.chat,chat.slice(-2));
+    assert.deepEqual(((await s.taskReads.trial(owner,{event:talk.id,hours:1,most:3})) as any).question.chat,chat.slice(-3));
+    assert.deepEqual(((await s.taskReads.trial(owner,{event:talk.id,hours:0,least:0})) as any).question.chat,[]);
+    assert.deepEqual([(await s.tasks.get(owner,api.id)).status,await row(talk.id),await count()],[apiBefore,talkBefore,taskCount],'nothing kept or applied');
+    await assert.rejects(s.taskReads.trial(owner,{event:talk.id,hours:1,apply:true}),(error:any)=>error.status===400);
+    await assert.rejects(s.taskReads.trial(owner,{event:talk.id,hours:24*15}),(error:any)=>error.status===400);
+    // The messages auto update read in a project, to try again.
+    const tried=(await s.taskReads.trialEvents(owner,{scope:P1,since:'2000-01-01T00:00:00Z',until:'2100-01-01T00:00:00Z',limit:500})).events;
+    assert.ok(tried.some(entry=>entry.event===talk.id&&entry.group===GP1_TOPIC));
 
     // ADR-0437: the owner rebuilds the project's list from its groups' messages. A count comes first and changes nothing.
     const liveTasks=async()=>(await db.query(`SELECT id,title FROM owner_tasks WHERE project_id=$1 AND deleted_at IS NULL ORDER BY created_at,id`,[P1])).rows;

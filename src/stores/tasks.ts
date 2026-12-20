@@ -741,6 +741,8 @@ export type AutoTask={id:string;revision:number;title:string;status:string;state
 /** What a history scan would read (ADR-0414): the project's groups, about how many messages, and in how many model calls. */
 export type ScanPlan={groups:string[];messages:number;windows:number};
 export type AutoView={stages:TaskStatus[];priorities:TaskSettings['priorities'];tasks:AutoTask[];people:{id:string;name:string;accounts:string[]}[];today:string;
+  /** The owner's task time zone, that `today` and a read's message times are told in (ADR-0438). */
+  zone:string;
   /** The language the owner wants new and renamed titles in, when set (ADR-0427). */
   title_language?:string};
 /** At most this many tasks and people of a project are shown to one read in full, and this many more tasks by title
@@ -2190,7 +2192,7 @@ export class TaskRepository {
       else if(name!==null&&people.size<AUTO_PEOPLE)people.set(item.entity_id,{id:item.entity_id,name,accounts:[item.account]});
     }
     return {stages:statusesOf(settings,project),priorities:settings.priorities,tasks,people:[...people.values()],today:await this.today(this.control,settings.time_zone,at),
-      ...(settings.title_language?{title_language:settings.title_language}:{})};
+      zone:settings.time_zone,...(settings.title_language?{title_language:settings.title_language}:{})};
   }
   /** A read found these tasks of `project` talked about with nothing to change (ADR-0411): each counts as touched now, so
    *  it stays on, or comes back to, the current part of its list (ADR-0410). Nothing else of a task changes, and its
