@@ -10,7 +10,7 @@ from a release. Refines [ADR-0435](0435-the-reader-reads-like-a-teammate.md). Ac
   part, but a decision on when the work comes, such as holding it back from a release, was read as no change: the
   reader named the tasks with `"set": []`, which only marks them as alive and leaves no history, or wrote the notes
   with `"sure": false`, which is left out.
-- On made-up look-alikes of the real messages, the reader missed such a hold in 19 of 20 reads. A requested detail
+- On made-up look-alikes of the real messages, the reader missed such a hold in 9 of 10 reads. A requested detail
   that no one was named for was read right in 10 of 10, so the other real miss of the replay did not come from the
   wording.
 </context>
