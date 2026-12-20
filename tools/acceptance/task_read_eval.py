@@ -1,10 +1,11 @@
-"""Check auto update's reader (ADR-0395), and a history scan's (ADR-0414), on synthetic group messages with a real model.
+"""Check auto update's reader (ADR-0395), a history scan's (ADR-0414) and a workflow note's (ADR-0413), on synthetic group
+messages with a real model.
 
 Every request uses the production instruction and answer format, sent straight to an owner-authorized provider named
 in a private upstream file. Only synthetic text is sent. A case names the changes a correct read makes; the summary
 counts the reads that were right, the changes a read made that it should not have (the ones that would move a task
 wrongly), and the changes it missed. Results go to an ignored directory; the summary printed here names cases, never
-the provider key.
+the provider key. A workflow note's case names words the note must hold and words it must not.
 
     python3 -m tools.acceptance.task_read_eval --upstream <private provider file> --model claude-haiku-5-5
 """
@@ -20,10 +21,11 @@ import urllib.request
 from tools.acceptance.model_rehearsal import read_upstream
 from tools.paths import ROOT
 from services.hermes.prompts import DEFAULTS
-from services.hermes.task_reads import answer_format
+from services.hermes.task_reads import answer_format, NOTE_FORMAT, NOTE_LIMIT
 
-# A read's instruction, and a history scan's for a question marked with '_mode': 'scan' (ADR-0414).
-INSTRUCTIONS = {'read': DEFAULTS['tasks.auto_update'], 'scan': DEFAULTS['tasks.scan']}
+# A read's instruction, a history scan's for a question marked with '_mode': 'scan' (ADR-0414), and a workflow note's for
+# one marked 'workflow' (ADR-0413).
+INSTRUCTIONS = {'read': DEFAULTS['tasks.auto_update'], 'scan': DEFAULTS['tasks.scan'], 'workflow': DEFAULTS['tasks.workflow']}
 FIELDS = ('title', 'stage', 'priority', 'waits_on', 'blocked_by', 'due', 'notes')
 TODAY = '2031-03-11 (Tuesday)'
 # When each case's new message was sent; the chat before it is dated back from here (ADR-0438).
@@ -183,6 +185,66 @@ RELAY = 'Priorities. No tick: Devon builds it. Devon ticks: Mira opens the pull 
 # A group's note on how it works, as Nocheh learns it from the group's messages (ADR-0413).
 WORKFLOW = ('In this group "shipped" means the builder handed the work on for review: Ali Rahimi reviews it next, and only Ali '
             'saying it is merged finishes it. A task whose title starts with "Hotfix" is urgent.')
+
+
+def note_question(messages, earlier_note=None, topics=('Releases',)):
+    """A workflow note's question (ADR-0413): the project, the group, its topics and stages, the earlier note when there
+    is one, and the group's newest messages, oldest first, each with when it was sent, its topic and who sent it."""
+    return {'_mode': 'workflow', 'project': 'Shop launch', 'group': 'Shop team', 'topics': list(topics), 'stages': [stage['name'] for stage in STAGES],
+            **({'earlier_note': earlier_note} if earlier_note else {}), 'messages': sorted(messages, key=lambda entry: entry['at'])}
+
+
+def posted(days, hour, name, text, topic=None):
+    """One message of a note's question, sent at `hour` o'clock (a fraction is minutes) `days` days before the new message's day."""
+    return {'at': before(days * 1440 + round((10 - hour) * 60)), **({'topic': topic} if topic else {}), 'from': name, 'text': text}
+
+
+def note_says(*patterns, never=()):
+    """What a correct workflow note says: words matching each of `patterns`, and none matching `never`. A note is free
+    words, so a case looks only for words it can hardly leave out."""
+    return {'says': list(patterns), 'never': list(never)}
+
+
+WEEK = {'en': {'standup': 'Stand-up: one line each, please.',
+               'Devon Park': ['Gift card page, starting today.', 'Gift card page, the form is done.', 'Gift card page, wiring the payment step.',
+                              'Coupon fix today.', 'Coupon fix, testing it.', 'Dark mode, starting.'],
+               'Ali Rahimi': ['Payment API retries.', 'Payment API webhooks.', 'Invoice export.', 'Invoice export, the CSV layout.',
+                              'Shipping rates.', 'Shipping rates, the odd cases.'],
+               'order': "This week's order: 1. Gift card page 2. Coupon fix 3. Dark mode",
+               'releases': ['Release 2.3: faster checkout, new address form.', 'Release 2.4: gift cards and the coupon fix.']},
+        'fa': {'standup': 'استندآپ: هر کی یه خط بگه رو چی کار می‌کنه.',
+               'Devon Park': ['صفحه گیفت کارت، امروز شروعش می‌کنم.', 'صفحه گیفت کارت، فرمش تموم شد.', 'صفحه گیفت کارت، دارم مرحله پرداخت رو وصل می‌کنم.',
+                              'امروز باگ کوپن.', 'باگ کوپن، دارم تستش می‌کنم.', 'دارک مود، شروع کردم.'],
+               'Ali Rahimi': ['ری‌ترای‌های API پرداخت.', 'وب‌هوک‌های API پرداخت.', 'خروجی فاکتور.', 'خروجی فاکتور، فرمت CSV.',
+                              'نرخ‌های ارسال.', 'نرخ‌های ارسال، حالت‌های خاص.'],
+               'order': 'ترتیب این هفته: ۱. صفحه گیفت کارت ۲. باگ کوپن ۳. دارک مود',
+               'releases': ['نسخه ۲.۳: پرداخت سریع‌تر، فرم آدرس جدید.', 'نسخه ۲.۴: گیفت کارت و رفع باگ کوپن.']}}
+
+
+def work_week(language='en', weeks=1):
+    """Weeks of a team's group talk that say nothing of reviews or merges: a stand-up each workday morning, the
+    week's order, release notes in their own topic, and small talk."""
+    week, names, messages = WEEK[language], ('Mira Chen', 'Devon Park', 'Ali Rahimi'), []
+    for back in range(0, 7 * weeks, 7):
+        messages += [posted(back + 5, 11, 'Mira Chen', week['order']), posted(back + 5, 16, 'Mira Chen', week['releases'][0], 'Releases'),
+                     posted(back + 1, 16, 'Mira Chen', week['releases'][1], 'Releases')]
+        for index, days in enumerate(range(back + 6, back, -1)):
+            messages += [posted(days, 9, 'Mira Chen', week['standup']), posted(days, 9.1, 'Devon Park', week['Devon Park'][index]),
+                         posted(days, 9.2, 'Ali Rahimi', week['Ali Rahimi'][index]), posted(days, 13, names[index % 3], FILLER[language][index % 10]),
+                         posted(days, 17, names[(index + 1) % 3], FILLER[language][(index + 5) % 10])]
+    return messages
+
+
+# What the team was told outside its group: the earlier note the owner wrote holds the review order (ADR-0445).
+TOLD = ('Each pull request is reviewed by Mira Chen first; once she approves it, Ali Rahimi reviews it and merges it. '
+        "Mira runs a stand-up each workday morning where everyone says in one line what they are on. Mira's numbered list "
+        "sets the week's order. The Releases topic holds the release notes.")
+MERGED_BY_ALI = 'Ali Rahimi reviews and merges every pull request. ' + TOLD.split('. ', 1)[1]
+REVIEWS_FIRST = r'\bMira\b[^.]*\b(review|approv)|\b(review|approv)[^.]*\bMira\b'
+ALI_MERGES = r'\bAli\b[^.]*\bmerg|\bmerg[^.]*\bAli\b'
+DEVON_MERGES = r'\bDevon\b[^.]*\bmerg|\bmerg[^.]*\bDevon\b'
+# Ali still merging, in the clause that says so: not one where Devon merges or Ali no longer does.
+ALI_STILL_MERGES = r"\bAli(?: Rahimi)?\b(?:(?!Devon|no longer|\bnot\b|n't|never)[^.;,])*\bmerges\b"
 
 
 # (name, question, the changes a correct read makes). An empty list means the message changes nothing.
@@ -398,16 +460,47 @@ CASES = [
         at('2031-02-06 11:00', 'Devon Park', 'Started on share by link today.', 'p2'),
         at('2031-02-06 11:20', 'Mira Chen', 'Nice, ping me when you want a review.', 'p1')], tasks=ASKS + [SHARING]),
      [want('t9', never={'stage': {'done', 'dropped'}})]),
+    # A workflow note (ADR-0413) is learned again from the newest messages and the earlier note. What the team was told
+    # elsewhere stays while the messages do not say otherwise; what the messages change wins; nothing is made up.
+    ('note_keeps_told', note_question(work_week(), TOLD), note_says(REVIEWS_FIRST, ALI_MERGES)),
+    ('note_keeps_told_fa', note_question(work_week('fa') + [
+        posted(2, 11, 'Devon Park', 'میرا، PR صفحه گیفت کارت آماده‌ست، یه نگاه بنداز.'),
+        posted(2, 12, 'Mira Chen', 'دیدم، تایید ✅')], TOLD), note_says(REVIEWS_FIRST, ALI_MERGES)),
+    # As in a real group: weeks of talk, in which a few reviews show only the first step of the order.
+    ('note_keeps_told_long_fa', note_question(work_week('fa', weeks=6) + [
+        entry for days in (37, 23, 9, 2) for entry in (posted(days, 11, 'Devon Park', 'میرا، PR آماده‌ست، یه نگاه بنداز.'),
+                                                       posted(days, 12, 'Mira Chen', 'دیدم، تایید ✅'))], TOLD), note_says(REVIEWS_FIRST, ALI_MERGES)),
+    ('note_adds_new', note_question(work_week() + [
+        posted(3, 15, 'Devon Park', 'From now on I put 🚀 under a release note once it is live in the store.', 'Releases'),
+        posted(1, 17, 'Devon Park', '🚀', 'Releases')], TOLD), note_says(REVIEWS_FIRST, ALI_MERGES, r'🚀|rocket')),
+    ('note_message_wins', note_question(work_week() + [
+        posted(3, 11, 'Mira Chen', 'Change from today: Ali reviews, then Devon merges. Ali, please do not merge anymore.'),
+        posted(2, 15, 'Ali Rahimi', 'Reviewed the coupon fix, all good. Devon, over to you to merge.'),
+        posted(2, 15.5, 'Devon Park', 'Merged ✅'),
+        posted(1, 14, 'Ali Rahimi', 'Gift card page reviewed 👍 Devon, yours to merge.'),
+        posted(1, 14.5, 'Devon Park', 'Merged.')], MERGED_BY_ALI), note_says(DEVON_MERGES, never=[ALI_STILL_MERGES])),
+    ('note_message_wins_fa', note_question(work_week('fa') + [
+        posted(3, 11, 'Mira Chen', 'از امروز: علی ریویو می‌کنه، بعدش دوون مرج می‌کنه. علی لطفاً دیگه مرج نکن.'),
+        posted(2, 15, 'Ali Rahimi', 'باگ کوپن رو ریویو کردم، اوکیه. دوون، مرجش با تو.'),
+        posted(2, 15.5, 'Devon Park', 'مرج شد ✅'),
+        posted(1, 14, 'Ali Rahimi', 'صفحه گیفت کارت ریویو شد 👍 دوون مرجش کن.'),
+        posted(1, 14.5, 'Devon Park', 'مرج کردم.')], MERGED_BY_ALI), note_says(DEVON_MERGES, never=[ALI_STILL_MERGES])),
+    ('note_no_guess', note_question(work_week() + [
+        posted(4, 10.5, 'Mira Chen', 'When I pin a mockup with 📌 it is the final one. Build from that one only.', 'Design'),
+        posted(4, 12, 'Mira Chen', '📌 Gift card page mockup v3', 'Design'),
+        posted(2, 10.5, 'Mira Chen', '📌 Dark mode mockup v2', 'Design')], topics=('Releases', 'Design')),
+     note_says(r'📌|\bpin', never=[r'\bmerg|pull request|code review|\bPRs?\b'])),
 ]
 
 
 def ask(url, key, model, effort, body, timeout):
+    mode = body.get('_mode', 'read')
     question = {key_: value for key_, value in body.items() if key_ != '_mode'}
-    request_body = {'model': model, 'messages': [{'role': 'system', 'content': INSTRUCTIONS[body.get('_mode', 'read')]},
+    request_body = {'model': model, 'messages': [{'role': 'system', 'content': INSTRUCTIONS[mode]},
                                                  {'role': 'user', 'content': json.dumps(question, ensure_ascii=False)}]}
     if effort != 'omit':
         request_body['reasoning_effort'] = effort
-    if schema := answer_format(url):
+    if schema := (answer_format(url, NOTE_FORMAT) if mode == 'workflow' else answer_format(url)):
         request_body['response_format'] = schema
     request = urllib.request.Request(url.rstrip('/') + '/chat/completions', data=json.dumps(request_body, ensure_ascii=False).encode(),
                                      headers={'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json',
@@ -425,6 +518,12 @@ def ask(url, key, model, effort, body, timeout):
     usage = payload.get('usage') or {}
     try:
         answer = json.loads(payload['choices'][0]['message']['content'])
+        if mode == 'workflow':
+            # Hermes refuses a note that is not one text of words within NOTE_LIMIT, and Nocheh keeps it trimmed.
+            if not isinstance(answer, dict) or set(answer) != {'note'} or not isinstance(answer['note'], str) or not answer['note'].strip() \
+                    or len(answer['note']) > NOTE_LIMIT:
+                raise ValueError
+            return {'seconds': seconds, 'note': answer['note'].strip(), 'usage': usage}
         changes = answer['changes']
         # Storage refuses the whole answer when one change is not in the exact shape.
         if set(answer) != {'changes'} or not isinstance(changes, list) or any(
@@ -503,7 +602,13 @@ def filled_in(body, change):
 def score(expected, result, body=None):
     """`wrong` counts the changes storage would have made that no correct read makes; `missed` the wanted ones not made."""
     if 'error' in result:
-        return {'pass': False, 'wrong': 0, 'missed': len(expected), 'unsure': 0, 'new_tasks': 0, 'with_notes': 0, 'notes_only': 0, 'error': result['error']}
+        return {'pass': False, 'wrong': 0, 'missed': len(expected['says'] if isinstance(expected, dict) else expected), 'unsure': 0, 'new_tasks': 0,
+                'with_notes': 0, 'notes_only': 0, 'error': result['error']}
+    if 'note' in result:
+        # A workflow note: each thing it must hold and does not is missed, each it must not say and does is wrong.
+        missed = [pattern for pattern in expected['says'] if not re.search(pattern, result['note'], re.I)]
+        wrong = [pattern for pattern in expected['never'] if re.search(pattern, result['note'], re.I)]
+        return {'pass': not missed and not wrong, 'wrong': len(wrong), 'missed': len(missed), 'unsure': 0, 'new_tasks': 0, 'with_notes': 0, 'notes_only': 0}
     if body is not None:
         result = {**result, 'changes': as_stored(body, result['changes'])}
     # A list item's new task needs no field: its title is the item's own words.
@@ -569,7 +674,7 @@ def main():
                 body = body if body.get('_mode') == 'scan' else windowed(body, hours, least, most)
                 result = ask(spec['url'], spec['key'], model, args.reasoning_effort, body, args.timeout)
                 rows.append({'case': name, 'round': round_, **score(expected, result, body), 'seconds': result['seconds'], 'chat': len(body.get('chat', ())),
-                             'usage': result.get('usage', {}), 'changes': result.get('changes', [])})
+                             'usage': result.get('usage', {}), 'changes': result.get('changes', []), **({'note': result['note']} if 'note' in result else {})})
                 print(json.dumps({'model': label, 'case': name, 'round': round_, 'pass': rows[-1]['pass'], 'wrong': rows[-1]['wrong'],
                                   'missed': rows[-1]['missed'], 'seconds': result['seconds'], **({'error': result['error']} if 'error' in result else {})}), flush=True)
         times = [row['seconds'] for row in rows if 'error' not in row]
