@@ -435,24 +435,39 @@ export class SourceRetirementRepository {
   }
   /**
    * Nocheh's own notices sent under these ids (the `id` of telegram.notice), every message Telegram returned for them,
-   * to be removed for good (ADR-0434): each is hidden as off the record, unless someone already decided about it, and the
-   * off-record purge (ADR-0405) removes it a few minutes later. With `apply` false nothing changes: it only counts.
-   * Returns how many messages it found, and how many it hid.
+   * and these `named` events of Nocheh's own messages that memory never learns, to be removed for good (ADR-0434,
+   * ADR-0442): each is hidden as off the record, and the off-record purge (ADR-0405) removes it a few minutes later. One
+   * Nocheh hid because Telegram said it is gone, as when the owner deleted it there, is taken too; any other decision
+   * stands, such as the owner's. A named event that is neither such a message nor removed already is refused. With
+   * `apply` false nothing changes: it only counts. Returns how many messages it found, and how many it hid, or would hide.
    */
-  async removeOwnNotices(operationId:string,ids:readonly string[],apply:boolean):Promise<{messages:number;hidden:number}> {
+  async removeOwnNotices(operationId:string,ids:readonly string[],apply:boolean,named:readonly string[]=[]):Promise<{messages:number;hidden:number}> {
     const keys=[...new Set(ids)].filter(id=>/^[a-f0-9]{64}$/.test(id)).map(id=>`outbound:%:notice:${id}:%`);
-    if(!keys.length)return {messages:0,hidden:0};
     // What Telegram returned for each send is archived as Nocheh's delivered message; its receipt names those events.
-    const receipts=(await this.stores.control.query(`SELECT r.sources FROM content_operations o JOIN capture_effect_receipts r ON r.operation_id=o.id
-      WHERE o.kind='outbound_result' AND r.state='delivered' AND o.operation_key LIKE ANY($1::text[])`,[keys])).rows;
+    const receipts=keys.length?(await this.stores.control.query(`SELECT r.sources FROM content_operations o JOIN capture_effect_receipts r ON r.operation_id=o.id
+      WHERE o.kind='outbound_result' AND r.state='delivered' AND o.operation_key LIKE ANY($1::text[])`,[keys])).rows:[];
     const events=[...new Set(receipts.flatMap(row=>Array.isArray(row.sources)?row.sources:[]).map((reference:any)=>reference?.id)
       .filter((id:unknown):id is string=>typeof id==='string'&&/^[a-f0-9]{64}$/.test(id)))];
     const objects=new Set<string>();
     for(const event of events){try{objects.add(await this.identity(event));}catch(error){if(!(error instanceof HttpError))throw error;}}
+    const purged=new Set((await this.stores.control.query('SELECT event_id FROM off_record_purged_events WHERE event_id=ANY($1::text[])',[[...new Set(named)]]))
+      .rows.map(row=>row.event_id as string));
+    for(const event of new Set(named)) {
+      if(purged.has(event))continue;
+      try {
+        if(await this.notLearned((await this.archive.captured(event)).reference)!=='nocheh_message')throw new HttpError(400,'not_own_notice');
+        objects.add(await this.identity(event));
+      } catch(error){if(error instanceof HttpError&&error.status===404)throw new HttpError(400,'not_own_notice');throw error;}
+    }
     const targets:{object:string;event:string}[]=[];
-    for(const object of objects){const event=await this.liveEvent(object);if(event&&!await this.decided(object))targets.push({object,event});}
-    if(apply&&targets.length)await this.hideAll(operationId,'off_record',targets);
-    return {messages:objects.size,hidden:apply?targets.length:0};
+    for(const object of objects){const event=await this.liveEvent(object);if(event&&await this.removable(object))targets.push({object,event});}
+    if(apply&&targets.length)await this.hideAll(operationId,'off_record',targets,undefined,'telegram');
+    return {messages:objects.size,hidden:targets.length};
+  }
+  /** Nobody decided about this message yet, or only Nocheh did, when Telegram said it is gone (ADR-0442). */
+  private async removable(object:string):Promise<boolean> {
+    const state=(await this.stores.control.query('SELECT retired,decision_authority FROM source_retirements WHERE object_id=$1',[object])).rows[0];
+    return !state||state.retired===true&&state.decision_authority==='telegram';
   }
   /** One live Telegram event of this message, a captured update or a delivered reply; null when the archive has none. */
   private async liveEvent(object:string):Promise<string|null> {
@@ -469,8 +484,10 @@ export class SourceRetirementRepository {
     for(const reply of replies){const object=await this.identity(reply.event_id);if(!await this.decided(object))result.push({object,event:reply.event_id});}
     return result;
   }
-  /** Hide these messages in one command, as the owner's hide does (set), under Nocheh's authority; a message decided meanwhile is left as it is. */
-  private async hideAll(operationId:string,authority:NochehAuthority,targets:{object:string;event:string}[],also?:(db:pg.PoolClient)=>Promise<void>):Promise<void> {
+  /** Hide these messages in one command, as the owner's hide does (set), under Nocheh's authority; a message decided
+   *  meanwhile is left as it is, except one Nocheh hid under `over`, whose hide becomes this one (ADR-0442). */
+  private async hideAll(operationId:string,authority:NochehAuthority,targets:{object:string;event:string}[],also?:(db:pg.PoolClient)=>Promise<void>,
+    over?:NochehAuthority):Promise<void> {
     if(!targets.length&&also){
       const db=await this.stores.control.connect();
       try{await also(db);}finally{db.release();}
@@ -483,12 +500,14 @@ export class SourceRetirementRepository {
     await new OwnerCommands(this.stores.control).run({admin:true,scope:null},operationId,
       {kind:'source_retirement',authority,objects:targets.map(target=>target.object)},async db=>{
         held=!own||await this.named(db,[...events,...reactions]);
+        const take=over?` DO UPDATE SET decision_authority=EXCLUDED.decision_authority,revision=source_retirements.revision+1,updated_at=now()
+          WHERE source_retirements.retired AND source_retirements.decision_authority=$4`:' DO NOTHING';
         for(const target of targets) {
-          const inserted=(await db.query(`INSERT INTO source_retirements(object_id,retired,revision,event_id,decision_authority) VALUES($1,true,1,$2,$3)
-            ON CONFLICT(object_id) DO NOTHING`,[target.object,target.event,authority])).rowCount;
-          if(!inserted)continue;
-          await db.query(`INSERT INTO source_retirement_history(object_id,revision,retired,event_id,operation_id,decision_authority) VALUES($1,1,true,$2,$3,$4)`,
-            [target.object,target.event,`${operationId}:${target.object}`,authority]);
+          const row=(await db.query(`INSERT INTO source_retirements(object_id,retired,revision,event_id,decision_authority) VALUES($1,true,1,$2,$3)
+            ON CONFLICT(object_id)${take} RETURNING revision,event_id`,[target.object,target.event,authority,...over?[over]:[]])).rows[0];
+          if(!row)continue;
+          await db.query(`INSERT INTO source_retirement_history(object_id,revision,retired,event_id,operation_id,decision_authority) VALUES($1,$2,true,$3,$4,$5)`,
+            [target.object,row.revision,row.event_id,`${operationId}:${target.object}`,authority]);
         }
         await db.query(`UPDATE dispatches SET state='cancelled',error_code='source_retired',revision=revision+1,updated_at=now()
           WHERE event_id=ANY($1::text[]) AND state IN ('pending','failed') AND attempts=0`,[events]);

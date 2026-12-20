@@ -497,6 +497,9 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     assert.equal(await unsureOf(),2);
     assert.deepEqual(await s.taskUpdateCards.remove(owner,{apply:true,operation_id:'remove-cards'}),{apply:true,cards:2,messages:0,hidden:0,changes:2});
     assert.deepEqual([await unsureOf(),Number((await db.query('SELECT count(*) FROM task_update_cards')).rows[0].count)],[0,0]);
+    // A message the owner names besides must be Nocheh's own that memory never learns (ADR-0442).
+    await assert.rejects(s.taskUpdateCards.remove(owner,{apply:false,events:['not an id']}),(error:any)=>error.code==='invalid_task_card_removal');
+    await assert.rejects(s.taskUpdateCards.remove(owner,{apply:false,events:[newest.id]}),(error:any)=>error.status===400&&error.code==='not_own_notice');
     while(await s.taskReads.run());
     // Outside a to-do list, a new task the model names like a list item ("n1") is still a new task (ADR-0419).
     answerFor(()=>[change('n1',['title'],{title:'Gift card checkout'})]);

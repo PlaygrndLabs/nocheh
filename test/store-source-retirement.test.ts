@@ -320,6 +320,22 @@ test('a gone message memory never learned, such as Nocheh\'s own card, is hidden
     assert.deepEqual(await asked(cardSend),{holds:false,refresh:[]},'a notice memory never learned asks for no Honcho sweep or archive pass');
     assert.deepEqual(await asked(personSend),{holds:true,refresh:['honcho','memory_review']},'a person\'s message is hidden as before');
     assert.deepEqual(await asked(quotedSend),{holds:true,refresh:['honcho','memory_review']},'a notice a memory write rests on is corrected as before');
+
+    // Removing cards for good takes one Telegram said is gone too, as when the owner deleted it there: its hide becomes off
+    // the record, so the purge removes it (ADR-0442). A person's message is refused, and the owner's own decision stands.
+    const owner={admin:true,scope:null};
+    await assert.rejects(s.retirements.removeOwnNotices('fixture-gone-person',[],false,[person.id]),(error:any)=>error.status===400&&error.code==='not_own_notice');
+    assert.deepEqual(await s.retirements.removeOwnNotices('fixture-gone-cards',[],false,[card.id]),{messages:1,hidden:1});
+    assert.equal((await s.retirements.get(owner,card.id)).authority,'telegram','counting changes nothing');
+    assert.deepEqual(await s.retirements.removeOwnNotices('fixture-gone-cards',[],true,[card.id]),{messages:1,hidden:1});
+    const taken=await s.retirements.get(owner,card.id);
+    assert.deepEqual([taken.retired,taken.authority,taken.revision,taken.history[0]?.revision,taken.history[0]?.decision_authority],[true,'off_record',2,2,'off_record']);
+    assert.equal((await stores.control.query('SELECT holds_memory FROM owner_commands WHERE id=$1',['fixture-gone-cards'])).rows[0].holds_memory,false,
+      'a card memory never learned asks for no memory pass');
+    assert.deepEqual(await s.retirements.removeOwnNotices('fixture-gone-cards-2',[],true,[card.id]),{messages:1,hidden:0},'off the record already');
+    await s.retirements.set(owner,quoted.id,{retired:false,expected_revision:1,operation_id:'fixture-gone-undo'});
+    assert.deepEqual(await s.retirements.removeOwnNotices('fixture-gone-cards-3',[],true,[quoted.id]),{messages:1,hidden:0});
+    assert.equal(await s.retirements.isRetired(quoted),false,'the owner\'s Undo stands');
   }finally{await stores.close();}
 });
 
@@ -392,7 +408,7 @@ test('an edit that marks a message #OTR leaves only a mark, which hides the mess
     await stores.control.query(`INSERT INTO content_operations(id,generation,operation_key,kind,scope,input_hash) VALUES($1,$2,$3,'outbound_result',$4,$5)`,
       [sent,randomUUID(),`outbound:fixture:notice:${card}:sendMessage:${sent}:result`,chat,sent]);
     await stores.control.query(`INSERT INTO capture_effect_receipts(operation_id,derived_id,state,sources) VALUES($1,$1,'delivered',$2)`,[sent,JSON.stringify([{id:notice.id}])]);
-    assert.deepEqual(await s.retirements.removeOwnNotices('fixture-cards',[card,digest('no such card')],false),{messages:1,hidden:0});
+    assert.deepEqual(await s.retirements.removeOwnNotices('fixture-cards',[card,digest('no such card')],false),{messages:1,hidden:1});
     assert.equal(await s.retirements.isRetired(notice),false);
     assert.deepEqual(await s.retirements.removeOwnNotices('fixture-cards',[card],true),{messages:1,hidden:1});
     assert.equal(await s.retirements.isRetired(notice),true);

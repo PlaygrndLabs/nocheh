@@ -55,19 +55,22 @@ export class TaskUpdateCards {
    * /v1/tasks/update-cards/remove, ADR-0434). With `apply` false it only counts: the messages Telegram returned for the
    * cards, the cards, and the changes kept with them. With `apply` true each message is hidden as off the record, so the
    * off-record purge removes it from the archive and every copy, the changes those reads kept are cleared, so no later
-   * read is shown them, and the cards are deleted. Messages in Telegram stay: the owner deletes them there.
+   * read is shown them, and the cards are deleted. Messages in Telegram stay: the owner deletes them there. `events`
+   * names more of Nocheh's own messages that memory never learns, such as a card whose row is gone (ADR-0442).
    */
   async remove(principal:Reader,input:unknown):Promise<{apply:boolean;cards:number;messages:number;hidden:number;changes:number}> {
     admin(principal);
     const body=input&&typeof input==='object'&&!Array.isArray(input)?input as Record<string,unknown>:{};
-    if(Object.keys(body).some(key=>!['apply','operation_id'].includes(key))||typeof body.apply!=='boolean'||body.apply&&(typeof body.operation_id!=='string'||!body.operation_id.trim()||body.operation_id.length>200))
+    const named=body.events??[];
+    if(Object.keys(body).some(key=>!['apply','operation_id','events'].includes(key))||typeof body.apply!=='boolean'||body.apply&&(typeof body.operation_id!=='string'||!body.operation_id.trim()||body.operation_id.length>200)
+      ||!Array.isArray(named)||named.length>100||named.some(id=>typeof id!=='string'||!/^[a-f0-9]{64}$/.test(id)))
       throw new HttpError(400,'invalid_task_card_removal');
     if(!this.retirements)throw new HttpError(503,'task_card_removal_unavailable');
     const cards=(await this.control.query('SELECT id,shown_as,event_id FROM task_update_cards')).rows;
     const ids=cards.flatMap(card=>[card.id as string,...(card.shown_as?[card.shown_as as string]:[])]);
     const events=[...new Set(cards.map(card=>card.event_id as string))];
     const changes=Number((await this.control.query('SELECT coalesce(sum(jsonb_array_length(unsure)),0) AS n FROM task_reads WHERE event_id=ANY($1::text[])',[events])).rows[0].n);
-    const found=await this.retirements.removeOwnNotices('task-card-removal:'+digest(String(body.operation_id??'')),ids,body.apply);
+    const found=await this.retirements.removeOwnNotices('task-card-removal:'+digest(String(body.operation_id??'')),ids,body.apply,named as string[]);
     if(body.apply) {
       await this.control.query(`UPDATE task_reads SET unsure='[]'::jsonb WHERE event_id=ANY($1::text[]) AND jsonb_array_length(unsure)>0`,[events]);
       await this.control.query('DELETE FROM task_update_cards WHERE id=ANY($1::text[])',[cards.map(card=>card.id as string)]);
