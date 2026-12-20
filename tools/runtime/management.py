@@ -8,14 +8,10 @@ from tools.operations.installation.configuration import ROOT, load
 
 def api_call(path,body,unavailable):
     """Call the storage API and pass its plain error code on, so the dashboard can name the problem."""
-    from tools.operations.archive.archive import API
+    from tools.operations.archive.archive import API, error_code
     from urllib.error import HTTPError
-    import re
     try:return API().call(path,body)
-    except HTTPError as error:
-        try:code=json.load(error).get('error')
-        except Exception:code=None
-        raise ValueError(code if isinstance(code,str) and re.fullmatch('[a-z_]{1,80}',code) else unavailable) from None
+    except HTTPError as error:raise ValueError(error_code(error,unavailable)) from None
 
 
 def dispatch(body):

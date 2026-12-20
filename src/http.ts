@@ -4,6 +4,19 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 export class HttpError extends Error {
   constructor(readonly status: number, readonly code: string) { super(code); }
 }
+/**
+ * What went wrong, for a log line: the error's class, its plain code, and its top three frames as file:line. Never its
+ * message text, which can quote what it was working on.
+ */
+export function failureSummary(error: unknown): {kind: string; code: unknown; frames: string[] | undefined} {
+  const code = error instanceof HttpError ? error.code : (error as {code?: unknown})?.code ?? (error instanceof Error && /^[a-z_]{3,80}$/.test(error.message) ? error.message : undefined);
+  return {kind: error instanceof Error ? error.name : 'unknown', code,
+    frames: error instanceof Error ? error.stack?.split('\n').slice(1, 4).map(line => line.trim().replace(/\(?\S*\/([^/\s]+:\d+:\d+)\)?$/, '($1)')) : undefined};
+}
+/** A request's path for a log line: its words stay, and ids or anything else become `:id`, so no name or text is logged. */
+export function safeRoute(url: string | undefined): string {
+  return new URL(url ?? '/', 'http://local').pathname.split('/').map(part => !part || /^(?:[a-z][a-z_-]{0,40}|v\d)$/.test(part) ? part : ':id').join('/');
+}
 export function authorize(req: IncomingMessage, token: string): void {
   const expected = Buffer.from(`Bearer ${token}`), actual = Buffer.from(req.headers.authorization ?? '');
   if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) throw new HttpError(401, 'unauthorized');

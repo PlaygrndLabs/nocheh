@@ -59,3 +59,29 @@ test('host import authority survives lost receipts, lease expiry, cancellation a
     assert.equal((await pool.query('SELECT completed FROM workflow_imports WHERE id=$1',[existingId])).rows[0].completed,103);
   }finally{await pool.end();await admin.query(`DROP SCHEMA ${schema} CASCADE`);await admin.end();}
 });
+
+test('a failed import batch keeps its plain reason until a batch finishes',async()=>{
+  const admin=new pg.Pool(),schema='workflow_import_failure_'+randomUUID().replaceAll('-','');await admin.query(`CREATE SCHEMA ${schema}`);
+  const pool=new pg.Pool({options:`-c search_path=${schema}`,max:8});
+  try{
+    await initialize(pool);const id=randomUUID();
+    await confirmImport(pool,{id,configuration_hash:importConfiguration({sha256:'c'.repeat(64),messages:60},{},false),review_approved:false,total:60});
+    const workflow=(await pool.query("SELECT id FROM workflow_registry WHERE family='imports' AND job_id=$1",[id])).rows[0].id;
+    const event={workflow_id:workflow,dispatch:1,family:'imports',run_id:'fixture-run'};
+    const reason=async()=>(await pool.query('SELECT failure_code FROM workflow_imports WHERE id=$1',[id])).rows[0].failure_code;
+    const fail=async(failure_code:unknown)=>{
+      const claim=await claimHostWorkflow(pool,event);assert.equal(claim.claimed,true);
+      return finishHostWorkflow(pool,{workflow_id:workflow,token:claim.token,import_token:claim.job.lease_token,failure_code});
+    };
+    const failed=await fail('invalid_base64');
+    assert.equal(failed.state,'retryable_failed','an ordinary failure still retries by itself');
+    assert.equal(await reason(),'invalid_base64');
+    await fail('archive said: bad text in a message');
+    assert.equal(await reason(),'workflow_host_operation_failed','text that is not a plain code is never kept');
+    await fail('RangeError');
+    assert.equal(await reason(),'RangeError');
+    const claim=await claimHostWorkflow(pool,event);
+    await finishHostWorkflow(pool,{workflow_id:workflow,token:claim.token,import_token:claim.job.lease_token,result:{completed:50,duplicates:0,learning_after:0,complete:false}});
+    assert.equal(await reason(),null,'a finished batch clears the reason');
+  }finally{await pool.end();await admin.query(`DROP SCHEMA ${schema} CASCADE`);await admin.end();}
+});

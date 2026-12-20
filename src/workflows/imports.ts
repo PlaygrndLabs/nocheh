@@ -16,6 +16,8 @@ CREATE TABLE IF NOT EXISTS workflow_imports (
 ALTER TABLE workflow_imports ADD COLUMN IF NOT EXISTS label text NOT NULL DEFAULT '';
 ALTER TABLE workflow_imports ADD COLUMN IF NOT EXISTS scopes text[] NOT NULL DEFAULT '{}';
 ALTER TABLE workflow_imports ADD COLUMN IF NOT EXISTS ready_notice text CHECK(ready_notice IN ('sent','uncertain','off'));
+-- Why the last batch failed, as a plain code (never message text); cleared when a batch finishes.
+ALTER TABLE workflow_imports ADD COLUMN IF NOT EXISTS failure_code text CHECK(failure_code ~ '^[A-Za-z][A-Za-z0-9_]{0,79}$');
 -- An import is ready to ask about once every message it brought is prepared.
 -- Imports finished before this column existed are ready already and get no notice.
 DO $$BEGIN
@@ -93,7 +95,7 @@ export async function finishImportBatch(client:pg.PoolClient,id:string,token:str
   const b=object(value);
   if(!Number.isSafeInteger(b.completed)||!Number.isSafeInteger(b.duplicates)||!Number.isSafeInteger(b.learning_after)||typeof b.complete!=='boolean')throw new HttpError(400,'invalid_import_receipt');
   const updated=await client.query(`UPDATE workflow_imports SET completed=$3,duplicates=$4,learning_after=$5,
-    state=CASE WHEN $6 THEN 'completed' ELSE 'queued' END,lease_token=NULL,lease_until=NULL,updated_at=now()
+    state=CASE WHEN $6 THEN 'completed' ELSE 'queued' END,failure_code=NULL,lease_token=NULL,lease_until=NULL,updated_at=now()
     WHERE id=$1 AND lease_token=$2 AND state='running' AND completed<=$3 AND $3<=total AND duplicates<=$4 AND learning_after<=$5 AND $5<=total
     AND (NOT $6 OR ($3=total AND (NOT review_approved OR $5=total))) RETURNING *`,[uuid(id),uuid(token),b.completed,b.duplicates,b.learning_after,b.complete]);
   if(!updated.rowCount)throw new HttpError(409,'import_receipt_conflict');return updated.rows[0];

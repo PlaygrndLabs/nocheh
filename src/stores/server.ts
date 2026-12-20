@@ -10,7 +10,7 @@ import {telegramAddress} from '../frontdoor/telegram.js';
 import {doorUnavailable} from '../frontdoor/doors.js';
 import {canonical,digest,envelope} from '../archive.js';
 import type {Settings} from '../config.js';
-import {HttpError,authorize,json,object,readJson,string} from '../http.js';
+import {HttpError,authorize,failureSummary,json,object,readJson,safeRoute,string} from '../http.js';
 import {archiveFilters,matchesArchiveFilters,privateChatsParams,type ArchiveFilters} from '../archive-filters.js';
 import {actionReviews} from '../action-review-summary.js';
 import {sourceContentTypes} from '../source-content.js';
@@ -360,7 +360,7 @@ export function storageServer(s:StorageServices,config:Settings,call:RuntimeCall
       }
       if(req.method==='GET'&&/^\/v1\/workflows\/imports\/[a-f0-9-]{36}$/.test(path)){
         const id=path.split('/').at(-1)!;
-        const job=(await s.stores.control.query('SELECT id,state,completed,duplicates,learning_after,review_approved,total,generation,updated_at,ready_at FROM workflow_imports WHERE id=$1',[id])).rows[0];
+        const job=(await s.stores.control.query('SELECT id,state,completed,duplicates,learning_after,review_approved,total,generation,updated_at,ready_at,failure_code FROM workflow_imports WHERE id=$1',[id])).rows[0];
         const owner=(await s.stores.control.query("SELECT owner FROM workflow_owners WHERE family='imports'")).rows[0].owner;
         // How far its messages are prepared, until the import is ready to ask about.
         const progress=job&&!job.ready_at&&['running','completed'].includes(job.state)?await importProgress(s.stores.control,id):null;
@@ -681,6 +681,8 @@ export function storageServer(s:StorageServices,config:Settings,call:RuntimeCall
     }
     throw new HttpError(404,'not_found');
   })().catch(error=>{
+    // An unexpected error answers only service_unavailable, so the log names its class and place.
+    if(!(error instanceof HttpError))console.warn(JSON.stringify({event:'request_failed',method:req.method,route:safeRoute(req.url),...failureSummary(error)}));
     if(res.headersSent){res.destroy();return;}
     // A refusal may name what to ask instead (task_project_required names the lists to choose from, D14).
     const details=error instanceof HttpError?(error as {details?:Record<string,unknown>}).details:undefined;
