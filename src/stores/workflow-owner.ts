@@ -12,7 +12,10 @@ import {workflowDetail,workflowView} from '../workflows/owner.js';
  *  An unclear operation or send that was closed (ADR-0218) counts as done when the owner said it ran, else as skipped.
  *  An uncertain notes review's workflow counts as uncertain only while its review still is and no later workflow took
  *  it over: done when the review finished later, else skipped (ADR-0324). A review that ended failed, which changed
- *  nothing, is skipped, with its error code as the reason (ADR-0344). */
+ *  nothing, is skipped, with its error code as the reason (ADR-0344).
+ *  Every join is one equality Postgres can hash, with no sub-select per row: an OR join made System › Health compare
+ *  each task with each managed run, and a per-row sub-select inflated the plan's cost until Postgres spent seconds
+ *  compiling it (JIT) on a busy install. */
 export const storageWorkflowOwnerSchema=`
 CREATE OR REPLACE VIEW workflow_observations AS
 SELECT w.id,w.family,w.job_id,w.version,w.generation,w.state AS registry_state,w.revision,w.dispatch,
@@ -24,7 +27,7 @@ SELECT w.id,w.family,w.job_id,w.version,w.generation,w.state AS registry_state,w
  CASE WHEN t.state='ambiguous' AND t.resolution IS NOT NULL THEN CASE t.resolution WHEN 'ran' THEN 'completed' ELSE 'skipped' END
  WHEN a.state='ambiguous' AND a.resolution IS NOT NULL THEN CASE a.resolution WHEN 'ran' THEN 'completed' ELSE 'skipped' END
  WHEN w.family='memory_review' AND w.state='ambiguous' AND w.job_id LIKE 'native:%' AND (j.state IS DISTINCT FROM 'ambiguous'
-   OR EXISTS(SELECT 1 FROM workflow_registry later WHERE later.family=w.family AND later.job_id=w.job_id AND later.generation>w.generation))
+   OR newest.generation>w.generation)
    THEN CASE WHEN j.state='done' THEN 'completed' ELSE 'skipped' END
  WHEN w.state IN ('completed','failed','skipped','cancelled','ambiguous','denied') THEN w.state
 WHEN k.id IS NOT NULL THEN CASE k.state WHEN 'applied' THEN 'completed' WHEN 'undone' THEN 'skipped' WHEN 'stale' THEN 'skipped' WHEN 'review' THEN 'waiting' WHEN 'queued' THEN w.state ELSE k.state END
@@ -58,9 +61,12 @@ LEFT JOIN dispatches d ON w.family='telegram' AND d.event_id=w.job_id
 LEFT JOIN action_continuations c ON w.family='telegram' AND w.job_id='continue:'||c.action_id
 LEFT JOIN telegram_action_requests a ON w.family='actions' AND a.id=w.job_id
 LEFT JOIN controlled_actions t ON w.family='tools' AND t.id=w.job_id
-LEFT JOIN managed_runs m ON (w.family='browser' AND m.channel='browser' AND m.event_id=w.job_id)
- OR (w.family='schedules' AND m.channel='scheduler' AND w.job_id='run:'||m.event_id)
+LEFT JOIN managed_runs m ON m.event_id=CASE WHEN w.family='browser' THEN w.job_id
+ WHEN w.family='schedules' AND w.job_id LIKE 'run:%' THEN substring(w.job_id FROM 5) END
+ AND m.channel=CASE w.family WHEN 'browser' THEN 'browser' WHEN 'schedules' THEN 'scheduler' END
 LEFT JOIN native_review_jobs j ON w.family='memory_review' AND w.job_id='native:'||j.id
+LEFT JOIN (SELECT job_id,max(generation) AS generation FROM workflow_registry WHERE family='memory_review' AND job_id LIKE 'native:%'
+ GROUP BY job_id) newest ON w.family='memory_review' AND newest.job_id=w.job_id
 LEFT JOIN memory_ingestion_receipts h ON w.family='honcho' AND h.id=CASE
  WHEN w.job_id LIKE 'receipt:%' THEN substring(w.job_id FROM 9)
  WHEN w.job_id LIKE 'reconcile:%' THEN substring(w.job_id FROM 11) END
