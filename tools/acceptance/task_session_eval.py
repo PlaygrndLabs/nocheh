@@ -430,7 +430,13 @@ class Board:
             if task_id != 'new' and task_id not in self.tasks:
                 continue
             fields = {}
-            for field in change['set']:
+            names = list(change['set'])
+            if task_id == 'new':
+                # A new task has nothing to keep: each field the change filled describes it (ADR-0435); a list item's
+                # task keeps the item's words as its title.
+                names += [field for field in FIELDS if field not in names and (field != 'title' or not item)
+                          and (change.get(field).strip() if isinstance(change.get(field), str) else change.get(field))]
+            for field in names:
                 value = change.get(field)
                 if field == 'stage' and value not in self.stages or field == 'priority' and value not in range(5) \
                         or field == 'waits_on' and any(person not in self.people for person in value) \
