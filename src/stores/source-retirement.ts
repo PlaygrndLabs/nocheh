@@ -430,6 +430,27 @@ export class SourceRetirementRepository {
     }
     return hidden;
   }
+  /**
+   * Nocheh's own notices sent under these ids (the `id` of telegram.notice), every message Telegram returned for them,
+   * to be removed for good (ADR-0434): each is hidden as off the record, unless someone already decided about it, and the
+   * off-record purge (ADR-0405) removes it a few minutes later. With `apply` false nothing changes: it only counts.
+   * Returns how many messages it found, and how many it hid.
+   */
+  async removeOwnNotices(operationId:string,ids:readonly string[],apply:boolean):Promise<{messages:number;hidden:number}> {
+    const keys=[...new Set(ids)].filter(id=>/^[a-f0-9]{64}$/.test(id)).map(id=>`outbound:%:notice:${id}:%`);
+    if(!keys.length)return {messages:0,hidden:0};
+    // What Telegram returned for each send is archived as Nocheh's delivered message; its receipt names those events.
+    const receipts=(await this.stores.control.query(`SELECT r.sources FROM content_operations o JOIN capture_effect_receipts r ON r.operation_id=o.id
+      WHERE o.kind='outbound_result' AND r.state='delivered' AND o.operation_key LIKE ANY($1::text[])`,[keys])).rows;
+    const events=[...new Set(receipts.flatMap(row=>Array.isArray(row.sources)?row.sources:[]).map((reference:any)=>reference?.id)
+      .filter((id:unknown):id is string=>typeof id==='string'&&/^[a-f0-9]{64}$/.test(id)))];
+    const objects=new Set<string>();
+    for(const event of events){try{objects.add(await this.identity(event));}catch(error){if(!(error instanceof HttpError))throw error;}}
+    const targets:{object:string;event:string}[]=[];
+    for(const object of objects){const event=await this.liveEvent(object);if(event&&!await this.decided(object))targets.push({object,event});}
+    if(apply&&targets.length)await this.hideAll(operationId,'off_record',targets);
+    return {messages:objects.size,hidden:apply?targets.length:0};
+  }
   /** One live Telegram event of this message, a captured update or a delivered reply; null when the archive has none. */
   private async liveEvent(object:string):Promise<string|null> {
     return (await this.archive.pool.query(`SELECT e.id FROM source_revisions r JOIN source_observations o ON o.revision_id=r.id JOIN events e ON e.id=o.event_id

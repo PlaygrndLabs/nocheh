@@ -257,7 +257,7 @@ export function storageServices(stores:StorePools,options:{dataDir:string;detect
   const taskReads=new TaskReadRepository({control:stores.control,archive,access,guards,contexts,prepared,preparation,projects,tasks,call:options.runtime,detect,
     serviceToken:options.serviceToken??'',sender:(event,chat)=>sender(event,chat,true)});
   // A change auto update was not sure of goes to the owner's private chat with Apply and Dismiss (ADR-0416).
-  const taskUpdateCards=new TaskUpdateCards(stores.control,options.policy,options.runtime,taskReads,tasks);
+  const taskUpdateCards=new TaskUpdateCards(stores.control,options.policy,options.runtime,taskReads,tasks,retirements);
   // A group's status message (ADR-0396): one pinned message of its open tasks, only where the owner turned it on.
   const taskStatus=new TaskStatusRepository(stores.control,tasks,options.runtime);
   const taskCode=new TaskCodeRepository(stores.control,projects,options.runtime);

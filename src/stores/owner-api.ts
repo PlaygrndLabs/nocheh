@@ -71,6 +71,8 @@ export class OwnerStorageApi {
     if(path==='/v1/tasks/archive-finished'&&method==='POST')return s.tasks.archiveFinished(principal,input);
     // What auto update changed from group messages, and the changes it left for the owner (ADR-0395).
     if(path==='/v1/tasks/updates'&&method==='GET')return s.taskReads.list(principal,{show:q.get('show'),scope:q.get('scope')});
+    // Removes, for good, the messages auto update once asked the owner with and the changes they asked about (ADR-0434).
+    if(path==='/v1/tasks/update-cards/remove'&&method==='POST')return s.taskUpdateCards.remove(principal,input);
     if(path==='/v1/tasks/status-messages'&&method==='GET')return s.taskStatus.list(principal,{scope:q.get('scope'),group:q.get('group')});
     if(path==='/v1/tasks/status-messages'&&method==='POST')return s.taskStatus.set(principal,input);
     if(path==='/v1/tasks/workflows'&&method==='GET')return s.taskReads.workflow(principal,q.get('group'));

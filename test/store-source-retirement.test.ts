@@ -334,6 +334,20 @@ test('an edit that marks a message #OTR leaves only a mark, which hides the mess
     assert.equal(await s.retirements.isRetired(others),false);
     assert.equal((await stores.control.query(`SELECT c.outcome FROM telegram_off_record_checks c JOIN content_operations o ON o.id=c.operation_id
       WHERE o.operation_key LIKE $1`,[`%:${chat}:5:%`])).rows[0].outcome,'not_allowed');
+
+    // Nocheh's own notices, by the id they were sent under, are hidden as off the record so the purge removes them
+    // (ADR-0434); counting changes nothing, and a message someone already decided about is left as it is.
+    const card=digest(prefix+':card'),notice=await capture(prefix+':notice',20,'Should I make this change? Synthetic.','telegram_delivered_message');
+    const sent=digest(prefix+':notice-delivery');
+    await stores.control.query(`INSERT INTO content_operations(id,generation,operation_key,kind,scope,input_hash) VALUES($1,$2,$3,'outbound_result',$4,$5)`,
+      [sent,randomUUID(),`outbound:fixture:notice:${card}:sendMessage:${sent}:result`,chat,sent]);
+    await stores.control.query(`INSERT INTO capture_effect_receipts(operation_id,derived_id,state,sources) VALUES($1,$1,'delivered',$2)`,[sent,JSON.stringify([{id:notice.id}])]);
+    assert.deepEqual(await s.retirements.removeOwnNotices('fixture-cards',[card,digest('no such card')],false),{messages:1,hidden:0});
+    assert.equal(await s.retirements.isRetired(notice),false);
+    assert.deepEqual(await s.retirements.removeOwnNotices('fixture-cards',[card],true),{messages:1,hidden:1});
+    assert.equal(await s.retirements.isRetired(notice),true);
+    assert.equal((await s.retirements.get(owner,notice.id)).authority,'off_record');
+    assert.deepEqual(await s.retirements.removeOwnNotices('fixture-cards-2',[card],true),{messages:1,hidden:0},'decided already');
   }finally{restore();await stores.close();await rm(root,{recursive:true,force:true});}
 });
 

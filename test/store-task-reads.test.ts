@@ -442,6 +442,14 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     notices.length=0;await s.taskUpdateCards.run();
     assert.equal(notices.length,0);
     assert.deepEqual((await db.query('SELECT id,state FROM task_update_cards ORDER BY state')).rows,[{id:updateCardId(newest.id,0),state:'settled'},{id:updateCardId(newer.id,0),state:'skipped'}]);
+    // The owner removes them for good (ADR-0434): a count first changes nothing; then the cards go and the changes they
+    // asked about are cleared, so no later read is shown them. (Here no message was archived: the fake chat sends none.)
+    const unsureOf=async()=>(await db.query('SELECT coalesce(sum(jsonb_array_length(unsure)),0)::int AS n FROM task_reads WHERE event_id=ANY($1)',[[newest.id,newer.id]])).rows[0].n;
+    await assert.rejects(s.taskUpdateCards.remove(owner,{apply:true}),(error:any)=>error.status===400,'a removal names its operation');
+    assert.deepEqual(await s.taskUpdateCards.remove(owner,{apply:false}),{apply:false,cards:2,messages:0,hidden:0,changes:2});
+    assert.equal(await unsureOf(),2);
+    assert.deepEqual(await s.taskUpdateCards.remove(owner,{apply:true,operation_id:'remove-cards'}),{apply:true,cards:2,messages:0,hidden:0,changes:2});
+    assert.deepEqual([await unsureOf(),Number((await db.query('SELECT count(*) FROM task_update_cards')).rows[0].count)],[0,0]);
     while(await s.taskReads.run());
     // Outside a to-do list, a new task the model names like a list item ("n1") is still a new task (ADR-0419).
     answerFor(()=>[change('n1',['title'],{title:'Gift card checkout'})]);
