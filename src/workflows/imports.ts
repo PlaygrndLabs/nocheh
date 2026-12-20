@@ -116,6 +116,18 @@ export async function enterImportWrite(pool:pg.Pool,id:unknown,token:unknown,own
 }
 
 const settled="('completed','failed','skipped','cancelled','denied')";
+/** An import takes no more messages while this many it took are not prepared yet (ADR-0444): each one waiting asks the
+ *  engine again every few seconds, and the engine stores every ask. Above one batch (50), so preparation never runs dry. */
+export const importBacklogLimit=100;
+/** How long an import that waits for its messages' preparation sleeps before it looks again. */
+export const importBacklogLook=30000;
+/** Whether an import still taking messages has `limit` or more it took that are not prepared yet. */
+export async function importBacklogFull(db:Pick<pg.PoolClient,'query'>,id:string,limit=importBacklogLimit):Promise<boolean> {
+  const row=(await db.query(`SELECT count(*)::int AS n FROM (SELECT 1 FROM workflow_imports i JOIN import_sources s ON s.job_id=i.id
+    WHERE i.id=$1 AND i.completed<i.total AND NOT EXISTS(SELECT 1 FROM workflow_registry w
+      WHERE w.family='preparation' AND w.job_id=s.event_id AND w.state IN ${settled}) LIMIT $2) waiting`,[uuid(id),limit])).rows[0];
+  return row.n>=limit;
+}
 /** How far an import's messages are prepared: files read and secrets checked. */
 export async function importProgress(pool:Pick<pg.Pool,'query'>,id:string) {
   const row=(await pool.query(`SELECT count(*)::int AS total,count(*) FILTER (WHERE w.state IN ('completed','skipped'))::int AS ready,

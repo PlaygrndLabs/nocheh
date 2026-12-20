@@ -28,6 +28,11 @@ export const backgroundFamilies=(families:Iterable<WorkflowFamily>)=>new Set([..
 export const historyQuietMs=300000;
 /** How long a live operation waits in the process for a slot imported history holds before it asks the engine again. */
 const liveWaitMs=30000;
+/** Imported history refused a slot asks again after 20-30 s (ADR-0444): spread, so the messages an import brought together
+ *  do not keep asking together and one of them is nearly always there to take a freed slot, and seldom, as the engine
+ *  stores every ask. */
+export const historyRetryMs=20000;
+const historyRetry=()=>Math.round(historyRetryMs*(1+Math.random()/2));
 
 /** Bound admission before borrowing any pool connection, including nested publication work. `later` names the work of a
  *  foreground family that no reply waits for, such as preparing a message an import brought (ADR-0440): while live work
@@ -78,12 +83,13 @@ export function boundStorageOperations(operations:Partial<Record<WorkflowFamily,
     }
     if(old&&!liveWaiter&&active<maximum&&quiet())return run();
     if(active<limit&&!backgroundWaiter&&!liveWaiter)return run();
-    if(backgroundWaiter)return waiting('admission','receipt_pending',10000);
+    const refuse=()=>waiting('admission','receipt_pending',old?historyRetry():10000);
+    if(backgroundWaiter)return refuse();
     // This is a bounded handoff within an already admitted Inngest step, not
     // another retry loop. No database connection is borrowed while waiting.
     // One pending callback of each kind plus at most two operations leaves
     // worker slots free under the pipeline's worker concurrency limit.
-    return handoff('background',1000,run,()=>waiting('admission','receipt_pending',10000),old);
+    return handoff('background',1000,run,refuse,old);
   }])) as Partial<Record<WorkflowFamily,WorkflowOperation>>;
 }
 
