@@ -2205,9 +2205,10 @@ export class TaskRepository {
    * it wrote or touched counts as touched at `at`, never later than now and never earlier than it was. A scan is asked
    * to keep what it finds off the current part of the list, so `at` is at most `current_days` ago when that is on.
    */
-  async scanned(project:string,added:readonly string[],changed:readonly {id:string;before:number}[],raised:Date,at:Date):Promise<void> {
+  async scanned(project:string,added:readonly string[],changed:readonly {id:string;before:number}[],raised:Date,at:Date,backlog=true):Promise<void> {
     const {settings}=await this.current(this.control),days=settings.current_days??30;
-    const cap=days>0?new Date(Date.now()-(days+1)*86400000):new Date(),when=at<cap?at:cap;
+    // A rebuild's scan (ADR-0437, `backlog` false) dates what it writes by its messages alone: recent work stays current.
+    const cap=backlog&&days>0?new Date(Date.now()-(days+1)*86400000):new Date(),when=at<cap?at:cap;
     if(added.length)await this.control.query(`UPDATE owner_tasks SET created_at=least(created_at,$3),updated_at=$4 WHERE id=ANY($2::text[]) AND project_id=$1`,[project,[...added],raised,when]);
     for(const task of changed)await this.control.query(`UPDATE owner_tasks SET updated_at=greatest($3::timestamptz,$4::timestamptz) WHERE id=$2 AND project_id=$1`,[project,task.id,new Date(task.before),when]);
   }
@@ -2219,16 +2220,44 @@ export class TaskRepository {
    * nothing more. A new task (`task` null) is labelled with `group`. `why`, the reader's one-line reason, is kept with
    * the history entry beside the message (ADR-0433).
    */
-  async autoApply(read:{event:string;project:string;group:string;writer:{owner:true}|{account:string|null;name:string|null}},
+  async autoApply(read:{event:string;project:string;group:string;writer:{owner:true}|{account:string|null;name:string|null};round?:string},
     change:{key:string;task:string|null;revision?:number;body:Record<string,unknown>;why?:string}):Promise<{id:string;revision:number}> {
     const chat=read.group,group=directory().groupOf(chat)??chat;
     const setter:Setter='owner' in read.writer?{by:'owner',account:null,name:null,chat,group}:{by:'person',account:read.writer.account,name:read.writer.name,chat,group};
     const why=change.why?.trim().slice(0,200);
     const context:Context={origin:'chat',actor:{kind:'nocheh'},source:read.event,within:read.project,chat:true,setter,...(why?{why}:{})};
-    const operation='auto:'+digest(canonical(['task-auto-update-v1',read.event,change.key]));
+    // A message read again in a rebuild (ADR-0437), and a scan's window, name their round: its changes are new ones.
+    const operation='auto:'+digest(canonical(read.round?['task-auto-update-v1',read.event,change.key,read.round]:['task-auto-update-v1',read.event,change.key]));
     const result=change.task===null?await this.insert(operation,{...change.body,scope:read.project,group:chat},context)
       :await this.change(operation,change.task,{...change.body,expected_revision:change.revision},context);
     return {id:(result as {id:string}).id,revision:Number((result as {revision:unknown}).revision)};
+  }
+  /**
+   * A rebuild of a project's list (ADR-0437) puts every task of the project in the trash, as the owner's change from the
+   * dashboard, each with Undo; a subtask goes with the task it sits under. A task that stands for a topic stays, since
+   * no message makes one again. `rebuild` keys each move, so the same rebuild again moves no task twice. Returns how
+   * many tasks it moved.
+   */
+  async trashProject(project:string,rebuild:string):Promise<number> {
+    const context:Context={origin:'dashboard',actor:{kind:'owner'},source:null,within:null,chat:false,setter:OWNER_HERE};
+    const top=async()=>(await this.control.query(`SELECT t.id,t.revision FROM owner_tasks t WHERE t.project_id=$1 AND t.deleted_at IS NULL AND NOT t.tracks_topic
+        AND NOT EXISTS (SELECT 1 FROM owner_tasks p WHERE p.id=t.parent_id AND p.deleted_at IS NULL AND p.project_id=t.project_id) ORDER BY t.created_at,t.id`,
+      [project])).rows;
+    let moved=0;
+    for(const row of await top()) {
+      const operation='rebuild:'+digest(canonical(['task-rebuild-trash-v1',rebuild,row.id]));
+      for(let attempt=0;;attempt++) {
+        const revision=attempt?Number((await this.control.query('SELECT revision FROM owner_tasks WHERE id=$1',[row.id])).rows[0]?.revision??0):Number(row.revision);
+        try{await this.change(operation,row.id,{expected_revision:revision,trashed:true},context);moved++;break;}
+        catch(error) {
+          // Changed at the same moment: once more with what it is now. A task already gone stays gone.
+          if(error instanceof HttpError&&error.code==='task_revision_conflict'&&attempt===0)continue;
+          if(error instanceof HttpError&&(error.status===404||error.status===409))break;
+          throw error;
+        }
+      }
+    }
+    return moved;
   }
   /**
    * A task a person asked for with /track in a project's group or topic (ADR-0399): an ordinary new task by that

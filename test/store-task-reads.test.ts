@@ -567,6 +567,56 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     assert.deepEqual(shownScans.map(scan=>[scan.state,scan.added]),[['stopped',0],['done',1]]);
     await db.query(`UPDATE owner_tasks SET updated_at=now() WHERE id=$1`,[api.id]);
 
+    // ADR-0437: the owner rebuilds the project's list from its groups' messages. A count comes first and changes nothing.
+    const liveTasks=async()=>(await db.query(`SELECT id,title FROM owner_tasks WHERE project_id=$1 AND deleted_at IS NULL ORDER BY created_at,id`,[P1])).rows;
+    // A task a member added with /track: its read leaves the message alone, since the command did what it asks.
+    answer={changes:[]};
+    const tracking=await say(MEMBER_GP,'/track Ship the coupon page',58,{name:'Mira'});
+    const trackedTask=await s.tasks.track({event:tracking.id,project:P1,group:GP1_TOPIC,actor:{kind:'member',name:'Mira'},account:MEMBER_GP_ACCOUNT},{title:'Ship the coupon page'});
+    while(await s.taskReads.run(50));
+    assert.deepEqual([(await row(tracking.id)).state,(await row(tracking.id)).reason],['skipped','task_command']);
+    const beforeRebuild=await liveTasks();
+    await assert.rejects(s.taskReads.rebuild({admin:false,scope:GP1} as any,{project:P1,apply:false}),{status:403});
+    for(const bad of [{project:P1},{project:P1,apply:true},{project:'p1',apply:false},{project:P1,apply:false,extra:1},{project:P1,apply:false,keep_hand_made:'yes'}])
+      await assert.rejects(s.taskReads.rebuild(owner,bad),{code:'invalid_task_rebuild'},JSON.stringify(bad));
+    const plan=await s.taskReads.rebuild(owner,{project:P1,apply:false}) as any;
+    assert.deepEqual([plan.apply,plan.groups>=1,plan.tasks.total,plan.tasks.topics>=1,plan.tasks.by_hand>=1,plan.reads>0,plan.scan.messages>=30,plan.model_calls],
+      [false,true,beforeRebuild.length,true,true,true,true,plan.reads+plan.scan.model_calls]);
+    assert.equal((await liveTasks()).length,beforeRebuild.length,'a count changes nothing');
+    // The rebuild: every task goes to the trash, with Undo, but the one that stands for the topic; what reads kept of
+    // the lists is forgotten; the messages no read holds are scanned first while every read waits; then each read is
+    // read again, oldest first, and its changes are new ones, never the trashed tasks again.
+    scanAnswer=()=>[change('new',['title','stage'],{title:'Review every step',stage:'doing'})];
+    answer={get changes(){
+      const text=asked.at(-1)!.message?.text;
+      if(text==='I am starting on the invoice export now')return [change('new',['title','stage'],{title:'Invoice export',stage:'doing'})];
+      return text==='/track Ship the coupon page'?[change('new',['title'],{title:'Ship the coupon page'})]:[];
+    }};
+    const rebuilt=await s.taskReads.rebuild(owner,{project:P1,apply:true,operation_id:key+':rebuild'}) as any;
+    assert.deepEqual([rebuilt.state,rebuilt.trashed>0,(await liveTasks()).map(task=>task.title)],['started',true,['Login page']],'only the task that stands for the topic stays');
+    const thrown=await s.tasks.get(owner,invoice.id);
+    assert.deepEqual([!!thrown.deleted_at,thrown.activity[0].actor,thrown.activity[0].undo],[true,{kind:'owner'},true],'in the trash, with Undo');
+    assert.equal(Number((await db.query(`SELECT count(*) FROM task_checklists WHERE group_id=ANY($1)`,[[GP1,GP1_TOPIC]])).rows[0].count),0);
+    const waitsAgain=(await db.query(`SELECT state,round,answer,extract(epoch FROM created_at)::bigint AS at FROM task_reads WHERE event_id=$1`,[started.id])).rows[0];
+    assert.deepEqual([waitsAgain.state,waitsAgain.round,waitsAgain.answer,Number(waitsAgain.at)],['pending',1,null,start+5*60],'waits again, dated by its message');
+    assert.equal(await s.taskReads.run(),0,'every read waits while the scan runs');
+    const again=await s.taskReads.rebuild(owner,{project:P1,apply:true,operation_id:key+':rebuild'}) as any;
+    assert.deepEqual([again.scan_id,again.state,again.trashed],[rebuilt.scan_id,'running',undefined],'the same rebuild again does nothing twice');
+    const scansBefore=scanned.length;
+    while(await s.taskReads.scanNext());
+    const freshWindows=scanned.slice(scansBefore),freshText=freshWindows.flatMap(window=>window.messages.map((entry:any)=>entry.text));
+    assert.ok(freshText.includes('Step 0 goes to review')&&freshText.includes('Nothing reads this'),'the messages no read holds');
+    assert.ok(!freshText.includes('Liked the plan')&&!freshText.includes('I am starting on the invoice export now'),'a message a read holds waits for its read');
+    const reviewed=(await db.query(`SELECT id,extract(epoch FROM now()-updated_at)/86400 AS age FROM owner_tasks WHERE title='Review every step' AND deleted_at IS NULL`)).rows;
+    assert.deepEqual([reviewed.length,Number(reviewed[0].age)<1],[1,true],'a new task, dated by its messages alone, so recent work stays current');
+    while(await s.taskReads.run(50));
+    assert.equal(Number((await db.query(`SELECT count(*) FROM task_reads WHERE state='pending'`)).rows[0].count),0);
+    const invoices=(await db.query(`SELECT id FROM owner_tasks WHERE title='Invoice export' AND deleted_at IS NULL`)).rows;
+    assert.deepEqual([invoices.length,invoices[0].id!==invoice.id],[1,true],'read again, the message adds its task anew');
+    const shipped=(await db.query(`SELECT id FROM owner_tasks WHERE title='Ship the coupon page' AND deleted_at IS NULL`)).rows;
+    assert.deepEqual([shipped.length,shipped[0].id!==trackedTask.id],[1,true],'a /track whose task went to the trash is read again, and its task comes back');
+    assert.equal((await s.taskReads.scans(owner,P1)).scans[0]!.rebuild,true,'the owner sees the rebuild among the scans');
+
     // The model does not answer: asked again later, a little later each time, then given up on. An odd answer counts the same.
     answer=Error('runtime_unavailable');
     const lost=await say(OWNER,'Payment API is blocked by the login page',11,{name:'Owner'});

@@ -29,6 +29,7 @@
  {"path": "/v1/tasks/updates/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "owner_storage": true, "allowed_path": true},
  {"path": "/v1/tasks/update-cards/remove", "owner_storage": true, "allowed_path": true},
  {"path": "/v1/tasks/update-cards", "owner_storage": false, "allowed_path": false},
+ {"path": "/v1/tasks/rebuild", "owner_storage": true, "allowed_path": true},
  {"path": "/v1/tasks/status-messages", "owner_storage": true, "allowed_path": true},
  {"path": "/v1/tasks/code", "owner_storage": true, "allowed_path": true},
  {"path": "/v1/tasks/code/events", "owner_storage": false, "allowed_path": false},
