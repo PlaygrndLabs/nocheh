@@ -19,11 +19,13 @@ const rpc:ArchiveRPC=async(path,body)=>{
 function batch(body:unknown):Promise<unknown> {
   return new Promise((accept,reject)=>{
     const child=spawn(process.env.NOCHEH_PYTHON??'python3',['-m','tools.runtime.management'],{cwd:root,env:process.env,stdio:['pipe','pipe','ignore']});
-    let buffer='',result:unknown,failure='workflow_host_operation_failed';const timer=setTimeout(()=>child.kill('SIGKILL'),300000);
+    let buffer='',result:unknown,failure='workflow_host_operation_failed';
+    const timer=setTimeout(()=>{failure='workflow_host_timed_out';child.kill('SIGKILL');},300000);
     child.stdout.setEncoding('utf8');child.stdout.on('data',chunk=>{
       buffer+=chunk;if(buffer.length>65536){child.kill('SIGKILL');return;}
       let index;while((index=buffer.indexOf('\n'))>=0){const line=buffer.slice(0,index);buffer=buffer.slice(index+1);try{const value=JSON.parse(line);if(value.result)result=value.result;
-        if(['import_configuration_changed','scope_mapping_denied','export_integrity_failed','invalid_import_checkpoint'].includes(value.error))failure=value.error;
+        // The batch's own plain code (never text) says why it failed; the coordinator decides whether that is final.
+        if(typeof value.error==='string'&&/^[A-Za-z][A-Za-z0-9_]{0,79}$/.test(value.error))failure=value.error;
       }catch{child.kill('SIGKILL');}}
     });
     child.on('error',()=>{clearTimeout(timer);reject(Error('workflow_host_operation_failed'));});

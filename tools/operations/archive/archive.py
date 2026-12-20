@@ -29,6 +29,14 @@ def file_digest(path):
     with path.open('rb') as source:return hashlib.file_digest(source,'sha256').hexdigest()
 
 
+def error_code(error, fallback):
+    """The storage API's own plain error code from an HTTPError, else `fallback`; never the body's other text."""
+    import re
+    try:code=json.load(error).get('error')
+    except Exception:code=None
+    return code if isinstance(code,str) and re.fullmatch('[a-z][a-z0-9_]{0,79}',code) else fallback
+
+
 class API:
     def __init__(self, import_job=None, import_lease=None, import_owner='inngest'):
         state=Path(os.environ.get('NOCHEH_STATE_DIR',ROOT/'data/local'))

@@ -58,7 +58,10 @@ export async function finishHostWorkflow(pool:pg.Pool,input:unknown) {
       // Imports have idempotent archive effects. The next batch reuses the last
       // committed checkpoint; cancellation and stale leases still fence writes.
       const terminal=['import_configuration_changed','scope_mapping_denied','export_integrity_failed','invalid_import_checkpoint'].includes(String(b.failure_code));
-      await client.query("UPDATE workflow_imports SET state=$3,lease_token=NULL,lease_until=NULL WHERE id=$1 AND lease_token=$2 AND state='running'",[row.job_id,b.import_token,terminal?'failed':'queued']);
+      // The import keeps the reason so the owner and the logs can see it; a code that isn't plain is not kept as is.
+      const reason=typeof b.failure_code==='string'&&/^[A-Za-z][A-Za-z0-9_]{0,79}$/.test(b.failure_code)?b.failure_code:'workflow_host_operation_failed';
+      await client.query("UPDATE workflow_imports SET state=$3,failure_code=$4,lease_token=NULL,lease_until=NULL WHERE id=$1 AND lease_token=$2 AND state='running'",[row.job_id,b.import_token,terminal?'failed':'queued',reason]);
+      console.warn(JSON.stringify({event:'import_batch_failed',job:row.job_id,reason,terminal,attempts:row.attempts+1}));
       result=observation(terminal?'failed':'retryable_failed','import',row.attempts+1,Date.now()+Math.min(3600000,30000*2**Math.min(row.attempts,7)),terminal?null:'workflow_execution_failed');
     }
     await client.query(`UPDATE workflow_registry SET state=$2,stage=$3,attempts=$4,next_attempt=$5,waiting_reason=$6,

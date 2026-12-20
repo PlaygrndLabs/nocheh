@@ -3,7 +3,8 @@ import fcntl
 import json
 import re
 import time
-from tools.operations.archive.archive import API, canonical, digest
+from urllib.error import HTTPError
+from tools.operations.archive.archive import API, canonical, digest, error_code
 from tools.operations.installation.configuration import load
 from tools.operations.archive.import_job import check_mapping, run
 
@@ -37,5 +38,9 @@ def import_batch(state, body):
         preview=metadata['preview'];mapping=metadata['mapping'];approved=metadata.get('review_approved') is True
         fingerprint=digest(canonical({'sha256':preview['sha256'],'mapping':mapping,'review_approved':approved,'total':preview['messages']}))
         if fingerprint!=body['configuration_hash']:raise ValueError('import_configuration_changed')
-        check_mapping(mapping,load(state)['TELEGRAM_OWNER_ID'],API())
-        return run(directory,mapping,body['completed'],API(job,lease),limit=50,duplicates=body['duplicates'],learning_after=body['learning_after'])
+        try:
+            check_mapping(mapping,load(state)['TELEGRAM_OWNER_ID'],API())
+            return run(directory,mapping,body['completed'],API(job,lease),limit=50,duplicates=body['duplicates'],learning_after=body['learning_after'])
+        except HTTPError as error:
+            # The storage API's own code is the reason the import keeps; the class name alone would say only "HTTPError".
+            raise ValueError(error_code(error,f'archive_http_{error.code}')) from None
