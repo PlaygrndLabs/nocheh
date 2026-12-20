@@ -26,7 +26,8 @@ and [ADR-0433](0433-auto-update-asks-nobody-and-history-says-why.md). Accepted o
 - The answer has two more fields, `notes` and `item` (`ANSWER_FORMAT`); an answer kept from before reads them as ''.
 - In a to-do list read, an item with no task whose work a listed task covers, in any language, is that task: the change
   names the task and `item` the item's id ("n1"). The item stands for that task from then on (`task_checklists`), and
-  no second task is added for it.
+  no second task is added for it. A "new" that names an item with no task in `item` is that item's task, as one
+  titled with the item's words is.
 - `tasks.auto_update` and `tasks.scan` read like a careful teammate who read every message, and keep the general
   rules they had: what a task is; one task per piece of work, found in any language before one is added; reports and
   asks as work; an answer or a decision given, or something a person was to confirm, ends a wait and the task goes
@@ -35,8 +36,9 @@ and [ADR-0433](0433-auto-update-asks-nobody-and-history-says-why.md). Accepted o
   its day as `due`; work promised for later moves nothing; and when to be sure. They add: a message is read by what
   each task is, its title and notes, and a task is finished only when the messages say its work, as they describe it,
   is done; someone saying their part is done, in words or with a tick, hands the task to whoever still has a step on it
-  when the workflow note or the messages show one, such as a review, and otherwise finishes it; notes come with a
-  change, never in place of it. A first wording that dropped those general rules and tied the hand-on to the stages
+  when the workflow note or the messages show one, such as a review, and otherwise finishes it; the workflow note
+  says how the team usually works, so a message saying this time went otherwise, such as a step done by someone else
+  or the work finished without it, wins; notes come with a change, never in place of it. A first wording that dropped those general rules and tied the hand-on to the stages
   alone made reads unsure in plain cases and sent ticks to review with no note asking for it. No sentence names one
   kind of message, such as a demo or a first version. How one team works stays only in its group's workflow note
   ([ADR-0413](0413-each-group-has-a-learned-workflow-note.md)).

@@ -374,6 +374,11 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     const tasksNow=await count(),persian=await list(MEMBER_GP,'Mira',19,'فهرست',[{id:1,text:'خروجی فاکتور'}]);
     assert.equal(await s.taskReads.run(),1);
     assert.deepEqual([item('خروجی فاکتور').new,(await kept(persian.message)).items['1'].task,await count()],['n1',invoice.id,tasksNow]);
+    // A "new" that names an item with no task yet in "item" is that item's task, titled with the item's own words.
+    answerFor(()=>[change('new',['stage'],{stage:'doing',item:'n1'})]);
+    const named2=await list(MEMBER_GP,'Mira',19,'Next week',[{id:1,text:'Gift card page'}]);
+    assert.equal(await s.taskReads.run(),1);
+    assert.deepEqual((await row(named2.id)).applied.map((entry:any)=>[entry.title,entry.created,entry.fields]),[['Gift card page',true,{title:'Gift card page',stage:'doing'}]]);
     // A message that is plainly about a task and changes nothing of it marks the task as touched, with no entry in its
     // history, so it stays on the current part of its list (ADR-0410). A guess touches nothing.
     const age=async(id:string)=>Number((await db.query('SELECT extract(epoch FROM now()-updated_at) AS age,revision FROM owner_tasks WHERE id=$1',[id])).rows[0].age);

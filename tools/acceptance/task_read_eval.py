@@ -340,9 +340,9 @@ def meets(change, wanted):
 
 
 def as_stored(body, changes):
-    """The changes as storage takes them. In a to-do list read, a "new" titled with the words of an item that has no task
-    is that item's task, and any other "new" is dropped. In any other read, a task named like an item ("n1") is a new
-    task (ADR-0419)."""
+    """The changes as storage takes them. In a to-do list read, a "new" that names an item with no task in "item", or is
+    titled with such an item's words, is that item's task, and any other "new" is dropped. In any other read, a task
+    named like an item ("n1") is a new task (ADR-0419)."""
     items = (body.get('message') or {}).get('checklist', {}).get('items')
     if items is None:
         return [{**change, 'task': 'new'} if change['task'].startswith('n') and change['task'] != 'new' else change for change in changes]
@@ -351,9 +351,12 @@ def as_stored(body, changes):
     kept = []
     for change in changes:
         if change['task'] == 'new':
-            if fold(change.get('title', '')) not in ids:
+            if change.get('item') in ids.values():
+                change = {**change, 'task': change['item']}
+            elif fold(change.get('title', '')) in ids:
+                change = {**change, 'task': ids[fold(change['title'])], 'set': [field for field in change['set'] if field != 'title']}
+            else:
                 continue
-            change = {**change, 'task': ids[fold(change['title'])], 'set': [field for field in change['set'] if field != 'title']}
         kept.append(change)
     return kept
 

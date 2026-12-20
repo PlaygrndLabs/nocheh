@@ -794,9 +794,10 @@ export class TaskReadRepository {
       // one, and the suggestion is replaced: it is not added a second time when the owner presses Apply.
       const from=!list&&aliases.suggested&&Object.hasOwn(aliases.suggested,named.task)?aliases.suggested[named.task]!:null;
       const change:Asked=from?{...named,task:'new',...(named.set.includes('title')&&named.title.trim()?{}:{title:from.title,set:[...named.set.filter(field=>field!=='title'),'title']})}:named;
-      // A list item with no task yet: its task is new, titled with the item's own words, and added once. A "new" titled
-      // with such an item's words is that item's task under another name.
-      const fresh=!list?undefined:change.task==='new'?Object.values(list.fresh).find(entry=>fold(entry.title)===fold(change.title)):list.fresh[change.task];
+      // A list item with no task yet: its task is new, titled with the item's own words, and added once. A "new" that
+      // names such an item in "item", or is titled with its words, is that item's task under another name.
+      const fresh=!list?undefined:change.task!=='new'?list.fresh[change.task]:change.item&&Object.hasOwn(list.fresh,change.item)?list.fresh[change.item]
+        :Object.values(list.fresh).find(entry=>fold(entry.title)===fold(change.title));
       const target=change.task==='new'||fresh?null:aliases.tasks[change.task],task=target?tasks.get(target):undefined;
       // A task or an item the question did not hold, or a field that names nothing it held, is the model's mistake: dropped.
       // So is a task of the model's own in a list read: a list brings no new work but its items.
