@@ -243,7 +243,8 @@ MERGED_BY_ALI = 'Ali Rahimi reviews and merges every pull request. ' + TOLD.spli
 REVIEWS_FIRST = r'\bMira\b[^.]*\b(review|approv)|\b(review|approv)[^.]*\bMira\b'
 ALI_MERGES = r'\bAli\b[^.]*\bmerg|\bmerg[^.]*\bAli\b'
 DEVON_MERGES = r'\bDevon\b[^.]*\bmerg|\bmerg[^.]*\bDevon\b'
-# Ali still merging, in the clause that says so: not one where Devon merges or Ali no longer does.
+# Ali still merging, in the clause that says so: not one where Devon merges or Ali no longer does. A note is read alone
+# (ADR-0445), so it names only the way the team works now: naming the replaced way, even as the earlier note's, is wrong.
 ALI_STILL_MERGES = r"\bAli(?: Rahimi)?\b(?:(?!Devon|no longer|\bnot\b|n't|never)[^.;,])*\bmerges\b"
 
 
@@ -461,7 +462,8 @@ CASES = [
         at('2031-02-06 11:20', 'Mira Chen', 'Nice, ping me when you want a review.', 'p1')], tasks=ASKS + [SHARING]),
      [want('t9', never={'stage': {'done', 'dropped'}})]),
     # A workflow note (ADR-0413) is learned again from the newest messages and the earlier note. What the team was told
-    # elsewhere stays while the messages do not say otherwise; what the messages change wins; nothing is made up.
+    # elsewhere stays while the messages do not say otherwise; what the messages change wins; nothing is made up, and
+    # nothing the messages do not show is listed.
     ('note_keeps_told', note_question(work_week(), TOLD), note_says(REVIEWS_FIRST, ALI_MERGES)),
     ('note_keeps_told_fa', note_question(work_week('fa') + [
         posted(2, 11, 'Devon Park', 'میرا، PR صفحه گیفت کارت آماده‌ست، یه نگاه بنداز.'),
