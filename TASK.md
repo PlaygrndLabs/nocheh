@@ -208,6 +208,10 @@ Checks and follow-ups:
   copy, and re-adding the chat to the wall brings back no old words. People shows each person's newest long-term facts
   with the same buttons (browser-tested on the preview). Left: during the trial, after the owner's first correction,
   check read-only that later replies touching it use the new words.
+- File summaries and search by file ([ADR-0425](docs/adr/0425-a-file-has-a-short-summary-and-is-found-by-its-name-and-text.md)):
+  reply times with a summary in place passed on real models (one-page and 150-page PDF, close to ADR-0420's), and
+  `python3 -m tools.acceptance.file_summary_eval` passed 12 of 12 on the default Secret check model. After the company
+  update, read only: Usage shows "File summaries" with no failures, and a saved long file's text starts with its summary.
 - A reworded Fact starts no memory sweep ([ADR-0361](docs/adr/0361-a-reworded-fact-starts-no-memory-sweep.md)): on the
   development install, after the update, "Replace long-term memory" reaches Ready, the epoch moves only on rewordings and
   owner changes, and open background work drains; no `invalid_learning_batch` job keeps retrying.

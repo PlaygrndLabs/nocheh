@@ -256,6 +256,7 @@ const parts: Record<string, string> = {
   memory_review: 'Memory notes',
   guard: 'Secret check',
   task_updates: 'Task updates',
+  file_summaries: 'File summaries',
   transcription: 'Voice notes',
   image: 'Images',
   memory: 'Long-term memory',

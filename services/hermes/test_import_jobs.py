@@ -77,15 +77,17 @@ class ImportJobTests(unittest.TestCase):
                  'media_type':'video_file','mime_type':'video/mp4','duration_seconds':600},
                 # Audio and pictures sent as plain files are read as what they are; a preview picture never is (ADR-0420).
                 {'id':8,'type':'message','date':'2026-10-09T09:07:00','text':'','file':'files/talk.m4a','mime_type':'audio/mp4','duration_seconds':20},
-                {'id':9,'type':'message','date':'2026-10-09T09:08:00','text':'','file':'files/IMG_0001.HEIC'}]}
+                {'id':9,'type':'message','date':'2026-10-09T09:08:00','text':'','file':'files/IMG_0001.HEIC'},
+                {'id':10,'type':'message','date':'2026-10-09T09:09:00','text':'','file':'files/report.txt','mime_type':'text/plain'}]}
             for name in ('photos/a.jpg','stickers/s.webp','files/scan.png','files/scan.png_thumb.jpg','video_files/clip.mp4',
-                         'files/talk.m4a','files/IMG_0001.HEIC'):
+                         'files/talk.m4a','files/IMG_0001.HEIC','files/report.txt'):
                 (upload/name).parent.mkdir(parents=True,exist_ok=True); (upload/name).write_bytes(b'synthetic image')
             (upload/'result.json').write_text(json.dumps(document))
             preview=inspect(root)
             self.assertEqual((preview['voice_notes'],preview['voice_seconds']),(2,95),'a voice note without its file is not transcribed')
             self.assertEqual(preview['image_files'],3,'a photo and two image files are read; a sticker, a video and a preview picture are not')
             self.assertEqual((preview['videos'],preview['video_seconds']),(1,130),'a video’s speech is transcribed when its file is included')
+            self.assertEqual(preview['summary_files'],3,'a document, an audio file and a video may get a summary; voice notes and pictures never do')
 
     def test_zip_paths_symlinks_and_duplicate_members_are_rejected(self):
         for name,symlink in [('../escape.json',False),('/absolute.json',False),('symlink',True)]:

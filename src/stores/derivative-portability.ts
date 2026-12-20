@@ -7,6 +7,7 @@ import {textValues} from '../guarded.js';
 import type {StorePools} from './connections.js';
 import type {ArchiveRepository,SourceReference} from './archive.js';
 import {selectionId} from './selections.js';
+import {searchText} from './search-words.js';
 
 type Field='text'|'bytes'|'json'|'number'|'date'|'boolean';
 type Shape={store:'derived'|'control';key:string;fields:Record<string,Field>;historyOnly?:boolean};
@@ -152,8 +153,8 @@ export class DerivativePortabilityRepository {
     const saved={...row};
     if(type==='guard_sources')saved.state='pending';
     if(type==='learned_entries'||type==='derivative_selections'||type==='content_operations')saved.imported=true;
-    if(type==='derived_artifacts'){saved.search_text=(row.content as Buffer).toString().replaceAll('\0','');saved.imported=true;}
-    if(type==='guard_revisions')saved.search_text=textValues(JSON.parse((row.content as Buffer).toString())).join('\n').replaceAll('\0','');
+    if(type==='derived_artifacts'){saved.search_text=searchText((row.content as Buffer).toString());saved.imported=true;}
+    if(type==='guard_revisions')saved.search_text=searchText(textValues(JSON.parse((row.content as Buffer).toString())).join('\n'));
     const columns=Object.keys(saved),values=columns.map(name=>definition.fields[name]==='json'&&saved[name]!==null?JSON.stringify(saved[name]):saved[name]);
     await db.query(`INSERT INTO ${type}(${columns.join(',')}) VALUES(${columns.map((_,i)=>'$'+(i+1)).join(',')}) ON CONFLICT DO NOTHING`,values);
     const current=(await db.query(`SELECT ${Object.keys(definition.fields).join(',')} FROM ${type} WHERE ${definition.key}=$1`,[record.key])).rows[0];

@@ -18,6 +18,9 @@ EXPORT_PART = 32 * 1024 * 1024
 # Export media types Nocheh transcribes: voice messages, audio files and round videos, and the speech in videos.
 RECORDINGS = {'voice_message', 'audio_file', 'video_message'}
 VIDEOS = {'video_file'}
+# Files whose read text gets a short summary when it is longer than 2,000 characters (ADR-0425): documents, and audio and
+# video files; never a voice note or a round video, which are talk.
+SUMMARIZED = {'file', 'audio', 'video', 'audio_file', 'video_file'}
 # Export media types kept as originals only; other images are read.
 UNREAD = {'sticker', 'animation', 'video_file'}
 # Audio, video and pictures sent as plain files are read as what they are (ADR-0420, src/stores/reprocessing.ts readingKind).
@@ -137,7 +140,7 @@ def inspect(directory, mapping=None):
     sizes = {(root / item['name']).resolve(): item['size'] for item in left_out}
     too_large = {}; stored = file.stat().st_size
     # Validate every record/path before committing anything to the archive.
-    count = missing = supplied = characters = voices = seconds = videos = video_seconds = images = 0
+    count = missing = supplied = characters = voices = seconds = videos = video_seconds = images = files = 0
     for record, uploads in desktop_records(document, file.parent, scope_map=mapping):
         count += 1; supplied += len(uploads); characters += len(record['event']['text'] or '')
         length = record['event']['payload']['message'].get('duration_seconds')
@@ -155,6 +158,7 @@ def inspect(directory, mapping=None):
         elif any(kind in VIDEOS or kind == 'video' for kind in kinds):
             videos += 1; video_seconds += length
         images += sum(kind in ('photo', 'image') for kind in kinds)
+        files += sum(kind in SUMMARIZED for kind in kinds)
     # The import copies the export and its files into the archive.
     check_room(directory, stored)
     for chat in chats:
@@ -169,7 +173,7 @@ def inspect(directory, mapping=None):
     largest = sorted(too_large.items(), key=lambda item: (-item[1], item[0]))[:10]
     return {'file': str(file.relative_to(directory)), 'sha256': file_digest(file),
             'chats': summaries, 'messages': count, 'characters': characters, 'voice_notes': voices, 'voice_seconds': seconds,
-            'videos': videos, 'video_seconds': video_seconds, 'image_files': images,
+            'videos': videos, 'video_seconds': video_seconds, 'image_files': images, 'summary_files': files,
             'missing_files': missing, 'supplied_files': supplied,
             'too_large_files': len(too_large), 'too_large': [{'name': name, 'size': size} for name, size in largest],
             'first_at': min(starts, default=None), 'last_at': max(ends, default=None)}

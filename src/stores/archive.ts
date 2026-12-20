@@ -5,6 +5,7 @@ import {projectSource} from '../source-model.js';
 import {observedSource} from '../observed-source.js';
 import {HttpError} from '../http.js';
 import {browserManifests} from './browser-capture.js';
+import {searchText} from './search-words.js';
 
 export interface SourceReference {
   store:'archive';kind:'event';id:string;revision:string;input_hash:string;
@@ -65,7 +66,7 @@ export class ArchiveRepository {
         ON CONFLICT DO NOTHING RETURNING id`,
       [id,value.key,channel??'telegram',value.scope,value.source_id,value.revision,value.origin,value.kind,
         value.occurred_at,Buffer.from(canonical(value.payload)),inputHash,
-        value.text===null?null:Buffer.from(value.text),(value.text??'').replaceAll('\0',''),
+        value.text===null?null:Buffer.from(value.text),searchText(value.text??''),
         value.wire_base64===undefined?null:Buffer.from(value.wire_base64,'base64'),value.bot_id,
         value.source?Buffer.from(canonical(value.source)):null,imported?.received_at??null]);
       if(!added.rowCount) {

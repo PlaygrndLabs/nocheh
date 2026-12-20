@@ -18,6 +18,7 @@ import {
   dateSpan,
   fullTime,
   imagesCostLabel,
+  summariesCostLabel,
   importStatus,
   isResume,
   learningCostLabel,
@@ -545,6 +546,7 @@ function ImportReview({job}: {job: ImportJob}) {
             {job.preview && ' ' + secretCheckCostLabel(job.preview.secret_check)}
             {job.preview?.voice?.notes || job.preview?.voice?.videos ? ' ' + voiceCostLabel(job.preview.voice) : ''}
             {job.preview?.images?.count ? ' ' + imagesCostLabel(job.preview.images) : ''}
+            {job.preview?.summaries?.files ? ' ' + summariesCostLabel(job.preview.summaries) : ''}
           </span>
         </div>
       </CardBody>
