@@ -148,6 +148,14 @@ export async function pruneGuardFragments(derived:pg.ClientBase,before:Date,batc
 }
 export const expireGuardFragments=(derived:pg.ClientBase,before:Date,pause=200)=>drain(()=>pruneGuardFragments(derived,before),pause);
 
+/** A database still starting after a restart takes no connection yet: try again every `pause` up to `attempts` times, so
+ *  the day's pass is not lost to the restart (it runs once at start, then daily). The last refusal is thrown. */
+export async function connectWhenReady<T>(connect:()=>Promise<T>,attempts=15,pause=60000):Promise<T> {
+  for(let attempt=1;;attempt++) {
+    try{return await connect();}catch(error){if(attempt>=attempts)throw error;await delay(pause);}
+  }
+}
+
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href) {
   let days=0;
   try{days=retentionDays();}catch{console.error(JSON.stringify({event:'workflow_history_retention',state:'invalid'}));process.exit(1);}
@@ -162,12 +170,13 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href) {
     // A dropped session (PostgreSQL restarting after a crash) fails the run in progress; without a listener it would end
     // this worker, and nothing starts it again until the database container restarts.
     client.on('error',()=>{});
-    await client.connect();return client;
+    try{await client.connect();}catch(error){await client.end().catch(()=>{});throw error;}
+    return client;
   };
   const run=async(event:string,expire:(clients:pg.Client[])=>Promise<Record<string,number>>,...stores:[string,string,string][])=>{
     const clients:pg.Client[]=[];
     try {
-      for(const [role,database,password] of stores)clients.push(await connect(role,database,password));
+      for(const [role,database,password] of stores)clients.push(await connectWhenReady(()=>connect(role,database,password)));
       console.log(JSON.stringify({event,state:'pruned',days,...await expire(clients)}));
     } catch {console.error(JSON.stringify({event,state:'unavailable'}));}
     finally {for(const client of clients)await client.end().catch(()=>{});}

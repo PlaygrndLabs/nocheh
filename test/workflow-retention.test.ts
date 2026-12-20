@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import pg from 'pg';
-import {expireGuardFragments,expireMemorySummaries,expireTelemetry,expireWorkflowHistory,expireWorkflowRecords,retentionDays} from '../src/workflows/retention.js';
+import {connectWhenReady,expireGuardFragments,expireMemorySummaries,expireTelemetry,expireWorkflowHistory,expireWorkflowRecords,retentionDays} from '../src/workflows/retention.js';
 import {hash,workflowSchema} from '../src/workflows/store.js';
 import {controlGuardSchema,derivedGuardSchema} from '../src/stores/guard-schema.js';
 import {securityCoreSchema} from '../src/security/store.js';
@@ -11,6 +11,15 @@ test('workflow history retention keeps everything by default and rejects invalid
   try{assert.equal(retentionDays(),0);}finally{if(saved!==undefined)process.env.NOCHEH_WORKFLOW_HISTORY_RETENTION_DAYS=saved;}
   assert.equal(retentionDays('0'),0);assert.equal(retentionDays('14'),14);assert.equal(retentionDays('3650'),3650);
   for(const value of ['','-1','3651','1.5','14d',' 14'])assert.throws(()=>retentionDays(value),/invalid_workflow_history_retention/);
+});
+
+test('a database still starting after a restart is tried again, so the day\'s pass is not lost',async()=>{
+  let calls=0;
+  const starting=async()=>{calls++;if(calls<3)throw Error('the database system is starting up');return 'connected';};
+  assert.equal(await connectWhenReady(starting,15,1),'connected');assert.equal(calls,3);
+  calls=0;
+  await assert.rejects(connectWhenReady(async()=>{calls++;throw Error('connection refused');},4,1),/connection refused/);
+  assert.equal(calls,4,'it gives up after its attempts, and the pass logs the store as unavailable');
 });
 
 test('retention removes only history of runs idle past the cutoff',
