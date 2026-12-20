@@ -821,7 +821,9 @@ export class TaskReadRepository {
       const where=await s.access.space(reference);
       let found:Shown;
       if(where!==space)found={space:where,message:null,seen:[]};
-      else if(!await s.access.canLearn(reference,binding)||!await s.access.canRead(principal,reference,binding)||await s.access.notLearned(reference))found={space:where,message:null,seen:[]};
+      // What the group may read, as a history scan reads it (ADR-0441): its imported history and a message kept out of
+      // memory are chat too; a hidden message, and one memory never learns as Nocheh's own or a bare command, are not.
+      else if(!await s.access.canRead(principal,reference,binding)||await s.access.notLearned(reference))found={space:where,message:null,seen:[]};
       else {
         // Not prepared yet, or not readable now: left out, and looked at again by the next read. One such message never
         // stops the read of the message after it.

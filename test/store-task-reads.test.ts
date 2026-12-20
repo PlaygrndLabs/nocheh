@@ -107,6 +107,8 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     assert.equal(await row(quiet.id),undefined);
     assert.equal(Number((await db.query('SELECT count(*) FROM task_reads')).rows[0].count),0,'no earlier message of the fixture is read either');
     assert.equal(await s.taskReads.run(),0);
+    // A message kept out of memory is still chat a later read is shown, as a group's imported history is (ADR-0441).
+    await db.query(`INSERT INTO learning_consent(event_id,enabled,reason,revision) VALUES($1,false,'owner',1)`,[quiet.id]);
 
     // The owner says the login page is merged and Ali reviews it. The model also guesses, repeats what the task says,
     // names a task and a stage the question never held, and tries a field of its own.
