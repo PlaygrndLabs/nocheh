@@ -189,6 +189,16 @@ CASES = [
                                      earlier=[said('Devon', 'Mira, two questions on coupon rules: how much off at most, and can people stack codes?', 'p2'),
                                               said('Mira', 'Max 10% off, and only one code per order.', 'p1')]),
      [want('t8', waits_on=['p2'], never={'stage': {'done', 'dropped', 'review'}})]),
+    # A tick says the ticker's part is done (ADR-0433): with a workflow note naming a reviewer after the builder, the
+    # builder's tick hands the task to that reviewer; the reviewer's own tick finishes it.
+    ('list_tick_hands_on', question(listed('Devon', 'Sprint 12', [item('Login page', True, done_by='Devon Park', done_by_person='p2', task='t1', now='ticked'),
+                                                                  item('Invoice export', task='t3')], 'p2'), workflow=WORKFLOW,
+                                    tasks=[task('t1', 'Login page', 'doing', waits_on=['p2'], here=True, tracks_this_topic=True), task('t3', 'Invoice export', place='Shop team')]),
+     [want('t1', never={'stage': {'done', 'dropped'}}, waits_on=['p3'])]),
+    ('list_tick_by_reviewer', question(listed('Ali', 'Sprint 12', [item('Login page', True, done_by='Ali Rahimi', done_by_person='p3', task='t1', now='ticked'),
+                                                                   item('Invoice export', task='t3')], 'p3'), workflow=WORKFLOW,
+                                       tasks=[task('t1', 'Login page', 'review', waits_on=['p3'], here=True, tracks_this_topic=True), task('t3', 'Invoice export', place='Shop team')]),
+     [want('t1', stage='done')]),
     ('workflow_message_wins', question(said('Mira', 'Ali is away this week, so I merged the login page myself. It is done.', 'p1'), workflow=WORKFLOW),
      [want('t1', stage='done')]),
 ]
