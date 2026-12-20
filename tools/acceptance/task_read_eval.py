@@ -162,6 +162,21 @@ def has_notes(change):
     return 'notes' in change.get('set', ()) and isinstance(change.get('notes'), str) and len(change['notes'].strip()) >= 10
 
 
+def notes_say(pattern):
+    """Notes that carry what the message added: they are free words, so a case looks only for a word they can hardly
+    leave out, in English, as the case's "title_language" asks for them."""
+    return lambda notes: isinstance(notes, str) and re.search(pattern, notes, re.I) is not None
+
+
+# Real chat often adds a detail to work or holds it back without naming anyone: a teammate writes that into the task it
+# belongs to. The saved addresses are one piece of work being built; the saved cards' two parts wait on Mira's review.
+ADDRESSES = task('t41', 'Move saved addresses into their own table', 'doing', waits_on=['p2'], here=True)
+CARDS = [task('t42', 'Show saved cards in the admin panel', 'review', waits_on=['p1'], here=True),
+         task('t43', 'Link the profile page to saved cards', 'review', waits_on=['p1'], here=True)]
+COLUMN = notes_say(r'column|field|how (each|an|the) address|by hand|provider')
+HELD = notes_say(r'releas|hold|held|later')
+
+
 RELAY = 'Priorities. No tick: Devon builds it. Devon ticks: Mira opens the pull request. Mira unticks: back to Devon. Mira ticks: Ali reviews and merges.'
 
 
@@ -302,6 +317,34 @@ CASES = [
      [want('t9', stage='done')]),
     ('ask_with_details', question(said('Mira', 'Devon, please build the gift card page: buyers pick an amount from 10 to 100 and get a code by email.', 'p1'), tasks=ASKS),
      [want('new', waits_on=['p2'])]),
+    ('detail_added_to_work', question(said('Mira', 'The addresses table also needs a column for how each address was added: typed in by hand or filled in from '
+                                           'the card provider. No verify button for the provider ones. Merging duplicate addresses can come later, low priority.', 'p1'),
+                                      tasks=ASKS + [ADDRESSES], title_language='English',
+                                      chat=[sent(2 * 1440, 'Devon', 'Starting to move saved addresses out of the users table today.', 'p2'),
+                                            sent(2 * 1440 - 20, 'Mira', 'Good, keep the old rows working until the migration is done.', 'p1'), *filler(30, 1440, 60),
+                                            sent(25, 'Devon', 'The addresses table is in, and the migration ran on staging.', 'p2')],
+                                      replies_to=[said('Devon', 'The addresses table is in, and the migration ran on staging.', 'p2')]),
+     [want('t41', never={'stage': {'done', 'dropped'}}, notes=COLUMN), want('new', optional=True)]),
+    ('detail_added_to_work_fa', question(said('Mira', 'جدول آدرس‌ها یه ستون هم لازم داره که بگه هر آدرس چطوری اضافه شده: دستی تایپ شده یا از سرویس کارت پر شده. '
+                                              'برای اونایی که از سرویس اومدن دکمه تایید نذاریم. ادغام آدرس‌های تکراری بمونه برای بعد، اولویتش کمه.', 'p1'),
+                                         tasks=ASKS + [ADDRESSES], title_language='English',
+                                         chat=[sent(2 * 1440, 'Devon', 'امروز شروع می‌کنم آدرس‌های ذخیره‌شده رو از جدول کاربرها جدا کنم.', 'p2'),
+                                               sent(2 * 1440 - 20, 'Mira', 'خوبه، تا مایگریشن تموم نشده ردیف‌های قدیمی کار کنن.', 'p1'), *filler(30, 1440, 60, 'fa'),
+                                               sent(25, 'Devon', 'جدول آدرس‌ها اضافه شد و مایگریشن روی استیجینگ اجرا شد.', 'p2')],
+                                         replies_to=[said('Devon', 'جدول آدرس‌ها اضافه شد و مایگریشن روی استیجینگ اجرا شد.', 'p2')]),
+     [want('t41', never={'stage': {'done', 'dropped'}}, notes=COLUMN), want('new', optional=True)]),
+    ('held_from_release', question(said('Mira', 'Nice work. Let us hold all of this back from this release though.', 'p1'), tasks=ASKS + CARDS, title_language='English',
+                                   chat=[sent(3 * 1440, 'Devon', 'Working on saved cards for the admin panel and the profile page.', 'p2'),
+                                         sent(3 * 1440 - 15, 'Mira', 'I will review both once they are up.', 'p1'), *filler(30, 2 * 1440, 90),
+                                         sent(20, 'Devon', 'Saved cards now show in three places: the admin sidebar, a link on the profile page, and the order payload.', 'p2')],
+                                   replies_to=[said('Devon', 'Saved cards now show in three places: the admin sidebar, a link on the profile page, and the order payload.', 'p2')]),
+     [want('t42', never={'stage': {'done', 'dropped'}}, notes=HELD), want('t43', never={'stage': {'done', 'dropped'}}, notes=HELD)]),
+    ('held_from_release_fa', question(said('Mira', 'دمت گرم. ولی همه اینا رو از این ریلیز نگه داریم بیرون.', 'p1'), tasks=ASKS + CARDS, title_language='English',
+                                      chat=[sent(3 * 1440, 'Devon', 'دارم روی کارت‌های ذخیره‌شده برای پنل ادمین و صفحه پروفایل کار می‌کنم.', 'p2'),
+                                            sent(3 * 1440 - 15, 'Mira', 'هر دو رو که بالا اومد ریویو می‌کنم.', 'p1'), *filler(30, 2 * 1440, 90, 'fa'),
+                                            sent(20, 'Devon', 'کارت‌های ذخیره‌شده الان سه جا نشون داده می‌شن: سایدبار ادمین، یه لینک توی صفحه پروفایل، و پی‌لود سفارش.', 'p2')],
+                                      replies_to=[said('Devon', 'کارت‌های ذخیره‌شده الان سه جا نشون داده می‌شن: سایدبار ادمین، یه لینک توی صفحه پروفایل، و پی‌لود سفارش.', 'p2')]),
+     [want('t42', never={'stage': {'done', 'dropped'}}, notes=HELD), want('t43', never={'stage': {'done', 'dropped'}}, notes=HELD)]),
     # A list item whose work a listed task already covers, in another language, is that task: no second task (ADR-0435).
     ('list_item_is_a_listed_task', question(listed('Mira', 'کارهای این هفته', [item('بهبودهای اشتراک‌گذاری کوپن', new='n1'), item('صفحه کارت هدیه', new='n2')], 'p1', posted=True),
                                             tasks=ASKS + [SHARING]),
@@ -473,7 +516,9 @@ def score(expected, result, body=None):
     noted = [change for change in made if change['set'] == ['notes'] and change['task'].startswith('t')]
     made = [change for change in made if change not in noted]
     touched += noted
-    missed = [wanted for wanted in expected if not wanted.get('optional') and not any(meets(change, wanted) for change in made + (touched if not wanted['fields'] else []))]
+    # A want of notes alone is met by a change that writes them; a touch without them does not meet it.
+    missed = [wanted for wanted in expected if not wanted.get('optional')
+              and not any(meets(change, wanted) for change in made + (touched if not set(wanted['fields']) - {'notes'} else []))]
     # A sure change to a wanted task may set more than the case names (a stage beside who it waits on); one to any other task is wrong.
     wrong = [change for change in made if not any(change.get('task') == wanted['task'] for wanted in expected)
              or not any(meets(change, wanted) for wanted in expected)]
