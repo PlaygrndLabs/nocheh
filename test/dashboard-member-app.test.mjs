@@ -20,8 +20,16 @@ const bundle = await build({
 });
 const inputs = Object.keys(bundle.metafile.inputs).filter(path => !path.includes('node_modules'));
 const own = inputs.filter(path => path.startsWith('dashboard/'));
+// The page's own parts are imported as @/components/ui/…, which the dashboard's tsconfig resolves.
 const load = async entry => {
-  const compiled = await build({entryPoints: [entry], bundle: true, write: false, format: 'esm', platform: 'node'});
+  const compiled = await build({
+    entryPoints: [entry],
+    bundle: true,
+    write: false,
+    format: 'esm',
+    platform: 'node',
+    tsconfig: 'tsconfig.dashboard.json',
+  });
   return import('data:text/javascript;base64,' + Buffer.from(compiled.outputFiles[0].text).toString('base64'));
 };
 
@@ -32,6 +40,7 @@ const loadSource = async contents => {
     write: false,
     format: 'esm',
     platform: 'node',
+    tsconfig: 'tsconfig.dashboard.json',
   });
   return import('data:text/javascript;base64,' + Buffer.from(compiled.outputFiles[0].text).toString('base64'));
 };
@@ -49,6 +58,23 @@ test('the member page imports nothing of the owner’s pages, API client or mini
         ['src/member-app-wire.ts', 'src/member-wire.ts', 'src/board-link.ts', 'src/todo-lines.ts'].includes(path),
         path,
       );
+  }
+});
+
+test('the member page is built from shadcn/ui parts, and names colours the way they do', async () => {
+  // The owner's pages keep their hand-made parts; the members' app takes none of them (ADR-0454).
+  for (const path of inputs) {
+    assert.notEqual(path, 'dashboard/ui/core.tsx');
+    assert.notEqual(path, 'dashboard/ui/phone.tsx');
+  }
+  assert.ok(own.some(path => path.startsWith('dashboard/components/ui/')));
+  // On the members' page `muted` and `accent` are soft fills, as shadcn/ui means them, so quiet text is
+  // `text-muted-foreground`; the owner pages' own colour names would show the wrong colour here.
+  const legacy =
+    /\b(?:text-muted(?!-foreground)|text-fg|text-bad|text-good|text-warn|text-accent-text|text-on-accent|bg-surface|bg-subtle|bg-accent-soft|border-line(?:-strong)?|divide-line|shadow-card)(?![\w-])/;
+  for (const path of own.filter(path => /^dashboard\/(?:member[./]|components\/ui\/)/.test(path))) {
+    const found = (await readFile(path, 'utf8')).match(legacy);
+    assert.equal(found, null, `${path} uses ${found?.[0]}`);
   }
 });
 

@@ -5,9 +5,12 @@
 import * as React from 'react';
 import {CalendarClock} from 'lucide-react';
 import type {MemberSchedule, MemberScheduleRequest, MemberSchedules} from '../../src/member-app-wire';
-import {Button, Card, Field, Select, Skeleton} from '../ui/core';
+import {Card, CardContent, CardDescription, CardHeader, CardTitle} from '@/components/ui/card';
+import {NativeSelect, NativeSelectOption} from '@/components/ui/native-select';
+import {Skeleton} from '@/components/ui/skeleton';
 import {memberApi, MemberApiError, operationId} from './api';
 import {type WordKey} from './i18n';
+import {Action, FormField} from './parts';
 import {useToast, useWords} from './shared';
 
 const toasts: Record<MemberScheduleRequest['action'], WordKey> = {
@@ -60,25 +63,25 @@ function TimeZonePicker({value, onSaved}: {value: string | null; onSaved: (zone:
   };
   return (
     <div className="space-y-2">
-      <Field label={t('time_zone_label')} htmlFor="member-time-zone" hint={t('time_zone_hint')}>
-        <Select
+      <FormField label={t('time_zone_label')} htmlFor="member-time-zone" hint={t('time_zone_hint')}>
+        <NativeSelect
           id="member-time-zone"
           value={value ?? ''}
           disabled={busy}
           onChange={event => void save(event.target.value || null)}
         >
-          <option value="">{t('time_zone_owner')}</option>
+          <NativeSelectOption value="">{t('time_zone_owner')}</NativeSelectOption>
           {zones.map(zone => (
-            <option key={zone} value={zone}>
+            <NativeSelectOption key={zone} value={zone}>
               {zone.replaceAll('_', ' ')}
-            </option>
+            </NativeSelectOption>
           ))}
-        </Select>
-      </Field>
+        </NativeSelect>
+      </FormField>
       {here && here !== value && (
-        <Button size="sm" variant="ghost" busy={busy} disabled={busy} onClick={() => void save(here)}>
+        <Action size="sm" variant="outline" busy={busy} onClick={() => void save(here)}>
           {t('time_zone_phone')}
-        </Button>
+        </Action>
       )}
     </div>
   );
@@ -142,77 +145,81 @@ export function MemberScheduleList() {
       .join(' · ');
 
   return (
-    <Card className="space-y-3 p-4">
-      <div>
-        <h2 className="text-sm font-semibold">{t('schedules_title')}</h2>
-        <p className="text-[13px] text-muted">{t('schedules_line')}</p>
+    <Card className="gap-4 py-5 shadow-xs">
+      <CardHeader className="gap-1 px-5">
+        <CardTitle className="text-base">
+          <h2>{t('schedules_title')}</h2>
+        </CardTitle>
+        <CardDescription>{t('schedules_line')}</CardDescription>
         {value && (
-          <p className="mt-1 text-xs text-muted">
+          <p className="text-xs text-muted-foreground">
             {t('schedules_count', {count: value.schedules.length, limit: value.limit})}
           </p>
         )}
-      </div>
-      {value && (
-        <TimeZonePicker
-          value={value.time_zone}
-          onSaved={zone => setValue(now => (now ? {...now, time_zone: zone} : now))}
-        />
-      )}
-      {!value && !failed && <Skeleton className="h-10 w-full" />}
-      {failed && <p className="text-[13px] text-bad">{t('failed')}</p>}
-      {value && !value.schedules.length && <p className="text-[13px] text-muted">{t('schedules_none')}</p>}
-      {!!value?.schedules.length && (
-        <ul className="divide-y divide-line" aria-label={t('schedules_title')}>
-          {value.schedules.map(row => (
-            <li key={row.id} className="space-y-2 py-2">
-              <div className="flex items-center gap-3">
-                <CalendarClock className="size-4 shrink-0 text-muted" aria-hidden />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm" dir="auto">
-                    {row.name || t('unnamed_schedule')}
+      </CardHeader>
+      <CardContent className="space-y-4 px-5">
+        {value && (
+          <TimeZonePicker
+            value={value.time_zone}
+            onSaved={zone => setValue(now => (now ? {...now, time_zone: zone} : now))}
+          />
+        )}
+        {!value && !failed && <Skeleton className="h-10 w-full" />}
+        {failed && <p className="text-sm text-destructive">{t('failed')}</p>}
+        {value && !value.schedules.length && <p className="text-sm text-muted-foreground">{t('schedules_none')}</p>}
+        {!!value?.schedules.length && (
+          <ul className="divide-y" aria-label={t('schedules_title')}>
+            {value.schedules.map(row => (
+              <li key={row.id} className="space-y-2 py-2">
+                <div className="flex items-center gap-3">
+                  <CalendarClock className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm" dir="auto">
+                      {row.name || t('unnamed_schedule')}
+                    </span>
+                    <span className="block text-xs text-muted-foreground" dir="auto">
+                      {line(row)}
+                    </span>
                   </span>
-                  <span className="block text-xs text-muted" dir="auto">
-                    {line(row)}
-                  </span>
-                </span>
-              </div>
-              <div className="flex flex-wrap gap-1.5 ps-7">
-                {row.state !== 'finished' && row.state !== 'not_saved' && (
-                  <Button
+                </div>
+                <div className="flex flex-wrap gap-1.5 ps-7">
+                  {row.state !== 'finished' && row.state !== 'not_saved' && (
+                    <Action
+                      size="sm"
+                      variant="outline"
+                      busy={busy === row.id + (row.state === 'paused' ? 'resume' : 'pause')}
+                      disabled={!!busy}
+                      onClick={() => void act(row, row.state === 'paused' ? 'resume' : 'pause')}
+                    >
+                      {row.state === 'paused' ? t('resume') : t('pause')}
+                    </Action>
+                  )}
+                  {row.state !== 'running' && row.state !== 'finished' && row.state !== 'not_saved' && (
+                    <Action
+                      size="sm"
+                      variant="outline"
+                      busy={busy === row.id + 'run'}
+                      disabled={!!busy}
+                      onClick={() => void act(row, 'run')}
+                    >
+                      {t('run_now')}
+                    </Action>
+                  )}
+                  <Action
                     size="sm"
-                    variant="ghost"
-                    busy={busy === row.id + (row.state === 'paused' ? 'resume' : 'pause')}
+                    variant={confirming === row.id ? 'destructive' : 'ghost'}
+                    busy={busy === row.id + 'delete'}
                     disabled={!!busy}
-                    onClick={() => void act(row, row.state === 'paused' ? 'resume' : 'pause')}
+                    onClick={() => void act(row, 'delete')}
                   >
-                    {row.state === 'paused' ? t('resume') : t('pause')}
-                  </Button>
-                )}
-                {row.state !== 'running' && row.state !== 'finished' && row.state !== 'not_saved' && (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    busy={busy === row.id + 'run'}
-                    disabled={!!busy}
-                    onClick={() => void act(row, 'run')}
-                  >
-                    {t('run_now')}
-                  </Button>
-                )}
-                <Button
-                  size="sm"
-                  variant={confirming === row.id ? 'danger' : 'ghost'}
-                  busy={busy === row.id + 'delete'}
-                  disabled={!!busy}
-                  onClick={() => void act(row, 'delete')}
-                >
-                  {confirming === row.id ? t('delete_confirm') : t('delete')}
-                </Button>
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
+                    {confirming === row.id ? t('delete_confirm') : t('delete')}
+                  </Action>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </CardContent>
     </Card>
   );
 }

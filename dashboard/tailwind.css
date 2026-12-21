@@ -55,66 +55,102 @@
   --overlay: oklch(0.08 0.03 272 / 0.6);
 }
 
-/* The members' app's own look (ADR-0452): near-black on warm white, a black pill for the main action (white in the
-   dark look), and soft pastel chips for whose turn it is and each stage. Only the members' page sets .member. */
+/* shadcn/ui parts (dashboard/components/ui, ADR-0454) read shadcn's own names: background, card, primary, muted and
+   the rest. On the owner's pages those names take the logo's colours above, and --radius keeps Tailwind's own corners.
+   Two names mean something else there: `accent` is the brand colour and `muted` is quiet text, where shadcn means a
+   soft fill by both. So a shadcn part belongs on a page only once that page sets shadcn's meanings, as .member does. */
 :root {
-  --lavender: #e9e2ff;
-  --lavender-text: #4a3a8c;
-  --sky: #dceaff;
-  --sky-text: #1f4f8c;
-  --mint: #d7f2e4;
-  --mint-text: #17643f;
-  --butter: #fbefc4;
-  --butter-text: #6f5200;
+  --radius: 0.5rem;
+  --background: var(--bg);
+  --foreground: var(--text);
+  --card: var(--surface);
+  --card-foreground: var(--text);
+  --popover: var(--surface);
+  --popover-foreground: var(--text);
+  --primary: var(--accent);
+  --primary-foreground: var(--on-accent);
+  --secondary: var(--subtle);
+  --secondary-foreground: var(--text);
+  --muted-foreground: var(--muted);
+  --accent-foreground: var(--on-accent);
+  --destructive: var(--bad);
+  --input: var(--strong-border);
 }
+
+/* The members' app (ADR-0454): shadcn's neutral colours as they come, near black on white, light unless the phone
+   chose dark. Only the members' page sets .member. Here `accent` and `muted` are shadcn's soft fills, so the page
+   writes quiet text as muted-foreground. The names of the owner's pages follow, for the page's body and focus ring. */
 :root.member {
-  --bg: #f6f6f3;
-  --surface: #ffffff;
-  --subtle: #eeeeea;
-  --border: #e4e4df;
-  --strong-border: #d3d3cc;
-  --text: #161618;
-  --muted: #6b6b73;
-  --accent: #161618;
-  --accent-hover: #2b2b30;
-  --accent-soft: #ececef;
-  --accent-text: #161618;
-  --on-accent: #ffffff;
-  --ring: rgb(22 22 24 / 0.35);
+  --radius: 0.625rem;
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.145 0 0);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.145 0 0);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.145 0 0);
+  --primary: oklch(0.205 0 0);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.97 0 0);
+  --secondary-foreground: oklch(0.205 0 0);
+  --muted: oklch(0.97 0 0);
+  --muted-foreground: oklch(0.556 0 0);
+  --accent: oklch(0.97 0 0);
+  --accent-foreground: oklch(0.205 0 0);
+  --destructive: oklch(0.577 0.245 27.325);
+  --border: oklch(0.922 0 0);
+  --input: oklch(0.922 0 0);
+  --ring: oklch(0.708 0 0);
+  --bg: var(--background);
+  --surface: var(--card);
+  --subtle: var(--muted);
+  --strong-border: var(--input);
+  --text: var(--foreground);
+  --on-accent: var(--accent-foreground);
+  --overlay: oklch(0 0 0 / 0.5);
 }
 :root.member.dark {
-  --bg: #161618;
-  --surface: #202023;
-  --subtle: #27272b;
-  --border: #2e2e33;
-  --strong-border: #3b3b41;
-  --text: #f5f5f6;
-  --muted: #a3a3ab;
-  --accent: #f5f5f6;
-  --accent-hover: #ffffff;
-  --accent-soft: #2e2e33;
-  --accent-text: #f5f5f6;
-  --on-accent: #161618;
-  --ring: rgb(245 245 246 / 0.4);
-  --lavender: #c8b6ff;
-  --lavender-text: #1d1640;
-  --sky: #9fc7ff;
-  --sky-text: #0f2440;
-  --mint: #93e0b8;
-  --mint-text: #0d3322;
-  --butter: #f3d37f;
-  --butter-text: #3d2c00;
+  --background: oklch(0.145 0 0);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.205 0 0);
+  --card-foreground: oklch(0.985 0 0);
+  --popover: oklch(0.205 0 0);
+  --popover-foreground: oklch(0.985 0 0);
+  --primary: oklch(0.922 0 0);
+  --primary-foreground: oklch(0.205 0 0);
+  --secondary: oklch(0.269 0 0);
+  --secondary-foreground: oklch(0.985 0 0);
+  --muted: oklch(0.269 0 0);
+  --muted-foreground: oklch(0.708 0 0);
+  --accent: oklch(0.269 0 0);
+  --accent-foreground: oklch(0.985 0 0);
+  --destructive: oklch(0.704 0.191 22.216);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 15%);
+  --ring: oklch(0.556 0 0);
 }
 
 @theme inline {
-  --color-lavender: var(--lavender);
-  --color-lavender-text: var(--lavender-text);
-  --color-sky: var(--sky);
-  --color-sky-text: var(--sky-text);
-  --color-mint: var(--mint);
-  --color-mint-text: var(--mint-text);
-  --color-butter: var(--butter);
-  --color-butter-text: var(--butter-text);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --animate-in: enter var(--tw-duration, 150ms) var(--tw-ease, ease) both;
+  --animate-out: exit var(--tw-duration, 150ms) var(--tw-ease, ease) both;
   --color-bg: var(--bg);
   --color-surface: var(--surface);
   --color-subtle: var(--subtle);
@@ -143,7 +179,76 @@
     Tahoma, sans-serif;
 }
 
+/* How a shadcn part comes and goes (a sheet rising, a menu opening): the few names its classes use, as tw-animate-css
+   writes them. `animate-in` plays from the values below to the part's own place, `animate-out` the other way. */
+@keyframes enter {
+  from {
+    opacity: var(--tw-enter-opacity, 1);
+    transform: translate3d(var(--tw-enter-translate-x, 0), var(--tw-enter-translate-y, 0), 0)
+      scale(var(--tw-enter-scale, 1));
+  }
+}
+@keyframes exit {
+  to {
+    opacity: var(--tw-exit-opacity, 1);
+    transform: translate3d(var(--tw-exit-translate-x, 0), var(--tw-exit-translate-y, 0), 0)
+      scale(var(--tw-exit-scale, 1));
+  }
+}
+@utility fade-in-0 {
+  --tw-enter-opacity: 0;
+}
+@utility fade-out-0 {
+  --tw-exit-opacity: 0;
+}
+@utility zoom-in-95 {
+  --tw-enter-scale: 0.95;
+}
+@utility zoom-out-95 {
+  --tw-exit-scale: 0.95;
+}
+@utility slide-in-from-top-2 {
+  --tw-enter-translate-y: -0.5rem;
+}
+@utility slide-in-from-bottom-2 {
+  --tw-enter-translate-y: 0.5rem;
+}
+@utility slide-in-from-left-2 {
+  --tw-enter-translate-x: -0.5rem;
+}
+@utility slide-in-from-right-2 {
+  --tw-enter-translate-x: 0.5rem;
+}
+@utility slide-in-from-top {
+  --tw-enter-translate-y: -100%;
+}
+@utility slide-in-from-bottom {
+  --tw-enter-translate-y: 100%;
+}
+@utility slide-in-from-left {
+  --tw-enter-translate-x: -100%;
+}
+@utility slide-in-from-right {
+  --tw-enter-translate-x: 100%;
+}
+@utility slide-out-to-top {
+  --tw-exit-translate-y: -100%;
+}
+@utility slide-out-to-bottom {
+  --tw-exit-translate-y: 100%;
+}
+@utility slide-out-to-left {
+  --tw-exit-translate-x: -100%;
+}
+@utility slide-out-to-right {
+  --tw-exit-translate-x: 100%;
+}
+
 @layer base {
+  /* shadcn's base: every border takes the border colour unless a class says otherwise. */
+  :root.member * {
+    @apply border-border outline-ring/50;
+  }
   html {
     color-scheme: light;
   }

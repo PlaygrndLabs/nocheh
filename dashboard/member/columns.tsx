@@ -5,7 +5,11 @@
  */
 import * as React from 'react';
 import type {MemberTaskColumn} from '../../src/member-app-wire';
-import {Field, Input, Select} from '../ui/core';
+import {Checkbox} from '@/components/ui/checkbox';
+import {Input} from '@/components/ui/input';
+import {Label} from '@/components/ui/label';
+import {NativeSelect, NativeSelectOption} from '@/components/ui/native-select';
+import {FormField} from './parts';
 import {Plain, safeHref, useWords, type Board} from './shared';
 
 /** The column types the page shows and sets; a column of any other type is left out. */
@@ -82,7 +86,7 @@ export function ColumnValue({column, value}: {column: MemberTaskColumn; value: u
     const href = safeHref(String(draft));
     if (href)
       return (
-        <a href={href} target="_blank" rel="noopener noreferrer" className="break-all text-accent-text underline">
+        <a href={href} target="_blank" rel="noopener noreferrer" className="break-all underline underline-offset-4">
           {String(draft)}
         </a>
       );
@@ -105,37 +109,29 @@ export function ColumnField({
   const {t} = useWords();
   if (column.type === 'checkbox')
     return (
-      <label className="flex items-center gap-2 text-[13px] font-medium" dir="auto">
-        <input
-          id={id}
-          type="checkbox"
-          className="size-4 accent-[var(--accent)]"
-          checked={value === true}
-          onChange={event => onChange(event.target.checked)}
-        />
+      <Label className="min-h-9" dir="auto">
+        <Checkbox id={id} checked={value === true} onCheckedChange={checked => onChange(checked === true)} />
         {column.name}
-      </label>
+      </Label>
     );
   if (column.type === 'multi_select') {
     const chosen = Array.isArray(value) ? value : [];
     return (
-      <fieldset className="space-y-1.5">
-        <legend className="text-[13px] font-medium" dir="auto">
+      <fieldset className="space-y-2">
+        <legend className="text-sm font-medium" dir="auto">
           {column.name}
         </legend>
         <div className="flex flex-wrap gap-x-4 gap-y-1">
           {(column.options ?? []).map(option => (
-            <label key={option.id} className="flex items-center gap-2 text-sm" dir="auto">
-              <input
-                type="checkbox"
-                className="size-4 accent-[var(--accent)]"
+            <Label key={option.id} className="min-h-9 font-normal" dir="auto">
+              <Checkbox
                 checked={chosen.includes(option.id)}
-                onChange={event =>
-                  onChange(event.target.checked ? [...chosen, option.id] : chosen.filter(item => item !== option.id))
+                onCheckedChange={checked =>
+                  onChange(checked === true ? [...chosen, option.id] : chosen.filter(item => item !== option.id))
                 }
               />
               {option.name}
-            </label>
+            </Label>
           ))}
         </div>
       </fieldset>
@@ -143,16 +139,16 @@ export function ColumnField({
   }
   const text = typeof value === 'string' ? value : '';
   return (
-    <Field label={<span dir="auto">{column.name}</span>} htmlFor={id}>
+    <FormField label={<span dir="auto">{column.name}</span>} htmlFor={id}>
       {column.type === 'select' ? (
-        <Select id={id} value={text} onChange={event => onChange(event.target.value)}>
-          <option value="">{t('column_none')}</option>
+        <NativeSelect id={id} value={text} onChange={event => onChange(event.target.value)}>
+          <NativeSelectOption value="">{t('column_none')}</NativeSelectOption>
           {(column.options ?? []).map(option => (
-            <option key={option.id} value={option.id}>
+            <NativeSelectOption key={option.id} value={option.id}>
               {option.name}
-            </option>
+            </NativeSelectOption>
           ))}
-        </Select>
+        </NativeSelect>
       ) : (
         <Input
           id={id}
@@ -172,7 +168,7 @@ export function ColumnField({
           onChange={event => onChange(event.target.value)}
         />
       )}
-    </Field>
+    </FormField>
   );
 }
 
@@ -218,15 +214,17 @@ export function StatusField({
   const {t} = useWords();
   if (!board.statuses.length) return null;
   return (
-    <Field label={t('field_status')} htmlFor={id}>
-      <Select id={id} value={value} onChange={event => onChange(event.target.value)}>
-        {!board.statuses.some(item => item.id === value) && <option value={value}>{t('column_none')}</option>}
+    <FormField label={t('field_status')} htmlFor={id}>
+      <NativeSelect id={id} value={value} onChange={event => onChange(event.target.value)}>
+        {!board.statuses.some(item => item.id === value) && (
+          <NativeSelectOption value={value}>{t('column_none')}</NativeSelectOption>
+        )}
         {board.statuses.map(item => (
-          <option key={item.id} value={item.id}>
+          <NativeSelectOption key={item.id} value={item.id}>
             {item.name}
-          </option>
+          </NativeSelectOption>
         ))}
-      </Select>
-    </Field>
+      </NativeSelect>
+    </FormField>
   );
 }

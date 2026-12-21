@@ -5,13 +5,21 @@
  * or Restore. A version conflict says so and shows the new version.
  */
 import * as React from 'react';
-import {Bell, Check, ExternalLink, Pencil, RotateCcw, Trash2, Undo2} from 'lucide-react';
+import {Bell, Check, ExternalLink, Eye, Flag, Pencil, RotateCcw, Trash2, TriangleAlert, Undo2} from 'lucide-react';
 import type {MemberDetail, MemberMe, MemberTaskLink, MemberTaskPatch} from '../../src/member-app-wire';
-import {Badge, Button, Field, Input, Notice, Select, Skeleton, Textarea} from '../ui/core';
+import {Alert, AlertDescription} from '@/components/ui/alert';
+import {Badge} from '@/components/ui/badge';
+import {Button} from '@/components/ui/button';
+import {Input} from '@/components/ui/input';
+import {NativeSelect, NativeSelectOption} from '@/components/ui/native-select';
+import {Skeleton} from '@/components/ui/skeleton';
+import {Textarea} from '@/components/ui/textarea';
+import {cn} from '../lib/utils';
 import {memberApi, operationId} from './api';
 import type {Translate, WordKey} from './i18n';
 import {Branches} from './code';
 import {boardColumns, ColumnFields, columnPatch, ColumnValue, draftsOf, StatusField} from './columns';
+import {Action, FormField} from './parts';
 import {
   actorName,
   assigneeText,
@@ -75,8 +83,8 @@ export function historyLines(changes: Record<string, unknown>, t: Translate): st
 
 function Section({title, children}: {title: string; children: React.ReactNode}) {
   return (
-    <section className="space-y-2 border-t border-line pt-3">
-      <h3 className="text-[13px] font-semibold">{title}</h3>
+    <section className="space-y-2.5 border-t pt-4">
+      <h3 className="text-sm font-semibold">{title}</h3>
       {children}
     </section>
   );
@@ -90,7 +98,7 @@ function Linked({items, onOpen}: {items: MemberTaskLink[]; onOpen: (id: string) 
         <li key={item.id}>
           <button
             type="button"
-            className="inline-flex items-center gap-2 text-start text-sm text-accent-text hover:underline"
+            className="inline-flex items-center gap-2 text-start text-sm font-medium underline-offset-4 hover:underline"
             onClick={() => onOpen(item.id)}
           >
             {item.state !== 'open' && <Check className="size-3.5" aria-label={t('state_done')} />}
@@ -199,43 +207,45 @@ export function MemberTaskDrawer({
     task && write && !editing ? (
       <>
         {task.trashed ? (
-          <Button
+          <Action
+            variant="outline"
             busy={busy === 'trash'}
             disabled={!!busy}
             onClick={() => void change('trash', {trashed: false}, 'restored')}
           >
             <Undo2 aria-hidden /> {t('restore')}
-          </Button>
+          </Action>
         ) : (
           <>
-            <Button
-              variant="danger"
+            <Action
+              variant="outline"
+              className="text-destructive hover:text-destructive"
               busy={busy === 'trash'}
               disabled={!!busy}
               onClick={() => void change('trash', {trashed: true}, 'moved_to_trash')}
             >
               <Trash2 aria-hidden /> {t('trash')}
-            </Button>
-            <Button disabled={!!busy} onClick={() => setEditing(true)}>
+            </Action>
+            <Button variant="outline" disabled={!!busy} onClick={() => setEditing(true)}>
               <Pencil aria-hidden /> {t('edit')}
             </Button>
             {task.state === 'open' ? (
-              <Button
-                variant="primary"
+              <Action
                 busy={busy === 'state'}
                 disabled={!!busy}
                 onClick={() => void change('state', {state: 'done'}, 'finished')}
               >
                 <Check aria-hidden /> {t('finish')}
-              </Button>
+              </Action>
             ) : (
-              <Button
+              <Action
+                variant="outline"
                 busy={busy === 'state'}
                 disabled={!!busy}
                 onClick={() => void change('state', {state: 'open'}, 'reopened')}
               >
                 <RotateCcw aria-hidden /> {t('reopen')}
-              </Button>
+              </Action>
             )}
           </>
         )}
@@ -245,11 +255,21 @@ export function MemberTaskDrawer({
   return (
     <Sheet open onClose={onClose} title={title} footer={footer}>
       {!task && !missing && <Skeleton className="h-40 w-full" />}
-      {!task && missing && <p className="text-sm text-muted">{t(missing)}</p>}
+      {!task && missing && <p className="text-sm text-muted-foreground">{t(missing)}</p>}
       {task && (
         <div className="space-y-4" data-task={task.id}>
-          {notice && <Notice tone="warn">{t(notice)}</Notice>}
-          {!write && <p className="rounded-lg bg-subtle px-3 py-2 text-[13px] text-muted">{t('read_only_line')}</p>}
+          {notice && (
+            <Alert>
+              <TriangleAlert className="text-amber-600 dark:text-amber-400" aria-hidden />
+              <AlertDescription className="text-foreground">{t(notice)}</AlertDescription>
+            </Alert>
+          )}
+          {!write && (
+            <Alert>
+              <Eye aria-hidden />
+              <AlertDescription>{t('read_only_line')}</AlertDescription>
+            </Alert>
+          )}
           {editing ? (
             <EditTask
               task={task}
@@ -289,7 +309,7 @@ export function MemberTaskDrawer({
                           href={href}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 text-accent-text underline"
+                          className="inline-flex items-center gap-1 font-medium underline underline-offset-4"
                         >
                           <ExternalLink className="size-3.5" aria-hidden /> {item.title || item.url}
                         </a>
@@ -319,38 +339,38 @@ export function MemberTaskDrawer({
               <ul className="space-y-2" aria-label={t('history')}>
                 {task.activity.map((entry, index) => (
                   <li key={index} className="text-xs">
-                    <span className="flex flex-wrap items-baseline gap-x-3 text-muted">
+                    <span className="flex flex-wrap items-baseline gap-x-3 text-muted-foreground">
                       <span dir="auto">
                         {moment(entry.at)} · {actorName(entry.actor, t)}
                       </span>
                       {write && !editing && entry.id && (entry.undo || entry.restore) && (
                         <span className="ms-auto flex gap-3">
                           {entry.undo && (
-                            <button
-                              type="button"
-                              className="text-accent-text underline disabled:text-muted"
+                            <Button
+                              variant="link"
+                              className="h-auto p-0 text-xs underline"
                               disabled={!!busy}
                               onClick={() => void revert(entry.id!, 'undo')}
                             >
                               {t('undo')}
-                            </button>
+                            </Button>
                           )}
                           {entry.restore && (
-                            <button
-                              type="button"
-                              className="text-accent-text underline disabled:text-muted"
+                            <Button
+                              variant="link"
+                              className="h-auto p-0 text-xs underline"
                               disabled={!!busy}
                               onClick={() => void revert(entry.id!, 'restore')}
                             >
                               {t('restore_version')}
-                            </button>
+                            </Button>
                           )}
                         </span>
                       )}
                     </span>
                     <span className="block">{historyLines(entry.changes, t).join('; ')}</span>
                     {entry.why && (
-                      <span className="block text-muted" dir="auto">
+                      <span className="block text-muted-foreground" dir="auto">
                         {t('history_why', {why: entry.why})}
                       </span>
                     )}
@@ -377,40 +397,54 @@ function Overview({task, me, board}: {task: MemberDetail; me: MemberMe; board: B
   });
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2 text-[13px]">
-        <Badge tone={task.state === 'done' ? 'good' : task.state === 'dropped' ? 'neutral' : 'info'}>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Badge variant="outline" className="gap-1.5">
+          <span
+            aria-hidden
+            className={cn(
+              'size-1.5 shrink-0 rounded-full',
+              task.state === 'done'
+                ? 'bg-emerald-500'
+                : task.state === 'dropped'
+                  ? 'bg-muted-foreground/40'
+                  : 'bg-sky-500',
+            )}
+          />
           {statusName(task, board, t)}
         </Badge>
-        {task.trashed && <Badge tone="bad">{t('in_trash')}</Badge>}
-        {task.archived && <Badge>{t('archived')}</Badge>}
+        {task.trashed && <Badge variant="destructive">{t('in_trash')}</Badge>}
+        {task.archived && <Badge variant="secondary">{t('archived')}</Badge>}
         {task.priority > 0 && task.priority <= 4 && (
-          <Badge tone="warn">{t(('priority_' + task.priority) as WordKey)}</Badge>
+          <Badge variant="outline">
+            <Flag className={task.priority >= 3 ? 'text-amber-600 dark:text-amber-400' : undefined} aria-hidden />
+            {t(('priority_' + task.priority) as WordKey)}
+          </Badge>
         )}
       </div>
-      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-[13px]">
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-sm">
         {due && (
           <>
-            <dt className="text-muted">{t('field_due')}</dt>
+            <dt className="text-muted-foreground">{t('field_due')}</dt>
             <dd>{due}</dd>
           </>
         )}
-        <dt className="text-muted">{t('field_group')}</dt>
+        <dt className="text-muted-foreground">{t('field_group')}</dt>
         <dd dir="auto">{groupTitle(me, task.group, t)}</dd>
         {assignees && (
           <>
-            <dt className="text-muted">{t('assignees')}</dt>
+            <dt className="text-muted-foreground">{t('assignees')}</dt>
             <dd dir="auto">{assignees}</dd>
           </>
         )}
         {task.tags.length > 0 && (
           <>
-            <dt className="text-muted">{t('field_tags')}</dt>
+            <dt className="text-muted-foreground">{t('field_tags')}</dt>
             <dd dir="auto">{task.tags.join(', ')}</dd>
           </>
         )}
         {columns.map(column => (
           <React.Fragment key={column.id}>
-            <dt className="text-muted" dir="auto">
+            <dt className="text-muted-foreground" dir="auto">
               {column.name}
             </dt>
             <dd>
@@ -420,7 +454,7 @@ function Overview({task, me, board}: {task: MemberDetail; me: MemberMe; board: B
         ))}
       </dl>
       {task.notes && <Plain text={task.notes} className="text-sm" />}
-      <p className="space-x-2 text-xs text-muted">
+      <p className="space-x-2 text-xs text-muted-foreground">
         {task.created_by && task.created_at ? (
           <span dir="auto">
             {t('made_by', {who: actorName(task.created_by, t)})} · {moment(task.created_at)}
@@ -481,40 +515,42 @@ function EditTask({
     onSave(patch);
   };
   return (
-    <form onSubmit={save} className="space-y-3" aria-label={t('edit')}>
-      <Field label={t('field_title')} htmlFor="member-edit-title" error={error}>
+    <form onSubmit={save} className="space-y-4" aria-label={t('edit')}>
+      <FormField label={t('field_title')} htmlFor="member-edit-title" error={error}>
         <Input id="member-edit-title" dir="auto" value={title} onChange={event => setTitle(event.target.value)} />
-      </Field>
-      <Field label={t('field_notes')} htmlFor="member-edit-notes">
+      </FormField>
+      <FormField label={t('field_notes')} htmlFor="member-edit-notes">
         <Textarea id="member-edit-notes" dir="auto" value={notes} onChange={event => setNotes(event.target.value)} />
-      </Field>
+      </FormField>
       <StatusField board={board} id="member-edit-status" value={status} onChange={setStatus} />
-      <Field label={t('field_due')} htmlFor="member-edit-due">
+      <FormField label={t('field_due')} htmlFor="member-edit-due">
         <Input id="member-edit-due" type="date" value={due} onChange={event => setDue(event.target.value)} />
-      </Field>
-      <Field label={t('field_tags')} htmlFor="member-edit-tags" hint={t('tags_hint')}>
+      </FormField>
+      <FormField label={t('field_tags')} htmlFor="member-edit-tags" hint={t('tags_hint')}>
         <Input id="member-edit-tags" dir="auto" value={tags} onChange={event => setTags(event.target.value)} />
-      </Field>
-      <Field label={t('field_group')} htmlFor="member-edit-group">
-        <Select id="member-edit-group" value={group} onChange={event => setGroup(event.target.value)}>
+      </FormField>
+      <FormField label={t('field_group')} htmlFor="member-edit-group">
+        <NativeSelect id="member-edit-group" value={group} onChange={event => setGroup(event.target.value)}>
           {groups.map(item => (
-            <option key={item.id} value={item.id}>
+            <NativeSelectOption key={item.id} value={item.id}>
               {item.title?.trim() || t('unnamed_group')}
-            </option>
+            </NativeSelectOption>
           ))}
           {task.group && !groups.some(item => item.id === task.group) && (
-            <option value={task.group}>{t('unnamed_group')}</option>
+            <NativeSelectOption value={task.group}>{t('unnamed_group')}</NativeSelectOption>
           )}
-          <option value="">{t('whole_project')}</option>
-        </Select>
-      </Field>
+          <NativeSelectOption value="">{t('whole_project')}</NativeSelectOption>
+        </NativeSelect>
+      </FormField>
       <AudienceLine projectName={projectName} />
       <ColumnFields board={board} prefix="member-edit" drafts={columns} onChange={setColumns} />
       <div className="flex justify-end gap-2">
-        <Button onClick={onCancel}>{t('cancel')}</Button>
-        <Button variant="primary" type="submit" busy={busy}>
-          {t('save')}
+        <Button variant="outline" onClick={onCancel}>
+          {t('cancel')}
         </Button>
+        <Action type="submit" busy={busy}>
+          {t('save')}
+        </Action>
       </div>
     </form>
   );
@@ -557,12 +593,12 @@ function Reminders({
   const removable = me.mode === 'write' && !task.trashed;
   return (
     <Section title={t('reminders')}>
-      {mine.length === 0 && <p className="text-[13px] text-muted">{t('no_reminders_mine')}</p>}
+      {mine.length === 0 && <p className="text-sm text-muted-foreground">{t('no_reminders_mine')}</p>}
       {mine.length > 0 && (
         <ul className="space-y-1" aria-label={t('reminders')}>
           {mine.map((item, index) => (
             <li key={item.id} className="flex items-center gap-2 text-sm">
-              <Bell className="size-4 shrink-0 text-muted" aria-hidden />
+              <Bell className="size-4 shrink-0 text-muted-foreground" aria-hidden />
               <span className="flex-1">{moment(item.at)}</span>
               {editable && (
                 <Button
@@ -598,31 +634,35 @@ function Reminders({
         </ul>
       )}
       {others > 0 && (
-        <p className="text-[13px] text-muted">{others === 1 ? t('others_one') : t('others_many', {count: others})}</p>
+        <p className="text-sm text-muted-foreground">
+          {others === 1 ? t('others_one') : t('others_many', {count: others})}
+        </p>
       )}
       {editable && adding !== null && (
         <form onSubmit={set} className="flex flex-wrap items-end gap-2">
-          <Field label={t('remind_when')} htmlFor="member-remind-at" error={error}>
+          <FormField label={t('remind_when')} htmlFor="member-remind-at" error={error} className="w-auto flex-1">
             <Input
               id="member-remind-at"
               type="datetime-local"
               value={value}
               onChange={event => setValue(event.target.value)}
             />
-          </Field>
-          <Button variant="primary" type="submit" busy={busy === 'reminders'}>
+          </FormField>
+          <Action type="submit" busy={busy === 'reminders'}>
             {t('set')}
+          </Action>
+          <Button variant="outline" onClick={() => setAdding(null)}>
+            {t('cancel')}
           </Button>
-          <Button onClick={() => setAdding(null)}>{t('cancel')}</Button>
         </form>
       )}
       {editable && adding === null && mine.length < 10 && (
-        <Button size="sm" disabled={!!busy} onClick={() => setAdding('new')}>
+        <Button variant="outline" size="sm" disabled={!!busy} onClick={() => setAdding('new')}>
           <Bell aria-hidden /> {t('remind_me')}
         </Button>
       )}
       {me.mode === 'write' && !me.reminders.available && (
-        <p className="text-[13px] text-muted">{t(whyKey[me.reminders.reason])}</p>
+        <p className="text-sm text-muted-foreground">{t(whyKey[me.reminders.reason])}</p>
       )}
     </Section>
   );
@@ -664,13 +704,13 @@ function Comments({
   };
   return (
     <Section title={t('comments')}>
-      {!task.comment_list.length && <p className="text-[13px] text-muted">{t('no_comments')}</p>}
+      {!task.comment_list.length && <p className="text-sm text-muted-foreground">{t('no_comments')}</p>}
       {task.comment_list.length > 0 && (
         <ul className="space-y-3" aria-label={t('comments')}>
           {task.comment_list.map(comment => (
             <li key={comment.id} className="space-y-0.5">
-              <p className="text-xs text-muted" dir="auto">
-                <span className="font-medium text-fg">{actorName(comment.author, t)}</span> ·{' '}
+              <p className="text-xs text-muted-foreground" dir="auto">
+                <span className="font-medium text-foreground">{actorName(comment.author, t)}</span> ·{' '}
                 {moment(comment.created_at)}
               </p>
               <Plain text={comment.body} className="text-sm" />
@@ -688,9 +728,9 @@ function Comments({
             value={text}
             onChange={event => setText(event.target.value)}
           />
-          <Button type="submit" busy={busy} disabled={!text.trim()}>
+          <Action type="submit" busy={busy} disabled={!text.trim()}>
             {t('send')}
-          </Button>
+          </Action>
         </form>
       )}
     </Section>

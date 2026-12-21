@@ -1,10 +1,10 @@
 /**
- * What the members' app's tabs share: its words and formats, a board's status and column names, who does a task, a side
- * sheet, short messages, and safe links and text.
+ * What the members' app's places share: its words and formats, a board's status and column names, who does a task, a
+ * sheet that rises from the bottom, short messages, and safe links and text. What shows is made of shadcn/ui parts
+ * (dashboard/components/ui, ADR-0454).
  */
 import * as React from 'react';
-import {Dialog as DialogPrimitive} from 'radix-ui';
-import {X} from 'lucide-react';
+import {CircleAlert, CircleCheck, X} from 'lucide-react';
 import type {
   MemberActor,
   MemberMe,
@@ -13,8 +13,16 @@ import type {
   MemberTaskColumn,
   MemberTaskStatus,
 } from '../../src/member-app-wire';
+import {Button} from '@/components/ui/button';
+import {
+  Sheet as SheetRoot,
+  SheetClose,
+  SheetContent,
+  SheetFooter,
+  SheetHeader,
+  SheetTitle,
+} from '@/components/ui/sheet';
 import {cn} from '../lib/utils';
-import {Button} from '../ui/core';
 import {memberAppErrors} from '../../src/member-app-wire';
 import {MemberApiError} from './api';
 import {translate, type Translate, type WordKey} from './i18n';
@@ -182,13 +190,13 @@ export const tagList = (value: string) => [
 export function AudienceLine({projectName}: {projectName: string}) {
   const {t} = useWords();
   return (
-    <p className="text-xs text-muted" dir="auto">
+    <p className="text-xs text-muted-foreground" dir="auto">
       {t('whole_project_line', {project: projectName})}
     </p>
   );
 }
 
-/** A panel over the page, for one task or one form, with its own Close. */
+/** A panel that rises from the bottom, for one task, one form or a short choice, with its own Close. */
 export function Sheet({
   open,
   onClose,
@@ -204,39 +212,38 @@ export function Sheet({
 }) {
   const {t} = useWords();
   return (
-    <DialogPrimitive.Root open={open} onOpenChange={next => !next && onClose()}>
-      <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="fixed inset-0 z-40 bg-overlay" />
-        <DialogPrimitive.Content
-          aria-describedby={undefined}
-          className="fixed inset-x-0 bottom-0 z-50 flex max-h-[92dvh] flex-col rounded-t-xl border border-line bg-surface shadow-xl focus:outline-none"
-        >
-          <div className="flex items-start justify-between gap-3 border-b border-line px-4 py-3">
-            <DialogPrimitive.Title className="min-w-0 text-base font-semibold break-words" dir="auto">
-              {title}
-            </DialogPrimitive.Title>
-            <DialogPrimitive.Close asChild>
-              <Button variant="ghost" size="icon-sm" aria-label={t('close')}>
-                <X aria-hidden />
-              </Button>
-            </DialogPrimitive.Close>
-          </div>
-          <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">{children}</div>
-          {footer && (
-            <div className="flex flex-wrap justify-end gap-2 border-t border-line px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-              {footer}
-            </div>
-          )}
-        </DialogPrimitive.Content>
-      </DialogPrimitive.Portal>
-    </DialogPrimitive.Root>
+    <SheetRoot open={open} onOpenChange={next => !next && onClose()}>
+      <SheetContent
+        side="bottom"
+        showCloseButton={false}
+        aria-describedby={undefined}
+        className="mx-auto max-h-[92dvh] w-full max-w-xl gap-0 rounded-t-2xl data-[state=closed]:duration-200 data-[state=open]:duration-300"
+      >
+        <SheetHeader className="flex-row items-start justify-between gap-3 py-2.5 pr-2.5 pl-4">
+          <SheetTitle className="min-w-0 py-1.5 text-base leading-snug break-words" dir="auto">
+            {title}
+          </SheetTitle>
+          <SheetClose asChild>
+            <Button variant="ghost" size="icon" className="shrink-0 rounded-full" aria-label={t('close')}>
+              <X aria-hidden />
+            </Button>
+          </SheetClose>
+        </SheetHeader>
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">{children}</div>
+        {footer && (
+          <SheetFooter className="flex-row flex-wrap justify-end border-t px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+            {footer}
+          </SheetFooter>
+        )}
+      </SheetContent>
+    </SheetRoot>
   );
 }
 
 type Toast = {id: number; text: string; bad: boolean};
 const ToastContext = React.createContext<(text: string, bad?: boolean) => void>(() => {});
 export const useToast = () => React.useContext(ToastContext);
-/** Short messages at the bottom, read out by screen readers. */
+/** Short messages at the top, read out by screen readers. */
 export function Toasts({children}: {children: React.ReactNode}) {
   const [toasts, setToasts] = React.useState<Toast[]>([]);
   const next = React.useRef(0);
@@ -249,17 +256,22 @@ export function Toasts({children}: {children: React.ReactNode}) {
     <ToastContext.Provider value={show}>
       {children}
       <div
-        className="pointer-events-none fixed inset-x-0 bottom-24 z-[60] flex flex-col items-center gap-2 px-4"
+        className="pointer-events-none fixed inset-x-0 top-3 z-[60] flex flex-col items-center gap-2 px-4"
         role="status"
       >
         {toasts.map(toast => (
           <p
             key={toast.id}
             className={cn(
-              'rounded-lg px-3 py-2 text-[13px] shadow-lg',
-              toast.bad ? 'bg-bad text-on-accent' : 'bg-fg text-bg',
+              'flex max-w-sm items-center gap-2 rounded-lg border bg-popover px-3.5 py-2.5 text-[13px] font-medium text-popover-foreground shadow-lg',
+              toast.bad && 'text-destructive',
             )}
           >
+            {toast.bad ? (
+              <CircleAlert className="size-4 shrink-0" aria-hidden />
+            ) : (
+              <CircleCheck className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden />
+            )}
             {toast.text}
           </p>
         ))}

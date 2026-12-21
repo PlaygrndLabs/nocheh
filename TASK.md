@@ -102,8 +102,9 @@ Nocheh is in development mode and not yet released. Everything below is built an
   with a tick, an add box that needs only a title, a full-page task); Health, archive and trash and signing out are
   under More ([ADR-0391](docs/adr/0391-the-mini-apps-tasks-page-is-made-for-a-phone.md)). The members' app opens on
   one numbered to-do list with a menu, adds many to-dos at once, and lets members with write access reorder the list
-  and hand a task's turn ([ADR-0452](docs/adr/0452-the-members-app-is-one-to-do-list.md)); checked in the preview, not
-  yet on a live install or in a real Telegram app. `/todo` adds a pasted list as tasks and `/list` shows the list, each
+  and hand a task's turn ([ADR-0452](docs/adr/0452-the-members-app-is-one-to-do-list.md)), built from shadcn/ui parts
+  ([ADR-0454](docs/adr/0454-the-members-app-is-built-from-shadcn-ui-parts.md)); checked in the preview, not yet on a
+  live install or in a real Telegram app. `/todo` adds a pasted list as tasks and `/list` shows the list, each
   with an "Open list" button, and groups' command menu lists them
   ([ADR-0453](docs/adr/0453-a-group-adds-to-dos-and-opens-its-list-by-command.md)); not yet sent in a live group.
 - Operations: daily backups, export and import, an encrypted off-site copy (off until the owner

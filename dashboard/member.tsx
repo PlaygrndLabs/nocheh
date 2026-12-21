@@ -1,17 +1,19 @@
 /**
  * The members' app (step 5, ADR-0265): what a member opens from the menu button in their own private chat with Nocheh,
  * at /m/, only from the groups they joined, through `/api/member` only. It opens on one to-do list (ADR-0452); the
- * topic board, groups, trash and settings are behind the round menu button, each with its way back to the list.
+ * topic board, groups, trash and settings are behind the round menu button, each with its way back to the list. The
+ * page is made of shadcn/ui parts in shadcn's own colours (ADR-0454), and of nothing the owner's pages are made of.
  *
  * It imports nothing from the owner's pages, lib/api.ts or mini.tsx, never reads the owner page's storage keys, strips
  * the launch from the address at once, renders no raw HTML and follows only http(s) links.
  */
 import * as React from 'react';
 import {createRoot} from 'react-dom/client';
-import {ChevronLeft, Hash, Settings as SettingsIcon, Trash2, UsersRound} from 'lucide-react';
+import {ChevronLeft} from 'lucide-react';
 import type {MemberMe} from '../src/member-app-wire';
+import {Button} from '@/components/ui/button';
+import {Skeleton} from '@/components/ui/skeleton';
 import {cn} from './lib/utils';
-import {Button, LoadingRows} from './ui/core';
 import {LogoMark} from './ui/logo';
 import {memberApi, MemberApiError, SCREEN_EVENT, screenFor, useLaunch, type Screen} from './member/api';
 import type {WordKey} from './member/i18n';
@@ -26,20 +28,13 @@ import {
   writeUi,
   type Launch,
 } from './member/launch';
-import {makeWords, Sheet, Toasts, WordsContext, useWords} from './member/shared';
+import {makeWords, Toasts, WordsContext, useWords} from './member/shared';
 import {MemberList, MemberTrash, type ListFocus} from './member/list';
+import {MemberMenu, type Place} from './member/menu';
 import {MemberBoard} from './member/board';
 import {MemberGroups} from './member/groups';
 import {MemberSettings} from './member/settings';
 
-/** Where the member is: the list, or one place behind the menu. */
-type Place = 'list' | 'board' | 'groups' | 'trash' | 'settings';
-const places: {id: Exclude<Place, 'list'>; word: WordKey; Icon: React.ComponentType<{className?: string}>}[] = [
-  {id: 'board', word: 'tab_board', Icon: Hash},
-  {id: 'groups', word: 'tab_groups', Icon: UsersRound},
-  {id: 'trash', word: 'filter_trash', Icon: Trash2},
-  {id: 'settings', word: 'tab_settings', Icon: SettingsIcon},
-];
 type State = 'loading' | 'ready' | 'unreachable' | 'no_launch' | 'signed_out' | Screen;
 
 /** A whole-page message instead of the app: no data, and Close where Telegram can close it. */
@@ -62,10 +57,14 @@ function Message({
       </div>
       <div className="space-y-2">
         <h1 className="text-lg font-semibold">{t(title)}</h1>
-        <p className="text-sm text-muted">{t(body)}</p>
+        <p className="text-sm text-muted-foreground">{t(body)}</p>
       </div>
       {action}
-      {close && <Button onClick={() => telegramEvent('web_app_close')}>{t('close')}</Button>}
+      {close && (
+        <Button variant="outline" onClick={() => telegramEvent('web_app_close')}>
+          {t('close')}
+        </Button>
+      )}
     </div>
   );
 }
@@ -75,7 +74,6 @@ function MemberApp({launch}: {launch: Launch}) {
   const [state, setState] = React.useState<State>(launch.data ? 'loading' : 'no_launch');
   const [me, setMe] = React.useState<MemberMe | null>(null);
   const [place, setPlace] = React.useState<Place>('list');
-  const [menu, setMenu] = React.useState(false);
   const [focus, setFocus] = React.useState<ListFocus>({});
   // What a group's "Open board" button asked for, used once: later loads leave the member where they went.
   const start = React.useRef(launch.start);
@@ -148,27 +146,29 @@ function MemberApp({launch}: {launch: Launch}) {
     );
   else if (state === 'loading' || !me)
     body = (
-      <div className="mx-auto max-w-md p-6" aria-label={words.t('loading')}>
-        <LoadingRows rows={3} />
+      <div className="mx-auto max-w-2xl space-y-4 p-4" aria-busy="true" aria-label={words.t('loading')}>
+        <Skeleton className="h-8 w-40" />
+        <Skeleton className="h-20 w-full rounded-xl" />
+        <Skeleton className="h-48 w-full rounded-xl" />
       </div>
     );
   else
     body = (
       <div className="flex h-dvh flex-col">
         {place !== 'list' && (
-          <nav aria-label={words.t('main_nav')} className="shrink-0 px-2 pt-2">
-            <button
-              type="button"
+          <nav aria-label={words.t('main_nav')} className="mx-auto w-full max-w-2xl shrink-0 px-2 pt-2">
+            <Button
+              variant="ghost"
               onClick={() => {
                 // The list from here opens on the remembered project, not on a group tapped earlier.
                 setFocus({});
                 setPlace('list');
               }}
-              className="flex h-11 items-center gap-1 rounded-full pr-4 pl-2 text-[15px] font-medium"
+              className="h-10 gap-1 rounded-full pr-4 pl-2 text-[15px]"
             >
               <ChevronLeft className="size-5" aria-hidden />
               {words.t('back_to_list')}
-            </button>
+            </Button>
           </nav>
         )}
         {/* The list keeps Add to-dos in view and scrolls its own rows, as Board does; the other places scroll whole. */}
@@ -179,7 +179,9 @@ function MemberApp({launch}: {launch: Launch}) {
             place === 'list' || place === 'board' ? 'overflow-hidden' : 'overflow-y-auto',
           )}
         >
-          {place === 'list' && <MemberList me={me} focus={focus} onMe={load} onMenu={() => setMenu(true)} />}
+          {place === 'list' && (
+            <MemberList me={me} focus={focus} onMe={load} menu={<MemberMenu me={me} onGo={setPlace} />} />
+          )}
           {place === 'board' && <MemberBoard me={me} onMe={load} />}
           {place === 'groups' && (
             <MemberGroups
@@ -194,25 +196,6 @@ function MemberApp({launch}: {launch: Launch}) {
           {place === 'trash' && <MemberTrash me={me} onMe={load} />}
           {place === 'settings' && <MemberSettings me={me} onSignedOut={signedOut} />}
         </main>
-        <Sheet open={menu} onClose={() => setMenu(false)} title={words.t('menu')}>
-          <ul className="space-y-0.5">
-            {places.map(({id, word, Icon}) => (
-              <li key={id}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPlace(id);
-                    setMenu(false);
-                  }}
-                  className="flex min-h-12 w-full items-center gap-3 rounded-xl px-3 text-left text-[15px] hover:bg-subtle"
-                >
-                  <Icon className="size-5 text-muted" />
-                  {words.t(word)}
-                </button>
-              </li>
-            ))}
-          </ul>
-        </Sheet>
       </div>
     );
   return (

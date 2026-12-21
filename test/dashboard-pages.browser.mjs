@@ -4615,8 +4615,8 @@ async function settles(locator, expected) {
 /** A place behind the members' app's menu: Board, Groups, Trash or Settings. */
 async function memberGo(page, name) {
   await page.getByRole('button', {name: 'Menu'}).click();
-  await page.getByRole('dialog', {name: 'Menu'}).getByRole('button', {name}).click();
-  await page.getByRole('dialog', {name: 'Menu'}).waitFor({state: 'detached'});
+  await page.getByRole('menu', {name: 'Menu'}).getByRole('menuitem', {name}).click();
+  await page.getByRole('menu').waitFor({state: 'detached'});
 }
 /** Where the members' app is: the list, or a place behind the menu. */
 const memberPlace = page => page.locator('main').getAttribute('data-place');
@@ -4648,14 +4648,13 @@ test('the members’ app opens from the launch on one list, with a menu for the 
   assert.equal(await page.locator('input[type=password]').count(), 0, 'no password');
   // Everything else is behind the round menu button, each with its way back to the list (ADR-0452).
   await page.getByRole('button', {name: 'Menu'}).click();
-  const menu = page.getByRole('dialog', {name: 'Menu'});
-  assert.deepEqual((await menu.getByRole('button').allInnerTexts()).map(text => text.trim()).filter(Boolean), [
-    'Board',
-    'Groups',
-    'Trash',
-    'Settings',
-  ]);
-  await menu.getByRole('button', {name: 'Settings'}).click();
+  const menu = page.getByRole('menu', {name: 'Menu'});
+  await menu.getByText('Signed in as Lena').waitFor();
+  assert.deepEqual(
+    (await menu.getByRole('menuitem').allInnerTexts()).map(text => text.trim()),
+    ['Board', 'Groups', 'Trash', 'Settings'],
+  );
+  await menu.getByRole('menuitem', {name: 'Settings'}).click();
   await page.getByRole('heading', {name: 'Settings', level: 1}).waitFor();
   assert.equal(await memberPlace(page), 'settings');
   await page.getByRole('navigation', {name: 'Main'}).getByRole('button', {name: 'List'}).click();
@@ -4678,7 +4677,13 @@ test('the members’ app shows only the member’s boards: one numbered list, Do
   const list = page.getByRole('list', {name: 'To-do list'});
   await list.getByText('Print the launch posters').waitFor();
   assert.equal(await list.getByRole('listitem').count(), 5);
-  await page.getByText(/^5 open, 0 on your turn$/).waitFor();
+  // The page opens on one line that says what waits on the member, then the counts as tiles (ADR-0454).
+  await page.getByText('Nothing waits on you. 5 to-dos are open.', {exact: true}).waitFor();
+  const show = page.getByRole('radiogroup', {name: 'Show'});
+  assert.deepEqual(
+    (await show.getByRole('radio').allInnerTexts()).map(text => text.replace(/\s+/g, ' ').trim()),
+    ['Open 5 1 due this week', 'My turn 0 All clear', 'Done 1 This week'],
+  );
   // Numbered from the top, P1 first (ADR-0452).
   assert.deepEqual(
     await list.locator(':scope > li').evaluateAll(items => items.map(item => item.textContent.match(/^P\d+/)?.[0])),
@@ -4699,7 +4704,7 @@ test('the members’ app shows only the member’s boards: one numbered list, Do
   await page.getByRole('dialog', {name: 'Send the thank-you notes'}).getByRole('button', {name: 'All details'}).click();
   await page.getByRole('dialog').getByText('Finished by Ravi').waitFor();
   await page.getByRole('dialog').getByRole('button', {name: 'Close'}).click();
-  await page.getByRole('radio', {name: 'All'}).click();
+  await page.getByRole('radio', {name: 'Open'}).click();
   // Done this week folds away under the list.
   const week = page.getByRole('region', {name: 'Done this week'});
   await week.getByRole('button', {name: /Done this week/}).click();
@@ -5189,7 +5194,7 @@ test('the members’ app finishes a to-do with the tick on its line, and reopens
   assert.equal(await done.getAttribute('aria-checked'), 'true');
   await done.click();
   await page.getByText('Reopened.').waitFor();
-  await page.getByRole('radio', {name: 'All'}).click();
+  await page.getByRole('radio', {name: 'Open'}).click();
   await settles(list.getByRole('listitem'), 5);
   // The trash has no tick and no Add to-dos.
   await memberGo(page, 'Trash');
@@ -5248,11 +5253,21 @@ test('the members’ app moves a to-do by its handle or from its sheet, keeps th
   await sheet.getByRole('radiogroup', {name: 'Stage'}).getByRole('radio', {name: 'Not started'}).click();
   await page.getByText('Stage is now Not started.').waitFor();
   await sheet.getByRole('button', {name: 'Close'}).click();
-  await page.getByText(/^5 open, 1 on your turn$/).waitFor();
+  await page.getByText('One to-do waits on you.', {exact: true}).waitFor();
   await page.getByRole('radio', {name: 'My turn'}).click();
   const mine = page.getByRole('list', {name: 'My turn'});
   await settles(mine.getByRole('listitem'), 1);
   await mine.getByLabel('Whose turn: Me').waitFor();
+  // On her own turn the line hands it on, to someone else or to nobody yet (ADR-0454).
+  await mine.getByRole('button', {name: 'Hand on “Print the launch posters”'}).click();
+  const hand = page.getByRole('menu');
+  assert.deepEqual(await hand.getByRole('menuitem').allInnerTexts(), ['Ravi', 'Sana', 'Mira', 'Nobody yet']);
+  await hand.getByRole('menuitem', {name: 'Sana'}).click();
+  await page.getByText('It’s Sana’s turn now.').waitFor();
+  await page.getByText('Nothing is on your turn.').waitFor();
+  await page.getByText('Nothing waits on you. 5 to-dos are open.', {exact: true}).waitFor();
+  await page.getByRole('radio', {name: 'Open'}).click();
+  assert.equal(await page.getByRole('button', {name: /^Hand on/}).count(), 0, 'only on the member’s own turn');
   // Each move sent the whole list's order, and the list opens in it again.
   const orders = answers.filter(({path, request}) => path === '/api/member/tasks/order' && request);
   assert.deepEqual(
@@ -6135,8 +6150,8 @@ test('the members’ app is light by default, and keeps the look chosen on this 
   const {page, problems} = await openPhone(launch + darkTelegram);
   await page.getByRole('heading', {name: 'To-do list', level: 1}).waitFor();
   assert.equal(await isDark(page), false);
-  // The members' app's own colours (ADR-0452).
-  assert.deepEqual(await lastColours(page), ['{"color":"#f6f6f3"}', '{"color":"#f6f6f3"}', '{"color":"#ffffff"}']);
+  // Telegram's bars take the members' app's own page colour (ADR-0454).
+  assert.deepEqual(await lastColours(page), ['{"color":"#ffffff"}', '{"color":"#ffffff"}', '{"color":"#ffffff"}']);
   await memberGo(page, 'Settings');
   const look = page.getByRole('radiogroup', {name: 'Look'});
   assert.equal(await look.getByRole('radio', {name: 'Light'}).getAttribute('aria-checked'), 'true');
@@ -6147,7 +6162,7 @@ test('the members’ app is light by default, and keeps the look chosen on this 
   assert.equal(await isDark(page), false);
   await look.getByRole('radio', {name: 'Dark'}).click();
   assert.equal(await isDark(page), true);
-  assert.deepEqual(await lastColours(page), ['{"color":"#161618"}', '{"color":"#161618"}', '{"color":"#202023"}']);
+  assert.deepEqual(await lastColours(page), ['{"color":"#0a0a0a"}', '{"color":"#0a0a0a"}', '{"color":"#0a0a0a"}']);
   // The choice is kept on this phone, beside the project last opened, in the page's own key.
   assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('nocheh.member-ui')).look), 'dark');
   await page.goto('about:blank');
