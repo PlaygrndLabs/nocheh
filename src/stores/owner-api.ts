@@ -19,8 +19,9 @@ export const ownerStoragePath=(path:string):boolean=>/^\/v1\/(?:private-answers|
 export class OwnerStorageApi {
   constructor(readonly services:StorageServices){}
   owns(path:string):boolean {
-    // The GitHub copies are management's alone: never an ownerStoragePath, which a browser reaches through the dashboard.
-    return /^\/v1\/imports\/legacy(?:\/[a-f0-9]{64}|\/files\/[a-f0-9]{64}\/bytes)?$/.test(path)||ownerStoragePath(path)||/^\/v1\/(?:exports\/(?:sources|derivatives(?:\/types)?|derivative-history|owner-data(?:\/tables)?)|imports\/(?:sources|derivatives(?:\/verify)?|owner-data)|original-files\/[a-f0-9]{64}\/bytes)$/.test(path)||path==='/v1/background-jobs/copies';
+    // The GitHub copies and the pull requests read from GitHub (ADR-0450) are management's alone: never an ownerStoragePath,
+    // which a browser reaches through the dashboard.
+    return /^\/v1\/imports\/legacy(?:\/[a-f0-9]{64}|\/files\/[a-f0-9]{64}\/bytes)?$/.test(path)||ownerStoragePath(path)||/^\/v1\/(?:exports\/(?:sources|derivatives(?:\/types)?|derivative-history|owner-data(?:\/tables)?)|imports\/(?:sources|derivatives(?:\/verify)?|owner-data)|original-files\/[a-f0-9]{64}\/bytes)$/.test(path)||path==='/v1/background-jobs/copies'||path==='/v1/github/pulls';
   }
   async request(principal:Reader,method:string,url:URL,input?:unknown):Promise<unknown> {
     admin(principal);const path=url.pathname,s=this.services,q=url.searchParams;
@@ -43,7 +44,12 @@ export class OwnerStorageApi {
     if(path==='/v1/keys/stop'){if(method!=='POST')throw new HttpError(405,'method_not_allowed');return s.keys.stop(principal,keyStopRequest(input));}
     if(path==='/v1/owner-autonomy')return method==='GET'?s.ownerAutonomy.get(principal):s.ownerAutonomy.save(principal,input);
     // A Notion connection's settings: the owner's own, or a project's named by ?project= (ADR-0268).
-    if(path==='/v1/github-projects')return method==='GET'?s.jobs.repoProjects(principal):s.jobs.setRepoProject(principal,input);
+    // Each linked repository comes with how the reads of its pull requests stand (ADR-0450).
+    if(path==='/v1/github-projects') {
+      const linked=method==='GET'?await s.jobs.repoProjects(principal):await s.jobs.setRepoProject(principal,input),reads=await s.githubPulls.status();
+      return {repos:linked.repos.map(row=>({...row,pulls:reads.get(row.repo as string)??null}))};
+    }
+    if(path==='/v1/github/pulls')return method==='GET'?s.githubPulls.plan(principal):s.githubPulls.save(principal,input);
     if(path==='/v1/notion')return method==='GET'?s.notion.get(principal,notionTarget(q.get('project')??undefined)):s.notion.save(principal,input);
     // A Google Sheets connection's list and its Picked sheets or All sheets switch: the owner's own, or a project's named by
     // ?project= (ADR-0332). Its Google sign-in is the management service's.

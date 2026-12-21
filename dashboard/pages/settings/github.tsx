@@ -4,13 +4,14 @@
  * Each repository is the owner's own or linked to one project, whose groups may use it (ADR-0269).
  * Connect GitHub sends the owner to GitHub, which creates the app and then asks which repositories
  * it may read, and brings them back here. The app's key never comes back and never reaches a box.
+ * A project's repositories show how the reads of their pull requests for its task lists stand (ADR-0450).
  * Every control acts at once. Copy has its own busy state, and Remove and Disconnect never wait
  * for a copy.
  */
 import {useEffect, useRef, useState} from 'react';
 import {Copy, ExternalLink, RefreshCw, Trash2, Unplug} from 'lucide-react';
 import {apiPost, type ApiError} from '../../lib/api';
-import {copyingRow, offersDisconnect} from '../../lib/github';
+import {copyingRow, offersDisconnect, pullsLine, type PullReads} from '../../lib/github';
 import {refreshResources, useResource} from '../../lib/resource';
 import {ago, dateTime} from '../../lib/system-format';
 import {
@@ -43,7 +44,7 @@ type Copied = {
   copied_at: string;
   missing: boolean;
 };
-type RepoLink = {repo: string; project_id: string};
+type RepoLink = {repo: string; project_id: string; pulls?: PullReads | null};
 type ProjectChoice = {id: string; name: string; state: string};
 type GithubApp = {name: string; account: string; install_url: string; settings_url: string};
 type GithubStatus = {
@@ -86,7 +87,7 @@ const failures: Record<string, string> = {
 const failureWords = (e: unknown) => failures[(e as ApiError)?.message ?? ''] ?? errorWords(e);
 
 const connectHelp =
-  'Nocheh makes its own GitHub app. GitHub asks you to create it, then which repositories it may read, and brings you back here. The app can only read code, and its key stays with Nocheh.';
+  'Nocheh makes its own GitHub app. GitHub asks you to create it, then which repositories it may read, and brings you back here. The app can only read code and pull requests, and its key stays with Nocheh.';
 const reconnectHelp =
   'GitHub refused Nocheh’s app. It may have been deleted on GitHub, or this computer’s clock may be wrong. Nocheh tries it again every hour, and jobs keep the copies they have. Connect again to make a new app.';
 const disconnectText =
@@ -279,6 +280,7 @@ export function GithubConnection() {
     named.set(key, {...(named.get(key) ?? {name: copy.repo}), copy});
   }
   const linked = new Map((links.data?.repos ?? []).map(link => [link.repo, link.project_id]));
+  const pullReads = new Map((links.data?.repos ?? []).map(link => [link.repo, link.pulls]));
   const active = (projects.data?.projects ?? []).filter(project => project.state === 'active');
   const link = (repo: string, project: string) =>
     act('link:' + repo, async () => {
@@ -441,6 +443,9 @@ export function GithubConnection() {
                               ? 'The copy is missing on this computer'
                               : `${saved.branch} at ${saved.commit.slice(0, 7)}, copied ${ago(saved.copied_at)}, ${megabytes(saved.bytes)} MB, ${saved.files.toLocaleString('en-US')} files`}
                       </p>
+                      {linked.has(row.name.toLowerCase()) && (
+                        <PullsLine reads={pullReads.get(row.name.toLowerCase())} settings={data.app?.settings_url} />
+                      )}
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                       <Select
@@ -526,6 +531,24 @@ export function GithubConnection() {
   );
 }
 
+/** How the reads of a linked repository's pull requests stand (ADR-0450); a refusal links to the app on GitHub. */
+function PullsLine({reads, settings}: {reads: PullReads | null | undefined; settings: string | undefined}) {
+  const line = pullsLine(reads, ago);
+  return (
+    <p className={'text-[13px] ' + (line.problem ? 'text-warn' : 'text-muted')}>
+      {line.text}
+      {reads?.problem === 'github_pulls_not_allowed' && settings && (
+        <>
+          {' '}
+          <a className="underline" href={settings + '/permissions'} target="_blank" rel="noreferrer">
+            Open the app’s permissions
+          </a>
+        </>
+      )}
+    </p>
+  );
+}
+
 /** A project's GitHub repositories in its drawer (ADR-0269): linked by name, used in its groups' code jobs and lookups.
  *  Each change saves at once, as the page's Save sits behind the drawer. */
 export function ProjectGithub({project}: {project: {id: string; name: string}}) {
@@ -577,7 +600,13 @@ export function ProjectGithub({project}: {project: {id: string; name: string}}) 
           <ul className="divide-y divide-line" aria-label="This project’s repositories">
             {mine.map(repo => (
               <li key={repo} className="flex items-center justify-between gap-2 py-2">
-                <span className="truncate font-medium">{names.get(repo) ?? repo}</span>
+                <div className="min-w-0">
+                  <p className="truncate font-medium">{names.get(repo) ?? repo}</p>
+                  <PullsLine
+                    reads={all.find(link => link.repo === repo)?.pulls}
+                    settings={status.data?.app?.settings_url}
+                  />
+                </div>
                 <Button size="sm" variant="ghost" busy={busy === repo} onClick={() => void save(repo, false)}>
                   <Unplug aria-hidden /> Unlink
                 </Button>

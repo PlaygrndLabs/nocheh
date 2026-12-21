@@ -713,8 +713,14 @@ export async function startManagement() {
     if(stopping||operationBusy||maintenance.active||locked.has('github-connection'))return;
     void exclusive('github-connection',()=>python({operation:'github.refresh'})).catch(()=>{});
   },60*60*1000);githubCheck.unref();
+  // Every five minutes, what changed in the pull requests of the repositories linked to a project is read for the task
+  // lists (ADR-0450). A read still running, a backup, a restore or an apply skips the turn.
+  const pullsCheck=setInterval(()=>{
+    if(stopping||operationBusy||maintenance.active||locked.has('github-pulls'))return;
+    void exclusive('github-pulls',()=>python({operation:'github.pulls'})).catch(()=>{});
+  },5*60*1000);pullsCheck.unref();
   const stop = () => {
-    if(stopping)return;stopping=true;clearInterval(schedule);clearInterval(problemCheck);clearInterval(githubCheck);
+    if(stopping)return;stopping=true;clearInterval(schedule);clearInterval(problemCheck);clearInterval(githubCheck);clearInterval(pullsCheck);
     live.closeAll();
     for (const [id,child] of active) if(activeJobs.get(id)?.kind==='import')child.kill('SIGTERM');
     // A partial request or stalled stream must not hold a reload open forever.

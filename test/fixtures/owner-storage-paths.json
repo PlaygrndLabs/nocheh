@@ -128,6 +128,7 @@
  {"path": "/v1/guards/derived_artifacts/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/revisions/3", "owner_storage": true, "allowed_path": true},
  {"path": "/v1/memory/provenance", "owner_storage": true, "allowed_path": true},
  {"path": "/v1/background-jobs/copies", "owner_storage": false, "allowed_path": false},
+ {"path": "/v1/github/pulls", "owner_storage": false, "allowed_path": false},
  {"path": "/v1/private-answers/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "owner_storage": false, "allowed_path": false},
  {"path": "/v1/chat-tools/history", "owner_storage": false, "allowed_path": false},
  {"path": "/v1/chat-sends/1", "owner_storage": false, "allowed_path": false},

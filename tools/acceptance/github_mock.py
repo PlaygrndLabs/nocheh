@@ -5,7 +5,7 @@ as a bare copy served over dumb HTTP, and a made-up app key, an RSA key openssl 
 its modulus beside it. The model fixture mounts that folder read-only and serves:
 
 - GitHub's create page for a manifest (`/github/web/settings/apps/new`), which takes only an app that reads code and
-  nothing else, and answers with where GitHub sends the browser back, with a one-time code;
+  pull requests and nothing else, and answers with where GitHub sends the browser back, with a one-time code;
 - the install page (`/github/web/apps/<slug>/installations/new`), which installs the app for example-org's
   repositories and answers with the way back;
 - the REST calls github.py makes (`/github/api/...`): the manifest conversion, which hands over the app's key once; the
@@ -247,7 +247,7 @@ class GithubMock:
             except ValueError:
                 manifest = None
             state = request.query_params.get('state') or ''
-            if not isinstance(manifest, dict) or manifest.get('default_permissions') != {'contents': 'read', 'metadata': 'read'} \
+            if not isinstance(manifest, dict) or manifest.get('default_permissions') != {'contents': 'read', 'metadata': 'read', 'pull_requests': 'read'} \
                     or manifest.get('default_events') != [] or manifest.get('public') is not False or 'hook_attributes' in manifest \
                     or not str(manifest.get('redirect_url', '')).endswith('/connect/github') or manifest.get('setup_url') != manifest['redirect_url'] \
                     or not re.fullmatch(r'Nocheh-[a-f0-9]{6}', str(manifest.get('name'))) or not state:
@@ -308,7 +308,7 @@ class GithubMock:
                 body = None
             permissions = (body or {}).get('permissions')
             wanted = (body or {}).get('repositories')
-            if not isinstance(permissions, dict) or not set(permissions.items()) <= {('contents', 'read'), ('metadata', 'read')} \
+            if not isinstance(permissions, dict) or not set(permissions.items()) <= {('contents', 'read'), ('metadata', 'read'), ('pull_requests', 'read')} \
                     or wanted is not None and not (isinstance(wanted, list) and all(isinstance(item, str) and self.repository(ORGANIZATION, item) for item in wanted)):
                 return unprocessable('Invalid permissions or repositories')
             token = 'gh' + 's_' + secrets.token_hex(18)

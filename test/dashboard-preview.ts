@@ -255,8 +255,12 @@ const githubApp={name:'Nocheh-a1b2c3',account:'octo-example',install_url:'/__pre
 let githubSignIn:{connected:boolean;app:typeof githubApp|null;connected_at:number|null;reconnect:boolean;listed:typeof githubListed;listed_at:number|null}=
   {connected:false,app:null,connected_at:null,reconnect:false,listed:[],listed_at:null};
 let githubCopies:Record<string,unknown>[]=[];
-// The repositories linked to a project, by lower-case name (ADR-0269).
+// The repositories linked to a project, by lower-case name (ADR-0269), each with how the reads of its pull requests
+// stand (ADR-0450): widgets is read, GitHub refuses gadgets' pull requests.
 const githubLinks=new Map<string,string>();
+const githubPullReads=():Record<string,unknown>=>({'example-org/widgets':{pulls:12,read_at:new Date(Date.now()-3*60000).toISOString(),filled:true,problem:null},
+ 'example-org/gadgets':{pulls:0,read_at:new Date(Date.now()-60000).toISOString(),filled:false,problem:'github_pulls_not_allowed'}});
+const githubLinked=()=>{const reads=githubPullReads();return {repos:[...githubLinks].sort().map(([repo,project_id])=>({repo,project_id,pulls:reads[repo]??null}))};};
 const githubStatus=()=>({...githubSignIn,copies:githubCopies.map(copy=>({...copy,missing:false}))});
 const tasks=new TaskRepository(pool,async()=>{throw new HttpError(403,'owner_private_turn_required');}),taskOwner={admin:true,scope:null};
 await tasks.create(taskOwner,{operation_id:'preview-1',title:'Book the Iceland flights',notes:'Window seats if possible.',group:'-10042/topic/7',tags:['Travel'],due_on:new Date(Date.now()+3*864e5).toISOString().slice(0,10)});
@@ -868,7 +872,7 @@ const server=createServer((req,res)=>{void(async()=>{
  // with the installation. The dashboard's return page then opens the dashboard on them, as management.ts does.
  if(req.method==='POST'&&path==='/__preview/github/new'){let raw='';for await(const part of req)raw+=part;
   const manifest=JSON.parse(new URLSearchParams(raw).get('manifest')??'{}');
-  if(JSON.stringify(manifest.default_permissions)!==JSON.stringify({contents:'read',metadata:'read'})||manifest.public!==false)throw new HttpError(400,'manifest_not_read_only');
+  if(JSON.stringify(manifest.default_permissions)!==JSON.stringify({contents:'read',metadata:'read',pull_requests:'read'})||manifest.public!==false)throw new HttpError(400,'manifest_not_read_only');
   res.writeHead(302,{location:'/connect/github?code=preview-code&state='+encodeURIComponent(url.searchParams.get('state')??'')});res.end();return;}
  if(req.method==='GET'&&path==='/__preview/github/install'){res.writeHead(302,{location:'/connect/github?installation_id=1&setup_action=install'});res.end();return;}
  if(req.method==='GET'&&path==='/connect/github'){res.writeHead(302,{location:githubReturn(url.searchParams)});res.end();return;}
@@ -1089,7 +1093,7 @@ const server=createServer((req,res)=>{void(async()=>{
   if(route==='/sheets')return json(res,200,await sheets.get(taskOwner,sheetsTarget(url.searchParams.get('project')??undefined)));
   if(route==='/sheets/all')return json(res,200,await sheets.all(taskOwner));
   if(route==='/connections/github')return json(res,200,githubStatus());
-  if(route==='/github-projects')return json(res,200,{repos:[...githubLinks].sort().map(([repo,project_id])=>({repo,project_id}))});
+  if(route==='/github-projects')return json(res,200,githubLinked());
   if(route==='/tasks')return json(res,200,await tasks.list(taskOwner,taskQuery(url.searchParams)));
   if(route==='/tasks/settings')return json(res,200,await tasks.settings(taskOwner));
   if(route==='/tasks/updates')return json(res,200,await taskReads.list(taskOwner,{show:url.searchParams.get('show'),scope:url.searchParams.get('scope')}));
@@ -1201,11 +1205,11 @@ const server=createServer((req,res)=>{void(async()=>{
   if(route==='/github-projects'){
     if(typeof body.repo!=='string'||!/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(body.repo)||!(body.project===null||typeof body.project==='string'))throw new HttpError(400,'invalid_github_repo');
     if(body.project===null)githubLinks.delete(body.repo.toLowerCase());else githubLinks.set(body.repo.toLowerCase(),body.project as string);
-    return json(res,200,{repos:[...githubLinks].sort().map(([repo,project_id])=>({repo,project_id}))});
+    return json(res,200,githubLinked());
   }
   if(route==='/connections/github/start'){if(body.redirect!==new URL(String(body.redirect)).origin+'/connect/github')throw new HttpError(400,'invalid_github_redirect');
     return json(res,200,{action:'/__preview/github/new?state=fixture-state',manifest:JSON.stringify({name:'Nocheh-a1b2c3',url:new URL(String(body.redirect)).origin,
-      redirect_url:body.redirect,setup_url:body.redirect,setup_on_update:true,public:false,default_permissions:{contents:'read',metadata:'read'},default_events:[]})});}
+      redirect_url:body.redirect,setup_url:body.redirect,setup_on_update:true,public:false,default_permissions:{contents:'read',metadata:'read',pull_requests:'read'},default_events:[]})});}
   // A code from a sign-in that came back while Nocheh was busy: the real route refuses it before github.py sees it.
   if(route==='/connections/github/finish'&&body.code==='preview-busy')throw new HttpError(409,'wait_for_active_jobs');
   if(route==='/connections/github/finish'){if(body.state!=='fixture-state'||body.code!=='preview-code')throw new HttpError(400,'github_sign_in_expired');
