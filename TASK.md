@@ -215,6 +215,10 @@ Checks and follow-ups:
   reply times with a summary in place passed on real models (one-page and 150-page PDF, close to ADR-0420's), and
   `python3 -m tools.acceptance.file_summary_eval` passed 12 of 12 on the default Secret check model. After the company
   update, read only: Usage shows "File summaries" with no failures, and a saved long file's text starts with its summary.
+- The agent reads a message as it is now ([ADR-0451](docs/adr/0451-the-agent-reads-a-message-as-it-is-now.md)):
+  store tests cover search, memory hits, chat pages, opened records and reply quotes. After the update, one check on
+  the development install: edit a group message's words, then ask the agent in that group about the old words; it
+  finds nothing, and reading the chat shows the message once, with its new words.
 - A reworded Fact starts no memory sweep ([ADR-0361](docs/adr/0361-a-reworded-fact-starts-no-memory-sweep.md)): on the
   development install, after the update, "Replace long-term memory" reaches Ready, the epoch moves only on rewordings and
   owner changes, and open background work drains; no `invalid_learning_batch` job keeps retrying.

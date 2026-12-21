@@ -451,7 +451,8 @@ export class TelegramDispatchRepository {
       if(state.state!=='suppressed'||!['not_addressed','not_allowed','conversation_not_selected','member_daily_limit'].includes(state.error_code))break;
       try {
         if(await this.access.space((await this.archive.captured(row.id)).reference)!==space)continue;
-        const guarded=await this.sources.read(principal,row.id),text=typeof guarded.event.text==='string'&&guarded.event.text?guarded.event.text.slice(0,1000):'[A message without text]';
+        // A message edited since reads as it is now (ADR-0451).
+        const guarded=await this.sources.read(principal,await this.sources.now(principal,row.id)),text=typeof guarded.event.text==='string'&&guarded.event.text?guarded.event.text.slice(0,1000):'[A message without text]';
         read.push({id:row.id,original:JSON.parse(row.payload.toString()),payload:guarded.event.payload,text});
       } catch {continue;}
       if(read.length===20)break;

@@ -623,6 +623,8 @@ export function storageServer(s:StorageServices,config:Settings,call:RuntimeCall
       }
       if(path==='/v1/graph')return json(res,200,await s.sources.graph(principal,url.searchParams.get('scope')??'*',url.searchParams.get('after')??'',limit(url.searchParams.get('limit')),url.searchParams.get('focus')??''));
       const event=path.match(/^\/v1\/events\/([a-f0-9]{64})$/);
+      // The agent opens an edited message as it is now, whichever of its revisions it names (ADR-0451).
+      if(event)event[1]=await s.sources.now(principal,event[1]!);
       // archive_read asks for the thread around a message (ADR-0261); without it, the read is today's.
       if(event&&(url.searchParams.has('replies')||url.searchParams.has('chain'))) {
         const bounded=(name:string,fallback:number,most:number)=>{const value=url.searchParams.get(name);
