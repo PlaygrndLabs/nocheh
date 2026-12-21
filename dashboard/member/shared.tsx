@@ -101,6 +101,7 @@ export function problem(error: unknown): {word: WordKey; reload: boolean} | null
   if (error.code === memberAppErrors.remindersUnavailable) return {word: 'reminders_unavailable', reload: true};
   if (error.code === memberAppErrors.busy) return {word: 'busy', reload: false};
   if (error.code === memberAppErrors.fieldNotAllowed) return {word: 'not_allowed', reload: false};
+  if (error.code === memberAppErrors.personNotAllowed) return {word: 'person_not_allowed', reload: false};
   if (error.code === memberAppErrors.conflict) return {word: 'conflict', reload: false};
   // An undo or restore the history can no longer give; the task itself is still there.
   if (['task_changed_since', 'task_version_unavailable', 'task_change_not_found'].includes(error.code))
@@ -248,7 +249,7 @@ export function Toasts({children}: {children: React.ReactNode}) {
     <ToastContext.Provider value={show}>
       {children}
       <div
-        className="pointer-events-none fixed inset-x-0 bottom-20 z-[60] flex flex-col items-center gap-2 px-4"
+        className="pointer-events-none fixed inset-x-0 bottom-24 z-[60] flex flex-col items-center gap-2 px-4"
         role="status"
       >
         {toasts.map(toast => (

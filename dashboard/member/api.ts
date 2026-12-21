@@ -17,6 +17,7 @@ import {
   type MemberSchedules,
   type MemberTaskCommentRequest,
   type MemberTaskCreateRequest,
+  type MemberTaskOrderRequest,
   type MemberTaskPage,
   type MemberTaskQuery,
   type MemberTaskRevertRequest,
@@ -104,6 +105,7 @@ export const memberApi = {
     call<MemberDetail>('POST', '/tasks/' + id + '/comments', request),
   revert: (id: string, request: MemberTaskRevertRequest) =>
     call<MemberDetail>('POST', '/tasks/' + id + '/revert', request),
+  order: (request: MemberTaskOrderRequest) => call<Record<string, never>>('POST', '/tasks/order', request),
   reminders: () => call<MemberReminder[]>('GET', '/reminders'),
   schedules: () => call<MemberSchedules>('GET', '/schedules'),
   schedule: (id: string, request: MemberScheduleRequest) =>

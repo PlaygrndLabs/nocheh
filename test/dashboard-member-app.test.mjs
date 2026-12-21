@@ -45,7 +45,10 @@ test('the member page imports nothing of the owner’s pages, API client or mini
     assert.notEqual(path, 'dashboard/ui/save-bar.tsx', path + ' reaches the owner API');
     // From the server side, only the shared wire shapes (values and types, nothing that runs on a server).
     if (path.startsWith('src/'))
-      assert.ok(['src/member-app-wire.ts', 'src/member-wire.ts', 'src/board-link.ts'].includes(path), path);
+      assert.ok(
+        ['src/member-app-wire.ts', 'src/member-wire.ts', 'src/board-link.ts', 'src/todo-lines.ts'].includes(path),
+        path,
+      );
   }
 });
 

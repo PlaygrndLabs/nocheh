@@ -55,7 +55,66 @@
   --overlay: oklch(0.08 0.03 272 / 0.6);
 }
 
+/* The members' app's own look (ADR-0452): near-black on warm white, a black pill for the main action (white in the
+   dark look), and soft pastel chips for whose turn it is and each stage. Only the members' page sets .member. */
+:root {
+  --lavender: #e9e2ff;
+  --lavender-text: #4a3a8c;
+  --sky: #dceaff;
+  --sky-text: #1f4f8c;
+  --mint: #d7f2e4;
+  --mint-text: #17643f;
+  --butter: #fbefc4;
+  --butter-text: #6f5200;
+}
+:root.member {
+  --bg: #f6f6f3;
+  --surface: #ffffff;
+  --subtle: #eeeeea;
+  --border: #e4e4df;
+  --strong-border: #d3d3cc;
+  --text: #161618;
+  --muted: #6b6b73;
+  --accent: #161618;
+  --accent-hover: #2b2b30;
+  --accent-soft: #ececef;
+  --accent-text: #161618;
+  --on-accent: #ffffff;
+  --ring: rgb(22 22 24 / 0.35);
+}
+:root.member.dark {
+  --bg: #161618;
+  --surface: #202023;
+  --subtle: #27272b;
+  --border: #2e2e33;
+  --strong-border: #3b3b41;
+  --text: #f5f5f6;
+  --muted: #a3a3ab;
+  --accent: #f5f5f6;
+  --accent-hover: #ffffff;
+  --accent-soft: #2e2e33;
+  --accent-text: #f5f5f6;
+  --on-accent: #161618;
+  --ring: rgb(245 245 246 / 0.4);
+  --lavender: #c8b6ff;
+  --lavender-text: #1d1640;
+  --sky: #9fc7ff;
+  --sky-text: #0f2440;
+  --mint: #93e0b8;
+  --mint-text: #0d3322;
+  --butter: #f3d37f;
+  --butter-text: #3d2c00;
+}
+
 @theme inline {
+  --color-lavender: var(--lavender);
+  --color-lavender-text: var(--lavender-text);
+  --color-sky: var(--sky);
+  --color-sky-text: var(--sky-text);
+  --color-mint: var(--mint);
+  --color-mint-text: var(--mint-text);
+  --color-butter: var(--butter);
+  --color-butter-text: var(--butter-text);
   --color-bg: var(--bg);
   --color-surface: var(--surface);
   --color-subtle: var(--subtle);

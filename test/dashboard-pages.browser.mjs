@@ -4599,38 +4599,54 @@ async function settles(locator, expected) {
     await new Promise(resolve => setTimeout(resolve, 100));
   assert.equal(await locator.count(), expected);
 }
-const memberTab = (page, name) => page.getByRole('navigation').getByRole('button', {name});
-/** The project the members' Tasks tab shows: its name is the page's picker. */
+/** A place behind the members' app's menu: Board, Groups, Trash or Settings. */
+async function memberGo(page, name) {
+  await page.getByRole('button', {name: 'Menu'}).click();
+  await page.getByRole('dialog', {name: 'Menu'}).getByRole('button', {name}).click();
+  await page.getByRole('dialog', {name: 'Menu'}).waitFor({state: 'detached'});
+}
+/** Where the members' app is: the list, or a place behind the menu. */
+const memberPlace = page => page.locator('main').getAttribute('data-place');
+/** The titles of a members' app list, top first. */
+const memberTitles = list =>
+  list.locator(':scope > li').evaluateAll(items => items.map(item => item.querySelector('span[dir=auto]').textContent));
+/** A to-do's full details in the members' app: its line opens a short sheet, and All details there opens the rest. */
+async function memberDetails(page, title) {
+  await page.getByRole('list', {name: 'To-do list'}).getByText(title, {exact: true}).click();
+  await page.getByRole('dialog', {name: title}).getByRole('button', {name: 'All details'}).click();
+  const drawer = page.getByRole('dialog', {name: title});
+  await drawer.locator('[data-task]').waitFor();
+  return drawer;
+}
+/** The project the members' list shows: its name is the page's picker. */
 const memberProject = (page, name) => page.getByRole('button', {name: name + '. Change project', exact: true});
 async function chooseMemberProject(page, name) {
   await page.getByRole('button', {name: /\. Change project$/}).click();
   await page.getByRole('radiogroup', {name: 'Projects'}).getByRole('radio', {name}).click();
   await memberProject(page, name).waitFor();
 }
-/** One choice in the Filters sheet of the members' Tasks tab, such as a group or a tag. */
-async function chooseMemberFilter(page, kind, name) {
-  await page.getByRole('button', {name: 'Filters', exact: true}).click();
-  await page
-    .getByRole('dialog', {name: 'Filters'})
-    .getByRole('radiogroup', {name: kind})
-    .getByRole('radio', {name})
-    .click();
-}
 
-test('the members’ app opens from the launch with five tabs, Chat greyed, no password, and a bare address', async () => {
+test('the members’ app opens from the launch on one list, with a menu for the rest, no password and a bare address', async () => {
   await resetMembers();
   const {page, problems, answers} = await openMember(201);
-  await page.getByRole('heading', {name: 'Tasks', level: 1}).waitFor();
+  await page.getByRole('heading', {name: 'To-do list', level: 1}).waitFor();
   assert.equal(new URL(page.url()).hash, '', 'the launch is gone from the address');
-  assert.deepEqual(
-    (await page.getByRole('navigation', {name: 'Main'}).getByRole('button').allInnerTexts()).map(text => text.trim()),
-    ['Tasks', 'Board', 'Groups', 'Chat', 'Settings'],
-  );
-  assert.equal(await memberTab(page, 'Chat').getAttribute('aria-disabled'), 'true');
+  assert.equal(await page.getByRole('navigation').count(), 0, 'no tab bar');
   assert.equal(await page.locator('input[type=password]').count(), 0, 'no password');
-  // Greyed, it still says why when tapped.
-  await memberTab(page, 'Chat').click({force: true});
-  await page.getByText('Coming later.').waitFor();
+  // Everything else is behind the round menu button, each with its way back to the list (ADR-0452).
+  await page.getByRole('button', {name: 'Menu'}).click();
+  const menu = page.getByRole('dialog', {name: 'Menu'});
+  assert.deepEqual((await menu.getByRole('button').allInnerTexts()).map(text => text.trim()).filter(Boolean), [
+    'Board',
+    'Groups',
+    'Trash',
+    'Settings',
+  ]);
+  await menu.getByRole('button', {name: 'Settings'}).click();
+  await page.getByRole('heading', {name: 'Settings', level: 1}).waitFor();
+  assert.equal(await memberPlace(page), 'settings');
+  await page.getByRole('navigation', {name: 'Main'}).getByRole('button', {name: 'List'}).click();
+  await page.getByRole('heading', {name: 'To-do list', level: 1}).waitFor();
   // Every call goes to the members' API with the launch and nothing of the owner's.
   assert.ok(answers.length > 0);
   for (const {headers} of answers) {
@@ -4642,41 +4658,48 @@ test('the members’ app opens from the launch with five tabs, Chat greyed, no p
   await page.close();
 });
 
-test('the members’ app shows only the member’s boards, with remembered project chips, filters and groups', async () => {
+test('the members’ app shows only the member’s boards: one numbered list, Done, the backlog, the trash and groups', async () => {
   await resetMembers();
   const {page, problems, answers} = await openMember(201);
   await memberProject(page, 'Studio launch').waitFor();
-  const list = page.getByRole('region', {name: 'Studio launch'});
+  const list = page.getByRole('list', {name: 'To-do list'});
   await list.getByText('Print the launch posters').waitFor();
   assert.equal(await list.getByRole('listitem').count(), 5);
-  // A board is the project's whole list: a task of Print crew, a group Lena is not in, shows by that group's name.
-  await list.getByRole('listitem').filter({hasText: 'Proof the banner'}).getByText('Print crew').waitFor();
+  await page.getByText(/^5 open, 0 on your turn$/).waitFor();
+  // Numbered from the top, P1 first (ADR-0452).
+  assert.deepEqual(
+    await list.locator(':scope > li').evaluateAll(items => items.map(item => item.textContent.match(/^P\d+/)?.[0])),
+    ['P1', 'P2', 'P3', 'P4', 'P5'],
+  );
+  // A board is the project's whole list: a task of Print crew, a group Lena is not in, names that group in its sheet.
+  await list.getByText('Proof the banner', {exact: true}).click();
+  const sheet = page.getByRole('dialog', {name: 'Proof the banner'});
+  await sheet.getByText('P5 · Studio launch · Print crew').waitFor();
+  await sheet.getByRole('button', {name: 'Close'}).click();
   // A title is text, never HTML.
   await list.getByText('<img src=x onerror=alert(1)> Label the seed trays').waitFor();
   assert.equal(await page.locator('img[src="x"]').count(), 0);
-  // Mine: the task Lena made or set a reminder on.
-  await page.getByRole('button', {name: 'Mine'}).click();
-  await settles(list.getByRole('listitem'), 1);
-  await list.getByRole('listitem').getByText('Print the launch posters').waitFor();
-  await page.getByRole('button', {name: 'Mine'}).click();
+  // Done: what is finished, and who finished it in its details.
   await page.getByRole('radio', {name: 'Done'}).click();
-  await page.getByText('Send the thank-you notes').click();
+  const done = page.getByRole('list', {name: 'Done'});
+  await done.getByText('Send the thank-you notes').click();
+  await page.getByRole('dialog', {name: 'Send the thank-you notes'}).getByRole('button', {name: 'All details'}).click();
   await page.getByRole('dialog').getByText('Finished by Ravi').waitFor();
   await page.getByRole('dialog').getByRole('button', {name: 'Close'}).click();
-  await page.getByRole('radio', {name: 'Trash'}).click();
-  await page.getByText('Old flyer draft').waitFor();
-  // A task left alone for long is under Backlog, not on the open list (ADR-0410).
-  await page.getByRole('radio', {name: 'Backlog'}).click();
-  await settles(list.getByRole('listitem'), 1);
-  await list.getByText('Sort the old props').waitFor();
-  await page.getByRole('radio', {name: 'Open'}).click();
-  await list.getByText('Print the launch posters').waitFor();
+  await page.getByRole('radio', {name: 'All'}).click();
+  // Done this week folds away under the list.
+  const week = page.getByRole('region', {name: 'Done this week'});
+  await week.getByRole('button', {name: /Done this week/}).click();
+  await week.getByText('Send the thank-you notes').waitFor();
+  // A task left alone for long is in the backlog, folded under the list, not on it (ADR-0410).
   assert.equal(await list.getByText('Sort the old props').count(), 0);
-  // Tags and groups are behind one Filters button; a filter that is on shows under the switch and comes off in a tap.
-  await chooseMemberFilter(page, 'Tag', 'Print');
-  await settles(list.getByRole('listitem'), 1);
-  await page.getByRole('button', {name: 'Remove the filter Print'}).click();
-  await settles(list.getByRole('listitem'), 5);
+  const backlog = page.getByRole('region', {name: 'Backlog'});
+  await backlog.getByRole('button', {name: /Backlog/}).click();
+  await backlog.getByText('Sort the old props').waitFor();
+  // The trash is behind the menu.
+  await memberGo(page, 'Trash');
+  await page.getByText('Old flyer draft').waitFor();
+  await page.getByRole('navigation', {name: 'Main'}).getByRole('button', {name: 'List'}).click();
   // Another project, remembered on this phone for the next launch.
   await chooseMemberProject(page, 'Garden redesign');
   await page.getByText('Measure the beds').waitFor();
@@ -4686,8 +4709,8 @@ test('the members’ app shows only the member’s boards, with remembered proje
   );
   await openMember(201, {page});
   await memberProject(page, 'Garden redesign').waitFor();
-  // Groups: each with its board, and a tap opens that group's tasks.
-  await memberTab(page, 'Groups').click();
+  // Groups: each with its board, and a tap opens that group's to-dos.
+  await memberGo(page, 'Groups');
   const groups = page.getByRole('list', {name: 'Groups'});
   await groups.getByText('Studio launch · 3 open tasks').waitFor();
   await groups.getByRole('listitem').filter({hasText: 'Weekend notes'}).getByText('No task board').waitFor();
@@ -4700,22 +4723,6 @@ test('the members’ app shows only the member’s boards, with remembered proje
   assert.deepEqual(problems, []);
   await page.close();
 });
-
-/** The preview's messages for ADR-0261 step 4 (test/dashboard-preview.ts, sourcesFixture). */
-const sourceIds = {
-  tour: 'e1'.repeat(32),
-  tourReply: 'e2'.repeat(32),
-  forecast: 'e3'.repeat(32),
-  packing: 'e4'.repeat(32),
-  booking: 'e5'.repeat(32),
-  opening: 'e6'.repeat(32),
-  photo: 'e8'.repeat(32),
-  voice: 'b'.repeat(64),
-};
-/** One of a message panel's sections, by its heading. */
-const panelSection = (page, title) =>
-  page.getByRole('dialog').locator('section', {has: page.getByRole('heading', {name: title, exact: true})});
-const linksTo = async (scope, id) => scope.locator(`a[href="#messages?source=${id}"]`).count();
 
 test('hiding a message hides its direct reply too by default, and Undo brings both back', async () => {
   const {page, problems} = await open('messages?source=' + sourceIds.tour);
@@ -4798,7 +4805,7 @@ test('a message in a topic shows its Topic and never Replies to, and a retired m
 test('the members’ app has a Board of tracked topics by stage, and a member with write access moves one', async () => {
   await resetMembers();
   const {page, problems} = await openMember(201);
-  await memberTab(page, 'Board').click();
+  await memberGo(page, 'Board');
   const board = page.getByRole('region', {name: 'Studio launch'});
   // A topic shows by its own name under its stage, with who it waits on, its priority in words, its group and its task (ADR-0427).
   const printing = board.getByRole('region', {name: 'At the printer'});
@@ -4828,7 +4835,7 @@ test('the members’ app has a Board of tracked topics by stage, and a member wi
   await drawer.waitFor({state: 'detached'});
   // With read access the topics show under their stages, and no button changes one.
   const reader = await openMember(202);
-  await memberTab(reader.page, 'Board').click();
+  await memberGo(reader.page, 'Board');
   await reader.page.getByRole('heading', {name: 'Board', level: 1}).waitFor();
   await reader.page.getByText('Launch posters', {exact: true}).waitFor();
   assert.equal(await reader.page.getByRole('button', {name: /Change stage$/}).count(), 0);
@@ -4837,39 +4844,47 @@ test('the members’ app has a Board of tracked topics by stage, and a member wi
   await reader.page.close();
 });
 
-test('the members’ app adds a task for a group or the whole project, comments, reminds, finishes and trashes', async () => {
+test('the members’ app adds a pasted list, one to-do per line, on someone’s turn and on top, then comments, reminds, finishes and trashes one', async () => {
   await resetMembers();
   const {page, problems, answers} = await openMember(201);
-  await page.getByRole('button', {name: 'New task'}).click();
-  const form = page.getByRole('dialog', {name: 'New task'});
-  // The member's own group by default. Any group of the project is a label to choose, and the line says that everyone in
-  // the project's groups sees the task whatever its group (ADR-0276).
-  assert.equal(await form.getByLabel('Group').inputValue(), '-30001');
+  const list = page.getByRole('list', {name: 'To-do list'});
+  await settles(list.getByRole('listitem'), 5);
+  await page.getByRole('button', {name: 'Add to-dos'}).click();
+  const form = page.getByRole('dialog', {name: 'Add to-dos'});
+  // Everyone in the project's groups sees what is added, whatever its group (ADR-0276).
+  await form.getByText('Everyone in Studio launch’s groups will see this task, whatever its group.').waitFor();
+  // A pasted list: its numbers, bullets and empty lines are left out (ADR-0452).
+  await form.getByLabel('To-dos, one per line').fill('P1. Hang the bunting\n\n2) Buy the tape\n- [ ] Sweep the hall');
+  await form.getByRole('radiogroup', {name: 'Whose turn'}).getByRole('radio', {name: 'Sana', exact: true}).click();
+  await form.getByRole('radiogroup', {name: 'Put them'}).getByRole('radio', {name: 'On top'}).click();
+  await form.getByRole('button', {name: 'Add 3 to-dos'}).click();
+  await page.getByText('Added 3 to-dos.').waitFor();
+  await settles(list.getByRole('listitem'), 8);
+  assert.deepEqual((await memberTitles(list)).slice(0, 4), [
+    'Hang the bunting',
+    'Buy the tape',
+    'Sweep the hall',
+    'Print the launch posters',
+  ]);
+  await list.getByRole('listitem').first().getByLabel('Whose turn: Sana').waitFor();
+  // Each line is its own to-do, labelled with Lena's own group, on Sana's turn by the token the list names her by; then
+  // the whole list's new order.
+  const created = answers
+    .filter(({path, request}) => path === '/api/member/tasks' && request)
+    .map(({request}) => JSON.parse(request));
   assert.deepEqual(
-    (await form.getByLabel('Group').locator('option').allInnerTexts()).map(text => text.trim()),
-    ['Aurora planning', 'Print crew', 'Whole project'],
+    created.map(({title, group, assignees}) => [title, group, assignees.length]),
+    [
+      ['Hang the bunting', '-30001', 1],
+      ['Buy the tape', '-30001', 1],
+      ['Sweep the hall', '-30001', 1],
+    ],
   );
-  await form.getByText('Everyone in Studio launch’s groups will see this task, whatever its group.').waitFor();
-  await form.getByLabel('Group').selectOption({label: 'Whole project'});
-  await form.getByText('Everyone in Studio launch’s groups will see this task, whatever its group.').waitFor();
-  await form.getByLabel('Group').selectOption({label: 'Aurora planning'});
-  await form.getByLabel('Title').fill('Hang the bunting');
-  // Only the title is needed; the rest waits behind More fields.
-  assert.equal(await form.getByLabel('Tags').count(), 0);
-  await form.getByRole('button', {name: 'More fields'}).click();
-  await form.getByLabel('Tags').fill('Decor, Outside');
-  await form.getByRole('button', {name: 'Add task'}).click();
-  const drawer = page.getByRole('dialog', {name: 'Hang the bunting'});
+  assert.match(created[0].assignees[0], /^[a-f0-9]{32}$/);
+  const order = answers.find(({path, request}) => path === '/api/member/tasks/order' && request);
+  assert.equal(JSON.parse(order.request).tasks.length, 8);
+  const drawer = await memberDetails(page, 'Hang the bunting');
   await drawer.getByText('Made by Lena', {exact: false}).waitFor();
-  await drawer.getByText('Decor, Outside').waitFor();
-  const created = answers.find(({path, request}) => path === '/api/member/tasks' && request);
-  assert.deepEqual(JSON.parse(created.request), {
-    operation_id: JSON.parse(created.request).operation_id,
-    project: JSON.parse(created.request).project,
-    title: 'Hang the bunting',
-    group: '-30001',
-    tags: ['Decor', 'Outside'],
-  });
   // A comment, as plain text.
   await drawer.getByLabel('Write a comment').fill('Bring the <b>ladder</b>.');
   await drawer.getByRole('button', {name: 'Send'}).click();
@@ -4912,8 +4927,7 @@ test('the members’ app adds a task for a group or the whole project, comments,
 test('the members’ app reloads a task someone else changed, and says so', async () => {
   await resetMembers();
   const {page, problems, answers} = await openMember(201);
-  await page.getByText('Print the launch posters').click();
-  const drawer = page.getByRole('dialog', {name: 'Print the launch posters'});
+  const drawer = await memberDetails(page, 'Print the launch posters');
   await drawer.getByText('Use the matte paper.').waitFor();
   const id = await drawer.locator('[data-task]').getAttribute('data-task');
   await fetch(origin + '/__preview/member/touch/' + id, {method: 'POST'});
@@ -4931,12 +4945,20 @@ test('the members’ app reloads a task someone else changed, and says so', asyn
 test('the members’ app with read access only shows no buttons and says why', async () => {
   await resetMembers();
   const {page, problems} = await openMember(202);
-  await page.getByText('You can read these tasks. The owner can let you change them.').first().waitFor();
-  assert.equal(await page.getByRole('button', {name: 'New task'}).count(), 0);
+  await page.getByText('You can read this list. The owner can let you change it.').first().waitFor();
+  // One project: its name is the heading, with no picker.
+  await page.getByRole('heading', {name: 'Studio launch', level: 1}).waitFor();
+  assert.equal(await page.getByRole('button', {name: 'Add to-dos'}).count(), 0);
   assert.equal(await page.getByRole('button', {name: /Change project$/}).count(), 0, 'one project, no picker');
   assert.equal(await page.getByRole('checkbox').count(), 0, 'no tick without write access');
-  await page.getByText('Print the launch posters').click();
-  const drawer = page.getByRole('dialog', {name: 'Print the launch posters'});
+  assert.equal(await page.getByRole('button', {name: /^Move “/}).count(), 0, 'no handle without write access');
+  // A to-do's sheet shows whose turn it is and its stage, and changes neither.
+  await page.getByRole('list', {name: 'To-do list'}).getByText('Print the launch posters', {exact: true}).click();
+  const sheet = page.getByRole('dialog', {name: 'Print the launch posters'});
+  for (const radio of await sheet.getByRole('radio').all()) assert.equal(await radio.isDisabled(), true);
+  assert.equal(await sheet.getByRole('button', {name: 'Mark done'}).count(), 0);
+  await sheet.getByRole('button', {name: 'Close'}).click();
+  const drawer = await memberDetails(page, 'Print the launch posters');
   await drawer.getByText('Use the matte paper.').waitFor();
   for (const name of ['Edit', 'Finish', 'Move to trash', 'Remind me', 'Send', 'Change', 'Remove'])
     assert.equal(await drawer.getByRole('button', {name, exact: true}).count(), 0, name);
@@ -4950,13 +4972,12 @@ test('the members’ app with read access only shows no buttons and says why', a
 test('the members’ app hides Remind me with one line when reminders can’t reach the member', async () => {
   await resetMembers();
   const {page, problems} = await openMember(203);
-  await page.getByText('Print the launch posters').click();
-  const drawer = page.getByRole('dialog', {name: 'Print the launch posters'});
+  const drawer = await memberDetails(page, 'Print the launch posters');
   await drawer.getByRole('button', {name: 'Finish'}).waitFor();
   assert.equal(await drawer.getByRole('button', {name: 'Remind me'}).count(), 0);
   await drawer.getByText('Reminders can’t reach you: your private chat with Nocheh is off.').waitFor();
   await drawer.getByRole('button', {name: 'Close'}).click();
-  await memberTab(page, 'Settings').click();
+  await memberGo(page, 'Settings');
   await page.getByText('Reminders are off for you: Your private chat with Nocheh is off.').waitFor();
   assert.deepEqual(problems, []);
   await page.close();
@@ -4965,14 +4986,13 @@ test('the members’ app hides Remind me with one line when reminders can’t re
 test('the members’ app still removes the member’s own reminders when new ones can’t reach them', async () => {
   await resetMembers();
   const {page, problems} = await openMember(203);
-  await page.getByText('Print the launch posters').click();
-  const drawer = page.getByRole('dialog', {name: 'Print the launch posters'});
+  const drawer = await memberDetails(page, 'Print the launch posters');
   const id = await drawer.locator('[data-task]').getAttribute('data-task');
   await drawer.getByRole('button', {name: 'Close'}).click();
   // Two reminders Sana set before her private chat with Nocheh was turned off.
   for (let index = 0; index < 2; index++)
     await fetch(origin + '/__preview/member/remind/' + id + '/203', {method: 'POST'});
-  await page.getByText('Print the launch posters').click();
+  await memberDetails(page, 'Print the launch posters');
   const mine = drawer.getByRole('list', {name: 'Reminders'});
   await settles(mine.getByRole('listitem'), 2);
   assert.equal(await drawer.getByRole('button', {name: 'Change'}).count(), 0, 'no new time can be set');
@@ -4982,7 +5002,7 @@ test('the members’ app still removes the member’s own reminders when new one
   await settles(mine.getByRole('listitem'), 1);
   await drawer.getByRole('button', {name: 'Close'}).click();
   // Settings › My reminders removes the other.
-  await memberTab(page, 'Settings').click();
+  await memberGo(page, 'Settings');
   const listed = page.getByRole('list', {name: 'My reminders'});
   await settles(listed.getByRole('listitem'), 1);
   await listed.getByRole('button', {name: 'Remove'}).click();
@@ -5064,7 +5084,7 @@ test('Schedules reads when each runs in words and filters by state, chat and nam
 test('the members’ app lists the member’s own schedules in Settings, which they pause, resume, run now and delete', async () => {
   await resetMembers();
   const {page, problems, answers} = await openMember(201);
-  await memberTab(page, 'Settings').click();
+  await memberGo(page, 'Settings');
   const list = page.getByRole('list', {name: 'Schedules'});
   await settles(list.getByRole('listitem'), 2);
   await page.getByText('2 of 5 schedules').waitFor();
@@ -5117,7 +5137,7 @@ test('the members’ app lists the member’s own schedules in Settings, which t
   await page.close();
   // A member without Personal assistant sees no Schedules card.
   const other = await openMember(202);
-  await memberTab(other.page, 'Settings').click();
+  await memberGo(other.page, 'Settings');
   await other.page.getByRole('heading', {name: 'Reminders', exact: true}).waitFor();
   assert.equal(await other.page.getByRole('heading', {name: 'Schedules'}).count(), 0);
   assert.ok(!other.answers.some(answer => answer.path === '/api/member/schedules'));
@@ -5125,92 +5145,126 @@ test('the members’ app lists the member’s own schedules in Settings, which t
   await resetMembers();
 });
 
-test('the members’ app finishes a task with the tick on its row, and reopens it from Done', async () => {
+test('the members’ app finishes a to-do with the tick on its line, and reopens it from Done', async () => {
   await resetMembers();
   const {page, problems, answers} = await openMember(201);
-  const list = page.getByRole('region', {name: 'Studio launch'});
-  // Open tasks sit under their status, each with a tick.
-  const waiting = list.getByRole('region', {name: 'Not started'});
-  await settles(waiting.getByRole('listitem'), 4);
-  await waiting.getByRole('checkbox', {name: 'Finish “Pick the paper”'}).click();
+  const list = page.getByRole('list', {name: 'To-do list'});
+  await settles(list.getByRole('listitem'), 5);
+  await list.getByRole('checkbox', {name: 'Finish “Pick the paper”'}).click();
   await page.getByText('Finished.').waitFor();
-  await settles(waiting.getByRole('listitem'), 3);
+  await settles(list.getByRole('listitem'), 4);
   const sent = answers.find(({path, request}) => /^\/api\/member\/tasks\/[a-f0-9]{64}$/.test(path) && request);
   assert.deepEqual(JSON.parse(sent.request).patch, {state: 'done'});
   await page.getByRole('radio', {name: 'Done'}).click();
-  const done = list.getByRole('checkbox', {name: 'Reopen “Pick the paper”'});
+  const done = page.getByRole('list', {name: 'Done'}).getByRole('checkbox', {name: 'Reopen “Pick the paper”'});
   assert.equal(await done.getAttribute('aria-checked'), 'true');
   await done.click();
   await page.getByText('Reopened.').waitFor();
-  await page.getByRole('radio', {name: 'Open'}).click();
-  await settles(waiting.getByRole('listitem'), 4);
-  // The trash has no tick and no New task.
-  await page.getByRole('radio', {name: 'Trash'}).click();
-  await list.getByText('Old flyer draft').waitFor();
-  assert.equal(await list.getByRole('checkbox').count(), 0);
-  assert.equal(await page.getByRole('button', {name: 'New task'}).count(), 0);
+  await page.getByRole('radio', {name: 'All'}).click();
+  await settles(list.getByRole('listitem'), 5);
+  // The trash has no tick and no Add to-dos.
+  await memberGo(page, 'Trash');
+  await page.getByText('Old flyer draft').waitFor();
+  assert.equal(await page.getByRole('checkbox').count(), 0);
+  assert.equal(await page.getByRole('button', {name: 'Add to-dos'}).count(), 0);
   assert.deepEqual(problems, []);
   await page.close();
   await resetMembers();
 });
 
-test('the members’ app adds a subtask where its parent is, with no group to choose', async () => {
+test('the members’ app moves a to-do by its handle or from its sheet, keeps the order, and hands the turn on there', async () => {
   await resetMembers();
   const {page, problems, answers} = await openMember(201);
-  await page.getByRole('button', {name: 'New task'}).click();
-  const form = page.getByRole('dialog', {name: 'New task'});
-  assert.equal(await form.getByLabel('Group').inputValue(), '-30001');
-  // Under a task set on the whole project: the group goes, and the line says who sees it.
-  await form.getByRole('button', {name: 'More fields'}).click();
-  await form.getByLabel('Under task').selectOption({label: 'Book the venue'});
-  assert.equal(await form.getByLabel('Group').count(), 0);
-  await form.getByText('Everyone in Studio launch’s groups will see this task, whatever its group.').waitFor();
-  await form.getByLabel('Title').fill('Sign the venue contract');
-  await form.getByRole('button', {name: 'Add task'}).click();
-  await page.getByRole('dialog', {name: 'Sign the venue contract'}).waitFor();
-  const created = JSON.parse(answers.find(({path, request}) => path === '/api/member/tasks' && request).request);
-  assert.equal('group' in created, false, 'the parent decides the group');
-  assert.match(created.parent, /^[a-f0-9]{64}$/);
+  const list = page.getByRole('list', {name: 'To-do list'});
+  await settles(list.getByRole('listitem'), 5);
+  await page.getByText('Hold a to-do by its handle and drag it to change the order.').waitFor();
+  // Hold and drag: Proof the banner up to the second place (ADR-0452).
+  const from = await list.getByRole('button', {name: 'Move “Proof the banner”'}).boundingBox();
+  const to = await list.getByRole('button', {name: 'Move “Pick the paper”'}).boundingBox();
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  for (let step = 1; step <= 10; step++)
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2 + ((to.y - from.y - 10) * step) / 10);
+  await page.mouse.up();
+  const seed = '<img src=x onerror=alert(1)> Label the seed trays';
+  assert.deepEqual(await memberTitles(list), [
+    'Print the launch posters',
+    'Proof the banner',
+    'Pick the paper',
+    'Book the venue',
+    seed,
+  ]);
+  // The arrow keys on a handle move it too.
+  await list.getByRole('button', {name: 'Move “Book the venue”'}).press('ArrowUp');
+  assert.deepEqual((await memberTitles(list)).slice(2, 4), ['Book the venue', 'Pick the paper']);
+  // From its sheet: its place, and Move down.
+  await list.getByText('Print the launch posters', {exact: true}).click();
+  const sheet = page.getByRole('dialog', {name: 'Print the launch posters'});
+  await sheet.getByText('P1 of 5').waitFor();
+  await sheet.getByRole('button', {name: 'Move down'}).click();
+  await sheet.getByText('P2 of 5').waitFor();
+  // Whose turn: Lena's own now. Only the token the list names her by is sent.
+  const turns = sheet.getByRole('radiogroup', {name: 'Whose turn'});
+  assert.deepEqual(await turns.getByRole('radio').allInnerTexts(), ['Me', 'Ravi', 'Sana', 'Mira', 'Nobody yet']);
+  await turns.getByRole('radio', {name: 'Me', exact: true}).click();
+  await page.getByText('It’s Lena’s turn now.').waitFor();
+  const handed = answers
+    .filter(({request}) => request?.includes('"assignees"'))
+    .map(({request}) => JSON.parse(request));
+  assert.deepEqual(
+    handed.map(item => item.patch.assignees.map(token => /^[a-f0-9]{32}$/.test(token))),
+    [[true]],
+  );
+  // Its stage, by the owner's names.
+  await sheet.getByRole('radiogroup', {name: 'Stage'}).getByRole('radio', {name: 'Not started'}).click();
+  await page.getByText('Stage is now Not started.').waitFor();
+  await sheet.getByRole('button', {name: 'Close'}).click();
+  await page.getByText(/^5 open, 1 on your turn$/).waitFor();
+  await page.getByRole('radio', {name: 'My turn'}).click();
+  const mine = page.getByRole('list', {name: 'My turn'});
+  await settles(mine.getByRole('listitem'), 1);
+  await mine.getByLabel('Whose turn: Me').waitFor();
+  // Each move sent the whole list's order, and the list opens in it again.
+  const orders = answers.filter(({path, request}) => path === '/api/member/tasks/order' && request);
+  assert.deepEqual(
+    orders.map(({request}) => JSON.parse(request).tasks.length),
+    [5, 5, 5],
+  );
+  await openMember(201, {page});
+  assert.deepEqual(await memberTitles(page.getByRole('list', {name: 'To-do list'})), [
+    'Proof the banner',
+    'Print the launch posters',
+    'Book the venue',
+    'Pick the paper',
+    seed,
+  ]);
   assert.deepEqual(problems, []);
   await page.close();
   await resetMembers();
 });
 
-test('the members’ app filters a board by any group of its project, and opens on one from the Groups tab', async () => {
+test('the members’ app opens on one group’s to-dos from Groups, and the chip takes the filter off', async () => {
   await resetMembers();
   const {page, problems} = await openMember(201);
-  await memberTab(page, 'Groups').click();
+  await memberGo(page, 'Groups');
   await page
     .getByRole('list', {name: 'Groups'})
     .getByRole('button', {name: /Aurora planning/})
     .click();
-  const list = page.getByRole('region', {name: 'Studio launch'});
+  const list = page.getByRole('list', {name: 'To-do list'});
   await list.getByText('Print the launch posters').waitFor();
-  // The group tapped on the Groups tab is the filter, shown under the switch.
-  await page.getByRole('button', {name: 'Remove the filter Aurora planning'}).waitFor();
+  // The group tapped is the filter, shown under the switch.
+  const chip = page.getByRole('button', {name: 'Remove the filter Aurora planning'});
+  await chip.waitFor();
   assert.equal(await list.getByText('Book the venue').count(), 0);
   assert.equal(await list.getByText('Proof the banner').count(), 0);
-  // The filter lists every group of the project, Lena's own and the others (ADR-0276).
-  await page.getByRole('button', {name: 'Filters', exact: true}).click();
-  const filter = page.getByRole('dialog', {name: 'Filters'}).getByRole('radiogroup', {name: 'Group'});
-  assert.deepEqual(await filter.getByRole('radio').allInnerTexts(), ['All groups', 'Aurora planning', 'Print crew']);
-  assert.equal(await filter.getByRole('radio', {name: 'Aurora planning'}).getAttribute('aria-checked'), 'true');
-  await filter.getByRole('radio', {name: 'Print crew'}).click();
-  await list.getByText('Proof the banner').waitFor();
-  await settles(list.getByRole('listitem'), 1);
-  await chooseMemberFilter(page, 'Group', 'All groups');
+  // Part of the list never moves: the order is the whole list's (ADR-0452).
+  assert.equal(await list.getByRole('button', {name: /^Move “/}).count(), 0);
+  await chip.click();
   await list.getByText('Book the venue').waitFor();
-  await list.getByText('Print the launch posters').waitFor();
+  await list.getByText('Proof the banner').waitFor();
+  await list.getByRole('button', {name: 'Move “Proof the banner”'}).waitFor();
   assert.equal(await page.getByRole('button', {name: /^Remove the filter/}).count(), 0);
-  // A project with one group needs no group filter.
-  await chooseMemberProject(page, 'Garden redesign');
-  await page.getByText('Measure the beds').waitFor();
-  if (await page.getByRole('button', {name: 'Filters', exact: true}).count()) {
-    await page.getByRole('button', {name: 'Filters', exact: true}).click();
-    const filters = page.getByRole('dialog', {name: 'Filters'});
-    await filters.getByRole('radiogroup', {name: 'Tag'}).waitFor();
-    assert.equal(await filters.getByRole('radiogroup', {name: 'Group'}).count(), 0, 'one group needs no filter');
-  }
   assert.deepEqual(problems, []);
   await page.close();
 });
@@ -5218,8 +5272,7 @@ test('the members’ app filters a board by any group of its project, and opens 
 test('the members’ app follows only http(s) links and shows the rest as text', async () => {
   await resetMembers();
   const {page, problems} = await openMember(201);
-  await page.getByText('Book the venue').click();
-  const drawer = page.getByRole('dialog', {name: 'Book the venue'});
+  const drawer = await memberDetails(page, 'Book the venue');
   assert.equal(await drawer.getByRole('link', {name: 'Venue page'}).getAttribute('href'), 'https://example.com/venue');
   await drawer.getByText('Not a web link').waitFor();
   assert.equal(await drawer.getByRole('link', {name: 'Not a web link'}).count(), 0);
@@ -5233,7 +5286,7 @@ test('a group’s “Open board” button opens the members’ app on that proje
   const garden = memberProjectId('garden');
   // The Board of the project the button names, not the first project the app would open on.
   const {page, problems} = await openMember(201, {start: boardStart('b', garden)});
-  assert.equal(await memberTab(page, 'Board').getAttribute('aria-current'), 'page');
+  assert.equal(await memberPlace(page), 'board');
   // This project tracks no topic, so its Board shows its open tasks by stage.
   await page
     .getByRole('region', {name: 'Garden redesign'})
@@ -5242,20 +5295,20 @@ test('a group’s “Open board” button opens the members’ app on that proje
     .waitFor();
   assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('nocheh.member-ui')).project), garden);
   assert.equal(new URL(page.url()).hash, '', 'the address is left bare');
-  // Only that launch asks for the board: the page loaded again opens on Tasks, on the project it remembers.
+  // Only that launch asks for the board: the page loaded again opens on the list, on the project it remembers.
   await page.reload();
   await memberProject(page, 'Garden redesign').waitFor();
-  assert.equal(await memberTab(page, 'Tasks').getAttribute('aria-current'), 'page');
+  assert.equal(await memberPlace(page), 'list');
   // A button pinned before the Board showed plain tasks asks for the project's tasks, and still gets them.
   await openMember(201, {page, start: boardStart('t', memberProjectId('studio'))});
   await memberProject(page, 'Studio launch').waitFor();
-  assert.equal(await memberTab(page, 'Tasks').getAttribute('aria-current'), 'page');
-  await page.getByRole('region', {name: 'Studio launch'}).getByText('Print the launch posters').waitFor();
+  assert.equal(await memberPlace(page), 'list');
+  await page.getByRole('list', {name: 'To-do list'}).getByText('Print the launch posters').waitFor();
   // A project that is not one of the member's boards, or a value Nocheh never wrote, opens the app as the menu does.
   for (const start of [boardStart('b', memberProjectId('hidden')), 'b' + 'A'.repeat(42), 'board']) {
     await openMember(201, {page, start});
     await memberProject(page, 'Studio launch').waitFor();
-    assert.equal(await memberTab(page, 'Tasks').getAttribute('aria-current'), 'page', start);
+    assert.equal(await memberPlace(page), 'list', start);
   }
   assert.deepEqual(problems, []);
   await page.close();
@@ -5293,7 +5346,7 @@ test('a member who lands on the owner’s page is passed on to the members’ ap
     '/mini/#tgWebAppData=' + encodeURIComponent(memberLaunch(201, {start: boardStart('b', garden)})) + lightTelegram;
   const {page, problems} = await openPhone(address);
   await page.waitForURL(url => url.pathname === '/mini/m/');
-  assert.equal(await memberTab(page, 'Board').getAttribute('aria-current'), 'page');
+  assert.equal(await memberPlace(page), 'board');
   await page
     .getByRole('region', {name: 'Garden redesign'})
     .getByRole('listitem')
@@ -5383,9 +5436,9 @@ test('the members’ app signs out on every phone, clears only its own keys and 
   // Opened on this phone ten minutes ago; another phone opened the app five minutes ago.
   const auth = Math.floor(Date.now() / 1000) - 600;
   const {page, problems} = await openMember(201, {auth, init});
-  await page.getByRole('heading', {name: 'Tasks', level: 1}).waitFor();
+  await page.getByRole('heading', {name: 'To-do list', level: 1}).waitFor();
   assert.ok(await page.evaluate(() => sessionStorage.getItem('nocheh.member-launch')));
-  await memberTab(page, 'Settings').click();
+  await memberGo(page, 'Settings');
   await page.getByText('Signs you out on every phone. Opening the app from the menu signs you in again.').waitFor();
   await page.getByRole('button', {name: 'Sign out'}).click();
   await page.getByRole('heading', {name: 'You are signed out'}).waitFor();
@@ -5406,7 +5459,7 @@ test('the members’ app signs out on every phone, clears only its own keys and 
   await openMember(201, {page, auth: auth + 300});
   await page.getByRole('heading', {name: 'Open me again from the menu button'}).waitFor();
   await openMember(201, {page, auth: auth + 600});
-  await page.getByRole('heading', {name: 'Tasks', level: 1}).waitFor();
+  await page.getByRole('heading', {name: 'To-do list', level: 1}).waitFor();
   assert.deepEqual(problems, []);
   await page.close();
   await resetMembers();
@@ -5415,12 +5468,12 @@ test('the members’ app signs out on every phone, clears only its own keys and 
 test('the members’ app is in English only, whatever Telegram’s language, with no language setting', async () => {
   await resetMembers();
   const {page, problems, answers} = await openMember(201, {language: 'fa'});
-  await page.getByRole('heading', {name: 'Tasks', level: 1}).waitFor();
+  await page.getByRole('heading', {name: 'To-do list', level: 1}).waitFor();
   assert.deepEqual(await page.evaluate(() => [document.documentElement.dir, document.documentElement.lang]), [
     'ltr',
     'en',
   ]);
-  await memberTab(page, 'Settings').click();
+  await memberGo(page, 'Settings');
   await page.getByRole('heading', {name: 'Settings', level: 1}).waitFor();
   assert.equal(await page.getByText('Language', {exact: true}).count(), 0);
   assert.equal(await page.getByText('Follow Telegram').count(), 0);
@@ -5480,16 +5533,21 @@ test('Long-term lists facts newest first with their sources, by chat or person, 
 test('the members’ app shows assignees by Telegram name with the rest counted, and statuses and columns by name', async () => {
   await resetMembers();
   const {page, problems} = await openMember(201);
-  const list = page.getByRole('region', {name: 'Studio launch'});
-  const row = (title, status) =>
-    (status ? list.getByRole('region', {name: status}) : list).getByRole('listitem').filter({hasText: title});
-  // Rows sit under the owner's status names, and say who does each task.
-  await row('Print the launch posters', 'At the printer').getByText('Ravi, Sana and 2 other people').waitFor();
-  await row('Book the venue', 'Not started').getByText('1 other person').waitFor();
-  assert.doesNotMatch(await row('Label the seed trays').innerText(), /person|people/, 'nobody: nothing shown');
+  const list = page.getByRole('list', {name: 'To-do list'});
+  const row = title => list.getByRole('listitem').filter({hasText: title});
+  // Each line says whose turn it is, by Telegram name with the rest counted, and its stage by the owner's name.
+  await row('Print the launch posters').getByLabel('Whose turn: Ravi, Sana, 2 other people').waitFor();
+  await row('Print the launch posters').getByText('At the printer').waitFor();
+  await row('Book the venue').getByLabel('Whose turn: 1 other person').waitFor();
+  assert.equal(
+    await row('Label the seed trays')
+      .getByLabel(/^Whose turn/)
+      .count(),
+    0,
+    'nobody: nothing shown',
+  );
   // The drawer names each shared column and its choices, never their ids.
-  await page.getByText('Print the launch posters').click();
-  const drawer = page.getByRole('dialog', {name: 'Print the launch posters'});
+  const drawer = await memberDetails(page, 'Print the launch posters');
   const facts = async () =>
     Object.fromEntries(
       await drawer
@@ -5539,27 +5597,6 @@ test('the members’ app shows assignees by Telegram name with the rest counted,
   const after = await facts();
   assert.deepEqual([after['Paper size'], after.Rooms, after.Budget], ['A3', 'Hall', '300']);
   await drawer.getByRole('button', {name: 'Close'}).click();
-  // New task: the first open status by default (not sent), and the shared columns.
-  await page.getByRole('button', {name: 'New task'}).click();
-  const form = page.getByRole('dialog', {name: 'New task'});
-  await form.getByRole('button', {name: 'More fields'}).click();
-  assert.equal(await form.getByLabel('Status').inputValue(), 's-todo');
-  await form.getByLabel('Title').fill('Hang the bunting');
-  await form.getByRole('group', {name: 'Rooms'}).getByLabel('Yard').check();
-  await form.getByLabel('Signed off').check();
-  const created = page.waitForRequest(
-    request => request.method() === 'POST' && new URL(request.url()).pathname === '/api/member/tasks',
-  );
-  await form.getByRole('button', {name: 'Add task'}).click();
-  const body = JSON.parse((await created).postData());
-  assert.equal(body.status, undefined);
-  assert.deepEqual(body.properties, {'c-rooms': ['o-yard'], 'c-signed': true});
-  const added = page.getByRole('dialog', {name: 'Hang the bunting'});
-  await added.getByText('Not started').waitFor();
-  assert.deepEqual(
-    (await added.locator('dl dt').allInnerTexts()).map(text => text.trim()),
-    ['Group', 'Rooms', 'Signed off'],
-  );
   assert.deepEqual(problems, []);
   await page.close();
   await resetMembers();
@@ -5569,9 +5606,9 @@ test('the members’ app says when there is no board yet and no group', async ()
   await resetMembers();
   const {page, problems} = await openMember(205);
   await page
-    .getByText('No task boards yet. When the owner puts one of your groups in a project, its tasks show here.')
+    .getByText('No to-do lists yet. When the owner puts one of your groups in a project, its to-dos show here.')
     .waitFor();
-  await memberTab(page, 'Groups').click();
+  await memberGo(page, 'Groups');
   await page.getByText('You are not in any group that Nocheh serves.').waitFor();
   assert.deepEqual(problems, []);
   await page.close();
@@ -6067,10 +6104,11 @@ test('the members’ app is light by default, and keeps the look chosen on this 
   await resetMembers();
   const launch = '/m/#tgWebAppData=' + encodeURIComponent(memberLaunch(201));
   const {page, problems} = await openPhone(launch + darkTelegram);
-  await page.getByRole('heading', {name: 'Tasks', level: 1}).waitFor();
+  await page.getByRole('heading', {name: 'To-do list', level: 1}).waitFor();
   assert.equal(await isDark(page), false);
-  assert.deepEqual(await lastColours(page), ['{"color":"#fafafd"}', '{"color":"#fafafd"}', '{"color":"#ffffff"}']);
-  await memberTab(page, 'Settings').click();
+  // The members' app's own colours (ADR-0452).
+  assert.deepEqual(await lastColours(page), ['{"color":"#f6f6f3"}', '{"color":"#f6f6f3"}', '{"color":"#ffffff"}']);
+  await memberGo(page, 'Settings');
   const look = page.getByRole('radiogroup', {name: 'Look'});
   assert.equal(await look.getByRole('radio', {name: 'Light'}).getAttribute('aria-checked'), 'true');
   // Match Telegram follows the theme this launch came with.
@@ -6080,12 +6118,12 @@ test('the members’ app is light by default, and keeps the look chosen on this 
   assert.equal(await isDark(page), false);
   await look.getByRole('radio', {name: 'Dark'}).click();
   assert.equal(await isDark(page), true);
-  assert.deepEqual(await lastColours(page), ['{"color":"#070b1b"}', '{"color":"#070b1b"}', '{"color":"#0f1326"}']);
+  assert.deepEqual(await lastColours(page), ['{"color":"#161618"}', '{"color":"#161618"}', '{"color":"#202023"}']);
   // The choice is kept on this phone, beside the project last opened, in the page's own key.
   assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('nocheh.member-ui')).look), 'dark');
   await page.goto('about:blank');
   await page.goto(origin + launch + lightTelegram);
-  await page.getByRole('heading', {name: 'Tasks', level: 1}).waitFor();
+  await page.getByRole('heading', {name: 'To-do list', level: 1}).waitFor();
   assert.equal(await isDark(page), true);
   assert.deepEqual(problems, []);
   await page.close();
@@ -6283,8 +6321,7 @@ test('the members’ app shows a task’s branches with their last push and merg
   // ADR-0400: the branches a task names, what the project’s repository last said of each, and the ones no task names yet.
   await resetMembers();
   const {page, problems, answers} = await openMember(201);
-  await page.getByText('Print the launch posters').click();
-  const drawer = page.getByRole('dialog', {name: 'Print the launch posters'});
+  const drawer = await memberDetails(page, 'Print the launch posters');
   const branches = drawer.getByRole('region', {name: 'Branches'});
   const named = branches.getByRole('listitem').filter({hasText: 'feature/launch-posters'});
   await named.getByRole('link', {name: 'Merge request !42'}).waitFor();
@@ -6320,10 +6357,7 @@ test('the members’ app shows a task’s branches with their last push and merg
   await page.close();
   // With read access the branches show, and nothing can be changed.
   const reader = await openMember(202);
-  await reader.page.getByText('Print the launch posters').click();
-  const seen = reader.page
-    .getByRole('dialog', {name: 'Print the launch posters'})
-    .getByRole('region', {name: 'Branches'});
+  const seen = (await memberDetails(reader.page, 'Print the launch posters')).getByRole('region', {name: 'Branches'});
   await seen.getByText('feature/launch-posters').waitFor();
   assert.equal(await seen.getByRole('button').count(), 0);
   assert.deepEqual([...problems, ...reader.problems], []);

@@ -106,10 +106,13 @@ export function telegramEvent(type: TelegramEvent, data: Record<string, string> 
 let telegramBackground: string | null = null;
 /** The look chosen on this phone: light until the member picks dark or Telegram's own. */
 export const savedLook = (): Look => readUi().look ?? 'light';
-/** Draws the page in the saved look; `background` is Telegram's own, from a fresh launch. */
+/** The members' app's own page and bar colours (--bg and --surface of .member in tailwind.css, ADR-0452). */
+const memberColours = {light: {page: '#f6f6f3', bar: '#ffffff'}, dark: {page: '#161618', bar: '#202023'}};
+/** Draws the page in the saved look, the members' app's own; `background` is Telegram's own, from a fresh launch. */
 export function showLook(background?: string | null) {
   if (background !== undefined) telegramBackground = background;
-  applyLook(savedLook(), telegramBackground, telegramEvent);
+  document.documentElement.classList.add('member');
+  applyLook(savedLook(), telegramBackground, telegramEvent, memberColours);
 }
 /** Keeps the member's choice of look on this phone and shows it at once. */
 export function chooseLook(look: Look) {

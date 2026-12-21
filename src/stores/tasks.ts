@@ -272,6 +272,14 @@ ALTER TABLE owner_task_requests ADD COLUMN IF NOT EXISTS group_id text;
 -- A scan of a project's past messages (ADR-0414) waits for the owner's card like a change.
 ALTER TABLE owner_task_requests DROP CONSTRAINT IF EXISTS owner_task_requests_action_check;
 ALTER TABLE owner_task_requests ADD CONSTRAINT owner_task_requests_action_check CHECK(action IN ('add','update','comment','scan'));
+-- A project's list in the order someone put it in the members' app (ADR-0452): its tasks top to bottom, and the newest
+-- to-do list each group had then, by message id. The order holds until a group posts a newer to-do list of the project.
+CREATE TABLE IF NOT EXISTS task_list_orders (
+ project_id text PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+ tasks text[] NOT NULL CHECK(cardinality(tasks)<=500),
+ lists jsonb NOT NULL DEFAULT '{}'::jsonb CHECK(jsonb_typeof(lists)='object'),
+ ordered_at timestamptz NOT NULL DEFAULT now()
+);
 ${taskCodeSchema}
 `;
 
@@ -517,7 +525,9 @@ const external=(value:unknown):Record<string,string>=>{
  * others there are, and `mine` whether one of them is bound to an account of the member reading. Never the owner's own
  * names for people, nor any id.
  */
-type AssigneesSeen={names:string[];other:number;mine:boolean};
+type AssigneesSeen={names:string[];other:number;mine:boolean;
+  /** The person each of `names` stands for, in the same order: only the members' app reads it, as a token (personToken). */
+  entities?:string[]};
 /** The source identity (src/source-model.ts sourceObjectId) a Telegram account's live messages are authored by, in SQL
  * over the chat_accounts alias `alias`: Telegram's Bot API actor with the account's user id, the mapping source-facts.ts
  * makes the other way. */
@@ -597,9 +607,10 @@ function revertible(entries:readonly Version[],may:(before:Record<string,unknown
   return flags;
 }
 /** Whether the members' app may send what a history entry replaced: only fields a member sets, web links only, and
- * only columns the page shows. */
+ * only columns the page shows. Never whose turn it was: a member names people only by the board's tokens, and the
+ * entry may name someone they do not see (ADR-0452). */
 const memberMayRevert=(before:Record<string,unknown>,view:NonNullable<View>)=>
-  Object.keys(before).every(key=>(MEMBER_TASK_PATCH_FIELDS as readonly string[]).includes(key))&&
+  Object.keys(before).every(key=>key!=='assignees'&&(MEMBER_TASK_PATCH_FIELDS as readonly string[]).includes(key))&&
   Object.keys((before.properties??{}) as object).every(key=>view.shared.has(key));
 /** A history entry as a project's chat sees it: the change that brought the task to its list (a change of its list,
  * or `joined`, the entry made when it last joined, such as an earlier group move did) shows only where it went; a
@@ -614,6 +625,9 @@ const boardChange=(changes:Record<string,unknown>,view:View,joined=false)=>{
  * every edit, those from before it joined the board too. The same task and revision give the same version across
  * restarts and processes. */
 const taskVersion=(key:Buffer,id:string,revision:number)=>createHmac('sha256',key).update(`member-task-version-v1:${id}:${revision}`).digest('hex').slice(0,32);
+/** How the members' app names a person whose turn a task may be (ADR-0452): an HMAC of the person's id under the same
+ * key, so the app never learns the id, and a token only matches someone the member may see. */
+const personToken=(key:Buffer,entity:string)=>createHmac('sha256',key).update(`member-task-person-v1:${entity}`).digest('hex').slice(0,32);
 /** How many revisions back an expected_version is looked for: a retried write whose answer was lost still replays. */
 const VERSIONS_BACK=50;
 const iso=(value:unknown):string|null=>value===null||value===undefined?null:new Date(value as string).toISOString();
@@ -635,7 +649,7 @@ export function memberActor(value:unknown):MemberActor {
  * origin, its repeat's next task, outside ids, the message that asked for it, its position, its revision, people, the
  * owner's names for assignees or person columns.
  */
-function memberTask(value:any,view:NonNullable<View>,accounts:readonly string[],key:Buffer):MemberTask {
+function memberTask(value:any,view:NonNullable<View>,accounts:readonly string[],key:Buffer,app=false):MemberTask {
   const seen=row(value,view),since=value.project_since?new Date(value.project_since).getTime():null;
   const after=(at:unknown)=>at===null||at===undefined?null:new Date(since===null?new Date(at as string).getTime():Math.max(new Date(at as string).getTime(),since)).toISOString();
   const reminders:any[]=value.reminders??[],pending=reminders.filter(item=>item.state==='pending');
@@ -648,7 +662,11 @@ function memberTask(value:any,view:NonNullable<View>,accounts:readonly string[],
     // The topic (or group) a task tracks, by its Telegram title, for the topic board.
     ...(seen.tracks_topic===true&&typeof seen.group_id==='string'?{topic:{id:seen.group_id,name:directory().get(seen.group_id)?.title??null}}:{}),
     start_on:seen.start_on??null,start_time:seen.start_time??null,due_on:seen.due_on??null,due_time:seen.due_time??null,
-    tags:[...seen.tags??[]],branches:[...seen.branches??[]],properties:{...seen.properties},assignees:(seen.assignees??[]).map((item:{name:string})=>({name:item.name})),
+    tags:[...seen.tags??[]],branches:[...seen.branches??[]],properties:{...seen.properties},
+    // Each by name; in the app with the token that names them when the member hands the turn on (ADR-0452), never
+    // their id.
+    assignees:(seen.assignees??[]).map((item:{name:string},index:number)=>{const entity=value.assignees_seen?.entities?.[index];
+      return app&&typeof entity==='string'?{name:item.name,id:personToken(key,entity)}:{name:item.name};}),
     assignees_other:Number(seen.assignees_other??0),subtasks:{open:Number(seen.subtasks?.open??0),total:Number(seen.subtasks?.total??0)},comments:Number(seen.comments??0),
     archived:!!seen.archived_at,trashed:!!seen.deleted_at,
     mine:(typeof value.created_by_account==='string'&&accounts.includes(value.created_by_account))||reminders.some(own)||value.assignees_seen?.mine===true,
@@ -669,9 +687,9 @@ const memberChanges=new Set(['created','undone','tracks_topic','title','notes','
 const memberLink=(item:any):MemberTaskLink=>({id:item.id,title:item.title,state:item.state});
 /** A task in the members' drawer (ADR-0265 D6): the row (memberTask), its notes and repeat, the links and subtasks the
  * reader sees, its web links, and its comments and history from when it joined the board (detail() cut them). */
-function memberDetail(found:any,view:NonNullable<View>,accounts:readonly string[],key:Buffer,parts:{related:any[];duplicate_of:any[];children:any[];comments:any[];activity:any[];code:MemberDetail['code']}):MemberDetail {
+function memberDetail(found:any,view:NonNullable<View>,accounts:readonly string[],key:Buffer,parts:{related:any[];duplicate_of:any[];children:any[];comments:any[];activity:any[];code:MemberDetail['code']},app=false):MemberDetail {
   const seen=row(found,view),once=(items:any[])=>[...new Map(items.map(item=>[item.id,item])).values()];
-  return {...memberTask(found,view,accounts,key),notes:typeof seen.notes==='string'?seen.notes:'',repeat:seen.repeat&&typeof seen.repeat==='object'?{...seen.repeat}:null,
+  return {...memberTask(found,view,accounts,key,app),notes:typeof seen.notes==='string'?seen.notes:'',repeat:seen.repeat&&typeof seen.repeat==='object'?{...seen.repeat}:null,
     blocked_by:(seen.blocked_by??[]).map(memberLink),related:once(parts.related).map(memberLink),duplicate_of:parts.duplicate_of.map(memberLink),
     children:parts.children.map(memberLink),code:parts.code,
     attachments:(seen.attachments??[]).filter((item:any)=>item.kind==='link').map((item:any)=>({kind:'link' as const,url:String(item.url),title:String(item.title??'')})),
@@ -711,6 +729,12 @@ type ListInput={state?:string;scope?:string;tag?:string;group?:string;person?:st
 const listSpotSql=(a:string):string=>`(SELECT min(coalesce((item.value->>'n')::int,0)) FROM task_checklists list CROSS JOIN LATERAL jsonb_each(list.items) item
   WHERE item.value->>'task'=${a||'owner_tasks.'}id AND NOT EXISTS (SELECT 1 FROM task_checklists later WHERE later.group_id=list.group_id
     AND (length(later.message_id),later.message_id)>(length(list.message_id),list.message_id)))`;
+/** A task's place in the order its project's list was put in in the members' app (ADR-0452), counted from 1; null for a
+ * task left out of it, and for every task once one of the project's groups posted a to-do list newer than that order:
+ * the newest of the two orders the list. `a` names the task. */
+const appSpotSql=(a:string):string=>`(SELECT array_position(o.tasks,${a||'owner_tasks.'}id) FROM task_list_orders o WHERE o.project_id=${a||'owner_tasks.'}project_id
+  AND NOT EXISTS (SELECT 1 FROM task_checklists c WHERE (length(c.message_id),c.message_id)>(length(coalesce(o.lists->>c.group_id,'')),coalesce(o.lists->>c.group_id,''))
+    AND EXISTS (SELECT 1 FROM jsonb_each(c.items) item JOIN owner_tasks x ON x.id=item.value->>'task' WHERE x.project_id=o.project_id)))`;
 const currentSql=(a:string,days:number,today:string):string=>{
   if(!Number.isSafeInteger(days)||days<0||!/^\d{4}-\d{2}-\d{2}$/.test(today))throw new HttpError(500,'task_clock_unavailable');
   if(!days)return 'true';
@@ -748,6 +772,8 @@ export type AutoView={stages:TaskStatus[];priorities:TaskSettings['priorities'];
 /** At most this many tasks and people of a project are shown to one read in full, and this many more tasks by title
  *  alone, so a read finds an older task before it adds a new one (ADR-0411). */
 export const AUTO_TASKS=60,AUTO_PEOPLE=40,AUTO_TITLES=240;
+/** The most people a board offers whose turn a task may be, and the most tasks one order of a list names (ADR-0452). */
+const MEMBER_PEOPLE=100,MEMBER_ORDER_MOST=500;
 /** A group's pinned list folds the tasks done in this many last days (ADR-0449). */
 const SEEN_DONE_DAYS=7;
 const editable=['title','notes','status','state','priority','start_on','start_time','due_on','due_time','repeat','parent','scope','group','people','assignees','tags',
@@ -775,8 +801,8 @@ export class TaskRepository {
    * this request (MemberAppPrincipal), never a Reader or a turn. A member reads only their boards (`views`): each
    * project's whole list, whatever each task's group (ADR-0276), from when each task joined the board, in the members' shape (memberTask, memberDetail). With write they add, edit, finish, reopen, comment on, archive, trash and
    * restore any task they see, and set their own reminders while reminders reach them; with read they change nothing.
-   * They never set people, assignees, person columns, outside ids or archived messages, never move a task to another
-   * project, and never remove a comment. Anything else is refused before anything is read or written.
+   * They hand a task's turn only to the board's `turns` (ADR-0452), never set people, person columns, outside ids or
+   * archived messages, never move a task to another project, and never remove a comment. Anything else is refused before anything is read or written.
    */
   /** One page of one board (GET /tasks); 403 task_scope_denied for a project that is not one of theirs. */
   async memberList(principal:MemberAppPrincipal,query:MemberTaskQuery):Promise<MemberTaskPage> {
@@ -792,8 +818,10 @@ export class TaskRepository {
     // A board lists the tasks at its top; subtasks show in the drawer.
     const input:ListInput={scope:view.project,state,parent:'top',in:query.trash===true?'trash':'active',...(query.group!==undefined?{group:query.group}:{}),
       ...(query.tag!==undefined?{tag:query.tag}:{}),...(query.mine===true?{mine:this.memberAccounts(principal)}:{}),...(query.cursor!==undefined?{after:String(query.cursor)}:{}),
-      ...(query.topics===true?{topics:'1'}:{}),...(focus?{focus}:{})};
-    return this.page(input,view.project,this.memberAccounts(principal));
+      ...(query.topics===true?{topics:'1'}:{}),...(focus?{focus}:{}),
+      // Open tasks in the list's order, as the pinned list shows them (ADR-0452, ADR-0412).
+      ...(state==='open'&&!query.trash?{sort:'listed'}:{})};
+    return this.page(input,view.project,this.memberAccounts(principal),undefined,true);
   }
   /** One task the member sees (GET /tasks/:id); 404 task_not_found for any other, whether or not it exists. */
   async memberGet(principal:MemberAppPrincipal,id:string):Promise<MemberDetail> {
@@ -809,6 +837,7 @@ export class TaskRepository {
     await this.memberFields(body,['operation_id','project',...MEMBER_TASK_CREATE_FIELDS]);
     const view=this.memberView(principal,body.project),operation=this.memberOperation(principal,body.operation_id);
     const {operation_id:_operation,project:_project,...fields}=body;
+    if(fields.assignees!==undefined)fields.assignees=await this.memberAssignees(view,fields.assignees);
     const own=!('group' in fields)&&(fields.parent===undefined||fields.parent===null||fields.parent==='');
     const created=await this.insert(operation,{...fields,scope:view.project,...(own?{group:view.home}:{})},this.memberContext(principal,view));
     return this.detail(created.id,view.project,this.memberAccounts(principal),true);
@@ -821,6 +850,7 @@ export class TaskRepository {
     await this.memberFields(patch,MEMBER_TASK_PATCH_FIELDS);
     const operation=this.memberOperation(principal,body.operation_id),{view,revision}=await this.memberSeen(principal,id);
     if('reminders' in patch)await this.memberSetsReminders(principal,id,patch.reminders);
+    if(patch.assignees!==undefined)patch.assignees=await this.memberAssignees(view,patch.assignees,id);
     const expected=await this.memberExpected(id,revision,body.expected_version);
     try {await this.change(operation,id,{...patch,expected_revision:expected},this.memberContext(principal,view));}
     catch(error){if(error instanceof HttpError&&error.code==='task_revision_conflict')throw new HttpError(409,memberAppErrors.conflict);throw error;}
@@ -855,6 +885,42 @@ export class TaskRepository {
     const operation=this.memberOperation(principal,body.operation_id),{view}=await this.memberSeen(principal,id);
     await this.discuss(operation,id,{text:body.text},this.memberContext(principal,view));
     return this.detail(id,view.project,this.memberAccounts(principal),true);
+  }
+  /**
+   * Puts one board's list in an order (POST /tasks/order, MemberTaskOrderRequest, ADR-0452): `tasks` top to bottom, each
+   * a task of the project at most once (400 invalid_task_order otherwise). The order is the board's, not a task's: no
+   * task changes, nor its revision or history. It holds until one of the project's groups posts a newer to-do list of
+   * the project, so it notes the newest each group has now; the tasks it leaves out come after, in the list's own order.
+   */
+  async memberOrder(principal:MemberAppPrincipal,input:unknown):Promise<Record<string,never>> {
+    this.memberWrites(principal);
+    const body=exact(input,['operation_id','project','tasks']);
+    const view=this.memberView(principal,body.project);
+    this.memberOperation(principal,body.operation_id);
+    const tasks=body.tasks;
+    if(!Array.isArray(tasks)||!tasks.length||tasks.length>MEMBER_ORDER_MOST||tasks.some(item=>typeof item!=='string'||!hex.test(item))||new Set(tasks).size!==tasks.length)
+      throw new HttpError(400,'invalid_task_order');
+    const found=Number((await this.control.query('SELECT count(*)::int AS n FROM owner_tasks WHERE id=ANY($1::text[]) AND project_id=$2',[tasks,view.project])).rows[0].n);
+    if(found!==tasks.length)throw new HttpError(400,'invalid_task_order');
+    // The newest to-do list of the project each group has now: a newer one in any group ends this order (appSpotSql).
+    await this.control.query(`INSERT INTO task_list_orders(project_id,tasks,lists,ordered_at)
+      SELECT $1,$2::text[],coalesce((SELECT jsonb_object_agg(newest.group_id,newest.message_id) FROM (SELECT DISTINCT ON (c.group_id) c.group_id,c.message_id
+        FROM task_checklists c WHERE EXISTS (SELECT 1 FROM jsonb_each(c.items) item JOIN owner_tasks x ON x.id=item.value->>'task' WHERE x.project_id=$1)
+        ORDER BY c.group_id,length(c.message_id) DESC,c.message_id DESC) newest),'{}'::jsonb),now()
+      ON CONFLICT(project_id) DO UPDATE SET tasks=EXCLUDED.tasks,lists=EXCLUDED.lists,ordered_at=EXCLUDED.ordered_at`,[view.project,tasks]);
+    return {};
+  }
+  /** The people a member's `assignees` stand for (ADR-0452): each a token of the board's `turns` (403
+   * task_person_not_allowed for any other value). On task `id`, the assignees the member does not see stay. */
+  private async memberAssignees(view:TaskView,given:unknown,id?:string):Promise<string[]> {
+    if(given===null)given=[];
+    if(!Array.isArray(given)||given.length>20||given.some(item=>typeof item!=='string'))throw new HttpError(400,'invalid_task_assignees');
+    const key=await this.versionKey(),people=await this.projectPeople(view.project,MEMBER_PEOPLE);
+    const named=new Map(people.map(person=>[personToken(key,person.id),person.id])),seen=new Set(people.map(person=>person.id));
+    const chosen=(given as string[]).map(token=>{const entity=named.get(token);if(!entity)throw new HttpError(403,memberAppErrors.personNotAllowed);return entity;});
+    const kept=id?(await this.control.query(`SELECT entity_id FROM owner_task_people WHERE task_id=$1 AND role='assignee'`,[id])).rows
+      .map(item=>item.entity_id as string).filter(entity=>!seen.has(entity)):[];
+    return [...new Set([...chosen,...kept])].sort();
   }
   /** Every pending reminder the member set, by any of their accounts, in a group or the app, on tasks they still see
    * (on their boards' projects) and that are not in the trash (GET /reminders), soonest first: a task in the trash takes no edit, its reminders
@@ -901,8 +967,8 @@ export class TaskRepository {
     if(!/^[A-Za-z0-9_.:-]{8,200}$/.test(given))throw new HttpError(400,'invalid_operation_id');
     return digest(canonical(['member-app',principal.member,given]));
   }
-  /** A member's write as the app sends it: a field the app never sets is 403 task_field_not_allowed (people,
-   * assignees, outside ids, the project, the position, a revision, an archived message), any other field not in
+  /** A member's write as the app sends it: a field the app never sets is 403 task_field_not_allowed (people, outside
+   * ids, the project, the position, a revision, an archived message), any other field not in
    * `allowed` 400 unknown_task_field, and a column the page does not show, a person column included, 400
    * unknown_task_property. */
   private async memberFields(body:Record<string,unknown>,allowed:readonly string[]) {
@@ -1412,8 +1478,8 @@ export class TaskRepository {
       }
     }
     for(const value of rows) {
-      const all=ids(value),names=all.filter(id=>named.has(id)).map(id=>named.get(id)!).sort((a,b)=>a.localeCompare(b));
-      value.assignees_seen={names,other:value.assignees.length-names.length,mine:all.some(id=>ours.has(id))} satisfies AssigneesSeen;
+      const all=ids(value),shown=all.filter(id=>named.has(id)).map(id=>({id,name:named.get(id)!})).sort((a,b)=>a.name.localeCompare(b.name)||a.id.localeCompare(b.id));
+      value.assignees_seen={names:shown.map(item=>item.name),entities:shown.map(item=>item.id),other:value.assignees.length-shown.length,mine:all.some(id=>ours.has(id))} satisfies AssigneesSeen;
     }
   }
   private versionKeyLoad:Promise<Buffer>|null=null;
@@ -1437,13 +1503,14 @@ export class TaskRepository {
     return (await db.query(`SELECT to_char(coalesce($2::timestamptz,now()) AT TIME ZONE $1,'YYYY-MM-DD') AS day`,[zone,at?.toISOString()??null])).rows[0].day;
   }
 
-  private page(input:ListInput,within:string|null,member:readonly string[]):Promise<MemberTaskPage>;
+  private page(input:ListInput,within:string|null,member:readonly string[],handles?:undefined,app?:boolean):Promise<MemberTaskPage>;
   private page(input:ListInput,within?:string|null,member?:undefined,handles?:Map<string,string|null>):Promise<any>;
   /** One page of a list. With `member` (the accounts of the member reading, ADR-0265 D6), the page is the members' shape:
    * each task named field by field (memberTask), the tags of the tasks they see, and nothing else, so no count, no other
-   * list and no settings, the owner's time zone among them. 'closed' lists the done and the dropped. `handles` is filled
-   * with the usernames of the people the page's tasks show (assigneesSeen). */
-  private async page(input:ListInput,within:string|null=null,member?:readonly string[],handles?:Map<string,string|null>):Promise<any> {
+   * list and no settings, the owner's time zone among them; for the app (`app`), also whose turn a task may be (`turns`)
+   * and each shown assignee's token (ADR-0452). 'closed' lists the done and the dropped. `handles` is filled with the
+   * usernames of the people the page's tasks show (assigneesSeen). */
+  private async page(input:ListInput,within:string|null=null,member?:readonly string[],handles?:Map<string,string|null>,app=false):Promise<any> {
     const state=input.state||'open',count=limit(input.limit,100,200),offset=input.after?Number(input.after):0;
     if(state!=='all'&&state!=='closed'&&!states.includes(state))throw new HttpError(400,'invalid_task_state');
     if(!Number.isSafeInteger(offset)||offset<0)throw new HttpError(400,'invalid_cursor');
@@ -1492,8 +1559,10 @@ export class TaskRepository {
     const orders:Record<string,string>={
       due:`coalesce(least(due_on,start_on),due_on,start_on) ASC NULLS LAST,coalesce(due_time,start_time) ASC NULLS LAST,priority DESC,position,created_at,id`,
       manual:'position,created_at,id',priority:'priority DESC,due_on ASC NULLS LAST,position,created_at,id',
-      // By priority, and within one priority in the order of the group's newest to-do list (ADR-0412).
-      listed:`priority DESC,${listSpotSql('')} ASC NULLS LAST,due_on ASC NULLS LAST,position,created_at,id`,
+      // In the order someone put the list in in the members' app while no newer to-do list was posted (ADR-0452); then,
+      // and for the tasks left out of it, by priority, and within one priority in the order of the group's newest to-do
+      // list (ADR-0412).
+      listed:`${appSpotSql('')} ASC NULLS LAST,priority DESC,${listSpotSql('')} ASC NULLS LAST,due_on ASC NULLS LAST,position,created_at,id`,
       created:'created_at DESC,id',updated:'updated_at DESC,id',title:'lower(title),id',
       finished:`CASE state WHEN 'open' THEN 0 ELSE 1 END,coalesce(done_at,updated_at) DESC,id`};
     // Lists count the tasks at the top of each list; Today and Upcoming count subtasks too, as they show them.
@@ -1510,8 +1579,11 @@ export class TaskRepository {
       ORDER BY ${orders[sort]} LIMIT ${p(count+1)}::int OFFSET ${p(offset)}::int`,values)).rows;
     const next=rows.length>count?String(offset+count):null;
     await this.assigneesSeen(this.control,rows.slice(0,count),view,member,handles);
-    if(member&&view){const key=await this.versionKey();return {tasks:rows.slice(0,count).map(value=>memberTask(value,view,member,key)),next,tags:(await this.tagsSeen(every,project,view)).map(item=>item.name as string),
-      ...memberBoardWords(settings,view.project)};}
+    if(member&&view){const key=await this.versionKey();return {tasks:rows.slice(0,count).map(value=>memberTask(value,view,member,key,app)),next,tags:(await this.tagsSeen(every,project,view)).map(item=>item.name as string),
+      ...memberBoardWords(settings,view.project),
+      // In the app, whose turn a task may be, by name and token (ADR-0452); the member reading first.
+      ...(app?{turns:(await this.projectPeople(view.project,MEMBER_PEOPLE,member)).sort((a,b)=>Number(b.me)-Number(a.me)||a.name.localeCompare(b.name))
+        .map(person=>({id:personToken(key,person.id),name:person.name,...(person.me?{me:true as const}:{})}))}:{})};}
     // Every list with its open count: personal first, then each active project with the chats that see its list. A
     // project's chat counts only its own list.
     const open=`count(t.id) FILTER (WHERE t.state='open' AND t.deleted_at IS NULL AND t.archived_at IS NULL AND ${currentSql('t.',settings.current_days,today)})::int AS open`;
@@ -1572,7 +1644,7 @@ export class TaskRepository {
     // The owner learns how many tasks sit under it at every level, archived and in the trash too: a move takes them all.
     // What the project's repository last said about the branches the task names (ADR-0400).
     const code=await codeOf(this.control,found.project_id,found.branches);
-    if(member&&view)return memberDetail(found,view,member,await this.versionKey(),{related:visible([...related_to,...related_from]),duplicate_of:visible(task.duplicate_of),children:subtasks,comments,activity,code});
+    if(member&&view)return memberDetail(found,view,member,await this.versionKey(),{related:visible([...related_to,...related_from]),duplicate_of:visible(task.duplicate_of),children:subtasks,comments,activity,code},versions);
     const descendants=within?{}:{descendants:Number((await this.control.query(`WITH RECURSIVE down AS (SELECT id FROM owner_tasks WHERE parent_id=$1
       UNION SELECT t.id FROM owner_tasks t JOIN down ON t.parent_id=down.id) SELECT count(*)::int AS count FROM down`,[id])).rows[0].count)};
     return {...rest,blocking:visible(task.blocking),related:visible([...related_to,...related_from]),duplicate_of:visible(task.duplicate_of),
@@ -2181,8 +2253,18 @@ export class TaskRepository {
       .map((row,index):AutoTask=>({id:row.id as string,revision:Number(row.revision),title:row.title as string,status:row.status_id as string,state:row.state as TaskState,priority:Number(row.priority),
         group:row.group_id as string|null,tracks_topic:row.tracks_topic===true,assignees:row.assignees as string[],blocked_by:row.blocked_by as string[],due:row.due as string|null,
         notes:row.notes as string,notes_kept:row.notes_kept===true,...(index>=AUTO_TASKS?{brief:true as const}:{}),touched:new Date(row.updated_at).getTime()}));
+    const people=await this.projectPeople(project,AUTO_PEOPLE);
+    return {stages:statusesOf(settings,project),priorities:settings.priorities,tasks,people:people.map(({id,name,accounts})=>({id,name,accounts})),today:await this.today(this.control,settings.time_zone,at),
+      zone:settings.time_zone,...(settings.title_language?{title_language:settings.title_language}:{})};
+  }
+  /**
+   * The people a task of `project` may wait on, as its chats see them (assigneesSeen): each one the owner bound in Memory ›
+   * People, exactly or as confirmed, to the Telegram account of someone in one of its groups now, by the name those chats
+   * see, at most `most`. `me` when one of `accounts` (a member's own) is among their accounts. The auto update hands
+   * turns to them, and so does the members' app (ADR-0452).
+   */
+  private async projectPeople(project:string,most:number,accounts:readonly string[]=[]):Promise<{id:string;name:string;accounts:string[];me:boolean}[]> {
     const groups=[...await projectGroupSet(this.control,project)];
-    // As a project's chat sees who a task waits on (assigneesSeen): someone in one of its groups now, by the name its chats see.
     const bound=groups.length?(await this.control.query(`WITH present AS (SELECT DISTINCT s.account_id FROM chat_memberships s JOIN chat_accounts a ON a.id=s.account_id
         JOIN chats g ON g.id=s.chat_id AND g.kind='group' AND g.parent_id IS NULL AND g.state='active'
         WHERE s.chat_id=ANY($1::text[]) AND s.state='in'
@@ -2192,15 +2274,14 @@ export class TaskRepository {
           WHERE c.account_id=k.id AND c.kind='private' AND d.username IS NOT NULL ORDER BY c.id LIMIT 1)) AS username
         FROM memory_entity_bindings b JOIN known k ON k.source=b.source_object_id JOIN memory_entities e ON e.id=b.entity_id AND e.kind='person' AND e.state='active'
         WHERE b.binding_kind='source_identity' AND b.state IN ('exact','confirmed') ORDER BY b.entity_id,k.id LIMIT 500`,[groups])).rows:[];
-    const chosen=await accountPeopleNames(this.control,bound.map(item=>item.account)),people=new Map<string,{id:string;name:string;accounts:string[]}>();
+    const chosen=await accountPeopleNames(this.control,bound.map(item=>item.account)),people=new Map<string,{id:string;name:string;accounts:string[];me:boolean}>();
     for(const item of bound) {
       const name=chosen.get(item.account)??telegramName(item.display_name,item.username);
       const known=people.get(item.entity_id);
-      if(known)known.accounts.push(item.account);
-      else if(name!==null&&people.size<AUTO_PEOPLE)people.set(item.entity_id,{id:item.entity_id,name,accounts:[item.account]});
+      if(known){known.accounts.push(item.account);known.me||=accounts.includes(item.account);}
+      else if(name!==null&&people.size<most)people.set(item.entity_id,{id:item.entity_id,name,accounts:[item.account],me:accounts.includes(item.account)});
     }
-    return {stages:statusesOf(settings,project),priorities:settings.priorities,tasks,people:[...people.values()],today:await this.today(this.control,settings.time_zone,at),
-      zone:settings.time_zone,...(settings.title_language?{title_language:settings.title_language}:{})};
+    return [...people.values()];
   }
   /** A read found these tasks of `project` talked about with nothing to change (ADR-0411): each counts as touched now, so
    *  it stays on, or comes back to, the current part of its list (ADR-0410). Nothing else of a task changes, and its

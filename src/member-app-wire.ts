@@ -26,7 +26,7 @@ const TASK='[a-f0-9]{64}';
 /** A schedule's id in the agent's schedule store. */
 const SCHEDULE='[a-zA-Z0-9_-]{1,128}';
 /** Each route's name, as memberAppRoute answers it. */
-export type MemberAppRouteName='me'|'tasks'|'task'|'create'|'update'|'comment'|'revert'|'reminders'|'schedules'|'schedule'|'time_zone'|'sign_out';
+export type MemberAppRouteName='me'|'tasks'|'task'|'create'|'update'|'comment'|'revert'|'order'|'reminders'|'schedules'|'schedule'|'time_zone'|'sign_out';
 /**
  * Every route of the members' app, as [method, path after the prefix, name]. Nothing else is forwarded by the edge or
  * answered by the member listener (404). Only `GET /tasks` takes a query.
@@ -38,6 +38,7 @@ export type MemberAppRouteName='me'|'tasks'|'task'|'create'|'update'|'comment'|'
  *   own reminders {reminders:[...ISO times with an offset]})
  * - POST /tasks/:id/comments MemberTaskCommentRequest: MemberDetail
  * - POST /tasks/:id/revert MemberTaskRevertRequest: MemberDetail (undo one history entry, or restore the task to it)
+ * - POST /tasks/order MemberTaskOrderRequest: {} (puts a board's list in an order, ADR-0452)
  * - GET /reminders: MemberReminder[]
  * - GET /schedules: MemberSchedules (members' schedules: only with Personal assistant on)
  * - POST /schedules/:id MemberScheduleRequest: MemberScheduleResult
@@ -52,6 +53,7 @@ export const MEMBER_APP_ROUTES:readonly (readonly ['GET'|'POST',RegExp,MemberApp
   ['POST',new RegExp(`^/tasks/(${TASK})$`),'update'],
   ['POST',new RegExp(`^/tasks/(${TASK})/comments$`),'comment'],
   ['POST',new RegExp(`^/tasks/(${TASK})/revert$`),'revert'],
+  ['POST',/^\/tasks\/order$/,'order'],
   ['GET',/^\/reminders$/,'reminders'],
   ['GET',/^\/schedules$/,'schedules'],
   ['POST',new RegExp(`^/schedules/(${SCHEDULE})$`),'schedule'],
@@ -60,7 +62,7 @@ export const MEMBER_APP_ROUTES:readonly (readonly ['GET'|'POST',RegExp,MemberApp
 ] as const);
 /** The routes that write tasks: each needs write access and counts against the write limit (sign-out, which every member
  * has, does neither). */
-export const MEMBER_APP_TASK_WRITES:readonly MemberAppRouteName[]=['create','update','comment','revert'];
+export const MEMBER_APP_TASK_WRITES:readonly MemberAppRouteName[]=['create','update','comment','revert','order'];
 export interface MemberAppRouteMatch {name:MemberAppRouteName;task?:string;schedule?:string}
 /** The route `method path` names (path after the prefix, starting with '/', without the query), or null. */
 export function memberAppRoute(method:string,path:string):MemberAppRouteMatch|null {
@@ -94,9 +96,11 @@ export const memberAppErrors={
   busy:'member_app_busy',
   /** 403: the member's tasks are read only. */
   readOnly:'task_read_only',
-  /** 403: a field the app may not set: people, assignees, outside ids, the project, message attachments. A column the page
-   * does not show, a person column included, answers 400 unknown_task_property, as a name no column has. */
+  /** 403: a field the app may not set: people, outside ids, the project, the position, message attachments. A column the
+   * page does not show, a person column included, answers 400 unknown_task_property, as a name no column has. */
   fieldNotAllowed:'task_field_not_allowed',
+  /** 403: a turn handed to someone who is not among the board's `turns` now (ADR-0452). */
+  personNotAllowed:'task_person_not_allowed',
   /** 400: a list filter the app may not use, such as person. */
   filterNotAllowed:'task_filter_not_allowed',
   /** 403: "Reminders to themselves" is off for this member (in the app and in groups). */
@@ -115,6 +119,7 @@ export const MEMBER_APP_ERROR_STATUS:Readonly<Record<MemberAppError,number>>={
   member_app_no_bearer:400,member_app_launch_invalid:401,member_required:403,member_app_closed:403,member_app_launch_old:401,
   member_app_signed_out:401,member_app_busy:429,task_read_only:403,task_field_not_allowed:403,task_filter_not_allowed:400,
   task_reminders_off:403,member_reminders_unavailable:409,conflict:409,member_schedules_off:403,member_schedule_not_found:404,
+  task_person_not_allowed:403,
 };
 
 /** Why "Remind me" is hidden: tasks read only, "Reminders to themselves" off, or the member's private chat with Nocheh
@@ -158,8 +163,13 @@ export interface MemberScheduleResult {schedule:MemberSchedule|null}
 /** Who did something, as the app shows it: the owner, a member by their Telegram name, or Nocheh. Never the owner's
  * names for people. */
 export type MemberActor={kind:'owner'}|{kind:'member';name?:string}|{kind:'nocheh'};
-/** An assignee the member may see: by their Telegram name only. */
-export interface MemberAssignee {name:string}
+/** An assignee the member may see: by their Telegram name only, and `id`, the token the board's `turns` name them by,
+ * while they are one of them (ADR-0452). */
+export interface MemberAssignee {name:string;id?:string}
+/** Someone whose turn a task of the board may be (ADR-0452): one the owner bound in Memory › People to the Telegram account
+ * of someone in one of the project's groups now, by the name the project's chats see. `id` is an opaque token, never
+ * the person's id; `me` marks the member reading. */
+export interface MemberTurnPerson {id:string;name:string;me?:true}
 /** One of the member's own pending reminders on a task. */
 export interface MemberTaskReminder {id:string;at:string;state:'pending'}
 /** A task as a row of the members' app (memberTask in src/stores/tasks.ts names every field it emits). `version` is
@@ -219,8 +229,9 @@ export interface MemberTaskStatus {id:string;name:string;state:'open'|'done'|'dr
  * `options` only for a select or multi-select column. */
 export interface MemberTaskColumn {id:string;name:string;type:string;options?:{id:string;name:string}[]}
 /** GET /tasks: one page of one project's board. `next` goes back as `cursor`; `tags` are the tags of tasks the member
- * sees; `statuses` and `columns` name a task's status and shared columns. */
-export interface MemberTaskPage {tasks:MemberTask[];next:string|null;tags:string[];statuses:MemberTaskStatus[];columns:MemberTaskColumn[]}
+ * sees; `statuses` and `columns` name a task's status and shared columns; `turns` whose turn a task may be. Open tasks
+ * come in the list's order (ADR-0452, ADR-0412). */
+export interface MemberTaskPage {tasks:MemberTask[];next:string|null;tags:string[];statuses:MemberTaskStatus[];columns:MemberTaskColumn[];turns:MemberTurnPerson[]}
 /** GET /reminders: every pending reminder the member set, on tasks they still see. */
 export interface MemberReminder {id:string;at:string;task:{id:string;title:string;project:string}}
 
@@ -248,11 +259,11 @@ export function memberTaskQuery(params:URLSearchParams):MemberTaskQuery {
 /** The fields a member may set on a new task or change on one (D7). `group` null is the whole project; `parent` is a
  * task they see; `attachments` take web links only. */
 export const MEMBER_TASK_CREATE_FIELDS=['title','notes','status','priority','start_on','start_time','due_on','due_time','repeat','parent','group','tags',
-  'properties','blocked_by','related','duplicate_of','attachments','tracks_topic','branches'] as const;
+  'properties','blocked_by','related','duplicate_of','attachments','tracks_topic','branches','assignees'] as const;
 export const MEMBER_TASK_PATCH_FIELDS=[...MEMBER_TASK_CREATE_FIELDS,'state','reminders','archived','trashed'] as const;
 /** Fields refused with 403 task_field_not_allowed (message attachments too; a person column inside `properties` answers
  * 400 unknown_task_property, as any column the page does not show). */
-export const MEMBER_TASK_REFUSED_FIELDS=['people','assignees','external','scope','position','expected_revision'] as const;
+export const MEMBER_TASK_REFUSED_FIELDS=['people','external','scope','position','expected_revision'] as const;
 export type MemberTaskField=typeof MEMBER_TASK_PATCH_FIELDS[number];
 export type MemberTaskPatch=Partial<Record<MemberTaskField,unknown>>;
 /** POST /tasks: `operation_id` is one uuid per action (a retry sends the same); `project` one of the member's boards. */
@@ -265,3 +276,5 @@ export interface MemberTaskUpdateRequest {operation_id:string;expected_version:s
 export interface MemberTaskRevertRequest {operation_id:string;expected_version:string;activity:string;mode:'undo'|'restore'}
 /** POST /tasks/:id/comments: text only; a comment is never removed from the app. */
 export interface MemberTaskCommentRequest {operation_id:string;text:string}
+/** POST /tasks/order (ADR-0452): `tasks` are one board's tasks top to bottom, each once (at most 500). */
+export interface MemberTaskOrderRequest {operation_id:string;project:string;tasks:string[]}

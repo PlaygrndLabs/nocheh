@@ -102,7 +102,7 @@ test('the members\' app reads each board\'s whole project list, every group\'s t
     assert.equal(page.tasks.find(task=>task.id===strayLabel.id)!.group,null,'a group outside P1 shows as none');
     assert.deepEqual(page.tags,['Music','Plan','Print'],'the tags of the board\'s tasks');
     assert.equal(page.next,null);
-    assert.deepEqual(Object.keys(page).sort(),['columns','next','statuses','tags','tasks']);
+    assert.deepEqual(Object.keys(page).sort(),['columns','next','statuses','tags','tasks','turns']);
     assert.deepEqual(page.columns,[{id:'effort',name:'Effort',type:'number'}],'only shared columns, never a private or person one');
     assert.ok(page.statuses.length>0&&page.statuses.every(item=>typeof item.id==='string'&&typeof item.name==='string'&&['open','done','dropped'].includes(item.state)));
     assert.deepEqual(page.statuses.map(item=>item.id),settings.statuses.map(item=>item.id),'every status, in the owner\'s order');
@@ -224,7 +224,7 @@ test('the members\' app writes as the member: read refuses every write, write ch
     await assert.rejects(s.tasks.memberCreate(mira,{operation_id:op('gp4'),project:P1,title:'Sneak',group:GP4}),{status:403,code:'task_group_denied'});
     await assert.rejects(s.tasks.memberCreate(mira,{operation_id:op('private'),project:P1,title:'Sneak',group:MEMBER_GP_CHAT}),{status:400,code:'invalid_task_group'});
     await assert.rejects(s.tasks.memberCreate(mira,{operation_id:op('p2'),project:P2,title:'Sneak'}),{status:403,code:'task_scope_denied'});
-    for(const [field,value] of [['people',[]],['assignees',[]],['external',{notion:'x'}],['scope',P1],['position',1],['expected_revision',1],
+    for(const [field,value] of [['people',[]],['external',{notion:'x'}],['scope',P1],['position',1],['expected_revision',1],
       ['attachments',[{kind:'message',id:digest('m')}]]] as const)
       await assert.rejects(s.tasks.memberCreate(mira,{operation_id:op('field'),project:P1,title:'Sneak',[field]:value}),{status:403,code:'task_field_not_allowed'},field);
     // A column the page does not show answers as a name no column has: a person column, shared or private, a private
@@ -358,6 +358,82 @@ test('the members\' app writes as the member: read refuses every write, write ch
   } finally {await close();}
 });
 
+test('a member hands a task\'s turn only to someone in the board\'s groups, by token, and the turns they do not see stay (ADR-0452)',fixture,async()=>{
+  const {stores,s,close}=await open(),db=stores.control;
+  try {
+    const ali=await seedAssignee(db,CANARY_LABEL,ALI,'Ali T',[GP1]),gus=await seedAssignee(db,'CANARY-LABEL Gus (vendor)',GUS,'Gus T',[GP2]);
+    const lone=await seedAssignee(db,'CANARY-LABEL Lone (friend)',null),her=await seedAssignee(db,'CANARY-LABEL Mira (helper)',MEMBER_GP,'Mira T');
+    const lights=await s.tasks.create(owner,{operation_id:'member-app-turns:lights',title:'Hang the lights',scope:P1,group:GP1,assignees:[ali,lone]});
+    const mira=await principal(db,MEMBER_GP_ID,MEMBER_GP_ACCOUNT,MEMBER_GP_CHAT);
+    const page=await s.tasks.memberList(mira,{project:P1});
+    leaks(page,'the list');
+    for(const id of [ali,gus,lone,her])assert.ok(!JSON.stringify(page).includes(id),'no person\'s id');
+    assert.deepEqual(page.turns.map(person=>[person.name,person.me===true]),[['CANARY-LABEL Mira (helper)',true],[CANARY_LABEL,false],['CANARY-LABEL Gus (vendor)',false]],
+      'the member first, then everyone in a group of P1 by name; someone bound to nobody is not offered');
+    assert.ok(page.turns.every(person=>/^[a-f0-9]{32}$/.test(person.id)));
+    const token=(name:string)=>page.turns.find(person=>person.name===name)!.id;
+    const row=page.tasks.find(task=>task.id===lights.id)!;
+    assert.deepEqual([row.assignees,row.assignees_other],[[{name:CANARY_LABEL,id:token(CANARY_LABEL)}],1],'each shown assignee carries the token the turns name them by');
+    // Handing the turn to Gus takes it from Ali; Lone, whom she does not see, stays.
+    const op=(name:string)=>'member-app-turns:'+name;
+    const handed=await s.tasks.memberUpdate(mira,lights.id,{operation_id:op('gus'),expected_version:row.version,patch:{assignees:[token('CANARY-LABEL Gus (vendor)')]}});
+    assert.deepEqual([handed.assignees.map(item=>item.name),handed.assignees_other],[['CANARY-LABEL Gus (vendor)'],1]);
+    assert.deepEqual((await s.tasks.get(owner,lights.id)).assignees.map((item:any)=>item.id).sort(),[gus,lone].sort());
+    // Nobody yet: only those she sees go.
+    const none=await s.tasks.memberUpdate(mira,lights.id,{operation_id:op('none'),expected_version:handed.version,patch:{assignees:[]}});
+    assert.deepEqual([none.assignees,none.assignees_other],[[],1]);
+    assert.deepEqual((await s.tasks.get(owner,lights.id)).assignees.map((item:any)=>item.id),[lone]);
+    // A new task can start on her own turn, and is hers.
+    const cake=await s.tasks.memberCreate(mira,{operation_id:op('cake'),project:P1,title:'Order the cake',assignees:[token('CANARY-LABEL Mira (helper)')]});
+    assert.deepEqual([cake.assignees.map(item=>item.name),cake.mine],[['CANARY-LABEL Mira (helper)'],true]);
+    assert.deepEqual((await s.tasks.get(owner,cake.id)).assignees.map((item:any)=>item.id),[her]);
+    // Anyone else, by a made-up token or by a person's real id, is refused before anything is written.
+    for(const value of [['0'.repeat(32)],[gus],[lone]])
+      await assert.rejects(s.tasks.memberUpdate(mira,lights.id,{operation_id:op('sneak'),expected_version:none.version,patch:{assignees:value}}),{status:403,code:'task_person_not_allowed'});
+    await assert.rejects(s.tasks.memberUpdate(mira,lights.id,{operation_id:op('shape'),expected_version:none.version,patch:{assignees:'x'}}),{status:400,code:'invalid_task_assignees'});
+    // Whose turn it was is never put back by a member: the entry may name someone they do not see.
+    const seen=await s.tasks.memberGet(mira,lights.id),entry=seen.activity.find(item=>'assignees' in item.changes)!;
+    assert.equal(entry.undo,false);
+    // A reader sees the turns, and hands none.
+    const reader=await principal(db,MEMBER_GP_ID,MEMBER_GP_ACCOUNT,MEMBER_GP_CHAT,{mode:'read'});
+    assert.equal((await s.tasks.memberList(reader,{project:P1})).turns.length,3);
+    await assert.rejects(s.tasks.memberUpdate(reader,lights.id,{operation_id:op('read'),expected_version:seen.version,patch:{assignees:[]}}),{status:403,code:'task_read_only'});
+  } finally {await close();}
+});
+
+test('a member puts a board\'s list in an order that holds, with no task changed, until a group posts a newer to-do list (ADR-0452)',fixture,async()=>{
+  const {stores,s,close}=await open(),db=stores.control;
+  try {
+    const add=(name:string,body:Record<string,unknown>)=>s.tasks.create(owner,{operation_id:'member-app-order:'+name,scope:P1,group:GP1,...body});
+    const first=await add('a',{title:'Order A',priority:0}),second=await add('b',{title:'Order B',priority:3}),third=await add('c',{title:'Order C',priority:0});
+    const other=await s.tasks.create(owner,{operation_id:'member-app-order:p2',title:'Elsewhere',scope:P2,group:null});
+    // A to-do list GP1 posted before the order: older than it, it no longer orders the list once the order is saved.
+    await db.query(`INSERT INTO task_checklists(group_id,message_id,items) VALUES($1,'90',$2::jsonb)`,[GP1,JSON.stringify({x:{task:first.id,n:1}})]);
+    const mira=await principal(db,MEMBER_GP_ID,MEMBER_GP_ACCOUNT,MEMBER_GP_CHAT);
+    const ours=[first.id,second.id,third.id],order=async()=>(await s.tasks.memberList(mira,{project:P1})).tasks.map(task=>task.id).filter(id=>ours.includes(id));
+    assert.deepEqual(await order(),[second.id,first.id,third.id],'by priority, then the to-do list');
+    const op=(name:string)=>'member-app-order:'+name;
+    assert.deepEqual(await s.tasks.memberOrder(mira,{operation_id:op('save'),project:P1,tasks:[third.id,first.id,second.id]}),{});
+    assert.deepEqual(await order(),[third.id,first.id,second.id],'the order she put it in');
+    assert.equal((await s.tasks.get(owner,third.id)).revision,third.revision,'no task changes: no revision, no history');
+    // Done stays as it was; a task left out comes after.
+    const fourth=await add('d',{title:'Order D',priority:4});
+    assert.deepEqual((await s.tasks.memberList(mira,{project:P1})).tasks.map(task=>task.id).filter(id=>[...ours,fourth.id].includes(id)),[third.id,first.id,second.id,fourth.id]);
+    // Saving again replaces it.
+    await s.tasks.memberOrder(mira,{operation_id:op('again'),project:P1,tasks:[first.id,third.id]});
+    assert.deepEqual(await order(),[first.id,third.id,second.id]);
+    // Another project's task, one twice, none, or a reader: refused.
+    for(const tasks of [[first.id,other.id],[first.id,first.id],[],['x']])
+      await assert.rejects(s.tasks.memberOrder(mira,{operation_id:op('bad'),project:P1,tasks}),{status:400,code:'invalid_task_order'},JSON.stringify(tasks));
+    await assert.rejects(s.tasks.memberOrder(mira,{operation_id:op('p2'),project:P2,tasks:[other.id]}),{status:403,code:'task_scope_denied'});
+    const reader=await principal(db,MEMBER_GP_ID,MEMBER_GP_ACCOUNT,MEMBER_GP_CHAT,{mode:'read'});
+    await assert.rejects(s.tasks.memberOrder(reader,{operation_id:op('read'),project:P1,tasks:[first.id]}),{status:403,code:'task_read_only'});
+    // A newer to-do list in any of the project's groups takes over: the list is in priority and list order again.
+    await db.query(`INSERT INTO task_checklists(group_id,message_id,items) VALUES($1,'100',$2::jsonb)`,[GP2,JSON.stringify({x:{task:third.id,n:1}})]);
+    assert.deepEqual(await order(),[second.id,first.id,third.id],'a newer list ends the order: by priority and to-do lists again');
+  } finally {await close();}
+});
+
 test('the members\' app names an assignee by their People name (ADR-0274) only when they are in a group of the board\'s project; every other is counted, never named',fixture,async()=>{
   const {stores,s,close}=await open(),db=stores.control;
   try {
@@ -371,10 +447,11 @@ test('the members\' app names an assignee by their People name (ADR-0274) only w
     const mira=await principal(db,MEMBER_GP_ID,MEMBER_GP_ACCOUNT,MEMBER_GP_CHAT);
     const page=await s.tasks.memberList(mira,{project:P1}),of=(id:string)=>page.tasks.find(task=>task.id===id)!;
     leaks(page,'the list');
-    const both=[CANARY_LABEL,'CANARY-LABEL Gus (vendor)'].sort((a,b)=>a.localeCompare(b)).map(name=>({name}));
+    const token=(name:string)=>page.turns.find(person=>person.name===name)!.id;
+    const both=[CANARY_LABEL,'CANARY-LABEL Gus (vendor)'].sort((a,b)=>a.localeCompare(b)).map(name=>({name,id:token(name)}));
     assert.deepEqual([of(lights.id).assignees,of(lights.id).assignees_other],[both,0],'Ali and Gus, each in a group of P1, by the name the owner set (ADR-0276)');
     assert.deepEqual([of(cake.id).assignees,of(cake.id).assignees_other],[[],1],'a card bound to nobody is counted');
-    assert.deepEqual([of(caterer.id).assignees,of(caterer.id).assignees_other,of(caterer.id).mine],[[{name:'CANARY-LABEL Mira (helper)'}],0,true],'assigned to her: hers');
+    assert.deepEqual([of(caterer.id).assignees,of(caterer.id).assignees_other,of(caterer.id).mine],[[{name:'CANARY-LABEL Mira (helper)',id:token('CANARY-LABEL Mira (helper)')}],0,true],'assigned to her: hers');
     assert.deepEqual([of(lights.id).mine,of(cake.id).mine],[false,false]);
     const ours=[lights.id,cake.id,caterer.id];
     assert.deepEqual((await s.tasks.memberList(mira,{project:P1,mine:true})).tasks.map(task=>task.id).filter(id=>ours.includes(id)),[caterer.id],
@@ -385,7 +462,7 @@ test('the members\' app names an assignee by their People name (ADR-0274) only w
     // Ali leaves GP1, his only group of P1: he is counted, never named.
     await db.query(`UPDATE chat_memberships SET state='left' WHERE chat_id=$1 AND account_id=$2`,[GP1,(await db.query('SELECT id FROM chat_accounts WHERE external_id=$1',[ALI])).rows[0].id]);
     const after=await s.tasks.memberGet(mira,lights.id);
-    assert.deepEqual([after.assignees,after.assignees_other],[[{name:'CANARY-LABEL Gus (vendor)'}],1]);
+    assert.deepEqual([after.assignees,after.assignees_other],[[{name:'CANARY-LABEL Gus (vendor)',id:token('CANARY-LABEL Gus (vendor)')}],1]);
     // A version is keyed by the installation's stored key: another repository on the same database gives the same one.
     const again=new TaskRepository(db,async()=>{throw Error('no turn here');});
     assert.equal((await again.memberGet(mira,lights.id)).version,after.version);

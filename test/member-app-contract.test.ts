@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {DashboardClient,miniAppServer} from '../src/mini-app.js';
 import {FIXTURE_BOT_ID,FIXTURE_KEY_REFUSED,MEMBER_LAUNCH_MAX_AGE,OWNER_LAUNCH_MAX_AGE,TELEGRAM_KEYS,launchKey,verifyLaunch,verifyLaunchUser} from '../src/telegram-launch.js';
-import {MEMBER_APP_ERROR_STATUS,MEMBER_APP_ROUTES,memberAppErrors,memberAppRoute,memberTaskQuery} from '../src/member-app-wire.js';
+import {MEMBER_APP_ERROR_STATUS,MEMBER_APP_ROUTES,MEMBER_APP_TASK_WRITES,memberAppErrors,memberAppRoute,memberTaskQuery} from '../src/member-app-wire.js';
 import {memberAppTextKeys} from '../src/member-wire.js';
 import {fillTemplate,memberReminder,memberReminderLines,memberReminderTexts,promptKeys,promptPlaceholders,promptProblem,reminderLines} from '../src/prompts.js';
 import {noticeAuthorizeRequest,noticeDigest} from '../src/notice-authorize.js';
@@ -81,7 +81,10 @@ test('the fixture launch key is honoured only in the installation fixture with t
 
 test('the members\' app answers only its own routes, and lists take only its own filters',()=>{
   const id='a'.repeat(64);
-  assert.equal(MEMBER_APP_ROUTES.length,12);
+  assert.equal(MEMBER_APP_ROUTES.length,13);
+  // A board's list in an order (ADR-0452): one route, a task write.
+  assert.deepEqual(memberAppRoute('POST','/tasks/order'),{name:'order'});assert.equal(memberAppRoute('GET','/tasks/order'),null);
+  assert.ok(MEMBER_APP_TASK_WRITES.includes('order'));
   // The member's own time zone for new schedules (members' time zones).
   assert.deepEqual(memberAppRoute('POST','/time-zone'),{name:'time_zone'});assert.equal(memberAppRoute('GET','/time-zone'),null);
   // A member's own schedules (members' schedules): the list, and one schedule by its id.
@@ -105,7 +108,7 @@ test('the members\' app answers only its own routes, and lists take only its own
   assert.deepEqual(Object.keys(MEMBER_APP_ERROR_STATUS).sort(),Object.values(memberAppErrors).sort(),'every error has its status');
   assert.deepEqual(Object.values(memberAppErrors).sort(),['conflict','member_app_busy','member_app_closed','member_app_launch_invalid','member_app_launch_old',
     'member_app_no_bearer','member_app_signed_out','member_reminders_unavailable','member_required','member_schedule_not_found','member_schedules_off',
-    'task_field_not_allowed','task_filter_not_allowed','task_read_only','task_reminders_off']);
+    'task_field_not_allowed','task_filter_not_allowed','task_person_not_allowed','task_read_only','task_reminders_off']);
 });
 
 test('the member reminder texts are editable, English by default, and name no writer or place; the owner\'s lines gain the app\'s place',()=>{

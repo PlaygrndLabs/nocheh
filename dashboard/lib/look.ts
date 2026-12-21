@@ -11,8 +11,9 @@ export const lookNames: Record<Look, string> = {light: 'Light', dark: 'Dark', te
 /** A saved choice, or light when nothing valid was saved. */
 export const toLook = (value: unknown): Look => (value === 'dark' || value === 'telegram' ? value : 'light');
 
-/** The page and bar colours tailwind.css draws (--bg and --surface), as the hex colours Telegram takes. */
-const colours = {light: {page: '#fafafd', bar: '#ffffff'}, dark: {page: '#070b1b', bar: '#0f1326'}};
+/** A look's page and bar colours (--bg and --surface in tailwind.css), as the hex colours Telegram takes. */
+export type LookColours = Record<'light' | 'dark', {page: string; bar: string}>;
+const colours: LookColours = {light: {page: '#fafafd', bar: '#ffffff'}, dark: {page: '#070b1b', bar: '#0f1326'}};
 
 /** Whether Telegram's own background is a dark one; without it, whether the device is in dark mode. */
 function telegramIsDark(background: string | null): boolean {
@@ -22,7 +23,8 @@ function telegramIsDark(background: string | null): boolean {
     : matchMedia('(prefers-color-scheme: dark)').matches;
 }
 
-/** Draws the page in the chosen look and has Telegram colour its header and the bars around the page to match. */
+/** Draws the page in the chosen look and has Telegram colour its header and the bars around the page to match:
+ * `own`, a page's own colours, such as the members' app's (ADR-0452). */
 export function applyLook(
   look: Look,
   telegramBackground: string | null,
@@ -30,10 +32,11 @@ export function applyLook(
     type: 'web_app_set_header_color' | 'web_app_set_background_color' | 'web_app_set_bottom_bar_color',
     data: {color: string},
   ) => void,
+  own: LookColours = colours,
 ) {
   const dark = look === 'dark' || (look === 'telegram' && telegramIsDark(telegramBackground));
   document.documentElement.classList.toggle('dark', dark);
-  const {page, bar} = colours[dark ? 'dark' : 'light'];
+  const {page, bar} = own[dark ? 'dark' : 'light'];
   tell('web_app_set_header_color', {color: page});
   tell('web_app_set_background_color', {color: page});
   tell('web_app_set_bottom_bar_color', {color: bar});

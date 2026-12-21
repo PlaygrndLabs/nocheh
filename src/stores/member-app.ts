@@ -52,7 +52,7 @@ import type {TaskCodeRepository} from './task-code.js';
  * inactive). */
 export interface MemberAppServices {
   control:pg.Pool;
-  tasks:Pick<TaskRepository,'memberList'|'memberGet'|'memberCreate'|'memberUpdate'|'memberComment'|'memberRevert'|'memberReminders'>;
+  tasks:Pick<TaskRepository,'memberList'|'memberGet'|'memberCreate'|'memberUpdate'|'memberComment'|'memberRevert'|'memberOrder'|'memberReminders'>;
   policy:()=>Pick<AssistantPolicy,'owner_id'|'owner_chat'>;
   call:RuntimeCall;
   /** The agent's schedule list and actions, as the owner's Schedules page calls them (members' schedules). */
@@ -334,6 +334,7 @@ async function handle(services:MemberAppServices,options:MemberAppOptions,req:In
     case 'update':return json(res,200,await services.tasks.memberUpdate(principal,route.task!,body));
     case 'comment':return json(res,200,await services.tasks.memberComment(principal,route.task!,body));
     case 'revert':return json(res,200,await services.tasks.memberRevert(principal,route.task!,body));
+    case 'order':return json(res,200,await services.tasks.memberOrder(principal,body));
     case 'reminders':return json(res,200,await services.tasks.memberReminders(principal));
   }
   throw new HttpError(404,'not_found');

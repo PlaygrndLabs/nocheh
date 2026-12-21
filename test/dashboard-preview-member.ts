@@ -10,7 +10,9 @@
  * write, her private chat with Nocheh off, so no reminders); 204 Tom (paused); 205 Noor (no groups). Only Lena has
  * Personal assistant on, with two schedules of her own (members' schedules). The owner is 42;
  * anyone else is a stranger. The boards' statuses and shared columns are the owner's own names (PREVIEW_MEMBER_BOARD);
- * a task's assignees are already as the member listener sends them: Telegram names, and the rest counted.
+ * a task's assignees are already as the member listener sends them: Telegram names, and the rest counted. Whose turn a
+ * task may be (`turns`) is everyone in a board's groups by Telegram name, with made-up tokens; a list's order is kept
+ * per project as the store keeps it (ADR-0452), with no to-do list ever posted.
  */
 import type {IncomingMessage,ServerResponse} from 'node:http';
 import {createHash} from 'node:crypto';
@@ -55,9 +57,13 @@ const members:Member[]=[
 ];
 type Stored=Omit<MemberDetail,'version'|'mine'|'reminders'|'subtasks'|'children'|'comments'|'code'>&{revision:number;made_by:string|null;
  reminders:{id:string;at:string;by:string}[];others:number;comment_count?:number};
-type State={tasks:Stored[];signedOut:Map<string,number>;receipts:Map<string,{request:string;result:unknown}>;schedules:MemberSchedule[];timeZone:string|null};
+type State={tasks:Stored[];signedOut:Map<string,number>;receipts:Map<string,{request:string;result:unknown}>;schedules:MemberSchedule[];timeZone:string|null;orders:Map<string,string[]>};
 const SCHEDULE_LIMIT=5;
 let state:State;
+/** Whose turn a task of a board may be: by Telegram name, each with a made-up token, as the member listener names them. */
+const turnPeople:Record<string,string[]>={[PREVIEW_MEMBER_PROJECTS.studio]:['Lena','Ravi','Sana','Mira'],[PREVIEW_MEMBER_PROJECTS.garden]:['Lena']};
+const personId=(name:string)=>hex('person:'+name).slice(0,32);
+const turn=(...names:string[])=>names.map(name=>({name,id:personId(name)}));
 const day=(days:number)=>new Date(Date.now()+days*864e5).toISOString().slice(0,10);
 const at=(days:number)=>new Date(Math.floor((Date.now()+days*864e5)/60000)*60000).toISOString();
 function task(id:string,fields:Partial<Stored>&Pick<Stored,'title'|'project'|'group'>):Stored {
@@ -71,7 +77,7 @@ const quiet=(item:Stored):boolean=>Date.now()-Date.parse(item.updated_at)>30*864
 function seed():State {
  const S=PREVIEW_MEMBER_PROJECTS.studio,G=PREVIEW_MEMBER_PROJECTS.garden;
  const posters=task('posters',{title:'Print the launch posters',project:S,group:'-30001',status:'s-print',priority:3,due_on:day(2),tags:['Print'],branches:['feature/launch-posters'],
-  assignees:[{name:'Ravi'},{name:'Sana'}],assignees_other:2,properties:{'c-size':'o-a2','c-rooms':['o-hall','o-yard'],'c-signed':true},
+  assignees:turn('Ravi','Sana'),assignees_other:2,properties:{'c-size':'o-a2','c-rooms':['o-hall','o-yard'],'c-signed':true},
   notes:'Matte paper, A2.\nAsk the print shop for a proof first.',made_by:'201',created_at:at(-3),created_by:{kind:'member',name:'Lena'},
   comment_list:[{id:hex('comment:1'),body:'Use the matte paper.',author:{kind:'owner'},created_at:at(-2)}],
   reminders:[{id:hex('reminder:1'),at:at(1),by:'201'}],others:2,
@@ -91,7 +97,7 @@ function seed():State {
   task('beds',{title:'Measure the beds',project:G,group:'-30002',due_on:day(5)}),
   // A project the preview's members are in none of the groups of: nothing of it may ever show.
   task('hidden',{title:'HIDDENMARK budget sheet',project:PREVIEW_MEMBER_PROJECTS.hidden,group:'-30005'}),
- ],signedOut:new Map(),receipts:new Map(),timeZone:null,schedules:[
+ ],signedOut:new Map(),receipts:new Map(),timeZone:null,orders:new Map(),schedules:[
   {id:'a1b2c3d4e5f6',name:'Morning brief',schedule:'0 8 * * *',state:'scheduled',next_run_at:at(1),last_run_at:at(0),last_ok:true},
   {id:'f6e5d4c3b2a1',name:'Friday wrap-up',schedule:'0 17 * * 5',state:'paused',next_run_at:null,last_run_at:null,last_ok:null}]};
 }
@@ -212,6 +218,13 @@ function apply(who:Who,item:Stored,fields:Record<string,unknown>,mark:Record<str
    item.properties=next;changes.properties={to:true};
   } else if(key==='branches'){if(!Array.isArray(value)||value.some(name=>typeof name!=='string'||!/^[A-Za-z0-9_][A-Za-z0-9_.\/+@#-]*$/.test(name)))throw new HttpError(400,'invalid_task_branch');item.branches=value.map(String);changes.branches=true;
   } else if(key==='tags'){if(!Array.isArray(value))throw new HttpError(400,'invalid_task_tags');item.tags=value.map(String);changes.tags={to:item.tags};}
+  else if(key==='assignees'){
+   // Only someone among the board's people, by token; those the member does not see stay counted.
+   const named=new Map((turnPeople[item.project]??[]).map(name=>[personId(name),name]));
+   if(!Array.isArray(value)||value.some(token=>typeof token!=='string'))throw new HttpError(400,'invalid_task_assignees');
+   if(value.some(token=>!named.has(token)))throw new HttpError(403,memberAppErrors.personNotAllowed);
+   item.assignees=turn(...[...new Set(value.map(token=>named.get(token)!))].sort());changes.assignees=true;
+  }
   else if(['title','notes','due_on','due_time','parent'].includes(key)){
    const target=key==='parent'?'parent_id':key;(item as any)[target]=value;changes[target]={to:value};
   } else changes[key]={to:value};
@@ -259,8 +272,12 @@ export async function memberAppPreview(req:IncomingMessage,res:ServerResponse,ur
    const all=state.tasks.filter(item=>item.project===query.project&&visible(member,item)&&(query.trash?item.trashed:!item.trashed&&(query.state==='done'?item.state!=='open':item.state==='open'&&(query.topics||quiet(item)===(query.state==='backlog')))));
    const tags=[...new Set(all.flatMap(item=>item.tags))].sort();
    const rows=all.filter(item=>(!query.group||item.group===query.group)&&(!query.tag||item.tags.includes(query.tag))&&(!query.topics||!!item.topic)).map(item=>row(member,item)).filter(item=>!query.mine||item.mine);
+   // Open tasks in the list's order (ADR-0452): where the board's order puts them, then the rest by priority.
+   if(!query.trash&&query.state!=='done'){const order=state.orders.get(query.project)??[],spot=(id:string)=>{const at=order.indexOf(id);return at<0?Infinity:at;};
+    rows.sort((a,b)=>spot(a.id)-spot(b.id)||b.priority-a.priority);}
    const from=Number(query.cursor??0);
-   return json(res,200,{tasks:rows.slice(from,from+PAGE),next:from+PAGE<rows.length?String(from+PAGE):null,tags,...PREVIEW_MEMBER_BOARD}),true;
+   const turns=(turnPeople[query.project]??[]).map(name=>({id:personId(name),name,...(name===member.name?{me:true as const}:{})})).sort((a,b)=>Number(!!b.me)-Number(!!a.me));
+   return json(res,200,{tasks:rows.slice(from,from+PAGE),next:from+PAGE<rows.length?String(from+PAGE):null,tags,...PREVIEW_MEMBER_BOARD,turns}),true;
   }
   case 'task':return json(res,200,detail(member,find(member,route.task!))),true;
   case 'create':{
@@ -315,6 +332,15 @@ export async function memberAppPreview(req:IncomingMessage,res:ServerResponse,ur
     item.activity.push({at:item.updated_at,actor:actor(member),changes:{undone:{mode:body.mode,entry:body.activity}},id});
     return detail(member,item);
    })),true;
+  }
+  case 'order':{
+   writer(who);
+   if(Object.keys(body).some(key=>!['operation_id','project','tasks'].includes(key)))throw new HttpError(400,'unknown_task_field');
+   if(!me(member).projects.some(item=>item.id===body.project))throw new HttpError(403,'task_scope_denied');
+   const tasks=body.tasks;
+   if(!Array.isArray(tasks)||!tasks.length||tasks.length>500||new Set(tasks).size!==tasks.length
+    ||tasks.some(id=>!state.tasks.some(item=>item.id===id&&item.project===body.project)))throw new HttpError(400,'invalid_task_order');
+   return json(res,200,once(who,body.operation_id,body,()=>{state.orders.set(body.project as string,tasks.map(String));return {};})),true;
   }
   case 'reminders':{
    const list:MemberReminder[]=state.tasks.filter(item=>!item.trashed&&visible(member,item)).flatMap(item=>item.reminders.filter(entry=>entry.by===member.telegram)

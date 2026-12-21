@@ -1,16 +1,17 @@
 /**
  * The members' app (step 5, ADR-0265): what a member opens from the menu button in their own private chat with Nocheh,
- * at /m/. Tasks, Groups, Chat (later) and Settings, only from the groups they joined, through `/api/member` only.
+ * at /m/, only from the groups they joined, through `/api/member` only. It opens on one to-do list (ADR-0452); the
+ * topic board, groups, trash and settings are behind the round menu button, each with its way back to the list.
  *
  * It imports nothing from the owner's pages, lib/api.ts or mini.tsx, never reads the owner page's storage keys, strips
  * the launch from the address at once, renders no raw HTML and follows only http(s) links.
  */
 import * as React from 'react';
 import {createRoot} from 'react-dom/client';
-import {Hash, ListChecks, MessagesSquare, Settings as SettingsIcon, UsersRound} from 'lucide-react';
+import {ChevronLeft, Hash, Settings as SettingsIcon, Trash2, UsersRound} from 'lucide-react';
 import type {MemberMe} from '../src/member-app-wire';
 import {cn} from './lib/utils';
-import {Button, LoadingRows, Notice} from './ui/core';
+import {Button, LoadingRows} from './ui/core';
 import {LogoMark} from './ui/logo';
 import {memberApi, MemberApiError, SCREEN_EVENT, screenFor, useLaunch, type Screen} from './member/api';
 import type {WordKey} from './member/i18n';
@@ -25,18 +26,18 @@ import {
   writeUi,
   type Launch,
 } from './member/launch';
-import {makeWords, Toasts, WordsContext, useWords} from './member/shared';
-import {MemberTasks, type TasksFocus} from './member/tasks';
+import {makeWords, Sheet, Toasts, WordsContext, useWords} from './member/shared';
+import {MemberList, MemberTrash, type ListFocus} from './member/list';
 import {MemberBoard} from './member/board';
 import {MemberGroups} from './member/groups';
 import {MemberSettings} from './member/settings';
 
-type Tab = 'tasks' | 'board' | 'groups' | 'chat' | 'settings';
-const tabs: {id: Tab; word: WordKey; Icon: React.ComponentType<{className?: string}>}[] = [
-  {id: 'tasks', word: 'tab_tasks', Icon: ListChecks},
+/** Where the member is: the list, or one place behind the menu. */
+type Place = 'list' | 'board' | 'groups' | 'trash' | 'settings';
+const places: {id: Exclude<Place, 'list'>; word: WordKey; Icon: React.ComponentType<{className?: string}>}[] = [
   {id: 'board', word: 'tab_board', Icon: Hash},
   {id: 'groups', word: 'tab_groups', Icon: UsersRound},
-  {id: 'chat', word: 'tab_chat', Icon: MessagesSquare},
+  {id: 'trash', word: 'filter_trash', Icon: Trash2},
   {id: 'settings', word: 'tab_settings', Icon: SettingsIcon},
 ];
 type State = 'loading' | 'ready' | 'unreachable' | 'no_launch' | 'signed_out' | Screen;
@@ -73,8 +74,9 @@ function MemberApp({launch}: {launch: Launch}) {
   const words = React.useMemo(() => makeWords(), []);
   const [state, setState] = React.useState<State>(launch.data ? 'loading' : 'no_launch');
   const [me, setMe] = React.useState<MemberMe | null>(null);
-  const [tab, setTab] = React.useState<Tab>('tasks');
-  const [focus, setFocus] = React.useState<TasksFocus>({});
+  const [place, setPlace] = React.useState<Place>('list');
+  const [menu, setMenu] = React.useState(false);
+  const [focus, setFocus] = React.useState<ListFocus>({});
   // What a group's "Open board" button asked for, used once: later loads leave the member where they went.
   const start = React.useRef(launch.start);
 
@@ -89,7 +91,7 @@ function MemberApp({launch}: {launch: Launch}) {
       if (asked && value.projects.some(project => project.id === asked.project)) {
         writeUi({project: asked.project});
         setFocus(asked.tab === 'tasks' ? {project: asked.project, at: Date.now()} : {});
-        setTab(asked.tab);
+        setPlace(asked.tab === 'tasks' ? 'list' : 'board');
       }
       setMe(value);
       setState('ready');
@@ -153,56 +155,64 @@ function MemberApp({launch}: {launch: Launch}) {
   else
     body = (
       <div className="flex h-dvh flex-col">
-        {/* Tasks keeps New task in view and scrolls its own list, as Board does; the other tabs scroll whole. */}
+        {place !== 'list' && (
+          <nav aria-label={words.t('main_nav')} className="shrink-0 px-2 pt-2">
+            <button
+              type="button"
+              onClick={() => {
+                // The list from here opens on the remembered project, not on a group tapped earlier.
+                setFocus({});
+                setPlace('list');
+              }}
+              className="flex h-11 items-center gap-1 rounded-full pr-4 pl-2 text-[15px] font-medium"
+            >
+              <ChevronLeft className="size-5" aria-hidden />
+              {words.t('back_to_list')}
+            </button>
+          </nav>
+        )}
+        {/* The list keeps Add to-dos in view and scrolls its own rows, as Board does; the other places scroll whole. */}
         <main
-          className={cn('min-h-0 flex-1', tab === 'tasks' || tab === 'board' ? 'overflow-hidden' : 'overflow-y-auto')}
+          data-place={place}
+          className={cn(
+            'min-h-0 flex-1',
+            place === 'list' || place === 'board' ? 'overflow-hidden' : 'overflow-y-auto',
+          )}
         >
-          {tab === 'tasks' && <MemberTasks me={me} focus={focus} onMe={load} />}
-          {tab === 'board' && <MemberBoard me={me} onMe={load} />}
-          {tab === 'groups' && (
+          {place === 'list' && <MemberList me={me} focus={focus} onMe={load} onMenu={() => setMenu(true)} />}
+          {place === 'board' && <MemberBoard me={me} onMe={load} />}
+          {place === 'groups' && (
             <MemberGroups
               me={me}
               onOpen={(project, group) => {
                 writeUi({project});
                 setFocus({project, group, at: Date.now()});
-                setTab('tasks');
+                setPlace('list');
               }}
             />
           )}
-          {tab === 'chat' && (
-            <section className="mx-auto max-w-2xl space-y-3 p-4">
-              <h1 className="text-xl font-semibold">{words.t('tab_chat')}</h1>
-              <Notice tone="info">{words.t('chat_later')}</Notice>
-            </section>
-          )}
-          {tab === 'settings' && <MemberSettings me={me} onSignedOut={signedOut} />}
+          {place === 'trash' && <MemberTrash me={me} onMe={load} />}
+          {place === 'settings' && <MemberSettings me={me} onSignedOut={signedOut} />}
         </main>
-        <nav
-          aria-label={words.t('main_nav')}
-          className="flex border-t border-line bg-surface pb-[env(safe-area-inset-bottom)]"
-        >
-          {tabs.map(({id, word, Icon}) => (
-            <button
-              key={id}
-              type="button"
-              aria-current={tab === id ? 'page' : undefined}
-              aria-disabled={id === 'chat' ? true : undefined}
-              onClick={() => {
-                // The Tasks tab from here opens on the remembered project, not on a group tapped earlier.
-                if (id === 'tasks' && tab !== 'tasks') setFocus({});
-                setTab(id);
-              }}
-              className={cn(
-                'flex flex-1 flex-col items-center gap-0.5 py-2 text-[11px] font-medium',
-                tab === id ? 'text-accent-text' : 'text-muted',
-                id === 'chat' && 'opacity-50',
-              )}
-            >
-              <Icon className="size-5" />
-              {words.t(word)}
-            </button>
-          ))}
-        </nav>
+        <Sheet open={menu} onClose={() => setMenu(false)} title={words.t('menu')}>
+          <ul className="space-y-0.5">
+            {places.map(({id, word, Icon}) => (
+              <li key={id}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPlace(id);
+                    setMenu(false);
+                  }}
+                  className="flex min-h-12 w-full items-center gap-3 rounded-xl px-3 text-left text-[15px] hover:bg-subtle"
+                >
+                  <Icon className="size-5 text-muted" />
+                  {words.t(word)}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </Sheet>
       </div>
     );
   return (
