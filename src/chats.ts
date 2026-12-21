@@ -69,6 +69,9 @@ const sqlAlias=(alias:string)=>{if(!/^[A-Za-z_][A-Za-z0-9_]*$/.test(alias))throw
  * sent there too. */
 export const chatUpdateSql=(alias:string,delivered=false)=>{const a=sqlAlias(alias),apps=chatApps.map(app=>`'${app}'`).join(',');
   return `(${a}.channel IN (${apps}) AND ${a}.kind IN (${a}.channel||'_update'${delivered?`,${a}.channel||'_delivered_message'`:''}))`;};
+/** SQL test that the events row `alias` is a message of a chat's history (ADR-0447): one a chat app received, or one a
+ * Telegram Desktop export brought from before, which the chat's own readers read as its earlier messages. */
+export const chatHistorySql=(alias:string)=>`(${chatUpdateSql(alias)} OR ${sqlAlias(alias)}.kind='telegram_desktop_message')`;
 /** The chat message kinds as an SQL list for `kind IN (...)`: every app's received kind, and with `delivered` its
  * delivered kind too. The values are this file's own constants, never input. */
 export const chatKindsSql=(delivered=false)=>[...chatUpdateKinds,...delivered?chatDeliveredKinds:[]].map(kind=>`'${kind}'`).join(',');

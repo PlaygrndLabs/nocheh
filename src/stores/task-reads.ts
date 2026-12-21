@@ -2,12 +2,13 @@ import {randomBytes} from 'node:crypto';
 import type pg from 'pg';
 import {admin,type Reader} from '../access.js';
 import {appAccount} from '../assistant-policy.js';
-import {chatUpdateSql,chats as directory,isChatApp,isChatMessage} from '../chats.js';
+import {chatHistorySql,chats as directory,isChatApp,isChatMessage} from '../chats.js';
 import {canonical,digest} from '../archive.js';
 import {HttpError,object} from '../http.js';
 import type {RuntimeCall} from '../runtime.js';
 import {archiveScopes,groupSpace,parentSpace} from '../spaces.js';
 import type {ArchiveRepository,CapturedSource} from './archive.js';
+import {nochehTelegramAccounts} from './chats.js';
 import type {SourceAccessRepository} from './access.js';
 import type {GuardRepository} from './guards.js';
 import type {LearningContextRepository,PreparedLearningContext} from './learning-context.js';
@@ -153,6 +154,18 @@ type Shown={space:string|null;message:{at:number;account:string|null;name:string
 export type TrialRead={state:'trial';changes:Asked[];question:Record<string,unknown>;chat:number;characters:number;seconds:number;usage:unknown};
 
 const cut=(text:unknown,limit:number):string=>{const chars=Array.from(typeof text==='string'?text.replace(/\s+/g,' ').trim():'');return chars.length<=limit?chars.join(''):chars.slice(0,limit-1).join('')+'…';};
+/** Who sent a group message, as its app or an export names them (ADR-0447): a received update's `from`, or an export's
+ *  name and `from_id`, whose user number is the account the app sees. `own` marks an export's message of Nocheh's own bot
+ *  account (`bots`), which is left out as Nocheh's live messages are. */
+function sender(message:any,bots:ReadonlySet<string>):{name:string;account:string|null;own:boolean} {
+  if(typeof message?.from_id==='string') {
+    const user=/^user([1-9][0-9]{0,15})$/.exec(message.from_id)?.[1]??null;
+    return {name:cut(message.from,100),account:user?appAccount('telegram',user):null,own:!!user&&bots.has(user)};
+  }
+  const id=message?.from?.id;
+  return {name:cut([message?.from?.first_name,message?.from?.last_name].filter((part:unknown)=>typeof part==='string').join(' '),100),
+    account:id===undefined||id===null?null:appAccount('telegram',String(id)),own:false};
+}
 const fold=(text:string):string=>text.normalize('NFKC').toLocaleLowerCase().replace(/\s+/g,' ').trim();
 /** A day with its weekday, as a spoken day ("tomorrow", "by Friday") is worked out from. */
 const dayWords=(day:string):string=>day+' ('+['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'][new Date(day+'T00:00:00Z').getUTCDay()]+')';
@@ -413,11 +426,12 @@ export class TaskReadRepository {
     const s=this.s,binding=await s.guards.state(),principal=s.access.principal(group),chats=directory();
     const rows=(await s.archive.pool.query(`SELECT id,revision,payload_hash,at FROM (SELECT DISTINCT ON (r.object_id) e.id,e.revision,e.payload_hash,e.payload,e.received_at,
         to_timestamp(e.occurred_at::bigint) AS at FROM events e JOIN source_observations o ON o.event_id=e.id JOIN source_revisions r ON r.id=o.revision_id
-        WHERE e.scope=ANY($1::text[]) AND ${chatUpdateSql('e')} AND e.origin<>'generated' AND e.occurred_at ~ '^[0-9]{1,12}$'
+        WHERE e.scope=ANY($1::text[]) AND ${chatHistorySql('e')} AND e.origin<>'generated' AND e.occurred_at ~ '^[0-9]{1,12}$'
         ORDER BY r.object_id,e.received_at DESC,e.id DESC) latest
       WHERE convert_from(payload,'UTF8')::jsonb ?| $2::text[] ORDER BY at DESC,id DESC LIMIT $3`,[archiveScopes([group]),['message','edited_message'],WORKFLOW_MESSAGES*3])).rows;
     const messages:Record<string,unknown>[]=[],seen:string[]=[],topics=new Set<string>(),lists=new Set<string>();
     let room=WORKFLOW_ROOM,newest:{id:string;space:string}|null=null;
+    const bots=new Set(await nochehTelegramAccounts(s.control));
     for(const row of rows) {
       if(messages.length>=WORKFLOW_MESSAGES||room<=0)break;
       const reference={store:'archive' as const,kind:'event' as const,id:row.id as string,revision:row.revision,input_hash:row.payload_hash};
@@ -427,7 +441,8 @@ export class TaskReadRepository {
       const guarded=await s.guards.read('events:'+row.id,binding as GuardBinding).catch(error=>{if(error instanceof HttpError&&error.status===409)return null;throw error;});
       if(!guarded)continue;
       const value=guarded.value as any,payload=value?.payload??{},message=payload.message??payload.edited_message??{};
-      const name=cut([message.from?.first_name,message.from?.last_name].filter((part:unknown)=>typeof part==='string').join(' '),100);
+      const {name,own}=sender(message,bots);
+      if(own)continue;
       const list=checklistOf(payload);
       const words=list?cut([list.title,...list.items.slice(0,12).map(item=>(item.done?'[x] ':'[ ] ')+item.text)].join(' | '),WORKFLOW_TEXT*2):cut(value?.text,WORKFLOW_TEXT);
       if(!words)continue;
@@ -468,7 +483,7 @@ export class TaskReadRepository {
     if(!groups.length)return {groups,messages:0,windows:0};
     const after=since?Math.floor(Date.parse(since+'T00:00:00Z')/1000):0;
     const messages=Number((await this.s.archive.pool.query(`SELECT count(DISTINCT r.object_id) AS n FROM events e JOIN source_observations o ON o.event_id=e.id
-      JOIN source_revisions r ON r.id=o.revision_id WHERE e.scope=ANY($1::text[]) AND ${chatUpdateSql('e')} AND e.origin<>'generated' AND e.occurred_at ~ '^[0-9]{1,12}$'
+      JOIN source_revisions r ON r.id=o.revision_id WHERE e.scope=ANY($1::text[]) AND ${chatHistorySql('e')} AND e.origin<>'generated' AND e.occurred_at ~ '^[0-9]{1,12}$'
         AND e.occurred_at::bigint>=$2 AND convert_from(e.payload,'UTF8')::jsonb ?| $3::text[]`,[archiveScopes(groups),after,['message','edited_message']])).rows[0]?.n??0);
     return {groups,messages,windows:Math.ceil(messages/SCAN_WINDOW)};
   }
@@ -542,7 +557,7 @@ export class TaskReadRepository {
     const since=scan.since?Math.floor(new Date(scan.since).getTime()/1000):0,until=Math.floor(new Date(scan.until).getTime()/1000);
     const rows=(await s.archive.pool.query(`SELECT id,object_id,revision,payload_hash,at FROM (SELECT DISTINCT ON (r.object_id) e.id,r.object_id,e.revision,e.payload_hash,e.payload,
         e.received_at,e.occurred_at::bigint AS at FROM events e JOIN source_observations o ON o.event_id=e.id JOIN source_revisions r ON r.id=o.revision_id
-        WHERE e.scope=ANY($1::text[]) AND ${chatUpdateSql('e')} AND e.origin<>'generated' AND e.occurred_at ~ '^[0-9]{1,12}$'
+        WHERE e.scope=ANY($1::text[]) AND ${chatHistorySql('e')} AND e.origin<>'generated' AND e.occurred_at ~ '^[0-9]{1,12}$'
         ORDER BY r.object_id,e.received_at DESC,e.id DESC) latest
       WHERE convert_from(payload,'UTF8')::jsonb ?| $2::text[] AND at>=$3 AND at<=$4 AND (at>$5 OR at=$5 AND id>$6) ORDER BY at,id LIMIT $7`,
       [archiveScopes([group]),['message','edited_message'],since,until,Number(scan.after_at),scan.after_id,SCAN_WINDOW*3])).rows;
@@ -550,7 +565,7 @@ export class TaskReadRepository {
     // holds in any of its versions: that read is read again once the scan ends (ADR-0437).
     const read=scan.fresh?await this.held(rows.map(row=>row.object_id as string)).then(objects=>new Set(rows.filter(row=>objects.has(row.object_id)).map(row=>row.id as string)))
       :new Set((await s.control.query(`SELECT event_id FROM task_reads WHERE event_id=ANY($1::text[]) AND state='done'`,[rows.map(row=>row.id)])).rows.map(row=>row.event_id as string));
-    const {byAccount}=named(view),messages:Record<string,unknown>[]=[],seen:string[]=[];
+    const {byAccount}=named(view),messages:Record<string,unknown>[]=[],seen:string[]=[],bots=new Set(await nochehTelegramAccounts(s.control));
     let room=SCAN_ROOM,cursor={at:Number(scan.after_at),id:scan.after_id as string},first=0,last:{id:string;space:string;at:number}|null=null;
     for(const row of rows) {
       if(messages.length>=SCAN_WINDOW)break;
@@ -561,10 +576,10 @@ export class TaskReadRepository {
       if(space&&(parentSpace(space)??space)===group&&await s.access.canRead(principal,reference,binding)&&!await s.access.notLearned(reference)) {
         const guarded=await s.guards.read('events:'+row.id,binding as GuardBinding).catch(error=>{if(error instanceof HttpError&&error.status===409)return null;throw error;});
         const value=guarded?.value as any,payload=value?.payload??{},message=payload.message??payload.edited_message??{};
-        const name=cut([message.from?.first_name,message.from?.last_name].filter((part:unknown)=>typeof part==='string').join(' '),100);
-        const known=message.from?.id===undefined||message.from?.id===null?undefined:byAccount.get(appAccount('telegram',String(message.from.id))??'');
-        const list=guarded?checklistOf(payload):null;
-        const text=list?null:cut(value?.text,SCAN_TEXT);
+        const from=sender(message,bots),name=from.name,known=from.account?byAccount.get(from.account):undefined;
+        const list=guarded&&!from.own?checklistOf(payload):null;
+        // Nocheh's own message, which only an export brings into the archive as the group's, is passed over (ADR-0447).
+        const text=list||from.own?null:cut(value?.text,SCAN_TEXT);
         const shownTopic=space!==group?chats.get(space):undefined,topic=shownTopic?shownTopic.title??(shownTopic.topic_key?'Topic '+shownTopic.topic_key:null):null;
         if(list||text) {
           entry={at:new Date(at*1000).toISOString().slice(0,16).replace('T',' '),...(topic?{topic}:{}),...(name?{from:name}:{}),...(known?{person:known}:{}),
@@ -620,7 +635,7 @@ export class TaskReadRepository {
     // Every update of the groups and their topics, with the message it belongs to, and the ones a read holds.
     const events=(await s.archive.pool.query(`SELECT e.id,r.object_id,e.occurred_at::bigint AS at,convert_from(e.payload,'UTF8')::jsonb ?| $2::text[] AS message
         FROM events e JOIN source_observations o ON o.event_id=e.id JOIN source_revisions r ON r.id=o.revision_id
-        WHERE e.scope=ANY($1::text[]) AND ${chatUpdateSql('e')} AND e.origin<>'generated' AND e.occurred_at ~ '^[0-9]{1,12}$'`,[archiveScopes(groups),['message','edited_message']])).rows;
+        WHERE e.scope=ANY($1::text[]) AND ${chatHistorySql('e')} AND e.origin<>'generated' AND e.occurred_at ~ '^[0-9]{1,12}$'`,[archiveScopes(groups),['message','edited_message']])).rows;
     const reads=new Set((await s.control.query(`SELECT event_id FROM task_reads WHERE event_id=ANY($1::text[])`,[events.map(row=>row.id)])).rows.map(row=>row.event_id as string));
     const heldObjects=new Set(events.filter(row=>reads.has(row.id)).map(row=>row.object_id as string));
     const scanned=new Set(events.filter(row=>row.message===true&&!heldObjects.has(row.object_id)).map(row=>row.object_id as string)).size;
@@ -803,13 +818,13 @@ export class TaskReadRepository {
 
   /** The chat a read is shown before its message (ADR-0438), oldest first, and the words in it, which the secret check read. */
   private async chat(id:string,space:string,view:AutoView,binding:GuardBinding,window:ChatWindow):Promise<{messages:Record<string,unknown>[];seen:string[]}> {
-    const s=this.s,principal=s.access.principal(space),{byAccount}=named(view);
+    const s=this.s,principal=s.access.principal(space),{byAccount}=named(view),bots=new Set(await nochehTelegramAccounts(s.control));
     // The newest version of each message sent before this one, newest first, as far back as `seconds`.
     const rows=async(seconds:number)=>(await s.archive.pool.query(`WITH own AS (SELECT e.occurred_at::bigint AS at,e.received_at,r.object_id FROM events e
         JOIN source_observations o ON o.event_id=e.id JOIN source_revisions r ON r.id=o.revision_id WHERE e.id=$1 AND e.occurred_at ~ '^[0-9]{1,12}$' LIMIT 1)
       SELECT id,revision,payload_hash,at FROM (SELECT DISTINCT ON (r.object_id) e.id,e.revision,e.payload_hash,e.payload,e.received_at,e.occurred_at::bigint AS at
         FROM own,events e JOIN source_observations o ON o.event_id=e.id JOIN source_revisions r ON r.id=o.revision_id
-        WHERE e.scope=ANY($2::text[]) AND ${chatUpdateSql('e')} AND e.origin<>'generated' AND e.occurred_at ~ '^[0-9]{1,12}$' AND r.object_id<>own.object_id
+        WHERE e.scope=ANY($2::text[]) AND ${chatHistorySql('e')} AND e.origin<>'generated' AND e.occurred_at ~ '^[0-9]{1,12}$' AND r.object_id<>own.object_id
           AND e.occurred_at::bigint>own.at-$3 AND (e.occurred_at::bigint<own.at OR e.occurred_at::bigint=own.at AND e.received_at<own.received_at)
         ORDER BY r.object_id,e.received_at DESC,e.id DESC) latest
       WHERE convert_from(payload,'UTF8')::jsonb ?| $4::text[] ORDER BY at DESC,received_at DESC,id DESC LIMIT $5`,
@@ -821,8 +836,8 @@ export class TaskReadRepository {
       const where=await s.access.space(reference);
       let found:Shown;
       if(where!==space)found={space:where,message:null,seen:[]};
-      // What the group may read, as a history scan reads it (ADR-0441): its imported history and a message kept out of
-      // memory are chat too; a hidden message, and one memory never learns as Nocheh's own or a bare command, are not.
+      // What the group may read, as a history scan reads it (ADR-0441): its imported history (ADR-0447) and a message kept
+      // out of memory are chat too; a hidden message, and one memory never learns as Nocheh's own or a bare command, are not.
       else if(!await s.access.canRead(principal,reference,binding)||await s.access.notLearned(reference))found={space:where,message:null,seen:[]};
       else {
         // Not prepared yet, or not readable now: left out, and looked at again by the next read. One such message never
@@ -830,8 +845,9 @@ export class TaskReadRepository {
         const guarded=await s.guards.read('events:'+row.id,binding).catch(error=>{if(error instanceof HttpError)return null;throw error;});
         if(!guarded)return {space:where,message:null,seen:[]};
         const value=guarded.value as any,payload=value?.payload??{},edited=payload.edited_message&&typeof payload.edited_message==='object',message=edited?payload.edited_message:payload.message??{};
-        const name=cut([message.from?.first_name,message.from?.last_name].filter((part:unknown)=>typeof part==='string').join(' '),100);
-        const account=message.from?.id===undefined||message.from?.id===null?null:appAccount('telegram',String(message.from.id))??null;
+        // An export names its sender by name and account id alone, and brings Nocheh's own messages too, which are left out (ADR-0447).
+        const {name,account,own}=sender(message,bots);
+        if(own){found={space:where,message:null,seen:[]};this.shown.set(key,found);return found;}
         const list=checklistOf(payload),words=[typeof value?.text==='string'?value.text:''];
         // A voice note is read by what it says, and a file by its text, which starts with its summary (ADR-0425).
         const selected=list?[]:(await s.access.stores.derived.query(`SELECT artifact_id,kind FROM derivative_selections WHERE event_id=$1
