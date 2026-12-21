@@ -126,7 +126,9 @@ class BoxServerTests(unittest.TestCase):
         threading.Thread(target=box_server.serve,args=(server,),daemon=True).start()
         try:
             sock=socket.socket(socket.AF_UNIX);sock.connect(path)
-            send(sock,{'script':'touch '+self.folder.name+'/ran','timeout':5})
+            # The server closes a refused peer's connection without reading it, so the request may meet a closed socket.
+            try:send(sock,{'script':'touch '+self.folder.name+'/ran','timeout':5})
+            except (BrokenPipeError,ConnectionResetError):pass
             self.assertEqual(reply(sock),('',None))
             self.assertFalse(os.path.exists(self.folder.name+'/ran'))
         finally:server.shutdown(socket.SHUT_RDWR);server.close()
