@@ -4724,6 +4724,22 @@ test('the members’ app shows only the member’s boards: one numbered list, Do
   await page.close();
 });
 
+/** The preview's messages for ADR-0261 step 4 (test/dashboard-preview.ts, sourcesFixture). */
+const sourceIds = {
+  tour: 'e1'.repeat(32),
+  tourReply: 'e2'.repeat(32),
+  forecast: 'e3'.repeat(32),
+  packing: 'e4'.repeat(32),
+  booking: 'e5'.repeat(32),
+  opening: 'e6'.repeat(32),
+  photo: 'e8'.repeat(32),
+  voice: 'b'.repeat(64),
+};
+/** One of a message panel's sections, by its heading. */
+const panelSection = (page, title) =>
+  page.getByRole('dialog').locator('section', {has: page.getByRole('heading', {name: title, exact: true})});
+const linksTo = async (scope, id) => scope.locator(`a[href="#messages?source=${id}"]`).count();
+
 test('hiding a message hides its direct reply too by default, and Undo brings both back', async () => {
   const {page, problems} = await open('messages?source=' + sourceIds.tour);
   const hide = panelSection(page, 'Hide from the assistant');
