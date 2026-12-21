@@ -621,17 +621,22 @@ export class TaskReadRepository {
    * to the trash, each with Undo, but a task that stands for a topic;
    * what reads kept of the groups' to-do lists is forgotten; and every read of the groups' messages waits to be read
    * again, oldest first, as new changes. Asked again, the same rebuild does nothing twice and says how it stands.
+   * With `group`, one of the project's groups, all of it holds for that group and its topics alone (ADR-0448): the
+   * project's other groups, and a task in no group, keep their tasks, lists and reads.
    */
   async rebuild(principal:Reader,input:unknown) {
     admin(principal);
     const body=object(input),s=this.s;
-    if(Object.keys(body).some(key=>!['project','apply','operation_id'].includes(key))||typeof body.project!=='string'||!/^[a-f0-9]{64}$/.test(body.project)
+    if(Object.keys(body).some(key=>!['project','group','apply','operation_id'].includes(key))||typeof body.project!=='string'||!/^[a-f0-9]{64}$/.test(body.project)
+      ||body.group!==undefined&&(typeof body.group!=='string'||!body.group||body.group.length>256)
       ||typeof body.apply!=='boolean'
       ||body.apply&&(typeof body.operation_id!=='string'||!body.operation_id.trim()||body.operation_id.length>200))throw new HttpError(400,'invalid_task_rebuild');
-    const project=body.project;
+    const project=body.project,one=typeof body.group==='string'?body.group:null;
     if((await s.control.query(`SELECT state FROM projects WHERE id=$1`,[project])).rows[0]?.state!=='active')throw new HttpError(404,'task_scope_not_found');
-    const {groups}=await this.scanPlan(project,null);
-    if(!groups.length)throw new HttpError(409,'task_scan_no_groups');
+    const all=(await this.scanPlan(project,null)).groups;
+    if(!all.length)throw new HttpError(409,'task_scan_no_groups');
+    if(one!==null&&!all.includes(one))throw new HttpError(404,'task_group_not_found');
+    const groups=one===null?all:[one];
     // Every update of the groups and their topics, with the message it belongs to, and the ones a read holds.
     const events=(await s.archive.pool.query(`SELECT e.id,r.object_id,e.occurred_at::bigint AS at,convert_from(e.payload,'UTF8')::jsonb ?| $2::text[] AS message
         FROM events e JOIN source_observations o ON o.event_id=e.id JOIN source_revisions r ON r.id=o.revision_id
@@ -639,11 +644,12 @@ export class TaskReadRepository {
     const reads=new Set((await s.control.query(`SELECT event_id FROM task_reads WHERE event_id=ANY($1::text[])`,[events.map(row=>row.id)])).rows.map(row=>row.event_id as string));
     const heldObjects=new Set(events.filter(row=>reads.has(row.id)).map(row=>row.object_id as string));
     const scanned=new Set(events.filter(row=>row.message===true&&!heldObjects.has(row.object_id)).map(row=>row.object_id as string)).size;
-    const tasks=(await s.control.query(`SELECT count(*)::int AS total,count(*) FILTER (WHERE state='open' AND archived_at IS NULL)::int AS open,
-        count(*) FILTER (WHERE state<>'open' AND archived_at IS NULL)::int AS closed,count(*) FILTER (WHERE archived_at IS NOT NULL)::int AS archived,
-        count(*) FILTER (WHERE created_by->>'kind'<>'nocheh')::int AS by_hand,count(*) FILTER (WHERE tracks_topic)::int AS topics
-      FROM owner_tasks WHERE project_id=$1 AND deleted_at IS NULL`,[project])).rows[0];
-    const counts={groups:groups.length,tasks,reads:reads.size,scan:{messages:scanned,model_calls:Math.ceil(scanned/SCAN_WINDOW)}};
+    // The tasks it counts: the project's, or with `group` those of that group and its topics.
+    const rows=(await s.control.query(`SELECT state,archived_at IS NOT NULL AS archived,created_by->>'kind' AS made_by,tracks_topic,group_id
+      FROM owner_tasks WHERE project_id=$1 AND deleted_at IS NULL`,[project])).rows.filter(row=>one===null||row.group_id!==null&&(parentSpace(row.group_id)??row.group_id)===one);
+    const tasks={total:rows.length,open:rows.filter(row=>row.state==='open'&&!row.archived).length,closed:rows.filter(row=>row.state!=='open'&&!row.archived).length,
+      archived:rows.filter(row=>row.archived).length,by_hand:rows.filter(row=>row.made_by!==null&&row.made_by!=='nocheh').length,topics:rows.filter(row=>row.tracks_topic).length};
+    const counts={...(one===null?{}:{group:one}),groups:groups.length,tasks,reads:reads.size,scan:{messages:scanned,model_calls:Math.ceil(scanned/SCAN_WINDOW)}};
     if(!body.apply)return {apply:false,...counts,model_calls:reads.size+counts.scan.model_calls};
     const id=digest(canonical(['task-rebuild-v1',project,body.operation_id]));
     // The scan is written first, held back until the rest is done: from now on no read runs. It reads up to the newest
@@ -651,10 +657,11 @@ export class TaskReadRepository {
     const newest=events.reduce((most,row)=>Math.max(most,Number(row.at)),0);
     await s.control.query(`INSERT INTO task_scans(id,project_id,groups,since,until,fresh,next_at) VALUES($1,$2,$3,NULL,greatest(now(),to_timestamp($4)),true,'infinity')
       ON CONFLICT(id) DO NOTHING`,[id,project,groups,newest]);
-    const scan=(await s.control.query(`SELECT state,project_id,next_at='infinity' AS held FROM task_scans WHERE id=$1`,[id])).rows[0];
-    if(scan.project_id!==project)throw new HttpError(409,'task_rebuild_conflict');
+    const scan=(await s.control.query(`SELECT state,project_id,groups,next_at='infinity' AS held FROM task_scans WHERE id=$1`,[id])).rows[0];
+    // The same operation asked for another project or other groups.
+    if(scan.project_id!==project||[...scan.groups].sort().join('\n')!==[...groups].sort().join('\n'))throw new HttpError(409,'task_rebuild_conflict');
     if(!scan.held)return {apply:true,scan_id:id,state:scan.state as string,...counts};
-    const trashed=await s.tasks.trashProject(project,id);
+    const trashed=await s.tasks.trashProject(project,id,one===null?null:groups);
     // What reads kept of the groups' to-do lists, so a list is read whole again and its items find the new tasks.
     const lists=(await s.control.query(`SELECT DISTINCT group_id FROM task_checklists`)).rows.map(row=>row.group_id as string).filter(space=>groups.includes(parentSpace(space)??space));
     if(lists.length)await s.control.query(`DELETE FROM task_checklists WHERE group_id=ANY($1::text[])`,[lists]);

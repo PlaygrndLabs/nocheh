@@ -2240,11 +2240,12 @@ export class TaskRepository {
    * no message makes one again. `rebuild` keys each move, so the same rebuild again moves no task twice. Returns how
    * many tasks it moved.
    */
-  async trashProject(project:string,rebuild:string):Promise<number> {
+  async trashProject(project:string,rebuild:string,groups:readonly string[]|null=null):Promise<number> {
     const context:Context={origin:'dashboard',actor:{kind:'owner'},source:null,within:null,chat:false,setter:OWNER_HERE};
-    const top=async()=>(await this.control.query(`SELECT t.id,t.revision FROM owner_tasks t WHERE t.project_id=$1 AND t.deleted_at IS NULL AND NOT t.tracks_topic
+    // With `groups`, only the tasks of those groups and their topics (ADR-0448).
+    const top=async()=>(await this.control.query(`SELECT t.id,t.revision,t.group_id FROM owner_tasks t WHERE t.project_id=$1 AND t.deleted_at IS NULL AND NOT t.tracks_topic
         AND NOT EXISTS (SELECT 1 FROM owner_tasks p WHERE p.id=t.parent_id AND p.deleted_at IS NULL AND p.project_id=t.project_id) ORDER BY t.created_at,t.id`,
-      [project])).rows;
+      [project])).rows.filter(row=>groups===null||row.group_id!==null&&groups.includes(directory().parentOf(row.group_id)??row.group_id));
     let moved=0;
     for(const row of await top()) {
       const operation='rebuild:'+digest(canonical(['task-rebuild-trash-v1',rebuild,row.id]));
