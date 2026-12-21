@@ -2203,11 +2203,11 @@ class ProductScenarios(Scenarios):
                 if failed is None:
                     raise Failed('cleanup_failed')
 
-    def memory_settled(self):
+    def memory_settled(self, seconds=900):
         # An owner change holds every memory read until its correction ends (native-memory.ts correcting).
         self.wait('memory_not_correcting', lambda: self.f.query('nocheh_control', "SELECT (SELECT count(*) FROM owner_commands c WHERE c.holds_memory "
             "AND c.epoch>coalesce((SELECT max(guard_epoch) FROM learning_refresh_sweeps WHERE family='honcho' AND stage='done'),0))"
-            "+(SELECT count(*) FROM memory_session_deletions WHERE state<>'done')") == '0', 900)
+            "+(SELECT count(*) FROM memory_session_deletions WHERE state<>'done')") == '0', seconds)
 
     def gateway_refusals(self):
         """How many answers naming get_recent_observations Honcho's provider gateway refused, by its log. The log is the
