@@ -1,5 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -11,7 +12,7 @@ import {installMembersForTest} from '../src/members.js';
 import {honchoEngine} from '../src/memory/honcho.js';
 import {connectStores,initializeStoreDatabases} from '../src/stores/connections.js';
 import {boardLink,boardStart,readBoardStart} from '../src/board-link.js';
-import {STATUS_TASKS,TaskStatusRepository,statusMessage,statusText} from '../src/stores/task-status.js';
+import {STATUS_TASKS,TaskStatusRepository,linkLabel,statusArticle,statusText,type RichBlock,type RichText} from '../src/stores/task-status.js';
 import {fixtureServices} from './fixture-agent.js';
 import {ALI,GP1,GP1_TOPIC,GP2,GP3,GP4,GP_GROUP_IDS,NG_GROUP_IDS,OWNER,P1,P2,fixtureChats,fixtureDirectory,memberAppMembers,seedAssignee,seedChats,seedGroups,
   seedMembers} from './fixture-groups.js';
@@ -21,28 +22,44 @@ const stages=[{id:'todo',name:'To do'},{id:'doing',name:'In progress'},{id:'revi
 const priorities=[0,1,2,3,4].map(level=>({level,name:['No priority','Low','Medium','High','Urgent'][level]!}));
 const task=(title:string,status:string,more:Record<string,unknown>={})=>({title,status,priority:0,assignees:[],assignees_other:0,blocked_by:[],...more});
 
-const words={blocked:'blocked by',none:'No open tasks.',backlog:'Backlog'};
+const words={blocked:'blocked by',none:'No open tasks.',backlog:'Backlog',open:'open',turn:'{name}’s turn',nobody:'Not assigned',with:'with',
+  done:'Done in the last 7 days'};
+const none={blocked:'',none:'',backlog:'',open:'',turn:'',nobody:'',with:'',done:''};
 
-// ADR-0409: bold headings, one line per task with a second line for who it waits on, its priority and what blocks it.
-test('a status message lists open tasks by stage with who they wait on, a high priority and what blocks them, with no sign but its bullets',()=>{
+/** A rich message as lines, to read in a test: "#" before a heading, "•" before an item, "▸" before folded details, "~"
+ * before a footer, and *bold*, _italic_, `code` and [link](address) inside. */
+const flat=(text:RichText):string=>{
+  if(typeof text==='string')return text;
+  if(Array.isArray(text))return text.map(flat).join('');
+  if(text.type==='mention')return text.text;
+  if(text.type==='url')return '['+text.text+']('+text.url+')';
+  const mark={bold:'*',italic:'_',code:'`'}[text.type];
+  return mark+flat(text.text)+mark;
+};
+const lines=(blocks:readonly RichBlock[],indent=''):string[]=>blocks.flatMap(block=>{
+  if(block.type==='heading')return [indent+'#'.repeat(block.size)+' '+flat(block.text)];
+  if(block.type==='list')return block.items.flatMap(item=>lines(item.blocks).map(line=>indent+'• '+line));
+  if(block.type==='details')return [indent+'▸ '+flat(block.summary),...lines(block.blocks,indent+'  ')];
+  return [indent+(block.type==='footer'?'~ ':'')+flat(block.text)];
+});
+const read=(article:{blocks:readonly RichBlock[]})=>lines(article.blocks).join('\n');
+const count=(blocks:readonly RichBlock[]):number=>blocks.reduce((sum,block)=>sum+1+(block.type==='list'?block.items.reduce((items,item)=>items+1+count(item.blocks),0)
+  :block.type==='details'?count(block.blocks):0),0);
+
+// ADR-0399, ADR-0409: the reply to /status is plain text by stage, people by name, one line per task with a second line for
+// who it waits on, its priority and what blocks it.
+test('the reply to /status lists open tasks by stage with who they wait on, a high priority and what blocks them, with no sign but its bullets',()=>{
   assert.equal(statusText('Studio launch',{stages,priorities,tasks:[],more:false},words),'Studio launch\n\nNo open tasks.');
   const view={stages,priorities,more:false,handles:{Ali:'ali_fixture',Omid:'omid_fixture'},tasks:[
     task('Payment API','doing',{priority:4,blocked_by:[{title:'Sign the contract',state:'open'},{title:'Closed one',state:'done'}]}),
     task('Login page','review',{assignees:[{name:'Ali'},{name:'Sara'},{name:'Mira'},{name:'Omid'}],assignees_other:2,priority:3}),
     task('Write the docs','doing',{assignees:[],assignees_other:1,priority:2}),
     task('A stage that is gone','archived-stage')]};
-  const lines=(login:string)=>['Studio launch','','In progress','• Payment API','   Urgent · blocked by Sign the contract','• Write the docs','   +1','','Review','• Login page',login].join('\n');
-  // A reply names people in plain words; the message that is edited in place mentions those Telegram gave a username.
-  assert.equal(statusText(' Studio\n launch ',view,words),lines('   Ali, Sara, Mira, +3 · High'));
-  const made=statusMessage(' Studio\n launch ',view,words,true);
-  assert.equal(made.text,lines('   @ali_fixture, Sara, Mira, +3 · High'));
-  assert.deepEqual(made.entities.map(item=>[item.type,made.text.slice(item.offset,item.offset+item.length)]),[['bold','Studio launch'],['bold','In progress'],['bold','Review']]);
-  assert.deepEqual(statusMessage('Studio launch',{stages,priorities,tasks:[],more:false},words,true).entities,[{type:'bold',offset:0,length:13}]);
-  // Offsets count UTF-16 units, as Telegram does: a sign outside the basic plane counts two.
-  const wide=statusMessage('Studio 🚀',{stages,priorities,tasks:[task('One','todo')],more:false},words);
-  assert.deepEqual(wide.entities,[{type:'bold',offset:0,length:9},{type:'bold',offset:11,length:5}]);
+  // A reply is a new message, so it names people in plain words and mentions nobody.
+  assert.equal(statusText(' Studio\n launch ',view,words),['Studio launch','','In progress','• Payment API','   Urgent · blocked by Sign the contract','• Write the docs','   +1','',
+    'Review','• Login page','   Ali, Sara, Mira, +3 · High'].join('\n'));
   // The owner's words are the owner's: without one for "blocked by", the blockers stand alone.
-  assert.ok(statusText('P',{...view,tasks:view.tasks.slice(0,1)},{blocked:'',none:'',backlog:''}).endsWith('   Urgent · Sign the contract'));
+  assert.ok(statusText('P',{...view,tasks:view.tasks.slice(0,1)},none).endsWith('   Urgent · Sign the contract'));
   // Past the cap, and past Telegram's length, the last line counts the rest; '+' after it says there are more still.
   const many=Array.from({length:STATUS_TASKS+5},(_,index)=>task('Task '+index,'todo'));
   const capped=statusText('P',{stages,priorities,tasks:many,more:false},words).split('\n');
@@ -58,6 +75,56 @@ test('a status message lists open tasks by stage with who they wait on, a high p
   assert.equal(statusText('P',{stages,priorities,tasks:[],more:false,backlog:3},words),'P\n\nBacklog: 3');
   assert.equal(statusText('P',{stages,priorities,tasks:many,more:false,backlog:2},words).split('\n').slice(-3).join('|'),'+5||Backlog: 2');
   assert.equal(statusText('P',{stages,priorities,tasks:[],more:false,backlog:0},words),'P\n\nNo open tasks.');
+});
+
+// ADR-0449: the pinned list is a rich message grouped by whose turn it is, priority first, done tasks folded.
+const article={stages,priorities,more:false,backlog:2,handles:{Ali:'ali_fixture',Omid:'omid_fixture'},tasks:[
+  task('Payment API','doing',{priority:4,assignees:[{name:'Ali'}],blocked_by:[{title:'Sign the contract',state:'open'},{title:'Closed one',state:'done'}]}),
+  task('Login page, see https://www.example.test/studio/pull/48.','review',{assignees:[{name:'Ali'},{name:'Sara'}],assignees_other:1,priority:3}),
+  task('Write the docs','todo',{assignees:[{name:'Sara'}]}),
+  task('Pick a font','todo'),
+  task('Old helper','todo',{assignees_other:1})],
+  done:[task('Set up the repo','done'),task('Draw the logo','done')]};
+test('the pinned list groups open tasks by whose turn it is, priority first, links that show themselves, and folds what was done lately',()=>{
+  const made=statusArticle(' Studio\n launch ',article,words);
+  assert.equal(read(made),['## Studio launch','_5 open_',
+    '### @ali_fixture’s turn · 2','• `Urgent` Payment API _· In progress · blocked by Sign the contract_',
+    '• `High` Login page, see [example.test/studio/pull/48](https://www.example.test/studio/pull/48). _· Review · with Sara, +1_',
+    '### Sara’s turn · 2','• `High` Login page, see [example.test/studio/pull/48](https://www.example.test/studio/pull/48). _· Review · with @ali_fixture, +1_',
+    '• Write the docs','### Not assigned · 2','• Pick a font','• Old helper _· +1_',
+    '▸ *Done in the last 7 days · 2*','  • Set up the repo','  • Draw the logo','~ Backlog: 2'].join('\n'));
+  // The Telegram service checks the same message (services/telegram/test_status_message.py).
+  assert.deepEqual(made,JSON.parse(readFileSync(new URL('../../test/fixtures/status-article.json',import.meta.url),'utf8')));
+  // The owner's words: a turn without {name} follows the name, and words left empty leave their place out.
+  assert.equal(read(statusArticle('P',{...article,tasks:article.tasks.slice(1,2),done:[],backlog:0},{...none,turn:'to do'})).split('\n').slice(0,4).join('|'),
+    '## P|_1_|### @ali_fixture to do · 1|• `High` Login page, see [example.test/studio/pull/48](https://www.example.test/studio/pull/48). _· Review · Sara, +1_');
+  // More done than it read: the count says so.
+  assert.ok(read(statusArticle('P',{...article,doneMore:true},words)).includes('▸ *Done in the last 7 days · 2+*'));
+  // Nothing open, or only a backlog.
+  assert.equal(read(statusArticle('P',{stages,priorities,tasks:[],more:false},words)),'## P\nNo open tasks.');
+  assert.equal(read(statusArticle('P',{stages,priorities,tasks:[],more:false,backlog:3},words)),'## P\n~ Backlog: 3');
+  // Past the cap the last line counts the rest, '+' after it when there are more still; and the message stays inside
+  // what Telegram takes, however many people a task waits on.
+  const many=Array.from({length:STATUS_TASKS+5},(_,index)=>task('Task '+index,'todo'));
+  assert.deepEqual(read(statusArticle('P',{stages,priorities,tasks:many,more:true},words)).split('\n').filter(line=>!line.startsWith('• ')),
+    ['## P','_35+ open_','### Not assigned · '+STATUS_TASKS,'+5+']);
+  const crowded=statusArticle('P',{stages,priorities,more:false,tasks:Array.from({length:STATUS_TASKS},(_,index)=>
+    task('T'.repeat(300)+index,'todo',{assignees:Array.from({length:20},(_,person)=>({name:'Person '+person}))}))},words);
+  assert.ok(count(crowded.blocks)<=400&&/\n\+\d+$/.test(read(crowded)),'a crowded list counts the rest');
+  assert.ok(JSON.stringify(crowded).length<40000);
+  // A title shows 200 characters at most, cut between its links and never inside one.
+  const cut=read(statusArticle('P',{stages,priorities,more:false,tasks:[task('W'.repeat(190)+' https://example.test/a/b/c and more','todo')]},words)).split('\n')[3]!;
+  assert.equal(cut,'• '+'W'.repeat(190)+' …');
+});
+
+test('a link in the pinned list shows its own address, shortened in the middle at most',()=>{
+  // The same examples the Telegram service checks a link by (services/telegram/test_status_message.py): a long address
+  // keeps its host and the last two parts of its path, or its start alone when nothing lies between them.
+  const examples=JSON.parse(readFileSync(new URL('../../test/fixtures/link-labels.json',import.meta.url),'utf8')) as [string,string][];
+  assert.ok(examples.length>=10);
+  for(const [url,label] of examples)assert.equal(linkLabel(url),label,url);
+  assert.ok(examples.some(([,label])=>label.includes('/…/')),'one keeps its host and the end of its path');
+  assert.ok(examples.some(([,label])=>label.endsWith('…')&&[...label].length===40),'one keeps its start alone');
 });
 
 test('the "Open board" link names a tab and a project in one short value that reads back, and nothing else reads as one',()=>{
@@ -170,9 +237,9 @@ test('a group\'s status message is sent once it is turned on, edited when its ta
     // On: one message, in the group itself, with the group's tasks and its topics' as the project's chats see them.
     assert.equal((await s.taskStatus.set(owner,{group:GP1,on:true})).groups.find(item=>item.id===GP1)?.state,'waiting');
     assert.equal(await s.taskStatus.show(),1);
-    const text='P1\n\nTo do\n• Payment API\n   Urgent\n• Login page\n   @ali_fixture';
-    const bold=[{type:'bold',offset:0,length:2},{type:'bold',offset:4,length:5}];
-    assert.deepEqual({...calls[0],id:null},{id:null,chat_id:GP1,text,entities:bold});
+    // ADR-0449: a rich message, the content as storage built it, read here as lines.
+    const sentAs=(call:Record<string,any>)=>({...call,id:null,...(call.rich?{rich:read(call.rich)}:{})});
+    assert.deepEqual(sentAs(calls[0]!),{id:null,chat_id:GP1,rich:'## P1\n_2 open_\n### @ali_fixture’s turn · 1\n• Login page\n### Not assigned · 1\n• `Urgent` Payment API'});
     // ADR-0409: the message mentions the person Telegram gave a username; the view names them as the project's chats do.
     const seen=await s.tasks.seenIn(P1,GP1);
     assert.deepEqual([seen.handles,seen.tasks.find(task=>task.title==='Login page')?.assignees],[{'Ali the reviewer':'ali_fixture'},[{name:'Ali the reviewer'}]]);
@@ -185,22 +252,39 @@ test('a group\'s status message is sent once it is turned on, edited when its ta
     answer={state:'done',message_id:501};
     await s.tasks.update(owner,api.id,{operation_id:key+':done',expected_revision:api.revision,state:'done'});
     assert.equal(await s.taskStatus.show(),1);
-    assert.deepEqual({...calls[1],id:null},{id:null,chat_id:GP1,message_id:501,text:'P1\n\nTo do\n• Login page\n   @ali_fixture',entities:bold});
+    // The task done today is folded under the list.
+    assert.deepEqual(sentAs(calls[1]!),{id:null,chat_id:GP1,message_id:501,
+      rich:'## P1\n_1 open_\n### @ali_fixture’s turn · 1\n• Login page\n▸ *Done in the last 7 days · 1*\n  • Payment API'});
     assert.notEqual(calls[1]!.id,calls[0]!.id);
     assert.equal(await state(GP1),'shown');
+    assert.deepEqual((await s.tasks.seenIn(P1,GP1)).done.map(task=>task.title),['Payment API']);
+    // A task done more than seven days ago is no longer folded under it.
+    await db.query(`UPDATE owner_tasks SET done_at=now()-interval '8 days' WHERE id=$1`,[api.id]);
+    assert.deepEqual((await s.tasks.seenIn(P1,GP1)).done,[]);
+    await db.query(`UPDATE owner_tasks SET done_at=now() WHERE id=$1`,[api.id]);
+    // A message sent as plain text before is named so: the service puts a rich one in its place if Telegram will not
+    // turn it into one, and storage follows the message it names.
+    await db.query(`UPDATE task_status_messages SET rich=false,shown='before' WHERE group_id=$1`,[GP1]);
+    answer={state:'done',message_id:502,pinned:false};
+    assert.equal(await s.taskStatus.show(),1);
+    assert.deepEqual([calls.at(-1)!.plain,calls.at(-1)!.message_id,(await row(GP1)).message_id,await state(GP1)],[true,501,502,'not_pinned']);
+    await db.query(`UPDATE task_status_messages SET shown='before',pinned=true WHERE group_id=$1`,[GP1]);
+    answer={state:'done',message_id:501};
+    assert.equal(await s.taskStatus.show(),1);
+    assert.deepEqual([calls.at(-1)!.plain,calls.at(-1)!.message_id,(await row(GP1)).message_id],[undefined,502,501],'a rich message is edited, never replaced');
 
     // Telegram no longer has the message: the service sent a new one, which storage follows; unpinned shows as such.
     answer={state:'done',message_id:777,pinned:false};
     await add('new',{title:'Write the docs',scope:P1,group:GP1});
     assert.equal(await s.taskStatus.show(),1);
-    assert.deepEqual([calls[2]!.message_id,(await row(GP1)).message_id,await state(GP1)],[501,777,'not_pinned']);
+    assert.deepEqual([calls.at(-1)!.message_id,(await row(GP1)).message_id,await state(GP1)],[501,777,'not_pinned']);
 
     // An answer that never came from the service changes nothing and asks again with the same id.
     answer=Error('runtime unavailable');
     await add('more',{title:'Ship it',scope:P1,group:GP1});
     assert.equal(await s.taskStatus.show(),1);
     assert.equal(await s.taskStatus.show(),1);
-    assert.equal(calls[3]!.id,calls[4]!.id);
+    assert.equal(calls.at(-2)!.id,calls.at(-1)!.id);
     // Telegram refused: the list says why, and it is asked again only later, under a new id.
     answer={state:'failed',error_code:'no_permission'};
     assert.equal(await s.taskStatus.show(),1);
@@ -233,8 +317,8 @@ test('a group\'s status message is sent once it is turned on, edited when its ta
     await db.query(`UPDATE task_status_messages SET asked_at=now()-interval '11 minutes' WHERE group_id=$1`,[GP1]);
     answer={state:'done',message_id:777,pinned:false};
     assert.equal(await s.taskStatus.show(),1);
-    assert.deepEqual([calls.at(-1)!.pin,calls.at(-1)!.same,calls.at(-1)!.message_id,typeof calls.at(-1)!.text,await state(GP1)],[true,true,777,'string','not_pinned'],
-      'the text is unchanged, and the ask says so, so the service sends no edit with it (ADR-0407)');
+    assert.deepEqual([calls.at(-1)!.pin,calls.at(-1)!.same,calls.at(-1)!.message_id,typeof calls.at(-1)!.rich,await state(GP1)],[true,true,777,'object','not_pinned'],
+      'the list is unchanged, and the ask says so, so the service sends no edit with it (ADR-0407)');
     assert.equal(await s.taskStatus.show(),0);
     await db.query(`UPDATE task_status_messages SET asked_at=now()-interval '11 minutes' WHERE group_id=$1`,[GP1]);
     answer={state:'done',message_id:777,pinned:true};
@@ -264,8 +348,8 @@ test('a group\'s status message is sent once it is turned on, edited when its ta
     const plain=new TaskStatusRepository(db,s.tasks,runtime as never);
     answer={state:'done',message_id:810,pinned:true};
     assert.equal(await plain.show(),1);
-    const open='P1\n\nTo do\n• Login page\n   @ali_fixture\n• Write the docs\n• Ship it';
-    assert.deepEqual([calls.length,{...calls.at(-1),id:null}],[sentBefore+1,{id:null,chat_id:GP1,text:open,entities:bold}]);
+    const open='## P1\n_3 open_\n### @ali_fixture’s turn · 1\n• Login page\n### Not assigned · 2\n• Write the docs\n• Ship it\n▸ *Done in the last 7 days · 1*\n  • Payment API';
+    assert.deepEqual([calls.length,sentAs(calls.at(-1)!)],[sentBefore+1,{id:null,chat_id:GP1,rich:open}]);
     assert.equal((await plain.list(owner,{scope:P1})).app,false);
     // The owner sets the app in BotFather: the same message is edited and now carries the button, which opens the Board.
     identity={...known,main_app:true};
@@ -273,7 +357,7 @@ test('a group\'s status message is sent once it is turned on, edited when its ta
     const ready=new TaskStatusRepository(db,s.tasks,runtime as never);
     answer={state:'done',message_id:810};
     assert.equal(await ready.show(),1);
-    assert.deepEqual({...calls.at(-1),id:null},{id:null,chat_id:GP1,message_id:810,text:open,entities:bold,button:{text:'Open board',url:link+'b'+packed}});
+    assert.deepEqual(sentAs(calls.at(-1)!),{id:null,chat_id:GP1,message_id:810,rich:open,button:{text:'Open board',url:link+'b'+packed}});
     assert.equal((await ready.list(owner,{scope:P1})).app,true);
     assert.equal(await ready.show(),0);
     // The owner's own label, cut to what a button shows.
@@ -286,7 +370,8 @@ test('a group\'s status message is sent once it is turned on, edited when its ta
     // The button opens the Board whether or not the group has a tracked topic: the Board shows either.
     await s.tasks.update(owner,login.id,{operation_id:key+':login-done',expected_revision:login.revision,state:'done'});
     assert.equal(await ready.show(),1);
-    assert.deepEqual([calls.at(-1)!.text,calls.at(-1)!.button.url],['P1\n\nTo do\n• Write the docs\n• Ship it',link+'b'+packed]);
+    assert.deepEqual([read(calls.at(-1)!.rich),calls.at(-1)!.button.url],
+      ['## P1\n_2 open_\n### Not assigned · 2\n• Write the docs\n• Ship it\n▸ *Done in the last 7 days · 2*\n  • Login page\n  • Payment API',link+'b'+packed]);
     const unchanged=(await row(GP1)).seq;
     await ready.set(owner,{group:GP1,on:true});
     assert.equal((await row(GP1)).seq,unchanged,'the same choice again changes nothing');
@@ -315,7 +400,7 @@ test('a group\'s status message is sent once it is turned on, edited when its ta
     await s.taskStatus.set(owner,{group:GP2,on:true});
     answer={state:'done',message_id:900,pinned:true};
     assert.equal(await s.taskStatus.show(),1);
-    assert.equal(calls.at(-1)!.text,'P1\n\nTo do\n• Another group\'s task');
+    assert.equal(read(calls.at(-1)!.rich),'## P1\n_1 open_\n### Not assigned · 1\n• Another group\'s task');
     await db.query(`UPDATE project_assignments SET mode='none',project_id=NULL WHERE space_id=$1`,[GP2]);
     answer={state:'done'};
     assert.equal(await s.taskStatus.show(),1);

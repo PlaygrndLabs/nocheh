@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {actionContinued,approvalCard,approvalLines,approvalTask,approvalTexts,backgroundCard,notAllowedReply,ownerCalled,withOwnerName,backgroundLines,backgroundMachine,backgroundTexts,agentWithPrompts,fillTemplate,labeledLines,labeledPlaceholders,learningInstruction,learningPrompt,memberReadLines,memberReminderLines,scheduleNoticeLines,ownerPrompts,privateAnswerFrame,privateAnswerLines,privateAnswerTexts,promptKeys,promptProblem,reminderLines,reminderTexts,sourceLines,sourceTexts,withPrompts} from '../src/prompts.js';
+import {actionContinued,approvalCard,approvalLines,approvalTask,approvalTexts,backgroundCard,notAllowedReply,ownerCalled,withOwnerName,backgroundLines,backgroundMachine,backgroundTexts,agentWithPrompts,fillTemplate,labeledLines,labeledPlaceholders,learningInstruction,learningPrompt,memberReadLines,memberReminderLines,scheduleNoticeLines,ownerPrompts,privateAnswerFrame,privateAnswerLines,privateAnswerTexts,promptKeys,promptProblem,reminderLines,reminderTexts,sourceLines,sourceTexts,taskGroupTexts,withPrompts} from '../src/prompts.js';
 import {agentSummary} from '../src/agent/agent.js';
 import {fixtureAgent,type FakeCall} from './fixture-agent.js';
 
@@ -129,10 +129,13 @@ test('sends and reminders name chats and people in fixed lines the owner can edi
   assert.equal(promptProblem('telegram.approval_texts','person_chat: private chat with {name}'),'prompt_placeholder_missing','the groups a member reaches are always named');
   assert.equal(approvalLines('person_chat: private chat with {name}\nsent: Sent!').person_chat,lines.person_chat);
   assert.equal(promptProblem('telegram.approval_texts','sent: Sent!\ntopic: in a topic'),null,'lines a card has today keep their freedom');
+  // ADR-0449: the pinned list names whose turn it is inside the owner's words.
+  assert.equal(promptProblem('tasks.group_texts','turn: Your turn'),'prompt_placeholder_missing');
+  assert.equal(promptProblem('tasks.group_texts','turn: {name} is next\nnobody: Free to take'),null);
   assert.equal(promptProblem('tasks.reminder_texts',reminderTexts),null);assert.equal(promptProblem('telegram.approval_texts',approvalTexts),null);
   for(const [key,required] of Object.entries(labeledPlaceholders))for(const [name,values] of Object.entries(required!)) {
     const line=(key==='tasks.reminder_texts'?reminderLines(''):key==='memory.source_texts'?sourceLines(''):key==='telegram.member_read_texts'?memberReadLines(''):
-      key==='members.reminder_texts'?memberReminderLines(''):key==='schedules.notice_texts'?scheduleNoticeLines(''):key==='background.texts'?labeledLines(backgroundTexts,''):
+      key==='members.reminder_texts'?memberReminderLines(''):key==='schedules.notice_texts'?scheduleNoticeLines(''):key==='background.texts'?labeledLines(backgroundTexts,''):key==='tasks.group_texts'?labeledLines(taskGroupTexts,''):
       approvalLines(''))[name as never] as string|undefined;
     assert.ok(line&&values.every(value=>line.includes(value)),`${key} ${name}: its default keeps its values`);
   }

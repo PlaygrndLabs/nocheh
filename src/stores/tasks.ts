@@ -748,6 +748,8 @@ export type AutoView={stages:TaskStatus[];priorities:TaskSettings['priorities'];
 /** At most this many tasks and people of a project are shown to one read in full, and this many more tasks by title
  *  alone, so a read finds an older task before it adds a new one (ADR-0411). */
 export const AUTO_TASKS=60,AUTO_PEOPLE=40,AUTO_TITLES=240;
+/** A group's pinned list folds the tasks done in this many last days (ADR-0449). */
+const SEEN_DONE_DAYS=7;
 const editable=['title','notes','status','state','priority','start_on','start_time','due_on','due_time','repeat','parent','scope','group','people','assignees','tags',
   'properties','reminders','blocked_by','related','duplicate_of','attachments','tracks_topic','branches'];
 
@@ -2140,15 +2142,21 @@ export class TaskRepository {
    * one, and never for a name two people with different usernames share. Only the current part of the list is shown
    * (ADR-0410); `backlog` counts the open tasks of the same list that are in its backlog.
    */
-  async seenIn(project:string,group:string):Promise<{stages:TaskStatus[];priorities:TaskSettings['priorities'];tasks:any[];more:boolean;handles:Record<string,string>;backlog:number}> {
-    let found=new Map<string,string|null>();
+  async seenIn(project:string,group:string):Promise<{stages:TaskStatus[];priorities:TaskSettings['priorities'];tasks:any[];more:boolean;handles:Record<string,string>;backlog:number;done:any[];doneMore:boolean}> {
+    let found=new Map<string,string|null>(),own=true;
     const asked={scope:project,state:'open',parent:'top',sort:'listed',limit:'200',focus:'current'};
     let page=await this.page({...asked,group},project,undefined,found);
     // A group with no task of its own is shown its project's open tasks (ADR-0403): the list is the project's, and every
     // group of it may read all of it (ADR-0276), so an empty answer would say "all done" while work is open.
-    if(!page.counts.open&&!page.counts.backlog)page=await this.page(asked,project,undefined,found=new Map());
+    if(!page.counts.open&&!page.counts.backlog){page=await this.page(asked,project,undefined,found=new Map());own=false;}
     const handles=Object.fromEntries([...found].filter((item):item is [string,string]=>item[1]!==null));
-    return {stages:page.settings.statuses,priorities:page.settings.priorities,tasks:page.tasks,more:page.next!==null,handles,backlog:page.counts.backlog};
+    // The tasks of the same list done in the last seven days, newest first, which the pinned list folds (ADR-0449).
+    const since=Date.now()-SEEN_DONE_DAYS*86400000;
+    const finished=await this.page({scope:project,state:'done',parent:'top',sort:'finished',limit:'30',...(own?{group}:{})},project);
+    const done=finished.tasks.filter((task:any)=>task.done_at!==null&&new Date(task.done_at).getTime()>=since);
+    // A full page all inside those days may have more behind it.
+    const doneMore=finished.next!==null&&done.length===finished.tasks.length;
+    return {stages:page.settings.statuses,priorities:page.settings.priorities,tasks:page.tasks,more:page.next!==null,handles,backlog:page.counts.backlog,done,doneMore};
   }
   /**
    * What auto update reads of one project before it asks about a message of `group`, a group or topic of it (ADR-0395);

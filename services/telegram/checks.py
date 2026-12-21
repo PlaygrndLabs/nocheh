@@ -101,47 +101,112 @@ def status_button(button, username):
     return InlineKeyboardMarkup([[InlineKeyboardButton(label, url=url)]])
 
 
-def status_bold(entities, length):
-    """The formatting a group's status message may carry (ADR-0409): stretches of its plain text in bold, such as the
-    project's name and each stage's, one after another and inside the text, at most Telegram's 100. Nothing else: no
-    link, and no mention of Nocheh's making."""
-    if entities is None: return None
-    from telegram import MessageEntity
-    if not isinstance(entities, list) or not 0 < len(entities) <= 100: raise ValueError('invalid_status_message')
-    made, end = [], 0
-    for item in entities:
-        if not isinstance(item, dict) or set(item) != {'type', 'offset', 'length'} or item['type'] != 'bold': raise ValueError('invalid_status_message')
-        offset, size = item['offset'], item['length']
-        if type(offset) is not int or type(size) is not int or not end <= offset < offset + size <= length: raise ValueError('invalid_status_message')
-        made.append(MessageEntity('bold', offset, size))
-        end = offset + size
-    return made
+# A web address a status message may link, in plain ASCII: what storage finds in a task's title (ADR-0449).
+RICH_URL = re.compile(r"https?://[A-Za-z0-9\-._~:/?#\[\]@!$&()*+,;=%]+", re.I)
+USERNAME = re.compile(r'[A-Za-z0-9_]{3,32}')
+# Telegram's limits for one rich message (Bot API 10.1).
+RICH_CHARACTERS, RICH_BLOCKS, RICH_LEVELS = 32768, 500, 16
+# How long a link's text may be, and the end of its path that a long one keeps (storage's linkLabel).
+LINK_LENGTH, LINK_TAIL = 40, 30
 
 
-def status_check(chat_id, text, sent, markup=None, bold=None):
-    """Bind a group's status message (ADR-0396) to the one chat and the one text Nocheh was asked to show: a new message
-    with that text, outside any topic; an edit of the message storage named, or of the one just sent, to that text;
-    and pinning, unpinning or deleting that same message. The message and its edit carry `markup`, the one button
-    storage asked for (ADR-0398), or no button at all, and `bold`, the stretches storage asked to show in bold
-    (ADR-0409), or no formatting at all. `sent` holds the message's id, which the send fills in. No other request
-    passes."""
+def link_label(url):
+    """What a link in a status message shows (ADR-0449), the same as storage's linkLabel: its own address without its
+    scheme, a first "www." and a last slash; a long one its host and the last two parts of its path around "…", or its
+    start alone. None for an address storage never links."""
+    if not isinstance(url, str) or len(url) > 2000 or not RICH_URL.fullmatch(url): return None
+    bare = re.sub(r'/+$', '', re.sub(r'^www\.', '', re.sub(r'^https?://', '', url, flags=re.I), flags=re.I))
+    if not bare: return None
+    if len(bare) <= LINK_LENGTH: return bare
+    slash, last = bare.find('/'), bare.rfind('/')
+    start = bare.rfind('/', 0, last) if last > 0 else -1
+    if slash > 0 and start > slash + 1 and len(bare[:slash + 1]) <= LINK_LENGTH and len(bare[start:]) <= LINK_TAIL:
+        return bare[:slash + 1] + '\u2026' + bare[start:]
+    return bare[:LINK_LENGTH - 1] + '\u2026'
+
+
+def shows_itself(label, url):
+    """Whether a link's text is its own address as storage shows it (link_label): never other words, so the place a person
+    sees is the one they open."""
+    return isinstance(label, str) and label == link_label(url)
+
+
+def status_rich(rich):
+    """The rich message a group's status message is (ADR-0449), as storage built it: blocks only, never HTML or Markdown,
+    so a title can hold any character, of the kinds the list uses: headings, paragraphs, footers, lists whose items hold
+    blocks, and folded details. Its text is plain, bold, italic or code, a mention of a username written as @username,
+    or a link to a web address that shows that address (shows_itself). Within Telegram's limits: 32,768 characters,
+    500 blocks and 16 levels. Anything else is refused: no button, media, quote or link of any other kind."""
+    counts = {'blocks': 0, 'characters': 0}
+
+    def refuse():
+        raise ValueError('invalid_status_message')
+
+    def text(value, level):
+        if level > RICH_LEVELS: refuse()
+        if isinstance(value, str):
+            counts['characters'] += len(value)
+        elif isinstance(value, list):
+            if not value: refuse()
+            for item in value: text(item, level + 1)
+        elif not isinstance(value, dict): refuse()
+        elif value.get('type') in ('bold', 'italic', 'code') and set(value) == {'type', 'text'}:
+            text(value['text'], level + 1)
+        elif (value.get('type') == 'mention' and set(value) == {'type', 'text', 'username'} and isinstance(value['username'], str)
+              and USERNAME.fullmatch(value['username']) and value['text'] == '@' + value['username']):
+            counts['characters'] += len(value['text'])
+        elif value.get('type') == 'url' and set(value) == {'type', 'text', 'url'} and shows_itself(value['text'], value['url']):
+            counts['characters'] += len(value['text'])
+        else: refuse()
+
+    def blocks(items, level):
+        if not isinstance(items, list) or not items or level > RICH_LEVELS: refuse()
+        for block in items:
+            counts['blocks'] += 1
+            kind = block.get('type') if isinstance(block, dict) else None
+            if kind == 'heading' and set(block) == {'type', 'text', 'size'} and type(block['size']) is int and 1 <= block['size'] <= 6:
+                text(block['text'], level + 1)
+            elif kind in ('paragraph', 'footer') and set(block) == {'type', 'text'}:
+                text(block['text'], level + 1)
+            elif kind == 'list' and set(block) == {'type', 'items'} and isinstance(block['items'], list) and block['items']:
+                for item in block['items']:
+                    counts['blocks'] += 1
+                    if not isinstance(item, dict) or set(item) != {'blocks'}: refuse()
+                    blocks(item['blocks'], level + 2)
+            elif kind == 'details' and set(block) == {'type', 'summary', 'blocks'}:
+                text(block['summary'], level + 1)
+                blocks(block['blocks'], level + 1)
+            else: refuse()
+
+    if not isinstance(rich, dict) or set(rich) != {'blocks'}: refuse()
+    blocks(rich['blocks'], 1)
+    if counts['blocks'] > RICH_BLOCKS or counts['characters'] > RICH_CHARACTERS: refuse()
+    return rich
+
+
+def status_check(chat_id, rich, sent, markup=None, old=None):
+    """Bind a group's status message (ADR-0396, ADR-0449) to the one chat and the one rich message Nocheh was asked to show:
+    a new rich message with exactly that content, outside any topic; an edit of the message storage named, or of the
+    one just sent, to exactly that content; and pinning, unpinning or deleting that same message. `old` is a message
+    sent as plain text that a new one replaces: deleting or unpinning it passes too. The message and its edit carry
+    `markup`, the one button storage asked for (ADR-0398), or no button at all. `sent` holds the message's id, which
+    the send fills in. No other request passes."""
     expected = None if markup is None else markup.to_dict()
-    spans = [('bold', item.offset, item.length) for item in bold or []]
 
     def check(method, parameters):
         here, keyboard = str(parameters.get('chat_id')) == str(chat_id), parameters.get('reply_markup')
         shown = keyboard == expected or expected is not None and hasattr(keyboard, 'to_dict') and keyboard.to_dict() == expected
-        # Formatting as the request carries it: exactly the bold stretches asked for, each with no field of its own.
-        carried = [item.to_dict() if hasattr(item, 'to_dict') else item for item in parameters.get('entities') or []]
-        shown = shown and all(isinstance(item, dict) and set(item) == {'type', 'offset', 'length'} for item in carried) and [
-            (item['type'], item['offset'], item['length']) for item in carried] == spans
+        # The content as the request carries it: exactly the rich message asked for, with no text, formatting or quote beside it.
+        content = (rich is not None and parameters.get('rich_message') == rich and shown
+                   and all(parameters.get(field) is None for field in ('text', 'entities', 'parse_mode', 'reply_parameters')))
         same = sent.get('message_id') is not None and str(parameters.get('message_id')) == str(sent['message_id'])
+        replaced = old is not None and str(parameters.get('message_id')) == str(old)
         if not here or not (
-                method == 'sendMessage' and text is not None and parameters.get('text') == text and shown
-                and parameters.get('message_thread_id') is None and parameters.get('direct_messages_topic_id') is None
-                and parameters.get('reply_parameters') is None
-                or method == 'editMessageText' and same and text is not None and parameters.get('text') == text and shown
-                or method in ('pinChatMessage', 'unpinChatMessage', 'deleteMessage') and same and keyboard is None):
+                method == 'sendRichMessage' and content and all(parameters.get(field) is None for field in (
+                    'message_thread_id', 'direct_messages_topic_id', 'ephemeral_message_parameters', 'business_connection_id'))
+                or method == 'editMessageText' and same and content
+                or method in ('pinChatMessage', 'unpinChatMessage', 'deleteMessage') and same and keyboard is None
+                or method in ('unpinChatMessage', 'deleteMessage') and replaced and keyboard is None):
             raise Held('telegram_delivery_audience_changed')
     return check
 

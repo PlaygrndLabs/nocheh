@@ -1,0 +1,232 @@
+{
+ "blocks": [
+  {
+   "type": "heading",
+   "size": 2,
+   "text": "Studio launch"
+  },
+  {
+   "type": "paragraph",
+   "text": {
+    "type": "italic",
+    "text": "5 open"
+   }
+  },
+  {
+   "type": "heading",
+   "size": 3,
+   "text": [
+    {
+     "type": "mention",
+     "text": "@ali_fixture",
+     "username": "ali_fixture"
+    },
+    "’s turn",
+    " · 2"
+   ]
+  },
+  {
+   "type": "list",
+   "items": [
+    {
+     "blocks": [
+      {
+       "type": "paragraph",
+       "text": [
+        {
+         "type": "code",
+         "text": "Urgent"
+        },
+        " ",
+        "Payment API",
+        " ",
+        {
+         "type": "italic",
+         "text": [
+          "· ",
+          "In progress",
+          " · ",
+          "blocked by ",
+          "Sign the contract"
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "blocks": [
+      {
+       "type": "paragraph",
+       "text": [
+        {
+         "type": "code",
+         "text": "High"
+        },
+        " ",
+        "Login page, see ",
+        {
+         "type": "url",
+         "text": "example.test/studio/pull/48",
+         "url": "https://www.example.test/studio/pull/48"
+        },
+        ".",
+        " ",
+        {
+         "type": "italic",
+         "text": [
+          "· ",
+          "Review",
+          " · ",
+          "with ",
+          "Sara",
+          ", ",
+          "+1"
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "heading",
+   "size": 3,
+   "text": [
+    "Sara",
+    "’s turn",
+    " · 2"
+   ]
+  },
+  {
+   "type": "list",
+   "items": [
+    {
+     "blocks": [
+      {
+       "type": "paragraph",
+       "text": [
+        {
+         "type": "code",
+         "text": "High"
+        },
+        " ",
+        "Login page, see ",
+        {
+         "type": "url",
+         "text": "example.test/studio/pull/48",
+         "url": "https://www.example.test/studio/pull/48"
+        },
+        ".",
+        " ",
+        {
+         "type": "italic",
+         "text": [
+          "· ",
+          "Review",
+          " · ",
+          "with ",
+          {
+           "type": "mention",
+           "text": "@ali_fixture",
+           "username": "ali_fixture"
+          },
+          ", ",
+          "+1"
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "blocks": [
+      {
+       "type": "paragraph",
+       "text": [
+        "Write the docs"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "heading",
+   "size": 3,
+   "text": "Not assigned · 2"
+  },
+  {
+   "type": "list",
+   "items": [
+    {
+     "blocks": [
+      {
+       "type": "paragraph",
+       "text": [
+        "Pick a font"
+       ]
+      }
+     ]
+    },
+    {
+     "blocks": [
+      {
+       "type": "paragraph",
+       "text": [
+        "Old helper",
+        " ",
+        {
+         "type": "italic",
+         "text": [
+          "· ",
+          "+1"
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "details",
+   "summary": {
+    "type": "bold",
+    "text": "Done in the last 7 days · 2"
+   },
+   "blocks": [
+    {
+     "type": "list",
+     "items": [
+      {
+       "blocks": [
+        {
+         "type": "paragraph",
+         "text": [
+          "Set up the repo"
+         ]
+        }
+       ]
+      },
+      {
+       "blocks": [
+        {
+         "type": "paragraph",
+         "text": [
+          "Draw the logo"
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "footer",
+   "text": "Backlog: 2"
+  }
+ ]
+}

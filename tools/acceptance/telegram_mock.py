@@ -403,6 +403,16 @@ class TelegramMock:
                 and (not isinstance(button.get('callback_data'),str) or len(button['callback_data'].encode())<=64) for button in row) for row in rows):return False
         return {'inline_keyboard':rows}
 
+    @staticmethod
+    def rich(data):
+        """The rich message of a send or edit (InputRichMessage) as its blocks, or None when it has none: the fixture takes
+        blocks only, as Nocheh sends them."""
+        rich=data.get('rich_message')
+        try:rich=json.loads(rich) if isinstance(rich,str) else rich
+        except ValueError:return None
+        if not isinstance(rich,dict) or set(rich)!={'blocks'} or not isinstance(rich['blocks'],list) or not rich['blocks']:return None
+        return {'blocks':rich['blocks']}
+
     def find(self,data):
         """The sent message a call names by chat and message ID."""
         try:chat,number=int(data.get('chat_id')),int(data.get('message_id'))
@@ -484,6 +494,34 @@ class TelegramMock:
             if markup is False:return self.error(400,'Bad Request: invalid reply markup')
             if markup:result['reply_markup']=markup
             self.state['sent'].append({'parameters':data,'message':result})
+        elif method=='sendRichMessage':
+            # https://core.telegram.org/bots/api#sendrichmessage: a rich message, as a group's status message is (ADR-0449). The
+            # fixture keeps its blocks as sent and returns them in the message's rich_message; it renders nothing.
+            rich=self.rich(data);chat=data.get('chat_id')
+            if rich is None or chat is None:return self.error(400,'Bad Request: invalid rich message')
+            chat=int(chat);self.state['next_message_id']+=1
+            result={'message_id':self.state['next_message_id'],'date':int(time.time()),'from':BOT_USER,
+                'chat':{'id':chat,'type':'private' if chat>0 else 'supergroup',**({'title':self.state.get('titles',{}).get(str(chat))} if self.state.get('titles',{}).get(str(chat)) else {})},
+                'rich_message':rich}
+            markup=self.markup(data)
+            if markup is False:return self.error(400,'Bad Request: invalid reply markup')
+            if markup:result['reply_markup']=markup
+            self.state['sent'].append({'parameters':data,'message':result})
+        elif method=='editMessageText' and data.get('rich_message') not in (None,''):
+            # https://core.telegram.org/bots/api#editmessagetext with rich_message: a message this bot sent takes new rich
+            # content, a plain one too; the same content and keyboard again is refused like Telegram does.
+            rich=self.rich(data);found=self.find(data);markup=self.markup(data)
+            if found is None:return self.error(400,'Bad Request: message to edit not found')
+            if rich is None:return self.error(400,'Bad Request: invalid rich message')
+            if markup is False:return self.error(400,'Bad Request: invalid reply markup')
+            message=found['message']
+            if message.get('rich_message')==rich and message.get('reply_markup')==(markup or None):return self.error(400,'Bad Request: message is not modified')
+            for field in ('text','entities'):message.pop(field,None)
+            message.update(rich_message=rich,edit_date=int(time.time()))
+            if markup:message['reply_markup']=markup
+            else:message.pop('reply_markup',None)
+            found.setdefault('edits',[]).append({'parameters':data,'at':time.time()})
+            result=message
         elif method=='editMessageText':
             # https://core.telegram.org/bots/api#editmessagetext: only a message this
             # bot sent can be edited; an identical edit is refused like Telegram does.

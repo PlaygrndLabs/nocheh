@@ -256,6 +256,7 @@ export const labeledPlaceholders:Partial<Record<PromptKey,Readonly<Record<string
     update_card:['{project}','{place}'],update_new:['{title}'],update_task:['{title}'],update_title:['{value}'],update_stage:['{value}'],update_priority:['{value}'],
     update_waits:['{value}'],update_blocked:['{value}'],update_due:['{value}'],update_why:['{why}']},
   'background.texts':{machine_reads:['{place}','{size}'],notion_pages:['{pages}'],machine_changed:['{machine_name}','{files}'],machine_unchecked:['{machine_name}'],files_changed:['{files}']},
+  'tasks.group_texts':{turn:['{name}']},
   'tasks.reminder_texts':{person:['{name}'],person_gone:['{name}'],set_by:['{who}','{place}'],written_by:['{who}','{place}','{fields}'],
     closed_by:['{who}','{place}'],merged:['{count}','{place}'],more_waiting:['{count}'],note_line:['{line}'],removed_in_group:['{count}','{times}']},
   'memory.source_texts':{said:['{who}','{place}'],reaction:['{who}','{place}'],person_not_allowed:['{name}'],anonymous:['{place}'],forward:['{who}','{place}','{origin}'],
@@ -361,7 +362,8 @@ export function sourceLines(text:string|undefined):Record<SourceText,string> {
  * of the list itself, before the tasks that block one, for a list with no open task (ADR-0409) and before the count of
  * its backlog (ADR-0410), the replies of /status and /track that need words (ADR-0399), and what became of a merge
  * request in news of a branch (ADR-0401). */
-export const taskGroupTexts=['board: Open board','blocked: blocked by','none: No open tasks.','backlog: Backlog','no_project: This group is not in a project yet, so it has no task list.',
+export const taskGroupTexts=['board: Open board','blocked: blocked by','none: No open tasks.','backlog: Backlog','open: open','turn: {name}’s turn','nobody: Not assigned',
+  'with: with','done: Done in the last 7 days','no_project: This group is not in a project yet, so it has no task list.',
   'read_only: You can read this project’s tasks, but not change them.',
   'track_usage: Send /track with a title, or reply to a message with /track. In a topic, /track alone tracks the topic.',
   'merge_opened: opened','merge_merged: merged','merge_closed: closed'].join('\n');

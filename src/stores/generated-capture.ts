@@ -5,7 +5,7 @@ import {DerivedRepository} from './derived.js';
 import {OperationRepository} from './operations.js';
 import {sendClassOf} from '../send-classes.js';
 
-const messageMethods=new Set(['sendMessage','sendPhoto','sendAudio','sendDocument','sendVideo','sendAnimation',
+const messageMethods=new Set(['sendMessage','sendRichMessage','sendPhoto','sendAudio','sendDocument','sendVideo','sendAnimation',
   'sendVoice','sendVideoNote','sendMediaGroup','sendLocation','sendVenue','sendContact','sendPoll','sendDice',
   'sendSticker','forwardMessage','forwardMessages','copyMessage','copyMessages','editMessageText','editMessageCaption',
   'editMessageMedia','editMessageLiveLocation','stopMessageLiveLocation','editMessageReplyMarkup']);

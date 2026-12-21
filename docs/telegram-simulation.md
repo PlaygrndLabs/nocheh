@@ -252,7 +252,8 @@ container that ran out of memory or restarted three times or more fails it; the
 report shows the rest until a few runs show which lines scenarios cause on purpose.
 
 The fake Telegram plays every person. It stores inline keyboards, edits cards
-with `editMessageText`, and answers `answerCallbackQuery` only for button
+with `editMessageText`, keeps a rich message from `sendRichMessage` as the blocks
+it was sent, without drawing it, and answers `answerCallbackQuery` only for button
 presses the tester injected, so approval cards are pressed like a phone would;
 it keeps the link an answer opens, as for **Answer privately**. Its `leaveChat`
 records the call and then reports the bot's own status change in a

@@ -24,7 +24,7 @@ from services.durable import canonical, digest, immutable_file
 from . import settings
 from .capture import Capture, DISPATCH_KEY, OUTBOUND_CHECK, SEND_ANSWERS, SEND_CLASS, held
 from .checks import (EYES, NOT_TRANSMITTED, THUMBS_DOWN, THUMBS_UP, answer_button, approval_links, check_action_policy, check_delivery_policy, check_leave_policy, check_notice_policy,
-                     SCHEDULE_CALLBACK, delivery_failure, group_notice_check, leave_check, no_preview, notice_buttons, outbound_check, reaction_check, status_bold, status_button, status_check, topic_check, render_reply_citations, verify_turn_credential)
+                     SCHEDULE_CALLBACK, delivery_failure, group_notice_check, leave_check, no_preview, notice_buttons, outbound_check, reaction_check, status_button, status_check, status_rich, topic_check, render_reply_citations, verify_turn_credential)
 from .quiet import QuietHours
 from .sends import GONE, NO_TOPIC_RIGHTS, STATUS_GONE, route_class
 
@@ -947,64 +947,73 @@ class TelegramService:
         return getattr(getattr(found,'pinned_message',None),'message_id',None)==message
 
     async def show_status(self, body):
-        """A group's one status message (ADR-0396), when storage asks: the text storage built, in a group that is served
-        now, outside any topic. With message_id, that message is edited in place. Without one, or when that message is
-        gone from Telegram, a new one is sent without sound and then pinned without sound; a bot that may not pin still
-        leaves the message, and the answer says it is not pinned. With remove, the message is deleted, or unpinned when
-        Telegram no longer lets the bot delete it. With button {text, url}, the message carries that one button, a link
-        to this bot's own main Mini App (ADR-0398); an edit without one takes the button away. With entities, those
-        stretches of the text show in bold and nothing else is formatted (ADR-0409); a name written as @username is
-        linked by Telegram itself. With pin, an edited
-        message is pinned again without sound, for one Nocheh could not pin when it was sent (ADR-0403), once Telegram
-        says the bot may pin there (may_pin, ADR-0407), and the answer says whether it is pinned now; with same beside
-        pin, the message already holds the text and no edit is sent. At most once by its id:
-        the answer is kept. An edit whose answer
-        never came keeps no receipt and is tried again, since repeating it changes nothing; a new message whose answer
-        never came is unclear and is never sent twice by the same id."""
-        chat,text,message,remove=str(body.get('chat_id') or ''),body.get('text'),body.get('message_id'),body.get('remove')
+        """A group's one status message (ADR-0396), when storage asks: the rich message storage built (ADR-0449), in a group
+        that is served now, outside any topic. With message_id, that message is edited in place. Without one, or when
+        that message is gone from Telegram, a new one is sent without sound and then pinned without sound; a bot that may
+        not pin still leaves the message, and the answer says it is not pinned. With plain, the message storage names was
+        sent as plain text: when Telegram will not turn it into a rich one, a new one is sent in its place the same way,
+        and the old one is deleted, or unpinned when Telegram no longer lets the bot delete it. With remove, the message
+        is deleted, or unpinned likewise. With button {text, url}, the message carries that one button, a link to this
+        bot's own main Mini App (ADR-0398); an edit without one takes the button away. A name written as a mention is
+        linked by Telegram itself. With pin, an edited message is pinned again without sound, for one Nocheh could not
+        pin when it was sent (ADR-0403), once Telegram says the bot may pin there (may_pin, ADR-0407), and the answer
+        says whether it is pinned now; with same beside pin, the message already holds the content and no edit is sent.
+        At most once by its id: the answer is kept. An edit whose answer never came keeps no receipt and is tried again,
+        since repeating it changes nothing; a new message whose answer never came is unclear and is never sent twice by
+        the same id."""
+        chat,rich,message,remove=str(body.get('chat_id') or ''),body.get('rich'),body.get('message_id'),body.get('remove')
         if (not HEX.fullmatch(str(body.get('id',''))) or not CHAT.fullmatch(chat) or int(chat)>=0 or remove not in (None,True)
-                or message is not None and (type(message) is not int or not 0<message<2**53) or remove and message is None
-                or not remove and (not isinstance(text,str) or text!=text.strip() or not 0<len(text.encode('utf-16-le'))//2<=4096)):
+                or message is not None and (type(message) is not int or not 0<message<2**53) or remove and message is None):
             raise ValueError('invalid_status_message')
-        if set(body)-{'id','chat_id','text','message_id','remove','button','pin','same','entities'} or remove and (body.get('button') is not None or body.get('entities') is not None):raise ValueError('invalid_status_message')
+        if set(body)-{'id','chat_id','rich','message_id','remove','button','pin','same','plain'} or remove and any(body.get(field) is not None for field in ('rich','button','plain')):
+            raise ValueError('invalid_status_message')
         if body.get('pin') not in (None,True) or body.get('pin') and (remove or message is None):raise ValueError('invalid_status_message')
         if body.get('same') not in (None,True) or body.get('same') and not body.get('pin'):raise ValueError('invalid_status_message')
+        if body.get('plain') not in (None,True) or body.get('plain') and (message is None or body.get('same')):raise ValueError('invalid_status_message')
+        if not remove:status_rich(rich)
         markup=status_button(body.get('button'),(self.identity or {}).get('username'))
-        bold=status_bold(body.get('entities'),0 if remove else len(text.encode('utf-16-le'))//2)
         served=await asyncio.to_thread(self.policy.current,None,5.0,lambda served:served.served(served.resolve(chat)))
         if not served.available:return {'state':'not_started','error_code':'served_list_unavailable'}
         if not served.served(served.resolve(chat)):raise ValueError('status_chat_not_served')
         if not self.connected():return {'state':'not_started','error_code':'telegram_not_connected'}
-        from telegram.error import BadRequest, Forbidden
+        from telegram import Message
+        from telegram.error import BadRequest, EndPointNotFound, Forbidden
         async with self.action_lock:
             name='status-'+body['id']
             receipt=self.receipts/(name+'.result')
             if receipt.exists():return json.loads(receipt.read_bytes())
             if (self.receipts/(name+'.intent')).exists():return {'state':'ambiguous'}
-            sent={'message_id':message}
+            sent,plain={'message_id':message},message if body.get('plain') else None
             # An edit, a pin and a removal may be repeated, so each attempt has its own journal entry; the send has one.
             token,kind=DISPATCH_KEY.set('status-edit:'+body['id']+':'+uuid.uuid4().hex),SEND_CLASS.set('notice')
-            check=OUTBOUND_CHECK.set(status_check(chat,None if remove else text,sent,markup,bold))
+            check=OUTBOUND_CHECK.set(status_check(chat,None if remove else rich,sent,markup,plain))
+
+            async def removed(old):
+                # Telegram deletes a bot's own message only for two days; an older one is unpinned and stays.
+                try:await self.bot.delete_message(int(chat),old)
+                except BadRequest as error:
+                    if not any(part in str(error).lower() for part in STATUS_GONE):
+                        try:await self.bot.unpin_chat_message(int(chat),message_id=old)
+                        except (BadRequest,Forbidden):pass
             try:
                 if remove:
-                    try:await self.bot.delete_message(int(chat),message)
-                    except BadRequest as error:
-                        # Telegram deletes a bot's own message only for two days; an older one is unpinned and stays.
-                        if not any(part in str(error).lower() for part in STATUS_GONE):
-                            try:await self.bot.unpin_chat_message(int(chat),message_id=message)
-                            except (BadRequest,Forbidden):pass
+                    await removed(message)
                     result={'state':'done'}
                 else:
-                    # With same, storage says the message already holds this text: only the pin is asked for, no edit is sent.
-                    edited=body.get('same') is True
+                    # With same, storage says the message already holds this content: only the pin is asked for, no edit is sent.
+                    edited,replacing=body.get('same') is True,None
                     if message is not None and not edited:
                         try:
-                            await edit_retried(lambda:self.bot.edit_message_text(text,chat_id=int(chat),message_id=message,parse_mode=None,entities=bold,
-                                                                                 link_preview_options=no_preview(),reply_markup=markup))
+                            # The Telegram library has no rich message of its own yet, so the content goes as a raw parameter.
+                            # Previews stay off here too, as on every message the bot sends or edits (ADR-0205).
+                            await edit_retried(lambda:self.bot.edit_message_text(None,chat_id=int(chat),message_id=message,reply_markup=markup,
+                                                                                 link_preview_options=no_preview(),api_kwargs={'rich_message':rich}))
                             edited=True
                         except BadRequest as error:
                             said=str(error).lower()
                             if 'not modified' in said:edited=True
+                            # A plain message Telegram will not turn into a rich one is replaced by a new one.
+                            elif plain is not None:replacing=plain
                             elif not any(part in said for part in STATUS_GONE):raise
                     if edited:
                         result={'state':'done','message_id':message}
@@ -1021,20 +1030,27 @@ class TelegramService:
                         await asyncio.to_thread(immutable_file,self.receipts,name+'.intent',canonical({'status_id':body['id']}))
                         sending=DISPATCH_KEY.set('status:'+body['id'])
                         try:
-                            try:posted=await self.bot.send_message(int(chat),text,parse_mode=None,entities=bold,disable_notification=True,link_preview_options=no_preview(),reply_markup=markup)
-                            except (BadRequest,Forbidden):
-                                # Telegram said no before anything was sent: the same id may ask again later.
+                            try:posted=await self.bot.do_api_request('sendRichMessage',api_kwargs={'chat_id':int(chat),'rich_message':rich,'disable_notification':True,
+                                                                                                    'link_preview_options':no_preview(),
+                                                                                                    **({'reply_markup':markup} if markup is not None else {})},return_type=Message)
+                            except (BadRequest,Forbidden,EndPointNotFound):
+                                # Telegram said no before anything was sent, or knows no rich message: the same id may ask again later.
                                 (self.receipts/(name+'.intent')).unlink(missing_ok=True)
                                 raise
                         finally:DISPATCH_KEY.reset(sending)
                         sent['message_id']=posted.message_id
                         try:await self.bot.pin_chat_message(int(chat),posted.message_id,disable_notification=True);pinned=True
                         except Exception:pinned=False
+                        # The new message is there: taking the plain one away is only tried, whatever Telegram answers.
+                        if replacing is not None:
+                            try:await removed(replacing)
+                            except Exception:pass
                         result={'state':'done','message_id':posted.message_id,'pinned':pinned}
             except Forbidden:return {'state':'failed','error_code':'no_permission'}
             except BadRequest as error:
                 said=str(error).lower()
                 return {'state':'failed','error_code':'no_permission' if any(part in said for part in NO_TOPIC_RIGHTS+GONE) else 'telegram_refused'}
+            except EndPointNotFound:return {'state':'failed','error_code':'telegram_refused'}
             except Exception:
                 return {'state':'ambiguous'} if (self.receipts/(name+'.intent')).exists() else {'state':'not_started','error_code':'telegram_status_unconfirmed'}
             finally:OUTBOUND_CHECK.reset(check);SEND_CLASS.reset(kind);DISPATCH_KEY.reset(token)
