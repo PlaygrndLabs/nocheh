@@ -1,5 +1,5 @@
 """Check auto update's reader (ADR-0395), a history scan's (ADR-0414) and a workflow note's (ADR-0413), on synthetic group
-messages with a real model.
+messages, and made-up pull requests (ADR-0450), with a real model.
 
 Every request uses the production instruction and answer format, sent straight to an owner-authorized provider named
 in a private upstream file. Only synthetic text is sent. A case names the changes a correct read makes; the summary
@@ -49,15 +49,17 @@ def before(minutes, at=MESSAGE_AT):
     return time.strftime('%Y-%m-%d %H:%M', time.gmtime(calendar.timegm(time.strptime(at, '%Y-%m-%d %H:%M')) - minutes * 60))
 
 
-def question(message, tasks=None, earlier=(), chat=(), **more):
-    """One question as storage builds it: the project's lists, the chat before the new message, oldest first, and the new
-    message (ADR-0438). `earlier` are the last few messages, sent a few minutes apart just before it; `chat` are
-    messages dated with `sent`, further back."""
+def question(message, tasks=None, earlier=(), chat=(), pulls=(), **more):
+    """One question as storage builds it: the project's lists, the pull requests of its linked repositories as they stood
+    when the new message was sent (ADR-0450), the chat before the new message, oldest first, and the new message
+    (ADR-0438). `earlier` are the last few messages, sent a few minutes apart just before it; `chat` are messages dated
+    with `sent`, further back."""
     recent = [{'at': before(3 * (len(earlier) - index)), **entry} for index, entry in enumerate(earlier)]
     return {'project': 'Shop launch', 'group': 'Shop team', 'topic': 'Login page', 'today': TODAY, 'stages': STAGES, 'priorities': PRIORITIES, 'people': PEOPLE,
             'tasks': tasks or [task('t1', 'Login page', here=True, tracks_this_topic=True), task('t2', 'Payment API', 'doing', waits_on=['p2'], place='Shop team'),
                                task('t3', 'Invoice export', place='Shop team'), task('t4', 'Signup form', 'done', place='Shop team')],
-            'chat': sorted([*chat, *recent], key=lambda entry: entry['at']), **more, 'message': {'at': MESSAGE_AT, **message}}
+            **({'pull_requests': list(pulls)} if pulls else {}), 'chat': sorted([*chat, *recent], key=lambda entry: entry['at']), **more,
+            'message': {'at': MESSAGE_AT, **message}}
 
 
 def sent(minutes, name, text, person=None, **more):
@@ -91,13 +93,13 @@ def windowed(body, hours, least, most):
     return {**body, 'chat': [entry for entry in body['chat'] if id(entry) in kept]}
 
 
-def scan_question(messages, tasks=None, **more):
-    """A history scan's question (ADR-0414): the project's lists, and a window of past messages, oldest first, whose last
-    message's day is its "today"."""
+def scan_question(messages, tasks=None, pulls=(), **more):
+    """A history scan's question (ADR-0414): the project's lists, the pull requests as they stood at the last message
+    (ADR-0450), and a window of past messages, oldest first, whose last message's day is its "today"."""
     day = messages[-1]['at'][:10]
     return {'_mode': 'scan', 'project': 'Shop launch', 'group': 'Shop team', 'stages': STAGES, 'priorities': PRIORITIES, 'people': PEOPLE,
             'today': day + ' (' + time.strftime('%A', time.strptime(day, '%Y-%m-%d')) + ')', 'tasks': tasks or [], **more,
-            'history': {'from': messages[0]['at'], 'to': messages[-1]['at']}, 'messages': messages}
+            'history': {'from': messages[0]['at'], 'to': messages[-1]['at']}, **({'pull_requests': list(pulls)} if pulls else {}), 'messages': messages}
 
 
 def at(when, name, text, person=None):
@@ -180,6 +182,29 @@ HELD = notes_say(r'releas|hold|held|later')
 
 
 RELAY = 'Priorities. No tick: Devon builds it. Devon ticks: Mira opens the pull request. Mira unticks: back to Devon. Mira ticks: Ali reviews and merges.'
+
+
+def pull(number, title, by, opened, state='open', branch=None, ended=None, review_from=(), reviews=()):
+    """A made-up pull request as a read sees it (ADR-0450): as it stood when the message was sent, with who opened it, who
+    is asked to review it and the reviews given. People go by their GitHub name and login, or by the login alone."""
+    return {'repo': 'shop-web', 'number': number, 'title': title, **({'branch': branch} if branch else {}), 'by': by, 'opened': opened, 'state': state,
+            **({state: ended} if ended else {}), **({'review_from': list(review_from)} if review_from else {}),
+            **({'reviews': [{'by': who, 'said': said_, 'at': when} for who, said_, when in reviews]} if reviews else {})}
+
+
+DEVON_GH, ALI_GH, MIRA_GH = 'Devon Park (devonp)', 'Ali Rahimi (ali-rahimi)', 'Mira Chen (mirachen)'
+# Devon builds the balance page; its pull request waits on Ali's review. Ali reviewed and merged the invoice export.
+BALANCE = task('t12', 'Gift card balance page', 'doing', waits_on=['p2'], here=True)
+BALANCE_PULL = pull(212, 'Gift card balance page', DEVON_GH, before(26 * 60), branch='devon/gift-card-balance', review_from=[ALI_GH])
+EXPORT = task('t13', 'Invoice export as CSV', 'review', waits_on=['p3'], here=True)
+EXPORT_PULL = pull(215, 'Export invoices as CSV', DEVON_GH, before(2 * 1440), 'merged', 'devon/invoice-csv', before(12), reviews=[(ALI_GH, 'approved', before(14))])
+# Two pieces of saved-cards work, each with its pull request: Mira asked for changes on one and approved the other.
+SAVED = [task('t42', 'Show saved cards in the admin panel', 'doing', waits_on=['p2'], here=True),
+         task('t43', 'Link the profile page to saved cards', 'doing', waits_on=['p2'], here=True)]
+SAVED_PULLS = [pull(220, 'Saved cards in the admin sidebar', DEVON_GH, before(3 * 1440), branch='devon/admin-saved-cards', review_from=[MIRA_GH],
+                    reviews=[(MIRA_GH, 'changes requested', before(20 * 60))]),
+               pull(221, 'Profile page link to saved cards', DEVON_GH, before(3 * 1440 - 30), branch='devon/profile-saved-cards', review_from=[ALI_GH],
+                    reviews=[(MIRA_GH, 'approved', before(19 * 60))])]
 
 
 # A group's note on how it works, as Nocheh learns it from the group's messages (ADR-0413).
@@ -461,6 +486,46 @@ CASES = [
         at('2031-02-06 11:00', 'Devon Park', 'Started on share by link today.', 'p2'),
         at('2031-02-06 11:20', 'Mira Chen', 'Nice, ping me when you want a review.', 'p1')], tasks=ASKS + [SHARING]),
      [want('t9', never={'stage': {'done', 'dropped'}})]),
+    # Pull requests (ADR-0450) are read like the chat: they show which work a message is about, how far it got and whose
+    # turn it is, and change nothing by themselves. "Done" while the pull request waits on a review hands the work to the
+    # reviewer; a merged one finishes the work its message talks about; a message about other things changes nothing.
+    ('pr_done_waits_review', question(said('Devon', 'Gift card balance page is done ✅', 'p2'), tasks=ASKS + [BALANCE], pulls=[BALANCE_PULL]),
+     [want('t12', never={'stage': {'done', 'dropped'}}, waits_on=['p3'])]),
+    ('pr_done_waits_review_fa', question(said('Devon', 'صفحه موجودی کارت هدیه تموم شد ✅', 'p2'), tasks=ASKS + [BALANCE],
+                                         pulls=[{**BALANCE_PULL, 'by': 'devonp', 'review_from': ['ali-rahimi']}]),
+     [want('t12', never={'stage': {'done', 'dropped'}}, waits_on=['p3'])]),
+    ('pr_merged_finishes', question(said('Ali', 'Invoice export looks good 👍', 'p3'), tasks=ASKS + [EXPORT], pulls=[EXPORT_PULL]), [want('t13', stage='done')]),
+    ('pr_merged_finishes_fa', question(said('Ali', 'خروجی فاکتور اوکیه 👍', 'p3'), tasks=ASKS + [EXPORT], pulls=[EXPORT_PULL]), [want('t13', stage='done')]),
+    ('pr_picks_the_work', question(said('Devon', 'Fixed the review comments. Mira, can you take another look?', 'p2'), tasks=ASKS + SAVED, pulls=SAVED_PULLS),
+     [want('t42', never={'stage': {'todo', 'done', 'dropped'}}, waits_on=['p1'])]),
+    ('pr_picks_the_work_fa', question(said('Devon', 'کامنت‌های ریویو رو درست کردم. میرا یه نگاه دیگه می‌ندازی؟', 'p2'), tasks=ASKS + SAVED, pulls=SAVED_PULLS),
+     [want('t42', never={'stage': {'todo', 'done', 'dropped'}}, waits_on=['p1'])]),
+    ('pr_unrelated_message', question(said('Ali', 'Lunch at 1?', 'p3'), tasks=ASKS + [EXPORT], pulls=[EXPORT_PULL, BALANCE_PULL]), []),
+    ('pr_unrelated_message_fa', question(said('Ali', 'ناهار ساعت یک؟', 'p3'), tasks=ASKS + [EXPORT], pulls=[EXPORT_PULL, BALANCE_PULL]), []),
+    ('scan_pr_review_turn', scan_question([
+        at('2031-02-09 09:30', 'Devon Park', 'Starting the gift card balance page today.', 'p2'),
+        at('2031-02-11 17:40', 'Devon Park', 'Gift card balance page is done ✅', 'p2'),
+        at('2031-02-11 17:45', 'Mira Chen', 'Nice!', 'p1')], tasks=ASKS,
+        pulls=[pull(212, 'Gift card balance page', DEVON_GH, '2031-02-11 17:30', branch='devon/gift-card-balance', review_from=[ALI_GH])]),
+     [want('new', never={'stage': {'done', 'dropped'}}, waits_on=['p3'])]),
+    ('scan_pr_review_turn_fa', scan_question([
+        at('2031-02-09 09:30', 'Devon Park', 'امروز صفحه موجودی کارت هدیه رو شروع می‌کنم.', 'p2'),
+        at('2031-02-11 17:40', 'Devon Park', 'صفحه موجودی کارت هدیه تموم شد ✅', 'p2'),
+        at('2031-02-11 17:45', 'Mira Chen', 'عالیه!', 'p1')], tasks=ASKS,
+        pulls=[pull(212, 'Gift card balance page', 'devonp', '2031-02-11 17:30', branch='devon/gift-card-balance', review_from=['ali-rahimi'])]),
+     [want('new', never={'stage': {'done', 'dropped'}}, waits_on=['p3'])]),
+    ('scan_pr_merged', scan_question([
+        at('2031-02-09 09:30', 'Devon Park', 'Starting on the refund flow today.', 'p2'),
+        at('2031-02-10 16:00', 'Devon Park', 'Refund flow is up for review. Ali, can you look?', 'p2'),
+        at('2031-02-11 12:30', 'Ali Rahimi', 'Lunch at one?', 'p3')], tasks=ASKS,
+        pulls=[pull(230, 'Refund flow', DEVON_GH, '2031-02-10 15:50', 'merged', 'devon/refund-flow', '2031-02-11 11:05', reviews=[(ALI_GH, 'approved', '2031-02-11 11:00')])]),
+     [want('new', stage='done')]),
+    ('scan_pr_alone_adds_nothing', scan_question([
+        at('2031-02-04 09:00', 'Mira Chen', 'Good morning everyone!', 'p1'),
+        at('2031-02-04 12:30', 'Ali Rahimi', 'Lunch at one?', 'p3'),
+        at('2031-02-04 12:31', 'Devon Park', 'Sure 👍', 'p2')], tasks=ASKS,
+        pulls=[pull(240, 'Dark mode for the dashboard', DEVON_GH, '2031-02-03 10:00', branch='devon/dark-mode', review_from=[MIRA_GH])]),
+     []),
     # A workflow note (ADR-0413) is learned again from the newest messages and the earlier note. What the team was told
     # elsewhere stays while the messages do not say otherwise; what the messages change wins; nothing is made up, and
     # nothing the messages do not show is listed.

@@ -20,6 +20,7 @@ import {withoutFileIds} from './source-retirement.js';
 import {isTaskCommand} from './task-commands.js';
 import type {AutoView,ScanPlan,TaskActor,TaskRepository} from './tasks.js';
 import type {GuardBinding} from './guards.js';
+import type {GithubPullRepository} from './github-pulls.js';
 
 /**
  * Auto update (ADR-0395): while the owner has it on, each message, edit and reaction a served group receives is read
@@ -274,7 +275,9 @@ type Deps={control:pg.Pool;archive:ArchiveRepository;access:SourceAccessReposito
   detect:(text:string,background?:boolean)=>Promise<unknown>;serviceToken:string;
   /** Who wrote a message of a group, as a task turn names them: the owner or an active member, whether or not the member may
    *  talk to Nocheh there (ADR-0403); 403 member_access_changed for anyone else. */
-  sender:(event:string,chat:string)=>Promise<Sender>};
+  sender:(event:string,chat:string)=>Promise<Sender>;
+  /** The pull requests of the repositories linked to a project, as they stood when a message was sent (ADR-0450). */
+  pulls?:Pick<GithubPullRepository,'pullsAt'>};
 
 export class TaskReadRepository {
   constructor(private readonly s:Deps){}
@@ -599,8 +602,10 @@ export class TaskReadRepository {
     const workflow=(await s.control.query(`SELECT note FROM task_workflows WHERE group_id=$1 AND note<>''`,[group])).rows[0]?.note as string|undefined;
     const place=chats.get(group),{aliases}=named(view),day=new Date(last.at).toISOString().slice(0,10);
     if(place?.title)seen.push(place.title);
+    // The pull requests as they stood at the window's last message, timed like its messages (ADR-0450).
+    const pulls=s.pulls?await s.pulls.pullsAt(scan.project_id,last.at,seconds=>new Date(seconds*1000).toISOString().slice(0,16).replace('T',' ')):[];
     const payload={project:scan.project_name??(await s.control.query('SELECT name FROM projects WHERE id=$1',[scan.project_id])).rows[0]?.name,group:place?.title??null,
-      ...listPart(view,group,day,workflow??null),history:{from:messages[0]!.at,to:messages.at(-1)!.at},messages};
+      ...listPart(view,group,day,workflow??null),history:{from:messages[0]!.at,to:messages.at(-1)!.at},...(pulls.length?{pull_requests:pulls}:{}),messages};
     return {rows:rows.length,messages,cursor,question:{payload,aliases,seen},first,last,binding};
   }
 
@@ -801,7 +806,9 @@ export class TaskReadRepository {
       // The chat before the message, to read it by (ADR-0438).
       const chat=await this.chat(id,space,view,binding,trial??{hours:CHAT_HOURS,least:CHAT_LEAST});
       const at=typeof sent==='string'&&/^[0-9]{1,12}$/.test(sent)?Number(sent):null;
-      const built=this.question(source,space,project.name,view,context,found?{version:Number(found.version),items:found.items}:null,workflow??null,suggested,chat,at);
+      // The pull requests of the project's linked repositories, as they stood when the message was sent (ADR-0450).
+      const pulls=s.pulls?await s.pulls.pullsAt(project.id,(at??Math.floor(Date.now()/1000))*1000,seconds=>localMinute(seconds,view.zone)):[];
+      const built=this.question(source,space,project.name,view,context,found?{version:Number(found.version),items:found.items}:null,workflow??null,suggested,chat,at,pulls);
       if('skip' in built)return {state:'skipped',reason:built.skip};
       aliases=built.aliases;list=built.list;
       const started=Date.now(),response=await this.call(id,space,binding,built.payload,built.seen);
@@ -904,7 +911,7 @@ export class TaskReadRepository {
    * name to add its task by, and what the sender just did to it. `state` is what an earlier read kept of the list.
    */
   private question(source:CapturedSource,space:string,project:string,view:AutoView,context:PreparedLearningContext,state:ListState|null,workflow:string|null,
-    suggested:readonly {event:string;index:number;title:string}[],chat:{messages:Record<string,unknown>[];seen:string[]},sent:number|null):
+    suggested:readonly {event:string;index:number;title:string}[],chat:{messages:Record<string,unknown>[];seen:string[]},sent:number|null,pulls:readonly Record<string,unknown>[]=[]):
     {payload:Record<string,unknown>;aliases:Aliases;seen:string[];list:ListKept|null}|{skip:string} {
     const app=isChatApp(source.channel)?source.channel:'telegram',chats=directory();
     const {aliases,taskName,byAccount}=named(view);
@@ -988,7 +995,7 @@ export class TaskReadRepository {
     const payload={
       project,group:group?.title??null,topic:place?.kind==='topic'?place.title??null:null,...listPart(view,space,view.today,workflow),
       ...(suggested.length?{suggested:suggested.map((entry,index)=>({id:'s'+(index+1),title:cut(entry.title,120)}))}:{}),
-      chat:chat.messages,...(answers.length?{replies_to:answers}:{}),...(about.length?{about}:{}),message:{...(sent?{at:localMinute(sent,view.zone)}:{}),...message},
+      ...(pulls.length?{pull_requests:pulls}:{}),chat:chat.messages,...(answers.length?{replies_to:answers}:{}),...(about.length?{about}:{}),message:{...(sent?{at:localMinute(sent,view.zone)}:{}),...message},
     };
     return {payload,aliases,seen,list};
   }

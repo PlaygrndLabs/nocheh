@@ -42,26 +42,29 @@ test('a conversation is read in time order, page by page, only by those who may 
     const page=(principal:Reader,input:Partial<{chat:string;from:string;to:string;after:string;count:number}>)=>
       s.sources.page(principal,{chat:'',from:'',to:'',after:'',count:30,...input});
 
+    // An edited message stands where it was sent, as it is now, and its edit is not shown again (ADR-0451).
     const one=await page(member,{count:2});
-    assert.deepEqual(one.items.map(item=>item.source),[first,second].map(reference=>'nocheh:event:'+reference.id));
-    assert.deepEqual(one.items.map(item=>[item.type,item.text,item.reply_to]),[['message','First plan step',undefined],['message','Second plan step','1']]);
+    assert.deepEqual(one.items.map(item=>item.source),[edit,second].map(reference=>'nocheh:event:'+reference.id));
+    assert.deepEqual(one.items.map(item=>[item.type,item.text,item.reply_to,(item as any).edited]),[['message','First plan step, edited',undefined,true],['message','Second plan step','1',undefined]]);
+    assert.equal(one.items[0]!.at,new Date(1700000000*1000).toISOString());
     assert.deepEqual([one.position,one.complete,one.chat],[{through:2,total:5},false,group]);
     const two=await page(member,{after:one.next!});
-    assert.deepEqual(two.items.map(item=>item.type),['edit','reaction','assistant']);
-    assert.deepEqual((two.items[1] as any).reaction,{change:'Added ✅',by:'Ana',message_id:'1'});
-    assert.deepEqual(two.items[2],{source:'nocheh:event:'+reply.id,at:(two.items[2] as any).at,type:'assistant',checking:true},'a reply not yet checked for secrets shows no text');
+    assert.deepEqual(two.items.map(item=>item.type),['reaction','assistant']);
+    assert.deepEqual((two.items[0] as any).reaction,{change:'Added ✅',by:'Ana',message_id:'1'});
+    assert.deepEqual(two.items[1],{source:'nocheh:event:'+reply.id,at:(two.items[1] as any).at,type:'assistant',checking:true},'a reply not yet checked for secrets shows no text');
     assert.deepEqual([two.next,two.complete,two.position],[null,true,{through:5,total:5}]);
     assert.ok(!JSON.stringify([one,two]).includes('Other group'),'another group stays out');
 
     const ranged=await page(member,{from:'2023-11-14T22:14:00Z',to:'2023-11-14T22:17:00Z'});
-    assert.deepEqual(ranged.items.map(item=>item.type),['message','edit'],'from and to bound the times read');
+    assert.deepEqual(ranged.items.map(item=>item.source),['nocheh:event:'+second.id],'from and to bound the times read; an edit stands where its message was sent');
     await assert.rejects(page(member,{chat:other}),{code:'conversation_not_permitted'});
     await assert.rejects(page(member,{after:'not-a-cursor'}),{code:'invalid_cursor'});
     assert.deepEqual((await page(owner,{chat:other})).items.map(item=>item.text),['Other group plan'],'the owner may read any chat');
     assert.deepEqual((await page(owner,{})).items,[],'without a chat the owner reads their private chat');
 
-    const found=await s.sources.found(member,[foreign.id,second.id,digest('missing'),first.id],5);
-    assert.deepEqual(found.map(hit=>[hit.source,hit.text]),[['nocheh:event:'+second.id,'Second plan step'],['nocheh:event:'+first.id,'First plan step']]);
+    const found=await s.sources.found(member,[foreign.id,second.id,digest('missing'),first.id,edit.id],5);
+    assert.deepEqual(found.map(hit=>[hit.source,hit.text]),[['nocheh:event:'+second.id,'Second plan step'],['nocheh:event:'+edit.id,'First plan step, edited']],
+      'an edited message is found as it is now');
   }finally{await s.guards.setMode('on');await stores.close();}
 });
 

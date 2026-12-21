@@ -78,6 +78,16 @@ CREATE TABLE IF NOT EXISTS off_record_purged_events (
 );
 `;
 
+/** An event `e` that observed an incoming Telegram message (`s`), live or exported. */
+const INCOMING_MESSAGE=`e.channel='telegram' AND (e.kind='telegram_update' OR e.kind LIKE 'telegram\\_desktop\\_%') AND s.platform='telegram' AND s.kind='message'`;
+/** Every captured revision of a message's revision rows `r`: its events `e`, and when an exported copy says it was edited. */
+const REVISION_EVENTS=`JOIN source_observations o ON o.revision_id=r.id
+        JOIN events e ON e.id=o.event_id,LATERAL (SELECT CASE WHEN e.kind='telegram_update' THEN NULL
+          ELSE convert_from(e.payload,'UTF8')::jsonb->'message'->>'edited_unixtime' END AS edited) desktop
+        WHERE e.channel='telegram' AND (e.kind IN ('telegram_update','telegram_delivered_message') OR e.kind LIKE 'telegram\\_desktop\\_%')`;
+/** Those revisions oldest first: exported copies first, newest edit last, then live updates in Telegram's order. */
+const REVISION_ORDER=`e.kind IN ('telegram_update','telegram_delivered_message'),CASE WHEN e.kind='telegram_update' AND e.revision ~ '^[0-9]{1,18}$' THEN e.revision::numeric END NULLS LAST,
+        CASE WHEN desktop.edited ~ '^[0-9]{1,18}$' THEN desktop.edited::numeric END NULLS FIRST,e.received_at,e.id`;
 /** A live Telegram message as memory reads it: its message, edited or not, without the edit time or file ids. */
 function liveMessage(payload:string|null):string|null {
   if(!payload)return null;
@@ -119,15 +129,11 @@ export class SourceRetirementRepository {
   async revisions(eventId:string):Promise<string[]> {
     const rows=(await this.archive.pool.query(`WITH target AS (SELECT r.object_id FROM events e
         JOIN source_observations o ON o.event_id=e.id JOIN source_revisions r ON r.id=o.revision_id JOIN source_objects s ON s.id=r.object_id
-        WHERE e.id=$1 AND e.channel='telegram' AND (e.kind='telegram_update' OR e.kind LIKE 'telegram\\_desktop\\_%') AND s.platform='telegram' AND s.kind='message')
+        WHERE e.id=$1 AND ${INCOMING_MESSAGE})
       SELECT o.event_id,e.kind,CASE WHEN e.kind='telegram_update' THEN convert_from(e.payload,'UTF8') END AS payload,
         e.kind='telegram_update' AND convert_from(e.payload,'UTF8')::jsonb ? 'edited_message' AS is_edit
-        FROM target JOIN source_revisions r ON r.object_id=target.object_id JOIN source_observations o ON o.revision_id=r.id
-        JOIN events e ON e.id=o.event_id,LATERAL (SELECT CASE WHEN e.kind='telegram_update' THEN NULL
-          ELSE convert_from(e.payload,'UTF8')::jsonb->'message'->>'edited_unixtime' END AS edited) desktop
-        WHERE e.channel='telegram' AND (e.kind IN ('telegram_update','telegram_delivered_message') OR e.kind LIKE 'telegram\\_desktop\\_%')
-      ORDER BY e.kind IN ('telegram_update','telegram_delivered_message'),CASE WHEN e.kind='telegram_update' AND e.revision ~ '^[0-9]{1,18}$' THEN e.revision::numeric END NULLS LAST,
-        CASE WHEN desktop.edited ~ '^[0-9]{1,18}$' THEN desktop.edited::numeric END NULLS FIRST,e.received_at,e.id`,[eventId])).rows;
+        FROM target JOIN source_revisions r ON r.object_id=target.object_id ${REVISION_EVENTS}
+      ORDER BY ${REVISION_ORDER}`,[eventId])).rows;
     const kept:string[]=[];let previous:string|null=null;
     for(const row of rows) {
       const message=row.kind==='telegram_update'?liveMessage(row.payload):null;
@@ -135,6 +141,25 @@ export class SourceRetirementRepository {
       kept.push(row.event_id as string);previous=message;
     }
     return kept;
+  }
+  /**
+   * How the agent reads a message captured more than once (ADR-0451): for each of these events that observed one, `now`
+   * is the message's last revision, in the order revisions() reads them, and `at` the revision that stands where the
+   * message was sent: its first live one, else its first exported one, as liveCopies() leaves an exported copy out once
+   * the message was captured live. A message captured once is not in the map. The owner keeps every revision.
+   */
+  async versions(eventIds:readonly string[]):Promise<Map<string,{at:string;now:string}>> {
+    const wanted=[...new Set(eventIds)];
+    if(!wanted.length)return new Map();
+    const rows=(await this.archive.pool.query(`WITH asked AS (SELECT DISTINCT r.object_id FROM events e
+        JOIN source_observations o ON o.event_id=e.id JOIN source_revisions r ON r.id=o.revision_id JOIN source_objects s ON s.id=r.object_id
+        WHERE e.id=ANY($1::text[]) AND ${INCOMING_MESSAGE}),
+      revisions AS (SELECT o.event_id,count(*) OVER whole AS total,last_value(o.event_id) OVER whole AS now,
+        first_value(o.event_id) OVER (PARTITION BY r.object_id ORDER BY e.kind IN ('telegram_update','telegram_delivered_message') DESC,${REVISION_ORDER}) AS at
+        FROM asked JOIN source_revisions r ON r.object_id=asked.object_id ${REVISION_EVENTS}
+        WINDOW whole AS (PARTITION BY r.object_id ORDER BY ${REVISION_ORDER} ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING))
+      SELECT event_id,at,now FROM revisions WHERE total>1 AND event_id=ANY($1::text[])`,[wanted])).rows;
+    return new Map(rows.map(row=>[row.event_id as string,{at:row.at as string,now:row.now as string}]));
   }
   /** Imported copies of messages the bot also captured live or sent itself; the live copy stands for them. */
   async liveCopies(eventIds:string[]):Promise<Set<string>> {

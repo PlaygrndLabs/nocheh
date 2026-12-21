@@ -42,6 +42,7 @@ import {taskSchema} from './tasks.js';
 import {taskReadSchema} from './task-reads.js';
 import {taskUpdateCardSchema} from './task-update-cards.js';
 import {taskStatusSchema} from './task-status.js';
+import {githubPullSchema} from './github-pulls.js';
 import {notionSchema} from './notion.js';
 import {sheetsSchema} from './sheets.js';
 import {chatToolSchema} from './chat-tools.js';
@@ -187,6 +188,7 @@ ${taskSchema}
 ${taskReadSchema}
 ${taskUpdateCardSchema}
 ${taskStatusSchema}
+${githubPullSchema}
 ${notionSchema}
 ${sheetsSchema}
 ${chatToolSchema}

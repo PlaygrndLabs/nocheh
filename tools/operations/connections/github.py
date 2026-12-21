@@ -31,7 +31,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -312,11 +312,12 @@ def redirect(address):
 
 
 def manifest(address):
-    """The app GitHub creates: private, reading code and nothing else, with no webhook."""
+    """The app GitHub creates: private, reading code and pull requests and nothing else, with no webhook."""
     origin=address[:-len(RETURN_PATH)]
-    return {'name':'Nocheh-'+secrets.token_hex(3),'url':origin,'description':'Reads the repositories you choose, so your Nocheh can copy them for background jobs you approve.',
+    return {'name':'Nocheh-'+secrets.token_hex(3),'url':origin,
+            'description':'Reads the repositories you choose, so your Nocheh can copy them for background jobs you approve and follow their pull requests for your task lists.',
             'redirect_url':address,'setup_url':address,'setup_on_update':True,'public':False,
-            'default_permissions':{'contents':'read','metadata':'read'},'default_events':[]}
+            'default_permissions':{'contents':'read','metadata':'read','pull_requests':'read'},'default_events':[]}
 
 
 def install_url(app):return web_base()+'/apps/'+app['slug']+'/installations/new'
@@ -727,6 +728,9 @@ def disconnect(state,**hooks):
     for name,_ in fetchers(t,owner) if owner else []:docker(t,'rm','-f',name)
     _,code=change(t,{'clear':True})
     if code:raise ValueError('github_unavailable')
+    # The pull requests read for the task lists go too (ADR-0450).
+    try:t.api(PULLS,{'clear':True})
+    except Exception:raise ValueError('github_unavailable') from None
     # After the app left the file, no copy can save what it is receiving.
     cleanup(state,every=True,**hooks)
     return status(state,**hooks)
@@ -848,3 +852,204 @@ def commit_row(row):
     author=commit.get('author') if isinstance(commit.get('author'),dict) else {}
     message=commit.get('message') if isinstance(commit.get('message'),str) else ''
     return {'sha':row.get('sha'),'date':author.get('date'),'author':author.get('name'),'message':message[:2000]}
+
+
+# Pull requests (ADR-0450): the task reader reads a project's messages beside the pull requests of the repositories
+# linked to it. Every few minutes management reads what changed, with a key GitHub makes for one repository that reads
+# only its pull requests, and hands the store a few fixed fields of each and the events of its review and merge. Code,
+# descriptions and comments are never read, and nothing is written to GitHub.
+
+PULLS='/v1/github/pulls'
+# A page of pull requests: GitHub sends each with its description, so a page stays well under the 2 MB answer limit.
+PULL_PAGE=50
+TIMELINE_PAGE=100
+TIMELINE_PAGES=5
+PULL_EVENTS=300
+# A read starts no new page after this, so it ends well before the next one is due.
+PULLS_SECONDS=200
+# What changed since the last read is looked for on at most this many pages, and at most this many names per read.
+NEW_PAGES=10
+NAMES=20
+# Events saved in one call.
+EVENT_BATCH=20
+# A pull request updated within this long before the last read is read again: GitHub's own times are by the second.
+OVERLAP_SECONDS=60
+# A person's public profile on GitHub, by login, which holds the name GitHub shows for them.
+PERSON_PATH='/'.join(('','users',''))
+TIME=re.compile(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z')
+BOT_LOGIN=re.compile(r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\[bot\])?')
+TEAM=re.compile(r'[a-z0-9][a-z0-9_.-]{0,99}')
+
+
+def when(value):
+    """A GitHub or store time, as an aware datetime."""
+    return datetime.fromisoformat(value.replace('Z','+00:00'))
+
+
+def login_of(user):
+    login=user.get('login') if isinstance(user,dict) else None
+    return login if isinstance(login,str) and BOT_LOGIN.fullmatch(login) else None
+
+
+def pull_row(row):
+    """A pull request as the store keeps it, or None for a bot's or a malformed one."""
+    if not isinstance(row,dict):return None
+    user=row.get('user') if isinstance(row.get('user'),dict) else {}
+    author,number,title=login_of(user),row.get('number'),row.get('title')
+    head,base=row.get('head') if isinstance(row.get('head'),dict) else {},row.get('base') if isinstance(row.get('base'),dict) else {}
+    times=[row.get(key) for key in ('created_at','updated_at')]
+    if user.get('type')=='Bot' or not author or author.endswith('[bot]') or type(number) is not int or number<1 or not isinstance(title,str) \
+            or not all(isinstance(value,str) and TIME.fullmatch(value) for value in times) or row.get('state') not in ('open','closed'):
+        return None
+    ends=[row.get(key) for key in ('closed_at','merged_at')]
+    if not all(value is None or isinstance(value,str) and TIME.fullmatch(value) for value in ends):return None
+    closed,merged=ends
+    title=' '.join(title.split())[:300] or '#'+str(number)
+    state='merged' if merged else row['state']
+    return {'number':number,'title':title,'author':author,'branch':' '.join(str(head.get('ref') or '').split())[:255],'base':' '.join(str(base.get('ref') or '').split())[:255],
+            'draft':row.get('draft') is True,'state':state,'opened_at':row['created_at'],'closed_at':None if state=='open' else closed,
+            'merged_at':merged,'updated_at':row['updated_at']}
+
+
+def timeline_events(rows):
+    """The events of a pull request's timeline the reader needs: review asks, reviews, merge, close, reopen and draft."""
+    kept=[]
+    for row in rows:
+        if not isinstance(row,dict):continue
+        kind=row.get('event')
+        if kind=='reviewed':
+            said,by,at=str(row.get('state') or '').lower(),login_of(row.get('user')),row.get('submitted_at')
+            # A dismissed review is left out: its first state is gone from the timeline.
+            if said in ('approved','changes_requested','commented') and by and isinstance(at,str) and TIME.fullmatch(at):
+                kept.append({'k':'review','at':at,'by':by,'said':said})
+            continue
+        at=row.get('created_at')
+        if not (isinstance(at,str) and TIME.fullmatch(at)):continue
+        by=login_of(row.get('review_requester')) or login_of(row.get('actor'))
+        if kind in ('review_requested','review_request_removed'):
+            team=row.get('requested_team') if isinstance(row.get('requested_team'),dict) else {}
+            who=login_of(row.get('requested_reviewer')) or ('team:'+team['slug'] if isinstance(team.get('slug'),str) and TEAM.fullmatch(team['slug']) else None)
+            if who:kept.append({'k':'requested' if kind=='review_requested' else 'unrequested','at':at,'who':who,**({'by':by} if by else {})})
+        elif kind in ('merged','closed','reopened','ready_for_review','convert_to_draft'):
+            name={'ready_for_review':'ready','convert_to_draft':'draft'}.get(kind,kind)
+            kept.append({'k':name,'at':at,**({'by':by} if by else {})})
+    kept.sort(key=lambda event:event['at'])
+    return kept[-PULL_EVENTS:]
+
+
+def pull_key(state,t,expected,name):
+    """A key GitHub makes for one repository, expiring within an hour, that reads only its pull requests."""
+    found=decoded(as_app(state,t,expected,'/repos/'+name+'/installation','github_repo_not_readable')[0])
+    installation=found.get('id')
+    if not (type(installation) is int and installation>0):raise ValueError('github_repo_not_readable')
+    body={'repositories':[name.split('/')[1]],'permissions':{'pull_requests':'read','metadata':'read'}}
+    # An app made before it asked for pull requests is refused here until the owner allows them on GitHub.
+    answer=decoded(as_app(state,t,expected,'/app/installations/%d/access_tokens'%installation,'github_pulls_not_allowed',body)[0])
+    token=answer.get('token')
+    if not (isinstance(token,str) and INSTALLATION_TOKEN.fullmatch(token)):raise ValueError('github_unavailable')
+    return token
+
+
+def read_pulls(state,t,expected,entry,started):
+    """One repository's read: events left unread by an earlier read first, then the first read a page at a time from
+    where it got, or what changed since the last read."""
+    name=entry['repo']
+    token=pull_key(state,t,expected,name)
+    def get(path):return decoded(as_installation(t,token,path,'github_pulls_unavailable')[0],list)
+    def late():return time.monotonic()-started>PULLS_SECONDS
+    def read_events(changed):
+        """The timeline of each pull request in `changed` ({number, updated_at}), saved in batches. One left unread
+        stays stale in the store, and the next read takes it first."""
+        batch=[]
+        for pull in changed:
+            if late():break
+            events=[]
+            for page in range(1,TIMELINE_PAGES+1):
+                rows=get('/repos/%s/issues/%d/timeline?per_page=%d&page=%d'%(name,pull['number'],TIMELINE_PAGE,page))
+                events.extend(timeline_events(rows))
+                if len(rows)<TIMELINE_PAGE:break
+            events.sort(key=lambda event:event['at'])
+            batch.append({'number':pull['number'],'updated_at':pull['updated_at'],'events':events[-PULL_EVENTS:]})
+            if len(batch)>=EVENT_BATCH:t.api(PULLS,{'repo':name,'events':batch});batch=[]
+        if batch:t.api(PULLS,{'repo':name,'events':batch})
+    named=set()
+    def read_names(logins):
+        people=[]
+        for login in [value for value in logins or [] if isinstance(value,str) and BOT_LOGIN.fullmatch(value)]:
+            if len(named)>=NAMES or late():break
+            named.add(login)
+            try:user=decoded(as_installation(t,token,PERSON_PATH+login,'github_person_unknown')[0])
+            except ValueError as error:
+                if str(error)!='github_person_unknown':raise
+                user={}
+            shown=user.get('name') if isinstance(user.get('name'),str) else ''
+            people.append({'login':login,'name':' '.join(shown.split())[:100] or None})
+        if people:t.api(PULLS,{'repo':name,'people':people})
+    def keep(rows):
+        """Saves a page of pull requests, then the events of those that changed, then names GitHub shows."""
+        found=[row for row in map(pull_row,rows) if row]
+        if not found:return
+        answer=t.api(PULLS,{'repo':name,'pulls':found})
+        stale=set(answer.get('stale') or [])
+        read_events([pull for pull in found if pull['number'] in stale])
+        read_names(answer.get('unnamed'))
+    read_events([pull for pull in entry.get('stale') or [] if isinstance(pull,dict) and type(pull.get('number')) is int and isinstance(pull.get('updated_at'),str)])
+    since,cursor=when(entry['since']),entry.get('cursor')
+    if not entry.get('filled'):
+        phase,page=entry.get('phase') or 'all',entry.get('page') or 1
+        while not late():
+            rows=get('/repos/%s/pulls?state=%s&sort=updated&direction=desc&per_page=%d&page=%d'%(name,phase,PULL_PAGE,page))
+            moved={}
+            # What changed while the first read runs is read after it, from the newest change it saw first.
+            if phase=='all' and page==1 and cursor is None and rows and isinstance(rows[0],dict) and isinstance(rows[0].get('updated_at'),str):
+                cursor=rows[0]['updated_at'];moved['cursor']=cursor
+            kept=[row for row in rows if phase=='open' or isinstance(row,dict) and isinstance(row.get('updated_at'),str)
+                  and TIME.fullmatch(row['updated_at']) and when(row['updated_at'])>=since]
+            keep(kept)
+            if phase=='all' and (len(rows)<PULL_PAGE or len(kept)<len(rows)):phase,page='open',1
+            elif phase=='open' and len(rows)<PULL_PAGE:
+                t.api(PULLS,{'repo':name,'state':{**moved,'phase':None,'page':None,'filled':True,'problem':None}})
+                return
+            else:page+=1
+            t.api(PULLS,{'repo':name,'state':{**moved,'phase':phase,'page':page,'problem':None}})
+        return
+    limit=when(cursor)-timedelta(seconds=OVERLAP_SECONDS) if cursor else since
+    newest=None
+    for page in range(1,NEW_PAGES+1):
+        if late():break
+        rows=get('/repos/%s/pulls?state=all&sort=updated&direction=desc&per_page=%d&page=%d'%(name,PULL_PAGE,page))
+        fresh=[row for row in rows if isinstance(row,dict) and isinstance(row.get('updated_at'),str) and TIME.fullmatch(row['updated_at']) and when(row['updated_at'])>=limit]
+        if page==1 and fresh:newest=fresh[0]['updated_at']
+        keep(fresh)
+        if len(fresh)<len(rows) or len(rows)<PULL_PAGE:break
+    t.api(PULLS,{'repo':name,'state':{**({'cursor':newest} if newest else {}),'problem':None}})
+
+
+def pulls(state,**hooks):
+    """Reads what changed in the pull requests of the repositories linked to an active project, the one read least
+    lately first, for at most PULLS_SECONDS. Why a repository could not be read is kept with it for the dashboard."""
+    t=tools(**hooks);started=time.monotonic()
+    saved=read(state)
+    if not connected(saved.get('app')) or saved.get('reconnect'):return {'state':'not_connected'}
+    expected=current(state)
+    plan=t.api(PULLS)
+    read_now=[]
+    for entry in plan.get('repos') or []:
+        if time.monotonic()-started>PULLS_SECONDS:break
+        if not (isinstance(entry,dict) and repo_name(entry.get('repo')) and isinstance(entry.get('since'),str)):continue
+        try:read_pulls(state,t,expected,entry,started);read_now.append(entry['repo'])
+        except urllib.error.HTTPError:
+            # The store refused, such as a repository unlinked meanwhile: the next plan leaves it out.
+            continue
+        except ValueError as error:
+            code=str(error) if re.fullmatch(r'[a-z][a-z0-9_]{0,59}',str(error)) else 'github_unavailable'
+            try:t.api(PULLS,{'repo':entry['repo'],'state':{'problem':code}})
+            except Exception:pass
+            # The app itself refused, or is gone: no other repository can be read either.
+            if code in ('github_app_refused','github_not_connected','github_rebuild_needed'):break
+    return {'state':'done','read':read_now}
+
+
+def clear_pulls(**hooks):
+    """Disconnect forgets every pull request read."""
+    tools(**hooks).api(PULLS,{'clear':True})

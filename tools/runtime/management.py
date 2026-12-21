@@ -243,6 +243,7 @@ def dispatch(body):
         if operation == 'github.list': return github.list_repos(state)
         if operation == 'github.disconnect': return github.disconnect(state)
         if operation == 'github.refresh': return github.refresh(state)
+        if operation == 'github.pulls': return github.pulls(state)
         if operation == 'github.cleanup': return github.cleanup(state)
     if operation == 'telegram.directory':
         from tools.operations.archive.telegram_directory import directory

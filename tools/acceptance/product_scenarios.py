@@ -3776,12 +3776,12 @@ class ProductScenarios(Scenarios):
                 raise AssertionError('dashboard_http_'+str(answer['status'])+':'+path+':'+json.dumps(answer['body'])[:300])
             return answer['body']
         try:
-            # 2. Connect GitHub: GitHub makes the app from Nocheh's manifest, which reads code and nothing else, and hands
-            # its key over once. The owner installs it on the repositories it may read, and the list shows them.
+            # 2. Connect GitHub: GitHub makes the app from Nocheh's manifest, which reads code and pull requests and nothing
+            # else, and hands its key over once. The owner installs it on the repositories it may read, and the list shows them.
             started = call('/connections/github/start', {'redirect': dashboard.origin+'/connect/github'})
             manifest = json.loads(started['manifest'])
-            self.gate('app_reads_code_only', started['action'].startswith(self.GITHUB+'/web/settings/apps/new?state=')
-                      and manifest['default_permissions'] == {'contents': 'read', 'metadata': 'read'} and manifest['default_events'] == []
+            self.gate('app_reads_code_and_pull_requests_only', started['action'].startswith(self.GITHUB+'/web/settings/apps/new?state=')
+                      and manifest['default_permissions'] == {'contents': 'read', 'metadata': 'read', 'pull_requests': 'read'} and manifest['default_events'] == []
                       and manifest['public'] is False and manifest['redirect_url'] == manifest['setup_url'] == dashboard.origin+'/connect/github',
                       action=started['action'], manifest=manifest)
             created = self.f.http(started['action'][len(self.GITHUB_HOST):], {'manifest': started['manifest']})

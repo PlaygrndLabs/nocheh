@@ -48,6 +48,15 @@ const pageRecords=`FROM (SELECT id,kind,at,(extract(epoch FROM at)*1000000)::big
   WHERE scope=ANY($1::text[]) AND origin<>'generated' AND kind NOT IN ('telegram_wire','import_manifest')) a) e
   WHERE ($2::timestamptz IS NULL OR e.at>=$2) AND ($3::timestamptz IS NULL OR e.at<$3)`;
 
+/** Whether a captured message is an edit: a live edit, or an exported message Telegram says was edited. */
+function editedObservation(payload:unknown):boolean {
+  const body=payload&&typeof payload==='object'?payload as Record<string,any>:{};
+  return body.edited_message!==undefined||body.edited_channel_post!==undefined||body.message?.edited_unixtime!==undefined;
+}
+/** How the agent reads a message captured more than once (SourceRetirementRepository.versions, ADR-0451). */
+type Versions=Map<string,{at:string;now:string}>;
+/** Whether a later revision of its message replaced this record. */
+const replaced=(versions:Versions,id:string):boolean=>{const version=versions.get(id);return !!version&&version.now!==id;};
 /** Embedded reply snapshots never substitute for an independently authorized target. `hideQuote` also drops the quote
  *  of the message replied to: a reply to Nocheh's answer to the owner's ask about a member never shows that answer's
  *  words again (D13, SourceAccessRepository.repliesToMemberRead). */
@@ -158,6 +167,29 @@ export class SourceRepository {
     // Captured updates are bounded evidence, never a complete platform inventory.
     return {sources,complete:false as const};
   }
+  /** For anyone but the owner's dashboard, how each of these messages reads now (ADR-0451); the owner reads every revision. */
+  private async versions(principal:Reader,ids:readonly string[]):Promise<Versions> {
+    return principal.admin?new Map():await this.access.retirements?.versions(ids)??new Map();
+  }
+  /** The record the agent opens for this one: its message's last revision (ADR-0451). */
+  async now(principal:Reader,id:string):Promise<string>{return (await this.versions(principal,[id])).get(id)?.now??id;}
+  /** Each list holds copies of one message, as a relation finds them; the agent reads a message a later revision replaced
+   *  as that revision alone (ADR-0451). */
+  private async asNow(principal:Reader,lists:readonly (readonly SourceReference[])[]):Promise<SourceReference[][]> {
+    const versions=await this.versions(principal,lists.flat().map(item=>item.id));
+    if(!versions.size)return lists.map(list=>[...list]);
+    const captured=await this.access.archive.capturedMany([...versions.values()].map(version=>version.now));
+    return lists.map(list=>{
+      const now=list.map(item=>versions.get(item.id)?.now).find(id=>id!==undefined);
+      const reference=now===undefined?undefined:list.find(item=>item.id===now)??captured.get(now)?.reference;
+      return reference?[reference]:[...list];
+    });
+  }
+  /** What each of these messages replies to (RelationshipRepository.replyTargets), each target as the agent reads it now. */
+  private async replyTargets(principal:Reader,ids:readonly string[],audience:RelationshipAudience):Promise<Map<string,SourceReference[]>> {
+    const found=[...await this.access.relationships.replyTargets(ids,audience)],now=await this.asNow(principal,found.map(([,list])=>list));
+    return new Map(found.map(([id],index)=>[id,now[index]!]));
+  }
   /** Discover observed current reactions without guessing the target's words or ID. */
   async currentReactions(principal:Reader,count=5){return afterEpoch(jobRun(principal),()=>this.currentReactionsOnce(principal,count));}
   private async currentReactionsOnce(principal:Reader,count:number) {
@@ -172,7 +204,9 @@ export class SourceRepository {
       if(binding&&!await this.access.canRead(principal,reference,binding))continue;
       const context=await this.access.relationships.context(reference,binding?this.relationAudience(principal):{kind:'owner'},20);
       const targets:SourceReference[]=[];
-      for(const relation of context.targets)if(relation.kind==='reaction_to')for(const target of relation.references) {
+      // A reacted-to message edited since reads as it is now (ADR-0451).
+      const reacted=await this.asNow(principal,context.targets.filter(relation=>relation.kind==='reaction_to').map(relation=>relation.references));
+      for(const target of reacted.flat()) {
         if(binding&&!await this.access.canRead(principal,target,binding))continue;
         targets.push(target);
       }
@@ -270,7 +304,9 @@ export class SourceRepository {
    */
   async opened(principal:Reader,id:string,options:{replies:number;chain:number}){return afterEpoch(jobRun(principal),()=>this.openedOnce(principal,id,options));}
   private async openedOnce(principal:Reader,id:string,options:{replies:number;chain:number}) {
-    const found=await this.readOnce(principal,id);
+    const read=await this.readOnce(principal,id);
+    // The agent is told when a message was edited (ADR-0451); the server opens it as it is now.
+    const found=!principal.admin&&editedObservation(read.event.payload)?{...read,edited:true as const}:read;
     if(principal.admin||!principal.turnEvent||!this.tags)return found;
     const binding=await this.audience.assert(principal);
     // A thread that cannot be worked out never fails the read: the message opens as before, with its source "not
@@ -312,7 +348,7 @@ export class SourceRepository {
     const hops:SourceReference[]=[];let current=reference.id,withheld=SourceRepository.elsewhere(self);
     for(let step=0;step<=options.chain&&!withheld;step++) {
       // A topic's message carries its topic's opening as a reply; another target is one it replies to in another chat.
-      const all=(await this.access.relationships.replyTargets([current],audience)).get(current)??[];
+      const all=(await this.replyTargets(principal,[current],audience)).get(current)??[];
       const openings=await this.topicOpenings(all.map(target=>target.id)),targets=all.filter(target=>!openings.has(target.id));
       if(!targets.length)break;
       const open=await readable(targets),target=targets.find(item=>open.get(item.id)===true);
@@ -328,7 +364,10 @@ export class SourceRepository {
     let replying:SourceReference[]=[],complete=true;
     if(!opening) {
       const object=(await this.access.relationships.describeMany([reference.id])).get(reference.id)?.object_id;
-      const found=object?await this.access.relationships.replies(object,audience,100):{replies:[],more:false};
+      const listed=object?await this.access.relationships.replies(object,audience,100):{replies:[],more:false};
+      // A reply edited since reads as it is now (ADR-0451).
+      const now=await this.asNow(principal,listed.replies.map(reply=>reply.references));
+      const found={...listed,replies:listed.replies.map((reply,index)=>({...reply,references:now[index]!}))};
       const candidates=found.replies.flatMap(reply=>reply.references),open=await readable(candidates),rows=await this.originals(candidates.map(item=>item.id));
       replying=found.replies.map(reply=>reply.references.find(item=>open.get(item.id)===true&&!SourceRepository.elsewhere(rows.get(item.id))))
         .filter((item):item is SourceReference=>!!item&&item.id!==reference.id);
@@ -496,11 +535,13 @@ export class SourceRepository {
     const reviews=principal.admin?await actionReviews(this.stores.control,rows.rows.map(row=>row.id),'separated'):new Map();
     // An exported copy of a message the bot also captured live is the same message; the owner sees it marked, the agent once.
     const liveCopies=await this.access.retirements?.liveCopies(rows.rows.map(row=>row.id))??new Set<string>();
+    // An edited message is found only as it is now, by its last revision's words; the owner finds every revision (ADR-0451).
+    const versions=await this.versions(principal,rows.rows.map(row=>row.id));
     const hits:any[]=[],references:SourceReference[]=[],shown=new Map<string,unknown>();
     // A turn's own message is never evidence for its answer, so a search never spends a hit on it.
     const asking=(principal.purpose??'assistant')==='assistant'?principal.turnEvent:undefined;
     for(const candidate of rows.rows) {
-      if(!principal.admin&&liveCopies.has(candidate.id)||candidate.id===asking)continue;
+      if(!principal.admin&&(liveCopies.has(candidate.id)||replaced(versions,candidate.id))||candidate.id===asking)continue;
       const captured=await this.access.archive.captured(candidate.id),reference=captured.reference;
       if(binding&&!await this.access.canRead(principal,reference,binding))continue;
       const original=(await this.stores.archive.query('SELECT scope,source_id,revision,kind,origin,occurred_at,original_text,payload FROM events WHERE id=$1',[reference.id])).rows[0];
@@ -574,11 +615,13 @@ export class SourceRepository {
   private async foundOnce(principal:Reader,ids:string[],count:number,tagged:ReadonlySet<string>) {
     const binding=principal.admin?null:await this.audience.assert(principal);
     const liveCopies=await this.access.retirements?.liveCopies(ids)??new Set<string>();
+    // Memory may still hold an edited message's earlier text until it learns the edit; the agent reads none of it (ADR-0451).
+    const versions=await this.versions(principal,ids);
     const hits:({source:string;scope:string;chat_id:string|null;kind:string;occurred_at:string|null;text:string;truncated?:true}&Partial<Tagged>)[]=[];
     const references:SourceReference[]=[],shown=new Map<string,unknown>();
     for(const id of ids) {
       if(hits.length===count)break;
-      if(!principal.admin&&liveCopies.has(id))continue;
+      if(!principal.admin&&(liveCopies.has(id)||replaced(versions,id)))continue;
       const captured=await this.access.archive.captured(id).catch(()=>null);
       if(!captured||binding&&!await this.access.canRead(principal,captured.reference,binding))continue;
       const original=(await this.stores.archive.query('SELECT occurred_at,original_text FROM events WHERE id=$1',[id])).rows[0];
@@ -671,26 +714,32 @@ export class SourceRepository {
     const rows=(await this.stores.archive.query(`SELECT id,kind,at,micros ${records} AND ($4::bigint IS NULL OR (e.micros,e.id)>($4::bigint,$5))
       ORDER BY e.micros,e.id LIMIT 201`,[scopes,from,to,after?.micros??null,after?.id??''])).rows;
     const liveCopies=principal.admin?new Set<string>():await this.access.retirements?.liveCopies(rows.map(row=>row.id))??new Set<string>();
+    const versions=await this.versions(principal,rows.map(row=>row.id));
     const items:Record<string,unknown>[]=[],shown:string[]=[];let last:{micros:string;id:string}|null=null,size=0,full=false,checking=0;
     for(const row of rows.slice(0,200)) {
       if(items.length===input.count||size>=budget){full=true;break;}
       const previous=last;last=row;
       if(liveCopies.has(row.id))continue;
-      const captured=await this.access.archive.captured(row.id);
+      // For the agent an edited message stands once, where it was sent, as it is now: its last revision's copy, marked
+      // edited; its other revisions are not shown again (ADR-0451).
+      const version=versions.get(row.id);
+      if(version&&version.at!==row.id)continue;
+      const id=version?.now??row.id,captured=await this.access.archive.captured(id);
       if(binding&&!await this.access.canRead(principal,captured.reference,binding))continue;
-      const original=(await this.stores.archive.query('SELECT original_text,payload FROM events WHERE id=$1',[row.id])).rows[0];
+      const original=(await this.stores.archive.query('SELECT original_text,payload FROM events WHERE id=$1',[id])).rows[0];
       let value:any={text:original.original_text?.toString()??'',payload:JSON.parse(original.payload.toString())};
-      const type=pageEntry(row.kind,value.payload);
-      if(!type||whole&&type==='reaction')continue;
-      shown.push(row.id);
+      const found=pageEntry(captured.kind,value.payload);
+      if(!found||whole&&found==='reaction')continue;
+      const edited=!principal.admin&&(found==='edit'||id!==row.id),type=edited?'message':found,marked=edited?{type,edited:true}:{};
+      shown.push(id);
       if(binding?.mode==='on') {
-        const guarded=await this.access.guards.read('events:'+row.id,binding).catch(error=>{if(pending(error))return null;throw error;});
-        if(!guarded){if(whole)checking++;else items.push({source:'nocheh:event:'+row.id,at:row.at.toISOString(),type,checking:true});continue;}
+        const guarded=await this.access.guards.read('events:'+id,binding).catch(error=>{if(pending(error))return null;throw error;});
+        if(!guarded){if(whole)checking++;else items.push({source:'nocheh:event:'+id,at:row.at.toISOString(),type,...marked,checking:true});continue;}
         value=guarded.value;
       }
-      const files=captured.artifact_ids.length?await this.derivedTexts(row.id,binding).catch(error=>{if(pending(error))return null;throw error;}):[];
+      const files=captured.artifact_ids.length?await this.derivedTexts(id,binding).catch(error=>{if(pending(error))return null;throw error;}):[];
       if(whole&&files===null){checking++;continue;}
-      const item=pageItem({id:row.id,kind:row.kind,at:row.at,payload:value.payload,text:String(value.text??''),files:files??[]},whole,ownerReader(principal));
+      const item={...pageItem({id,kind:captured.kind,at:row.at,payload:value.payload,text:String(value.text??''),files:files??[]},whole,ownerReader(principal)),...marked};
       const entry=files===null?{...item,files_checking:true}:item,length=JSON.stringify(entry).length;
       // A box page ends before a record that would take it over its size; a record near the size on its own comes alone.
       if(whole&&items.length&&size+length>budget){last=previous;full=true;break;}
@@ -730,7 +779,7 @@ export class SourceRepository {
     for(const item of items)if(classes.get(id(item))&&bucketOf(classes.get(id(item))!.class)==='owner')item.owner=true;
     const replying=items.filter(item=>item.reply_to!==undefined).map(id);
     if(!replying.length)return [];
-    const targets=await this.access.relationships.replyTargets(replying,binding?this.relationAudience(principal):{kind:'owner'});
+    const targets=await this.replyTargets(principal,replying,binding?this.relationAudience(principal):{kind:'owner'});
     const candidates=[...targets.values()].flat(),onPage=new Set(shown);
     const readable=binding?await this.access.readable(principal,candidates,binding):new Map(candidates.map(reference=>[reference.id,true]));
     const openings=await this.topicOpenings(candidates.map(reference=>reference.id));
@@ -760,7 +809,9 @@ export class SourceRepository {
     const replying=messages.filter(message=>!telegramTopicOpening((telegramMessage(message.payload) as {reply_to_message?:unknown}|null)?.reply_to_message));
     const asked=replying.filter(message=>!message.targets).map(message=>message.id);
     const looked=asked.length?await this.access.relationships.replyTargets(asked,this.relationAudience(principal)):new Map<string,SourceReference[]>();
-    const targets=new Map(replying.map(message=>[message.id,(message.targets??looked.get(message.id)??[]).filter(target=>target.id!==message.id)]));
+    // A target edited since reads as it is now (ADR-0451).
+    const now=await this.asNow(principal,replying.map(message=>message.targets??looked.get(message.id)??[]));
+    const targets=new Map(replying.map((message,index)=>[message.id,now[index]!.filter(target=>target.id!==message.id)]));
     const candidates=[...targets.values()].flat();
     if(!candidates.length)return found;
     const [openings,open]=await Promise.all([this.topicOpenings(candidates.map(target=>target.id)),this.access.readable(principal,candidates,binding)]);

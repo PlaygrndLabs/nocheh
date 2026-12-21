@@ -581,6 +581,7 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     assert.equal(trial.state,'trial');
     assert.deepEqual(trial.changes.map((entry:any)=>entry.stage),['done']);
     assert.equal(trial.question.message.text,'Any news on the payment API?');
+    assert.equal(trial.question.pull_requests,undefined,'the project links no repository yet');
     const chat=trial.question.chat;
     assert.ok(chat.length>=8&&trial.chat===chat.length);
     assert.ok(chat.every((entry:any,index:number)=>index===0||entry.at>=chat[index-1].at),'oldest first');
@@ -594,6 +595,18 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     assert.deepEqual(((await s.taskReads.trial(owner,{event:talk.id,hours:1,most:3})) as any).question.chat,chat.slice(-3));
     assert.deepEqual(((await s.taskReads.trial(owner,{event:talk.id,hours:0,least:0})) as any).question.chat,[]);
     assert.deepEqual([(await s.tasks.get(owner,api.id)).status,await row(talk.id),await count()],[apiBefore,talkBefore,taskCount],'nothing kept or applied');
+    // ADR-0450: once a repository is linked to the project, a read sees its pull requests as they stood when its message was sent.
+    const repo='example-org/widgets',iso=(minutes:number)=>new Date((start+minutes*60)*1000).toISOString().replace('.000Z','Z');
+    const pullRow=(number:number,title:string,opened:number)=>({number,title,author:'octo-example',branch:'payment-retries',base:'main',draft:false,state:'open',
+      opened_at:iso(opened),closed_at:null,merged_at:null,updated_at:iso(opened)});
+    await db.query(`INSERT INTO github_projects(repo,project_id) VALUES($1,$2)`,[repo,P1]);
+    await s.githubPulls.plan(owner);
+    await s.githubPulls.save(owner,{repo,pulls:[pullRow(7,'Payment API retries',-60),pullRow(8,'Opened after the message',30)]});
+    const pulled=((await s.taskReads.trial(owner,{event:talk.id,hours:1})) as any).question;
+    assert.deepEqual(pulled.pull_requests.map((entry:any)=>[entry.repo,entry.number,entry.title,entry.branch,entry.by,entry.state]),
+      [['widgets',7,'Payment API retries','payment-retries','octo-example','open']],'as they stood when the message was sent');
+    assert.match(pulled.pull_requests[0].opened,/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/,'timed as the chat is');
+    assert.ok(Object.keys(pulled).indexOf('pull_requests')<Object.keys(pulled).indexOf('chat'),'before the chat, which reads by them');
     await assert.rejects(s.taskReads.trial(owner,{event:talk.id,hours:1,apply:true}),(error:any)=>error.status===400);
     await assert.rejects(s.taskReads.trial(owner,{event:talk.id,hours:24*15}),(error:any)=>error.status===400);
     // The messages auto update read in a project, to try again.
@@ -640,6 +653,7 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     const freshWindows=scanned.slice(scansBefore),freshText=freshWindows.flatMap(window=>window.messages.map((entry:any)=>entry.text));
     assert.ok(freshText.includes('Step 0 goes to review')&&freshText.includes('Nothing reads this'),'the messages no read holds');
     assert.ok(!freshText.includes('Liked the plan')&&!freshText.includes('I am starting on the invoice export now'),'a message a read holds waits for its read');
+    assert.deepEqual(freshWindows.at(-1)!.pull_requests?.map((entry:any)=>entry.number),[8,7],'a window sees the pull requests as they stood at its last message');
     const reviewed=(await db.query(`SELECT id,extract(epoch FROM now()-updated_at)/86400 AS age FROM owner_tasks WHERE title='Review every step' AND deleted_at IS NULL`)).rows;
     assert.deepEqual([reviewed.length,Number(reviewed[0].age)<1],[1,true],'a new task, dated by its messages alone, so recent work stays current');
     while(await s.taskReads.run(50));

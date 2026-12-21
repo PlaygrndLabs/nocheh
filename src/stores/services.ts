@@ -9,6 +9,7 @@ import {TaskUpdateCards} from './task-update-cards.js';
 import {TaskStatusRepository} from './task-status.js';
 import {TaskCommands} from './task-commands.js';
 import {TaskCodeRepository} from './task-code.js';
+import {GithubPullRepository} from './github-pulls.js';
 import {readSetGroups,readSetOf,recallScope,servedGroups} from '../spaces.js';
 import {memberTaskViews as memberTaskViewsOf} from './member-task-views.js';
 import {PromptRepository} from '../prompts.js';
@@ -255,8 +256,10 @@ export function storageServices(stores:StorePools,options:{dataDir:string;detect
     return {source,project:project.id,group:space,reach,...await sender(source.reference.id,space)};
   },{call:options.runtime,owner:()=>ownerChat(options.policy()),policy:options.policy,record:send=>chatSends.recordLocal(send)});
   // Auto update (ADR-0395): each message of a project's group is read once for what it says about that project's tasks.
+  // The pull requests of the repositories linked to a project, which management reads from GitHub (ADR-0450).
+  const githubPulls=new GithubPullRepository(stores.control,stores.archive);
   const taskReads=new TaskReadRepository({control:stores.control,archive,access,guards,contexts,prepared,preparation,projects,tasks,call:options.runtime,detect,
-    serviceToken:options.serviceToken??'',sender:(event,chat)=>sender(event,chat,true)});
+    serviceToken:options.serviceToken??'',sender:(event,chat)=>sender(event,chat,true),pulls:githubPulls});
   // A change auto update was not sure of goes to the owner's private chat with Apply and Dismiss (ADR-0416).
   const taskUpdateCards=new TaskUpdateCards(stores.control,options.policy,options.runtime,taskReads,tasks,retirements);
   // A group's status message (ADR-0396): one pinned message of its open tasks, only where the owner turned it on.
@@ -275,7 +278,7 @@ export function storageServices(stores:StorePools,options:{dataDir:string;detect
   // The owner's Members routes (step 3, src/stores/member-api.ts).
   const members:MemberRepository=new Members(stores.control,options.policy);
   const keys=new KeyRepository(stores.control,options.policy,jobs);
-  return {agent:options.agent,actionBecause,chats,chatAdds,scheduleNotices,members,keys,jobs,machines,ownerAutonomy,notion,sheets,chatTools,tasks,taskReads,taskUpdateCards,taskStatus,taskCode,prompts,telegramChats,telegramTopics,stores,archive,operations,derived,guards,selections,attachments,reprocessing,preparation,voices,prepared,turns,access,retirements,reactions,sources,projects,entities,sharing,learned,contexts,provenance,
+  return {agent:options.agent,actionBecause,chats,chatAdds,scheduleNotices,members,keys,jobs,machines,ownerAutonomy,notion,sheets,chatTools,tasks,taskReads,taskUpdateCards,taskStatus,taskCode,githubPulls,prompts,telegramChats,telegramTopics,stores,archive,operations,derived,guards,selections,attachments,reprocessing,preparation,voices,prepared,turns,access,retirements,reactions,sources,projects,entities,sharing,learned,contexts,provenance,
     configuration:new RuntimeConfigurationRepository(stores.control),
     browserCapture:new BrowserCaptureRepository(options.dataDir,options.policy),
     browserDelivery,

@@ -1899,6 +1899,12 @@ test('a repository is linked to a project from Connections or from the project, 
   assert.ok(options.includes('Project: Aurora field guide'), options.join());
   await who.selectOption({label: 'Project: Aurora field guide'});
   await page.getByRole('status').filter({hasText: 'Linked to Aurora field guide'}).waitFor();
+  // ADR-0450: a project's repository says how the reads of its pull requests for the task lists stand.
+  const widgets = card
+    .getByRole('list', {name: 'Repositories'})
+    .getByRole('listitem')
+    .filter({hasText: 'example-org/widgets'});
+  await widgets.getByText('12 pull requests read for the task lists, checked 3 min ago.').waitFor();
   // ADR-0271: the Projects tab shows each project's connections; Yours keeps only what no project uses.
   await page.goto(origin + '/#connections?view=projects');
   const row = page
@@ -1924,6 +1930,13 @@ test('a repository is linked to a project from Connections or from the project, 
   await github.getByLabel('Repository to link').selectOption({label: 'example-org/gadgets'});
   await github.getByRole('button', {name: 'Link', exact: true}).click();
   await listed.getByText('example-org/gadgets').waitFor();
+  // GitHub refuses its pull requests: the line says what to allow and links to the app's permissions.
+  const gadgets = listed.getByRole('listitem').filter({hasText: 'example-org/gadgets'});
+  await gadgets.getByText('GitHub refused its pull requests.', {exact: false}).waitFor();
+  assert.equal(
+    await gadgets.getByRole('link', {name: 'Open the app’s permissions'}).getAttribute('href'),
+    'https://github.com/settings/apps/nocheh-a1b2c3/permissions',
+  );
   await listed
     .getByRole('listitem')
     .filter({hasText: 'example-org/widgets'})

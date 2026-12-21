@@ -136,8 +136,10 @@ class GitHub:
 class Store:
     """The app's copies route with the store's rules (ADR-0209 §3); `fail` makes a kind unreachable, `lose` loses its answer.
     Each Remove is numbered, also one that finds no row, and a new copy that read an earlier number is refused."""
-    def __init__(self):self.rows=[];self.pinned=[];self.calls=[];self.fail=set();self.lose=set();self.hooks={};self.removal=0;self.removals={}
+    def __init__(self):self.rows=[];self.pinned=[];self.calls=[];self.fail=set();self.lose=set();self.hooks={};self.removal=0;self.removals={};self.pulls=[]
     def __call__(self,path,body=None):
+        # Disconnect clears the pull requests read for the task lists too (ADR-0450).
+        if path==github.PULLS and body=={'clear':True}:self.pulls.append(body);return {'cleared':True}
         assert path==github.COPIES
         kind='get' if body is None else next(iter(body))
         self.calls.append((kind,deep.deepcopy(body),time.time()))
@@ -314,7 +316,7 @@ class GitHubTests(unittest.TestCase):
         self.assertRegex(manifest.pop('name'),r'^Nocheh-[a-f0-9]{6}$')
         self.assertTrue(manifest.pop('description'))
         self.assertEqual(manifest,{'url':'http://localhost:8783','redirect_url':RETURN,'setup_url':RETURN,'setup_on_update':True,'public':False,
-                                   'default_permissions':{'contents':'read','metadata':'read'},'default_events':[]})
+                                   'default_permissions':{'contents':'read','metadata':'read','pull_requests':'read'},'default_events':[]})
         self.assertEqual(github.start(self.state,'https://nocheh.example/connect/github','  example-org ')['action'],
                          'https://github.com/organizations/example-org/settings/apps/new?state='+self.saved()['pending']['state'])
         self.assertNotEqual(self.saved()['pending']['state'],nonce,'a new start replaces the one before')
