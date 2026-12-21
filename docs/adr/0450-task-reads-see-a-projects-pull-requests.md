@@ -49,11 +49,13 @@ owner merges it.
   first, at most 25 within 12,000 characters. Each has its repository's name, number, title, branch, who opened it
   (GitHub name and login) and when, its state then (open, draft, merged or closed, and when it ended), who is asked
   to review it while it is open, and the reviews given by then.
-- The reader's and the scan's instructions read the messages by them as a teammate who also follows the code would:
-  a pull request for the work a message talks about shows which task it is, how far its work got and whose turn it
-  is. Someone's "done" hands the work on when its pull request still waits on someone, and a merged one finishes the
-  work its message reports. They change nothing by themselves: a pull request no message talks about adds no task
-  and changes none. Like everything a read sends, their text goes through the read's secret check first.
+- The reader's and the scan's instructions stay as they were. They already read everything a question holds as what
+  to read the message by, and change only what the message says. With them, a pull request for the work a message
+  talks about shows which task it is, how far its work got and whose turn it is: someone's "done" hands the work on
+  while its pull request waits on a review, a merged one finishes the work its message reports, and a pull request no
+  message talks about adds no task and changes none. Sentences that said so in both instructions were tried and left
+  out: the made-up cases passed without them, and an unrelated case did a little worse with them. Like everything a
+  read sends, the pull requests' text goes through the read's secret check first.
 - Under each repository linked to a project, the GitHub app's list and the project's GitHub card say how the reads
   of its pull requests stand: how many were read and when last checked, how far the first read got, or why GitHub
   refused, with a link to the app's permissions when it refused pull requests.
@@ -70,8 +72,10 @@ owner merges it.
 - Each run asks GitHub for about one call per 50 changed pull requests, one per changed pull request's timeline page
   and one per new person, well within what an installation key may ask in an hour. A large repository's first read
   spreads over several runs.
-- Not yet read from GitHub itself: the checks use made-up pull requests. The instructions' new sentences are checked
-  by the real-model eval's made-up cases (`pr_*` and `scan_pr_*` in `tools/acceptance/task_read_eval.py`).
+- Not yet read from GitHub itself: the checks use made-up pull requests. The real-model eval's 12 made-up cases
+  (`pr_*` and `scan_pr_*` in `tools/acceptance/task_read_eval.py`, half of them in Persian) passed 60 of 60 rounds
+  on the production model with the instructions unchanged, with no wrong change; with the tried sentences they passed
+  the same, and the whole eval 292 of 294 rounds with no wrong change.
 - Checks: `test/store-github-pulls.test.ts`, `test/store-task-reads.test.ts`, `services/hermes/test_github_pulls.py`,
   `services/hermes/test_github_connection.py`, `test/dashboard-github.test.mjs` and a browser test in
   `test/dashboard-pages.browser.mjs`.
