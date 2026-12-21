@@ -129,8 +129,10 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual({key: health[key] for key in ABILITIES if key in health},
                          {'can_join_groups': True, 'can_read_all_group_messages': True, 'supports_inline_queries': False,
                           'can_connect_to_business': False})
-        # No command menu is left in any scope.
-        wait(lambda: not self.mock.state['commands'])
+        # Groups show the to-do list's two commands (ADR-0453); no other scope is left with a menu.
+        groups = json.dumps([{'type': 'all_group_chats'}, ''], sort_keys=True)
+        wait(lambda: self.mock.state['commands'] == {groups: [{'command': 'list', 'description': 'The to-do list'},
+                                                              {'command': 'todo', 'description': 'Add to-dos, one per line'}]})
 
     def test_polling_asks_only_for_the_updates_nocheh_reads(self):
         self.assertEqual(ALLOWED_UPDATES, ('message', 'edited_message', 'channel_post', 'edited_channel_post', 'callback_query', 'message_reaction',
@@ -333,6 +335,23 @@ class ServiceTests(unittest.TestCase):
         # Retried with a smaller button, the reply answers from its first send's receipt.
         self.assertEqual(self.service.reply({**group, 'button': button})['state'], 'done')
         self.assertEqual(json.loads(self.sent()[0]['reply_markup'])['inline_keyboard'][0][0]['callback_data'], button['data'])
+
+    def test_a_group_commands_fixed_reply_may_carry_a_link_to_this_bots_own_app(self):
+        # The reply to /list or /todo (ADR-0453): a card, in a served group, with a link that opens this bot's main Mini App.
+        wait(lambda: (self.service.identity or {}).get('username') == 'synthetic_fixture_bot')
+        group = {**self.turn(25, GROUP, text='P1\n\nTo do\n• Payment API'), 'send_class': 'card'}
+        link = {'text': 'Open list', 'url': 'https://t.me/synthetic_fixture_bot?startapp=t' + 'A' * 43}
+        refused = {'the owner\'s private chat': {**self.turn(26, text='x'), 'send_class': 'card', 'button': link},
+                   'an agent\'s reply': {**group, 'send_class': 'reply', 'button': link},
+                   'another bot': {**group, 'button': {**link, 'url': 'https://t.me/another_bot?startapp=t' + 'A' * 43}},
+                   'another site': {**group, 'button': {**link, 'url': 'https://example.com/?startapp=t' + 'A' * 43}},
+                   'a long label': {**group, 'button': {**link, 'text': 'x' * 41}}}
+        for why, body in refused.items():
+            with self.subTest(why), self.assertRaisesRegex(ValueError, 'invalid_reply'):
+                self.service.reply(body)
+        self.assertEqual(self.sent(), [])
+        self.assertEqual(self.service.reply({**group, 'button': link})['state'], 'done')
+        self.assertEqual(json.loads(self.sent()[0]['reply_markup']), {'inline_keyboard': [[{'text': 'Open list', 'url': link['url']}]]})
 
     def test_a_private_answers_pass_replies_only_in_the_owners_chat_as_that_chat(self):
         answer = 'a' * 32

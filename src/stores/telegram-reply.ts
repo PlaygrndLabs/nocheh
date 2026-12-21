@@ -82,7 +82,9 @@ export const unansweredFinish=(state:string):ReplyFinish=>state==='failed'?'fail
 
 /** The one button a group reply may carry: Answer privately under the owner's own answer (ADR-0249). Its data is `np`
  * and the record's id, which the bot checks is the one for this turn's question. */
-export interface ReplyButton {text:string;data:string}
+/** Answer privately's button (ADR-0249), or the link under a group command's fixed reply that opens this bot's own app
+ * (ADR-0453). */
+export type ReplyButton={text:string;data:string}|{text:string;url:string};
 /**
  * Send a done turn's reply. A follow-up notifies, as nobody watched it being typed. The answer is the bot's closed
  * receipt, `running` while it still sends, or null when the bot did not answer, so the same call is made again. The send

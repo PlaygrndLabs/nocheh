@@ -302,10 +302,13 @@ class ProductScenarios(Scenarios):
 
     # Strangers ------------------------------------------------------------------------
 
-    def menu_shown_to_nobody(self):
-        # Nocheh runs no slash command, so Telegram's command menu is empty in every scope.
+    def menu_only_in_groups(self):
+        # Groups show the to-do list's two commands (ADR-0453); private chats, the owner's included, and each group's own
+        # scope show no command menu.
         menus = {key: value for key, value in (self.f.telegram().get('commands') or {}).items() if value}
-        self.gate('no_command_menu', not menus, scopes=list(menus)[:5])
+        groups = json.dumps([{'type': 'all_group_chats'}, ''], sort_keys=True)
+        listed = [item.get('command') for item in menus.get(groups) or []]
+        self.gate('command_menu_only_in_groups', list(menus) == [groups] and listed == ['list', 'todo'], scopes=list(menus)[:5], commands=listed)
 
     def stranger(self, extra=None, text=None):
         chat = {'id': STRANGER, 'type': 'private', 'first_name': STRANGER_NAME}
@@ -6106,7 +6109,7 @@ PRODUCT_ORDER = ['group_members', 'group_name_addresses', 'unaddressed_messages_
                  'member_add_leaves_and_tells_owner', 'stranger_add_leaves_without_a_note', 'anonymous_add_leaves_and_tells_owner',
                  'member_re_add_leaves_again_with_no_second_note', 'member_add_that_cannot_leave_stays_silent',
                  'removed_from_active_group_tells_owner_once', 'owner_adds_nocheh_on_at_once', 'off_group_turned_on_and_off_from_the_dashboard',
-                 'menu_shown_to_nobody', 'stranger_in_private_gets_one_reply',
+                 'menu_only_in_groups', 'stranger_in_private_gets_one_reply',
                  'send_to_stranger_refused', 'send_to_unselected_group_refused', 'send_to_allowed_person_private',
                  'owner_private_card_and_approve', 'owner_private_card_reject', 'tool_card_reads_in_words', 'owner_freedom_opens_only_given_links', 'forwarded_messages_are_not_the_owners_words', 'same_group_post_goes_right_away', 'member_cross_group_card_in_origin',
                  'owner_reviews_when_member_not_allowed_there', 'member_switched_off_in_a_group', 'member_posting_off_is_refused',

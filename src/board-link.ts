@@ -1,7 +1,7 @@
 /**
  * What a group's "Open board" button asks the phone app to open (ADR-0398). Telegram hands the app the link's
  * `startapp` value, signed with the launch: `b` for the Board or `t` for the Tasks tab, then the project's id as 43
- * base64url characters. Nocheh writes `b` only (ADR-0402); `t` is read for a button pinned earlier. Shared by storage, which builds the link, and the two phone pages, which read it; it runs in a
+ * base64url characters. Nocheh writes `b` under the pinned list (ADR-0402) and `t` under the reply to `/list` and `/todo`, which opens the members' app on the list (ADR-0453). Shared by storage, which builds the link, and the two phone pages, which read it; it runs in a
  * browser as it does in Node.
  */
 export type BoardStart={tab:'board'|'tasks';project:string};

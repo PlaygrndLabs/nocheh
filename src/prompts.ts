@@ -366,6 +366,7 @@ export const taskGroupTexts=['board: Open board','blocked: blocked by','none: No
   'with: with','done: Done in the last 7 days','no_project: This group is not in a project yet, so it has no task list.',
   'read_only: You can read this project’s tasks, but not change them.',
   'track_usage: Send /track with a title, or reply to a message with /track. In a topic, /track alone tracks the topic.',
+  'list_button: Open list','todo_added: Added to the list:','todo_usage: Send /todo with one to-do per line, or reply to a list with /todo.',
   'merge_opened: opened','merge_merged: merged','merge_closed: closed'].join('\n');
 /** Sent to the owner's private chat once an import's messages are all prepared. */
 export const importReady='✅ Import ready: {chats}\n{messages} messages are saved, read and checked for secrets. You can ask about them now.\n⚠️ {failed} of them could not be prepared; see System › Health.';

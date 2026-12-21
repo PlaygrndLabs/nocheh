@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from services.durable import canonical, digest
-from .capture import Capture, DISPATCH_KEY, SEND_ANSWERS, SEND_CLASS, clear_command_menu, instrument_request
+from .capture import Capture, DISPATCH_KEY, SEND_ANSWERS, SEND_CLASS, GROUP_COMMANDS, instrument_request, set_command_menu
 
 
 class Request:
@@ -307,9 +307,11 @@ class CaptureTests(unittest.IsolatedAsyncioTestCase):
                 receipt=json.loads((self.root/'outbound'/(digest(retry)+'.result')).read_bytes())
                 self.assertEqual(receipt['state'],'ambiguous')
 
-    async def test_command_menu_is_cleared_everywhere_and_cleared_again_if_it_comes_back(self):
+    async def test_groups_get_the_to_do_commands_every_other_menu_is_cleared_and_both_are_set_again_if_they_change(self):
+        from types import SimpleNamespace
         from telegram.error import BadRequest, RetryAfter
-        menus={'default':['status'],'all_private_chats':['status'],'all_group_chats':['status'],'-100':['status'],'-200':[]}
+        old=[SimpleNamespace(command='status',description='Show status')]
+        menus={'default':old,'all_private_chats':old,'all_group_chats':old,'-100':old,'-200':[]}
         failures={'all_group_chats':[RetryAfter(5)]}
         def name(scope): return str(scope.chat_id) if scope.type=='chat' else scope.type
         class Bot:
@@ -319,13 +321,19 @@ class CaptureTests(unittest.IsolatedAsyncioTestCase):
             async def delete_my_commands(self,scope):
                 if failures.get(name(scope)): raise failures[name(scope)].pop()
                 menus[name(scope)]=[]
+            async def set_my_commands(self,commands,scope):
+                if failures.get(name(scope)): raise failures[name(scope)].pop()
+                menus[name(scope)]=list(commands)
         waits=[]
         async def sleep(seconds):
             waits.append(seconds)
-            if len(waits)==2: menus['default']=['status']  # A process still shutting down writes its menu again.
+            # A process still shutting down writes its menus again.
+            if len(waits)==2: menus['default']=old;menus['all_group_chats']=old
         with self.assertLogs('services.telegram.capture',level='WARNING'):
-            await clear_command_menu(Bot(),['-100','-200','-300'],sleep=sleep)
-        self.assertEqual(menus,{key:[] for key in menus})
+            await set_command_menu(Bot(),['-100','-200','-300'],sleep=sleep)
+        shown={key:[(item.command,item.description) for item in value] for key,value in menus.items()}
+        self.assertEqual(shown,{'default':[],'all_private_chats':[],'all_group_chats':list(GROUP_COMMANDS),'-100':[],'-200':[]})
+        self.assertEqual([command for command,_ in GROUP_COMMANDS],['list','todo'])
         self.assertEqual(waits,[0,60])
 
     async def test_discovery_never_settles_the_services_unfinished_sends(self):

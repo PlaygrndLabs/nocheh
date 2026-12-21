@@ -106,7 +106,7 @@ TITLES = {
     'removed_from_active_group_tells_owner_once': 'Removed from a group it is on in, Nocheh tells you once and calls no leave',
     'owner_adds_nocheh_on_at_once': 'You add Nocheh: on at once, then one card with Move to, No project and Turn off',
     'off_group_turned_on_and_off_from_the_dashboard': 'A group Nocheh is off in is turned on and off from the dashboard, with no card',
-    'menu_shown_to_nobody': 'Nobody sees a command menu', 'stranger_in_private_gets_one_reply': 'A stranger in private: one fixed reply, nothing else',
+    'menu_only_in_groups': 'Only groups show a command menu: the to-do list commands', 'stranger_in_private_gets_one_reply': 'A stranger in private: one fixed reply, nothing else',
     'send_to_stranger_refused': 'A message to a stranger\'s private chat is refused, with no card',
     'send_to_unselected_group_refused': 'A message to a group Nocheh is off in is refused, with no card',
     'send_to_allowed_person_private': 'A message to a member\'s private chat waits for your card, which names them',

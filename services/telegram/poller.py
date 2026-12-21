@@ -5,7 +5,7 @@ import asyncio
 import os
 import time
 
-from .capture import clear_command_menu
+from .capture import set_command_menu
 from .gateway import error_name, report
 from .sender import seconds
 
@@ -72,7 +72,7 @@ class Poller:
         if self.menu is None or self.menu.done():
             # Every Telegram id a served group has had, from the app's served list (ADR-0252).
             groups = (await asyncio.to_thread(service.policy.current)).served_externals('telegram')
-            self.menu = asyncio.ensure_future(clear_command_menu(bot, groups))
+            self.menu = asyncio.ensure_future(set_command_menu(bot, groups))
 
     def abilities(self, me):
         self.service.abilities = {key: value for key in ABILITIES if isinstance(value := getattr(me, key, None), bool)}

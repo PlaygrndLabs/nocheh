@@ -24,6 +24,7 @@ class Bot:
     async def get_me(self): return SimpleNamespace(id=123456, username='synthetic_fixture_bot', first_name='Synthetic')
     async def delete_webhook(self, drop_pending_updates): assert drop_pending_updates is False
     async def get_my_commands(self, scope): return []
+    async def set_my_commands(self, commands, scope): pass
     async def get_updates(self, **options):
         self.polls += 1
         raise self.error

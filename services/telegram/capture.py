@@ -407,40 +407,49 @@ def instrument_request(request, capture: Capture, polling=False):
     return request
 
 
-async def clear_command_menu(bot, groups, sleep=asyncio.sleep, waits=(0, 60, 300, 900)):
-    """Leave no command menu in any scope Hermes ever filled, and check that it stayed empty.
+# The menu every group shows when someone types "/" (ADR-0453): the commands a project's group answers without an agent,
+# the two for a to-do list. Nocheh's other commands work typed but are not listed.
+GROUP_COMMANDS = (('list', 'The to-do list'), ('todo', 'Add to-dos, one per line'))
 
-    Nocheh runs no bot command: a slash command is ordinary text for the owner, and nobody
-    else may use the bot. A process that is still shutting down, or a rate limit, can leave
-    a menu behind, so each scope is read back and cleared again after a while.
+
+async def set_command_menu(bot, groups, sleep=asyncio.sleep, waits=(0, 60, 300, 900)):
+    """Show GROUP_COMMANDS as the menu of every group, leave no menu in any other scope Hermes ever filled, and check
+    that it stayed so.
+
+    A slash command is ordinary text for the owner, so private chats get no menu. Native Hermes gave each forum group
+    its own menu, which outranks the groups' shared one, so it is cleared too. A process that is still shutting down,
+    or a rate limit, can leave a menu behind, so each scope is read back and set again after a while.
     """
-    from telegram import BotCommandScopeAllGroupChats, BotCommandScopeAllPrivateChats, BotCommandScopeChat, BotCommandScopeDefault
+    from telegram import BotCommand, BotCommandScopeAllGroupChats, BotCommandScopeAllPrivateChats, BotCommandScopeChat, BotCommandScopeDefault
     from telegram.error import BadRequest, Forbidden
     log = logging.getLogger(__name__)
-    scopes = [BotCommandScopeDefault(), BotCommandScopeAllPrivateChats(), BotCommandScopeAllGroupChats()]
+    menu = [BotCommand(command, description) for command, description in GROUP_COMMANDS]
+    wanted = list(GROUP_COMMANDS)
+    scopes = [(BotCommandScopeDefault(), []), (BotCommandScopeAllPrivateChats(), []), (BotCommandScopeAllGroupChats(), wanted)]
     try:
-        # Native Hermes gave each forum group its own menu, which outranks the shared ones.
-        scopes += [BotCommandScopeChat(chat_id=int(chat)) for chat in groups]
+        scopes += [(BotCommandScopeChat(chat_id=int(chat)), []) for chat in groups]
     except (ValueError, TypeError):
         pass
+    shown = lambda found: [(item.command, item.description) for item in found or []]
     for attempt, wait in enumerate(waits):
         await sleep(wait)
         left = []
-        for scope in scopes:
+        for scope, commands in scopes:
             try:
-                if await bot.get_my_commands(scope=scope):
-                    await bot.delete_my_commands(scope=scope)
-                    if await bot.get_my_commands(scope=scope):
-                        left.append(scope)
+                if shown(await bot.get_my_commands(scope=scope)) != commands:
+                    if commands: await bot.set_my_commands(menu, scope=scope)
+                    else: await bot.delete_my_commands(scope=scope)
+                    if shown(await bot.get_my_commands(scope=scope)) != commands:
+                        left.append((scope, commands))
             except (BadRequest, Forbidden):
                 pass  # The bot is no longer in that chat, so it shows no menu there.
             except Exception as error:  # A rate limit or network error: try again later.
-                log.warning('command_menu_not_cleared: %s %s', scope.type, type(error).__name__)
-                left.append(scope)
+                log.warning('command_menu_not_set: %s %s', scope.type, type(error).__name__)
+                left.append((scope, commands))
         if attempt == 0:
             # Recheck every scope once more later: an exiting process may still write its menu.
             continue
         if not left:
             return
         scopes = left
-    log.warning('command_menu_left: %s', ','.join(scope.type for scope in scopes))
+    log.warning('command_menu_left: %s', ','.join(scope.type for scope, _ in scopes))

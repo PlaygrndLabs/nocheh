@@ -318,7 +318,7 @@ export class TelegramDispatchRepository {
     const target=replyTarget(input,attempt,credential);
     if(!receipt.reply)throw new HttpError(502,'agent_invalid_response');
     if(await this.earlierReply(row,input,receipt))return await this.receive(row,{state:'running',stage:'delivery'});
-    const button=await this.privateButton(input,receipt);
+    const button=await this.privateButton(input,receipt)??await this.commandButton(input);
     // Worked out here, never kept in the turn's input, so a turn already in flight keeps its input. A fixed reply (a command's
     // answer or the /start refusal) is Nocheh's own card and is not learned.
     const sendClass=input.body.control_reply!=null?'card':input.principal.answer!==undefined?'private_answer':'reply';
@@ -346,6 +346,12 @@ export class TelegramDispatchRepository {
       const label=privateAnswerLines((await ownerPrompts(this.control))['telegram.private_answer_texts']).button;
       return {text:Array.from(label).slice(0,40).join(''),data:'np'+row.id};
     }catch(error){if(error instanceof HttpError)return null;throw error;}
+  }
+  /** The button under a group's `/list` or `/todo` fixed reply (ADR-0453): only on Telegram, for a live message. */
+  private async commandButton(input:Input):Promise<ReplyButton|null> {
+    const space=input.principal.space;
+    if(!this.taskCommands||input.body.control_reply==null||turnApp(input)!=='telegram'||input.principal.scope===null||!space)return null;
+    return this.taskCommands.button({message:(input.body.payload as {message?:unknown})?.message,space,identity:()=>this.identity('telegram')});
   }
   /**
    * The agent runs one chat's turns in order, but each is observed on its own, so a quick turn can finish just after a
@@ -796,7 +802,7 @@ export class TelegramDispatchRepository {
     let groupMember:Member|null=null,fixed:string|null=null;
     if(!scope.owner&&scope.member===undefined) {
       const identity=await this.identity(app).catch(()=>null);
-      // /status and /track in a project's group (ADR-0399) get a fixed reply, whoever the message addresses, and count
+      // /status, /track, /list and /todo in a project's group (ADR-0399, ADR-0453) get a fixed reply, whoever the message addresses, and count
       // against no daily cap: no agent runs. One in an album, or sent to another bot, is an ordinary message.
       const command=this.taskCommands&&app==='telegram'&&original.origin==='live'&&!parts.length?taskCommand(payload.message,identity?.username):null;
       if(command==='unknown_bot')return observation('waiting','admission',0,Date.now()+10000,'prerequisite');

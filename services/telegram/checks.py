@@ -349,6 +349,17 @@ def answer_button(button, chat_id, event_id, served):
     return InlineKeyboardMarkup([[InlineKeyboardButton(label, callback_data=data)]])
 
 
+def reply_button(button, chat_id, event_id, served, username, send_class):
+    """The one button a turn's reply may carry: Answer privately (answer_button), or under a group command's fixed
+    reply, a card, the link that opens this bot's own main Mini App (status_button, ADR-0453). Both only in a served
+    group."""
+    if isinstance(button, dict) and set(button) == {'text', 'url'}:
+        if send_class != 'card' or served.group(served.resolve(str(chat_id))) is None: raise ValueError('invalid_reply')
+        try: return status_button(button, username)
+        except ValueError: raise ValueError('invalid_reply') from None
+    return answer_button(button, chat_id, event_id, served)
+
+
 # The one-time keys a reply is sent with (ADR-0305); a run's, a review's or a filter's key never reaches Telegram.
 REPLY_KEYS=('turn','follow_up','member_ask')
 

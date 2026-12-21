@@ -23,8 +23,8 @@ from time import perf_counter
 from services.durable import canonical, digest, immutable_file
 from . import settings
 from .capture import Capture, DISPATCH_KEY, OUTBOUND_CHECK, SEND_ANSWERS, SEND_CLASS, held
-from .checks import (EYES, NOT_TRANSMITTED, THUMBS_DOWN, THUMBS_UP, answer_button, approval_links, check_action_policy, check_delivery_policy, check_leave_policy, check_notice_policy,
-                     SCHEDULE_CALLBACK, delivery_failure, group_notice_check, leave_check, no_preview, notice_buttons, outbound_check, reaction_check, status_button, status_check, status_rich, topic_check, render_reply_citations, verify_turn_credential)
+from .checks import (EYES, NOT_TRANSMITTED, THUMBS_DOWN, THUMBS_UP, approval_links, check_action_policy, check_delivery_policy, check_leave_policy, check_notice_policy,
+                     SCHEDULE_CALLBACK, delivery_failure, group_notice_check, leave_check, no_preview, notice_buttons, outbound_check, reaction_check, status_button, status_check, status_rich, topic_check, render_reply_citations, reply_button, verify_turn_credential)
 from .quiet import QuietHours
 from .sends import GONE, NO_TOPIC_RIGHTS, STATUS_GONE, route_class
 
@@ -416,9 +416,9 @@ class TelegramService:
         if (not isinstance(text, str) or len(text) > 100000 or not isinstance(session, str) or not 0 < len(session) <= 200
                 or not isinstance(body.get('notify', False), bool) or not isinstance(body.get('presence', False), bool)):
             raise ValueError('invalid_reply')
-        # Answer privately, the one button a reply may carry: only in a served group and only this turn's own (ADR-0249);
-        # never in a private chat, the owner's or a member's (step 4).
-        markup = answer_button(body.get('button'), chat, body['event_id'], served)
+        # The one button a reply may carry, only in a served group: Answer privately, this turn's own (ADR-0249), never in
+        # a private chat, the owner's or a member's (step 4); or under a command's fixed reply, this bot's own app (ADR-0453).
+        markup = reply_button(body.get('button'), chat, body['event_id'], served, (self.identity or {}).get('username'), body.get('send_class'))
         # An ask about a member is answered under its own class, and only in the owner's private chat; its pass sends
         # nothing else, and no other pass sends that class (step 4b).
         if claims.get('member_read') is not None or body.get('send_class') == MEMBER_READ:
