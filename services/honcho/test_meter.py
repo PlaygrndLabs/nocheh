@@ -519,6 +519,27 @@ class BudgetTests(unittest.TestCase):
                 with self.assertRaises(CoolingDown):ledger.reserve('/v1/embeddings',b'blocked')
             self.assertEqual(ledger.summary()['embedding_requests'],2)
 
+    def test_embedding_failures_in_flight_together_count_as_one(self):
+        with tempfile.TemporaryDirectory() as root:
+            ledger=Ledger(Path(root)/'budget.sqlite')
+            def at(seconds,call):
+                with patch('services.honcho.meter.time.time',return_value=1_800_000_000+seconds):return call()
+            def left(seconds):
+                with self.assertRaises(CoolingDown) as blocked:at(seconds,lambda:ledger.reserve('/v1/embeddings',b'blocked'))
+                return blocked.exception.seconds
+            # Seven calls of one burst fail one after another: one failure, so one minute and not an hour.
+            burst=[at(0,lambda:ledger.reserve('/v1/embeddings',b'burst')) for _ in range(7)]
+            for second,identifier in enumerate(burst,1):at(second,lambda:ledger.finish(identifier,502,.1,None))
+            self.assertEqual(left(8),53)
+            # A burst let through after that pause and failing together is the second failure in a row.
+            burst=[at(62,lambda:ledger.reserve('/v1/embeddings',b'burst')) for _ in range(3)]
+            for second,identifier in enumerate(burst,63):at(second,lambda:ledger.finish(identifier,503,.1,None))
+            self.assertEqual(left(66),117)
+            # A success clears it, and the next failure starts at a minute again.
+            ok=at(184,lambda:ledger.reserve('/v1/embeddings',b'ok'));at(185,lambda:ledger.finish(ok,200,.1,{'total_tokens':10}))
+            again=at(186,lambda:ledger.reserve('/v1/embeddings',b'again'));at(187,lambda:ledger.finish(again,500,.1,None))
+            self.assertEqual(left(188),59)
+
     def test_embedding_http_cooldown_returns_retry_after_without_new_reservation(self):
         with tempfile.TemporaryDirectory() as root:
             ledger=Ledger(Path(root)/'budget.sqlite');transport=Transport(True)

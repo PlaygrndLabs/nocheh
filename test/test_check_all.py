@@ -69,6 +69,13 @@ class UpstreamTests(unittest.TestCase):
             self.assertEqual(upstream_tests.honcho_report(report),
                              (2, 1, [{'test': 'honcho :: tests/x/test_a.py::test_bad', 'error': 'boom'}]))
 
+    def test_the_plugin_report_names_failures_and_a_run_that_did_not_finish_fails(self):
+        for text in ('Traceback\n', 'Ran 0 tests in 0.0s\n'):
+            self.assertEqual(upstream_tests.plugin_report(text)[2][0]['test'], 'plugin :: (whole suite)')
+        text = 'test_a ... ok\nERROR: test_b (x.Y.test_b)\nFAIL: test_c (x.Y.test_c)\n\nRan 3 tests in 1.2s\n\nFAILED (failures=1, errors=1)\n'
+        ran, skipped, failed = upstream_tests.plugin_report(text)
+        self.assertEqual((ran, skipped, [item['test'] for item in failed]), (3, 0, ['plugin :: test_b', 'plugin :: test_c']))
+
     def test_upstream_runs_only_when_asked_for(self):
         self.assertNotIn('upstream', check_all.SECTIONS)
         self.assertIn('upstream', check_all.ON_REQUEST)

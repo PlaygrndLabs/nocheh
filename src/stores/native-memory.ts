@@ -4,7 +4,7 @@ import {admin,boundReader,sharedReads,type Reader} from '../access.js';
 import {canonical,digest} from '../archive.js';
 import {HttpError,object,string} from '../http.js';
 import {inspectRequest} from '../guard.js';
-import {engineErrors,engineId,engineSummary,type EngineWrite,type MemoryEngine} from '../memory/engine.js';
+import {engineErrors,engineId,engineSummary,forgetWritesLimit,type EngineWrite,type MemoryEngine} from '../memory/engine.js';
 import {archiveScopes,groupWithTopics,parentSpace,readSetIds,readSetParam,readSetSql,recallCondition,servedGroups,validateSpace} from '../spaces.js';
 import {ownerChat} from '../assistant-policy.js';
 import {chatKindsSql,chats} from '../chats.js';
@@ -31,6 +31,7 @@ import {headerSource,sourceMoment,unavailableTag,type TagBy} from '../source-tag
 import {bucketOf} from '../source-facts.js';
 import type {EngineFact} from '../memory/engine.js';
 import {MemoryWalls} from './memory-walls.js';
+import {removeReplacedWrites,requestIngest,retireWrites} from './memory-writes.js';
 
 /** The assistant is a peer whose messages are saved but never observed (ADR-0109). */
 export const assistantPeer='nocheh_assistant';
@@ -654,13 +655,15 @@ export class NativeMemoryRepository {
       WHERE r.source_reference->>'id'=$1 AND r.retired_at IS NULL AND r.projection_reference IS NULL AND g.state<>'retired'
       AND g.representation_version=$2 LIMIT 1`,[sourceId,this.protocol])).rowCount;
   }
-  /** A source's writes are complete and the engine has no unfinished work for their sessions. */
+  /** A source's writes are complete and the engine has no unfinished work for their sessions. The engine's own learning can
+   *  wait for days, as for a spending limit; Nocheh's learning waits an hour for it and then goes on without it (ADR-0461). */
   async settled(receipts:string[]):Promise<boolean> {
-    const rows=(await this.control.query('SELECT generation,session_id,state,retired_at FROM memory_ingestion_receipts WHERE id=ANY($1::text[])',[receipts])).rows;
+    const rows=(await this.control.query(`SELECT generation,session_id,state,retired_at,created_at>now()-interval '1 hour' AS recent
+      FROM memory_ingestion_receipts WHERE id=ANY($1::text[])`,[receipts])).rows;
     if(rows.length!==receipts.length||rows.some(row=>row.retired_at||row.state!=='done'))return false;
     for(const key of new Set(rows.map(row=>row.generation+'/'+row.session_id))) {
       const [workspace,session]=key.split('/');await this.current(workspace!);
-      if(await this.engine.busy(workspace!,session))return false;
+      if(rows.some(row=>row.recent&&row.generation===workspace&&row.session_id===session)&&await this.engine.busy(workspace!,session))return false;
     }
     return true;
   }
@@ -740,22 +743,13 @@ export class NativeMemoryRepository {
     if(!connection.attached)return false;
     const row=await this.receipt(id);if(row.state==='done')return true;if(row.state!=='uncertain')return false;
     // Reconciliation reads only its exact receipt and never writes, even for a replaced session.
-    let found:EngineWrite[];
-    try{found=await this.engine.findWrites(row.generation,row.session_id??id,id);}
-    catch(error) {
-      // A retired write's session can already be deleted, and the write with it.
-      if(row.retired_at&&error instanceof HttpError&&error.code===engineErrors.rejected) {
-        await this.control.query("UPDATE memory_ingestion_receipts SET state='failed',error_code='memory_session_deleted' WHERE id=$1 AND state='uncertain'",[id]);return false;
-      }
-      throw error;
-    }
-    const remote=this.observed(row,found);
+    const remote=this.observed(row,await this.engine.findWrites(row.generation,row.session_id??id,id));
     if(!remote) {
       // Long after the write ended it is still absent, so it never landed. The next attempt lists before
-      // writing again, so a late landing cannot be written twice.
+      // writing again, so a late landing cannot be written twice. A retired write is not written again.
       await this.control.query("UPDATE memory_ingestion_receipts SET uncertain_at=now() WHERE id=$1 AND uncertain_at IS NULL",[id]);
-      await this.control.query(`UPDATE memory_ingestion_receipts SET state='pending',error_code='memory_write_absent',next_attempt=now()
-        WHERE id=$1 AND state='uncertain' AND retired_at IS NULL AND uncertain_at<now()-interval '10 minutes'`,[id]);
+      await this.control.query(`UPDATE memory_ingestion_receipts SET state=CASE WHEN retired_at IS NULL THEN 'pending' ELSE 'failed' END,error_code='memory_write_absent',
+        next_attempt=now() WHERE id=$1 AND state='uncertain' AND uncertain_at<now()-interval '10 minutes'`,[id]);
       return false;
     }
     await this.control.query("UPDATE memory_ingestion_receipts SET state='done',remote_id=$2,error_code=NULL WHERE id=$1 AND state='uncertain'",[id,remote]);return true;
@@ -812,32 +806,38 @@ export class NativeMemoryRepository {
       for(const key of new Set(stale.map(row=>String(row.session_key))))await this.rebuild(workspace,key,new Set(stale.map(row=>String(row.id))));
       return;
     }
-    const db=await this.control.connect();
-    try {
-      await db.query('BEGIN');
-      const retired=(await db.query(`UPDATE memory_ingestion_receipts SET retired_at=now() WHERE id=ANY($1::text[]) AND retired_at IS NULL
-        RETURNING id,session_id,session_key`,[stale.map(row=>row.id)])).rows;
-      for(const row of retired) {
-        await db.query(`INSERT INTO memory_write_deletions(receipt_id,workspace,session_id,session_key) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`,
-          [row.id,workspace,row.session_id,row.session_key]);
-        await requestWorkflow(db,'honcho','unwrite:'+row.id);
-      }
-      await db.query('COMMIT');
-    } catch(error){await db.query('ROLLBACK');throw error;}finally{db.release();}
+    await this.within(db=>retireWrites(db,stale.map(row=>row.id)));
   }
-  /** Forget one replaced write: the facts resting on it, then the write itself (ADR-0357). A write that was never sent
-   *  has nothing to forget; one whose answer was lost is looked up by its receipt, and one still absent ten minutes after
-   *  it was sent never landed, as reconcileReceipt reads it. */
+  /** Writes that may no longer be in memory, such as a removed message's, leave the engine one by one as well, and leave
+   *  nothing of their words there; the rest of their session stays (ADR-0461). A source that may still be learned, only not
+   *  as it was written, is learned again. */
+  private async remove(rows:any[]):Promise<void> {
+    await this.within(async db=>{
+      await retireWrites(db,rows.map(row=>row.id),true);
+      await requestIngest(db,rows.filter(row=>!row.projection_reference).map(row=>String(row.source_reference.id)));
+    });
+  }
+  private async within(run:(db:pg.PoolClient)=>Promise<void>):Promise<void> {
+    const db=await this.control.connect();
+    try{await db.query('BEGIN');await run(db);await db.query('COMMIT');}
+    catch(error){await db.query('ROLLBACK');throw error;}finally{db.release();}
+  }
+  /** Forget one replaced or removed write in the engine, with the facts resting on it (ADR-0357); the removed ones of its
+   *  session go together, so what was made of them is made again once, and none of them is learned again for another. They
+   *  wait for the correction sweep, which finds them page by page (ADR-0461). A write that was never sent has nothing to
+   *  forget; one whose answer was lost is looked up by its receipt, and one still absent ten minutes after it was sent
+   *  never landed, as reconcileReceipt reads it. */
   async forgetWrite(id:string,authority:ExecutionAuthority):Promise<boolean> {
     const db=await this.control.connect();let fenced=false,locked=false;
     try {
       fenced=await enterFamily(db,'honcho',authority.owner,authority.epoch);if(!fenced)throw new HttpError(409,'workflow_owner_changed');
       locked=(await db.query('SELECT pg_try_advisory_lock(803358) AS locked')).rows[0].locked;if(!locked)throw new HttpError(409,'memory_sync_busy');
-      const row=(await db.query(`SELECT d.*,r.state AS receipt_state,r.remote_id,r.uncertain_at>now()-interval '10 minutes' AS recent
+      const row=(await db.query(`SELECT d.*,r.attempts,r.remote_id,r.uncertain_at>now()-interval '10 minutes' AS recent
         FROM memory_write_deletions d LEFT JOIN memory_ingestion_receipts r ON r.id=d.receipt_id WHERE d.receipt_id=$1`,[id])).rows[0];
       if(!row)throw new HttpError(404,'memory_deletion_missing');if(row.state==='done')return true;
-      const done=async()=>{await db.query("UPDATE memory_write_deletions SET state='done',completed_at=now() WHERE receipt_id=$1",[id]);return true;};
-      try{await this.current(row.workspace);}
+      // Its message may be removed while an edit's request is answered: then this looks again and asks for the removal.
+      const done=async()=>(await db.query("UPDATE memory_write_deletions SET state='done',completed_at=now() WHERE receipt_id=$1 AND removed=$2",[id,row.removed])).rowCount===1;
+      try{const {binding}=await this.current(row.workspace);if(row.removed&&await this.sweeping(binding))return false;}
       catch(error) {
         // As a session deletion does: detached memory keeps its workspace, so this waits for it to come back (ADR-0339).
         if(error instanceof HttpError&&error.code==='memory_context_retired'&&
@@ -848,22 +848,25 @@ export class NativeMemoryRepository {
       if(!this.engine.forgetWrites){await this.rebuild(row.workspace,row.session_key);return done();}
       let remote:string|null=row.remote_id??null;
       if(!remote) {
-        if(!['uncertain','done'].includes(row.receipt_state))return done();
-        let found:EngineWrite[];
-        try{found=await this.engine.findWrites(row.workspace,row.session_id,id);}
-        catch(error) {
-          // Its session was deleted since, and the write with it.
-          if(error instanceof HttpError&&error.code===engineErrors.rejected)return done();
-          throw error;
-        }
+        if(!row.attempts)return done();
+        // An engine that answers with an error now may still hold it: that error ends this try, never the job.
+        const found=await this.engine.findWrites(row.workspace,row.session_id,id);
         if(found.length>1||found.some(write=>!engineId(write.id)||write.receipt!==id))throw new HttpError(409,'memory_receipt_conflict');
         remote=found[0]?.id as string??null;
         if(!remote)return row.recent?false:done();
+        // Kept: a removal later names this write too, and its receipt has nothing left to ask for.
+        await db.query("UPDATE memory_ingestion_receipts SET remote_id=$2,state='done',error_code=NULL WHERE id=$1",[id,remote]);
       }
+      const others=row.removed?(await db.query(`SELECT r.id,r.remote_id FROM memory_write_deletions d JOIN memory_ingestion_receipts r ON r.id=d.receipt_id
+        WHERE d.workspace=$1 AND d.session_id=$2 AND d.removed AND d.state<>'done' AND d.receipt_id<>$3 AND r.remote_id IS NOT NULL ORDER BY d.created_at,r.id LIMIT $4`,
+        [row.workspace,row.session_id,id,forgetWritesLimit-1])).rows:[];
       for(let page=0;page<10;page++) {
-        const step=await this.engine.forgetWrites(row.workspace,[remote]);
+        const step=await this.engine.forgetWrites(row.workspace,row.session_id,[remote,...others.map(other=>other.remote_id as string)],{removed:row.removed});
         if(step.removed)await db.query('UPDATE memory_write_deletions SET deleted_conclusions=deleted_conclusions+$2 WHERE receipt_id=$1',[id,step.removed]);
-        if(step.done)return done();
+        if(step.done) {
+          if(others.length)await db.query("UPDATE memory_write_deletions SET state='done',completed_at=now() WHERE receipt_id=ANY($1::text[])",[others.map(other=>other.id)]);
+          return done();
+        }
         if(step.waiting)break;
       }
       return false;
@@ -902,10 +905,7 @@ export class NativeMemoryRepository {
       if(carried)await this.changed(db,workspace,key);
       await db.query(`INSERT INTO memory_session_deletions(session_id,workspace,session_key) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`,[session.session_id,workspace,key]);
       await requestWorkflow(db,'honcho','delete:'+session.session_id);
-      for(const source of requeue) {
-        const generation=Number((await db.query("SELECT nextval('memory_ingest_requests') AS value")).rows[0].value);
-        await requestWorkflow(db,'honcho','ingest:'+source,generation);
-      }
+      await requestIngest(db,requeue);
       await db.query('COMMIT');return next;
     } catch(error){await db.query('ROLLBACK');throw error;}finally{db.release();}
   }
@@ -1024,16 +1024,41 @@ export class NativeMemoryRepository {
     const saved=(await this.contexts.access.stores.archive.query(`SELECT count(*)::int AS count FROM events WHERE origin='live' AND scope=ANY($1::text[])
       AND kind IN (${chatKindsSql(true)},'browser_input','browser_delivered_message')`,[scopes])).rows[0].count as number;
     let failed:number|null=null;
-    if(workspace&&this.engine.failedLearning)try{failed=await this.engine.failedLearning(workspace.id);}catch{}
+    if(workspace&&this.engine.failedLearning)try{failed=(await this.engine.failedLearning(workspace.id)).failed;}catch{}
     const {ids:_ids,...relearn}=workspace?await this.scope(workspace.id,audiences):{ids:[],conversations:0,sessions:0,messages:0,interpretations:0};
     return {workspace:workspace?.id??null,failed_learning:failed,relearn,replace:{saved_messages:saved}};
+  }
+  private lost:{failed:number;again:number}|null=null;private lostAsked=0;private counting:Promise<void>|null=null;
+  /** The learning that ended in an error and that the owner has not marked as seen, for Health (ADR-0461). The engine is
+   *  asked at most once a minute, also when it does not answer, and nobody waits longer than a second for it; null when
+   *  nothing is known. */
+  async lostLearning():Promise<{failed:number;again:number}|null> {
+    if(Date.now()-this.lostAsked>60000) {
+      this.lostAsked=Date.now();this.counting??=this.countLost().catch(()=>{}).finally(()=>{this.counting=null;});
+    }
+    if(!this.lost&&this.counting)await Promise.race([this.counting,new Promise(resolve=>setTimeout(resolve,1000).unref())]);
+    return this.lost;
+  }
+  /** Every one that failed until now stops counting on Health; one that fails after this, or again, counts, as for a task of
+   *  Nocheh's (ADR-0388). */
+  async seeLostLearning(principal:Reader):Promise<{marked:number}> {
+    admin(principal);const workspace=await this.attachedWorkspace();
+    if(!this.engine.seeFailedLearning)throw new HttpError(409,engineErrors.unsupported);
+    const marked=await this.engine.seeFailedLearning(workspace);
+    await this.counting;this.lost=null;this.lostAsked=0;return {marked};
+  }
+  private async countLost():Promise<void> {
+    const attached=(await this.control.query('SELECT attached FROM memory_engine_connection WHERE singleton')).rows[0]?.attached;
+    const workspace=attached&&this.engine.failedLearning?await this.workspace(await this.guards.state()):null;
+    if(!workspace){this.lost=null;return;}
+    const {unseen,again}=await this.engine.failedLearning!(workspace.id);this.lost={failed:unseen,again};
   }
   /** Ask the engine to run again the learning that ended in a terminal error, such as a provider outage.
    * Its saved messages are learned from where they are; nothing is resent. */
   async retryFailedLearning(principal:Reader) {
     admin(principal);const workspace=await this.attachedWorkspace();
     if(!this.engine.retryFailedLearning)throw new HttpError(409,engineErrors.unsupported);
-    const retried=await this.engine.retryFailedLearning(workspace);
+    const retried=await this.engine.retryFailedLearning(workspace);this.lost=null;this.lostAsked=0;
     if(retried) {
       const db=await this.control.connect();
       // A retried task keeps its old queue time, so readiness rechecks every failure again rather than only newer work.
@@ -1118,26 +1143,46 @@ export class NativeMemoryRepository {
       return false;
     } finally {await releaseOperation(db,async()=>{if(locked)await db.query('SELECT pg_advisory_unlock(803358)');if(fenced)await leaveFamily(db,'honcho');});}
   }
-  /** One bounded page of the correction sweep after a guard epoch: only sessions holding invalid writes are rebuilt. */
+  /** One bounded page of the correction sweep after a guard epoch. A write that may no longer be in memory leaves by
+   *  itself, and its session stays (ADR-0461). Only a session with no write left that may stay is rebuilt. A write that an
+   *  edit replaced earlier is checked too, as a summary may still repeat it. */
   async sweep(after:string,binding:GuardBinding,limit=100):Promise<{after:string;done:boolean;rebuilt:number}> {
-    const rows=(await this.control.query(`SELECT r.* FROM memory_ingestion_receipts r JOIN memory_generations g ON g.id=r.generation
-      WHERE g.installation_generation=$1 AND g.representation_version=$2 AND g.state<>'retired' AND r.retired_at IS NULL AND r.id>$3
+    const rows=(await this.control.query(`SELECT r.*,d.receipt_id IS NOT NULL AS replaced FROM memory_ingestion_receipts r JOIN memory_generations g ON g.id=r.generation
+      LEFT JOIN memory_write_deletions d ON d.receipt_id=r.id AND NOT d.removed
+        AND EXISTS (SELECT 1 FROM memory_sessions s WHERE s.workspace=d.workspace AND s.session_id=d.session_id)
+      WHERE g.installation_generation=$1 AND g.representation_version=$2 AND g.state<>'retired' AND (r.retired_at IS NULL OR d.receipt_id IS NOT NULL) AND r.id>$3
       ORDER BY r.id LIMIT $4`,[binding.generation,this.protocol,after,limit])).rows;
-    const invalid=new Map<string,{workspace:string;key:string}>(),superseded=new Map<string,any[]>();
+    const invalid=new Map<string,any[]>(),superseded=new Map<string,any[]>(),staying=new Set<string>(),again:string[]=[];let rebuilt=0;
     for(const row of rows) {
-      if(invalid.has(row.session_id)||await this.valid(row,binding))continue;
+      if(row.replaced){if(this.engine.forgetWrites&&!await this.valid(row,binding,{superseded:true}))again.push(row.id);continue;}
+      if(await this.valid(row,binding)){staying.add(row.session_id);continue;}
       // An earlier revision of an edited message leaves by itself, with only the facts resting on it, as the edit's own
       // learning would take it out (ADR-0357); its session stays.
       if(this.engine.forgetWrites&&await this.superseded(row)&&await this.valid(row,binding,{superseded:true})) {
         superseded.set(row.generation,[...superseded.get(row.generation)??[],row]);continue;
       }
-      invalid.set(row.session_id,{workspace:row.generation,key:row.session_key});
+      invalid.set(row.session_id,[...invalid.get(row.session_id)??[],row]);
     }
-    for(const item of invalid.values())await this.rebuild(item.workspace,item.key);
+    for(const [session,gone] of invalid) {
+      const {generation,session_key}=gone[0];
+      if(this.engine.forgetWrites&&(staying.has(session)||await this.anyValid(session,gone.map(row=>row.id),binding)))await this.remove(gone);
+      else{await this.rebuild(generation,session_key);rebuilt++;}
+    }
     // A write a rebuild above retired is gone with its session already.
     for(const [workspace,stale] of superseded)await this.replace(workspace,stale);
+    if(again.length)await this.within(db=>removeReplacedWrites(db,again));
     await this.guards.assertCurrent(binding);
-    return {after:rows.at(-1)?.id??after,done:rows.length<limit,rebuilt:invalid.size};
+    return {after:rows.at(-1)?.id??after,done:rows.length<limit,rebuilt};
+  }
+  /** Whether a session holds a write beside these that may stay in memory. */
+  private async anyValid(session:string,beside:string[],binding:GuardBinding):Promise<boolean> {
+    for(let after='';;) {
+      const rows=(await this.control.query(`SELECT * FROM memory_ingestion_receipts WHERE session_id=$1 AND retired_at IS NULL AND id>$2
+        AND NOT id=ANY($3::text[]) ORDER BY id LIMIT 100`,[session,after,beside])).rows;
+      for(const row of rows)if(await this.valid(row,binding,{superseded:true}))return true;
+      if(rows.length<100)return false;
+      after=rows.at(-1).id;
+    }
   }
   async observe(id:string):Promise<boolean> {
     const current=await this.current(id);
@@ -1451,17 +1496,20 @@ export class NativeMemoryRepository {
     const value=(await this.guards.read('derived_artifacts:'+output.id,current.binding)).value as {text:string};
     return {text:String(value.text??''),record:output.id};
   }
+  /** Whether the correction sweep of the last owner decision that holds memory has still to end. */
+  private async sweeping({generation,epoch}:GuardBinding):Promise<boolean> {
+    return !!(await this.control.query(`SELECT 1 FROM owner_commands c WHERE c.holds_memory AND c.epoch<=$2 AND c.epoch>coalesce((SELECT max(guard_epoch)
+      FROM learning_refresh_sweeps WHERE installation_generation=$1 AND family='honcho' AND stage='done'),0) LIMIT 1`,[generation,epoch])).rowCount;
+  }
   /** An owner decision, such as retiring a message, can make engine writes invalid. The engine keeps them until a
-   * correction sweep at that decision's epoch or later rebuilds their sessions and the engine deletes the old ones with
-   * the facts learned from them. Summaries, representations and recall answers cite nothing, so none is read until then.
+   * correction sweep at that decision's epoch or later takes them out and the engine has forgotten them, with the facts
+   * learned from them. Summaries, representations and recall answers cite nothing, so none is read until then.
    * Other epoch changes, such as learning publications, do not hold memory, and neither do owner decisions that
    * cannot make a write invalid, such as answering a suggestion card (ADR-0223). */
   private async correcting(current:Current):Promise<boolean> {
-    const {generation,epoch}=current.binding;
-    const uncorrected=await this.control.query(`SELECT 1 FROM owner_commands c WHERE c.holds_memory AND c.epoch<=$2 AND c.epoch>coalesce((SELECT max(guard_epoch)
-      FROM learning_refresh_sweeps WHERE installation_generation=$1 AND family='honcho' AND stage='done'),0) LIMIT 1`,[generation,epoch]);
-    if(uncorrected.rowCount)return true;
-    return !!(await this.control.query(`SELECT 1 FROM memory_session_deletions WHERE workspace=$1 AND state<>'done' LIMIT 1`,[current.row.id])).rowCount;
+    if(await this.sweeping(current.binding))return true;
+    return !!(await this.control.query(`SELECT 1 FROM memory_session_deletions WHERE workspace=$1 AND state<>'done'
+      UNION ALL SELECT 1 FROM memory_write_deletions WHERE workspace=$1 AND removed AND state<>'done' LIMIT 1`,[current.row.id])).rowCount;
   }
   /** Freshness is checked when a message arrives: the turn reads the engine's current context for its own conversation.
    * An owner turn also reads the owner's forwards and files, side by side, as a block of its own; when only that read

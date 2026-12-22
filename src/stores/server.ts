@@ -395,7 +395,12 @@ export function storageServer(s:StorageServices,config:Settings,call:RuntimeCall
         if(/^\/v1\/workflows\/[a-f0-9]{64}$/.test(path))
           return json(res,200,(await withSeen(s.stores.control,[await workflowDetail(s.stores.control,path.split('/').at(-1)!) as {id:string;state:string}]))[0]);
       }
-      if(path==='/v1/workflows/seen'&&req.method==='POST')return json(res,200,await markWorkflowsSeen(s.stores.control,principal,await readJson(req)));
+      if(path==='/v1/workflows/seen'&&req.method==='POST') {
+        const body=object(await readJson(req));
+        // Learning the memory engine gave up on is no workflow of Nocheh's, but the owner marks it the same way (ADR-0461).
+        return json(res,200,body.state==='learning'&&Object.keys(body).length===1?await s.memory.seeLostLearning(principal):
+          await markWorkflowsSeen(s.stores.control,principal,body));
+      }
       if(path==='/v1/workflows/retry-failed'&&req.method==='POST')return json(res,200,await retryFailedWorkflows(s.stores.control,principal));
       const control=path.match(/^\/v1\/workflows\/([a-f0-9]{64})\/(retry|cancel)$/);
       if(control&&req.method==='POST')return json(res,200,await controlStorageWorkflow(s.stores.control,principal,control[1]!,control[2]!,await readJson(req)));
@@ -665,7 +670,7 @@ export function storageServer(s:StorageServices,config:Settings,call:RuntimeCall
         return json(res,200,{records,next});
       }
       if(path==='/v1/status') {
-        const [guard,archive,services,spool,dispatches,sends,memoryDay]=await Promise.all([s.guards.state(),s.sources.status(principal),
+        const [guard,archive,services,spool,dispatches,sends,memoryDay,lost]=await Promise.all([s.guards.state(),s.sources.status(principal),
           s.stores.control.query('SELECT service,seen_at FROM service_heartbeats ORDER BY service'),
           // Health shows incoming updates that could not be saved and the latest replies' states.
           s.stores.control.query('SELECT attempts,error_code,seen_at FROM spool_failures ORDER BY seen_at DESC LIMIT 100'),
@@ -673,12 +678,14 @@ export function storageServer(s:StorageServices,config:Settings,call:RuntimeCall
           // And what the chat apps refused or never answered in the last day.
           s.chatSends.summary(),
           // And the memory steps that failed today where Hermes can't see them: labelling notes, and recall's ask of the owner's forwards and files.
-          memoryProblems(s.stores.control)]);
+          memoryProblems(s.stores.control),
+          // And the learning the memory engine gave up on.
+          s.memory.lostLearning().catch(()=>null)]);
         const received=new Map((await s.stores.archive.query('SELECT id,received_at FROM events WHERE id=ANY($1::text[])',
           [dispatches.rows.map(row=>row.event_id)])).rows.map(row=>[row.id,row.received_at]));
         return json(res,200,{service:config.service,storage_layout:'original-only-v1',guard,guard_mode:guard.mode,
           archive:{...archive,spool_failures:spool.rows,workflows:dispatches.rows.map(row=>({...row,received_at:received.get(row.event_id)??null}))},
-          chat_sends:sends,memory_problems:memoryDay,services:services.rows,workers:status()});
+          chat_sends:sends,memory_problems:memoryDay,memory_learning:lost,services:services.rows,workers:status()});
       }
     }
     throw new HttpError(404,'not_found');

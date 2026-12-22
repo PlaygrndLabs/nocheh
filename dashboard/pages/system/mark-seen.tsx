@@ -7,7 +7,7 @@ import {refreshResources} from '../../lib/resource';
 import {Button} from '../../ui/core';
 import {useFeedback} from '../../ui/overlay';
 
-type Target = {id: string} | {state: 'failed' | 'ambiguous'; count: number};
+type Target = {id: string} | {state: 'failed' | 'ambiguous' | 'learning'; count: number};
 
 export function MarkSeen({
   target,
@@ -26,7 +26,7 @@ export function MarkSeen({
       many &&
       !(await confirm({
         title: `Mark ${target.count === 1 ? 'this task' : `these ${target.count} tasks`} as seen?`,
-        body: 'They stay in Background work but stop counting on Health. A new failure still shows.',
+        body: `They stay in ${target.state === 'learning' ? 'Memory' : 'Background work'} but stop counting on Health. A new failure still shows.`,
         confirm: 'Mark as seen',
       }))
     )

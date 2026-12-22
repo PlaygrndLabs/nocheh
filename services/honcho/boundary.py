@@ -122,7 +122,7 @@ def install_transport(httpx,background=False):
 # marked as context only: the prompt's rules still learn only from the batch's own messages.
 EARLIER_LIMIT,EARLIER_MINUTES,EARLIER_CHARACTERS=6,60,300
 EARLIER=contextvars.ContextVar('nocheh_honcho_earlier',default=())
-EARLIER_SQL=("SELECT peer_name,content,created_at FROM messages WHERE tenant_id=:tenant AND workspace_name=:workspace AND session_name=:session "
+EARLIER_SQL=("SELECT id,peer_name,content,created_at FROM messages WHERE tenant_id=:tenant AND workspace_name=:workspace AND session_name=:session "
              "AND id<:first AND deleted_at IS NULL AND created_at>=:since ORDER BY id DESC LIMIT :limit")
 EARLIER_HEADING=('Earlier messages in this chat, oldest first, for understanding the messages below only. '
                  'They were learned already: never write an observation from them on their own.')
@@ -169,20 +169,53 @@ def with_earlier(prompt,lines):
     block='\n'.join(('<earlier_messages>',EARLIER_HEADING,*lines,'</earlier_messages>',''))
     return prompt.replace(MESSAGES_MARK,block+MESSAGES_MARK,1)
 
+# The messages the running batch read, and which of them are left once one was found gone.
+READ=contextvars.ContextVar('nocheh_honcho_read',default=None)
+STILL_SQL='SELECT id FROM messages WHERE workspace_name=:workspace AND id=ANY(:ids)'
+# A save and a removal (provenance.FORGET_ALONE_SQL) never overlap, so the removal finds every fact of an earlier save.
+SAVING_SQL="SELECT pg_advisory_xact_lock_shared(hashtextextended('nocheh_forget:'||CAST(:workspace AS text),0))"
+class Gone(Exception): pass
+
+def bind_saving(crud,text):
+    # What learning wrote from a message that was removed or edited meanwhile is not saved: nothing would take it out again
+    # (ADR-0461).
+    original=crud.create_documents
+    @functools.wraps(original)
+    async def run(db,documents,workspace_name,*args,**kwargs):
+        read=READ.get()
+        if read:
+            await db.execute(text(SAVING_SQL),{'workspace':workspace_name})
+            left={row[0] for row in (await db.execute(text(STILL_SQL),{'workspace':workspace_name,'ids':sorted(read['ids'])})).all()}
+            if left!=read['ids']:
+                read['left']=left
+                raise Gone('message_gone_while_learned')
+        return await original(db,documents,workspace_name,*args,**kwargs)
+    crud.create_documents=run
+
 def bind_earlier(consumer,deriver,tracked_db,text,timedelta):
     batch,prompt=consumer.process_representation_tasks_batch,deriver.minimal_deriver_prompt
     @functools.wraps(batch)
     async def run(messages,*args,**kwargs):
-        lines=()
-        if messages:
-            first=min(messages,key=lambda message:message.id)
-            async with tracked_db('nocheh.earlier_messages',read_only=True) as db:
-                rows=(await db.execute(text(EARLIER_SQL),{'tenant':first.tenant_id,'workspace':first.workspace_name,'session':first.session_name,'first':first.id,
-                    'since':first.created_at-timedelta(minutes=EARLIER_MINUTES),'limit':EARLIER_LIMIT})).all()
-            lines=earlier_lines(rows)
-        token=EARLIER.set(lines)
-        try: return await batch(messages,*args,**kwargs)
-        finally: EARLIER.reset(token)
+        while True:
+            lines,read=(),None
+            if messages:
+                first=min(messages,key=lambda message:message.id)
+                async with tracked_db('nocheh.earlier_messages',read_only=True) as db:
+                    rows=(await db.execute(text(EARLIER_SQL),{'tenant':first.tenant_id,'workspace':first.workspace_name,'session':first.session_name,'first':first.id,
+                        'since':first.created_at-timedelta(minutes=EARLIER_MINUTES),'limit':EARLIER_LIMIT})).all()
+                lines=earlier_lines(rows)
+                read={'ids':{message.id for message in messages}|{row.id for row in rows},'left':None}
+            tokens=EARLIER.set(lines),READ.set(read)
+            done=None
+            try: done=await batch(messages,*args,**kwargs)
+            except Exception:
+                if not read or read['left'] is None: raise
+            finally: EARLIER.reset(tokens[0]);READ.reset(tokens[1])
+            if not read or read['left'] is None: return done
+            # Learned again without the message that has gone, unless it was the only one to learn.
+            messages=[message for message in messages if message.id in read['left']]
+            kwargs['queue_item_message_ids']=[identifier for identifier in kwargs['queue_item_message_ids'] if identifier in read['left']]
+            if not kwargs['queue_item_message_ids']: return None
     @functools.wraps(prompt)
     def build(*args,**kwargs): return with_earlier(prompt(*args,**kwargs),EARLIER.get())
     consumer.process_representation_tasks_batch=run

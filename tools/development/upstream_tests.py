@@ -6,6 +6,7 @@ Nothing here needs a key or calls a model; both suites fake every provider and r
   honcho  Honcho's whole pytest suite, as its own CI runs it, against a synthetic Postgres 18 with pgvector
           (NOCHEH_CHECK_VECTOR_PGPORT on PGHOST, started with cluster_name=nocheh-stores-fixture). Upstream tests on
           Postgres 15, so this also catches what changes on the version Nocheh runs.
+  plugin  Nocheh's own Honcho plugin on that Honcho's real tables, in the same Postgres (honcho_plugin_tests.py).
   hermes  The Hermes test files for the Hermes modules Nocheh's plugins import (named after them), plus the storage,
           contract, cron and memory-plugin folders, through Hermes's own per-file runner.
 
@@ -24,7 +25,7 @@ HERMES = ENVIRONMENTS / 'hermes-agent'
 HERMES_TEST_PYTHON = ENVIRONMENTS / 'hermes-upstream/bin/python'
 HONCHO = ENVIRONMENTS / 'honcho-upstream'
 HONCHO_TEST_PYTHON = ENVIRONMENTS / 'honcho-dev/bin/python'
-HONCHO_DATABASE = 'honcho_upstream'
+HONCHO_DATABASE, PLUGIN_DATABASE = 'honcho_upstream', 'honcho_plugin'
 # Whole Hermes test folders Nocheh depends on beyond single modules: the session store and its contracts (the
 # history Nocheh reads and edits), schedules, and the memory provider plugins.
 HERMES_FOLDERS = ('persistence_sqlite', 'contracts', 'cron', 'plugins/memory')
@@ -103,25 +104,50 @@ def hermes_files():
     return sorted(str(path.relative_to(HERMES)) for path in files)
 
 
-def honcho(logs):
-    """Honcho's pytest suite on a fresh database of the pgvector cluster."""
+def honcho_environment(database):
+    """A fresh database of the pgvector cluster, and the settings Honcho runs its tests with on it."""
     port = os.environ.get('NOCHEH_CHECK_VECTOR_PGPORT')
     if not port:
         raise SystemExit('Set NOCHEH_CHECK_VECTOR_PGPORT to a synthetic Postgres 18 with pgvector (see --help).')
     from tools.development.check_all import psql
     if psql(port, 'postgres', "SELECT current_setting('cluster_name')") != 'nocheh-stores-fixture':
         raise SystemExit('The pgvector Postgres must be a synthetic one started with cluster_name=nocheh-stores-fixture.')
-    psql(port, 'postgres', f'DROP DATABASE IF EXISTS {HONCHO_DATABASE} WITH (FORCE)')
-    psql(port, 'postgres', f'CREATE DATABASE {HONCHO_DATABASE}')
+    psql(port, 'postgres', f'DROP DATABASE IF EXISTS {database} WITH (FORCE)')
+    psql(port, 'postgres', f'CREATE DATABASE {database}')
     user, password = os.environ.get('PGUSER', 'postgres'), os.environ.get('PGPASSWORD', '')
     credentials = user + (':' + password if password else '')
-    report = logs / 'honcho.xml'
-    environment = {**os.environ, **HONCHO_SETTINGS, 'PYTHONDONTWRITEBYTECODE': '1',
-                   'DB_CONNECTION_URI': f"postgresql+psycopg://{credentials}@{os.environ['PGHOST']}:{port}/{HONCHO_DATABASE}"}
+    return {**os.environ, **HONCHO_SETTINGS, 'PYTHONDONTWRITEBYTECODE': '1',
+            'DB_CONNECTION_URI': f"postgresql+psycopg://{credentials}@{os.environ['PGHOST']}:{port}/{database}"}
+
+
+def honcho(logs):
+    """Honcho's pytest suite on a fresh database of the pgvector cluster."""
+    report, environment = logs / 'honcho.xml', honcho_environment(HONCHO_DATABASE)
     with (logs / 'honcho.log').open('w') as log:
         subprocess.run([str(HONCHO_TEST_PYTHON), '-m', 'pytest', '-q', '-p', 'no:cacheprovider', '--junitxml', str(report)],
                        cwd=HONCHO, env=environment, stdout=log, stderr=subprocess.STDOUT)
     return honcho_report(report)
+
+
+def plugin(logs):
+    """Nocheh's Honcho plugin on a fresh database Honcho itself migrated."""
+    environment = {**honcho_environment(PLUGIN_DATABASE), 'PYTHONPATH': f'{HONCHO}{os.pathsep}{ROOT}', 'LLM_OPENAI_API_KEY': 'test-key'}
+    log = logs / 'plugin.log'
+    with log.open('w') as output:
+        if subprocess.run([str(HONCHO_TEST_PYTHON), 'scripts/provision_db.py'], cwd=HONCHO, env=environment, stdout=output,
+                          stderr=subprocess.STDOUT).returncode == 0:
+            subprocess.run([str(HONCHO_TEST_PYTHON), '-m', 'unittest', '-v', 'tools.development.honcho_plugin_tests'],
+                           cwd=HONCHO, env=environment, stdout=output, stderr=subprocess.STDOUT)
+    return plugin_report(log.read_text(errors='replace'))
+
+
+def plugin_report(text):
+    """Tests run, skipped and failed, from the output of Python's unittest."""
+    ran = re.search(r'^Ran (\d+) tests? in ', text, re.M)
+    if not ran or ran.group(1) == '0':
+        return 0, 0, [{'test': 'plugin :: (whole suite)', 'error': 'did not finish or ran nothing; see upstream/plugin.log'}]
+    failed = dict.fromkeys(re.findall(r'^(?:FAIL|ERROR): (\w+)', text, re.M), 'see upstream/plugin.log')
+    return int(ran.group(1)), 0, [{'test': 'plugin :: ' + name, 'error': error} for name, error in failed.items()]
 
 
 def honcho_report(report):
@@ -178,7 +204,7 @@ def hermes_report(text):
             [{'test': 'hermes :: ' + name, 'error': error} for name, error in sorted(failed.items())])
 
 
-SUITES = {'honcho': honcho, 'hermes': hermes}
+SUITES = {'honcho': honcho, 'plugin': plugin, 'hermes': hermes}
 
 
 def upstream(results, only=None):
@@ -190,7 +216,7 @@ def upstream(results, only=None):
     for name, suite in SUITES.items():
         if only and name not in only:
             continue
-        python = HONCHO_TEST_PYTHON if name == 'honcho' else HERMES_TEST_PYTHON
+        python = HERMES_TEST_PYTHON if name == 'hermes' else HONCHO_TEST_PYTHON
         if not python.exists():
             raise SystemExit(f'{python} is missing: run with --setup first.')
         count, skips, found = suite(logs)

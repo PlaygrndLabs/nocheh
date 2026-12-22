@@ -227,6 +227,9 @@ Checks and follow-ups:
 - A reworded Fact starts no memory sweep ([ADR-0361](docs/adr/0361-a-reworded-fact-starts-no-memory-sweep.md)): on the
   development install, after the update, "Replace long-term memory" reaches Ready, the epoch moves only on rewordings and
   owner changes, and open background work drains; no `invalid_learning_batch` job keeps retrying.
+- Long-term memory survives a removal and an outage ([ADR-0461](docs/adr/0461-memory-survives-a-removal-and-an-outage.md)):
+  after the update, read only: Health counts the learning that failed before it, and none of it runs by itself. At the
+  next hide of a learned message, its chat's session and other facts stay, and memory reads come back within minutes.
 - A reaction or a hide asks again only for its own messages
   ([ADR-0462](docs/adr/0462-a-reaction-or-a-hide-asks-again-only-for-its-own-messages.md)): after the update, read only:
   an archive pass that runs while people react reaches its end, and a reaction makes a handful of workflow runs.

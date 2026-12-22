@@ -414,3 +414,15 @@ test('failed and uncertain task lines offer Mark as seen for the tasks that may 
   // Tasks that will retry clear on their own, so their line has nothing to mark.
   assert.equal(issues(work([{family: 'telegram', state: 'retryable_failed', count: 1}]))[0].seen, undefined);
 });
+
+test('learning long-term memory gave up on stays on Health until it is learned or seen', () => {
+  const found = memory_learning => issues({archive: {archive: {}, memory_learning}});
+  for (const none of [undefined, null, {failed: 0, again: 0}]) assert.deepEqual(found(none), []);
+  const [mixed] = found({failed: 202, again: 5});
+  assert.equal(mixed.text, 'Long-term memory couldn’t finish 202 learning tasks');
+  assert.equal(mixed.detail, 'Nocheh tries 5 of them again by itself. Run the rest again in Memory. The messages are kept.');
+  assert.deepEqual(mixed.seen, {state: 'learning', count: 202});
+  assert.equal(found({failed: 1, again: 1})[0].text, 'Long-term memory couldn’t finish 1 learning task');
+  assert.equal(found({failed: 1, again: 1})[0].detail, 'Nocheh tries again by itself. The messages are kept.');
+  assert.equal(found({failed: 2, again: 0})[0].detail, 'Run them again in Memory. The messages are kept.');
+});

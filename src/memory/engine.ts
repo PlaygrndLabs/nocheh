@@ -26,6 +26,9 @@ export type ForgetStep={done:boolean;removed:number;waiting?:true};
 /** Why a fact is hidden: a newer one replaced it, it went unused, or the owner hid or corrected it (ADR-0423). */
 export type HiddenReason='replaced'|'unused'|'owner'|'corrected';
 export type HiddenFact={id:string;content:string;participant:string;wall:boolean;copyOf:string|null;reason:HiddenReason;hiddenAt:string|null;createdAt:string};
+export type FailedLearning={failed:number;unseen:number;again:number};
+/** The most writes one forgetWrites call takes. */
+export const forgetWritesLimit=500;
 /** `exactCitations` per fact: true when it cites the writes it came from, false when only its whole learning batch
  * is known, null when it brings no writes. */
 export type EngineTrace={facts:{id:string;parents:string[];deleted:boolean;exactCitations:boolean|null}[];writes:{id:string;receipt:string}[];limitations:string[]};
@@ -60,7 +63,7 @@ export type MemoryEngine={
   openSpace(space:string):Promise<void>;
   addParticipant(space:string,participant:string,role:ParticipantRole):Promise<void>;
   openSession(space:string,session:string,participants:Record<string,ParticipantRole>,walls?:readonly string[]):Promise<void>;
-  /** Writes in a session that carry a receipt. A deleted session is a rejection. */
+  /** Writes in a session that carry a receipt; none when the session is deleted. */
   findWrites(space:string,session:string,receipt:string):Promise<EngineWrite[]>;
   /** Write once. The answer lists the write as the engine stored it. */
   write(space:string,session:string,input:EngineWriteInput):Promise<EngineWrite[]>;
@@ -70,8 +73,11 @@ export type MemoryEngine={
   busy(space:string,session?:string):Promise<boolean>;
   /** Learning ended in an error for work queued since `since`, or ever. */
   failing(space:string,since?:Date|null):Promise<boolean>;
-  /** How many learning tasks ended in an error; absent when the engine cannot tell. */
-  failedLearning?(space:string):Promise<number>;
+  /** How many learning tasks ended in an error, how many of those the owner has not marked as seen, and how many of these the
+   *  engine runs again by itself; absent when it cannot tell. */
+  failedLearning?(space:string):Promise<FailedLearning>;
+  /** Mark every task that ended in an error as seen by the owner; answers how many were not yet. A task that fails again counts again. */
+  seeFailedLearning?(space:string):Promise<number>;
   /** Run failed learning again from what the engine already holds; answers how many it retried. */
   retryFailedLearning?(space:string):Promise<number>;
 
@@ -125,10 +131,12 @@ export type MemoryEngine={
   /** Delete facts learned from a session, then the session itself. `removed` counts the facts each step deleted, the
    *  session's own included when its deletion starts. */
   forgetSession(space:string,session:string):Promise<ForgetStep>;
-  /** Delete the facts resting on some writes, then the writes themselves, by the engine's write ids (`EngineWrite.id`), so
-   *  an edit replaces only its earlier text (ADR-0357). `waiting` while the engine is still learning from them. Absent when
-   *  the engine cannot: an edit then replaces every session that held the earlier text. */
-  forgetWrites?(space:string,writes:readonly string[]):Promise<ForgetStep>;
+  /** Delete writes of a session by the engine's write ids (`EngineWrite.id`), with the facts resting on them, and leave the
+   *  rest of the session as it is (ADR-0357, ADR-0461). `waiting` while the engine is learning from them. `removed` when
+   *  their message is gone rather than replaced by an edit: then nothing that may hold its words stays, such as a summary
+   *  or a fact learned with them in view, and a write the engine no longer holds is one it forgot before. Absent when the
+   *  engine cannot: Nocheh then replaces every session that held them. */
+  forgetWrites?(space:string,session:string,writes:readonly string[],options:{removed:boolean}):Promise<ForgetStep>;
   /** Delete a space's sessions, then the space itself. */
   forgetSpace(space:string):Promise<ForgetStep>;
   /** Which writes the named facts came from; absent when the engine cannot tell. */

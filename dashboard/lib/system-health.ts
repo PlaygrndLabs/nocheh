@@ -59,7 +59,7 @@ export type Issue = {
   detail?: string;
   link?: string;
   action?: string;
-  seen?: {state: 'failed' | 'ambiguous'; count: number};
+  seen?: {state: 'failed' | 'ambiguous' | 'learning'; count: number};
 };
 
 /** One send as storage lists it: codes and ids only, never what was said. */
@@ -244,6 +244,8 @@ export function issues(m: any): Issue[] {
       action: 'Review',
       seen: {state: 'ambiguous', count: work.uncertain},
     });
+  const learning = learningIssue(m);
+  if (learning) list.push(learning);
   if (m.workflows?.unavailable)
     list.push({
       tone: 'warn',
@@ -389,6 +391,28 @@ export function issues(m: any): Issue[] {
   list.push(...backupIssues(m));
   list.push(...resourceIssues(m));
   return list;
+}
+
+/** What long-term memory gave up learning, until it is learned after all or the owner has seen it (ADR-0461). */
+export function learningIssue(m: any): Issue | null {
+  const lost = m?.archive?.memory_learning;
+  if (!(lost?.failed > 0)) return null;
+  const again = lost.again > 0 ? lost.again : 0;
+  const left = lost.failed - again;
+  return {
+    tone: 'warn',
+    text: `Long-term memory couldn’t finish ${count(lost.failed)} learning ${lost.failed === 1 ? 'task' : 'tasks'}`,
+    detail: [
+      again && `Nocheh tries ${left ? count(again) + ' of them ' : ''}again by itself.`,
+      left && `Run ${again ? 'the rest' : left === 1 ? 'it' : 'them'} again in Memory.`,
+      'The messages are kept.',
+    ]
+      .filter(Boolean)
+      .join(' '),
+    link: href('memory', {view: 'longterm', tab: 'actions'}),
+    action: 'Memory',
+    seen: {state: 'learning', count: lost.failed},
+  };
 }
 
 /** Near out of disk or memory (ADR-0345), with the same limits as the problem notice. */

@@ -11,7 +11,7 @@ Sections, in this order:
 
 One more section runs only when asked for with --only, before an upgrade of Hermes or Honcho goes live:
   upstream Hermes's and Honcho's own tests at the pinned revisions (tools/development/upstream_tests.py). It needs
-           NOCHEH_CHECK_VECTOR_PGPORT: a synthetic Postgres 18 with pgvector on PGHOST. --files honcho or hermes picks one.
+           NOCHEH_CHECK_VECTOR_PGPORT: a synthetic Postgres 18 with pgvector on PGHOST. --files honcho, plugin or hermes picks one.
 
 What it needs:
   Node 26 after `npm ci`.

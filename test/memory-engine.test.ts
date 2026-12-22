@@ -167,22 +167,21 @@ test('a session\'s own facts count as removed once its deletion starts',async()=
   assert.deepEqual(await older.engine.forgetSession('space','s1'),{done:false,removed:0,waiting:true},'a plugin that does not count reports none');
 });
 
-test('forgetting a replaced write deletes the facts resting on it, then has the plugin tombstone it',async()=>{
-  const answers:any[]=[{state:'waiting'},{state:'conclusions',ids:[id(1),id(2)]},{state:'conclusions',ids:[]},{state:'done',removed:1}];
-  const {calls,engine}=fake((path,_body,method)=>path.endsWith('/nocheh/message-forget')?answers.shift():method==='DELETE'?{deleted:true}:{});
+test('forgetting writes asks the plugin to do it in one step, saying whether they were removed',async()=>{
+  const answers:any[]=[{state:'waiting'},{state:'done',removed:2,relearned:0}];
+  const {calls,engine}=fake(path=>path.endsWith('/nocheh/message-forget')?answers.shift():{});
   // Honcho still learning from it: nothing is deleted yet.
-  assert.deepEqual(await engine.forgetWrites('space',[id(9),id(9)]),{done:false,removed:0,waiting:true});
-  assert.deepEqual(calls.at(-1)!.body,{message_ids:[id(9)],limit:100});
-  assert.deepEqual(await engine.forgetWrites('space',[id(9)]),{done:false,removed:2});
-  assert.deepEqual(calls.filter(c=>c.method==='DELETE').map(c=>c.path),['/v3/workspaces/space/conclusions/'+id(1),'/v3/workspaces/space/conclusions/'+id(2)],
-    'by Honcho\'s own delete');
-  assert.deepEqual(await engine.forgetWrites('space',[id(9)]),{done:false,removed:0},'a page of hidden facts only asks again');
-  assert.deepEqual(await engine.forgetWrites('space',[id(9)]),{done:true,removed:0});
-  await assert.rejects(engine.forgetWrites('space',['not a native id']),{code:'invalid_memory_writes'});
-  await assert.rejects(engine.forgetWrites('space',[]),{code:'invalid_memory_writes'});
-  for(const answer of [{state:'conclusions',ids:['bad']},{state:'odd'},null]) {
+  assert.deepEqual(await engine.forgetWrites('space','s1',[id(9),id(9)],{removed:false}),{done:false,removed:0,waiting:true});
+  assert.deepEqual(calls.at(-1)!.body,{message_ids:[id(9)],session_id:'s1',removed:false});
+  assert.deepEqual(await engine.forgetWrites('space','s1',[id(9),id(8)],{removed:true}),{done:true,removed:2});
+  assert.deepEqual(calls.at(-1)!.body,{message_ids:[id(9),id(8)],session_id:'s1',removed:true});
+  assert.equal(calls.filter(c=>c.method==='DELETE').length,0,'nothing is deleted piece by piece');
+  await assert.rejects(engine.forgetWrites('space','s1',['not a native id'],{removed:true}),{code:'invalid_memory_writes'});
+  await assert.rejects(engine.forgetWrites('space','s1',[],{removed:true}),{code:'invalid_memory_writes'});
+  await assert.rejects(engine.forgetWrites('space','a/b',[id(9)],{removed:true}),{code:'invalid_memory_writes'});
+  for(const answer of [{state:'done'},{state:'done',removed:-1},{state:'odd'},null]) {
     const bad=fake(()=>answer);
-    await assert.rejects(bad.engine.forgetWrites('space',[id(9)]),{code:'invalid_honcho_message_forget'});
+    await assert.rejects(bad.engine.forgetWrites('space','s1',[id(9)],{removed:true}),{code:'invalid_honcho_message_forget'});
   }
 });
 
@@ -215,9 +214,12 @@ test('a trace must answer for exactly the facts asked about',async()=>{
 
 test('progress reads Honcho queue state and checks its answers',async()=>{
   const {engine}=fake(path=>path.includes('/queue/status')?{pending_work_units:0,in_progress_work_units:1}
-    :path.includes('/failed-learning/retry')?{retried:-1}:path.includes('/failed-learning')?{failed:3}:{failed_items:'yes'});
+    :path.includes('/failed-learning/retry')?{retried:-1}:path.includes('/failed-learning/seen')?{marked:path.includes('/odd/')?null:2}
+    :path.includes('/failed-learning')?{failed:3,unseen:path.includes('/odd/')?4:2,again:path.includes('/uneven/')?3:1}:{failed_items:'yes'});
   assert.equal(await engine.busy('space'),true);
-  assert.equal(await engine.failedLearning('space'),3);
+  assert.deepEqual(await engine.failedLearning('space'),{failed:3,unseen:2,again:1});assert.equal(await engine.seeFailedLearning('space'),2);
+  for(const space of ['odd','uneven'])await assert.rejects(engine.failedLearning(space),{code:'memory_engine_invalid_response'});
+  await assert.rejects(engine.seeFailedLearning('odd'),{code:'memory_engine_invalid_response'});
   await assert.rejects(engine.retryFailedLearning('space'),{code:'invalid_honcho_retry'});
   await assert.rejects(engine.failing('space'),{code:'honcho_queue_health_invalid'});
 });

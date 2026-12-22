@@ -11,7 +11,7 @@ import {emptied} from './derived.js';
 import {textValues} from '../guarded.js';
 import {connectAdminStores,type StorePools} from './connections.js';
 import {searchText} from './search-words.js';
-import {requestWorkflow} from '../workflows/store.js';
+import {removeReplacedWrites,requestIngest,retireWrites} from './memory-writes.js';
 
 /** How long after its hide a message is removed: a reply that was running for it has stopped by then. */
 const PURGE_AFTER='2 minutes';
@@ -239,7 +239,7 @@ export class OffRecordPurge {
     await control.query('UPDATE off_record_purges SET purged_at=now() WHERE object_id=$1',[object]);
     await this.forgetControl(gone);
 
-    await this.relearn([...quoting,...await this.beside(quoting,gone)]);
+    await this.relearn(quoting,await this.beside(quoting,gone));
     for(const carrier of carriers)await archive.query('UPDATE events SET payload=$2,wire=$3 WHERE id=$1',[carrier.id,Buffer.from(canonical(carrier.payload)),
       carrier.wire===null?null:Buffer.from(canonical(carrier.wire))]);
 
@@ -314,14 +314,16 @@ export class OffRecordPurge {
       WHERE ${names('v.evidence','$1')} AND NOT (item->>'id'=ANY($1::text[])) AND NOT (item->>'id'=ANY($2::text[]))`,[quoting,gone])).rows.map(row=>row.id as string);
   }
 
-  /** Ask long-term memory to learn those of these messages that it holds again as they are now; what it wrote of them
-   *  before then leaves it. */
-  private async relearn(sources:string[]):Promise<void> {
-    if(!sources.length)return;
+  /** Ask long-term memory to learn those of these messages that it holds again as they are now. What it wrote of the
+   *  quoting ones holds the removed words, so it leaves memory as the removed message does (ADR-0461). */
+  private async relearn(quoting:string[],beside:string[]):Promise<void> {
+    if(!quoting.length&&!beside.length)return;
     await this.within(this.stores.control,async client=>{
-      const events=(await client.query(`SELECT DISTINCT source_reference->>'id' AS id FROM memory_ingestion_receipts
-        WHERE retired_at IS NULL AND source_reference->>'id'=ANY($1::text[])`,[sources])).rows.map(row=>row.id as string);
-      for(const event of events)await requestWorkflow(client,'honcho','ingest:'+event,Number((await client.query("SELECT nextval('memory_ingest_requests') AS value")).rows[0].value));
+      const written=(await client.query(`SELECT id,source_reference->>'id' AS event,retired_at IS NULL AS held FROM memory_ingestion_receipts
+        WHERE source_reference->>'id'=ANY($1::text[])`,[[...quoting,...beside]])).rows;
+      const quotes=written.filter(row=>quoting.includes(row.event)).map(row=>row.id as string);
+      await retireWrites(client,quotes,true);await removeReplacedWrites(client,quotes);
+      await requestIngest(client,written.filter(row=>row.held).map(row=>row.event as string));
     });
   }
 

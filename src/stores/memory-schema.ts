@@ -105,6 +105,9 @@ CREATE TABLE IF NOT EXISTS memory_write_deletions (
  state text NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','done')),deleted_conclusions integer NOT NULL DEFAULT 0,
  created_at timestamptz NOT NULL DEFAULT now(),completed_at timestamptz
 );
+-- A write whose message was removed, not replaced (ADR-0461): memory is not read until nothing of it is left in the engine.
+ALTER TABLE memory_write_deletions ADD COLUMN IF NOT EXISTS removed boolean NOT NULL DEFAULT false;
+CREATE INDEX IF NOT EXISTS memory_write_deletions_removing ON memory_write_deletions(workspace,session_id) WHERE removed AND state<>'done';
 CREATE SEQUENCE IF NOT EXISTS memory_ingest_requests;
 CREATE TABLE IF NOT EXISTS memory_workspace_deletions (
  workspace text PRIMARY KEY,state text NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','done')),

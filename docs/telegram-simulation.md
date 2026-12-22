@@ -214,10 +214,12 @@ that passes only when all three do.
 Before an upgrade of Hermes or Honcho goes live, `check_all --setup --only upstream`
 runs their own tests at the pinned revisions on Nocheh's Python and Postgres
 versions (`tools/development/upstream_tests.py`): Honcho's whole pytest suite on a
-synthetic Postgres 18 with pgvector (`NOCHEH_CHECK_VECTOR_PGPORT`), and the Hermes
+synthetic Postgres 18 with pgvector (`NOCHEH_CHECK_VECTOR_PGPORT`), Nocheh's Honcho
+plugin on that Honcho's real tables (`honcho_plugin_tests.py`), and the Hermes
 test files for the Hermes modules Nocheh's plugins import, plus its storage,
 contract, cron and memory-plugin folders. The upstream sources are downloaded at
-run time and never committed. GitHub runs it on pull requests that move a pin
+run time and never committed. GitHub runs it on pull requests that move a pin or
+change that plugin
 (`.github/workflows/upgrade-checks.yml`).
 
 After a repair, rerun affected behavior and adjacent contracts. Integrate verified

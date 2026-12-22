@@ -18,13 +18,14 @@ test('the owner re-runs Honcho memory for chosen chats, retries failed learning 
   await initializeStoreDatabases(config,passwords);
   const stores=connectStores(config,passwords),root=await mkdtemp(join(tmpdir(),'nocheh-memory-rebuild-')),key='rebuild:'+Date.now();
   const first='-1'+Date.now(),second='-2'+Date.now(),owner:Reader={admin:true,scope:null};
-  const calls:{path:string;body:any;method?:string}[]=[],remote=new Map<string,any[]>();let sequence=0,retried=2,failed=2;
+  const calls:{path:string;body:any;method?:string}[]=[],remote=new Map<string,any[]>();let sequence=0,retried=2,failed=2,unseen=2,again=1,down=false;
   const services=fixtureServices(stores,{dataDir:root,detectorVersion:'fixture',policy:()=>({enabled:true,owner_id:'123',group_ids:[first,second]}),
     runtime:async()=>({literals:[]}),memoryEngine:honchoEngine(async(path,body:any,method)=>{
       calls.push({path,body,...(method?{method}:{})});
       if(method==='DELETE')return {deleted:true};
       if(path.endsWith('/nocheh/failed-learning/retry'))return {retried};
-      if(path.endsWith('/nocheh/failed-learning'))return {failed};
+      if(path.endsWith('/nocheh/failed-learning/seen')){const marked=unseen;unseen=0;again=0;return {marked};}
+      if(path.endsWith('/nocheh/failed-learning')){if(down)throw Error('Honcho is down');return {failed,unseen,again};}
       if(path.endsWith('/nocheh/session-descendants'))return {ids:[],truncated:false};
       if(path.endsWith('/messages/list'))return {items:(remote.get(path.replace('/list',''))??[]).filter(item=>item.metadata.nocheh_receipt===body.filters.metadata.nocheh_receipt)};
       if(path.endsWith('/messages')){const message={...body.messages[0],id:String(++sequence).padStart(21,'r')};remote.set(path,[...remote.get(path)??[],message]);return [message];}
@@ -74,6 +75,18 @@ test('the owner re-runs Honcho memory for chosen chats, retries failed learning 
     await assert.rejects(services.memory.relearn(owner,{spaces:[]}),{code:'invalid_memory_scope'});
     await assert.rejects(services.memory.relearn(owner,{spaces:[first],everything:true}),{code:'invalid_memory_scope'});
 
+    // Health shows what failed until it is learned after all or the owner has seen it; what fails later counts again.
+    const recount=()=>Object.assign(services.memory,{lost:null,lostAsked:0}),counts=()=>calls.filter(call=>call.path.endsWith('/failed-learning')).length;
+    down=true;const asked=counts();
+    for(let again=0;again<3;again++)assert.equal(await services.memory.lostLearning(),null);
+    assert.equal(counts(),asked+1,'nor is it asked more often when it does not answer');
+    down=false;recount();assert.deepEqual(await services.memory.lostLearning(),{failed:2,again:1});
+    failed=unseen=3;assert.deepEqual(await services.memory.lostLearning(),{failed:2,again:1},'Honcho is asked at most once a minute');
+    await assert.rejects(services.memory.seeLostLearning({admin:false,scope:first,space:first} as Reader),{status:403});
+    assert.deepEqual(await services.memory.seeLostLearning(owner),{marked:3},'also those that failed after the last count');
+    assert.deepEqual(await services.memory.lostLearning(),{failed:0,again:0});
+    // One of the three was learned after all and another task failed: the new one shows, though the total is the same.
+    unseen=1;recount();assert.deepEqual(await services.memory.lostLearning(),{failed:1,again:0});failed=2;
     // Retrying failed learning asks Honcho to rerun it in place and holds the workspace until it finishes.
     await stores.control.query('UPDATE memory_generations SET derivation_checked_at=now() WHERE id=$1',[workspace]);
     const retry=await services.memory.retryFailedLearning(owner);

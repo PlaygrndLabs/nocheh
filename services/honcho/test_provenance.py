@@ -1,6 +1,6 @@
 import unittest
 from .provenance import (COVERAGE_SQL, DESCENDANTS_SQL, DOCUMENTS_SQL, MESSAGES_SQL, ancestry, citation_coverage, fact_batches, failed_learning_count,
-    failed_queue_items, provenance, retry_failed_learning, session_descendants)
+    failed_queue_items, provenance, retry_failed_learning, see_failed_learning, session_descendants)
 
 
 class ProvenanceTests(unittest.IsolatedAsyncioTestCase):
@@ -31,16 +31,17 @@ class ProvenanceTests(unittest.IsolatedAsyncioTestCase):
     async def test_failed_learning_is_counted_and_returned_to_the_queue_only_for_its_workspace(self):
         class Result:
             rowcount=3
-            def scalar_one(self): return 3
+            def one(self): return 3,2,1
         class Database:
             def __init__(self): self.calls=[];self.commits=0
             async def execute(self, statement, values):
                 self.calls.append((' '.join(str(statement).split()),values));return Result()
             async def commit(self): self.commits+=1
         db=Database()
-        self.assertEqual(await failed_learning_count('owned-workspace',db),3)
+        self.assertEqual(await failed_learning_count('owned-workspace',db),{'failed':3,'unseen':2,'again':1})
+        self.assertEqual(await see_failed_learning('owned-workspace',db),3)
         self.assertEqual(await retry_failed_learning('owned-workspace',db),3)
-        self.assertEqual(db.commits,1)
+        self.assertEqual(db.commits,2)
         for sql,values in db.calls:
             self.assertEqual(values,{'workspace':'owned-workspace'})
             self.assertIn('workspace_name=:workspace',sql)
@@ -364,44 +365,44 @@ class SessionDescendantTests(unittest.IsolatedAsyncioTestCase):
         for part in ('workspace_name=:workspace', 'session_name=:session', 'deleted_at IS NULL'):
             self.assertIn(part, SESSION_CONCLUSIONS_SQL)
 
-    async def test_a_replaced_message_loses_its_conclusions_and_then_is_tombstoned(self):
-        from .provenance import FORGET_WAITING_SQL, MESSAGE_DESCENDANTS_SQL, TOMBSTONE_MESSAGES_SQL, message_forget
-        calls = []
-        state = {'waiting': 0, 'rows': [('h'*21, True), ('l'*21, False)]}
-        async def waiting(ids): calls.append(('waiting', ids)); return state['waiting']
-        async def load(ids, limit): calls.append(('load', ids, limit)); return state['rows']
-        async def release(ids): calls.append(('release', ids))
-        async def tombstone(ids): calls.append(('tombstone', ids)); return len(ids)
-        body = {'message_ids': ['m'*21, 'm'*21], 'limit': 10}
-        # Honcho still learning from the message: nothing is touched yet, so its learning never reads a tombstone.
-        state['waiting'] = 2
-        self.assertEqual(await message_forget(body, waiting, load, release, tombstone), {'state': 'waiting'})
-        self.assertEqual(calls, [('waiting', ['m'*21])])
-        state['waiting'] = 0;calls.clear()
-        # Its conclusions go first, by Honcho's own delete; hidden ones go to Honcho's clean-up.
-        self.assertEqual(await message_forget(body, waiting, load, release, tombstone), {'state': 'conclusions', 'ids': ['l'*21]})
-        self.assertEqual(calls, [('waiting', ['m'*21]), ('load', ['m'*21], 11), ('release', ['h'*21])])
-        # More than one page asks again before any tombstone.
-        state['rows'] = [(str(i).zfill(21), True) for i in range(11)];calls.clear()
-        self.assertEqual(await message_forget(body, waiting, load, release, tombstone), {'state': 'conclusions', 'ids': []})
-        self.assertNotIn('tombstone', [call[0] for call in calls])
-        state['rows'] = [];calls.clear()
-        self.assertEqual(await message_forget(body, waiting, load, release, tombstone), {'state': 'done', 'removed': 1})
-        self.assertEqual(calls[-1], ('tombstone', ['m'*21]))
-        async def unreached(*args): self.fail('invalid request reached the store')
-        for bad in [{}, [], {'message_ids': []}, {'message_ids': ['x']}, {'message_ids': ['m'*21]*51}, {'message_ids': ['m'*21], 'limit': 0},
-                    {'message_ids': ['m'*21], 'limit': True}, {'message_ids': ['m'*21], 'other': 1}, {'message_ids': 'm'*21}]:
+    async def test_a_forget_request_names_messages_of_one_session_and_whether_they_were_removed(self):
+        from .provenance import forget_request
+        body = {'message_ids': ['m'*21, 'n'*21, 'm'*21], 'session_id': 'a'*64, 'removed': True}
+        self.assertEqual(forget_request(body), (['m'*21, 'n'*21], 'a'*64, True))
+        self.assertEqual(forget_request({**body, 'removed': False})[2], False)
+        for bad in [{}, [], None, {**body, 'message_ids': []}, {**body, 'message_ids': ['x']}, {**body, 'message_ids': ['m'*21]*501}, {**body, 'message_ids': 'm'*21},
+                    {**body, 'session_id': 'a'}, {**body, 'session_id': None}, {**body, 'removed': 1}, {**body, 'other': 1}, {'message_ids': ['m'*21], 'session_id': 'a'*64}]:
             with self.assertRaises(ValueError):
-                await message_forget(bad, unreached, unreached, unreached, unreached)
-        for part in ('q.workspace_name=:workspace', 'm.public_id=ANY(:ids)', 'NOT q.processed'):
-            self.assertIn(part, FORGET_WAITING_SQL)
-        # Those citing it, those citing nothing from its batch, and what was derived from them; hidden ones are walked too.
-        for part in ('conclusion_source_messages c JOIN target', "internal_metadata->'message_ids'", 'NOT EXISTS (SELECT 1 FROM conclusion_source_messages',
-                     'JOIN document_sources s ON s.source_id=tree.id', 'deleted_at IS NULL OR d.deleted_at>=', 'tree.depth<8'):
-            self.assertIn(part, MESSAGE_DESCENDANTS_SQL)
-        self.assertEqual(MESSAGE_DESCENDANTS_SQL.count('workspace_name=:workspace'), 8)
-        for part in ('SET deleted_at=now()', 'workspace_name=:workspace', 'public_id=ANY(:ids)', 'deleted_at IS NULL'):
-            self.assertIn(part, TOMBSTONE_MESSAGES_SQL)
+                forget_request(bad)
+
+    async def test_a_removed_message_takes_each_summary_that_may_hold_its_words(self):
+        from .provenance import LONG_SUMMARY, SHORT_SUMMARY, summaries_holding, summary_marks
+        both = {SHORT_SUMMARY: {'message_id': 40}, LONG_SUMMARY: {'message_id': 30}}
+        self.assertEqual(summaries_holding(both, [41], False), [], 'a message after both is in neither')
+        self.assertEqual(summaries_holding(both, [35, 50], False), [SHORT_SUMMARY])
+        self.assertEqual(summaries_holding(both, [30], False), sorted(both))
+        self.assertEqual(summaries_holding(both, [], True), sorted(both), 'where a message forgotten earlier stood is unknown')
+        self.assertEqual(summaries_holding({SHORT_SUMMARY: {'content': 'x'}, LONG_SUMMARY: 'x'}, [99], False), sorted(both), 'one that does not say how far it goes may hold it')
+        for none in (None, [], 'x', {}):
+            self.assertEqual(summaries_holding(none, [1], True), [])
+        # Made again: the newest short step, the last long ones, and those that still waited on the message.
+        self.assertEqual(summary_marks([SHORT_SUMMARY], [], 57, 20, 60), [40])
+        self.assertEqual(summary_marks([LONG_SUMMARY], [], 250, 20, 60), [120, 180, 240])
+        self.assertEqual(summary_marks([SHORT_SUMMARY, LONG_SUMMARY], [20, 60, 80], 70, 20, 60), [20, 60])
+        self.assertEqual(summary_marks([SHORT_SUMMARY, LONG_SUMMARY], [], 19, 20, 60), [], 'a short session has none yet')
+
+    async def test_forgetting_a_message_touches_only_its_workspace(self):
+        # What these do to Honcho's tables is tested on a real Honcho store: tools/development/honcho_plugin_tests.py.
+        from . import provenance
+        for name in ('FORGET_TARGETS_SQL', 'FORGET_TASKS_SQL', 'FORGET_CONCLUSIONS_SQL', 'FORGET_AGAIN_SQL', 'FORGET_MESSAGES_SQL', 'SESSION_SUMMARIES_SQL',
+                     'FORGET_SUMMARIES_SQL', 'SUMMARY_MARK_SQL', 'LAST_PLACE_SQL', 'MESSAGE_DESCENDANTS_SQL', 'FORGET_LOCK_SQL', 'FORGET_NOTE_SQL'):
+            self.assertIn('workspace_name=:workspace', getattr(provenance, name), name)
+
+    async def test_a_removed_message_reaches_as_far_as_learning_reads_back(self):
+        from . import boundary, provenance
+        self.assertEqual(provenance.FORGET_READ_BEFORE, boundary.EARLIER_LIMIT+1, 'the earlier messages, and the one before the batch')
+        self.assertEqual(provenance.FORGET_READ_MINUTES, boundary.EARLIER_MINUTES)
+        self.assertEqual(provenance.FORGET_ALONE_SQL.replace('_lock(', '_lock_shared('), boundary.SAVING_SQL, 'a save and a removal wait for each other')
 
     async def test_an_archived_session_whose_deletion_failed_is_queued_again_a_few_times(self):
         from .provenance import DELETION_QUEUE_SQL, DELETION_RETRIES, delete_again

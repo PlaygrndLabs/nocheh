@@ -3,7 +3,7 @@ import json
 import unittest
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from services.honcho.boundary import EARLIER_SQL,MESSAGES_MARK,bind_earlier,earlier_lines,earlier_words,with_earlier
+from services.honcho.boundary import EARLIER_SQL,MESSAGES_MARK,SAVING_SQL,STILL_SQL,Gone,bind_earlier,bind_saving,earlier_lines,earlier_words,with_earlier
 
 def record(text,name='Sara',kind='message'):
     return json.dumps({'authority':'…','kind':'source_evidence','sender_name':name,'source':"the sender's own words",
@@ -45,7 +45,7 @@ class EarlierMessagesTests(unittest.IsolatedAsyncioTestCase):
         class Db:
             async def execute(self,statement,values):
                 asked.append((statement,values))
-                return SimpleNamespace(all=lambda:[SimpleNamespace(peer_name='p1',content=record('push it'),created_at=AT)])
+                return SimpleNamespace(all=lambda:[SimpleNamespace(id=7,peer_name='p1',content=record('push it'),created_at=AT)])
         @asynccontextmanager
         async def tracked_db(name,read_only=False):
             self.assertTrue(read_only);yield Db()
@@ -66,5 +66,42 @@ class EarlierMessagesTests(unittest.IsolatedAsyncioTestCase):
         await consumer.process_representation_tasks_batch([],None,observed='p1')
         self.assertEqual(len(asked),1)
         self.assertIn('deleted_at IS NULL',EARLIER_SQL)
+
+    async def test_what_was_learned_from_a_message_that_has_gone_is_learned_again_without_it(self):
+        there={7,11,12};learned=[];saved=[];asked=[]
+        class Db:
+            async def execute(self,statement,values):
+                asked.append(statement)
+                if statement==SAVING_SQL: return
+                ids=[7] if statement==EARLIER_SQL else values['ids']
+                rows=[SimpleNamespace(id=n,peer_name='p1',content=record(f'words {n}'),created_at=AT) for n in ids if n in there]
+                return SimpleNamespace(all=lambda:rows if statement==EARLIER_SQL else [(row.id,) for row in rows])
+        @asynccontextmanager
+        async def tracked_db(name,read_only=False): yield Db()
+        async def create(db,documents,workspace): saved.append(documents);return 'saved'
+        crud=SimpleNamespace(create_documents=create)
+        deriver=SimpleNamespace(minimal_deriver_prompt=lambda peer,messages: MESSAGES_MARK+messages)
+        async def process(messages,configuration,*,queue_item_message_ids,swallow=False):
+            learned.append(([message.id for message in messages],queue_item_message_ids,'words 7' in deriver.minimal_deriver_prompt('p1','')))
+            if len(learned)==1: there.difference_update(gone)
+            try: return await crud.create_documents(Db(),[message.id for message in messages],'w')
+            except Gone:
+                if not swallow: raise
+        consumer=SimpleNamespace(process_representation_tasks_batch=process)
+        bind_earlier(consumer,deriver,tracked_db,lambda sql:sql,datetime.timedelta);bind_saving(crud,lambda sql:sql)
+        def batch(): return [SimpleNamespace(id=n,tenant_id='t',workspace_name='w',session_name='s',created_at=AT) for n in (11,12)]
+        async def run(**kwargs):
+            learned.clear();saved.clear();there.update({7,11,12})
+            return await consumer.process_representation_tasks_batch(batch(),None,queue_item_message_ids=[11,12],**kwargs)
+        # Honcho goes on when it could not save for one of its observers, so the error alone does not tell.
+        for swallow in (False,True):
+            gone={12};self.assertEqual(await run(swallow=swallow),'saved')
+            self.assertEqual((learned,saved),([([11,12],[11,12],True),([11],[11],True)],[[11]]))
+        gone={7};self.assertEqual(await run(),'saved')
+        self.assertEqual(learned,[([11,12],[11,12],True),([11,12],[11,12],False)],'a message shown before the batch counts too')
+        gone={11,12};self.assertIsNone(await run());self.assertEqual((len(learned),saved),(1,[]),'nothing is left to learn')
+        gone=set();self.assertEqual(await run(),'saved');self.assertEqual(len(learned),1)
+        self.assertEqual(await crud.create_documents(Db(),['a dream'],'w'),'saved','only learning is looked at')
+        self.assertEqual(asked[-2:],[SAVING_SQL,STILL_SQL],'with the removals kept out')
 
 if __name__=='__main__': unittest.main()

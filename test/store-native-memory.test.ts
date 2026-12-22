@@ -531,7 +531,7 @@ test('native memory keeps content derived, reconciles uncertain writes and rebui
   const owner:Reader={admin:true,scope:null},remote=new Map<string,any[]>(),calls:{path:string;body:any;method?:string}[]=[];
   let loseReply=true,rejectWrite=false,sequence=0;const ownerApproved='Owner-approved password=visible123',descendants:string[]=[],active=new Map<string,Set<string>>();
   // A replaced write (ADR-0357): Honcho may still be learning from it, and facts may rest on it; then the plugin tombstones it.
-  const forgetting={learning:false,citing:[] as string[]};
+  const forgetting={learning:false};
   // Honcho's DELETE only archives a session (still read by peer chat and search); its queue removes it later: removeArchived.
   const archived=new Set<string>(),removed=new Set<string>(),removeArchived=()=>{for(const session of archived)removed.add(session);archived.clear();};
   const priorities:unknown[]=[];
@@ -550,7 +550,6 @@ test('native memory keeps content derived, reconciles uncertain writes and rebui
       if(path.endsWith('/nocheh/session-state'))return archived.has(body.session_id)?{state:'archived'}:removed.has(body.session_id)?{state:'gone'}:{state:'live',conclusions:2};
       if(path.endsWith('/nocheh/message-forget')) {
         if(forgetting.learning)return {state:'waiting'};
-        if(forgetting.citing.length)return {state:'conclusions',ids:forgetting.citing.splice(0)};
         for(const [at,messages] of remote)remote.set(at,messages.filter(message=>!body.message_ids.includes(message.id)));
         return {state:'done',removed:body.message_ids.length};
       }
@@ -650,8 +649,11 @@ test('native memory keeps content derived, reconciles uncertain writes and rebui
     const receiptState=async()=>(await stores.control.query('SELECT state,error_code FROM memory_ingestion_receipts WHERE id=$1',[receipt])).rows[0];
     // A write still absent long after it ended never landed: it returns to pending and is written once.
     remote.delete(writePath);
-    await stores.control.query("UPDATE memory_ingestion_receipts SET state='uncertain',uncertain_at=now()-interval '11 minutes' WHERE id=$1",[receipt]);
-    assert.equal(await services.memory.reconcileReceipt(receipt),false);
+    const absent=(retired:boolean)=>stores.control.query(`UPDATE memory_ingestion_receipts SET state='uncertain',uncertain_at=now()-interval '11 minutes',
+      retired_at=CASE WHEN $2 THEN now() END WHERE id=$1`,[receipt,retired]);
+    await absent(true);assert.equal(await services.memory.reconcileReceipt(receipt),false);
+    assert.deepEqual(await receiptState(),{state:'failed',error_code:'memory_write_absent'},'a retired one is not looked for again, nor written');
+    await absent(false);assert.equal(await services.memory.reconcileReceipt(receipt),false);
     assert.deepEqual(await receiptState(),{state:'pending',error_code:'memory_write_absent'});
     const beforeRewrite=calls.filter(c=>c.path.endsWith('/messages')).length;
     assert.equal(await services.memory.syncReceipt(receipt,authority),true);
@@ -664,6 +666,13 @@ test('native memory keeps content derived, reconciles uncertain writes and rebui
     assert.equal(await services.memory.syncReceipt(receipt,authority),true);
     assert.equal(await services.memory.observe(workspace),true);
     assert.equal(await services.memory.settled(queued[0]!.receipts),true);
+    // Honcho's learning can wait for days, as for a spending limit; Nocheh's own learning waits an hour for it (ADR-0461).
+    const engine=services.memory.engine,busy=engine.busy;engine.busy=async()=>true;
+    try {
+      const written=(minutes:number)=>stores.control.query("UPDATE memory_ingestion_receipts SET created_at=now()-$2*interval '1 minute' WHERE id=ANY($1::text[])",[queued[0]!.receipts,minutes]);
+      await written(55);assert.equal(await services.memory.settled(queued[0]!.receipts),false,'its own learning may still end');
+      await written(65);assert.equal(await services.memory.settled(queued[0]!.receipts),true,'it is waited for no longer');
+    } finally {engine.busy=busy;}
     const only=(await stores.control.query("SELECT peer_id,peer_ids,audience,record_kind FROM memory_ingestion_receipts WHERE generation=$1",[workspace])).rows;
     assert.equal(only.length,1);assert.equal(only[0].record_kind,'labelled_source');
     assert.match(only[0].peer_id,/^person_/);assert.ok(only[0].peer_ids.some((peer:string)=>peer.startsWith('project_')),'the project joins the speaker\'s session');
@@ -772,14 +781,13 @@ test('native memory keeps content derived, reconciles uncertain writes and rebui
     const lateRemote=(await stores.control.query('SELECT remote_id FROM memory_ingestion_receipts WHERE id=$1',[late])).rows[0].remote_id;
     forgetting.learning=true;
     assert.equal(await services.memory.forgetWrite(late,authority),false,'Honcho is still learning from it');
-    forgetting.learning=false;forgetting.citing.push('f'.repeat(21));
+    forgetting.learning=false;
     const beforeForget=calls.length;
     assert.equal(await services.memory.forgetWrite(late,authority),true);
-    assert.deepEqual(calls.slice(beforeForget).filter(c=>c.path.endsWith('/message-forget')).map(c=>c.body.message_ids),[[lateRemote],[lateRemote]]);
-    assert.deepEqual(calls.slice(beforeForget).filter(c=>c.method==='DELETE').map(c=>c.path),['/v3/workspaces/'+workspace+'/conclusions/'+'f'.repeat(21)],
-      'the facts resting on it go by Honcho\'s own delete; the session stays');
+    assert.deepEqual(calls.slice(beforeForget).filter(c=>c.path.endsWith('/message-forget')).map(c=>c.body),[{message_ids:[lateRemote],session_id:conversationSession,removed:false}]);
+    assert.deepEqual(calls.slice(beforeForget).filter(c=>c.method==='DELETE'),[],'the facts resting on it go in the same step; the session stays');
     assert.deepEqual((await stores.control.query('SELECT state,deleted_conclusions FROM memory_write_deletions WHERE receipt_id=$1',[late])).rows,[{state:'done',deleted_conclusions:1}]);
-    assert.equal(await services.memory.forgetWrite(late,authority),true);assert.equal(calls.slice(beforeForget).filter(c=>c.path.endsWith('/message-forget')).length,2);
+    assert.equal(await services.memory.forgetWrite(late,authority),true);assert.equal(calls.slice(beforeForget).filter(c=>c.path.endsWith('/message-forget')).length,1);
     // The owner's "Re-learn chats" replaces the whole session: its writes move to a new revision and the old one leaves Honcho.
     assert.equal(await services.memory.relearnSession(conversationSession),true);
     assert.equal((await stores.control.query('SELECT count(*)::int AS count FROM memory_ingestion_receipts WHERE session_id=$1 AND retired_at IS NULL',[conversationSession])).rows[0].count,0);
@@ -823,9 +831,9 @@ test('native memory keeps content derived, reconciles uncertain writes and rebui
     await services.access.setConsent(owner,source,{enabled:false,expected_revision:0,operation_id:key+':consent-off'});
     const withdrawn=await actor(source.id);
     assert.equal((await services.memory.context(withdrawn)).syncing,true,'an owner change holds Honcho until a sweep at its epoch');
-    const retracted=await services.memory.sweep('',await services.guards.state());assert.ok(retracted.rebuilt>=1);
+    const retracted=await services.memory.sweep('',await services.guards.state());
     await swept();
-    assert.equal((await services.memory.context(withdrawn)).syncing,true,'a session replaced by that sweep still awaits deletion');
+    assert.equal((await services.memory.context(withdrawn)).syncing,true,'what that sweep took out still awaits its deletion');
     assert.equal((await stores.control.query("SELECT count(*)::int AS count FROM memory_ingestion_receipts WHERE source_reference->>'id'=$1 AND retired_at IS NULL",[source.id])).rows[0].count,0,
       'withdrawn consent removes the source from every session that held it');
     assert.equal(await services.memory.ingested(source.id),false);

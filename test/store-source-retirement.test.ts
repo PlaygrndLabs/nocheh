@@ -593,15 +593,23 @@ test('a removal reaches messages only an import brought and every copy inside ot
     // Long-term memory learned the reply with its quote, and a reply with none.
     await stores.control.query(`INSERT INTO memory_generations(id,installation_generation,guard_epoch,audience,root_reference,root_space,representation_version)
       SELECT $1,generation,1,'installation',$2,$3,'fixture' FROM installation`,[digest(prefix+':space'),JSON.stringify(reply),chat]);
-    const learnt=async(source:{id:string})=>{await stores.control.query(`INSERT INTO memory_ingestion_receipts(id,generation,source_reference,source_references,guard_source_id,prepared_id,content_hash,state)
-      VALUES($1,$2,$3,$4,$5,$6,$7,'done')`,[digest(prefix+':receipt:'+source.id),digest(prefix+':space'),JSON.stringify(source),JSON.stringify([source]),'events:'+source.id,quoted,digest(secret)]);};
+    const learnt=async(source:{id:string})=>{await stores.control.query(`INSERT INTO memory_ingestion_receipts(id,generation,source_reference,source_references,guard_source_id,prepared_id,content_hash,state,session_id,session_key)
+      VALUES($1,$2,$3,$4,$5,$6,$7,'done',$8,$8)`,[digest(prefix+':receipt:'+source.id),digest(prefix+':space'),JSON.stringify(source),JSON.stringify([source]),'events:'+source.id,quoted,digest(secret),prefix+':session']);};
     await learnt(reply);await learnt(plain);
+    // And an earlier text of the reply, which an edit replaced: a summary may still repeat the quote in it.
+    await stores.control.query("INSERT INTO memory_sessions(workspace,key,audience,kind,session_id) VALUES($1,$2,$3,'conversation',$2)",[digest(prefix+':space'),prefix+':session',chat]);
+    await stores.control.query(`INSERT INTO memory_ingestion_receipts(id,generation,source_reference,source_references,guard_source_id,prepared_id,content_hash,state,session_id,session_key,retired_at)
+      SELECT $1,generation,source_reference,source_references,guard_source_id,prepared_id,content_hash,state,session_id,session_key,now() FROM memory_ingestion_receipts WHERE id=$2`,
+      [digest(prefix+':receipt:earlier'),digest(prefix+':receipt:'+reply.id)]);
+    await stores.control.query("INSERT INTO memory_write_deletions(receipt_id,workspace,session_id,session_key,state) VALUES($1,$2,$3,$3,'done')",[digest(prefix+':receipt:earlier'),digest(prefix+':space'),prefix+':session']);
 
     const object=await mark(imported.id);
     while(await purge.run());
     assert.equal((await stores.control.query('SELECT copies FROM off_record_purges WHERE object_id=$1',[object])).rows[0].copies,6,'two replies, the pin, the reply elsewhere, the button press and Nocheh\'s answer');
     assert.deepEqual((await stores.control.query("SELECT job_id FROM workflow_registry WHERE family='honcho' AND job_id=ANY($1::text[])",[[reply.id,plain.id].map(id=>'ingest:'+id)])).rows
       .map(row=>row.job_id),['ingest:'+reply.id],'memory learns the reply again without the quote; one with no quote says the same');
+    assert.deepEqual((await stores.control.query('SELECT receipt_id,removed,state FROM memory_write_deletions WHERE workspace=$1 ORDER BY created_at',[digest(prefix+':space')])).rows,
+      ['earlier',reply.id].map(id=>({receipt_id:digest(prefix+':receipt:'+id),removed:true,state:'pending'})),'what it learned with the quote leaves memory by itself, and the chat stays');
     const left=await archived();
     assert.equal(left.split(secret).length-1,2,'only the message that says it itself still does, in its text and its payload');
     assert.ok(!left.includes('green kettle opens with nine",')&&!left.includes('"quote"'),'no quote of it is left');

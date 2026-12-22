@@ -3,7 +3,7 @@ import {canonical} from '../archive.js';
 import {HttpError,string} from '../http.js';
 import {longFetch} from '../long-fetch.js';
 import {answerObject,type MemoryReasoner} from './reasoning.js';
-import {engineId,engineInvalid,engineRejected,engineUnavailable,type EngineCoverage,type EngineFact,type EngineFactPage,type EngineTrace,type ParticipantFact,
+import {engineId,engineInvalid,engineRejected,engineUnavailable,forgetWritesLimit,type EngineCoverage,type EngineFact,type EngineFactPage,type EngineTrace,type ParticipantFact,
   type EngineWrite,type EngineWriteInput,type ForgetStep,type HiddenFact,type MemoryEngine,type ParticipantRole} from './engine.js';
 
 /** GET without a body, POST with one. DELETE treats an already absent resource as deleted. `key` replaces the main key
@@ -189,8 +189,13 @@ export class HonchoEngine implements MemoryEngine {
   }
   async failedLearning(space:string) {
     const found=await this.call(this.base(space)+'/nocheh/failed-learning');
-    if(!Number.isSafeInteger(found?.failed)||found.failed<0)throw engineInvalid();
-    return found.failed as number;
+    if(![found?.failed,found?.unseen,found?.again].every(value=>Number.isSafeInteger(value)&&value>=0)||found.again>found.unseen||found.unseen>found.failed)throw engineInvalid();
+    return {failed:found.failed as number,unseen:found.unseen as number,again:found.again as number};
+  }
+  async seeFailedLearning(space:string) {
+    const result=await this.call(this.base(space)+'/nocheh/failed-learning/seen',{});
+    if(!Number.isSafeInteger(result?.marked)||result.marked<0)throw engineInvalid();
+    return result.marked as number;
   }
   async retryFailedLearning(space:string) {
     const result=await this.call(this.base(space)+'/nocheh/failed-learning/retry',{});
@@ -279,19 +284,15 @@ export class HonchoEngine implements MemoryEngine {
     await this.call(this.base(space)+'/sessions/'+session,undefined,'DELETE');
     return {done:false,removed:own,waiting:true};
   }
-  /** Honcho cannot delete one message, but reads every message through its tombstone. So the conclusions resting on the
-   *  messages go first, by Honcho's own delete, a page at a time; then Nocheh's Honcho plugin tombstones the messages, once
-   *  Honcho has no learning left to do on them (services/honcho/provenance.py, ADR-0357). */
-  async forgetWrites(space:string,writes:readonly string[]):Promise<ForgetStep> {
+  /** Honcho has no way to delete one message, so Nocheh's Honcho plugin does it in one step, all or nothing: the messages,
+   *  what rests on them, and for a removed one the summaries that may hold it (services/honcho/provenance.py, ADR-0461). */
+  async forgetWrites(space:string,session:string,writes:readonly string[],{removed}:{removed:boolean}):Promise<ForgetStep> {
     const ids=[...new Set(writes)];
-    if(!ids.length||ids.length>50||ids.some(id=>!nativeId(id)))throw new HttpError(400,'invalid_memory_writes');
-    const found=await this.call(this.base(space)+'/nocheh/message-forget',{message_ids:ids,limit:100});
+    if(!engineId(session)||!ids.length||ids.length>forgetWritesLimit||ids.some(id=>!nativeId(id)))throw new HttpError(400,'invalid_memory_writes');
+    const found=await this.call(this.base(space)+'/nocheh/message-forget',{message_ids:ids,session_id:session,removed});
     if(found?.state==='waiting')return {done:false,removed:0,waiting:true};
-    if(found?.state==='done')return {done:true,removed:0};
-    if(found?.state!=='conclusions'||!Array.isArray(found.ids)||found.ids.length>100||found.ids.some((value:unknown)=>!nativeId(value)))
-      throw new HttpError(502,'invalid_honcho_message_forget');
-    for(const conclusion of found.ids)await this.call(this.base(space)+'/conclusions/'+conclusion,undefined,'DELETE');
-    return {done:false,removed:found.ids.length};
+    if(found?.state!=='done'||!Number.isSafeInteger(found.removed)||found.removed<0)throw new HttpError(502,'invalid_honcho_message_forget');
+    return {done:true,removed:found.removed as number};
   }
   async hiddenFacts(space:string,options:{after:string|null;size:number}) {
     const found=await this.call(this.base(space)+'/nocheh/hidden?'+new URLSearchParams({size:String(options.size),...(options.after?{after:options.after}:{})}));

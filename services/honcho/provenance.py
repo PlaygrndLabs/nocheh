@@ -26,21 +26,41 @@ FAILED_LEARNING = '''workspace_name=:workspace AND task_type IN ('representation
     AND processed AND error IS NOT NULL'''
 
 
+# Those the deriver runs again by itself: outage.py marks them and says how often; a test keeps the two equal.
+FAILED_AGAIN = """task_type IN ('representation','summary') AND (payload->'_nocheh_failed'->>'times')::int<=4"""
+
+
+# The owner marked the failure as seen (ADR-0388): the mark goes when the task runs again, so a new failure counts again.
+UNSEEN = "NOT payload ? '_nocheh_seen'"
+
+
 async def failed_learning_count(workspace_id, db):
-    """How many of the workspace's derivation tasks ended with a terminal error, without their payloads or errors."""
+    """How many of the workspace's derivation tasks ended with a terminal error, how many of them the owner has not marked
+    as seen, and how many of those run again by themselves, without their payloads or errors."""
     from sqlalchemy import text
-    result = await db.execute(text('SELECT count(*) FROM queue WHERE ' + FAILED_LEARNING), {'workspace': workspace_id})
-    return int(result.scalar_one())
+    result = await db.execute(text('SELECT count(*), count(*) FILTER (WHERE ' + UNSEEN + '), count(*) FILTER (WHERE ' + UNSEEN
+                                   + ' AND ' + FAILED_AGAIN + ') FROM queue WHERE ' + FAILED_LEARNING), {'workspace': workspace_id})
+    failed, unseen, again = result.one()
+    return {'failed': int(failed), 'unseen': int(unseen), 'again': int(again)}
+
+
+async def see_failed_learning(workspace_id, db):
+    """Mark each failed derivation task as seen by the owner; how many were not yet."""
+    from sqlalchemy import text
+    result = await db.execute(text("UPDATE queue SET payload=payload||jsonb_build_object('_nocheh_seen',true) WHERE " + FAILED_LEARNING
+                                   + ' AND ' + UNSEEN), {'workspace': workspace_id})
+    await db.commit()
+    return int(result.rowcount)
 
 
 async def retry_failed_learning(workspace_id, db):
     """Return the workspace's failed derivation tasks to Honcho's own queue, as if never attempted.
 
-    Honcho marks a terminal failure processed with its error and never retries it, so learning lost to
-    a provider outage stays lost. Clearing both lets the deriver run the task again on its saved messages;
+    Honcho marks a terminal failure processed with its error and never retries it; outage.py runs a new one again a
+    few times, then leaves it to the owner. Clearing both lets the deriver run the task again on its saved messages;
     nothing is resent and no message is changed."""
     from sqlalchemy import text
-    result = await db.execute(text('''UPDATE queue SET processed=false, error=NULL, payload=payload - '_retry_attempts'::text
+    result = await db.execute(text('''UPDATE queue SET processed=false, error=NULL, payload=payload - '_retry_attempts'::text - '_nocheh_failed'::text - '_nocheh_seen'::text
         WHERE ''' + FAILED_LEARNING), {'workspace': workspace_id})
     await db.commit()
     return int(result.rowcount)
@@ -463,61 +483,234 @@ async def delete_again(body, load, enqueue):
     return {'queued': again, 'failed': failed}
 
 
-# A replaced message, such as an edit's earlier text (ADR-0357). Honcho cannot delete one message, but every read of a
-# message goes through its tombstone (H:src/crud/lifecycle.py live_message_row). So the conclusions resting on it go first,
-# by Honcho's own delete: those citing it, those that cite nothing and were learned in its batch, and what was derived from
-# them; then it is tombstoned, once Honcho has no learning left to do on it. Deleting its session later removes it for good.
-FORGET_WAITING_SQL = '''SELECT count(*) FROM queue q JOIN messages m ON m.id=q.message_id
-    WHERE q.workspace_name=:workspace AND m.workspace_name=:workspace AND m.public_id=ANY(:ids) AND NOT q.processed'''
-MESSAGE_DESCENDANTS_SQL = '''WITH RECURSIVE target AS (
-    SELECT id, public_id FROM messages WHERE workspace_name=:workspace AND public_id=ANY(:ids)
-), seed AS (
+# Forgetting messages without their session: an edit's earlier text (ADR-0357), or messages that were removed (ADR-0461).
+# Honcho has no way to delete one message, and its learning still reads a message that only carries a tombstone. So one
+# transaction deletes the messages with their embeddings, citations and queued tasks (a task holds the words too), and
+# hands the conclusions resting on them to Honcho's own clean-up: those citing them, those that cite nothing and were
+# learned from their batch, and what was derived from them. A removed message leaves no trace, so for it go too:
+#   - every conclusion whose batch read it, whatever it cites. An earlier message shown beside a batch has no number to
+#     cite, and may still have given a short reply its meaning. What only read an edit's earlier text stays, and keeps a
+#     note of it (nocheh_read) for the day the message itself is removed;
+#   - the owner's correction of a conclusion that goes, and its wall copies;
+#   - each summary that may hold its words. A summary builds on the one before, so it cannot be cut; Honcho makes it
+#     again from the messages that are left. When a message is not here any more it was forgotten earlier, as the text
+#     an edit replaced, and where it stood is unknown: then every summary goes.
+# A conclusion that also rests on other messages goes as well, as its words may come from the removed one; the newest of
+# those others is learned again, so what it says by itself comes back.
+FORGET_LIMIT = 500
+# Learning saves nothing while this runs, and this waits for a save that has begun (boundary.SAVING_SQL).
+FORGET_ALONE_SQL = "SELECT pg_advisory_xact_lock(hashtextextended('nocheh_forget:'||CAST(:workspace AS text),0))"
+FORGET_TARGETS_SQL = '''SELECT id, public_id FROM messages
+    WHERE workspace_name=:workspace AND session_name=:session AND public_id=ANY(:ids) ORDER BY id'''
+FORGET_TASKS = '''workspace_name=:workspace AND message_id=ANY(:messages) AND task_type IN ('representation','summary')'''
+FORGET_LOCK_SQL = 'SELECT id FROM queue WHERE ' + FORGET_TASKS + ' ORDER BY id FOR UPDATE'
+FORGET_TASKS_SQL = 'DELETE FROM queue WHERE ' + FORGET_TASKS + " RETURNING task_type, processed, payload->>'message_seq_in_session' AS place"
+# What a learning task reads: its batch, the message before it, and up to 6 earlier ones of the hour before
+# (boundary.bind_earlier).
+FORGET_READ_BEFORE, FORGET_READ_MINUTES = 7, 60
+FORGET_HOUR = 'make_interval(mins=>' + str(FORGET_READ_MINUTES) + ')'
+# Whether Honcho works on the session now with something that may hold the messages' words: a summary, a dream, a copy into
+# a wall. Learning is not waited for: what it wrote from a message that has gone meanwhile is not saved, and it learns the
+# rest of its batch again (boundary.bind_saving).
+FORGET_BUSY_SQL = '''SELECT EXISTS (SELECT 1 FROM active_queue_sessions a
+    WHERE starts_with(a.work_unit_key, 'summary:' || CAST(:workspace AS text) || ':' || CAST(:session AS text) || ':')
+    OR starts_with(a.work_unit_key, 'dream:') AND strpos(a.work_unit_key, ':' || CAST(:workspace AS text) || ':')>0
+    OR starts_with(a.work_unit_key, 'scope_backfill:' || CAST(:workspace AS text) || ':')
+        AND right(a.work_unit_key, length(CAST(:session AS text))+1)=':' || CAST(:session AS text))'''
+# The conclusions of the session whose batch read a target: one of the batch, or one that learning was shown before it. The
+# hour counts from the batch's first message, or from the one before that, as Honcho may put that one at its head; an older
+# message in between, as one learned late has, takes no place among those shown. Where the first message has gone, all count.
+FORGET_READERS = '''target AS (
+    SELECT id, public_id, created_at FROM messages WHERE workspace_name=:workspace AND id=ANY(:messages)
+), learned AS MATERIALIZED (
+    SELECT d.id, d.session_name, d.internal_metadata->'message_ids' AS batch FROM documents d
+    WHERE d.workspace_name=:workspace AND jsonb_typeof(d.internal_metadata->'message_ids')='array'
+), reader AS (
+    SELECT l.id FROM learned l CROSS JOIN LATERAL (SELECT min(link::text::bigint) AS first, max(link::text::bigint) AS last
+        FROM jsonb_array_elements(l.batch) link WHERE jsonb_typeof(link)='number') b
+    LEFT JOIN messages f ON f.workspace_name=:workspace AND f.id=b.first
+    LEFT JOIN LATERAL (SELECT m.created_at FROM messages m WHERE m.workspace_name=:workspace AND m.session_name=:session AND m.id<b.first
+        ORDER BY m.id DESC LIMIT 1) p ON true
+    CROSS JOIN LATERAL (SELECT coalesce(f.created_at,'-infinity')-''' + FORGET_HOUR + ''' AS first, p.created_at-''' + FORGET_HOUR + ''' AS before) since
+    WHERE l.session_name=:session AND EXISTS (SELECT 1 FROM target t WHERE t.id BETWEEN b.first AND b.last
+        OR t.id<b.first AND (''' + ' OR '.join('t.created_at>=since.' + head + ''' AND (SELECT count(*) FROM (SELECT 1 FROM messages m
+            WHERE m.workspace_name=:workspace AND m.session_name=:session AND m.id>t.id AND m.id<b.first AND m.created_at>=since.''' + head + '''
+            LIMIT ''' + str(FORGET_READ_BEFORE) + ''') nearer)<''' + str(FORGET_READ_BEFORE) for head in ('first', 'before')) + '''))
+)'''
+MESSAGE_DESCENDANTS_SQL = 'WITH RECURSIVE ' + FORGET_READERS + ''', seed AS (
     SELECT c.conclusion_id AS id FROM conclusion_source_messages c JOIN target t ON t.public_id=c.message_id
     WHERE c.workspace_name=:workspace
     UNION
-    SELECT d.id FROM documents d WHERE d.workspace_name=:workspace AND jsonb_typeof(d.internal_metadata->'message_ids')='array'
-    AND NOT EXISTS (SELECT 1 FROM conclusion_source_messages c WHERE c.workspace_name=:workspace AND c.conclusion_id=d.id)
-    AND EXISTS (SELECT 1 FROM jsonb_array_elements(d.internal_metadata->'message_ids') link(value)
-        JOIN target t ON jsonb_typeof(link.value)='number' AND t.id=(link.value)::text::bigint)
+    SELECT l.id FROM learned l CROSS JOIN LATERAL jsonb_array_elements(l.batch) link JOIN target t ON to_jsonb(t.id)=link
+    WHERE NOT EXISTS (SELECT 1 FROM conclusion_source_messages c WHERE c.workspace_name=:workspace AND c.conclusion_id=l.id)
+    UNION
+    SELECT id FROM reader WHERE CAST(:removed AS boolean)
+    UNION
+    SELECT d.id FROM documents d WHERE CAST(:removed AS boolean) AND d.workspace_name=:workspace
+        AND d.internal_metadata->'nocheh_read' ?| CAST(:ids AS text[])
+), link AS MATERIALIZED (
+    SELECT s.source_id AS parent, s.derived_id AS id FROM document_sources s WHERE s.workspace_name=:workspace
+    UNION ALL
+    SELECT made.parent, d.id FROM documents d CROSS JOIN LATERAL (VALUES (d.internal_metadata->>'copied_from'),
+        (d.internal_metadata->'nocheh_correction'->>'of')) made(parent)
+    WHERE CAST(:removed AS boolean) AND d.workspace_name=:workspace AND made.parent IS NOT NULL
 ), tree(id, depth) AS (
     SELECT d.id, 1 FROM seed JOIN documents d ON d.id=seed.id
     WHERE d.workspace_name=:workspace AND (d.deleted_at IS NULL OR d.deleted_at>=''' + HIDDEN_FLOOR + ''')
     UNION
-    SELECT d.id, tree.depth+1 FROM tree
-    JOIN document_sources s ON s.source_id=tree.id AND s.workspace_name=:workspace
-    JOIN documents d ON d.id=s.derived_id
+    SELECT d.id, tree.depth+1 FROM tree JOIN link ON link.parent=tree.id JOIN documents d ON d.id=link.id
     WHERE d.workspace_name=:workspace AND (d.deleted_at IS NULL OR d.deleted_at>=''' + HIDDEN_FLOOR + ''') AND tree.depth<8
 )
-SELECT d.id, d.deleted_at IS NOT NULL AS hidden FROM (SELECT DISTINCT id FROM tree) t JOIN documents d ON d.id=t.id
-    WHERE d.workspace_name=:workspace ORDER BY d.deleted_at IS NOT NULL DESC, d.id LIMIT :limit'''
-TOMBSTONE_MESSAGES_SQL = '''UPDATE messages SET deleted_at=now() WHERE workspace_name=:workspace AND public_id=ANY(:ids)
+SELECT DISTINCT id FROM tree ORDER BY id'''
+# A removal later has only the replaced text's id to go by, and a correction names only the fact that goes now.
+FORGET_NOTE_SQL = 'WITH ' + FORGET_READERS + '''
+UPDATE documents d SET internal_metadata=d.internal_metadata||jsonb_build_object('nocheh_read',
+    coalesce(d.internal_metadata->'nocheh_read','[]'::jsonb)||to_jsonb(CAST(:ids AS text[])))
+    WHERE d.workspace_name=:workspace AND NOT d.id=ANY(:conclusions)
+    AND (d.id IN (SELECT id FROM reader) OR d.internal_metadata->'nocheh_correction'->>'of'=ANY(:conclusions))'''
+# As Honcho's own delete of a conclusion; a hidden one is handed over with the rest.
+FORGET_CONCLUSIONS_SQL = '''UPDATE documents SET deleted_at=now() WHERE workspace_name=:workspace AND id=ANY(:conclusions)
+    AND (deleted_at IS NULL OR deleted_at>=''' + HIDDEN_FLOOR + ''')'''
+# For each live conclusion that goes, the newest other message it rests on by the person it is about: learning a message tells
+# only of who wrote it. A session being deleted learns nothing more.
+FORGET_AGAIN_SQL = '''SELECT m.id, m.public_id, m.session_name, m.content, m.peer_name, m.created_at, m.seq_in_session FROM messages m
+    JOIN sessions s ON s.workspace_name=m.workspace_name AND s.name=m.session_name AND s.is_active
+    WHERE m.workspace_name=:workspace AND m.id IN (SELECT max(rest.id) FROM documents d JOIN LATERAL (
+        SELECT o.id FROM conclusion_source_messages c JOIN messages o ON o.public_id=c.message_id AND o.workspace_name=:workspace
+            WHERE c.workspace_name=:workspace AND c.conclusion_id=d.id AND o.peer_name=d.observed AND o.deleted_at IS NULL AND NOT o.id=ANY(:messages)
+        UNION ALL
+        SELECT o.id FROM messages o WHERE o.workspace_name=:workspace AND o.session_name=d.session_name AND o.deleted_at IS NULL
+            AND o.peer_name=d.observed AND NOT o.id=ANY(:messages) AND d.internal_metadata->'message_ids' @> to_jsonb(o.id)
+            AND NOT EXISTS (SELECT 1 FROM conclusion_source_messages c WHERE c.workspace_name=:workspace AND c.conclusion_id=d.id)
+        ) rest ON true
+        WHERE d.workspace_name=:workspace AND d.id=ANY(:conclusions) AND d.deleted_at IS NULL GROUP BY d.id)
+    ORDER BY m.id'''
+FORGET_MESSAGES_SQL = 'DELETE FROM messages WHERE workspace_name=:workspace AND id=ANY(:messages)'
+SESSION_SUMMARIES_SQL = '''SELECT internal_metadata->'summaries' FROM sessions
+    WHERE workspace_name=:workspace AND name=:session AND is_active FOR UPDATE'''
+FORGET_SUMMARIES_SQL = '''UPDATE sessions SET internal_metadata=jsonb_set(internal_metadata, '{summaries}',
+    (internal_metadata->'summaries') - CAST(:summaries AS text[])) WHERE workspace_name=:workspace AND name=:session AND is_active'''
+# The last message a summary up to :mark reads: the message at the mark itself may be the removed one.
+SUMMARY_MARK_SQL = '''SELECT id, public_id, session_name, content, peer_name, created_at, seq_in_session FROM messages
+    WHERE workspace_name=:workspace AND session_name=:session AND seq_in_session<=:mark AND deleted_at IS NULL
+    ORDER BY seq_in_session DESC LIMIT 1'''
+LAST_PLACE_SQL = '''SELECT coalesce(max(seq_in_session),0) FROM messages WHERE workspace_name=:workspace AND session_name=:session
     AND deleted_at IS NULL'''
+SHORT_SUMMARY, LONG_SUMMARY = 'honcho_chat_summary_short', 'honcho_chat_summary_long'
+# A long summary is made again from this many of its steps, each building on the one before.
+LONG_SUMMARY_STEPS = 3
 
 
-async def message_forget(body, waiting, load, release, tombstone):
-    """One step of forgetting replaced messages. ``waiting`` says how many learning tasks Honcho has not finished for
-    them; ``load`` gives (id, hidden) pairs of the conclusions resting on them, hidden first; ``release`` hands the hidden
-    ones to Honcho's clean-up; ``tombstone`` marks the messages deleted and says how many it marked. The answer is
-    `waiting`, the live conclusions for the caller to delete, or `done` once the messages are tombstoned."""
-    if not isinstance(body, dict) or set(body) - {'message_ids', 'limit'} or not isinstance(body.get('message_ids'), list):
+def forget_request(body):
+    """The messages to forget, their session, and whether they were removed rather than replaced by an edit."""
+    if (not isinstance(body, dict) or set(body) != {'message_ids', 'session_id', 'removed'} or not isinstance(body['removed'], bool)
+            or not isinstance(body['session_id'], str) or not SESSION_ID.fullmatch(body['session_id'])):
         raise ValueError('invalid_message_forget_request')
-    ids, limit = body['message_ids'], body.get('limit', 100)
-    if not 1 <= len(ids) <= 50 or any(not isinstance(v, str) or not NATIVE_ID.fullmatch(v) for v in ids) \
-            or isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+    ids = body['message_ids']
+    if not isinstance(ids, list) or not 1 <= len(ids) <= FORGET_LIMIT or any(not isinstance(v, str) or not NATIVE_ID.fullmatch(v) for v in ids):
         raise ValueError('invalid_message_forget_request')
-    ids = list(dict.fromkeys(ids))
-    if await waiting(ids):
-        return {'state': 'waiting'}
-    rows = await load(ids, limit + 1)
-    if any(not isinstance(v, str) or not NATIVE_ID.fullmatch(v) for v, _ in rows):
-        raise ValueError('descendant_identity_invalid')
-    hidden = [v for v, h in rows if h]
-    if hidden:
-        await release(hidden)
-    live = [v for v, h in rows if not h]
-    if live or len(rows) > limit:
-        return {'state': 'conclusions', 'ids': live[:limit]}
-    return {'state': 'done', 'removed': int(await tombstone(ids))}
+    return list(dict.fromkeys(ids)), body['session_id'], body['removed']
+
+
+def summaries_holding(summaries, targets, missing):
+    """The summaries that may hold the words of removed messages: each made up to or past the oldest of them; all when a
+    message is ``missing`` from the store, or when a summary does not say how far it goes."""
+    if not isinstance(summaries, dict):
+        return []
+    def reaches(summary):
+        last = summary.get('message_id') if isinstance(summary, dict) else None
+        return missing or not isinstance(last, int) or isinstance(last, bool) or bool(targets) and last >= min(targets)
+    return sorted(key for key, summary in summaries.items() if reaches(summary))
+
+
+def summary_marks(dropped, lost, last, short, long):
+    """Up to which places of the session its summaries are made again, oldest first. ``lost`` are the places of summaries
+    that were still waiting on a forgotten message; ``last`` is the newest place left."""
+    marks = set(lost)
+    if SHORT_SUMMARY in dropped:
+        marks.add(last // short * short)
+    if LONG_SUMMARY in dropped:
+        marks.update((last // long - step) * long for step in range(LONG_SUMMARY_STEPS))
+    return sorted(mark for mark in marks if 0 < mark <= last)
+
+
+async def forget_messages(db, workspace_id, ids, session, removed):
+    """One try at forgetting messages, all of it or nothing: `waiting` while Honcho works on them, else `done` with how many
+    conclusions went and how many messages are learned again for it."""
+    from sqlalchemy import text
+    from sqlalchemy.exc import DBAPIError
+    from src import crud, schemas
+    from src.cache.client import safe_cache_delete
+    from src.crud.dream_history import erase_conclusion_history
+    from src.crud.session import session_cache_key
+    from src.deriver.enqueue import enqueue
+    from src.utils.config_helpers import get_configuration
+    scope = {'workspace': workspace_id, 'session': session}
+
+    async def execute(sql, **values):
+        return await db.execute(text(sql), {**scope, **values})
+
+    async def rows(sql, **values):
+        return (await execute(sql, **values)).all()
+
+    try:
+        # After the saves, Honcho's own order of locks: queue rows, the claims. The wait is short, so nothing of Honcho's stops for this.
+        await db.execute(text("SET LOCAL lock_timeout='2s'"))
+        await execute(FORGET_ALONE_SQL)
+        found = await rows(FORGET_TARGETS_SQL, ids=ids)
+        targets, missing = [row[0] for row in found], len(found) < len(ids)
+        if not targets and not removed:
+            return {'state': 'done', 'removed': 0, 'relearned': 0}
+        await rows(FORGET_LOCK_SQL, messages=targets)
+        await db.execute(text('LOCK TABLE active_queue_sessions IN SHARE ROW EXCLUSIVE MODE'))
+        if (await rows(FORGET_BUSY_SQL))[0][0]:
+            await db.rollback()
+            return {'state': 'waiting'}
+        tasks = await rows(FORGET_TASKS_SQL, messages=targets)
+        conclusions = [row[0] for row in await rows(MESSAGE_DESCENDANTS_SQL, messages=targets, ids=ids, removed=removed)]
+        again = await rows(FORGET_AGAIN_SQL, messages=targets, conclusions=conclusions) if removed and conclusions else []
+        await execute(FORGET_CONCLUSIONS_SQL, conclusions=conclusions)
+        if not removed:
+            await execute(FORGET_NOTE_SQL, messages=targets, ids=ids, conclusions=conclusions)
+        for conclusion in conclusions:
+            await erase_conclusion_history(db, workspace_id, conclusion)
+        held = await rows(SESSION_SUMMARIES_SQL)
+        dropped = summaries_holding(held[0][0], targets, missing) if removed and held else []
+        if dropped:
+            await execute(FORGET_SUMMARIES_SQL, summaries=dropped)
+        await execute(FORGET_MESSAGES_SQL, messages=targets)
+        # What to make again is read before the end of the transaction, and queued after it, as Honcho queues a new message.
+        lost = [int(task[2]) for task in tasks if task[0] == 'summary' and not task[1] and task[2]]
+        summaries = []
+        if held and (dropped or lost):
+            last = (await rows(LAST_PLACE_SQL))[0][0]
+            steps = get_configuration(None, await crud.get_session(db, session, workspace_id),
+                                      await crud.get_workspace(db, workspace_name=workspace_id)).summary
+            for mark in summary_marks(dropped, lost, last, steps.messages_per_short_summary, steps.messages_per_long_summary):
+                summaries += [(mark, row) for row in await rows(SUMMARY_MARK_SQL, mark=mark)]
+        await db.commit()
+    except DBAPIError as error:
+        await db.rollback()
+        # A lock not free in time, or a deadlock: Honcho is busy with these rows, so this waits its turn.
+        if getattr(error.orig, 'sqlstate', None) in ('55P03', '40P01'):
+            return {'state': 'waiting'}
+        raise
+    if dropped:
+        await safe_cache_delete(session_cache_key(workspace_id, session))
+
+    def payload(row, place, configuration=None):
+        return {'workspace_name': workspace_id, 'session_name': row.session_name, 'message_id': row.id, 'content': row.content,
+                'peer_name': row.peer_name, 'created_at': row.created_at, 'message_public_id': row.public_id, 'seq_in_session': place,
+                'configuration': configuration}
+
+    # As Honcho queues new messages, one session's a call. A summary's message is not learned again, and a message learned
+    # again is given a place where no summary is due.
+    if summaries:
+        quiet = schemas.MessageConfiguration(reasoning={'enabled': False})
+        await enqueue([payload(row, mark, quiet) for mark, row in summaries], tenant_id=None)
+    for name in dict.fromkeys(row.session_name for row in again):
+        await enqueue([payload(row, 1) for row in again if row.session_name == name], tenant_id=None)
+    return {'state': 'done', 'removed': len(conclusions), 'relearned': len(again)}
 
 
 def hidden_cursor(after):
@@ -594,7 +787,11 @@ def install(app):
 
     @router.get('/failed-learning')
     async def failed_learning(workspace_id: str, db: AsyncSession = read_db):
-        return {'failed': await failed_learning_count(workspace_id, db)}
+        return await failed_learning_count(workspace_id, db)
+
+    @router.post('/failed-learning/seen')
+    async def see_learning(workspace_id: str, db: AsyncSession = write_db):
+        return {'marked': await see_failed_learning(workspace_id, db)}
 
     @router.post('/failed-learning/retry')
     async def retry_learning(workspace_id: str, db: AsyncSession = write_db):
@@ -649,27 +846,10 @@ def install(app):
             raise HTTPException(status_code=400, detail=str(error)) from None
 
     @router.post('/message-forget')
-    async def forget_messages(workspace_id: str, body: dict = Body(...), db: AsyncSession = write_db):
-        async def waiting(ids):
-            return int((await db.execute(text(FORGET_WAITING_SQL), {'workspace': workspace_id, 'ids': ids})).scalar_one())
-
-        async def load(ids, limit):
-            result = await db.execute(text(MESSAGE_DESCENDANTS_SQL), {'workspace': workspace_id, 'ids': ids, 'limit': limit})
-            return [(row[0], bool(row[1])) for row in result.all()]
-
-        async def release(ids):
-            await db.execute(text(RELEASE_HIDDEN_SQL), {'workspace': workspace_id, 'ids': ids})
-            await db.commit()
-
-        async def tombstone(ids):
-            result = await db.execute(text(TOMBSTONE_MESSAGES_SQL), {'workspace': workspace_id, 'ids': ids})
-            await db.commit()
-            return result.rowcount
-
-        try:
-            return await message_forget(body, waiting, load, release, tombstone)
-        except ValueError as error:
-            raise HTTPException(status_code=400, detail=str(error)) from None
+    async def forget(workspace_id: str, body: dict = Body(...), db: AsyncSession = write_db):
+        try: ids, session, removed = forget_request(body)
+        except ValueError as error: raise HTTPException(status_code=400, detail=str(error)) from None
+        return await forget_messages(db, workspace_id, ids, session, removed)
 
     @router.post('/session-delete-again')
     async def delete_session_again(workspace_id: str, body: dict = Body(...), db: AsyncSession = write_db):

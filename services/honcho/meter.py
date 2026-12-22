@@ -389,13 +389,16 @@ class Ledger:
             if row:self._count_usage(db,row[0],status,usage,provider,model)
             if row and row[0]=='/v1/embeddings':
                 previous=db.execute('SELECT until,streak,failed_at FROM egress_cooldown WHERE route=?',(row[0],)).fetchone()
-                if 500<=status<600:
+                # A call already under way when the last failure was counted belongs to that failure: calls of one burst that fail
+                # together pause the route once, and only a call let through after the pause can make the next one longer (ADR-0461).
+                later=previous is None or row[1]>previous[2]
+                if 500<=status<600 and later:
                     now=time.time();streak=(previous[1] if previous else 0)+1
-                    until=max(previous[0] if previous else 0,now+min(3600,60*2**min(streak-1,6)))
+                    until=now+min(3600,60*2**min(streak-1,6))
                     db.execute('INSERT INTO egress_cooldown(route,until,streak,failed_at) VALUES(?,?,?,?) '
                                'ON CONFLICT(route) DO UPDATE SET until=excluded.until,streak=excluded.streak,failed_at=excluded.failed_at',
                                (row[0],until,streak,now))
-                elif 200<=status<300 and previous and row[1]>previous[2]:
+                elif 200<=status<300 and previous and later:
                     db.execute('DELETE FROM egress_cooldown WHERE route=?',(row[0],))
 
     def report(self):

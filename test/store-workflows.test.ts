@@ -179,7 +179,7 @@ test('workflow engine prepares originals, learns silently, reconciles effects an
   const passwords={archive:digest('archive-fixture'),derived:digest('derived-fixture'),control:digest('control-fixture')};await initializeStoreDatabases(config,passwords);
   const stores=connectStores(config,passwords),root=await mkdtemp(join(tmpdir(),'nocheh-workflow-')),key='workflows:'+Date.now(),group='-'+Date.now(),owner='123';
   let sends=0,reviews=0,reasoning=0,engines=0,loseReply=true,sequence=0,targetIds:string[]=[],duringObserve:(()=>Promise<void>)|undefined;
-  const remote=new Map<string,any[]>(),runtimeCalls:string[]=[];let reviewRunning=false,reviewObservations=0;
+  const remote=new Map<string,any[]>(),runtimeCalls:string[]=[];let reviewRunning=false,reviewObservations=0,honchoReading=false;
   const archived=new Set<string>(),removed=new Set<string>(),honchoQueue=()=>{for(const session of archived)removed.add(session);archived.clear();};
   // Person 9 is a member who talks in the group, so what they say also goes into the owner's notes; person 10 is not (ADR-0257).
   const people=grantMembers({[group]:{granted:['9']}},{owner});
@@ -206,6 +206,7 @@ test('workflow engine prepares originals, learns silently, reconciles effects an
       if(path.endsWith('/queue/status')){const run=duringObserve;duringObserve=undefined;await run?.();return {pending_work_units:0,in_progress_work_units:0};}
       if(path.includes('/nocheh/queue-health'))return {failed_items:false};
       if(path.endsWith('/nocheh/session-descendants'))return {ids:[],truncated:false};
+      if(path.endsWith('/nocheh/message-forget'))return honchoReading?{state:'waiting'}:{state:'done',removed:1,relearned:0};
       if(path.includes('/context?'))return {summary:{content:'Synthetic review context'}};
       if(path.endsWith('/representation'))return {representation:'Synthetic review context'};
       if(path.endsWith('/chat')){reasoning++;return {content:JSON.stringify({interpretations:[{kind:'meaning',subject:'blue star',text:'A blue star may indicate review.',scope:{kind:'conversation',id:group},uncertainty:'uncertain',evidence_ids:targetIds,conflicts:[]}]})};}
@@ -295,7 +296,7 @@ test('workflow engine prepares originals, learns silently, reconciles effects an
         await advance('honcho',row.job_id,row.generation);
     };
     await ingest();
-    const nextLive=(await stores.control.query("SELECT id,session_id FROM memory_ingestion_receipts WHERE source_reference->>'id'=$1 AND retired_at IS NULL",[next.id])).rows;
+    const nextLive=(await stores.control.query("SELECT id,session_id,session_key FROM memory_ingestion_receipts WHERE source_reference->>'id'=$1 AND retired_at IS NULL",[next.id])).rows;
     assert.equal(nextLive.length,1);
     const binding=await services.guards.state(),before=await services.guards.read('events:'+next.id,binding);
     await services.guards.edit('events:'+next.id,before.revision,{text:'Owner correction',payload:{}},key+':guard-edit');
@@ -307,12 +308,17 @@ test('workflow engine prepares originals, learns silently, reconciles effects an
     assert.equal((await stores.control.query("SELECT count(*)::int AS count FROM workflow_registry WHERE family='honcho' AND job_id LIKE 'source:%' AND generation=$1",[epoch])).rows[0].count,0,
       'an epoch never re-ingests the archive into Honcho');
     assert.ok((await stores.control.query('SELECT retired_at FROM memory_ingestion_receipts WHERE id=$1',[nextLive[0].id])).rows[0].retired_at,'the edited source leaves its session');
-    assert.equal((await stores.control.query("SELECT count(*)::int AS count FROM memory_ingestion_receipts WHERE id=$1 AND retired_at IS NULL",[first.id])).rows[0].count,0,
-      'other writes in the rebuilt conversation move to its new session revision');
+    assert.deepEqual((await stores.control.query('SELECT session_id FROM memory_ingestion_receipts WHERE id=$1 AND retired_at IS NULL',[first.id])).rows,[{session_id:nextLive[0].session_id}],
+      'other writes of the conversation stay in its session');
     assert.equal((await stores.control.query("SELECT count(*)::int AS count FROM memory_ingestion_receipts WHERE source_reference->>'id'=$1 AND retired_at IS NULL",[reaction.id])).rows[0].count,1);
-    assert.equal((await stores.control.query("SELECT count(*)::int AS count FROM workflow_registry WHERE family='honcho' AND job_id=$1",['delete:'+nextLive[0].session_id])).rows[0].count,1);
-    assert.equal((await stores.control.query("SELECT count(*)::int AS count FROM workflow_registry WHERE family='honcho' AND job_id=$1",['ingest:'+next.id])).rows[0].count,1,
-      'the corrected source is written again');
+    const asked=async(job:string)=>(await stores.control.query("SELECT count(*)::int AS count FROM workflow_registry WHERE family='honcho' AND job_id=$1",[job])).rows[0].count;
+    assert.equal(await asked('delete:'+nextLive[0].session_id),0,'the conversation is not rebuilt');
+    assert.equal(await asked('ingest:'+next.id),1,'the corrected source is written again');
+    assert.equal(await asked('unwrite:'+nextLive[0].id),1);
+    honchoReading=true;assert.equal((await advance('honcho','unwrite:'+nextLive[0].id)).state,'waiting','Honcho is learning from the message now');
+    honchoReading=false;assert.equal((await advance('honcho','unwrite:'+nextLive[0].id)).state,'completed');
+    await services.memory.rebuild(workspace.id,nextLive[0].session_key);
+    assert.equal(await asked('delete:'+nextLive[0].session_id),1);
     assert.equal((await advance('honcho','delete:'+nextLive[0].session_id)).state,'waiting','Honcho archived the session and has not removed it yet');
     assert.equal((await stores.control.query('SELECT state FROM memory_session_deletions WHERE session_id=$1',[nextLive[0].session_id])).rows[0].state,'pending');
     honchoQueue();

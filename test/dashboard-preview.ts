@@ -1135,7 +1135,7 @@ const server=createServer((req,res)=>{void(async()=>{
  }
  if(req.method==='POST'){
   const body=await readJson(req) as any;
-  if(route==='/workflows/seen')return json(res,200,await markWorkflowsSeen(pool,{admin:true,scope:null},body));
+  if(route==='/workflows/seen')return json(res,200,(body as {state?:unknown}).state==='learning'?{marked:failedLearning}:await markWorkflowsSeen(pool,{admin:true,scope:null},body));
   if(/^\/workflows\/[a-f0-9]{64}\/(retry|cancel)$/.test(route))return json(res,200,await controlWorkflow(pool,route.split('/')[2]!,route.split('/')[3]!,body));
   if(route==='/memory/longterm/retry-failed'){const retried=failedLearning;failedLearning=0;return json(res,200,{retried});}
   if(route==='/memory/longterm/rebuild'){return json(res,200,body.spaces?{conversations:body.spaces.length,sessions:2,messages:12*body.spaces.length,interpretations:1}:{conversations:5,sessions:9,messages:180,interpretations:4});}
