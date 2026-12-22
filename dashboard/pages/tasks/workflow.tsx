@@ -35,7 +35,9 @@ function origin(flow: Workflow): string {
   if (!flow.note)
     return flow.problem
       ? 'Nocheh could not learn it yet. It tries again by itself.'
-      : 'Not learned yet. Nocheh learns it once the group has at least 30 messages, within a few minutes of that.';
+      : day
+        ? `Nocheh read ${flow.messages} messages on ${day}. They add nothing to “How this project works”. It looks again about once a week.`
+        : 'Not learned yet. Nocheh learns it once the group has at least 30 messages, within a few minutes of that.';
   return `Learned by Nocheh from ${flow.messages} messages${day ? ` on ${day}` : ''}. It learns it again about once a week.`;
 }
 

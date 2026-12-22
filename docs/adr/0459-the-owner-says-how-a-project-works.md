@@ -21,12 +21,14 @@ owner merges it.
 - A project's page in Memory › Projects has one text, "How this project works". The owner alone writes it, in plain
   words, up to 2,000 characters. It is empty by default, and Nocheh never writes or changes it
   (`task_project_workflows`; `GET` and `POST /v1/tasks/workflows` with `project`, on the owner API).
-- Every read of a group gets it with the group's own note as `workflow`: a message, a window of a history scan, and a
-  push or a pull request ([ADR-0458](0458-a-push-or-a-pull-request-is-read-with-each-groups-chat.md)). What a message
-  plainly says goes before both, as before.
-- Where the two differ, the one that wins comes last and says so: a note the owner wrote for the group, because it says
-  what is different there; but not a note Nocheh learned, which only shows what the group's messages looked like and
-  tells what the owner's words leave open. A change that such a note dates after the owner wrote goes first all the same.
+- Every read of a group gets it with the group's own note: a message, a window of a history scan, and a push or a pull
+  request ([ADR-0458](0458-a-push-or-a-pull-request-is-read-with-each-groups-chat.md)). What a message plainly says goes
+  before both, as before.
+- The owner's words are the read's `workflow`. A note the owner wrote for the group comes last in it and says that it goes
+  first where the two differ, because it says what is different there.
+- A note Nocheh learned only shows what the group's messages looked like. Beside the project's text it stands apart from the
+  owner's words, as `group_habits`, and the instruction says what for: a read goes by it for what those words leave open. In one
+  text with them it was followed too often where the two differ, also when that text said which one wins.
 - The owner's words, on a project or on one group, come with when the owner wrote them, by the same clock as the messages,
   and that moment is marked in its place among the messages (`workflow_written`), so a read sees what was said before it and
   what since, with no dates to compare. What someone said before then on how the team works gives way to the owner's words,
@@ -34,9 +36,15 @@ owner merges it.
   something: the chat says what.
 - `workflow` stands after the project's list and right before the messages it is for.
 - The instructions call `workflow` a note on how the team works, and no longer one learned from the group's own messages.
-- Nocheh learns a group's note beside the project's text and the moment the owner wrote it. The note tells what the owner's
-  words leave open, and what the team has changed since, with the day: a read's chat goes back a week, the note further. A
-  note it learned before the owner wrote the text is not read until it is learned again, which is due at once.
+- Nocheh learns a group's note beside the project's text and the moment the owner wrote it. The model gives the note sentence by
+  sentence, each with how it stands beside that text: it adds to it, repeats it, differs from it, tells what the team has
+  changed since, or no longer holds. Asked for one text, it went on repeating an old habit that the owner's words had
+  replaced.
+- The sentences that add to the owner's words are the note. It may be empty, and its card then says so. What the team has
+  changed since stands apart, with its day, as the note's last paragraph: a read's chat goes back a week, the note further. A
+  read is told it after the owner's words, for it goes first. Without a message newer than those words there is no such
+  paragraph, and it goes once the owner writes the text anew.
+- A note Nocheh learned before the owner wrote the text is not read until it is learned again, which is due at once.
 - There is no text for the whole install: two projects seldom work alike, and one text for all would reach groups the
   owner did not think of.
 </decision>
@@ -45,9 +53,9 @@ owner merges it.
 - While it is empty, a read is told the group's note alone.
 - It counts from the next read on. What the list says already stays.
 - What is true for one group alone belongs in that group's note.
-- A learned note may still repeat what someone said before the owner wrote the text. A read then goes by the text.
+- A learned note may still say now and then what someone said before the owner wrote the text. A read then goes by the text.
 - Checks: `test/store-task-reads.test.ts`, `test/store-task-code-reads.test.ts`, a browser test in
-  `test/dashboard-pages.browser.mjs`, and the made-up `project_text*`, `short_text*` and `note_beside_project_text*` cases
-  of `tools/acceptance/task_read_eval.py`; the second kind has a text of a few general lines, and people who say otherwise
-  before and after it.
+  `test/dashboard-pages.browser.mjs`, and the made-up `project_text*`, `short_text*`, `note_beside_project_text*` and
+  `note_*changed*` cases of `tools/acceptance/task_read_eval.py`; the second kind has a text of a few general lines, and people
+  and learned notes that say otherwise before and after it.
 </consequences>

@@ -1487,6 +1487,15 @@ test('a group’s page shows how the group works, and the owner’s own note is 
   await card.getByRole('button', {name: 'Save'}).click();
   await page.getByText('Cleared. Nocheh learns it again.').waitFor();
   await card.getByText('Not learned yet.', {exact: false}).waitFor();
+  // Beside the owner’s text on the project, the messages may have nothing to add (ADR-0459): learned, and empty.
+  await page.route(/\/api\/nocheh\/tasks\/workflows\?group=/, async route => {
+    const learned = {written_by: 'nocheh', messages: 240, written_at: '2030-01-01T12:00:00Z', learning: false};
+    return route.fulfill({json: {...(await (await route.fetch()).json()), ...learned}});
+  });
+  await page.reload();
+  await card.getByText('Nocheh read 240 messages on', {exact: false}).waitFor();
+  await card.getByText('They add nothing to “How this project works”.', {exact: false}).waitFor();
+  if (process.env.NOCHEH_SHOT) await card.screenshot({path: process.env.NOCHEH_SHOT.replace('.png', '-empty.png')});
   assert.deepEqual(problems, []);
   await page.close();
 });

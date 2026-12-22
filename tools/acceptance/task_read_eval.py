@@ -24,7 +24,7 @@ import urllib.request
 from tools.acceptance.model_rehearsal import read_upstream
 from tools.paths import ROOT
 from services.hermes.prompts import DEFAULTS
-from services.hermes.task_reads import answer_format, NOTE_FORMAT, NOTE_LIMIT
+from services.hermes.task_reads import answer_format, note_of, NOTE_FORMAT
 
 # A read's instruction, a history scan's for a question marked with '_mode': 'scan' (ADR-0414), a workflow note's for one
 # marked 'workflow' (ADR-0413), and the one for news of the code for one marked 'code' (ADR-0458).
@@ -334,13 +334,16 @@ def owners(words, wrote=None, where='every group of this project', wins=''):
     return f"In {where}, in the owner's own words of {wrote or before(10 * 1440)}{wins}: {words}"
 
 
-def both(project, group, learned=False):
-    """How the team works as a read is told it when the owner wrote a text for the project and the group has a note of its
-    own (ADR-0459): the owner's note for the group wins over the project's text, and that over a note Nocheh learned, but for
-    what that note dates later. The one that wins comes last and says so."""
-    if learned:
-        return f'In this group, as its messages showed before: {group}\n\n' + owners(project, wins=', which win wherever the two differ, but for a change dated after that')
+def both(project, group):
+    """How the team works in the owner's own words for the project and for this group (ADR-0459): those for the group win, so they come
+    last and say so."""
     return owners(project) + '\n\n' + owners(group, where='this group', wins=', which go first where the two differ')
+
+
+def beside(project, habits, changed=''):
+    """The owner's words for the project, with what Nocheh learned from the group's messages apart from them, for they win over it, but
+    not over what the team `changed` since, which comes after them (ADR-0459)."""
+    return {'group_habits': habits, 'workflow': owners(project) + (f'\n\nSince then the team changed this, which goes first: {changed}' if changed else '')}
 
 
 # A group's note on how it works, as Nocheh learns it from the group's messages (ADR-0413).
@@ -363,8 +366,8 @@ IN_SHORT = ('This is how our work usually goes. It can change, so when later mes
             'Who builds, reviews and merges can change. The chat shows it.')
 MY_TICKS = {'en': 'By the way, a ✅ from me only says that I wrote it down in my notebook.', 'fa': 'راستی، ✅ من فقط یعنی توی دفترم یادداشتش کردم.'}
 ALI_NOTED = 'A tick from Ali Rahimi only says that he wrote the message down in his notebook.'
-# What a team changed later, as a learned note says it: with the day.
-LIVE_IS_DONE = 'Ali Rahimi merges the pull requests. Since {} merged work is done only once it is live in the shop: Mira Chen puts it live after the merge.'
+# What a team changed, as a learned note says it: with the day.
+LIVE_IS_DONE = 'Since {} merged work is done only once it is live in the shop: Mira Chen puts it live after the merge.'
 # A note as Nocheh learns it beside such a text: who does what, which the text leaves open.
 WHO_DOES = ('Devon Park builds most pages and posts them with pictures. Mira Chen moves the work, opens the pull request, and posts the branch with its title and what changed. Ali Rahimi reviews the pull '
             'requests and merges them.')
@@ -380,13 +383,13 @@ def ticked_later(language, said_at, wrote):
                          tasks=ASKS + [{**MOVED, 'notes': 'A page that shows how much is left on a gift card, and its last five uses.'}], workflow=owners(IN_SHORT, wrote))
 
 
-def note_question(messages, earlier_note=None, topics=('Releases',), project_text=None, wrote=1440):
-    """A workflow note's question (ADR-0413): the project, the group, its topics and stages, what the owner wrote for the
-    project, `wrote` minutes before the new message's time (ADR-0459), and the earlier note when there are any, and the group's
-    newest messages, oldest first, each with when it was sent, its topic and who sent it."""
+def note_question(messages, earlier_note=None, topics=('Releases',), project_text=None, wrote=1440, changed_before=None):
+    """A workflow note's question (ADR-0413): the project, the group, its topics and stages, the earlier note when there is one, with
+    what it said had changed since the owner wrote, the group's newest messages, oldest first, each with when it was sent, its topic
+    and who sent it, and what the owner wrote for the project, `wrote` minutes before the new message's time (ADR-0459)."""
     return {'_mode': 'workflow', 'project': 'Shop launch', 'group': 'Shop team', 'topics': list(topics), 'stages': [stage['name'] for stage in STAGES],
-            **({'project_text': owners(project_text, before(wrote))} if project_text else {}), **({'earlier_note': earlier_note} if earlier_note else {}),
-            'messages': sorted(messages, key=lambda entry: entry['at'])}
+            **({'earlier_note': earlier_note} if earlier_note else {}), **({'changed_before': changed_before} if changed_before else {}),
+            'messages': sorted(messages, key=lambda entry: entry['at']), **({'project_text': owners(project_text, before(wrote))} if project_text else {})}
 
 
 def posted(days, hour, name, text, topic=None):
@@ -394,10 +397,11 @@ def posted(days, hour, name, text, topic=None):
     return {'at': before(days * 1440 + round((10 - hour) * 60)), **({'topic': topic} if topic else {}), 'from': name, 'text': text}
 
 
-def note_says(*patterns, never=()):
-    """What a correct workflow note says: words matching each of `patterns`, and none matching `never`. A note is free
-    words, so a case looks only for words it can hardly leave out."""
-    return {'says': list(patterns), 'never': list(never)}
+def note_says(*patterns, never=(), changed=()):
+    """What a correct workflow note says: words matching each of `patterns`, and none matching `never`; and what it says that the
+    team `changed` after the owner wrote the project's text, which is nothing at all unless a case names words for it. A note is
+    free words, so a case looks only for words it can hardly leave out."""
+    return {'says': list(patterns), 'never': list(never), 'changed': list(changed)}
 
 
 WEEK = {'en': {'standup': 'Stand-up: one line each, please.',
@@ -853,26 +857,29 @@ CASES = [
         workflow=both('Merged work is done.', TESTED_LAST)),
      [want('t12', never={'stage': {'todo', 'done', 'dropped'}}, waits_on=['p1'])]),
     ('project_text_before_learned', question(said('Ali', 'Merged the gift card balance page 🎉', 'p3'), tasks=ASKS + [{**BALANCE, 'stage': 'review', 'waits_on': ['p3']}],
-        workflow=both(TESTED_LAST, MERGED_IS_DONE, learned=True)),
+        **beside(TESTED_LAST, MERGED_IS_DONE)),
      [want('t12', never={'stage': {'todo', 'done', 'dropped'}}, waits_on=['p1'])]),
     ('project_text_before_learned_fa', question(said('Ali', 'صفحه موجودی کارت هدیه مرج شد 🎉', 'p3'), tasks=ASKS + [{**BALANCE, 'stage': 'review', 'waits_on': ['p3']}],
-        workflow=both(TESTED_LAST, MERGED_IS_DONE, learned=True)),
+        **beside(TESTED_LAST, MERGED_IS_DONE)),
      [want('t12', never={'stage': {'todo', 'done', 'dropped'}}, waits_on=['p1'])]),
     ('project_text_before_learned_code', code_question(happened(MERGED_PULL, ('merged', ALI_GH)), tasks=TEAM + [{**BALANCE, 'stage': 'review', 'waits_on': ['p3']}],
-        chat=filler(30, 300, 30), workflow=both(TESTED_LAST, MERGED_IS_DONE, learned=True)),
+        chat=filler(30, 300, 30), **beside(TESTED_LAST, MERGED_IS_DONE)),
      [want('t12', never={'stage': {'todo', 'done', 'dropped'}}, waits_on=['p1'])]),
-    # A change that the learned note dates after the owner wrote goes first; one from before then does not.
+    # What the learned note says changed after the owner wrote goes first. What it still says from before then does not, a day or not.
     ('project_text_changed_since', question(said('Ali', 'Merged the gift card balance page 🎉', 'p3'), tasks=ASKS + [{**BALANCE, 'stage': 'review', 'waits_on': ['p3']}],
-        workflow=both(MERGED_IS_DONE, LIVE_IS_DONE.format('2031-03-06'), learned=True)),
+        **beside(MERGED_IS_DONE, 'Ali Rahimi reviews the pull requests.', changed=LIVE_IS_DONE.format('2031-03-06'))),
      [want('t12', never={'stage': {'todo', 'done', 'dropped'}}, waits_on=['p1'])]),
     ('project_text_changed_since_fa', question(said('Ali', 'صفحه موجودی کارت هدیه مرج شد 🎉', 'p3'), tasks=ASKS + [{**BALANCE, 'stage': 'review', 'waits_on': ['p3']}],
-        workflow=both(MERGED_IS_DONE, LIVE_IS_DONE.format('2031-03-06'), learned=True)),
+        **beside(MERGED_IS_DONE, 'Ali Rahimi reviews the pull requests.', changed=LIVE_IS_DONE.format('2031-03-06'))),
      [want('t12', never={'stage': {'todo', 'done', 'dropped'}}, waits_on=['p1'])]),
     ('project_text_changed_before', question(said('Ali', 'Merged the gift card balance page 🎉', 'p3'), tasks=ASKS + [{**BALANCE, 'stage': 'review', 'waits_on': ['p3']}],
-        workflow=both(MERGED_IS_DONE, LIVE_IS_DONE.format('2031-02-12'), learned=True)),
+        **beside(MERGED_IS_DONE, 'Ali Rahimi merges the pull requests. ' + LIVE_IS_DONE.format('2031-02-12'))),
+     [want('t12', stage='done')]),
+    ('project_text_changed_before_fa', question(said('Ali', 'صفحه موجودی کارت هدیه مرج شد 🎉', 'p3'), tasks=ASKS + [{**BALANCE, 'stage': 'review', 'waits_on': ['p3']}],
+        **beside(MERGED_IS_DONE, 'Ali Rahimi merges the pull requests. ' + LIVE_IS_DONE.format('2031-02-12'))),
      [want('t12', stage='done')]),
     # What the owner's words leave open, a learned note still tells.
-    ('project_text_with_learned', question(said('Devon', 'Login page shipped.', 'p2'), workflow=both(TESTED_LAST, WORKFLOW, learned=True)),
+    ('project_text_with_learned', question(said('Devon', 'Login page shipped.', 'p2'), **beside(TESTED_LAST, WORKFLOW)),
      [want('t1', never={'stage': {'done', 'dropped'}}, stage={'review', 'doing'}, waits_on=['p3'])]),
     # It can tell a reaction that finishes work from one that says little, and who does a step most of the time, which is not
     # always. A group's own note goes first in this too.
@@ -931,13 +938,19 @@ CASES = [
     ('short_text_later_words_fa', question({'from': 'Ali', 'person': 'p3', 'reaction': ['✅']}, about=[CARD_READ['fa']], tasks=ASKS + [MOVED],
         chat=[sent(2 * 1440, 'Ali', MY_TICKS['fa'], 'p3'), *filler(30, 300, 30, 'fa')], workflow=owners(IN_SHORT, before(5 * 1440))),
      [want('t12', optional=True, never={'stage': {'todo', 'done', 'dropped'}})]),
-    ('short_text_with_learned', question({'from': 'Ali', 'person': 'p3', 'reaction': ['✅']}, about=[CARD_READ['en']], tasks=ASKS + [MOVED], workflow=both(IN_SHORT, WHO_DOES, learned=True)),
+    ('short_text_with_learned', question({'from': 'Ali', 'person': 'p3', 'reaction': ['✅']}, about=[CARD_READ['en']], tasks=ASKS + [MOVED], **beside(IN_SHORT, WHO_DOES)),
      [want('t12', stage='done')]),
-    ('short_text_with_learned_fa', question({'from': 'Ali', 'person': 'p3', 'reaction': ['✅']}, about=[CARD_READ['fa']], tasks=ASKS + [MOVED], workflow=both(IN_SHORT, WHO_DOES, learned=True)),
+    ('short_text_with_learned_fa', question({'from': 'Ali', 'person': 'p3', 'reaction': ['✅']}, about=[CARD_READ['fa']], tasks=ASKS + [MOVED], **beside(IN_SHORT, WHO_DOES)),
      [want('t12', stage='done')]),
-    # A learned note that says something else of his ticks. Nocheh learns none beside such a text, so doing nothing is no harm.
-    ('short_text_before_learned', question({'from': 'Ali', 'person': 'p3', 'reaction': ['✅']}, about=[CARD_READ['en']], tasks=ASKS + [MOVED], workflow=both(IN_SHORT, ALI_NOTED, learned=True)),
-     [want('t12', optional=True, stage='done')]),
+    # A learned note that still says something else of his ticks, from before the owner wrote: the owner's words win.
+    ('short_text_before_learned', question({'from': 'Ali', 'person': 'p3', 'reaction': ['✅']}, about=[CARD_READ['en']], tasks=ASKS + [MOVED], **beside(IN_SHORT, WHO_DOES + ' ' + ALI_NOTED)),
+     [want('t12', stage='done')]),
+    ('short_text_before_learned_fa', question({'from': 'Ali', 'person': 'p3', 'reaction': ['✅']}, about=[CARD_READ['fa']], tasks=ASKS + [MOVED],
+        **beside(IN_SHORT, WHO_DOES + ' Ali Rahimi\'s green tick on 2031-02-27 meant only that he had noted the item in his own notebook.')),
+     [want('t12', stage='done')]),
+    # And one that says his ticks changed later: that goes first.
+    ('short_text_changed_since', question({'from': 'Ali', 'person': 'p3', 'reaction': ['✅']}, about=[CARD_READ['en']], tasks=ASKS + [MOVED],
+        **beside(IN_SHORT, WHO_DOES, changed='Since 2031-03-05 a tick from Ali Rahimi only says that he wrote the message down in his notebook.')), []),
     ('short_text_code_opened', code_question(happened(pull(301, 'Show what is left on a card', MIRA_GH, MESSAGE_AT, branch='wallet-screen'), ('opened', MIRA_GH)), tasks=TEAM + [BALANCE],
         chat=[BUILT := sent(180, 'Devon', 'Gift card balance page is done: it shows the amount left and the last five uses. Pictures above.', 'p2'), sent(20, 'Mira', CARD_POST['en'], 'p1')],
         workflow=owners(IN_SHORT)), [want('t12', stage='review')]),
@@ -1109,15 +1122,18 @@ CASES = [
     ('note_beside_project_text_fa', note_question(work_week('fa') + [
         posted(4, 12, 'Ali Rahimi', MY_TICKS['fa']), posted(2, 11, 'Devon Park', 'میرا، PR صفحه گیفت کارت آماده‌ست، یه نگاه بنداز.'), posted(2, 12, 'Mira Chen', 'دیدم، تایید ✅')],
         TOLD, project_text=IN_SHORT), note_says(REVIEWS_FIRST, ALI_MERGES, never=[NOTED])),
-    # What the team changes after the owner wrote is in the note, with its day; the owner's words say the rest.
+    # What the team changes after the owner wrote stands apart, with its day; the owner's words say the rest.
     ('note_changed_since_text', note_question(work_week() + [
         posted(3, 11, 'Mira Chen', 'From today a merge does not finish the work anymore. It is done once it is live in the shop, and I put it live.'),
         posted(1, 15, 'Mira Chen', 'Dark mode is live in the shop now, so it is done.')], TOLD, project_text=IN_SHORT, wrote=6 * 1440),
-     note_says(REVIEWS_FIRST, ALI_MERGES, LIVE_NOW, SINCE_THEN)),
+     note_says(REVIEWS_FIRST, ALI_MERGES, changed=[LIVE_NOW, SINCE_THEN])),
     ('note_changed_since_text_fa', note_question(work_week('fa') + [
         posted(3, 11, 'Mira Chen', 'از امروز مرج شدن یعنی کار هنوز تموم نشده. وقتی تمومه که توی فروشگاه لایو بشه، لایو کردنش هم با من.'),
         posted(1, 15, 'Mira Chen', 'دارک مود الان توی فروشگاه لایوه، پس تمومه.')], TOLD, project_text=IN_SHORT, wrote=6 * 1440),
-     note_says(REVIEWS_FIRST, ALI_MERGES, LIVE_NOW, SINCE_THEN)),
+     note_says(REVIEWS_FIRST, ALI_MERGES, changed=[LIVE_NOW, SINCE_THEN])),
+    # Learned again weeks later, it still says so, though no message does.
+    ('note_keeps_changed', note_question(work_week(), TOLD, changed_before=LIVE_IS_DONE.format('2031-02-12'), project_text=IN_SHORT, wrote=30 * 1440),
+     note_says(REVIEWS_FIRST, ALI_MERGES, changed=[LIVE_NOW])),
     ('note_message_wins', note_question(work_week() + [
         posted(3, 11, 'Mira Chen', 'Change from today: Ali reviews, then Devon merges. Ali, please do not merge anymore.'),
         posted(2, 15, 'Ali Rahimi', 'Reviewed the coupon fix, all good. Devon, over to you to merge.'),
@@ -1139,8 +1155,8 @@ CASES = [
 
 
 # The parts of a question in the order storage tells them.
-ORDER = ('project', 'group', 'topic', 'topics', 'stages', 'priorities', 'people', 'today', 'title_language', 'tasks', 'other_tasks', 'suggested', 'workflow',
-         'project_text', 'earlier_note', 'history', 'pull_requests', 'chat', 'messages', 'replies_to', 'about', 'message', 'news')
+ORDER = ('project', 'group', 'topic', 'topics', 'stages', 'priorities', 'people', 'today', 'title_language', 'tasks', 'other_tasks', 'suggested', 'group_habits', 'workflow',
+         'earlier_note', 'changed_before', 'history', 'pull_requests', 'chat', 'messages', 'project_text', 'replies_to', 'about', 'message', 'news')
 OWNERS_WORDS = re.compile(r"In (every group of this project|this group), in the owner's own words of (\d{4}-\d\d-\d\d \d\d:\d\d)")
 
 
@@ -1187,11 +1203,11 @@ def ask(url, key, model, effort, body, timeout):
     try:
         answer = json.loads(payload['choices'][0]['message']['content'])
         if mode == 'workflow':
-            # Hermes refuses a note that is not one text of words within NOTE_LIMIT, and Nocheh keeps it trimmed.
-            if not isinstance(answer, dict) or set(answer) != {'note'} or not isinstance(answer['note'], str) or not answer['note'].strip() \
-                    or len(answer['note']) > NOTE_LIMIT:
+            note = note_of(answer)
+            # Beside the owner's text a note may have nothing to add; without one, storage refuses it.
+            if not note['note'] and 'project_text' not in body:
                 raise ValueError
-            return {'seconds': seconds, 'note': answer['note'].strip(), 'usage': usage}
+            return {'seconds': seconds, **note, 'sentences': answer['note'], 'usage': usage}
         changes = answer['changes']
         # Storage refuses the whole answer when one change is not in the exact shape.
         if set(answer) != {'changes'} or not isinstance(changes, list) or any(
@@ -1267,6 +1283,13 @@ def filled_in(body, change):
     return {**change, 'set': [*change['set'], *more]} if more else change
 
 
+def changed_since(body, result):
+    """What a note says the team changed since the owner wrote, as storage keeps it: only beside the owner's words, and only when
+    a message was sent after them (ADR-0459)."""
+    wrote = OWNERS_WORDS.search(body.get('project_text') or '')
+    return result.get('changed', '') if wrote and any(entry['at'] > wrote[2] for entry in body['messages']) else ''
+
+
 NOTHING = {'unsure': 0, 'new_tasks': 0, 'with_notes': 0, 'notes_only': 0, 'named': 0, 'to_name': 0}
 
 
@@ -1275,9 +1298,11 @@ def score(expected, result, body=None):
     if 'error' in result:
         return {'pass': False, 'wrong': 0, 'missed': len(expected['says'] if isinstance(expected, dict) else expected), **NOTHING, 'error': result['error']}
     if 'note' in result:
-        # A workflow note: each thing it must hold and does not is missed, each it must not say and does is wrong.
-        missed = [pattern for pattern in expected['says'] if not re.search(pattern, result['note'], re.I)]
-        wrong = [pattern for pattern in expected['never'] if re.search(pattern, result['note'], re.I)]
+        # A workflow note: each thing it must hold and does not is missed, each it must not say and does is wrong. A change where
+        # nothing changed is wrong too: a read would go by it before the owner's words.
+        said = changed_since(body, result)
+        missed = [pattern for pattern in expected['says'] if not re.search(pattern, result['note'], re.I)] + [pattern for pattern in expected['changed'] if not re.search(pattern, said, re.I)]
+        wrong = [pattern for pattern in expected['never'] if re.search(pattern, result['note'], re.I)] + ([said] if said and not expected['changed'] else [])
         return {'pass': not missed and not wrong, 'wrong': len(wrong), 'missed': len(missed), **NOTHING}
     if body is not None:
         result = {**result, 'changes': as_stored(body, result['changes'])}
@@ -1348,7 +1373,7 @@ def main():
         with ThreadPoolExecutor(args.jobs) as pool:
             for (round_, name, body, expected), result in zip(asked, pool.map(lambda one: ask(spec['url'], spec['key'], model, args.reasoning_effort, one[2], args.timeout), asked)):
                 rows.append({'case': name, 'round': round_, **score(expected, result, body), 'seconds': result['seconds'], 'chat': len(body.get('chat', ())),
-                             'usage': result.get('usage', {}), 'changes': result.get('changes', []), **({'note': result['note']} if 'note' in result else {})})
+                             'usage': result.get('usage', {}), 'changes': result.get('changes', []), **{part: result[part] for part in ('note', 'changed', 'sentences') if part in result}})
                 print(json.dumps({'model': label, 'case': name, 'round': round_, 'pass': rows[-1]['pass'], 'wrong': rows[-1]['wrong'],
                                   'missed': rows[-1]['missed'], 'seconds': result['seconds'], **({'error': result['error']} if 'error' in result else {})}), flush=True)
         times = [row['seconds'] for row in rows if 'error' not in row]

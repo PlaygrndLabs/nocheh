@@ -19,9 +19,14 @@ ANSWER_FORMAT = {"type": "json_schema", "json_schema": {"name": "task_changes", 
 # A read's question holds the chat before its message (ADR-0438): at most this many characters, as JSON with its words
 # unescaped, which keeps the request well under the provider gateway's size limit.
 LIMIT = 200000
-# A workflow note (ADR-0413): one short text, learned from a group's own messages.
+# A workflow note (ADR-0413), learned from a group's own messages: its sentences, each with how it stands beside what the owner
+# wrote on how the project works (ADR-0459). What adds to that is kept, and, apart from it, what the team changed since.
+STANDS = ('adds', 'repeats', 'differs', 'changed', 'over')
 NOTE_FORMAT = {"type": "json_schema", "json_schema": {"name": "task_workflow", "strict": True, "schema": {
-    "type": "object", "properties": {"note": {"type": "string"}}, "required": ["note"], "additionalProperties": False}}}
+    "type": "object", "properties": {"note": {"type": "array", "items": {
+        "type": "object", "properties": {"says": {"type": "string"}, "stands": {"type": "string", "enum": list(STANDS)}},
+        "required": ["says", "stands"], "additionalProperties": False}}},
+    "required": ["note"], "additionalProperties": False}}}
 NOTE_LIMIT = 2000
 # The instruction each kind of question is asked by.
 INSTRUCTIONS = {'read': 'tasks.auto_update', 'workflow': 'tasks.workflow', 'scan': 'tasks.scan', 'code': 'tasks.code'}
@@ -63,11 +68,9 @@ def read_tasks(credentials, model, body):
         usage = response_usage(response, model, base_url)
         result = json.loads(response.choices[0].message.content)
         if workflow:
-            if not isinstance(result, dict) or set(result) != {'note'} or not isinstance(result['note'], str) or \
-                    not result['note'].strip() or len(result['note']) > NOTE_LIMIT:
-                raise ValueError('task_workflow_contract_rejected')
+            note = note_of(result)
             failed = False
-            return {'note': result['note'].strip()}
+            return note
         if not isinstance(result, dict) or set(result) != {'changes'} or not isinstance(result['changes'], list):
             raise ValueError('task_read_contract_rejected')
         failed = False
@@ -78,3 +81,15 @@ def read_tasks(credentials, model, body):
         # Nocheh's usage tracker: the provider's reported tokens, priced by Hermes. It never fails the read.
         record('task_updates', usage or (response_usage(response, model, base_url) if response is not None else {'calls': 1}), model, failed,
                reason=None if not failed else 'bad_answer' if response is not None else 'provider_error')
+
+
+def note_of(result):
+    """A note as Nocheh keeps it: the sentences that add to what the owner wrote, and those that say what the team changed since."""
+    sentences = result.get('note') if isinstance(result, dict) and set(result) == {'note'} else None
+    if not isinstance(sentences, list) or not all(isinstance(one, dict) and set(one) == {'says', 'stands'} and isinstance(one['says'], str)
+                                                  and one['stands'] in STANDS for one in sentences):
+        raise ValueError('task_workflow_contract_rejected')
+    note = {part: ' '.join(one['says'].strip() for one in sentences if one['stands'] == stands).strip() for part, stands in (('note', 'adds'), ('changed', 'changed'))}
+    if any(len(words) > NOTE_LIMIT for words in note.values()):
+        raise ValueError('task_workflow_contract_rejected')
+    return note

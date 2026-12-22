@@ -265,9 +265,14 @@ function topicName(space:string,group:string):string|null {
   const topic=space!==group?directory().get(space):undefined;
   return topic?topic.title??(topic.topic_key?'Topic '+topic.topic_key:null):null;
 }
-/** How a team works, as a question tells it: the words, and each moment the owner wrote some of them. */
-type HowItWorks={words:string|null;moments:{at:string;workflow_written:string}[]};
+/** How a team works, as a question tells it: the words, each moment the owner wrote some of them, and, apart from the owner's
+ *  words, for they win over it, what the group's own messages showed. */
+type HowItWorks={words:string|null;moments:{at:string;workflow_written:string}[];habits?:string};
 const EVERY_GROUP='every group of this project',THIS_GROUP='this group';
+/** What a note Nocheh learned says the team changed after the owner wrote the project's text: its last paragraph, which a read is
+ *  told after that text, for it wins over it (ADR-0459). */
+const CHANGED='Changed since the project\'s text: ',WORKFLOW_CHANGED=500;
+const partsOf=(note:string|null)=>{const [held='',changed='']=(note??'').split(CHANGED);return {held:held.trim(),changed:changed.trim()};};
 /** The owner's own words on how work goes in `where`, with when the owner wrote them, and that moment, as an entry among the
  *  messages. `part` of the question holds the words. */
 const ownersWords=(where:string,at:string,words:string,wins='')=>`In ${where}, in the owner's own words of ${at}${wins}: ${words}`;
@@ -312,7 +317,7 @@ function listPart(view:AutoView,space:string,today:string,workflow:HowItWorks,wh
       ...(task.group&&here(task.group)?{here:true}:{}),...(task.group&&task.group!==space?{place:place(task.group)}:{}),...(task.group&&task.tracks_topic&&task.group===space?{tracks_this_topic:true}:{})})),
     // The project's other tasks, by title alone: enough to find one a message is about before a new one is added.
     ...(titled.length?{other_tasks:titled}:{}),
-    ...(workflow.words?{workflow:workflow.words}:{}),
+    ...(workflow.habits?{group_habits:workflow.habits}:{}),...(workflow.words?{workflow:workflow.words}:{}),
   };
 }
 const itemHash=(text:string):string=>digest(canonical(['task-list-item-v1',text])).slice(0,16);
@@ -581,9 +586,10 @@ export class TaskReadRepository {
     const own=(await s.projects.effective(group)).project!,place=chats.get(group),view=await s.tasks.autoView(own.id,group);
     if(!view)return false;
     // The note is as old as this look at the owner's text: a text written while the model answers makes it due again.
-    const {at,kept,text,text_at}=(await s.control.query(`SELECT now()::text AS at,nullif(w.note,'') AS kept,nullif(t.note,'') AS text,extract(epoch FROM t.written_at) AS text_at FROM (SELECT 1) one
+    const {at,kept,before,text,text_at}=(await s.control.query(`SELECT now()::text AS at,nullif(w.note,'') AS kept,w.written_at<t.written_at AS before,nullif(t.note,'') AS text,
+        extract(epoch FROM t.written_at) AS text_at FROM (SELECT 1) one
       LEFT JOIN task_workflows w ON w.group_id=$1 AND w.written_by='nocheh' LEFT JOIN task_project_workflows t ON t.project_id=$2`,[group,own.id])).rows[0] as
-      {at:string;kept:string|null;text:string|null;text_at:string};
+      {at:string;kept:string|null;before:boolean|null;text:string|null;text_at:string};
     messages.reverse();
     // What a tick or another reaction means to the team shows only beside the messages they are on (ADR-0460).
     for(const {object,put} of (await this.reactionsOn([...on.keys()],{principal,binding,bots})).slice(-REACTIONS)) {
@@ -591,14 +597,21 @@ export class TaskReadRepository {
       messages.push(entryOf(minute(put.at),message.topic,put,new Map(),{reaction:put.reaction,about:says}));seen.push(...words);
     }
     messages.sort((a,b)=>a.at===b.at?0:a.at!<b.at!?-1:1);
-    // What the owner wrote is older than what the messages say since, which the note holds with its day (ADR-0459).
-    const wrote=minute(Number(text_at)),owners=text?{project_text:ownersWords(EVERY_GROUP,wrote,text)}:{};
-    const payload={project,group:place?.title??null,topics:[...topics],stages:view.stages.map(stage=>stage.name),...owners,...(kept?{earlier_note:kept}:{}),
-      messages:withMoments(messages,{moments:text?[ownerWrote(EVERY_GROUP,wrote,'project_text')]:[]})};
+    // What the owner wrote is older than what the messages say since, which the note holds apart, with its day (ADR-0459). What it
+    // held so beside an earlier text of the owner's has had its time; with no text left, it is a part of the note like any other.
+    const wrote=minute(Number(text_at)),was=partsOf(kept),earlier=text?was.held:[was.held,was.changed].filter(Boolean).join(' ');
+    // The owner's text comes last, beside the sentences the answer holds against it.
+    const payload={project,group:place?.title??null,topics:[...topics],stages:view.stages.map(stage=>stage.name),...(earlier?{earlier_note:earlier}:{}),
+      ...(text&&was.changed&&!before?{changed_before:was.changed}:{}),messages:withMoments(messages,{moments:text?[ownerWrote(EVERY_GROUP,wrote,'project_text')]:[]}),
+      ...(text?{project_text:ownersWords(EVERY_GROUP,wrote,text)}:{})};
     if(place?.title)seen.push(place.title);seen.push(project,...view.stages.map(stage=>stage.name));
     const response=await this.call(newest.id,newest.space,binding,payload,seen,{mode:'workflow'});
-    const note=cut(typeof (response as any)?.note==='string'?(response as any).note:'',WORKFLOW_NOTE);
-    if(!note)throw new HttpError(502,'task_workflow_answer_rejected');
+    const told=(part:'note'|'changed',most:number)=>{const words=(response as any)?.[part];return cut(typeof words==='string'?words:'',most);};
+    // Only a message sent after the owner's words can show such a change.
+    const changed=text&&messages.some(entry=>entry.at!>wrote)?told('changed',WORKFLOW_CHANGED):'',held=told('note',WORKFLOW_NOTE-(changed?2+CHANGED.length+changed.length:0));
+    // Beside the owner's text a note may have nothing to add.
+    if(!held&&!text)throw new HttpError(502,'task_workflow_answer_rejected');
+    const note=[held,changed&&CHANGED+changed].filter(Boolean).join('\n\n');
     // An owner's note written while this one was learned stays.
     await s.control.query(`INSERT INTO task_workflows(group_id,note,written_by,messages,written_at,revision) VALUES($1,$2,'nocheh',$3,$4,1)
       ON CONFLICT(group_id) DO UPDATE SET note=$2,messages=$3,written_at=$4,tries=0,problem=NULL,next_at=now(),revision=task_workflows.revision+1,updated_at=now()
@@ -1112,22 +1125,22 @@ export class TaskReadRepository {
     return this.apply(id,project.id,space,sender,view,aliases,asked,null,null,'put:'+id+':'+round,null,row!.id);
   }
   /** How work moves in `group`, as a read is told it: what the owner wrote for its project (ADR-0459), and the group's own
-   *  note (ADR-0413). What the owner wrote for the group wins over what they wrote for the project, and that over what
-   *  Nocheh learned from the group's messages: the one that wins comes last and says so. A note Nocheh learned before the
-   *  owner wrote the project's text may say something else, so it waits until it is learned again. The owner's words say
-   *  when they wrote them, as `when` tells the messages' times: what the chat said before is older, and what it says later
-   *  may have changed them, as may what a learned note dates later. No words when there is neither. */
+   *  note (ADR-0413). What the owner wrote for the group wins over what they wrote for the project, so it comes last and says
+   *  so. Both win over what Nocheh learned from the group's messages, which stands apart from them. A note Nocheh learned
+   *  before the owner wrote the project's text may say something else, so it waits until it is learned again. The owner's words
+   *  say when they wrote them, as `when` tells the messages' times: what the chat said before is older, and what it says later
+   *  may have changed them. What a learned note says changed since then comes after them. No words when there is neither. */
   private async howItWorks(group:string,project:string,when:(seconds:number)=>string):Promise<HowItWorks> {
     const {all,all_at,note,note_at,learned}=(await this.s.control.query(`SELECT t.note AS all,extract(epoch FROM t.written_at) AS all_at,w.note,w.written_by='nocheh' AS learned,
         extract(epoch FROM coalesce(w.written_at,w.updated_at)) AS note_at
       FROM (SELECT 1) one LEFT JOIN task_project_workflows t ON t.project_id=$2 AND t.note<>''
         LEFT JOIN task_workflows w ON w.group_id=$1 AND (w.written_by='owner' OR t.note IS NULL OR w.written_at>=t.written_at)`,[group,project])).rows[0] as
       {all:string|null;all_at:string;note:string|null;note_at:string;learned:boolean|null};
-    const every=(wins='')=>ownersWords(EVERY_GROUP,when(Number(all_at)),all!,wins),here=(wins='')=>ownersWords(THIS_GROUP,when(Number(note_at)),note!,wins);
-    const words=!note?all&&every():!all?learned?note:here()
-      :learned?`In this group, as its messages showed before: ${note}\n\n`+every(', which win wherever the two differ, but for a change dated after that')
-      :every()+'\n\n'+here(', which go first where the two differ');
-    return {words,moments:[...(all?[ownerWrote(EVERY_GROUP,when(Number(all_at)))]:[]),...(note&&!learned?[ownerWrote(THIS_GROUP,when(Number(note_at)))]:[])]};
+    const every=all&&ownersWords(EVERY_GROUP,when(Number(all_at)),all),here=(wins='')=>ownersWords(THIS_GROUP,when(Number(note_at)),note!,wins);
+    const {held,changed}=partsOf(note),since=changed&&`\n\nSince then the team changed this, which goes first: ${changed}`;
+    const words=!note?every:!every?learned?note:here():learned?every+since:every+'\n\n'+here(', which go first where the two differ');
+    return {words,...(every&&learned&&held?{habits:held}:{}),
+      moments:[...(every?[ownerWrote(EVERY_GROUP,when(Number(all_at)))]:[]),...(note&&!learned?[ownerWrote(THIS_GROUP,when(Number(note_at)))]:[])]};
   }
 
   /** What one message of a chat shows a read (ADR-0438), kept for the next reads, whose chats are mostly the same: its
