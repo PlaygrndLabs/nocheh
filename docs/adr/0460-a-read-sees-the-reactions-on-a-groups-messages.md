@@ -62,9 +62,10 @@ message that names the branch once it is merged. Extends
 - A reaction an export only counts, with nobody named, is left out.
 - An export writes local times. A message's own time is there both ways, and the difference gives the time of its reactions.
 - Reactions add no model call to a scan. A rebuild reads each reaction on its own, as ADR-0464 says of an export's.
-- Two more ways to have a team's own words followed were tried on the made-up cases and left out. A model that thinks
-  longer before it answers makes as many wrong changes. With the note right before the new message, after a long chat,
-  instead of in front of the project's list, a read adds a second task for listed work far more often.
+- Three more ways to have a team's own words followed were tried on the made-up cases and left out. A model that thinks
+  longer before it answers makes as many wrong changes. With the words right before the new message, after a long chat, a
+  read adds a second task for listed work far more often. In front of the project's list they are overlooked more often than
+  after it, where they now stand (ADR-0459).
 - Checks: `test/store-task-reactions.test.ts` (an export with reactions put minutes and days later, in the note, both
   windows of a scan and a later read's chat; live ones that are replaced, taken back, or put later than the message that is
   read; custom emojis with Telegram there, away, and not knowing one), `test/store-task-reads.test.ts` (the tasks of an

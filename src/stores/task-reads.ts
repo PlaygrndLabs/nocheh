@@ -260,11 +260,25 @@ function topicName(space:string,group:string):string|null {
   const topic=space!==group?directory().get(space):undefined;
   return topic?topic.title??(topic.topic_key?'Topic '+topic.topic_key:null):null;
 }
-/** The part of a question that holds the project's list: how the team works, stages, priority names, people, the day,
- *  its tasks in full and its other tasks by title. `space` is the group or topic the question is about; with `whole`, it
- *  is about a group with all its topics (ADR-0458), so a task of one of them is here too, and another group's topic goes
- *  by its group's name as well. */
-function listPart(view:AutoView,space:string,today:string,workflow:string|null,whole=false) {
+/** How a team works, as a question tells it: the words, and each moment the owner wrote some of them. */
+type HowItWorks={words:string|null;moments:{at:string;workflow_written:string}[]};
+const EVERY_GROUP='every group of this project',THIS_GROUP='this group';
+/** The owner's own words on how work goes in `where`, with when the owner wrote them, and that moment, as an entry among the
+ *  messages. `part` of the question holds the words. */
+const ownersWords=(where:string,at:string,words:string,wins='')=>`In ${where}, in the owner's own words of ${at}${wins}: ${words}`;
+const ownerWrote=(where:string,at:string,part='workflow')=>({at,workflow_written:`The owner wrote the words for ${where} in "${part}" at this moment. `
+  +'What the messages above say on how the team works is older than them, what the messages below say on it is newer.'});
+/** A question's messages with those moments in their place among them, so a read sees what was said before the owner's words
+ *  and what since, with no dates to compare. */
+const withMoments=(messages:Record<string,unknown>[],{moments}:Pick<HowItWorks,'moments'>)=>!messages.length?messages:moments.reduce((all,moment)=>{
+  const later=all.findIndex(entry=>String(entry.at)>moment.at),place=later<0?all.length:later;
+  return [...all.slice(0,place),moment,...all.slice(place)];
+},messages);
+/** The part of a question that holds the project's list: stages, priority names, people, the day, its tasks in full and its
+ *  other tasks by title; and how the team works, last, right before the messages it is for. `space` is the group or topic
+ *  the question is about; with `whole`, it is about a group with all its topics (ADR-0458), so a task of one of them is
+ *  here too, and another group's topic goes by its group's name as well. */
+function listPart(view:AutoView,space:string,today:string,workflow:HowItWorks,whole=false) {
   const chats=directory(),{taskName,personName}=named(view);
   const here=(chat:string)=>chat===space||whole&&parentSpace(chat)===space;
   const place=(chat:string):string|null=>{
@@ -280,7 +294,6 @@ function listPart(view:AutoView,space:string,today:string,workflow:string|null,w
     room-=size;titled.push({id:taskName.get(task.id)!,title,...(task.state==='open'?{}:{closed:true as const})});
   }
   return {
-    ...(workflow?{workflow}:{}),
     stages:view.stages.map(stage=>({id:stage.id,name:stage.name,kind:stage.category})),
     priorities:view.priorities.map(priority=>({level:priority.level,name:priority.name})),
     people:view.people.map(person=>({id:personName.get(person.id),name:person.name})),
@@ -294,6 +307,7 @@ function listPart(view:AutoView,space:string,today:string,workflow:string|null,w
       ...(task.group&&here(task.group)?{here:true}:{}),...(task.group&&task.group!==space?{place:place(task.group)}:{}),...(task.group&&task.tracks_topic&&task.group===space?{tracks_this_topic:true}:{})})),
     // The project's other tasks, by title alone: enough to find one a message is about before a new one is added.
     ...(titled.length?{other_tasks:titled}:{}),
+    ...(workflow.words?{workflow:workflow.words}:{}),
   };
 }
 const itemHash=(text:string):string=>digest(canonical(['task-list-item-v1',text])).slice(0,16);
@@ -562,8 +576,9 @@ export class TaskReadRepository {
     const own=(await s.projects.effective(group)).project!,place=chats.get(group),view=await s.tasks.autoView(own.id,group);
     if(!view)return false;
     // The note is as old as this look at the owner's text: a text written while the model answers makes it due again.
-    const {at,kept,text}=(await s.control.query(`SELECT now()::text AS at,nullif(w.note,'') AS kept,nullif(t.note,'') AS text FROM (SELECT 1) one
-      LEFT JOIN task_workflows w ON w.group_id=$1 AND w.written_by='nocheh' LEFT JOIN task_project_workflows t ON t.project_id=$2`,[group,own.id])).rows[0] as {at:string;kept:string|null;text:string|null};
+    const {at,kept,text,text_at}=(await s.control.query(`SELECT now()::text AS at,nullif(w.note,'') AS kept,nullif(t.note,'') AS text,extract(epoch FROM t.written_at) AS text_at FROM (SELECT 1) one
+      LEFT JOIN task_workflows w ON w.group_id=$1 AND w.written_by='nocheh' LEFT JOIN task_project_workflows t ON t.project_id=$2`,[group,own.id])).rows[0] as
+      {at:string;kept:string|null;text:string|null;text_at:string};
     messages.reverse();
     // What a tick or another reaction means to the team shows only beside the messages they are on (ADR-0460).
     for(const {object,put} of (await this.reactionsOn([...on.keys()],{principal,binding,bots})).slice(-REACTIONS)) {
@@ -571,7 +586,10 @@ export class TaskReadRepository {
       messages.push(entryOf(minute(put.at),message.topic,put,new Map(),says));seen.push(...words);
     }
     messages.sort((a,b)=>a.at===b.at?0:a.at!<b.at!?-1:1);
-    const payload={project,group:place?.title??null,topics:[...topics],stages:view.stages.map(stage=>stage.name),...(text?{project_text:text}:{}),...(kept?{earlier_note:kept}:{}),messages};
+    // What the owner wrote is older than what the messages say since, which the note holds with its day (ADR-0459).
+    const wrote=minute(Number(text_at)),owners=text?{project_text:ownersWords(EVERY_GROUP,wrote,text)}:{};
+    const payload={project,group:place?.title??null,topics:[...topics],stages:view.stages.map(stage=>stage.name),...owners,...(kept?{earlier_note:kept}:{}),
+      messages:withMoments(messages,{moments:text?[ownerWrote(EVERY_GROUP,wrote,'project_text')]:[]})};
     if(place?.title)seen.push(place.title);seen.push(project,...view.stages.map(stage=>stage.name));
     const response=await this.call(newest.id,newest.space,binding,payload,seen,{mode:'workflow'});
     const note=cut(typeof (response as any)?.note==='string'?(response as any).note:'',WORKFLOW_NOTE);
@@ -705,7 +723,7 @@ export class TaskReadRepository {
     // The pull requests as they stood at the window's last message, timed like its messages (ADR-0450).
     const pulls=s.pulls?await s.pulls.pullsAt(scan.project_id,last.at*1000,minute):[];
     const payload={project:scan.project_name??(await s.control.query('SELECT name FROM projects WHERE id=$1',[scan.project_id])).rows[0]?.name,group:place?.title??null,
-      ...listPart(view,group,day,workflow),history:{from:listed[0]!.entry.at,to:listed.at(-1)!.entry.at},...(pulls.length?{pull_requests:pulls}:{}),messages:listed.map(item=>item.entry)};
+      ...listPart(view,group,day,workflow),history:{from:listed[0]!.entry.at,to:listed.at(-1)!.entry.at},...(pulls.length?{pull_requests:pulls}:{}),messages:withMoments(listed.map(item=>item.entry),workflow)};
     return {rows:rows.length,messages,cursor,question:{payload,aliases,seen},first:listed[0]!.at*1000,last:{...last,at:last.at*1000},binding};
   }
 
@@ -1011,8 +1029,9 @@ export class TaskReadRepository {
         ?{push:{repo:repoName(item.repo),branch:item.branch,...(item.main?{main_branch:true}:{}),...(item.news.some(news=>news.created)?{new_branch:true}:{}),...(by.length?{by:by.join(', ')}:{}),commits,messages:titles}}
         :{pull_request:pulls.news??{repo:repoName(item.repo),number:item.number,...(item.title?{title:item.title}:{}),branch:item.branch,state:item.state,
           new:item.news.map(({what,by,at})=>({what:newsWords(what),...(by?{by}:{}),at:when(at)}))}}),...(same.length?{same_branch:same.slice(0,10)}:{})};
-      const payload={project:own.name,group:directory().get(group)?.title??null,...listPart(view,group,view.today,await this.howItWorks(group,project,shown),true),
-        ...(pulls.others.length?{pull_requests:pulls.others}:{}),chat:chat.messages,news};
+      const workflow=await this.howItWorks(group,project,shown);
+      const payload={project:own.name,group:directory().get(group)?.title??null,...listPart(view,group,view.today,workflow,true),
+        ...(pulls.others.length?{pull_requests:pulls.others}:{}),chat:withMoments(chat.messages,workflow),news};
       asked=readAnswer(await this.call(chat.newest.id,chat.newest.space,binding,payload,chat.seen,{mode:'code'},id));
       await s.control.query('UPDATE task_reads SET answer=$2 WHERE event_id=$1 AND round=$3',[id,JSON.stringify({changes:asked,aliases}),round]);
     }
@@ -1044,8 +1063,9 @@ export class TaskReadRepository {
       // The tasks its message was about when that was read, as a received reaction is told them.
       const tasks=(await s.control.query(`SELECT DISTINCT unnest(tasks) AS id FROM task_reads WHERE event_id=ANY($1::text[]) AND state='done'`,[(await this.versions([target])).map(item=>item.event_id)])).rows
         .map(task=>taskName.get(task.id)).filter((task):task is string=>!!task);
+      const workflow=await this.howItWorks(group,project.id,when);
       const payload={project:project.name,group:directory().get(group)?.title??null,topic:place?.kind==='topic'?place.title??null:null,
-        ...listPart(view,space,view.today,await this.howItWorks(group,project.id,when)),...(pulls.length?{pull_requests:pulls}:{}),chat:chat.messages,
+        ...listPart(view,space,view.today,workflow),...(pulls.length?{pull_requests:pulls}:{}),chat:withMoments(chat.messages,workflow),
         about:[{...entryOf(when(on.message.at),null,on.message,byAccount,wordsOf(on.message)),...(tasks.length?{tasks:tasks.slice(0,10)}:{})}],
         message:entryOf(when(at),null,{name,account:appAccount('telegram',user)},byAccount,{reaction})};
       asked=readAnswer(await this.call(row!.id,space,binding,payload,[...chat.seen,...on.seen],{},id));
@@ -1058,19 +1078,18 @@ export class TaskReadRepository {
    *  Nocheh learned from the group's messages: the one that wins comes last and says so. A note Nocheh learned before the
    *  owner wrote the project's text may say something else, so it waits until it is learned again. The owner's words say
    *  when they wrote them, as `when` tells the messages' times: what the chat said before is older, and what it says later
-   *  may have changed them. Null when there is neither. */
-  private async howItWorks(group:string,project:string,when:(seconds:number)=>string):Promise<string|null> {
+   *  may have changed them, as may what a learned note dates later. No words when there is neither. */
+  private async howItWorks(group:string,project:string,when:(seconds:number)=>string):Promise<HowItWorks> {
     const {all,all_at,note,note_at,learned}=(await this.s.control.query(`SELECT t.note AS all,extract(epoch FROM t.written_at) AS all_at,w.note,w.written_by='nocheh' AS learned,
         extract(epoch FROM coalesce(w.written_at,w.updated_at)) AS note_at
       FROM (SELECT 1) one LEFT JOIN task_project_workflows t ON t.project_id=$2 AND t.note<>''
         LEFT JOIN task_workflows w ON w.group_id=$1 AND (w.written_by='owner' OR t.note IS NULL OR w.written_at>=t.written_at)`,[group,project])).rows[0] as
       {all:string|null;all_at:string;note:string|null;note_at:string;learned:boolean|null};
-    const owners=(where:string,at:string,words:string,wins='')=>`In ${where}, in the owner's own words of ${when(Number(at))}${wins}: ${words}`;
-    const everywhere='every group of this project',here='this group';
-    if(!note)return all?owners(everywhere,all_at,all):null;
-    if(!all)return learned?note:owners(here,note_at,note);
-    return learned?`In this group, as its messages showed before: ${note}\n\n`+owners(everywhere,all_at,all,', which win wherever the two differ')
-      :owners(everywhere,all_at,all)+'\n\n'+owners(here,note_at,note,', which go first where the two differ');
+    const every=(wins='')=>ownersWords(EVERY_GROUP,when(Number(all_at)),all!,wins),here=(wins='')=>ownersWords(THIS_GROUP,when(Number(note_at)),note!,wins);
+    const words=!note?all&&every():!all?learned?note:here()
+      :learned?`In this group, as its messages showed before: ${note}\n\n`+every(', which win wherever the two differ, but for a change dated after that')
+      :every()+'\n\n'+here(', which go first where the two differ');
+    return {words,moments:[...(all?[ownerWrote(EVERY_GROUP,when(Number(all_at)))]:[]),...(note&&!learned?[ownerWrote(THIS_GROUP,when(Number(note_at)))]:[])]};
   }
 
   /** What one message of a chat shows a read (ADR-0438), kept for the next reads, whose chats are mostly the same: its
@@ -1211,7 +1230,7 @@ export class TaskReadRepository {
    * message. A to-do list goes as its title and items (ADR-0406): each item with the task it stands for, or a short
    * name to add its task by, and what the sender just did to it. `state` is what an earlier read kept of the list.
    */
-  private question(source:CapturedSource,space:string,project:string,view:AutoView,context:PreparedLearningContext,state:ListState|null,workflow:string|null,
+  private question(source:CapturedSource,space:string,project:string,view:AutoView,context:PreparedLearningContext,state:ListState|null,workflow:HowItWorks,
     suggested:readonly {event:string;index:number;title:string}[],chat:{messages:Record<string,unknown>[];seen:string[]},sent:number|null,pulls:readonly Record<string,unknown>[],names:EmojiNames,
     told:ReadonlyMap<string,string[]>):{payload:Record<string,unknown>;aliases:Aliases;seen:string[];list:ListKept|null}|{skip:string} {
     const app=isChatApp(source.channel)?source.channel:'telegram',chats=directory();
@@ -1300,7 +1319,7 @@ export class TaskReadRepository {
     const payload={
       project,group:group?.title??null,topic:place?.kind==='topic'?place.title??null:null,...listPart(view,space,view.today,workflow),
       ...(suggested.length?{suggested:suggested.map((entry,index)=>({id:'s'+(index+1),title:cut(entry.title,120)}))}:{}),
-      ...(pulls.length?{pull_requests:pulls}:{}),chat:chat.messages,...(answers.length?{replies_to:answers}:{}),...(about.length?{about}:{}),message:{...(sent?{at:localMinute(sent,view.zone)}:{}),...message},
+      ...(pulls.length?{pull_requests:pulls}:{}),chat:withMoments(chat.messages,workflow),...(answers.length?{replies_to:answers}:{}),...(about.length?{about}:{}),message:{...(sent?{at:localMinute(sent,view.zone)}:{}),...message},
     };
     return {payload,aliases,seen,list};
   }

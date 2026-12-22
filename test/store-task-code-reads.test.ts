@@ -204,7 +204,8 @@ test('news of a project\'s code is read by each of its groups with its own chat,
     assert.equal(await read(),2);
     const of=(title:string)=>last(question=>question.group===title),shop=of('Shop team'),payments=of('Payments team');
     assert.deepEqual([shop.news.push,shop.news.push.branch],[payments.news.push,'feature/refunds'],'the same news');
-    assert.deepEqual([shop.chat.map((item:any)=>item.text).includes('The refund form goes live on Monday'),payments.chat.map((item:any)=>item.text)],[false,['The refund form goes live on Monday']]);
+    const talk=(question:any)=>question.chat.filter((item:any)=>!item.workflow_written).map((item:any)=>item.text);
+    assert.deepEqual([talk(shop).includes('The refund form goes live on Monday'),talk(payments)],[false,['The refund form goes live on Monday']]);
     const everywhere=`In every group of this project, in the owner's own words of ${wrote}: Merged means done.`;
     assert.deepEqual([shop.workflow,payments.workflow],[everywhere,
       everywhere+"\n\nIn this group, in the owner's own words of 2026-07-01 08:30, which go first where the two differ: Refunds are done once Ali paid one out."]);

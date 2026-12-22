@@ -453,21 +453,34 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     const wrote=async()=>`in the owner's own words of ${(await works()).written_at!.slice(0,16).replace('T',' ')}`;
     await db.query(`UPDATE task_workflows SET written_at='2026-07-01T08:30:20Z' WHERE group_id=$1`,[GP1]);
     assert.equal(await told('Liked it'),`In every group of this project, ${await wrote()}: Merged means done.\n\nIn this group, in the owner's own words of 2026-07-01 08:30, which go first where the two differ: Reviews wait on Ali.`);
+    // They come after the lists, right before the messages they are for, and each moment the owner wrote some of them is
+    // marked in its place among those messages: what was said before it is older than them, what was said since is newer.
+    const parts=Object.keys(asked.at(-1)!),marks=(messages:any[])=>messages.map((entry,index)=>[index,entry] as const).filter(([,entry])=>entry.workflow_written);
+    assert.deepEqual(parts.slice(parts.indexOf('workflow')-1,parts.indexOf('message')+1),['tasks','workflow','chat','message']);
+    assert.deepEqual(marks(asked.at(-1)!.chat).map(([index,entry])=>[index,entry.at,/^The owner wrote the words for (.+) in "workflow" at this moment\./.exec(entry.workflow_written)![1]]),
+      [[0,'2026-07-01 08:30','this group'],[1,(await works()).written_at!.slice(0,16).replace('T',' '),'every group of this project']]);
+    const since=(await works()).written_at;
+    await db.query(`UPDATE task_project_workflows SET written_at='2027-01-15T08:30:20Z' WHERE project_id=$1`,[P1]);await told('Liked it more');
+    const [,[spot,moment]]=marks(asked.at(-1)!.chat) as any,around=asked.at(-1)!.chat;
+    assert.deepEqual([moment.at,around[spot-1].at<=moment.at,around[spot+1].at>moment.at,spot>1],['2027-01-15 08:30',true,true,true]);
+    await db.query(`UPDATE task_project_workflows SET written_at=$2 WHERE project_id=$1`,[P1,since]);
     await db.query(`UPDATE task_workflows SET next_at=now()-interval '1 day',written_at=now()-interval '30 days' WHERE group_id=$1`,[GP1]);
     assert.equal(await s.taskReads.learnWorkflows(10),0);
     note='Reviews go to the reviewer.';
     noted=await s.taskReads.saveWorkflow(owner,{group:GP1_TOPIC,expected_revision:noted.revision,learn:true});
     assert.deepEqual([noted.group,noted.note,noted.written_by],[GP1,'Reviews wait on Ali.','nocheh'],'a topic shows its group\'s; the note stays until the new one');
     assert.equal(await s.taskReads.learnWorkflows(10),1);
-    assert.deepEqual([learned.at(-1)!.project_text,learned.at(-1)!.earlier_note],['Merged means done.','Reviews wait on Ali.']);
+    // The note is learned beside those words, with their moment among its messages too: what has changed since is news.
+    assert.deepEqual([learned.at(-1)!.project_text,learned.at(-1)!.earlier_note],[`In every group of this project, ${await wrote()}: Merged means done.`,'Reviews wait on Ali.']);
+    assert.deepEqual(marks(learned.at(-1)!.messages).map(([,entry])=>[entry.at,entry.workflow_written.includes('every group of this project in "project_text"')]),[[(await works()).written_at!.slice(0,16).replace('T',' '),true]]);
     assert.equal((await flow()).note,'Reviews go to the reviewer.');
-    assert.equal(await told('Liked this too'),`In this group, as its messages showed before: Reviews go to the reviewer.\n\nIn every group of this project, ${await wrote()}, which win wherever the two differ: Merged means done.`);
+    assert.equal(await told('Liked this too'),`In this group, as its messages showed before: Reviews go to the reviewer.\n\nIn every group of this project, ${await wrote()}, which win wherever the two differ, but for a change dated after that: Merged means done.`);
     // The owner writes it anew: what Nocheh learned before may say something else, so it is learned again at once, and read
     // only then.
     await s.taskReads.saveProjectWorkflow(owner,{project:P1,expected_revision:2,note:'A tick means done.'});
     assert.equal(await told('Liked it as well'),`In every group of this project, ${await wrote()}: A tick means done.`);
     assert.equal(await s.taskReads.learnWorkflows(10),1);
-    assert.deepEqual([learned.at(-1)!.project_text,learned.at(-1)!.earlier_note],['A tick means done.','Reviews go to the reviewer.']);
+    assert.deepEqual([learned.at(-1)!.project_text,learned.at(-1)!.earlier_note],[`In every group of this project, ${await wrote()}: A tick means done.`,'Reviews go to the reviewer.']);
     assert.equal(await s.taskReads.learnWorkflows(10),0);
     assert.match(await told('Liked all of it'),/^In this group, as its messages showed before: Reviews go to the reviewer\.\n\n.*: A tick means done\.$/);
     // A failed try is noted with its reason and tried again later; an emptied note is gone.
