@@ -18,7 +18,7 @@ import type {PreparedContextRepository} from './prepared-context.js';
 import type {ProjectRepository} from './projects.js';
 import {withoutFileIds} from './source-retirement.js';
 import {isTaskCommand} from './task-commands.js';
-import type {AutoView,ScanPlan,TaskActor,TaskRepository} from './tasks.js';
+import {modelCalls,type AutoView,type ScanPlan,type TaskActor,type TaskRepository} from './tasks.js';
 import type {GuardBinding} from './guards.js';
 import {reactionWord,type EmojiNames} from './exported-messages.js';
 import type {GithubPullRepository} from './github-pulls.js';
@@ -621,7 +621,7 @@ export class TaskReadRepository {
 
   /**
    * What a history scan of `project` would read (ADR-0414): its top-level groups, and about how many of their messages
-   * with words, from `since` (YYYY-MM-DD) or the first, and so in how many model calls. A message auto update already
+   * with words, from `since` (YYYY-MM-DD) or the first, and so in how many windows, each one question. A message auto update already
    * read is counted too; the scan skips it.
    */
   async scanPlan(project:string,since:string|null):Promise<ScanPlan> {
@@ -824,7 +824,7 @@ export class TaskReadRepository {
   /**
    * The owner rebuilds a project's list from its groups' messages (POST /v1/tasks/rebuild, ADR-0437). With `apply`
    * false it changes nothing and counts: the project's tasks that would go to the trash, the reads that would be read
-   * again, and the messages no read holds that a scan would read, with its model calls. With `apply` true, once per
+   * again, and the messages no read holds that a scan would read, with its windows, and the model calls it all takes. With `apply` true, once per
    * `operation_id`: a scan of those messages starts and holds every read until it ends; every task of the project goes
    * to the trash, each with Undo, but a task that stands for a topic;
    * what reads kept of the groups' to-do lists is forgotten; and every read of the groups' messages waits to be read
@@ -863,8 +863,8 @@ export class TaskReadRepository {
     // (ADR-0464); the scan shows its windows the ones put before.
     const again=events.filter(row=>reads.has(row.id)),puts=!again.length?[]:(await this.exportedPuts('p.scope=ANY($1::text[]) AND p.put_at>=$2',
       [archiveScopes(groups),again.reduce((first,row)=>Math.min(first,Number(row.at)),Infinity)],new Set(await nochehTelegramAccounts(s.control)))).filter(put=>put.user);
-    const counts={...(one===null?{}:{group:one}),groups:groups.length,tasks,reads:reads.size+code+puts.length,scan:{messages:scanned,model_calls:Math.ceil(scanned/SCAN_WINDOW)}};
-    if(!body.apply)return {apply:false,...counts,model_calls:counts.reads+counts.scan.model_calls};
+    const counts={...(one===null?{}:{group:one}),groups:groups.length,tasks,reads:reads.size+code+puts.length,scan:{messages:scanned,windows:Math.ceil(scanned/SCAN_WINDOW)}};
+    if(!body.apply)return {apply:false,...counts,model_calls:modelCalls(counts.reads+counts.scan.windows)};
     const id=digest(canonical(['task-rebuild-v1',project,body.operation_id]));
     // The scan is written first, held back until the rest is done: from now on no read runs. It reads up to the newest
     // message, also one dated a little ahead of this machine's clock.

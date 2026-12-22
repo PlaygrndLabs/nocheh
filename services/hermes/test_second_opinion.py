@@ -1,0 +1,85 @@
+import unittest
+from .second_opinion import agreed, settle
+
+
+def change(task, why='', sure=True, item='', **sets):
+    """One change as the answer's schema has it: every field present, and "set" naming the ones it changes."""
+    return {'task': task, 'set': list(sets), 'title': '', 'stage': '', 'priority': 0, 'waits_on': [], 'blocked_by': [], 'due': '', 'notes': '', 'item': item,
+            'sure': sure, 'why': why, **sets}
+
+
+def settled(*answers):
+    """What `settle` makes of these answers, and how many it asked for."""
+    waiting = list(answers)
+    return settle(lambda: waiting.pop(0)), len(answers) - len(waiting)
+
+
+def made(answer):
+    """The sure changes, each as its task and what it sets."""
+    return [(entry['task'], {field: entry[field] for field in entry['set']}) for entry in answer if entry['sure']]
+
+
+class SecondOpinionTests(unittest.TestCase):
+    """A change counts when two answers to the same question make it (ADR-0467)."""
+
+    def test_an_answer_that_changes_nothing_stands_alone(self):
+        for answer in ([], [change('t1', sure=False, stage='done')], [change('t1')]):
+            self.assertEqual(settled(answer), (answer, 1))
+
+    def test_two_answers_alike_need_no_third_and_the_first_ones_words_stand(self):
+        first = [change('t1', 'The lens came.', stage='done', waits_on=['p2', 'p1'], notes='A lens for the dome.'), change('t2')]
+        second = [change('t1', 'It is here.', waits_on=['p1', 'p2'], stage='done', notes='The new lens.')]
+        self.assertEqual(settled(first, second), (first, 2))
+
+    def test_a_change_only_one_answer_makes_is_a_guess(self):
+        slip = [change('t1', stage='done'), change('t2', 'A slip.', stage='done')]
+        answer, asked = settled(slip, [change('t1', stage='done')], [change('t1', stage='done')])
+        self.assertEqual((made(answer), asked), ([('t1', {'stage': 'done'})], 3))
+        self.assertEqual([(entry['task'], entry['why']) for entry in answer if not entry['sure']], [('t2', 'A slip.')])
+        # A change that two later answers make counts, though the first one missed it.
+        self.assertEqual(made(settled([change('t2', stage='done')], [change('t1', stage='done')], [change('t1', stage='done')])[0]), [('t1', {'stage': 'done'})])
+        self.assertEqual(made(settled([change('t1', stage='done')], [], [])[0]), [])
+        # Two answers that change a task in two ways leave it as it is.
+        self.assertEqual(made(settled([change('t1', stage='done')], [change('t1', stage='doing')], [])[0]), [])
+        # An answer that is unsure has no say.
+        self.assertEqual(made(settled([change('t1', stage='done')], [change('t1', sure=False, stage='done')], [])[0]), [])
+
+    def test_each_field_takes_the_value_two_answers_give_it(self):
+        answer, _ = settled([change('t1', 'one', stage='done', due='2031-03-20')], [change('t1', 'two', stage='review', waits_on=['p1'], notes='Ana checks it.')],
+                            [change('t1', 'three', stage='review', waits_on=['p1'], priority=3)])
+        self.assertEqual(made(answer), [('t1', {'stage': 'review', 'waits_on': ['p1']})])
+        # The words come from an answer that says what counts, and what one answer alone set is gone.
+        self.assertEqual((answer[0]['why'], answer[0]['due'], answer[0]['priority'], answer[0]['notes']), ('two', '', 0, ''))
+
+    def test_new_work_is_the_same_by_its_message_or_its_title(self):
+        # One message asks for one thing, whatever each answer calls it. A field of new work counts though "set" leaves it out.
+        first = {**change('new', title='Order the lens', stage='todo'), 'waits_on': ['p1']}
+        answer, asked = settled([first], [change('new', title='Buy a lens for the dome', stage='doing', waits_on=['p1'])], [change('new', title='Lens', stage='doing')])
+        self.assertEqual((made(answer), asked), ([('new', {'title': 'Buy a lens for the dome', 'stage': 'doing', 'waits_on': ['p1']})], 3))
+        # A scan reads many messages: by the message, or by half the title's words when each names another message.
+        lens, dome = change('new', item='m2', title='Order the lens'), change('new', item='m5', title='Paint the dome')
+        answer, _ = settled([lens, dome], [change('new', item='m2', title='Lens order')], [change('new', item='m6', title='Paint dome'), change('new', item='m9', title='Call the bank')])
+        self.assertEqual(made(answer), [('new', {'title': 'Order the lens'}), ('new', {'title': 'Paint the dome'})])
+        self.assertEqual([entry['title'] for entry in answer if not entry['sure']], ['Call the bank'])
+
+    def test_a_scan_keeps_two_changes_of_one_task_apart(self):
+        moved, done = change('t1', item='m3', stage='review'), change('t1', item='m8', stage='done')
+        answer, _ = settled([moved, done], [done], [change('t1', item='m4', stage='review'), done])
+        self.assertEqual([(entry['item'], entry['stage']) for entry in answer if entry['sure']], [('m3', 'review'), ('m8', 'done')])
+
+    def test_a_list_item_is_its_own_task_until_two_answers_name_a_listed_one(self):
+        # "new" with an item's id is that item's task, and a listed task that covers an item is another claim.
+        answer, asked = settled([change('n1', stage='done')], [change('new', item='n1', stage='done')])
+        self.assertEqual((made(answer), asked), ([('n1', {'stage': 'done'})], 2))
+        answer, asked = settled([change('n1')], [change('t1', item='n1')], [change('t1', item='n1')])
+        self.assertEqual(([(entry['task'], entry['item']) for entry in answer if entry['sure']], asked), ([('t1', 'n1')], 3))
+
+    def test_a_field_left_out_of_an_answer_is_empty(self):
+        # A provider that is not held to the schema may leave out what a change does not set.
+        short = {'task': 't1', 'set': ['stage'], 'stage': 'done', 'sure': True}
+        self.assertEqual(settled([short], [short]), ([short], 2))
+        self.assertEqual(made(agreed([[short], [{**short, 'stage': 'doing'}], [{**short, 'item': None}]])), [('t1', {'stage': 'done'})])
+
+
+if __name__ == '__main__':
+    unittest.main()

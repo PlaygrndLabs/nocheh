@@ -207,9 +207,11 @@ Nocheh reads each message, edit and reaction in a project's groups, and keeps th
 tasks current: the stage, the priority, who a task waits on and what blocks it. It sends no
 message. Only what you and your members write moves a task, and a member's message counts also
 when their talk with Nocheh in the group is off. Each change is in the task's history
-as made by Nocheh, and you can undo it there. A change it is not sure of waits for you on the
-Tasks page's **Updates** tab. Turn this off with **Update tasks from group messages** in
-**Settings › Tasks** ([ADR-0395](adr/0395-tasks-follow-what-the-groups-say.md)).
+as made by Nocheh, and you can undo it there. Before it changes a task it asks its model the same
+question a second time, and a third time when the two answers differ: only what two answers say is
+done ([ADR-0467](adr/0467-a-change-counts-when-two-answers-make-it.md)). A change it is not sure of
+waits for you on the Tasks page's **Updates** tab. Turn this off with **Update tasks from group
+messages** in **Settings › Tasks** ([ADR-0395](adr/0395-tasks-follow-what-the-groups-say.md)).
 
 Nocheh also learns how each group works from its own messages: who hands work to whom, what a
 tick or a word means for the team, how it sets priority. Once a group has 30 messages it writes a
@@ -241,7 +243,7 @@ read the same way with the group's chat, so a task moves also when nobody writes
 
 To build a project's full list from what its groups said before, ask Nocheh in your private chat,
 such as "read the Launch groups' history and fill its task list". Nocheh posts one card that says
-which groups it reads, how many messages and how many model calls it takes. Nothing is read until
+which groups it reads, how many messages and how many model calls it can take. Nothing is read until
 you approve. Then it reads the messages a few dozen at a time and adds the work they show, finished
 work too. What it finds waits in the backlog, so the pinned list stays short; a task comes back to
 it once someone talks about it. It never changes a task that changed after those messages, and each

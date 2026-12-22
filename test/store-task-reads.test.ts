@@ -713,7 +713,7 @@ test('auto update reads each group message once and keeps the project\'s tasks c
       await assert.rejects(s.taskReads.rebuild(owner,bad),{code:'invalid_task_rebuild'},JSON.stringify(bad));
     const plan=await s.taskReads.rebuild(owner,{project:P1,apply:false}) as any;
     assert.deepEqual([plan.apply,plan.groups>=1,plan.tasks.total,plan.tasks.topics>=1,plan.tasks.by_hand>=1,plan.reads>0,plan.scan.messages>=30,plan.model_calls],
-      [false,true,beforeRebuild.length,true,true,true,true,plan.reads+plan.scan.model_calls]);
+      [false,true,beforeRebuild.length,true,true,true,true,`${plan.reads+plan.scan.windows} to ${3*(plan.reads+plan.scan.windows)}`]);
     assert.equal((await liveTasks()).length,beforeRebuild.length,'a count changes nothing');
     // The rebuild: every task goes to the trash, with Undo, but the one that stands for the topic; what reads kept of
     // the lists is forgotten; the messages no read holds are scanned first while every read waits; then each read is

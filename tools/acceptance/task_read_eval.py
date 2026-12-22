@@ -2,15 +2,17 @@
 code (ADR-0458), on synthetic group messages, and made-up pushes and pull requests (ADR-0450), with a real model.
 
 Every request uses the production instruction and answer format, sent straight to an owner-authorized provider named
-in a private upstream file. Only synthetic text is sent. A case names the changes a correct read makes; the summary
+in a private upstream file. Only synthetic text is sent. As in the product, an answer that changes something is asked for
+again, and a change counts when two answers make it (ADR-0467). A case names the changes a correct read makes; the summary
 counts the reads that were right, the changes a read made that it should not have (the ones that would move a task
-wrongly), and the changes it missed. Results go to an ignored directory; the summary printed here names cases, never
+wrongly), and the changes it missed, and both again for the first answers alone. Results go to an ignored directory; the summary printed here names cases, never
 the provider key. A workflow note's case names words the note must hold and words it must not.
 
     python3 -m tools.acceptance.task_read_eval --upstream <private provider file> --model claude-haiku-5-5
 """
 import argparse
 import calendar
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 import fnmatch
 import json
@@ -24,6 +26,7 @@ import urllib.request
 from tools.acceptance.model_rehearsal import read_upstream
 from tools.paths import ROOT
 from services.hermes.prompts import DEFAULTS
+from services.hermes.second_opinion import settle
 from services.hermes.task_reads import answer_format, note_of, NOTE_FORMAT
 
 # A read's instruction, a history scan's for a question marked with '_mode': 'scan' (ADR-0414), a workflow note's for one
@@ -1171,7 +1174,32 @@ def as_asked(body):
     return {part: body[part] for part in ORDER if part in body}
 
 
+class Unanswered(Exception):
+    """A question with no answer storage would take: the read is asked again later."""
+
+
 def ask(url, key, model, effort, body, timeout):
+    """One question as the product asks it: a note once, and changes until two answers agree on them (ADR-0467)."""
+    if body.get('_mode') == 'workflow':
+        return answer(url, key, model, effort, body, timeout)
+    answers = []
+
+    def once():
+        answers.append(answer(url, key, model, effort, body, timeout))
+        if 'error' in answers[-1]:
+            raise Unanswered
+        return answers[-1]['changes']
+    try:
+        result = {'changes': settle(once), 'answers': [given['changes'] for given in answers]}
+    except Unanswered:
+        result = {'error': answers[-1]['error']}
+    usage = Counter()
+    for given in answers:
+        usage.update({name: count for name, count in given.get('usage', {}).items() if isinstance(count, (int, float))})
+    return {'seconds': round(sum(given['seconds'] for given in answers), 3), 'usage': dict(usage), **result}
+
+
+def answer(url, key, model, effort, body, timeout):
     mode = body.get('_mode', 'read')
     question = as_asked(body)
     request_body = {'model': model, 'messages': [{'role': 'system', 'content': INSTRUCTIONS[mode]},
@@ -1253,8 +1281,10 @@ def as_stored(body, changes):
     """The changes as storage takes them. In a to-do list read, a "new" that names an item with no task in "item", or is
     titled with such an item's words, is that item's task, and any other "new" is dropped. In any other read, a task
     named like an item ("n1") is a new task (ADR-0419). A new task has nothing to keep, so each field a change filled
-    describes it, whether "set" lists it or not (ADR-0435)."""
+    describes it, whether "set" lists it or not (ADR-0435). A scan's changes to one task end as the last one leaves it."""
     items = (body.get('message') or {}).get('checklist', {}).get('items')
+    if body.get('_mode') == 'scan':
+        changes = folded(changes)
     if items is None:
         return [filled_in(body, {**change, 'task': 'new'} if change['task'].startswith('n') and change['task'] != 'new' else change) for change in changes]
     fold = lambda text: ' '.join(str(text).casefold().split())
@@ -1270,6 +1300,17 @@ def as_stored(body, changes):
                 continue
         kept.append(filled_in(body, change))
     return kept
+
+
+def folded(changes):
+    """A scan's sure changes to one listed task as one: storage makes them in their order, so each field ends as the last one set it."""
+    last = {}
+    for index, change in enumerate(changes):
+        if change['sure'] and change['task'].startswith('t'):
+            earlier = last.pop(change['task'], (0, {'set': []}))[1]
+            change = {**change, **{field: earlier[field] for field in earlier['set'] if field not in change['set']}, 'set': [*earlier['set'], *(field for field in change['set'] if field not in earlier['set'])]}
+        last[change['task'] if change['sure'] and change['task'].startswith('t') else index] = index, change
+    return [change for _, change in sorted(last.values(), key=lambda entry: entry[0])]
 
 
 def filled_in(body, change):
@@ -1372,8 +1413,11 @@ def main():
                  for round_ in range(args.repeat) for name, body, expected in cases]
         with ThreadPoolExecutor(args.jobs) as pool:
             for (round_, name, body, expected), result in zip(asked, pool.map(lambda one: ask(spec['url'], spec['key'], model, args.reasoning_effort, one[2], args.timeout), asked)):
+                # The first answer, scored as if it had stood alone, shows what the second opinion is worth.
+                alone = score(expected, {'changes': result['answers'][0]}, body) if result.get('answers') else {}
                 rows.append({'case': name, 'round': round_, **score(expected, result, body), 'seconds': result['seconds'], 'chat': len(body.get('chat', ())),
-                             'usage': result.get('usage', {}), 'changes': result.get('changes', []), **{part: result[part] for part in ('note', 'changed', 'sentences') if part in result}})
+                             'usage': result.get('usage', {}), 'changes': result.get('changes', []), **{part: result[part] for part in ('note', 'changed', 'sentences') if part in result},
+                             'first': {field: alone[field] for field in ('wrong', 'missed') if alone}, 'answers': result.get('answers', [])})
                 print(json.dumps({'model': label, 'case': name, 'round': round_, 'pass': rows[-1]['pass'], 'wrong': rows[-1]['wrong'],
                                   'missed': rows[-1]['missed'], 'seconds': result['seconds'], **({'error': result['error']} if 'error' in result else {})}), flush=True)
         times = [row['seconds'] for row in rows if 'error' not in row]
@@ -1381,6 +1425,8 @@ def main():
         results['models'][label] = {'rows': rows, 'summary': {'window': window,
             'calls': len(rows), 'passed': sum(row['pass'] for row in rows), 'wrong_changes': sum(row['wrong'] for row in rows if 'note' not in row),
             'missed_changes': sum(row['missed'] for row in rows if 'note' not in row), 'left_out': sum(row['unsure'] for row in rows),
+            'first_answers_alone': {name: sum(row['first'].get(name, 0) for row in rows) for name in ('wrong', 'missed')},
+            'answers_asked': sum(len(row['answers']) or 1 for row in rows),
             # A workflow note changes no task itself: what it says that it must not, and leaves out.
             'wrong_in_notes': sum(row['wrong'] for row in rows if 'note' in row), 'missing_in_notes': sum(row['missed'] for row in rows if 'note' in row),
             'new_tasks_with_notes': f"{sum(row['with_notes'] for row in rows)}/{sum(row['new_tasks'] for row in rows)}",

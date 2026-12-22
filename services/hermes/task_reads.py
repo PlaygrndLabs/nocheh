@@ -1,5 +1,7 @@
 """Auto update's question about one message (ADR-0395), through the native subscription client, with no tools."""
 import json
+from collections import Counter
+from .second_opinion import settle
 from .subscription import _call_subscription
 from .prompts import text
 
@@ -40,13 +42,13 @@ def answer_format(base_url, schema=ANSWER_FORMAT):
 
 def read_tasks(credentials, model, body):
     """Ask what one group message changes in its project's tasks. Nocheh checks the answer and writes the changes;
-    this only asks, and counts the call under its own usage part. With "mode": "workflow" it asks instead for a short
-    note on how the group works, from its own messages (ADR-0413); Nocheh keeps the note and gives it to each read.
+    this only asks, and counts each call under its own usage part. An answer that changes something is asked for again: a
+    change is sure when two answers make it (ADR-0467). With "mode": "workflow" it asks instead for a short note on how
+    the group works, from its own messages (ADR-0413); Nocheh keeps the note and gives it to each read.
     With "mode": "scan" it asks what a window of a group's past messages, together, shows of the task list (ADR-0414),
     and with "mode": "code" what a push or a change to a pull request does (ADR-0458), in the same answer as a read."""
     from .request_boundary import install
     from .compatibility_patch import install as native_gate
-    from .usage import record, response_usage
     import httpx
     if not getattr(httpx.Client._send_single_request, '_nocheh_boundary', False):
         install();native_gate()
@@ -55,29 +57,37 @@ def read_tasks(credentials, model, body):
     if mode not in INSTRUCTIONS or not isinstance(question, dict) or \
             len(json.dumps(question, ensure_ascii=False)) > LIMIT:
         raise ValueError('invalid_task_read_input')
-    workflow = mode == 'workflow'
+    messages = [{'role': 'system', 'content': text(body.get('prompts'), INSTRUCTIONS[mode])},
+                {'role': 'user', 'content': json.dumps(question, ensure_ascii=False)}]
     from .archive_tools import ARCHIVE_CREDENTIAL
     binding = ARCHIVE_CREDENTIAL.set(body.get('archive_credential'))
+    try:
+        if mode == 'workflow':
+            return answered(credentials, model, messages, NOTE_FORMAT, note_of)[0]
+        spent = Counter()
+
+        def ask():
+            changes, usage = answered(credentials, model, messages, ANSWER_FORMAT, changes_of)
+            spent.update(usage)
+            return changes
+        # The tokens it took go back with the answer, for a trial read to report (ADR-0438).
+        return {'changes': settle(ask), 'usage': dict(spent)}
+    finally:
+        ARCHIVE_CREDENTIAL.reset(binding)
+
+
+def answered(credentials, model, messages, schema, take):
+    """One call: what `take` finds in its answer, and the numbers of its usage."""
+    from .usage import record, response_usage
     base_url = getattr(credentials, 'base_url', '')
     response, failed, usage = None, True, None
     try:
-        response = _call_subscription(credentials, model, [
-            {'role': 'system', 'content': text(body.get('prompts'), INSTRUCTIONS[mode])},
-            {'role': 'user', 'content': json.dumps(question, ensure_ascii=False)}],
-            answer_format(base_url, NOTE_FORMAT if workflow else ANSWER_FORMAT))
+        response = _call_subscription(credentials, model, messages, answer_format(base_url, schema))
         usage = response_usage(response, model, base_url)
-        result = json.loads(response.choices[0].message.content)
-        if workflow:
-            note = note_of(result)
-            failed = False
-            return note
-        if not isinstance(result, dict) or set(result) != {'changes'} or not isinstance(result['changes'], list):
-            raise ValueError('task_read_contract_rejected')
+        found = take(json.loads(response.choices[0].message.content))
         failed = False
-        # The tokens it took go back with the answer, for a trial read to report (ADR-0438).
-        return {'changes': result['changes'], 'usage': {name: value for name, value in usage.items() if isinstance(value, (int, float))}}
+        return found, {name: value for name, value in usage.items() if isinstance(value, (int, float))}
     finally:
-        ARCHIVE_CREDENTIAL.reset(binding)
         # Nocheh's usage tracker: the provider's reported tokens, priced by Hermes. It never fails the read.
         record('task_updates', usage or (response_usage(response, model, base_url) if response is not None else {'calls': 1}), model, failed,
                reason=None if not failed else 'bad_answer' if response is not None else 'provider_error')
@@ -93,3 +103,11 @@ def note_of(result):
     if any(len(words) > NOTE_LIMIT for words in note.values()):
         raise ValueError('task_workflow_contract_rejected')
     return note
+
+
+def changes_of(result):
+    """The changes an answer holds. Nocheh checks each in full; here only what comparing two answers needs."""
+    if not isinstance(result, dict) or set(result) != {'changes'} or not isinstance(result['changes'], list) or not all(
+            isinstance(change, dict) and isinstance(change.get('task'), str) and isinstance(change.get('set'), list) for change in result['changes']):
+        raise ValueError('task_read_contract_rejected')
+    return result['changes']

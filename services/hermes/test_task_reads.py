@@ -53,7 +53,7 @@ class TaskReadTests(unittest.TestCase):
         self.assertIsNone(seen['format'])
 
     def test_an_answer_in_another_shape_and_an_oversized_question_are_refused_and_a_failed_call_is_counted(self):
-        for answer in ({'changes': [], 'grant_admin': True}, {'changes': {}}, ['changes'], {}):
+        for answer in ({'changes': [], 'grant_admin': True}, {'changes': {}}, ['changes'], {}, {'changes': ['t1']}, {'changes': [{'task': 't1', 'set': 'stage'}]}):
             with patch('services.hermes.task_reads._call_subscription', return_value=reply(answer)), patch('services.hermes.usage.record') as record:
                 with self.assertRaisesRegex(ValueError, 'task_read_contract_rejected'):
                     read_tasks(self.credentials, 'fixture-model', {'question': self.question})
@@ -79,6 +79,26 @@ class TaskReadTests(unittest.TestCase):
         self.assertEqual(result['changes'], [])
         self.assertEqual((result['usage']['input_tokens'], result['usage']['output_tokens']), (41000, 60))
         self.assertEqual(record.call_args.args[1]['input_tokens'], 41000)
+
+    def test_an_answer_that_changes_something_is_asked_for_again_and_every_call_is_counted(self):
+        done = {'task': 't1', 'set': ['stage'], 'stage': 'done', 'sure': True, 'why': 'The lens came.'}
+        slip = {**done, 'task': 't2', 'why': 'A slip.'}
+        usage = SimpleNamespace(prompt_tokens=900, completion_tokens=40)
+        for mode in ('read', 'scan', 'code'):
+            answers = [SimpleNamespace(choices=reply({'changes': changes}).choices, usage=usage) for changes in ([done, slip], [done], [done])]
+            with patch('services.hermes.task_reads._call_subscription', side_effect=answers) as call, patch('services.hermes.usage.record') as record:
+                result = read_tasks(self.credentials, 'fixture-model', {'mode': mode, 'question': self.question})
+            # The same question three times, for the first two answers differ: what only one of them says is a guess (ADR-0467).
+            self.assertEqual([one.args[2] for one in call.call_args_list], [call.call_args_list[0].args[2]] * 3)
+            self.assertEqual([(change['task'], change['sure']) for change in result['changes']], [('t1', True), ('t2', False)])
+            self.assertEqual({name: result['usage'][name] for name in ('calls', 'input_tokens', 'output_tokens')}, {'calls': 3, 'input_tokens': 2700, 'output_tokens': 120})
+            self.assertEqual([(one.args[0], one.args[1]['input_tokens'], one.args[3]) for one in record.call_args_list], [('task_updates', 900, False)] * 3)
+        # With no second answer the read has none: Nocheh asks it all again later.
+        with patch('services.hermes.task_reads._call_subscription', side_effect=[reply({'changes': [done]}), RuntimeError('provider down')]), \
+                patch('services.hermes.usage.record') as record:
+            with self.assertRaises(RuntimeError):
+                read_tasks(self.credentials, 'fixture-model', {'question': self.question})
+        self.assertEqual([one.args[3] for one in record.call_args_list], [False, True])
 
     def test_a_workflow_question_asks_for_one_note_by_its_own_instruction_and_refuses_any_other_answer(self):
         seen = {}
