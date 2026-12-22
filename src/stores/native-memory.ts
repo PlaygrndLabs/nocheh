@@ -1168,16 +1168,25 @@ export class NativeMemoryRepository {
     } catch(error){await db.query('ROLLBACK');throw error;}finally{db.release();}
   }
   /** Prefetch one conversation's guarded context for its latest speaker, so the next turn reads it without new detection.
-   * The owner's forwards and files are read with the owner's private chat, and on their own when their session changed. */
+   * The owner's forwards and files are read with the owner's private chat, and on their own when their session changed.
+   * It is prepared for the newest message learned there that its reader can still read: one its reader can't, such as a
+   * reaction changed since, would have its tags and text refused (turn_source_denied). False when none of the newest 50
+   * can be. False also while an owner decision is being corrected, as no turn reads memory then (context): the engine
+   * still holds what it learned from a message hidden or removed, and none of that is kept again. */
   async prefetch(sessionId:string):Promise<boolean> {
     const session=(await this.control.query('SELECT * FROM memory_sessions WHERE session_id=$1',[sessionId])).rows[0];
     if(!session||!['conversation','material'].includes(session.kind))return false;
     const current=await this.current(session.workspace);
-    const latest=(await this.control.query(`SELECT source_reference FROM memory_ingestion_receipts WHERE session_id=$1 AND retired_at IS NULL
-      AND state='done' AND projection_reference IS NULL ORDER BY peer_id=$2,created_at DESC,id LIMIT 1`,[sessionId,assistantPeer])).rows[0];
+    if(await this.correcting(current))return false;
+    const learned=(await this.control.query(`SELECT source_reference FROM memory_ingestion_receipts WHERE session_id=$1 AND retired_at IS NULL
+      AND state='done' AND projection_reference IS NULL ORDER BY peer_id=$2,created_at DESC,id LIMIT 50`,[sessionId,assistantPeer])).rows
+      .map(row=>row.source_reference as SourceReference);
+    if(!learned.length)return false;
+    const open=await this.contexts.access.readable(this.principal(session.audience,learned[0]!.id,current.binding),learned,current.binding);
+    const latest=learned.find(reference=>open.get(reference.id)===true);
     if(!latest)return false;
-    if(session.kind==='material')await this.materialContext(current,latest.source_reference);
-    else await this.sessionContext(current,session.audience,latest.source_reference,session.audience==='owner');
+    if(session.kind==='material')await this.materialContext(current,latest);
+    else await this.sessionContext(current,session.audience,latest,session.audience==='owner');
     await this.control.query('UPDATE memory_sessions SET prefetched_revision=GREATEST(prefetched_revision,$2) WHERE session_id=$1',[sessionId,session.work_revision]);
     return true;
   }
@@ -1465,7 +1474,7 @@ export class NativeMemoryRepository {
     try {
       const current=await this.current(workspace.id),audience=this.principalAudience(principal);
       if(await this.correcting(current))return correcting;
-      const source=await this.contextSource(principal);if(!source)return limited;
+      const source=await this.contextSource(principal,current.binding);if(!source)return limited;
       // A job's run reads what it read before; the forwards-and-files block is for the owner's own turns.
       const material=audience==='owner'&&!jobRun(principal),read=await this.sessionContext(current,audience,source,material);
       await this.current(workspace.id);await this.prepared.audience.assert(principal);
@@ -1487,18 +1496,19 @@ export class NativeMemoryRepository {
     }
   }
   /** The archived message a turn's long-term context is read for: the turn's own. A scheduled run has none, so it reads
-   *  the context of its chat or topic through the newest message there (ADR-0266); none when nothing was said there yet. */
-  private async contextSource(principal:Reader):Promise<SourceReference|null> {
+   *  the context of its chat or topic through the newest message there that it can read (ADR-0266); none when nothing was
+   *  said there yet. */
+  private async contextSource(principal:Reader,binding:GuardBinding):Promise<SourceReference|null> {
     try{return (await this.contexts.access.archive.captured(principal.turnEvent!)).reference;}
     catch(error){if(!(error instanceof HttpError&&error.code==='source_not_found'&&principal.keyKind==='scheduled'))throw error;}
     const space=principal.space;if(!space)return null;
     const rows=(await this.contexts.access.stores.archive.query(`SELECT id,revision,payload_hash FROM events WHERE scope=ANY($1::text[])
       AND kind IN (${chatKindsSql()}) ORDER BY capture_sequence DESC LIMIT 50`,[archiveScopes([space])])).rows;
-    for(const row of rows) {
-      const reference:SourceReference={store:'archive',kind:'event',id:row.id,revision:row.revision,input_hash:row.payload_hash};
-      // A group's newest message may be in another topic: only one the run's own chat or topic holds.
-      if(await this.contexts.access.space(reference)===space)return reference;
-    }
+    const references=rows.map((row):SourceReference=>({store:'archive',kind:'event',id:row.id,revision:row.revision,input_hash:row.payload_hash}));
+    const open=references.length?await this.contexts.access.readable(principal,references,binding):new Map<string,boolean>();
+    // A group's newest message may be in another topic: only one the run's own chat or topic holds, and never one hidden
+    // since, whose context would be refused.
+    for(const reference of references)if(open.get(reference.id)===true&&await this.contexts.access.space(reference)===space)return reference;
     return null;
   }
   private async relevantOwnerCorrections(principal:Reader,query:string,binding:GuardBinding) {

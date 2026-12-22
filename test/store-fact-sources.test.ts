@@ -63,7 +63,7 @@ test('recalled facts name their sources per turn: the reader\'s receipts, its zo
     await s.guards.reconcile();await s.guards.setMode('on');
     let serial=0,messageId=0;
     const capture=async(scope:string,payload:Record<string,any>):Promise<SourceReference>=>{
-      const update=++serial,inner=payload.message;
+      const update=++serial,inner=payload.message??payload.message_reaction;
       const value={version:1,key:`fact-sources:${run}:${update}`,origin:'live',kind:'telegram_update',bot_id:'123456',scope,source_id:String(inner.message_id),
         revision:String(update),occurred_at:String(inner.date),text:inner.text??null,payload:{update_id:update,...payload}} as Envelope;
       const source=(await s.capture.capture(value)).source.reference;await s.guards.prepare(source,'fixture',s.detect);return source;
@@ -182,6 +182,30 @@ test('recalled facts name their sources per turn: the reader\'s receipts, its zo
       assert.deepEqual(fallback.limitations,['representation_has_no_exact_citations','source_tags_unavailable']);
       assert.equal(await counted(),was+1);
     } finally {guards.read=read;}
+
+    // Bob's reaction was the last thing learned here and Bob changes it: the earlier one can be read no more, and the new
+    // one is not learned yet. The context is prepared for the newest message that still can be, and nothing fails.
+    const react=(emoji:string,at:number)=>capture(A,{message_reaction:{chat:gp1,message_id:1,date:at,user:bob,old_reaction:[],new_reaction:[{type:'emoji',emoji}]}});
+    const thumb=await react('👍',T+7200);await write(thumb,BOB,A,groupSession);
+    await react('🔥',T+7260);
+    current.binding=await s.guards.state();
+    for(const source of [question,answer,tea])await s.guards.prepare(source,'fixture',s.detect);
+    assert.equal(await s.sources.access.canRead({admin:false,scope:A,space:A},thumb,current.binding),false);
+    learn(BOB,groupSession,'Bob walks to work',[tea]);
+    let done:unknown;
+    assert.deepEqual(await failedSteps(async()=>{done=await s.memory.prefetch(groupSession).catch(error=>error);}),[]);
+    assert.equal(done,true,'prepared for the newest message that can still be read');
+
+    // Bob's message is hidden, and Honcho holds what it learned from it until its session is rebuilt: no turn reads
+    // memory until then, so nothing is prepared and none of it is kept again.
+    const hidden=await say(gp1,bob,'The parcel code is seven owls',T+7400);await write(hidden,BOB,A,groupSession);
+    learn(BOB,groupSession,'Bob knows the parcel code is seven owls',[hidden]);
+    await s.retirements.set({admin:true,scope:null} as any,hidden.id,{retired:true,expected_revision:0,operation_id:'hide-parcel:'+run});
+    current.binding=await s.guards.state();
+    for(const source of [question,answer,tea])await s.guards.prepare(source,'fixture',s.detect);
+    const kept=await records();
+    assert.deepEqual(await failedSteps(async()=>{done=await s.memory.prefetch(groupSession).catch(error=>error);}),[]);
+    assert.equal(done,false,'nothing is prepared while a hide is being corrected');assert.deepEqual(await records(),kept);
   } finally {
     await stores.control.query('UPDATE owner_task_settings SET settings=$1 WHERE singleton',[JSON.stringify(zone)]).catch(()=>{});
     await Promise.all([stores.archive.end(),stores.derived.end(),stores.control.end()]);await rm(root,{recursive:true,force:true});
