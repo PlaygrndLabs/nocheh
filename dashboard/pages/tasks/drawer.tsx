@@ -44,6 +44,8 @@ import {TaskBranches} from './code';
 import {ListField, PeopleField, TagsField, withPending} from './fields';
 import {
   actorName,
+  codeHost,
+  codeWords,
   day,
   originPlace,
   priorityOf,
@@ -1415,7 +1417,7 @@ export function History({
             <span className="flex flex-wrap items-baseline gap-x-3 text-muted">
               <span>
                 {when(entry.at)} · {actorName(entry.actor)}
-                {originPlace(entry.origin) && ' ' + originPlace(entry.origin)}
+                {!entry.code && originPlace(entry.origin) && ' ' + originPlace(entry.origin)}
               </span>
               {(entry.undo || entry.restore) && (
                 <span className="ml-auto flex gap-3">
@@ -1456,6 +1458,25 @@ export function History({
                       href={href('messages', {source: entry.message.event})}
                     >
                       Open the message
+                    </a>
+                  </>
+                )}
+              </span>
+            )}
+            {entry.code && (
+              <span className="block break-words text-muted">
+                From {entry.code.kind === 'push' ? 'a ' : ''}
+                {codeWords(entry.code)}
+                {entry.code.url && (
+                  <>
+                    {' · '}
+                    <a
+                      className="text-accent-text hover:underline"
+                      href={entry.code.url}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      Open on {codeHost(entry.code)}
                     </a>
                   </>
                 )}

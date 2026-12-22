@@ -111,8 +111,12 @@ The same listener takes what a project's GitLab said
 `POST /v1/code-hooks/gitlab/<project id>` with the call's secret in
 `x-nocheh-hook-secret` and the few fields `nocheh-miniapp` kept of the call. An
 unknown project, a project that is off and a wrong secret all answer 404
-`not_found`. The owner turns a project's connection on and off with
-`GET` and `POST /v1/tasks/code` on this API.
+`not_found`. Each push, and what was done to a merge request, also asks for one
+read of the project's task list by each of its groups
+([ADR-0458](adr/0458-a-push-or-a-pull-request-is-read-with-each-groups-chat.md)).
+The owner turns a project's connection on and off with
+`GET` and `POST /v1/tasks/code` on this API; its `repos` name the GitLab projects
+that called.
 </routes>
 
 <cli>

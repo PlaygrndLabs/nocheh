@@ -36,6 +36,6 @@ owner merges it.
 - While it is empty, a read is asked the same question as before.
 - It counts from the next read on. What the list says already stays.
 - What is true for one group alone belongs in that group's note.
-- Checks: `test/store-task-reads.test.ts`, a browser test in `test/dashboard-pages.browser.mjs`, and the 6 made-up
+- Checks: `test/store-task-reads.test.ts`, a browser test in `test/dashboard-pages.browser.mjs`, and the 7 made-up
   `project_text*` cases of `tools/acceptance/task_read_eval.py`.
 </consequences>

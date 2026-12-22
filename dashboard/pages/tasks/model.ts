@@ -90,6 +90,8 @@ export type Detail = Omit<Task, 'subtasks' | 'comments'> & {
     why?: string;
     /** The message auto update read for its change: who wrote it and the group it was sent in (ADR-0433). */
     message?: {event: string; from: string | null; by: 'owner' | 'person'; place: string | null};
+    /** The push or pull request it read instead of a message (ADR-0458). */
+    code?: CodeSource;
     undo?: boolean;
     restore?: boolean;
   }[];
@@ -111,6 +113,32 @@ export type CodeBranch = {
   } | null;
 };
 export type TaskCode = {branches: CodeBranch[]; choices: string[]};
+/** The push or pull request that moved a task (ADR-0458); `by` is the name GitLab or GitHub shows, when known. */
+export type CodeSource = {
+  kind: 'push' | 'merge_request' | 'pull_request';
+  repo: string;
+  branch: string;
+  number?: number;
+  what: string;
+  url?: string;
+  by?: string | null;
+};
+const codeEvents: Record<string, string> = {
+  draft: 'made a draft',
+  ready: 'marked ready',
+  requested: 'review asked for',
+  changes_requested: 'changes asked for',
+};
+/** In words: "push to feature/login in site by Sam Reed", "pull request #12 in site, merged by Sam Reed". */
+export function codeWords(code: CodeSource): string {
+  const repo = code.repo ? ` in ${code.repo}` : '',
+    by = code.by ? ` by ${code.by}` : '';
+  if (code.kind === 'push') return `push to ${code.branch}${repo}${by}`;
+  const name = code.kind === 'pull_request' ? `pull request #${code.number}` : `merge request !${code.number}`;
+  return `${name}${repo}, ${codeEvents[code.what] ?? code.what}${by}`;
+}
+/** Where its link leads. */
+export const codeHost = (code: CodeSource): string => (code.kind === 'pull_request' ? 'GitHub' : 'GitLab');
 
 /** Where a comment or a history entry was written, after its author: nothing for the dashboard. */
 export const originPlace = (origin: string): string =>

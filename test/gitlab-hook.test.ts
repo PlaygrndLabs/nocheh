@@ -16,30 +16,45 @@ import {memberAppServer} from '../src/stores/member-app.js';
 const NOW=Date.UTC(2031,0,6,9,0,0),AT='2031-01-06T09:00:00.000Z';
 const PROJECT='a1'.repeat(32),SECRET='synthetic-hook-secret-0123456789';
 const pushed={object_kind:'push',event_name:'push',before:'1'.repeat(40),after:'c'.repeat(40),ref:'refs/heads/feature/login',checkout_sha:'c'.repeat(40),
-  user_name:'Sam Reed',user_username:'sam',user_email:'sam@example.com',project:{path_with_namespace:'shop/site',web_url:'https://gitlab.example/shop/site'},
+  user_name:'Sam Reed',user_username:'sam',user_email:'sam@example.com',project:{path_with_namespace:'shop/site',default_branch:'main',web_url:'https://gitlab.example/shop/site'},
   commits:[{id:'b'.repeat(40),message:'Start the form\n\nWith a long body.',title:'Start the form',timestamp:'2031-01-06T08:00:00+00:00',author:{name:'Sam Reed',email:'sam@example.com'},added:['src/secret-plan.ts']},
-    {id:'c'.repeat(40),message:'Tidy the form\n\nSECRETBODY',title:'Tidy the form',timestamp:'2031-01-06T08:30:00+00:00',author:{name:'Sam Reed',email:'sam@example.com'},modified:['src/form.ts']}],
+    {id:'c'.repeat(40),message:'Tidy the form\n\nSECRETBODY',title:'Tidy the form',url:'https://gitlab.example/shop/site/-/commit/'+'c'.repeat(40),timestamp:'2031-01-06T08:30:00+00:00',author:{name:'Sam Reed',email:'sam@example.com'},modified:['src/form.ts']}],
   total_commits_count:4};
 const merged={object_kind:'merge_request',event_type:'merge_request',user:{name:'Mira Chen',username:'mira',email:'mira@example.com'},project:{path_with_namespace:'shop/site'},
   object_attributes:{iid:42,title:'Login page',state:'opened',source_branch:'feature/login',target_branch:'main',url:'https://gitlab.example/shop/site/-/merge_requests/42',
     action:'open',description:'SECRETBODY',updated_at:'2031-01-06T08:45:00.000Z'},changes:{},labels:[]};
+// What the push becomes: its branch, who, and the first lines of the commits GitLab lists, the oldest first.
+const cut={kind:'push',repo:'shop/site',branch:'feature/login',at:AT,by:'Sam Reed',title:'Tidy the form',commits:4,titles:['Start the form','Tidy the form'],
+  url:'https://gitlab.example/shop/site/-/commit/'+'c'.repeat(40),created:false,main:false};
 const listen=async(server:Server)=>{await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));return 'http://127.0.0.1:'+(server.address() as {port:number}).port;};
 
 test('a GitLab call is cut down to one event of a few fixed fields, and anything else to none',()=>{
-  assert.deepEqual(gitlabEvents(pushed,NOW),[{kind:'push',branch:'feature/login',at:AT,by:'Sam Reed',title:'Tidy the form',commits:4}]);
+  assert.deepEqual(gitlabEvents(pushed,NOW),[cut]);
   // The head commit is the one the push ends on, wherever it stands in the list; without it, the last one listed.
   assert.equal((gitlabEvents({...pushed,commits:[...pushed.commits].reverse()},NOW)[0] as any).title,'Tidy the form');
   assert.equal((gitlabEvents({...pushed,after:'d'.repeat(40)},NOW)[0] as any).title,'Tidy the form');
-  assert.deepEqual(gitlabEvents({...pushed,commits:[{message:'  Only a  message\nand a body'}],total_commits_count:'4',user_name:7},NOW),
-    [{kind:'push',branch:'feature/login',at:AT,by:null,title:'Only a message',commits:null}]);
-  assert.deepEqual(gitlabEvents(merged,NOW),[{kind:'merge_request',branch:'feature/login',at:AT,by:'Mira Chen',title:'Login page',id:42,state:'opened',
-    url:'https://gitlab.example/shop/site/-/merge_requests/42'}]);
+  assert.deepEqual(gitlabEvents({...pushed,commits:[{message:'  Only a  message\nand a body'}],total_commits_count:'4',user_name:7,project:null},NOW),
+    [{kind:'push',repo:null,branch:'feature/login',at:AT,by:null,title:'Only a message',commits:null,titles:['Only a message'],url:null,created:false,main:false}]);
+  // For the read of the task list (ADR-0458): the main branch, each commit once, at most the last twenty, each line cut.
+  const main=gitlabEvents({...pushed,ref:'refs/heads/main',commits:Array.from({length:25},(_,index)=>({id:String(index),title:index>22?'Same words':'Step '+index+' '+'x'.repeat(300)}))},NOW)[0] as any;
+  assert.deepEqual([main.main,main.titles.length,main.titles[0].slice(0,7),main.titles[0].length,main.titles.at(-1)],[true,19,'Step 5 ',200,'Same words']);
+  // A push that makes the branch comes from nothing; with no commit of its own yet, it names none.
+  const made=gitlabEvents({...pushed,before:'0'.repeat(40),commits:[],total_commits_count:0},NOW)[0] as any;
+  assert.deepEqual([made.created,made.titles,made.commits,made.title],[true,[],0,null]);
+  assert.deepEqual(gitlabEvents(merged,NOW),[{kind:'merge_request',repo:'shop/site',branch:'feature/login',at:AT,by:'Mira Chen',title:'Login page',id:42,state:'opened',
+    url:'https://gitlab.example/shop/site/-/merge_requests/42',did:'opened',draft:false}]);
+  // What was just done to a merge request; none for another update of it.
+  const did=(action:unknown,changes:unknown={},more={})=>(gitlabEvents({...merged,object_attributes:{...merged.object_attributes,action,...more},changes},NOW)[0] as any).did;
+  assert.deepEqual(['open','reopen','approval','approved','unapproval','unapproved','merge','close','update',7].map(action=>did(action)),
+    ['opened','reopened','approved','approved','unapproved','unapproved','merged','closed',null,null]);
+  assert.deepEqual([did('update',{draft:{previous:true,current:false}}),did('update',{draft:{previous:false,current:true}}),did('update',{title:{previous:'a',current:'b'}})],['ready','draft',null]);
+  assert.equal((gitlabEvents({...merged,object_attributes:{...merged.object_attributes,draft:true}},NOW)[0] as any).draft,true);
   const state=(value:string)=>(gitlabEvents({...merged,object_attributes:{...merged.object_attributes,state:value}},NOW)[0] as any)?.state;
   assert.deepEqual(['opened','locked','merged','closed','draft'].map(state),['opened','opened','merged','closed',undefined]);
   assert.equal((gitlabEvents({...merged,object_attributes:{...merged.object_attributes,url:'http://plain.example/x'}},NOW)[0] as any).url,null);
   // Nothing of the rest goes further: no e-mail address, file name, commit body or description.
   const kept=JSON.stringify([...gitlabEvents(pushed,NOW),...gitlabEvents(merged,NOW)]);
-  for(const word of ['example.com/shop/site"','sam@','mira@','secret-plan','SECRETBODY','form.ts'])assert.ok(!kept.includes(word),word);
+  for(const word of ['example/shop/site"','sam@','mira@','secret-plan','SECRETBODY','form.ts'])assert.ok(!kept.includes(word),word);
   // A deleted branch, a tag, a comment, a pipeline, GitLab's other calls and anything that is not a call at all.
   for(const none of [{...pushed,after:'0'.repeat(40)},{...pushed,ref:'refs/tags/v1'},{...pushed,ref:7},{...pushed,ref:'refs/heads/'+'x'.repeat(201)},{object_kind:'tag_push',ref:'refs/tags/v1'},
     {object_kind:'note'},{object_kind:'pipeline'},{...merged,object_attributes:{...merged.object_attributes,iid:'42'}},{...merged,object_attributes:null},
@@ -66,7 +81,7 @@ test('the public door forwards a GitLab call as its few fields with the secret, 
     assert.equal(forwarded.length,1);
     const sent=forwarded[0]!;
     assert.deepEqual([sent.method,sent.url,sent.headers['x-nocheh-hook-secret']],['POST','/v1/code-hooks/gitlab/'+PROJECT,SECRET]);
-    assert.deepEqual(JSON.parse(sent.body),{events:[{kind:'push',branch:'feature/login',at:AT,by:'Sam Reed',title:'Tidy the form',commits:4}]});
+    assert.deepEqual(JSON.parse(sent.body),{events:[cut]});
     for(const header of ['x-gitlab-token','x-gitlab-event','authorization','cookie','x-telegram-init-data'])assert.equal(sent.headers[header],undefined,header);
     // GitLab's Test button, or a call about something Nocheh does not keep, is still checked inward, with no events.
     assert.equal((await call(path,{object_kind:'pipeline'})).status,200);

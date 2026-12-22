@@ -1,8 +1,9 @@
 /**
- * A project's GitLab repository (ADR-0400): GitLab calls Nocheh when something is pushed or a merge request changes,
- * so the project's tasks show the last push and the merge request of the branches they name. The owner turns it on
- * here, then pastes one address and one secret into the GitLab project's webhook settings. The secret is shown once.
- * Nocheh keeps no key of GitLab's and never calls it.
+ * A project's GitLab repositories (ADR-0400): GitLab calls Nocheh when something is pushed or a merge request changes,
+ * so the project's tasks show the last push and the merge request of the branches they name, and move by themselves
+ * (ADR-0458). The owner turns it on here, then pastes one address and one secret into the webhook settings of each
+ * GitLab project that holds the project's code. The secret is shown once. Nocheh keeps no key of GitLab's and never
+ * calls it.
  *
  * Two switches, both off until the owner turns one on, let Nocheh post a short message in a task's group or topic when
  * a merge request of one of its branches changes, or on each push (ADR-0401).
@@ -31,6 +32,8 @@ export type CodeConnection = {
   connected: boolean;
   connected_at: string | null;
   received_at: string | null;
+  /** The GitLab projects that called, the latest first. */
+  repos: {name: string; at: string}[];
   /** What the project's groups are told about (ADR-0401); both off until the owner turns one on. */
   notices: {push: boolean; merge: boolean};
   secret?: string;
@@ -114,7 +117,7 @@ export function GitlabConnection({project}: {project: {id: string; name: string}
     if (
       await feedback.confirm({
         title: 'Disconnect GitLab?',
-        body: 'Nocheh forgets the secret and what the repository said, and refuses GitLab’s calls for this project. Tasks keep the branch names people gave them. Remove the webhook on GitLab too.',
+        body: 'Nocheh forgets the secret and what the repositories said, and refuses GitLab’s calls for this project. Tasks stay as they are and keep the branch names people gave them. Remove the webhook on GitLab too.',
         confirm: 'Disconnect',
         danger: true,
       })
@@ -125,7 +128,7 @@ export function GitlabConnection({project}: {project: {id: string; name: string}
     if (
       await feedback.confirm({
         title: 'Make a new secret?',
-        body: 'The secret in GitLab stops working at once. Paste the new one into the webhook on GitLab to keep receiving its calls.',
+        body: 'The secret in GitLab stops working at once. Paste the new one into each webhook on GitLab to keep receiving its calls.',
         confirm: 'Make a new secret',
       })
     )
@@ -148,7 +151,7 @@ export function GitlabConnection({project}: {project: {id: string; name: string}
       <CardHeader
         id={id}
         title="GitLab for this project"
-        description="A task of this project can name the branches its work is on. GitLab tells Nocheh about each push and merge request, and the task shows its branches’ last push and merge request. Nocheh reads no code and never calls GitLab."
+        description="GitLab tells Nocheh about each push and merge request. Nocheh reads the branch, who it is by and each commit’s first line together with the chat of the project’s groups, and updates the tasks that work is for. A task can also name its branches, and then shows their last push and merge request. Nocheh reads no code and never calls GitLab."
         action={
           !data.connected ? (
             <Badge dot>Off</Badge>
@@ -183,7 +186,7 @@ export function GitlabConnection({project}: {project: {id: string; name: string}
         {!data.connected ? (
           <SettingRow
             title="Webhook"
-            description="Turning it on makes an address and a secret for this project. You paste both into the GitLab project’s webhook settings."
+            description="Turning it on makes an address and a secret for this project. You paste both into the webhook settings of each GitLab project that holds its code."
           >
             <div className="flex sm:justify-end">
               <Button
@@ -235,6 +238,10 @@ export function GitlabConnection({project}: {project: {id: string; name: string}
                 <li>
                   Press <strong>Test › Push events</strong> on GitLab. This card then says when the call came in.
                 </li>
+                <li>
+                  Is the code in more than one GitLab project, such as an app and its library? Do the same in each one,
+                  with this same address and secret.
+                </li>
               </ol>
             </div>
             <SettingRow
@@ -244,6 +251,7 @@ export function GitlabConnection({project}: {project: {id: string; name: string}
                   rows={[
                     ['Turned on', data.connected_at ? when(data.connected_at) : ''],
                     ['Last call from GitLab', data.received_at ? ago(data.received_at) : 'None yet'],
+                    ['GitLab projects heard from', data.repos.map(repo => `${repo.name} (${ago(repo.at)})`).join(', ')],
                   ]}
                 />
               }

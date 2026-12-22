@@ -222,6 +222,10 @@ Projects, under **How this project works**. Nocheh reads it beside each group's 
 differ, a note you wrote goes first, and your project's text goes before a note Nocheh learned
 ([ADR-0459](adr/0459-the-owner-says-how-a-project-works.md)).
 
+When the project's code is connected, on [GitLab](gitlab.md) or GitHub, each push and pull request is
+read the same way with the group's chat, so a task moves also when nobody writes about it
+([ADR-0458](adr/0458-a-push-or-a-pull-request-is-read-with-each-groups-chat.md)).
+
 To build a project's full list from what its groups said before, ask Nocheh in your private chat,
 such as "read the Launch groups' history and fill its task list". Nocheh posts one card that says
 which groups it reads, how many messages and how many model calls it takes. Nothing is read until

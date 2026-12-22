@@ -10,20 +10,26 @@
  * GitHub says is outside text: it goes to the reader through the secret check, like everything in a question that is
  * not a message.
  *
+ * What happens to a pull request after the first read of its repository also starts reads of the task list of their own
+ * (ADR-0458). The reader is shown the pull request as it then stands (`newsAt`).
+ *
  * Rows of a repository that is no longer linked to an active project go at the next plan; a Disconnect clears them all.
  */
 import type pg from 'pg';
 import {admin,type Reader} from '../access.js';
 import {chatHistorySql} from '../chats.js';
+import {canonical} from '../archive.js';
 import {HttpError,object} from '../http.js';
 import {archiveScopes,groupSpace,parentSpace} from '../spaces.js';
+import {CODE_NEWS_DAYS,newsWords,requestCodeRead,type CodeItem,type CodeNews} from './code-news.js';
 
 /**
  * `github_pull_reads`: one row per linked repository. `since` is how far back its pull requests matter: a week before
  * the first message of its project's groups, looked at again every few hours, so an import of older history reads
  * further back. The first read goes through every pull request updated since `since` (`phase` 'all'), then every one
  * still open ('open'), a page at a time, and is `filled` after. Later reads take what changed after `cursor`. `problem`
- * is why the last read stopped, such as a repository the app may not read or pull requests it may not see.
+ * is why the last read stopped, such as a repository the app may not read or pull requests it may not see. `news_since` is
+ * when the first read was done: only what happens after it is news for the task list.
  * `github_pulls`: one row per pull request, `events` its review and merge events as of `events_for`, the `updated_at`
  * they were read at. `github_people`: the names GitHub shows for the people in them, '' for none.
  */
@@ -40,6 +46,7 @@ CREATE TABLE IF NOT EXISTS github_pull_reads(
   problem text CHECK(problem IS NULL OR problem~'^[a-z][a-z0-9_]{0,59}$'),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE github_pull_reads ADD COLUMN IF NOT EXISTS news_since timestamptz;
 CREATE TABLE IF NOT EXISTS github_pulls(
   repo text NOT NULL CHECK(repo=lower(repo)),
   number integer NOT NULL CHECK(number>0),
@@ -123,6 +130,10 @@ function eventList(value:unknown):Event[] {
   }).sort((a,b)=>a.at.localeCompare(b.at));
 }
 
+/** An event as news for the task list (ADR-0458); null for a review by an app, which is no person's word. */
+function newsOf(event:Event):CodeNews['what']|null {
+  return event.k!=='review'?event.k:event.by!.endsWith('[bot]')?null:event.said!;
+}
 /** A pull request as it stood at one moment: its state, whose review it waited for and each reviewer's latest review. */
 export function pullAt(pull:{state:string;draft:boolean;opened_at:string;closed_at:string|null;merged_at:string|null;events:readonly Event[]|null},at:string) {
   const events=(pull.events??[]).filter(event=>event.at<=at),waiting=new Set<string>(),reviews=new Map<string,{said:string;at:string}>();
@@ -160,6 +171,7 @@ export class GithubPullRepository {
   async plan(principal:Reader) {
     admin(principal);
     const linked=`SELECT g.repo FROM github_projects g JOIN projects j ON j.id=g.project_id AND j.state='active'`;
+    await this.control.query(`DELETE FROM task_reads WHERE code->>'kind'='pull_request' AND code->>'repo' NOT IN (${linked})`);
     await this.control.query(`DELETE FROM github_pulls WHERE repo NOT IN (${linked})`);
     await this.control.query(`DELETE FROM github_pull_reads WHERE repo NOT IN (${linked})`);
     if(!(await this.control.query('SELECT 1 FROM github_pulls LIMIT 1')).rowCount)await this.control.query('DELETE FROM github_people');
@@ -197,13 +209,16 @@ export class GithubPullRepository {
   /**
    * What the management service read (POST /v1/github/pulls), for one linked repository: pull requests as GitHub lists
    * them, the events of some, the names of people, and how far the reads got; or `clear`, on Disconnect. Answers which
-   * of the saved pull requests need their events read (`stale`) and the people with no name yet (`unnamed`).
+   * of the saved pull requests need their events read (`stale`) and the people with no name yet (`unnamed`). What is new
+   * in them since the first read asks for a read of the project's task list (ADR-0458), in the same transaction, so it
+   * is asked for once.
    */
   async save(principal:Reader,input:unknown) {
     admin(principal);
     const body=object(input);
     if(body.clear===true&&Object.keys(body).length===1) {
       await this.control.query('DELETE FROM github_pulls');await this.control.query('DELETE FROM github_pull_reads');await this.control.query('DELETE FROM github_people');
+      await this.control.query(`DELETE FROM task_reads WHERE code->>'kind'='pull_request'`);
       return {cleared:true};
     }
     if(Object.keys(body).some(key=>!['repo','pulls','events','people','state'].includes(key))||typeof body.repo!=='string'||!REPO.test(body.repo.toLowerCase()))
@@ -232,19 +247,39 @@ export class GithubPullRepository {
     try {
       await db.query('BEGIN');
       // Only a repository that is linked to an active project now, and planned: one unlinked meanwhile keeps nothing.
-      if(!(await db.query(`SELECT 1 FROM github_pull_reads r JOIN github_projects g ON g.repo=r.repo JOIN projects j ON j.id=g.project_id AND j.state='active'
-        WHERE r.repo=$1 FOR UPDATE OF r`,[repo])).rowCount)throw new HttpError(409,'github_repo_not_linked');
+      const linked=(await db.query(`SELECT g.project_id,coalesce(r.news_since,r.filled_at) AS news_since FROM github_pull_reads r JOIN github_projects g ON g.repo=r.repo
+        JOIN projects j ON j.id=g.project_id AND j.state='active' WHERE r.repo=$1 FOR UPDATE OF r`,[repo])).rows[0];
+      if(!linked)throw new HttpError(409,'github_repo_not_linked');
+      const kept=new Map((await db.query('SELECT number,events FROM github_pulls WHERE repo=$1 AND number=ANY($2::int[])',[repo,[...pulls,...events].map(item=>item.number)])).rows
+        .map(row=>[Number(row.number),(row.events??[]) as Event[]]));
+      // What happened since the first read, as long as it is not old by now.
+      const from=linked.news_since?Math.max(new Date(linked.news_since).getTime(),Date.now()-CODE_NEWS_DAYS*86400000):Infinity,news=new Map<number,CodeNews[]>();
+      const tell=(number:number,item:CodeNews)=>{if(Date.parse(item.at)>from)news.set(number,[...news.get(number)??[],item]);};
+      for(const pull of pulls)if(!kept.has(pull.number))tell(pull.number,{at:pull.opened_at,what:'opened',by:pull.author});
       for(const pull of pulls)await db.query(`INSERT INTO github_pulls(repo,number,title,author,branch,base,draft,state,opened_at,closed_at,merged_at,updated_at)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT(repo,number) DO UPDATE SET title=$3,author=$4,branch=$5,base=$6,draft=$7,state=$8,opened_at=$9,
           closed_at=$10,merged_at=$11,updated_at=$12 WHERE github_pulls.updated_at<=$12`,
         [repo,pull.number,pull.title,pull.author,pull.branch,pull.base,pull.draft,pull.state,pull.opened_at,pull.closed_at,pull.merged_at,pull.updated_at]);
       // Events read for an older version of the pull request than the one kept are not kept over newer ones.
-      for(const item of events)await db.query(`UPDATE github_pulls SET events=$3,events_for=$4 WHERE repo=$1 AND number=$2 AND (events_for IS NULL OR events_for<=$4)`,
-        [repo,item.number,JSON.stringify(item.events),item.updated_at]);
+      for(const item of events) {
+        if(!(await db.query(`UPDATE github_pulls SET events=$3,events_for=$4 WHERE repo=$1 AND number=$2 AND (events_for IS NULL OR events_for<=$4)`,
+          [repo,item.number,JSON.stringify(item.events),item.updated_at])).rowCount)continue;
+        const known=new Set((kept.get(item.number)??[]).map(event=>canonical(event))),merged=item.events.some(event=>event.k==='merged');
+        for(const event of item.events) {
+          const what=newsOf(event);
+          // GitHub closes a pull request as it merges it: that is one thing, not two.
+          if(!what||what==='closed'&&merged||known.has(canonical(event)))continue;
+          tell(item.number,{at:event.at,what,...(event.by?{by:event.by}:{}),...(event.who?{who:event.who}:{})});
+        }
+      }
+      if(news.size)for(const row of (await db.query('SELECT number,branch FROM github_pulls WHERE repo=$1 AND number=ANY($2::int[]) ORDER BY number',[repo,[...news.keys()]])).rows)
+        await requestCodeRead(db,linked.project_id,{kind:'pull_request',repo,branch:row.branch,number:Number(row.number),url:`https://github.com/${repo}/pull/${row.number}`,
+          news:news.get(Number(row.number))!});
       for(const person of people)await db.query(`INSERT INTO github_people(login,name) VALUES($1,$2) ON CONFLICT(login) DO UPDATE SET name=$2,read_at=now()`,[person.login,person.name]);
       if(state)await db.query(`UPDATE github_pull_reads SET cursor=CASE WHEN $2::timestamptz IS NULL THEN cursor ELSE greatest(cursor,$2) END,
           phase=CASE WHEN $3 THEN $4 ELSE phase END,page=CASE WHEN $3 THEN $5 ELSE page END,
           filled_at=CASE WHEN $6::boolean IS NULL THEN filled_at WHEN $6 THEN coalesce(filled_at,now()) ELSE NULL END,
+          news_since=CASE WHEN $6 THEN coalesce(news_since,filled_at,now()) ELSE news_since END,
           read_at=now(),problem=$7,updated_at=now() WHERE repo=$1`,
         [repo,state.cursor===undefined||state.cursor===null?null:time(state.cursor),'phase' in state,state.phase??null,state.page??null,
           state.filled===undefined?null:state.filled,state.problem??null]);
@@ -265,11 +300,19 @@ export class GithubPullRepository {
    * then, and those merged, closed or reviewed in the PULL_DAYS before, newest activity first, as `shown` writes a time.
    */
   async pullsAt(project:string,at:number,shown:(seconds:number)=>string):Promise<Record<string,unknown>[]> {
+    return (await this.newsAt(project,at,shown,null)).others;
+  }
+  /**
+   * The same for a read of news of the code (ADR-0458), with the pull request the news is of apart from the `others`: as
+   * it stood after its newest piece, sent at `at`, with what is `new`, and who that piece is `by`. `news` is null for a
+   * push, and for a pull request no longer kept.
+   */
+  async newsAt(project:string,at:number,shown:(seconds:number)=>string,item:CodeItem|null):Promise<{news:Record<string,unknown>|null;by?:string;others:Record<string,unknown>[]}> {
     const moment=new Date(at).toISOString(),from=new Date(at-PULL_DAYS*86400000).toISOString();
     const rows=(await this.control.query(`SELECT p.* FROM github_pulls p JOIN github_projects g ON g.repo=p.repo JOIN projects j ON j.id=g.project_id AND j.state='active'
       WHERE g.project_id=$1 AND p.opened_at<=$2 AND (p.closed_at IS NULL OR p.closed_at>=$3)
       ORDER BY p.opened_at DESC LIMIT 400`,[project,moment,from])).rows;
-    if(!rows.length)return [];
+    if(!rows.length)return {news:null,others:[]};
     const repos=[...new Set(rows.map(row=>row.repo as string))],short=new Map<string,string>();
     // A repository goes by its own name, or in full when two linked to the project share it.
     for(const repo of repos){const name=repo.split('/')[1]!;short.set(repo,repos.filter(other=>other.split('/')[1]===name).length>1?repo:name);}
@@ -279,22 +322,28 @@ export class GithubPullRepository {
         merged_at:row.merged_at?new Date(row.merged_at).toISOString():null,events};
       return {row,at:pullAt(pull,moment)};
     }).filter(({at})=>at.state==='open'||at.state==='draft'||at.last>=from||(at.ended??'')>=from).sort((a,b)=>b.at.last.localeCompare(a.at.last));
-    const logins=[...new Set(kept.flatMap(({row,at})=>[row.author as string,...at.waiting,...at.reviews.map(review=>review.by)]).map(name=>name.toLowerCase()))];
+    const own=(row:Record<string,unknown>)=>item?.kind==='pull_request'&&row.repo===item.repo&&Number(row.number)===item.number;
+    const said=item?.kind==='pull_request'?item.news.flatMap(news=>[news.by,news.who]).filter((who):who is string=>!!who):[];
+    const logins=[...new Set([...kept.flatMap(({row,at})=>[row.author as string,...at.waiting,...at.reviews.map(review=>review.by)]),...said].map(name=>name.toLowerCase()))];
     const names=new Map((await this.control.query('SELECT login,name FROM github_people WHERE login=ANY($1::text[])',[logins])).rows.map(row=>[row.login as string,row.name as string]));
     const person=(who:string)=>who.startsWith('team:')?'team '+who.slice(5):names.get(who.toLowerCase())?`${names.get(who.toLowerCase())} (${who})`:who;
     const seconds=(iso:string)=>Math.floor(Date.parse(iso)/1000);
-    const out:Record<string,unknown>[]=[];let room=PULLS_ROOM;
-    for(const {row,at:state} of kept) {
-      if(out.length>=PULLS_SHOWN)break;
-      const entry={repo:short.get(row.repo)!,number:Number(row.number),title:row.title as string,...(row.branch?{branch:row.branch as string}:{}),by:person(row.author as string),
-        opened:shown(seconds(new Date(row.opened_at).toISOString())),state:state.state,...(state.ended?{[state.state==='merged'?'merged':'closed']:shown(seconds(state.ended))}:{}),
-        ...(state.waiting.length&&!state.ended?{review_from:state.waiting.map(person)}:{}),
-        ...(state.reviews.length?{reviews:state.reviews.map(review=>({by:person(review.by),said:review.said.replace('_',' '),at:shown(seconds(review.at))}))}:{})};
-      const size=JSON.stringify(entry).length;
+    const entry=({row,at:state}:typeof kept[number])=>({repo:short.get(row.repo)!,number:Number(row.number),title:row.title as string,...(row.branch?{branch:row.branch as string}:{}),
+      by:person(row.author as string),opened:shown(seconds(new Date(row.opened_at).toISOString())),state:state.state,
+      ...(state.ended?{[state.state==='merged'?'merged':'closed']:shown(seconds(state.ended))}:{}),
+      ...(state.waiting.length&&!state.ended?{review_from:state.waiting.map(person)}:{}),
+      ...(state.reviews.length?{reviews:state.reviews.map(review=>({by:person(review.by),said:review.said.replace('_',' '),at:shown(seconds(review.at))}))}:{})});
+    const mine=kept.find(one=>own(one.row)),others:Record<string,unknown>[]=[];let room=PULLS_ROOM;
+    for(const one of kept) {
+      if(one===mine)continue;
+      if(others.length>=PULLS_SHOWN)break;
+      const other=entry(one),size=JSON.stringify(other).length;
       if(size>room)break;
-      room-=size;out.push(entry);
+      room-=size;others.push(other);
     }
-    return out;
+    const last=item?.news.at(-1)?.by;
+    return {news:mine?{...entry(mine),new:item!.news.map(({what,by,who,at})=>({what:newsWords(what),
+      ...(by?{by:person(by)}:{}),...(who?{from:person(who)}:{}),at:shown(seconds(at))}))}:null,...(last?{by:names.get(last.toLowerCase())||last}:{}),others};
   }
 
   /** How the reads of each linked repository stand, for the dashboard: pull requests kept, when last read, and why it stopped. */

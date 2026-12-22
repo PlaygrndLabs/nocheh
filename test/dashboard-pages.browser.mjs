@@ -1638,6 +1638,29 @@ test('auto update is a switch in Settings, on until it is turned off; its Update
   await page.close();
 });
 
+test('a change read from a pull request names it in Updates and in the task’s history, with a link', async () => {
+  // ADR-0458: each group of a project reads the news of its code with its own chat, so a row names the group too.
+  const {page, problems} = await open('tasks?view=updates');
+  await page.getByRole('radiogroup', {name: 'Show updates'}).getByText('All changes').click();
+  const row = page.getByRole('table', {name: 'Updates'}).getByRole('row', {name: /Check the booking page works/});
+  await row.getByText('Pull request #12 in widgets, approved · Aurora planning · Studio launch').waitFor();
+  // A stage goes by its name of today: the statuses test above renames this one.
+  await row.getByText(/^Stage: (Waiting|On hold)$/).waitFor();
+  const address = 'https://github.com/example-org/widgets/pull/12';
+  assert.equal(await row.getByRole('link', {name: 'Open on GitHub'}).getAttribute('href'), address);
+  assert.equal(await row.getByRole('link', {name: 'Open the message'}).count(), 0);
+  await row.getByRole('button', {name: 'Check the booking page works'}).click();
+  const change = page
+    .getByRole('dialog')
+    .getByRole('list', {name: 'History'})
+    .getByRole('listitem')
+    .filter({hasText: 'Reason: The pull request is approved'});
+  await change.getByText(/^From pull request #12 in widgets, approved by Sam Reed/).waitFor();
+  assert.equal(await change.getByRole('link', {name: 'Open on GitHub'}).getAttribute('href'), address);
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
 test('off-site storage connects from one Cloudflare token or a Backblaze key, then saves with the passphrase', async () => {
   const {page, problems} = await open('settings?view=privacy&tab=offsite');
   // Off-site copies is one card: its switch comes first, and its settings show only once it is on.
@@ -6550,6 +6573,8 @@ test('a project’s GitLab is turned on with an address and a secret shown once,
   await settings.reload();
   await gitlab.getByText('Connected', {exact: true}).waitFor();
   assert.equal(await gitlab.getByText('None yet').count(), 0);
+  // A project’s code may be in several GitLab projects: the card names each one that called.
+  await gitlab.getByText(/^shop\/site \(.+\), shop\/sensors \(.+\)$/).waitFor();
   // ADR-0401: the group hears of merge requests and pushes only once the owner turns each on; a turn is saved at once.
   const merges = gitlab.getByRole('switch', {name: 'Tell the group about merge requests'}),
     pushes = gitlab.getByRole('switch', {name: 'Tell the group about pushes'});

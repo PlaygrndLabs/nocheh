@@ -412,12 +412,13 @@ export function TaskSettingsPanel() {
           checked={value.topic_names !== false}
           onChange={next => edit({...value, topic_names: next})}
         />
-        {/* Auto update (ADR-0395): tasks follow what the groups say, as Nocheh's own changes, with no message. */}
+        {/* Auto update (ADR-0395): tasks follow what the groups say, and the code of their project does (ADR-0458), as
+            Nocheh's own changes, with no message. */}
         <ToggleCard
           id="auto-update"
           title="Update tasks from group messages"
           label="Keep tasks current from group messages"
-          description="Nocheh reads each message, edit and reaction in a project’s groups and updates that project’s tasks: the stage, the priority, who a task waits on and what blocks it. Every change is in the task’s history as made by Nocheh, and you can undo it there. A change it is not sure of waits for you in Tasks › Updates. Nocheh sends no message for this. Only you and your members move tasks this way."
+          description="Nocheh reads each message, edit and reaction in a project’s groups and updates that project’s tasks: the stage, the priority, who a task waits on and what blocks it. Every change is in the task’s history as made by Nocheh, and you can undo it there. A change it is not sure of is left out and kept in Tasks › Updates. When a project’s GitLab or GitHub is connected, it reads each push and pull request too, together with the group’s chat, and decides what they change. Nocheh sends no message for this. Only you, your members and your code move tasks this way."
           offText="Off: tasks change only when someone changes them."
           checked={value.auto_update !== false}
           onChange={next => edit({...value, auto_update: next})}

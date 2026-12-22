@@ -26,6 +26,7 @@ import {reloadMembers} from './members.js';
 import {deliveryNote,memberLane,recipientOf,skippedLine,skippedReference,type MemberSend,type ReminderSkip} from './task-reminder-delivery.js';
 import {currentChats} from './chats.js';
 import {codeOf,taskBranches,taskCodeSchema} from './task-code.js';
+import type {CodeSource} from './code-news.js';
 import {peopleNames} from './people-names.js';
 import {accountPeopleNames} from './entities.js';
 import {addDays,daysBetween,fitTaskStatuses,fittingStatus,nextRepeat,readRepeat,readTaskSettings,setOwnerTimeZone,stateOf,statusNamed,statusesOf,storedTaskSettings,topicNameWith,topicNameWithout,type Repeat,type StatusCategory,type TaskSettings,type TaskStatus} from './task-settings.js';
@@ -384,12 +385,14 @@ export type ReminderRecord={kind:'notice';chat:string|null;state:'failed'|'uncer
 type Approved={project:string;group:string|null;chats:string[];family:string|null;revision:number|null};
 /** `within`: in a project's chat, the members' app or a member's private chat, the project whose whole list it reads
  * and changes (ADR-0276). */
-/** `why`: auto update's one-line reason for its change (ADR-0433), kept with the history entry beside the message it read. */
-type Context={origin:Origin;actor:TaskActor;source:string|null;within:string|null;chat:boolean;card?:boolean;approved?:Approved;setter:Setter;why?:string};
+/** `why`: auto update's one-line reason for its change (ADR-0433), kept with the history entry beside the message it read.
+ * `code`: the push or pull request it read when it read no message (ADR-0458). */
+type Context={origin:Origin;actor:TaskActor;source:string|null;within:string|null;chat:boolean;card?:boolean;approved?:Approved;setter:Setter;why?:string;code?:CodeSource};
 /** The message a change of auto update comes from, and its reason, as its history entry keeps them (ADR-0433): the
- *  message's event and who wrote it; where it was sent is its read's (task_reads.group_id). Null for any other change. */
+ *  message's event and who wrote it; where it was sent is its read's (task_reads.group_id). A change from news of the
+ *  code keeps that news, and who it is by, in the message's place. Null for any other change. */
 const readSource=(context:Context)=>context.actor.kind==='nocheh'&&context.origin==='chat'&&context.source?{event:context.source,
-  by:context.setter.by,account:context.setter.account,name:context.setter.name,...(context.why?{why:context.why}:{})}:null;
+  by:context.setter.by,account:context.setter.account,name:context.setter.name,...(context.why?{why:context.why}:{}),...(context.code?{code:context.code}:{})}:null;
 /** Who reads a task: the owner (null), or a project's chat, which sees that project's whole list with the columns the
  * owner shares, and a task's group only when it is one of `groups`, the groups assigned to the project now (ADR-0276). */
 type View={project:string;shared:Set<string>;groups:ReadonlySet<string>}|null;
@@ -1653,9 +1656,10 @@ export class TaskRepository {
 
   /**
    * What a history entry of auto update shows of the message it read (ADR-0433): its reason to anyone who sees the
-   * entry, and to the owner (`owner`) also the message, who wrote it and the group it was sent in, to open it from.
+   * entry, and to the owner (`owner`) also the message, who wrote it and the group it was sent in, to open it from; or
+   * the push or pull request it read, and who that is by (ADR-0458).
    */
-  private async readSources(sources:readonly unknown[],owner:boolean):Promise<({why?:string;message?:{event:string;from:string|null;by:'owner'|'person';place:string|null}})[]> {
+  private async readSources(sources:readonly unknown[],owner:boolean):Promise<({why?:string;message?:{event:string;from:string|null;by:'owner'|'person';place:string|null};code?:CodeSource&{by:string|null}})[]> {
     const read=sources.map(value=>value&&typeof value==='object'?value as Record<string,unknown>:null);
     const people=read.filter(item=>item?.by==='person').map(item=>whoOf('person',item!.account,item!.name));
     const names=owner&&people.length?await this.names(this.control,directory(),people):null;
@@ -1666,6 +1670,7 @@ export class TaskRepository {
       if(!item)return {};
       const why=typeof item.why==='string'&&item.why.trim()?{why:item.why.trim()}:{};
       if(!owner||typeof item.event!=='string')return why;
+      if(item.code)return {...why,code:{...item.code as CodeSource,by:typeof item.name==='string'?item.name:null}};
       const chat=chats.get(item.event)??null,by=item.by==='owner'?'owner' as const:'person' as const;
       const from=by==='person'&&names?personName(whoOf('person',item.account,item.name),names):null;
       return {...why,message:{event:item.event,from,by,place:chat?directory().get(directory().groupOf(chat)??chat)?.title??null:null}};
@@ -2309,14 +2314,14 @@ export class TaskRepository {
    * may can undo it. `writer` is who wrote the message: the words a new task or a closing rests on are theirs, as a
    * reminder names them (ADR-0255). `key` names the change within its message, so the same change again changes
    * nothing more. A new task (`task` null) is labelled with `group`. `why`, the reader's one-line reason, is kept with
-   * the history entry beside the message (ADR-0433).
+   * the history entry beside the message (ADR-0433), or beside the news of the code (`code`) it read (ADR-0458).
    */
-  async autoApply(read:{event:string;project:string;group:string;writer:{owner:true}|{account:string|null;name:string|null};round?:string},
+  async autoApply(read:{event:string;project:string;group:string;writer:{owner:true}|{account:string|null;name:string|null};round?:string;code?:CodeSource},
     change:{key:string;task:string|null;revision?:number;body:Record<string,unknown>;why?:string}):Promise<{id:string;revision:number}> {
     const chat=read.group,group=directory().groupOf(chat)??chat;
     const setter:Setter='owner' in read.writer?{by:'owner',account:null,name:null,chat,group}:{by:'person',account:read.writer.account,name:read.writer.name,chat,group};
     const why=change.why?.trim().slice(0,200);
-    const context:Context={origin:'chat',actor:{kind:'nocheh'},source:read.event,within:read.project,chat:true,setter,...(why?{why}:{})};
+    const context:Context={origin:'chat',actor:{kind:'nocheh'},source:read.event,within:read.project,chat:true,setter,...(why?{why}:{}),...(read.code?{code:read.code}:{})};
     // A message read again in a rebuild (ADR-0437), and a scan's window, name their round: its changes are new ones.
     const operation='auto:'+digest(canonical(read.round?['task-auto-update-v1',read.event,change.key,read.round]:['task-auto-update-v1',read.event,change.key]));
     const result=change.task===null?await this.insert(operation,{...change.body,scope:read.project,group:chat},context)

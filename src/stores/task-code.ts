@@ -12,7 +12,9 @@
  * between. A task shows the rows of the branches it names, and the branches nobody named yet are offered to it, so a
  * branch is linked with one tap and no typing.
  *
- * What a host says is outside text: it is shown as it is, to people who see the project's tasks, and goes to no model.
+ * What a host says is outside text: it is shown as it is, to people who see the project's tasks. A push, and what is done
+ * to a merge request, also starts a read of the project's task list of its own (ADR-0458, code-news.ts): there it goes to
+ * the reader through the secret check, as data.
  */
 import {createHash,randomBytes,timingSafeEqual} from 'node:crypto';
 import type pg from 'pg';
@@ -23,12 +25,14 @@ import type {MemberCodeBranch,MemberTaskCode} from '../member-app-wire.js';
 import {labeledLines,ownerPrompts,taskGroupTexts} from '../prompts.js';
 import type {RuntimeCall} from '../runtime.js';
 import {currentChats} from './chats.js';
+import {requestCodeRead,type CodeItem,type CodeNews} from './code-news.js';
 import type {ProjectRepository} from './projects.js';
 
 /**
  * `task_code_projects`: the projects the owner turned the connection on for. `secret` is the SHA-256 of the secret
  * GitLab sends with each call; the secret itself is shown to the owner once and never kept. `received_at` is when a
- * call last came in with it. `task_code_branches`: one row per branch a project's repository said something
+ * call last came in with it, and `repos` when each repository last called, by name: several GitLab projects may share one
+ * connection. `task_code_branches`: one row per branch a project's repository said something
  * about. `pushed_*` is its last push, `merge_*` its merge request as last seen. A row no task names goes thirty days
  * after it last changed. `notices` names what a project's groups are told about (ADR-0401): nothing until the owner
  * turns it on. `task_code_notices`: one row per message for a group or topic, sent once; `body` is its text as built
@@ -57,6 +61,7 @@ CREATE TABLE IF NOT EXISTS task_code_branches(
   PRIMARY KEY(project_id,branch)
 );
 ALTER TABLE task_code_projects ADD COLUMN IF NOT EXISTS notices text[] NOT NULL DEFAULT '{}' CHECK(notices <@ ARRAY['push','merge']::text[]);
+ALTER TABLE task_code_projects ADD COLUMN IF NOT EXISTS repos jsonb NOT NULL DEFAULT '{}'::jsonb CHECK(jsonb_typeof(repos)='object');
 CREATE TABLE IF NOT EXISTS task_code_notices(
   id text PRIMARY KEY CHECK(id~'^[a-f0-9]{64}$'),
   project_id text NOT NULL CHECK(project_id~'^[a-f0-9]{64}$'),
@@ -123,7 +128,16 @@ export async function codeOf(db:Pick<pg.Pool,'query'>,project:unknown,branches:u
   return {branches:names.map(name=>({name,...shown(rows.find(row=>row.branch===name))})),choices:choices.map(row=>row.branch as string)};
 }
 
-export type CodeEvent={kind:'push'|'merge_request';branch:string;at:string;by:string|null;title:string|null;commits:number|null;id:number|null;state:CodeMerge['state']|null;url:string|null};
+/** One event of a call, as the public door cut it down (GitlabEvent). `titles` are the first lines of a push's commits,
+ *  `created` whether it made the branch, and `did` what was just done to a merge request. */
+export type CodeEvent={kind:'push'|'merge_request';repo:string|null;branch:string;at:string;by:string|null;title:string|null;commits:number|null;titles:string[];created:boolean;main:boolean;
+  id:number|null;state:CodeMerge['state']|null;did:CodeNews['what']|null;draft:boolean;url:string|null};
+/** What a call may say was done to a merge request. */
+const DID:readonly CodeNews['what'][]=['opened','reopened','draft','ready','approved','unapproved','merged','closed'];
+/** At most this many of a push's commits are named by their first line, each cut to TITLE_TEXT characters. */
+const PUSH_TITLES=20,TITLE_TEXT=200;
+/** A connection remembers at most this many repositories that called, the latest. */
+const CODE_REPOS=20;
 
 const words=(value:unknown,max:number):string|null=>{
   if(typeof value!=='string')return null;
@@ -143,12 +157,25 @@ function event(value:unknown):CodeEvent {
   const merge=item.kind==='merge_request';
   if(merge&&(!Number.isSafeInteger(item.id)||Number(item.id)<=0||Number(item.id)>2147483647||!['opened','merged','closed'].includes(String(item.state))))return refuse();
   const commits=Number.isSafeInteger(item.commits)&&Number(item.commits)>=0&&Number(item.commits)<=1000000?Number(item.commits):null;
-  return {kind:item.kind,branch,at:new Date(at).toISOString(),by:words(item.by,120),title:words(item.title,300),commits:merge?null:commits,
-    id:merge?Number(item.id):null,state:merge?item.state as CodeMerge['state']:null,url:merge?link(item.url):null};
+  const titles=!merge&&Array.isArray(item.titles)?item.titles.slice(-PUSH_TITLES).map(title=>words(title,TITLE_TEXT)).filter((title):title is string=>!!title):[];
+  return {kind:item.kind,repo:words(item.repo,200),branch,at:new Date(at).toISOString(),by:words(item.by,120),title:words(item.title,300),commits:merge?null:commits,titles,
+    created:!merge&&item.created===true,main:!merge&&item.main===true,id:merge?Number(item.id):null,state:merge?item.state as CodeMerge['state']:null,did:merge?DID.find(did=>did===item.did)??null:null,
+    draft:merge&&item.draft===true,url:link(item.url)};
+}
+/** The news a call brings the project's task list (ADR-0458): a push, and what was done to a merge request. Any other
+ *  update of a merge request is none. */
+function newsOf(item:CodeEvent):CodeItem|null {
+  const what=item.kind==='push'?'pushed' as const:item.did;
+  if(!what)return null;
+  const news:CodeNews={at:item.at,what,...(item.by?{by:item.by}:{}),
+    ...(item.kind==='push'?{...(item.commits===null?{}:{commits:item.commits}),titles:item.titles,...(item.created?{created:true as const}:{})}:{})};
+  return {kind:item.kind,repo:item.repo??'',branch:item.branch,...(item.main?{main:true}:{}),...(item.url?{url:item.url}:{}),
+    ...(item.kind==='merge_request'?{number:item.id!,...(item.title?{title:item.title}:{}),state:item.state==='opened'?item.draft?'draft' as const:'open' as const:item.state!}:{}),news:[news]};
 }
 
-/** What the owner sees of a project's connection (CodeConnection): never the secret, except right after it is made. */
-export type CodeConnection={connected:boolean;connected_at:string|null;received_at:string|null;notices:{push:boolean;merge:boolean};secret?:string};
+/** What the owner sees of a project's connection (CodeConnection): never the secret, except right after it is made. `repos`:
+ *  the repositories that called with it, the latest first. */
+export type CodeConnection={connected:boolean;connected_at:string|null;received_at:string|null;repos:{name:string;at:string}[];notices:{push:boolean;merge:boolean};secret?:string};
 /** What a project's groups can be told about (ADR-0401). */
 export const CODE_NOTICES=['push','merge'] as const;
 export type CodeNotice=typeof CODE_NOTICES[number];
@@ -183,9 +210,9 @@ export class TaskCodeRepository {
   constructor(private readonly control:pg.Pool,private readonly projects?:Pick<ProjectRepository,'effective'>,private readonly call?:RuntimeCall){}
 
   private async state(project:string):Promise<CodeConnection> {
-    const row=(await this.control.query('SELECT connected_at,received_at,notices FROM task_code_projects WHERE project_id=$1',[project])).rows[0];
-    const notices:string[]=row?.notices??[];
-    return {connected:!!row,connected_at:iso(row?.connected_at),received_at:iso(row?.received_at),notices:{push:notices.includes('push'),merge:notices.includes('merge')}};
+    const row=(await this.control.query('SELECT connected_at,received_at,repos,notices FROM task_code_projects WHERE project_id=$1',[project])).rows[0];
+    const notices:string[]=row?.notices??[],repos=Object.entries((row?.repos??{}) as Record<string,string>).map(([name,at])=>({name,at})).sort((a,b)=>b.at.localeCompare(a.at));
+    return {connected:!!row,connected_at:iso(row?.connected_at),received_at:iso(row?.received_at),repos,notices:{push:notices.includes('push'),merge:notices.includes('merge')}};
   }
 
   /** One project's connection (GET /v1/tasks/code?scope=<project>). */
@@ -198,8 +225,8 @@ export class TaskCodeRepository {
   /**
    * The owner turns one project's connection on or off (POST /v1/tasks/code {project, on}). On makes a new secret and
    * answers it once: the owner pastes it into GitLab, and only its hash is kept. On again makes another, and the one
-   * before stops working. Off forgets the secret and what the repository said; the tasks keep the branch names people
-   * gave them.
+   * before stops working. Off forgets the secret and what the repository said, read or still to read; the tasks keep the
+   * branch names people gave them, and what its news moved.
    */
   async set(principal:Reader,body:unknown):Promise<CodeConnection> {
     admin(principal);
@@ -222,11 +249,12 @@ export class TaskCodeRepository {
       await this.control.query('DELETE FROM task_code_projects WHERE project_id=$1',[input.project]);
       await this.control.query('DELETE FROM task_code_branches WHERE project_id=$1',[input.project]);
       await this.control.query("DELETE FROM task_code_notices WHERE project_id=$1 AND state='pending'",[input.project]);
+      await this.control.query(`DELETE FROM task_reads WHERE project_id=$1 AND code->>'kind' IN ('push','merge_request')`,[input.project]);
       return this.state(input.project);
     }
     if(!(await this.control.query("SELECT 1 FROM projects WHERE id=$1 AND state='active'",[input.project])).rowCount)throw new HttpError(404,'project_not_found');
     const secret=randomBytes(24).toString('base64url');
-    await this.control.query(`INSERT INTO task_code_projects(project_id,secret) VALUES($1,$2) ON CONFLICT(project_id) DO UPDATE SET secret=$2,connected_at=now(),received_at=NULL`,
+    await this.control.query(`INSERT INTO task_code_projects(project_id,secret) VALUES($1,$2) ON CONFLICT(project_id) DO UPDATE SET secret=$2,connected_at=now(),received_at=NULL,repos='{}'::jsonb`,
       [input.project,hashed(secret).toString('hex')]);
     return {...await this.state(input.project),secret};
   }
@@ -236,7 +264,8 @@ export class TaskCodeRepository {
    * with. A project that is not connected, is not active, or has another secret answers the same 404: a caller learns
    * nothing about which projects exist. Each event names a branch: a push with when, who, how many commits and the
    * last commit's first line; a merge request with its number, title, state and address. A branch keeps only the
-   * newest of each, so the same call delivered twice changes nothing. Answers how many rows changed.
+   * newest of each, so the same call delivered twice changes nothing. What is new also asks for a read of the project's
+   * task list (ADR-0458). Answers how many rows changed.
    */
   async hook(project:string,secret:unknown,body:unknown):Promise<{changed:number}> {
     const refused=new HttpError(404,'not_found');
@@ -246,7 +275,10 @@ export class TaskCodeRepository {
     const input=object(body);
     if(Object.keys(input).some(field=>field!=='events')||!Array.isArray(input.events)||input.events.length>CODE_EVENTS)throw new HttpError(400,'invalid_code_events');
     const events=input.events.map(event);
-    await this.control.query('UPDATE task_code_projects SET received_at=now() WHERE project_id=$1',[project]);
+    const repos=[...new Set(events.map(item=>item.repo).filter((repo):repo is string=>!!repo))];
+    await this.control.query(`UPDATE task_code_projects SET received_at=now(),repos=(SELECT coalesce(jsonb_object_agg(name,at),'{}'::jsonb) FROM (SELECT key AS name,value AS at
+      FROM jsonb_each_text(repos||(SELECT coalesce(jsonb_object_agg(repo,$3::text),'{}'::jsonb) FROM unnest($2::text[]) repo)) ORDER BY value DESC,key LIMIT $4) latest) WHERE project_id=$1`,
+      [project,repos,new Date().toISOString(),CODE_REPOS]);
     let changed=0;
     const told:string[]=row.notices??[];
     for(const item of events) {
@@ -262,6 +294,8 @@ export class TaskCodeRepository {
           WHERE c.merge_at IS NULL OR c.merge_at<$7 OR c.merge_at=$7 AND (c.merge_id,c.merge_state) IS DISTINCT FROM ($3,$5)`,
           [project,item.branch,item.id,item.title,item.state,item.url,item.at])).rowCount??0;
       changed+=moved;
+      const news=moved?newsOf(item):null;
+      if(news)await requestCodeRead(this.control,project,news);
       if(moved&&(item.kind==='push'?told.includes('push'):told.includes('merge')&&(before?.merge_id!==item.id||before?.merge_state!==item.state)))await this.tell(project,item);
     }
     // A branch nobody named in a month, with nothing new, is forgotten.

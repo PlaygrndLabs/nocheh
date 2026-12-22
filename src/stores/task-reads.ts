@@ -21,6 +21,7 @@ import {isTaskCommand} from './task-commands.js';
 import type {AutoView,ScanPlan,TaskActor,TaskRepository} from './tasks.js';
 import type {GuardBinding} from './guards.js';
 import type {GithubPullRepository} from './github-pulls.js';
+import {codeSource,newsWords,repoName,type CodeItem,type CodeSource} from './code-news.js';
 
 /**
  * Auto update (ADR-0395): while the owner has it on, each message, edit and reaction a served group receives is read
@@ -45,6 +46,15 @@ CREATE INDEX IF NOT EXISTS task_reads_pending ON task_reads(created_at,event_id)
 -- new changes, never the earlier round's again.
 ALTER TABLE task_reads ADD COLUMN IF NOT EXISTS round integer NOT NULL DEFAULT 0;
 CREATE INDEX IF NOT EXISTS task_reads_project ON task_reads(project_id,updated_at DESC) WHERE state='done';
+-- A read of news of a project's code (ADR-0458; CodeItem in code-news.ts) holds the news in code and has no message of
+-- its own; each group of the project has one. Its gathers names the group and the branch or pull request while later news
+-- of it still joins the read, and is empty once the read began.
+ALTER TABLE task_reads ADD COLUMN IF NOT EXISTS code jsonb CHECK(code IS NULL OR jsonb_typeof(code)='object');
+ALTER TABLE task_reads ADD COLUMN IF NOT EXISTS gathers text;
+CREATE UNIQUE INDEX IF NOT EXISTS task_reads_gathers ON task_reads(gathers) WHERE gathers IS NOT NULL;
+CREATE INDEX IF NOT EXISTS task_reads_code ON task_reads(project_id,created_at) WHERE code IS NOT NULL;
+-- The tasks a read was about: those it changed, and those it was plainly about with nothing of them to change.
+ALTER TABLE task_reads ADD COLUMN IF NOT EXISTS tasks text[] NOT NULL DEFAULT '{}';
 -- A to-do list of a group that auto update has read (ADR-0406): per item, the task it stands for and a digest of its
 -- words, so an edit of the list shows what was added, renamed or taken off. It keeps no words of the list.
 -- How a group works, as a short note (ADR-0413): learned by Nocheh from the group's own messages, or written by the
@@ -118,6 +128,8 @@ const OTHER_TITLES_ROOM=20000;
 export const LIST_ITEMS=30;
 const FIELDS=['title','stage','priority','waits_on','blocked_by','due','notes'] as const;
 type Field=typeof FIELDS[number];
+/** At most this many commits' first lines go to a read of a push, the newest. */
+const CODE_TITLES=30;
 /** One change as the model answered it, read strictly: anything else in an answer refuses the whole answer. `due` is a
  *  day as YYYY-MM-DD, or '' (ADR-0411); `notes` what the task's work is (ADR-0435); `item`, in a to-do list read, the
  *  item ("n1") a listed task stands for. An answer kept from before a field was asked for reads it as ''. */
@@ -134,7 +146,9 @@ export type ReadChange={task:string|null;title:string;created:boolean;fields:Par
    *  the same task replaced it (ADR-0415). */
   resolved?:'applied'|'dismissed'|'superseded';resolved_at?:string};
 /** One read as the owner's list shows it (GET /v1/tasks/updates). */
-export type ReadRow={event:string;at:string;project_id:string|null;group_id:string|null;applied:ReadChange[];unsure:(ReadChange&{index:number})[]};
+export type ReadRow={event:string;at:string;project_id:string|null;group_id:string|null;applied:ReadChange[];unsure:(ReadChange&{index:number})[];
+  /** The push or pull request it read, when it read no message (ADR-0458). */
+  code?:CodeSource};
 /** `suggested`: a new task an earlier read suggested that still waits for the owner, by its short name ("s1"): where
  *  the suggestion is kept, and its title (ADR-0428). */
 type Aliases={tasks:Record<string,string>;people:Record<string,string>;suggested?:Record<string,{event:string;index:number;title:string}>};
@@ -153,7 +167,8 @@ type ListState={version:number;items:Record<string,{h:string;task:string|null;n?
  *  task yet under the short name the question gave it ("n1"), with the words its task would be titled with. */
 type ListKept=ListState&{message:string;fresh:Record<string,{item:string;title:string}>};
 type Sender={actor:TaskActor;account:string|null;readOnly?:true};
-type Outcome={state:'done';applied:ReadChange[];unsure:ReadChange[]}|{state:'skipped';reason:string}|{state:'waiting'};
+/** `touched`: the tasks the read was plainly about with nothing of them to change (ADR-0411). */
+type Outcome={state:'done';applied:ReadChange[];unsure:ReadChange[];touched?:string[]}|{state:'skipped';reason:string}|{state:'waiting'};
 /** One message of a chat as a read may be shown it (ADR-0438): its conversation, and its sender, words and send time; no
  *  `message` when only a read of another conversation looked at it, and null when a read is not to be shown it. */
 type Shown={space:string|null;message?:{at:number;account:string|null;name:string;text:string;list:ListEvent|null;edited:boolean}|null;seen:string[]};
@@ -193,16 +208,29 @@ function named(view:AutoView) {
   view.tasks.forEach((task,index)=>{const name='t'+(index+1);aliases.tasks[name]=task.id;taskName.set(task.id,name);});
   return {aliases,taskName,personName,byAccount};
 }
-/** The part of a question that holds the project's list: its workflow note, stages, priority names, people, the day,
- *  its tasks in full and its other tasks by title. `space` is the group or topic the question is about. */
 /** A message as a read compares two of its versions (ADR-0436): without its edit time, its files' ids or the message it
  *  quotes. */
 function ownMessage(message:Record<string,unknown>):string {
   const {edit_date:_edited,reply_to_message:_reply,quote:_quote,external_reply:_external,...rest}=message;
   return canonical(withoutFileIds(rest));
 }
-function listPart(view:AutoView,space:string,today:string,workflow:string|null) {
+/** The topic a message of `group` was sent in, by its name, or by its number while Telegram has not given the name; null
+ *  for the group itself. */
+function topicName(space:string,group:string):string|null {
+  const topic=space!==group?directory().get(space):undefined;
+  return topic?topic.title??(topic.topic_key?'Topic '+topic.topic_key:null):null;
+}
+/** The part of a question that holds the project's list: how the team works, stages, priority names, people, the day,
+ *  its tasks in full and its other tasks by title. `space` is the group or topic the question is about; with `whole`, it
+ *  is about a group with all its topics (ADR-0458), so a task of one of them is here too, and another group's topic goes
+ *  by its group's name as well. */
+function listPart(view:AutoView,space:string,today:string,workflow:string|null,whole=false) {
   const chats=directory(),{taskName,personName}=named(view);
+  const here=(chat:string)=>chat===space||whole&&parentSpace(chat)===space;
+  const place=(chat:string):string|null=>{
+    const title=chats.get(chat)?.title??null,above=whole&&!here(chat)?parentSpace(chat):null;
+    return above?[chats.get(above)?.title,title].filter(Boolean).join(' › ')||null:title;
+  };
   // The other tasks' titles fit a share of the question: the reader counts a letter outside ASCII as six.
   const titled:{id:string;title:string;closed?:true}[]=[];let room=OTHER_TITLES_ROOM;
   for(const task of view.tasks) {
@@ -223,7 +251,7 @@ function listPart(view:AutoView,space:string,today:string,workflow:string|null) 
     tasks:view.tasks.filter(task=>!task.brief).map(task=>({id:taskName.get(task.id),title:task.title,stage:task.status,priority:task.priority,
       waits_on:task.assignees.map(person=>personName.get(person)).filter(Boolean),blocked_by:task.blocked_by.map(other=>taskName.get(other)).filter(Boolean),
       ...(task.due?{due:task.due}:{}),...(task.notes.trim()?{notes:cut(task.notes,NOTES_SHOWN)}:{}),
-      ...(task.group===space?{here:true}:task.group?{place:chats.get(task.group)?.title??null}:{}),...(task.tracks_topic&&task.group===space?{tracks_this_topic:true}:{})})),
+      ...(task.group&&here(task.group)?{here:true}:{}),...(task.group&&task.group!==space?{place:place(task.group)}:{}),...(task.group&&task.tracks_topic&&task.group===space?{tracks_this_topic:true}:{})})),
     // The project's other tasks, by title alone: enough to find one a message is about before a new one is added.
     ...(titled.length?{other_tasks:titled}:{}),
   };
@@ -272,7 +300,8 @@ export function readAnswer(value:unknown):Asked[] {
 
 /** `gone` holds the tasks that are in the trash or deleted: a change that waits for one of them is left out (ADR-0412). */
 const shownRow=(row:any,gone?:ReadonlySet<string>):ReadRow=>({event:row.event_id,at:new Date(row.updated_at).toISOString(),project_id:row.project_id??null,group_id:row.group_id??null,
-  applied:row.applied as ReadChange[],unsure:(row.unsure as ReadChange[]).map((entry,index)=>({...entry,index})).filter(entry=>entry.resolved||!entry.task||!gone?.has(entry.task))});
+  applied:row.applied as ReadChange[],unsure:(row.unsure as ReadChange[]).map((entry,index)=>({...entry,index})).filter(entry=>entry.resolved||!entry.task||!gone?.has(entry.task)),
+  ...(row.code?{code:codeSource(row.code as CodeItem)}:{})});
 /** A waiting change of a read `r`, as SQL over its entry `u`: not answered yet, and its task, when it names one, is still on a list. */
 const WAITS=`NOT u ? 'resolved' AND (u->>'task' IS NULL OR EXISTS (SELECT 1 FROM owner_tasks t WHERE t.id=u->>'task' AND t.deleted_at IS NULL))`;
 
@@ -282,8 +311,9 @@ type Deps={control:pg.Pool;archive:ArchiveRepository;access:SourceAccessReposito
   /** Who wrote a message of a group, as a task turn names them: the owner or an active member, whether or not the member may
    *  talk to Nocheh there (ADR-0403); 403 member_access_changed for anyone else. */
   sender:(event:string,chat:string)=>Promise<Sender>;
-  /** The pull requests of the repositories linked to a project, as they stood when a message was sent (ADR-0450). */
-  pulls?:Pick<GithubPullRepository,'pullsAt'>};
+  /** The pull requests of the repositories linked to a project, as they stood when a message was sent (ADR-0450), or
+   *  when one of them changed (ADR-0458). */
+  pulls?:Pick<GithubPullRepository,'pullsAt'|'newsAt'>};
 
 export class TaskReadRepository {
   constructor(private readonly s:Deps){}
@@ -301,7 +331,7 @@ export class TaskReadRepository {
     // The personal list has no group, so nothing is read for it.
     if(scope!=='all'&&scope!=='personal'&&!/^[a-f0-9]{64}$/.test(scope))throw new HttpError(400,'invalid_task_scope');
     const waiting=`EXISTS (SELECT 1 FROM jsonb_array_elements(r.unsure) u WHERE ${WAITS})`,within=`($1='all' OR r.project_id=$1)`;
-    const rows=(await this.s.control.query(`SELECT r.event_id,r.project_id,r.group_id,r.applied,r.unsure,r.updated_at FROM task_reads r WHERE r.state='done' AND ${within}
+    const rows=(await this.s.control.query(`SELECT r.event_id,r.project_id,r.group_id,r.applied,r.unsure,r.updated_at,r.code FROM task_reads r WHERE r.state='done' AND ${within}
       AND ${show==='needs'?waiting:`(jsonb_array_length(r.applied)>0 OR jsonb_array_length(r.unsure)>0)`} ORDER BY r.updated_at DESC,r.event_id LIMIT 100`,[scope])).rows;
     const needs=Number((await this.s.control.query(`SELECT count(*) FROM task_reads r,jsonb_array_elements(r.unsure) u WHERE r.state='done' AND ${within} AND ${WAITS}`,[scope])).rows[0].count);
     // A change that waits for a task someone put in the trash since has nothing left to change: it is not shown.
@@ -318,7 +348,7 @@ export class TaskReadRepository {
     const since=time(input.since),until=time(input.until),limit=input.limit??100;
     if(typeof input.scope!=='string'||!/^[a-f0-9]{64}$/.test(input.scope)||!since||!until||!Number.isSafeInteger(limit)||limit<1||limit>500)throw new HttpError(400,'invalid_task_read_trial');
     const rows=(await this.s.control.query(`SELECT event_id,group_id,created_at,jsonb_array_length(applied) AS applied,jsonb_array_length(unsure) AS unsure FROM task_reads
-      WHERE project_id=$1 AND state='done' AND created_at>=$2 AND created_at<$3 ORDER BY created_at,event_id LIMIT $4`,[input.scope,since,until,limit])).rows;
+      WHERE project_id=$1 AND state='done' AND code IS NULL AND created_at>=$2 AND created_at<$3 ORDER BY created_at,event_id LIMIT $4`,[input.scope,since,until,limit])).rows;
     return {events:rows.map(row=>({event:row.event_id as string,at:new Date(row.created_at).toISOString(),group:row.group_id as string|null,applied:Number(row.applied),unsure:Number(row.unsure)}))};
   }
   /** A trial read of one message (POST /v1/tasks/reads/trial, ADR-0438): its question with `hours` of chat, at least
@@ -363,7 +393,7 @@ export class TaskReadRepository {
     }
     // Only a change that still waits is marked, so two answers at once leave one.
     const marked=(await this.s.control.query(`UPDATE task_reads SET unsure=jsonb_set(unsure,ARRAY[$2::text],(unsure->$2::int)||$3::jsonb),updated_at=now()
-      WHERE event_id=$1 AND state='done' AND NOT (unsure->$2::int) ? 'resolved' RETURNING event_id,project_id,group_id,applied,unsure,updated_at`,
+      WHERE event_id=$1 AND state='done' AND NOT (unsure->$2::int) ? 'resolved' RETURNING event_id,project_id,group_id,applied,unsure,updated_at,code`,
       [event,String(index),JSON.stringify({resolved:action==='apply'?'applied':'dismissed',resolved_at:new Date().toISOString(),...(task?{task}:{})})])).rows[0];
     if(!marked)throw new HttpError(409,'task_update_already_answered');
     return shownRow(marked);
@@ -476,8 +506,7 @@ export class TaskReadRepository {
       const list=checklistOf(payload);
       const words=list?cut([list.title,...list.items.slice(0,12).map(item=>(item.done?'[x] ':'[ ] ')+item.text)].join(' | '),WORKFLOW_TEXT*2):cut(value?.text,WORKFLOW_TEXT);
       if(!words)continue;
-      // A topic goes by its name, or by its number while Telegram has not given the name.
-      const shownTopic=space!==group?chats.get(space):undefined,topic=shownTopic?shownTopic.title??(shownTopic.topic_key?'Topic '+shownTopic.topic_key:null):null;
+      const topic=topicName(space,group);
       const entry={at:new Date(row.at).toISOString().slice(0,16).replace('T',' '),...(topic?{topic}:{}),...(name?{from:name}:{}),...(list?{checklist:true}:{}),text:words};
       room-=JSON.stringify(entry).length;if(room<0)break;
       messages.push(entry);seen.push(words);if(name)seen.push(name);if(topic){seen.push(topic);topics.add(topic);}if(list?.title)lists.add(list.title);
@@ -610,7 +639,7 @@ export class TaskReadRepository {
         const list=guarded&&!from.own?checklistOf(payload):null;
         // Nocheh's own message, which only an export brings into the archive as the group's, is passed over (ADR-0447).
         const text=list||from.own?null:cut(value?.text,SCAN_TEXT);
-        const shownTopic=space!==group?chats.get(space):undefined,topic=shownTopic?shownTopic.title??(shownTopic.topic_key?'Topic '+shownTopic.topic_key:null):null;
+        const topic=topicName(space,group);
         if(list||text) {
           entry={at:new Date(at*1000).toISOString().slice(0,16).replace('T',' '),...(topic?{topic}:{}),...(name?{from:name}:{}),...(known?{person:known}:{}),
             ...(list?{checklist:{...(list.title?{title:list.title}:{}),items:list.items.slice(0,LIST_ITEMS).map(item=>({text:item.text,done:item.done}))}}:{text})};
@@ -654,7 +683,8 @@ export class TaskReadRepository {
    * what reads kept of the groups' to-do lists is forgotten; and every read of the groups' messages waits to be read
    * again, oldest first, as new changes. Asked again, the same rebuild does nothing twice and says how it stands.
    * With `group`, one of the project's groups, all of it holds for that group and its topics alone (ADR-0448): the
-   * project's other groups, and a task in no group, keep their tasks, lists and reads.
+   * project's other groups, and a task in no group, keep their tasks, lists and reads. A group's reads of the project's
+   * code (ADR-0458) count with the ones of its messages.
    */
   async rebuild(principal:Reader,input:unknown) {
     admin(principal);
@@ -681,8 +711,9 @@ export class TaskReadRepository {
       FROM owner_tasks WHERE project_id=$1 AND deleted_at IS NULL`,[project])).rows.filter(row=>one===null||row.group_id!==null&&(parentSpace(row.group_id)??row.group_id)===one);
     const tasks={total:rows.length,open:rows.filter(row=>row.state==='open'&&!row.archived).length,closed:rows.filter(row=>row.state!=='open'&&!row.archived).length,
       archived:rows.filter(row=>row.archived).length,by_hand:rows.filter(row=>row.made_by!==null&&row.made_by!=='nocheh').length,topics:rows.filter(row=>row.tracks_topic).length};
-    const counts={...(one===null?{}:{group:one}),groups:groups.length,tasks,reads:reads.size,scan:{messages:scanned,model_calls:Math.ceil(scanned/SCAN_WINDOW)}};
-    if(!body.apply)return {apply:false,...counts,model_calls:reads.size+counts.scan.model_calls};
+    const code=Number((await s.control.query('SELECT count(*) FROM task_reads WHERE project_id=$1 AND group_id=ANY($2::text[]) AND code IS NOT NULL',[project,groups])).rows[0].count);
+    const counts={...(one===null?{}:{group:one}),groups:groups.length,tasks,reads:reads.size+code,scan:{messages:scanned,model_calls:Math.ceil(scanned/SCAN_WINDOW)}};
+    if(!body.apply)return {apply:false,...counts,model_calls:counts.reads+counts.scan.model_calls};
     const id=digest(canonical(['task-rebuild-v1',project,body.operation_id]));
     // The scan is written first, held back until the rest is done: from now on no read runs. It reads up to the newest
     // message, also one dated a little ahead of this machine's clock.
@@ -702,34 +733,39 @@ export class TaskReadRepository {
     if(again.length)await s.control.query(`UPDATE task_reads r SET state='pending',reason=NULL,answer=NULL,applied='[]'::jsonb,unsure='[]'::jsonb,tries=0,next_at=now(),
         round=r.round+1,created_at=to_timestamp(v.at),updated_at=now() FROM unnest($1::text[],$2::bigint[]) v(id,at) WHERE r.event_id=v.id`,
       [again.map(row=>row.id),again.map(row=>Number(row.at))]);
+    // The news of the code too, dated by its newest piece; news that still gathers is read anyway.
+    if(code)await s.control.query(`UPDATE task_reads SET state='pending',reason=NULL,answer=NULL,applied='[]'::jsonb,unsure='[]'::jsonb,tries=0,next_at=now(),
+        round=round+1,created_at=(code->'news'->-1->>'at')::timestamptz,updated_at=now() WHERE project_id=$1 AND group_id=ANY($2::text[]) AND code IS NOT NULL AND gathers IS NULL`,[project,groups]);
     await s.control.query(`UPDATE task_scans SET next_at=now(),updated_at=now() WHERE id=$1 AND next_at='infinity'`,[id]);
     return {apply:true,scan_id:id,state:'started',...counts,trashed};
   }
 
-  /** Reads the messages that wait, oldest first, at most `limit` in one pass; returns how many it settled. */
+  /** Reads the messages, and the news of the code, that wait, oldest first, at most `limit` in one pass; returns how many
+   *  it settled. */
   async run(limit=5):Promise<number> {
     let settled=0;
     // While a rebuild's scan runs, every read waits for it, so each reads the list the scan wrote (ADR-0437).
     if((await this.s.control.query(`SELECT 1 FROM task_scans WHERE state='running' AND fresh LIMIT 1`)).rowCount)return 0;
     for(let count=0;count<limit;count++) {
-      // The claim is a three-minute lease: a pass that dies leaves the message to the next one.
-      const row=(await this.s.control.query(`UPDATE task_reads SET next_at=now()+interval '3 minutes',updated_at=now() WHERE event_id=(SELECT event_id FROM task_reads
+      // The claim is a three-minute lease: a pass that dies leaves the message to the next one. News of the code that comes
+      // from now on starts a read of its own.
+      const row=(await this.s.control.query(`UPDATE task_reads SET next_at=now()+interval '3 minutes',gathers=NULL,updated_at=now() WHERE event_id=(SELECT event_id FROM task_reads
         WHERE state='pending' AND next_at<=now() ORDER BY created_at,event_id LIMIT 1 FOR UPDATE SKIP LOCKED)
-        RETURNING event_id,tries,answer,round,created_at<now()-make_interval(mins=>$1) AS late`,[READ_WAIT_MINUTES])).rows[0];
+        RETURNING event_id,tries,answer,round,project_id,group_id,code,created_at<now()-make_interval(mins=>$1) AS late`,[READ_WAIT_MINUTES])).rows[0];
       if(!row)break;
       // A rebuild that sends the message to be read again while this read runs starts a new round (ADR-0437): what this
       // read finds is then written nowhere, and the new round reads it again.
       const id=row.event_id as string,round=Number(row.round);
       try {
-        const outcome=await this.read(id,row.answer,round);
+        const outcome=row.code?await this.readCode(id,row.project_id,row.group_id,row.code,row.answer,round):await this.read(id,row.answer,round);
         if(outcome.state==='waiting') {
           if(row.late===true)await this.settle(id,'skipped','not_ready',round);
           else await this.s.control.query(`UPDATE task_reads SET next_at=now()+interval '5 seconds' WHERE event_id=$1 AND state='pending'`,[id]);
           continue;
         }
         if(outcome.state==='skipped')await this.settle(id,'skipped',outcome.reason,round);
-        else if((await this.s.control.query(`UPDATE task_reads SET state='done',reason=NULL,applied=$2,unsure=$3,updated_at=now() WHERE event_id=$1 AND round=$4`,
-            [id,JSON.stringify(outcome.applied),JSON.stringify(outcome.unsure),round])).rowCount)
+        else if((await this.s.control.query(`UPDATE task_reads SET state='done',reason=NULL,applied=$2,unsure=$3,tasks=$5,updated_at=now() WHERE event_id=$1 AND round=$4`,
+            [id,JSON.stringify(outcome.applied),JSON.stringify(outcome.unsure),round,[...new Set([...outcome.applied.map(entry=>entry.task),...outcome.touched??[]])]])).rowCount)
           await this.supersede(id,[...outcome.applied,...outcome.unsure].map(entry=>entry.task).filter((task):task is string=>!!task));
         settled++;
       } catch(error) {
@@ -831,7 +867,7 @@ export class TaskReadRepository {
         WHERE r.state='done' AND r.project_id=$1 AND r.event_id<>$2 AND x.u->'task'='null'::jsonb AND NOT x.u ? 'resolved' AND coalesce(x.u->>'title','')<>''
         ORDER BY r.updated_at DESC,r.event_id,x.n LIMIT ${SUGGESTED_SHOWN}`,[project.id,id])).rows.map(row=>({event:row.event_id as string,index:Number(row.index),title:row.title as string}));
       // The chat before the message, to read it by (ADR-0438).
-      const chat=await this.chat(id,space,view,binding,trial??{hours:CHAT_HOURS,least:CHAT_LEAST});
+      const chat=await this.chat({event:id},space,view,binding,trial??{hours:CHAT_HOURS,least:CHAT_LEAST});
       const at=typeof sent==='string'&&/^[0-9]{1,12}$/.test(sent)?Number(sent):null;
       // The pull requests of the project's linked repositories, as they stood when the message was sent (ADR-0450).
       const pulls=s.pulls?await s.pulls.pullsAt(project.id,(at??Math.floor(Date.now()/1000))*1000,seconds=>localMinute(seconds,view.zone)):[];
@@ -853,6 +889,46 @@ export class TaskReadRepository {
     return outcome;
   }
 
+  /**
+   * Reads one piece of news of a project's code for one of its groups (ADR-0458): a push, or what happened to a merge or
+   * pull request. It is read as a message of the group is, beside what a teammate would know: the project's list, how the
+   * group works, its chat with all its topics, and the other pull requests. The reader judges what it changes, if
+   * anything; nothing here ties a push or a merge to a stage.
+   */
+  private async readCode(id:string,project:string,group:string,item:CodeItem,saved:unknown,round:number):Promise<Outcome> {
+    const s=this.s,own=groupSpace(group)?(await s.projects.effective(group)).project:null;
+    if(own?.id!==project||own.state!=='active')return {state:'skipped',reason:'no_project'};
+    // The chat and the code as they stand now; read again by a rebuild, as they stood at the news (ADR-0437).
+    const last=item.news.at(-1)!,at=round?Date.parse(last.at):Date.now(),view=await s.tasks.autoView(project,group,new Date(at));
+    if(!view)return {state:'skipped',reason:'turned_off'};
+    const shown=(seconds:number)=>localMinute(seconds,view.zone),pulls=s.pulls?await s.pulls.newsAt(project,at,shown,item):{news:null,others:[]};
+    // Its repository was unlinked meanwhile.
+    if(item.kind==='pull_request'&&!pulls.news)return {state:'skipped',reason:'code_not_connected'};
+    const kept=saved&&typeof saved==='object'?saved as {changes?:unknown;aliases?:Aliases}:null;let {aliases,taskName}=named(view),asked:Asked[];
+    if(kept?.aliases){asked=readAnswer({changes:kept.changes});aliases=kept.aliases;}
+    else {
+      const binding=await s.guards.state(),chat=await this.chat({at:Math.floor(at/1000)},group,view,binding,{hours:CHAT_HOURS,least:CHAT_LEAST});
+      // The model is asked under a one-time key of a message Nocheh may read, the chat's newest: a group where nobody
+      // wrote lately has none, and no chat to judge by.
+      if(!chat.newest)return {state:'skipped',reason:'no_chat'};
+      // The tasks that name the branch, and those earlier news of it was about: a push may say no more than "fix tests".
+      const same=item.main||!item.branch?[]:(await s.control.query(`SELECT id FROM owner_tasks t WHERE t.project_id=$1 AND t.deleted_at IS NULL AND ($2=ANY(t.branches)
+        OR t.id IN (SELECT unnest(r.tasks) FROM task_reads r WHERE r.project_id=$1 AND r.code->>'branch'=$2 AND r.state='done')) ORDER BY t.updated_at DESC,t.id`,
+        [project,item.branch])).rows.map(task=>taskName.get(task.id)).filter((task):task is string=>!!task);
+      const titles=[...new Set(item.news.flatMap(news=>news.titles??[]))].slice(-CODE_TITLES),by=[...new Set(item.news.map(news=>news.by).filter((who):who is string=>!!who))];
+      const commits=item.news.reduce((sum,news)=>sum+Math.max(news.commits??0,news.titles?.length??0),0),when=(iso:string)=>shown(Math.floor(Date.parse(iso)/1000));
+      const news={at:when(last.at),...(item.kind==='push'
+        ?{push:{repo:repoName(item.repo),branch:item.branch,...(item.main?{main_branch:true}:{}),...(item.news.some(news=>news.created)?{new_branch:true}:{}),...(by.length?{by:by.join(', ')}:{}),commits,messages:titles}}
+        :{pull_request:pulls.news??{repo:repoName(item.repo),number:item.number,...(item.title?{title:item.title}:{}),branch:item.branch,state:item.state,
+          new:item.news.map(({what,by,at})=>({what:newsWords(what),...(by?{by}:{}),at:when(at)}))}}),...(same.length?{same_branch:same.slice(0,10)}:{})};
+      const payload={project:own.name,group:directory().get(group)?.title??null,...listPart(view,group,view.today,await this.howItWorks(group,project),true),
+        ...(pulls.others.length?{pull_requests:pulls.others}:{}),chat:chat.messages,news};
+      asked=readAnswer(await this.call(chat.newest.id,chat.newest.space,binding,payload,chat.seen,{mode:'code'},id));
+      await s.control.query('UPDATE task_reads SET answer=$2 WHERE event_id=$1 AND round=$3',[id,JSON.stringify({changes:asked,aliases}),round]);
+    }
+    const who=pulls.by??last.by,sender:Sender={actor:{kind:'member',...(who?{name:who}:{})},account:null};
+    return this.apply(id,project,group,sender,view,aliases,asked,null,null,round?'round:'+round:'',codeSource(item));
+  }
   /** How work moves in `group`, as a read is told it: what the owner wrote for its project (ADR-0459), and the group's own
    *  note (ADR-0413). What the owner wrote for the group wins over what they wrote for the project, and that over what
    *  Nocheh learned from the group's messages: the one that wins comes last and says so. Null when there is neither. */
@@ -868,27 +944,33 @@ export class TaskReadRepository {
    *  conversation, and, when a read may be shown it, its sender, words and when it was sent. */
   private shown=new Map<string,Shown>();
 
-  /** The chat a read is shown before its message (ADR-0438), oldest first, and the words in it, which the secret check read. */
-  private async chat(id:string,space:string,view:AutoView,binding:GuardBinding,window:ChatWindow):Promise<{messages:Record<string,unknown>[];seen:string[]}> {
-    const s=this.s,principal=s.access.principal(space),{byAccount}=named(view),bots=new Set(await nochehTelegramAccounts(s.control));
-    // The newest version of each message sent before this one, newest first, as far back as `seconds`.
-    const rows=async(seconds:number)=>(await s.archive.pool.query(`WITH own AS (SELECT e.occurred_at::bigint AS at,e.received_at,r.object_id FROM events e
-        JOIN source_observations o ON o.event_id=e.id JOIN source_revisions r ON r.id=o.revision_id WHERE e.id=$1 AND e.occurred_at ~ '^[0-9]{1,12}$' LIMIT 1)
+  /** The chat a read is shown (ADR-0438), oldest first, the words in it, which the secret check read, and its newest message:
+   *  what was sent in `space` before the message `until.event`, or, for a read of the code (ADR-0458), up to the second
+   *  `until.at` in the group `space` with all its topics, each message under its topic's name. */
+  private async chat(until:{event:string}|{at:number},space:string,view:AutoView,binding:GuardBinding,window:ChatWindow):
+    Promise<{messages:Record<string,unknown>[];seen:string[];newest:{id:string;space:string}|null}> {
+    const s=this.s,principal=s.access.principal(space),{byAccount}=named(view),bots=new Set(await nochehTelegramAccounts(s.control)),whole='at' in until;
+    const here=(where:string|null)=>where===space||whole&&where!==null&&parentSpace(where)===space;
+    const own=whole?`SELECT $1::bigint AS at,'infinity'::timestamptz AS received_at,'' AS object_id`:`SELECT e.occurred_at::bigint AS at,e.received_at,r.object_id FROM events e
+        JOIN source_observations o ON o.event_id=e.id JOIN source_revisions r ON r.id=o.revision_id WHERE e.id=$1 AND e.occurred_at ~ '^[0-9]{1,12}$' LIMIT 1`;
+    // The newest version of each message sent before then, newest first, as far back as `seconds`.
+    const rows=async(seconds:number)=>(await s.archive.pool.query(`WITH own AS (${own})
       SELECT id,revision,payload_hash,at FROM (SELECT DISTINCT ON (r.object_id) e.id,e.revision,e.payload_hash,e.payload,e.received_at,e.occurred_at::bigint AS at
         FROM own,events e JOIN source_observations o ON o.event_id=e.id JOIN source_revisions r ON r.id=o.revision_id
         WHERE e.scope=ANY($2::text[]) AND ${chatHistorySql('e')} AND e.origin<>'generated' AND e.occurred_at ~ '^[0-9]{1,12}$' AND r.object_id<>own.object_id
           AND e.occurred_at::bigint>own.at-$3 AND (e.occurred_at::bigint<own.at OR e.occurred_at::bigint=own.at AND e.received_at<own.received_at)
         ORDER BY r.object_id,e.received_at DESC,e.id DESC) latest
       WHERE convert_from(payload,'UTF8')::jsonb ?| $4::text[] ORDER BY at DESC,received_at DESC,id DESC LIMIT $5`,
-      [id,archiveScopes([space]),seconds,['message','edited_message'],CHAT_ROWS])).rows;
+      ['at' in until?until.at:until.event,archiveScopes([space]),seconds,['message','edited_message'],CHAT_ROWS])).rows;
     const look=async(row:Record<string,any>)=>{
-      const key=row.id+':'+binding.generation+':'+binding.epoch,held=this.shown.get(key);
+      // What the whole group may read of a topic is not what the topic itself may, so the two are kept apart.
+      const key=(whole?'whole:':'')+row.id+':'+binding.generation+':'+binding.epoch,held=this.shown.get(key);
       // What a read of another conversation of the group kept of it says only where it is.
-      if(held&&(held.space!==space||held.message!==undefined)){this.shown.delete(key);this.shown.set(key,held);return held;}
+      if(held&&(!here(held.space)||held.message!==undefined)){this.shown.delete(key);this.shown.set(key,held);return held;}
       const reference={store:'archive' as const,kind:'event' as const,id:row.id as string,revision:row.revision,input_hash:row.payload_hash};
       const where=await s.access.space(reference);
       let found:Shown;
-      if(where!==space)found={space:where,seen:[]};
+      if(!here(where))found={space:where,seen:[]};
       // What the group may read, as a history scan reads it (ADR-0441): its imported history (ADR-0447) and a message kept
       // out of memory are chat too; a hidden message, and one memory never learns as Nocheh's own or a bare command, are not.
       else if(!await s.access.canRead(principal,reference,binding)||await s.access.notLearned(reference))found={space:where,message:null,seen:[]};
@@ -920,28 +1002,29 @@ export class TaskReadRepository {
       return found;
     };
     const kept:{at:number;entry:Record<string,unknown>}[]=[],seen:string[]=[],looked=new Set<string>();
-    let room=CHAT_ROOM,full=false;
+    let room=CHAT_ROOM,full=false,newest:{id:string;space:string}|null=null;
     const take=async(list:Record<string,any>[],enough:()=>boolean)=>{
       for(const row of list) {
         if(full||enough())return;
         if(looked.has(row.id))continue;
         looked.add(row.id);
-        const found=await look(row),message=found.space===space?found.message:null;
+        const found=await look(row),message=here(found.space)?found.message:null;
         if(!message)continue;
-        const person=message.account?byAccount.get(message.account):undefined;
-        const entry={at:localMinute(message.at,view.zone),...(message.name?{from:message.name}:{}),...(person?{person}:{}),
+        const person=message.account?byAccount.get(message.account):undefined,topic=whole?topicName(found.space!,space):null;
+        const entry={at:localMinute(message.at,view.zone),...(topic?{topic}:{}),...(message.name?{from:message.name}:{}),...(person?{person}:{}),
           ...(message.list?{checklist:{...(message.list.title?{title:message.list.title}:{}),items:message.list.items.slice(0,LIST_ITEMS).map(item=>({text:item.text,done:item.done}))}}:{text:message.text}),
           ...(message.edited?{edited:true}:{})};
         const size=JSON.stringify(entry).length;
         if(size>room){full=true;return;}
-        room-=size;kept.push({at:message.at,entry});seen.push(...found.seen);
+        room-=size;kept.push({at:message.at,entry});seen.push(...found.seen,...(topic?[topic]:[]));
+        newest??={id:row.id,space:found.space!};
       }
     };
     const most=window.most??Infinity;
     await take(await rows(window.hours*3600),()=>kept.length>=most);
     // A quiet chat still shows its last messages, whatever their age.
     if(kept.length<Math.min(window.least,most)&&!full)await take(await rows(CHAT_LEAST_DAYS*86400),()=>kept.length>=Math.min(window.least,most));
-    return {messages:kept.reverse().sort((a,b)=>a.at-b.at).map(item=>item.entry),seen};
+    return {messages:kept.reverse().sort((a,b)=>a.at-b.at).map(item=>item.entry),seen,newest};
   }
 
   /**
@@ -1039,15 +1122,16 @@ export class TaskReadRepository {
     return {payload,aliases,seen,list};
   }
 
-  /** Asks the model, with no tools, under the filter's kind of one-time key, the owner's (ADR-0305), closed when the call returns. */
-  /** One question to the reader; `extra` goes beside it, such as the workflow note's mode (ADR-0413). */
-  private async call(id:string,space:string,binding:{generation:string;epoch:number},payload:Record<string,unknown>,seen:string[],extra:Record<string,unknown>={}):Promise<unknown> {
+  /** One question to the model, with no tools, under the filter's kind of one-time key, the owner's (ADR-0305), closed when
+   *  the call returns. `extra` goes beside it, such as the workflow note's mode (ADR-0413); `own` is the read it is for,
+   *  when that is not a read of the message `id`. */
+  private async call(id:string,space:string,binding:{generation:string;epoch:number},payload:Record<string,unknown>,seen:string[],extra:Record<string,unknown>={},own=id):Promise<unknown> {
     const s=this.s;
     if(s.serviceToken.length<24)throw new HttpError(503,'runtime_signing_unavailable');
     const actor:Reader={admin:false,scope:null,space,turnEvent:id,purpose:'filter',generation:binding.generation,guard_epoch:binding.epoch};
     // The messages' words were read through the secret check already; everything else in the question is checked here.
     await s.prepared.allow(actor,seen);
-    const checked=await s.prepared.prepare(actor,payload,s.detect) as Record<string,unknown>,subject=(extra.mode==='workflow'?'task-workflow:':'task-read:')+id;
+    const checked=await s.prepared.prepare(actor,payload,s.detect) as Record<string,unknown>,subject=(extra.mode==='workflow'?'task-workflow:':'task-read:')+own;
     const credential=await s.prepared.audience.turn(s.serviceToken,actor,id,Date.now()+180000,{kind:'filter',subject,attempt:randomBytes(8).toString('hex'),person:'owner'});
     let response:Record<string,unknown>;
     try{response=await s.call('tasks.read',{...extra,question:checked,archive_credential:credential},120000);}
@@ -1056,9 +1140,10 @@ export class TaskReadRepository {
   }
 
   /** Each change the reader is sure of is written as Nocheh's; the others, and any the list refuses, are left out: kept in
-   *  the Updates tab, where the owner may still apply one, and asked of nobody (ADR-0433). */
+   *  the Updates tab, where the owner may still apply one, and asked of nobody (ADR-0433). `code` is the news of the code it
+   *  read, when it read no message (ADR-0458). */
   private async apply(id:string,project:string,space:string,sender:Sender,view:AutoView,aliases:Aliases,asked:Asked[],list:ListKept|null=null,
-    scan:{before:number}|null=null,round=''):Promise<Outcome> {
+    scan:{before:number}|null=null,round='',code:CodeSource|null=null):Promise<Outcome> {
     const applied:ReadChange[]=[],unsure:ReadChange[]=[],tasks=new Map(view.tasks.map(task=>[task.id,task]));
     const people=new Map(view.people.map(person=>[person.id,person.name])),titles=new Map(view.tasks.map(task=>[task.id,task.title]));
     const writer=sender.actor.kind==='owner'?{owner:true as const}:{account:sender.account,name:sender.actor.kind==='member'?sender.actor.name??null:null};
@@ -1132,7 +1217,7 @@ export class TaskReadRepository {
       if(!change.sure||sender.readOnly){unsure.push(sender.readOnly&&change.sure?{...entry,problem:'sender_reads_only'}:entry);continue;}
       if(!task&&!fresh&&++added>(scan?SCAN_NEW:READ_NEW)){unsure.push({...entry,problem:'too_many_new_tasks'});continue;}
       try {
-        const written=await this.s.tasks.autoApply({event:id,project,group:space,writer,...(round?{round}:{})},{key:task?task.id:fresh?'item:'+fresh.item:'new:'+index,task:task?.id??null,...(task?{revision:task.revision}:{}),body,why:change.why});
+        const written=await this.s.tasks.autoApply({event:id,project,group:space,writer,...(round?{round}:{}),...(code?{code}:{})},{key:task?task.id:fresh?'item:'+fresh.item:'new:'+index,task:task?.id??null,...(task?{revision:task.revision}:{}),body,why:change.why});
         applied.push({...entry,task:written.id});
         // The item stands for its new task from now on, whatever either is renamed to.
         if(fresh&&list!.items[fresh.item])list!.items[fresh.item]!.task=written.id;
@@ -1145,10 +1230,11 @@ export class TaskReadRepository {
         unsure.push({...entry,problem:/^[a-z][a-z0-9_]{0,59}$/.test(error.code)?error.code:'refused'});
       }
     }
-    await this.s.tasks.autoTouch(project,[...touched].filter(task=>!applied.some(entry=>entry.task===task)),scan?new Date(scan.before):null);
+    const alive=[...touched].filter(task=>!applied.some(entry=>entry.task===task));
+    await this.s.tasks.autoTouch(project,alive,scan?new Date(scan.before):null);
     // Each suggestion this read took up is replaced, as a later message about a listed task replaces its (ADR-0415).
     for(const entry of replaced)await this.s.control.query(`UPDATE task_reads SET unsure=jsonb_set(unsure,ARRAY[$2::text],(unsure->$2::int)||jsonb_build_object('resolved','superseded','resolved_at',now()))
       WHERE event_id=$1 AND state='done' AND event_id<>$3 AND NOT (unsure->$2::int) ? 'resolved'`,[entry.event,entry.index,id]);
-    return {state:'done',applied,unsure};
+    return {state:'done',applied,unsure,touched:alive};
   }
 }

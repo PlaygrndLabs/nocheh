@@ -74,7 +74,7 @@ test('a project\'s repository calls in with its secret, and a task shows the las
     for(const bad of [{},{project:P1},{project:'personal',on:true},{project:P1,on:'yes'},{project:P1,on:true,secret:'mine'},{project:P1,on:true,notices:{push:true}},{project:P1,notices:{}},{project:P1,notices:{tags:true}},
       {project:P1,notices:{push:'yes'}}])await assert.rejects(s.taskCode.set(owner,bad),{code:'invalid_code_connection'});
     await assert.rejects(s.taskCode.set(owner,{project:digest('no such project'),on:true}),{code:'project_not_found'});
-    assert.deepEqual(await s.taskCode.status(owner,{scope:P1}),{connected:false,connected_at:null,received_at:null,notices:{push:false,merge:false}});
+    assert.deepEqual(await s.taskCode.status(owner,{scope:P1}),{connected:false,connected_at:null,received_at:null,repos:[],notices:{push:false,merge:false}});
     const first=await s.taskCode.set(owner,{project:P1,on:true});
     assert.match(first.secret!,/^[A-Za-z0-9_-]{32}$/);
     assert.deepEqual([first.connected,first.received_at],[true,null]);
@@ -101,6 +101,16 @@ test('a project\'s repository calls in with its secret, and a task shows the las
     // A call that says nothing Nocheh keeps, GitLab's Test button, still shows the owner that it came in.
     assert.deepEqual(await call([]),{changed:0});
     assert.ok((await s.taskCode.status(owner,{scope:P1})).received_at);
+    // Several GitLab projects may call with the one address and secret: the owner sees which, the latest first.
+    assert.deepEqual(await call([push('spike/a',1,{repo:'shop/site'}),push('spike/b',1,{repo:'shop/library'})]),{changed:2});
+    await new Promise(resolve=>setTimeout(resolve,5));
+    await call([push('spike/a',2,{repo:'shop/site'}),push('spike/b',2)]);
+    const heard=(await s.taskCode.status(owner,{scope:P1})).repos;
+    assert.deepEqual([heard.map(repo=>repo.name),heard[0]!.at>heard[1]!.at],[['shop/site','shop/library'],true]);
+    await db.query("DELETE FROM task_code_branches WHERE branch LIKE 'spike/%'");
+    for(let index=0;index<25;index++)await call([push('spike/c',3+index,{repo:'shop/part-'+index})]);
+    assert.equal((await s.taskCode.status(owner,{scope:P1})).repos.length,20,'at most twenty, the latest');
+    await db.query("DELETE FROM task_code_branches WHERE branch LIKE 'spike/%'");
     assert.deepEqual(await call([push('feature/login',5),merge('feature/login',6,42,'opened'),push('fix/typo',3,{by:null,title:null,commits:null}),
       push('chore/fonts',8,{title:'  Update\n the\tfonts  ',by:'x'.repeat(200)})]),{changed:4});
     assert.deepEqual((await s.tasks.get(owner,login.id)).code,{branches:[],choices:['chore/fonts','feature/login','fix/typo']},'the newest first; same moment by name');
@@ -203,7 +213,7 @@ test('a project\'s repository calls in with its secret, and a task shows the las
     assert.deepEqual(await call([]),{changed:0});
 
     // Off: the secret and what the repository said are forgotten, and the tasks keep the names people gave them.
-    assert.deepEqual(await s.taskCode.set(owner,{project:P1,on:false}),{connected:false,connected_at:null,received_at:null,notices:{push:false,merge:false}});
+    assert.deepEqual(await s.taskCode.set(owner,{project:P1,on:false}),{connected:false,connected_at:null,received_at:null,repos:[],notices:{push:false,merge:false}});
     await assert.rejects(call([push('feature/login',40)]),{status:404});
     assert.deepEqual((await s.tasks.get(owner,login.id)).code,{branches:[{name:'feature/login',push:null,merge:null},{name:'not/pushed-yet',push:null,merge:null}],choices:[]});
     assert.equal((await db.query('SELECT count(*)::int AS n FROM task_code_branches WHERE project_id=$1',[P2])).rows[0].n,1,'another project keeps its own');

@@ -23,9 +23,9 @@ type Workflow = {
 type ProjectText = {project: string; note: string; written_at: string | null; revision: number};
 
 const aboutGroup =
-  'A short note on how this team works here: who hands work to whom, what its signals mean, how it sets priority. Nocheh learns it from the group’s own messages, about once a week, and reads each new message with it when it updates tasks. Rewrite it if it is wrong: Nocheh then keeps your words. What is the same in all groups of a project goes in “How this project works”, on the project’s page.';
+  'A short note on how this team works here: who hands work to whom, what its signals mean, how it sets priority. Nocheh learns it from the group’s own messages, about once a week, and reads each new message, push and pull request with it when it updates tasks. Rewrite it if it is wrong: Nocheh then keeps your words. What is the same in all groups of a project goes in “How this project works”, on the project’s page.';
 const aboutProject =
-  'In your own words: who builds, who reviews and merges, what a tick means, when a task is done. Nocheh reads each new message in the project’s groups with it when it updates tasks. Only you change it. What is different in one group goes in that group’s own note, “How this group works”, on its page in Chats.';
+  'In your own words: who builds, who reviews and merges, what a tick means, when a task is done. Nocheh reads each new message in the project’s groups, and each push and pull request, with it when it updates tasks. Only you change it. What is different in one group goes in that group’s own note, “How this group works”, on its page in Chats.';
 
 /** Where the note came from, in the owner's words. */
 function origin(flow: Workflow): string {

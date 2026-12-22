@@ -269,7 +269,7 @@ await tasks.create(taskOwner,{operation_id:'preview-3',title:'Book a dentist che
 const announcement=await tasks.create(taskOwner,{operation_id:'preview-4',title:'Draft the launch announcement',scope:studio,tags:['Marketing'],group:'-10042',people:['1'.repeat(64),'d1'.repeat(32)],
   status:'doing',priority:3,assignees:['d1'.repeat(32)],notes:'**Tone:** warm and short.\n\n- Mention the new studio\n- Link the booking page',due_on:new Date(Date.now()+864e5).toISOString().slice(0,10),due_time:'10:00'});
 await tasks.create(taskOwner,{operation_id:'preview-5',title:'Pick the photos',parent:announcement.id});
-await tasks.create(taskOwner,{operation_id:'preview-6',title:'Check the booking page works',scope:studio,status:'waiting',blocked_by:[announcement.id]});
+const booking=await tasks.create(taskOwner,{operation_id:'preview-6',title:'Check the booking page works',scope:studio,status:'waiting',blocked_by:[announcement.id]});
 await tasks.create(taskOwner,{operation_id:'preview-7',title:'Pay the rent',tags:['Money'],priority:2,repeat:{every:1,unit:'month'},due_on:new Date().toISOString().slice(0,10)});
 await tasks.comment(taskOwner,announcement.id,{operation_id:'preview-comment',text:'Devon sends the photos on Friday.'});
 // Reminders as the owner sees who set them (ADR-0255): nine of the owner's, one a member set in Aurora planning, to
@@ -303,6 +303,13 @@ await pool.query(`INSERT INTO owner_task_activity(task_id,actor,origin,changes) 
 // Auto update's change keeps the message it read and its reason (ADR-0433).
 await pool.query(`INSERT INTO owner_task_activity(task_id,actor,origin,changes,source,at) VALUES($1,'{"kind":"nocheh"}'::jsonb,'chat','{"status_id":{"from":"todo","to":"doing"}}'::jsonb,$2,now()-interval '2 hours')`,
   [seedTrays.id,JSON.stringify({event:'e1'.repeat(32),by:'person',account:null,name:'Mira Chen',why:'Mira says she started labelling the trays.'})]);
+// And one change it made after reading a pull request with the group's chat (ADR-0458), in the list and in the task's history.
+const bookingPull={kind:'pull_request',repo:'widgets',branch:'feature/booking-check',number:12,url:'https://github.com/example-org/widgets/pull/12'},bookingWhy='The pull request is approved, and the chat says it goes out with the announcement.';
+await pool.query(`INSERT INTO task_reads(event_id,state,project_id,group_id,code,applied,updated_at) VALUES($1,'done',$2,'-10042',$3,$4,now()-interval '1 hour')`,['e5'.repeat(32),studio,
+  JSON.stringify({...bookingPull,repo:'example-org/widgets',news:[{at:previewMoment(1),what:'approved',by:'sam-reed'}]}),
+  JSON.stringify([{task:booking.id,title:'Check the booking page works',created:false,fields:{stage:'waiting'},shown:{stage:'Waiting'},why:bookingWhy}])]);
+await pool.query(`INSERT INTO owner_task_activity(task_id,actor,origin,changes,source,at) VALUES($1,'{"kind":"nocheh"}'::jsonb,'chat','{"status_id":{"from":"doing","to":"waiting"}}'::jsonb,$2,now()-interval '1 hour')`,
+  [booking.id,JSON.stringify({event:'e5'.repeat(32),by:'person',account:null,name:'Sam Reed',why:bookingWhy,code:{...bookingPull,what:'approved'}})]);
 await pool.query(`INSERT INTO owner_task_reminders(id,task_id,remind_at,state,set_by,set_by_account_id,set_by_name,set_via) VALUES
   ($2,$1,date_trunc('minute',now())+interval '3 days','pending','person',$3,'Mira Chen','app')`,[seedTrays.id,'e4'.repeat(32),accountIdFor('telegram','73')]);
 const client=await pool.connect();try{
@@ -381,7 +388,7 @@ const prompts={revision:'prompts-1',limit:20000,placeholders:{'learning.interpre
     'telegram.private_answer':'[Private answer] The question below was asked in {group}. Answer it from these groups: {groups}.',
     'telegram.private_answer_texts':'button: 🔒 Answer privately\nonly_asker: Only the person who asked can use this button.',
     'memory.evidence':'Memory evidence is supplied as source-labelled data.','memory.notes_review':'Maintain useful private memory.',
-    'guard.secret_check':'Find secret values. Return only JSON.','sharing.group_filter':'You prepare knowledge for a shared group.','images.read':'Write out the text in this image, then describe it.','tasks.auto_update':'Say what the new message changes in the task list. Return only JSON.','tasks.workflow':'Write a short note on how this team works. Return only JSON.','tasks.scan':'Say what these past messages show of the task list. Return only JSON.','files.summarize':'Write a short summary of this file.',
+    'guard.secret_check':'Find secret values. Return only JSON.','sharing.group_filter':'You prepare knowledge for a shared group.','images.read':'Write out the text in this image, then describe it.','tasks.auto_update':'Say what the new message changes in the task list. Return only JSON.','tasks.workflow':'Write a short note on how this team works. Return only JSON.','tasks.scan':'Say what these past messages show of the task list. Return only JSON.','tasks.code':'Say what this news of the code changes in the task list. Return only JSON.','files.summarize':'Write a short summary of this file.',
     'learning.interpret':'Interpret permitted conversation evidence. Cite {trigger_id} from {citable_ids}.','tasks.reminder_texts':reminderTexts,'tasks.group_texts':taskGroupTexts,'memory.source_texts':sourceTexts,
     'telegram.member_daily_limit':'Sorry, that is all for today. Ask again tomorrow.','telegram.group_tools_texts':'allowed_follow_up: Allowed by this group; it runs now and its answer follows.\nallowed: Allowed by this group; it runs now.',
     // Step 4: a member's private chat, its daily-limit and not-allowed replies, and the owner-only local laws line.
@@ -1180,10 +1187,10 @@ const server=createServer((req,res)=>{void(async()=>{
   if(route==='/preview/gitlab-call') {
     const secret=gitlabSecrets.get(body.project);if(!secret)throw new HttpError(404,'not_found');
     return json(res,200,await taskCode.hook(body.project,secret,{events:[
-      {kind:'push',branch:'feature/seed-labels',at:previewMoment(2),by:'Mira Chen',title:'Print the tray labels in two columns',commits:3},
-      {kind:'merge_request',branch:'feature/seed-labels',at:previewMoment(1),by:'Mira Chen',title:'Seed tray labels',id:42,state:'opened',url:'https://gitlab.example/shop/site/-/merge_requests/42'},
-      {kind:'push',branch:'fix/greenhouse-door',at:previewMoment(30),by:'Sam Reed',title:'Close the door sensor loop',commits:1},
-      {kind:'push',branch:'chore/update-fonts',at:previewMoment(50),by:'Sam Reed',title:'Update the font files',commits:2}]}));
+      {kind:'push',repo:'shop/site',branch:'feature/seed-labels',at:previewMoment(2),by:'Mira Chen',title:'Print the tray labels in two columns',commits:3},
+      {kind:'merge_request',repo:'shop/site',branch:'feature/seed-labels',at:previewMoment(1),by:'Mira Chen',title:'Seed tray labels',id:42,state:'opened',did:'opened',url:'https://gitlab.example/shop/site/-/merge_requests/42'},
+      {kind:'push',repo:'shop/sensors',branch:'fix/greenhouse-door',at:previewMoment(30),by:'Sam Reed',title:'Close the door sensor loop',commits:1},
+      {kind:'push',repo:'shop/site',branch:'chore/update-fonts',at:previewMoment(50),by:'Sam Reed',title:'Update the font files',commits:2}]}));
   }
   if(route==='/connections/gmail/client'){if(typeof body.client_id!=='string'||!/^\d+-[a-z0-9]+\.apps\.googleusercontent\.com$/.test(body.client_id.trim())||typeof body.client_secret!=='string'||body.client_secret.trim().length<8)throw new HttpError(400,'invalid_gmail_client');
     gmail={...gmail,client:body.client_id.trim(),...(gmail.client===body.client_id.trim()?{}:{connected:false,email:null,connected_at:null})};return json(res,200,gmail);}

@@ -23,6 +23,8 @@ LIMIT = 200000
 NOTE_FORMAT = {"type": "json_schema", "json_schema": {"name": "task_workflow", "strict": True, "schema": {
     "type": "object", "properties": {"note": {"type": "string"}}, "required": ["note"], "additionalProperties": False}}}
 NOTE_LIMIT = 2000
+# The instruction each kind of question is asked by.
+INSTRUCTIONS = {'read': 'tasks.auto_update', 'workflow': 'tasks.workflow', 'scan': 'tasks.scan', 'code': 'tasks.code'}
 
 
 def answer_format(base_url, schema=ANSWER_FORMAT):
@@ -36,7 +38,7 @@ def read_tasks(credentials, model, body):
     this only asks, and counts the call under its own usage part. With "mode": "workflow" it asks instead for a short
     note on how the group works, from its own messages (ADR-0413); Nocheh keeps the note and gives it to each read.
     With "mode": "scan" it asks what a window of a group's past messages, together, shows of the task list (ADR-0414),
-    in the same answer as a read."""
+    and with "mode": "code" what a push or a change to a pull request does (ADR-0458), in the same answer as a read."""
     from .request_boundary import install
     from .compatibility_patch import install as native_gate
     from .usage import record, response_usage
@@ -45,7 +47,7 @@ def read_tasks(credentials, model, body):
         install();native_gate()
     question, mode = body.get('question'), body.get('mode', 'read')
     # Every question is measured in characters, as Nocheh measures it.
-    if mode not in ('read', 'workflow', 'scan') or not isinstance(question, dict) or \
+    if mode not in INSTRUCTIONS or not isinstance(question, dict) or \
             len(json.dumps(question, ensure_ascii=False)) > LIMIT:
         raise ValueError('invalid_task_read_input')
     workflow = mode == 'workflow'
@@ -55,7 +57,7 @@ def read_tasks(credentials, model, body):
     response, failed, usage = None, True, None
     try:
         response = _call_subscription(credentials, model, [
-            {'role': 'system', 'content': text(body.get('prompts'), {'read': 'tasks.auto_update', 'workflow': 'tasks.workflow', 'scan': 'tasks.scan'}[mode])},
+            {'role': 'system', 'content': text(body.get('prompts'), INSTRUCTIONS[mode])},
             {'role': 'user', 'content': json.dumps(question, ensure_ascii=False)}],
             answer_format(base_url, NOTE_FORMAT if workflow else ANSWER_FORMAT))
         usage = response_usage(response, model, base_url)

@@ -1,16 +1,27 @@
 /**
- * Updates: what Nocheh changed in the tasks from group messages, and the changes it was not sure of (ADR-0395). A
+ * Updates: what Nocheh changed in the tasks from group messages, and from pushes and pull requests of a project's code
+ * (ADR-0458), and the changes it was not sure of (ADR-0395). A
  * change it made is an ordinary change of its task, so it is undone from that task's history. One it was not sure of
  * is left out and asked of nobody (ADR-0433); it stays here: Apply makes it as the owner's own change, Dismiss clears it.
  */
 import * as React from 'react';
-import {Check, MessageSquare, Sparkles, X} from 'lucide-react';
+import {Check, GitBranch, MessageSquare, Sparkles, X} from 'lucide-react';
 import {useResource} from '../../lib/resource';
 import {href} from '../../lib/routes';
 import {Badge, Button, Card, Empty, LoadingRows, Segmented, Table, Td, Th} from '../../ui/core';
 import {useFeedback} from '../../ui/overlay';
 import {useCommand, when} from '../memory/shared';
-import {day, priorityOf, scopeName, statusOf, type Scope, type TaskSettings} from './model';
+import {
+  codeHost,
+  codeWords,
+  day,
+  priorityOf,
+  scopeName,
+  statusOf,
+  type CodeSource,
+  type Scope,
+  type TaskSettings,
+} from './model';
 
 type Fields = Partial<{
   title: string;
@@ -39,6 +50,8 @@ export type UpdateRow = {
   group_id: string | null;
   applied: UpdateChange[];
   unsure: (UpdateChange & {index: number})[];
+  /** The push or pull request it was, when it was no message. */
+  code?: CodeSource;
 };
 export type UpdatePage = {updates: UpdateRow[]; needs: number};
 export type UpdateShow = 'needs' | 'all';
@@ -109,12 +122,25 @@ function ChangeRow({
             {place}
           </p>
           <p className="mt-0.5 text-xs whitespace-nowrap text-muted">{when(row.at)}</p>
-          <a
-            className="mt-1 inline-flex items-center gap-1 text-xs text-accent-text hover:underline"
-            href={href('messages', {source: row.event})}
-          >
-            <MessageSquare className="size-3" aria-hidden /> Open the message
-          </a>
+          {!row.code ? (
+            <a
+              className="mt-1 inline-flex items-center gap-1 text-xs text-accent-text hover:underline"
+              href={href('messages', {source: row.event})}
+            >
+              <MessageSquare className="size-3" aria-hidden /> Open the message
+            </a>
+          ) : (
+            row.code.url && (
+              <a
+                className="mt-1 inline-flex items-center gap-1 text-xs text-accent-text hover:underline"
+                href={row.code.url}
+                target="_blank"
+                rel="noreferrer"
+              >
+                <GitBranch className="size-3" aria-hidden /> Open on {codeHost(row.code)}
+              </a>
+            )
+          )}
         </Td>
       )}
       <Td className="align-top">
@@ -170,7 +196,7 @@ function ChangeRow({
             {change.resolved === 'dismissed' ? (
               <Badge>Dismissed</Badge>
             ) : change.resolved === 'superseded' ? (
-              <Badge>Replaced by a later message</Badge>
+              <Badge>Replaced by a later {row.code ? 'update' : 'message'}</Badge>
             ) : change.resolved === 'applied' ? (
               <Badge tone="good">Applied by you</Badge>
             ) : (
@@ -294,7 +320,7 @@ export function Updates({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-[13px] text-muted">
           {on ? (
-            'Nocheh reads each message in your projects’ groups and keeps their tasks current by itself. A change it made is undone from the task’s history; a guess is left out.'
+            'Nocheh reads each message in your projects’ groups, and each push and pull request of their code when it is connected, and keeps their tasks current by itself. A change it made is undone from the task’s history; a guess is left out.'
           ) : (
             <>
               Updates from group messages are off, so nothing new comes here. Turn them on in{' '}
@@ -329,7 +355,7 @@ export function Updates({
             <thead>
               <tr>
                 <Th scope="col" className="w-52">
-                  Message
+                  From
                 </Th>
                 <Th scope="col" className="w-64">
                   Task
@@ -346,7 +372,10 @@ export function Updates({
                   ...row.unsure.filter(change => show === 'all' || !change.resolved),
                   ...(show === 'all' ? row.applied : []),
                 ];
+                const from = row.code && codeWords(row.code);
+                // Each group of a project reads a push or a pull request with its own chat, so the group is named too.
                 const place = [
+                  from ? from[0]!.toUpperCase() + from.slice(1) : null,
                   row.group_id ? placeName(row.group_id) : null,
                   scope === 'all' ? scopeName(scopes.find(item => item.id === row.project_id)) : null,
                 ]
@@ -372,7 +401,7 @@ export function Updates({
           <Empty icon={Sparkles} title={show === 'needs' ? 'Nothing left out' : 'Nothing has changed yet'}>
             {show === 'needs'
               ? 'Nocheh asks nobody: a change it is not sure of is left out and kept here. Apply one if it was right.'
-              : 'When a message in a project’s group changes a task, the change shows here.'}
+              : 'When a message in a project’s group, or a push or pull request of its code, changes a task, the change shows here.'}
           </Empty>
         )}
       </Card>

@@ -117,5 +117,19 @@ class TaskReadTests(unittest.TestCase):
         self.assertIn('past group chat', seen['system'])
         self.assertEqual(seen['format'], ANSWER_FORMAT)
 
+    def test_news_of_the_code_is_asked_by_its_own_instruction_for_changes_in_the_reads_shape(self):
+        seen = {}
+
+        def call(credentials, model, messages, response_format=None):
+            seen.update(system=messages[0]['content'], question=json.loads(messages[1]['content']), format=response_format)
+            return reply({'changes': [{'task': 't1', 'set': ['stage'], 'stage': 'doing'}]})
+        question = {'project': 'Observatory', 'news': {'push': {'repo': 'dome', 'branch': 'feature/lens', 'by': 'Ana', 'commits': 1, 'messages': ['Start the lens']}}}
+        with patch('services.hermes.task_reads._call_subscription', side_effect=call), patch('services.hermes.usage.record') as record:
+            result = read_tasks(self.credentials, 'fixture-model', {'mode': 'code', 'question': question})
+        self.assertEqual(result['changes'], [{'task': 't1', 'set': ['stage'], 'stage': 'doing'}])
+        self.assertIn('follows its code', seen['system'])
+        self.assertEqual((seen['question'], seen['format']), (question, ANSWER_FORMAT))
+        self.assertEqual(record.call_args.args[0], 'task_updates')
+
 if __name__ == '__main__':
     unittest.main()

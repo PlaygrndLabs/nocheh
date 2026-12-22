@@ -116,7 +116,7 @@ export function FeatureSettings() {
                 <Unsaved show={changed('auto_update')} />
               </>
             }
-            description="Nocheh reads each message, edit and reaction in a project’s groups and keeps that project’s tasks current. It sends no message for this."
+            description="Nocheh reads each message, edit and reaction in a project’s groups, and the pushes and pull requests of its code when that is connected, and keeps that project’s tasks current. It sends no message for this."
           >
             <div className="flex sm:justify-end">
               <Switch
