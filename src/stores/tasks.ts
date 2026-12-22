@@ -221,6 +221,8 @@ CREATE INDEX IF NOT EXISTS owner_task_activity_task ON owner_task_activity(task_
 ALTER TABLE owner_task_activity ADD COLUMN IF NOT EXISTS before jsonb CHECK(before IS NULL OR jsonb_typeof(before)='object');
 -- The message an auto update change comes from, who wrote it and where, and its reason (ADR-0433); null for any other change.
 ALTER TABLE owner_task_activity ADD COLUMN IF NOT EXISTS source jsonb CHECK(source IS NULL OR jsonb_typeof(source)='object');
+-- Which tasks a message changed, for a later read of what answers it or is put on it (ADR-0465).
+CREATE INDEX IF NOT EXISTS owner_task_activity_event ON owner_task_activity((source->>'event'));
 -- Step 5 (ADR-0265 D7): the members' app writes with origin 'app'. A store made before it has the three origin checks
 -- without it, under the names Postgres gave them: each check on origin that lacks 'app' is dropped and made again.
 DO $$DECLARE item record;BEGIN
@@ -2314,14 +2316,15 @@ export class TaskRepository {
    * may can undo it. `writer` is who wrote the message: the words a new task or a closing rests on are theirs, as a
    * reminder names them (ADR-0255). `key` names the change within its message, so the same change again changes
    * nothing more. A new task (`task` null) is labelled with `group`. `why`, the reader's one-line reason, is kept with
-   * the history entry beside the message (ADR-0433), or beside the news of the code (`code`) it read (ADR-0458).
+   * the history entry beside the message (ADR-0433), or beside the news of the code (`code`) it read (ADR-0458). A history
+   * scan reads many messages at once: `source` is the one the change comes from (ADR-0465), and `event` keys the window.
    */
-  async autoApply(read:{event:string;project:string;group:string;writer:{owner:true}|{account:string|null;name:string|null};round?:string;code?:CodeSource},
+  async autoApply(read:{event:string;project:string;group:string;writer:{owner:true}|{account:string|null;name:string|null};source?:string;round?:string;code?:CodeSource},
     change:{key:string;task:string|null;revision?:number;body:Record<string,unknown>;why?:string}):Promise<{id:string;revision:number}> {
     const chat=read.group,group=directory().groupOf(chat)??chat;
     const setter:Setter='owner' in read.writer?{by:'owner',account:null,name:null,chat,group}:{by:'person',account:read.writer.account,name:read.writer.name,chat,group};
     const why=change.why?.trim().slice(0,200);
-    const context:Context={origin:'chat',actor:{kind:'nocheh'},source:read.event,within:read.project,chat:true,setter,...(why?{why}:{}),...(read.code?{code:read.code}:{})};
+    const context:Context={origin:'chat',actor:{kind:'nocheh'},source:read.source??read.event,within:read.project,chat:true,setter,...(why?{why}:{}),...(read.code?{code:read.code}:{})};
     // A message read again in a rebuild (ADR-0437), and a scan's window, name their round: its changes are new ones.
     const operation='auto:'+digest(canonical(read.round?['task-auto-update-v1',read.event,change.key,read.round]:['task-auto-update-v1',read.event,change.key]));
     const result=change.task===null?await this.insert(operation,{...change.body,scope:read.project,group:chat},context)

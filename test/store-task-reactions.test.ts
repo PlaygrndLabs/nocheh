@@ -37,7 +37,8 @@ test('a read, the workflow note and a history scan are shown who put which react
     ids:[...base.ids,{app:'telegram',external_id:A_TG,chat_id:A,state:'current'}]};
   const restoreChats=installChatsForTest(chatDirectory(fixture)),restoreMembers=installMembersForTest(memberAppMembers());
   const asked:Record<string,any>[]=[],learned:Record<string,any>[]=[],scanned:Record<string,any>[]=[],named:string[][]=[];
-  let answer:(question:any)=>unknown[]=()=>[];
+  let answer:(question:any)=>unknown[]=()=>[],scanAnswer:(question:any)=>unknown[]=()=>[];
+  const change=(set:string[],values:Record<string,unknown>)=>({task:'new',set,title:'',stage:'',priority:0,waits_on:[],blocked_by:[],due:'',sure:true,why:'',...values});
   // What Telegram says the custom emojis it knows stand for; null while it cannot be asked.
   let telegram:Record<string,string>|null={'5400000000000000001':'✅','5400000000000000002':'🏆'};
   const s=fixtureServices(stores,{dataDir:root,detectorVersion:'fixture',serviceToken:digest('task-reactions-token'),policy:()=>({enabled:true,owner_id:OWNER,owner_chat:OWNER,group_ids:served}),
@@ -53,7 +54,7 @@ test('a read, the workflow note and a history scan are shown who put which react
       const question=JSON.parse(JSON.stringify(input.question));
       if(input.mode==='workflow'){learned.push(question);return {note:'A tick means the work is done.'};}
       (input.mode==='scan'?scanned:asked).push(question);
-      return {changes:input.mode==='scan'?[]:answer(question)};
+      return {changes:(input.mode==='scan'?scanAnswer:answer)(question)};
     },memoryEngine:honchoEngine(async()=>{throw Error('no memory provider');})});
   // Months ago, on the minute: a rebuild's scan reads up to now, so also a reaction put after the last message.
   const start=1_740_000_000,bot=9499,dana=9301,eve=9302;
@@ -73,18 +74,18 @@ test('a read, the workflow note and a history scan are shown who put which react
   const emoji=(...list:string[])=>list.map(one=>({type:'emoji',emoji:one})),custom=(...ids:string[])=>ids.map(id=>({type:'custom_emoji',custom_emoji_id:id}));
   // One message of a Telegram Desktop export, which writes the local time where it was made, here 4 hours ahead.
   const local=(at:number)=>new Date((start+at*60+4*3600)*1000).toISOString().slice(0,19);
-  const imported=async(user:number,name:string,text:string,at:number,reactions?:Listed[],{id=++serial,emojis={}}:{id?:number;emojis?:Record<string,string>}={})=>{
+  const imported=async(user:number,name:string,text:string,at:number,reactions?:Listed[],{id=++serial,emojis={},replies}:{id?:number;emojis?:Record<string,string>;replies?:number}={})=>{
     const chat={id:Number(A_TG.replace(/^-100/,'')),type:'private_supergroup',name:'Shop team'};
     const message={type:'message',id,date:local(at),date_unixtime:String(start+at*60),from:name,from_id:'user'+user,text,
-      ...(reactions?{reactions:reactions.map(({emoji,by})=>({...(emoji?{type:'emoji',emoji}:{type:'custom_emoji',document_id:'stickers/AnimatedSticker.tgs'}),count:by.length,
+      ...(replies?{reply_to_message_id:replies}:{}),...(reactions?{reactions:reactions.map(({emoji,by})=>({...(emoji?{type:'emoji',emoji}:{type:'custom_emoji',document_id:'stickers/AnimatedSticker.tgs'}),count:by.length,
         recent:by.map(({user,name,at})=>({from:name,from_id:'user'+user,date:local(at)}))}))}:{})};
     const event:Envelope={version:1,key:`telegram-desktop:${chat.type}:${chat.id}:${id}:${digest(JSON.stringify(message))}`,origin:'import',bot_id:'desktop-export',
       kind:'telegram_desktop_message',scope:A_TG,source_id:String(id),revision:digest(JSON.stringify(message)),occurred_at:String(start+at*60),text,payload:{chat,message}};
     const result=await s.imports.record(owner,{event,export:{place:0,alone:true,emojis},artifacts:[],derived:[]}) as any;
     await s.guards.prepare((await s.access.archive.captured(result.id)).reference,'fixture',s.detect);return result;
   };
-  // The reactions among a question's messages, without the times, which are checked on their own.
-  const put=(messages:any[])=>messages.filter(entry=>'reaction' in entry).map(({at:_at,...entry})=>entry);
+  // The reactions among a question's messages, without the times, which are checked on their own, or the ids of a scan's.
+  const put=(messages:any[])=>messages.filter(entry=>'reaction' in entry).map(({at:_at,id:_id,...entry})=>entry);
   const when=(at:number)=>new Date((start+at*60)*1000).toISOString().slice(0,16).replace('T',' ');
   const minutes=(messages:any[])=>messages.filter(entry=>'reaction' in entry).map(entry=>(Date.parse(entry.at.replace(' ','T')+':00Z')/1000-start)/60);
   const alias=(question:any)=>question.people.find((one:any)=>one.name==='Ali the reviewer').id as string;
@@ -103,10 +104,12 @@ test('a read, the workflow note and a history scan are shown who put which react
     await s.tasks.create(owner,{operation_id:key+':card',title:'Gift card balance page',scope:project,group:A});
 
     // 46 messages from before Nocheh joined. On the fourth, a like by Eve and one by Nocheh's own account soon after, and
-    // Ali's own picture 40 minutes later, long after the messages that follow; on the last, a like after everything.
-    for(let index=0;index<46;index++)await imported(index%2?dana:Number(ALI),index%2?'Dana':'Ali T',index===3?branch:'History line '+index,index,
+    // Ali's own picture 40 minutes later, long after the messages that follow; on the last, a like after everything. The
+    // sixth and the forty-third answer the fourth.
+    const from=serial,textOf=new Map<string,string>();
+    for(let index=0;index<46;index++)textOf.set((await imported(index%2?dana:Number(ALI),index%2?'Dana':'Ali T',index===3?branch:'History line '+index,index,
       index===3?[{emoji:'👍',by:[{user:eve,name:'Eve',at:4},{user:bot,name:'Helper Bot',at:4}]},{by:[{user:Number(ALI),name:'Ali T',at:43}]}]:
-      index===45?[{emoji:'🎉',by:[{user:dana,name:'Dana',at:90}]}]:undefined);
+      index===45?[{emoji:'🎉',by:[{user:dana,name:'Dana',at:90}]}]:undefined,index===5||index===42?{replies:from+4}:{})).id,index===3?branch:'History line '+index);
     const on={at:when(3),from:'Dana',text:branch},last={at:when(45),from:'Dana',text:'History line 45'},newest=serial;
 
     // The workflow note is learned from the messages with the reactions on them, so it can say what one means to the team.
@@ -116,12 +119,28 @@ test('a read, the workflow note and a history scan are shown who put which react
     assert.equal((await db.query('SELECT messages FROM task_workflows WHERE group_id=$1',[A])).rows[0].messages,46,'a reaction is no message');
 
     // A history scan reads 40 messages at a time. A reaction comes in the window it was put in, with its message, however
-    // long ago that was sent; the last window has the ones put after the last message.
+    // long ago that was sent; the last window has the ones put after the last message. Each change names what it comes from.
+    const said=(question:any,which:(entry:any)=>boolean)=>question.messages.find(which).id as string;
+    scanAnswer=question=>question.messages.some((entry:any)=>entry.text===branch)
+      ?[change(['title','stage'],{title:'Wallet screen',stage:'doing',item:said(question,entry=>entry.text===branch),why:'Dana posted the branch.'})]
+      :[change(['stage'],{task:question.messages.find((entry:any)=>entry.reaction&&entry.from==='Ali T').about.tasks[0],stage:'done',item:said(question,entry=>entry.reaction&&entry.from==='Ali T'),why:'Ali ticked it.'}),
+        change(['title'],{title:'Check the card',item:'m99',why:'Nobody knows where from.'})];
     await s.taskReads.rebuild(owner,{project,apply:true,operation_id:key+':rebuild'});
     while(await s.taskReads.scanNext());
     assert.equal(scanned.length,2);
+    assert.deepEqual(scanned.map(question=>question.messages.map((entry:any)=>entry.id).join()),[41,8].map(count=>Array.from({length:count},(_,index)=>'m'+(index+1)).join()));
+    // A later window is told which task the message was about that a reaction is on, or a reply answers (ADR-0465).
+    const wallet=scanned[1]!.tasks.find((task:any)=>task.title==='Wallet screen').id;
     assert.deepEqual(put(scanned[0]!.messages),[{from:'Eve',reaction:['👍'],about:on}]);
-    assert.deepEqual(put(scanned[1]!.messages),[{from:'Ali T',person:alias(scanned[1]),reaction:['custom emoji'],about:on},{from:'Dana',reaction:['🎉'],about:last}]);
+    assert.deepEqual(put(scanned[1]!.messages),[{from:'Ali T',person:alias(scanned[1]),reaction:['custom emoji'],about:{...on,tasks:[wallet]}},{from:'Dana',reaction:['🎉'],about:last}]);
+    assert.deepEqual(scanned.flatMap(question=>question.messages.filter((entry:any)=>entry.replies_to).map((entry:any)=>[entry.text,entry.replies_to])),
+      [['History line 5',on],['History line 42',{...on,tasks:[wallet]}]]);
+    // The history says which message each change comes from, or who put the reaction on it; the last of the window when it names none.
+    const made=async(title:string)=>{const id=(await db.query('SELECT id FROM owner_tasks WHERE project_id=$1 AND title=$2 AND deleted_at IS NULL',[project,title])).rows[0].id;
+      return (await s.tasks.get(owner,id)).activity.map((item:any)=>[item.why,item.message.from,textOf.get(item.message.event)]);};
+    assert.deepEqual(await made('Wallet screen'),[['Ali ticked it.','Ali the reviewer',branch],['Dana posted the branch.','Dana',branch]]);
+    assert.deepEqual((await made('Check the card')).map((item:string[])=>item[2]),['History line 45']);
+    scanAnswer=()=>[];
     assert.deepEqual([minutes(scanned[0]!.messages),minutes(scanned[1]!.messages)],[[4],[43,90]]);
     assert.equal(scanned[1]!.messages.findIndex((entry:any)=>entry.reaction)-1,scanned[1]!.messages.findIndex((entry:any)=>entry.text==='History line 43'),'in the order it all happened');
     assert.deepEqual([scanned[1]!.history.to,scanned[1]!.messages.length],[scanned[1]!.messages.at(-1).at,8]);
@@ -153,6 +172,7 @@ test('a read, the workflow note and a history scan are shown who put which react
     assert.deepEqual(lines.map(entry=>[entry.from,entry.reaction,entry.about.text]),
       [['Eve',['👍'],branch],['Ali T',['custom emoji'],branch],['Mira',['👍','🎉'],'Shall we ship it on Monday?'],['Dana',['👏'],'History line 45']]);
     assert.deepEqual(minutes(group),[4,43,206,207]);
+    assert.deepEqual(group.filter(entry=>entry.replies_to).map(entry=>[entry.text,entry.replies_to]),[['History line 5',on],['History line 42',on]],'with the message each reply answers');
     const topic=await chatOf('And here?',301,true);
     assert.deepEqual(put(topic).map(entry=>[entry.from,entry.reaction]),[['Owner',['✅']]]);
     assert.match(put(topic)[0].about.text,/^The export page is up, .+ opens it$/);
@@ -191,7 +211,6 @@ test('a read, the workflow note and a history scan are shown who put which react
     // A rebuild reads each of them in its turn among the messages, as a received one is read, and the scan shows none of them.
     const counted=await s.taskReads.rebuild(owner,{project,apply:false}) as any;
     assert.equal(counted.reads,3+4,'the messages, and the reactions put since the first of them that only an export lists');
-    const change=(set:string[],values:Record<string,unknown>)=>({task:'new',set,title:'',stage:'',priority:0,waits_on:[],blocked_by:[],due:'',sure:true,why:'',...values});
     answer=question=>question.message.text===first?[change(['title','stage'],{title:'Balance page',stage:'doing',why:'The page is built.'})]:
       question.message.reaction?.includes('✅')?[change(['stage'],{task:question.about[0].tasks[0],stage:'done',why:'The owner ticked it.'})]:[];
     asked.length=scanned.length=0;

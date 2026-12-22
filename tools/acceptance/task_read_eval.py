@@ -65,9 +65,9 @@ def question(message, tasks=None, earlier=(), chat=(), pulls=(), **more):
             'message': {'at': MESSAGE_AT, **message}}
 
 
-def sent(minutes, name, text, person=None, **more):
-    """One message of the chat, sent `minutes` before the new message."""
-    return {'at': before(minutes), 'from': name, **({'person': person} if person else {}), 'text': text, **more}
+def sent(minutes, name, text, person=None, replies_to=None, **more):
+    """One message of the chat, sent `minutes` before the new message, with the message it answers when it is a reply."""
+    return {'at': before(minutes), 'from': name, **({'person': person} if person else {}), **({'replies_to': replies_to} if replies_to else {}), 'text': text, **more}
 
 
 FILLER = {'en': ['Good morning all', 'Coffee anyone?', 'The office wifi is slow again', 'Back from lunch', 'Nice weather today',
@@ -97,16 +97,17 @@ TALK = {'en': (['the newsletter', 'the supplier call', 'the spring photos', 'the
 
 def talked(body, characters, language='en'):
     """The question with about this many characters of a busy group's talk, none of it about the list, spread over the week
-    before the last half hour of its chat. Each eighth message or so has a reaction."""
+    before the last half hour of its chat. Each eighth message or so has a reaction, and four in ten answer an earlier one."""
     if not characters or 'chat' not in body:
         return body
     (subjects, lines), names, pick, words = TALK[language], [('Mira', 'p1'), ('Devon', 'p2'), ('Ali', 'p3')], random.Random(7), []
     while characters > 0:
-        words.append((pick.choice(names), pick.choice(lines).format(pick.choice(subjects)), pick.random() < 0.12))
-        characters -= len(words[-1][1]) * (2 if words[-1][2] else 1) + 70 * (2 if words[-1][2] else 1)
+        words.append((pick.choice(names), pick.choice(lines).format(pick.choice(subjects)), pick.random() < 0.12, pick.random() < 0.4))
+        characters -= (len(words[-1][1]) + 70) * (1 + words[-1][2] + words[-1][3])
     talk, step = [], (7 * 1440 - 60) / len(words)
-    for index, ((name, person), text, liked) in enumerate(words):
-        talk.append(sent(round(7 * 1440 - 20 - index * step), name, text[0].upper() + text[1:], person))
+    for index, ((name, person), text, liked, answers) in enumerate(words):
+        earlier = next((entry for entry in reversed(talk[-6:]) if answers and 'text' in entry and entry['person'] != person), None)
+        talk.append(sent(round(7 * 1440 - 20 - index * step), name, text[0].upper() + text[1:], person, replies_to=earlier and named(earlier)))
         if liked:
             other, account = pick.choice([one for one in names if one[0] != name])
             talk.append(reacted(before(round(7 * 1440 - 20 - (index + 0.4) * step)), other, pick.choice(['👍', '😂', '👀']), talk[-1], account))
@@ -128,28 +129,35 @@ def windowed(body, hours, least, most):
 
 def scan_question(messages, tasks=None, pulls=(), **more):
     """A history scan's question (ADR-0414): the project's lists, the pull requests as they stood at the last message
-    (ADR-0450), and a window of past messages, oldest first, whose last message's day is its "today"."""
+    (ADR-0450), and a window of past messages, oldest first, each with an id a change can name (ADR-0465), whose last
+    message's day is its "today"."""
     day = messages[-1]['at'][:10]
     return {'_mode': 'scan', 'project': 'Shop launch', 'group': 'Shop team', 'stages': STAGES, 'priorities': PRIORITIES, 'people': PEOPLE,
             'today': day + ' (' + time.strftime('%A', time.strptime(day, '%Y-%m-%d')) + ')', 'tasks': tasks or [], **more,
-            'history': {'from': messages[0]['at'], 'to': messages[-1]['at']}, **({'pull_requests': list(pulls)} if pulls else {}), 'messages': messages}
+            'history': {'from': messages[0]['at'], 'to': messages[-1]['at']}, **({'pull_requests': list(pulls)} if pulls else {}),
+            'messages': [{'id': f'm{index}', **message} for index, message in enumerate(messages, 1)]}
 
 
-def at(when, name, text, person=None):
-    """One past message of a scan's window: when it was sent, who sent it and its words."""
-    return {'at': when, 'from': name, **({'person': person} if person else {}), 'text': text}
+def named(message, *tasks):
+    """An earlier message as a reply or a reaction names it (ADR-0465): when it was sent, by whom, the start of its words,
+    and the listed tasks it was about when it was read."""
+    return {'at': message['at'], 'from': message['from'], 'text': message['text'][:200], **({'tasks': list(tasks)} if tasks else {})}
+
+
+def at(when, name, text, person=None, replies_to=None):
+    """One past message of a scan's window: when it was sent, who sent it, the message it answers and its words."""
+    return {'at': when, 'from': name, **({'person': person} if person else {}), **({'replies_to': replies_to} if replies_to else {}), 'text': text}
 
 
 def said(name, text, person=None, **more):
     return {'from': name, **({'person': person} if person else {}), 'text': text, **more}
 
 
-def reacted(when, name, emoji, message, person=None):
+def reacted(when, name, emoji, message, person=None, tasks=()):
     """A reaction among the messages of a chat, a scan's window or a note's question (ADR-0460): when it was put, by whom,
-    and the message it is on, with when that was sent and the start of its words. A custom emoji goes by the plain one it
-    stands for, or as "custom emoji" when nobody can tell which that is."""
-    return {'at': when, 'from': name, **({'person': person} if person else {}), 'reaction': [emoji],
-            'about': {'at': message['at'], 'from': message['from'], 'text': message['text'][:200]}}
+    and the message it is on. A custom emoji goes by the plain one it stands for, or as "custom emoji" when nobody can tell
+    which that is."""
+    return {'at': when, 'from': name, **({'person': person} if person else {}), 'reaction': [emoji], 'about': named(message, *tasks)}
 
 
 def item(text, done=False, **more):
@@ -162,12 +170,13 @@ def listed(name, title, items, person=None, **more):
     return {'from': name, **({'person': person} if person else {}), 'checklist': {'title': title, **more, 'items': items}}
 
 
-def want(task, never=None, optional=False, **fields):
+def want(task, never=None, optional=False, by=(), **fields):
     """A change a correct read makes, sure of it. A value is one allowed value, or a set of allowed values. `never`
     names values a field must not be set to, such as a finished stage where a tick only hands the work on; a list
     value is named as a tuple of its sorted items. With no field, the read only has to name the task: a change of any
-    field, or none, which marks the task as touched. An `optional` change is right when made and not missed when not."""
-    return {'task': task, 'fields': fields, 'never': never or {}, 'optional': optional}
+    field, or none, which marks the task as touched. An `optional` change is right when made and not missed when not.
+    `by` are the messages of a scan's window that show it, by their ids (ADR-0465)."""
+    return {'task': task, 'fields': fields, 'never': never or {}, 'optional': optional, 'by': by}
 
 
 # A team with follow-ups between people (ADR-0411): t5 and t6 are asks that already have a task.
@@ -281,6 +290,7 @@ UNLISTED = {'en': sent(1440, 'Mira', 'gift-mail Send a bought gift card by email
 # A post whose words name no work, and the task it was about when it was read. Then a list as long as a real one, each task
 # with its notes, as a scan leaves them.
 SMALL_FIXES = {**sent(3 * 1440, 'Mira', 'release/next - small fixes after the review', 'p1'), 'tasks': ['t12']}
+FIXES_SENT = at('2031-02-09 17:30', 'Mira Chen', SMALL_FIXES['text'], 'p1')
 BUSY = [{**MOVED, 'notes': 'A page that shows how much is left on a gift card, and its last five uses.'},
         task('t21', 'Gift card order page', 'review', waits_on=['p3'], here=True, notes='A page to buy a gift card: an amount, a message and a day to send it.'),
         task('t22', 'Coupon field at checkout', 'review', waits_on=['p3'], here=True, notes='A field that takes a coupon and shows what it takes off the total.'),
@@ -289,6 +299,12 @@ BUSY = [{**MOVED, 'notes': 'A page that shows how much is left on a gift card, a
         task('t25', 'Order list on phones', 'doing', waits_on=['p2'], here=True, notes='The order list fits a phone: one card per order, with its state and total.'),
         task('t26', 'Address book', waits_on=['p2'], here=True, notes='A customer keeps several addresses and picks one at checkout.'),
         task('t27', 'Stock alerts', 'done', here=True, notes='The shop gets a message when an item is almost sold out.')]
+# Two works of one builder, posted one after the other: only what a reply answers says which of them it is about.
+HALF_EXPORT, COUPON_FIX = {**EXPORT, 'stage': 'doing', 'waits_on': ['p2']}, task('t16', 'Coupons keep the old price', 'review', waits_on=['p3'], here=True)
+TWO_WORKS = {'en': [sent(400, 'Devon', 'Gift card balance page: the amount and the last five uses are there, I am still testing it.', 'p2'),
+                    sent(390, 'Devon', 'Invoice export as CSV: one month works, the whole year is next.', 'p2')],
+             'fa': [sent(400, 'Devon', 'صفحه موجودی کارت هدیه: مبلغ و پنج خرید آخر هست، هنوز دارم تستش می‌کنم.', 'p2'),
+                    sent(390, 'Devon', 'خروجی CSV فاکتور: برای یک ماه کار می‌کنه، بعدی کل ساله.', 'p2')]}
 AWAY = {'en': sent(200, 'Mira', 'I am away from tomorrow. Ali, can you review the gift card balance page instead of me?', 'p1'),
         'fa': sent(200, 'Mira', 'من از فردا نیستم. علی، میشه صفحه موجودی کارت هدیه رو تو به جای من ریویو کنی؟', 'p1')}
 
@@ -1017,6 +1033,49 @@ CASES = [
         reacted('2031-02-09 15:20', 'Ali Rahimi', 'custom emoji', HALF, 'p3'),
         at('2031-02-09 17:00', 'Mira Chen', 'Heading out, see you tomorrow', 'p1')], tasks=ASKS + [BALANCE]),
      [want('t12', optional=True, never={'stage': {'todo', 'review', 'done', 'dropped'}})]),
+    ('reaction_scan_sign_named', scan_question([
+        at('2031-02-13 09:00', 'Mira Chen', 'Good morning everyone!', 'p1'), reacted('2031-02-13 09:40', 'Mira Chen', '✅', FIXES_SENT, 'p1', ['t12']),
+        at('2031-02-13 12:30', 'Ali Rahimi', 'Lunch at one?', 'p3')], tasks=ASKS + BUSY, workflow=SIGNS), [want('t12', stage='done', by=('m2',))]),
+    # A reply says which work its few words are about (ADR-0465): among the messages of a window, on one that was read in an
+    # earlier window with the tasks it was about then, and in the chat a message or news of the code is read by.
+    ('reply_scan_merged', scan_question([
+        CARD_UP := at('2031-02-09 15:10', 'Devon Park', 'The gift card balance page is up for review.', 'p2'), at('2031-02-09 15:40', 'Devon Park', 'So is the coupon fix.', 'p2'),
+        at('2031-02-10 12:30', 'Mira Chen', 'Lunch at one?', 'p1'), at('2031-02-10 17:05', 'Ali Rahimi', 'Merged 🎉', 'p3', named(CARD_UP))],
+        tasks=ASKS + [MOVED, COUPON_FIX], workflow='Ali Rahimi reviews and merges every piece of work.'),
+     [want('t12', stage='done', by=('m4',)), want('t16', optional=True, never={'stage': {'done', 'dropped'}})]),
+    ('reply_scan_merged_fa', scan_question([
+        CARD_UP_FA := at('2031-02-09 15:10', 'Devon Park', 'صفحه موجودی کارت هدیه آماده ریویوئه.', 'p2'), at('2031-02-09 15:40', 'Devon Park', 'باگ کوپن هم همینطور.', 'p2'),
+        at('2031-02-10 12:30', 'Mira Chen', 'ناهار ساعت یک؟', 'p1'), at('2031-02-10 17:05', 'Ali Rahimi', 'مرج شد 🎉', 'p3', named(CARD_UP_FA))],
+        tasks=ASKS + [MOVED, COUPON_FIX], workflow='Ali Rahimi reviews and merges every piece of work.'),
+     [want('t12', stage='done', by=('m4',)), want('t16', optional=True, never={'stage': {'done', 'dropped'}})]),
+    ('reply_scan_named_task', scan_question([
+        at('2031-02-13 09:00', 'Mira Chen', 'Good morning everyone!', 'p1'), at('2031-02-13 09:40', 'Ali Rahimi', 'Merged 🎉', 'p3', named(FIXES_SENT, 't12')),
+        at('2031-02-13 12:30', 'Devon Park', 'Lunch at one?', 'p2')], tasks=ASKS + BUSY, workflow='Ali Rahimi reviews and merges every piece of work.'),
+     [want('t12', stage='done', by=('m2',))]),
+    ('reply_scan_named_task_fa', scan_question([
+        at('2031-02-13 09:00', 'Mira Chen', 'صبح بخیر بچه‌ها!', 'p1'), at('2031-02-13 09:40', 'Ali Rahimi', 'اینم مرج شد', 'p3', named(FIXES_SENT, 't12')),
+        at('2031-02-13 12:30', 'Devon Park', 'ناهار ساعت یک؟', 'p2')], tasks=ASKS + BUSY, workflow='Ali Rahimi reviews and merges every piece of work.'),
+     [want('t12', stage='done', by=('m2',))]),
+    ('reply_scan_thanks', scan_question([
+        at('2031-02-13 09:00', 'Mira Chen', 'Good morning everyone!', 'p1'), at('2031-02-13 09:40', 'Ali Rahimi', 'Thanks, looks nice in the pictures 😍', 'p3', named(FIXES_SENT, 't12')),
+        at('2031-02-13 12:30', 'Devon Park', 'Lunch at one?', 'p2')], tasks=ASKS + BUSY, workflow='Ali Rahimi reviews and merges every piece of work.'), [want('t12', optional=True, never={'stage': {'todo', 'doing', 'done', 'dropped'}})]),
+    ('reply_scan_answers', scan_question([
+        at('2031-02-13 09:00', 'Ali Rahimi', 'Good morning everyone!', 'p3'),
+        at('2031-02-13 09:40', 'Mira Chen', 'At most 30% off, and only one per order.', 'p1', named(at('2031-02-10 16:20', 'Devon Park', 'Mira, two questions before I go on: how much, and can people stack them?'), 't8')),
+        at('2031-02-13 12:30', 'Devon Park', 'Lunch at one?', 'p2')], tasks=ASKS + [WAITS_FOR_ANSWER]),
+     [want('t8', waits_on=['p2'], never={'stage': {'done', 'dropped', 'review'}}, by=('m2',))]),
+    ('reply_in_chat_hands_over', question(said('Devon', 'Both are ready for review now.', 'p2'), tasks=ASKS + [BALANCE, HALF_EXPORT],
+        chat=[TWO_WORKS['en'][0], TWO_WORKS['en'][1], ASKED_ALI := sent(200, 'Mira', 'Ali, can you review this one? I do the other.', 'p1', replies_to=named(TWO_WORKS['en'][1])),
+              sent(190, 'Ali', 'Sure', 'p3', replies_to=named(ASKED_ALI)), *filler(30, 180, 30)], workflow='Mira Chen reviews and merges every piece of work.'),
+     [want('t12', never={'stage': {'todo', 'done', 'dropped'}}, waits_on=['p1']), want('t13', never={'stage': {'todo', 'done', 'dropped'}}, waits_on=['p3'])]),
+    ('reply_in_chat_hands_over_fa', question(said('Devon', 'جفتشون آماده ریویو شدن.', 'p2'), tasks=ASKS + [BALANCE, HALF_EXPORT],
+        chat=[TWO_WORKS['fa'][0], TWO_WORKS['fa'][1], ASKED_ALI_FA := sent(200, 'Mira', 'علی، اینو تو ریویو می‌کنی؟ اون یکی با من.', 'p1', replies_to=named(TWO_WORKS['fa'][1])),
+              sent(190, 'Ali', 'حتما', 'p3', replies_to=named(ASKED_ALI_FA)), *filler(30, 180, 30, 'fa')], workflow='Mira Chen reviews and merges every piece of work.'),
+     [want('t12', never={'stage': {'todo', 'done', 'dropped'}}, waits_on=['p1']), want('t13', never={'stage': {'todo', 'done', 'dropped'}}, waits_on=['p3'])]),
+    ('reply_code_hands_over', code_question(happened(pull(216, 'Export invoices as CSV', DEVON_GH, MESSAGE_AT, branch='devon/invoice-csv', review_from=[MIRA_GH]),
+                                                     ('opened', DEVON_GH), ('review requested', DEVON_GH, MIRA_GH)), tasks=TEAM + [BALANCE, HALF_EXPORT],
+        chat=[TWO_WORKS['en'][0], TWO_WORKS['en'][1], ASKED_ALI, sent(190, 'Ali', 'Sure', 'p3', replies_to=named(ASKED_ALI)), *filler(30, 180, 30)]),
+     [want('t13', never={'stage': {'todo', 'done', 'dropped'}}, waits_on=['p3'])]),
     # A workflow note (ADR-0413) is learned again from the newest messages and the earlier note. What the team was told
     # elsewhere stays while the messages do not say otherwise; what the messages change wins; nothing is made up, and
     # nothing the messages do not show is listed.
@@ -1197,16 +1256,18 @@ def filled_in(body, change):
     return {**change, 'set': [*change['set'], *more]} if more else change
 
 
+NOTHING = {'unsure': 0, 'new_tasks': 0, 'with_notes': 0, 'notes_only': 0, 'named': 0, 'to_name': 0}
+
+
 def score(expected, result, body=None):
     """`wrong` counts the changes storage would have made that no correct read makes; `missed` the wanted ones not made."""
     if 'error' in result:
-        return {'pass': False, 'wrong': 0, 'missed': len(expected['says'] if isinstance(expected, dict) else expected), 'unsure': 0, 'new_tasks': 0,
-                'with_notes': 0, 'notes_only': 0, 'error': result['error']}
+        return {'pass': False, 'wrong': 0, 'missed': len(expected['says'] if isinstance(expected, dict) else expected), **NOTHING, 'error': result['error']}
     if 'note' in result:
         # A workflow note: each thing it must hold and does not is missed, each it must not say and does is wrong.
         missed = [pattern for pattern in expected['says'] if not re.search(pattern, result['note'], re.I)]
         wrong = [pattern for pattern in expected['never'] if re.search(pattern, result['note'], re.I)]
-        return {'pass': not missed and not wrong, 'wrong': len(wrong), 'missed': len(missed), 'unsure': 0, 'new_tasks': 0, 'with_notes': 0, 'notes_only': 0}
+        return {'pass': not missed and not wrong, 'wrong': len(wrong), 'missed': len(missed), **NOTHING}
     if body is not None:
         result = {**result, 'changes': as_stored(body, result['changes'])}
     # A list item's new task needs no field: its title is the item's own words.
@@ -1230,8 +1291,10 @@ def score(expected, result, body=None):
     if body is not None and body.get('_mode') != 'scan' and 'checklist' not in (body.get('message') or {}) and extra > 0 and any(wanted['task'] == 'new' for wanted in expected):
         wrong += [change for change in made if change['task'] == 'new'][:extra]
     added = [change for change in made if re.fullmatch(r'new|n[1-9]\d?', change['task'])]
+    # The message a scan's change names is what its history entry shows (ADR-0465): counted beside right and wrong.
+    named = [change.get('item') in wanted['by'] for wanted in expected if wanted.get('by') for change in made if meets(change, wanted)]
     return {'pass': not missed and not wrong, 'wrong': len(wrong), 'missed': len(missed), 'unsure': sum(not change['sure'] for change in result['changes']),
-            'new_tasks': len(added), 'with_notes': sum(has_notes(change) for change in added), 'notes_only': len(noted)}
+            'new_tasks': len(added), 'with_notes': sum(has_notes(change) for change in added), 'notes_only': len(noted), 'named': sum(named), 'to_name': len(named)}
 
 
 def main():
@@ -1286,6 +1349,7 @@ def main():
             'wrong_in_notes': sum(row['wrong'] for row in rows if 'note' in row), 'missing_in_notes': sum(row['missed'] for row in rows if 'note' in row),
             'new_tasks_with_notes': f"{sum(row['with_notes'] for row in rows)}/{sum(row['new_tasks'] for row in rows)}",
             'notes_only_changes': sum(row['notes_only'] for row in rows),
+            'right_message_named': f"{sum(row['named'] for row in rows)}/{sum(row['to_name'] for row in rows)}",
             'errors': sum('error' in row for row in rows), 'median_seconds': statistics.median(times) if times else None,
             'mean_prompt_tokens': round(statistics.mean(tokens)) if tokens else None,
             'failed_cases': sorted({row['case'] for row in rows if not row['pass']})}}

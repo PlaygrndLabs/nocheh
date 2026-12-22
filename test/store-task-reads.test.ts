@@ -34,8 +34,11 @@ test('the answer of a task read is taken only in its exact shape',()=>{
   const noted=readAnswer({changes:[change('t1',['notes'],{notes:'What the work is.',item:'n2'})]})[0]!;
   assert.deepEqual([noted.notes,noted.item],['What the work is.','n2']);
   assert.deepEqual([readAnswer({changes:[older]})[0]!.notes,readAnswer({changes:[older]})[0]!.item],['','']);
+  // ADR-0465: in a history scan it names the message that shows the change, the last one when it names several; one that
+  // names nothing a question held costs the answer nothing.
+  assert.deepEqual(['m7','m7, m12','t2','n0',''].map(item=>readAnswer({changes:[change('t1',[],{item})]})[0]!.item),['m7','m12','','','']);
   for(const bad of [{},{changes:{}},{changes:[{}]},{changes:[change('task-1',['stage'])]},{changes:[change('t1',['color'])]},{changes:[change('t1',['stage'],{priority:'high'})]},
-    {changes:[change('t1',['notes'],{notes:7})]},{changes:[change('t1',[],{item:'t2'})]},{changes:[change('t1',[],{item:'n0'})]},
+    {changes:[change('t1',['notes'],{notes:7})]},{changes:[change('t1',[],{item:7})]},
     {changes:[change('t1',['stage'],{sure:'yes'})]},{changes:[change('t1',['waits_on'],{waits_on:'p1'})]},{changes:Array.from({length:31},()=>change('t1',['stage']))},{changes:[change('n0',[])]},{changes:[change('n100',[])]}])
     assert.throws(()=>readAnswer(bad),{code:'task_read_answer_rejected'},JSON.stringify(bad).slice(0,80));
 });
@@ -594,7 +597,8 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     await db.query(`UPDATE owner_tasks SET updated_at=now()+interval '3 years' WHERE id=$1`,[api.id]);
     scanAnswer=question=>{
       const id=(title:string)=>question.tasks.find((task:any)=>task.title===title).id;
-      return [change('new',['title','stage'],{title:'Review every step',stage:'doing'}),change(id('Payment API'),['stage'],{stage:'done'}),
+      const step=question.messages.find((entry:any)=>entry.text==='Step 1 goes to review').id;
+      return [change('new',['title','stage'],{title:'Review every step',stage:'doing',item:step}),change(id('Payment API'),['stage'],{stage:'done'}),
         change('new',['title'],{title:'Maybe a launch party',sure:false})];
     };
     while(await s.taskReads.scanNext());
@@ -607,8 +611,8 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     const done=(await db.query('SELECT state,messages,windows,added,changed,left_out FROM task_scans WHERE id=$1',[scanId])).rows[0];
     assert.deepEqual([done.state,done.windows,done.added,done.changed,done.left_out],['done',1,1,0,1],'a task changed after the messages stays as it is; a guess is left out');
     assert.ok(done.messages>=30);
-    const review=(await db.query(`SELECT id,status_id,extract(epoch FROM now()-updated_at)/86400 AS age FROM owner_tasks WHERE title='Review every step'`)).rows[0];
-    assert.equal(review.status_id,'doing');
+    const review=(await db.query(`SELECT id,status_id,group_id,extract(epoch FROM now()-updated_at)/86400 AS age FROM owner_tasks WHERE title='Review every step'`)).rows[0];
+    assert.deepEqual([review.status_id,review.group_id],['doing',GP1_TOPIC],'on the list under the topic its message was sent in (ADR-0465)');
     assert.ok(Number(review.age)>30,'what a scan finds waits in the backlog');
     assert.equal((await s.tasks.get(owner,api.id)).status,'todo');
     assert.equal((await s.tasks.get(owner,review.id)).activity[0].actor.kind,'nocheh','in history, with Undo, as Nocheh\'s');

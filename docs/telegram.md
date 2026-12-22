@@ -244,8 +244,9 @@ which groups it reads, how many messages and how many model calls it takes. Noth
 you approve. Then it reads the messages a few dozen at a time and adds the work they show, finished
 work too. What it finds waits in the backlog, so the pinned list stays short; a task comes back to
 it once someone talks about it. It never changes a task that changed after those messages, and each
-change is in its task's history with Undo. Tasks › Updates shows how far it got, with **Stop**
-([ADR-0414](adr/0414-a-history-scan-fills-the-backlog.md)).
+change is in its task's history with Undo and a link to the message that shows it
+([ADR-0465](adr/0465-a-reply-shows-what-it-answers-and-a-change-its-message.md)). Tasks › Updates shows
+how far it got, with **Stop** ([ADR-0414](adr/0414-a-history-scan-fills-the-backlog.md)).
 
 A Telegram to-do list in the group is read too. Each item becomes a task with the item's words as
 its title, unless a task with that title is already there. Ticking an item finishes its task and
