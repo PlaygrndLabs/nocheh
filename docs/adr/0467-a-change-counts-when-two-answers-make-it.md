@@ -24,9 +24,10 @@ Proposed on 2026-12-22, after the made-up cases of [ADR-0460](0460-a-read-sees-t
   When the two make the same changes, they stand. When they differ, a third answer is asked for.
 - **What two answers make counts**, each field with the value that two of them give it. Everything else is a guess, kept as
   ADR-0433 keeps one: left out, and shown under Updates › Left out.
-- **The same change** is one to the same task that sets the same stage, people, day, priority and blockers. A title and notes are
-  free words: two answers agree on them when both write them, and the words of one stand. New work has no id yet: it is the same
-  when both name the same message, or when their titles share half their words.
+- **The same change** is one to the same task that sets the same stage, people, day, priority and blockers. Which item of a to-do
+  list a listed task stands for is one more thing to agree on, and no reason to count two answers on that task apart. A title and
+  notes are free words: two answers agree on them when both write them, and the words of one stand. New work has no id yet: it is
+  the same when both name the same message, or when their titles share half their words.
 - It holds for every read of a message, a reaction or news of the code, and for a history scan, with no switch. A workflow note is
   asked for once: it changes no task.
 - One place does it, `services/hermes/second_opinion.py`, for the product and for its check with a real model alike.

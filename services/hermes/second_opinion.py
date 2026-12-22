@@ -18,22 +18,30 @@ def settle(ask):
     return first if makes(first) == makes(second) else agreed([first, second, ask()])
 
 
+def listed(change):
+    """The item of a to-do list a change names, or ''. A message a scan names is none."""
+    item = change.get('item') or ''
+    return item if re.fullmatch(r'n\d+', item) else ''
+
+
 def work(change):
-    """What a change is about: its task, and the item of a to-do list it names. An item with no task yet goes by its own id."""
-    task, item = change['task'], re.fullmatch(r'n\d+', change.get('item') or '')
-    return (item[0], '') if item and task == 'new' else (task, item[0] if item else '')
+    """What a change is about: its task. An item of a to-do list with no task yet goes by its own id."""
+    return change['task'] == 'new' and listed(change) or change['task']
 
 
 def fields(change):
-    """What a change sets, to compare. In new work each field it filled counts, whether "set" names it or not (ADR-0435)."""
-    named = [field for field in FIELDS if field in change['set'] or not change['task'].startswith('t') and change.get(field)]
-    return {field: True if field in WORDS else sorted(change.get(field), key=str) if isinstance(change.get(field), list) else change.get(field) for field in named}
+    """What a change sets, to compare, with the item it says a listed task stands for. In new work each field it filled
+    counts, whether "set" names it or not (ADR-0435)."""
+    own = change['task'].startswith('t')
+    named = [field for field in FIELDS if field in change['set'] or not own and change.get(field)]
+    return {**{field: True if field in WORDS else sorted(change.get(field), key=str) if isinstance(change.get(field), list) else change.get(field) for field in named},
+            **({'item': listed(change)} if own and listed(change) else {})}
 
 
 def makes(answer):
     """What an answer changes, to compare: its sure changes, without those that only say a listed task is talked about."""
     return sorted(((work(change), sorted((field, repr(value)) for field, value in fields(change).items()))
-                   for change in answer if change.get('sure') is True and (fields(change) or not change['task'].startswith('t') or work(change)[1])), key=repr)
+                   for change in answer if change.get('sure') is True and (fields(change) or not change['task'].startswith('t'))), key=repr)
 
 
 def alike(one, other):
@@ -74,7 +82,7 @@ def agreed(answers):
                 **{field: group[best][field] for field in both[best]}}
         # Two answers that change a listed task and agree on no field of it leave it as it is.
         if len(group) > 1 and (held or not all(said) or not group[0]['task'].startswith('t')):
-            sure.append({**group[best], **EMPTY, **held, 'set': [field for field in FIELDS if field in held]})
+            sure.append({**group[best], **EMPTY, **({'item': ''} if 'item' in said[best] else {}), **held, 'set': [field for field in FIELDS if field in held]})
         else:
             guesses.append({**group[0], 'sure': False})
     return sure + guesses + [change for change in answers[0] if change['sure'] is not True]

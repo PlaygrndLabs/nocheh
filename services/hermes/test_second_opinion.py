@@ -74,6 +74,16 @@ class SecondOpinionTests(unittest.TestCase):
         answer, asked = settled([change('n1')], [change('t1', item='n1')], [change('t1', item='n1')])
         self.assertEqual(([(entry['task'], entry['item']) for entry in answer if entry['sure']], asked), ([('t1', 'n1')], 3))
 
+    def test_the_item_a_listed_task_stands_for_is_one_more_thing_to_agree_on(self):
+        # What two answers say of the task counts, whichever of them names an item with it, and the item when two name it.
+        done, ticked = change('t1', stage='done'), change('t1', item='n1', stage='done')
+        for answers, item in (([done, change('t1', item='n1', stage='review'), ticked], 'n1'), ([done, ticked, done], ''), ([ticked, change('t1'), done], '')):
+            answer, asked = settled(*([entry] for entry in answers))
+            self.assertEqual(([(entry['task'], entry['stage'], entry['item'], entry['sure']) for entry in answer], asked), ([('t1', 'done', item, True)], 3))
+        # A list with two items one task stands for: each keeps its own.
+        answer, _ = settled([change('t1', item='n1'), change('t1', item='n2')], [change('t1', item='n2')], [change('t1', item='n2'), change('t1', item='n1', stage='doing')])
+        self.assertEqual([(entry['item'], entry['stage']) for entry in answer if entry['sure']], [('n1', ''), ('n2', '')])
+
     def test_a_field_left_out_of_an_answer_is_empty(self):
         # A provider that is not held to the schema may leave out what a change does not set.
         short = {'task': 't1', 'set': ['stage'], 'stage': 'done', 'sure': True}
