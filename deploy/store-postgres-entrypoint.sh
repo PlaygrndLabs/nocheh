@@ -10,9 +10,13 @@ purge_pid=
 schema_pid=
 
 stop_database() {
-  trap - TERM INT
+  # A second stop signal must not end this script, and the container with it, before the database is closed.
+  trap '' TERM INT
   for pid in $schema_pid $retention_pid $purge_pid; do kill -TERM "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; done
-  kill -TERM "$database_pid" 2>/dev/null || true
+  # INT closes PostgreSQL at once and cleanly. On TERM it waits for every client to leave, which an update never makes
+  # them do, so Docker kills it at the stop limit. First set-up ignores INT until PostgreSQL runs, so it is sent until
+  # the process has ended.
+  while kill -INT "$database_pid" 2>/dev/null; do sleep 1; done
   wait "$database_pid" 2>/dev/null || true
 }
 trap stop_database TERM INT

@@ -469,6 +469,8 @@ services:
       context: .
       target: store-postgres
     init: true
+    # Time for the last write to disk; killed before it ends, the next start needs crash recovery.
+    stop_grace_period: 120s
     environment:
       POSTGRES_USER: nocheh
       POSTGRES_DB: nocheh

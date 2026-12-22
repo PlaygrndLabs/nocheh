@@ -21,6 +21,7 @@ What it needs:
   Two Python environments under data/test-env/, made by --setup with uv and git: Hermes at its pinned revision
   with Nocheh's plugins, and a small one for the Honcho plugin tests. The reader tests need ffmpeg.
   Chromium for the browser section (PLAYWRIGHT_CHROMIUM_EXECUTABLE, or Playwright's).
+  Docker for the test that stops a real database container; it is skipped without it, except in GitHub's checks.
 
 A failure listed in test/known-failures.json is shown but does not fail the run. A listed test that passes now is
 shown too, so it can come off the list, unless the entry says "flaky": true (it fails only sometimes or only in

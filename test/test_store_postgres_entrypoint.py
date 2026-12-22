@@ -3,11 +3,35 @@
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 
 
 ENTRYPOINT = Path(__file__).resolve().parents[1] / 'deploy/store-postgres-entrypoint.sh'
+# Stands in for PostgreSQL with a client connected: TERM only makes it wait for the client, INT closes it. Not a shell
+# script, since a shell started in the background ignores INT for good. A first set-up is such a shell: it ignores INT
+# for SET_UP seconds. Closing takes CLOSING seconds.
+DATABASE = f'''#!{sys.executable}
+import os, signal, time
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+signal.signal(signal.SIGINT, signal.SIG_IGN)
+time.sleep(float(os.environ.get('SET_UP', 0)))
+def close(*_):
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    time.sleep(float(os.environ.get('CLOSING', 0)))
+    if 'ORDER' in os.environ: open(os.environ['ORDER'], 'a').write('database\\n')
+    os._exit(0)
+signal.signal(signal.SIGINT, close)
+while True: time.sleep(60)
+'''
+
+
+def write_database(directory):
+    path = directory / 'docker-entrypoint.sh'
+    path.write_text(DATABASE)
+    path.chmod(0o700)
 
 
 class StorePostgresEntrypointTests(unittest.TestCase):
@@ -55,7 +79,7 @@ class StorePostgresEntrypointTests(unittest.TestCase):
                 path.write_text('#!/bin/sh\n' + body + '\n')
                 path.chmod(0o700)
 
-            executable('docker-entrypoint.sh', 'trap \'echo database >> "$ORDER"; exit 0\' TERM; while :; do sleep 0.1; done')
+            write_database(directory)
             executable('pg_isready', 'exit 0')
             # Bootstrap returns at once; the retention and off-the-record workers stay running until stopped.
             executable('node', 'case "$1" in *retention.js) trap \'echo retention >> "$ORDER"; exit 0\' TERM; '
@@ -74,6 +98,35 @@ class StorePostgresEntrypointTests(unittest.TestCase):
                 if wrapper.poll() is None: wrapper.kill()
             self.assertEqual(order.read_text().split(), ['retention', 'purge', 'database'])
 
+    def stop(self, signals=1, **environment):
+        """Stops the wrapper around a synthetic database; whether the database had closed when the wrapper ended."""
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary); order = directory / 'order'; ready = directory / 'ready'
+            write_database(directory)
+            for name, body in (('pg_isready', 'touch "$READY"; exit 0'), ('node', 'exit 0')):
+                path = directory / name
+                path.write_text('#!/bin/sh\n' + body + '\n'); path.chmod(0o700)
+            wrapper = subprocess.Popen(['/bin/sh', str(ENTRYPOINT), 'postgres'], env={
+                **os.environ, 'PATH': str(directory) + os.pathsep + os.environ['PATH'], 'ORDER': str(order),
+                'READY': str(ready), 'POSTGRES_PASSWORD': 'synthetic', **environment})
+            try:
+                for _ in range(100):
+                    if ready.exists(): break
+                    time.sleep(0.1)
+                time.sleep(0.5)
+                for _ in range(signals):
+                    wrapper.terminate(); time.sleep(0.5)
+                wrapper.wait(timeout=10)
+            finally:
+                if wrapper.poll() is None: wrapper.kill()
+            return order.exists()
+
+    def test_a_second_stop_signal_does_not_cut_the_database_off(self):
+        self.assertTrue(self.stop(signals=2, CLOSING='1.5'))
+
+    def test_a_stop_during_first_set_up_closes_the_database_when_it_runs(self):
+        self.assertTrue(self.stop(SET_UP='2.5'))
+
     def test_development_build_reapplies_store_schema_and_stops_cleanly(self):
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary); calls = directory / 'calls'; dist = directory / 'dev-dist'
@@ -84,7 +137,7 @@ class StorePostgresEntrypointTests(unittest.TestCase):
                 path.write_text('#!/bin/sh\n' + body + '\n')
                 path.chmod(0o700)
 
-            executable('docker-entrypoint.sh', 'trap \'exit 0\' TERM; while :; do sleep 0.1; done')
+            write_database(directory)
             executable('pg_isready', 'exit 0')
             executable('node', 'echo "$1" >> "$CALLS"; exit 0')
 
@@ -124,7 +177,7 @@ class StorePostgresEntrypointTests(unittest.TestCase):
                 path.write_text('#!/bin/sh\n' + body + '\n')
                 path.chmod(0o700)
 
-            executable('docker-entrypoint.sh', 'trap \'exit 0\' TERM; while :; do sleep 0.1; done')
+            write_database(directory)
             executable('pg_isready', 'exit 0')
             # The development build's provisioning fails the first time it runs, then succeeds.
             executable('node', 'echo "$1" >> "$CALLS"; case "$1" in "$DEV"*) '
@@ -165,7 +218,7 @@ class StorePostgresEntrypointTests(unittest.TestCase):
                 path.write_text('#!/bin/sh\n' + body + '\n')
                 path.chmod(0o700)
 
-            executable('docker-entrypoint.sh', 'trap \'exit 0\' TERM; while :; do sleep 0.1; done')
+            write_database(directory)
             executable('pg_isready', 'exit 0')
             executable('node', 'echo "$1" >> "$CALLS"; exit 0')
             environment = {**os.environ, 'PATH': str(directory) + os.pathsep + os.environ['PATH'],
