@@ -5,12 +5,13 @@ import {build} from 'esbuild';
 /*
  * Messages › Import (ADR-0352): which chosen files the page uploads. A file over 50 MB is left out and named, so one long
  * video doesn't stop the import; a messages file or ZIP over its limit, or more than 4 GB in all, stops it before upload.
+ * And which group an exported chat is, so that what Nocheh saved from it is not kept twice (ADR-0464).
  */
 const load = async entry => {
   const compiled = await build({entryPoints: [entry], bundle: true, write: false, format: 'esm', platform: 'node'});
   return import('data:text/javascript;base64,' + Buffer.from(compiled.outputFiles[0].text).toString('base64'));
 };
-const {planUpload, sizeLabel, problemText} = await load('dashboard/lib/messages-format.ts');
+const {planUpload, sizeLabel, problemText, matchingGroup} = await load('dashboard/lib/messages-format.ts');
 const MB = 1024 * 1024;
 
 test('a file over 50 MB is left out of the upload; the messages file and the rest go', () => {
@@ -30,6 +31,20 @@ test('a messages file or ZIP over its limit, or more than 4 GB in all, stops the
   const many = Array.from({length: 82}, (_, index) => ({name: `Export/files/${index}.bin`, size: 50 * MB}));
   assert.equal(planUpload(many).problem, 'The export is bigger than 4 GB in all, not counting files over 50 MB.');
   assert.equal(planUpload(many.slice(1)).problem, null);
+});
+
+test('an exported chat is matched to the group Nocheh is on in, a basic group too', () => {
+  const groups = ['-1001234567890', '-4567'];
+  assert.equal(matchingGroup({id: '1234567890', type: 'private_supergroup'}, groups), '-1001234567890');
+  assert.equal(matchingGroup({id: '4567', type: 'private_group'}, groups), '-4567');
+  // Another chat, a private one with the same number, or an export that doesn't say what the chat is.
+  for (const chat of [{id: '4567', type: 'private_supergroup'}, {id: '1234567890', type: 'private_group'}, {id: '4567', type: 'personal_chat'}, {id: '4567'}, {id: 'x', type: 'private_group'}])
+    assert.equal(matchingGroup(chat, groups), null, JSON.stringify(chat));
+});
+
+test('an import that cannot go on says why in plain words', () => {
+  assert.match(problemText(new Error('import_other_account')), /from the same account as before/);
+  assert.match(problemText(new Error('import_mapped_elsewhere')), /choose the same chat as last time/);
 });
 
 test('sizes read in MB or GB, and a full disk is said plainly', () => {

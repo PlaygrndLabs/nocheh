@@ -553,6 +553,7 @@ function ImportReview({job}: {job: ImportJob}) {
             {job.preview?.voice?.notes || job.preview?.voice?.videos ? ' ' + voiceCostLabel(job.preview.voice) : ''}
             {job.preview?.images?.count ? ' ' + imagesCostLabel(job.preview.images) : ''}
             {job.preview?.summaries?.files ? ' ' + summariesCostLabel(job.preview.summaries) : ''}
+            {job.preview && ' These costs are for the whole export; a message Nocheh already has costs nothing.'}
           </span>
         </div>
       </CardBody>

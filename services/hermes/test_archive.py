@@ -1,9 +1,11 @@
+import gzip
 import io
+import json
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-from tools.operations.archive.archive import desktop_records, desktop_topics, media_path, message_text
+from tools.operations.archive.archive import desktop_places, desktop_records, desktop_topics, media_path, message_text
 from . import archive_tools
 
 
@@ -111,6 +113,32 @@ class ArchiveTests(unittest.TestCase):
         records=[record['event'] for record,_ in desktop_records(document,Path('.'),scope='-100100')]
         self.assertEqual([event['payload'].get('topic_id') for event in records],[None,3,3,None,None,3,None,None,None,None])
         self.assertEqual(records[2]['payload']['message'],messages[2],'the exported message itself is unchanged')
+
+    def test_a_message_says_where_it_stands_among_those_it_could_be_taken_for(self):
+        def message(user,at,text,**fields): return {'type':'message','from_id':user,'date_unixtime':str(at),'text':text,**fields}
+        messages=[message('user1',10,'Three beds'),message('user1',10,''),message('user1',10,''),message('user2',10,''),message('user1',11,'Caf\u00e9  is\nopen'),
+            message('user1',11,['Cafe\u0301 ',{'type':'bold','text':'is'},' open']),{'type':'service','actor_id':'user1','date_unixtime':'12','action':'pin_message','text':''},{'type':'message','text':'no time'}]
+        self.assertEqual([place['place'] for place in desktop_places(messages)],[0,0,1,0,0,1,0,0],'the same sender, second and words, however they are written')
+        self.assertEqual([place['alone'] for place in desktop_places(messages)],[False,False,False,True,False,False,True,True])
+        # Nothing off the record is counted: its place would say that it was there.
+        document={'id':100,'type':'private_group','name':'Garden club','messages':[{'id':1,**message('user1',10,'Water #OTR')},{'id':2,**message('user1',10,'Water')}]}
+        self.assertEqual([record['export'] for record,_ in desktop_records(document,Path('.'),scope='-100')],[{'place':0,'alone':True,'emojis':{}}])
+
+    def test_a_custom_emoji_goes_by_the_plain_one_its_picture_stands_for(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);(root/'stickers').mkdir()
+            def picture(name,title): (root/'stickers'/name).write_bytes(gzip.compress(json.dumps({'v':'5.5.7','nm':title,'layers':[]}).encode(),mtime=0))
+            for name,title in (('leaf.tgs','Comp 1'),('leaf (1).tgs','Comp 1'),('tick.tgs','\u2705'),('heart.tgs','\u2764\ufe0f'),('words.tgs','\u2705 done'),('none.tgs',None)): picture(name,title)
+            (root/'stickers'/'still.webp').write_bytes(b'RIFF\x00\x00\x00\x00WEBP')
+            def on(*names): return [{'type':'custom_emoji','count':1,'document_id':name,'recent':[]} for name in names]
+            messages=[{'id':1,'type':'message','text':['Planted ',{'type':'custom_emoji','text':'\U0001f331','document_id':'stickers/leaf.tgs'}],
+                       'text_entities':[{'type':'plain','text':'Planted '},{'type':'custom_emoji','text':'\U0001f331','document_id':'stickers/leaf.tgs'}]},
+                      {'id':2,'type':'message','text':'Watered','reactions':[{'type':'emoji','emoji':'\U0001f44d','count':1,'recent':[]},*on('stickers/leaf (1).tgs','stickers/tick.tgs','stickers/heart.tgs')]},
+                      {'id':3,'type':'message','text':'Weeded','reactions':on('stickers/words.tgs','stickers/none.tgs','stickers/still.webp','stickers/lost.tgs','../outside.tgs','(File not included)',7)}]
+            document={'id':100,'type':'private_group','name':'Garden club','messages':messages}
+            emojis=[record['export']['emojis'] for record,_ in desktop_records(document,root,scope='-100')]
+            self.assertEqual(emojis,[{},{'stickers/leaf (1).tgs':'\U0001f331','stickers/tick.tgs':'\u2705','stickers/heart.tgs':'\u2764\ufe0f'},{}],
+                'by the message that uses the same picture, else by the name the picture has for itself')
 
     def test_import_media_cannot_escape_export_directory_through_paths_or_symlinks(self):
         with tempfile.TemporaryDirectory() as directory:

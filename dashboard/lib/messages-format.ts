@@ -249,6 +249,10 @@ export function problemText(error: unknown): string {
     attachment_exceeds_50_mib: 'A file in the export is bigger than 50 MB.',
     off_record_tags_differ:
       'Your off-the-record hashtags changed after this export was read. Start a new import, so it leaves out the right messages.',
+    import_other_account:
+      'This export comes from another Telegram account than an earlier one. A basic group numbers its messages for each member, so export it from the same account as before.',
+    import_mapped_elsewhere:
+      'Messages of this export are already kept under another chat. Start a new import and choose the same chat as last time.',
     import_admission_unavailable: 'Background work isn’t available right now. Try again in a minute.',
     wait_for_active_jobs: 'Another task is running. Try again when it finishes.',
     telegram_message_not_found: 'This message can’t be hidden: it isn’t a Telegram message.',
@@ -379,12 +383,13 @@ export type ImportJob = {
 const desktopChannelTypes = new Set(['private_supergroup', 'public_supergroup', 'private_channel', 'public_channel']);
 
 /**
- * The live group an exported supergroup or channel is, when Nocheh already knows it. Only that
- * mapping lets messages the bot already saved count as duplicates instead of a second copy.
+ * The live group an exported group or channel is, when Nocheh already knows it. Only that mapping
+ * lets messages the bot already saved count as duplicates instead of a second copy.
  */
 export function matchingGroup(chat: {id: string; type?: string}, groups: string[]): string | null {
-  if (!chat.type || !desktopChannelTypes.has(chat.type) || !/^[1-9][0-9]{0,15}$/.test(chat.id)) return null;
-  return groups.includes('-100' + chat.id) ? '-100' + chat.id : null;
+  const prefix = desktopChannelTypes.has(chat.type ?? '') ? '-100' : chat.type === 'private_group' ? '-' : null;
+  if (prefix === null || !/^[1-9][0-9]{0,15}$/.test(chat.id)) return null;
+  return groups.includes(prefix + chat.id) ? prefix + chat.id : null;
 }
 
 /** “3 Mar 2021 – 9 Oct 2026” for an export's first and last message, or null when undated. */

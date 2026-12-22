@@ -4,7 +4,7 @@ import {NotionRepository} from './notion.js';
 import {SheetsRepository} from './sheets.js';
 import {ChatToolSettingsRepository} from './chat-tools.js';
 import {TaskRepository,type TaskActor,type TaskView} from './tasks.js';
-import {TaskReadRepository} from './task-reads.js';
+import {TaskReadRepository,type Sender} from './task-reads.js';
 import {TaskUpdateCards} from './task-update-cards.js';
 import {TaskStatusRepository} from './task-status.js';
 import {TaskCommands} from './task-commands.js';
@@ -181,10 +181,7 @@ export function storageServices(stores:StorePools,options:{dataDir:string;detect
   // reminders on nothing.
   // `reads` is auto update's own question (ADR-0403): a project's tasks follow what its group says, so an active
   // member's message counts whether or not they may talk to Nocheh there; nobody is answered by a read.
-  const sender=async(event:string,chat:string,reads=false):Promise<{actor:TaskActor;account:string|null;readOnly?:true}>=>{
-    const row=(await stores.archive.query('SELECT payload,channel FROM events WHERE id=$1',[event])).rows[0],app=row.channel as ChatApp;
-    // Who reacted, for a reaction: auto update reads those too (ADR-0395).
-    let from:any=null;try{const payload=JSON.parse(row.payload.toString());from=(payload.message??payload.edited_message)?.from??payload.message_reaction?.user;}catch{}
+  const person=async(app:ChatApp,from:any,chat:string,reads:boolean):Promise<Sender>=>{
     if(from&&isOwnerIn(options.policy(),app,String(from.id)))return {actor:{kind:'owner'},account:null};
     const name=[from?.first_name,from?.last_name].filter(part=>typeof part==='string').join(' ').replace(/\s+/g,' ').trim().slice(0,100);
     const account=from?.id===undefined||from?.id===null?null:appAccount(app,String(from.id));
@@ -193,6 +190,12 @@ export function storageServices(stores:StorePools,options:{dataDir:string;detect
     const allowed=reads?directory.memberOf(account)?.state==='active'&&group!==null&&chatDirectory().served(group):directory.talks(account,chat,chatDirectory());
     if(!account||!allowed)throw new HttpError(403,'member_access_changed');
     return {actor:name?{kind:'member',name}:{kind:'member'},account,...(directory.tasks(account)==='read'?{readOnly:true as const}:{})};
+  };
+  const sender=async(event:string,chat:string,reads=false):Promise<Sender>=>{
+    const row=(await stores.archive.query('SELECT payload,channel FROM events WHERE id=$1',[event])).rows[0];
+    // Who reacted, for a reaction: auto update reads those too (ADR-0395).
+    let from:any=null;try{const payload=JSON.parse(row.payload.toString());from=(payload.message??payload.edited_message)?.from??payload.message_reaction?.user;}catch{}
+    return person(row.channel as ChatApp,from,chat,reads);
   };
   // A member's private chat (D14): one view per active project assigned one of the groups bindReads resolved for this
   // request, each holding that project's whole list (ADR-0276). Those reads add a sharing project's other groups to the
@@ -259,7 +262,7 @@ export function storageServices(stores:StorePools,options:{dataDir:string;detect
   // The pull requests of the repositories linked to a project, which management reads from GitHub (ADR-0450).
   const githubPulls=new GithubPullRepository(stores.control,stores.archive);
   const taskReads=new TaskReadRepository({control:stores.control,archive,access,guards,contexts,prepared,preparation,projects,tasks,call:options.runtime,detect,
-    serviceToken:options.serviceToken??'',sender:(event,chat)=>sender(event,chat,true),pulls:githubPulls});
+    serviceToken:options.serviceToken??'',sender:(event,chat)=>sender(event,chat,true),reactor:(id,first_name,chat)=>person('telegram',{id,first_name},chat,true),pulls:githubPulls});
   // A change auto update was not sure of goes to the owner's private chat with Apply and Dismiss (ADR-0416).
   const taskUpdateCards=new TaskUpdateCards(stores.control,options.policy,options.runtime,taskReads,tasks,retirements);
   // A group's status message (ADR-0396): one pinned message of its open tasks, only where the owner turned it on.

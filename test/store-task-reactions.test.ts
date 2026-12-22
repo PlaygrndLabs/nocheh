@@ -37,6 +37,7 @@ test('a read, the workflow note and a history scan are shown who put which react
     ids:[...base.ids,{app:'telegram',external_id:A_TG,chat_id:A,state:'current'}]};
   const restoreChats=installChatsForTest(chatDirectory(fixture)),restoreMembers=installMembersForTest(memberAppMembers());
   const asked:Record<string,any>[]=[],learned:Record<string,any>[]=[],scanned:Record<string,any>[]=[],named:string[][]=[];
+  let answer:(question:any)=>unknown[]=()=>[];
   // What Telegram says the custom emojis it knows stand for; null while it cannot be asked.
   let telegram:Record<string,string>|null={'5400000000000000001':'✅','5400000000000000002':'🏆'};
   const s=fixtureServices(stores,{dataDir:root,detectorVersion:'fixture',serviceToken:digest('task-reactions-token'),policy:()=>({enabled:true,owner_id:OWNER,owner_chat:OWNER,group_ids:served}),
@@ -52,7 +53,7 @@ test('a read, the workflow note and a history scan are shown who put which react
       const question=JSON.parse(JSON.stringify(input.question));
       if(input.mode==='workflow'){learned.push(question);return {note:'A tick means the work is done.'};}
       (input.mode==='scan'?scanned:asked).push(question);
-      return {changes:[]};
+      return {changes:input.mode==='scan'?[]:answer(question)};
     },memoryEngine:honchoEngine(async()=>{throw Error('no memory provider');})});
   // Months ago, on the minute: a rebuild's scan reads up to now, so also a reaction put after the last message.
   const start=1_740_000_000,bot=9499,dana=9301,eve=9302;
@@ -72,15 +73,15 @@ test('a read, the workflow note and a history scan are shown who put which react
   const emoji=(...list:string[])=>list.map(one=>({type:'emoji',emoji:one})),custom=(...ids:string[])=>ids.map(id=>({type:'custom_emoji',custom_emoji_id:id}));
   // One message of a Telegram Desktop export, which writes the local time where it was made, here 4 hours ahead.
   const local=(at:number)=>new Date((start+at*60+4*3600)*1000).toISOString().slice(0,19);
-  const imported=async(user:number,name:string,text:string,at:number,reactions?:Listed[])=>{
-    const id=++serial,chat={id:Number(A_TG.replace(/^-100/,'')),type:'private_supergroup',name:'Shop team'};
+  const imported=async(user:number,name:string,text:string,at:number,reactions?:Listed[],{id=++serial,emojis={}}:{id?:number;emojis?:Record<string,string>}={})=>{
+    const chat={id:Number(A_TG.replace(/^-100/,'')),type:'private_supergroup',name:'Shop team'};
     const message={type:'message',id,date:local(at),date_unixtime:String(start+at*60),from:name,from_id:'user'+user,text,
       ...(reactions?{reactions:reactions.map(({emoji,by})=>({...(emoji?{type:'emoji',emoji}:{type:'custom_emoji',document_id:'stickers/AnimatedSticker.tgs'}),count:by.length,
         recent:by.map(({user,name,at})=>({from:name,from_id:'user'+user,date:local(at)}))}))}:{})};
     const event:Envelope={version:1,key:`telegram-desktop:${chat.type}:${chat.id}:${id}:${digest(JSON.stringify(message))}`,origin:'import',bot_id:'desktop-export',
       kind:'telegram_desktop_message',scope:A_TG,source_id:String(id),revision:digest(JSON.stringify(message)),occurred_at:String(start+at*60),text,payload:{chat,message}};
-    const result=await s.imports.record(owner,{event,artifacts:[],derived:[]}) as any;
-    await s.guards.prepare((await s.access.archive.captured(result.id)).reference,'fixture',s.detect);
+    const result=await s.imports.record(owner,{event,export:{place:0,alone:true,emojis},artifacts:[],derived:[]}) as any;
+    await s.guards.prepare((await s.access.archive.captured(result.id)).reference,'fixture',s.detect);return result;
   };
   // The reactions among a question's messages, without the times, which are checked on their own.
   const put=(messages:any[])=>messages.filter(entry=>'reaction' in entry).map(({at:_at,...entry})=>entry);
@@ -167,6 +168,50 @@ test('a read, the workflow note and a history scan are shown who put which react
     telegram=known;named.length=0;
     assert.deepEqual([await marks(304),await marks(305)],[[['✅'],['🏆','custom emoji']],[['✅'],['🏆','custom emoji']]]);
     assert.deepEqual(named,[['5400000000000000002','5400000000000000003']]);
+
+    // ADR-0464: Nocheh received these messages and no reaction on them. A later export lists the reactions: one hours after its
+    // message, one on a message from before Nocheh came, one of someone who may not move tasks, and one that Nocheh did receive.
+    await db.query('DELETE FROM task_reads');
+    const built=await say(OWNER,'Owner','The balance page is built',400),fine=await say(MEMBER_GP,'Mira','Looks good to me',401),next=await say(OWNER,'Owner','Next is the export',600);
+    await react(OWNER,'Owner',fine.message,402,emoji('👌'));await db.query("DELETE FROM task_reads WHERE event_id NOT IN (SELECT unnest($1::text[]))",[[built.id,fine.id,next.id]]);
+    const mark={'stickers/AnimatedSticker.tgs':'✅'},ownerNumber=Number(OWNER),miraNumber=Number(MEMBER_GP);
+    const listed=await imported(ownerNumber,'Owner','The balance page is built',400,[{by:[{user:ownerNumber,name:'Owner',at:500}]},{emoji:'👀',by:[{user:miraNumber,name:'Mira',at:403},{user:dana,name:'Dana',at:404}]}],{id:built.message,emojis:mark});
+    await imported(miraNumber,'Mira','Looks good to me',401,[{emoji:'👌',by:[{user:ownerNumber,name:'Owner',at:402}]}],{id:fine.message});
+    await imported(dana,'Dana','History line 45',45,[{emoji:'🎉',by:[{user:miraNumber,name:'Mira',at:450}]}],{id:newest});
+    assert.deepEqual([listed.id,listed.held],[built.id,true]);
+    assert.equal((await db.query('SELECT 1 FROM task_reads WHERE put IS NOT NULL')).rowCount,0,'an import starts no read');
+
+    // The read of a later message is shown them, each at its own time.
+    asked.length=0;await s.taskReads.run(50);
+    const shown=(question:any)=>put(question.chat).filter(entry=>!/^History/.test(entry.about.text)||entry.from==='Mira').map(entry=>[entry.from,entry.reaction,entry.about.text]);
+    const [first,second,older]=['The balance page is built','Looks good to me','History line 45'];
+    assert.deepEqual(asked.map(question=>question.message.text),[first,second,'Next is the export']);
+    assert.deepEqual(shown(asked[2]).slice(-5),[['Owner',['👌'],second],['Mira',['👀'],first],['Dana',['👀'],first],['Mira',['🎉'],older],['Owner',['✅'],first]]);
+
+    // A rebuild reads each of them in its turn among the messages, as a received one is read, and the scan shows none of them.
+    const counted=await s.taskReads.rebuild(owner,{project,apply:false}) as any;
+    assert.equal(counted.reads,3+4,'the messages, and the reactions put since the first of them that only an export lists');
+    const change=(set:string[],values:Record<string,unknown>)=>({task:'new',set,title:'',stage:'',priority:0,waits_on:[],blocked_by:[],due:'',sure:true,why:'',...values});
+    answer=question=>question.message.text===first?[change(['title','stage'],{title:'Balance page',stage:'doing',why:'The page is built.'})]:
+      question.message.reaction?.includes('✅')?[change(['stage'],{task:question.about[0].tasks[0],stage:'done',why:'The owner ticked it.'})]:[];
+    asked.length=scanned.length=0;
+    await s.taskReads.rebuild(owner,{project,apply:true,operation_id:key+':again'});
+    while(await s.taskReads.scanNext());while(await s.taskReads.run(50));
+    assert.ok(scanned.length>0&&!scanned.some(question=>put(question.messages).some(entry=>['✅','🎉'].includes(entry.reaction[0])&&entry.from!=='Dana')));
+    assert.deepEqual(asked.map(question=>question.message.text??[question.message.from,question.message.reaction,question.about[0].text]),
+      [first,second,['Mira',['👀'],first],['Mira',['🎉'],older],['Owner',['✅'],first],'Next is the export']);
+    assert.deepEqual([asked[4]!.message.at,asked[4]!.about[0].at,shown(asked[4]).slice(-3)],[when(500),when(400),[['Mira',['👀'],first],['Dana',['👀'],first],['Mira',['🎉'],older]]],'it is not shown to its own read');
+    assert.deepEqual(shown(asked[5]).at(-1),['Owner',['✅'],first]);
+    // What it changed is the owner's doing, on the message the reaction is on.
+    const {updates}=await s.taskReads.list(owner,{show:'all',scope:project}),ticked=updates.find(row=>row.message)!;
+    assert.deepEqual([ticked.message,ticked.applied.map(entry=>[entry.title,entry.fields])],[built.id,[['Balance page',{stage:'done'}]]]);
+    const entry=(await s.tasks.get(owner,ticked.applied[0]!.task!)).activity[0];
+    assert.deepEqual([entry.why,entry.message.event,entry.message.by],['The owner ticked it.',built.id,'owner']);
+    assert.deepEqual((await db.query("SELECT put->>'name' AS name,state,reason FROM task_reads WHERE put IS NOT NULL ORDER BY created_at")).rows.map(row=>[row.name,row.state,row.reason]),
+      [['Mira','done',null],['Dana','skipped','sender_not_allowed'],['Mira','done',null],['Owner','done',null]]);
+    // Another rebuild reads them once more; what a later export no longer lists is not read again.
+    await imported(dana,'Dana','History line 45',45,[],{id:newest});
+    assert.equal((await s.taskReads.rebuild(owner,{project,apply:false}) as any).reads,3+3);
   } finally {
     await db.query('DELETE FROM task_reads WHERE project_id=$1 OR group_id=ANY($2::text[])',[project,[A,A_TOPIC]]);
     await db.query('DELETE FROM owner_tasks WHERE project_id=$1',[project]);

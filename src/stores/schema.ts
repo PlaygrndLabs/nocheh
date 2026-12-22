@@ -55,6 +55,7 @@ import {memberSchema} from './member-schema.js';
 import {ownerMemberAskSchema} from './owner-member-asks.js';
 import {sourceRetirementSchema} from './source-retirement.js';
 import {reactionStateSchema} from './reaction-state.js';
+import {exportedReactionSchema} from './exported-messages.js';
 import {knowledgeManagementSchema} from './knowledge-schema.js';
 import {stageTimingSchema} from './stage-timings.js';
 import {schemaBuildSchema} from './dev-schema.js';
@@ -79,6 +80,8 @@ ALTER TABLE events ADD CONSTRAINT events_kind_check CHECK(kind NOT IN ('runtime_
  'shared_knowledge','outbound_intent','outbound_result','schedule_definition','schedule_fire','guard_result','learning_result','learned_memory','extraction_status',
  'memory_input','memory_result','memory_context','runtime_result','browser_result','scheduled_result','scheduled_prompt','scheduled_trigger','action_request','action_result','action_decision','owner_action_decision','action_control_reply','controlled_action_request','controlled_action_summary','controlled_action_result'));
 CREATE INDEX IF NOT EXISTS events_scope_time ON events(scope,received_at,id);
+-- An export's message is looked up by the second it was sent (ADR-0464).
+CREATE INDEX IF NOT EXISTS events_scope_sent ON events(scope,occurred_at);
 DROP INDEX IF EXISTS events_lexical;
 CREATE INDEX IF NOT EXISTS events_words ON events USING gin(${lexical('search_text')});
 CREATE TABLE IF NOT EXISTS artifacts (
@@ -201,6 +204,7 @@ ${memberSchema}
 ${ownerMemberAskSchema}
 ${sourceRetirementSchema}
 ${reactionStateSchema}
+${exportedReactionSchema}
 ${knowledgeManagementSchema}
 ${stageTimingSchema}
 CREATE TABLE IF NOT EXISTS attachment_retrievals (

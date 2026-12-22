@@ -3338,6 +3338,7 @@ test('a file over 50 MB in a chosen export is left out of the upload and named i
     await notice.waitFor();
     await page.getByText('video_1.mp4 (50 MB)', {exact: false}).waitFor();
     await page.getByText('3 messages are off the record and left out.').waitFor();
+    await page.getByText('a message Nocheh already has costs nothing.', {exact: false}).waitFor();
     const job = await page.evaluate(async () => {
       const headers = {'X-Nocheh-CSRF': window.__NOCHEH_CSRF__ ?? ''};
       return (await (await fetch('/api/nocheh/jobs', {headers})).json()).find(item => item.left_out);

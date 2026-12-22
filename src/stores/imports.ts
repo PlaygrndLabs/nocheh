@@ -1,10 +1,13 @@
 import {admin,type Reader} from '../access.js';
 import {canonical,digest} from '../archive.js';
 import {HttpError,object,string} from '../http.js';
+import {observedSource} from '../observed-source.js';
+import {sourceObjectId} from '../source-model.js';
 import type {SourceAccessRepository} from './access.js';
 import type {SourcePortabilityRepository} from './source-portability.js';
 import {OwnerCommands} from './owner-commands.js';
-import type {SourceReference} from './archive.js';
+import {sourceIdentity,type SourceReference} from './archive.js';
+import {exportedPlace,heldMessage,keepReactions,listedReactions} from './exported-messages.js';
 import type {RuntimeCall} from '../runtime.js';
 import {telegramTarget} from '../frontdoor/telegram.js';
 import {fillTemplate,importReady,ownerPrompts} from '../prompts.js';
@@ -15,6 +18,8 @@ CREATE TABLE IF NOT EXISTS import_sources (
  job_id uuid NOT NULL REFERENCES workflow_imports(id),event_id text NOT NULL,
  source_reference jsonb NOT NULL,created_at timestamptz NOT NULL DEFAULT now(),PRIMARY KEY(job_id,event_id)
 );
+-- The id the export's own copy would have had, when an earlier export brought the message under another one (ADR-0464).
+ALTER TABLE import_sources ADD COLUMN IF NOT EXISTS offered_id text;
 `;
 
 /** Live batch leases are held by the HTTP boundary through every repository write. */
@@ -23,16 +28,42 @@ export class ImportRepository {
     private delivery?:{call:RuntimeCall;owner:()=>string|null|undefined}){}
   private get control(){return this.access.stores.control;}
   async record(principal:Reader,input:unknown,job?:any){
-    admin(principal);const body=object(input);
-    if(job&&object(body.event).origin!=='import')throw new HttpError(403,'import_original_required');
+    admin(principal);const body=object(input),event=object(body.event);
+    if(job&&event.origin!=='import')throw new HttpError(403,'import_original_required');
+    if(typeof event.kind==='string'&&event.kind.startsWith('telegram_desktop_'))return this.exported(principal,body,job);
     const result=await this.sources.import(principal,body);
-    if(job){
-      await this.control.query(`INSERT INTO import_sources(job_id,event_id,source_reference) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`,[job.id,result.id,result.reference]);
-      const saved=(await this.control.query('SELECT source_reference FROM import_sources WHERE job_id=$1 AND event_id=$2',[job.id,result.id])).rows[0];
-      if(canonical(saved.source_reference)!==canonical(result.reference))throw new HttpError(409,'import_source_conflict');
+    if(job)await this.brought(job,result);
+    return result;
+  }
+  /**
+   * One message of a Telegram Desktop export (ADR-0464). What the archive holds already is not stored again, whether Nocheh
+   * received it itself or an earlier export brought it: it counts as a duplicate and only the reactions on it are taken over.
+   * A copy is kept all the same when the export has a photo or file that the archive lacks: of a message Nocheh received, as
+   * evidence beside the live one (ADR-0156), and of an imported one as its newer version.
+   */
+  private async exported(principal:Reader,body:Record<string,unknown>,job?:any){
+    const {value,id}=sourceIdentity(body.event),place=exportedPlace(body.export),control=this.control,own=observedSource(value).object;
+    const held=await heldMessage(this.access.stores.archive,value,id,place),again=held?.events.has(id)===true;
+    const supplied=Array.isArray(body.artifacts)&&body.artifacts.some(item=>object(item).state==='pending'&&!String(object(item).source_ref).startsWith('desktop:thumbnail:'));
+    let result:{id:string;reference:SourceReference;duplicate:boolean;telegram_replies:number;held?:true;live_copy?:true};
+    if(held&&!again&&(held.file||!supplied))result={id:held.reference.id,reference:held.reference,duplicate:true,held:true,...(held.live?{live_copy:true as const}:{}),telegram_replies:0};
+    else {
+      // The same record again finishes an import that was cut short, also when its chat has another name by now. A copy of a
+      // message that is held stands with it: under its number, and in its topic, which an export only tells by replies.
+      const known=held&&{...value,source_id:held.identity.external_id,payload:{...value.payload as object,topic_id:held.topic}};
+      const event=again?(await this.sources.record(principal,id)).event:known?{...known,source:{...observedSource(known),object:held.identity}}:body.event;
+      result=await this.sources.import(principal,{...body,event});
+      if((await this.access.retirements?.liveCopies([result.id]))?.has(result.id))result={...result,live_copy:true};
     }
-    // The export repeats a message the bot already saved live: kept as evidence, counted as a duplicate.
-    return (await this.access.retirements?.liveCopies([result.id]))?.has(result.id)?{...result,live_copy:true}:result;
+    await keepReactions(control,held?.id??sourceObjectId(own),value.scope,listedReactions(value.payload,place.emojis));
+    // A message Nocheh received itself is no message of the import: it is prepared and learned as every live one is.
+    if(job&&!(result.held&&result.live_copy))await this.brought(job,result,id);
+    return result;
+  }
+  private async brought(job:any,{id,reference}:{id:string;reference:SourceReference},offered=id):Promise<void> {
+    await this.control.query(`INSERT INTO import_sources(job_id,event_id,source_reference,offered_id) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`,[job.id,id,reference,offered===id?null:offered]);
+    const saved=(await this.control.query('SELECT source_reference FROM import_sources WHERE job_id=$1 AND event_id=$2',[job.id,id])).rows[0];
+    if(canonical(saved.source_reference)!==canonical(reference))throw new HttpError(409,'import_source_conflict');
   }
   async upload(principal:Reader,id:string,input:unknown,job?:any){
     admin(principal);
@@ -68,12 +99,18 @@ export class ImportRepository {
     if(body.approved!==true||!Array.isArray(ids)||!ids.length||ids.length>500||ids.some(id=>typeof id!=='string'||!/^[a-f0-9]{64}$/.test(id))||new Set(ids).size!==ids.length)
       throw new HttpError(400,'invalid_import_review');
     if(job&&(!job.review_approved||batch!==job.id))throw new HttpError(403,'import_consent_required');
-    if(job&&(await this.control.query('SELECT 1 FROM import_sources WHERE job_id=$1 AND event_id=ANY($2::text[])',[job.id,ids])).rowCount!==ids.length)
-      throw new HttpError(403,'import_source_denied');
+    let events=ids as string[];
+    if(job) {
+      // Each message by the id it has here. One that came with an id the archive does not know is one Nocheh received itself.
+      const brought=new Map((await this.control.query('SELECT event_id,coalesce(offered_id,event_id) AS offered FROM import_sources WHERE job_id=$1 AND coalesce(offered_id,event_id)=ANY($2::text[])',
+        [job.id,ids])).rows.map(row=>[row.offered as string,row.event_id as string]));
+      if((await this.access.archive.capturedMany(events.filter(id=>!brought.has(id)))).size)throw new HttpError(403,'import_source_denied');
+      events=[...new Set(brought.values())];
+    }
     const references:SourceReference[]=[];
     // One of them may have been removed for good as off the record since (ADR-0456); there is nothing to learn from it.
-    const removed=new Set((await this.control.query('SELECT event_id FROM off_record_purged_events WHERE event_id=ANY($1::text[])',[ids])).rows.map(row=>row.event_id as string));
-    for(const id of [...ids].sort())try{references.push((await this.access.archive.captured(id)).reference);}
+    const removed=new Set((await this.control.query('SELECT event_id FROM off_record_purged_events WHERE event_id=ANY($1::text[])',[events])).rows.map(row=>row.event_id as string));
+    for(const id of [...events].sort())try{references.push((await this.access.archive.captured(id)).reference);}
     catch(error){if(!removed.has(id)||!(error instanceof HttpError&&error.status===404))throw error;}
     // A private chat that is not the owner's, and Nocheh's answer to the owner's ask about a member, are never learned:
     // no yes is kept for them, as setConsent refuses one (step 4). They are left out of the approval.

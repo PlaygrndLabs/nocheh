@@ -3,11 +3,15 @@
 from tools.paths import ROOT as REPO_ROOT
 import argparse
 import base64
+import gzip
 import hashlib
 import json
 import os
+import unicodedata
 import urllib.parse
 import urllib.request
+import zlib
+from collections import Counter
 from pathlib import Path
 
 from services.off_record import DEFAULT_TAGS, marked, only_off_record, tag_list
@@ -155,20 +159,65 @@ def desktop_key(chat_type,chat_id,message):
     return f"telegram-desktop:{chat_type}:{chat_id}:{message['id']}:{digest(canonical(message))}"
 
 
+def desktop_places(messages):
+    """Where each message of an exported chat stands among those it could be taken for (ADR-0464), for the archive to find one
+    Nocheh received itself, which a basic group numbers otherwise: how many with the same sender, second and words come
+    before it, and whether it is its sender's only one of that second."""
+    def sent(message): return message.get('from_id') or message.get('actor_id'),str(message.get('date_unixtime'))
+    moments=Counter(map(sent,messages));seen=Counter();places=[]
+    for message in messages:
+        alike=sent(message),' '.join(unicodedata.normalize('NFC',desktop_text(message) or '').split())
+        places.append({'place':seen[alike],'alone':moments[sent(message)]==1});seen[alike]+=1
+    return places
+
+
+def animation_emoji(path):
+    """The emoji an animated sticker's own file gives as its name, None when it gives none."""
+    try:
+        with gzip.open(path) as source: name=json.loads(source.read(4*1024*1024)).get('nm')
+    except (OSError,ValueError,EOFError,AttributeError,RecursionError,zlib.error): return None
+    kinds={unicodedata.category(letter) for letter in name} if isinstance(name,str) and len(name)<=8 else set()
+    return name if 'So' in kinds and kinds<={'So','Sk','Mn','Me','Cf'} else None
+
+
+def custom_emojis(chats,root):
+    """The plain emoji the custom emojis on a message stand for, by the names an export gives them (ADR-0464). It names a
+    custom emoji by its file alone, and one picture may have several files. A message that uses the picture in its words
+    tells its emoji, else the picture itself does where its file has a name. An export without these files tells none."""
+    files={};emojis={}
+    def content(name):
+        if name not in files:
+            try: files[name]=file_digest(media_path(root,name))
+            except (OSError,ValueError): files[name]=None
+        return files[name]
+    for message in (message for chat in chats for message in chat['messages'] if isinstance(message,dict)):
+        for entity in message.get('text_entities') or []:
+            if not isinstance(entity,dict) or entity.get('type')!='custom_emoji': continue
+            name,text=entity.get('document_id'),entity.get('text')
+            if isinstance(name,str) and isinstance(text,str) and text.strip() and content(name): emojis.setdefault(files[name],text.strip()[:8])
+    def emoji(name):
+        if content(name) and files[name] not in emojis: emojis[files[name]]=animation_emoji(media_path(root,name))
+        return emojis.get(files[name])
+    def named(message):
+        names=[item.get('document_id') for item in message.get('reactions') or [] if isinstance(item,dict) and item.get('type')=='custom_emoji']
+        return {name:emoji(name) for name in names if isinstance(name,str) and emoji(name)}
+    return named
+
+
 def desktop_records(document,root,scope=None,scope_map=None,tags=DEFAULT_TAGS):
     chats=document.get('chats',{}).get('list') if isinstance(document.get('chats'),dict) else None
     if chats is None: chats=[document]
     if scope is not None and len(chats)!=1: raise ValueError('use_scope_map_for_multiple_chats')
+    if any('id' not in chat or not isinstance(chat.get('messages'),list) for chat in chats): raise ValueError('expected_telegram_desktop_json')
+    emojis=custom_emojis(chats,root)
     for chat in chats:
-        if 'id' not in chat or not isinstance(chat.get('messages'),list): raise ValueError('expected_telegram_desktop_json')
         chat_id=str(chat['id']); chat_type=str(chat.get('type','unknown'))
         mapped=scope or (scope_map or {}).get(chat_id) or f'desktop:{chat_type}:{chat_id}'
         metadata={k:v for k,v in chat.items() if k!='messages'}
         topics=desktop_topics(chat['messages'])
-        off_record=off_record_messages(chat['messages'],tags)
-        for index,message in enumerate(chat['messages']):
-            # A message off the record is never imported, as it is never captured live (ADR-0404).
-            if index in off_record: continue
+        # A message off the record is never imported, as it is never captured live (ADR-0404).
+        off_record=off_record_messages(chat['messages'],tags);messages=[message for index,message in enumerate(chat['messages']) if index not in off_record]
+        for message,place in zip(messages,desktop_places(messages)):
             key=desktop_key(chat_type,chat_id,message);revision=key.rpartition(':')[2]
             event_id=digest(key)
             event={'version':1,'key':key,'bot_id':'desktop-export','origin':'import','scope':str(mapped),
@@ -190,7 +239,7 @@ def desktop_records(document,root,scope=None,scope_map=None,tags=DEFAULT_TAGS):
                           'metadata':{'relative_path':relative,'mime_type':message.get('mime_type')}}
                 artifacts.append(artifact)
                 if supplied: uploads.append((artifact_id,path))
-            yield {'event':event,'artifacts':artifacts,'derived':[]},uploads
+            yield {'event':event,'export':{**place,'emojis':emojis(message)},'artifacts':artifacts,'derived':[]},uploads
 
 
 def upload(api,artifact_id,path,expected=None,source_only=False,derived=False):
@@ -320,11 +369,14 @@ def main(argv=None):
         mapping=json.loads(args.scope_map.read_text()) if args.scope_map else None
         tags=off_record_tags(Path(os.environ.get('NOCHEH_STATE_DIR',ROOT/'data/local')))
         for record,uploads in desktop_records(document,args.file.parent,args.scope,mapping,tags):
-            api.call('/v1/import',record)
-            review_ids.append(digest(record['event']['key']))
+            result=api.call('/v1/import',record)
+            # What the archive holds already is not stored again (ADR-0464), and Nocheh learns what it received by itself.
+            if result.get('held'): uploads=[]
+            if not (result.get('held') and result.get('live_copy')): review_ids.append(result['id'])
             for artifact_id,path in uploads: upload(api,artifact_id,path)
             count+=1;missing+=sum(a['state']=='failed' for a in record['artifacts'])
         if args.approve_memory_review:
+            review_ids=list(dict.fromkeys(review_ids))
             for start in range(0,len(review_ids),500):api.call('/v1/memory/reviews',{'event_ids':review_ids[start:start+500],'approved':True,'batch':'cli:'+digest(args.file.read_bytes())})
         result={'imported':count,'missing_files':missing,'telegram_replies':0,'review_approved':args.approve_memory_review}
     print(json.dumps(result))

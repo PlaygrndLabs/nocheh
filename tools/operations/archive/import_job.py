@@ -303,7 +303,9 @@ def run(directory, mapping, after=0, api=None, *, limit=None, duplicates=None, l
     for index, record, uploads in records(lines, file.parent, after):
         if limit is not None and index >= after + limit: break
         result = api.call('/v1/import', record)
-        for artifact_id, path in uploads: upload(api, artifact_id, path)
+        # A message the archive holds already is not stored again, so it takes no files (ADR-0464).
+        if not result.get('held'):
+            for artifact_id, path in uploads: upload(api, artifact_id, path)
         # A message the bot already saved live counts as a duplicate too.
         duplicates += int(bool(result.get('duplicate') or result.get('live_copy')))
         completed = index + 1

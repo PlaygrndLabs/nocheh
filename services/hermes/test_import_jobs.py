@@ -126,6 +126,17 @@ class ImportJobTests(unittest.TestCase):
                 with self.assertRaises(ValueError):run(root,{},api=clean,**kwargs)
                 self.assertFalse(clean.records)
 
+    def test_a_message_the_archive_holds_counts_as_a_duplicate_and_takes_no_files(self):
+        with tempfile.TemporaryDirectory() as folder,contextlib.redirect_stdout(io.StringIO()):
+            root,_=self.prepare(folder);api=FakeArchive();store=api.call
+            def held(path,body):
+                result=store(path,body)
+                return {**result,'duplicate':True,'held':True,'live_copy':True} if path=='/v1/import' and body['event'].get('source_id')=='1' else result
+            api.call=held;result=run(root,{},api=api)
+            self.assertEqual((result['completed'],result['duplicates']),(2,1))
+            supplied=[a['id'] for record in api.records.values() for a in record['artifacts'] if a['kind']!='telegram_export' and a['state']=='pending']
+            self.assertEqual(len(supplied),1);self.assertNotIn(f'/v1/artifacts/{supplied[0]}/bytes',api.files)
+
     def test_export_is_parsed_once_and_sent_once_in_parts(self):
         with tempfile.TemporaryDirectory() as folder,contextlib.redirect_stdout(io.StringIO()):
             root,original=self.prepare(folder);api=FakeArchive()

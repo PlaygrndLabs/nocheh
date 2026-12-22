@@ -61,7 +61,8 @@ export async function finishHostWorkflow(pool:pg.Pool,input:unknown) {
     }else{
       // Imports have idempotent archive effects. The next batch reuses the last
       // committed checkpoint; cancellation and stale leases still fence writes.
-      const terminal=['import_configuration_changed','off_record_tags_differ','scope_mapping_denied','export_integrity_failed','invalid_import_checkpoint'].includes(String(b.failure_code));
+      const terminal=['import_configuration_changed','off_record_tags_differ','scope_mapping_denied','export_integrity_failed','invalid_import_checkpoint',
+        'import_other_account','import_mapped_elsewhere'].includes(String(b.failure_code));
       // The import keeps the reason so the owner and the logs can see it; a code that isn't plain is not kept as is.
       const reason=typeof b.failure_code==='string'&&/^[A-Za-z][A-Za-z0-9_]{0,79}$/.test(b.failure_code)?b.failure_code:'workflow_host_operation_failed';
       await client.query("UPDATE workflow_imports SET state=$3,failure_code=$4,lease_token=NULL,lease_until=NULL WHERE id=$1 AND lease_token=$2 AND state='running'",[row.job_id,b.import_token,terminal?'failed':'queued',reason]);

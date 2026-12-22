@@ -20,6 +20,7 @@ import {withoutFileIds} from './source-retirement.js';
 import {isTaskCommand} from './task-commands.js';
 import type {AutoView,ScanPlan,TaskActor,TaskRepository} from './tasks.js';
 import type {GuardBinding} from './guards.js';
+import {reactionWord,type EmojiNames} from './exported-messages.js';
 import type {GithubPullRepository} from './github-pulls.js';
 import {codeSource,newsWords,repoName,type CodeItem,type CodeSource} from './code-news.js';
 
@@ -55,6 +56,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS task_reads_gathers ON task_reads(gathers) WHER
 CREATE INDEX IF NOT EXISTS task_reads_code ON task_reads(project_id,created_at) WHERE code IS NOT NULL;
 -- The tasks a read was about: those it changed, and those it was plainly about with nothing of them to change.
 ALTER TABLE task_reads ADD COLUMN IF NOT EXISTS tasks text[] NOT NULL DEFAULT '{}';
+-- A read of a reaction that only an export lists (ADR-0464; ExportedPut) holds it in put and has no message of its own.
+ALTER TABLE task_reads ADD COLUMN IF NOT EXISTS put jsonb CHECK(put IS NULL OR jsonb_typeof(put)='object');
 -- A to-do list of a group that auto update has read (ADR-0406): per item, the task it stands for and a digest of its
 -- words, so an edit of the list shows what was added, renamed or taken off. It keeps no words of the list.
 -- How a group works, as a short note (ADR-0413): learned by Nocheh from the group's own messages, or written by the
@@ -125,11 +128,13 @@ export const REACTIONS=60,REACTED_TEXT=200;
 export type ChatWindow={hours:number;least:number;most?:number};
 /** At most this many of a chat's messages are looked at for one read; what each one shows a read is kept for the next. */
 const CHAT_ROWS=1500,CHAT_KEPT=6000;
-/** The newest version of each message in the archive scopes $1, each with the second it was sent. */
-const LATEST=`SELECT DISTINCT ON (r.object_id) e.id,r.object_id,e.revision,e.payload_hash,e.payload,e.received_at,e.occurred_at::bigint AS at
+/** The newest version of each message that `which` names, each with the second it was sent. */
+const newestOf=(which:string)=>`SELECT DISTINCT ON (r.object_id) e.id,r.object_id,e.revision,e.payload_hash,e.payload,e.received_at,e.occurred_at::bigint AS at
   FROM events e JOIN source_observations o ON o.event_id=e.id JOIN source_revisions r ON r.id=o.revision_id
-  WHERE e.scope=ANY($1::text[]) AND ${chatHistorySql('e')} AND e.origin<>'generated' AND e.occurred_at ~ '^[0-9]{1,12}$'
+  WHERE ${which} AND ${chatHistorySql('e')} AND e.origin<>'generated' AND e.occurred_at ~ '^[0-9]{1,12}$'
   ORDER BY r.object_id,e.received_at DESC,e.id DESC`;
+/** Each message in the archive scopes $1. */
+const LATEST=newestOf('e.scope=ANY($1::text[])');
 /** The room the titles of a project's other tasks may take in one question, which holds 200,000 in all. */
 const OTHER_TITLES_ROOM=20000;
 /** A to-do list is read up to this many items, and may change one task per item (Telegram lets a list hold 30). */
@@ -156,7 +161,9 @@ export type ReadChange={task:string|null;title:string;created:boolean;fields:Par
 /** One read as the owner's list shows it (GET /v1/tasks/updates). */
 export type ReadRow={event:string;at:string;project_id:string|null;group_id:string|null;applied:ReadChange[];unsure:(ReadChange&{index:number})[];
   /** The push or pull request it read, when it read no message (ADR-0458). */
-  code?:CodeSource};
+  code?:CodeSource;
+  /** The message the reaction it read is on, when only an export lists that reaction (ADR-0464). */
+  message?:string};
 /** `suggested`: a new task an earlier read suggested that still waits for the owner, by its short name ("s1"): where
  *  the suggestion is kept, and its title (ADR-0428). */
 type Aliases={tasks:Record<string,string>;people:Record<string,string>;suggested?:Record<string,{event:string;index:number;title:string}>};
@@ -174,14 +181,18 @@ type ListState={version:number;items:Record<string,{h:string;task:string|null;n?
 /** A list read's own part of the kept answer: the state to keep once the answer is applied, and each item that has no
  *  task yet under the short name the question gave it ("n1"), with the words its task would be titled with. */
 type ListKept=ListState&{message:string;fresh:Record<string,{item:string;title:string}>};
-type Sender={actor:TaskActor;account:string|null;readOnly?:true};
+export type Sender={actor:TaskActor;account:string|null;readOnly?:true};
 /** `touched`: the tasks the read was plainly about with nothing of them to change (ADR-0411). */
 type Outcome={state:'done';applied:ReadChange[];unsure:ReadChange[];touched?:string[]}|{state:'skipped';reason:string}|{state:'waiting'};
 /** A reaction on a message, as a read is shown it (ADR-0460): when it was put, by whom, and its emoji. */
 type Put={at:number;account:string|null;name:string;reaction:string[]};
-/** One message of a chat as a read may be shown it (ADR-0438): its sender, words and send time, and the reactions an export
- *  lists on it. */
-type ShownMessage={at:number;account:string|null;name:string;text:string;list:ListEvent|null;edited:boolean;reactions:Put[]};
+/** One that only an export lists (ADR-0464): the archive's `object` it is on, the number of the `user` who put it, and the
+ *  `read` it has of its own once a rebuild asked for one. */
+type ExportedPut=Put&{object:string;user:string|null;read:string};
+/** What the row of such a read keeps of it. */
+type StoredPut=Pick<ExportedPut,'object'|'name'|'at'|'reaction'>&{user:string};
+/** One message of a chat as a read may be shown it (ADR-0438): its sender, words and send time. */
+type ShownMessage={at:number;account:string|null;name:string;text:string;list:ListEvent|null;edited:boolean};
 /** A message as a read of one conversation looked at it: the message's own conversation; no `message` when only a read of
  *  another conversation looked at it, and null when a read is not to be shown it. */
 type Shown={space:string|null;message?:ShownMessage|null;seen:string[]};
@@ -203,26 +214,7 @@ function sender(message:any,bots:ReadonlySet<string>):{name:string;account:strin
   return {name:cut([message?.from?.first_name,message?.from?.last_name].filter((part:unknown)=>typeof part==='string').join(' '),100),
     account:id===undefined||id===null?null:appAccount('telegram',String(id)),own:false};
 }
-/** The plain emoji custom emojis stand for, by their ids: a reaction names such a picture by its id alone. */
-type EmojiNames=ReadonlyMap<string,string>;
-/** A reaction in a word: its emoji. A custom emoji goes by the plain one it stands for, and by what it is when nothing tells
- *  which that is. What either means to a group is for its note to say (ADR-0413). */
-const reactionWord=(value:any,names:EmojiNames):string=>value?.type==='custom_emoji'?names.get(value.custom_emoji_id)||'custom emoji':value?.type==='paid'?'⭐':typeof value?.emoji==='string'?value.emoji.slice(0,16):'';
 const reactionWords=(list:unknown,names:EmojiNames):string[]=>(Array.isArray(list)?list:[]).map(value=>reactionWord(value,names)).filter(Boolean).slice(0,5);
-/** The reactions a Telegram Desktop export lists on a message (ADR-0460), each with who put it, but Nocheh's own (`bots`).
- *  An export writes local times, and a message's own time both ways, which tells how far the two are apart. */
-function exportedReactions(message:any,sent:number,bots:ReadonlySet<string>):Put[] {
-  const local=(value:unknown)=>typeof value==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$/.test(value)?Date.parse(value+'Z')/1000:NaN;
-  const ahead=local(message.date)-Number(message.date_unixtime),puts:Put[]=[];
-  for(const item of Array.isArray(message.reactions)?message.reactions.slice(0,20):[]) {
-    const word=reactionWord(item,new Map());
-    for(const who of word&&Array.isArray(item.recent)?item.recent.slice(0,20):[]) {
-      const {name,account,own}=sender(who??{},bots),at=local(who?.date)-ahead;
-      if(!own)puts.push({at:Number.isFinite(at)?at:sent,account,name,reaction:[word]});
-    }
-  }
-  return puts;
-}
 const fold=(text:string):string=>text.normalize('NFKC').toLocaleLowerCase().replace(/\s+/g,' ').trim();
 /** A day with its weekday, as a spoken day ("tomorrow", "by Friday") is worked out from. */
 const dayWords=(day:string):string=>day+' ('+['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'][new Date(day+'T00:00:00Z').getUTCDay()]+')';
@@ -243,11 +235,11 @@ function entryOf(at:string,topic:string|null,who:{name:string;account:string|nul
   return {at,...(topic?{topic}:{}),...(who.name?{from:who.name}:{}),...(person?{person}:{}),...says};
 }
 const wordsOf=({text,list}:Pick<ShownMessage,'text'|'list'>)=>list?{checklist:{...(list.title?{title:list.title}:{}),items:list.items.slice(0,LIST_ITEMS).map(item=>({text:item.text,done:item.done}))}}:{text};
-/** What a reaction says, and its words, which the secret check read with its message: its emoji, and the message it is on,
- *  when that was sent, by whom, and how it starts. */
+/** What a reaction says: its emoji, and the message it is on, when that was sent, by whom, and how it starts; and the words of
+ *  that message, which the secret check read with it. */
 function reactionOn(put:Put,on:Pick<ShownMessage,'at'|'name'|'text'|'list'>,when:(seconds:number)=>string):{says:Record<string,unknown>;seen:string[]} {
   const text=cut(on.list?[on.list.title,...on.list.items.map(item=>item.text)].filter(Boolean).join(', '):on.text,REACTED_TEXT);
-  return {says:{reaction:put.reaction,about:{at:when(on.at),...(on.name?{from:on.name}:{}),text}},seen:[...put.reaction,put.name,on.name,text].filter(Boolean)};
+  return {says:{reaction:put.reaction,about:{at:when(on.at),...(on.name?{from:on.name}:{}),text}},seen:[on.name,text].filter(Boolean)};
 }
 /** A project's tasks and people under short names (t1, p1), as each question names them. */
 function named(view:AutoView) {
@@ -349,7 +341,7 @@ export function readAnswer(value:unknown):Asked[] {
 /** `gone` holds the tasks that are in the trash or deleted: a change that waits for one of them is left out (ADR-0412). */
 const shownRow=(row:any,gone?:ReadonlySet<string>):ReadRow=>({event:row.event_id,at:new Date(row.updated_at).toISOString(),project_id:row.project_id??null,group_id:row.group_id??null,
   applied:row.applied as ReadChange[],unsure:(row.unsure as ReadChange[]).map((entry,index)=>({...entry,index})).filter(entry=>entry.resolved||!entry.task||!gone?.has(entry.task)),
-  ...(row.code?{code:codeSource(row.code as CodeItem)}:{})});
+  ...(row.code?{code:codeSource(row.code as CodeItem)}:{}),...(row.put?.event?{message:row.put.event}:{})});
 /** A waiting change of a read `r`, as SQL over its entry `u`: not answered yet, and its task, when it names one, is still on a list. */
 const WAITS=`NOT u ? 'resolved' AND (u->>'task' IS NULL OR EXISTS (SELECT 1 FROM owner_tasks t WHERE t.id=u->>'task' AND t.deleted_at IS NULL))`;
 
@@ -359,6 +351,8 @@ type Deps={control:pg.Pool;archive:ArchiveRepository;access:SourceAccessReposito
   /** Who wrote a message of a group, as a task turn names them: the owner or an active member, whether or not the member may
    *  talk to Nocheh there (ADR-0403); 403 member_access_changed for anyone else. */
   sender:(event:string,chat:string)=>Promise<Sender>;
+  /** The same for who put a reaction that only an export lists (ADR-0464), by their Telegram account's number. */
+  reactor:(user:string,name:string,chat:string)=>Promise<Sender>;
   /** The pull requests of the repositories linked to a project, as they stood when a message was sent (ADR-0450), or
    *  when one of them changed (ADR-0458). */
   pulls?:Pick<GithubPullRepository,'pullsAt'|'newsAt'>};
@@ -379,7 +373,7 @@ export class TaskReadRepository {
     // The personal list has no group, so nothing is read for it.
     if(scope!=='all'&&scope!=='personal'&&!/^[a-f0-9]{64}$/.test(scope))throw new HttpError(400,'invalid_task_scope');
     const waiting=`EXISTS (SELECT 1 FROM jsonb_array_elements(r.unsure) u WHERE ${WAITS})`,within=`($1='all' OR r.project_id=$1)`;
-    const rows=(await this.s.control.query(`SELECT r.event_id,r.project_id,r.group_id,r.applied,r.unsure,r.updated_at,r.code FROM task_reads r WHERE r.state='done' AND ${within}
+    const rows=(await this.s.control.query(`SELECT r.event_id,r.project_id,r.group_id,r.applied,r.unsure,r.updated_at,r.code,r.put FROM task_reads r WHERE r.state='done' AND ${within}
       AND ${show==='needs'?waiting:`(jsonb_array_length(r.applied)>0 OR jsonb_array_length(r.unsure)>0)`} ORDER BY r.updated_at DESC,r.event_id LIMIT 100`,[scope])).rows;
     const needs=Number((await this.s.control.query(`SELECT count(*) FROM task_reads r,jsonb_array_elements(r.unsure) u WHERE r.state='done' AND ${within} AND ${WAITS}`,[scope])).rows[0].count);
     // A change that waits for a task someone put in the trash since has nothing left to change: it is not shown.
@@ -441,7 +435,7 @@ export class TaskReadRepository {
     }
     // Only a change that still waits is marked, so two answers at once leave one.
     const marked=(await this.s.control.query(`UPDATE task_reads SET unsure=jsonb_set(unsure,ARRAY[$2::text],(unsure->$2::int)||$3::jsonb),updated_at=now()
-      WHERE event_id=$1 AND state='done' AND NOT (unsure->$2::int) ? 'resolved' RETURNING event_id,project_id,group_id,applied,unsure,updated_at,code`,
+      WHERE event_id=$1 AND state='done' AND NOT (unsure->$2::int) ? 'resolved' RETURNING event_id,project_id,group_id,applied,unsure,updated_at,code,put`,
       [event,String(index),JSON.stringify({resolved:action==='apply'?'applied':'dismissed',resolved_at:new Date().toISOString(),...(task?{task}:{})})])).rows[0];
     if(!marked)throw new HttpError(409,'task_update_already_answered');
     return shownRow(marked);
@@ -535,7 +529,7 @@ export class TaskReadRepository {
     const rows=(await s.archive.pool.query(`SELECT id,object_id,revision,payload_hash,at FROM (${LATEST}) latest
       WHERE convert_from(payload,'UTF8')::jsonb ?| $2::text[] ORDER BY at DESC,id DESC LIMIT $3`,[archiveScopes([group]),['message','edited_message'],WORKFLOW_MESSAGES*3])).rows;
     const messages:(Record<string,unknown>&{at?:string})[]=[],seen:string[]=[],topics=new Set<string>(),lists=new Set<string>();
-    const on=new Map<string,Omit<ShownMessage,'account'|'edited'>&{topic:string|null}>();
+    const on=new Map<string,Pick<ShownMessage,'at'|'name'|'text'|'list'>&{topic:string|null}>();
     let room=WORKFLOW_ROOM,newest:{id:string;space:string}|null=null;
     const bots=new Set(await nochehTelegramAccounts(s.control));
     for(const row of rows) {
@@ -556,7 +550,7 @@ export class TaskReadRepository {
       const entry={at:minute(Number(row.at)),...(topic?{topic}:{}),...(name?{from:name}:{}),...(list?{checklist:true}:{}),text:words};
       room-=JSON.stringify(entry).length;if(room<0)break;
       messages.push(entry);seen.push(words);if(name)seen.push(name);if(topic){seen.push(topic);topics.add(topic);}if(list?.title)lists.add(list.title);
-      newest??={id:row.id,space};on.set(row.object_id,{at:Number(row.at),name,text:words,list:null,reactions:exportedReactions(message,Number(row.at),bots),topic});
+      newest??={id:row.id,space};on.set(row.object_id,{at:Number(row.at),name,text:words,list:null,topic});
     }
     const read=messages.length;
     if(read<WORKFLOW_FEWEST||!newest) {
@@ -568,7 +562,7 @@ export class TaskReadRepository {
     if(!view)return false;
     messages.reverse();
     // What a tick or another reaction means to the team shows only beside the messages they are on (ADR-0460).
-    for(const {object,put} of (await this.reactionsOn(on,{principal,binding,bots})).slice(-REACTIONS)) {
+    for(const {object,put} of (await this.reactionsOn([...on.keys()],{principal,binding,bots})).slice(-REACTIONS)) {
       const message=on.get(object)!,{says,seen:words}=reactionOn(put,message,minute);
       messages.push(entryOf(minute(put.at),message.topic,put,new Map(),says));seen.push(...words);
     }
@@ -711,29 +705,45 @@ export class TaskReadRepository {
     return {rows:rows.length,messages,cursor,question:{payload,aliases,seen},first:listed[0]!.at*1000,last:{...last,at:last.at*1000},binding};
   }
 
-  /** The reactions an export dates after the second `after` and up to `until`, oldest first and at most REACTIONS, the newest,
-   *  each with the message it is on, whenever that was sent (ADR-0460). A reaction Nocheh received itself had its own read. */
+  /** The reactions exports list (ADR-0464), as `where` picks them, oldest first: none of Nocheh's own (`bots`), nor of a person
+   *  whose reaction to the same message Nocheh has received itself, which stands for them. */
+  private async exportedPuts(where:string,values:unknown[],bots:ReadonlySet<string>):Promise<ExportedPut[]> {
+    const rows=(await this.s.control.query(`SELECT p.* FROM exported_reactions p WHERE ${where} AND NOT EXISTS (SELECT 1 FROM reaction_states r
+      WHERE r.target_id=p.target_id AND r.actor_id=p.actor_id AND r.mode='individual') ORDER BY p.put_at,p.target_id,p.actor_id`,values)).rows;
+    return rows.flatMap(row=>{
+      const {name,account,own}=sender({from:row.name,from_id:row.actor},bots);
+      return own?[]:[{at:Number(row.put_at),account,name,reaction:(row.reaction as string[]).slice(0,5),object:row.target_id as string,
+        user:account&&(row.actor as string).replace(/^user/,''),read:digest(canonical(['task-read-put-v1',row.target_id,row.actor_id]))}];
+    });
+  }
+  /** The reactions exports list as put after the second `after` and up to `until`, at most REACTIONS, the newest, each with the
+   *  message it is on, whenever that was sent (ADR-0460). One that has a read of its own is left to that read, as a
+   *  received one is (ADR-0464). */
   private async reactedBetween(after:number,until:number,to:Audience):Promise<{row:string;space:string;message:ShownMessage;put:Put}[]> {
-    // An export writes local times, so days are compared first, a day wide of either end, and each reaction's own second after.
-    const day=(seconds:number)=>new Date(Math.min(Math.max(seconds,0),253402300799)*1000).toISOString().slice(0,19);
-    const rows=(await this.s.archive.pool.query(`SELECT id,object_id,revision,payload_hash,at FROM (${LATEST}) latest
-      WHERE jsonb_path_exists(convert_from(payload,'UTF8')::jsonb,'$.message.reactions[*].recent[*].date ? (@ >= $after && @ <= $until)',jsonb_build_object('after',$2::text,'until',$3::text)) ORDER BY at,id`,
-      [archiveScopes([to.space]),day(after-86400),day(until+86400)])).rows;
-    const found:{row:string;space:string;message:ShownMessage;put:Put}[]=[];
-    for(const row of rows) {
+    const s=this.s,puts=await this.exportedPuts('p.scope=ANY($1::text[]) AND p.put_at>$2 AND p.put_at<=$3',[archiveScopes([to.space]),after,until],to.bots);
+    const read=new Set((await s.control.query('SELECT event_id FROM task_reads WHERE event_id=ANY($1::text[])',[puts.map(put=>put.read)])).rows.map(row=>row.event_id as string));
+    const own=puts.filter(put=>!read.has(put.read)),on=new Map<string,{row:string;space:string;message:ShownMessage}>();
+    for(const row of await this.newest(own.map(put=>put.object))) {
       const shown=await this.look(row,to);
-      for(const put of shown?.message.reactions??[])if(put.at>after&&put.at<=until)found.push({row:row.id,space:shown!.space,message:shown!.message,put});
+      if(shown)on.set(row.object_id,{row:row.id,space:shown.space,message:shown.message});
     }
-    return found.sort((a,b)=>a.put.at-b.put.at).slice(-REACTIONS);
+    return own.flatMap(put=>on.has(put.object)?[{...on.get(put.object)!,put}]:[]).slice(-REACTIONS);
+  }
+  /** The newest version of each of these messages. */
+  private async newest(objects:readonly string[]):Promise<Record<string,any>[]> {
+    return objects.length?(await this.s.archive.pool.query(newestOf('r.object_id=ANY($1::text[])'),[[...new Set(objects)]])).rows:[];
   }
 
+  /** Every version of these messages. */
+  private async versions(objects:readonly string[]):Promise<{object_id:string;event_id:string}[]> {
+    return objects.length?(await this.s.archive.pool.query(`SELECT r.object_id,o.event_id FROM source_revisions r JOIN source_observations o ON o.revision_id=r.id
+      WHERE r.object_id=ANY($1::text[])`,[[...objects]])).rows:[];
+  }
   /** The messages, of `objects`, that a read holds in any of their versions. */
   private async held(objects:readonly string[]):Promise<Set<string>> {
-    if(!objects.length)return new Set();
-    const versions=(await this.s.archive.pool.query(`SELECT r.object_id,o.event_id FROM source_revisions r JOIN source_observations o ON o.revision_id=r.id
-      WHERE r.object_id=ANY($1::text[])`,[[...objects]])).rows;
+    const versions=await this.versions(objects);
     const reads=new Set((await this.s.control.query(`SELECT event_id FROM task_reads WHERE event_id=ANY($1::text[])`,[versions.map(row=>row.event_id)])).rows.map(row=>row.event_id as string));
-    return new Set(versions.filter(row=>reads.has(row.event_id)).map(row=>row.object_id as string));
+    return new Set(versions.filter(row=>reads.has(row.event_id)).map(row=>row.object_id));
   }
 
   /**
@@ -774,7 +784,11 @@ export class TaskReadRepository {
     const tasks={total:rows.length,open:rows.filter(row=>row.state==='open'&&!row.archived).length,closed:rows.filter(row=>row.state!=='open'&&!row.archived).length,
       archived:rows.filter(row=>row.archived).length,by_hand:rows.filter(row=>row.made_by!==null&&row.made_by!=='nocheh').length,topics:rows.filter(row=>row.tracks_topic).length};
     const code=Number((await s.control.query('SELECT count(*) FROM task_reads WHERE project_id=$1 AND group_id=ANY($2::text[]) AND code IS NOT NULL',[project,groups])).rows[0].count);
-    const counts={...(one===null?{}:{group:one}),groups:groups.length,tasks,reads:reads.size+code,scan:{messages:scanned,model_calls:Math.ceil(scanned/SCAN_WINDOW)}};
+    // From the oldest message that a read holds on, each reaction that only an export lists is read in its turn among the reads
+    // (ADR-0464); the scan shows its windows the ones put before.
+    const again=events.filter(row=>reads.has(row.id)),puts=!again.length?[]:(await this.exportedPuts('p.scope=ANY($1::text[]) AND p.put_at>=$2',
+      [archiveScopes(groups),again.reduce((first,row)=>Math.min(first,Number(row.at)),Infinity)],new Set(await nochehTelegramAccounts(s.control)))).filter(put=>put.user);
+    const counts={...(one===null?{}:{group:one}),groups:groups.length,tasks,reads:reads.size+code+puts.length,scan:{messages:scanned,model_calls:Math.ceil(scanned/SCAN_WINDOW)}};
     if(!body.apply)return {apply:false,...counts,model_calls:counts.reads+counts.scan.model_calls};
     const id=digest(canonical(['task-rebuild-v1',project,body.operation_id]));
     // The scan is written first, held back until the rest is done: from now on no read runs. It reads up to the newest
@@ -791,13 +805,17 @@ export class TaskReadRepository {
     const lists=(await s.control.query(`SELECT DISTINCT group_id FROM task_checklists`)).rows.map(row=>row.group_id as string).filter(space=>groups.includes(parentSpace(space)??space));
     if(lists.length)await s.control.query(`DELETE FROM task_checklists WHERE group_id=ANY($1::text[])`,[lists]);
     // Each read waits again, dated by its message so the oldest is read first; its next round's changes are new ones.
-    const again=events.filter(row=>reads.has(row.id));
     if(again.length)await s.control.query(`UPDATE task_reads r SET state='pending',reason=NULL,answer=NULL,applied='[]'::jsonb,unsure='[]'::jsonb,tries=0,next_at=now(),
         round=r.round+1,created_at=to_timestamp(v.at),updated_at=now() FROM unnest($1::text[],$2::bigint[]) v(id,at) WHERE r.event_id=v.id`,
       [again.map(row=>row.id),again.map(row=>Number(row.at))]);
     // The news of the code too, dated by its newest piece; news that still gathers is read anyway.
     if(code)await s.control.query(`UPDATE task_reads SET state='pending',reason=NULL,answer=NULL,applied='[]'::jsonb,unsure='[]'::jsonb,tries=0,next_at=now(),
         round=round+1,created_at=(code->'news'->-1->>'at')::timestamptz,updated_at=now() WHERE project_id=$1 AND group_id=ANY($2::text[]) AND code IS NOT NULL AND gathers IS NULL`,[project,groups]);
+    // And each of those reactions, dated by when it was put.
+    if(puts.length)await s.control.query(`INSERT INTO task_reads(event_id,put,created_at) SELECT v.id,v.put,to_timestamp((v.put->>'at')::bigint) FROM unnest($1::text[],$2::jsonb[]) v(id,put)
+      ON CONFLICT(event_id) DO UPDATE SET put=excluded.put,state='pending',reason=NULL,answer=NULL,applied='[]'::jsonb,unsure='[]'::jsonb,tries=0,next_at=now(),
+        round=task_reads.round+1,created_at=excluded.created_at,updated_at=now()`,
+      [puts.map(put=>put.read),puts.map(({object,user,name,at,reaction})=>JSON.stringify({object,user,name,at,reaction}))]);
     await s.control.query(`UPDATE task_scans SET next_at=now(),updated_at=now() WHERE id=$1 AND next_at='infinity'`,[id]);
     return {apply:true,scan_id:id,state:'started',...counts,trashed};
   }
@@ -813,13 +831,14 @@ export class TaskReadRepository {
       // from now on starts a read of its own.
       const row=(await this.s.control.query(`UPDATE task_reads SET next_at=now()+interval '3 minutes',gathers=NULL,updated_at=now() WHERE event_id=(SELECT event_id FROM task_reads
         WHERE state='pending' AND next_at<=now() ORDER BY created_at,event_id LIMIT 1 FOR UPDATE SKIP LOCKED)
-        RETURNING event_id,tries,answer,round,project_id,group_id,code,created_at<now()-make_interval(mins=>$1) AS late`,[READ_WAIT_MINUTES])).rows[0];
+        RETURNING event_id,tries,answer,round,project_id,group_id,code,put,created_at<now()-make_interval(mins=>$1) AS late`,[READ_WAIT_MINUTES])).rows[0];
       if(!row)break;
       // A rebuild that sends the message to be read again while this read runs starts a new round (ADR-0437): what this
       // read finds is then written nowhere, and the new round reads it again.
       const id=row.event_id as string,round=Number(row.round);
       try {
-        const outcome=row.code?await this.readCode(id,row.project_id,row.group_id,row.code,row.answer,round):await this.read(id,row.answer,round);
+        const outcome=row.code?await this.readCode(id,row.project_id,row.group_id,row.code,row.answer,round):row.put?await this.readPut(id,row.put,row.answer,round)
+          :await this.read(id,row.answer,round);
         if(outcome.state==='waiting') {
           if(row.late===true)await this.settle(id,'skipped','not_ready',round);
           else await this.s.control.query(`UPDATE task_reads SET next_at=now()+interval '5 seconds' WHERE event_id=$1 AND state='pending'`,[id]);
@@ -996,6 +1015,40 @@ export class TaskReadRepository {
     const who=pulls.by??last.by,sender:Sender={actor:{kind:'member',...(who?{name:who}:{})},account:null};
     return this.apply(id,project,group,sender,view,aliases,asked,null,null,round?'round:'+round:'',codeSource(item));
   }
+  /**
+   * Reads one reaction that only an export lists, in a rebuild (ADR-0464): as of the second it was put, with the message it is
+   * on, whether Nocheh received that or an export brought it, and with the chat before it, as a received reaction is read.
+   */
+  private async readPut(id:string,{object:target,user,name,at,reaction}:StoredPut,saved:unknown,round:number):Promise<Outcome> {
+    const s=this.s,row=(await this.newest([target]))[0],binding=await s.guards.state();
+    const space=row?await s.access.space({store:'archive',kind:'event',id:row.id,revision:row.revision,input_hash:row.payload_hash}):null;
+    const project=space&&groupSpace(space)?(await s.projects.effective(space)).project:null;
+    if(!space||!project||project.state!=='active')return {state:'skipped',reason:'no_project'};
+    const view=await s.tasks.autoView(project.id,space,new Date(at*1000));
+    if(!view)return {state:'skipped',reason:'turned_off'};
+    await s.control.query(`UPDATE task_reads SET project_id=$2,group_id=$3,put=put||jsonb_build_object('event',$4::text) WHERE event_id=$1`,[id,project.id,space,row!.id]);
+    const on=await this.look(row!,{space,whole:false,principal:s.access.principal(space),binding,bots:new Set(await nochehTelegramAccounts(s.control))});
+    if(!on)return {state:'skipped',reason:'not_read'};
+    let sender:Sender;
+    try{sender=await s.reactor(user,name,space);}
+    catch(error){if(error instanceof HttpError&&error.status===403)return {state:'skipped',reason:'sender_not_allowed'};throw error;}
+    const kept=saved&&typeof saved==='object'?saved as {changes?:unknown;aliases?:Aliases}:null;let {aliases,taskName,byAccount}=named(view),asked:Asked[];
+    if(kept?.aliases){asked=readAnswer({changes:kept.changes});aliases=kept.aliases;}
+    else {
+      const when=(seconds:number)=>localMinute(seconds,view.zone),chat=await this.chat({at,put:id},space,view,binding,{hours:CHAT_HOURS,least:CHAT_LEAST});
+      const place=directory().get(space),group=parentSpace(space)??space,pulls=s.pulls?await s.pulls.pullsAt(project.id,at*1000,when):[];
+      // The tasks its message was about when that was read, as a received reaction is told them.
+      const tasks=(await s.control.query(`SELECT DISTINCT unnest(tasks) AS id FROM task_reads WHERE event_id=ANY($1::text[]) AND state='done'`,[(await this.versions([target])).map(item=>item.event_id)])).rows
+        .map(task=>taskName.get(task.id)).filter((task):task is string=>!!task);
+      const payload={project:project.name,group:directory().get(group)?.title??null,topic:place?.kind==='topic'?place.title??null:null,
+        ...listPart(view,space,view.today,await this.howItWorks(group,project.id)),...(pulls.length?{pull_requests:pulls}:{}),chat:chat.messages,
+        about:[{...entryOf(when(on.message.at),null,on.message,byAccount,wordsOf(on.message)),...(tasks.length?{tasks:tasks.slice(0,10)}:{})}],
+        message:entryOf(when(at),null,{name,account:appAccount('telegram',user)},byAccount,{reaction})};
+      asked=readAnswer(await this.call(row!.id,space,binding,payload,[...chat.seen,...on.seen],{},id));
+      await s.control.query('UPDATE task_reads SET answer=$2 WHERE event_id=$1 AND round=$3',[id,JSON.stringify({changes:asked,aliases}),round]);
+    }
+    return this.apply(id,project.id,space,sender,view,aliases,asked,null,null,'put:'+id+':'+round,null,row!.id);
+  }
   /** How work moves in `group`, as a read is told it: what the owner wrote for its project (ADR-0459), and the group's own
    *  note (ADR-0413). What the owner wrote for the group wins over what they wrote for the project, and that over what
    *  Nocheh learned from the group's messages: the one that wins comes last and says so. Null when there is neither. */
@@ -1048,7 +1101,7 @@ export class TaskReadRepository {
       if(!own&&!text&&!list)return null;
       const seen=[...(text?[text]:[]),...(name?[name]:[]),...(list?[...(list.title?[list.title]:[]),...list.items.slice(0,LIST_ITEMS).map(item=>item.text)]:[])];
       const at=Number.isSafeInteger(message.date)?message.date:Number(row.at);
-      found=own?{space:where,message:null,seen:[]}:{space:where,message:{at,account,name,text,list,edited:!!edited,reactions:exportedReactions(message,at,bots)},seen};
+      found=own?{space:where,message:null,seen:[]}:{space:where,message:{at,account,name,text,list,edited:!!edited},seen};
     }
     this.shown.set(key,found);
     while(this.shown.size>CHAT_KEPT)this.shown.delete(this.shown.keys().next().value!);
@@ -1068,39 +1121,38 @@ export class TaskReadRepository {
     return this.emojis;
   }
 
-  /** The reactions on messages a read is shown, by each message's own id (ADR-0460), as they stand: those an export lists on
-   *  them, and those received since, where a person's newest reaction to a message replaces their earlier ones. A read of a
-   *  reaction is not shown that one, `but`, again. */
-  private async reactionsOn(messages:ReadonlyMap<string,Pick<ShownMessage,'reactions'>>,to:Omit<Audience,'space'|'whole'>,but:string|null=null):Promise<{object:string;put:Put}[]> {
-    const s=this.s,puts=new Map([...messages].map(([object,message])=>[object,message.reactions]));
+  /** The reactions on messages a read is shown (ADR-0460), as they stand, oldest first: those received, and those only an
+   *  export lists (ADR-0464). A read of a reaction is not shown that one, `but`, again. */
+  private async reactionsOn(objects:readonly string[],to:Omit<Audience,'space'|'whole'>,but?:string):Promise<{object:string;put:Put}[]> {
+    const s=this.s,puts:{object:string;put:Put}[]=(await this.exportedPuts('p.target_id=ANY($1::text[])',[objects],to.bots)).filter(put=>put.read!==but).map(put=>({object:put.object,put}));
     const live=(await s.control.query(`SELECT target_id,event_id FROM reaction_states WHERE mode='individual' AND target_id=ANY($1::text[]) ORDER BY updated_at DESC,event_id LIMIT $2`,
-      [[...messages.keys()],REACTIONS*5])).rows;
+      [objects,REACTIONS*5])).rows.filter(row=>row.event_id!==but);
     const captured=await s.archive.capturedMany(live.map(row=>row.event_id as string)),changes:{object:string;change:any}[]=[];
     for(const row of live) {
       const reference=captured.get(row.event_id)?.reference;
       if(!reference||!await s.access.canRead(to.principal,reference,to.binding))continue;
       const guarded=await s.guards.read('events:'+row.event_id,to.binding).catch(error=>{if(error instanceof HttpError)return null;throw error;});
       const change=(guarded?.value as any)?.payload?.message_reaction;
-      if(change&&Number.isSafeInteger(change.date))changes.push({object:row.target_id,change:row.event_id===but?{...change,new_reaction:[]}:change});
+      if(change&&Number.isSafeInteger(change.date))changes.push({object:row.target_id,change});
     }
     // Without an answer from Telegram the chat is still read, with a custom emoji it never told of as just that.
     const names=await this.emojiNames(changes.flatMap(({change})=>change.new_reaction)).catch(():EmojiNames=>this.emojis);
     for(const {object,change} of changes) {
       const {name,account}=sender({from:change.user},to.bots),reaction=reactionWords(change.new_reaction,names);
-      const others=puts.get(object)!.filter(put=>!account||put.account!==account);
-      puts.set(object,reaction.length?[...others,{at:change.date,account,name,reaction}]:others);
+      if(reaction.length)puts.push({object,put:{at:change.date,account,name,reaction}});
     }
-    return [...puts].flatMap(([object,list])=>list.map(put=>({object,put}))).sort((a,b)=>a.put.at-b.put.at);
+    return puts.sort((a,b)=>a.put.at-b.put.at);
   }
 
   /** The chat a read is shown (ADR-0438), oldest first, the words in it, which the secret check read, and its newest message:
-   *  what was sent in `space` before the message `until.event`, or, for a read of the code (ADR-0458), up to the second
-   *  `until.at` in the group `space` with all its topics, each message under its topic's name; and the reactions put on those
-   *  messages by then, each at its own time. */
-  private async chat(until:{event:string}|{at:number},space:string,view:AutoView,binding:GuardBinding,window:ChatWindow):
+   *  what was sent in `space` before the message `until.event`, or up to the second `until.at`: for a reaction that only an
+   *  export lists, the read `until.put`, in its own chat or topic (ADR-0464), and for a read of the code (ADR-0458) in the group
+   *  `space` with all its topics, each message under its topic's name; and the reactions put on those messages by then, each at
+   *  its own time. */
+  private async chat(until:{event:string}|{at:number;put?:string},space:string,view:AutoView,binding:GuardBinding,window:ChatWindow):
     Promise<{messages:Record<string,unknown>[];seen:string[];newest:{id:string;space:string}|null}> {
-    const s=this.s,{byAccount}=named(view),when=(seconds:number)=>localMinute(seconds,view.zone),whole='at' in until,to:Audience={space,whole,principal:s.access.principal(space),binding,bots:new Set(await nochehTelegramAccounts(s.control))};
-    const own=whole?`SELECT $1::bigint AS at,'infinity'::timestamptz AS received_at,'' AS object_id`:`SELECT e.occurred_at::bigint AS at,e.received_at,r.object_id FROM events e
+    const s=this.s,{byAccount}=named(view),when=(seconds:number)=>localMinute(seconds,view.zone),whole='at' in until&&!until.put,to:Audience={space,whole,principal:s.access.principal(space),binding,bots:new Set(await nochehTelegramAccounts(s.control))};
+    const own='at' in until?`SELECT $1::bigint AS at,'infinity'::timestamptz AS received_at,'' AS object_id`:`SELECT e.occurred_at::bigint AS at,e.received_at,r.object_id FROM events e
         JOIN source_observations o ON o.event_id=e.id JOIN source_revisions r ON r.id=o.revision_id WHERE e.id=$1 AND e.occurred_at ~ '^[0-9]{1,12}$' LIMIT 1`;
     // The newest version of each message sent before then, newest first, as far back as `seconds`.
     const rows=async(seconds:number)=>(await s.archive.pool.query(`WITH own AS (${own})
@@ -1134,7 +1186,7 @@ export class TaskReadRepository {
     // A quiet chat still shows its last messages, whatever their age.
     if(kept.length<Math.min(window.least,most)&&!full)await take(await rows(CHAT_LEAST_DAYS*86400),()=>kept.length>=Math.min(window.least,most));
     kept.reverse();
-    for(const {object,put} of (await this.reactionsOn(on,to,'event' in until?until.event:null)).filter(({put})=>put.at<=limit).slice(-REACTIONS)) {
+    for(const {object,put} of (await this.reactionsOn([...on.keys()],to,'event' in until?until.event:until.put)).filter(({put})=>put.at<=limit).slice(-REACTIONS)) {
       const message=on.get(object)!,{says,seen:words}=reactionOn(put,message,when);
       kept.push({at:put.at,entry:entryOf(when(put.at),message.topic,put,byAccount,says)});seen.push(...words);
     }
@@ -1259,9 +1311,9 @@ export class TaskReadRepository {
 
   /** Each change the reader is sure of is written as Nocheh's; the others, and any the list refuses, are left out: kept in
    *  the Updates tab, where the owner may still apply one, and asked of nobody (ADR-0433). `code` is the news of the code it
-   *  read, when it read no message (ADR-0458). */
+   *  read, when it read no message (ADR-0458), and `event` the message, when that is not the read's own `id`. */
   private async apply(id:string,project:string,space:string,sender:Sender,view:AutoView,aliases:Aliases,asked:Asked[],list:ListKept|null=null,
-    scan:{before:number}|null=null,round='',code:CodeSource|null=null):Promise<Outcome> {
+    scan:{before:number}|null=null,round='',code:CodeSource|null=null,event=id):Promise<Outcome> {
     const applied:ReadChange[]=[],unsure:ReadChange[]=[],tasks=new Map(view.tasks.map(task=>[task.id,task]));
     const people=new Map(view.people.map(person=>[person.id,person.name])),titles=new Map(view.tasks.map(task=>[task.id,task.title]));
     const writer=sender.actor.kind==='owner'?{owner:true as const}:{account:sender.account,name:sender.actor.kind==='member'?sender.actor.name??null:null};
@@ -1335,7 +1387,7 @@ export class TaskReadRepository {
       if(!change.sure||sender.readOnly){unsure.push(sender.readOnly&&change.sure?{...entry,problem:'sender_reads_only'}:entry);continue;}
       if(!task&&!fresh&&++added>(scan?SCAN_NEW:READ_NEW)){unsure.push({...entry,problem:'too_many_new_tasks'});continue;}
       try {
-        const written=await this.s.tasks.autoApply({event:id,project,group:space,writer,...(round?{round}:{}),...(code?{code}:{})},{key:task?task.id:fresh?'item:'+fresh.item:'new:'+index,task:task?.id??null,...(task?{revision:task.revision}:{}),body,why:change.why});
+        const written=await this.s.tasks.autoApply({event,project,group:space,writer,...(round?{round}:{}),...(code?{code}:{})},{key:task?task.id:fresh?'item:'+fresh.item:'new:'+index,task:task?.id??null,...(task?{revision:task.revision}:{}),body,why:change.why});
         applied.push({...entry,task:written.id});
         // The item stands for its new task from now on, whatever either is renamed to.
         if(fresh&&list!.items[fresh.item])list!.items[fresh.item]!.task=written.id;

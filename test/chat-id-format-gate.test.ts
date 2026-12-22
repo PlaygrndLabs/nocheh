@@ -29,7 +29,7 @@ const allowlist:readonly (readonly [string,Owner,number,string])[]=[
   // (dashboard/lib/chats-model.ts), and the tester finds chats by their Telegram ids.
   // The Telegram adapter's legitimate reads of Telegram's own formats
   ['dashboard/lib/chats-model.ts','adapter',1,'validUserId: a Telegram user id typed to add a member by ID'],
-  ['dashboard/lib/messages-format.ts','adapter',1,'a Desktop export matched to its group by the -100 id'],
+  ['dashboard/lib/messages-format.ts','adapter',1,'a Desktop export matched to its group by its Telegram id'],
   ['services/telegram/gateway.py','adapter',3,'raw Telegram chat, user and message ids at the front door, and the user id a member check asks about'],
   ['services/telegram/server.py','adapter',1,'a refresh names a raw Telegram chat'],
   ['src/assistant-policy.ts','adapter',1,'TELEGRAM_OWNER_ID'],

@@ -292,6 +292,11 @@ WORKFLOW = ('In this group "shipped" means the builder handed the work on for re
 # What the owner says of a project, and what a group's messages looked like: they differ on when merged work is done.
 TESTED_LAST = 'After a merge Mira Chen tests the work on staging. It is done once she says it works there.'
 MERGED_IS_DONE = 'Ali Rahimi merges the pull requests, and merged work is done.'
+# What the owner says of a team's reactions, and of a review that someone else does lately.
+USUALLY_ALI = ('Devon Park builds the work. Usually Ali Rahimi reviews it and merges it. But lately Ali has little time, so Mira Chen often does both; the chat shows who does it. Merged work is done. '
+               'A green tick ✅ on a message, whoever puts it, says that what the message is about is done. A like 👍 or eyes 👀 from Ali only means that Ali has read it.')
+MIRA_ANSWERED = 'A tick from Mira Chen here only says that she has answered the message. It does not say that any work is done.'
+OLD_COUPONS = task('t14', 'Take down the old coupon page', waits_on=['p3'], here=True, notes='Devon takes it down once Ali says yes.')
 
 
 def note_question(messages, earlier_note=None, topics=('Releases',)):
@@ -772,6 +777,23 @@ CASES = [
     # What the owner's words leave open, a learned note still tells.
     ('project_text_with_learned', question(said('Devon', 'Login page shipped.', 'p2'), workflow=both(TESTED_LAST, WORKFLOW, learned=True)),
      [want('t1', never={'stage': {'done', 'dropped'}}, stage={'review', 'doing'}, waits_on=['p3'])]),
+    # It can tell a reaction that finishes work from one that says little, and who does a step most of the time, which is not
+    # always. A group's own note goes first in this too.
+    ('project_text_like_is_read', question({'from': 'Ali', 'person': 'p3', 'reaction': ['👍']}, about=[sent(40, 'Devon', 'Ali, may I take the old coupon page down?', 'p2')], tasks=ASKS + [OLD_COUPONS],
+        workflow=USUALLY_ALI), []),
+    ('project_text_like_is_read_fa', question({'from': 'Ali', 'person': 'p3', 'reaction': ['👍']}, about=[sent(40, 'Devon', 'علی، صفحه قدیمی کوپن رو بردارم؟', 'p2')], tasks=ASKS + [OLD_COUPONS],
+        workflow=USUALLY_ALI), []),
+    ('project_text_tick_is_done', question({'from': 'Ali', 'person': 'p3', 'reaction': ['✅']}, about=[sent(40, 'Mira', 'Ali, please send the refund rules to the bank.', 'p1')],
+        tasks=ASKS + [task('t15', 'Send the refund rules to the bank', waits_on=['p3'], here=True)], workflow=USUALLY_ALI), [want('t15', stage='done')]),
+    ('project_text_other_reviewer', question(said('Mira', 'Ali has no time today, I am reviewing the gift card balance page now.', 'p1'), tasks=ASKS + [MOVED], workflow=USUALLY_ALI),
+     [want('t12', never={'stage': {'todo', 'done', 'dropped'}}, waits_on=['p1'])]),
+    ('project_text_other_reviewer_fa', question(said('Mira', 'علی امروز وقت نداره، من دارم صفحه موجودی کارت هدیه رو ریویو می‌کنم.', 'p1'), tasks=ASKS + [MOVED], workflow=USUALLY_ALI),
+     [want('t12', never={'stage': {'todo', 'done', 'dropped'}}, waits_on=['p1'])]),
+    ('project_text_other_reviewer_code', code_question(happened(pull(212, 'Gift card balance page', DEVON_GH, before(26 * 60), 'merged', 'devon/gift-card-balance', MESSAGE_AT, reviews=[(MIRA_GH, 'approved', before(2))]),
+                                                                ('merged', MIRA_GH)), tasks=TEAM + [MOVED], chat=filler(30, 300, 30), workflow=USUALLY_ALI), [want('t12', stage='done')]),
+    ('project_text_reaction_note_wins', question({'from': 'Mira', 'person': 'p1', 'reaction': ['✅']},
+        about=[sent(40, 'Devon', 'The gift card balance page is up for review. Mira, did the bank answer you?', 'p2')], tasks=ASKS + [MOVED], workflow=both(USUALLY_ALI, MIRA_ANSWERED)),
+     [want('t12', optional=True, never={'stage': {'todo', 'done', 'dropped'}})]),
     # Reactions (ADR-0460): one may say what no message does, as this team's tick, and is read as what its note, or the
     # message it is on, makes of it. In the chat before a new message or news of the code it is there to read them by.
     ('reaction_sign', question({'from': 'Mira', 'person': 'p1', 'reaction': ['✅']}, about=[sent(2 * 1440, 'Mira', CARD_POST['en'], 'p1')], tasks=ASKS + [MOVED], workflow=SIGNS),

@@ -46,6 +46,16 @@ and records that topic beside the exported message; an export mapped to its own
 live supergroup then files the message under that live topic. Messages in
 General, or whose reply chain leaves the export, stay at group level.
 
+You can export a chat again at any time and import it whole, for example to bring
+the reactions people put since. A message Nocheh already has, received live or
+from an earlier export, is not stored twice: it counts as already kept, and the
+import takes over only the reactions on it, and a photo or file Nocheh lacks
+([ADR-0464](adr/0464-a-message-is-kept-once-however-often-its-chat-is-exported.md)).
+Map the export to the same chat as before, and export a basic group from the same
+Telegram account as before: Telegram numbers its messages for each member. An
+import of another account's export, or into another chat, stops and says so. To
+have custom emoji reactions read as the emoji they stand for, export with stickers.
+
 A mapped export is read in the chat it was mapped to, like a live message there.
 Only Honcho memory learns it, after the owner's explicit choice on the import;
 Hermes native notes never review imported messages (ADR-0198).

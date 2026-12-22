@@ -149,7 +149,8 @@ replies to it come ticked, so they are hidden with it unless you untick them; **
 brings them back ([ADR-0329](adr/0329-hiding-a-message-hides-its-direct-replies.md)).
 
 **Import** takes a Telegram Desktop JSON export, folder or ZIP. Review chats, counts and
-missing files, then start; an import can stop and resume. Imports send no replies, and
+missing files, then start; an import can stop and resume. A chat can be imported again at any
+time: messages Nocheh already has are not kept twice. Imports send no replies, and
 learning from them is off unless you tick **Let the assistant learn from this history**.
 Details: [import-export.md](import-export.md).
 

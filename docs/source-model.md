@@ -80,8 +80,11 @@ private evidence into a public read. Foreign keys maintain referential integrity
 audience checks still control source reads, search, files, and graph resolution.
 
 Telegram Bot API and Desktop parsing is confined to the legacy v1 source adapter.
-Desktop identifiers stay in their own namespace even when mapped to an existing
-Telegram audience. A Desktop export records a reply to another chat as that
+A supergroup's or channel's export that is mapped to its own live chat shares the
+live messages' identities. Other Desktop identifiers stay in their own namespace
+even when mapped to an existing Telegram audience; a message of theirs that the
+archive holds under another number is found by its sender, second and words and
+not stored again ([ADR-0464](adr/0464-a-message-is-kept-once-however-often-its-chat-is-exported.md)). A Desktop export records a reply to another chat as that
 chat's message id beside `reply_to_peer_id`, so the Desktop adapter (version 4)
 makes no reply relation for it: this chat's message with that id is another
 message. Projections are made once, at capture, so an export archived earlier

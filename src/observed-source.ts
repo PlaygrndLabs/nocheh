@@ -50,7 +50,8 @@ export function telegramMessageAudience(message:Record<string,any>,chatId:string
  *  alone, never the value's shape. */
 export const repliesElsewhere=(message:unknown):boolean=>{const peer=record(message).reply_to_peer_id;return peer!==undefined&&peer!==null;};
 
-const desktopActor=(value:unknown):SourceIdentity|undefined=>{
+/** Whom an export names as user7 or channel7, as the archive names who sent or reacted: an account or a chat. */
+export const desktopActor=(value:unknown):SourceIdentity|undefined=>{
   const match=/^(user|channel)([1-9][0-9]{0,15})$/.exec(external(value)??'');
   return !match?undefined:match[1]==='user'?{platform:'telegram',namespace:'bot-api',kind:'actor',external_id:match[2]!}:conversation('-100'+match[2]);
 };

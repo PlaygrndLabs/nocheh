@@ -62,7 +62,8 @@ test('a mapped Desktop export has the audience of the chat it was mapped to; an 
   assert.equal(audience('desktop:private_supergroup:1234567890'),undefined);
 });
 
-test('imported copies of live messages are marked and lose to the live copy; newer exports replace older ones',
+// ADR-0464: a message is kept once, however often its chat is exported. Only a photo or file the archive lacks brings a copy.
+test('an export brings a copy of a live message only for the photo it lacks; newer exports replace older ones',
   {skip:process.env.NOCHEH_STORES_FIXTURE!=='1',timeout:180000},async()=>{
   const config={host:process.env.PGHOST!,user:'nocheh',database:'nocheh',password:process.env.PGPASSWORD!},check=new pg.Pool(config);
   try{assert.equal((await check.query("SELECT current_setting('cluster_name') AS name")).rows[0].name,'nocheh-stores-fixture');}finally{await check.end();}
@@ -72,28 +73,39 @@ test('imported copies of live messages are marked and lose to the live copy; new
   const s=fixtureServices(stores,{dataDir:'/tmp/nocheh-desktop-identity-fixture',detectorVersion:'fixture',policy:()=>({enabled:true,owner_id:'42',group_ids:[group]}),
     runtime:async()=>{throw Error('runtime_not_expected');},memoryEngine:honchoEngine(async()=>{throw Error('honcho_not_expected');})});
   const chat={id:bare,type:'public_supergroup'};
-  const record=async(value:Envelope)=>await s.imports.record(owner,{event:value,artifacts:[],derived:[]}) as any;
+  const record=async(value:Envelope,artifacts:unknown[]=[])=>await s.imports.record(owner,{event:value,artifacts,derived:[]}) as any;
+  const photo=(value:Envelope)=>{const ref='desktop:photo:photos/a.jpg';return [{id:digest(digest(value.key)+':'+ref),source_ref:ref,kind:'photo',state:'pending',metadata:{}}];};
+  const events=async()=>Number((await stores.archive.query('SELECT count(*) AS n FROM events WHERE scope=$1',[group])).rows[0].n);
   try{
     const seen=(await s.capture.capture(live(group,5,9,'seen live'))).source.reference;
-    const copy=await record(desktop(group,chat,{id:5,from:'Example',from_id:'user7',text:'seen live'}));
-    assert.equal(copy.live_copy,true);assert.equal(copy.duplicate,false);
-    assert.deepEqual(await s.retirements.revisions(seen.id),[copy.id,seen.id],'the live copy is the one memory learns');
-    assert.deepEqual([...await s.retirements.liveCopies([copy.id,seen.id])],[copy.id]);
-    const hits=await s.sources.search(owner,'seen live');
-    assert.equal(hits.find(hit=>hit.id===copy.id)?.live_copy,true);assert.equal(hits.find(hit=>hit.id===seen.id)?.live_copy,undefined);
+    const again=await record(desktop(group,chat,{id:5,from:'Example',from_id:'user7',text:'seen live'}));
+    assert.deepEqual(again,{id:seen.id,reference:seen,duplicate:true,held:true,live_copy:true,telegram_replies:0});assert.equal(await events(),1);
     // The bot's own reply, repeated by the export, is also already saved live.
     const sent=(await s.capture.capture({version:1,key:'desktop-identity:delivered:'+group,origin:'live',kind:'telegram_delivered_message',bot_id:'fixture',
       scope:group,source_id:'8',revision:'8',occurred_at:null,text:'bot reply',
       payload:{message:{message_id:8,date:1700000001,chat:{id:Number(group),type:'supergroup'},from:{id:9,is_bot:true,first_name:'Bot'},text:'bot reply'}}})).source.reference;
-    const echo=await record(desktop(group,chat,{id:8,from:'Bot',from_id:'user9',text:'bot reply'}));
-    assert.equal(echo.live_copy,true,'an exported copy of the bot reply counts as already kept');
-    assert.deepEqual(await s.retirements.revisions(echo.id),[echo.id,sent.id],'the sent reply, not the export, is what memory keeps');
+    assert.equal((await record(desktop(group,chat,{id:8,from:'Bot',from_id:'user9',text:'bot reply'}))).id,sent.id);assert.equal(await events(),2);
+    // A photo Nocheh could not fetch: the export has it, so its copy is kept beside the live message, in the topic Telegram gave
+    // that one. An export tells a topic only by replies, and may tell none or another.
+    const pictured=live(group,11,10,'the new sign');
+    (pictured.payload as any).message={...(pictured.payload as any).message,chat:{id:Number(group),type:'supergroup',is_forum:true},message_thread_id:3,is_topic_message:true,
+      photo:[{file_id:'photo-11',file_unique_id:'p11',width:90,height:90}]};
+    const shown=(await s.capture.capture(pictured)).source.reference;
+    const exported=desktop(group,chat,{id:11,from:'Example',from_id:'user7',text:'the new sign',photo:'photos/a.jpg'});(exported.payload as any).topic_id=4;
+    const copy=await record(exported,photo(exported));
+    assert.notEqual(copy.id,shown.id);assert.deepEqual([copy.live_copy,copy.duplicate,copy.held],[true,false,undefined]);
+    assert.equal(await s.access.space(copy.reference),group+'/topic/3');
+    assert.deepEqual(await s.retirements.revisions(shown.id),[copy.id,shown.id],'the live copy is the one memory learns');
+    assert.deepEqual([...await s.retirements.liveCopies([copy.id,shown.id])],[copy.id]);
+    const hits=await s.sources.search(owner,'the new sign');
+    assert.equal(hits.find(hit=>hit.id===copy.id)?.live_copy,true);assert.equal(hits.find(hit=>hit.id===shown.id)?.live_copy,undefined);
+    assert.deepEqual([(await record(exported,photo(exported))).id,await events()],[copy.id,4],'an import that was cut short goes on with the same copy');
     // Mapped imports are read and learned in their chat, under their topic when the importer found one.
     const topical=desktop(group,chat,{id:7,from:'Example',from_id:'user7',text:'in a topic',reply_to_message_id:3});(topical.payload as any).topic_id=3;
     assert.equal(await s.access.space((await record(topical)).reference),group+'/topic/3');
     assert.equal(await s.access.space((await record(desktop(group,chat,{id:9,from:'Example',from_id:'user7',text:'in General'}))).reference),group);
     assert.equal(await s.access.space((await record(desktop('desktop:public_supergroup:'+bare,chat,{id:10,from:'Example',from_id:'user7',text:'unmapped'}))).reference),null);
-    const people=await stores.archive.query("SELECT DISTINCT target_id FROM source_relations WHERE kind='authored_by' AND event_id=ANY($1::text[])",[[copy.id,seen.id]]);
+    const people=await stores.archive.query("SELECT DISTINCT target_id FROM source_relations WHERE kind='authored_by' AND event_id=ANY($1::text[])",[[copy.id,shown.id]]);
     assert.equal(people.rowCount,1,'the export and the live chat share one person');
     // A newer export of an edited message replaces the older export, whatever order they arrive in.
     const edited=await record(desktop(group,chat,{id:6,from:'Example',from_id:'user7',text:'edited',edited_unixtime:'1700000100'},'second'));

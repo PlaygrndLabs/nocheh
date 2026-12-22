@@ -38,8 +38,8 @@ message that names the branch once it is merged. Extends
   rebuild runs again.
 - A custom emoji is shown as the plain emoji it stands for, such as ✅. Nocheh asks Telegram the first time it sees each
   (`getCustomEmojiStickers`, which is sent the ids alone). While Telegram cannot be asked, the read of such a reaction is
-  tried again later, and a chat is read with it as `custom emoji`. So is one that Telegram does not know, and one of an
-  export.
+  tried again later, and a chat is read with it as `custom emoji`. So is one that Telegram does not know. An export's is
+  known by its picture ([ADR-0464](0464-a-message-is-kept-once-however-often-its-chat-is-exported.md)).
 - What a new message replies to, or is a reaction to, comes with when that was sent and with `tasks`: the listed tasks it
   was about when it was read, in any of its versions. Each read keeps the tasks it changed and those it was plainly about
   (`task_reads.tasks`), as news of a branch already did.
@@ -55,11 +55,10 @@ message that names the branch once it is merged. Extends
 <consequences>
 - Where the bot is no admin, a reaction put after the export was made is not known. Such a team's merge is then seen from
   the pull request itself, when the project's code is connected.
-- Imported custom emojis still all look alike, since an export does not say by its reactions which emoji a file stands for.
 - The bot's service has one more route, `/internal/telegram/custom-emoji`, which works with polling off.
 - A reaction an export only counts, with nobody named, is left out.
 - An export writes local times. A message's own time is there both ways, and the difference gives the time of its reactions.
-- A rebuild's count is still of messages: reactions add no model call.
+- Reactions add no model call to a scan. A rebuild reads each reaction on its own, as ADR-0464 says of an export's.
 - Checks: `test/store-task-reactions.test.ts` (an export with reactions put minutes and days later, in the note, both
   windows of a scan and a later read's chat; live ones that are replaced, taken back, or put later than the message that is
   read; custom emojis with Telegram there, away, and not knowing one), `test/store-task-reads.test.ts` (the tasks of an

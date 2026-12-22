@@ -52,6 +52,8 @@ export type UpdateRow = {
   unsure: (UpdateChange & {index: number})[];
   /** The push or pull request it was, when it was no message. */
   code?: CodeSource;
+  /** The message it was a reaction on, when only an export lists the reaction. */
+  message?: string;
 };
 export type UpdatePage = {updates: UpdateRow[]; needs: number};
 export type UpdateShow = 'needs' | 'all';
@@ -125,7 +127,7 @@ function ChangeRow({
           {!row.code ? (
             <a
               className="mt-1 inline-flex items-center gap-1 text-xs text-accent-text hover:underline"
-              href={href('messages', {source: row.event})}
+              href={href('messages', {source: row.message ?? row.event})}
             >
               <MessageSquare className="size-3" aria-hidden /> Open the message
             </a>

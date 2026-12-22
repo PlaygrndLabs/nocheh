@@ -237,7 +237,7 @@ export class OffRecordPurge {
       imports:!words.length?[]:(await archive.query("SELECT id FROM events WHERE kind='import_manifest'")).rows.map(row=>row.id as string)});
     // From now on a text one of the emptied copies was kept for is checked and saved anew (PreparedContextRepository).
     await control.query('UPDATE off_record_purges SET purged_at=now() WHERE object_id=$1',[object]);
-    await this.forgetControl(gone);
+    await this.forgetControl(object,gone);
 
     await this.relearn(quoting,await this.beside(quoting,gone));
     for(const carrier of carriers)await archive.query('UPDATE events SET payload=$2,wire=$3 WHERE id=$1',[carrier.id,Buffer.from(canonical(carrier.payload)),
@@ -427,8 +427,11 @@ export class OffRecordPurge {
    * answered card's person or project, stay the owner's. A request that lost its words with the message is closed: nobody
    * can read it to decide. Memory's space no longer starts at it.
    */
-  private async forgetControl(events:string[]):Promise<void> {
+  private async forgetControl(object:string,events:string[]):Promise<void> {
     await this.within(this.stores.control,async client=>{
+      // The reactions an export lists on it, and what auto update read in them (ADR-0464).
+      await client.query('DELETE FROM exported_reactions WHERE target_id=$1',[object]);
+      await client.query("DELETE FROM task_reads WHERE put->>'object'=$1",[object]);
       await client.query("UPDATE task_reads SET answer=NULL,applied='[]'::jsonb,unsure='[]'::jsonb WHERE event_id=ANY($1::text[])",[events]);
       const suggested=`jsonb_each(CASE WHEN jsonb_typeof(answer#>'{aliases,suggested}')='object' THEN answer#>'{aliases,suggested}' ELSE '{}' END) x(name,item)`;
       await client.query(`UPDATE task_reads SET answer=jsonb_set(answer,'{aliases,suggested}',(SELECT coalesce(jsonb_object_agg(name,item),'{}') FROM ${suggested} WHERE NOT (item->>'event'=ANY($1::text[]))))

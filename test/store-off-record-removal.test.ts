@@ -7,6 +7,7 @@ import {test} from 'node:test';
 import {digest,type Envelope} from '../src/archive.js';
 import {connectAdminStores,connectStores,initializeStoreDatabases} from '../src/stores/connections.js';
 import {honchoEngine} from '../src/memory/honcho.js';
+import {telegramMessageObject} from '../src/observed-source.js';
 import {OffRecordPurge} from '../src/stores/off-record-purge.js';
 import {OwnerStorageApi} from '../src/stores/owner-api.js';
 import {fixtureServices} from './fixture-agent.js';
@@ -24,9 +25,9 @@ test('the one-time removal counts the marked messages, removes exactly those wit
   const capture=async(value:Record<string,unknown>)=>(await s.capture.capture({version:1,origin:'live',bot_id:'fixture',scope:chat,revision:'0',occurred_at:null,...value} as Envelope)).source.reference.id;
   const live=(id:number,text:string,more:Record<string,unknown>={},by=7)=>capture({kind:'telegram_update',key:'telegram:fixture:update:'+(base+id),source_id:String(id),text,
     payload:{update_id:base+id,message:{message_id:id,date:1700000000+id,chat:where,from:{id:by},text,...more}}});
-  const exported=async(id:number,text:string)=>(await s.imports.record(owner,{event:{version:1,key:`telegram-desktop:public_supergroup:${bare}:${id}:${digest(text)}`,origin:'import',bot_id:'desktop-export',
+  const exported=async(id:number,text:string,artifacts:unknown[]=[])=>(await s.imports.record(owner,{event:{version:1,key:`telegram-desktop:public_supergroup:${bare}:${id}:${digest(text)}`,origin:'import',bot_id:'desktop-export',
     kind:'telegram_desktop_message',scope:chat,source_id:String(id),revision:digest(text),occurred_at:null,text,
-    payload:{chat:{id:bare,type:'public_supergroup'},message:{id,type:'message',from_id:'user7',text}}},artifacts:[],derived:[]}) as any).reference.id as string;
+    payload:{chat:{id:bare,type:'public_supergroup'},message:{id,type:'message',from_id:'user7',text}}},artifacts,derived:[]}) as any).reference.id as string;
   const remove=async(body:Record<string,unknown>,places:unknown[]=[])=>await api.request(owner,'POST',new URL('http://fixture/v1/off-record/remove'),{apply:false,places,...body}) as Record<string,any>;
   const saved=async(ids:string[])=>new Set((await stores.archive.query('SELECT id FROM events WHERE id=ANY($1::text[])',[ids])).rows.map(row=>row.id as string));
   const epoch=async()=>Number((await stores.control.query('SELECT epoch FROM guard_state')).rows[0].epoch);
@@ -44,8 +45,15 @@ test('the one-time removal counts the marked messages, removes exactly those wit
     };
     await answers([answer,...parts],1);
     await stores.control.query(`INSERT INTO owner_tasks(id,title,status_id,origin,source_event) VALUES($1,'Synthetic task','open','chat',$2)`,[digest(prefix+':task'),marked]);
-    // Only an import brought this one. The live copy of the next lost its hashtag, so its exported copy is not judged.
-    const old=await exported(10,'Synthetic code two #OFR'),edited=await live(11,'Synthetic plan'),before=await exported(11,'Synthetic plan #OFR');
+    // Only an import brought this one. The live copy of the next lost its hashtag, so its exported copy, kept for its photo, is
+    // not judged.
+    const old=await exported(10,'Synthetic code two #OFR'),edited=await live(11,'Synthetic plan'),before=await exported(11,'Synthetic plan #OFR',[{source_ref:'desktop:photo:photos/a.jpg',kind:'photo',state:'pending',metadata:{}}]);
+    // The reactions an export lists on a message, and what auto update read in one (ADR-0464).
+    for(const [id,event] of [['1',marked],['2',lunch]] as const) {
+      const object=telegramMessageObject(chat,id);
+      await stores.control.query("INSERT INTO exported_reactions(target_id,actor_id,actor,name,scope,put_at,reaction) VALUES($1,$1,'user7','Synthetic person',$2,1700000100,ARRAY['✅'])",[object,chat]);
+      await stores.control.query("INSERT INTO task_reads(event_id,put,state) VALUES($1,$2,'done')",[digest(prefix+':put:'+id),{object,event,user:'7',name:'Synthetic person',at:1700000100,reaction:['✅']}]);
+    }
     // The owner hid one of these before, and brought the other back.
     const hidden=await live(12,'Synthetic code three #OTR'),back=await live(13,'Synthetic code four #OTR');
     await s.retirements.set(owner,hidden,{retired:true,expected_revision:0,operation_id:prefix+':hide'});
@@ -103,6 +111,8 @@ test('the one-time removal counts the marked messages, removes exactly those wit
     const everything=[marked,answer,...parts,imported,old,hidden,answered,kept,lunch,before,edited,other,back,kept_answer,pin];
     assert.deepEqual([...await saved(everything)].sort(),[lunch,before,edited,other,back,kept_answer,pin].sort());
     assert.ok(!(await readdir(join(root,'files'))).includes(file),'the export it kept is deleted');
+    const reactions=async(table:string,object:string)=>(await stores.control.query(`SELECT ${object} AS object FROM ${table} WHERE ${object}=ANY($1::text[])`,[['1','2'].map(id=>telegramMessageObject(chat,id))])).rows.map(row=>row.object);
+    assert.deepEqual([await reactions('exported_reactions','target_id'),await reactions('task_reads',"put->>'object'")],[[telegramMessageObject(chat,'2')],[telegramMessageObject(chat,'2')]],'with the reactions on it');
     const pinned=JSON.parse((await stores.archive.query('SELECT payload FROM events WHERE id=$1',[pin])).rows[0].payload.toString()).message.pinned_message;
     assert.deepEqual(pinned,{message_id:15,date:1,chat:where});
     assert.equal((await stores.derived.query('SELECT length(content)::int AS n FROM derived_artifacts WHERE id=$1',[context])).rows[0].n,0,'the words only a pin kept are found elsewhere too');
