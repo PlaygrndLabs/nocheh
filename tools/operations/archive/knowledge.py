@@ -67,7 +67,7 @@ def parse(command,arguments):
     for flag in ('--space','--scope-id'):
         if flag in arguments:
             position=arguments.index(flag)
-            if position+1<len(arguments) and arguments[position+1].startswith('-') and not arguments[position+1].startswith('--'):
+            if position+1<len(arguments) and arguments[position+1].startswith('-') and not arguments[position+1].startswith(('--','-h')):
                 arguments[position:position+2]=[flag+'='+arguments[position+1]]
     args=parser.parse_args(arguments)
     if hasattr(args,'id') and not re.fullmatch('[a-f0-9]{64}',args.id):parser.error('id must be a source, derivative, job or interpretation identifier')

@@ -310,6 +310,10 @@ apply; until then replies and memory work wait with `provider_not_configured`.
 ./bin/nocheh rotate-keys
 ```
 
+`--help` or `-h` after any command says what it does and takes, and runs nothing.
+A flag a command does not take is refused, and the command does not run. `logs`
+passes its options to `docker compose logs`, such as `--since 1h`.
+
 `rotate-keys` makes a new `SERVICE_TOKEN`, `AGENT_KEY` and Hermes session token,
 applies them as Settings › Apply does and restarts the dashboard and executor, which
 read keys once. If the services do not come back, the old keys are put back. The box

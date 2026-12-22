@@ -23,6 +23,73 @@ GROUP_ID_RETIRED = ('--group-id is no longer used. To use Nocheh in a group, add
 LONG_TERM_MEMORY = ('longterm', 'start-over', 'spaces', 'policy', 'shares', 'share', 'revoke', 'preview', 'recall', 'reviews', 'review',
                     'pause', 'resume')
 
+HELP = ('-h', '--help')
+SERVICES = ('service', {'nargs': '*', 'help': 'Only these services, such as nocheh-app. Default: all of them'})
+# The commands without a parser of their own: what --help says, and every argument each takes. main() reads them before
+# anything runs, so --help or a mistyped flag never starts, stops or changes anything, then passes them on as typed.
+# A flag here is one docker compose (up, down, build) or services/hermes/verify.py takes.
+PLAIN = {
+    'rotate-keys': ('Make a new master key, agent login and Hermes session token and put them in use at once. Anything signed with '
+                    'the old key stops working, such as replies in progress.',),
+    'up': ('Build Nocheh and start it in the background. On a running stack, rebuild and restart what changed.', SERVICES,
+           ('--force-recreate', {'action': 'store_true', 'help': 'Also recreate containers that did not change'}),
+           ('--no-deps', {'action': 'store_true', 'help': 'Leave out the services the named ones need'}),
+           ('--remove-orphans', {'action': 'store_true', 'help': 'Remove containers of services Nocheh no longer has'})),
+    'down': ('Stop Nocheh and remove its containers. Your data stays.',
+             ('--volumes', {'action': 'store_true', 'help': 'ALSO DELETE THE DATABASES, for a reset on purpose'}),
+             ('--remove-orphans', {'action': 'store_true', 'help': 'Remove containers of services Nocheh no longer has'})),
+    'build': ('Build the images without starting anything.', SERVICES,
+              ('--no-cache', {'action': 'store_true', 'help': 'Build the services\' images from scratch'})),
+    'dev': ('Run this checkout with live reload on the operating workspace, in this terminal. Same as make dev.',),
+    'dev-stop': ('Stop make dev. Your data stays.',),
+    'dev-status': ('Show the containers of make dev.',),
+    'status': ('Show each service, its state and what it is for.',),
+    'test': ('Run the test suites in a Compose project of their own, never on your data.',
+             ('file', {'nargs': '*', 'help': 'More Node test files to run with the app\'s'})),
+    'verify': ('Check the running Hermes with real model calls.',
+               ('--check', {'action': 'append', 'metavar': 'NAME', 'help': 'Only this check: chat or detector. Repeat for more'}),
+               ('--output', {'metavar': 'FILE', 'help': 'Where in the Hermes container the report goes'})),
+    'discover-telegram': ('Show the chats and people in the bot\'s waiting updates, to find an ID. Sends nothing. Telegram must be off.',),
+    'db': ('Start the read-only database viewer and show its address and login.',),
+    'jobs': ('Show the dashboard\'s jobs, such as backups and imports.', ('action', {'choices': ('list', 'show')}),
+             ('id', {'nargs': '?', 'metavar': 'JOB_ID', 'help': 'show: which job'})),
+}
+# These take arguments a parser would misread, such as a setting's value or an option of docker compose logs. Only --help is
+# read here; the command checks the rest itself.
+FREE = {
+    'logs': ('[SERVICE ...] [OPTION ...]', 'Follow the logs of all services or the named ones, such as nocheh-app. OPTION is any option '
+             'of docker compose logs, such as --since 1h or --tail 500.'),
+    'config': ('[show | set KEY [VALUE] [--rebuild-memory] | apply]', 'Show the settings, save one in .env or put saved ones in use. '
+               'Without VALUE, set asks for it or reads it from stdin, as it always does for a secret. --rebuild-memory confirms '
+               'that a new memory search model replaces long-term memory. Alone, config checks the Compose configuration.'),
+    'honcho': ('COMMAND [ARGUMENT ...]', 'Look after Honcho, the long-term memory engine: doctor, init, install, runtime-init, '
+               'runtime-up, monthly, up, down or status. Or read from it, such as workspace list or peer inspect PEER_ID -w WORKSPACE_ID.'),
+    'import': ('telegram FILE [--scope ID] | sources DIRECTORY | --portable DIRECTORY --native-output DIRECTORY | '
+               '--honcho-memory DIRECTORY --inactive-state DIRECTORY',
+               'Import a Telegram Desktop export, an archive export, a portable package or its long-term memory. import telegram --help '
+               'and import sources --help show every option.'),
+}
+
+
+def read_arguments(command, rest):
+    """Ends the run on --help, or on an argument a PLAIN command does not take. Nothing has run yet."""
+    if command not in PLAIN and command not in FREE: return
+    if command in FREE:
+        usage, about = FREE[command]; arguments = ()
+        usage = f'nocheh {command} [-h] {usage}'
+    else:
+        usage = None; about, *arguments = PLAIN[command]
+    parser = argparse.ArgumentParser(prog='nocheh ' + command, usage=usage, description=about, allow_abbrev=False)
+    for name, options in arguments: parser.add_argument(name, **options)
+    # import telegram --help is the importer's own, with all its options.
+    if any(item in HELP for item in (rest[:1] if command == 'import' else rest)): parser.parse_args(['--help'])
+    if command in PLAIN:
+        # Service names may stand on both sides of a flag, as docker compose allows.
+        (parser.parse_intermixed_args if SERVICES in arguments else parser.parse_args)(rest)
+    # A setting's value may start with one dash, as a group ID does, but a mistyped --rebuild-memory is never saved as one.
+    elif command == 'config' and (flags := [item for item in rest if item.startswith('--') and item != '--rebuild-memory']):
+        parser.error('unrecognized arguments: ' + ' '.join(flags) + '. A value that starts with -- goes in through stdin.')
+
 
 def bootstrap(workspace=None):
     initialize(STATE, workspace)
@@ -173,9 +240,12 @@ def workspace_command(command, rest):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, epilog='nocheh COMMAND --help says what a command does and takes, and runs nothing.')
     parser.add_argument("command", choices=("init", "rotate-keys", "workspace", "workspaces", "update", "up", "dev", "dev-stop", "dev-status", "down", "status", "logs", "build", "test", "verify", "config", "discover-telegram", "configure-telegram", "whatsapp-link", "backup", "restore", "offsite", "diagnose", "db", "dashboard", "jobs", "import", "memory", "honcho", "runtime", "policy", "approvals", "cron", "export", "compatibility", "workflows", "sources", "projects", "learned", "sharing", "organization", "knowledge", "reset", "admin", "deploy", "archive", "security", "security-profiles", "storage"))
     args=parser.parse_args(sys.argv[1:2]);rest=sys.argv[2:]
+    read_arguments(args.command, rest)
+    # The commands with a parser of their own print their help themselves; no .env is made or changed for it.
+    asks_help = any(item in HELP for item in rest)
     if args.command == 'admin':
         sys.path.insert(0, str(ROOT))
         from tools.cli.admin import main as admin
@@ -236,7 +306,8 @@ def main():
         from tools.acceptance.compatibility import main as compatibility
         return compatibility(STATE,rest)
     if args.command=='cron':
-        bootstrap();sys.path.insert(0,str(ROOT))
+        if not asks_help: bootstrap()
+        sys.path.insert(0,str(ROOT))
         from tools.operations.security.cron import main as cron
         return cron(STATE,rest)
     if args.command=='offsite':
@@ -272,7 +343,7 @@ def main():
         init_parser.add_argument('--workspace', help='Short name of this workspace, such as acme. Set once; personal when left out.')
         workspace = init_parser.parse_args(rest).workspace
     try:
-        bootstrap(workspace)
+        if not asks_help: bootstrap(workspace)
         claimed = None
         if args.command in ('init', 'up') and STATE == DEFAULT_STATE:
             claimed = claim_folder(fresh)
@@ -308,7 +379,8 @@ def main():
             from tools.operations.memory.memory import main as memory
             return memory(rest)
         from tools.runtime.management import dispatch
-        memory_parser=argparse.ArgumentParser(description='Inspect native Hermes memory without model calls.')
+        memory_parser=argparse.ArgumentParser(description='Inspect native Hermes memory without model calls.',
+            epilog='Long-term memory and its controls have their own help: nocheh memory ACTION --help, with '+', '.join(LONG_TERM_MEMORY)+'.')
         memory_parser.add_argument('action',choices=('list','show','preferences','graph'))
         memory_parser.add_argument('--output',type=Path);memory_parser.add_argument('--after',default='');memory_parser.add_argument('--scope');memory_parser.add_argument('--session')
         memory_parser.add_argument('--offset',type=int,default=0);memory_parser.add_argument('--profile')
