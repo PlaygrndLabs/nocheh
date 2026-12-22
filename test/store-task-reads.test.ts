@@ -438,8 +438,8 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     noted=await s.taskReads.saveWorkflow(owner,{group:GP1,expected_revision:noted.revision,note:'  Reviews wait on Ali.  ',operation_id:'x'});
     assert.deepEqual([noted.note,noted.written_by],['Reviews wait on Ali.','owner']);
     // The owner's text on the whole project (ADR-0459) is read beside a group's note: after one the owner wrote, before one
-    // Nocheh learned, and alone while the group has none. The owner's words say when they wrote them, so a read can tell
-    // what the chat said before from what it says since. A save on an old revision is refused.
+    // Nocheh learned with that text at hand, and alone while the group has neither. The owner's words say when they wrote
+    // them, so a read can tell what the chat said before from what it says since. A save on an old revision is refused.
     const works=()=>s.taskReads.projectWorkflow(owner,P1);
     assert.deepEqual(await works(),{project:P1,note:'',written_at:null,revision:0});
     await s.taskReads.saveProjectWorkflow(owner,{project:P1,expected_revision:0,note:'Merged.'});
@@ -459,9 +459,17 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     noted=await s.taskReads.saveWorkflow(owner,{group:GP1_TOPIC,expected_revision:noted.revision,learn:true});
     assert.deepEqual([noted.group,noted.note,noted.written_by],[GP1,'Reviews wait on Ali.','nocheh'],'a topic shows its group\'s; the note stays until the new one');
     assert.equal(await s.taskReads.learnWorkflows(10),1);
-    assert.equal(learned.at(-1)!.earlier_note,'Reviews wait on Ali.');
+    assert.deepEqual([learned.at(-1)!.project_text,learned.at(-1)!.earlier_note],['Merged means done.','Reviews wait on Ali.']);
     assert.equal((await flow()).note,'Reviews go to the reviewer.');
     assert.equal(await told('Liked this too'),`In this group, as its messages showed before: Reviews go to the reviewer.\n\nIn every group of this project, ${await wrote()}, which win wherever the two differ: Merged means done.`);
+    // The owner writes it anew: what Nocheh learned before may say something else, so it is learned again at once, and read
+    // only then.
+    await s.taskReads.saveProjectWorkflow(owner,{project:P1,expected_revision:2,note:'A tick means done.'});
+    assert.equal(await told('Liked it as well'),`In every group of this project, ${await wrote()}: A tick means done.`);
+    assert.equal(await s.taskReads.learnWorkflows(10),1);
+    assert.deepEqual([learned.at(-1)!.project_text,learned.at(-1)!.earlier_note],['A tick means done.','Reviews go to the reviewer.']);
+    assert.equal(await s.taskReads.learnWorkflows(10),0);
+    assert.match(await told('Liked all of it'),/^In this group, as its messages showed before: Reviews go to the reviewer\.\n\n.*: A tick means done\.$/);
     // A failed try is noted with its reason and tried again later; an emptied note is gone.
     note=Error('runtime_unavailable');noted=await s.taskReads.saveWorkflow(owner,{group:GP1,expected_revision:(await flow()).revision,learn:true});
     assert.equal(await s.taskReads.learnWorkflows(10),0);
@@ -469,8 +477,8 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     assert.equal(await s.taskReads.learnWorkflows(10),0,'not at once');
     noted=await s.taskReads.saveWorkflow(owner,{group:GP1,expected_revision:(await flow()).revision,note:''});
     assert.deepEqual([noted.note,noted.written_by],['','nocheh']);
-    assert.equal(await told('Liked that too'),`In every group of this project, ${await wrote()}: Merged means done.`);
-    await s.taskReads.saveProjectWorkflow(owner,{project:P1,expected_revision:2,note:''});
+    assert.equal(await told('Liked that too'),`In every group of this project, ${await wrote()}: A tick means done.`);
+    await s.taskReads.saveProjectWorkflow(owner,{project:P1,expected_revision:3,note:''});
     assert.equal(await told('And that one'),undefined);
     await assert.rejects(s.taskReads.workflow(owner,OWNER),(error:any)=>error.status===400);
 

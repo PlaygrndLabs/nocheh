@@ -31,18 +31,19 @@ owner merges it.
   What someone said before then on how the team works gives way to them, and what is said later goes before them. So a few
   general lines are enough, and they stay right when the team changes something: the chat says what.
 - The instructions call `workflow` a note on how the team works, and no longer one learned from the group's own messages.
-- The learning of a group's note does not see the project's text, so a note says only what the group's own messages
-  show.
+- Nocheh learns a group's note beside the project's text, and leaves out what that text says already or otherwise: the
+  note tells what the owner's words leave open. A note it learned before the owner wrote the text is not read until it is
+  learned again, which is due at once.
 - There is no text for the whole install: two projects seldom work alike, and one text for all would reach groups the
   owner did not think of.
 </decision>
 
 <consequences>
-- While it is empty, a read is asked the same question as before.
+- While it is empty, a read is told the group's note alone.
 - It counts from the next read on. What the list says already stays.
 - What is true for one group alone belongs in that group's note.
 - Checks: `test/store-task-reads.test.ts`, `test/store-task-code-reads.test.ts`, a browser test in
-  `test/dashboard-pages.browser.mjs`, and the made-up `project_text*` and `short_text*` cases of
-  `tools/acceptance/task_read_eval.py`; the second kind has a text of a few general lines, and people who say otherwise
+  `test/dashboard-pages.browser.mjs`, and the made-up `project_text*`, `short_text*` and `note_beside_project_text*` cases
+  of `tools/acceptance/task_read_eval.py`; the second kind has a text of a few general lines, and people who say otherwise
   before and after it.
 </consequences>

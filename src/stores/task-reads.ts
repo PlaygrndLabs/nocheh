@@ -500,14 +500,15 @@ export class TaskReadRepository {
   }
   /**
    * Learns the workflow notes that are due (ADR-0413), at most `limit` in one pass: a group of an active project, with
-   * auto update on, that has no note yet, or a note of Nocheh's older than WORKFLOW_DAYS. An owner's note is never
-   * replaced. A failed try is tried again later, a little later each time. Returns how many it wrote.
+   * auto update on, that has no note yet, or a note of Nocheh's older than WORKFLOW_DAYS or than what the owner wrote for
+   * the project. An owner's note is never replaced. A failed try is tried again later, a little later each time. Returns
+   * how many it wrote.
    */
   async learnWorkflows(limit=1):Promise<number> {
     if(!(await this.s.tasks.settings({admin:true,scope:null})).auto_update)return 0;
     const assigned=(await this.s.control.query(`SELECT a.space_id AS group_id,p.id AS project,p.name FROM project_assignments a JOIN projects p ON p.id=a.project_id AND p.state='active'
-      LEFT JOIN task_workflows w ON w.group_id=a.space_id
-      WHERE a.mode='assigned' AND (w.group_id IS NULL OR w.next_at<=now() AND (w.written_by='nocheh' AND (w.written_at IS NULL OR w.written_at<now()-make_interval(days=>$1))))
+      LEFT JOIN task_workflows w ON w.group_id=a.space_id LEFT JOIN task_project_workflows t ON t.project_id=p.id
+      WHERE a.mode='assigned' AND (w.group_id IS NULL OR w.next_at<=now() AND w.written_by='nocheh' AND (w.written_at IS NULL OR w.written_at<now()-make_interval(days=>$1) OR w.written_at<t.written_at))
       ORDER BY w.next_at NULLS FIRST,a.space_id LIMIT 50`,[WORKFLOW_DAYS])).rows.filter(row=>groupSpace(row.group_id)&&!parentSpace(row.group_id));
     let written=0;
     for(const row of assigned.slice(0,limit)) {
@@ -522,8 +523,9 @@ export class TaskReadRepository {
     }
     return written;
   }
-  /** One group's note, from its newest messages and those of its topics as the group reads them, secret-checked. A
-   *  group with too few messages is looked at again a day later. Returns whether a note was written. */
+  /** One group's note, from its newest messages and those of its topics as the group reads them, secret-checked, beside
+   *  what the owner wrote for its project (ADR-0459), so it says only what that leaves open. A group with too few messages
+   *  is looked at again a day later. Returns whether a note was written. */
   private async learnWorkflow(group:string,project:string):Promise<boolean> {
     const s=this.s,binding=await s.guards.state(),principal=s.access.principal(group),chats=directory(),minute=(at:number)=>new Date(at*1000).toISOString().slice(0,16).replace('T',' ');
     const rows=(await s.archive.pool.query(`SELECT id,object_id,revision,payload_hash,at FROM (${LATEST}) latest
@@ -557,9 +559,11 @@ export class TaskReadRepository {
       await s.control.query(`INSERT INTO task_workflows(group_id,next_at) VALUES($1,now()+interval '1 day') ON CONFLICT(group_id) DO UPDATE SET next_at=now()+interval '1 day',updated_at=now()`,[group]);
       return false;
     }
-    const kept=(await s.control.query(`SELECT note FROM task_workflows WHERE group_id=$1 AND written_by='nocheh' AND note<>''`,[group])).rows[0]?.note as string|undefined;
-    const place=chats.get(group),view=await s.tasks.autoView((await s.projects.effective(group)).project!.id,group);
+    const own=(await s.projects.effective(group)).project!,place=chats.get(group),view=await s.tasks.autoView(own.id,group);
     if(!view)return false;
+    // The note is as old as this look at the owner's text: a text written while the model answers makes it due again.
+    const {at,kept,text}=(await s.control.query(`SELECT now()::text AS at,nullif(w.note,'') AS kept,nullif(t.note,'') AS text FROM (SELECT 1) one
+      LEFT JOIN task_workflows w ON w.group_id=$1 AND w.written_by='nocheh' LEFT JOIN task_project_workflows t ON t.project_id=$2`,[group,own.id])).rows[0] as {at:string;kept:string|null;text:string|null};
     messages.reverse();
     // What a tick or another reaction means to the team shows only beside the messages they are on (ADR-0460).
     for(const {object,put} of (await this.reactionsOn([...on.keys()],{principal,binding,bots})).slice(-REACTIONS)) {
@@ -567,15 +571,15 @@ export class TaskReadRepository {
       messages.push(entryOf(minute(put.at),message.topic,put,new Map(),says));seen.push(...words);
     }
     messages.sort((a,b)=>a.at===b.at?0:a.at!<b.at!?-1:1);
-    const payload={project,group:place?.title??null,topics:[...topics],stages:view.stages.map(stage=>stage.name),...(kept?{earlier_note:kept}:{}),messages};
+    const payload={project,group:place?.title??null,topics:[...topics],stages:view.stages.map(stage=>stage.name),...(text?{project_text:text}:{}),...(kept?{earlier_note:kept}:{}),messages};
     if(place?.title)seen.push(place.title);seen.push(project,...view.stages.map(stage=>stage.name));
     const response=await this.call(newest.id,newest.space,binding,payload,seen,{mode:'workflow'});
     const note=cut(typeof (response as any)?.note==='string'?(response as any).note:'',WORKFLOW_NOTE);
     if(!note)throw new HttpError(502,'task_workflow_answer_rejected');
     // An owner's note written while this one was learned stays.
-    await s.control.query(`INSERT INTO task_workflows(group_id,note,written_by,messages,written_at,revision) VALUES($1,$2,'nocheh',$3,now(),1)
-      ON CONFLICT(group_id) DO UPDATE SET note=$2,messages=$3,written_at=now(),tries=0,problem=NULL,next_at=now(),revision=task_workflows.revision+1,updated_at=now()
-      WHERE task_workflows.written_by='nocheh'`,[group,note,read]);
+    await s.control.query(`INSERT INTO task_workflows(group_id,note,written_by,messages,written_at,revision) VALUES($1,$2,'nocheh',$3,$4,1)
+      ON CONFLICT(group_id) DO UPDATE SET note=$2,messages=$3,written_at=$4,tries=0,problem=NULL,next_at=now(),revision=task_workflows.revision+1,updated_at=now()
+      WHERE task_workflows.written_by='nocheh'`,[group,note,read,at]);
     return true;
   }
 
@@ -1051,13 +1055,15 @@ export class TaskReadRepository {
   }
   /** How work moves in `group`, as a read is told it: what the owner wrote for its project (ADR-0459), and the group's own
    *  note (ADR-0413). What the owner wrote for the group wins over what they wrote for the project, and that over what
-   *  Nocheh learned from the group's messages: the one that wins comes last and says so. The owner's words say when they
-   *  wrote them, as `when` tells the messages' times: what the chat said before is older, and what it says later may have
-   *  changed them. Null when there is neither. */
+   *  Nocheh learned from the group's messages: the one that wins comes last and says so. A note Nocheh learned before the
+   *  owner wrote the project's text may say something else, so it waits until it is learned again. The owner's words say
+   *  when they wrote them, as `when` tells the messages' times: what the chat said before is older, and what it says later
+   *  may have changed them. Null when there is neither. */
   private async howItWorks(group:string,project:string,when:(seconds:number)=>string):Promise<string|null> {
-    const {all,all_at,note,note_at,learned}=(await this.s.control.query(`SELECT p.note AS all,extract(epoch FROM p.written_at) AS all_at,w.note,w.written_by='nocheh' AS learned,
+    const {all,all_at,note,note_at,learned}=(await this.s.control.query(`SELECT t.note AS all,extract(epoch FROM t.written_at) AS all_at,w.note,w.written_by='nocheh' AS learned,
         extract(epoch FROM coalesce(w.written_at,w.updated_at)) AS note_at
-      FROM (SELECT 1) one LEFT JOIN task_project_workflows p ON p.project_id=$2 LEFT JOIN task_workflows w ON w.group_id=$1`,[group,project])).rows[0] as
+      FROM (SELECT 1) one LEFT JOIN task_project_workflows t ON t.project_id=$2 AND t.note<>''
+        LEFT JOIN task_workflows w ON w.group_id=$1 AND (w.written_by='owner' OR t.note IS NULL OR w.written_at>=t.written_at)`,[group,project])).rows[0] as
       {all:string|null;all_at:string;note:string|null;note_at:string;learned:boolean|null};
     const owners=(where:string,at:string,words:string,wins='')=>`In ${where}, in the owner's own words of ${when(Number(at))}${wins}: ${words}`;
     const everywhere='every group of this project',here='this group';

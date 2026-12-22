@@ -43,11 +43,14 @@ message that names the branch once it is merged. Extends
 - What a new message replies to, or is a reaction to, comes with when that was sent and with `tasks`: the listed tasks it
   was about when it was read, in any of its versions. Each read keeps the tasks it changed and those it was plainly about
   (`task_reads.tasks`), as news of a branch already did.
-- The instructions say what such an entry is, and no more on what one means: that is judged from the chat, and from the
-  group's note and the owner's text for the project ([ADR-0459](0459-the-owner-says-how-a-project-works.md)). A history
-  scan is told that an older message's work is most likely on the list already. A learned note is asked which reaction the
-  team uses as a sign, who puts it on which messages, and what has happened to their work by then. How a team usually works
-  gives way to what the chat before a message says of this time, as it already did to the message itself.
+- What a reaction means is the team's to say: the instructions give it the meaning that the group's note or the owner's
+  text for the project ([ADR-0459](0459-the-owner-says-how-a-project-works.md)) has for it, whatever the message it is
+  on asks. Only where they say nothing of it, one that shows agreement on a question or a proposal is a yes, as before
+  ([ADR-0411](0411-a-read-finds-older-tasks-and-asks-between-people.md)). The work of a message someone reacts to is
+  most likely on the list already, so a read and a history scan look for a task on the same work in other words before
+  they add one. A learned note is asked which reaction the team uses as a sign, who puts it on which messages, and what
+  has happened to their work by then. How a team usually works gives way to what the chat before a message says of this
+  time, as it already did to the message itself.
 - A reaction is shown only with a message the read may be shown, after the secret check of both. Nocheh's own are left out.
 - A scan's window shows a message as a read's chat does, so a voice note or a file is there with what it says.
 </decision>
@@ -59,6 +62,9 @@ message that names the branch once it is merged. Extends
 - A reaction an export only counts, with nobody named, is left out.
 - An export writes local times. A message's own time is there both ways, and the difference gives the time of its reactions.
 - Reactions add no model call to a scan. A rebuild reads each reaction on its own, as ADR-0464 says of an export's.
+- Two more ways to have a team's own words followed were tried on the made-up cases and left out. A model that thinks
+  longer before it answers makes as many wrong changes. With the note right before the new message, after a long chat,
+  instead of in front of the project's list, a read adds a second task for listed work far more often.
 - Checks: `test/store-task-reactions.test.ts` (an export with reactions put minutes and days later, in the note, both
   windows of a scan and a later read's chat; live ones that are replaced, taken back, or put later than the message that is
   read; custom emojis with Telegram there, away, and not knowing one), `test/store-task-reads.test.ts` (the tasks of an

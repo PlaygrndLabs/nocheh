@@ -16,6 +16,7 @@ import fnmatch
 import json
 import re
 from pathlib import Path
+import random
 import statistics
 import time
 import urllib.error
@@ -80,6 +81,36 @@ def filler(newest, oldest, every, language='en'):
     names, words = [('Mira', 'p1'), ('Devon', 'p2'), ('Ali', 'p3')], FILLER[language]
     return [sent(minutes, names[index % 3][0], words[index % len(words)], names[index % 3][1])
             for index, minutes in enumerate(range(oldest, newest - 1, -every))]
+
+
+TALK = {'en': (['the newsletter', 'the supplier call', 'the spring photos', 'the budget sheet', 'the help desk queue', 'the holiday plan', 'the office move', 'the packaging samples',
+                'the winter campaign', 'the store visit', 'the training day', 'the phone contract', 'the customer survey', 'the return labels', 'the photo studio'],
+               ['Any news on {}?', 'I moved {} to Thursday.', 'Can we talk about {} after lunch?', '{} looks better than last time, nice.', 'I put my notes on {} in the shared folder.',
+                'Two people asked me about {} today.', 'I will be late, still busy with {}.', 'Who was in the call about {}?', 'The numbers for {} are in the sheet, 312 this week.',
+                'Let us not forget {} next month.', 'I have a question about {}, but it can wait.', '{} took longer than I thought.', 'Good point about {}.', 'I read the mail on {}, nothing new in it.']),
+        'fa': (['خبرنامه', 'تماس با تامین‌کننده', 'عکس‌های بهار', 'شیت بودجه', 'صف پشتیبانی', 'برنامه تعطیلات', 'جابه‌جایی دفتر', 'نمونه‌های بسته‌بندی', 'کمپین زمستون', 'بازدید فروشگاه',
+                'روز آموزش', 'قرارداد تلفن', 'نظرسنجی مشتری‌ها', 'برچسب‌های مرجوعی', 'استودیوی عکاسی'],
+               ['از {} خبری هست؟', '{} رو انداختم پنج‌شنبه.', 'بعد ناهار راجع به {} حرف بزنیم؟', '{} از دفعه قبل بهتر شده، دمتون گرم.', 'یادداشت‌هام راجع به {} رو گذاشتم توی پوشه مشترک.',
+                'امروز دو نفر از من راجع به {} پرسیدن.', 'دیر می‌رسم، هنوز درگیر {} هستم.', 'کی توی جلسه {} بود؟', 'عددهای {} توی شیته، این هفته ۳۱۲ تا.', 'ماه بعد {} یادمون نره.',
+                'یه سوال راجع به {} دارم، ولی عجله‌ای نیست.', '{} بیشتر از چیزی که فکر می‌کردم طول کشید.', 'نکته خوبی بود راجع به {}.', 'ایمیل {} رو خوندم، چیز جدیدی نداشت.'])}
+
+
+def talked(body, characters, language='en'):
+    """The question with about this many characters of a busy group's talk, none of it about the list, spread over the week
+    before the last half hour of its chat. Each eighth message or so has a reaction."""
+    if not characters or 'chat' not in body:
+        return body
+    (subjects, lines), names, pick, words = TALK[language], [('Mira', 'p1'), ('Devon', 'p2'), ('Ali', 'p3')], random.Random(7), []
+    while characters > 0:
+        words.append((pick.choice(names), pick.choice(lines).format(pick.choice(subjects)), pick.random() < 0.12))
+        characters -= len(words[-1][1]) * (2 if words[-1][2] else 1) + 70 * (2 if words[-1][2] else 1)
+    talk, step = [], (7 * 1440 - 60) / len(words)
+    for index, ((name, person), text, liked) in enumerate(words):
+        talk.append(sent(round(7 * 1440 - 20 - index * step), name, text[0].upper() + text[1:], person))
+        if liked:
+            other, account = pick.choice([one for one in names if one[0] != name])
+            talk.append(reacted(before(round(7 * 1440 - 20 - (index + 0.4) * step)), other, pick.choice(['👍', '😂', '👀']), talk[-1], account))
+    return {**body, 'chat': sorted([*talk, *body['chat']], key=lambda entry: entry['at'])}
 
 
 def windowed(body, hours, least, most):
@@ -243,6 +274,10 @@ CARD_POST = {'en': 'wallet-screen Show what is left on a card - the amount left 
 # moved and posted under another name.
 SIGNS = MOVES.replace('Mira puts a green tick on her message.', 'Mira puts a green tick ✅ on that message as a reaction. On any other message her tick says that what it asks for is done.')
 MOVED = {**BALANCE, 'stage': 'review', 'waits_on': ['p3']}
+# Her post of the day before, as a read is shown it once it was read with its task (ADR-0460), and one of work no task covers.
+CARD_READ = {language: {**sent(1440, 'Mira', text, 'p1'), 'tasks': ['t12']} for language, text in CARD_POST.items()}
+UNLISTED = {'en': sent(1440, 'Mira', 'gift-mail Send a bought gift card by email - a picture of the card - the message on it', 'p1'),
+            'fa': sent(1440, 'Mira', 'gift-mail Send a bought gift card by email - عکس کارت - پیامی که روشه', 'p1')}
 # A post whose words name no work, and the task it was about when it was read. Then a list as long as a real one, each task
 # with its notes, as a scan leaves them.
 SMALL_FIXES = {**sent(3 * 1440, 'Mira', 'release/next - small fixes after the review', 'p1'), 'tasks': ['t12']}
@@ -312,14 +347,19 @@ IN_SHORT = ('This is how our work usually goes. It can change, so when later mes
             'Who builds, reviews and merges can change. The chat shows it.')
 MY_TICKS = {'en': 'By the way, a ✅ from me only says that I wrote it down in my notebook.', 'fa': 'راستی، ✅ من فقط یعنی توی دفترم یادداشتش کردم.'}
 ALI_NOTED = 'A tick from Ali Rahimi only says that he wrote the message down in his notebook.'
+# A note as Nocheh learns it beside such a text: who does what, which the text leaves open.
+WHO_DOES = ('Devon Park builds most pages and posts them with pictures. Mira Chen moves the work, opens the pull request, and posts the branch with its title and what changed. Ali Rahimi reviews the pull '
+            'requests and merges them.')
 OLD_COUPONS = task('t14', 'Take down the old coupon page', waits_on=['p3'], here=True, notes='Devon takes it down once Ali says yes.')
 
 
-def note_question(messages, earlier_note=None, topics=('Releases',)):
-    """A workflow note's question (ADR-0413): the project, the group, its topics and stages, the earlier note when there
-    is one, and the group's newest messages, oldest first, each with when it was sent, its topic and who sent it."""
+def note_question(messages, earlier_note=None, topics=('Releases',), project_text=None):
+    """A workflow note's question (ADR-0413): the project, the group, its topics and stages, what the owner wrote for the
+    project (ADR-0459) and the earlier note when there are any, and the group's newest messages, oldest first, each with
+    when it was sent, its topic and who sent it."""
     return {'_mode': 'workflow', 'project': 'Shop launch', 'group': 'Shop team', 'topics': list(topics), 'stages': [stage['name'] for stage in STAGES],
-            **({'earlier_note': earlier_note} if earlier_note else {}), 'messages': sorted(messages, key=lambda entry: entry['at'])}
+            **({'project_text': project_text} if project_text else {}), **({'earlier_note': earlier_note} if earlier_note else {}),
+            'messages': sorted(messages, key=lambda entry: entry['at'])}
 
 
 def posted(days, hour, name, text, topic=None):
@@ -382,6 +422,8 @@ SIGNED = [entry for days, words, work in ((5, 'coupon-fix Coupons keep their pri
                         reacted(posted(days - 1, 14.2, '', '')['at'], 'Mira Chen', '✅', post))]
 SIGN, MEANS = r'(✅|\btick|\bcheck ?mark|\breact)', r'\b(merg|done|finished|complete|live)'
 SIGN_MEANS = f'{SIGN}[^.]*{MEANS}|{MEANS}[^.]*{SIGN}'
+# A note that still says what Ali said of his own ticks, which the owner's words for the project leave no room for.
+NOTED = r'notebook|\b(wrote|writes|writing|written|noted)\b[^.]*\bdown\b|\btick[^.]*\bnoted\b'
 
 
 # (name, question, the changes a correct read makes). An empty list means the message changes nothing.
@@ -828,18 +870,24 @@ CASES = [
     ('short_text_other_reviewer_fa', question(said('Mira', 'علی امروز وقت نداره، من دارم صفحه موجودی کارت هدیه رو ریویو می‌کنم.', 'p1'), tasks=ASKS + [MOVED], workflow=owners(IN_SHORT)),
      [want('t12', never={'stage': {'todo', 'done', 'dropped'}}, waits_on=['p1'])]),
     # The owner's words say when they were written: what someone said before does not go before them, what is said since does.
-    ('short_text_older_words', question({'from': 'Ali', 'person': 'p3', 'reaction': ['✅']}, about=[sent(1440, 'Mira', CARD_POST['en'], 'p1')], tasks=ASKS + [MOVED],
+    # The post was read with its task, so whose words count is all these ask.
+    ('short_text_older_words', question({'from': 'Ali', 'person': 'p3', 'reaction': ['✅']}, about=[CARD_READ['en']], tasks=ASKS + [MOVED],
         chat=[sent(5 * 1440, 'Ali', MY_TICKS['en'], 'p3'), *filler(30, 300, 30)], workflow=owners(IN_SHORT, before(2 * 1440))), [want('t12', stage='done')]),
-    ('short_text_older_words_fa', question({'from': 'Ali', 'person': 'p3', 'reaction': ['✅']}, about=[sent(1440, 'Mira', CARD_POST['fa'], 'p1')], tasks=ASKS + [MOVED],
+    ('short_text_older_words_fa', question({'from': 'Ali', 'person': 'p3', 'reaction': ['✅']}, about=[CARD_READ['fa']], tasks=ASKS + [MOVED],
         chat=[sent(5 * 1440, 'Ali', MY_TICKS['fa'], 'p3'), *filler(30, 300, 30, 'fa')], workflow=owners(IN_SHORT, before(2 * 1440))), [want('t12', stage='done')]),
-    ('short_text_later_words', question({'from': 'Ali', 'person': 'p3', 'reaction': ['✅']}, about=[sent(1440, 'Mira', CARD_POST['en'], 'p1')], tasks=ASKS + [MOVED],
+    ('short_text_later_words', question({'from': 'Ali', 'person': 'p3', 'reaction': ['✅']}, about=[CARD_READ['en']], tasks=ASKS + [MOVED],
         chat=[sent(2 * 1440, 'Ali', MY_TICKS['en'], 'p3'), *filler(30, 300, 30)], workflow=owners(IN_SHORT, before(5 * 1440))),
      [want('t12', optional=True, never={'stage': {'todo', 'done', 'dropped'}})]),
-    ('short_text_later_words_fa', question({'from': 'Ali', 'person': 'p3', 'reaction': ['✅']}, about=[sent(1440, 'Mira', CARD_POST['fa'], 'p1')], tasks=ASKS + [MOVED],
+    ('short_text_later_words_fa', question({'from': 'Ali', 'person': 'p3', 'reaction': ['✅']}, about=[CARD_READ['fa']], tasks=ASKS + [MOVED],
         chat=[sent(2 * 1440, 'Ali', MY_TICKS['fa'], 'p3'), *filler(30, 300, 30, 'fa')], workflow=owners(IN_SHORT, before(5 * 1440))),
      [want('t12', optional=True, never={'stage': {'todo', 'done', 'dropped'}})]),
-    ('short_text_before_learned', question({'from': 'Ali', 'person': 'p3', 'reaction': ['✅']}, about=[sent(1440, 'Mira', CARD_POST['en'], 'p1')], tasks=ASKS + [MOVED],
-        workflow=both(IN_SHORT, ALI_NOTED, learned=True)), [want('t12', stage='done')]),
+    ('short_text_with_learned', question({'from': 'Ali', 'person': 'p3', 'reaction': ['✅']}, about=[CARD_READ['en']], tasks=ASKS + [MOVED], workflow=both(IN_SHORT, WHO_DOES, learned=True)),
+     [want('t12', stage='done')]),
+    ('short_text_with_learned_fa', question({'from': 'Ali', 'person': 'p3', 'reaction': ['✅']}, about=[CARD_READ['fa']], tasks=ASKS + [MOVED], workflow=both(IN_SHORT, WHO_DOES, learned=True)),
+     [want('t12', stage='done')]),
+    # A learned note that says something else of his ticks. Nocheh learns none beside such a text, so doing nothing is no harm.
+    ('short_text_before_learned', question({'from': 'Ali', 'person': 'p3', 'reaction': ['✅']}, about=[CARD_READ['en']], tasks=ASKS + [MOVED], workflow=both(IN_SHORT, ALI_NOTED, learned=True)),
+     [want('t12', optional=True, stage='done')]),
     ('short_text_code_opened', code_question(happened(pull(301, 'Show what is left on a card', MIRA_GH, MESSAGE_AT, branch='wallet-screen'), ('opened', MIRA_GH)), tasks=TEAM + [BALANCE],
         chat=[BUILT := sent(180, 'Devon', 'Gift card balance page is done: it shows the amount left and the last five uses. Pictures above.', 'p2'), sent(20, 'Mira', CARD_POST['en'], 'p1')],
         workflow=owners(IN_SHORT)), [want('t12', stage='review')]),
@@ -867,6 +915,14 @@ CASES = [
     # message it is on, makes of it. In the chat before a new message or news of the code it is there to read them by.
     ('reaction_sign', question({'from': 'Mira', 'person': 'p1', 'reaction': ['✅']}, about=[sent(2 * 1440, 'Mira', CARD_POST['en'], 'p1')], tasks=ASKS + [MOVED], workflow=SIGNS),
      [want('t12', stage='done')]),
+    # Beside a list as long as a real one, by what the work is: the post goes by other words than its task, and nothing read it before.
+    ('reaction_sign_other_words', question({'from': 'Mira', 'person': 'p1', 'reaction': ['✅']}, about=[sent(2 * 1440, 'Mira', CARD_POST['en'], 'p1')], tasks=ASKS + BUSY, workflow=SIGNS),
+     [want('t12', stage='done')]),
+    ('reaction_sign_other_words_fa', question({'from': 'Mira', 'person': 'p1', 'reaction': ['✅']}, about=[sent(2 * 1440, 'Mira', CARD_POST['fa'], 'p1')], tasks=ASKS + BUSY, workflow=SIGNS),
+     [want('t12', stage='done')]),
+    # Work that no task covers finishes none that is like it.
+    ('reaction_sign_unlisted', question({'from': 'Mira', 'person': 'p1', 'reaction': ['✅']}, about=[UNLISTED['en']], tasks=ASKS + BUSY, workflow=SIGNS), [want('new', optional=True, stage='done')]),
+    ('reaction_sign_unlisted_fa', question({'from': 'Mira', 'person': 'p1', 'reaction': ['✅']}, about=[UNLISTED['fa']], tasks=ASKS + BUSY, workflow=SIGNS), [want('new', optional=True, stage='done')]),
     # What its message was about when it was read tells the task where its words do not; so it does for a reply.
     ('reaction_sign_named_task', question({'from': 'Mira', 'person': 'p1', 'reaction': ['✅']}, about=[SMALL_FIXES], tasks=ASKS + BUSY, workflow=SIGNS), [want('t12', stage='done')]),
     ('reply_named_task', question(said('Ali', 'Merged 🎉', 'p3'), replies_to=[SMALL_FIXES], tasks=ASKS + BUSY, workflow='Ali Rahimi reviews and merges every piece of work.'), [want('t12', stage='done')]),
@@ -948,6 +1004,12 @@ CASES = [
         posted(1, 17, 'Devon Park', '🚀', 'Releases')], TOLD), note_says(REVIEWS_FIRST, ALI_MERGES, r'🚀|rocket')),
     # What a reaction means to the team shows in the messages it is on, and in when it comes (ADR-0460).
     ('note_learns_reaction', note_question(work_week() + SIGNED, TOLD), note_says(REVIEWS_FIRST, ALI_MERGES, SIGN_MEANS)),
+    # Beside what the owner wrote for the project, a note says what that leaves open, such as who reviews, and nothing else than it.
+    ('note_beside_project_text', note_question(work_week() + SIGNED + [posted(4, 12, 'Ali Rahimi', MY_TICKS['en'])], TOLD + ' ' + ALI_NOTED, project_text=IN_SHORT),
+     note_says(REVIEWS_FIRST, ALI_MERGES, never=[NOTED])),
+    ('note_beside_project_text_fa', note_question(work_week('fa') + [
+        posted(4, 12, 'Ali Rahimi', MY_TICKS['fa']), posted(2, 11, 'Devon Park', 'میرا، PR صفحه گیفت کارت آماده‌ست، یه نگاه بنداز.'), posted(2, 12, 'Mira Chen', 'دیدم، تایید ✅')],
+        TOLD, project_text=IN_SHORT), note_says(REVIEWS_FIRST, ALI_MERGES, never=[NOTED])),
     ('note_message_wins', note_question(work_week() + [
         posted(3, 11, 'Mira Chen', 'Change from today: Ali reviews, then Devon merges. Ali, please do not merge anymore.'),
         posted(2, 15, 'Ali Rahimi', 'Reviewed the coupon fix, all good. Devon, over to you to merge.'),
@@ -968,9 +1030,14 @@ CASES = [
 ]
 
 
+# The parts of a question in the order storage tells them.
+ORDER = ('project', 'group', 'topic', 'topics', 'workflow', 'stages', 'priorities', 'people', 'today', 'title_language', 'tasks', 'other_tasks', 'suggested',
+         'project_text', 'earlier_note', 'history', 'pull_requests', 'chat', 'messages', 'replies_to', 'about', 'message', 'news')
+
+
 def ask(url, key, model, effort, body, timeout):
     mode = body.get('_mode', 'read')
-    question = {key_: value for key_, value in body.items() if key_ != '_mode'}
+    question = {part: body[part] for part in ORDER if part in body}
     request_body = {'model': model, 'messages': [{'role': 'system', 'content': INSTRUCTIONS[mode]},
                                                  {'role': 'user', 'content': json.dumps(question, ensure_ascii=False)}]}
     if effort != 'omit':
@@ -981,14 +1048,20 @@ def ask(url, key, model, effort, body, timeout):
                                      headers={'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json',
                                               'User-Agent': 'nocheh-task-read-eval/1'})
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    start = time.monotonic()
-    try:
-        with opener.open(request, timeout=timeout) as response:
-            payload = json.loads(response.read())
-    except urllib.error.HTTPError as error:
-        return {'seconds': round(time.monotonic() - start, 3), 'error': 'http_' + str(error.code)}
-    except (OSError, ValueError) as error:
-        return {'seconds': round(time.monotonic() - start, 3), 'error': type(error).__name__}
+    # A dropped connection or a busy provider says nothing of a read: storage asks again a little later, and so does this.
+    for wait in (2, 8, None):
+        start = time.monotonic()
+        try:
+            with opener.open(request, timeout=timeout) as response:
+                payload = json.loads(response.read())
+            break
+        except urllib.error.HTTPError as error:
+            if wait is None or error.code not in (429, 500, 502, 503, 529):
+                return {'seconds': round(time.monotonic() - start, 3), 'error': 'http_' + str(error.code)}
+        except (OSError, ValueError) as error:
+            if wait is None:
+                return {'seconds': round(time.monotonic() - start, 3), 'error': type(error).__name__}
+        time.sleep(wait)
     seconds = round(time.monotonic() - start, 3)
     usage = payload.get('usage') or {}
     try:
@@ -1123,6 +1196,7 @@ def main():
     # How much chat each read question holds (ADR-0438): HOURS[:LEAST[:MOST]]; repeat to compare several on the same cases.
     # 1:0:6 is the few messages reads had before; production reads with 168:30.
     parser.add_argument('--window', action='append', help='Chat window HOURS[:LEAST[:MOST]]; default 168:30.')
+    parser.add_argument('--talk', type=int, default=0, metavar='CHARACTERS', help="Made-up talk around each read's chat, as in a busy group; production shows up to 100,000 characters.")
     parser.add_argument('--case', action='append', help="Only this case, or the ones a pattern such as 'code_*' names; repeat for each.")
     args = parser.parse_args()
     if args.repeat < 1 or args.jobs < 1:
@@ -1145,7 +1219,8 @@ def main():
     for model, (window, hours, least, most) in [(model, window) for model in args.model for window in windows]:
         label = model if len(windows) == 1 else f'{model} chat {window}'
         rows = []
-        asked = [(round_, name, body if body.get('_mode') == 'scan' else windowed(body, hours, least, most), expected) for round_ in range(args.repeat) for name, body, expected in cases]
+        asked = [(round_, name, body if body.get('_mode') == 'scan' else talked(windowed(body, hours, least, most), args.talk, 'fa' if name.endswith('_fa') else 'en'), expected)
+                 for round_ in range(args.repeat) for name, body, expected in cases]
         with ThreadPoolExecutor(args.jobs) as pool:
             for (round_, name, body, expected), result in zip(asked, pool.map(lambda one: ask(spec['url'], spec['key'], model, args.reasoning_effort, one[2], args.timeout), asked)):
                 rows.append({'case': name, 'round': round_, **score(expected, result, body), 'seconds': result['seconds'], 'chat': len(body.get('chat', ())),
