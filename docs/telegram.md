@@ -322,10 +322,13 @@ has one is left out whole. A reply to such a message is kept, cut to the message
 an older message, edit it to add one of the hashtags, or reply to it with only the hashtag, no photo
 or file; a reply counts from you, an active member or whoever wrote the message. Nocheh hides it
 with its direct replies within seconds, then removes it for good two minutes later: the message, its
-files and what memory learned from it. Backups keep it until they expire. WhatsApp messages can't be
-marked yet
+files, what memory learned from it and its copy inside replies and pins. Backups keep it until they
+expire, and the delivery logs until **Keep delivery logs** in **Settings › Privacy & data** lets them
+go (0, the default, keeps them forever). A task made from it stays. WhatsApp messages can't be marked
+yet
 ([ADR-0404](adr/0404-a-message-marked-otr-is-never-kept.md),
-[ADR-0405](adr/0405-an-old-message-marked-otr-is-removed-for-good.md)).
+[ADR-0405](adr/0405-an-old-message-marked-otr-is-removed-for-good.md),
+[ADR-0456](adr/0456-a-removal-reaches-every-copy-of-a-message.md)).
 
 Add and remove the hashtags in **Settings › Privacy & data**, or with
 `./bin/nocheh config set NOCHEH_OFF_RECORD_TAGS OTR,OFR,credential` and then
@@ -335,6 +338,18 @@ is saved. An imported Telegram Desktop export leaves out the messages marked wit
 list, the rest of their albums, and a message that someone answered with only the hashtag. The copy
 of the export that Nocheh keeps leaves them out too
 ([ADR-0455](adr/0455-the-owner-chooses-the-off-the-record-hashtags.md)).
+
+To remove what was saved before a hashtag was on the list, count it first, then use the code that
+the count prints:
+
+```sh
+./bin/nocheh archive remove-off-record
+./bin/nocheh archive remove-off-record --commit CODE
+```
+
+The first command changes nothing and shows no message text. The second removes exactly what was
+counted, for good, and can't be undone
+([ADR-0457](adr/0457-older-messages-with-a-hashtag-are-removed-once.md)).
 
 ## Send records
 

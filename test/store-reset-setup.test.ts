@@ -31,7 +31,7 @@ async function freshStores() {
       if(name==='control')await db.query('INSERT INTO installation(singleton,generation) VALUES(true,$1)',['33333333-3333-4333-8333-333333333333']);
       await db.query(`GRANT USAGE ON SCHEMA ${schema} TO nocheh_${name}; GRANT SELECT,INSERT ON ALL TABLES IN SCHEMA ${schema} TO nocheh_${name}; GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA ${schema} TO nocheh_${name}`);
       if(name==='archive')await db.query('GRANT UPDATE(file_hash,byte_size) ON artifacts TO nocheh_archive');
-      else if(name==='derived')await db.query('GRANT UPDATE(active_revision,state) ON guard_sources TO nocheh_derived; GRANT UPDATE(active_revision,imported) ON derivative_selections,learned_entries TO nocheh_derived');
+      else if(name==='derived')await db.query('GRANT UPDATE(active_revision,state) ON guard_sources TO nocheh_derived; GRANT UPDATE(active_revision,imported) ON derivative_selections TO nocheh_derived; GRANT UPDATE(active_revision,imported,subject) ON learned_entries TO nocheh_derived');
       else await db.query(`GRANT UPDATE,DELETE ON ALL TABLES IN SCHEMA ${schema} TO nocheh_control`);
     } finally {await db.end();}
   }

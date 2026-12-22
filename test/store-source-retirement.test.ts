@@ -4,7 +4,7 @@ import {randomUUID} from 'node:crypto';
 import pg from 'pg';
 import {canonical,digest,type Envelope} from '../src/archive.js';
 import {initializeStoreDatabases,connectStores,connectAdminStores} from '../src/stores/connections.js';
-import {OffRecordPurge} from '../src/stores/off-record-purge.js';
+import {OffRecordPurge,withoutMessage} from '../src/stores/off-record-purge.js';
 import {installMembersForTest} from '../src/members.js';
 import {telegramAccount} from '../src/assistant-policy.js';
 import {fixtureServices} from './fixture-agent.js';
@@ -14,7 +14,8 @@ import {ArchiveRepository} from '../src/stores/archive.js';
 import {honchoEngine} from '../src/memory/honcho.js';
 import {drainSourceSpool} from '../src/stores/capture.js';
 import {captureEvidence} from '../src/stores/generated-capture.js';
-import {mkdir,mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
+import {storageWorkflowOperations} from '../src/stores/workflow-operations.js';
+import {mkdir,mkdtemp,readFile,readdir,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
@@ -461,10 +462,10 @@ test('a message hidden as off the record is removed for good: archive, files, co
     // Other tests share this database, so the worker may remove their marked messages too; only this one is checked.
     const object=(await stores.control.query('SELECT object_id FROM source_retirements WHERE event_id=$1',[message.id])).rows[0].object_id as string;
     const purged=async()=>(await stores.control.query('SELECT count(*)::int AS n FROM off_record_purges WHERE object_id=$1',[object])).rows[0].n as number;
-    while(await purge.run(20));
+    while(await purge.run());
     assert.equal(await purged(),0,'the owner\'s own hide is never removed for good');
     await stores.control.query(`UPDATE source_retirements SET decision_authority='off_record',updated_at=now()-interval '1 hour' WHERE event_id=$1`,[message.id]);
-    while(await purge.run(20));
+    while(await purge.run());
     assert.equal(await purged(),1);
 
     const left=(await stores.archive.query('SELECT id FROM events WHERE id=ANY($1::text[])',[[message.id,wire.id,reply.id,kept.id]])).rows.map(row=>row.id).sort();
@@ -487,4 +488,142 @@ test('a message hidden as off the record is removed for good: archive, files, co
     assert.equal(await purge.run(),0,'removed once');
     assert.equal(await purged(),1);
   }finally{for(const close of cleanup)await close();await stores.close();await rm(root,{recursive:true,force:true});}
+});
+
+test('a removed message is cut out of whatever carries it, at any depth, and out of nothing that only names it',()=>{
+  const chat={id:-1005,type:'supergroup'},marked={message_id:4,date:1,chat,from:{id:7},text:'Synthetic secret'},stub={message_id:4,date:1,chat};
+  const cut=(value:unknown)=>{const {payload,changed}=withoutMessage(value,'-1005','4');return {changed,payload};};
+  assert.deepEqual(withoutMessage({message:{pinned_message:{...marked,caption:'and caption'}}},'-1005','4').words,['Synthetic secret','and caption'],'what is cut is known, to find it elsewhere');
+  assert.deepEqual(cut({update_id:1,message:{message_id:5,chat,text:'yes',reply_to_message:marked,quote:{text:'secret'}}}),
+    {changed:true,payload:{update_id:1,message:{message_id:5,chat,text:'yes',reply_to_message:stub}}});
+  // A reply from another chat, whose chat and first sender would say whose words they were.
+  assert.deepEqual(cut({message:{message_id:9,chat:{id:-1006},external_reply:{message_id:4,chat,origin:{type:'user'}},quote:{text:'secret'}}}),
+    {changed:true,payload:{message:{message_id:9,chat:{id:-1006}}}});
+  // A button pressed on it, a button pressed on a message that answers it, a to-do list's and a poll's notices, and a pin
+  // of a message that answers it.
+  assert.deepEqual(cut({callback_query:{id:'q',message:marked}}).payload,{callback_query:{id:'q',message:stub}});
+  assert.deepEqual(cut({callback_query:{id:'q',message:{message_id:5,chat,reply_to_message:marked}}}).payload,{callback_query:{id:'q',message:{message_id:5,chat,reply_to_message:stub}}});
+  assert.deepEqual(cut({message:{message_id:6,chat,checklist_tasks_done:{checklist_message:marked},poll_option_added:{poll_message:marked}}}).payload,
+    {message:{message_id:6,chat,checklist_tasks_done:{checklist_message:stub},poll_option_added:{poll_message:stub}}});
+  assert.deepEqual(cut({message:{message_id:7,chat,pinned_message:{message_id:5,chat,reply_to_message:marked}}}).payload,
+    {message:{message_id:7,chat,pinned_message:{message_id:5,chat,reply_to_message:stub}}});
+  // A reaction to it, another message with the same number in another chat, and the message itself are left as they are.
+  for(const value of [{message_reaction:{chat,message_id:4,new_reaction:[{type:'emoji',emoji:'👍'}]}},{message:marked},
+    {message:{message_id:5,chat:{id:-1006},reply_to_message:{...marked,chat:{id:-1006}}}}])assert.deepEqual(cut(value),{changed:false,payload:value});
+});
+
+test('a removal reaches messages only an import brought and every copy inside other messages, touches no other message\'s own copies, and holds when a send is replayed',
+  {skip:process.env.NOCHEH_STORES_FIXTURE!=='1',timeout:180000},async()=>{
+  const config={host:process.env.PGHOST!,user:'nocheh',database:'nocheh',password:process.env.PGPASSWORD!};
+  const passwords={archive:digest('archive-fixture'),derived:digest('derived-fixture'),control:digest('control-fixture')};
+  await initializeStoreDatabases(config,passwords);
+  const root=await mkdtemp(join(tmpdir(),'nocheh-off-record-reach-'));
+  const bare=Date.now(),chat='-100'+bare,other='-100'+(bare+1),base=bare%1000000000,prefix='reach:'+bare,owner={admin:true,scope:null};
+  const stores=connectStores(config,passwords),admin=connectAdminStores(config),purge=new OffRecordPurge(admin,root);
+  const s=fixtureServices(stores,{dataDir:root,detectorVersion:'fixture',policy:()=>({enabled:true,owner_id:'1',group_ids:[chat,other]}),
+    runtime:async()=>{throw Error('runtime_not_expected');},memoryEngine:honchoEngine(async()=>{throw Error('honcho_not_expected');})});
+  const where={id:Number(chat),type:'supergroup'},secret='Synthetic secret: the green kettle opens with nine four two seven';
+  const marked={message_id:40,date:1700000000,chat:where,from:{id:7},text:secret};
+  const update=async(id:number,body:Record<string,unknown>,text:string|null=null,scope=chat)=>(await s.capture.capture({version:1,origin:'live',bot_id:'fixture',kind:'telegram_update',scope,
+    key:'telegram:fixture:update:'+(base+id),source_id:String((body.message as any)?.message_id??base+id),revision:String(base+id),occurred_at:null,text,payload:{update_id:base+id,...body}} as Envelope)).source.reference;
+  // What the Telegram service writes for a send, whose answer from Telegram repeats the message it answers.
+  const sendKey=(name:string)=>`outbound:fixture:${prefix}:${name}:sendMessage:${digest(name)}`;
+  const send=async(name:string,id:number,text:string,answered:Record<string,unknown>)=>{
+    const event=(suffix:string,kind:string,payload:Record<string,unknown>,words:string|null)=>({version:1,key:sendKey(name)+suffix,origin:'generated',bot_id:'fixture',kind,scope:chat,
+      source_id:sendKey(name)+suffix,revision:'0',occurred_at:null,text:words,payload});
+    const wire=Buffer.from(JSON.stringify({ok:true,result:{message_id:id,date:1700000005,chat:where,from:{id:99,is_bot:true},text,reply_to_message:answered}})).toString('base64');
+    const directory=join(root,'spool','pending');await mkdir(directory,{recursive:true});
+    for(const value of [event(':intent','outbound_intent',{method:'sendMessage',parameters:{chat_id:chat,text},state:'attempting'},text),
+      event(':result','outbound_result',{intent_key:sendKey(name)+':intent',method:'sendMessage',state:'delivered',status:200,wire_base64:wire},null)])
+      await writeFile(join(directory,digest(value.key)+'.json'),canonical(value));
+    await drainSourceSpool(s.capture,root);
+    assert.deepEqual(await readdir(directory),[],name+' is taken in');
+    const row=(await stores.archive.query("SELECT id FROM events WHERE scope=$1 AND kind='telegram_delivered_message' AND source_id=$2",[chat,String(id)])).rows[0];
+    return row?.id as string|undefined;
+  };
+  // Marked as an owner's mark would be, a while ago.
+  const mark=async(event:string)=>{
+    await s.retirements.set(owner,event,{retired:true,expected_revision:0,operation_id:prefix+':'+event});
+    return (await stores.control.query(`UPDATE source_retirements SET decision_authority='off_record',updated_at=now()-interval '1 hour' WHERE event_id=$1 RETURNING object_id`,[event])).rows[0].object_id as string;
+  };
+  const archived=async()=>(await stores.archive.query(`SELECT string_agg(convert_from(payload,'UTF8')||coalesce(convert_from(wire,'UTF8'),'')||coalesce(convert_from(original_text,'UTF8'),''),'') AS all
+    FROM events WHERE scope=ANY($1::text[]) OR kind='telegram_wire' AND bot_id='fixture'`,[[chat,other]])).rows[0].all as string;
+  const size=async(id:string)=>(await stores.derived.query('SELECT length(content)::int AS n FROM derived_artifacts WHERE id=$1',[id])).rows[0].n as number;
+  try{
+    const imported=(await s.imports.record(owner,{event:{version:1,key:`telegram-desktop:public_supergroup:${bare}:40:`,origin:'import',bot_id:'desktop-export',kind:'telegram_desktop_message',scope:chat,
+      source_id:'40',revision:digest(secret),occurred_at:null,text:secret,payload:{chat:{id:bare,type:'public_supergroup',name:'Example group'},message:{id:40,type:'message',from:'Example',from_id:'user7',text:secret}}},
+      artifacts:[],derived:[]}) as any).reference as {id:string};
+    const reply=await update(1,{message:{message_id:41,date:1700000001,chat:where,from:{id:8},text:'agreed',reply_to_message:marked,quote:{text:'green kettle opens with nine',position:0}}},'agreed');
+    await s.capture.capture({version:1,origin:'live',bot_id:'fixture',kind:'telegram_wire',scope:'system',key:'telegram:fixture:wire:'+prefix,source_id:'wire',revision:'0',occurred_at:null,text:null,
+      payload:{update_ids:[base+1]},wire_base64:Buffer.from(JSON.stringify({ok:true,result:[{update_id:base+1,message:{reply_to_message:marked}}]})).toString('base64')} as Envelope);
+    await update(2,{message:{message_id:42,date:1700000002,chat:where,from:{id:8},pinned_message:marked}});
+    await update(3,{message:{message_id:7,date:1700000002,chat:{id:Number(other),type:'supergroup'},from:{id:8},text:'see there',external_reply:{message_id:40,chat:where,origin:{type:'user'}},quote:{text:secret,position:0}}},'see there',other);
+    await update(4,{callback_query:{id:'q',from:{id:8},message:{message_id:43,date:1700000002,chat:where,from:{id:99,is_bot:true},text:'Synthetic card',reply_to_message:marked}}});
+    const plain=await update(9,{message:{message_id:49,date:1700000002,chat:where,from:{id:8},text:'no quote',reply_to_message:marked}},'no quote');
+    const reaction=await update(5,{message_reaction:{chat:where,message_id:40,date:1700000003,user:{id:8},old_reaction:[],new_reaction:[{type:'emoji',emoji:'👍'}]}});
+    const before=(await stores.archive.query('SELECT payload FROM events WHERE id=$1',[reaction.id])).rows[0].payload.toString();
+    // A message that says the same words itself, with its own guarded copy, memory record and transcript.
+    const same=await update(6,{message:{message_id:44,date:1700000004,chat:where,from:{id:8},text:secret}},secret),copy=await s.guards.register(same);
+    await stores.derived.query(`INSERT INTO guard_revisions(id,source_id,revision,content,search_text,input_hash,author,preparation_version,operation_id)
+      SELECT $2,id,1,input,$3,input_hash,'automatic','fixture',$4 FROM guard_sources WHERE id=$1`,[copy,digest(prefix+':rev'),secret,prefix+':rev']);
+    await stores.derived.query("UPDATE guard_sources SET active_revision=1,state='ready' WHERE id=$1",[copy]);
+    const record=async(name:string,event:string,kind:string,file:string|null=null)=>{const id=digest(prefix+name);await stores.derived.query(`INSERT INTO derived_artifacts(id,event_id,artifact_id,kind,content,content_hash,provenance,
+      source_revision,input_hash,producer,producer_version,configuration_hash,operation_id,search_text) VALUES($1,$2,$3,$4,$5,$6,'{}','0',$6,'fixture','1',$6,$7,$8)`,
+      [id,event,file,kind,Buffer.from('said: '+secret),digest(secret),prefix+name,secret]);return id;};
+    const memory=await record(':memory',same.id,'memory_input'),transcript=await record(':transcript',same.id,'transcript',digest(prefix+':file')),
+      context=await record(':context',same.id,'runtime_context'),quoted=await record(':quoted',reply.id,'memory_input');
+    // Nocheh's own message that answers it, kept because no send of a reply to it is on record.
+    const answer=(await send('answer',45,'Synthetic answer',marked))!;
+    const encoded=async()=>(await stores.derived.query(`SELECT coalesce(string_agg(convert_from(content,'UTF8'),''),'') AS all FROM derived_artifacts WHERE kind LIKE 'outbound%' AND content<>''`)).rows[0].all as string;
+    const wireOf=(text:string)=>[...text.matchAll(/"wire_base64":"([^"]+)"/g)].map(match=>Buffer.from(match[1]!,'base64').toString()).join('');
+    assert.ok(wireOf(await encoded()).includes(secret));
+    await stores.control.query(`INSERT INTO task_reads(event_id,state,answer,applied,unsure) VALUES($1,'done',$2,$3,$3)`,[imported.id,JSON.stringify({title:secret}),JSON.stringify([{title:secret}])]);
+    // Long-term memory learned the reply with its quote, and a reply with none.
+    await stores.control.query(`INSERT INTO memory_generations(id,installation_generation,guard_epoch,audience,root_reference,root_space,representation_version)
+      SELECT $1,generation,1,'installation',$2,$3,'fixture' FROM installation`,[digest(prefix+':space'),JSON.stringify(reply),chat]);
+    const learnt=async(source:{id:string})=>{await stores.control.query(`INSERT INTO memory_ingestion_receipts(id,generation,source_reference,source_references,guard_source_id,prepared_id,content_hash,state)
+      VALUES($1,$2,$3,$4,$5,$6,$7,'done')`,[digest(prefix+':receipt:'+source.id),digest(prefix+':space'),JSON.stringify(source),JSON.stringify([source]),'events:'+source.id,quoted,digest(secret)]);};
+    await learnt(reply);await learnt(plain);
+
+    const object=await mark(imported.id);
+    while(await purge.run());
+    assert.equal((await stores.control.query('SELECT copies FROM off_record_purges WHERE object_id=$1',[object])).rows[0].copies,6,'two replies, the pin, the reply elsewhere, the button press and Nocheh\'s answer');
+    assert.deepEqual((await stores.control.query("SELECT job_id FROM workflow_registry WHERE family='honcho' AND job_id=ANY($1::text[])",[[reply.id,plain.id].map(id=>'ingest:'+id)])).rows
+      .map(row=>row.job_id),['ingest:'+reply.id],'memory learns the reply again without the quote; one with no quote says the same');
+    const left=await archived();
+    assert.equal(left.split(secret).length-1,2,'only the message that says it itself still does, in its text and its payload');
+    assert.ok(!left.includes('green kettle opens with nine",')&&!left.includes('"quote"'),'no quote of it is left');
+    assert.equal((await stores.archive.query('SELECT payload FROM events WHERE id=$1',[reaction.id])).rows[0].payload.toString(),before,'a reaction names it, and stays');
+    assert.equal((await stores.archive.query("SELECT count(*)::int AS n FROM events WHERE kind='telegram_wire' AND source_key=$1",['telegram:fixture:wire:'+prefix])).rows[0].n,0,'the batch that brought its reply is gone');
+    assert.ok(!wireOf(await encoded()).includes(secret),'the kept answer from Telegram no longer holds it');
+    assert.deepEqual([await size(memory)>0,await size(transcript)>0,await size(context),await size(quoted)],[true,true,0,0]);
+    const read=(await s.guards.read(copy,await s.guards.state())).value as {text:string};
+    assert.equal(read.text,secret,'the other message still reads as before');
+    assert.deepEqual((await stores.control.query('SELECT answer,applied,unsure FROM task_reads WHERE event_id=$1',[imported.id])).rows[0],{answer:null,applied:[],unsure:[]});
+    assert.deepEqual((await s.retirements.historyRetirements([imported.id])).answered,{[imported.id]:[imported.id]},'an answer Nocheh gave it leaves native history too');
+    const work=storageWorkflowOperations(s,async()=>{throw Error('no_runtime_call_expected');}),authority={owner:'inngest' as const,epoch:1};
+    assert.deepEqual([(await work.preparation!(imported.id,authority)).state,(await work.memory_review!('source:'+imported.id,authority)).state],['skipped','skipped'],'work still waiting for it ends');
+
+    // The Telegram service replays its journals at every start: the kept answer stays cut, and a removed one is removed again.
+    assert.equal(await send('answer',45,'Synthetic answer',marked),answer);
+    assert.equal((await archived()).split(secret).length-1,2);
+    const gone=(await send('gone',46,'Synthetic answer that goes too',{message_id:44,date:1700000004,chat:where,text:secret}))!;
+    await mark(gone);
+    while(await purge.run());
+    assert.equal((await stores.archive.query('SELECT count(*)::int AS n FROM events WHERE id=$1',[gone])).rows[0].n,0);
+    assert.ok(!(await encoded()).includes('Synthetic answer that goes too'),'what the send asked for goes with it');
+    assert.equal(await send('gone',46,'Synthetic answer that goes too',{message_id:44,date:1700000004,chat:where,text:secret}),gone);
+    assert.equal(await purge.run(),1,'back from the journal, removed again');
+    assert.equal((await stores.archive.query('SELECT count(*)::int AS n FROM events WHERE id=$1',[gone])).rows[0].n,0);
+    assert.equal(await purge.run(),0);
+
+    // One that fails holds up no other, and is tried again.
+    const first=await update(7,{message:{message_id:47,date:1700000006,chat:where,from:{id:8},text:'Synthetic first'}},'Synthetic first'),second=await update(8,{message:{message_id:48,date:1700000006,chat:where,from:{id:8},text:'Synthetic second'}},'Synthetic second');
+    const stuck=await mark(first.id);await mark(second.id);
+    const failing=new class extends OffRecordPurge {override async purge(id:string){if(id===stuck)throw Error('fixture');return super.purge(id);}}(admin,root),log=console.error;
+    console.error=()=>{};
+    try{assert.equal(await failing.run(),1);}finally{console.error=log;}
+    assert.deepEqual((await stores.archive.query('SELECT id FROM events WHERE id=ANY($1::text[])',[[first.id,second.id]])).rows.map(row=>row.id),[first.id]);
+    assert.equal(await purge.run(),1);
+  }finally{await admin.close();await stores.close();await rm(root,{recursive:true,force:true});}
 });

@@ -12,6 +12,10 @@ export interface DerivativeInput {
 }
 export interface DerivativeReference {store:'derived';kind:'artifact';id:string;input_hash:string}
 
+/** Those of these saved records whose content went with a message removed for good as off the record (ADR-0456). */
+export async function emptied(pool:pg.Pool,ids:readonly string[]):Promise<Set<string>> {
+  return new Set(!ids.length?[]:(await pool.query('SELECT id FROM derived_artifacts WHERE id=ANY($1::text[]) AND length(content)=0',[ids])).rows.map(row=>row.id as string));
+}
 export class DerivedRepository {
   constructor(readonly pool:pg.Pool,readonly archive:ArchiveRepository,readonly operations?:OperationRepository){}
 

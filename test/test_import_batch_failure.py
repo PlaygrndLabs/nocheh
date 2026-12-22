@@ -22,11 +22,12 @@ class ImportBatchFailureTests(unittest.TestCase):
         self.assertEqual(error_code(refused(503, b'{"error":"Bad text: a message"}'), 'fallback'), 'fallback')
         self.assertEqual(error_code(refused(502, b'<html>gateway</html>'), 'fallback'), 'fallback')
 
-    def batch(self, error, tags=('OTR',), now=('otr',), completed=0):
+    def batch(self, error, tags=('OTR',), now=('otr',), completed=0, upload=True):
         with tempfile.TemporaryDirectory() as state:
             job, lease = str(uuid.uuid4()), str(uuid.uuid4())
             directory = Path(state) / 'admin/jobs' / job; directory.mkdir(parents=True)
-            preview, mapping = {'sha256': 'a' * 64, 'messages': 60, **({} if tags is None else {'off_record_tags': list(tags)})}, {}
+            preview, mapping = {'sha256': 'a' * 64, 'file': 'result.json', 'messages': 60, **({} if tags is None else {'off_record_tags': list(tags)})}, {}
+            if upload: (directory / 'result.json').write_text('{}')
             (directory / 'job.json').write_text(json.dumps({'preview': preview, 'mapping': mapping, 'review_approved': False}))
             fingerprint = digest(canonical({'sha256': preview['sha256'], 'mapping': mapping, 'review_approved': False, 'total': 60}))
             with mock.patch.object(workflow_jobs, 'load', return_value={'TELEGRAM_OWNER_ID': '1'}), \
@@ -52,6 +53,8 @@ class ImportBatchFailureTests(unittest.TestCase):
         self.assertEqual(self.batch(ran, tags=None), 'off_record_tags_differ', 'a preview made before the tags were a setting')
         # One already under way goes on with its own tags, so every batch reads the same messages.
         self.assertEqual(self.batch(ran, now=('OTR', 'secret'), completed=50), 'ran')
+        # The one-time removal deletes an upload that was not checked with the tags, so one that stopped partway cannot go on.
+        self.assertEqual(self.batch(FileNotFoundError('result.json'), completed=50, upload=False), 'off_record_tags_differ')
 
 
 if __name__ == '__main__':

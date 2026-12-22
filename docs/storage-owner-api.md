@@ -27,6 +27,7 @@ source identifiers and links do not change when a derivative is activated.
 | POST `/v1/sources/:id/prepare` | Request deterministic preparation in the current authorization epoch |
 | GET/POST `/v1/sources/:id/learning-consent` | Inspect effective learning permission or save an explicit owner decision. GET also says `consentable`: false for a message in a private chat that is not the owner's, or Nocheh's `member_read` answer, which POST refuses with 409 `learning_consent_member_chat` or `learning_consent_member_read` ([ADR-0262](adr/0262-member-private-chat.md)) |
 | GET/POST `/v1/sources/:id/retirement` | Inspect a source's hidden state and history, or hide or unhide it; hiding cancels its pending replies |
+| POST `/v1/off-record/remove` | Count the named off-the-record messages, or with `apply` and the `code` of that count hide them for removal for good ([ADR-0457](adr/0457-older-messages-with-a-hashtag-are-removed-once.md)) |
 | GET `/v1/reprocessing/:id` | Execution state and durable result reference |
 | GET `/v1/derivatives/:id` | Exact saved output, producer/configuration/input provenance and guard link |
 | POST `/v1/derivatives/:id/activate` | Activate a prepared version; `expected_revision: null` for the first selection |

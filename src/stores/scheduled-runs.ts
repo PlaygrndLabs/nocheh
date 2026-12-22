@@ -5,7 +5,7 @@ import {agentOperation,type Agent} from '../agent/agent.js';
 import {observation,type Observation} from '../workflows/pipeline.js';
 import type {ExecutionAuthority} from '../workflows/store.js';
 import type {SourceAccessRepository} from './access.js';
-import type {DerivedRepository} from './derived.js';
+import {emptied,type DerivedRepository} from './derived.js';
 import type {GuardBinding} from './guards.js';
 import type {RuntimeTurnRepository} from './turns.js';
 import {OperationRepository} from './operations.js';
@@ -96,9 +96,9 @@ export class ScheduledRunRepository extends ManagedExecutionRepository {
   }
   async history(input:unknown){const body=object(input),profile=managedIdentity(body.profile),job=managedIdentity(body.job_id);
     const rows=(await this.control.query("SELECT * FROM managed_runs WHERE channel='scheduler' AND logical_profile=$1 AND job_id=$2 ORDER BY created_at DESC,event_id DESC LIMIT 100",[profile,job])).rows;
-    const runs=[];
+    const runs=[],gone=await emptied(this.derived.pool,rows.flatMap(row=>row.result_reference?.id??[]));
     for(const row of rows){const observed=await this.observe({event_id:row.event_id,scope:row.scope,profile});
-      let session=null;if(observed.visible&&row.result_reference){const receipt=await this.derived.checkpoint('scheduler-result:'+row.event_id);session=receipt?JSON.parse(receipt.content.toString()).session:null;}
+      let session=null;if(observed.visible&&row.result_reference&&!gone.has(row.result_reference.id)){const receipt=await this.derived.checkpoint('scheduler-result:'+row.event_id);session=receipt?JSON.parse(receipt.content.toString()).session:null;}
       runs.push({event_id:row.event_id,state:row.state,created_at:row.created_at,error_code:row.error_code,text:observed.text,
         native_session:session,payload:{profile:observed.visible?this.turns.profile(this.principal(row),row.binding):null,logical_profile:profile}});
     }return {runs};
@@ -112,6 +112,8 @@ export class ScheduledRunRepository extends ManagedExecutionRepository {
       ORDER BY a.created_at DESC LIMIT 1) AS send
       FROM managed_runs r LEFT JOIN schedule_versions v ON v.id=r.schedule_version
       WHERE r.channel='scheduler' AND r.scope=$1 AND r.job_id=$2 ORDER BY r.created_at DESC,r.event_id DESC LIMIT 50`,[chat,id])).rows;
+    // One whose result went with a message removed for good still shows how it ended (ADR-0456).
+    const gone=await emptied(this.derived.pool,rows.flatMap(row=>row.result_reference?.id??[]));
     const runs=[];
     for(const row of rows) {
       let result:string;
@@ -120,9 +122,9 @@ export class ScheduledRunRepository extends ManagedExecutionRepository {
       else if(row.state!=='done')result='failed';
       else {
         // A run with only [SILENT] had nothing new; Run now in the owner's private chat said so in one line.
-        const receipt=row.result_reference?await this.derived.checkpoint('scheduler-result:'+row.event_id):null;
+        const removed=gone.has(row.result_reference?.id),receipt=row.result_reference&&!removed?await this.derived.checkpoint('scheduler-result:'+row.event_id):null;
         const said=receipt?String(JSON.parse(receipt.content.toString()).text??''):'';
-        if(!said.trim()||silentResult(said))result='nothing_new';
+        if(!removed&&(!said.trim()||silentResult(said)))result='nothing_new';
         else if(row.send==='done')result='sent';
         else if(row.send==='proposed')result='waiting';
         else if(row.send==='rejected')result='declined';

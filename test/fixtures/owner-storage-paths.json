@@ -146,6 +146,7 @@
  {"path": "/v1/tools/execute", "owner_storage": false, "allowed_path": false},
  {"path": "/v1/imports/legacy", "owner_storage": false, "allowed_path": false},
  {"path": "/v1/exports/sources", "owner_storage": false, "allowed_path": false},
+ {"path": "/v1/off-record/remove", "owner_storage": false, "allowed_path": false},
  {"path": "/v1/original-files/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/bytes", "owner_storage": false, "allowed_path": false},
  {"path": "/v1/security/binding", "owner_storage": false, "allowed_path": false},
  {"path": "/v1/box/chat", "owner_storage": false, "allowed_path": false},

@@ -7,7 +7,7 @@ import type {MemoryEngine} from '../memory/engine.js';
 import {learningResult,learningResultSchema,parseInterpretations,triggeredInterpretations,type LearningRejection} from '../interpretations.js';
 import {enterFamily,leaveFamily,releaseOperation,requestWorkflow,type ExecutionAuthority} from '../workflows/store.js';
 import type {SourceReference} from './archive.js';
-import {DerivedRepository,type DerivativeReference} from './derived.js';
+import {DerivedRepository,emptied,type DerivativeReference} from './derived.js';
 import {GuardRepository,type GuardBinding} from './guards.js';
 import {MemoryProvenanceRepository} from './memory-provenance.js';
 import {LearnedMemoryRepository,type LearnedPublication} from './learned.js';
@@ -129,8 +129,14 @@ export class ContextualLearningRepository {
     return {context,contextHash:digest(canonical([protocol,audience,inputs])),id:digest(canonical([protocol,workspace,context])),empty_pin:collect.empty_pin};
   }
   private async record(source:SourceReference,id:string,context:PreparedLearningContext,binding:GuardBinding) {
-    return this.derived.record({operation_id:'learning-input:'+id,source,kind:'runtime_context',content:Buffer.from(canonical(context)),
+    return this.derived.record({operation_id:await this.unemptied('learning-input:'+id),source,kind:'runtime_context',content:Buffer.from(canonical(context)),
       producer:'nocheh',producer_version:protocol,configuration:{},provenance:{purpose:'contextual_learning',binding}});
+  }
+  /** The name a record is saved and read under. One emptied with a message removed for good is saved anew beside it, as each
+   *  removal starts fresh copies (ADR-0456). */
+  private async unemptied(operation:string):Promise<string> {
+    if(!(await this.derived.pool.query('SELECT 1 FROM derived_artifacts WHERE operation_id=$1 AND length(content)=0',[operation])).rowCount)return operation;
+    return operation+':'+(await this.contexts.access.stores.control.query('SELECT max(purged_at)::text AS at FROM off_record_purges')).rows[0].at;
   }
   /** Asks for a source's learning, or says null when nothing is left to learn from: a pin of Nocheh's card, notice or
    *  reminder alone, cut out as the owner's notes review cuts it, so no model run is spent on it, or a part of a photo
@@ -203,6 +209,12 @@ export class ContextualLearningRepository {
     }catch(error){await client.query('ROLLBACK');throw error;}
   }
 
+  /** Whether a removal for good since a waiting job was asked changed something it was prepared from. */
+  private async moved(job:{input_reference:DerivativeReference;binding:GuardBinding;created_at:Date}):Promise<boolean> {
+    if(!(await this.contexts.access.stores.control.query('SELECT 1 FROM off_record_purges WHERE purged_at>$1 LIMIT 1',[job.created_at])).rowCount)return false;
+    try{await this.learned.validateDependencies((await this.context(job.input_reference)).dependencies,job.binding);return false;}
+    catch(error){if(error instanceof HttpError&&error.code==='memory_refresh_required')return true;throw error;}
+  }
   private async context(reference:DerivativeReference):Promise<PreparedLearningContext> {
     const row=(await this.derived.pool.query("SELECT content,content_hash FROM derived_artifacts WHERE id=$1 AND kind='runtime_context'",[reference.id])).rows[0];
     if(!row||row.content_hash!==reference.input_hash)throw new HttpError(409,'learning_input_conflict');
@@ -229,13 +241,15 @@ export class ContextualLearningRepository {
       // A job that never started keeps its place across epochs: it runs on its inputs as prepared now,
       // unless learning on exactly those inputs already finished.
       const binding=await this.guards.state();
-      if(job.state==='pending'&&job.attempts===0&&canonical(job.binding)!==canonical(binding)) {
+      // So does one whose input a removal for good emptied, or changed a message of (ADR-0456).
+      const waiting=job.state==='pending'&&job.attempts===0,lost=(await emptied(this.derived.pool,[job.input_reference.id])).size>0;
+      if(waiting&&canonical(job.binding)!==canonical(binding)||lost||waiting&&!lost&&await this.moved(job)) {
         const prepared=await this.prepare(job.source_reference,job.workspace,job.audience,binding);
         const completed=(await client.query(`SELECT result_ids FROM interpretation_jobs WHERE context_hash=$1 AND state='done' AND ${sinceStartOver}
           ORDER BY created_at DESC LIMIT 1`,[prepared.contextHash])).rows[0];
         if(completed){await client.query("DELETE FROM interpretation_jobs WHERE id=$1 AND state='pending' AND attempts=0",[id]);return completed.result_ids as string[];}
         job.input_reference=await this.record(job.source_reference,prepared.id,prepared.context,binding);job.binding=binding;
-        await client.query("UPDATE interpretation_jobs SET binding=$2,input_reference=$3,context_hash=$4 WHERE id=$1 AND state='pending' AND attempts=0",
+        await client.query("UPDATE interpretation_jobs SET binding=$2,input_reference=$3,context_hash=$4 WHERE id=$1 AND state<>'done'",
           [id,JSON.stringify(binding),JSON.stringify(job.input_reference),prepared.contextHash]);
       }
       // A revoked context never reaches the reasoning endpoint, even on retry.
@@ -246,7 +260,7 @@ export class ContextualLearningRepository {
         !await this.contexts.access.canRead(this.contexts.access.principal(context.space),evidence.reference,job.binding))throw new HttpError(403,'learning_consent_required');
       await client.query("UPDATE interpretation_jobs SET state='running',attempts=attempts+1,error_code=NULL WHERE id=$1",[id]);
       try {
-        const operation='learning-result:'+id;
+        const operation=await this.unemptied('learning-result:'+id);
         let result=await this.derived.checkpoint(operation);
         if(!result) {
           const prompts=await ownerPrompts(this.contexts.access.stores.control),prompt=prompts['learning.interpret'];

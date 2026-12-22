@@ -8,7 +8,7 @@ import zipfile
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from services.off_record import DEFAULT_TAGS
-from tools.operations.archive.archive import API, MAX_FILE, desktop_records, media_path, off_record_messages, upload, send_bytes, digest, canonical, served_chats
+from tools.operations.archive.archive import API, MAX_FILE, desktop_records, desktop_key, media_path, off_record_messages, upload, send_bytes, digest, canonical, served_chats
 
 # One export, uploaded or unpacked, holds at most this much (ADR-0352). Free disk space is checked as well.
 MAX_TOTAL = 4 * 1024 ** 3
@@ -122,14 +122,18 @@ def uploaded_left_out(directory):
             if isinstance(item, dict) and isinstance(item.get('name'), str) and type(item.get('size')) is int]
 
 
-def split_off_record(document, tags):
+def split_off_record(document, tags, gone=frozenset()):
     """Takes the messages off the record out of an export, chats the owner has left included, and returns how many
-    there were: Nocheh keeps the export it imported, and nothing of such a message is ever kept (ADR-0455)."""
+    there were: Nocheh keeps the export it imported, and nothing of such a message is ever kept (ADR-0455). `gone` holds
+    the archive's ids of messages that were removed since, or are about to be (ADR-0457)."""
     lists = [document[key].get('list') for key in ('chats', 'left_chats') if isinstance(document.get(key), dict)]
     taken = 0
     for chat in [document, *(chat for chats in lists if isinstance(chats, list) for chat in chats)]:
         if not isinstance(chat, dict) or not isinstance(chat.get('messages'), list): continue
-        found = off_record_messages(chat['messages'], tags); taken += len(found)
+        found = off_record_messages(chat['messages'], tags)
+        if gone: found |= {index for index, message in enumerate(chat['messages']) if isinstance(message, dict) and 'id' in message
+                           and digest(desktop_key(str(chat.get('type', 'unknown')), str(chat.get('id')), message)) in gone}
+        taken += len(found)
         chat['messages'] = [message for index, message in enumerate(chat['messages']) if index not in found]
     return taken
 
@@ -227,6 +231,22 @@ def export_parts(file, batch_key, sha256):
              'offset': n * EXPORT_PART, 'size': min(EXPORT_PART, size - n * EXPORT_PART)} for n in range(count)]
 
 
+def keep_export(api, file, file_sha256, identity, messages, send=True):
+    """Archives what an import was, and with `send` the export it keeps. `identity` is what makes two imports one."""
+    batch_key = 'telegram-import:' + digest(canonical(identity)); sha256 = identity['sha256']
+    event = {'version': 1, 'key': batch_key, 'bot_id': 'desktop-export', 'origin': 'import',
+             'scope': 'import:' + sha256, 'kind': 'import_manifest', 'source_id': sha256,
+             'revision': digest(batch_key), 'occurred_at': None, 'text': None,
+             'payload': {'export_sha256': sha256, 'scope_map': identity['mapping'], 'messages': messages}}
+    parts = export_parts(file, batch_key, file_sha256)
+    api.call('/v1/import', {'event': event, 'artifacts': [{'id': part['id'], 'source_ref': part['source_ref'],
+             'kind': 'telegram_export', 'state': 'pending', 'metadata': part['metadata']} for part in parts], 'derived': []})
+    if not send: return
+    with file.open('rb') as source:
+        for part in parts:
+            source.seek(part['offset']); send_bytes(api, part['id'], source.read(part['size']))
+
+
 def prepared_records(directory, file, sha256, mapping, tags=DEFAULT_TAGS):
     """Parse the export once into one line per message, so each batch reads only its lines. When it holds messages marked off
     the record, export.json is the same export without them, the one the archive keeps."""
@@ -276,20 +296,9 @@ def run(directory, mapping, after=0, api=None, *, limit=None, duplicates=None, l
     identity = {'sha256': preview['sha256'], 'mapping': mapping}
     # An import begun before the tags were a setting goes on under the key it began with.
     if 'off_record_tags' in preview: identity |= {'kept_sha256': kept_sha256, 'messages': preview['messages']}
-    batch_key = 'telegram-import:' + digest(canonical(identity))
-    event = {'version': 1, 'key': batch_key, 'bot_id': 'desktop-export', 'origin': 'import',
-             'scope': 'import:' + preview['sha256'], 'kind': 'import_manifest', 'source_id': preview['sha256'],
-             'revision': digest(batch_key), 'occurred_at': None, 'text': None,
-             'payload': {'export_sha256': preview['sha256'], 'scope_map': mapping, 'messages': preview['messages']}}
-    parts = export_parts(kept, batch_key, kept_sha256)
-    api.call('/v1/import', {'event': event, 'artifacts': [{'id': part['id'], 'source_ref': part['source_ref'],
-             'kind': 'telegram_export', 'state': 'pending', 'metadata': part['metadata']} for part in parts], 'derived': []})
+    if after == 0 and file_digest(file) != preview['sha256']: raise ValueError('export_integrity_failed')
     # The first batch sends the kept export; a later batch runs only after an earlier one finished.
-    if after == 0:
-        if file_digest(file) != preview['sha256']: raise ValueError('export_integrity_failed')
-        with kept.open('rb') as source:
-            for part in parts:
-                source.seek(part['offset']); send_bytes(api, part['id'], source.read(part['size']))
+    keep_export(api, kept, kept_sha256, identity, preview['messages'], send=after == 0)
     completed = after
     for index, record, uploads in records(lines, file.parent, after):
         if limit is not None and index >= after + limit: break

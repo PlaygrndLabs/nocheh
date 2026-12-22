@@ -9,7 +9,7 @@ import {requestWorkflow} from '../workflows/store.js';
 import type {StorePools} from './connections.js';
 import type {SourceReference} from './archive.js';
 import type {SourceAccessRepository} from './access.js';
-import type {DerivedRepository,DerivativeReference} from './derived.js';
+import {emptied,type DerivedRepository,type DerivativeReference} from './derived.js';
 import type {GuardRepository,GuardBinding} from './guards.js';
 import type {PreparedContextRepository} from './prepared-context.js';
 import type {RuntimeTurnRepository} from './turns.js';
@@ -312,9 +312,11 @@ export class KnowledgeManagementRepository {
   const private_chats=proposalPrivateChats(proposal);
   return {...row,proposal,evidence:row.dependencies.sources,affected_topics:row.dependencies.topics??{},project_groups,undo_project_groups,task_projects,undo_task_projects,
    ...(fact?{fact_audience,...(fact_audience_error?{fact_audience_error}:{})}:{}),...(private_chats.length?{private_chats}:{}),decision_history};}
- async proposals(principal:Reader,after=''){admin(principal);if(after)id(after);const rows=(await this.stores.control.query(`SELECT id FROM knowledge_proposals WHERE $1='' OR
+ async proposals(principal:Reader,after=''){admin(principal);if(after)id(after);const rows=(await this.stores.control.query(`SELECT id,proposal_reference->>'id' AS record FROM knowledge_proposals WHERE $1='' OR
   (created_at,id)<(SELECT created_at,id FROM knowledge_proposals WHERE id=$1) ORDER BY created_at DESC,id DESC LIMIT 101`,[after])).rows;
-  return {proposals:await Promise.all(rows.slice(0,100).map(row=>this.proposal(principal,row.id))),next:rows.length>100?rows[99].id:null};}
+  // One whose words went with a message removed for good is not listed (ADR-0456).
+  const gone=await emptied(this.stores.derived,rows.map(row=>row.record));
+  return {proposals:await Promise.all(rows.slice(0,100).filter(row=>!gone.has(row.record)).map(row=>this.proposal(principal,row.id))),next:rows.length>100?rows[99].id:null};}
 
  private async validate(row:ProposalRow):Promise<GuardBinding>{
   const binding=await this.s.guards.state();
@@ -415,6 +417,8 @@ export class KnowledgeManagementRepository {
   const first=(await this.stores.control.query("SELECT id FROM interpretation_jobs WHERE source_reference->>'id'=$1 ORDER BY created_at,id LIMIT 1",[job.source_reference.id])).rows[0];
   if(first?.id!==job.id)return null;
   const contextRow=(await this.stores.derived.query('SELECT content,content_hash FROM derived_artifacts WHERE id=$1 AND NOT imported',[job.input_reference.id])).rows[0];
+  // One that went with a message removed for good proposes nothing (ADR-0456).
+  if((await this.stores.derived.query("SELECT 1 FROM derived_artifacts WHERE (id=$1 OR operation_id=$2) AND length(content)=0",[job.input_reference.id,'learning-result:'+identity])).rowCount)return null;
   const result=await this.s.derived.checkpoint('learning-result:'+identity);
   if(!contextRow||contextRow.content_hash!==job.input_reference.input_hash||digest(contextRow.content)!==contextRow.content_hash||!result)return null;
   let proposal:OrganizationProposal,context:any;

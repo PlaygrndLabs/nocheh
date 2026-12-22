@@ -6,7 +6,7 @@ import type pg from 'pg';
 import {agentOperation,type Agent} from '../agent/agent.js';
 import {enterFamily,leaveFamily,releaseOperation,requestWorkflow,type ExecutionAuthority} from '../workflows/store.js';
 import type {SourceReference} from './archive.js';
-import type {DerivedRepository} from './derived.js';
+import {emptied,type DerivedRepository} from './derived.js';
 import type {GuardBinding} from './guards.js';
 import type {LearningContextOptions,LearningContextRepository,PreparedLearningContext} from './learning-context.js';
 import type {PreparedContextRepository} from './prepared-context.js';
@@ -112,7 +112,9 @@ export class NativeReviewRepository {
     const jobs=(await this.control.query(`SELECT id,input_reference,attempts,error_code,next_attempt,(state='pending' AND NOT paused) AS waiting,(state='pending' AND NOT paused AND binding<>$2::jsonb) AS stale
       FROM native_review_jobs WHERE source_reference->>'id'=$1 AND binding->>'generation'=$3 ORDER BY created_at,id`,[source.id,JSON.stringify(binding),binding.generation])).rows;
     const reviewed=jobs.filter(row=>!row.stale),stale=new Map<string,{id:string;input_reference:{id:string;input_hash:string};attempts:number;error_code:string|null;next_attempt:Date}>();
-    for(const row of jobs)if(row.stale&&!stale.has(row.input_reference.input_hash))stale.set(row.input_reference.input_hash,row);
+    // One whose input went with a message removed for good is prepared anew (ADR-0456).
+    const lost=await emptied(this.derived.pool,jobs.filter(row=>row.stale).map(row=>row.input_reference.id));
+    for(const row of jobs)if(row.stale&&!lost.has(row.input_reference.id)&&!stale.has(row.input_reference.input_hash))stale.set(row.input_reference.input_hash,row);
     // A review that failed and is replaced because its input changed hands its attempts, failure and gap on,
     // so changing input never adds to a source's four attempts.
     const spent=jobs.filter(row=>row.stale&&row.attempts>0).sort((a,b)=>b.attempts-a.attempts||b.next_attempt-a.next_attempt)[0];
@@ -526,6 +528,8 @@ export class NativeReviewRepository {
       const saved=await this.derived.checkpoint(operationId);
       if(saved)return await complete(saved.id);
       const input=(await this.derived.pool.query('SELECT content,content_hash FROM derived_artifacts WHERE id=$1',[job.input_reference.id])).rows[0];
+      // Prepared with a message that was removed for good since (ADR-0456).
+      if(input&&!input.content.length)throw new HttpError(409,'memory_refresh_required');
       if(!input||input.content_hash!==job.input_reference.input_hash||digest(input.content)!==input.content_hash)throw new HttpError(409,'native_review_input_conflict');
       const document=JSON.parse(input.content.toString());
       if(!Array.isArray(document.evidence)||document.evidence.length>30)throw new HttpError(409,'native_review_input_conflict');

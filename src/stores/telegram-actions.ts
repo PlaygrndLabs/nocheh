@@ -26,7 +26,7 @@ import type {SourceReference} from './archive.js';
 import {OperationRepository,type OperationReference} from './operations.js';
 import {RuntimeProfileRepository} from './runtime-profiles.js';
 import type {SourceAccessRepository} from './access.js';
-import type {DerivedRepository,DerivativeReference} from './derived.js';
+import {emptied,type DerivedRepository,type DerivativeReference} from './derived.js';
 import {carriesForward,type GuardRepository,type GuardBinding} from './guards.js';
 import type {PreparedContextRepository} from './prepared-context.js';
 import {closedAs,ownerResolutions} from './controlled-action-schema.js';
@@ -115,10 +115,10 @@ export class TelegramActionRepository {
     if(source?.content_hash!==row.proposal_reference.input_hash)throw new HttpError(409,'action_proposal_changed');
     let value:any;
     if(row.guard_revision===null) {
-      value=JSON.parse((await this.stores.derived.query('SELECT input FROM guard_sources WHERE id=$1',['derived_artifacts:'+row.proposal_reference.id])).rows[0]?.input.toString()??'null');
+      value=JSON.parse((await this.stores.derived.query('SELECT input FROM guard_sources WHERE id=$1',['derived_artifacts:'+row.proposal_reference.id])).rows[0]?.input.toString()||'null');
     } else {
       const guarded=(await this.stores.derived.query('SELECT content FROM guard_revisions WHERE source_id=$1 AND revision=$2',
-        ['derived_artifacts:'+row.proposal_reference.id,row.guard_revision])).rows[0];value=guarded?JSON.parse(guarded.content.toString()):null;
+        ['derived_artifacts:'+row.proposal_reference.id,row.guard_revision])).rows[0];value=guarded?.content.length?JSON.parse(guarded.content.toString()):null;
     }
     if(typeof value?.text!=='string'||digest(value.text)!==row.text_hash||digest(canonical({destination:row.destination,text:value.text}))!==row.fingerprint)
       throw new HttpError(409,'action_proposal_changed');
@@ -447,7 +447,7 @@ export class TelegramActionRepository {
     const text=await this.text(row,!principal.admin),result=row.result_reference?(await this.stores.derived.query('SELECT content FROM derived_artifacts WHERE id=$1',[row.result_reference.id])).rows[0]:null;
     if(!principal.admin){await this.prepared.allow(principal,{text});await this.turns.assertAudience(principal);}
     return {id:row.id,event_id:row.source_reference.id,scope:row.scope,profile:row.profile,kind:'telegram_message',arguments:{destination:row.destination,text},
-      fingerprint:row.fingerprint,state:row.state,revision:row.revision,error_code:row.error_code,...closedAs(row),created_at:row.created_at,result:result?JSON.parse(result.content.toString()):null};
+      fingerprint:row.fingerprint,state:row.state,revision:row.revision,error_code:row.error_code,...closedAs(row),created_at:row.created_at,result:result?.content.length?JSON.parse(result.content.toString()):null};
   }
   /** This chat's most recent message requests and their states, for a later turn that no longer holds their IDs. */
   async recent(principal:Reader) {
@@ -458,8 +458,10 @@ export class TelegramActionRepository {
     return rows.map(row=>({id:row.id,destination:row.destination,state:row.state,error_code:row.error_code,resolution:closedAs(row).resolution,created_at:row.created_at.toISOString()}));
   }
   async list(principal:Reader) {
-    admin(principal);const rows=(await this.stores.control.query('SELECT id FROM telegram_action_requests ORDER BY created_at DESC,id DESC LIMIT 100')).rows;
-    return Promise.all(rows.map(row=>this.inspect(principal,row.id)));
+    admin(principal);const rows=(await this.stores.control.query("SELECT id,proposal_reference->>'id' AS record FROM telegram_action_requests ORDER BY created_at DESC,id DESC LIMIT 100")).rows;
+    // One whose text went with a message removed for good is not listed (ADR-0456).
+    const gone=await emptied(this.stores.derived,rows.map(row=>row.record));
+    return Promise.all(rows.filter(row=>!gone.has(row.record)).map(row=>this.inspect(principal,row.id)));
   }
   /** Tells the owner, in their private chat, that a scheduled task's result, a schedule's run or a job's report did not
    * reach its chat, and why, in the owner's editable words (ADR-0254). The id makes the bot send it once. A notice that

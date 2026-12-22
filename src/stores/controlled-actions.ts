@@ -22,7 +22,7 @@ import {decide,validatePolicy,type Effect} from '../security/contract.js';
 import {evaluate,policySnapshot,recordEffect} from '../security/store.js';
 import {requestWorkflow} from '../workflows/store.js';
 import type {SourceAccessRepository} from './access.js';
-import type {DerivedRepository} from './derived.js';
+import {emptied,type DerivedRepository} from './derived.js';
 import {afterEpoch,carriesForward,jobRun,type GuardRepository,type GuardBinding} from './guards.js';
 import type {PreparedContextRepository} from './prepared-context.js';
 import type {RuntimeTurnRepository} from './turns.js';
@@ -117,7 +117,7 @@ export class ControlledActionRepository {
     if(artifact?.content_hash!==reference.input_hash)throw new HttpError(409,'action_proposal_changed');
     const saved=row.guard_revision===null?(await this.derived.pool.query('SELECT input AS content FROM guard_sources WHERE id=$1',[id])).rows[0]:
       (await this.derived.pool.query('SELECT content FROM guard_revisions WHERE source_id=$1 AND revision=$2',[id,row.guard_revision])).rows[0];
-    if(!saved)throw new HttpError(409,'action_proposal_changed');
+    if(!saved?.content.length)throw new HttpError(409,'action_proposal_changed');
     const document=JSON.parse(saved.content.toString()),args=actionArguments(row.kind,JSON.parse(document.text),true);
     if(digest(canonical(args))!==row.arguments_hash||digest(canonical({binding:row.binding,scope:row.scope,profile:row.logical_profile,kind:row.kind,arguments:args,job:row.job_id}))!==row.fingerprint)
       throw new HttpError(409,'action_proposal_changed');
@@ -331,7 +331,7 @@ export class ControlledActionRepository {
     if(artifact?.content_hash!==reference.input_hash)return null;
     const id='derived_artifacts:'+reference.id,saved=reference.revision===null?(await this.derived.pool.query('SELECT input AS content FROM guard_sources WHERE id=$1',[id])).rows[0]:
       (await this.derived.pool.query('SELECT content FROM guard_revisions WHERE source_id=$1 AND revision=$2',[id,reference.revision])).rows[0];
-    const text=saved?JSON.parse(saved.content.toString()).text:null;
+    const text=saved?.content.length?JSON.parse(saved.content.toString()).text:null;
     return typeof text==='string'?text:null;
   }
   /** `inTurn` is the asking turn's own note, sent once its tool holds the ended result, of the state it read (ADR-0215). */
@@ -361,8 +361,9 @@ export class ControlledActionRepository {
     let result:unknown=null;
     if(row.result_reference) {
       const output=(await this.derived.pool.query('SELECT content,content_hash FROM derived_artifacts WHERE id=$1',[row.result_reference.id])).rows[0];
-      if(!output||output.content_hash!==row.result_reference.input_hash||digest(output.content)!==output.content_hash)throw new HttpError(409,'action_result_changed');
-      result=JSON.parse(output.content.toString());
+      if(!output||output.content_hash!==row.result_reference.input_hash||output.content.length&&digest(output.content)!==output.content_hash)throw new HttpError(409,'action_result_changed');
+      // One that went with a message removed for good reads as none (ADR-0456).
+      result=output.content.length?JSON.parse(output.content.toString()):null;
     }
     const view={id:row.id,event_id:row.event_id,scope:row.scope,profile:row.profile,logical_profile:row.logical_profile,kind:row.kind,arguments:args,fingerprint:row.fingerprint,
       state:row.state,revision:row.revision,job_id:row.job_id,created_at:row.created_at,permission_id:row.permission_id,error_code:row.error_code,...closedAs(row),result};
@@ -486,8 +487,11 @@ export class ControlledActionRepository {
     },source);
   }
   async list(principal:Reader) {
-    admin(principal);const rows=(await this.control.query('SELECT id FROM controlled_actions ORDER BY created_at DESC,id DESC LIMIT 100')).rows;
-    const permissions=(await this.control.query('SELECT * FROM action_permissions ORDER BY created_at DESC,id DESC LIMIT 100')).rows;
+    admin(principal);const listed=(await this.control.query("SELECT id,proposal_reference FROM controlled_actions ORDER BY created_at DESC,id DESC LIMIT 100")).rows;
+    const allowed=(await this.control.query('SELECT * FROM action_permissions ORDER BY created_at DESC,id DESC LIMIT 100')).rows;
+    // One whose words went with a message removed for good is not listed (ADR-0456).
+    const gone=await emptied(this.derived.pool,[...listed,...allowed].map(row=>row.proposal_reference.id)),left=(row:any)=>!gone.has(row.proposal_reference.id);
+    const rows=listed.filter(left),permissions=allowed.filter(left);
     for(const permission of permissions)permission.arguments=await this.arguments(await this.row(permission.action_id),false);
     return {actions:await Promise.all(rows.map(row=>this.inspect(principal,row.id))),permissions};
   }

@@ -562,7 +562,7 @@ export class BackgroundJobRepository {
     const reference=row.proposal_reference as DerivativeReference,id='derived_artifacts:'+reference.id;
     const saved=row.guard_revision===null?(await this.derived.pool.query('SELECT input AS content FROM guard_sources WHERE id=$1',[id])).rows[0]:
       (await this.derived.pool.query('SELECT content FROM guard_revisions WHERE source_id=$1 AND revision=$2',[id,row.guard_revision])).rows[0];
-    if(!saved)throw new HttpError(409,'job_changed');
+    if(!saved?.content.length)throw new HttpError(409,'job_changed');
     const value=object(JSON.parse(String(object(JSON.parse(saved.content.toString())).text)));
     return {title:string(value.title,100),instruction:string(value.instruction,8000)};
   }
@@ -980,9 +980,11 @@ export class BackgroundJobRepository {
   /** At a cost or time limit no model writes a report: a short note of what the last to-do list says is done and left goes out
    *  instead, through report(), so carriesForward, the member re-check, Stop and per-part staging apply to it. */
   private async limitEnding(row:any,run:any,limit:'cost'|'time'):Promise<Observation> {
-    const prompts=await ownerPrompts(this.control),shown=await this.proposal(row),todo=await this.carriedTodo(row.id,run.run_binding);
+    // A job whose words went with a message removed for good still ends (ADR-0456).
+    const title=(await this.proposal(row).catch(error=>{if(error instanceof HttpError&&error.code==='job_changed')return null;throw error;}))?.title??'';
+    const prompts=await ownerPrompts(this.control),todo=await this.carriedTodo(row.id,run.run_binding);
     const named=(statuses:string[])=>todo!.filter(item=>statuses.includes(item.status)).map(item=>item.content).join('; ');
-    const text=fillTemplate(prompts['background.limit']??backgroundLimit,{title:shown.title,limit,
+    const text=fillTemplate(prompts['background.limit']??backgroundLimit,{title,limit,
       done:todo?.length?named(['completed'])||'nothing yet':null,left:todo?.length?named(['pending','in_progress'])||'nothing':null,
       none:todo?.length?null:'No to-do list was kept.'});
     const note=await this.derived.record({operation_id:'background-limit:'+row.id,source:row.source_reference,parents:[row.proposal_reference],

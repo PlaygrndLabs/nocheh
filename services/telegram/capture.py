@@ -66,6 +66,33 @@ def message_stub(message):
     return {key: message[key] for key in ('message_id', 'chat', 'date', 'message_thread_id') if key in message}
 
 
+def is_carried(key, item):
+    """Whether a field of an update, or of Telegram's answer to a send, holds a message that another one carries."""
+    return key not in OWN and isinstance(item, dict) and (key == 'external_reply' or 'message_id' in item and 'chat' in item)
+
+
+def left_out(message, tags, albums=()):
+    """Whether a message is off the record: marked itself, a photo of an album that is, or Telegram's notice about a
+    to-do list or poll that is, or about an item or option that is."""
+    if message.get('media_group_id') in albums or marked(message, message_text(message), tags): return True
+    for kind, field in NOTICES.items():
+        notice = message.get(kind)
+        if not isinstance(notice, dict): continue
+        if isinstance(notice.get(field), dict) and left_out(notice[field], tags, albums): return True
+        if any(off_record(words, tags) for words in strings([notice.get('tasks'), notice.get('option_text')])): return True
+    return False
+
+
+def asks_to_remove(message, tags):
+    """The message that this new one asks to remove by a reply of nothing but a tag, and the sender's account; else None.
+    A file with only a tag as its caption is about that file, and in a topic a message that answers none names the
+    topic's opening."""
+    target, sender = message.get('reply_to_message'), message.get('from', {}).get('id')
+    if only_off_record(message.get('text'), tags) and isinstance(target, dict) and 'forum_topic_created' not in target and \
+            type(target.get('message_id')) is int and type(sender) is int: return target, sender
+    return None
+
+
 def without_off_record(value, left_out):
     """An update, or Telegram's answer to a send, with every message it carries at any depth that `left_out` says is off
     the record cut to its stub, and with no quote of one. A reply to another chat shows the words it answers only as a
@@ -74,8 +101,7 @@ def without_off_record(value, left_out):
     if not isinstance(value, dict): return value
     kept, cut = {}, set()
     for key, item in value.items():
-        carried = key not in OWN and isinstance(item, dict) and (key == 'external_reply' or 'message_id' in item and 'chat' in item)
-        if carried and left_out(item):
+        if is_carried(key, item) and left_out(item):
             cut.add(key)
             # A message in another chat is known by its first sender alone, so nothing of it is kept.
             if key != 'external_reply': kept[key] = message_stub(item)
@@ -147,15 +173,7 @@ class Capture:
                 'revision': str(revision), 'occurred_at': None, 'text': text, 'payload': payload}
 
     def left_out(self, message):
-        """Whether a message is off the record: marked itself, a photo of an album that is, or Telegram's notice about a
-        to-do list or poll that is, or about an item or option that is."""
-        if message.get('media_group_id') in self.albums or marked(message, message_text(message), self.tags): return True
-        for kind, field in NOTICES.items():
-            notice = message.get(kind)
-            if not isinstance(notice, dict): continue
-            if isinstance(notice.get(field), dict) and self.left_out(notice[field]): return True
-            if any(off_record(words, self.tags) for words in strings([notice.get('tasks'), notice.get('option_text')])): return True
-        return False
+        return left_out(message, self.tags, self.albums)
 
     def off_record(self, updates):
         """Leave out what is marked off the record (ADR-0404), before anything is written. A new message so marked, or a
@@ -187,11 +205,9 @@ class Capture:
                 if kind in EDIT_KINDS and type(message.get('message_id')) is int: before[str(chat), message['message_id']] = True
                 marks += [(update['update_id'], *place, None) for place in before]
                 # A reply that is only a tag asks to remove the message it answers, with its album; the app checks who may.
-                # A file with only a tag as its caption is about that file, and in a topic a message that answers none
-                # names the topic's opening.
-                target, sender = message.get('reply_to_message'), message.get('from', {}).get('id')
-                if kind not in EDIT_KINDS and only_off_record(message.get('text'), self.tags) and isinstance(target, dict) and \
-                        'forum_topic_created' not in target and type(target.get('message_id')) is int and type(sender) is int:
+                asked = asks_to_remove(message, self.tags) if kind not in EDIT_KINDS else None
+                if asked:
+                    target, sender = asked
                     places = {(str(chat), target['message_id']): True, **self.kept_albums.get(target.get('media_group_id'), {})}
                     marks += [(update['update_id'], *place, sender) for place in places]
                 continue

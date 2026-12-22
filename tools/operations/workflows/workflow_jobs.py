@@ -7,7 +7,7 @@ from urllib.error import HTTPError
 from services.off_record import tag_key
 from tools.operations.archive.archive import API, canonical, digest, error_code, off_record_tags
 from tools.operations.installation.configuration import load
-from tools.operations.archive.import_job import check_mapping, run
+from tools.operations.archive.import_job import check_mapping, run, safe_name
 
 
 def tool_tick(state,body):
@@ -45,6 +45,10 @@ def import_batch(state, body):
         try:
             check_mapping(mapping,load(state)['TELEGRAM_OWNER_ID'],API())
             return run(directory,mapping,body['completed'],API(job,lease),limit=50,duplicates=body['duplicates'],learning_after=body['learning_after'])
+        except FileNotFoundError:
+            # The one-time removal deletes an upload that was not checked with the list (ADR-0457), so a stopped import cannot go on.
+            if (directory/safe_name(preview['file'])).exists():raise
+            raise ValueError('off_record_tags_differ') from None
         except HTTPError as error:
             # The storage API's own code is the reason the import keeps; the class name alone would say only "HTTPError".
             raise ValueError(error_code(error,f'archive_http_{error.code}')) from None

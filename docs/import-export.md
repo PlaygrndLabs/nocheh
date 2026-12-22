@@ -31,6 +31,7 @@ and generated local port configuration; credentials never appear in arguments.
 ./bin/nocheh archive import-telegram /absolute/export/result.json --scope=-1001234567890
 ./bin/nocheh archive export --sources-only /absolute/new-export-directory
 ./bin/nocheh archive import /absolute/new-export-directory
+./bin/nocheh archive remove-off-record
 ```
 
 Both a single-chat Telegram Desktop JSON file and `chats.list` exports are

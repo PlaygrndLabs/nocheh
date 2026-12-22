@@ -300,8 +300,10 @@ export class GuardRepository {
     const byId=new Map(rows.map(row=>[row.id as string,row]));
     for(const id of ids) {
       const row=byId.get(id);
-      if(!row||binding.mode==='on'&&(row.state!=='ready'||!row.content)){found.set(id,null);continue;}
-      found.set(id,JSON.parse((binding.mode==='on'?row.content:row.input).toString()));
+      const content=binding.mode==='on'?row?.content:row?.input;
+      // An empty copy is one emptied with a message removed as off the record (ADR-0405).
+      if(!content?.length||binding.mode==='on'&&row!.state!=='ready'){found.set(id,null);continue;}
+      found.set(id,JSON.parse(content.toString()));
     }
     await this.assertCurrent(binding);return found;
   }
@@ -312,7 +314,10 @@ export class GuardRepository {
       LEFT JOIN guard_revisions r ON r.source_id=s.id AND r.revision=s.active_revision WHERE s.id=$1`,[id])).rows[0];
     if(!row)throw new HttpError(409,'guard_preparation_pending');
     if(binding.mode==='on'&&(row.state!=='ready'||!row.content))throw new HttpError(409,'guard_preparation_pending');
-    const result={value:JSON.parse((binding.mode==='on'?row.content:row.input).toString()),revision:binding.mode==='on'?row.active_revision:null};
+    const content=binding.mode==='on'?row.content:row.input;
+    // Emptied with a message removed as off the record (ADR-0405).
+    if(!content.length)throw new HttpError(404,'source_not_found');
+    const result={value:JSON.parse(content.toString()),revision:binding.mode==='on'?row.active_revision:null};
     await this.assertCurrent(binding);return result;
   }
 }

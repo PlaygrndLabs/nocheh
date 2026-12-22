@@ -8,6 +8,7 @@ import type {ArchiveRepository,SourceReference} from './archive.js';
 import {factRecords} from './fact-sources.js';
 import {OwnerCommands} from './owner-commands.js';
 import {archiveReplyPreviews} from './archive-reply-links.js';
+import {isTelegramChat} from '../chats-telegram.js';
 import {telegramMessageObject} from '../observed-source.js';
 import {members} from '../members.js';
 import {telegramAccount} from '../assistant-policy.js';
@@ -27,6 +28,22 @@ type NochehAuthority=Exclude<typeof retirementAuthorities[number],'owner'>;
 /** A mark the Telegram service leaves when an edit puts #OTR on a message, or a reply that is only #OTR answers it: its chat
  *  and message id, and for a reply who sent it; no words (ADR-0404). */
 const OFF_RECORD_KEY=/^telegram:[^:]+:off_record:(-?[0-9]{1,20}):([0-9]{1,20}):[0-9]{1,20}(?::([0-9]{1,20}))?$/;
+/** A message the owner's one-time removal names by its chat and id, and who asked for it by a reply that is only a hashtag, with who wrote
+ *  it when another saved message carries it (ADR-0457). */
+type MarkedPlace={object:string;chat:string;id:string;by?:string;from?:string};
+/** One archived event of a message or, with `message` false, of what is archived beside them; live, or from an export. */
+type SavedEvent={id:string;kind:string;live:boolean;message:boolean};
+/** The most messages one removal names. */
+const MOST_MARKED=20000;
+function markedPlaces(value:unknown):MarkedPlace[] {
+  const invalid=()=>new HttpError(400,'invalid_off_record_removal'),id=(text:unknown)=>{if(typeof text!=='string'||!/^\d{1,20}$/.test(text))throw invalid();return text;};
+  if(!Array.isArray(value)||value.length>MOST_MARKED)throw invalid();
+  return value.map(item=>{
+    const place=object(item),chat=place.chat,message=id(place.id);
+    if(!isTelegramChat(chat)||Object.keys(place).some(key=>!['chat','id','by','from'].includes(key)))throw invalid();
+    return {object:telegramMessageObject(chat,message),chat,id:message,...place.by===undefined?{}:{by:id(place.by)},...place.from===undefined?{}:{from:id(place.from)}};
+  });
+}
 /** How long a mark waits for its message to reach the archive before it counts as never archived. */
 const OFF_RECORD_WAIT='5 minutes';
 const authorities=retirementAuthorities.map(value=>`'${value}'`).join(',');
@@ -68,11 +85,15 @@ CREATE TABLE IF NOT EXISTS telegram_off_record_checks (
 ALTER TABLE telegram_off_record_checks DROP CONSTRAINT IF EXISTS telegram_off_record_checks_outcome_check;
 ALTER TABLE telegram_off_record_checks ADD CONSTRAINT telegram_off_record_checks_outcome_check CHECK(outcome IN ('hidden','not_archived','decided','invalid','not_allowed'));
 CREATE INDEX IF NOT EXISTS telegram_off_record_checks_hidden ON telegram_off_record_checks(checked_at) WHERE outcome='hidden';
--- What the off-the-record worker removed for good (ADR-0405), and the event ids it removed.
+-- What the off-the-record worker removed for good (ADR-0405), how far that removal reached (OffRecordPurge REACH; one that
+-- reached less is done again), and the event ids it removed.
 CREATE TABLE IF NOT EXISTS off_record_purges (
  object_id text PRIMARY KEY,events integer NOT NULL,files integer NOT NULL,copies integer NOT NULL,records integer NOT NULL,
  purged_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE off_record_purges ADD COLUMN IF NOT EXISTS reach integer NOT NULL DEFAULT 1;
+-- How far that worker read the archive for messages that carry a removed one again.
+CREATE TABLE IF NOT EXISTS off_record_read (singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton),capture_sequence bigint NOT NULL);
 CREATE TABLE IF NOT EXISTS off_record_purged_events (
  event_id text PRIMARY KEY,object_id text NOT NULL,created_at timestamptz NOT NULL DEFAULT now()
 );
@@ -286,13 +307,15 @@ export class SourceRetirementRepository {
       for(const row of reactions)if(targets.has(row.target_id))retired.add(row.event_id);
     }
     const records=(await this.archive.pool.query(`SELECT id,kind,scope FROM events WHERE id=ANY($1::text[]) AND kind='telegram_update'`,[eventIds])).rows;
-    const replies=await archiveReplyPreviews(this.archive.pool,this.stores.control,records);
+    const replies=await archiveReplyPreviews(this.archive.pool,this.stores.control,records,Infinity);
     const retiredReplies=await this.retiredEvents([...replies.values()].flat().map(reply=>reply.id));
     const answered:Record<string,string[]>={};
     for(const [id,previews] of replies) {
       const ids=[...new Set(previews.map(reply=>reply.id).filter(reply=>retiredReplies.has(reply)))].sort();
       if(ids.length)answered[id]=ids;
     }
+    // A message removed for good went with Nocheh's replies to it, which the archive can no longer name (ADR-0456).
+    for(const id of await this.purged(eventIds))answered[id]??=[id];
     // A lapsed grant is not retired: only a group's carried notes leave with it, never stored history or the owner's notes.
     return {revision,retired:[...retired,...memory,...reviews].sort(),answered,retired_records:[...memory].sort(),lapsed_grants:[...grants].sort()};
   }
@@ -330,11 +353,11 @@ export class SourceRetirementRepository {
    */
   async relatedReplies(eventId:string) {
     const events=await this.events(eventId);
-    const rows=(await this.archive.pool.query(`SELECT id,kind,scope,received_at,original_text FROM events WHERE id=ANY($1::text[])`,[events])).rows;
-    if(!rows.length||rows[0].kind!=='telegram_update')return [];
+    const rows=(await this.archive.pool.query(`SELECT id,kind,scope,received_at,original_text FROM events WHERE id=ANY($1::text[]) AND kind='telegram_update'`,[events])).rows;
+    if(!rows.length)return [];
     const scope=rows[0].scope,since=rows.reduce((first,row)=>row.received_at<first?row.received_at:first,rows[0].received_at);
     const related=new Map<string,'reply'|'quote'>();
-    for(const previews of (await archiveReplyPreviews(this.archive.pool,this.stores.control,rows)).values())
+    for(const previews of (await archiveReplyPreviews(this.archive.pool,this.stores.control,rows,Infinity)).values())
       for(const preview of previews)related.set(preview.id,'reply');
     const excerpts=[...new Set(rows.flatMap(row=>quotedExcerpts(row.original_text?.toString()??'')))].slice(0,10);
     if(excerpts.length) {
@@ -366,6 +389,8 @@ export class SourceRetirementRepository {
       {kind:'source_retirement',object_id:id,event_id:eventId,retired:body.retired,expected_revision:body.expected_revision},async db=>{
         const state=(await db.query('SELECT revision FROM source_retirements WHERE object_id=$1 FOR UPDATE',[id])).rows[0];
         if((state?.revision??0)!==body.expected_revision)throw new HttpError(409,'source_retirement_conflict');
+        // One marked off the record is gone for good from when its removal starts (OffRecordPurge claim).
+        if((await db.query('SELECT 1 FROM off_record_purges WHERE object_id=$1',[id])).rowCount)throw new HttpError(404,'source_not_found');
         const revision=Number(body.expected_revision)+1;
         // An owner decision is the owner's, also over one Nocheh made when Telegram said the message is gone.
         await db.query(`INSERT INTO source_retirements(object_id,retired,revision,event_id) VALUES($1,$2,$3,$4)
@@ -439,11 +464,13 @@ export class SourceRetirementRepository {
    * Whether this Telegram account may mark this message off the record by a reply: the owner or an active member, any
    * message; anyone else, only their own.
    */
+  private trusted(by:string):boolean {return by===this.owner()||members().memberOf(telegramAccount(by))?.state==='active';}
   private async mayMark(eventId:string,by:string):Promise<boolean> {
-    if(by===this.owner()||members().memberOf(telegramAccount(by))?.state==='active')return true;
+    if(this.trusted(by))return true;
     const row=(await this.archive.pool.query(`SELECT convert_from(payload,'UTF8')::jsonb AS payload FROM events WHERE id=$1`,[eventId])).rows[0];
     const message=row?.payload?.message??row?.payload?.edited_message??row?.payload?.channel_post;
-    return String(message?.from?.id??'')===by;
+    // An export names the account as `user123`.
+    return String(message?.from?.id??'')===by||message?.from_id==='user'+by;
   }
   /** Nocheh's reply to a message it hid can land after the hide; it follows the message while that stays hidden by Nocheh. */
   private async hideLateReplies(checks:'telegram_gone_checks'|'telegram_off_record_checks',authority:NochehAuthority,operation:string):Promise<string[][]> {
@@ -486,8 +513,75 @@ export class SourceRetirementRepository {
     }
     const targets:{object:string;event:string}[]=[];
     for(const object of objects){const event=await this.liveEvent(object);if(event&&await this.removable(object))targets.push({object,event});}
-    if(apply&&targets.length)await this.hideAll(operationId,'off_record',targets,undefined,'telegram');
+    if(apply&&targets.length)await this.hideAll(operationId,'off_record',targets,undefined,['telegram']);
     return {messages:objects.size,hidden:targets.length};
+  }
+  /**
+   * The owner's one-time removal of what was saved before a hashtag kept it off the record (ADR-0457). The command that
+   * asks (tools/operations/archive/off_record_cleanup.py) reads which messages are marked; this decides about each and
+   * hides them all in one command, and the off-record purge removes them a few minutes later. `events` names one archived
+   * event of each marked message, or of an import whose kept export holds one; `places` a message by its chat and id: with
+   * `by`, one that a reply of nothing but a hashtag, sent by that account, asks to remove, and with `from`, its writer, also
+   * when it is saved only inside another; without `by`, one that is marked and saved only inside another. What was captured live decides over an export's copy. Nocheh's direct replies go too, and a message the
+   * owner or Telegram's answer hid before; one the owner brought back stays. With `apply` false nothing changes. `code`
+   * names the exact list as it was decided then, and `apply` needs it, so what is removed is what was counted. `gone` is every event of these
+   * messages and of those removed before, for the copies an export keeps; `events` those of these.
+   */
+  async removeMarked(principal:Reader,input:unknown) {
+    admin(principal);const body=object(input),places=markedPlaces(body.places);
+    if(Object.keys(body).some(key=>!['apply','code','events','places'].includes(key))||typeof body.apply!=='boolean'||!Array.isArray(body.events)||
+      body.events.length>MOST_MARKED||body.events.some(id=>typeof id!=='string'||!/^[a-f0-9]{64}$/.test(id)))throw new HttpError(400,'invalid_off_record_removal');
+    const named=(await this.archive.pool.query('SELECT o.event_id,r.object_id FROM source_observations o JOIN source_revisions r ON r.id=o.revision_id WHERE o.event_id=ANY($1::text[])',
+      [body.events])).rows as {event_id:string;object_id:string}[];
+    const saved=await this.savedEvents([...named.map(row=>row.object_id),...places.map(place=>place.object)]);
+    const found=new Map<string,string>(),inside=new Map<string,MarkedPlace>(),replies=new Map<string,string>();
+    for(const row of named) {
+      const events=saved.get(row.object_id)??[];
+      if(events.some(event=>event.id===row.event_id&&(event.live||!events.some(other=>other.live))))found.set(row.object_id,row.event_id);
+    }
+    for(const place of places) {
+      const events=saved.get(place.object),event=events?.find(event=>event.live)??events?.[0];
+      if(event&&place.by!==undefined&&await this.mayMark(event.id,place.by))found.set(place.object,event.id);
+      if(!event&&(place.by===undefined||place.from!==undefined&&(place.from===place.by||this.trusted(place.by)))){found.set(place.object,'');inside.set(place.object,place);}
+    }
+    const decided=new Map<string,string>(),revisions=new Map<string,number>();
+    const decisions=async(objects:string[])=>{for(const row of (await this.stores.control.query('SELECT object_id,retired,decision_authority,revision FROM source_retirements WHERE object_id=ANY($1::text[])',
+      [objects])).rows){decided.set(row.object_id,row.retired?row.decision_authority:'brought_back');revisions.set(row.object_id,Number(row.revision));}};
+    await decisions([...found.keys()]);
+    // Nocheh answers a live message only; an import's own record or a poll that was stopped is none.
+    for(const [source,event] of found)if(decided.get(source)!=='brought_back')for(const reply of saved.get(source)?.some(row=>row.live&&row.message)?await this.relatedReplies(event):[])if(reply.relation==='reply') {
+      const object=await this.identity(reply.event_id);
+      if(!found.has(object))replies.set(object,reply.event_id);
+    }
+    await decisions([...replies.keys()]);
+    const left=new Set(['brought_back','off_record']),targets=[...found,...replies].filter(([object])=>!left.has(decided.get(object)??'')).map(([object,event])=>({object,event}));
+    const code=targets.length?digest(canonical(targets.map(target=>[target.object,revisions.get(target.object)??0]).sort())):null;
+    const events=[...(await this.savedEvents(targets.map(target=>target.object))).values()].flat(),ids=events.map(event=>event.id);
+    const importing=(await this.stores.control.query("SELECT 1 FROM workflow_imports WHERE state IN ('queued','running') LIMIT 1")).rowCount!==0;
+    if(body.apply) {
+      if(importing)throw new HttpError(409,'import_running');
+      if(!code||body.code!==code)throw new HttpError(409,'off_record_list_changed');
+      // A message saved only inside others has no record of its own, by which the purge finds those.
+      for(const [object,place] of inside)await this.archive.pool.query(`INSERT INTO source_objects(id,platform,namespace,kind,external_id)
+        VALUES($1,'telegram',$2,'message',$3) ON CONFLICT DO NOTHING`,[object,canonical(['bot-api','chat',place.chat]),place.id]);
+      await this.hideAll('off-record-removal:'+code,'off_record',targets,undefined,['telegram','owner']);
+    }
+    const counted=(objects:ReadonlyMap<string,unknown>)=>targets.filter(target=>objects.has(target.object)).length,exports=events.filter(event=>event.kind==='import_manifest').length;
+    const waiting=[...found.keys()].filter(object=>decided.get(object)==='off_record');
+    const purged=(await this.stores.control.query('SELECT event_id FROM off_record_purged_events')).rows.map(row=>row.event_id as string);
+    return {applied:body.apply,code,importing,messages:counted(found)-counted(inside)-exports,only_inside_others:counted(inside),replies:counted(replies),exports,
+      waiting:waiting.length,brought_back:[...found.keys()].filter(object=>decided.get(object)==='brought_back').length,
+      tasks:Number((await this.stores.control.query('SELECT count(*) AS n FROM owner_tasks WHERE deleted_at IS NULL AND source_event=ANY($1::text[])',[ids])).rows[0].n),
+      events:ids,gone:[...ids,...waiting.flatMap(object=>(saved.get(object)??[]).map(event=>event.id)),...purged]};
+  }
+  /** Every archived event of these messages, or of an import's own record, live ones named as such. */
+  private async savedEvents(objects:readonly string[]):Promise<Map<string,SavedEvent[]>> {
+    const found=new Map<string,SavedEvent[]>();
+    for(const row of (await this.archive.pool.query(`SELECT r.object_id,e.id,e.kind,e.kind IN ('telegram_update','telegram_delivered_message') AS live,x.kind='message' AS message FROM source_revisions r
+      JOIN source_observations o ON o.revision_id=r.id JOIN events e ON e.id=o.event_id JOIN source_objects x ON x.id=r.object_id
+      WHERE r.object_id=ANY($1::text[]) AND x.platform='telegram' AND x.kind IN ('message','event') ORDER BY e.received_at,e.id`,[[...new Set(objects)]])).rows)
+      found.set(row.object_id,[...found.get(row.object_id)??[],{id:row.id,kind:row.kind,live:row.live,message:row.message}]);
+    return found;
   }
   /** Nobody decided about this message yet, or only Nocheh did, when Telegram said it is gone (ADR-0442). */
   private async removable(object:string):Promise<boolean> {
@@ -510,15 +604,15 @@ export class SourceRetirementRepository {
     return result;
   }
   /** Hide these messages in one command, as the owner's hide does (set), under Nocheh's authority; a message decided
-   *  meanwhile is left as it is, except one Nocheh hid under `over`, whose hide becomes this one (ADR-0442). */
+   *  meanwhile is left as it is, except one hidden under one of `over`, whose hide becomes this one (ADR-0442, ADR-0457). */
   private async hideAll(operationId:string,authority:NochehAuthority,targets:{object:string;event:string}[],also?:(db:pg.PoolClient)=>Promise<void>,
-    over?:NochehAuthority):Promise<void> {
+    over?:readonly (typeof retirementAuthorities[number])[]):Promise<void> {
     if(!targets.length&&also){
       const db=await this.stores.control.connect();
       try{await also(db);}finally{db.release();}
       return;
     }
-    const events=(await Promise.all(targets.map(target=>this.events(target.event)))).flat();
+    const events=[...(await this.savedEvents(targets.map(target=>target.object))).values()].flat().map(event=>event.id);
     // Nocheh's own message that memory never learns asks for no memory pass when nothing memory holds names it (ADR-0439).
     const own=await this.neverLearned(events),reactions=own?await this.reactionEvents(targets.map(target=>target.object)):[];
     let held=true;
@@ -526,7 +620,7 @@ export class SourceRetirementRepository {
       {kind:'source_retirement',authority,objects:targets.map(target=>target.object)},async db=>{
         held=!own||await this.named(db,[...events,...reactions]);
         const take=over?` DO UPDATE SET decision_authority=EXCLUDED.decision_authority,revision=source_retirements.revision+1,updated_at=now()
-          WHERE source_retirements.retired AND source_retirements.decision_authority=$4`:' DO NOTHING';
+          WHERE source_retirements.retired AND source_retirements.decision_authority=ANY($4::text[])`:' DO NOTHING';
         for(const target of targets) {
           const row=(await db.query(`INSERT INTO source_retirements(object_id,retired,revision,event_id,decision_authority) VALUES($1,true,1,$2,$3)
             ON CONFLICT(object_id)${take} RETURNING revision,event_id`,[target.object,target.event,authority,...over?[over]:[]])).rows[0];

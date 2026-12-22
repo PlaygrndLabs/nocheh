@@ -185,6 +185,7 @@ function contextFixture(engine:MemoryEngine,options:{tags?:((refs:any[])=>Map<st
   const control={query:async(sql:string,values:any[]=[])=>{
     if(sql.includes('FROM memory_generations WHERE installation_generation'))return {rows:[{id:workspace,state:'ready',last_ready_at:new Date()}]};
     if(sql.includes('FROM owner_commands')||sql.includes('FROM memory_session_deletions'))return {rowCount:0,rows:[]};
+    if(sql.includes('FROM off_record_purges'))return {rows:[{at:null}]};
     if(sql.startsWith('SELECT * FROM memory_sessions WHERE workspace=$1 AND key=$2 AND audience=$3'))
       return {rows:values[1]===materialSessionKey(engine.protocol)?[]:[{session_id:session,audience:values[2]}]};
     if(sql.includes("count(*) FILTER (WHERE state='done')"))return {rows:[{done:options.done??1,pending:0}]};

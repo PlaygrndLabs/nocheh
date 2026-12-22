@@ -726,7 +726,9 @@ export class EntityRepository {
         }
       }
       const next=Number(current?.active_revision??0)+1,op=digest(canonical([operation,claim,next,input]));
-      await db.query('INSERT INTO entity_claims(id,subject_entity_id,predicate,object_entity_id) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING',[claim,subject.id,predicate,input.object_entity_id??null]);
+      // A predicate is empty only when every message it was learned from was removed for good as off the record (ADR-0456).
+      await db.query(`INSERT INTO entity_claims(id,subject_entity_id,predicate,object_entity_id) VALUES($1,$2,$3,$4)
+        ON CONFLICT(id) DO UPDATE SET predicate=EXCLUDED.predicate WHERE entity_claims.predicate=''`,[claim,subject.id,predicate,input.object_entity_id??null]);
       await db.query(`INSERT INTO entity_claim_versions(operation_id,claim_id,revision,expected_revision,content,relationship_kind,attribution,speaker_entity_id,
         uncertainty,author,evidence,dependencies,input_binding) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'[]',$12)`,
         [op,claim,next,current?.active_revision??null,content,input.relationship_kind??null,input.attribution,input.speaker_entity_id??null,input.uncertainty,author,JSON.stringify(input.evidence),binding]);

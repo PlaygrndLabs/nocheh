@@ -20,7 +20,9 @@ export class LearnedMemoryRepository {
   async validateDependencies(dependencies:PreparedDependency[],binding:GuardBinding):Promise<void> {
     if(!dependencies.length||dependencies.length>100)throw new HttpError(400,'invalid_learning_dependencies');
     for(const dependency of dependencies) {
-      const current=await this.guards.read(dependency.source_id,binding);
+      // One removed for good as off the record is gone, so what was read beside it is looked at again, as after a change.
+      const current=await this.guards.read(dependency.source_id,binding).catch(error=>{
+        if(error instanceof HttpError&&error.code==='source_not_found')throw new HttpError(409,'memory_refresh_required');throw error;});
       if(current.revision!==dependency.revision||digest(canonical(current.value))!==dependency.value_hash)throw new HttpError(409,'memory_refresh_required');
       if(dependency.selection) {
         const selected=(await this.stores.derived.query('SELECT active_revision FROM derivative_selections WHERE id=$1',[dependency.selection.id])).rows[0];
@@ -62,7 +64,9 @@ export class LearnedMemoryRepository {
     const client=await this.stores.derived.connect();let version:LearnedPublication;
     try {
       await client.query('BEGIN');
-      await client.query(`INSERT INTO learned_entries(id,scope_kind,scope_id,kind,subject) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`,
+      // A subject is empty only when every message it was learned from was removed for good as off the record (ADR-0456).
+      await client.query(`INSERT INTO learned_entries(id,scope_kind,scope_id,kind,subject) VALUES($1,$2,$3,$4,$5)
+        ON CONFLICT(id) DO UPDATE SET subject=EXCLUDED.subject WHERE learned_entries.subject=''`,
         [id,value.scope.kind,value.scope.id,value.kind,value.subject]);
       const current=(await client.query(`SELECT e.*,v.author FROM learned_entries e LEFT JOIN learned_versions v ON v.entry_id=e.id AND v.revision=e.active_revision
         WHERE e.id=$1 FOR UPDATE OF e`,[id])).rows[0];

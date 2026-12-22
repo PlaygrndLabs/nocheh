@@ -369,7 +369,8 @@ export class NativeMemoryRepository {
     await this.control.query(`UPDATE memory_generations SET state='retired' WHERE installation_generation=$1
       AND representation_version<>$2 AND state<>'retired'`,[binding.generation,this.protocol]);
     await this.control.query(`INSERT INTO memory_generations(id,installation_generation,guard_epoch,audience,root_reference,root_space,representation_version)
-      VALUES($1,$2,$3,'installation',$4,$5,$6) ON CONFLICT DO NOTHING`,[id,binding.generation,binding.epoch,source,this.owner,this.protocol]);
+      VALUES($1,$2,$3,'installation',$4,$5,$6) ON CONFLICT(id) DO UPDATE SET root_reference=EXCLUDED.root_reference
+      WHERE memory_generations.root_reference->>'id' IN (SELECT event_id FROM off_record_purged_events)`,[id,binding.generation,binding.epoch,source,this.owner,this.protocol]);
     await this.current(id);return id;
   }
   private async session(workspace:string,key:string,audience:string,kind:SessionKind) {
@@ -667,6 +668,8 @@ export class NativeMemoryRepository {
     const row=(await this.control.query('SELECT * FROM memory_ingestion_receipts WHERE id=$1',[id])).rows[0];
     if(!row)throw new HttpError(404,'memory_receipt_missing');
     const output=(await this.derived.pool.query("SELECT content,content_hash FROM derived_artifacts WHERE id=$1 AND kind='memory_input'",[row.prepared_id])).rows[0];
+    // Its words went with a message removed for good as off the record, so nothing is left to write or look for (ADR-0456).
+    if(row.retired_at&&output&&!output.content.length)throw new HttpError(409,'memory_receipt_retired');
     if(!output||output.content_hash!==row.content_hash||digest(output.content)!==row.content_hash)throw new HttpError(409,'memory_input_conflict');
     return {...row,content:output.content.toString() as string};
   }
@@ -1429,8 +1432,10 @@ export class NativeMemoryRepository {
   private async guardedContext(current:Current,audience:string,source:SourceReference,configuration:Record<string,unknown>,text:string,
     facts?:{limitations:string[]}&Record<string,unknown>):Promise<{text:string;record:string}> {
     const workspace=current.row.id,limitations=facts?facts.limitations:['representation_has_no_exact_citations'];
-    // Identical engine output reuses its guarded copy, so a prefetched context needs no new detection on arrival.
-    const key='native-context:'+digest(canonical([configuration,digest(text)]));
+    // Identical engine output reuses its guarded copy, so a prefetched context needs no new detection on arrival, unless a
+    // message was removed for good since: that may have emptied the copy, or moved the message the space starts at (ADR-0456).
+    const removed=(await this.control.query('SELECT max(purged_at)::text AS at FROM off_record_purges')).rows[0].at as string|null;
+    const key='native-context:'+digest(canonical([configuration,digest(text),...(removed?[current.row.root_reference.id,removed]:[])]));
     const raw=await this.derived.record({operation_id:key,source:current.row.root_reference,kind:'memory_result',content:Buffer.from(text),
       producer:this.engine.id,producer_version:this.protocol,configuration,provenance:facts??{limitations}});
     const output=await this.derived.record({operation_id:key+':bounded',source:current.row.root_reference,parents:[raw],kind:'memory_context',

@@ -73,7 +73,9 @@ export class ArchiveRepository {
         const previous=(await client.query('SELECT payload_hash,wire FROM events WHERE id=$1',[id])).rows[0];
         if(previous?.payload_hash!==inputHash)throw new HttpError(409,'source_identity_conflict');
         const wire=value.wire_base64===undefined?null:Buffer.from(value.wire_base64,'base64');
-        if((previous.wire===null)!==(wire===null)||(wire&&!wire.equals(previous.wire)))throw new HttpError(409,'source_wire_conflict');
+        // The wire of a message Nocheh sent only repeats its payload, which the hash above covers; both lose a message they
+        // carry once that one is removed as off the record, and the send's journal is replayed as it was (ADR-0456).
+        if(value.kind!=='telegram_delivered_message'&&((previous.wire===null)!==(wire===null)||(wire&&!wire.equals(previous.wire))))throw new HttpError(409,'source_wire_conflict');
       } else {
         await projectSource(client,id,value,observedSource(value));
       }

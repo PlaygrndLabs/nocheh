@@ -208,7 +208,9 @@ export abstract class ManagedExecutionRepository {
     try{await this.current(row);}catch(error){if(!(error instanceof HttpError)||error.status>=500)throw error;visible=false;}
     if(row.cancel_requested||row.state==='interrupted'||row.state==='running'&&(!row.lease_until||row.lease_until<=new Date()))visible=false;
     let text='';if(visible&&row.result_reference){const result=(await this.derived.pool.query('SELECT content,content_hash FROM derived_artifacts WHERE id=$1',[row.result_reference.id])).rows[0];
-      if(!result||digest(result.content)!==row.result_reference.input_hash)throw new HttpError(409,'run_result_conflict');text=JSON.parse(result.content.toString()).text;}
+      if(!result||result.content_hash!==row.result_reference.input_hash||result.content.length&&digest(result.content)!==result.content_hash)throw new HttpError(409,'run_result_conflict');
+      // One that went with a message removed for good reads as none (ADR-0456).
+      text=result.content.length?JSON.parse(result.content.toString()).text:'';}
     if(visible)await this.current(row);return {event_id:row.event_id,state:row.state,admitted:true,visible,text,conversation:row.conversation_id,owner_epoch:row.owner_epoch};}
   async active(input:unknown){const body=object(input),scope=this.scope(body.scope),profile=managedIdentity(body.profile),conversation=managedIdentity(body.conversation);
     const row=(await this.control.query("SELECT event_id FROM managed_runs WHERE channel=$4 AND scope=$1 AND logical_profile=$2 AND conversation_id=$3 AND state IN ('captured','running') ORDER BY created_at DESC LIMIT 1",[scope,profile,conversation,this.channel])).rows[0];

@@ -70,7 +70,11 @@ export class ImportRepository {
     if(job&&(!job.review_approved||batch!==job.id))throw new HttpError(403,'import_consent_required');
     if(job&&(await this.control.query('SELECT 1 FROM import_sources WHERE job_id=$1 AND event_id=ANY($2::text[])',[job.id,ids])).rowCount!==ids.length)
       throw new HttpError(403,'import_source_denied');
-    const references:SourceReference[]=[];for(const id of [...ids].sort())references.push((await this.access.archive.captured(id)).reference);
+    const references:SourceReference[]=[];
+    // One of them may have been removed for good as off the record since (ADR-0456); there is nothing to learn from it.
+    const removed=new Set((await this.control.query('SELECT event_id FROM off_record_purged_events WHERE event_id=ANY($1::text[])',[ids])).rows.map(row=>row.event_id as string));
+    for(const id of [...ids].sort())try{references.push((await this.access.archive.captured(id)).reference);}
+    catch(error){if(!removed.has(id)||!(error instanceof HttpError&&error.status===404))throw error;}
     // A private chat that is not the owner's, and Nocheh's answer to the owner's ask about a member, are never learned:
     // no yes is kept for them, as setConsent refuses one (step 4). They are left out of the approval.
     const learnable:SourceReference[]=[];for(const source of references)if(!await this.access.privateHold(source))learnable.push(source);

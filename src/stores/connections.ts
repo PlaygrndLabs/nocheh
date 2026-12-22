@@ -31,9 +31,9 @@ export function connectStores(connection:pg.PoolConfig,passwords:StorePasswords)
  * The installation administrator on each store, for a local maintenance worker only, never the app or an agent: the
  * runtime roles cannot delete or rewrite archived rows.
  */
-export function connectAdminStores(connection:pg.PoolConfig):StorePools {
+export function connectAdminStores(connection:pg.PoolConfig,statementTimeout=60000):StorePools {
   const connect=(name:StoreName)=>{
-    const pool=new pg.Pool({...connection,database:databaseName(name),max:2,connectionTimeoutMillis:5000,statement_timeout:60000,idleTimeoutMillis:30000});
+    const pool=new pg.Pool({...connection,database:databaseName(name),max:2,connectionTimeoutMillis:5000,statement_timeout:statementTimeout,idleTimeoutMillis:30000});
     pool.on('connect',client=>client.on('error',()=>{}));pool.on('error',()=>{});return pool;
   };
   const archive=connect('archive'),derived=connect('derived'),control=connect('control');
@@ -76,8 +76,8 @@ export async function initializeStoreDatabases(connection:pg.PoolConfig,password
         else if(name==='derived') {
           await client.query(`GRANT UPDATE(active_revision,state) ON guard_sources TO ${db}`);
           await client.query(`GRANT UPDATE(active_revision,imported) ON derivative_selections TO ${db}`);
-          await client.query(`GRANT UPDATE(active_revision,imported) ON learned_entries TO ${db}`);
-          await client.query(`GRANT UPDATE(active_revision) ON entity_claims TO ${db}`);
+          await client.query(`GRANT UPDATE(active_revision,imported,subject) ON learned_entries TO ${db}`);
+          await client.query(`GRANT UPDATE(active_revision,predicate) ON entity_claims TO ${db}`);
         }
         else if(name==='control')await client.query(`GRANT UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO ${db}`);
         await client.query('COMMIT');

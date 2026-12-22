@@ -36,6 +36,7 @@ test('reply context reads Honcho on arrival, limits other audiences to their own
   let key=digest('group-key'),fail=false,failForwards=false,uncorrected=false,deleting=false;const calls:string[]=[],records:string[]=[],contents:string[]=[];let prepared=0;
   const control={query:async(sql:string,values:any[]=[])=>{
     if(sql.includes('FROM owner_commands'))return {rowCount:uncorrected?1:0,rows:uncorrected?[{}]:[]};
+    if(sql.includes('FROM off_record_purges'))return {rows:[{at:null}]};
     if(sql.includes('FROM memory_session_deletions'))return {rowCount:deleting?1:0,rows:deleting?[{}]:[]};
     if(sql.includes('FROM memory_generations WHERE installation_generation'))return {rows:[{id:workspace,state:'ready',last_ready_at:new Date()}]};
     if(sql.startsWith('SELECT * FROM memory_sessions WHERE workspace=$1 AND key=$2 AND audience=$3')) {

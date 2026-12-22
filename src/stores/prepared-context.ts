@@ -119,6 +119,9 @@ export class PreparedContextRepository {
     await this.audience.assert(principal);
     const known=(await this.derived.pool.query('SELECT content FROM runtime_prepared_values WHERE audience=$1 AND generation=$2 AND epoch=$3',
       [scope,binding.generation,binding.epoch])).rows.map(row=>row.content.toString() as string),knownSet=new Set(known);
+    // A copy emptied with a message removed for good as off the record is never one to use again: each removal starts fresh
+    // copies, as a new epoch does, and texts whose copies still hold their words reuse those (ADR-0456).
+    const removed=(await this.guards.stores.control.query('SELECT max(purged_at)::text AS at FROM off_record_purges')).rows[0].at as string|null;
     const replacements=new Map<string,string>(),plans=new Map<string,{text:string;prepared:boolean}[]>(),fresh=new Map<string,string>(),outputs=new Map<string,string>();
     for(const original of new Set(textValues(value))) {
       if(!original||knownSet.has(original)){replacements.set(original,original);continue;}
@@ -128,7 +131,7 @@ export class PreparedContextRepository {
       });
       plans.set(original,parts);
       // The detector is part of the key: a secret-check model chosen mid-epoch starts fresh copies instead of conflicting with earlier ones.
-      for(const part of parts)if(!part.prepared&&part.text.trim())fresh.set(part.text,digest(canonical([scope,binding,this.detectorVersion,part.text])));
+      for(const part of parts)if(!part.prepared&&part.text.trim())fresh.set(part.text,digest(canonical([scope,binding,this.detectorVersion,part.text,...(removed?[removed]:[])])));
     }
     // Fresh text this request carries only as structure, which a finding never masks here, spends no single-text check.
     const keep=structureOnly(value,options.request?requestFields:undefined);

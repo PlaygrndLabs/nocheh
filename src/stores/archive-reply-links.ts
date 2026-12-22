@@ -16,7 +16,7 @@ async function sourcePrefixes(archive:pg.Pool,records:RecordRow[]){
   return prefixes;
 }
 
-async function previewRows(archive:pg.Pool,records:RecordRow[],candidate:Map<string,Set<string>>):Promise<Map<string,ReplyPreview[]>> {
+async function previewRows(archive:pg.Pool,records:RecordRow[],candidate:Map<string,Set<string>>,most:number):Promise<Map<string,ReplyPreview[]>> {
   const ids=[...new Set([...candidate.values()].flatMap(values=>[...values]))];
   if(!ids.length)return new Map();
   const replies=(await archive.query(`SELECT id,scope,kind,original_text,received_at,payload,
@@ -27,7 +27,7 @@ async function previewRows(archive:pg.Pool,records:RecordRow[],candidate:Map<str
   const linked=new Map<string,ReplyPreview[]>();
   for(const [parent,children] of candidate) {
     const previews=[...children].map(id=>byId.get(id)).filter(row=>row&&row.kind==='telegram_delivered_message'&&row.scope===scopeById.get(parent))
-      .sort((a,b)=>b.received_at.getTime()-a.received_at.getTime()||b.id.localeCompare(a.id)).slice(0,3)
+      .sort((a,b)=>b.received_at.getTime()-a.received_at.getTime()||b.id.localeCompare(a.id)).slice(0,most)
       .map(row=>({id:row.id,text:row.original_text?.toString().slice(0,500)??null,received_at:row.received_at.toISOString(),
         content_types:sourceContentTypes(row.kind,row.payload?JSON.parse(row.payload.toString()):{},row.artifact_kinds??[])}));
     if(previews.length)linked.set(parent,previews);
@@ -35,8 +35,9 @@ async function previewRows(archive:pg.Pool,records:RecordRow[],candidate:Map<str
   return linked;
 }
 
-/** A confirmed delivery receipt is the causal link when Telegram did not send a native reply_to_message. */
-export async function archiveReplyPreviews(archive:pg.Pool,control:pg.Pool,records:RecordRow[]):Promise<Map<string,ReplyPreview[]>> {
+/** A confirmed delivery receipt is the causal link when Telegram did not send a native reply_to_message. A list
+ *  shows the newest three; `most` asks for more, as each part of a long answer is a message of its own. */
+export async function archiveReplyPreviews(archive:pg.Pool,control:pg.Pool,records:RecordRow[],most=3):Promise<Map<string,ReplyPreview[]>> {
   const prefixes=await sourcePrefixes(archive,records);
   if(!prefixes.size)return new Map();
   const receipts=(await control.query(`SELECT o.operation_key,r.sources FROM content_operations o
@@ -51,7 +52,7 @@ export async function archiveReplyPreviews(archive:pg.Pool,control:pg.Pool,recor
     for(const reference of receipt.sources)if(typeof reference?.id==='string'&&/^[a-f0-9]{64}$/.test(reference.id))ids.add(reference.id);
     candidate.set(parent,ids);
   }
-  return previewRows(archive,records,candidate);
+  return previewRows(archive,records,candidate,most);
 }
 
 /** Legacy receipts live in the archive itself; derive exactly the same observed delivery IDs as spool reconciliation. */
@@ -72,5 +73,5 @@ export async function legacyArchiveReplyPreviews(pool:pg.Pool,records:RecordRow[
     for(const original of captureEvidence(value).originals)ids.add(digest(original.key));
     candidate.set(parent,ids);
   }
-  return previewRows(pool,records,candidate);
+  return previewRows(pool,records,candidate,3);
 }

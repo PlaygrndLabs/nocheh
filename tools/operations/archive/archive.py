@@ -150,6 +150,11 @@ def desktop_topics(messages):
     return {i:t for i,t in topics.items() if t is not None}
 
 
+def desktop_key(chat_type,chat_id,message):
+    """The archive's key of an exported message as it stands; an edited one has another."""
+    return f"telegram-desktop:{chat_type}:{chat_id}:{message['id']}:{digest(canonical(message))}"
+
+
 def desktop_records(document,root,scope=None,scope_map=None,tags=DEFAULT_TAGS):
     chats=document.get('chats',{}).get('list') if isinstance(document.get('chats'),dict) else None
     if chats is None: chats=[document]
@@ -164,8 +169,7 @@ def desktop_records(document,root,scope=None,scope_map=None,tags=DEFAULT_TAGS):
         for index,message in enumerate(chat['messages']):
             # A message off the record is never imported, as it is never captured live (ADR-0404).
             if index in off_record: continue
-            revision=digest(canonical(message))
-            key=f"telegram-desktop:{chat_type}:{chat_id}:{message['id']}:{revision}"
+            key=desktop_key(chat_type,chat_id,message);revision=key.rpartition(':')[2]
             event_id=digest(key)
             event={'version':1,'key':key,'bot_id':'desktop-export','origin':'import','scope':str(mapped),
                    'kind':'telegram_desktop_'+str(message.get('type','message')),'source_id':str(message['id']),
@@ -301,10 +305,16 @@ def main(argv=None):
         if name=='export':command.add_argument('--sources-only',action='store_true')
         if name=='import':command.add_argument('--restore-guarded',action='store_true',help='Trust and restore guarded revision history from your own export; no re-detection.')
     sub.add_parser('replay').add_argument('event_ids',nargs='+')
+    marked=sub.add_parser('remove-off-record',help='Count the saved messages that hold an off-the-record hashtag; with --commit, remove them for good.')
+    marked.add_argument('--commit',metavar='CODE',help='The code the count printed: remove exactly what it counted. This cannot be undone.')
     args=parser.parse_args(argv);api=API()
     if args.command=='export': result=export_archive(api,args.directory,args.sources_only)
     elif args.command=='import': result=import_archive(api,args.directory,args.restore_guarded)
     elif args.command=='replay': result=api.call('/v1/replay',{'event_ids':args.event_ids})
+    elif args.command=='remove-off-record':
+        from tools.operations.archive.off_record_cleanup import clean_up
+        state=Path(os.environ.get('NOCHEH_STATE_DIR',ROOT/'data/local'))
+        result=clean_up(api,state,off_record_tags(state),args.commit)
     else:
         document=json.loads(args.file.read_text());count=missing=0;review_ids=[]
         mapping=json.loads(args.scope_map.read_text()) if args.scope_map else None

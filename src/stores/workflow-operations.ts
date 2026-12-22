@@ -416,6 +416,12 @@ export function storageWorkflowOperations(s:StorageServices,call:RuntimeCall):Pa
         // A reply is never dropped for a newer epoch: it is rebuilt under the current one.
         if(family==='telegram'&&['guard_context_changed','audience_context_changed'].includes(error.code))return waiting('admission','guard_pending',2000);
         if(superseded.has(error.code))return observation('skipped','admission',0,Date.now(),'superseded');
+        // A message removed for good as off the record leaves nothing for its waiting work to do (ADR-0456).
+        const id=error.code==='source_not_found'?/[a-f0-9]{64}/.exec(args[0])?.[0]:undefined;
+        // A job is named by its message, or by its own id: a learning question, a notes review or a memory write.
+        const named=id?(await control.query(`SELECT source_reference->>'id' AS event FROM interpretation_jobs WHERE id=$1
+          UNION ALL SELECT source_reference->>'id' FROM native_review_jobs WHERE id=$1 UNION ALL SELECT source_reference->>'id' FROM memory_ingestion_receipts WHERE id=$1`,[id])).rows.map(row=>row.event as string):[];
+        if(id&&(await s.retirements.purged([id,...named])).size)return observation('skipped','admission',0,Date.now(),'superseded');
         if(pending.has(error.code))return waiting('admission',error.code.includes('guard')?'guard_pending':'prerequisite');
         if(error.code==='learning_consent_required')return observation('denied','review',0,Date.now(),'consent_required');
         if(error.code==='workflow_owner_changed')return waiting('admission','owner_paused');
