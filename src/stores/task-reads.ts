@@ -149,8 +149,9 @@ type ListState={version:number;items:Record<string,{h:string;task:string|null;n?
 type ListKept=ListState&{message:string;fresh:Record<string,{item:string;title:string}>};
 type Sender={actor:TaskActor;account:string|null;readOnly?:true};
 type Outcome={state:'done';applied:ReadChange[];unsure:ReadChange[]}|{state:'skipped';reason:string}|{state:'waiting'};
-/** One message of a chat as a read may be shown it (ADR-0438): its conversation, and its sender, words and send time. */
-type Shown={space:string|null;message:{at:number;account:string|null;name:string;text:string;list:ListEvent|null;edited:boolean}|null;seen:string[]};
+/** One message of a chat as a read may be shown it (ADR-0438): its conversation, and its sender, words and send time; no
+ *  `message` when only a read of another conversation looked at it, and null when a read is not to be shown it. */
+type Shown={space:string|null;message?:{at:number;account:string|null;name:string;text:string;list:ListEvent|null;edited:boolean}|null;seen:string[]};
 /** What a trial read answered, with the question it was asked, applying nothing (ADR-0438). */
 export type TrialRead={state:'trial';changes:Asked[];question:Record<string,unknown>;chat:number;characters:number;seconds:number;usage:unknown};
 
@@ -845,11 +846,12 @@ export class TaskReadRepository {
       [id,archiveScopes([space]),seconds,['message','edited_message'],CHAT_ROWS])).rows;
     const look=async(row:Record<string,any>)=>{
       const key=row.id+':'+binding.generation+':'+binding.epoch,held=this.shown.get(key);
-      if(held){this.shown.delete(key);this.shown.set(key,held);return held;}
+      // What a read of another conversation of the group kept of it says only where it is.
+      if(held&&(held.space!==space||held.message!==undefined)){this.shown.delete(key);this.shown.set(key,held);return held;}
       const reference={store:'archive' as const,kind:'event' as const,id:row.id as string,revision:row.revision,input_hash:row.payload_hash};
       const where=await s.access.space(reference);
       let found:Shown;
-      if(where!==space)found={space:where,message:null,seen:[]};
+      if(where!==space)found={space:where,seen:[]};
       // What the group may read, as a history scan reads it (ADR-0441): its imported history (ADR-0447) and a message kept
       // out of memory are chat too; a hidden message, and one memory never learns as Nocheh's own or a bare command, are not.
       else if(!await s.access.canRead(principal,reference,binding)||await s.access.notLearned(reference))found={space:where,message:null,seen:[]};
@@ -887,7 +889,7 @@ export class TaskReadRepository {
         if(full||enough())return;
         if(looked.has(row.id))continue;
         looked.add(row.id);
-        const found=await look(row),message=found.message;
+        const found=await look(row),message=found.space===space?found.message:null;
         if(!message)continue;
         const person=message.account?byAccount.get(message.account):undefined;
         const entry={at:localMinute(message.at,view.zone),...(message.name?{from:message.name}:{}),...(person?{person}:{}),

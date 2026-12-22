@@ -595,6 +595,15 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     assert.deepEqual(((await s.taskReads.trial(owner,{event:talk.id,hours:1,most:3})) as any).question.chat,chat.slice(-3));
     assert.deepEqual(((await s.taskReads.trial(owner,{event:talk.id,hours:0,least:0})) as any).question.chat,[]);
     assert.deepEqual([(await s.tasks.get(owner,api.id)).status,await row(talk.id),await count()],[apiBefore,talkBefore,taskCount],'nothing kept or applied');
+    // Each conversation of a group is shown its own chat alone, whatever a read of another one looked at before it.
+    const words=async(event:string)=>((await s.taskReads.trial(owner,{event,hours:1})) as any).question.chat.map((entry:any)=>entry.text) as string[];
+    await say(MEMBER_GP,'Lunch is at one today',55,{name:'Mira',topic:null});await say(MEMBER_GP,'The header needs new colours',55,{name:'Mira'});
+    const general=await say(MEMBER_GP,'Who is in?',56,{name:'Mira',topic:null}),inTopic=await say(MEMBER_GP,'And the footer too',56,{name:'Mira'});
+    for(const [event,own,other] of [[general.id,'Lunch is at one today','The header needs new colours'],[inTopic.id,'The header needs new colours','Lunch is at one today'],
+      [general.id,'Lunch is at one today','The header needs new colours']] as const) {
+      const shown=await words(event);
+      assert.ok(shown.includes(own)&&!shown.includes(other),JSON.stringify([event===general.id?'the group itself':'its topic',shown]));
+    }
     // ADR-0450: once a repository is linked to the project, a read sees its pull requests as they stood when its message was sent.
     const repo='example-org/widgets',iso=(minutes:number)=>new Date((start+minutes*60)*1000).toISOString().replace('.000Z','Z');
     const pullRow=(number:number,title:string,opened:number)=>({number,title,author:'octo-example',branch:'payment-retries',base:'main',draft:false,state:'open',
