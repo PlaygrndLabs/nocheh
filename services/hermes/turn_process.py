@@ -470,8 +470,9 @@ async def _run_process(profile, scope, body, model, credentials, session_id, emi
         if process.returncode or result is None:
             # One line in the agent's log saying why: the exit code and the bridge's cause, never content.
             await asyncio.wait({drained}, timeout=2)
+            from . import agent_log
             from .security_client import child_cause
-            print(json.dumps({'event':'turn_process_failed','exit_code':process.returncode,'cause':child_cause(bytes(errors))}),file=sys.stderr,flush=True)
+            agent_log.line('turn_process_failed',exit_code=process.returncode,cause=child_cause(bytes(errors)))
             raise RuntimeError('assistant_process_failed')
         from .assistant_gateway import check_delivery_policy
         if not await asyncio.to_thread(check_delivery_policy,body['archive_credential']):

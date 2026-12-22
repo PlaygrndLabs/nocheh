@@ -178,6 +178,8 @@ class ProblemNoticeTests(unittest.TestCase):
         own = {**refusals(2, 0)[0], 'reasons': {'nocheh_error': 2}, 'causes': {'nocheh_error:detector_contract_rejected': 2}}
         self.assertEqual(problems.why(own), '2 Nocheh’s own error (detector contract rejected)',
                          'a refusal of Nocheh’s own says which, never that the provider rejected the call')
+        limit = {**refusals(1, 0)[0], 'reasons': {'input_limit': 1}}
+        self.assertEqual(problems.why(limit), '1 reached its input limit without saving a note, and won’t run again')
         voice = {**refusals(1, 0)[0], 'part': 'transcription', 'label': 'Voice notes', 'reasons': {'nocheh_error': 1},
                  'causes': {'nocheh_error:invalid_answer': 1}}
         self.check(NOW, usage=[voice])

@@ -2,7 +2,6 @@
 
 from dataclasses import dataclass, field
 import os
-import sys
 import threading
 import time
 
@@ -212,8 +211,10 @@ def detect_literals(text: str, credentials: SubscriptionCredentials, model: str,
             error.shape.update(input_length=len(text), parts=len(parts))
             raise
     if len(parts) < 2:
+        from services.hermes import agent_log
         from services.hermes.usage import note_hidden
-        print(f'secret check declined one text of {len(text)} characters twice; it is hidden whole', file=sys.stderr, flush=True)
+        # Declined twice, so it is hidden whole.
+        agent_log.line('secret_check_declined', characters=len(text))
         if text:
             note_hidden('guard', model)
         return [text] if text else []

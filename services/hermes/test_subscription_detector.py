@@ -1,5 +1,6 @@
 """The trusted detector prompt must distinguish ordinary markers from credentials."""
 
+import io
 import json
 import unittest
 from types import SimpleNamespace
@@ -108,8 +109,10 @@ class DetectorTests(unittest.TestCase):
                     self.assertEqual(detect_literals(separator.join(texts),credentials,'model'),['juniper-ONLY-7642','hello','kite-99'])
                 self.assertEqual(call.call_count,8,'batch, first half and the declined text each twice; the other text and half once')
         with patch('services.hermes.subscription._call_subscription',return_value=refused) as call, \
-                patch('services.hermes.usage.record') as record,patch('services.hermes.usage.note_hidden') as hidden:
+                patch('services.hermes.usage.record') as record,patch('services.hermes.usage.note_hidden') as hidden, \
+                patch('services.hermes.agent_log._LOG',new_callable=io.StringIO) as log:
             self.assertEqual(detect_literals('Password: juniper-ONLY-7642',credentials,'model'),['Password: juniper-ONLY-7642'])
+        self.assertEqual(log.getvalue(),'{"event": "secret_check_declined", "characters": 27}\n','its length, never the text (ADR-0184)')
         self.assertEqual(call.call_count,2)
         # Usage counts both declined calls as refused failures and the text as hidden, for the owner's notice.
         self.assertEqual([(c.args[3],c.kwargs['refused']) for c in record.call_args_list],[(True,True),(True,True)])

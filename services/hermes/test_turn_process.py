@@ -1,4 +1,5 @@
 import asyncio
+import io
 import os
 import sys
 import tempfile
@@ -181,8 +182,10 @@ class TurnProcessTests(unittest.IsolatedAsyncioTestCase):
     async def test_stream_framing_and_failed_child(self):
         result,events=await self.execute('import sys,json,time; body=json.load(sys.stdin); assert body["channel"]=="browser"; assert body["memory_query"]=="original"; assert 0<body["turn_deadline_epoch"]-time.time()<=230; assert "nocheh:event:event" in body["text"]; print(json.dumps({"event":"message.delta","text":"hello"})); print(json.dumps({"state":"done","text":"hello"}))')
         self.assertEqual(events,['hello']);self.assertEqual(result['state'],'done')
-        with self.assertRaisesRegex(RuntimeError,'assistant_process_failed'):
-            await self.execute('import sys; sys.stdin.read(); sys.exit(1)')
+        # Why it failed goes to the agent's log, by code only (ADR-0371).
+        with self.assertRaisesRegex(RuntimeError,'assistant_process_failed'),patch('services.hermes.agent_log._LOG',new_callable=io.StringIO) as log:
+            await self.execute('import sys; sys.stdin.read(); print("private words\\n{\\"cause\\":\\"profile_busy:503\\"}",file=sys.stderr); sys.exit(1)')
+        self.assertEqual(log.getvalue(),'{"event": "turn_process_failed", "exit_code": 1, "cause": "profile_busy:503"}\n')
     async def test_a_failed_turn_counts_the_providers_exact_error_and_keeps_it_out_of_the_result(self):
         with patch('services.hermes.usage.record') as record:
             result,_=await self.execute('import sys,json; sys.stdin.read(); print(json.dumps({"state":"failed","error_code":"assistant_runtime_unavailable",'

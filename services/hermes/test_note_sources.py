@@ -43,7 +43,7 @@ class Counted:
 def reasons(work):
     """What `work` logged for each step that failed, as (step, error class, code), and the raw log text."""
     lines=io.StringIO()
-    with redirect_stderr(lines),Counted():work()
+    with patch('services.hermes.agent_log._LOG',lines),Counted():work()
     found=[json.loads(line) for line in lines.getvalue().splitlines()]
     assert all(item.keys()=={'event','step','kind','code'} and item['event']=='note_step_failed' for item in found),found
     return [(item['step'],item['kind'],item['code']) for item in found],lines.getvalue()

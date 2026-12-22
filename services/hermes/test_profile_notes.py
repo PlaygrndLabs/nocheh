@@ -1,4 +1,5 @@
 import fcntl
+import io
 import json
 import time
 import unittest
@@ -157,7 +158,9 @@ class CarriedNotesTests(unittest.TestCase):
         import time
         from .profile_history import IDLE_SECONDS, prune
         old=self.epoch_five()
-        new=self.prepare(6,post=Post(failure=OSError('storage unavailable')))
+        with patch('services.hermes.agent_log._LOG',new_callable=io.StringIO) as log:
+            new=self.prepare(6,post=Post(failure=OSError('storage unavailable')))
+        self.assertEqual(log.getvalue(),'{"event": "profile_notes_not_carried", "kind": "OSError"}\n')
         self.assertEqual(self.notes(new),[])
         self.assertEqual(prune(new,now=time.time()+IDLE_SECONDS+60),[],'the earlier notes are kept until they carry')
         # A run in the new profile wrote a note meanwhile; the earlier notes come first, its own after them.

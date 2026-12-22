@@ -290,7 +290,9 @@ def main():
     print(json.dumps({"event": "ready", "service": "hermes"}), flush=True)
     # One process-wide redirect, installed before starting threads. Per-request
     # redirects race and can restore another request's secret-bearing output.
-    with open(os.devnull,'w') as quiet, contextlib.redirect_stdout(quiet), contextlib.redirect_stderr(quiet):
+    # Nocheh's own lines still reach the log, through agent_log.line.
+    from .agent_log import quiet as quiet_output
+    with quiet_output() as quiet:
         AGENT.open()
         ADMIN = admin = subprocess.Popen([sys.executable, '-m', 'services.hermes.native_admin'], stdout=quiet, stderr=quiet)
         from .native_admin import Administration

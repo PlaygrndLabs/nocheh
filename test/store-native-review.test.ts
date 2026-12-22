@@ -139,13 +139,13 @@ test('native review runs once per source across authorization epochs and stops o
   const stores=connectStores(config,passwords),root=await mkdtemp(join(tmpdir(),'nocheh-store-review-once-')),key='review-once:'+Date.now(),group='-'+Date.now();
   const token='synthetic-review-service-credential-only',owner:Reader={admin:true,scope:null};
   // missing: the start never reaches the agent; cut: the agent launches the review and its answer is lost.
-  let mode:'done'|'missing'|'cut'|'running'|'failed'='done',starts=0,observations=0,unreachable=false;const launched=new Set<string>();
+  let mode:'done'|'missing'|'cut'|'running'|'failed'='done',starts=0,observations=0,unreachable=false;const launched=new Set<string>(),last:unknown[]=[];
   const services=fixtureServices(stores,{dataDir:root,detectorVersion:'fixture',serviceToken:token,policy:()=>({enabled:true,owner_id:'123',group_ids:[group]}),
     runtime:async(operation,input)=>{
       if(operation==='guard.detect')return {literals:[]};
       assert.equal(operation,'memory.review');
       if(input.observe_only){if(unreachable)throw Error('synthetic_agent_unreachable');observations++;return {state:!launched.has(String(input.id))?'not_found':mode==='running'?'running':mode==='failed'?'failed':'ambiguous'};}
-      starts++;if(mode==='missing')throw Error('synthetic_connection_lost_before_launch');
+      starts++;last.push(input.final_attempt);if(mode==='missing')throw Error('synthetic_connection_lost_before_launch');
       launched.add(String(input.id));if(mode==='cut')throw Error('synthetic_connection_lost_after_launch');
       return {state:['running','failed'].includes(mode)?'running':'done'};
     },memoryEngine:honchoEngine(async()=>{throw Error('no provider calls');})});
@@ -250,6 +250,7 @@ test('native review runs once per source across authorization epochs and stops o
     }
     assert.deepEqual(attempts,['pending','running','pending','running','pending','running','failed']);
     assert.equal(starts,9,'each retry starts the same review again, four starts in all');
+    assert.deepEqual(last.slice(5),[false,false,false,true],'the agent is told which try is the last (ADR-0463)');
     const exhausted=await services.reviews.inspect(failed!);
     assert.deepEqual([exhausted.state,exhausted.error_code,exhausted.attempts],['failed','native_review_failed',4]);
     assert.equal(await services.reviews.run(failed!,authority),'failed','an ended review is not started again');assert.equal(starts,9);

@@ -571,9 +571,9 @@ def main():
                         if notes_snapshot(home)==before:save_receipt(receipt,'failed')
                         raise
                     # A review stopped at its input budget after its writes landed is done; one that changed nothing
-                    # failed and may run again (ADR-0324).
+                    # failed and may run again (ADR-0324), for that reason, whatever Hermes calls it (ADR-0463).
                     if result.get('state')=='budget_stopped':
-                        result={**result,'state':'done' if notes_snapshot(home)!=before else 'failed'}
+                        result={**result,**({'state':'done'} if notes_snapshot(home)!=before else {'state':'failed','failure_reason':'input_limit'})}
                     if result.get('state')=='done':
                         save_receipt(receipt,'done')
                     elif notes_snapshot(home)==before:
@@ -607,9 +607,12 @@ def main():
     if CONTEXT:result['memory_context']=CONTEXT[0]
     # Why it failed, as codes for the usage tracker: a run's own reason and the provider's exact error, or the code of
     # Nocheh's own refusal, such as its secret check's; else Nocheh's error.
-    if result.get('state')!='done':
+    if result.get('state')!='done' and 'failure_reason' not in result:
         result['failure_reason'],cause=failure(RUNS,model_refusals()) if RUNS else nocheh_failure(result.get('error_code'))
         if cause:result['failure_cause']=cause
+    if RUNS and result.get('state')!='done' and body.get('review'):
+        from .native_memory import review_counts
+        result['review_counts']=review_counts(RUNS)
     output.write(json.dumps(result,ensure_ascii=False)+'\n');output.flush()
     global FINISHED
     FINISHED=True

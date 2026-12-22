@@ -20,7 +20,6 @@ import os
 import re
 import socket
 import sqlite3
-import sys
 import time
 import unicodedata
 from contextlib import contextmanager
@@ -28,6 +27,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.error import HTTPError,URLError
 from services.chats import CHAT_APPS
+from . import agent_log
 
 SIDECAR='nocheh-note-sources.json'
 TARGETS=(('memory','MEMORY.md'),('user','USER.md'))
@@ -132,9 +132,7 @@ def failed(kind,error,path=None):
     the log, so no failure on System › Health is without its reason. `error`: what it raised, or a code when it raised
     nothing."""
     why={'kind':None,'code':error} if isinstance(error,str) else failure(error)
-    try:
-        print(json.dumps({'event':'note_step_failed','step':kind,**why}),file=sys.stderr,flush=True)
-    except Exception:pass
+    agent_log.line('note_step_failed',step=kind,**why)
     try:
         from .usage import note_failed
         note_failed(kind,path,cause=why['code'] or why['kind'])

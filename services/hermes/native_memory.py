@@ -199,6 +199,23 @@ def review_ops(results):
     return {'memory_ops': ops} if len(json.dumps(ops, ensure_ascii=False)) <= 256 * 1024 else {}
 
 
+def review_counts(results):
+    """What a review's model calls did, as counts only: how many asked to change notes, and how many of those changes
+    the memory tool refused. The rest of its calls gave an answer or nothing."""
+    messages = [message for result in results if isinstance(result, dict) for message in result.get('messages') or []
+                if isinstance(message, dict)]
+
+    def refused(message):
+        try:
+            # Hermes may add a note after a tool result's JSON, such as a tool loop warning.
+            answer = json.JSONDecoder().raw_decode(message['content'])[0]
+        except (KeyError, TypeError, ValueError):
+            return False
+        return isinstance(answer, dict) and answer.get('success') is False
+    return {'note_calls': sum(message.get('role') == 'assistant' and bool(message.get('tool_calls')) for message in messages),
+            'refused': sum(message.get('role') == 'tool' and refused(message) for message in messages)}
+
+
 def native_review(agent, content, runs=None, focus=None):
     """Run Hermes's review target synchronously inside its dedicated worker.
 
@@ -237,8 +254,10 @@ def native_review(agent, content, runs=None, focus=None):
             # Hermes stops a review at its budget between calls, so the last call's writes have landed; its finalizer
             # then reports the open tool round as pending_tool_result. Hermes's own forks call this "budget_exhausted",
             # not an error, with the fork's counter as the witness (agent/plugin_session_fork._outcome).
-            if (isinstance(result, dict) and result.get('failed') and not result.get('interrupted')
-                    and result.get('turn_exit_reason') == 'pending_tool_result' and whole_prompt_budget(fork)):
+            # One stopped after empty answers alone has no open tool round: Hermes names the budget and calls it completed.
+            if isinstance(result, dict) and not result.get('interrupted') and whole_prompt_budget(fork) and (
+                    result.get('failed') and result.get('turn_exit_reason') == 'pending_tool_result'
+                    or result.get('turn_exit_reason') == 'review_input_budget_exhausted'):
                 stopped.append(result)
             return result
         fork.run_conversation = checked

@@ -73,6 +73,7 @@ MODEL_REASONS = {
     'key_rejected': 'the provider refused the key', 'model_not_found': 'the provider doesn’t know this model',
     'too_long': 'too long for the model', 'timed_out': 'took too long', 'provider_error': 'the provider had an error',
     'interrupted': 'stopped before finishing', 'empty_answer': 'the model gave an empty answer',
+    'input_limit': 'reached its input limit without saving a note, and won’t run again',
     'bad_answer': 'the model’s answer couldn’t be used', 'nocheh_error': 'Nocheh’s own error', 'unknown': 'reason not known',
 }
 # The provider's exact error, by Hermes's names for it (services/hermes/usage.py causes), when it says more than the reason.

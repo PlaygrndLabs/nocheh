@@ -17,11 +17,11 @@ answer's own profile, and the owner's ask about a member's, is removed once noth
 """
 import fcntl
 import json
-import logging
 import re
 import shutil
 import time
 from pathlib import Path
+from . import agent_log
 
 
 CURSOR=re.compile(r'active-[0-9a-f]{64}\.json')
@@ -164,7 +164,7 @@ def carry(profile):
         except Exception as failure:
             # Carrying is continuity, not a gate: the turn still runs, as before, on an empty conversation.
             error=type(failure).__name__
-            logging.getLogger(__name__).warning('profile_history_not_carried: %s',error)
+            agent_log.line('profile_history_not_carried',kind=error)
         (profile/CARRIED).write_text(json.dumps({'from':source.name if source else None,'messages':copied,'error':error}))
         return copied
 
@@ -232,5 +232,5 @@ def _remove(other,now,idle):
             shutil.rmtree(other)
         return True
     except (OSError,BlockingIOError) as failure:
-        logging.getLogger(__name__).warning('profile_not_pruned: %s',type(failure).__name__)
+        agent_log.line('profile_not_pruned',kind=type(failure).__name__)
         return False

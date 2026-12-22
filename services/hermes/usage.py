@@ -64,9 +64,10 @@ NOTE_ADDED = {'causes': "TEXT NOT NULL DEFAULT '{}'", 'failed_at': 'TEXT'}
 NOTE_CAUSE = re.compile(r'[A-Za-z][A-Za-z0-9_]{0,79}(?::[1-5][0-9]{2})?')
 # Room a read needs in /tmp besides a copy of its file, below which a failed read is taken as /tmp being full.
 TEMP_MARGIN = 8 * 1024 * 1024
-# Why a run failed. Codes only: never the provider's message or any content.
+# Why a run failed. Codes only: never the provider's message or any content. `input_limit` is a notes review that used
+# up its input limit before it changed a note (ADR-0463).
 REASONS = ('refused', 'rate_limited', 'key_rejected', 'model_not_found', 'too_long', 'timed_out',
-           'provider_error', 'interrupted', 'empty_answer', 'bad_answer', 'nocheh_error', 'unknown')
+           'provider_error', 'interrupted', 'empty_answer', 'input_limit', 'bad_answer', 'nocheh_error', 'unknown')
 # Runs Nocheh's own policy ended, which are not model failures: a job's model call the broker refused past its
 # byte backstop (ADR-0206), known by the broker's exact refusal body in the run's error, and a run whose model call
 # Nocheh refused because the safety epoch moved on during the run, such as when the owner saved a memory, which
@@ -563,8 +564,10 @@ def _note(kind, column, path, now, cause=None):
         pass
 
 
-def record(part, usage, model, failed=False, provider=None, path=None, now=None, refused=False, reason=None, cause=None):
-    """Add one run to today's totals, and a failed run's reason and cause. Usage tracking never fails the work it measures."""
+def record(part, usage, model, failed=False, provider=None, path=None, now=None, refused=False, reason=None, cause=None,
+           again=False):
+    """Add one run to today's totals, and a failed run's reason and cause. Usage tracking never fails the work it measures.
+    `again`: a failed run that Nocheh runs again by itself."""
     usage = usage or {}
     model = usage.get('model') or model
     provider = (provider if provider is not None else os.environ.get(PROVIDERS.get(part, PROVIDERS['reply']), '')) or 'unknown'
@@ -572,8 +575,9 @@ def record(part, usage, model, failed=False, provider=None, path=None, now=None,
         cost = claude_cost(model, usage)
         if cost is not None:
             usage = {**usage, 'cost_usd': cost}
-    # A run Nocheh's own policy stopped counts as a run, not as a failure the owner is told of, nor as one that worked.
-    stopped = bool(failed or refused) and reason in STOPS
+    # A run Nocheh's own policy stopped, or one it runs again by itself, counts as a run, not as a failure the owner is
+    # told of, nor as one that worked.
+    stopped = bool(failed or refused) and (reason in STOPS or bool(again))
     failed = bool(failed or refused) and not stopped
     reason = 'refused' if refused else reason if reason in REASONS else 'unknown'
     detail = f'{reason}:{cause}' if failed and isinstance(cause, str) and CAUSE.fullmatch(cause) else None

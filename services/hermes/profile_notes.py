@@ -21,13 +21,13 @@ fresh. Drift backups (MEMORY.md.bak.*) and review receipts are never carried.
 """
 import fcntl
 import json
-import logging
 import os
 import sqlite3
 import tempfile
 import time
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
+from . import agent_log
 
 
 CARRIED='.notes-carried'
@@ -279,6 +279,6 @@ def carry_notes(profile,lookup=None,post=None):
             else:
                 # Not carried yet: tried again when this profile is next prepared, and the earlier one is kept until then.
                 result.update(error=type(failure).__name__,since=since)
-            logging.getLogger(__name__).warning('profile_notes_not_carried: %s',type(failure).__name__)
+            agent_log.line('profile_notes_not_carried',kind=type(failure).__name__)
         save_receipt(profile/CARRIED,json.dumps(result))
         return result['notes']

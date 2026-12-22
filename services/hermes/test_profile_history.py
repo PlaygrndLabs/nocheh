@@ -1,7 +1,9 @@
+import io
 import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from .test_retired_history import FACT, Lookup, PRIVATE, UNRELATED, call, marker
 
@@ -166,13 +168,22 @@ class ProfileHistoryTests(unittest.TestCase):
         newer=self.profile(7)
         self.assertTrue(old.exists(),'a profile that may still finish a turn stays while it is recent')
         later=time.time()+IDLE_SECONDS+60
-        with (old/'.memory.lock').open('a') as busy:
+        with (old/'.memory.lock').open('a') as busy,patch('services.hermes.agent_log._LOG',new_callable=io.StringIO) as log:
             fcntl.flock(busy,fcntl.LOCK_EX)
             self.assertEqual(prune(new,now=later),[],'a profile in use is left alone')
+        self.assertEqual(log.getvalue(),'{"event": "profile_not_pruned", "kind": "BlockingIOError"}\n')
         self.assertEqual(prune(new,now=later),[old.name])
         self.assertFalse(old.exists())
         self.assertTrue(all(path.exists() for path in [*others,new,newer]),'other chats, installations, filtering and newer epochs stay')
         self.assertEqual(len(self.replay(new)),4,'the carried conversation is unaffected')
+
+    def test_a_conversation_that_cannot_be_carried_says_so_in_the_log(self):
+        old=self.profile(5);self.converse(old)
+        with patch('services.hermes.profile_history._copy',side_effect=OSError('private words')), \
+                patch('services.hermes.agent_log._LOG',new_callable=io.StringIO) as log:
+            new=self.profile(6)
+        self.assertEqual(log.getvalue(),'{"event": "profile_history_not_carried", "kind": "OSError"}\n')
+        self.assertEqual(self.replay(new),[],'the chat goes on with an empty conversation')
 
     def test_a_conversation_that_failed_to_carry_is_kept(self):
         import time

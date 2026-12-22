@@ -203,7 +203,11 @@ class ReviewBudgetTests(unittest.TestCase):
                 fork,_,_=native.build_cache_parity_fork(parent);fork.run_conversation('review')
             return target,'native prompt'
         stop={'completed':False,'failed':True,'interrupted':False,'turn_exit_reason':'pending_tool_result'}
+        # One that gave only empty answers until its budget was gone never asked for a change, so Hermes reports the
+        # budget itself, as a run that completed without an answer (ADR-0463).
+        empty={'completed':True,'failed':False,'interrupted':False,'turn_exit_reason':'review_input_budget_exhausted','final_response':''}
         for result,used,expected in ((stop,(1000,46000,1000),'budget_stopped'),(stop,(1000,20000,1000),None),
+                                     (empty,(1000,46000,1000),'budget_stopped'),
                                      ({**stop,'interrupted':True},(1000,46000,1000),None),
                                      ({**stop,'turn_exit_reason':'repeated_outer_errors'},(1000,46000,1000),None)):
             fork=SimpleNamespace(valid_tool_names={'memory'},run_conversation=lambda *_,value=result:value,_review_input_token_budget=48000,
@@ -308,7 +312,9 @@ class FullNotesReviewTests(unittest.TestCase):
         self.assertEqual((profile/'reviews'/('a'*64)).read_text(),'done')
         result,_,before,saved,profile=self.review([[{'action':'add','content':NEW}]],50000)
         self.assertEqual(result['state'],'failed',result)
-        self.assertEqual(result['failure_reason'],'empty_answer')
+        # Its last call did answer, with a change that was refused, so it is not an empty answer (ADR-0463).
+        self.assertEqual((result['failure_reason'],result.get('failure_cause')),('input_limit',None))
+        self.assertEqual(result['review_counts'],{'note_calls':1,'refused':1})
         self.assertEqual(saved,before)
         self.assertEqual((profile/'reviews'/('a'*64)).read_text(),'failed')
 

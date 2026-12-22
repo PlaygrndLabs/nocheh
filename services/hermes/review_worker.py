@@ -8,6 +8,7 @@ import time
 import threading
 from contextlib import ExitStack
 from pathlib import Path
+from . import agent_log
 from .scopes import Scopes, Scope,check_claims
 from .assistant_gateway import prepare_profile
 
@@ -183,14 +184,20 @@ def stopped(profile,review_id,before):
 
 def failed(code,cause):
     """One line in the agent's log for a review whose process failed: its exit code and cause, never content."""
-    print(json.dumps({'event':'memory_review_failed','exit_code':code if type(code) is int else None,'cause':cause}),file=sys.stderr,flush=True)
+    agent_log.line('memory_review_failed',exit_code=code if type(code) is int else None,cause=cause)
 
 
-def unfinished(state,reason,cause):
+def unfinished(state,reason,cause,usage=None,counts=None):
     """One line in the agent's log for a review that ended without finishing, such as one a safety change stopped: its
-    state, reason and cause as codes, never content (ADR-0387)."""
+    state, reason and cause as codes, never content (ADR-0387), and what it used, as counts: its model calls and their
+    prompt tokens, how many calls asked to change notes, and how many of those changes were refused (ADR-0463)."""
     code=lambda value:value if isinstance(value,str) and re.fullmatch(r'[a-z0-9_:]{1,80}',value) else None
-    print(json.dumps({'event':'memory_review_unfinished','state':code(state),'reason':code(reason),'cause':code(cause)}),file=sys.stderr,flush=True)
+    def count(values,*names):
+        found=[values.get(name) for name in names] if isinstance(values,dict) else []
+        return sum(value for value in found if type(value) is int and 0<=value<10**9)
+    agent_log.line('memory_review_unfinished',state=code(state),reason=code(reason),cause=code(cause),calls=count(usage,'calls'),
+                   prompt_tokens=count(usage,'input_tokens','cache_read_tokens','cache_write_tokens'),
+                   note_calls=count(counts,'note_calls'),refused=count(counts,'refused'))
 
 
 def _review(profile,policy,model,credentials,body):
@@ -215,7 +222,7 @@ def _review(profile,policy,model,credentials,body):
         request.update(scoped_transport(body['archive_credential'],transport['api_mode']))
         request['preferences']=preferences(effective)
         env['AGENT_KEY']=agent_key();module='services.hermes.security_client'
-    from .usage import record
+    from .usage import STOPS,record
     from .security_client import child_cause
     ops=None
     try:
@@ -236,8 +243,13 @@ def _review(profile,policy,model,credentials,body):
         value=json.loads(result.stdout)
         if isinstance(value,dict):
             reason,cause=value.pop('failure_reason',None),value.pop('failure_cause',None)
-            record('memory_review',value.pop('usage',None),model,value.get('state')!='done',reason=reason,cause=cause)
-            if value.get('state')!='done':unfinished(value.get('state'),reason,cause)
+            used,counts=value.pop('usage',None),value.pop('review_counts',None)
+            # A review that reached its input limit before it changed a note runs again by itself, so that is no failure
+            # yet. After its last try it is given up, which is one, also when a safety change stopped that try (ADR-0463).
+            given_up=body.get('final_attempt') is True and reason in STOPS
+            record('memory_review',used,model,value.get('state')!='done',reason='interrupted' if given_up else reason,
+                   cause=None if given_up else cause,again=reason=='input_limit' and body.get('final_attempt') is False)
+            if value.get('state')!='done':unfinished(value.get('state'),reason,cause,used,counts)
             # The memory operations the review asked for, so a note it rewrote keeps that note's sources.
             found=value.pop('memory_ops',None);ops=found if isinstance(found,list) else None
         return value

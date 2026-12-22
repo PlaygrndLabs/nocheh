@@ -564,7 +564,9 @@ export class NativeReviewRepository {
       let result:Record<string,unknown>;
       try {
         result=await agentOperation(this.agent,'reviewNotes')(uncertain?{id,scope:actor.space,observe_only:true}:{id,scope:actor.space,content:document.text,
-          event_id:job.source_reference.id,guard_mode:job.binding.mode,archive_credential:credential});
+          event_id:job.source_reference.id,guard_mode:job.binding.mode,archive_credential:credential,
+          // Whether a try that changes nothing is the last one: the agent counts an earlier one as run again, not failed (ADR-0463).
+          final_attempt:job.attempts+1>=nativeAttemptLimit});
       }catch(error){return await unconfirmed(error instanceof HttpError?error.code:'unknown');}
       if(!uncertain&&result.state==='waiting'&&result.error_code==='profile_busy') {
         await db.query("UPDATE native_review_jobs SET state='pending',attempts=greatest(0,attempts-1),error_code='waiting_for_profile',next_attempt=now()+interval '5 seconds',updated_at=now() WHERE id=$1",[id]);return 'pending';
@@ -596,8 +598,9 @@ export class NativeReviewRepository {
         // attempt left it ends failed: nothing changed, so it is not uncertain (ADR-0344).
         const row=(await db.query(`UPDATE native_review_jobs SET state=CASE WHEN attempts<$2 THEN 'pending' ELSE 'failed' END,
           reconciliations=0,error_code='native_review_failed',
-          next_attempt=now()+interval '60 seconds'*power(2,least(attempts,5)),updated_at=now() WHERE id=$1 RETURNING state`,
+          next_attempt=now()+interval '60 seconds'*power(2,least(attempts,5)),updated_at=now() WHERE id=$1 RETURNING state,attempts`,
           [id,nativeAttemptLimit])).rows[0];
+        if(row.state==='failed')console.warn(JSON.stringify({event:'native_review_ended',attempts:row.attempts,code:'native_review_failed'}));
         return row.state;
       }
       if(result.state!=='running')return await unconfirmed(typeof result.state==='string'&&/^[a-z_]{1,40}$/.test(result.state)?result.state:'invalid_state');

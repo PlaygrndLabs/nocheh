@@ -230,6 +230,10 @@ Checks and follow-ups:
 - A reaction or a hide asks again only for its own messages
   ([ADR-0462](docs/adr/0462-a-reaction-or-a-hide-asks-again-only-for-its-own-messages.md)): after the update, read only:
   an archive pass that runs while people react reaches its end, and a reaction makes a handful of workflow runs.
+- A notes review that runs again is not a failure yet
+  ([ADR-0463](docs/adr/0463-a-notes-review-that-runs-again-is-not-a-failure-yet.md)): after the update, read only: the agent's log
+  has `memory_review_unfinished` lines. Their counts say what uses up a review's input budget: many `refused` changes would
+  mean full notes need another way to make room.
 - Development startup order: a full tester run of `project_groups_stay_apart` alone.
 - A message waits for the running turn ([ADR-0321](docs/adr/0321-a-message-waits-for-the-running-turn.md)): the tester
   covers it (`message_waits_for_running_turn`); left is one live check, two messages in a row while the agent works.

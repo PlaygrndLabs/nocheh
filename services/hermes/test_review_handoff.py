@@ -194,8 +194,43 @@ class ReviewHandoffTests(unittest.TestCase):
             self.assertEqual(_review(self.profile,self.policy,'model',credentials,self.body),{'state':'failed'})
             run.return_value=SimpleNamespace(returncode=0,stdout=json.dumps({'state':'done','failure_reason':'Private words'}).encode())
             self.assertEqual(_review(self.profile,self.policy,'model',credentials,self.body),{'state':'done'})
-        self.assertEqual(log.getvalue().splitlines(),
-                         ['{"event": "memory_review_unfinished", "state": "failed", "reason": "context_changed", "cause": "audience_context_changed"}'])
+        self.assertEqual([json.loads(line) for line in log.getvalue().splitlines()],
+                         [{'event':'memory_review_unfinished','state':'failed','reason':'context_changed','cause':'audience_context_changed',
+                           'calls':2,'prompt_tokens':0,'note_calls':0,'refused':0}])
+
+    def test_a_review_that_reached_its_input_limit_is_a_failure_only_on_its_last_try(self):
+        # Nocheh runs it again by itself, up to four tries, so an earlier try is counted as stopped and the owner is not
+        # told; the last one is a failure with its own reason (ADR-0463). Any other failure is told at once, as before.
+        import io,json,sqlite3
+        from contextlib import closing
+        from . import usage
+        from .review_worker import _review
+        credentials=SimpleNamespace(runtime=lambda:{'api_mode':'chat_completions'})
+        def child(reason):
+            return SimpleNamespace(returncode=0,stdout=json.dumps({'state':'failed','failure_reason':reason,'review_counts':{'note_calls':4,'refused':3,'text':'Private words'},
+                'usage':{'calls':5,'input_tokens':40000,'cache_read_tokens':9000,'cache_write_tokens':1000}}).encode())
+        path=self.root/'usage.sqlite'
+        with patch('services.hermes.security_transport.isolated_enabled',return_value=False),patch.object(usage,'DATABASE',path), \
+                patch.object(usage,'time',SimpleNamespace(time=lambda:1_800_000_000)), \
+                patch('services.hermes.review_worker.subprocess.run') as run,patch('sys.stderr',new_callable=io.StringIO) as log:
+            def count(reason,**body):
+                run.return_value=child(reason)
+                self.assertEqual(_review(self.profile,self.policy,'model',credentials,{**self.body,**body}),{'state':'failed'})
+                with closing(sqlite3.connect(path)) as db:
+                    runs,failed,stopped,reasons=db.execute('SELECT runs,failed,stopped,reasons FROM usage_daily').fetchone()
+                return runs,failed,stopped,json.loads(reasons)
+            self.assertEqual(count('input_limit',final_attempt=False),(1,0,1,{}))
+            self.assertEqual(count('input_limit',final_attempt=True),(2,1,1,{'input_limit':1}))
+            self.assertEqual(count('timed_out',final_attempt=False)[:3],(3,2,1))
+            self.assertEqual(count('input_limit')[:3],(4,3,1),'a start that does not say is taken as the last')
+            # A safety change that stops a try is no failure while the review runs again; on the last try it is given up.
+            self.assertEqual(count('context_changed',final_attempt=False)[:3],(5,3,2))
+            self.assertEqual(count('context_changed',final_attempt=True),(6,4,2,{'input_limit':2,'timed_out':1,'interrupted':1}))
+        lines=[json.loads(line) for line in log.getvalue().splitlines()]
+        self.assertEqual([line['reason'] for line in lines],['input_limit','input_limit','timed_out','input_limit','context_changed','context_changed'],
+                         'every try that did not finish is in the log with what stopped it, told or not')
+        self.assertEqual(lines[0],{'event':'memory_review_unfinished','state':'failed','reason':'input_limit','cause':None,
+                                   'calls':5,'prompt_tokens':50000,'note_calls':4,'refused':3})
 
     def test_a_failed_review_process_records_and_logs_its_bridge_cause(self):
         # The bridge exits 1 with the launcher's cause as its last stderr line: the review counts it, and the agent's log
@@ -205,7 +240,7 @@ class ReviewHandoffTests(unittest.TestCase):
         credentials=SimpleNamespace(runtime=lambda:{'api_mode':'chat_completions'})
         child=SimpleNamespace(returncode=1,stdout=b'',stderr=b'Traceback (most recent call last):\n  private words\n{"cause":"one_time_key_kind_mismatch:409"}\n')
         with patch('services.hermes.security_transport.isolated_enabled',return_value=False),patch('services.hermes.usage.record') as record, \
-                patch('services.hermes.review_worker.subprocess.run',return_value=child) as run,patch('sys.stderr',new_callable=io.StringIO) as log:
+                patch('services.hermes.review_worker.subprocess.run',return_value=child) as run,patch('services.hermes.agent_log._LOG',new_callable=io.StringIO) as log:
             with self.assertRaisesRegex(RuntimeError,'review_launch_refused'):_review(self.profile,self.policy,'model',credentials,self.body)
             # A child that failed without a cause, such as a crash, is not taken as refused.
             run.return_value=SimpleNamespace(returncode=1,stdout=b'',stderr=b'Traceback: private words\n')
