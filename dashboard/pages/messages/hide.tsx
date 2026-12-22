@@ -20,7 +20,7 @@ type Retirement = {
   retired: boolean;
   revision: number;
   /** 'telegram': Nocheh hid it because Telegram said the message is gone (ADR-0319); 'off_record': because an edit
-   *  marked it off the record with #OTR (ADR-0404). */
+   *  or a reply marked it off the record (ADR-0404). */
   authority?: 'owner' | 'telegram' | 'off_record';
   history?: {revision: number; retired: boolean; created_at: string}[];
   related_replies?: Related[];
@@ -29,7 +29,7 @@ type Retirement = {
 const hiddenBecause: Record<NonNullable<Retirement['authority']>, string> = {
   owner: '',
   telegram: 'Hidden by Nocheh because Telegram said this message was deleted. ',
-  off_record: 'Hidden by Nocheh because an edit or a reply marked this message #OTR (off the record). ',
+  off_record: 'Hidden by Nocheh because an edit or a reply marked this message off the record. ',
 };
 
 export function HideControl({id}: {id: string}) {

@@ -17,7 +17,8 @@ from time import perf_counter
 from urllib.parse import urlsplit
 
 from services.durable import canonical, digest, immutable_file
-from services.off_record import off_record, only_off_record
+from services.off_record import marked, off_record, only_off_record, strings
+from . import settings
 from .sends import Sends, class_of
 
 DISPATCH_KEY = contextvars.ContextVar('nocheh_dispatch_key', default=None)
@@ -49,9 +50,14 @@ def message_text(message):
 # The message kinds of an update, and the messages one carries inside it, quoted or pinned (src/archive.ts nestedMessages).
 MESSAGE_KINDS = ('message', 'edited_message', 'channel_post', 'edited_channel_post')
 EDIT_KINDS = ('edited_message', 'edited_channel_post')
-NESTED = ('reply_to_message', 'external_reply', 'pinned_message')
-# Albums marked off the record, remembered for a while so photos of one that come in a later poll are skipped too.
-OFF_RECORD_ALBUMS = 500
+# A message itself, in an update, in a button press or in Telegram's answer to a send, not one that another carries.
+OWN = (*MESSAGE_KINDS, 'result')
+# Telegram's notices about a to-do list or a poll, each with the field that carries the whole list or poll.
+NOTICES = {'checklist_tasks_done': 'checklist_message', 'checklist_tasks_added': 'checklist_message',
+           'poll_option_added': 'poll_message', 'poll_option_deleted': 'poll_message'}
+# Albums marked off the record, and the albums kept, remembered for a while: a caption and the photos of its album can
+# come in different polls, in any order.
+REMEMBERED_ALBUMS = 500
 
 
 def message_stub(message):
@@ -60,18 +66,25 @@ def message_stub(message):
     return {key: message[key] for key in ('message_id', 'chat', 'date', 'message_thread_id') if key in message}
 
 
-def without_off_record(message):
-    """A message with each message it carries that is marked off the record cut to its stub, and a reply's quote of one
-    left out; None when nothing changes."""
-    changed = dict(message)
-    for key in NESTED:
-        nested = message.get(key)
-        if isinstance(nested, dict) and off_record(message_text(nested)):
-            changed[key] = message_stub(nested)
-            changed.pop('quote', None)
-    if isinstance(message.get('quote'), dict) and off_record(message['quote'].get('text')):
-        changed.pop('quote', None)
-    return changed if changed != message else None
+def without_off_record(value, left_out):
+    """An update, or Telegram's answer to a send, with every message it carries at any depth that `left_out` says is off
+    the record cut to its stub, and with no quote of one. A reply to another chat shows the words it answers only as a
+    quote, so with that quote goes who wrote them and where."""
+    if isinstance(value, list): return [without_off_record(item, left_out) for item in value]
+    if not isinstance(value, dict): return value
+    kept, cut = {}, set()
+    for key, item in value.items():
+        carried = key not in OWN and isinstance(item, dict) and (key == 'external_reply' or 'message_id' in item and 'chat' in item)
+        if carried and left_out(item):
+            cut.add(key)
+            # A message in another chat is known by its first sender alone, so nothing of it is kept.
+            if key != 'external_reply': kept[key] = message_stub(item)
+        else: kept[key] = without_off_record(item, left_out)
+    quote = value.get('quote')
+    if isinstance(quote, dict) and (cut & {'reply_to_message', 'external_reply'} or left_out(quote)):
+        kept.pop('quote', None)
+        kept.pop('external_reply', None)
+    return kept
 
 
 class Held(RuntimeError):
@@ -95,7 +108,8 @@ class Capture:
     def __init__(self, root: Path, bot_id: str, recover=True):
         self.root, self.bot_id = root, bot_id
         self.polling = {'last_poll_at': None, 'last_update_at': None, 'error_code': None}
-        self.albums = OrderedDict()
+        self.albums, self.kept_albums = OrderedDict(), OrderedDict()
+        self.tags = settings.off_record_tags()
         self.sends = Sends(root, bot_id)
         # Only the service that sends recovers; discovery sends nothing and must not stamp the
         # service's in-flight sends as ambiguous.
@@ -132,38 +146,60 @@ class Capture:
                 'kind': kind, 'scope': str(scope), 'source_id': source_id or key,
                 'revision': str(revision), 'occurred_at': None, 'text': text, 'payload': payload}
 
+    def left_out(self, message):
+        """Whether a message is off the record: marked itself, a photo of an album that is, or Telegram's notice about a
+        to-do list or poll that is, or about an item or option that is."""
+        if message.get('media_group_id') in self.albums or marked(message, message_text(message), self.tags): return True
+        for kind, field in NOTICES.items():
+            notice = message.get(kind)
+            if not isinstance(notice, dict): continue
+            if isinstance(notice.get(field), dict) and self.left_out(notice[field]): return True
+            if any(off_record(words, self.tags) for words in strings([notice.get('tasks'), notice.get('option_text')])): return True
+        return False
+
     def off_record(self, updates):
         """Leave out what is marked off the record (ADR-0404), before anything is written. A new message so marked, or a
         photo of an album one is, becomes its bare update_id: nothing reads it, nothing answers it, and the offset still
-        advances. An edit that marks an earlier message, or a reply that is only the tag, becomes a content-free mark of
-        which message is off the record now, which the app removes it by. A message another one quotes or pins is cut to its id. Returns the updates to pass on, the ids of
-        those left out, and the marks."""
+        advances. An edit that marks an earlier message, or a reply that is only a tag, becomes a content-free mark of
+        which message is off the record now, which the app removes it by; so do the photos of an album kept before its
+        caption came. A message another one quotes, pins or carries in any other way is cut to its id. Returns the updates
+        to pass on, the ids of those left out, and the marks."""
         for update in updates:
             message = next((update[k] for k in MESSAGE_KINDS if isinstance(update.get(k), dict)), None)
-            if message and off_record(message_text(message)) and isinstance(message.get('media_group_id'), str):
+            if message and isinstance(message.get('media_group_id'), str) and self.left_out(message):
                 self.albums[message['media_group_id']] = True
                 self.albums.move_to_end(message['media_group_id'])
-        while len(self.albums) > OFF_RECORD_ALBUMS: self.albums.popitem(last=False)
-        kept, skipped, marks = [], set(), []
+        while len(self.albums) > REMEMBERED_ALBUMS: self.albums.popitem(last=False)
+        kept, skipped, marks, taken = [], set(), [], set()
         for update in updates:
             kind = next((k for k in MESSAGE_KINDS if isinstance(update.get(k), dict)), None)
-            message = update.get(kind) if kind else None
-            if message is not None and (off_record(message_text(message)) or message.get('media_group_id') in self.albums):
+            # A poll that was stopped comes alone, with its words and no message.
+            message = update.get(kind) if kind else {'poll': update['poll']} if isinstance(update.get('poll'), dict) else None
+            if message is not None and self.left_out(message):
                 kept.append({'update_id': update['update_id']})
                 skipped.add(update['update_id'])
                 self.polling['off_record_skipped'] = self.polling.get('off_record_skipped', 0) + 1
                 chat = message.get('chat', {}).get('id')
                 if chat is None: continue
-                if kind in EDIT_KINDS and type(message.get('message_id')) is int:
-                    marks.append((update['update_id'], str(chat), message['message_id'], None))
-                # A reply that is only the tag asks to remove the message it answers; the app checks who may.
+                album = message.get('media_group_id')
+                before = {} if album in taken else dict(self.kept_albums.get(album, {}))
+                taken.add(album)
+                if kind in EDIT_KINDS and type(message.get('message_id')) is int: before[str(chat), message['message_id']] = True
+                marks += [(update['update_id'], *place, None) for place in before]
+                # A reply that is only a tag asks to remove the message it answers, with its album; the app checks who may.
+                # A file with only a tag as its caption is about that file, and in a topic a message that answers none
+                # names the topic's opening.
                 target, sender = message.get('reply_to_message'), message.get('from', {}).get('id')
-                if kind not in EDIT_KINDS and only_off_record(message_text(message)) and isinstance(target, dict) and \
-                        type(target.get('message_id')) is int and type(sender) is int:
-                    marks.append((update['update_id'], str(chat), target['message_id'], sender))
+                if kind not in EDIT_KINDS and only_off_record(message.get('text'), self.tags) and isinstance(target, dict) and \
+                        'forum_topic_created' not in target and type(target.get('message_id')) is int and type(sender) is int:
+                    places = {(str(chat), target['message_id']): True, **self.kept_albums.get(target.get('media_group_id'), {})}
+                    marks += [(update['update_id'], *place, sender) for place in places]
                 continue
-            changed = without_off_record(message) if message is not None else None
-            kept.append({**update, kind: changed} if changed is not None else update)
+            if message is not None and isinstance(message.get('media_group_id'), str) and type(message.get('message_id')) is int:
+                self.kept_albums.setdefault(message['media_group_id'], {})[str(message.get('chat', {}).get('id')), message['message_id']] = True
+                self.kept_albums.move_to_end(message['media_group_id'])
+                while len(self.kept_albums) > REMEMBERED_ALBUMS: self.kept_albums.popitem(last=False)
+            kept.append(without_off_record(update, self.left_out))
         return kept, skipped, marks
 
     def updates(self, result):
@@ -188,6 +224,8 @@ class Capture:
             # Only where, which and who asked: the app removes that message as off the record now (ADR-0404).
             key = f'telegram:{self.bot_id}:off_record:{chat}:{message_id}:{update_id}' + (f':{by}' if by is not None else '')
             self.enqueue(self.event(key, 'telegram_off_record', {'chat_id': chat, 'message_id': message_id, **({'by': by} if by is not None else {})}, chat))
+        # Forgotten only once their marks are written: a poll that fails is asked for again.
+        for album in self.albums: self.kept_albums.pop(album, None)
         for update in updates:
             if update['update_id'] in skipped:
                 continue
@@ -258,6 +296,11 @@ class Capture:
     def complete(self, key, method, parameters, response):
         status, raw = response if response else (0, b'')
         state = self.outcome(response)
+        if state == 'delivered':
+            # Telegram repeats the message a send answers, as it is by now: one marked off the record meanwhile is cut here too.
+            answer = json.loads(raw)
+            cut = without_off_record(answer, self.left_out)
+            if cut != answer: raw = json.dumps(cut).encode()
         payload = {'intent_key': key + ':intent', 'method': method, 'state': state, 'status': status, 'wire_base64': base64.b64encode(raw).decode()}
         # Kept with the delivered message so memory can leave Nocheh's own cards and notices out (ADR-0256). They are never
         # part of the key, so a send made before this was added is still found, and replaying a result keeps what it had.

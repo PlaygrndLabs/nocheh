@@ -64,6 +64,33 @@ class ArchiveTests(unittest.TestCase):
         ]
         document={'id':100,'type':'private_supergroup','name':'Quiet','messages':messages}
         self.assertEqual([record['event']['source_id'] for record,_ in desktop_records(document,Path('.'),scope='-100100')],['1','4'])
+        # The owner's own list decides (ADR-0455).
+        self.assertEqual([record['event']['source_id'] for record,_ in desktop_records(document,Path('.'),scope='-100100',tags=('OTRs',))],['1','2','3'])
+
+    def test_an_export_leaves_out_what_the_live_door_would(self):
+        from tools.operations.archive.archive import off_record_messages
+        row=lambda n,text='',at=100,sender='user1',**more:{'id':n,'type':'message','date':'d','date_unixtime':str(at),'from_id':sender,'text':text,**more}
+        out=lambda *messages:[messages[i]['id'] for i in sorted(off_record_messages(list(messages),('OTR',)))]
+        # An album is one sender's files of one moment side by side; its caption can be on any of them.
+        self.assertEqual(out(row(1,photo='a'),row(2,'#OTR',photo='b'),row(3,file='c'),row(4,photo='d',at=101),row(5,photo='e')),[1,2,3])
+        self.assertEqual(out(row(1,photo='a',sender='user2'),row(2,'#OTR',photo='b'),row(3,'its own words',photo='c'),row(4,photo='d')),[2])
+        self.assertEqual(out(row(1,photo='a'),row(2,'#OTR')),[2],'words are no album')
+        # A reply of nothing but the tag takes the message it answers with it.
+        self.assertEqual(out(row(1,'code 12'),row(2,'fine'),row(3,'#otr',reply_to_message_id=1)),[1,3])
+        self.assertEqual(out(row(1,'code 12'),row(2,'mine #OTR',reply_to_message_id=1),row(3,'#OTR',reply_to_message_id=1,reply_to_peer_id='channel5')),[2,3])
+        # An answered photo goes with its album; a file is what its own caption is about; a topic's opening is no answer.
+        self.assertEqual(out(row(1,photo='a'),row(2,photo='b'),row(3,photo='c',at=101),row(4,'#OTR',reply_to_message_id=1)),[1,2,4])
+        self.assertEqual(out(row(1,'send the key'),row(2,'#OTR',reply_to_message_id=1,file='key.pem')),[2])
+        opening={'id':3,'type':'service','action':'topic_created','title':'Launch plan','text':''}
+        self.assertEqual(out(opening,row(4,'hello',reply_to_message_id=3),row(5,'#otr',reply_to_message_id=3)),[5])
+        # The words of a poll or list count, and so do the notices of what was added to it.
+        todo=lambda *items:{'title':'Plan','answers':[{'text':item,'id':n} for n,item in enumerate(items)]}
+        added={'id':9,'type':'service','action':'todo_append_tasks','items':[{'text':'the code','id':3}],'text':''}
+        self.assertEqual(out(row(1,todo_list=todo('call','x #OTR')),added,row(2,poll={'question':'q','answers':[{'text':'#OTR'}]})),[1,9,2])
+        self.assertEqual(out(row(1,todo_list=todo('call')),added),[])
+        gone={'id':10,'type':'service','action':'poll_delete_answer','option':'code 12 #OTR','text':''}
+        self.assertEqual(out(row(1,todo_list=todo('call')),{**added,'items':[{'text':'code 12 #OTR','id':3}]},gone),[9,10],'the list or poll no longer holds it')
+        self.assertEqual(off_record_messages(['not a message',row(1,'#OTR')],('OTR',)),{1})
 
     def test_forum_topics_follow_reply_chains_to_their_topic_created_message(self):
         messages=[

@@ -54,6 +54,9 @@ function jobPath(id: string) {
   if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id)) throw new HttpError(400, 'invalid_job');
   return join(JOBS, id);
 }
+/** An import whose off-the-record hashtags changed before it started never starts: its upload, which holds what they leave
+ * out, goes, and the owner starts a new import (ADR-0455). */
+const tagsDiffer = (job: Job) => job.state==='failed'&&job.error==='off_record_tags_differ';
 async function getJob(id: string): Promise<Job> {
   let job:Job;
   try {job=JSON.parse(await readFile(join(jobPath(id),'job.json'),'utf8')) as Job;}
@@ -68,7 +71,7 @@ async function getJob(id: string): Promise<Job> {
         if(job.state==='complete')job.result={completed:job.completed,duplicates:job.duplicates,telegram_replies:0,review_approved:job.review_approved};
       }
     }
-    if(job.kind==='import'&&job.state==='complete')await releaseUpload(id);
+    if(job.kind==='import'&&(job.state==='complete'||tagsDiffer(job)))await releaseUpload(id);
     return job;
 }
 /**
@@ -76,7 +79,7 @@ async function getJob(id: string): Promise<Job> {
  * again, so the uploaded copy goes. Kept, it would fill the disk and be in every daily backup (ADR-0352).
  */
 async function releaseUpload(id: string) {
-  for (const name of ['upload', 'unpacked', 'records.jsonl', 'records.jsonl.partial']) await rm(join(jobPath(id), name), {recursive: true, force: true});
+  for (const name of ['upload', 'unpacked', 'export.json', 'records.jsonl', 'records.jsonl.partial']) await rm(join(jobPath(id), name), {recursive: true, force: true});
 }
 async function putJob(job: Job) { await atomic(join(jobPath(job.id), 'job.json'), job); }
 async function listJobs(max=200) {
@@ -605,7 +608,7 @@ export async function startManagement() {
           }
           if (req.method === 'POST' && action === 'start') return exclusive('writer-start', async () => {
             if(operationBusy)throw new HttpError(409,'wait_for_active_jobs');
-            if (!job.preview || !['ready', 'failed', 'cancelled', 'interrupted'].includes(job.state) || active.has(id)) throw new HttpError(409, 'job_not_ready');
+            if (!job.preview || !['ready', 'failed', 'cancelled', 'interrupted'].includes(job.state) || tagsDiffer(job) || active.has(id)) throw new HttpError(409, 'job_not_ready');
             const body = object(await readJson(req));
             const mapping = object(body.mapping ?? job.mapping ?? {});
             if(body.review_approved!==undefined && typeof body.review_approved!=='boolean')throw new HttpError(400,'invalid_review_approval');

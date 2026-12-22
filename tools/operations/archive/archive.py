@@ -10,7 +10,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from services.off_record import off_record
+from services.off_record import DEFAULT_TAGS, marked, only_off_record, tag_list
 
 ROOT=REPO_ROOT
 # The largest file the archive takes in one piece. A bigger file in an export is left out (ADR-0352).
@@ -98,6 +98,41 @@ def media_path(root,relative):
     return path
 
 
+def off_record_tags(state):
+    """The owner's tags that keep a message off the record, as saved (ADR-0455)."""
+    from tools.operations.installation.configuration import load
+    return tag_list(load(state)['NOCHEH_OFF_RECORD_TAGS'])
+
+
+def off_record_messages(messages,tags):
+    """The positions of the messages of an exported chat that are off the record, as the live door leaves them out
+    (ADR-0404, ADR-0455): each one marked and each one a reply of nothing but a tag answers, with the rest of its album,
+    and notices with the items of a to-do list or poll that is. An export names no album, so an album is what one sender
+    sent at one moment side by side, with files and no other words. It does not say who was a member either, so such a
+    reply counts from anyone."""
+    messages=[message if isinstance(message,dict) else {} for message in messages]
+    def file(message): return bool(message.get('photo') or message.get('file'))
+    def sent(message): return message.get('from_id'),message.get('date_unixtime',message.get('date'))
+    found={index for index,message in enumerate(messages) if marked(message,desktop_text(message),tags)}
+    # An answer in another chat names a message of that chat, not of this one, and a file is what its caption is about.
+    answered={messages[index].get('reply_to_message_id') for index in found if only_off_record(desktop_text(messages[index]),tags)
+              and messages[index].get('reply_to_peer_id') is None and not file(messages[index])}
+    # In a topic a message that answers none names the topic's opening.
+    found|={index for index,message in enumerate(messages) if type(message.get('id')) is int and message['id'] in answered
+            and message.get('action')!='topic_created'}
+    for index in [index for index in found if file(messages[index])]:
+        for step in (-1,1):
+            other=index+step
+            while 0<=other<len(messages) and file(messages[other]) and sent(messages[other])==sent(messages[index]) and not desktop_text(messages[other]):
+                found.add(other);other+=step
+    # A notice of an item added to a to-do list or poll holds the item's words but names no list, so all of them go with
+    # one that is left out.
+    for field,notices in (('todo_list',('todo_append_tasks',)),('poll',('poll_append_answer','poll_delete_answer'))):
+        if any(messages[index].get(field) for index in found):
+            found|={index for index,message in enumerate(messages) if message.get('action') in notices}
+    return found
+
+
 def desktop_topics(messages):
     """Forum topic of each message. Telegram Desktop exports no topic field, but a topic's id is
     its topic_created service message, and every message in a topic replies to that message or to
@@ -115,7 +150,7 @@ def desktop_topics(messages):
     return {i:t for i,t in topics.items() if t is not None}
 
 
-def desktop_records(document,root,scope=None,scope_map=None):
+def desktop_records(document,root,scope=None,scope_map=None,tags=DEFAULT_TAGS):
     chats=document.get('chats',{}).get('list') if isinstance(document.get('chats'),dict) else None
     if chats is None: chats=[document]
     if scope is not None and len(chats)!=1: raise ValueError('use_scope_map_for_multiple_chats')
@@ -125,9 +160,10 @@ def desktop_records(document,root,scope=None,scope_map=None):
         mapped=scope or (scope_map or {}).get(chat_id) or f'desktop:{chat_type}:{chat_id}'
         metadata={k:v for k,v in chat.items() if k!='messages'}
         topics=desktop_topics(chat['messages'])
-        for message in chat['messages']:
-            # A message marked off the record with #OTR is never imported, as it is never captured live (ADR-0404).
-            if off_record(desktop_text(message)): continue
+        off_record=off_record_messages(chat['messages'],tags)
+        for index,message in enumerate(chat['messages']):
+            # A message off the record is never imported, as it is never captured live (ADR-0404).
+            if index in off_record: continue
             revision=digest(canonical(message))
             key=f"telegram-desktop:{chat_type}:{chat_id}:{message['id']}:{revision}"
             event_id=digest(key)
@@ -272,7 +308,8 @@ def main(argv=None):
     else:
         document=json.loads(args.file.read_text());count=missing=0;review_ids=[]
         mapping=json.loads(args.scope_map.read_text()) if args.scope_map else None
-        for record,uploads in desktop_records(document,args.file.parent,args.scope,mapping):
+        tags=off_record_tags(Path(os.environ.get('NOCHEH_STATE_DIR',ROOT/'data/local')))
+        for record,uploads in desktop_records(document,args.file.parent,args.scope,mapping,tags):
             api.call('/v1/import',record)
             review_ids.append(digest(record['event']['key']))
             for artifact_id,path in uploads: upload(api,artifact_id,path)

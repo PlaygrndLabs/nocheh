@@ -4,7 +4,8 @@ import json
 import re
 import time
 from urllib.error import HTTPError
-from tools.operations.archive.archive import API, canonical, digest, error_code
+from services.off_record import tag_key
+from tools.operations.archive.archive import API, canonical, digest, error_code, off_record_tags
 from tools.operations.installation.configuration import load
 from tools.operations.archive.import_job import check_mapping, run
 
@@ -38,6 +39,9 @@ def import_batch(state, body):
         preview=metadata['preview'];mapping=metadata['mapping'];approved=metadata.get('review_approved') is True
         fingerprint=digest(canonical({'sha256':preview['sha256'],'mapping':mapping,'review_approved':approved,'total':preview['messages']}))
         if fingerprint!=body['configuration_hash']:raise ValueError('import_configuration_changed')
+        # Messages are counted and left out by the tags the export was checked with; the owner may have changed them since.
+        if body['completed']==0 and ('off_record_tags' not in preview or {tag_key(tag) for tag in preview['off_record_tags']}!={tag_key(tag) for tag in off_record_tags(state)}):
+            raise ValueError('off_record_tags_differ')
         try:
             check_mapping(mapping,load(state)['TELEGRAM_OWNER_ID'],API())
             return run(directory,mapping,body['completed'],API(job,lease),limit=50,duplicates=body['duplicates'],learning_after=body['learning_after'])

@@ -44,6 +44,7 @@ export const settingLabels: Record<string, string> = {
   OPENAI_API_KEY: 'OpenAI key',
   ANTHROPIC_API_KEY: 'Anthropic key',
   NOCHEH_GUARD_MODE: 'Secret check',
+  NOCHEH_OFF_RECORD_TAGS: 'Off-the-record hashtags',
   NOCHEH_PARALLEL_REPLIES: 'Chats answered at once',
   NOCHEH_PARALLEL_RUNS: 'Assistant runs at once',
   NOCHEH_PARALLEL_GUARD_CHECKS: 'Secret checks at once',

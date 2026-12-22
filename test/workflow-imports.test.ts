@@ -42,11 +42,13 @@ test('host import authority survives lost receipts, lease expiry, cancellation a
     await assert.rejects(finishHostWorkflow(pool,{workflow_id:newer.id,token:resumed.token,import_token:resumed.job.lease_token,result:{completed:103,duplicates:0,learning_after:0,complete:true}}),{code:'import_receipt_conflict'},'approved learning must finish before completion');
     await finishHostWorkflow(pool,{workflow_id:newer.id,token:resumed.token,import_token:resumed.job.lease_token,result:{completed:103,duplicates:0,learning_after:103,complete:true}});
     assert.equal((await claimHostWorkflow(pool,{...event,workflow_id:newer.id})).observation?.state,'completed');
-    const deniedId=randomUUID();await confirmImport(pool,{...input,id:deniedId});
-    const deniedWorkflow=(await pool.query("SELECT id FROM workflow_registry WHERE family='imports' AND job_id=$1",[deniedId])).rows[0].id;
-    const denied=await claimHostWorkflow(pool,{...event,workflow_id:deniedWorkflow});
-    await finishHostWorkflow(pool,{workflow_id:deniedWorkflow,token:denied.token,import_token:denied.job.lease_token,failure_code:'import_configuration_changed'});
-    assert.equal((await claimHostWorkflow(pool,{...event,workflow_id:deniedWorkflow})).observation?.state,'failed','changed input cannot retry automatically');
+    for(const failure_code of ['import_configuration_changed','off_record_tags_differ']){
+      const deniedId=randomUUID();await confirmImport(pool,{...input,id:deniedId});
+      const deniedWorkflow=(await pool.query("SELECT id FROM workflow_registry WHERE family='imports' AND job_id=$1",[deniedId])).rows[0].id;
+      const denied=await claimHostWorkflow(pool,{...event,workflow_id:deniedWorkflow});
+      await finishHostWorkflow(pool,{workflow_id:deniedWorkflow,token:denied.token,import_token:denied.job.lease_token,failure_code});
+      assert.equal((await claimHostWorkflow(pool,{...event,workflow_id:deniedWorkflow})).observation?.state,'failed','changed input cannot retry automatically');
+    }
     const existingId=randomUUID();await confirmImport(pool,{...input,id:existingId,completed:25,duplicates:2});
     await confirmImport(pool,{...input,id:existingId,completed:0,duplicates:0});
     assert.equal((await pool.query('SELECT completed FROM workflow_imports WHERE id=$1',[existingId])).rows[0].completed,25,'legacy checkpoint seeds once and cannot be overwritten by replay');

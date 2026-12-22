@@ -226,6 +226,15 @@ test('owner HTTP: denied origins, durable upload/preview, cancelled import resum
     imports.set(approved.id,{state:'completed',completed:12,duplicates:12});
     await wait(async()=>(await request('/jobs/'+approved.id)).state==='complete');
     assert.equal(confirmations.at(-1).review_approved,true);assert.equal(reviews.length,0,'learning is admitted by the import workflow');
+    // The hashtags changed after the check: the import never starts, so its upload goes and it can't be resumed (ADR-0455).
+    const outdated=await request('/jobs',{});
+    await fetch(base+'/jobs/'+outdated.id+'/upload?name=result.json',{method:'PUT',headers,body:JSON.stringify(document)});
+    await request('/jobs/'+outdated.id+'/preview',{});await request('/jobs/'+outdated.id+'/start',{mapping:{}});
+    imports.set(outdated.id,{state:'failed',failure_code:'off_record_tags_differ',completed:0,duplicates:0});
+    assert.equal((await request('/jobs/'+outdated.id)).error,'off_record_tags_differ');
+    await assert.rejects(readFile(join(state,'admin/jobs',outdated.id,'upload/result.json')),{code:'ENOENT'});
+    const resumed=await fetch(base+'/jobs/'+outdated.id+'/start',{method:'POST',headers,body:JSON.stringify({mapping:{}})});
+    assert.deepEqual([resumed.status,await resumed.json()],[409,{error:'job_not_ready'}]);
     await stop();await start();
     assert.equal((await request('/jobs/'+approved.id)).review_approved,true);
     const invalid=await request('/operations',{action:'restore',options:{backup:'../escape',port:19543}});

@@ -114,6 +114,44 @@ class CaptureTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(off_record(text),text)
         from services.off_record import only_off_record
         self.assertEqual([only_off_record(t) for t in ('#OTR',' #otr! ','#OTR #OTR','#OTR ok','#OTR 1','ok')],[True,True,True,False,False,False])
+        # The other tags every install starts with (ADR-0455).
+        for text in ('#credential','a code\n#Credential #OFR','#ofr'): self.assertTrue(off_record(text),text)
+        for text in ('credential','#credentials','#offer'): self.assertFalse(off_record(text),text)
+        self.assertTrue(only_off_record('#credential #OFR'))
+        # A sign that NFKC makes letters of does not join the hashtag, and the end of an address is none.
+        for text in ('#OTR™','https://example.com/x and #OTR','example.com/#a #otr','the password is Sample.2024/#OTR','12.50/#OTR'): self.assertTrue(off_record(text),text)
+        for text in ('https://example.com/#credential','see example.com/page/#OTR'): self.assertFalse(off_record(text),text)
+        self.assertFalse(only_off_record('#OTR https://example.com/a'),'an address is other words')
+
+    def test_the_owners_tag_list(self):
+        from services.off_record import DEFAULT_TAGS, off_record, only_off_record, tag_list
+        self.assertEqual(tag_list(','.join(DEFAULT_TAGS)),DEFAULT_TAGS)
+        self.assertEqual(tag_list(' #OTR, otr,محرمانه ,, my_code2'),('OTR','محرمانه','my_code2'),'with or without #, each once')
+        self.assertEqual(tag_list('سري,سری'),('سري',),'a Persian word typed on an Arabic keyboard is the same tag')
+        self.assertEqual(tag_list('straße,strasse,STRASSE'),('straße','strasse'),'these are two hashtags to Telegram')
+        self.assertEqual(tag_list(''),())
+        for bad in ('1','_','a b','a-b','##x','a#b','x'*33,','.join(f't{n}' for n in range(21))):
+            with self.assertRaises(ValueError,msg=bad): tag_list(bad)
+        tags=tag_list('سری,secret')
+        for text in ('#سری','این #سري است','#SECRET'): self.assertTrue(off_record(text,tags),text)
+        for text in ('#OTR','#سری\u200cها','#secrets'): self.assertFalse(off_record(text,tags),text)
+        self.assertTrue(only_off_record('#سري',tags))
+        self.assertFalse(off_record('#OTR',()),'an empty list marks nothing')
+
+    async def test_the_service_reads_the_owners_tags_from_its_environment(self):
+        chat={'id':-20,'type':'supergroup'};sender={'id':7,'is_bot':False,'first_name':'Sample'}
+        def message(update,text,**more): return {'update_id':update,'message':{'message_id':update,'date':1700000000,'chat':chat,'from':sender,'text':text,**more}}
+        with patch.dict('os.environ',{'NOCHEH_OFF_RECORD_TAGS':'secret'}): capture=Capture(self.root,'testbot')
+        target=message(1,'the code is 1234')['message']
+        batch=[message(30,'the door is 77 #secret'),message(31,'now kept #OTR'),message(32,'#secret',reply_to_message=target),
+               message(33,'fine',reply_to_message=message(30,'the door is 77 #secret')['message'])]
+        capture.updates((200,json.dumps({'ok':True,'result':batch}).encode()))
+        events=[json.loads(p.read_bytes()) for p in (self.root/'pending').glob('*.json')]
+        self.assertEqual(sorted(e['payload']['update_id'] for e in events if e['kind']=='telegram_update'),[31,33])
+        self.assertEqual([e['payload'] for e in events if e['kind']=='telegram_off_record'],[{'chat_id':'-20','message_id':1,'by':7}])
+        self.assertNotIn(b'77',b''.join(p.read_bytes() for p in (self.root/'pending').glob('*.json')))
+        with patch.dict('os.environ',{'NOCHEH_OFF_RECORD_TAGS':''}): self.assertEqual(Capture(self.root,'testbot').tags,())
+        with patch.dict('os.environ',{'NOCHEH_OFF_RECORD_TAGS':'a b'}), self.assertRaises(ValueError): Capture(self.root,'testbot')
 
     async def test_an_album_with_an_off_record_caption_is_skipped_whole_also_in_a_later_poll(self):
         chat={'id':-20,'type':'supergroup'};photo=[{'file_id':'p','file_unique_id':'u','width':1,'height':1}]
@@ -144,6 +182,122 @@ class CaptureTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(b'salary',stored)
         events=[json.loads(p.read_bytes()) for p in (self.root/'pending').glob('*.json')]
         self.assertEqual(sorted(e['payload']['update_id'] for e in events if e['kind']=='telegram_update'),[17,18,19])
+
+    def seen(self,*updates):
+        """What the Telegram library gets for these updates, which it must be able to read, and everything written."""
+        from telegram import Update
+        result=json.loads(self.capture.updates((200,json.dumps({'ok':True,'result':list(updates)}).encode()))[1])['result']
+        for update in result: Update.de_json(update,None)
+        events=[json.loads(p.read_bytes()) for p in (self.root/'pending').glob('*.json')]
+        import base64
+        return result,events,json.dumps(events,ensure_ascii=False)+''.join(base64.b64decode(e['wire_base64']).decode() for e in events if 'wire_base64' in e)
+
+    async def test_no_carried_message_brings_off_record_words(self):
+        chat={'id':-20,'type':'supergroup','title':'Team'};sender={'id':7,'is_bot':False,'first_name':'Sample'}
+        def message(n,**more): return {'message_id':n,'date':1700000000,'chat':chat,'from':sender,**more}
+        secret=message(50,text='the vault is 7788 #credential');stub={'message_id':50,'chat':chat,'date':1700000000}
+        # A button pressed under a message that answers it, and a reply to a notice that pins it.
+        press={'update_id':40,'callback_query':{'id':'1','from':sender,'chat_instance':'1','data':'yes','message':message(51,text='Noted.',reply_to_message=secret)}}
+        deep={'update_id':41,'message':message(52,text='ok',reply_to_message=message(53,pinned_message=secret))}
+        # A reply to a message of another chat brings its words and its author.
+        origin={'type':'user','sender_user':{'id':8,'is_bot':False,'first_name':'Other'},'date':1700000000}
+        outside={'update_id':42,'message':message(54,text='see this',quote={'text':'the vault is 7788 #credential','position':0},
+                 external_reply={'origin':origin,'chat':{'id':-30,'type':'supergroup','title':'Else'},'message_id':9,'checklist':{'title':'vault 7788 #OTR','tasks':[]}})}
+        result,events,written=self.seen(press,deep,outside)
+        self.assertNotIn('7788',written);self.assertNotIn('7788',json.dumps(result))
+        self.assertEqual(result[0]['callback_query']['message'],{**press['callback_query']['message'],'reply_to_message':stub})
+        self.assertEqual(result[1]['message']['reply_to_message']['pinned_message'],stub)
+        self.assertEqual(result[2]['message'],message(54,text='see this'))
+        # Telegram shows the words of a message of another chat only as the quote; with it go its author, chat and file.
+        photo=[{'file_id':'scan7788','file_unique_id':'u','width':1,'height':1}]
+        quoted={'update_id':43,'message':message(55,text='see this too',quote={'text':'my pass #OTR','position':0},external_reply={'origin':origin,'message_id':10,'photo':photo})}
+        result,_,written=self.seen(quoted)
+        self.assertEqual(result[0]['message'],message(55,text='see this too'));self.assertNotIn('scan7788',written)
+        # The same carried messages, unmarked, come through whole.
+        plain=json.loads(json.dumps([press,deep]).replace('#credential','').replace('"update_id": 4','"update_id": 14'))
+        self.assertEqual(self.seen(*plain)[0],plain)
+
+    async def test_an_off_record_list_or_poll_and_the_notices_about_it_are_left_out(self):
+        chat={'id':-20,'type':'supergroup'};sender={'id':7,'is_bot':False,'first_name':'Sample'}
+        def message(n,**more): return {'message_id':n,'date':1700000000,'chat':chat,'from':sender,**more}
+        task=lambda text,n=1:{'id':n,'text':text}
+        listed=message(60,checklist={'title':'Keys 7788','tasks':[task('front door'),task('safe #OTR',2)]})
+        poll={'id':'5','question':'Which code, 7788? #OTR','options':[{'text':'a','voter_count':0,'persistent_id':'x'}],'total_voter_count':0,'is_closed':True,
+              'is_anonymous':True,'type':'regular','allows_multiple_answers':False,'allows_revoting':False,'members_only':False}
+        updates=[message(61,checklist=listed['checklist']),message(62,checklist_tasks_done={'checklist_message':listed,'marked_as_done_task_ids':[1]}),
+                 message(63,checklist_tasks_added={'checklist_message':listed,'tasks':[task('back door 7788',3)]}),message(64,poll=poll),
+                 message(65,poll_option_added={'poll_message':message(64,poll=poll),'option_persistent_id':'x','option_text':'maybe 7788'}),
+                 message(66,rich_message={'blocks':[{'type':'paragraph','text':['the code 7788 ',{'type':'bold','text':'#OFR'}]}]})]
+        updates=[{'update_id':70+n,'message':m} for n,m in enumerate(updates)]+[{'update_id':80,'poll':poll}]
+        result,events,written=self.seen(*updates)
+        self.assertEqual(result,[{'update_id':u['update_id']} for u in updates])
+        self.assertEqual([e['kind'] for e in events],['telegram_wire']);self.assertNotIn('7788',written)
+        # An added item or a deleted option that holds the hashtag itself, whatever the list or poll says now.
+        now={**poll,'question':'Which code?'}
+        own=[{'update_id':83,'message':message(69,checklist_tasks_added={'tasks':[task('safe 7788 #OTR',4)]})},
+             {'update_id':84,'message':message(70,poll_option_deleted={'poll_message':message(64,poll=now),'option_persistent_id':'x','option_text':'7788 #credential'})}]
+        result,_,written=self.seen(*own)
+        self.assertEqual(result,[{'update_id':83},{'update_id':84}]);self.assertNotIn('7788',written)
+        kept={'update_id':81,'message':message(67,checklist_tasks_added={'checklist_message':message(68,checklist={'title':'Shop','tasks':[task('milk')]}),'tasks':[task('milk')]})}
+        self.assertEqual(self.seen(kept)[0],[kept])
+
+    async def test_an_album_is_off_the_record_whichever_photo_says_so_and_whenever_it_comes(self):
+        chat={'id':-20,'type':'supergroup'};sender={'id':7,'is_bot':False,'first_name':'Sample'}
+        photo=lambda name:[{'file_id':name,'file_unique_id':name,'width':1,'height':1}]
+        def item(update,n,album,**more): return {'update_id':update,'message':{'message_id':n,'date':1700000000,'chat':chat,'from':sender,'media_group_id':album,'photo':photo(f'scan{n}'),**more}}
+        self.seen(item(90,70,'g1'),item(91,75,'g2'))
+        # The caption comes in a later poll: the photo kept before is taken back by a mark, and only that album's.
+        _,events,_=self.seen(item(92,71,'g1',caption='both sides #credential'),item(93,72,'g1'))
+        self.assertEqual([(e['key'],e['payload']) for e in events if e['kind']=='telegram_off_record'],
+                         [('telegram:testbot:off_record:-20:70:92',{'chat_id':'-20','message_id':70})])
+        self.assertEqual(sorted(e['payload']['update_id'] for e in events if e['kind']=='telegram_update'),[90,91])
+        # A reply to a photo of it without a caption keeps only the photo's id.
+        reply={'update_id':94,'message':{'message_id':73,'date':1700000001,'chat':chat,'from':sender,'text':'thanks','reply_to_message':item(0,72,'g1')['message']}}
+        result,_,written=self.seen(reply)
+        self.assertEqual(result[0]['message']['reply_to_message'],{'message_id':72,'chat':chat,'date':1700000000})
+        self.assertNotIn('scan72',written)
+
+    async def test_an_albums_earlier_photos_are_taken_back_also_after_a_failed_poll_and_by_a_reply(self):
+        chat={'id':-20,'type':'supergroup'};sender={'id':7,'is_bot':False,'first_name':'Sample'}
+        def item(update,n,album,**more): return {'update_id':update,'message':{'message_id':n,'date':1700000000,'chat':chat,'from':sender,'media_group_id':album,
+            'photo':[{'file_id':f'scan{n}','file_unique_id':f'u{n}','width':1,'height':1}],**more}}
+        marks=lambda events:sorted((e['payload']['message_id'],e['payload'].get('by')) for e in events if e['kind']=='telegram_off_record')
+        self.seen(item(95,20,'g1'))
+        caption=item(96,21,'g1',caption='both sides #OTR')
+        with patch('services.telegram.capture.immutable_file',side_effect=OSError(28,'full')), self.assertRaises(OSError): self.seen(caption)
+        self.assertEqual(marks(self.seen(caption)[1]),[(20,None)],'asked again, the poll still knows the photo kept before')
+        self.assertFalse(self.capture.kept_albums)
+        # Answered with only the hashtag, an album goes whole; the app checks for each photo who may.
+        self.seen(*(item(97+n,30+n,'g2') for n in range(3)))
+        reply={'update_id':101,'message':{'message_id':40,'date':1700000001,'chat':chat,'from':sender,'text':'#credential','reply_to_message':item(0,30,'g2')['message']}}
+        self.assertEqual(marks(self.seen(reply)[1]),[(20,None),(30,7),(31,7),(32,7)])
+
+    async def test_a_tag_that_answers_no_message_takes_none_back(self):
+        chat={'id':-20,'type':'supergroup','is_forum':True};sender={'id':7,'is_bot':False,'first_name':'Sample'}
+        def reply(update,target,**more): return {'update_id':update,'message':{'message_id':update,'date':1700000001,'chat':chat,'from':sender,'message_thread_id':3,'reply_to_message':target,**more}}
+        asked={'message_id':5,'date':1700000000,'chat':chat,'from':sender,'text':'please send the key'}
+        opening={'message_id':3,'date':1700000000,'chat':chat,'from':sender,'forum_topic_created':{'name':'Launch plan','icon_color':1}}
+        # The caption is about its own file, and in a topic a message that answers none names the topic's opening.
+        result,events,_=self.seen(reply(102,asked,caption='#credential',photo=[{'file_id':'p','file_unique_id':'u','width':1,'height':1}]),reply(103,opening,text='#OTR'))
+        self.assertEqual(result,[{'update_id':102},{'update_id':103}])
+        self.assertEqual([e['kind'] for e in events],['telegram_wire'])
+
+    async def test_the_answer_to_a_send_keeps_no_off_record_message(self):
+        chat={'id':-20,'type':'supergroup'};sender={'id':7,'is_bot':False,'first_name':'Sample'}
+        def answer(text): return json.dumps({'ok':True,'result':{'message_id':81,'date':1700000002,'chat':chat,'text':'Here is the plan.',
+            'reply_to_message':{'message_id':80,'date':1700000001,'chat':chat,'from':sender,'text':text}}}).encode()
+        arguments=lambda text:{'url':'https://api.telegram.org/botredacted/sendMessage','request_data':SimpleNamespace(parameters={'chat_id':-20,'text':text})}
+        import base64
+        for text,question in (('one','what is the plan'),('two','the plan is 7788 #OTR')):
+            request=instrument_request(Request((200,answer(question))),self.capture)
+            token=DISPATCH_KEY.set('telegram:testbot:update:'+text)
+            try: await request.do_request(**arguments(text))
+            finally: DISPATCH_KEY.reset(token)
+        wires=[base64.b64decode(json.loads(p.read_bytes())['wire']) for p in (self.root/'outbound').glob('*.result')]
+        self.assertIn(answer('what is the plan'),wires,'an ordinary answer is kept byte for byte')
+        cut=json.loads(next(w for w in wires if w!=answer('what is the plan')))['result']
+        self.assertEqual((cut['message_id'],cut['reply_to_message']),(81,{'message_id':80,'chat':chat,'date':1700000001}))
+        self.assertNotIn('7788',''.join(map(str,wires)))
 
     async def test_an_edit_that_adds_off_record_leaves_only_a_mark_of_which_message(self):
         chat={'id':-20,'type':'supergroup'};sender={'id':7,'is_bot':False,'first_name':'Sample'}

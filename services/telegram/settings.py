@@ -4,6 +4,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from services.off_record import DEFAULT_TAGS, tag_list
+
 
 def secret(name, required=True):
     """A value from the environment, or from the file NAME_FILE points to (for secret managers)."""
@@ -28,6 +30,15 @@ def typing_enabled():
 
 def reactions_enabled():
     return switch('TELEGRAM_REACTIONS')
+
+
+def off_record_tags():
+    """The owner's tags that keep a message off the record (ADR-0455). An empty setting is no tag; with none set, the
+    defaults apply."""
+    value = os.environ.get('NOCHEH_OFF_RECORD_TAGS')
+    if value is None: return DEFAULT_TAGS
+    try: return tag_list(value)
+    except ValueError: raise ValueError('Invalid NOCHEH_OFF_RECORD_TAGS') from None
 
 
 def spool():

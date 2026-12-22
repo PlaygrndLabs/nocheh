@@ -7,7 +7,8 @@ import stat
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
-from tools.operations.archive.archive import API, MAX_FILE, desktop_records, media_path, upload, send_bytes, digest, canonical, served_chats
+from services.off_record import DEFAULT_TAGS
+from tools.operations.archive.archive import API, MAX_FILE, desktop_records, media_path, off_record_messages, upload, send_bytes, digest, canonical, served_chats
 
 # One export, uploaded or unpacked, holds at most this much (ADR-0352). Free disk space is checked as well.
 MAX_TOTAL = 4 * 1024 ** 3
@@ -121,7 +122,19 @@ def uploaded_left_out(directory):
             if isinstance(item, dict) and isinstance(item.get('name'), str) and type(item.get('size')) is int]
 
 
-def inspect(directory, mapping=None):
+def split_off_record(document, tags):
+    """Takes the messages off the record out of an export, chats the owner has left included, and returns how many
+    there were: Nocheh keeps the export it imported, and nothing of such a message is ever kept (ADR-0455)."""
+    lists = [document[key].get('list') for key in ('chats', 'left_chats') if isinstance(document.get(key), dict)]
+    taken = 0
+    for chat in [document, *(chat for chats in lists if isinstance(chats, list) for chat in chats)]:
+        if not isinstance(chat, dict) or not isinstance(chat.get('messages'), list): continue
+        found = off_record_messages(chat['messages'], tags); taken += len(found)
+        chat['messages'] = [message for index, message in enumerate(chat['messages']) if index not in found]
+    return taken
+
+
+def inspect(directory, mapping=None, tags=DEFAULT_TAGS):
     root, left_out = unpack(directory)
     left_out += uploaded_left_out(directory)
     candidates = list(root.rglob('result.json'))
@@ -141,7 +154,7 @@ def inspect(directory, mapping=None):
     too_large = {}; stored = file.stat().st_size
     # Validate every record/path before committing anything to the archive.
     count = missing = supplied = characters = voices = seconds = videos = video_seconds = images = files = 0
-    for record, uploads in desktop_records(document, file.parent, scope_map=mapping):
+    for record, uploads in desktop_records(document, file.parent, scope_map=mapping, tags=tags):
         count += 1; supplied += len(uploads); characters += len(record['event']['text'] or '')
         length = record['event']['payload']['message'].get('duration_seconds')
         length = length if type(length) is int and 0 <= length < 10**6 else 0
@@ -159,6 +172,9 @@ def inspect(directory, mapping=None):
             videos += 1; video_seconds += length
         images += sum(kind in ('photo', 'image') for kind in kinds)
         files += sum(kind in SUMMARIZED for kind in kinds)
+    # The tags this count was made with stay the import's own to its end, so every batch reads the same messages.
+    whole = sum(len(chat['messages']) for chat in chats)
+    cut = split_off_record(document, tags) > 0
     # The import copies the export and its files into the archive.
     check_room(directory, stored)
     for chat in chats:
@@ -175,6 +191,8 @@ def inspect(directory, mapping=None):
             'chats': summaries, 'messages': count, 'characters': characters, 'voice_notes': voices, 'voice_seconds': seconds,
             'videos': videos, 'video_seconds': video_seconds, 'image_files': images, 'summary_files': files,
             'missing_files': missing, 'supplied_files': supplied,
+            # An export also holds the chats the owner has left. None of them is imported, but the kept export is cut there too.
+            'off_record_messages': whole - sum(len(chat['messages']) for chat in chats), 'export_cut': cut, 'off_record_tags': list(tags),
             'too_large_files': len(too_large), 'too_large': [{'name': name, 'size': size} for name, size in largest],
             'first_at': min(starts, default=None), 'last_at': max(ends, default=None)}
 
@@ -209,8 +227,9 @@ def export_parts(file, batch_key, sha256):
              'offset': n * EXPORT_PART, 'size': min(EXPORT_PART, size - n * EXPORT_PART)} for n in range(count)]
 
 
-def prepared_records(directory, file, sha256, mapping):
-    """Parse the export once into one line per message, so each batch reads only its lines."""
+def prepared_records(directory, file, sha256, mapping, tags=DEFAULT_TAGS):
+    """Parse the export once into one line per message, so each batch reads only its lines. When it holds messages marked off
+    the record, export.json is the same export without them, the one the archive keeps."""
     target = directory / 'records.jsonl'; status = file.stat()
     header = {'sha256': sha256, 'mapping': digest(canonical(mapping)), 'size': status.st_size, 'mtime_ns': status.st_mtime_ns}
     try:
@@ -222,8 +241,11 @@ def prepared_records(directory, file, sha256, mapping):
     with partial.open('w') as output:
         partial.chmod(0o600)
         output.write(json.dumps(header) + '\n')
-        for record, uploads in desktop_records(document, file.parent, scope_map=mapping):
+        for record, uploads in desktop_records(document, file.parent, scope_map=mapping, tags=tags):
             output.write(json.dumps({'record': record, 'uploads': [[artifact_id, str(path.relative_to(file.parent.resolve()))] for artifact_id, path in uploads]}, ensure_ascii=False) + '\n')
+    if split_off_record(document, tags):
+        kept = directory / 'export.json'; kept.touch(mode=0o600)
+        kept.write_text(json.dumps(document, ensure_ascii=False, indent=1))
     os.replace(partial, target)
     return target
 
@@ -246,21 +268,28 @@ def run(directory, mapping, after=0, api=None, *, limit=None, duplicates=None, l
     duplicates = metadata.get('duplicates', 0) if duplicates is None else duplicates
     if type(duplicates) is not int or duplicates < 0: raise ValueError('invalid_import_checkpoint')
     if after > preview['messages'] or learning_after > preview['messages']: raise ValueError('invalid_import_checkpoint')
-    lines = prepared_records(directory, file, preview['sha256'], mapping); api = api or API()
-    batch_key = 'telegram-import:' + digest(canonical({'sha256': preview['sha256'], 'mapping': mapping}))
+    lines = prepared_records(directory, file, preview['sha256'], mapping, preview.get('off_record_tags', ('OTR',))); api = api or API()
+    # The archive keeps the export itself, or export.json when messages were taken out of it (split_off_record). Other
+    # messages imported are another import, so the same file can come again after the owner changed the tags.
+    kept = directory / 'export.json' if preview.get('export_cut') else file
+    kept_sha256 = preview['sha256'] if kept == file else file_digest(kept)
+    identity = {'sha256': preview['sha256'], 'mapping': mapping}
+    # An import begun before the tags were a setting goes on under the key it began with.
+    if 'off_record_tags' in preview: identity |= {'kept_sha256': kept_sha256, 'messages': preview['messages']}
+    batch_key = 'telegram-import:' + digest(canonical(identity))
     event = {'version': 1, 'key': batch_key, 'bot_id': 'desktop-export', 'origin': 'import',
              'scope': 'import:' + preview['sha256'], 'kind': 'import_manifest', 'source_id': preview['sha256'],
              'revision': digest(batch_key), 'occurred_at': None, 'text': None,
              'payload': {'export_sha256': preview['sha256'], 'scope_map': mapping, 'messages': preview['messages']}}
-    parts = export_parts(file, batch_key, preview['sha256'])
+    parts = export_parts(kept, batch_key, kept_sha256)
     api.call('/v1/import', {'event': event, 'artifacts': [{'id': part['id'], 'source_ref': part['source_ref'],
              'kind': 'telegram_export', 'state': 'pending', 'metadata': part['metadata']} for part in parts], 'derived': []})
-    # The first batch sends the original export; a later batch runs only after an earlier one finished.
+    # The first batch sends the kept export; a later batch runs only after an earlier one finished.
     if after == 0:
         if file_digest(file) != preview['sha256']: raise ValueError('export_integrity_failed')
-        with file.open('rb') as original:
+        with kept.open('rb') as source:
             for part in parts:
-                original.seek(part['offset']); send_bytes(api, part['id'], original.read(part['size']))
+                source.seek(part['offset']); send_bytes(api, part['id'], source.read(part['size']))
     completed = after
     for index, record, uploads in records(lines, file.parent, after):
         if limit is not None and index >= after + limit: break

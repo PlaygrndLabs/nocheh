@@ -145,6 +145,57 @@ class ImportJobTests(unittest.TestCase):
             self.assertFalse([path for path in api.files if path not in sent])
             self.assertTrue(all(api.files[path] is sent[path] for path in sent))
 
+    def test_an_off_record_message_is_in_nothing_the_import_keeps(self):
+        import base64
+        with tempfile.TemporaryDirectory() as folder,contextlib.redirect_stdout(io.StringIO()):
+            root=Path(folder);upload=root/'upload';upload.mkdir()
+            message=lambda n,text,**more:{'id':n,'type':'message','date':'2026-10-09T09:00:00','date_unixtime':str(1791536400+n),'text':text,**more}
+            document={'chats':{'list':[{'id':42,'type':'private_group','name':'Fixture','messages':[
+                message(1,'First'),message(2,['door code 7788 ',{'type':'hashtag','text':'#credential'}],file='door.txt'),message(3,'Last #plain')]}]},
+                'left_chats':{'list':[{'id':43,'type':'private_group','name':'Left','messages':[message(4,'old code 5566 #OFR'),message(5,'Bye')]}]}}
+            raw=json.dumps(document).encode()
+            (upload/'result.json').write_bytes(raw);(upload/'door.txt').write_bytes(b'door notes')
+            preview=inspect(root)
+            self.assertEqual((preview['messages'],preview['off_record_messages'],preview['off_record_tags']),(2,1,['OTR','OFR','credential']),
+                'a chat the owner left is not imported, so it counts for nothing')
+            self.assertEqual((preview['supplied_files'],preview['chats'][0]['messages'],preview['last_at']),(0,2,'2026-10-09T09:00:03Z'))
+            (root/'job.json').write_text(json.dumps({'preview':preview}))
+            api=FakeArchive();result=run(root,{},api=api)
+            self.assertEqual(result['completed'],2)
+            stored=b''.join(base64.b64decode(v['bytes_base64']) for v in api.files.values())
+            for words in (b'7788',b'5566',b'door notes'): self.assertNotIn(words,stored+json.dumps(api.records).encode())
+            kept=json.loads(stored)
+            self.assertEqual([m['id'] for m in kept['chats']['list'][0]['messages']+kept['left_chats']['list'][0]['messages']],[1,3,5])
+            manifest=next(r for r in api.records.values() if r['event']['kind']=='import_manifest')
+            import hashlib
+            self.assertEqual(manifest['artifacts'][0]['metadata']['sha256'],hashlib.sha256(stored).hexdigest(),'the hash is of the kept export')
+            # Marked messages of a left chat alone cut the kept export too.
+            (root/'records.jsonl').unlink();left=inspect(root,tags=('OFR',));(root/'job.json').write_text(json.dumps({'preview':left}))
+            self.assertEqual((left['messages'],left['off_record_messages'],left['export_cut']),(3,0,True))
+            part=FakeArchive();run(root,{},api=part)
+            self.assertNotIn(b'5566',b''.join(base64.b64decode(v['bytes_base64']) for v in part.files.values()))
+            # The same file under other tags is another import, whose kept export never clashes with the first one's.
+            (root/'records.jsonl').unlink()
+            everything=inspect(root,tags=());(root/'job.json').write_text(json.dumps({'preview':everything}))
+            self.assertEqual((everything['messages'],everything['off_record_messages']),(3,0))
+            again=FakeArchive();run(root,{},api=again)
+            second=next(r for r in again.records.values() if r['event']['kind']=='import_manifest')
+            self.assertNotEqual(second['event']['key'],manifest['event']['key'])
+            self.assertIn(raw,[base64.b64decode(v['bytes_base64']) for v in again.files.values()],'with nothing marked, the export is kept as it is')
+
+    def test_an_import_begun_before_the_tags_were_a_setting_goes_on_as_it_began(self):
+        with tempfile.TemporaryDirectory() as folder,contextlib.redirect_stdout(io.StringIO()):
+            root=Path(folder);upload=root/'upload';upload.mkdir()
+            message=lambda n,text:{'id':n,'type':'message','date':'2026-10-09T09:00:00','date_unixtime':str(1791536400+n),'text':text}
+            (upload/'result.json').write_text(json.dumps({'id':42,'type':'private_group','name':'Fixture','messages':[message(1,'a #OTR'),message(2,'b #credential')]}))
+            old={k:v for k,v in inspect(root,tags=('OTR',)).items() if not k.startswith('off_record')}
+            (root/'job.json').write_text(json.dumps({'preview':old}))
+            api=FakeArchive();run(root,{},api=api)
+            self.assertEqual([r['event']['source_id'] for r in api.records.values() if r['event']['kind']=='telegram_desktop_message'],['2'])
+            manifest=next(r for r in api.records.values() if r['event']['kind']=='import_manifest')
+            from services.durable import canonical, digest
+            self.assertIn(digest(canonical({'sha256':old['sha256'],'mapping':{}})),manifest['event']['key'],'the batch it began')
+
     def oversized(self):
         """Files over the per-file limit, at 64 bytes here: one in the folder, one left out of the upload."""
         from tools.operations.archive import archive

@@ -70,6 +70,7 @@ const settings: Setting[] = [
   ['Change password', 'privacy', null, id('password-current'), 'sign in login'],
   ['Signed in elsewhere', 'privacy', null, text('Signed in elsewhere'), 'sessions sign out devices'],
   ['Secret check', 'privacy', null, text('Hide secrets from the assistant'), 'guard passwords keys'],
+  ['Off the record', 'privacy', null, id('off-record-tag'), 'otr ofr credential hashtags tags private never saved'],
   ['How long to keep records', 'privacy', 'records', text('How long to keep records'), 'retention history logs'],
   ['Automatic backups', 'privacy', 'records', text('Automatic backups'), 'backup time keep'],
   ['Off-site copies', 'privacy', 'offsite', id('offsite-enabled'), 'backup cloud r2 backblaze encrypted'],

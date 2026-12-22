@@ -406,6 +406,8 @@ class ConfigurationTests(unittest.TestCase):
                          ('${TELEGRAM_GROUP_REPLIES:-addressed}', '${TELEGRAM_BOT_NAMES-'+names+'}'))
         self.assertEqual((DEFAULTS['TELEGRAM_GROUP_REPLIES'], DEFAULTS['TELEGRAM_BOT_NAMES']), ('addressed', names))
         self.assertLessEqual({'TELEGRAM_GROUP_REPLIES', 'TELEGRAM_BOT_NAMES', 'TELEGRAM_TOPIC_MEMORY', 'TELEGRAM_TYPING', 'TELEGRAM_REACTIONS'}, EDITABLE)
+        self.assertEqual((bot['NOCHEH_OFF_RECORD_TAGS'], DEFAULTS['NOCHEH_OFF_RECORD_TAGS']), ('${NOCHEH_OFF_RECORD_TAGS-OTR,OFR,credential}', 'OTR,OFR,credential'))
+        self.assertIn('NOCHEH_OFF_RECORD_TAGS', EDITABLE)
         self.assertEqual((bot['TELEGRAM_TYPING'], DEFAULTS['TELEGRAM_TYPING']), ('${TELEGRAM_TYPING:-true}', 'true'))
         self.assertEqual((bot['TELEGRAM_REACTIONS'], DEFAULTS['TELEGRAM_REACTIONS']), ('${TELEGRAM_REACTIONS:-true}', 'true'))
         moved = {'TELEGRAM_BOT_TOKEN', 'NOCHEH_CAPTURE_ENABLED', 'TELEGRAM_GROUP_REPLIES', 'TELEGRAM_BOT_NAMES', 'TELEGRAM_TYPING', 'TELEGRAM_REACTIONS'}
@@ -419,10 +421,24 @@ class ConfigurationTests(unittest.TestCase):
                 'POSTGRES_PASSWORD': 'p' * 24, 'SERVICE_TOKEN': 's' * 24}
         validate(base)
         validate({**base, 'TELEGRAM_GROUP_REPLIES': 'all', 'TELEGRAM_BOT_NAMES': ''})
+        validate({**base, 'NOCHEH_OFF_RECORD_TAGS': ''})
         validate({**base, 'TELEGRAM_TOPIC_MEMORY': 'topic', 'TELEGRAM_TYPING': 'false', 'TELEGRAM_REACTIONS': 'false'})
-        for key, bad in (('TELEGRAM_GROUP_REPLIES', 'some'), ('TELEGRAM_BOT_NAMES', 'n' * 33), ('TELEGRAM_TOPIC_MEMORY', 'chat'), ('TELEGRAM_TYPING', 'yes'), ('TELEGRAM_REACTIONS', 'on')):
+        for key, bad in (('TELEGRAM_GROUP_REPLIES', 'some'), ('TELEGRAM_BOT_NAMES', 'n' * 33), ('TELEGRAM_TOPIC_MEMORY', 'chat'), ('TELEGRAM_TYPING', 'yes'), ('TELEGRAM_REACTIONS', 'on'), ('NOCHEH_OFF_RECORD_TAGS', 'two words')):
             with self.assertRaises(ValueError, msg=key):
                 validate({**base, key: bad})
+
+    def test_off_the_record_tags_are_saved_as_plain_names(self):
+        from tools.operations.archive.archive import off_record_tags
+        from tools.operations.installation.settings import save, view
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder); initialize(state)
+            self.assertEqual(off_record_tags(state), ('OTR', 'OFR', 'credential'))
+            save(state, {'NOCHEH_OFF_RECORD_TAGS': '#OTR, otr ,#secret'}, view(state)['revision'])
+            self.assertEqual((load(state)['NOCHEH_OFF_RECORD_TAGS'], off_record_tags(state)), ('OTR,secret', ('OTR', 'secret')))
+            with self.assertRaisesRegex(ValueError, 'NOCHEH_OFF_RECORD_TAGS'):
+                save(state, {'NOCHEH_OFF_RECORD_TAGS': 'OTR,two words'}, view(state)['revision'])
+            save(state, {'NOCHEH_OFF_RECORD_TAGS': ''}, view(state)['revision'])
+            self.assertEqual(off_record_tags(state), ())
 
     def test_separate_storage_credentials_are_private_stable_and_explicitly_selected(self):
         from tools.operations.installation.configuration import compose_command,validate

@@ -583,6 +583,54 @@ test('a settings edit survives switching tabs and Save at the top of the page sa
   await page.close();
 });
 
+test('off-the-record hashtags are added and removed in Settings › Privacy & data', async () => {
+  const {page, problems} = await open('settings?view=privacy');
+  const list = page.getByRole('list', {name: 'Off-the-record hashtags'});
+  const shown = async () => (await list.getByRole('listitem').allTextContents()).map(text => text.trim());
+  assert.deepEqual(await shown(), ['#OTR', '#OFR', '#credential']);
+  const box = page.locator('#off-record-tag');
+  const bar = page.getByRole('region', {name: 'Save changes'});
+  // What can't be a hashtag is refused in place and stays in the box.
+  await box.fill('2024');
+  await page.getByRole('button', {name: 'Add', exact: true}).click();
+  await page.getByRole('alert').filter({hasText: '“2024” can’t be a hashtag.'}).waitFor();
+  assert.equal(await box.inputValue(), '2024');
+  await bar.getByText('No unsaved changes').waitFor();
+  await box.fill('#secret');
+  await box.press('Enter');
+  assert.deepEqual(await shown(), ['#OTR', '#OFR', '#credential', '#secret']);
+  assert.equal(await box.inputValue(), '');
+  assert.equal(await box.evaluate(node => node === document.activeElement), true, 'the keyboard goes on from the box');
+  await page.getByRole('button', {name: 'Remove #OFR'}).click();
+  await page.keyboard.press('Tab');
+  assert.equal(
+    await page.evaluate(() => document.activeElement?.ariaLabel),
+    'Remove #OTR',
+    'and from the list after one is removed',
+  );
+  await bar.getByText('1 unsaved change').waitFor();
+  await bar.getByText('Off-the-record hashtags').waitFor();
+  await bar.getByRole('button', {name: 'Save'}).click();
+  await page.getByRole('status').filter({hasText: 'Saved and applied.'}).waitFor();
+  await page.reload();
+  await list.waitFor();
+  assert.deepEqual(await shown(), ['#OTR', '#credential', '#secret']);
+  // With none left the page says that everything is saved.
+  for (const tag of await shown()) await page.getByRole('button', {name: 'Remove ' + tag}).click();
+  await page.getByText('Nocheh saves every message it gets.').waitFor();
+  // Text left in the box is no change, and the card says what to do with it.
+  await box.fill('OTR, OFR credential');
+  await page.getByText('Press Add to put it in the list.').waitFor();
+  assert.deepEqual(await shown(), []);
+  await page.getByRole('button', {name: 'Add', exact: true}).click();
+  assert.deepEqual(await shown(), ['#OTR', '#OFR', '#credential']);
+  await page.getByText('Press Add to put it in the list.').waitFor({state: 'detached'});
+  await bar.getByRole('button', {name: 'Save'}).click();
+  await page.getByRole('status').filter({hasText: 'Saved and applied.'}).waitFor();
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
 test('a slow apply shows its step and time, and a reload keeps following it to the end', async () => {
   writeFileSync('/tmp/nocheh-ui-scenario', 'slow-apply');
   try {
@@ -3239,6 +3287,7 @@ test('a file over 50 MB in a chosen export is left out of the upload and named i
     const notice = page.getByText('1 file is over 50 MB and left out');
     await notice.waitFor();
     await page.getByText('video_1.mp4 (50 MB)', {exact: false}).waitFor();
+    await page.getByText('3 messages are off the record and left out.').waitFor();
     const job = await page.evaluate(async () => {
       const headers = {'X-Nocheh-CSRF': window.__NOCHEH_CSRF__ ?? ''};
       return (await (await fetch('/api/nocheh/jobs', {headers})).json()).find(item => item.left_out);

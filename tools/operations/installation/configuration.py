@@ -11,6 +11,7 @@ from tools.operations.provider.embedding_config import DEFAULTS as EMBEDDING_DEF
 from tools.operations.provider.transcription_config import DEFAULTS as TRANSCRIPTION_DEFAULTS
 from tools.operations.provider import routes as provider_routes
 from tools.operations.installation import mini_app, workspaces
+from services.off_record import DEFAULT_TAGS as OFF_RECORD_TAGS, tag_list
 
 ROOT = REPO_ROOT
 INSTALLATION_ROOT = Path(os.environ.get('NOCHEH_INSTALLATION_ROOT', ROOT)).resolve()
@@ -21,7 +22,7 @@ DOCKER_SOCKET = Path('/var/run/docker.sock')
 MENU_PAGES = ('schedules', 'members', 'keys', 'messages', 'memory', 'usage', 'connections')
 DEFAULTS = {
     'NOCHEH_CONFIG_VERSION': '1', 'NOCHEH_WORKSPACE': workspaces.DEFAULT, 'NOCHEH_PORT': '8780', 'NOCHEH_MODEL': 'claude-sonnet-5-5',
-    'NOCHEH_GUARD_MODE': 'on', 'NOCHEH_SECURITY_RUNTIME': 'isolated', 'NOCHEH_MEMORY_CONTEXT': 'evidence',
+    'NOCHEH_GUARD_MODE': 'on', 'NOCHEH_OFF_RECORD_TAGS': ','.join(OFF_RECORD_TAGS), 'NOCHEH_SECURITY_RUNTIME': 'isolated', 'NOCHEH_MEMORY_CONTEXT': 'evidence',
     'TELEGRAM_ENABLED': 'false', 'TELEGRAM_BOT_TOKEN': '', 'TELEGRAM_OWNER_ID': '',
     'TELEGRAM_GROUP_REPLIES': 'addressed', 'TELEGRAM_BOT_NAMES': 'Nocheh,نوچه', 'TELEGRAM_TOPIC_MEMORY': 'group', 'TELEGRAM_TYPING': 'true', 'TELEGRAM_REACTIONS': 'true',
     'TELEGRAM_PROBLEM_NOTICES': 'false', 'NOCHEH_QUIET_HOURS': '', 'NOCHEH_DASHBOARD_URL': '',
@@ -211,6 +212,13 @@ def whatsapp_number(value):
     return 'pn:' + digits if re.fullmatch(r'[1-9][0-9]{4,19}', digits) else value
 
 
+def off_record_tags(value):
+    """The off-the-record tags as saved, comma-separated without their # (ADR-0455), from what the owner typed: #OTR, credential.
+    A list with something that is no hashtag is left as typed, so validate() refuses it and nothing is guessed."""
+    try: return ','.join(tag_list(value))
+    except ValueError: return value
+
+
 def validate(values):
     embeddings(values)
     workspaces.check_name(workspaces.name_of(values))
@@ -263,6 +271,9 @@ def validate(values):
         raise ValueError('NOCHEH_DASHBOARD_URL must be an http or https address such as https://nocheh.example.com')
     names=[name.strip() for name in str(values.get('TELEGRAM_BOT_NAMES','')).split(',') if name.strip()]
     if len(names)>10 or any(len(name)>32 for name in names):raise ValueError('TELEGRAM_BOT_NAMES must be up to 10 comma-separated names of up to 32 characters')
+    # The owner's tags that keep a message off the record (ADR-0455); empty is none.
+    try: tag_list(str(values.get('NOCHEH_OFF_RECORD_TAGS','')))
+    except ValueError: raise ValueError('NOCHEH_OFF_RECORD_TAGS must be up to 20 comma-separated hashtags of letters, digits and underscores, each with a letter and up to 32 characters, or empty') from None
     if values['TELEGRAM_ENABLED'] == 'true' and (not owner or not values['TELEGRAM_BOT_TOKEN']): raise ValueError('Enabling Telegram requires TELEGRAM_OWNER_ID and TELEGRAM_BOT_TOKEN')
     if values.get('WHATSAPP_ENABLED','false') not in ('true','false'):raise ValueError('WHATSAPP_ENABLED must be true or false')
     if values.get('WHATSAPP_OWNER_ID') and not WHATSAPP_OWNER.fullmatch(values['WHATSAPP_OWNER_ID']):

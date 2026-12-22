@@ -247,6 +247,8 @@ export function problemText(error: unknown): string {
     expected_telegram_desktop_json: 'This isn’t a Telegram Desktop JSON export.',
     empty_export: 'The export has no chats in it.',
     attachment_exceeds_50_mib: 'A file in the export is bigger than 50 MB.',
+    off_record_tags_differ:
+      'Your off-the-record hashtags changed after this export was read. Start a new import, so it leaves out the right messages.',
     import_admission_unavailable: 'Background work isn’t available right now. Try again in a minute.',
     wait_for_active_jobs: 'Another task is running. Try again when it finishes.',
     telegram_message_not_found: 'This message can’t be hidden: it isn’t a Telegram message.',
@@ -303,7 +305,8 @@ export function planUpload(files: {name: string; size: number}[]): {
     } else if (limit === IMPORT_LIMITS.file) leftOut.push({name: file.name, size: file.size});
     else problem ??= lower.endsWith('.zip') ? 'The ZIP is bigger than 4 GB.' : `${file.name} is bigger than 128 MB.`;
   });
-  if (!problem && bytes > IMPORT_LIMITS.total) problem = 'The export is bigger than 4 GB in all, not counting files over 50 MB.';
+  if (!problem && bytes > IMPORT_LIMITS.total)
+    problem = 'The export is bigger than 4 GB in all, not counting files over 50 MB.';
   return {upload, leftOut, bytes, problem};
 }
 
@@ -326,6 +329,8 @@ export type ImportJob = {
     missing_files: number;
     /** Files over the per-file limit, left out of the import; their messages are kept (ADR-0352). */
     too_large_files?: number;
+    /** Messages off the record by the owner's hashtags: they and their files stay out of the import (ADR-0455). */
+    off_record_messages?: number;
     /** The largest of them, by their path in the export. */
     too_large?: {name: string; size: number}[];
     chats: {
@@ -439,7 +444,9 @@ export function summariesCostLabel(summaries: NonNullable<ImportJob['preview']>[
   if (!summaries || !summaries.files) return '';
   const files = `${summaries.files.toLocaleString()} file${summaries.files === 1 ? '' : 's'}`;
   const rule = 'Files with more than 2,000 characters of text get a short summary';
-  return summaries.cost_usd === null ? `${rule}.` : `${rule}, at most ${dollars(summaries.cost_usd)} for these ${files}.`;
+  return summaries.cost_usd === null
+    ? `${rule}.`
+    : `${rule}, at most ${dollars(summaries.cost_usd)} for these ${files}.`;
 }
 /** The learning cost line under the learning choice. */
 export function learningCostLabel(learning: NonNullable<ImportJob['preview']>['learning']): string {
@@ -463,6 +470,9 @@ export function preparationLabel(prepared: NonNullable<ImportJob['prepared']>): 
     .join(' · ');
 }
 export const canStart = (job: ImportJob) =>
-  !!job.preview && ['ready', 'failed', 'cancelled', 'interrupted'].includes(job.state);
+  !!job.preview &&
+  ['ready', 'failed', 'cancelled', 'interrupted'].includes(job.state) &&
+  // Its upload is gone, so it can only be imported again (src/management.ts).
+  job.error !== 'off_record_tags_differ';
 /** A resumed import keeps the chat choices and learning choice it started with. */
 export const isResume = (job: ImportJob) => job.mapping !== undefined || job.review_approved !== undefined;

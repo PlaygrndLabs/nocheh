@@ -21,6 +21,7 @@ import {CopyLine, SetupStep, SetupText, SetupWindow, setupStatus} from '../../ui
 import {SubPanel, SubTabs} from '../../ui/page';
 import {Unsaved, UnsavedDot} from './telegram';
 import {PasswordSettings} from './password';
+import {OffRecordSettings} from './off-record';
 import {zoneName} from './general';
 import {useResource} from '../../lib/resource';
 import {href} from '../../lib/routes';
@@ -39,6 +40,7 @@ const offsiteKeys = [
 
 export const privacyKeys = [
   'NOCHEH_GUARD_MODE',
+  'NOCHEH_OFF_RECORD_TAGS',
   'NOCHEH_WORKFLOW_HISTORY_RETENTION_DAYS',
   'NOCHEH_HERMES_JOURNAL_RETENTION_DAYS',
   'NOCHEH_BACKUP_SCHEDULE',
@@ -746,10 +748,11 @@ function Retention({setting, label}: {setting: string; label: string}) {
 
 const subTabs = ['password', 'records', 'offsite'] as const;
 const subTabNames = {password: 'Password and secrets', records: 'Records and backups', offsite: 'Off-site copies'};
+const passwordKeys = ['NOCHEH_GUARD_MODE', 'NOCHEH_OFF_RECORD_TAGS'];
 /** The settings on each sub-tab, so a sub-tab can show that it holds an unsaved edit. */
 const subTabKeys: Record<(typeof subTabs)[number], string[]> = {
-  password: ['NOCHEH_GUARD_MODE'],
-  records: privacyKeys.filter(key => key !== 'NOCHEH_GUARD_MODE' && !offsiteKeys.includes(key)),
+  password: passwordKeys,
+  records: privacyKeys.filter(key => !passwordKeys.includes(key) && !offsiteKeys.includes(key)),
   offsite: offsiteKeys,
 };
 
@@ -817,6 +820,7 @@ export function PrivacySettings() {
             </SettingRow>
           </div>
         </Card>
+        {has('NOCHEH_OFF_RECORD_TAGS') && <OffRecordSettings />}
       </SubPanel>
       <SubPanel id="records" current={tab}>
         <Card>

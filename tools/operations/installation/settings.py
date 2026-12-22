@@ -6,9 +6,9 @@ import os
 import subprocess
 from pathlib import Path
 try:
-    from tools.operations.installation.configuration import load, validate, write_env, env_path, whatsapp_number, DEFAULTS, GENERATED
+    from tools.operations.installation.configuration import load, validate, write_env, env_path, off_record_tags, whatsapp_number, DEFAULTS, GENERATED
 except ImportError:
-    from tools.operations.installation.configuration import load, validate, write_env, env_path, whatsapp_number, DEFAULTS, GENERATED
+    from tools.operations.installation.configuration import load, validate, write_env, env_path, off_record_tags, whatsapp_number, DEFAULTS, GENERATED
 
 from tools.operations.installation import mini_app
 WORKFLOW_INTERNAL={'INNGEST_EVENT_KEY','INNGEST_SIGNING_KEY','INNGEST_POSTGRES_PASSWORD'}
@@ -191,6 +191,7 @@ def save(state, changes, expected, rebuild_memory=False, owner_change=False):
         if any(not isinstance(v, str) for v in changes.values()): raise ValueError('settings_must_be_strings')
         # The owner types their WhatsApp number as they know it (+44 7700 900123); it is saved as the door writes it.
         if 'WHATSAPP_OWNER_ID' in changes: changes = {**changes, 'WHATSAPP_OWNER_ID': whatsapp_number(changes['WHATSAPP_OWNER_ID'])}
+        if 'NOCHEH_OFF_RECORD_TAGS' in changes: changes = {**changes, 'NOCHEH_OFF_RECORD_TAGS': off_record_tags(changes['NOCHEH_OFF_RECORD_TAGS'])}
         for key, refusal in OWNER_KEYS.items():
             if not owner_change and current.get(key) and changes.get(key, current[key]) != current[key]:
                 raise ValueError(refusal)

@@ -47,7 +47,7 @@ flowchart LR
 - **Asks before it acts.** Sending to another chat or running a tool waits for your Approve on a card.
 - **Handles big work.** A job too big for one reply runs in the background after you approve its cost.
 - **Works on your machines.** It runs approved jobs on your own VM or server over SSH.
-- **Forgets on request.** Hide a message and Nocheh stops using it, also in what it learned. A message marked `#OTR` is never saved, and marking an old one removes it for good.
+- **Forgets on request.** Hide a message and Nocheh stops using it, also in what it learned. A message marked `#OTR` or `#credential`, or with a hashtag you choose, is never saved, and marking an old one removes it for good.
 - **Stays yours.** Import old chats, export everything in a portable format, and back up every day.
 
 Full list with examples: [docs/features.md](docs/features.md).

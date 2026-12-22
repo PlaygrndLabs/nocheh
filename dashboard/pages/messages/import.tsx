@@ -392,6 +392,12 @@ function ImportReview({job}: {job: ImportJob}) {
         {preview.missing_files > 0 && (
           <p className="text-xs text-muted">Messages with missing files are still imported with their text.</p>
         )}
+        {!!preview.off_record_messages && (
+          <p className="text-xs text-muted">
+            {preview.off_record_messages.toLocaleString()}{' '}
+            {preview.off_record_messages === 1 ? 'message is' : 'messages are'} off the record and left out.
+          </p>
+        )}
         {!!preview.too_large_files && (
           <Notice
             tone="warn"

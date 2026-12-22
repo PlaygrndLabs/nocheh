@@ -65,11 +65,11 @@ services:
     entrypoint: [python3, -m, tools.development.dev_reload]
     # The dashboard keeps node --watch: a restart signals only management.js, which waits for its running jobs (a
     # backup or Apply restarting the app); restarting its process group would end those jobs.
-    command: [--watch, /app/tools, --watch, /app/services/honcho, --, python3, -m, tools.runtime.container_service, dashboard]
+    command: [--watch, /app/tools, --watch, /app/services/honcho, --watch, /app/services/off_record.py, --, python3, -m, tools.runtime.container_service, dashboard]
     volumes:
       - ${NOCHEH_DEV_SOURCE_ROOT:?}:/dev-source:ro
       - ${NOCHEH_DEV_SOURCE_ROOT:-.}/tools:/app/tools:ro
-      - ${NOCHEH_DEV_SOURCE_ROOT:-.}/services/honcho:/app/services/honcho:ro
+      - ${NOCHEH_DEV_SOURCE_ROOT:-.}/services:/app/services:ro
       - dev_dist:/app/dist:ro
       - dev_web_dist:/app/dashboard/dist:ro
     depends_on:
@@ -85,9 +85,10 @@ services:
     restart: unless-stopped
     entrypoint: [python3, -m, tools.development.dev_reload]
     # The workflow host restarts once per finished build (dist/.dev-ready), not on each file the build writes.
-    command: [--watch, /app/tools, --watch, /app/dist/.dev-ready, --, python3, -m, tools.runtime.container_service, executor]
+    command: [--watch, /app/tools, --watch, /app/services/off_record.py, --watch, /app/dist/.dev-ready, --, python3, -m, tools.runtime.container_service, executor]
     volumes:
       - ${NOCHEH_DEV_SOURCE_ROOT:-.}/tools:/app/tools:ro
+      - ${NOCHEH_DEV_SOURCE_ROOT:-.}/services:/app/services:ro
       - dev_dist:/app/dist:ro
     depends_on:
       nocheh-app: {condition: service_healthy}
@@ -104,6 +105,7 @@ services:
     command: [--watch, /app/tools/runtime, --, python3, -m, tools.runtime.container_service, machines]
     volumes:
       - ${NOCHEH_DEV_SOURCE_ROOT:-.}/tools:/app/tools:ro
+      - ${NOCHEH_DEV_SOURCE_ROOT:-.}/services:/app/services:ro
 
   nocheh-security:
     build:
@@ -187,8 +189,8 @@ services:
     restart: unless-stopped
     entrypoint: [python, -m, tools.development.dev_reload]
     # Not services/hermes: an agent edit must not restart the poller and leave its sends in flight unconfirmed.
-    # The shared file helpers in services/durable.py are watched too.
-    command: [--watch, /workspace/services/telegram, --watch, /workspace/services/durable.py, --watch, /workspace/tools, --, python, -m, services.telegram.server]
+    # The shared helpers in services/durable.py and services/off_record.py are watched too.
+    command: [--watch, /workspace/services/telegram, --watch, /workspace/services/durable.py, --watch, /workspace/services/off_record.py, --watch, /workspace/tools, --, python, -m, services.telegram.server]
     volumes:
       - ${NOCHEH_DEV_SOURCE_ROOT:-.}/services:/workspace/services:ro
       - ${NOCHEH_DEV_SOURCE_ROOT:-.}/tools:/workspace/tools:ro

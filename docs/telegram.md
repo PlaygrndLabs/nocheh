@@ -316,15 +316,25 @@ be taken back. When Telegram says a message is gone (a reply, reaction or edit f
 
 ## Off the record
 
-Put `#OTR` in a message, as a word of its own in any case, and Nocheh never saves, reads or answers
-it. An album whose caption has it is left out whole. A reply to such a message is kept, cut to the
-message's id. To take back an older message, edit it to add `#OTR`, or reply to it with only
-`#OTR`; a reply counts from you, an active member or whoever wrote the message. Nocheh hides it with
-its direct replies within seconds, then removes it for good two minutes later: the message, its
-files and what memory learned from it. Backups keep it until they expire. An imported Telegram
-Desktop export leaves out its messages marked `#OTR`. WhatsApp messages can't be marked yet
+Put `#OTR`, `#OFR` or `#credential` in a message, as a word of its own in any case, and Nocheh never
+saves, reads or answers it. The words of a to-do list or a poll count too. An album whose caption
+has one is left out whole. A reply to such a message is kept, cut to the message's id. To take back
+an older message, edit it to add one of the hashtags, or reply to it with only the hashtag, no photo
+or file; a reply counts from you, an active member or whoever wrote the message. Nocheh hides it
+with its direct replies within seconds, then removes it for good two minutes later: the message, its
+files and what memory learned from it. Backups keep it until they expire. WhatsApp messages can't be
+marked yet
 ([ADR-0404](adr/0404-a-message-marked-otr-is-never-kept.md),
 [ADR-0405](adr/0405-an-old-message-marked-otr-is-removed-for-good.md)).
+
+Add and remove the hashtags in **Settings › Privacy & data**, or with
+`./bin/nocheh config set NOCHEH_OFF_RECORD_TAGS OTR,OFR,credential` and then
+`./bin/nocheh config apply`. Only the whole hashtag counts: `#credentials` needs its own entry. Once
+applied, a change counts for the messages that come from then on; with an empty list every message
+is saved. An imported Telegram Desktop export leaves out the messages marked with a hashtag of the
+list, the rest of their albums, and a message that someone answered with only the hashtag. The copy
+of the export that Nocheh keeps leaves them out too
+([ADR-0455](adr/0455-the-owner-chooses-the-off-the-record-hashtags.md)).
 
 ## Send records
 
