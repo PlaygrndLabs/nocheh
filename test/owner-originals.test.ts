@@ -46,5 +46,5 @@ test('only a failure is counted: a lookup that works never clears a turn\'s coun
   const broken=originals({fail:true});
   const found=await broken.named.originals([id(1)]);
   assert.deepEqual([...found.values()],[{unavailable:true,label:'Source not available right now'}]);
-  assert.deepEqual(broken.counted,[['source_tags']],'the failure is counted once');
+  assert.deepEqual(broken.counted,[['source_tags','originals:down']],'the failure is counted once, with why');
 });

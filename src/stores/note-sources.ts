@@ -2,7 +2,7 @@ import type pg from 'pg';
 import {notesSender,ownerChat,ownerIn,type AssistantPolicy} from '../assistant-policy.js';
 import {chatApps,chats} from '../chats.js';
 import {nochehTelegramAccounts} from './chats.js';
-import {HttpError} from '../http.js';
+import {HttpError,failureSummary} from '../http.js';
 import {approvalLines,ownerPrompts,reminderLines,sourceLines} from '../prompts.js';
 import {sourceChat} from '../spaces.js';
 import {telegramMessage} from '../chats-telegram.js';
@@ -48,7 +48,9 @@ export interface Carried {pinned:'learned'|'unlearned'|'bot'|null;quote:boolean;
  * (`source_tags`, ADR-0261), and keeping a turn's note refs (`note_refs`, ADR-0261). /v1/status shows today's, and the
  * owner's notice and System › Health show each as a line of its own (`note_labels`, `forwards_read`, `source_tags`,
  * `note_refs`), apart from Hermes's lines. `done` counts the steps that worked
- * after the day's first failure of that kind.
+ * after the day's first failure of that kind. `causes` counts the day's failures by step and code, such as
+ * {"tags:57P01":1}, and `failed_at` is the last one's time: a log goes with its container, which an update replaces, so
+ * the reason is kept beside the count. Codes only.
  */
 export const memoryProblemSchema=`
 CREATE TABLE IF NOT EXISTS memory_problem_days (
@@ -56,6 +58,7 @@ CREATE TABLE IF NOT EXISTS memory_problem_days (
  PRIMARY KEY(day,kind)
 );
 -- Source tags and note refs are counted too (ADR-0261).
+ALTER TABLE memory_problem_days ADD COLUMN IF NOT EXISTS causes jsonb NOT NULL DEFAULT '{}'::jsonb,ADD COLUMN IF NOT EXISTS failed_at timestamptz;
 ALTER TABLE memory_problem_days DROP CONSTRAINT IF EXISTS memory_problem_days_kind_check;
 ALTER TABLE memory_problem_days ADD CONSTRAINT memory_problem_days_kind_check CHECK(kind IN ('notes','memory_read','source_tags','note_refs'));
 `;
@@ -79,15 +82,25 @@ const NOTE_SOURCES_KEPT=10;
 export const NOTE_SOURCES_SHOWN=5;
 /** A note's ref: the first 12 hex of its key, which the turn's evidence shows beside it. */
 export const noteRef=(key:string)=>key.slice(0,12);
-/** Counts one step that worked or failed, today in UTC. Every failure is counted. A step that worked is counted only once
- *  today's count for its kind already holds a failure, which is all the owner's notice needs to say it works again, so
- *  the Notes page's polls, recall and each turn's lookup write nothing while nothing fails. A count that can't be
- *  written is left out: it never fails the step it counts. */
-export async function countMemoryStep(control:Pick<pg.Pool,'query'>,kind:MemoryProblemKind,ok:boolean):Promise<void> {
+/** Counts one step that worked, today in UTC, and only once today's count for its kind already holds a failure, which is
+ *  all the owner's notice needs to say it works again, so the Notes page's polls, recall and each turn's lookup write
+ *  nothing while nothing fails. A count that can't be written is left out: it never fails the step it counts. */
+export async function memoryStepWorked(control:Pick<pg.Pool,'query'>,kind:MemoryProblemKind):Promise<void> {
+  try{await control.query(`UPDATE memory_problem_days SET done=done+1 WHERE day=(now() AT TIME ZONE 'UTC')::date AND kind=$1 AND failed>0`,[kind]);}catch{}
+}
+/** Counts one step that failed, today in UTC, and says why, so no failure on System › Health is without its reason. The
+ *  log names the count it adds to (`count`), the step, and the error's class, code and place (failureSummary), never its
+ *  message or an id; the count keeps the step and the code, or the class of an error without one. A step that failed
+ *  without an error of its own gives one that names what was wrong as its code. A count that can't be written is left
+ *  out: it never fails the step it counts. */
+export async function memoryStepFailed(control:Pick<pg.Pool,'query'>,kind:MemoryProblemKind,step:string,error:unknown):Promise<void> {
+  const why=failureSummary(error);
+  console.warn(JSON.stringify({event:'memory_step_failed',count:kind,step,...why}));
   try {
-    if(ok)await control.query(`UPDATE memory_problem_days SET done=done+1 WHERE day=(now() AT TIME ZONE 'UTC')::date AND kind=$1 AND failed>0`,[kind]);
-    else await control.query(`INSERT INTO memory_problem_days(day,kind,done,failed) VALUES((now() AT TIME ZONE 'UTC')::date,$1,0,1)
-      ON CONFLICT(day,kind) DO UPDATE SET failed=memory_problem_days.failed+1`,[kind]);
+    await control.query(`INSERT INTO memory_problem_days AS today(day,kind,done,failed,causes,failed_at)
+      VALUES((now() AT TIME ZONE 'UTC')::date,$1,0,1,jsonb_build_object($2::text,1),now())
+      ON CONFLICT(day,kind) DO UPDATE SET failed=today.failed+1,failed_at=now(),
+        causes=today.causes||jsonb_build_object($2::text,coalesce((today.causes->>$2)::integer,0)+1)`,[kind,`${step}:${why.code??why.kind}`]);
   }catch{}
 }
 /** A guard binding that moved on is the caller's to retry, never a memory step that failed (source-tags.ts re-exports it). */
@@ -330,7 +343,7 @@ export class NoteSourceRepository {
    * chat of its profile. A review whose row is gone reads as not recorded; a note that cites more than were sent can't
    * be the owner's; one that had to drop origins has an unknown one too. `detail` also reads each message's chat and
    * whether its sender is allowed there now, which only the owner's words name. Origins come back in the order of
-   * `notes`, so two notes with the same key in different profiles keep their own; `partial` says a place read failed.
+   * `notes`, so two notes with the same key in different profiles keep their own; `failed` holds what failed in place reads.
    * Days are the reader's (B1.4): the owner's Tasks zone for the owner, UTC for anyone else. A review's is its messages'
    * days, read in one batch; a turn's is its recorded moment's, or the UTC day it recorded alone, marked so. `sources`
    * names, for each note, the messages its writer read: a review's batch, or the message a turn answered.
@@ -340,8 +353,8 @@ export class NoteSourceRepository {
     const rows=reviewIds.length?(await this.stores.control.query('SELECT id,provenance,source_reference FROM native_review_jobs WHERE id=ANY($1::text[])',[reviewIds])).rows:[];
     // Each review's place is read from its source message, all at once; one that can't be read is a chat Nocheh can't
     // name. A message that is gone has no place; any other failure is counted, and the labels still go out.
-    let partial=false;
-    const places=await Promise.all(rows.map(row=>this.access?this.access.space(row.source_reference).catch(error=>{if(!(error instanceof HttpError))partial=true;return null;}):null));
+    const failed:unknown[]=[];
+    const places=await Promise.all(rows.map(row=>this.access?this.access.space(row.source_reference).catch(error=>{if(!(error instanceof HttpError))failed.push(error);return null;}):null));
     const reviews=new Map<string,{provenance:unknown;place:string|null;events:string[]}>(rows.map((row,index)=>[String(row.id),{provenance:row.provenance,
       place:places[index]??null,events:Array.isArray(row.provenance?.events)?row.provenance.events.map((event:any)=>event?.id).filter(fullId):[]}]));
     const ids=new Set<string>();
@@ -397,10 +410,16 @@ export class NoteSourceRepository {
     const chatsNamed=new Set<string>();
     for(const list of origins)for(const item of list)if(item.by==='review'||item.by==='turn')if(item.place.chat)chatsNamed.add(item.place.chat);
     for(const item of known.values())if(item.chat)chatsNamed.add(item.chat);
-    return {origins,known,chats:[...chatsNamed],partial,sources};
+    return {origins,known,chats:[...chatsNamed],failed,sources};
   }
-  /** Counts one labelling in the stores' day count: it failed when it threw or could not name a chat. */
-  private async counted(ok:boolean){await countMemoryStep(this.stores.control,'notes',ok);}
+  /** Counts one labelling in the stores' day count: it failed when it could not name a chat, for the first of the reasons
+   *  in `failed`. One that threw is counted by its caller (unlabelled). */
+  private async labelling(failed:readonly unknown[]) {
+    if(failed.length)await memoryStepFailed(this.stores.control,'notes','note_chats',failed[0]);
+    else await memoryStepWorked(this.stores.control,'notes');
+  }
+  /** Counts one labelling that threw, whose notes show as not available right now. */
+  private async unlabelled(step:string,error:unknown){await memoryStepFailed(this.stores.control,'notes',step,error);}
 
   /** Each note's source in the model's fixed words, in the order of `notes` (ADR-0257): no person is named, and only
    *  group and topic names Nocheh saved appear, which the request guard still checks since they are never let through
@@ -411,8 +430,8 @@ export class NoteSourceRepository {
   /** labels(), with the messages each note's writer read (resolve's `sources`). `owner`: the owner reads them. */
   private async labelled(notes:readonly NoteInput[],owner:boolean):Promise<{labels:NoteSource[];sources:string[][];days:(string|null)[]}> {
     if(!notes.length)return {labels:[],sources:[],days:[]};
-    const {origins,chats:named,partial,sources}=await this.resolve(notes,false,owner),names=await recallNames(this.stores,named);
-    await this.counted(!partial);
+    const {origins,chats:named,failed,sources}=await this.resolve(notes,false,owner),names=await recallNames(this.stores,named);
+    await this.labelling(failed);
     return {labels:origins.map(list=>({from:fromToken(list),label:modelLabel(list,names)})),sources,days:origins.map(noteDay)};
   }
 
@@ -432,9 +451,9 @@ export class NoteSourceRepository {
    *  names its own) and the messages its writer read: a review's batch, its first message first, or the turn's message. */
   async ownerLabels(notes:readonly NoteInput[]):Promise<(NoteSource&{day:string|null;sources:string[]})[]> {
     if(!notes.length)return [];
-    const {origins,known,partial,sources}=await this.resolve(notes,true,true),words=await this.ownerWords();
+    const {origins,known,failed,sources}=await this.resolve(notes,true,true),words=await this.ownerWords();
     const {names,keys}=await this.ownerNames(known.values());
-    await this.counted(!partial);
+    await this.labelling(failed);
     // A turn's label names its day already ({date}, which the owner's words must keep); a review's day is shown beside it.
     return origins.map((list,index)=>({from:fromToken(list),label:ownerLabel(list,words,names,keys),day:list[0]?.by==='turn'?null:noteDay(list),
       sources:sources[index]??[]}));
@@ -494,9 +513,9 @@ export class NoteSourceRepository {
       await this.stores.control.query(`DELETE FROM note_lookups WHERE created_at<now()-make_interval(days=>$1)`,[NOTE_LOOKUP_DAYS]);
       await this.stores.control.query(`INSERT INTO note_lookups(turn_event,notes) VALUES($1,$2::jsonb)
         ON CONFLICT(turn_event) DO UPDATE SET notes=note_lookups.notes||excluded.notes`,[turn,JSON.stringify(refs)]);
-      await countMemoryStep(this.stores.control,'note_refs',true);
+      await memoryStepWorked(this.stores.control,'note_refs');
       return true;
-    }catch{await countMemoryStep(this.stores.control,'note_refs',false);return false;}
+    }catch(error){await memoryStepFailed(this.stores.control,'note_refs','turn_refs',error);return false;}
   }
   /**
    * The messages a note's ref opens in this turn (archive_read {note}): those the turn's lookup kept for it, while they
@@ -530,7 +549,7 @@ export class NoteSourceRepository {
     });
     // A failed lookup is counted for the owner's notice, and every note still shows, as not available right now.
     let labels:Awaited<ReturnType<NoteSourceRepository['ownerLabels']>>|null=null;
-    try{labels=await this.ownerLabels(memories.flatMap(memory=>memory.entries?.map(entry=>entry.input)??[]));}catch{await this.counted(false);}
+    try{labels=await this.ownerLabels(memories.flatMap(memory=>memory.entries?.map(entry=>entry.input)??[]));}catch(error){await this.unlabelled('notes_page',error);}
     const unavailable:NoteSource={from:'unavailable',label:sourceLines(undefined).unavailable};
     // Each note's day and the messages its writer read (a review's batch, a turn's message), named as originals are
     // (OwnerOriginals counts its own failure and fails closed).
@@ -560,14 +579,14 @@ export class NoteSourceRepository {
     // Each hit is labelled on its own, by its place among the notes asked: the same note in two profiles keeps each one's source.
     const asked=inputs.flatMap((input,index)=>input?[{input,index}]:[]),position=new Map(asked.map((item,at)=>[item.index,at]));
     let found:Awaited<ReturnType<NoteSourceRepository['labelled']>>|null=null;
-    try{found=await this.labelled(asked.map(item=>item.input),true);}catch{await this.counted(false);}
+    try{found=await this.labelled(asked.map(item=>item.input),true);}catch(error){await this.unlabelled('recalled_notes',error);}
     const labels=found?.labels??null,words=modelSourceWords.labels,unknown:NoteSource={from:'unknown',label:words.unknown};
     // Every hit's sources tagged in one batch; one that fails leaves the hits without them, never with a source not checked.
     let tagged:ReadonlyMap<string,{source:string;tag:string;by:string}|null>=new Map();
     const firstOf=(at:number)=>(found?.sources[at]??[]).slice(0,NOTE_SOURCES_SHOWN),read=[...new Set(asked.flatMap((_item,at)=>firstOf(at)))];
     if(tag&&read.length)try{tagged=await tag(read);}catch(error){
       if(bindingMoved(error))throw error;
-      await countMemoryStep(this.stores.control,'source_tags',false);}
+      await memoryStepFailed(this.stores.control,'source_tags','recalled_note_sources',error);}
     const sourcesOf=(at:number)=>firstOf(at).flatMap(id=>{const item=tagged.get(id);return item?[{source:item.source,tag:item.tag,by:item.by}]:[];})
       .slice(0,RECALL_NOTE_SOURCES);
     return {...value,hits:hits.map((hit,index)=>{

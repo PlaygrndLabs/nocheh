@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import pg from 'pg';
 import {digest,type Envelope} from '../src/archive.js';
 import type {Reader} from '../src/access.js';
+import {HttpError} from '../src/http.js';
 import type {AssistantPolicy} from '../src/assistant-policy.js';
 import {honchoEngine} from '../src/memory/honcho.js';
 import {readSet} from '../src/spaces.js';
@@ -16,6 +17,7 @@ import {memoryProblemSchema,memoryProblems,type NoteSourceRepository} from '../s
 import {recallNames} from '../src/stores/recall-places.js';
 import {SourceTagRepository} from '../src/stores/source-tags.js';
 import {fixtureServices} from './fixture-agent.js';
+import {failedSteps} from './memory-steps.js';
 import {chatRowForTest} from './fixture-seeded-chats.js';
 
 test('source tags: readable() is canRead, members read only their groups in UTC by Telegram\'s names, the owner reads the Tasks zone, everyone reads People names (ADR-0261, ADR-0274)',
@@ -155,10 +157,20 @@ test('source tags: readable() is canRead, members read only their groups in UTC 
     // A tag that cannot be built reads "source not available right now" and is counted; an unreadable source stays null.
     const today=async()=>(await memoryProblems(stores.control)).find(row=>row.kind==='source_tags')??{done:0,failed:0};
     const failing=new SourceTagRepository(stores,s.access,{classesFor:async()=>{throw Error('down');}} as unknown as NoteSourceRepository,null,s.detect,()=>policy);
-    const was=await today(),lost=await failing.tags(topic,binding,[t77,ownerPrivate]);
+    const was=await today();let lost=new Map<string,unknown>();
+    assert.deepEqual(await failedSteps(async()=>{lost=await failing.tags(topic,binding,[t77,ownerPrivate]);},[t77.id]),
+      [{count:'source_tags',step:'tags',kind:'Error',code:'down'}],'and its reason is in the log');
     assert.deepEqual(lost.get(t77.id),{source:'nocheh:event:'+t77.id,tag:'source not available right now',by:'unknown',at:null});
     assert.equal(lost.get(ownerPrivate.id),null);
     assert.equal((await today()).failed,was.failed+1,'counted as source_tags');
+    // Corrections' tags and references nobody checked yet fail the same way, each with its reason.
+    const refusing=new SourceTagRepository(stores,{...s.access,readable:async()=>{throw new HttpError(500,'access_unavailable');}} as any,
+      s.noteSources,null,s.detect,()=>{throw new Error('Connection terminated unexpectedly');});
+    assert.deepEqual(await failedSteps(async()=>{
+      assert.deepEqual([...(await refusing.checked(topic,binding,[t77])).values()],[null]);
+      assert.deepEqual(await refusing.corrections(topic,[{chat:A,made:null}]),['source not available right now']);
+    }),[{count:'source_tags',step:'tags_access',kind:'Error',code:'access_unavailable'},
+      {count:'source_tags',step:'correction_tags',kind:'Error',code:'database_connection_lost'}]);
     await unchecked.tags(topic,binding,[t77]);assert.ok((await today()).done>was.done,'a tag built after a failure counts as working again');
     // A binding that moved on is the caller's to retry, never a failed tag.
     const counted=await today();
@@ -187,11 +199,12 @@ test('startup widens the memory problem kinds so source tags are counted (add if
     await db.query("DELETE FROM memory_problem_days WHERE kind NOT IN ('notes','memory_read')");
     await db.query('ALTER TABLE memory_problem_days DROP CONSTRAINT IF EXISTS memory_problem_days_kind_check');
     await db.query("ALTER TABLE memory_problem_days ADD CONSTRAINT memory_problem_days_kind_check CHECK(kind IN ('notes','memory_read'))");
+    await db.query('ALTER TABLE memory_problem_days DROP COLUMN causes,DROP COLUMN failed_at');
     await db.query('SAVEPOINT old');
     await assert.rejects(db.query("INSERT INTO memory_problem_days(day,kind,failed) VALUES('2000-01-01','source_tags',1)"),{code:'23514'});
     await db.query('ROLLBACK TO SAVEPOINT old');
     await db.query(memoryProblemSchema);
     await db.query("INSERT INTO memory_problem_days(day,kind,failed) VALUES('2000-01-01','source_tags',1)");
-    assert.equal((await db.query("SELECT failed FROM memory_problem_days WHERE day='2000-01-01' AND kind='source_tags'")).rows[0].failed,1);
+    assert.deepEqual((await db.query("SELECT failed,causes,failed_at FROM memory_problem_days WHERE day='2000-01-01' AND kind='source_tags'")).rows[0],{failed:1,causes:{},failed_at:null});
   } finally {await db.query('ROLLBACK').catch(()=>{});await db.end();}
 });

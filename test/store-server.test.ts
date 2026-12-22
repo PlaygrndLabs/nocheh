@@ -11,8 +11,9 @@ import type {Settings} from '../src/config.js';
 import {connectStores,initializeStoreDatabases,type StorePools} from '../src/stores/connections.js';
 import {fixtureServices,type FakeCall} from './fixture-agent.js';
 import {chatRowForTest} from './fixture-seeded-chats.js';
+import {HttpError} from '../src/http.js';
 import {storageServer} from '../src/stores/server.js';
-import {countMemoryStep} from '../src/stores/note-sources.js';
+import {memoryStepFailed,memoryStepWorked} from '../src/stores/note-sources.js';
 import {startStorageCapture} from '../src/stores/worker.js';
 import {honchoEngine} from '../src/memory/honcho.js';
 import {recordScheduleDefinition} from '../src/stores/schedules.js';
@@ -79,8 +80,8 @@ test('separated application captures through control outages, exposes owner repo
     // Today's memory steps Hermes can't see, which the owner's notice adds to its notes and memory lines (ADR-0257).
     const memoryDay=(status:any,kind:string)=>status.memory_problems.find((row:any)=>row.kind===kind)??{done:0,failed:0};
     const notesBefore=memoryDay(initialStatus,'notes');
-    await countMemoryStep(connected.control,'notes',false);
-    await countMemoryStep(connected.control,'memory_read',false);await countMemoryStep(connected.control,'memory_read',true);
+    await memoryStepFailed(connected.control,'notes','test',new HttpError(500,'test_failure'));
+    await memoryStepFailed(connected.control,'memory_read','test',new HttpError(500,'test_failure'));await memoryStepWorked(connected.control,'memory_read');
     const memoryStatus=await request('/v1/status'),notesAfter=memoryDay(memoryStatus,'notes');
     assert.ok(notesAfter.failed>notesBefore.failed);assert.match(notesAfter.day,/^\d{4}-\d{2}-\d{2}$/);
     assert.ok(memoryDay(memoryStatus,'memory_read').done>0,'a step that worked after a failure');

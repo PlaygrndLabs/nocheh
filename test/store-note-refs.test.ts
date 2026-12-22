@@ -13,6 +13,7 @@ import {connectStores,initializeStoreDatabases} from '../src/stores/connections.
 import {noteRef} from '../src/stores/note-sources.js';
 import {readSet} from '../src/spaces.js';
 import {fixtureServices} from './fixture-agent.js';
+import {failedSteps} from './memory-steps.js';
 
 /**
  * A note's day and ref (ADR-0261 B3.3, B3.6): its label names the day in the reader's zone, and in the turn whose lookup
@@ -75,8 +76,11 @@ test('a note names its day in the reader\'s zone and its ref opens only what thi
     const counted=await kinds();
     const control=s.noteSources.stores.control as any,query=control.query;
     control.query=(text:unknown,...rest:unknown[])=>String(text).includes('INSERT INTO note_lookups')?Promise.reject(Error('disk full')):query.call(control,text,...rest);
-    let unkept;
-    try{unkept=(await s.noteSources.lookup(body(A,bob2.id))).labels;}finally{delete control.query;if(control.query!==query)control.query=query;}
+    let unkept:Awaited<ReturnType<typeof s.noteSources.lookup>>['labels']={};
+    const logged=await failedSteps(async()=>{
+      try{unkept=(await s.noteSources.lookup(body(A,bob2.id))).labels;}finally{delete control.query;if(control.query!==query)control.query=query;}
+    },['disk full',bob2.id]);
+    assert.deepEqual(logged,[{count:'note_refs',step:'turn_refs',kind:'Error'}],'and the log says which step, never the error\'s words');
     assert.equal(unkept[notes.timed.key]!.label,group[notes.timed.key]!.label);
     assert.ok(Object.values(unkept).every(label=>!('ref' in label)));
     assert.deepEqual(await kinds(),{...counted,note_refs:(counted.note_refs??0)+1});

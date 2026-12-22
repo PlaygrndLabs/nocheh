@@ -12,6 +12,7 @@ import {memoryWallName} from '../src/stores/memory-walls.js';
 import {factRecords} from '../src/stores/fact-sources.js';
 import {installChatsForTest} from '../src/chats.js';
 import {legacyDirectory} from './fixture-groups.js';
+import {failedSteps} from './memory-steps.js';
 
 /*
  * A recalled fact names its sources and opens by its record and number (ADR-0261, B3.6, B5.2, B6.3): memory_recall lists the
@@ -139,12 +140,15 @@ test('a recall lists the facts its answer read with their sources, cited first, 
 
   // A guard that changes the lines drops the texts, never the record, and says so; it is counted.
   const changed=recallFixture({conclusions:[pin],evidence:[pin.id],receipts:{[nid('answer')]:[answer],[nid('question')]:[question]},guard:text=>text.replace('1. ','1) ')});
-  const dropped=(await changed.memory.recall(changed.reader,'PIN?') as any).sources.at(-1);
+  let dropped:any,fallback:any;
+  assert.deepEqual((await failedSteps(async()=>{dropped=(await changed.memory.recall(changed.reader,'PIN?') as any).sources.at(-1);},['Fact pin']))
+    .map(item=>[item.count,item.step]),[['source_tags','recalled_fact_texts']]);
   assert.equal(dropped.facts[0].text,undefined);assert.match(dropped.facts_source,/^nocheh:memory:[a-f0-9]{64}$/);
   assert.ok(dropped.limitations.includes('fact_text_unavailable'));assert.deepEqual(changed.problems,['failed:source_tags']);
   // A failed read of the facts lists the archived messages, as before, and is counted.
   const down=recallFixture({conclusions:[pin],evidence:[pin.id],receipts:{},failList:true});
-  const fallback=(await down.memory.recall(down.reader,'PIN?') as any).sources.at(-1);
+  assert.deepEqual((await failedSteps(async()=>{fallback=(await down.memory.recall(down.reader,'PIN?') as any).sources.at(-1);}))
+    .map(item=>[item.count,item.step]),[['source_tags','recalled_facts']]);
   assert.deepEqual([fallback.evidence_sources,fallback.facts,fallback.facts_source],[[],undefined,undefined]);
   assert.ok(fallback.limitations.includes('recall_facts_unavailable'));assert.deepEqual(down.problems,['failed:source_tags']);
   assert.match(fallback.source,/^nocheh:memory:[a-f0-9]{64}$/);

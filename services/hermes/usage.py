@@ -54,10 +54,14 @@ WRITE_ERRORS = {errno.ENOSPC: 'temp_full', errno.EDQUOT: 'temp_full', errno.EROF
 # Where native notes came from (ADR-0257), per UTC day and step: looking labels up, recording who wrote a note, reading
 # the notes, waiting for the notes lock, reading the record file, restoring it from a package, and long-term memory a
 # turn could not read in full (memory_read). `done` counts the steps that worked, so a notice can say when they work
-# again. Not model calls, so never in usage_daily. Codes and counts only.
+# again. `causes` counts the failures by code (note_sources.failed), such as {"note_sources_invalid:400": 1}, and
+# `failed_at` is the last one's UTC time: a log goes with its container, which an update replaces, so the reason is kept
+# beside the count. Not model calls, so never in usage_daily. Codes and counts only.
 NOTE_KINDS = ('lookup', 'record', 'read', 'lock', 'sidecar', 'restore', 'memory_read')
 NOTE_SCHEMA = ('CREATE TABLE IF NOT EXISTS note_daily(day TEXT NOT NULL, kind TEXT NOT NULL, '
                'done INTEGER NOT NULL DEFAULT 0, failed INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(day,kind))')
+NOTE_ADDED = {'causes': "TEXT NOT NULL DEFAULT '{}'", 'failed_at': 'TEXT'}
+NOTE_CAUSE = re.compile(r'[A-Za-z][A-Za-z0-9_]{0,79}(?::[1-5][0-9]{2})?')
 # Room a read needs in /tmp besides a copy of its file, below which a failed read is taken as /tmp being full.
 TEMP_MARGIN = 8 * 1024 * 1024
 # Why a run failed. Codes only: never the provider's message or any content.
@@ -444,11 +448,21 @@ def connect(path=None):
     db.execute(SCHEMA)
     db.execute(READER_SCHEMA)
     db.execute(NOTE_SCHEMA)
-    present = {row[1] for row in db.execute('PRAGMA table_info(usage_daily)')}
-    for name, kind in ADDED.items():
-        if name not in present:
-            db.execute(f'ALTER TABLE usage_daily ADD COLUMN {name} {kind}')
+    for table, added in (('usage_daily', ADDED), ('note_daily', NOTE_ADDED)):
+        if added.keys() <= _columns(db, table):
+            continue
+        # Looked up again under the write lock, since another process may be adding them too.
+        db.execute('BEGIN IMMEDIATE')
+        present = _columns(db, table)
+        for name, kind in added.items():
+            if name not in present:
+                db.execute(f'ALTER TABLE {table} ADD COLUMN {name} {kind}')
+        db.execute('COMMIT')
     return db
+
+
+def _columns(db, table):
+    return {row[1] for row in db.execute(f'PRAGMA table_info({table})')}
 
 
 def write_failure(error):
@@ -510,10 +524,10 @@ def _reader(reader, column, path, now):
         pass
 
 
-def note_failed(kind, path=None, now=None):
-    """Count one failed step of telling where notes came from, or one turn that could not read long-term memory in
-    full. Never fails the work."""
-    _note(kind, 'failed', path, now)
+def note_failed(kind, path=None, now=None, cause=None):
+    """Count one failed step of telling where notes came from, with its `cause` (a code), or one turn that could not
+    read long-term memory in full. Never fails the work."""
+    _note(kind, 'failed', path, now, cause)
 
 
 def note_done(kind, path=None, now=None):
@@ -521,7 +535,7 @@ def note_done(kind, path=None, now=None):
     _note(kind, 'done', path, now)
 
 
-def _note(kind, column, path, now):
+def _note(kind, column, path, now, cause=None):
     if kind not in NOTE_KINDS or column not in ('done', 'failed'):
         return
     moment = datetime.fromtimestamp(now or time.time(), timezone.utc)
@@ -535,6 +549,12 @@ def _note(kind, column, path, now):
             db.execute('BEGIN IMMEDIATE')
             db.execute('INSERT INTO note_daily(day,kind) VALUES(?,?) ON CONFLICT DO NOTHING', (day, kind))
             db.execute(f'UPDATE note_daily SET {column}={column}+1 WHERE day=? AND kind=?', (day, kind))
+            if column == 'failed':
+                db.execute('UPDATE note_daily SET failed_at=? WHERE day=? AND kind=?', (moment.strftime('%Y-%m-%dT%H:%M:%SZ'), day, kind))
+            if isinstance(cause, str) and NOTE_CAUSE.fullmatch(cause):
+                # Quoted, since a cause can have a colon.
+                db.execute("""UPDATE note_daily SET causes=json_set(causes,'$."'||?||'"',coalesce(json_extract(causes,'$."'||?||'"'),0)+1) """
+                           'WHERE day=? AND kind=?', (cause, cause, day, kind))
             db.execute('DELETE FROM note_daily WHERE day<?', ((moment - timedelta(days=RETENTION_DAYS)).strftime('%Y-%m-%d'),))
             db.execute('COMMIT')
         finally:

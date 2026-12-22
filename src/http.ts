@@ -4,14 +4,28 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 export class HttpError extends Error {
   constructor(readonly status: number, readonly code: string) { super(code); }
 }
+/** The database client's own errors that carry no code, by their fixed words: no free connection or no answer in time,
+ *  or a connection that was lost. */
+const databaseClientErrors = new Map([
+  ['timeout exceeded when trying to connect', 'database_connect_timeout'],
+  ['Connection terminated due to connection timeout', 'database_connect_timeout'],
+  ['Connection terminated unexpectedly', 'database_connection_lost'],
+  ['Connection terminated', 'database_connection_lost'],
+  ['Query read timeout', 'database_query_timeout'],
+]);
 /**
  * What went wrong, for a log line: the error's class, its plain code, and its top three frames as file:line. Never its
- * message text, which can quote what it was working on.
+ * message text, which can quote what it was working on, and on more than one line.
  */
 export function failureSummary(error: unknown): {kind: string; code: unknown; frames: string[] | undefined} {
-  const code = error instanceof HttpError ? error.code : (error as {code?: unknown})?.code ?? (error instanceof Error && /^[a-z_]{3,80}$/.test(error.message) ? error.message : undefined);
+  const message = error instanceof Error ? error.message : '';
+  // A web API's error, such as a fetch's timeout, has only an old number for a code; its name says it.
+  const given = error instanceof DOMException ? undefined : (error as {code?: unknown})?.code, plain = typeof given === 'number' || typeof given === 'string' && /^[\w.:,-]{1,120}$/.test(given) ? given : undefined;
+  const code = plain ?? databaseClientErrors.get(message) ?? (/^[a-z_]{3,80}$/.test(message) ? message : undefined);
+  const stack = error instanceof Error ? error.stack : undefined, start = stack?.indexOf(message) ?? -1;
+  const frames = stack?.slice(start < 0 ? 0 : start + message.length).split('\n').filter(line => /^\s+at \S/.test(line)).slice(0, 3);
   return {kind: error instanceof Error ? error.name : 'unknown', code,
-    frames: error instanceof Error ? error.stack?.split('\n').slice(1, 4).map(line => line.trim().replace(/\(?\S*\/([^/\s]+:\d+:\d+)\)?$/, '($1)')) : undefined};
+    frames: frames?.map(line => line.trim().replace(/\(?\S*\/([^/\s]+:\d+:\d+)\)?$/, '($1)'))};
 }
 /** A request's path for a log line: its words stay, and ids or anything else become `:id`, so no name or text is logged. */
 export function safeRoute(url: string | undefined): string {

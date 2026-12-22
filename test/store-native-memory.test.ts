@@ -18,6 +18,7 @@ import {honchoEngine} from '../src/memory/honcho.js';
 import {memoryWallName} from '../src/stores/memory-walls.js';
 import {installChatsForTest} from '../src/chats.js';
 import {legacyDirectory} from './fixture-groups.js';
+import {failedSteps} from './memory-steps.js';
 import {SUMMARY_OPENING,VOICE_ARCHIVED} from '../src/stores/reprocessing.js';
 
 /** The chats the recall and search cases below name, as the seeder makes their rows (ADR-0252). */
@@ -219,7 +220,7 @@ test('a failed ask of the owner\'s forwards and files keeps the other answers, s
   const control={query:async(sql:string,values:unknown[])=>{
     if(sql.includes('r.peer_id=$2'))return {rowCount:1,rows:[{}]};
     // A failure is always written; a step that works only adds to a day that already holds a failure.
-    if(sql.includes('memory_problem_days')){counted.push([/^\s*UPDATE\b/.test(sql)&&sql.includes('failed>0')?'worked':'failed',...values]);return {rowCount:1,rows:[]};}
+    if(sql.includes('memory_problem_days')){counted.push([/^\s*UPDATE\b/.test(sql)&&sql.includes('failed>0')?'worked':'failed',values[0]]);return {rowCount:1,rows:[]};}
     throw Error('unexpected_control_query');
   }};
   const contexts={access:{stores:{control},policy:()=>({owner_id:'123'}),recall:(principal:Reader)=>({space:principal.space,group:'-100'})},
@@ -238,12 +239,14 @@ test('a failed ask of the owner\'s forwards and files keeps the other answers, s
     connectedPeers:async()=>({items:peers.map(peer=>({peer,path:'speaker → '+peer})),partial:false})});
   const owner={admin:false,scope:null,space:'123',turnEvent:root.id} as Reader;
   // The people's answers stay, with no forwards text and no header without its answer; the failure is one count.
-  const down=await memory.recall(owner,'Where is the trip?') as any;
+  let down:any;
+  assert.deepEqual(await failedSteps(async()=>{down=await memory.recall(owner,'Where is the trip?');}),
+    [{count:'memory_read',step:'forwards_ask',kind:'Error',code:'honcho_down'}]);
   assert.deepEqual(recorded.split('\n\n'),peers.map(peer=>`[related through speaker → ${peer}]\nAnswer from ${peer}`));
   assert.ok(down.sources.at(-1).limitations.includes('forwards_unavailable'));assert.equal(outputs.at(-1).configuration.forwards_and_files,undefined);
   assert.deepEqual(counted,[['failed','memory_read']]);
   // An answer that is not text is a failed ask too, and one that works is counted as working.
-  forwards=()=>({not:'text'});await memory.recall(owner,'Where is the trip?');assert.deepEqual(counted.at(-1),['failed','memory_read']);
+  forwards=()=>({not:'text'});assert.equal((await failedSteps(()=>memory.recall(owner,'Where is the trip?'))).length,1);assert.deepEqual(counted.at(-1),['failed','memory_read']);
   forwards=()=>'Answer from '+materialPeer;
   const up=await memory.recall(owner,'Where is the trip?') as any;
   assert.deepEqual(counted.at(-1),['worked','memory_read']);assert.ok(!up.sources.at(-1).limitations.includes('forwards_unavailable'));
@@ -272,7 +275,7 @@ test('a recall with a deadline answers with the asks in time and names the late 
   const counted:unknown[][]=[],outputs:any[]=[];let recorded='';
   const control={query:async(sql:string,values:unknown[])=>{
     if(sql.includes('r.peer_id=$2'))return {rowCount:1,rows:[{}]};
-    if(sql.includes('memory_problem_days')){counted.push([...values]);return {rowCount:1,rows:[]};}
+    if(sql.includes('memory_problem_days')){counted.push([values[0]]);return {rowCount:1,rows:[]};}
     throw Error('unexpected_control_query');
   }};
   const contexts={access:{stores:{control},policy:()=>({owner_id:'123'}),recall:(principal:Reader)=>({space:principal.space,group:'-100'})},

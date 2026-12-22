@@ -1,10 +1,15 @@
+import errno
+import io
 import json
 import re
+import socket
 import sqlite3
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
 from unittest.mock import patch
+from urllib.error import HTTPError,URLError
 
 from . import note_sources as sources
 from .note_sources import key
@@ -33,6 +38,60 @@ class Counted:
         return self.seen
     def __exit__(self,*args):
         for item in self.patches:item.stop()
+
+
+def reasons(work):
+    """What `work` logged for each step that failed, as (step, error class, code), and the raw log text."""
+    lines=io.StringIO()
+    with redirect_stderr(lines),Counted():work()
+    found=[json.loads(line) for line in lines.getvalue().splitlines()]
+    assert all(item.keys()=={'event','step','kind','code'} and item['event']=='note_step_failed' for item in found),found
+    return [(item['step'],item['kind'],item['code']) for item in found],lines.getvalue()
+
+
+class ReasonTests(unittest.TestCase):
+    """No failure is counted without its reason in the log, and no reason holds what the step was reading."""
+    def test_a_failed_lookup_says_why_never_with_a_notes_text(self):
+        def refusal(status,body):
+            return HTTPError('http://nocheh-app:8780/internal/notes/sources',status,'Dana refused',{},io.BytesIO(body))
+        cases=((refusal(400,b'{"error":"note_sources_invalid"}'),('HTTPError','note_sources_invalid:400')),
+               (refusal(500,b'{"error":"Dana has a plan"}'),('HTTPError','http_status:500')),
+               (refusal(502,b'<html>Dana has a plan'),('HTTPError','http_status:502')),
+               (refusal(503,b'["Dana has a plan"]'),('HTTPError','http_status:503')),
+               (TimeoutError('timed out reading Dana'),('TimeoutError','timed_out')),
+               (URLError(TimeoutError('timed out reading Dana')),('URLError','timed_out')),
+               (URLError(ConnectionRefusedError(errno.ECONNREFUSED,'Dana refused')),('URLError','ECONNREFUSED')),
+               (URLError(socket.gaierror(socket.EAI_NONAME,'Dana not known')),('URLError','host_not_found')),
+               (URLError('Dana refused'),('URLError',None)),
+               (RuntimeError('note_sources_unavailable'),('RuntimeError','note_sources_unavailable')),
+               (RuntimeError('Dana has a plan'),('RuntimeError',None)),
+               (KeyError('dana_has_a_plan'),('KeyError',None)))
+        with tempfile.TemporaryDirectory() as folder:
+            write(folder,['Dana has a plan.']);found=sources.entries(folder)
+            for error,(kind,code) in cases:
+                def post(body):raise error
+                with self.subTest(kind=kind,code=code):
+                    seen,text=reasons(lambda:sources.lookup(folder,found,None,post))
+                    self.assertEqual(seen,[('lookup',kind,code)]);self.assertNotIn('dana',text.lower())
+
+    def test_every_other_step_says_why_too(self):
+        with tempfile.TemporaryDirectory() as folder:
+            write(folder,['Dana has a plan.']);found=sources.entries(folder);origin={'by':'review','review':REVIEW}
+            path=Path(folder)/sources.SIDECAR
+            for value,expected in (('Dana has a plan',('sidecar','JSONDecodeError',None)),('[]',('sidecar','ValueError','note_sources_invalid'))):
+                path.write_text(value);seen,text=reasons(lambda:sources.load(folder))
+                self.assertEqual(seen,[expected]);self.assertNotIn('Dana',text)
+            path.unlink()
+            self.assertEqual(reasons(lambda:sources.record(folder,None,found,origin))[0],[('read',None,'notes_before_unread')])
+            self.assertEqual(reasons(lambda:sources.record(folder,found,None,origin))[0],[('read',None,'notes_after_unread')])
+            watch={'before':{},'last':None,'sources':{},'trusted':frozenset()}
+            with patch.object(sources,'save',side_effect=OSError(errno.ENOSPC,'No space left',str(path))):
+                seen,text=reasons(lambda:sources.after(folder,watch,origin,[]))
+            self.assertEqual(seen,[('record','OSError','ENOSPC')]);self.assertNotIn(folder,text)
+
+    def test_a_reason_that_cannot_be_logged_never_fails_the_step_or_its_count(self):
+        with Counted() as seen,patch('builtins.print',side_effect=OSError('closed')):sources.failed('lookup',OSError('down'))
+        self.assertEqual(seen,[('lookup','failed')])
 
 
 class RecordTests(unittest.TestCase):
@@ -505,15 +564,17 @@ class TurnTests(unittest.TestCase):
             if corrupt:database.write_bytes(b'not a database'*100)
             with patch.object(sources,'lookup',return_value={}):watch=sources.before(folder,'chat-family',database)
             if wrote:write(folder,['Old.','Learned today.'])
-            with Counted() as seen:
+            lines=io.StringIO()
+            with redirect_stderr(lines),Counted() as seen:
                 if broken:
                     with patch('services.hermes.isolated_profile.database_path',side_effect=OSError('gone')):
                         recorded=sources.after_turn(folder,{'event_id':EVENT,'channel':'telegram'},'s',watch,result or {'state':'done'})
                 else:recorded=sources.after_turn(folder,{'event_id':EVENT,'channel':'telegram'},'s',watch,result or {'state':'done'})
-            return recorded,seen
-        for corrupt,broken in ((True,False),(False,True)):
+            return recorded,seen,lines.getvalue()
+        for corrupt,broken,why in ((True,False,{'kind':None,'code':'SQLITE_NOTADB'}),(False,True,{'kind':'OSError','code':None})):
             with self.subTest(corrupt=corrupt,broken=broken),tempfile.TemporaryDirectory() as folder:
-                recorded,seen=run(folder,corrupt,broken)
+                recorded,seen,text=run(folder,corrupt,broken)
+                self.assertEqual([json.loads(line) for line in text.splitlines()],[{'event':'note_step_failed','step':'read',**why}])
                 self.assertEqual(recorded,1);self.assertEqual(seen.count(('read','failed')),1)
                 origin=stored(folder)['entries'][key('memory','Learned today.')]['origins'][0]
                 self.assertEqual((origin['reads'],origin['complete']),([],False),'the label stays as it was: an incomplete read')
@@ -538,6 +599,8 @@ class TurnTests(unittest.TestCase):
             write(folder,['Old.','New.'])
             with Counted() as seen:sources.after(folder,watch,{'by':'review','review':REVIEW},[])
             self.assertEqual(seen,[('read','failed')])
+            self.assertEqual(reasons(lambda:sources.after(folder,watch,{'by':'review','review':REVIEW},[]))[0],[('read',None,'notes_lock_not_had')],
+                             'the notes could be read; the lock could not be had')
             self.assertFalse((Path(folder)/sources.SIDECAR).exists())
 
 

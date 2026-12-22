@@ -57,6 +57,32 @@ class MonitoringTests(unittest.TestCase):
                          'Images: 1 image couldn’t be read today because Hermes’s locked-down container refused a file write. '
                          'The originals are kept: Make a new version on a message’s page reads one again.')
 
+    def test_writers_that_add_the_new_columns_at_once_lose_no_count(self):
+        import sqlite3
+        from threading import Barrier, Thread
+        from services.hermes import usage
+        for _ in range(10):
+            with tempfile.TemporaryDirectory() as state:
+                path = Path(state) / 'hermes/usage/usage.sqlite'
+                path.parent.mkdir(parents=True)
+                usage.connect(path).close()
+                old = sqlite3.connect(str(path))
+                for name in usage.NOTE_ADDED:
+                    old.execute(f'ALTER TABLE note_daily DROP COLUMN {name}')
+                old.close()
+                ready = Barrier(4)
+                def write():
+                    ready.wait()
+                    usage.note_failed('lookup', path=path, cause='timed_out')
+                writers = [Thread(target=write) for _ in range(4)]
+                for writer in writers:
+                    writer.start()
+                for writer in writers:
+                    writer.join()
+                db = usage.connect(path)
+                self.assertEqual(db.execute('SELECT failed,causes FROM note_daily').fetchall(), [(4, '{"timed_out":4}')])
+                db.close()
+
     def test_notes_whose_source_was_not_recorded_and_memory_read_in_part_reach_the_notice(self):
         # ADR-0257: every failed step of telling where notes came from is one count, and each kind is one line.
         import sqlite3
@@ -70,10 +96,21 @@ class MonitoringTests(unittest.TestCase):
             path.parent.mkdir(parents=True)
             old = sqlite3.connect(str(path))
             old.execute(usage.SCHEMA)
-            old.close()
             self.assertEqual(monitoring.note_problems(state, now), [], 'a tracker from before notes were counted')
+            old.execute('CREATE TABLE note_daily(day TEXT NOT NULL, kind TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0, '
+                        'failed INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(day,kind))')
+            old.close()
             for kind in ('lookup', 'lookup', 'record', 'restore'):
-                usage.note_failed(kind, path=path, now=now.timestamp())
+                usage.note_failed(kind, path=path, now=now.timestamp(), cause='note_sources_invalid:400')
+            usage.note_failed('lock', path=path, now=now.timestamp(), cause='Dana has a "plan"')
+            # Why each step failed stays beside its count, a code alone, after the log is gone with its container.
+            db = usage.connect(path)
+            self.assertEqual(db.execute('SELECT kind,failed,causes,failed_at FROM note_daily ORDER BY kind').fetchall(), [
+                ('lock', 1, '{}', '2026-10-13T12:00:00Z'), ('lookup', 2, '{"note_sources_invalid:400":2}', '2026-10-13T12:00:00Z'),
+                ('record', 1, '{"note_sources_invalid:400":1}', '2026-10-13T12:00:00Z'),
+                ('restore', 1, '{"note_sources_invalid:400":1}', '2026-10-13T12:00:00Z')])
+            db.execute("DELETE FROM note_daily WHERE kind='lock'")
+            db.close()
             usage.note_done('lookup', path=path, now=now.timestamp())
             usage.note_failed('memory_read', path=path, now=now.timestamp())
             usage.note_done('memory_read', path=path, now=now.timestamp())

@@ -2,7 +2,7 @@ import type pg from 'pg';
 import {admin,type Reader} from '../access.js';
 import {HttpError} from '../http.js';
 import {sourceLines} from '../prompts.js';
-import {countMemoryStep,type NoteSourceRepository} from './note-sources.js';
+import {memoryStepFailed,type NoteSourceRepository} from './note-sources.js';
 import type {SourceRetirementRepository} from './source-retirement.js';
 
 /**
@@ -40,12 +40,12 @@ export class OwnerOriginals {
       for(const id of wanted) {
         if(retired.has(id)){found.set(id,{retired:true});continue;}
         const label=labels.get(id);
-        if(!label)throw new Error('original_label_missing');
+        if(!label)throw new HttpError(500,'original_label_missing');
         found.set(id,label.missing?{unavailable:true,label:label.label}:{id,label:label.label,at:label.at,...label.forward?{forward:label.forward}:{}});
       }
       return found;
-    } catch {
-      await countMemoryStep(this.control,'source_tags',false);
+    } catch(error) {
+      await memoryStepFailed(this.control,'source_tags','originals',error);
       // The owner's own line when it can still be read, else the built-in one.
       const label=await this.notes.ownerWords().then(words=>words.lines.unavailable,()=>sourceLines(undefined).unavailable);
       return new Map(wanted.map(id=>[id,{unavailable:true,label}]));

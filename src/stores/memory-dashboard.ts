@@ -8,7 +8,7 @@ import type {TagBy} from '../source-tags.js';
 import {memoryPeerId} from './entities.js';
 import type {GuardBinding} from './guards.js';
 import type {NativeMemoryRepository} from './native-memory.js';
-import {bindingMoved,countMemoryStep} from './note-sources.js';
+import {bindingMoved,memoryStepFailed} from './note-sources.js';
 import {readFactsLearning,saveFactsLearning,type FactsLearning} from './facts-learning.js';
 import type {Original,OwnerOriginals} from './owner-originals.js';
 
@@ -61,17 +61,17 @@ export class MemoryDashboard {
     readonly originals:OwnerOriginals,readonly policy:()=>AssistantPolicy){}
   private get engine(){return this.memory.engine;}
 
-  /** A read that failed: logged by its code alone, counted, and given back as `unavailable`. */
-  private async failed(event:string,error:unknown):Promise<FactsReason> {
+  /** A read that failed: counted with its reason, and given back as `unavailable`. */
+  private async failed(step:string,error:unknown):Promise<FactsReason> {
     if(bindingMoved(error))throw error;
-    console.warn(JSON.stringify({event,engine:this.engine.id,code:error instanceof HttpError?error.code:'memory_dashboard_error'}));
-    await countMemoryStep(this.stores.control,'source_tags',false);
+    await memoryStepFailed(this.stores.control,'source_tags',step,error);
     return 'unavailable';
   }
   /** Engine facts with their originals: grouped by whose facts they are (which orders their sources), in the order given. */
   private async shaped(principal:Reader,space:{id:string;binding:GuardBinding},facts:readonly ParticipantFact[],limitations:readonly string[]):Promise<DashboardFact[]> {
     // A batch the engine's plugin could not give is a source_tags problem, as on the turn path.
-    if(limitations.some(code=>code.startsWith('fact_batches_')))await countMemoryStep(this.stores.control,'source_tags',false);
+    const missing=limitations.filter(code=>code.startsWith('fact_batches_'));
+    if(missing.length)await memoryStepFailed(this.stores.control,'source_tags','dashboard_fact_batches',new HttpError(502,missing.join(',')));
     const sources=this.memory.factSources,byId=new Map<string,Awaited<ReturnType<typeof sources.sourced>>[number]>();
     for(const participant of [...new Set(facts.map(fact=>fact.participant))]) {
       const own=facts.filter(fact=>fact.participant===participant);
@@ -108,7 +108,7 @@ export class MemoryDashboard {
     try {
       const page=await this.engine.everyFact(space.id,{sessions:null,citing:writes,size:OWNER_FACT_PAGE,cursor:null});
       return {facts:await this.shaped(principal,space,page.facts,page.limitations),...page.next?{more:true as const}:{}};
-    }catch(error){return {facts:[],reason:await this.failed('memory_dashboard_learned_failed',error)};}
+    }catch(error){return {facts:[],reason:await this.failed('dashboard_learned',error)};}
   }
 
   /**
@@ -141,7 +141,7 @@ export class MemoryDashboard {
       const page=participant?await this.engine.facts!(space.id,participant,options).then(found=>({...found,
         facts:found.facts.map((fact:EngineFact)=>({...fact,participant:participant!}))})):await this.engine.everyFact!(space.id,options);
       return {facts:await this.shaped(principal,space,page.facts,page.limitations),next:page.next};
-    }catch(error){return {facts:[],next:null,reason:await this.failed('memory_dashboard_facts_failed',error)};}
+    }catch(error){return {facts:[],next:null,reason:await this.failed('dashboard_facts',error)};}
   }
 
   /**
@@ -163,7 +163,7 @@ export class MemoryDashboard {
       return {facts:page.facts.map(fact=>({id:fact.id,text:fact.content,about:names.get(fact.participant.replace(/^(?:person|project)_/,''))??null,
         where:fact.wall?'group':'everywhere',reason:fact.reason,hidden_at:fact.hiddenAt,learned_at:fact.createdAt})),next:page.next};
     } catch(error) {
-      return {facts:[],next:null,reason:await this.failed('memory_dashboard_hidden_failed',error)};
+      return {facts:[],next:null,reason:await this.failed('dashboard_hidden',error)};
     }
   }
   /** The unused-facts rule (ADR-0299): off or a number of days, when facts' use began to be tracked, and the last sweep. */
@@ -278,6 +278,6 @@ export class MemoryDashboard {
     try {
       const found=await this.engine.citationCoverage(space.id);
       return {coverage:{total:found.explicit,exact:found.cited,with_others:found.batchOnly,none:found.none}};
-    }catch(error){return {coverage:null,reason:await this.failed('memory_dashboard_coverage_failed',error)};}
+    }catch(error){return {coverage:null,reason:await this.failed('dashboard_coverage',error)};}
   }
 }

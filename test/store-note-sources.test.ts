@@ -5,11 +5,12 @@ import {digest,type Envelope} from '../src/archive.js';
 import {accountIdFor,installChatsForTest} from '../src/chats.js';
 import {ArchiveRepository} from '../src/stores/archive.js';
 import {connectStores,initializeStoreDatabases} from '../src/stores/connections.js';
-import {NoteSourceRepository,countMemoryStep,memoryProblems,recallRoleWords,type NoteInput} from '../src/stores/note-sources.js';
+import {NoteSourceRepository,memoryProblems,memoryStepFailed,memoryStepWorked,recallRoleWords,type NoteInput} from '../src/stores/note-sources.js';
 import {HttpError} from '../src/http.js';
 import {sourceLines} from '../src/prompts.js';
 import {modelSourceWords} from '../src/source-labels.js';
 import {BOB,GP1,GP2,OWNER,fixtureDirectory} from './fixture-groups.js';
+import {failedSteps} from './memory-steps.js';
 
 test('note sources read each message\'s facts from the archive: its author, its selected texts and Nocheh\'s own send class',
  {skip:process.env.NOCHEH_STORES_FIXTURE!=='1',timeout:120000},async()=>{
@@ -274,9 +275,13 @@ test('each note\'s source is labelled from what was recorded about it, never fro
     // Each failed labelling is counted for the owner's notice: a chat that can't be read is a failure, and the labels
     // still go out. One that works is counted only once the day holds a failure, so the notice can say it works again.
     const today=async()=>{const rows=await memoryProblems(stores.control);const row=rows.find(item=>item.kind==='notes');return {done:row?.done??0,failed:row?.failed??0};};
-    const placeless=new NoteSourceRepository(stores,()=>({owner_id:OWNER}),{space:async()=>{throw Error('archive down');}});
+    const placeless=new NoteSourceRepository(stores,()=>({owner_id:OWNER}),{space:async()=>{throw outage;}});
     let before=await today();
-    const partial=await placeless.labels([notes[0]!]);
+    let partial:Awaited<ReturnType<typeof placeless.labels>>=[];
+    // Every failure says why in the log: the step and the error's class, code and place, never its message.
+    const outage=Object.assign(new Error('Secret plan of the family'),{code:'57P01'});
+    const placeFailed=await failedSteps(async()=>{partial=await placeless.labels([notes[0]!]);},['Secret plan']);
+    assert.deepEqual(placeFailed,[{count:'notes',step:'note_chats',kind:'Error',code:'57P01'}]);
     assert.equal(partial[0]!.from,'owner');assert.match(partial[0]!.label,/a chat Nocheh can't name/);
     assert.ok((await today()).failed>before.failed,'a place that could not be read');
     before=await today();
@@ -288,19 +293,32 @@ test('each note\'s source is labelled from what was recorded about it, never fro
     try {
       await day.query('BEGIN');await day.query(`DELETE FROM memory_problem_days WHERE day=(now() AT TIME ZONE 'UTC')::date`);
       const rows=async()=>(await memoryProblems(day)).map(row=>[row.kind,row.done,row.failed]);
-      await countMemoryStep(day,'notes',true);await countMemoryStep(day,'memory_read',true);
+      const why=new HttpError(500,'test_failure');
+      await memoryStepWorked(day,'notes');await memoryStepWorked(day,'memory_read');
       assert.deepEqual(await rows(),[],'steps that work write nothing on a day with no failure');
-      await countMemoryStep(day,'notes',false);await countMemoryStep(day,'notes',true);await countMemoryStep(day,'notes',true);
-      await countMemoryStep(day,'memory_read',true);await countMemoryStep(day,'memory_read',false);
+      await memoryStepFailed(day,'notes','test',why);await memoryStepWorked(day,'notes');await memoryStepWorked(day,'notes');
+      await memoryStepWorked(day,'memory_read');await memoryStepFailed(day,'memory_read','test',why);
       assert.deepEqual(await rows(),[['memory_read',0,1],['notes',2,1]],'every failure is counted, and what worked after one');
+      // The count keeps why, by step and code (an error's class when it has none), after the log is gone with its container.
+      await memoryStepFailed(day,'notes','test',why);await memoryStepFailed(day,'notes','names',new TypeError('Dana has a plan'));
+      const kept=(await day.query("SELECT failed,causes,failed_at IS NOT NULL AS timed FROM memory_problem_days WHERE kind='notes' AND day=(now() AT TIME ZONE 'UTC')::date")).rows[0];
+      assert.deepEqual(kept,{failed:3,causes:{'test:test_failure':2,'names:TypeError':1},timed:true});
     }finally{await day.query('ROLLBACK').catch(()=>{});day.release();}
     // A lookup that fails shows every note as not available right now, never anyone's, and is counted too.
     const failing=new NoteSourceRepository({...stores,control:{query:async(sql:string,values?:unknown[])=>{
       if(sql.includes('native_review_jobs'))throw Error('down');return stores.control.query(sql,values);}} as any},()=>({owner_id:OWNER}));
     before=await today();
-    const lost=await failing.withRecallSources({hits:[{kind:'native_note',space:OWNER,note:sent[0]}]}) as any;
+    let lost:any,lostPage:any;
+    const lookups=await failedSteps(async()=>{
+      lost=await failing.withRecallSources({hits:[{kind:'native_note',space:OWNER,note:sent[0]}]});
+      lostPage=await failing.withOwnerLabels({scope:OWNER,memories:[{name:'MEMORY.md',entries:[{target:'memory',text:'t',...sent[0]}]}]});
+      // The messages a recalled note was written from are tagged apart: their failure leaves the note its label.
+      const untagged=await sources.withRecallSources({hits:[{kind:'native_note',space:OWNER,note:sent[0]}]},async()=>{throw new Error('Lisbon plan');}) as any;
+      assert.equal(untagged.hits[0].source.from,'owner');
+    },['Lisbon plan',sent[0]!.key]);
+    assert.deepEqual(lookups.map(item=>[item.count,item.step,item.code]),
+      [['notes','recalled_notes','down'],['notes','notes_page','down'],['source_tags','recalled_note_sources',undefined]]);
     assert.deepEqual(lost.hits[0].source,{from:'unavailable',label:modelSourceWords.labels.unavailable});
-    const lostPage=await failing.withOwnerLabels({scope:OWNER,memories:[{name:'MEMORY.md',entries:[{target:'memory',text:'t',...sent[0]}]}]}) as any;
     assert.deepEqual(lostPage.memories[0].entries[0],{target:'memory',text:'t',from:'unavailable',label:sourceLines(undefined).unavailable});
     assert.ok((await today()).failed>=before.failed+2,'both failures are counted');
 

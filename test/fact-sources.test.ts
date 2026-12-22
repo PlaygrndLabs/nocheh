@@ -9,6 +9,7 @@ import {bucketOf,type EventClass} from '../src/source-facts.js';
 import {escapeSourceLines,factBy,factOrder,factPlaceOnly,headerSource,placeTag,type FactCited} from '../src/source-tags.js';
 import {FactSourceRepository} from '../src/stores/fact-sources.js';
 import {NativeMemoryRepository,materialSessionKey} from '../src/stores/native-memory.js';
+import {failedSteps} from './memory-steps.js';
 
 const hex=(n:number|string)=>digest('fact-source:'+n);
 /** A Honcho message id: 21 characters. */
@@ -302,12 +303,14 @@ test('without facts, tags or a usable guard result the block keeps the engine\'s
   assert.match(untagged.text,/Prose representation/,'no tag repository: prose');
   // The guard rewrote a fact line: prose, with the reason, counted.
   const fixture=contextFixture(fakeHoncho(state),{receipts:{[m('a')]:{peer:'person_speaker',references:[hex('a')]}},guard:text=>text.replace('1. 14:00','1.')});
-  const fallback=await fixture.read();
+  let fallback:any,read:any;
+  assert.deepEqual((await failedSteps(async()=>{fallback=await fixture.read();},['Fact'])).map(item=>[item.count,item.step]),[['source_tags','context_lines']]);
   assert.equal(fallback.text,'[conversation summary]\nSummary');
   assert.deepEqual(fallback.limitations,['representation_has_no_exact_citations','source_tags_unavailable']);assert.deepEqual(fixture.problems,['source_tags']);
   // The fact list could not be read: prose, counted.
   const down=contextFixture(fakeHoncho({...state,failList:true}));
-  assert.deepEqual((await down.read()).limitations,['representation_has_no_exact_citations','source_tags_unavailable']);assert.deepEqual(down.problems,['source_tags']);
+  assert.deepEqual((await failedSteps(async()=>{read=await down.read();})).map(item=>[item.count,item.step]),[['source_tags','context_lines']]);
+  assert.deepEqual(read.limitations,['representation_has_no_exact_citations','source_tags_unavailable']);assert.deepEqual(down.problems,['source_tags']);
 });
 
 test('the owner\'s profile keeps Honcho\'s selection: the 25 most derived in its order, then the newest, up to 50; batch facts are not exact',async()=>{
@@ -315,7 +318,7 @@ test('the owner\'s profile keeps Honcho\'s selection: the 25 most derived in its
   const calls:string[]=[],bodies:any[]=[];
   // Nothing written to the owner's session yet: the owner's profile.
   const fixture=contextFixture(fakeHoncho({facts,calls,bodies}),{done:0});
-  const read=await fixture.read('owner');
+  let read:any;const unread=await failedSteps(async()=>{read=await fixture.read('owner');});
   const shown=factsOf(fixture.records).provenance.facts.map((item:any)=>item.conclusion);
   const derived=facts.filter(item=>item.times_derived>=2).sort((a,b)=>b.times_derived-a.times_derived||(a.created_at<b.created_at?1:-1)).map(item=>item.id);
   const newest=facts.map(item=>item.id).reverse().filter(item=>!derived.includes(item)).slice(0,50-derived.length);
@@ -328,6 +331,7 @@ test('the owner\'s profile keeps Honcho\'s selection: the 25 most derived in its
   assert.equal(asked.length,1);assert.deepEqual(new Set(asked[0].conclusion_ids),new Set(shown));
   // A plugin that could not answer (here: none at all) is a limitation the block names and a problem counted (M2).
   assert.ok(read.limitations.includes('fact_batches_unavailable'));assert.deepEqual(fixture.problems,['source_tags']);
+  assert.deepEqual(unread.map(item=>[item.count,item.step]),[['source_tags','fact_batches']]);
 });
 
 test('a fact learned with its batch names no sender, only where and when, reads by=person and is never complete (H1)',async()=>{

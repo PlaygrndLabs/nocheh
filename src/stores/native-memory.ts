@@ -22,7 +22,7 @@ import type {PreparedContextRepository} from './prepared-context.js';
 import type {MemoryProvenanceRepository} from './memory-provenance.js';
 import {OwnerCommands} from './owner-commands.js';
 import {evidencePeerId,memoryPeerId,nameKey,ownerPeopleNames,ownerPublicName,type EntityContext,type MemoryEntity} from './entities.js';
-import {NoteSourceRepository,countMemoryStep} from './note-sources.js';
+import {NoteSourceRepository,memoryStepFailed,memoryStepWorked} from './note-sources.js';
 import type {ImportedNames} from './imported-names.js';
 import {FactSourceRepository,factRecords,type FactAudience,type SourcedFact,type StoredFact} from './fact-sources.js';
 import {bindingMoved,type SourceTagRepository} from './source-tags.js';
@@ -1334,11 +1334,9 @@ export class NativeMemoryRepository {
     try{return {...empty,...await this.factContext(current,audience,source,configuration,{...input,facts:input.facts})};}
     catch(error) {
       if(bindingMoved(error)||error instanceof HttpError&&error.code==='memory_context_retired')throw error;
-      // Why, by code only: the facts could not be read, or the guard changed their lines (source_lines_changed).
-      const code=error instanceof HttpError?error.code:'memory_source_lines_error';
-      console.warn(JSON.stringify({event:'memory_source_lines_failed',engine:this.engine.id,code}));
-      // A tag request that failed counted itself already.
-      if(code!=='source_tags_unavailable')await countMemoryStep(this.control,'source_tags',false);
+      // The facts could not be read, or the guard changed their lines (source_lines_changed). A tag request that failed
+      // counted itself already, with its own reason.
+      if(!(error instanceof HttpError&&error.code==='source_tags_unavailable'))await memoryStepFailed(this.control,'source_tags','context_lines',error);
     }
     const fallback=await prose();
     return fallback.text?{...fallback,limitations:['representation_has_no_exact_citations','source_tags_unavailable']}:fallback;
@@ -1377,8 +1375,7 @@ export class NativeMemoryRepository {
   private async factBatchesFailed(limitations:readonly string[]) {
     const failed=limitations.filter(code=>code.startsWith('fact_batches_'));
     if(!failed.length)return;
-    console.warn(JSON.stringify({event:'memory_fact_batches_failed',engine:this.engine.id,code:failed.join(',')}));
-    await countMemoryStep(this.control,'source_tags',false);
+    await memoryStepFailed(this.control,'source_tags','fact_batches',new HttpError(502,failed.join(',')));
   }
   /**
    * B3.1: the summary and each fact on a numbered line with its source message's time, under source lines code builds
@@ -1599,11 +1596,11 @@ export class NativeMemoryRepository {
       // With a deadline, each ask has until recallFinishMs before it (ADR-0429): one that has not answered by then is left
       // out and named as not answered in time, and the asks that did answer are used, rather than the caller getting
       // nothing when the slowest is late. No time left at all asks nothing.
-      const asking=Date.now();
+      const asking=Date.now();let forwardsError:unknown;
       const responses=answerBy!==undefined&&answerBy<=asking?asked.map(():typeof late=>late):await Promise.all(asked.map(item=>{
         const ask=this.engine.ask(id,item.peer,String(question),{sessions,...wall?{wall}:{},evidence:true});
-        // Why, by code and status only, so a failed ask can be traced (the count alone says nothing of the cause).
-        const failed=(error:unknown)=>{console.warn(JSON.stringify({event:'memory_forwards_ask_failed',engine:this.engine.id,
+        // Why, by code and status only, so a failed ask can be traced, one that failed after its time was up too.
+        const failed=(error:unknown)=>{forwardsError=error;console.warn(JSON.stringify({event:'memory_forwards_ask_failed',engine:this.engine.id,
           code:error instanceof HttpError?error.code:error instanceof Error&&/^[a-z_]{3,80}$/.test(error.message)?error.message:'memory_forwards_ask_error',
           status:error instanceof HttpError?error.status:null,question_length:String(question).length}));return null;};
         const answer=item.peer===materialPeer?ask.then(response=>typeof response.text==='string'?response:failed(new HttpError(502,'memory_forwards_no_text')),failed):ask;
@@ -1616,7 +1613,8 @@ export class NativeMemoryRepository {
       const read=asked.flatMap((item,index)=>{const response=responses[index];return response&&response!==late?[{item,response}]:[];});
       // A forwards ask that was late did not fail: only one that answered, or failed, in time counts.
       const forwards=asked.some((item,index)=>item.peer===materialPeer&&responses[index]!==late)?read.some(({item})=>item.peer===materialPeer):null;
-      if(forwards!==null)await countMemoryStep(this.control,'memory_read',forwards);
+      if(forwards===false)await memoryStepFailed(this.control,'memory_read','forwards_ask',forwardsError);
+      else if(forwards)await memoryStepWorked(this.control,'memory_read');
       const missing=[...forwards===false?['forwards_unavailable']:[],...slow.length?['recall_not_in_time']:[]];
       // Whole answers, each under its header, up to 20,000 characters: the last ones that do not fit are left out, and a
       // first one alone too long is cut, so no answer is ever without its header.
@@ -1700,7 +1698,7 @@ export class NativeMemoryRepository {
       await this.current(id);await this.guards.prepareContext(record,this.protocol,actor,this.prepared,this.detect);
       const value=(await this.guards.read('derived_artifacts:'+record.id,binding)).value as {text:string};
       const texts=recallFactTexts(String(value.text??''),ordered.length);
-      if(!texts)await countMemoryStep(this.control,'source_tags',false);
+      if(!texts)await memoryStepFailed(this.control,'source_tags','recalled_fact_texts',new HttpError(500,'fact_text_unavailable'));
       const listed=ordered.slice(0,recallFactsListed),named=listed.map(({item})=>shownFirst(item).slice(0,recallFactSources));
       const tags=await this.tags.tags(principal,binding,named.flat(),{historical:true,place:listed.some(({item})=>item.place)});
       const facts:RecallFact[]=listed.map(({n,item},index)=>({n,...texts?{text:cutText(texts[n-1]!,recallFactChars)}:{},exact:item.exact,by:item.by,
@@ -1710,8 +1708,7 @@ export class NativeMemoryRepository {
       return {record:record.id,listed:facts,count:ordered.length,limitations:texts?limitations:[...limitations,'fact_text_unavailable'].sort()};
     } catch(error) {
       if(bindingMoved(error))throw error;
-      console.warn(JSON.stringify({event:'memory_recall_facts_failed',engine:this.engine.id,code:error instanceof HttpError?error.code:'memory_recall_facts_error'}));
-      await countMemoryStep(this.control,'source_tags',false);
+      await memoryStepFailed(this.control,'source_tags','recalled_facts',error);
       return {record:null,listed:[],count:0,limitations:['recall_facts_unavailable'],failed:true};
     }
   }
@@ -1782,7 +1779,7 @@ export class NativeMemoryRepository {
     await this.guards.prepareContext({store:'derived',kind:'artifact',id:row.id,input_hash:row.content_hash},this.protocol,actor,this.prepared,this.detect);
     const value=(await this.guards.read('derived_artifacts:'+row.id,current.binding)).value as {text?:unknown};
     const line=guardedFactLine(String(value.text??''),facts.length,fact.n,row.kind==='memory_context'?fact.time??null:undefined);
-    if(line===null)await countMemoryStep(this.control,'source_tags',false);
+    if(line===null)await memoryStepFailed(this.control,'source_tags','opened_fact_text',new HttpError(500,'fact_text_unavailable'));
     const named=shown(fact),listed=named.slice(0,openedSources);
     const tags=await this.tags.tags(principal,current.binding,listed,{historical:true,place:fact.place===true});
     const sources=listed.flatMap(reference=>{const tag=tags.get(reference.id);return tag?[sourceOf(tag,fact.place)]:[];});

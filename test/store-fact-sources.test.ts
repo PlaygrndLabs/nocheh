@@ -12,6 +12,7 @@ import {connectStores,initializeStoreDatabases} from '../src/stores/connections.
 import {materialPeer,materialSessionKey} from '../src/stores/native-memory.js';
 import {memoryProblems} from '../src/stores/note-sources.js';
 import {fixtureServices} from './fixture-agent.js';
+import {failedSteps} from './memory-steps.js';
 
 /** Honcho's ids: 21 characters. */
 const nid=(name:string)=>name.replace(/[^A-Za-z0-9]/g,'').padEnd(21,'0').slice(0,21);
@@ -174,7 +175,9 @@ test('recalled facts name their sources per turn: the reader\'s receipts, its zo
     guards.read=(async(id:string,b:any)=>{const found=await read(id,b);const value=found.value as any;
       return typeof value?.text==='string'?{...found,value:{...value,text:value.text.replace(/^1\. \d\d:\d\d /m,'1. ')}}:found;}) as any;
     try {
-      const fallback=await (s.memory as any).sessionContext(current,A,answer,false);
+      let fallback:any;
+      assert.deepEqual(await failedSteps(async()=>{fallback=await (s.memory as any).sessionContext(current,A,answer,false);}),
+        [{count:'source_tags',step:'context_lines',kind:'Error',code:'source_lines_changed'}]);
       assert.doesNotMatch(fallback.text,/what is known about the speaker/,'no prose in a group');
       assert.deepEqual(fallback.limitations,['representation_has_no_exact_citations','source_tags_unavailable']);
       assert.equal(await counted(),was+1);

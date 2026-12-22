@@ -11,7 +11,7 @@ import type {SourceReference} from './archive.js';
 import {boundChat,type SourceAccessRepository} from './access.js';
 import {ownerPeopleNames} from './entities.js';
 import type {GuardBinding} from './guards.js';
-import {bindingMoved,countMemoryStep,type NoteSourceRepository} from './note-sources.js';
+import {bindingMoved,memoryStepFailed,memoryStepWorked,type NoteSourceRepository} from './note-sources.js';
 import {recallNames} from './recall-places.js';
 import {ownerTimeZone} from './task-settings.js';
 import {isChatApp} from '../chat-wire.js';
@@ -38,14 +38,6 @@ function shownForward(original:unknown,shown:unknown) {
 /** Whether a reader reads as the owner: the owner's private chat, web chat and own jobs, never a bound reader (a private
  *  answer, a member's private chat, the owner's ask about a member). */
 export const ownerReader=(principal:Reader)=>principal.admin||principal.scope===null&&boundReader(principal)===null;
-
-/** Why a tag request failed, by code only (an HttpError's, a database's or the error's name), never its message, which
- *  may name what it read. */
-function failureCode(error:unknown):string {
-  if(error instanceof HttpError)return error.code;
-  const code=(error as {code?:unknown})?.code;
-  return typeof code==='string'&&/^[A-Za-z0-9_]{1,40}$/.test(code)?code:error instanceof Error?error.name:'unknown';
-}
 
 /**
  * Source tags for the sources a reader asked about (ADR-0261), built by code in a few batched reads: who may read each
@@ -82,12 +74,11 @@ export class SourceTagRepository {
             ...(options.place&&place?{place:texts[placeAt] as string}:{})});
         });
       }
-      await countMemoryStep(this.stores.control,'source_tags',true);
+      await memoryStepWorked(this.stores.control,'source_tags');
       return result;
     } catch(error) {
       if(bindingMoved(error))throw error;
-      console.warn(JSON.stringify({event:'source_tags_failed',code:failureCode(error)}));
-      await countMemoryStep(this.stores.control,'source_tags',false);
+      await memoryStepFailed(this.stores.control,'source_tags','tags',error);
       const failed=unavailableTag('now');
       for(const id of ids)result.set(id,readable&&readable.get(id)!==true?null:{source:'nocheh:event:'+id,tag:failed.tag,by:failed.by,at:null});
       return result;
@@ -109,8 +100,7 @@ export class SourceTagRepository {
       open=references.filter(reference=>readable.get(reference.id)===true);
     } catch(error) {
       if(bindingMoved(error))throw error;
-      console.warn(JSON.stringify({event:'source_tags_failed',code:failureCode(error)}));
-      await countMemoryStep(this.stores.control,'source_tags',false);
+      await memoryStepFailed(this.stores.control,'source_tags','tags_access',error);
       return result;
     }
     for(const [id,tag] of await this.tags(principal,binding,open,options))result.set(id,tag);
@@ -132,11 +122,11 @@ export class SourceTagRepository {
       const parts=items.map(item=>correctionTag(item.chat,item.made,reader,names));
       const texts=!principal.admin&&this.prepare?await this.prepare(principal,parts,this.detect) as unknown[]:parts;
       if(!Array.isArray(texts)||texts.length!==parts.length||texts.some(text=>typeof text!=='string'))throw new HttpError(500,'source_tags_unprepared');
-      await countMemoryStep(this.stores.control,'source_tags',true);
+      await memoryStepWorked(this.stores.control,'source_tags');
       return texts as string[];
     } catch(error) {
       if(bindingMoved(error))throw error;
-      await countMemoryStep(this.stores.control,'source_tags',false);
+      await memoryStepFailed(this.stores.control,'source_tags','correction_tags',error);
       return items.map(()=>unavailableTag('now').tag);
     }
   }

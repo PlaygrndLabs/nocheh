@@ -14,6 +14,7 @@ import type {SourceReference} from '../src/stores/archive.js';
 import {connectStores,initializeStoreDatabases} from '../src/stores/connections.js';
 import type {PreparedDependency} from '../src/stores/learned.js';
 import {fixtureServices} from './fixture-agent.js';
+import {failedSteps} from './memory-steps.js';
 
 /** The fields archive_read adds (ADR-0261). */
 const added=['tag','by','at','chat_id','forward','topic','answers','reply_to','chain','replies','reply_link_withheld'];
@@ -189,14 +190,16 @@ test('archive_read opens a message with its source and its thread, each part onl
     const failures=async()=>(await stores.control.query(`SELECT coalesce(sum(failed),0)::integer AS failed FROM memory_problem_days
       WHERE kind='source_tags' AND day=(now() AT TIME ZONE 'UTC')::date`)).rows[0].failed as number;
     const before=await failures(),relations=s.access.relationships,targets=relations.replyTargets;
-    relations.replyTargets=async()=>{throw new Error('relations down');};
-    try {
+    relations.replyTargets=async()=>{throw new Error('timeout exceeded when trying to connect');};
+    // Each failure also says why in the log.
+    const logged=await failedSteps(async()=>{try {
       const broken=await open(general,bob4),read=await s.sources.read(general,bob4.id) as any;
       for(const field of Object.keys(read))assert.deepEqual(broken[field],read[field],field);
       assert.deepEqual([broken.tag,broken.by,broken.at,broken.reply_to,broken.replies],['source not available right now','unknown',null,undefined,undefined]);
       const page=await s.sources.page(general,{chat:'',from:'',to:'',after:'',count:30}) as any;
       assert.ok(page.items.length>0&&page.items.every((item:any)=>item.reply_source===undefined&&item.owner===undefined));
-    } finally {relations.replyTargets=targets;}
+    } finally {relations.replyTargets=targets;}});
+    assert.deepEqual(logged,['opened_thread','page_links'].map(step=>({count:'source_tags',step,kind:'Error',code:'database_connect_timeout'})));
     assert.equal(await failures(),before+2,'each failure is counted as a source_tags problem');
   } finally {
     await stores.control.query('UPDATE owner_task_settings SET settings=$1 WHERE singleton',[JSON.stringify(zone)]).catch(()=>{});

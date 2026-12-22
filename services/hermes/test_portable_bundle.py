@@ -105,7 +105,7 @@ class PortableBundleTests(unittest.TestCase):
             api,manifest=self.prepare(root)
             self.assertFalse(any(name.endswith(note_sources.SIDECAR) for name in manifest['files']))
             counted=sqlite3.connect(root/'state/hermes/usage/usage.sqlite')
-            try:self.assertEqual(counted.execute("SELECT kind,failed FROM note_daily").fetchall(),[('restore',1)])
+            try:self.assertEqual(counted.execute("SELECT kind,failed,causes FROM note_daily").fetchall(),[('restore',1,'{"note_sources_invalid":1}')])
             finally:counted.close()
 
     def test_what_each_carried_note_rests_on_travels_with_it_and_is_checked_again(self):

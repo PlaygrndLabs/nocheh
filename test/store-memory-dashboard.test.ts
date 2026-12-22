@@ -18,6 +18,7 @@ import {materialPeer,materialSessionKey} from '../src/stores/native-memory.js';
 import {memoryProblems} from '../src/stores/note-sources.js';
 import {OwnerOriginals} from '../src/stores/owner-originals.js';
 import {fixtureServices} from './fixture-agent.js';
+import {failedSteps} from './memory-steps.js';
 
 /** Honcho's ids: 21 characters. */
 const nid=(name:string)=>name.replace(/[^A-Za-z0-9]/g,'').padEnd(21,'0').slice(0,21);
@@ -218,13 +219,15 @@ test('the owner\'s dashboard reads a message\'s thread and what was learned from
       ()=>s.memoryDashboard.facts(reader,{chat:'',person:'',after:''}),()=>s.memoryDashboard.coverage(reader),()=>s.originals.lookup(reader,[plan.id])])
       await assert.rejects(read(),{status:403});
 
-    // The engine down: every read answers an empty list with its reason, and each failure is counted.
+    // The engine down: every read answers an empty list with its reason, and each failure is counted and logged with why.
     down=true;
     let before=await today();
-    assert.deepEqual(await s.memoryDashboard.learned(admin,plan.id),{facts:[],reason:'unavailable'});
-    assert.deepEqual(await s.memoryDashboard.facts(admin,{chat:'',person:'',after:''}),{facts:[],next:null,reason:'unavailable'});
-    assert.deepEqual(await s.memoryDashboard.coverage(admin),{coverage:null,reason:'unavailable'});
+    const unread=await failedSteps(async()=>{
+      assert.deepEqual(await s.memoryDashboard.learned(admin,plan.id),{facts:[],reason:'unavailable'});
+      assert.deepEqual(await s.memoryDashboard.facts(admin,{chat:'',person:'',after:''}),{facts:[],next:null,reason:'unavailable'});
+      assert.deepEqual(await s.memoryDashboard.coverage(admin),{coverage:null,reason:'unavailable'});});
     assert.equal(await today(),before+3,'each failed read is counted');
+    assert.deepEqual(unread.map(item=>item.step),['dashboard_learned','dashboard_facts','dashboard_coverage']);
     down=false;
     // An engine that can't list facts, and no memory space: empty with the reason, nothing counted.
     before=await today();
@@ -237,7 +240,9 @@ test('the owner\'s dashboard reads a message\'s thread and what was learned from
     assert.equal(await today(),before);
     // Labels that can't be built fail closed: no id to open, "not available right now", counted.
     const broken=new OwnerOriginals(stores.control,{ownerEventLabels:async()=>{throw Error('down');},ownerWords:s.noteSources.ownerWords.bind(s.noteSources)},s.retirements);
-    assert.deepEqual([...(await broken.originals([plan.id])).values()],[{unavailable:true,label:sourceLines(undefined).unavailable}]);
+    const unlabelled=await failedSteps(async()=>
+      assert.deepEqual([...(await broken.originals([plan.id])).values()],[{unavailable:true,label:sourceLines(undefined).unavailable}]));
+    assert.deepEqual(unlabelled.map(item=>[item.step,item.code]),[['originals','down']]);
     assert.equal(await today(),before+1);
   } finally {restore();await rm(root,{recursive:true,force:true});await Promise.all([stores.archive.end(),stores.derived.end(),stores.control.end()]);}
 });

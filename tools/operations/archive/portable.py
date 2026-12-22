@@ -43,15 +43,12 @@ SIDECAR='nocheh-note-sources.json'
 def sidecar_ok(path,root=None):
     """Whether a profile's note source records are well formed (services/hermes/note_sources.py); one that is not
     is counted as a failed restore."""
-    from services.hermes.note_sources import checked
-    try:ok=checked(json.loads(Path(path).read_text(encoding='utf-8'))) is not None
-    except (OSError,ValueError):ok=False
-    if not ok:
-        try:
-            from services.hermes.usage import note_failed
-            note_failed('restore',path=Path(root)/'usage/usage.sqlite' if root is not None else None)
-        except Exception:pass
-    return ok
+    from services.hermes.note_sources import checked,failed
+    try:
+        if checked(json.loads(Path(path).read_text(encoding='utf-8'))) is None:raise ValueError('note_sources_invalid')
+        return True
+    except (OSError,ValueError) as error:
+        failed('restore',error,Path(root)/'usage/usage.sqlite' if root is not None else None);return False
 
 
 DEPENDENCIES='nocheh-note-dependencies.json'

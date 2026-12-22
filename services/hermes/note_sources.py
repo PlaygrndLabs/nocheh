@@ -13,16 +13,20 @@ through every note it removed when those are not known, and through any earlier 
 a distinctive token with, unless that note reads as the owner's own. So rewriting a forward's note in new words does
 not wash its source away. Another origin only ever makes a label less trusted.
 """
+import errno
 import hashlib
 import json
 import os
 import re
+import socket
 import sqlite3
+import sys
 import time
 import unicodedata
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.error import HTTPError,URLError
 from services.chats import CHAT_APPS
 
 SIDECAR='nocheh-note-sources.json'
@@ -47,6 +51,8 @@ FULL=re.compile(r'[a-f0-9]{64}')
 ID_RUN=32
 HEX_RUN=re.compile(r'[a-f0-9]{%d,}'%ID_RUN)
 DAY=re.compile(r'\d{4}-\d{2}-\d{2}')
+# One of Nocheh's own error codes, which a log line may hold.
+CODE=re.compile(r'[a-z][a-z0-9_]{2,79}')
 # A note's ref in a turn's evidence: the first 12 hex of its key, which archive_read {note} opens in that turn (ADR-0261).
 REF=re.compile(r'[a-f0-9]{12}')
 # Distinctive tokens: a number of six or more digits, an email address, a web address's host, and a code of 15 or more
@@ -101,10 +107,37 @@ def done(kind):
     except Exception:pass
 
 
-def failed(kind):
+def failure(error):
+    """Why a step failed, for the log: the error's class and its plain code, which is Nocheh's own code (with the HTTP
+    status when storage refused), `timed_out`, `host_not_found`, or the name of a system or SQLite error. Never its message, which can hold a note's
+    text or a path."""
+    code=None
+    if isinstance(error,HTTPError):
+        # Storage answers a refusal with its code alone.
+        try:code=json.loads(error.read(4096)).get('error')
+        except Exception:pass
+        finally:error.close()
+        code=f'{code if isinstance(code,str) and CODE.fullmatch(code) else "http_status"}:{error.code}'
+    elif isinstance(error,URLError) and isinstance(error.reason,Exception):return {**failure(error.reason),'kind':'URLError'}
+    elif isinstance(error,TimeoutError):code='timed_out'
+    elif isinstance(error,socket.gaierror):code='host_not_found'
+    elif isinstance(error,OSError) and error.errno in errno.errorcode:code=errno.errorcode[error.errno]
+    elif isinstance(error,sqlite3.Error):code=getattr(error,'sqlite_errorname',None)
+    elif type(error) in (ValueError,RuntimeError) and CODE.fullmatch(str(error)):code=str(error)
+    return {'kind':type(error).__name__,'code':code}
+
+
+def failed(kind,error,path=None):
+    """Count one step that failed (in the tracker at `path`, when it is not this process's own) with why, and say why in
+    the log, so no failure on System › Health is without its reason. `error`: what it raised, or a code when it raised
+    nothing."""
+    why={'kind':None,'code':error} if isinstance(error,str) else failure(error)
+    try:
+        print(json.dumps({'event':'note_step_failed','step':kind,**why}),file=sys.stderr,flush=True)
+    except Exception:pass
     try:
         from .usage import note_failed
-        note_failed(kind)
+        note_failed(kind,path,cause=why['code'] or why['kind'])
     except Exception:pass
 
 
@@ -163,8 +196,8 @@ def load(profile):
         records=checked(json.loads(path.read_text(encoding='utf-8')))
         if records is None:raise ValueError('note_sources_invalid')
         return records
-    except (OSError,ValueError):
-        failed('sidecar');return {}
+    except (OSError,ValueError) as error:
+        failed('sidecar',error);return {}
 
 
 def save(profile,records):
@@ -313,12 +346,13 @@ def id_parents(before,after):
     return found
 
 
-def record(profile,before,after,origin,ops=None,trusted=frozenset(),now=None):
+def record(profile,before,after,origin,ops=None,trusted=frozenset(),now=None,unread=None):
     """Record who wrote the notes a run added or changed: `origin` first, then the origins they keep from earlier notes.
     Records of notes that are gone are dropped. Nothing is recorded unless both reads worked, so such a note reads as
-    not recorded, never as anyone's. Returns how many notes got a record."""
+    not recorded, never as anyone's; `unread` is the code of why the notes before the run are not known. Returns how many
+    notes got a record."""
     if before is None or after is None:
-        failed('read');return 0
+        failed('read',(unread or 'notes_before_unread') if before is None else 'notes_after_unread');return 0
     records=load(profile)
     keep=inherited(before,after,records,ops,trusted)
     names={key(target,entry) for target,items in after.items() for entry in items}
@@ -377,8 +411,8 @@ def lookup(profile,found,space=None,post=None,turn_event=None):
         for start in range(0,len(items),LOOKUP_BATCH):
             labels.update((post or service_post)({'notes':items[start:start+LOOKUP_BATCH],**({'space':space} if isinstance(space,str) and space else {}),
                                                   **({'turn_event':turn_event} if isinstance(turn_event,str) and FULL.fullmatch(turn_event) else {})}))
-    except Exception:
-        failed('lookup');return {item['key']:dict(UNAVAILABLE) for item in items}
+    except Exception as error:
+        failed('lookup',error);return {item['key']:dict(UNAVAILABLE) for item in items}
     done('lookup')
     def shown(name):
         value=labels.get(name)
@@ -387,8 +421,8 @@ def lookup(profile,found,space=None,post=None,turn_event=None):
     return {item['key']:shown(item['key']) for item in items}
 
 
-def last_message(database):
-    """The newest stored message's id: 0 before the first one, None when it cannot be read."""
+def last_message(database,why=None):
+    """The newest stored message's id: 0 before the first one, None when it cannot be read, whose code goes on `why`."""
     from .retired_history import _read_only
     database=Path(database)
     if not database.is_file():return 0
@@ -396,7 +430,9 @@ def last_message(database):
         connection=_read_only(database)
         try:return connection.execute('SELECT coalesce(max(id),0) FROM messages').fetchone()[0]
         finally:connection.close()
-    except sqlite3.Error:return None
+    except sqlite3.Error as error:
+        if why is not None:why.append(failure(error)['code'])
+        return None
 
 
 def _called(row):
@@ -613,7 +649,7 @@ def _reply_copied(text,written):
     return SHORT_COPY<=len(plain)<RUN and any(plain in written_plain for written_plain in written[2])
 
 
-def turn_reads(database,session,last,body,context=None):
+def turn_reads(database,session,last,body,context=None,why=None):
     """What a turn read besides the message it answered, as read tokens, the memory operations it asked for, and whether
     its stored rows could be read: the forward, files and recent group messages it was given; the tools it called
     before its last memory call; the forwards, files and recent group messages earlier in its session since the last
@@ -630,7 +666,7 @@ def turn_reads(database,session,last,body,context=None):
 
     The long-term memory context the turn was given before it started (`context`, as the turn's process read it) holds
     what memory learned from everyone in the owner's chats, so it is a read too when what the turn wrote copies from it,
-    as earlier reads are."""
+    as earlier reads are. The code of stored rows that could not be read goes on `why`."""
     from .retired_history import _columns,_read_only,_summary,memory_ops
     from .turn_process import forwarded,recent_group,reply_block
     reads=[]
@@ -652,7 +688,9 @@ def turn_reads(database,session,last,body,context=None):
             new=[dict(row) for row in connection.execute('SELECT '+','.join(selected)+' FROM messages WHERE id>? ORDER BY id',(last,))]
             earlier=[dict(row) for row in connection.execute('SELECT '+','.join(selected)+' FROM messages WHERE session_id=? AND id<=? ORDER BY id',(session,last))]
         finally:connection.close()
-    except sqlite3.Error:return reads,None,False
+    except sqlite3.Error as error:
+        if why is not None:why.append(failure(error)['code'])
+        return reads,None,False
     ops=[op for row in new if row['role']=='assistant' for op in memory_ops(row)]
     written=_written(ops)
     if isinstance(context,str) and _copied(context,written):add('memory')
@@ -690,13 +728,14 @@ def space_of(profile):
 def before(profile,space=None,database=None,turn_event=None):
     """The notes before a run, read under the notes lock, the newest stored message, and the labels the run shows its
     notes with; a turn's (`turn_event`) carry each note's ref. A run whose notes could not be read under the lock records
-    nothing after it."""
+    nothing after it. `unlocked` and `why` keep the code of a lock not had and of a message that could not be read."""
+    why=[]
     with held(profile) as locked:
         found=entries(profile)
-        last=last_message(database) if database is not None else None
-    if not locked:failed('lock')
+        last=last_message(database,why) if database is not None else None
+    if not locked:failed('lock','notes_lock_not_had')
     labels=lookup(profile,found,space if space is not None else space_of(profile),turn_event=turn_event) if found is not None else {}
-    return {'before':found if locked else None,'last':last,'sources':labels,
+    return {'before':found if locked else None,'last':last,'sources':labels,'unlocked':None if locked else 'notes_lock_not_had','why':why,
             'trusted':frozenset(name for name,label in labels.items() if label.get('from')=='owner')}
 
 
@@ -711,11 +750,11 @@ def after(profile,watch,origin,ops=None):
                 try:
                     from .retired_history import inherit_dependencies
                     inherit_dependencies(profile,watch['before'],found,load(profile),ops,origin)
-                except Exception:failed('record')
-        if not locked:failed('lock');origin={'by':'unknown'}
-        return record(profile,watch['before'],found,origin,ops,watch['trusted'])
-    except Exception:
-        failed('record');return 0
+                except Exception as error:failed('record',error)
+        if not locked:failed('lock','notes_lock_not_had');origin={'by':'unknown'}
+        return record(profile,watch['before'],found,origin,ops,watch['trusted'],unread=watch.get('unlocked'))
+    except Exception as error:
+        failed('record',error);return 0
 
 
 def turn_origin(body,reads,complete,now=None):
@@ -734,18 +773,19 @@ def after_turn(profile,body,session,watch,result,context=None,memory=()):
     `context`: the long-term memory context the turn read before it started. The notes it wrote also rest on the message
     it answered and the long-term memory it was given (`memory`, the ids that memory cited), so a later hide of either
     removes them (retired_history.add_dependencies, ADR-0292)."""
+    why=list(watch.get('why') or ());unread=None
     try:
         from .isolated_profile import database_path
-        reads,ops,ok=turn_reads(database_path(profile),session,watch['last'],body,context)
-    except Exception:
-        reads,ops,ok=[],None,False
+        reads,ops,ok=turn_reads(database_path(profile),session,watch['last'],body,context,why)
+    except Exception as error:
+        reads,ops,ok,unread=[],None,False,error
     complete=ok and isinstance(result,dict) and result.get('state')=='done'
     recorded=after(profile,watch,turn_origin(body,reads,complete),ops)
-    if not ok and recorded:failed('read')
+    if not ok and recorded:failed('read',unread or next(filter(None,why),'turn_messages_unread'))
     if recorded:
         try:
             from .retired_history import add_dependencies
             with held(profile) as locked:
                 if locked:add_dependencies(profile,watch['before'],[body.get('event_id')],memory)
-        except Exception:failed('record')
+        except Exception as error:failed('record',error)
     return recorded

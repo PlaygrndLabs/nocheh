@@ -163,6 +163,9 @@ credentials stay off. More: [deploy.md](deploy.md).
 **System › Health** lists services, connections, storage and each problem.
 **Mark as seen** on a failed or uncertain line stops those tasks counting until they fail again; their
 records stay.
+A **Memory labels** failure keeps its step, code and last time beside its count, never any content:
+the `causes` and `failed_at` columns of `memory_problem_days` (control store) and `note_daily`
+(Hermes's `usage.sqlite`). The logs name each one as `memory_step_failed` or `note_step_failed`.
 **Background work** shows jobs (with Stop), workflow totals and history, with retry,
 cancel and **Mark as seen**. **Scheduler console** opens the workflow engine's own read-only run history.
 **Sent to apps** lists every send to a chat app, with a **Problems** filter

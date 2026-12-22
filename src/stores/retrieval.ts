@@ -26,7 +26,7 @@ import {ownerChat,ownerIn} from '../assistant-policy.js';
 import {albumMembers} from './albums.js';
 import {shownFileName,unavailableTag,zonedDay,type Tag,type TagDetails} from '../source-tags.js';
 import {bindingMoved,ownerReader,type SourceTagRepository,type TagOptions} from './source-tags.js';
-import {NOTE_SOURCES_SHOWN,countMemoryStep} from './note-sources.js';
+import {NOTE_SOURCES_SHOWN,memoryStepFailed} from './note-sources.js';
 import {bucketOf,sourceFacts} from '../source-facts.js';
 import {isTelegramChat,telegramMessage,telegramTopicOpening} from '../chats-telegram.js';
 import {repliesElsewhere} from '../observed-source.js';
@@ -313,7 +313,7 @@ export class SourceRepository {
     // available right now", and the failure is counted as a `source_tags` problem.
     const thread=await this.thread(principal,binding,found.reference,found.event.payload,options).catch(async error=>{
       if(bindingMoved(error))throw error;
-      await countMemoryStep(this.stores.control,'source_tags',false);
+      await memoryStepFailed(this.stores.control,'source_tags','opened_thread',error);
       return {fields:{...unavailableTag('now'),at:null},linked:[] as string[]};
     });
     for(const linked of thread.linked)await this.permitted(principal,linked,binding);
@@ -764,7 +764,7 @@ export class SourceRepository {
     catch(error) {
       if(bindingMoved(error))throw error;
       for(const item of items){delete item.owner;delete item.reply_source;}
-      await countMemoryStep(this.stores.control,'source_tags',false);return [];
+      await memoryStepFailed(this.stores.control,'source_tags','page_links',error);return [];
     }
   }
   /**
