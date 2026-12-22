@@ -38,6 +38,8 @@ RESTRICTED_RIGHTS=('can_send_messages','can_send_audios','can_send_documents','c
                    'can_send_voice_notes','can_send_polls','can_send_other_messages','can_add_web_page_previews','can_change_info',
                    'can_invite_users','can_pin_messages','can_manage_topics','can_edit_tag','can_react_to_messages')
 MEMBER_STATUSES=('creator','administrator','member','restricted','left','kicked')
+# Custom emojis Telegram knows here, by id, each with the plain emoji it stands for.
+CUSTOM_EMOJI={'5400000000000000001':'✅','5400000000000000002':'🏆'}
 
 
 def chat_member(user,status,is_member=True):
@@ -563,6 +565,14 @@ class TelegramMock:
                     parameters={'migrate_to_chat_id':chat['migrate_to_chat_id']})
             # ChatFullInfo requires these fields; they carry no fixture meaning.
             result={'accent_color_id':0,'max_reaction_count':11,**{key:value for key,value in chat.items() if key in ('id','type','title','username','is_forum')}}
+        elif method=='getCustomEmojiStickers':
+            # https://core.telegram.org/bots/api#getcustomemojistickers: the custom emojis Telegram knows, each with the
+            # plain emoji it stands for; an id it does not know is left out.
+            try:ids=json.loads(data.get('custom_emoji_ids') or '')
+            except ValueError:ids=None
+            if not isinstance(ids,list) or not 0<len(ids)<=200:return self.error(400,'Bad Request: custom_emoji_ids is invalid')
+            result=[{'file_id':'sticker-'+item,'file_unique_id':'unique-'+item,'type':'custom_emoji','width':100,'height':100,'is_animated':True,'is_video':False,
+                     'emoji':CUSTOM_EMOJI[item],'custom_emoji_id':item} for item in ids if item in CUSTOM_EMOJI]
         elif method=='getChatMember':
             # https://core.telegram.org/bots/api#getchatmember: a person's status in a group the bot is in, as the
             # fixture saw it or the tester set it. A private chat has no members to ask about.

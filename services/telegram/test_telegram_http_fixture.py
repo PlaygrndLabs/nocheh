@@ -18,7 +18,7 @@ class TelegramHttpFixtureTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         environment=patch.dict(os.environ,{'NOCHEH_INSTALLATION_FIXTURE':'1'});environment.start();self.addCleanup(environment.stop)
         directory=tempfile.TemporaryDirectory();self.addCleanup(directory.cleanup);self.path=Path(directory.name)/'telegram.json'
-        self.mock=TelegramMock(self.path);app=FastAPI();self.mock.install(app)
+        self.mock=TelegramMock(self.path);app=self.app=FastAPI();self.mock.install(app)
         def request():return HTTPXRequest(httpx_kwargs={'transport':httpx.ASGITransport(app=app)})
         self.bot=Bot(TOKEN,base_url='http://telegram.mock/bot',base_file_url='http://telegram.mock/file/bot',request=request(),get_updates_request=request())
         await self.bot.initialize();self.addAsyncCleanup(self.bot.shutdown)
@@ -119,6 +119,17 @@ class TelegramHttpFixtureTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(moved.exception.new_chat_id,-1004242)
         with self.assertRaises(BadRequest):await self.bot.get_chat(-1)
         self.assertEqual(self.mock.state['sent'],[],'getChat sends nothing')
+
+    async def test_custom_emojis_are_named_by_the_plain_emoji_they_stand_for(self):
+        # ADR-0460: a one-off bot asks, so it works with polling off. An id Telegram does not know has no name.
+        from . import server
+        def one_off():return Bot(TOKEN,base_url='http://telegram.mock/bot',request=HTTPXRequest(httpx_kwargs={'transport':httpx.ASGITransport(app=self.app)}))
+        with patch.object(server,'bot',one_off):
+            named=await asyncio.to_thread(server.read_custom_emoji,{'ids':['5400000000000000001','5400000000000000009','5400000000000000002']})
+            self.assertEqual(named,{'emoji':{'5400000000000000001':'✅','5400000000000000002':'🏆'}})
+            for ids in (None,[],['tick'],[5400000000000000001],['1']*201):
+                with self.assertRaises(ValueError):server.read_custom_emoji({'ids':ids})
+        self.assertEqual(self.mock.state['sent'],[],'it sends nothing')
 
     async def test_lost_response_delivers_once_and_reports_only_a_gateway_failure(self):
         from telegram.error import NetworkError

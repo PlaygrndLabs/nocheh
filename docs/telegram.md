@@ -222,6 +222,13 @@ Projects, under **How this project works**. Nocheh reads it beside each group's 
 differ, a note you wrote goes first, and your project's text goes before a note Nocheh learned
 ([ADR-0459](adr/0459-the-owner-says-how-a-project-works.md)).
 
+Nocheh reads a group's messages with the reactions on them: who put which one, and when, also in
+the history you imported. A tick put days later on an old message counts from that day. Say in the
+group's note what a reaction means for your team, such as "Mira's ✅ on a branch message means that it
+is merged". A custom emoji from Telegram Premium reads as the plain emoji it stands for; one from an
+imported history reads as "custom emoji". Telegram sends new reactions only to a bot that is an admin
+of the group ([ADR-0460](adr/0460-a-read-sees-the-reactions-on-a-groups-messages.md)).
+
 When the project's code is connected, on [GitLab](gitlab.md) or GitHub, each push and pull request is
 read the same way with the group's chat, so a task moves also when nobody writes about it
 ([ADR-0458](adr/0458-a-push-or-a-pull-request-is-read-with-each-groups-chat.md)).

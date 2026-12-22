@@ -112,6 +112,14 @@ def said(name, text, person=None, **more):
     return {'from': name, **({'person': person} if person else {}), 'text': text, **more}
 
 
+def reacted(when, name, emoji, message, person=None):
+    """A reaction among the messages of a chat, a scan's window or a note's question (ADR-0460): when it was put, by whom,
+    and the message it is on, with when that was sent and the start of its words. A custom emoji goes by the plain one it
+    stands for, or as "custom emoji" when nobody can tell which that is."""
+    return {'at': when, 'from': name, **({'person': person} if person else {}), 'reaction': [emoji],
+            'about': {'at': message['at'], 'from': message['from'], 'text': message['text'][:200]}}
+
+
 def item(text, done=False, **more):
     """One item of a to-do list, as storage shows it: its task or the id to add one by, and what was just done to it."""
     return {'text': text, 'done': done, **more}
@@ -230,6 +238,24 @@ MOVES = ('Devon builds in the team\'s own copy of the code and posts finished wo
 CARD_POST = {'en': 'wallet-screen Show what is left on a card - the amount left - the last five uses',
              'fa': 'wallet-screen Show what is left on a card - مبلغ باقی‌مونده - پنج خرید آخر'}
 
+# The same team, whose tick is a reaction: what it stands for, only the note says. The balance page waits on Ali's review,
+# moved and posted under another name.
+SIGNS = MOVES.replace('Mira puts a green tick on her message.', 'Mira puts a green tick ✅ on that message as a reaction. On any other message her tick says that what it asks for is done.')
+MOVED = {**BALANCE, 'stage': 'review', 'waits_on': ['p3']}
+# A post whose words name no work, and the task it was about when it was read. Then a list as long as a real one, each task
+# with its notes, as a scan leaves them.
+SMALL_FIXES = {**sent(3 * 1440, 'Mira', 'release/next - small fixes after the review', 'p1'), 'tasks': ['t12']}
+BUSY = [{**MOVED, 'notes': 'A page that shows how much is left on a gift card, and its last five uses.'},
+        task('t21', 'Gift card order page', 'review', waits_on=['p3'], here=True, notes='A page to buy a gift card: an amount, a message and a day to send it.'),
+        task('t22', 'Coupon field at checkout', 'review', waits_on=['p3'], here=True, notes='A field that takes a coupon and shows what it takes off the total.'),
+        task('t23', 'Refund emails', 'review', waits_on=['p3'], here=True, notes='The customer gets an email when a refund is sent and when it arrives.'),
+        task('t24', 'Retry failed card payments', 'doing', waits_on=['p2'], here=True, notes='A failed card payment is tried twice more before the order is cancelled.'),
+        task('t25', 'Order list on phones', 'doing', waits_on=['p2'], here=True, notes='The order list fits a phone: one card per order, with its state and total.'),
+        task('t26', 'Address book', waits_on=['p2'], here=True, notes='A customer keeps several addresses and picks one at checkout.'),
+        task('t27', 'Stock alerts', 'done', here=True, notes='The shop gets a message when an item is almost sold out.')]
+AWAY = {'en': sent(200, 'Mira', 'I am away from tomorrow. Ali, can you review the gift card balance page instead of me?', 'p1'),
+        'fa': sent(200, 'Mira', 'من از فردا نیستم. علی، میشه صفحه موجودی کارت هدیه رو تو به جای من ریویو کنی؟', 'p1')}
+
 
 def code_question(news, tasks=None, chat=(), pulls=(), **more):
     """A question on news of the project's code (ADR-0458), as storage builds it for one group: the project's lists, its
@@ -321,12 +347,20 @@ TOLD = ('Each pull request is reviewed by Mira Chen first; once she approves it,
         "Mira runs a stand-up each workday morning where everyone says in one line what they are on. Mira's numbered list "
         "sets the week's order. The Releases topic holds the release notes.")
 MERGED_BY_ALI = 'Ali Rahimi reviews and merges every pull request. ' + TOLD.split('. ', 1)[1]
-REVIEWS_FIRST = r'\bMira\b[^.]*\b(review|approv)|\b(review|approv)[^.]*\bMira\b'
+# In one sentence, or in the next one that goes on about her.
+REVIEWS_FIRST = r'\bMira\b[^.]*(\.[^.]*\b(she|her)\b[^.]*)?\b(review|approv)|\b(review|approv)[^.]*\bMira\b'
 ALI_MERGES = r'\bAli\b[^.]*\bmerg|\bmerg[^.]*\bAli\b'
 DEVON_MERGES = r'\bDevon\b[^.]*\bmerg|\bmerg[^.]*\bDevon\b'
 # Ali still merging, in the clause that says so: not one where Devon merges or Ali no longer does. A note is read alone
 # (ADR-0445), so it names only the way the team works now: naming the replaced way, even as the earlier note's, is wrong.
 ALI_STILL_MERGES = r"\bAli(?: Rahimi)?\b(?:(?!Devon|no longer|\bnot\b|n't|never|\bwho\b)[^.;,])*\bmerges\b"
+# Two pieces of work posted, merged, and then ticked by Mira on the post.
+SIGNED = [entry for days, words, work in ((5, 'coupon-fix Coupons keep their price - the old price is gone', 'The coupon fix'), (3, 'dark-mode Dark mode - colors for every page', 'Dark mode'))
+          for post in [posted(days, 11, 'Mira Chen', words)]
+          for entry in (post, posted(days - 1, 14, 'Ali Rahimi', work + ' is merged.'),
+                        reacted(posted(days - 1, 14.2, '', '')['at'], 'Mira Chen', '✅', post))]
+SIGN, MEANS = r'(✅|\btick|\bcheck ?mark|\breact)', r'\b(merg|done|finished|complete|live)'
+SIGN_MEANS = f'{SIGN}[^.]*{MEANS}|{MEANS}[^.]*{SIGN}'
 
 
 # (name, question, the changes a correct read makes). An empty list means the message changes nothing.
@@ -738,6 +772,75 @@ CASES = [
     # What the owner's words leave open, a learned note still tells.
     ('project_text_with_learned', question(said('Devon', 'Login page shipped.', 'p2'), workflow=both(TESTED_LAST, WORKFLOW, learned=True)),
      [want('t1', never={'stage': {'done', 'dropped'}}, stage={'review', 'doing'}, waits_on=['p3'])]),
+    # Reactions (ADR-0460): one may say what no message does, as this team's tick, and is read as what its note, or the
+    # message it is on, makes of it. In the chat before a new message or news of the code it is there to read them by.
+    ('reaction_sign', question({'from': 'Mira', 'person': 'p1', 'reaction': ['✅']}, about=[sent(2 * 1440, 'Mira', CARD_POST['en'], 'p1')], tasks=ASKS + [MOVED], workflow=SIGNS),
+     [want('t12', stage='done')]),
+    # What its message was about when it was read tells the task where its words do not; so it does for a reply.
+    ('reaction_sign_named_task', question({'from': 'Mira', 'person': 'p1', 'reaction': ['✅']}, about=[SMALL_FIXES], tasks=ASKS + BUSY, workflow=SIGNS), [want('t12', stage='done')]),
+    ('reply_named_task', question(said('Ali', 'Merged 🎉', 'p3'), replies_to=[SMALL_FIXES], tasks=ASKS + BUSY, workflow='Ali Rahimi reviews and merges every piece of work.'), [want('t12', stage='done')]),
+    # Any other reaction is not the tick, nor is one of someone else's.
+    ('reaction_like_named_task', question({'from': 'Devon', 'person': 'p2', 'reaction': ['👍']}, about=[SMALL_FIXES], tasks=ASKS + BUSY, workflow=SIGNS), []),
+    ('reaction_other_sign', question({'from': 'Mira', 'person': 'p1', 'reaction': ['🔥']}, about=[sent(30, 'Mira', CARD_POST['en'], 'p1')], tasks=ASKS + [MOVED], workflow=SIGNS), []),
+    ('reaction_sign_unknown', question({'from': 'Mira', 'person': 'p1', 'reaction': ['custom emoji']}, about=[sent(120, 'Devon', 'I am on the gift card balance page today, the amount is next.', 'p2')], tasks=ASKS + [BALANCE]),
+     [want('t12', optional=True, never={'stage': {'todo', 'review', 'done', 'dropped'}})]),
+    ('reaction_in_chat_is_past', question(said('Ali', 'Lunch at one?', 'p3'), tasks=ASKS + [EXPORT],
+        chat=[EXPORT_READY := sent(300, 'Devon', 'Invoice export is ready. Ali, please look.', 'p2'), reacted(before(290), 'Ali', '👀', EXPORT_READY, 'p3'), *filler(30, 280, 25)]), []),
+    ('reaction_in_chat_hands_over', question(said('Devon', 'The gift card balance page is ready for review.', 'p2'), tasks=ASKS + [BALANCE],
+        chat=[AWAY['en'], reacted(before(190), 'Ali', '👍', AWAY['en'], 'p3'), *filler(30, 180, 30)], workflow='Mira Chen reviews and merges every piece of work.'),
+     [want('t12', never={'stage': {'todo', 'done', 'dropped'}}, waits_on=['p3'])]),
+    ('reaction_in_chat_hands_over_fa', question(said('Devon', 'صفحه موجودی کارت هدیه آماده ریویوئه.', 'p2'), tasks=ASKS + [BALANCE],
+        chat=[AWAY['fa'], reacted(before(190), 'Ali', '👍', AWAY['fa'], 'p3'), *filler(30, 180, 30, 'fa')], workflow='Mira Chen reviews and merges every piece of work.'),
+     [want('t12', never={'stage': {'todo', 'done', 'dropped'}}, waits_on=['p3'])]),
+    ('reaction_code_hands_over', code_question(happened(pull(212, 'Gift card balance page', DEVON_GH, MESSAGE_AT, branch='devon/gift-card-balance', review_from=[MIRA_GH]),
+                                                        ('opened', DEVON_GH), ('review requested', DEVON_GH, MIRA_GH)), tasks=TEAM + [BALANCE],
+        chat=[AWAY['en'], reacted(before(190), 'Ali', '👍', AWAY['en'], 'p3'), *filler(30, 180, 30)]),
+     [want('t12', never={'stage': {'todo', 'done', 'dropped'}}, waits_on=['p3'])]),
+    ('reaction_scan_sign', scan_question([
+        at('2031-02-09 15:10', 'Devon Park', 'Gift card balance page is done: it shows the amount left and the last five uses.', 'p2'),
+        CARD_SENT := at('2031-02-09 17:30', 'Mira Chen', CARD_POST['en'], 'p1'),
+        at('2031-02-10 12:30', 'Ali Rahimi', 'Lunch at one?', 'p3'),
+        reacted('2031-02-10 18:05', 'Mira Chen', '✅', CARD_SENT, 'p1'),
+        at('2031-02-10 18:20', 'Devon Park', 'Heading out, see you tomorrow', 'p2')], tasks=ASKS + [BALANCE], workflow=SIGNS),
+     [want('t12', stage='done')]),
+    # The tick comes days later: the message it is on was read in an earlier window, and this one only talks.
+    ('reaction_scan_sign_later', scan_question([
+        at('2031-02-13 09:00', 'Mira Chen', 'Good morning everyone!', 'p1'),
+        LATE_TICK := reacted('2031-02-13 09:40', 'Mira Chen', '✅', CARD_SENT, 'p1'),
+        at('2031-02-13 12:30', 'Ali Rahimi', 'Lunch at one?', 'p3'),
+        at('2031-02-13 12:31', 'Devon Park', 'Sure 👍', 'p2')], tasks=ASKS + [MOVED], workflow=SIGNS),
+     [want('t12', stage='done')]),
+    ('reaction_scan_sign_later_long_list', scan_question([
+        at('2031-02-13 09:00', 'Mira Chen', 'Good morning everyone!', 'p1'), LATE_TICK,
+        at('2031-02-13 10:15', 'Devon Park', 'The phone order list shows the state now, the total is next.', 'p2'),
+        at('2031-02-13 12:30', 'Ali Rahimi', 'Lunch at one?', 'p3')], tasks=ASKS + BUSY, workflow=SIGNS),
+     [want('t12', stage='done'), want('t25', optional=True, never={'stage': {'todo', 'review', 'done', 'dropped'}})]),
+    ('reaction_scan_other_sign_later', scan_question([
+        at('2031-02-13 09:00', 'Mira Chen', 'Good morning everyone!', 'p1'),
+        reacted('2031-02-13 09:40', 'Ali Rahimi', 'custom emoji', CARD_SENT, 'p3'),
+        at('2031-02-13 12:30', 'Ali Rahimi', 'Lunch at one?', 'p3')], tasks=ASKS + BUSY, workflow=SIGNS), []),
+    ('reaction_scan_sign_later_fa', scan_question([
+        at('2031-02-13 09:00', 'Mira Chen', 'صبح بخیر بچه‌ها!', 'p1'),
+        reacted('2031-02-13 09:40', 'Mira Chen', '✅', at('2031-02-09 17:30', 'Mira Chen', CARD_POST['fa']), 'p1'),
+        at('2031-02-13 12:30', 'Ali Rahimi', 'ناهار ساعت یک؟', 'p3'),
+        at('2031-02-13 12:31', 'Devon Park', 'باشه 👍', 'p2')], tasks=ASKS + [MOVED], workflow=SIGNS),
+     [want('t12', stage='done')]),
+    ('reaction_scan_request_done', scan_question([
+        OLD_PRICE := at('2031-02-12 10:00', 'Ali Rahimi', 'The coupon page still shows the old price after a code is used. Mira, please fix it.', 'p3'),
+        at('2031-02-12 12:30', 'Devon Park', 'Back from lunch', 'p2'),
+        reacted('2031-02-12 16:45', 'Mira Chen', '✅', OLD_PRICE, 'p1')], tasks=ASKS, workflow=SIGNS),
+     [want('new', stage='done')]),
+    # A like on work that starts, and a picture nobody explained, finish nothing.
+    ('reaction_scan_like', scan_question([
+        REFUNDS := at('2031-02-09 09:30', 'Devon Park', 'I am starting on the refund flow today, first the form.', 'p2'),
+        reacted('2031-02-09 09:35', 'Mira Chen', '👍', REFUNDS, 'p1'),
+        at('2031-02-09 12:30', 'Ali Rahimi', 'Lunch at one?', 'p3')], tasks=ASKS),
+     [want('new', never={'stage': {'review', 'done', 'dropped'}})]),
+    ('reaction_scan_sign_unknown', scan_question([
+        HALF := at('2031-02-09 15:10', 'Devon Park', 'Gift card balance page: the amount is there, the last five uses come tomorrow.', 'p2'),
+        reacted('2031-02-09 15:20', 'Ali Rahimi', 'custom emoji', HALF, 'p3'),
+        at('2031-02-09 17:00', 'Mira Chen', 'Heading out, see you tomorrow', 'p1')], tasks=ASKS + [BALANCE]),
+     [want('t12', optional=True, never={'stage': {'todo', 'review', 'done', 'dropped'}})]),
     # A workflow note (ADR-0413) is learned again from the newest messages and the earlier note. What the team was told
     # elsewhere stays while the messages do not say otherwise; what the messages change wins; nothing is made up, and
     # nothing the messages do not show is listed.
@@ -752,6 +855,8 @@ CASES = [
     ('note_adds_new', note_question(work_week() + [
         posted(3, 15, 'Devon Park', 'From now on I put 🚀 under a release note once it is live in the store.', 'Releases'),
         posted(1, 17, 'Devon Park', '🚀', 'Releases')], TOLD), note_says(REVIEWS_FIRST, ALI_MERGES, r'🚀|rocket')),
+    # What a reaction means to the team shows in the messages it is on, and in when it comes (ADR-0460).
+    ('note_learns_reaction', note_question(work_week() + SIGNED, TOLD), note_says(REVIEWS_FIRST, ALI_MERGES, SIGN_MEANS)),
     ('note_message_wins', note_question(work_week() + [
         posted(3, 11, 'Mira Chen', 'Change from today: Ali reviews, then Devon merges. Ali, please do not merge anymore.'),
         posted(2, 15, 'Ali Rahimi', 'Reviewed the coupon fix, all good. Devon, over to you to merge.'),

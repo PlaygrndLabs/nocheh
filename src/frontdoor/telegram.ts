@@ -53,13 +53,15 @@ export function chatScopes(chat: string | null | undefined, own?: string | null,
 type Options = {url: string; token: string; fetch?: typeof fetch};
 /** Nocheh's own Telegram bot, the `nocheh-telegram` service (ADR-0235). Only this adapter knows its routes. It is the one
  * process that holds the bot token: it polls Telegram, and shows presence, sends replies, cards, refusals and notices,
- * runs approved sends, reads files and chats, and leaves a group when Nocheh asks. */
+ * runs approved sends, reads files, chats and custom emojis, and leaves a group when Nocheh asks. */
 export function telegramAdapter(options: Options): RuntimeAdapter {
   const transport = options.fetch ?? fetch;
   const routes: Partial<Record<RuntimeOperation, string>> = {
     'source.file': '/internal/telegram/file',
     'action.execute': '/internal/telegram/action',
     'telegram.chat': '/internal/telegram/chat',
+    // The plain emoji custom emojis stand for (ADR-0460): {ids} -> {emoji: {id: emoji}}, without the ones Telegram does not know.
+    'telegram.custom_emoji': '/internal/telegram/custom-emoji',
     'telegram.approval': '/internal/telegram/approval',
     'telegram.refusal': '/internal/telegram/refusal',
     'telegram.notice': '/internal/telegram/notice',

@@ -31,7 +31,7 @@ class Unavailable(Exception):
 
 
 def bot():
-    """A one-off bot for reading a file or a chat: no journal, no poll, so it works with polling off."""
+    """A one-off bot for reading a file, a chat or custom emojis: no journal, no poll, so it works with polling off."""
     from telegram import Bot
     from telegram.request import HTTPXRequest
     token = settings.secret('TELEGRAM_BOT_TOKEN', required=False)
@@ -78,6 +78,24 @@ def read_chat(body):
     return asyncio.run(lookup())
 
 
+def read_custom_emoji(body):
+    """The plain emoji each custom emoji stands for, by its id, for the ones Telegram knows: a reaction names it by the id
+    alone (ADR-0460). getCustomEmojiStickers only, never a send or a poll."""
+    ids = body.get('ids')
+    if not isinstance(ids, list) or not 0 < len(ids) <= 200 or any(not isinstance(item, str) or not re.fullmatch('[0-9]{1,20}', item) for item in ids):
+        raise ValueError('invalid_custom_emoji')
+    async def lookup():
+        async with bot() as client:
+            return {item.custom_emoji_id: item.emoji for item in await client.get_custom_emoji_stickers(ids) if item.custom_emoji_id and item.emoji}
+    return {'emoji': asyncio.run(lookup())}
+
+
+# What needs no running bot: each asks Telegram one thing with a one-off bot, also while polling is off.
+ONE_OFF = {
+    '/internal/telegram/chat': read_chat,
+    '/internal/telegram/custom-emoji': read_custom_emoji,
+    '/internal/telegram/file': read_file,
+}
 ROUTES = {
     '/internal/telegram/identity': lambda body: SERVICE.identify(body),
     '/internal/telegram/presence': lambda body: SERVICE.presence(body),
@@ -91,8 +109,7 @@ ROUTES = {
     '/internal/telegram/pinned': lambda body: SERVICE.pinned_status(body),
     '/internal/telegram/group-notice': lambda body: SERVICE.group_notice(body),
     '/internal/telegram/member_status': lambda body: SERVICE.member_status(body),
-    '/internal/telegram/chat': read_chat,
-    '/internal/telegram/file': read_file,
+    **ONE_OFF,
 }
 
 
@@ -128,7 +145,7 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < length <= 4 * 1024 * 1024: return self.reply(413, {'error': 'invalid_body_size'})
             body = json.loads(self.rfile.read(length))
             if not isinstance(body, dict): return self.reply(400, {'error': 'expected_object'})
-            if SERVICE is None and self.path not in ('/internal/telegram/chat', '/internal/telegram/file'): raise Unavailable()
+            if SERVICE is None and self.path not in ONE_OFF: raise Unavailable()
             self.reply(200, route(body))
         except AttachmentTooLarge:
             self.reply(413, {'error': 'attachment_too_large'})

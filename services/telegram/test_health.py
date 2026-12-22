@@ -203,6 +203,10 @@ class ServerTests(unittest.TestCase):
                 self.assertEqual((status, answer['error']), (503, 'telegram_unavailable'), 'the route is there; a bot that is off asks nothing')
                 with patch.dict(os.environ, {'TELEGRAM_BOT_TOKEN': ''}):
                     self.assertEqual(call('POST', '/internal/telegram/file', {'file_id': 'a'}, 't' * 32), (503, {'error': 'telegram_unavailable'}))
+                    emoji = {'ids': ['5400000000000000001']}
+                    self.assertEqual(call('POST', '/internal/telegram/custom-emoji', emoji)[0], 401)
+                    self.assertEqual(call('POST', '/internal/telegram/custom-emoji', emoji, 't' * 32), (503, {'error': 'telegram_unavailable'}))
+                    self.assertEqual(call('POST', '/internal/telegram/custom-emoji', {'ids': ['x']}, 't' * 32), (400, {'error': 'invalid_request'}))
             finally:
                 httpd.shutdown()
 

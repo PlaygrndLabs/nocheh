@@ -59,7 +59,14 @@ test('news of a project\'s code is read by each of its groups with its own chat,
       from:{id:Number(OWNER),is_bot:false,first_name:'Owner'},text}};
     const envelope:Envelope={version:1,key:key+':'+update,origin:'live',bot_id:key,kind:'telegram_update',scope:chat,source_id:String(update),revision:String(update),occurred_at:String(date),text,payload};
     const reference=(await s.capture.capture(envelope)).source.reference;await s.guards.prepare(reference,'fixture',s.detect);
-    assert.equal(await s.taskReads.run(),1,'a message is read as before');return reference;
+    assert.equal(await s.taskReads.run(),1,'a message is read as before');return {...reference,message:update};
+  };
+  // The owner's reaction to a message, which Telegram sends without the topic it is in.
+  const react=async(message:number,emoji:string,minutes:number)=>{
+    const update=++serial,date=Math.floor(Date.now()/1000)-minutes*60,payload={update_id:update,message_reaction:{date,chat:{id:Number(A_TG),type:'supergroup',title:'Fixture group'},message_id:message,
+      user:{id:Number(OWNER),is_bot:false,first_name:'Owner'},old_reaction:[],new_reaction:[{type:'emoji',emoji}]}};
+    const envelope:Envelope={version:1,key:key+':'+update,origin:'live',bot_id:key,kind:'telegram_update',scope:A_TG,source_id:String(update),revision:String(update),occurred_at:String(date),text:null,payload};
+    await s.guards.prepare((await s.capture.capture(envelope)).source.reference,'fixture',s.detect);assert.equal(await s.taskReads.run(),1);
   };
   const ago=(minutes:number)=>new Date(Date.now()-minutes*60000).toISOString();
   const push=(branch:string,minutes:number,titles:string[],more:Record<string,unknown>={})=>({kind:'push',repo:'shop/site',branch,at:ago(minutes),by:'Sam Reed',title:titles.at(-1)??null,commits:titles.length,titles,
@@ -94,6 +101,7 @@ test('news of a project\'s code is read by each of its groups with its own chat,
     const login=await add('login',{title:'Login page',notes:'The sign-in form of the website.',scope:project,group:A_TOPIC});
     const pay=await add('pay',{title:'Payment API',scope:project,group:B,status:'doing'});
     const said=await say('The login page is next, Ali reviews it. The test login is saffronpass',28);
+    await react(said.message,'👀',27.5);
     await say('Anything else for this week?',27,A_TG,null);
     assert.equal(asked.length,0);
 
@@ -121,9 +129,10 @@ test('news of a project\'s code is read by each of its groups with its own chat,
     const first=asked[0]!;
     assert.deepEqual(Object.keys(first).sort(),['bound','chat','group','news','people','priorities','project','stages','tasks','today']);
     assert.deepEqual([first.project,first.group,first.bound],['Shop','Shop team',A],'asked under a one-time key of a message of the group');
-    const chat=untimed(first.chat);
-    assert.deepEqual(chat.map(({topic,from,text})=>[topic,from,text]),[['Website','Owner','The login page is next, Ali reviews it. The test login is '+/login is (.*)$/.exec(chat[0].text)![1]],
-      [undefined,'Owner','Anything else for this week?']]);
+    const chat=untimed(first.chat),[{text:words,person}]=chat,by={from:'Owner',person};
+    assert.match(words,/^The login page is next, Ali reviews it\. The test login is .+$/);
+    assert.deepEqual(chat,[{topic:'Website',...by,text:words},{topic:'Website',...by,reaction:['👀'],about:{at:first.chat[0].at,from:'Owner',text:words}},{...by,text:'Anything else for this week?'}],
+      'with the reactions on its messages (ADR-0460)');
     assert.deepEqual(first.tasks.map((task:any)=>[task.title,task.stage,task.here,task.place]).sort(),[['Login page','todo',true,'Website'],['Payment API','doing',undefined,'Payments team']]);
     const [{push:told}]=untimed([first.news]);
     assert.deepEqual({...told,messages:told.messages.length},{repo:'site',branch:'feature/login',by:'Sam Reed, Mira Chen',commits:3,messages:2});
@@ -273,7 +282,7 @@ test('news of a project\'s code is read by each of its groups with its own chat,
     await say('Later words',0);
     const held=[(await rows()).length,(await rows(B)).length];
     const whole=await s.taskReads.rebuild(owner,{project,apply:false}) as any,alone=await s.taskReads.rebuild(owner,{project,group:A,apply:false}) as any;
-    assert.deepEqual([whole.reads,alone.reads],[held[0]!+held[1]!+4,held[0]!+3],'with the messages the groups\' reads hold');
+    assert.deepEqual([whole.reads,alone.reads],[held[0]!+held[1]!+5,held[0]!+4],'with the messages and the reaction the groups\' reads hold');
     await s.taskReads.rebuild(owner,{project,group:A,apply:true,operation_id:key+':rebuild'});
     const again=await rows();
     assert.ok(again.every(row=>row.state==='pending'&&Number(row.round)===1&&row.applied.length===0&&row.created_at.toISOString()===row.code.news.at(-1).at));
@@ -283,7 +292,7 @@ test('news of a project\'s code is read by each of its groups with its own chat,
     assert.ok((await rows()).every(row=>row.state==='done'));
     assert.deepEqual([asked.length-before,asked[before]!.news.push.branch],[held[0],'feature/login'],'the oldest first');
     // Each is asked with the chat as it stood at the news.
-    assert.deepEqual(asked[before]!.chat.map((item:any)=>item.text).slice(1),['Anything else for this week?']);
+    assert.deepEqual(asked[before]!.chat.map((item:any)=>item.text??item.reaction).slice(1),[['👀'],'Anything else for this week?']);
     assert.ok(!JSON.stringify(asked).includes('saffronpass'));
 
     // Disconnected, what GitLab said is forgotten, read or not; a task's history keeps where its change came from.

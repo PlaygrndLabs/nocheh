@@ -1,0 +1,180 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import pg from 'pg';
+import {digest,type Envelope} from '../src/archive.js';
+import type {Reader} from '../src/access.js';
+import {chatDirectory,chatIdFor,installChatsForTest} from '../src/chats.js';
+import {HttpError} from '../src/http.js';
+import {installMembersForTest} from '../src/members.js';
+import {honchoEngine} from '../src/memory/honcho.js';
+import {ensureConnection} from '../src/stores/chats.js';
+import {connectStores,initializeStoreDatabases} from '../src/stores/connections.js';
+import {fixtureServices} from './fixture-agent.js';
+import {ALI,GP_GROUP_IDS,MEMBER_GP,NG_GROUP_IDS,OWNER,fixtureChats,memberAppMembers,seedAssignee,seedChats,seedMembers,type FixtureChats} from './fixture-groups.js';
+
+const owner:Reader={admin:true,scope:null};
+/** A reaction as an export lists it: its emoji, or a custom one, which it names by a file, and who put it, how many minutes
+ *  after the start. */
+type Listed={emoji?:string;by:{user:number;name:string;at:number}[]};
+
+// ADR-0460: whoever reads a group's chat for its task list also sees the reactions on its messages, each at its own time
+// and with the message it is on: a tick often says what no message says.
+test('a read, the workflow note and a history scan are shown who put which reaction on which message, and when',
+ {skip:process.env.NOCHEH_STORES_FIXTURE!=='1',timeout:300000},async()=>{
+  const config:pg.PoolConfig={host:process.env.PGHOST!,user:'nocheh',database:'nocheh',password:process.env.PGPASSWORD!};
+  const check=new pg.Client(config);await check.connect();try{assert.equal((await check.query("SELECT current_setting('cluster_name') AS name")).rows[0].name,'nocheh-stores-fixture');}finally{await check.end();}
+  const passwords={archive:digest('archive-fixture'),derived:digest('derived-fixture'),control:digest('control-fixture')};await initializeStoreDatabases(config,passwords);
+  const stores=connectStores(config,passwords),db=stores.control,root=await mkdtemp(join(tmpdir(),'nocheh-task-reactions-')),key='task-reactions:'+Date.now();
+  // A group of its own, a forum with a topic, in a project of its own: the archive keeps every message a test writes.
+  const tail=Number(String(Date.now()).slice(-9)),A_TG='-100'+tail,A=chatIdFor('telegram',A_TG),A_TOPIC=chatIdFor('telegram',A_TG,'7'),project=digest(key+':project');
+  const served=[...GP_GROUP_IDS,...NG_GROUP_IDS,A_TG],base=fixtureChats(served);
+  const fixture:FixtureChats={...base,chats:[...base.chats,
+      {id:A,app:'telegram',kind:'group',parent_id:null,topic_key:null,state:'active',title:'Shop team',is_forum:true,account_id:null,app_type:'supergroup'},
+      {id:A_TOPIC,app:'telegram',kind:'topic',parent_id:A,topic_key:'7',state:'active',title:'Website',is_forum:false,account_id:null,app_type:null}],
+    ids:[...base.ids,{app:'telegram',external_id:A_TG,chat_id:A,state:'current'}]};
+  const restoreChats=installChatsForTest(chatDirectory(fixture)),restoreMembers=installMembersForTest(memberAppMembers());
+  const asked:Record<string,any>[]=[],learned:Record<string,any>[]=[],scanned:Record<string,any>[]=[],named:string[][]=[];
+  // What Telegram says the custom emojis it knows stand for; null while it cannot be asked.
+  let telegram:Record<string,string>|null={'5400000000000000001':'✅','5400000000000000002':'🏆'};
+  const s=fixtureServices(stores,{dataDir:root,detectorVersion:'fixture',serviceToken:digest('task-reactions-token'),policy:()=>({enabled:true,owner_id:OWNER,owner_chat:OWNER,group_ids:served}),
+    runtime:async(operation,input:any)=>{
+      if(operation==='guard.detect')return {literals:String(input.text).includes('saffronpass')?['saffronpass']:[]};
+      if(operation==='telegram.notice'||operation==='telegram.approval')return {state:'done'};
+      if(operation==='telegram.custom_emoji') {
+        named.push(input.ids);
+        if(!telegram)throw new HttpError(503,'telegram_unavailable');
+        return {emoji:Object.fromEntries(input.ids.filter((id:string)=>telegram![id]).map((id:string)=>[id,telegram![id]]))};
+      }
+      assert.equal(operation,'tasks.read');
+      const question=JSON.parse(JSON.stringify(input.question));
+      if(input.mode==='workflow'){learned.push(question);return {note:'A tick means the work is done.'};}
+      (input.mode==='scan'?scanned:asked).push(question);
+      return {changes:[]};
+    },memoryEngine:honchoEngine(async()=>{throw Error('no memory provider');})});
+  // Months ago, on the minute: a rebuild's scan reads up to now, so also a reaction put after the last message.
+  const start=1_740_000_000,bot=9499,dana=9301,eve=9302;
+  let serial=9000;
+  const live=async(at:number,fields:(update:number)=>Record<string,unknown>,text:string|null,id=0)=>{
+    const update=++serial,chat={id:Number(A_TG),type:'supergroup',title:'Shop team'};
+    const payload={update_id:update,...Object.fromEntries(Object.entries(fields(update)).map(([name,value])=>[name,{date:start+at*60,chat,...value as object}]))};
+    const envelope:Envelope={version:1,key:key+':'+update,origin:'live',bot_id:String(bot),kind:'telegram_update',scope:A_TG,source_id:String(id||update),revision:String(update),
+      occurred_at:String(start+at*60),text,payload};
+    const reference=(await s.capture.capture(envelope)).source.reference;await s.guards.prepare(reference,'fixture',s.detect);return {...reference,message:update};
+  };
+  const person=(id:string|number,first_name:string)=>({id:Number(id),is_bot:false,first_name});
+  // A live message, `at` minutes after the start, in the group or its topic; and a reaction to one, which replaces what
+  // the same person had on it.
+  const say=(from:string|number,name:string,text:string,at:number,topic=false)=>live(at,update=>({message:{message_id:update,from:person(from,name),text,...(topic?{message_thread_id:7,is_topic_message:true}:{})}}),text);
+  const react=(from:string|number,name:string,message:number,at:number,now:object[],before:object[]=[])=>live(at,()=>({message_reaction:{message_id:message,user:person(from,name),old_reaction:before,new_reaction:now}}),null);
+  const emoji=(...list:string[])=>list.map(one=>({type:'emoji',emoji:one})),custom=(...ids:string[])=>ids.map(id=>({type:'custom_emoji',custom_emoji_id:id}));
+  // One message of a Telegram Desktop export, which writes the local time where it was made, here 4 hours ahead.
+  const local=(at:number)=>new Date((start+at*60+4*3600)*1000).toISOString().slice(0,19);
+  const imported=async(user:number,name:string,text:string,at:number,reactions?:Listed[])=>{
+    const id=++serial,chat={id:Number(A_TG.replace(/^-100/,'')),type:'private_supergroup',name:'Shop team'};
+    const message={type:'message',id,date:local(at),date_unixtime:String(start+at*60),from:name,from_id:'user'+user,text,
+      ...(reactions?{reactions:reactions.map(({emoji,by})=>({...(emoji?{type:'emoji',emoji}:{type:'custom_emoji',document_id:'stickers/AnimatedSticker.tgs'}),count:by.length,
+        recent:by.map(({user,name,at})=>({from:name,from_id:'user'+user,date:local(at)}))}))}:{})};
+    const event:Envelope={version:1,key:`telegram-desktop:${chat.type}:${chat.id}:${id}:${digest(JSON.stringify(message))}`,origin:'import',bot_id:'desktop-export',
+      kind:'telegram_desktop_message',scope:A_TG,source_id:String(id),revision:digest(JSON.stringify(message)),occurred_at:String(start+at*60),text,payload:{chat,message}};
+    const result=await s.imports.record(owner,{event,artifacts:[],derived:[]}) as any;
+    await s.guards.prepare((await s.access.archive.captured(result.id)).reference,'fixture',s.detect);
+  };
+  // The reactions among a question's messages, without the times, which are checked on their own.
+  const put=(messages:any[])=>messages.filter(entry=>'reaction' in entry).map(({at:_at,...entry})=>entry);
+  const when=(at:number)=>new Date((start+at*60)*1000).toISOString().slice(0,16).replace('T',' ');
+  const minutes=(messages:any[])=>messages.filter(entry=>'reaction' in entry).map(entry=>(Date.parse(entry.at.replace(' ','T')+':00Z')/1000-start)/60);
+  const alias=(question:any)=>question.people.find((one:any)=>one.name==='Ali the reviewer').id as string;
+  const branch='wallet-screen | Show what is left on a card | The amount left, the last five uses';
+  try {
+    await seedChats(db,fixture);await seedMembers(db,memberAppMembers());
+    await s.guards.reconcile();await s.guards.setMode('on');
+    // No read or scan another test left waits before this test's own. Times are told in UTC here.
+    for(const table of ['task_reads','task_scans'])await db.query(`DELETE FROM ${table}`);
+    await db.query("UPDATE owner_task_settings SET settings='{}'::jsonb");
+    await db.query(`INSERT INTO projects(id,name,description,state,revision,share_chats) VALUES($1,'Shop','','active',1,false)`,[project]);
+    await db.query(`INSERT INTO project_assignments(space_id,project_id,mode,revision) VALUES($1,$2,'assigned',1)`,[A,project]);
+    await db.query("UPDATE chat_connections SET bot_user_id=NULL,account=NULL WHERE app='telegram'");
+    await ensureConnection(db as any,'telegram',String(bot));
+    await seedAssignee(db,'Ali the reviewer',ALI,'Ali T',[A]);
+    await s.tasks.create(owner,{operation_id:key+':card',title:'Gift card balance page',scope:project,group:A});
+
+    // 46 messages from before Nocheh joined. On the fourth, a like by Eve and one by Nocheh's own account soon after, and
+    // Ali's own picture 40 minutes later, long after the messages that follow; on the last, a like after everything.
+    for(let index=0;index<46;index++)await imported(index%2?dana:Number(ALI),index%2?'Dana':'Ali T',index===3?branch:'History line '+index,index,
+      index===3?[{emoji:'👍',by:[{user:eve,name:'Eve',at:4},{user:bot,name:'Helper Bot',at:4}]},{by:[{user:Number(ALI),name:'Ali T',at:43}]}]:
+      index===45?[{emoji:'🎉',by:[{user:dana,name:'Dana',at:90}]}]:undefined);
+    const on={at:when(3),from:'Dana',text:branch},last={at:when(45),from:'Dana',text:'History line 45'},newest=serial;
+
+    // The workflow note is learned from the messages with the reactions on them, so it can say what one means to the team.
+    assert.equal(await s.taskReads.learnWorkflows(10),1);
+    assert.deepEqual(put(learned[0]!.messages),[{from:'Eve',reaction:['👍'],about:on},{from:'Ali T',reaction:['custom emoji'],about:on},{from:'Dana',reaction:['🎉'],about:last}]);
+    assert.deepEqual(minutes(learned[0]!.messages),[4,43,90]);
+    assert.equal((await db.query('SELECT messages FROM task_workflows WHERE group_id=$1',[A])).rows[0].messages,46,'a reaction is no message');
+
+    // A history scan reads 40 messages at a time. A reaction comes in the window it was put in, with its message, however
+    // long ago that was sent; the last window has the ones put after the last message.
+    await s.taskReads.rebuild(owner,{project,apply:true,operation_id:key+':rebuild'});
+    while(await s.taskReads.scanNext());
+    assert.equal(scanned.length,2);
+    assert.deepEqual(put(scanned[0]!.messages),[{from:'Eve',reaction:['👍'],about:on}]);
+    assert.deepEqual(put(scanned[1]!.messages),[{from:'Ali T',person:alias(scanned[1]),reaction:['custom emoji'],about:on},{from:'Dana',reaction:['🎉'],about:last}]);
+    assert.deepEqual([minutes(scanned[0]!.messages),minutes(scanned[1]!.messages)],[[4],[43,90]]);
+    assert.equal(scanned[1]!.messages.findIndex((entry:any)=>entry.reaction)-1,scanned[1]!.messages.findIndex((entry:any)=>entry.text==='History line 43'),'in the order it all happened');
+    assert.deepEqual([scanned[1]!.history.to,scanned[1]!.messages.length],[scanned[1]!.messages.at(-1).at,8]);
+    assert.equal((await db.query('SELECT messages FROM task_scans WHERE project_id=$1',[project])).rows[0].messages,46);
+
+    // A live reaction is read with the message it is on and when that was sent; its own chat does not show it again. Which
+    // emoji a custom one stands for, Telegram tells: while it cannot be asked, that read waits, and no other does.
+    await db.query('DELETE FROM task_reads');
+    const page=await say(MEMBER_GP,'Mira','The export page is up, saffronpass opens it',200,true),plan=await say(OWNER,'Owner','Shall we ship it on Monday?',201);
+    await react(OWNER,'Owner',page.message,202,emoji('👀'));
+    await react(OWNER,'Owner',page.message,203,custom('5400000000000000001'),emoji('👀'));
+    await react(MEMBER_GP,'Mira',page.message,204,emoji('🔥'));
+    await react(MEMBER_GP,'Mira',page.message,205,[],emoji('🔥'));
+    await react(MEMBER_GP,'Mira',plan.message,206,emoji('👍','🎉'));
+    await react(dana,'Dana',newest,207,emoji('👏'),emoji('🎉'));
+    const known=telegram;telegram=null;
+    await s.taskReads.run(50);
+    assert.deepEqual((await db.query(`SELECT state,tries,reason FROM task_reads WHERE state<>'done' AND state<>'skipped'`)).rows,[{state:'pending',tries:1,reason:'telegram_unavailable'}]);
+    telegram=known;await db.query('UPDATE task_reads SET next_at=now()');await s.taskReads.run(50);
+    const reactions=asked.filter(question=>question.message.reaction);
+    assert.deepEqual(reactions.map(question=>[question.topic,question.message.from,question.message.reaction,question.about[0].at,question.about[0].text.slice(0,18)]),
+      [[null,'Mira',['👍','🎉'],when(201),'Shall we ship it o'],['Website','Owner',['✅'],when(200),'The export page is']],'not one that was replaced or taken back, nor one of someone who may not move tasks');
+    assert.deepEqual(reactions.map(question=>put(question.chat).filter(entry=>entry.from===question.message.from)),[[],[]]);
+
+    // The read of a later message is shown them as they stand: each person's newest, in place of the one an export lists too,
+    // and none that was taken back. A topic and its group stay two conversations.
+    const chatOf=async(text:string,at:number,topic=false)=>{asked.length=0;await say(OWNER,'Owner',text,at,topic);await s.taskReads.run();assert.equal(asked.length,1);return asked[0]!.chat as any[];};
+    const group=await chatOf('What is left?',300),lines=put(group);
+    assert.deepEqual(lines.map(entry=>[entry.from,entry.reaction,entry.about.text]),
+      [['Eve',['👍'],branch],['Ali T',['custom emoji'],branch],['Mira',['👍','🎉'],'Shall we ship it on Monday?'],['Dana',['👏'],'History line 45']]);
+    assert.deepEqual(minutes(group),[4,43,206,207]);
+    const topic=await chatOf('And here?',301,true);
+    assert.deepEqual(put(topic).map(entry=>[entry.from,entry.reaction]),[['Owner',['✅']]]);
+    assert.match(put(topic)[0].about.text,/^The export page is up, .+ opens it$/);
+    assert.ok(!JSON.stringify([topic,asked]).includes('saffronpass'));
+    // One put after the message that is read has not happened yet.
+    assert.deepEqual(put(await chatOf('Good morning',205)).map(entry=>entry.from),['Eve','Ali T']);
+
+    // A chat is read without Telegram too, with a custom emoji it never told of as just that. One Telegram does not know stays
+    // so, and none is asked about again once Telegram has answered.
+    telegram=null;await react(MEMBER_GP,'Mira',page.message,302,custom('5400000000000000002','5400000000000000003'));
+    const marks=async(at:number)=>put(await chatOf('Good morning',at,true)).map(entry=>entry.reaction);
+    assert.deepEqual(await marks(303),[['✅'],['custom emoji','custom emoji']]);
+    telegram=known;named.length=0;
+    assert.deepEqual([await marks(304),await marks(305)],[[['✅'],['🏆','custom emoji']],[['✅'],['🏆','custom emoji']]]);
+    assert.deepEqual(named,[['5400000000000000002','5400000000000000003']]);
+  } finally {
+    await db.query('DELETE FROM task_reads WHERE project_id=$1 OR group_id=ANY($2::text[])',[project,[A,A_TOPIC]]);
+    await db.query('DELETE FROM owner_tasks WHERE project_id=$1',[project]);
+    await db.query('DELETE FROM task_scans WHERE project_id=$1',[project]);
+    await db.query('DELETE FROM task_workflows WHERE group_id=$1',[A]);
+    await db.query('DELETE FROM project_assignments WHERE project_id=$1',[project]);
+    await db.query(`UPDATE projects SET state='archived' WHERE id=$1`,[project]);
+    await db.query("UPDATE chat_connections SET bot_user_id=NULL,account=NULL WHERE app='telegram'");
+    restoreMembers();restoreChats();await s.prepared.settled();await stores.close();await rm(root,{recursive:true,force:true});
+  }
+});

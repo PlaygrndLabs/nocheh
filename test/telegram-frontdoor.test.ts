@@ -24,10 +24,10 @@ test('Telegram calls go to Nocheh\'s own bot, the other helper services to Herme
   const bot=recorder(()=>Response.json({state:'done'})),hermes=recorder(()=>Response.json({literals:[]}));
   const call=runtimeCall(combinedAdapter(telegramAdapter({url:'http://bot.invalid',token:'service',fetch:bot.fetch}),
     hermesAdapter({url:'http://hermes.invalid',token:'service',fetch:hermes.fetch})));
-  for(const operation of ['telegram.chat','telegram.approval','telegram.refusal','telegram.notice','telegram.identity','telegram.presence','telegram.reply','telegram.leave','telegram.topic_name','telegram.pinned_status','telegram.group_notice','action.execute','source.file'] as const)
+  for(const operation of ['telegram.chat','telegram.custom_emoji','telegram.approval','telegram.refusal','telegram.notice','telegram.identity','telegram.presence','telegram.reply','telegram.leave','telegram.topic_name','telegram.pinned_status','telegram.group_notice','action.execute','source.file'] as const)
     await call(operation,{id:'x'});
   await call('guard.detect',{text:'x'});await call('telegram.status',{});
-  assert.deepEqual(bot.seen.map(row=>new URL(row.url).pathname),['/internal/telegram/chat','/internal/telegram/approval','/internal/telegram/refusal',
+  assert.deepEqual(bot.seen.map(row=>new URL(row.url).pathname),['/internal/telegram/chat','/internal/telegram/custom-emoji','/internal/telegram/approval','/internal/telegram/refusal',
     '/internal/telegram/notice','/internal/telegram/identity','/internal/telegram/presence','/internal/telegram/reply','/internal/telegram/leave','/internal/telegram/topic','/internal/telegram/pinned','/internal/telegram/group-notice','/internal/telegram/action',
     '/internal/telegram/file','/health']);
   assert.ok(bot.seen.slice(0,-1).every(row=>row.method==='POST'&&row.auth==='Bearer service'&&(row.body as {id:string}).id==='x'));

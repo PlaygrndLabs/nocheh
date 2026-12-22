@@ -71,11 +71,11 @@ test('auto update reads each group message once and keeps the project\'s tasks c
   let serial=1000;const start=1_800_000_000;
   // One Telegram update of GP1's topic 7 (or of another chat), `at` minutes after the start. An edit keeps the minute its
   // message was `sent`, as Telegram does.
-  const say=async(from:string,text:string,at:number,{chat=GP1,topic=GP1_TOPIC_KEY as string|null,name='Person',edit=0,reaction=0,sent=at}:{chat?:string;topic?:string|null;name?:string;edit?:number;reaction?:number;sent?:number}={})=>{
+  const say=async(from:string,text:string,at:number,{chat=GP1,topic=GP1_TOPIC_KEY as string|null,name='Person',edit=0,reaction=0,reply=0,sent=at}:{chat?:string;topic?:string|null;name?:string;edit?:number;reaction?:number;reply?:number;sent?:number}={})=>{
     const update=++serial,id=edit||update,group=chat.startsWith('-');
     const base={date:start+sent*60,chat:{id:Number(chat),type:group?'supergroup':'private',...(group?{title:'Fixture group'}:{})}};
     const payload=reaction?{update_id:update,message_reaction:{...base,message_id:reaction,user:{id:Number(from),is_bot:false,first_name:name},old_reaction:[],new_reaction:[{type:'emoji',emoji:text}]}}
-      :{update_id:update,[edit?'edited_message':'message']:{...base,message_id:id,...(edit?{edit_date:start+at*60}:{}),...(topic?{message_thread_id:Number(topic),is_topic_message:true}:{}),from:{id:Number(from),is_bot:false,first_name:name},text}};
+      :{update_id:update,[edit?'edited_message':'message']:{...base,message_id:id,...(edit?{edit_date:start+at*60}:{}),...(topic?{message_thread_id:Number(topic),is_topic_message:true}:{}),from:{id:Number(from),is_bot:false,first_name:name},text,...(reply?{reply_to_message:{...base,message_id:reply}}:{})}};
     const envelope:Envelope={version:1,key:key+':'+update,origin:'live',bot_id:key,kind:'telegram_update',scope:chat,source_id:String(reaction?update:id),revision:String(update),
       occurred_at:String(start+at*60),text:reaction?null:text,payload};
     const reference=(await s.capture.capture(envelope)).source.reference;await s.guards.prepare(reference,'fixture',s.detect);return {...reference,message:id};
@@ -228,8 +228,14 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     assert.equal(await s.taskReads.run(),2);
     assert.deepEqual([asked.at(-2)!.message.edited,asked.at(-2)!.message.text],[true,'I am starting on the invoice export tomorrow']);
     assert.deepEqual([asked.at(-1)!.message.from,asked.at(-1)!.message.reaction,asked.at(-1)!.message.text],['Owner',['👍'],undefined]);
-    assert.equal(asked.at(-1)!.about[0].text,'I am starting on the invoice export tomorrow');
+    // That message comes with when it was sent and the task its own read was about, whichever of its versions said so; one
+    // the new message answers does too.
+    const earlierMessage={at:'2027-01-15 08:05',from:'Mira',person:asked.at(-1)!.about[0].person,text:'I am starting on the invoice export tomorrow',edited:true,tasks:[asked.at(-1)!.tasks.find((entry:any)=>entry.title==='Invoice export').id]};
+    assert.deepEqual(asked.at(-1)!.about,[earlierMessage]);
     assert.equal((await row(liked.id)).state,'done');
+    await say(OWNER,'Good, start with the totals',8,{name:'Owner',reply:started.message});
+    assert.equal(await s.taskReads.run(),1);
+    assert.deepEqual(asked.at(-1)!.replies_to,[earlierMessage]);
     // ADR-0436: Telegram can send an edit that leaves a message as it was, but for its edit time, its files' ids or the
     // message it quotes. Read again, an old message would pass for a new one: its read changes nothing, asking nobody.
     const asking=asked.length;
