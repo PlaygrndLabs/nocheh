@@ -297,15 +297,23 @@ test('a gone message memory never learned, such as Nocheh\'s own card, is hidden
     VALUES($1,'telegram',now(),$2,$3,$4,$5,'failed',400,'message_not_found') RETURNING id`,[`send:telegram::${digest(prefix+':send:'+sent++).slice(0,32)}`,
       method==='editMessageText'?'edit':'reaction',method,chat,String(message)])).rows[0].id;
   // What each hide asked of memory: whether it holds memory, and which refreshes its epoch asked for.
-  const asked=async(send:string)=>{
-    const command=(await stores.control.query('SELECT epoch,holds_memory FROM owner_commands WHERE id=$1',[`telegram-gone:${send}`])).rows[0];
+  const asked=async(send:string,operation=`telegram-gone:${send}`)=>{
+    const command=(await stores.control.query('SELECT epoch,holds_memory FROM owner_commands WHERE id=$1',[operation])).rows[0];
     const refresh=(await stores.control.query(`SELECT family FROM workflow_registry WHERE job_id='refresh' AND generation=$1 ORDER BY family`,[command.epoch])).rows.map(row=>row.family);
-    return {holds:command.holds_memory,refresh};
+    const sources=(await stores.control.query(`SELECT substring(job_id FROM 8) AS id FROM workflow_registry WHERE family='memory_review' AND job_id LIKE 'source:%' AND generation=$1`,
+      [command.epoch])).rows.map(row=>row.id as string).sort();
+    return {holds:command.holds_memory,refresh,sources};
   };
   try{
     const card=await notice(20);
     const person=(await s.capture.capture({version:1,key:'telegram:fixture:update:'+(base+1),origin:'live',bot_id:'fixture',kind:'telegram_update',scope:chat,source_id:'1',revision:'1',
       occurred_at:null,text:'Synthetic note from the owner.',payload:{update_id:base+1,message:{message_id:1,chat:{id:Number(chat),type:'private'},from:{id:Number(chat)},text:'Synthetic note from the owner.'}}} as Envelope)).source.reference;
+    const about=async(id:number,payload:Record<string,unknown>,text:string|null)=>(await s.capture.capture({version:1,key:'telegram:fixture:update:'+(base+id),origin:'live',bot_id:'fixture',
+      kind:'telegram_update',scope:chat,source_id:String(id),revision:String(id),occurred_at:null,text,payload:{update_id:base+id,...payload}} as Envelope)).source.reference;
+    const private_={id:Number(chat),type:'private'},from={id:Number(chat)};
+    const answer=await about(2,{message:{message_id:2,chat:private_,from,text:'A synthetic answer.',reply_to_message:{message_id:1,chat:private_,from,text:'Synthetic note from the owner.'}}},'A synthetic answer.');
+    const reaction=await about(3,{message_reaction:{chat:private_,message_id:1,user:from,date:1700000003,old_reaction:[],new_reaction:[{type:'emoji',emoji:'👍'}]}},null);
+    await about(4,{message:{message_id:4,chat:private_,from,text:'An unrelated synthetic note.'}},'An unrelated synthetic note.');
     // A notice that memory holds as evidence: the owner's reply to it was written to long-term memory with it.
     const quoted=await notice(21),generation=digest(prefix+':generation');
     await stores.control.query(`INSERT INTO memory_generations(id,installation_generation,guard_epoch,audience) VALUES($1,gen_random_uuid(),1,'owner')`,[generation]);
@@ -318,9 +326,11 @@ test('a gone message memory never learned, such as Nocheh\'s own card, is hidden
     assert.deepEqual((await s.retirements.hideGone()).map(events=>events.sort()),[[card.id],[person.id],[quoted.id]]);
     for(const reference of [card,person,quoted])assert.equal(await s.retirements.isRetired(reference),true);
     assert.equal((await s.guards.state()).epoch,before+3,'each hide still moves the epoch, so no reply reads the hidden message');
-    assert.deepEqual(await asked(cardSend),{holds:false,refresh:[]},'a notice memory never learned asks for no Honcho sweep or archive pass');
-    assert.deepEqual(await asked(personSend),{holds:true,refresh:['honcho','memory_review']},'a person\'s message is hidden as before');
-    assert.deepEqual(await asked(quotedSend),{holds:true,refresh:['honcho','memory_review']},'a notice a memory write rests on is corrected as before');
+    assert.deepEqual(await asked(cardSend),{holds:false,refresh:[],sources:[]},'a notice memory never learned asks for no Honcho sweep or archive pass');
+    assert.deepEqual(await asked(personSend),{holds:true,refresh:['honcho'],sources:[person.id,answer.id,reaction.id].sort()},
+      'a person\'s message is corrected in memory, and asked again with what answers it and reacts to it, not the whole archive');
+    assert.deepEqual(await asked(quotedSend),{holds:true,refresh:['honcho'],sources:[quoted.id,digest(prefix+':owner-reply')].sort()},
+      'a notice a memory write rests on is corrected as before');
 
     // Removing cards for good takes one Telegram said is gone too, as when the owner deleted it there: its hide becomes off
     // the record, so the purge removes it (ADR-0442). A person's message is refused, and the owner's own decision stands.
@@ -335,6 +345,8 @@ test('a gone message memory never learned, such as Nocheh\'s own card, is hidden
       'a card memory never learned asks for no memory pass');
     assert.deepEqual(await s.retirements.removeOwnNotices('fixture-gone-cards-2',[],true,[card.id]),{messages:1,hidden:0},'off the record already');
     await s.retirements.set(owner,quoted.id,{retired:false,expected_revision:1,operation_id:'fixture-gone-undo'});
+    assert.deepEqual(await asked('','fixture-gone-undo'),{holds:true,refresh:['honcho'],sources:[quoted.id,digest(prefix+':owner-reply')].sort()},
+      'an Undo asks again for the message and what rests on it');
     assert.deepEqual(await s.retirements.removeOwnNotices('fixture-gone-cards-3',[],true,[quoted.id]),{messages:1,hidden:0});
     assert.equal(await s.retirements.isRetired(quoted),false,'the owner\'s Undo stands');
   }finally{await stores.close();}

@@ -18,7 +18,9 @@ import {seededDirectory} from './fixture-seeded-chats.js';
 import {ContextualLearningRepository} from '../src/stores/learning-engine.js';
 import {MemoryProvenanceRepository} from '../src/stores/memory-provenance.js';
 import {honchoEngine} from '../src/memory/honcho.js';
-import {sweepRow} from '../src/stores/workflow-operations.js';
+import {sweepRow} from '../src/stores/memory-sweeps.js';
+import {advanceReactionEpoch} from '../src/stores/reaction-state.js';
+import {OwnerCommands} from '../src/stores/owner-commands.js';
 
 // ADR-0361: a reworded Fact asks for no correction sweep, a running sweep keeps its place across it, and one result
 // holding the same Fact twice no longer fails its batch on every retry.
@@ -119,12 +121,37 @@ test('a reworded fact starts no sweep, sweeps keep their place, and a twice-name
       const row=await sweepRow(stores.control,afterLearning,family);
       assert.deepEqual([row.stage,Number(row.source_after_sequence),row.learned_after],['sources',40,'c'.repeat(64)],`the ${family} sweep keeps its place across a reworded fact`);
     }
-    const afterReaction=await epoch('reaction');
-    assert.equal((await sweepRow(stores.control,afterReaction,'honcho')).learned_after,'c'.repeat(64),'Honcho keeps earlier reactions, so its sweep keeps its place');
-    assert.equal(Number((await sweepRow(stores.control,afterReaction,'memory_review')).source_after_sequence),0,'a reaction asks the archive pass again from the start');
+    // A reaction asks for no pass, and both sweeps keep their place across it (ADR-0462).
+    const react=await stores.control.connect();
+    try{await react.query('BEGIN');assert.equal(await advanceReactionEpoch(react),true);await react.query('COMMIT');}finally{react.release();}
+    const afterReaction=await guards.state();
+    assert.equal(afterReaction.epoch,afterLearning.epoch+1);
+    assert.equal(await refreshes(afterReaction.epoch),0,'a reaction asks for no Honcho sweep and no archive pass');
+    for(const family of ['honcho','memory_review'] as const) {
+      const row=await sweepRow(stores.control,afterReaction,family);
+      assert.deepEqual([row.stage,Number(row.source_after_sequence),row.learned_after],['sources',40,'c'.repeat(64)],`the ${family} sweep keeps its place across a reaction`);
+    }
     await stores.control.query(`UPDATE learning_refresh_sweeps SET stage='done' WHERE installation_generation=$1 AND guard_epoch=$2 AND family='honcho'`,[afterReaction.generation,afterReaction.epoch]);
     assert.equal((await sweepRow(stores.control,await epoch('learning'),'honcho')).stage,'done','a finished sweep stays finished across a reworded fact');
     assert.equal((await sweepRow(stores.control,await epoch(null),'honcho')).stage,'sources','any other epoch starts a new sweep');
+    // A command that asks again only for what it touches, such as a hide, sweeps Honcho in full and leaves a running archive
+    // pass its place; one that was asked for and has not begun is not taken for the one before it (ADR-0462).
+    const commands=new OwnerCommands(stores.control),touched=digest(key+':touched');
+    const hide=async(name:string)=>{await commands.run({admin:true,scope:null},key+':'+name,{name},async()=>null,{refresh:()=>[touched]});return await guards.state();};
+    const place=async(binding:GuardBinding,family:'honcho'|'memory_review')=>{const row=await sweepRow(stores.control,binding,family);return [row.stage,Number(row.source_after_sequence)];};
+    const running=await guards.state();
+    await sweepRow(stores.control,running,'memory_review');
+    await stores.control.query(`UPDATE learning_refresh_sweeps SET source_after_sequence=80 WHERE installation_generation=$1 AND guard_epoch=$2 AND family='memory_review'`,[running.generation,running.epoch]);
+    const hidden=await hide('hide');
+    assert.deepEqual((await stores.control.query('SELECT family,job_id FROM workflow_registry WHERE generation=$1 ORDER BY family',[hidden.epoch])).rows,
+      [{family:'honcho',job_id:'refresh'},{family:'memory_review',job_id:'source:'+touched},{family:'preparation',job_id:touched}]);
+    await epoch('reaction');
+    const again=await hide('hide-again');
+    assert.deepEqual(await place(again,'memory_review'),['sources',80],'a hide leaves the archive pass its place');
+    assert.deepEqual(await place(again,'honcho'),['sources',0],'and starts the Honcho sweep over');
+    await commands.run({admin:true,scope:null},key+':change',{},async()=>null);
+    assert.equal(await refreshes((await guards.state()).epoch),2,'any other change asks for both in full');
+    assert.deepEqual(await place(await hide('hide-before-it-began'),'memory_review'),['sources',0]);
   } finally {
     await stores.control.query('UPDATE memory_engine_connection SET attached=false,verified=false');await stores.close();
   }

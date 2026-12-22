@@ -384,7 +384,7 @@ export class SourceRetirementRepository {
     if(Object.keys(body).some(key=>!['retired','expected_revision','operation_id'].includes(key))||typeof body.retired!=='boolean'||
       !Number.isSafeInteger(body.expected_revision)||Number(body.expected_revision)<0)throw new HttpError(400,'invalid_source_retirement');
     const id=await this.identity(eventId),operationId=string(body.operation_id,200);
-    const messageEvents=await this.events(eventId);
+    const messageEvents=await this.events(eventId),beside=await this.about([id]);let touched:string[]=[];
     const result=await new OwnerCommands(this.stores.control).run(principal,operationId,
       {kind:'source_retirement',object_id:id,event_id:eventId,retired:body.retired,expected_revision:body.expected_revision},async db=>{
         const state=(await db.query('SELECT revision FROM source_retirements WHERE object_id=$1 FOR UPDATE',[id])).rows[0];
@@ -399,9 +399,11 @@ export class SourceRetirementRepository {
           [id,revision,body.retired,eventId,operationId]);
         if(body.retired)await db.query(`UPDATE dispatches SET state='cancelled',error_code='source_retired',revision=revision+1,updated_at=now()
           WHERE event_id=ANY($1::text[]) AND state IN ('pending','failed') AND attempts=0`,[messageEvents]);
+        touched=[...messageEvents,...beside.reactions,...beside.answers,...await this.naming(db,[...messageEvents,...beside.reactions])];
         return {event_id:eventId,source_object_id:id,retired:body.retired,revision,authority:'owner',observation:'not_observed'};
-      // Notes carry across a hide or restore; each carry removes the notes that rest on a hidden message (ADR-0292).
-      },{notes:'all'});
+      // Notes carry across a hide or restore; each carry removes the notes that rest on a hidden message (ADR-0292). Only what
+      // is about the message is prepared and reviewed again, not the whole archive (ADR-0462).
+      },{notes:'all',refresh:()=>touched});
     return result;
   }
   /**
@@ -614,11 +616,13 @@ export class SourceRetirementRepository {
     }
     const events=[...(await this.savedEvents(targets.map(target=>target.object))).values()].flat().map(event=>event.id);
     // Nocheh's own message that memory never learns asks for no memory pass when nothing memory holds names it (ADR-0439).
-    const own=await this.neverLearned(events),reactions=own?await this.reactionEvents(targets.map(target=>target.object)):[];
-    let held=true;
+    // Any other hide asks again only for what is about these messages, not for the whole archive (ADR-0462).
+    const own=await this.neverLearned(events),beside=await this.about(targets.map(target=>target.object));
+    let touched:string[]|false=false;
     await new OwnerCommands(this.stores.control).run({admin:true,scope:null},operationId,
       {kind:'source_retirement',authority,objects:targets.map(target=>target.object)},async db=>{
-        held=!own||await this.named(db,[...events,...reactions]);
+        const naming=await this.naming(db,[...events,...beside.reactions]);
+        if(!own||naming.length)touched=[...events,...beside.reactions,...beside.answers,...naming];
         const take=over?` DO UPDATE SET decision_authority=EXCLUDED.decision_authority,revision=source_retirements.revision+1,updated_at=now()
           WHERE source_retirements.retired AND source_retirements.decision_authority=ANY($4::text[])`:' DO NOTHING';
         for(const target of targets) {
@@ -632,7 +636,7 @@ export class SourceRetirementRepository {
           WHERE event_id=ANY($1::text[]) AND state IN ('pending','failed') AND attempts=0`,[events]);
         await also?.(db);
         return {authority,objects:targets.map(target=>target.object)};
-      },{notes:'all',refresh:()=>held});
+      },{notes:'all',refresh:()=>touched});
   }
   /** Whether every one of these events is Nocheh's own message that memory never learns, such as its card or notice
    *  (ADR-0256): no Honcho write, learning or notes review is ever asked for it. */
@@ -645,22 +649,23 @@ export class SourceRetirementRepository {
     }
     return true;
   }
-  /** The events that react to these messages: hiding a message retires its reactions too (retiredAmong). */
-  private async reactionEvents(objects:readonly string[]):Promise<string[]> {
-    if(!objects.length)return [];
-    return (await this.archive.pool.query(`SELECT event_id FROM source_relations WHERE kind='reaction_to' AND target_id=ANY($1::text[])`,
-      [[...new Set(objects)]])).rows.map(row=>row.event_id as string);
+  /** The events that react to these messages, which hiding a message retires too (retiredAmong), and those that answer them. */
+  private async about(objects:readonly string[]):Promise<{reactions:string[];answers:string[]}> {
+    const rows=(await this.archive.pool.query(`SELECT DISTINCT event_id,kind FROM source_relations WHERE kind IN ('reaction_to','reply_to') AND target_id=ANY($1::text[])`,
+      [[...new Set(objects)]])).rows as {event_id:string;kind:string}[];
+    const of=(kind:string)=>rows.filter(row=>row.kind===kind).map(row=>row.event_id);
+    return {reactions:of('reaction_to'),answers:of('reply_to')};
   }
   /**
-   * Whether anything long-term memory holds or works on names one of these events: a Honcho write that is not retired
+   * The sources of what long-term memory holds or works on that names one of these events: a Honcho write that is not retired
    * (as its message or as evidence, which the correction sweep checks), a learning job or a notes review. Read inside the
    * hide's own command, after it holds the guard state.
    */
-  private async named(db:pg.PoolClient,events:readonly string[]):Promise<boolean> {
-    if(!events.length)return false;
-    return (await db.query(`SELECT EXISTS (SELECT 1 FROM memory_ingestion_receipts r WHERE r.retired_at IS NULL AND (r.source_reference->>'id'=ANY($1::text[])
-        OR EXISTS (SELECT 1 FROM jsonb_array_elements(r.source_references) evidence(value) WHERE evidence.value->>'id'=ANY($1::text[]))))
-      OR EXISTS (SELECT 1 FROM interpretation_jobs WHERE source_reference->>'id'=ANY($1::text[]))
-      OR EXISTS (SELECT 1 FROM native_review_jobs WHERE source_reference->>'id'=ANY($1::text[])) AS named`,[[...new Set(events)]])).rows[0].named===true;
+  private async naming(db:pg.PoolClient,events:readonly string[]):Promise<string[]> {
+    if(!events.length)return [];
+    return (await db.query(`SELECT r.source_reference->>'id' AS id FROM memory_ingestion_receipts r WHERE r.retired_at IS NULL AND (r.source_reference->>'id'=ANY($1::text[])
+        OR EXISTS (SELECT 1 FROM jsonb_array_elements(r.source_references) evidence(value) WHERE evidence.value->>'id'=ANY($1::text[])))
+      UNION SELECT source_reference->>'id' FROM interpretation_jobs WHERE source_reference->>'id'=ANY($1::text[])
+      UNION SELECT source_reference->>'id' FROM native_review_jobs WHERE source_reference->>'id'=ANY($1::text[])`,[[...new Set(events)]])).rows.map(row=>row.id as string);
   }
 }

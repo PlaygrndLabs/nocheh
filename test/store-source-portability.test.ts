@@ -16,6 +16,7 @@ import {SourcePortabilityRepository} from '../src/stores/source-portability.js';
 import {fixtureServices} from './fixture-agent.js';
 import {OwnerStorageApi} from '../src/stores/owner-api.js';
 import {honchoEngine} from '../src/memory/honcho.js';
+import {storageWorkflowOperations} from '../src/stores/workflow-operations.js';
 
 test('source-only portable records preserve originals and recover imports without live replies or learning',
   {skip:process.env.NOCHEH_STORES_FIXTURE!=='1',timeout:300000},async()=>{
@@ -108,6 +109,14 @@ test('source-only portable records preserve originals and recover imports withou
     await s.sourcePortability.import(owner,await s.sourcePortability.record(owner,live.reference.id));
     assert.equal((await stores.control.query('SELECT transport FROM source_intakes WHERE event_id=$1',[live.reference.id])).rows[0].transport,'capture');
     assert.equal(await s.access.canLearn(live.reference,await s.guards.state()),true);
+    // An archive pass prepares every message again, and asks a memory review only of those that may be learned: an import whose
+    // learning is off gets none (ADR-0462).
+    const work=storageWorkflowOperations(s,async()=>{throw Error('no runtime calls');}),epoch=(await s.guards.state()).epoch;
+    for(let i=0;i<100&&(await work.memory_review!('refresh',{owner:'inngest',epoch:1})).state!=='completed';i++);
+    const asked=async(family:string)=>new Set((await stores.control.query('SELECT job_id FROM workflow_registry WHERE family=$1 AND generation=$2',[family,epoch])).rows.map(row=>row.job_id));
+    const prepared=await asked('preparation'),reviewed=await asked('memory_review');
+    for(const id of [input.id,omitted.id,handed.id,live.reference.id])assert.ok(prepared.has(id));
+    assert.deepEqual([input.id,live.reference.id,omitted.id,handed.id].map(id=>reviewed.has('source:'+id)),[true,true,false,false]);
     const page=await request('/v1/exports/sources?limit=3');assert.equal(page.format,'nocheh-sources-v1');assert.equal(page.records.length,3);
     for(const r of page.records){assert.ok(!('derived' in r));assert.ok(!('guarded' in r));assert.notEqual(r.event.origin,'generated');}
     await request('/v1/exports/sources?limit=51',undefined,400);

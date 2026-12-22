@@ -43,8 +43,9 @@ export async function advanceReactionEpoch(db:pg.PoolClient,deferredAt?:number):
   await db.query("INSERT INTO guard_quiet_epochs(generation,epoch,reason) VALUES($1,$2,'reaction') ON CONFLICT DO NOTHING",[guard.generation,next]);
   // Every chat keeps its Hermes notes across it too (ADR-0292).
   await keepNotes(db,next,'all');
-  // Honcho keeps earlier reactions as evidence, so a reaction change never rechecks Honcho writes.
-  await requestWorkflow(db,'memory_review','refresh',next);
+  // Honcho keeps earlier reactions as evidence, so a reaction change never rechecks Honcho writes. Nor does it ask for an
+  // archive pass (ADR-0462): the reaction is learned as any new message is, and learning or a notes review that waits, or
+  // was cut off, renews itself. With a pass for each, none ever ended in a chat where people react often.
   return true;
 }
 

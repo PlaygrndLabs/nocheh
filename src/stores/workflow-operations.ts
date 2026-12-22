@@ -7,6 +7,7 @@ import {observation,type Observation,type WorkflowOperation} from '../workflows/
 import {enterFamily,leaveFamily,releaseOperation,requestWorkflow,type ExecutionAuthority,type WorkflowFamily} from '../workflows/store.js';
 import type {StorageServices} from './services.js';
 import type {GuardBinding} from './guards.js';
+import {sweepRow} from './memory-sweeps.js';
 import {nativeReconcileLimit} from './native-review.js';
 import {terminalLearningCodes} from './learning-engine.js';
 import {albumSettleMs} from './albums.js';
@@ -93,26 +94,6 @@ export function boundStorageOperations(operations:Partial<Record<WorkflowFamily,
   }])) as Partial<Record<WorkflowFamily,WorkflowOperation>>;
 }
 
-/** Epochs that change nothing a correction sweep checks, so a sweep keeps its place across them (ADR-0361): an automatic
- *  learning revision rewords a Fact, which no Honcho write and no message's learning rests on; and Honcho keeps earlier
- *  reactions as evidence, while a reaction asks the archive pass again on purpose. Any other epoch starts the sweep over. */
-const carriedEpochs={honcho:['learning','reaction'],memory_review:['learning']} as const;
-
-/** The family's sweep at the binding's epoch, made when missing. A new sweep starts where the newest earlier one stands
- *  when only carried epochs came after it, instead of from the first page; else from the first page. */
-export async function sweepRow(db:Pick<pg.PoolClient,'query'>,binding:GuardBinding,family:keyof typeof carriedEpochs,lock=false) {
-  const read=async()=>(await db.query(`SELECT * FROM learning_refresh_sweeps WHERE installation_generation=$1 AND guard_epoch=$2 AND family=$3${lock?' FOR UPDATE':''}`,
-    [binding.generation,binding.epoch,family])).rows[0];
-  const row=await read();if(row)return row;
-  const prior=(await db.query(`SELECT * FROM learning_refresh_sweeps WHERE installation_generation=$1 AND family=$2 AND guard_epoch<$3
-    ORDER BY guard_epoch DESC LIMIT 1`,[binding.generation,family,binding.epoch])).rows[0];
-  const carried=!!prior&&Number((await db.query(`SELECT count(*)::int AS n FROM guard_quiet_epochs WHERE generation=$1 AND epoch>$2 AND epoch<=$3
-    AND reason=ANY($4::text[])`,[binding.generation,prior.guard_epoch,binding.epoch,carriedEpochs[family]])).rows[0].n)===binding.epoch-Number(prior.guard_epoch);
-  await db.query(`INSERT INTO learning_refresh_sweeps(installation_generation,guard_epoch,family,source_after_sequence,learned_after,stage)
-    VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`,[binding.generation,binding.epoch,family,...carried?[prior.source_after_sequence,prior.learned_after,prior.stage]:[0,'','sources']]);
-  return await read();
-}
-
 export function storageWorkflowOperations(s:StorageServices,call:RuntimeCall):Partial<Record<WorkflowFamily,WorkflowOperation>> {
   const control=s.stores.control;
   const submit=async(family:WorkflowFamily,job:string,generation:number)=>{
@@ -145,7 +126,8 @@ export function storageWorkflowOperations(s:StorageServices,call:RuntimeCall):Pa
   /** The correction sweep and the deletion of a replaced session are what end a memory pause after an owner change
    * (native-memory.ts correcting). Each step works at the epoch current when it runs, but the epoch can move during a
    * step, as on a reaction, which asks for no sweep of its own. Closing the job then would leave memory paused with
-   * nothing left to end it, so the step runs again instead (ADR-0339). */
+   * nothing left to end it, so the step runs again instead (ADR-0339). So does a page of the archive pass, which would
+   * otherwise end where it stands (ADR-0462). */
   const holding=async(step:()=>Promise<Observation>)=>{
     try{return await step();}
     catch(error){if(error instanceof HttpError&&error.code==='guard_context_changed')return waiting('sync','prerequisite',1000);throw error;}
@@ -162,11 +144,15 @@ export function storageWorkflowOperations(s:StorageServices,call:RuntimeCall):Pa
       let stage=row.stage,after=row.source_after_sequence,learnedAfter=row.learned_after;
       if(stage==='sources') {
         const sources=await s.archive.page(String(after),25);
+        // An imported message whose learning is off is only prepared: its review would end as denied, and turning learning on
+        // starts a new pass. An archive can hold thousands of them (ADR-0462).
+        const unlearned=new Set((await db.query(`SELECT i.event_id FROM source_intakes i LEFT JOIN learning_consent c ON c.event_id=i.event_id
+          WHERE i.event_id=ANY($1::text[]) AND i.transport='import' AND c.enabled IS NOT TRUE`,[sources.map(source=>source.reference.id)])).rows.map(row=>row.event_id));
         for(const source of sources) {
           // As at capture, wire batches are transport evidence: their updates are prepared and reviewed on their own.
           if(source.kind==='telegram_wire')continue;
           await requestWorkflow(db,'preparation',source.reference.id,binding.epoch);
-          await requestWorkflow(db,family,'source:'+source.reference.id,binding.epoch);
+          if(!unlearned.has(source.reference.id))await requestWorkflow(db,family,'source:'+source.reference.id,binding.epoch);
         }
         after=sources.at(-1)?.sequence??after;if(sources.length<25)stage='done';
       }
@@ -237,7 +223,7 @@ export function storageWorkflowOperations(s:StorageServices,call:RuntimeCall):Pa
       return s.preparation.run(job,async(ref,app)=>Buffer.from(string((await call('source.file',{app,file_id:ref})).bytes_base64,70*1024*1024),'base64'),s.detectorVersion,s.detect,authority);
     },
     memory_review:async(job,authority)=>{
-      if(job==='refresh')return refresh('memory_review',authority);
+      if(job==='refresh')return holding(()=>refresh('memory_review',authority));
       const reaction=/^reactions:(\d{1,15})$/.exec(job);
       if(reaction)return fenced('memory_review',authority,async()=>{
         const db=await control.connect();

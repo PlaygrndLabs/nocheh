@@ -227,6 +227,9 @@ Checks and follow-ups:
 - A reworded Fact starts no memory sweep ([ADR-0361](docs/adr/0361-a-reworded-fact-starts-no-memory-sweep.md)): on the
   development install, after the update, "Replace long-term memory" reaches Ready, the epoch moves only on rewordings and
   owner changes, and open background work drains; no `invalid_learning_batch` job keeps retrying.
+- A reaction or a hide asks again only for its own messages
+  ([ADR-0462](docs/adr/0462-a-reaction-or-a-hide-asks-again-only-for-its-own-messages.md)): after the update, read only:
+  an archive pass that runs while people react reaches its end, and a reaction makes a handful of workflow runs.
 - Development startup order: a full tester run of `project_groups_stay_apart` alone.
 - A message waits for the running turn ([ADR-0321](docs/adr/0321-a-message-waits-for-the-running-turn.md)): the tester
   covers it (`message_waits_for_running_turn`); left is one live check, two messages in a row while the agent works.

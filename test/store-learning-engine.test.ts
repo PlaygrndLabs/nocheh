@@ -265,6 +265,10 @@ test('silent Honcho learning uses authorized relationship evidence and recovers 
     await stores.control.query("UPDATE interpretation_jobs SET state='running',attempts=1 WHERE id=$1",[resized]);await bump();
     assert.deepEqual(await learning.renew(nod),[],'a running job whose workflow is open is left to run');
     await stores.control.query("UPDATE workflow_registry SET state='skipped' WHERE family='memory_review' AND job_id=$1",['interpret:'+resized]);
+    // Few archive passes run since ADR-0462, so the look for stranded work after a start finds such a job as well.
+    await stores.control.query("UPDATE workflow_registry SET state='completed' WHERE family='memory_review' AND job_id=$1",['source:'+nod.id]);
+    const steps=await strandedSteps();await requestStrandedSources(stores.control,new Date(Date.now()+1));
+    assert.equal(await strandedSteps(),steps!+1,'a job a restart cut off asks for its source\'s step');
     // With Facts learning off (ADR-0422), nothing is asked again.
     await stores.control.query('UPDATE memory_facts_learning SET enabled=false');
     try{assert.deepEqual(await learning.renew(nod),[],'Facts learning is off');}
