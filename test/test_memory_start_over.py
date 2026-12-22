@@ -1,6 +1,10 @@
+import contextlib
+import io
+import re
 import unittest
 
-from tools.operations.memory.memory import start_over
+from tools.cli.main import LONG_TERM_MEMORY
+from tools.operations.memory.memory import main, start_over
 
 
 class FakeAPI:
@@ -32,6 +36,11 @@ class StartOverTest(unittest.TestCase):
         body = api.calls[2][1]
         self.assertEqual({k: body[k] for k in ('expected_revision', 'keep_notes')}, {'expected_revision': 7, 'keep_notes': False})
         self.assertTrue(body['operation_id'])
+
+    def test_nocheh_memory_sends_every_long_term_action_here(self):
+        with contextlib.redirect_stdout(io.StringIO()) as output, self.assertRaises(SystemExit):
+            main(['--help'])
+        self.assertEqual({*re.search(r'\{([a-z,-]+)\}', output.getvalue())[1].split(',')}, {*LONG_TERM_MEMORY})
 
 
 if __name__ == '__main__':

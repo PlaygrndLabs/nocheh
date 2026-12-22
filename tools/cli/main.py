@@ -19,6 +19,9 @@ ROOT = REPO_ROOT
 STATE = Path(os.environ.get("NOCHEH_STATE_DIR", str(DEFAULT_STATE))).resolve()
 GROUP_ID_RETIRED = ('--group-id is no longer used. To use Nocheh in a group, add it to the group from your own Telegram '
                     'account: it is on there at once. Turn a group on or off in the dashboard, under Chats.')
+# The memory actions tools/operations/memory/memory.py takes; the others inspect native Hermes memory.
+LONG_TERM_MEMORY = ('longterm', 'start-over', 'spaces', 'policy', 'shares', 'share', 'revoke', 'preview', 'recall', 'reviews', 'review',
+                    'pause', 'resume')
 
 
 def bootstrap(workspace=None):
@@ -301,7 +304,7 @@ def main():
         return honcho(rest)
     if args.command == 'memory':
         sys.path.insert(0, str(ROOT))
-        if rest and rest[0] in ('longterm','spaces','policy','shares','share','revoke','preview','recall','reviews','review','pause','resume'):
+        if rest and rest[0] in LONG_TERM_MEMORY:
             from tools.operations.memory.memory import main as memory
             return memory(rest)
         from tools.runtime.management import dispatch
