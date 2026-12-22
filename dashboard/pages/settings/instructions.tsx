@@ -207,7 +207,7 @@ export const instructions: {key: string; title: string; hint: string}[] = [
   {
     key: 'tasks.workflow',
     title: 'Learning how a group works',
-    hint: 'Used while “Update tasks from group messages” is on. About once a week Nocheh gives the model a group’s recent messages and asks for a short note on how the team works there: who hands work to whom, what its signals mean, how it sets priority. Each group message is then read with that note. You see and can rewrite each group’s note on its page in Chats. Keep the JSON answer it asks for.',
+    hint: 'Used while “Update tasks from group messages” is on. About once a week, and after you change “How this project works” on the project’s page, Nocheh gives the model a group’s recent messages with that text and asks for a short note on how the team works there: who hands work to whom, what its signals mean, how it sets priority. Each group message is then read with that note. You see and can rewrite each group’s note on its page in Chats. Keep the JSON answer it asks for.',
   },
   {
     key: 'tasks.scan',
@@ -217,7 +217,7 @@ export const instructions: {key: string; title: string; hint: string}[] = [
   {
     key: 'tasks.code',
     title: 'Updating tasks from the code',
-    hint: 'Used when “Update tasks from group messages” is on in Settings › Tasks and a project has its GitLab or its GitHub repositories connected. It tells the model how to read a push, or what just happened to a pull request, together with the group’s chat, and decide what it changes in the task list. Write how your team works in Settings › Tasks, or in the group’s own note, not here. Keep the JSON answer it asks for: Nocheh checks that answer and drops anything else.',
+    hint: 'Used when “Update tasks from group messages” is on in Settings › Tasks and a project has its GitLab or its GitHub repositories connected. It tells the model how to read a push, or what just happened to a pull request, together with the group’s chat, and decide what it changes in the task list. Write how your team works in “How this project works” on the project’s page, or in the group’s own note, not here. Keep the JSON answer it asks for: Nocheh checks that answer and drops anything else.',
   },
   {
     key: 'tasks.group_texts',

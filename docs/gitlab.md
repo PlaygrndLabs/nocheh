@@ -35,9 +35,9 @@ changes it is sure of and sends no message.
 
 - It sees the repository's name, the branch, who did it and the first line of each commit message; never code, file
   names, descriptions or comments. Write commit messages and branch names that say what the work is.
-- What a push or a merge means is not fixed. Nocheh judges it from the chat, the task and how the group works. If it reads
-  one wrong, say how the team works in **How this group works** on the group's page in **Chats**, or, for what holds in
-  every group, in **Settings › Tasks**.
+- What a push or a merge means is not fixed. Nocheh judges it from the chat, the task and how the team works. If it reads
+  one wrong, say how the team works in **How this project works** on the project's page in **Memory › Projects**, or, for
+  what holds in one group only, in **How this group works** on the group's page in **Chats**.
 - Pushes close together are read as one, about 4 minutes after the last. Each of the project's groups reads them with its
   own chat.
 - The task's **History** says which push or merge request moved it, with a link, a reason and **Undo**.
