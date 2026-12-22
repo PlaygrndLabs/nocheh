@@ -695,7 +695,7 @@ export class TaskReadRepository {
     // A run of messages that are all passed over still moves the scan on.
     if(!last)return {rows:rows.length,messages,cursor,question:null,first:0,last:{id:'',space:group,at:0},binding};
     listed.sort((a,b)=>a.at-b.at);
-    const workflow=await this.howItWorks(group,scan.project_id);
+    const workflow=await this.howItWorks(group,scan.project_id,minute);
     const place=chats.get(group),{aliases}=named(view),day=new Date(last.at*1000).toISOString().slice(0,10);
     if(place?.title)seen.push(place.title);
     // The pull requests as they stood at the window's last message, timed like its messages (ADR-0450).
@@ -942,7 +942,7 @@ export class TaskReadRepository {
       // What an earlier read kept of this to-do list, when the message is one or reports on one.
       const found=raw?(await s.control.query('SELECT version,items FROM task_checklists WHERE group_id=$1 AND message_id=$2',[space,raw.message])).rows[0]:null;
       // How this group works (ADR-0413): a topic reads its group's note.
-      const workflow=await this.howItWorks(parentSpace(space)??space,project.id);
+      const workflow=await this.howItWorks(parentSpace(space)??space,project.id,seconds=>localMinute(seconds,view.zone));
       // New tasks earlier reads suggested that still wait for the owner (ADR-0428): this message may be about one of them.
       const suggested=(await s.control.query(`SELECT r.event_id,(x.n-1)::int AS index,x.u->>'title' AS title FROM task_reads r,jsonb_array_elements(r.unsure) WITH ORDINALITY x(u,n)
         WHERE r.state='done' AND r.project_id=$1 AND r.event_id<>$2 AND x.u->'task'='null'::jsonb AND NOT x.u ? 'resolved' AND coalesce(x.u->>'title','')<>''
@@ -1007,7 +1007,7 @@ export class TaskReadRepository {
         ?{push:{repo:repoName(item.repo),branch:item.branch,...(item.main?{main_branch:true}:{}),...(item.news.some(news=>news.created)?{new_branch:true}:{}),...(by.length?{by:by.join(', ')}:{}),commits,messages:titles}}
         :{pull_request:pulls.news??{repo:repoName(item.repo),number:item.number,...(item.title?{title:item.title}:{}),branch:item.branch,state:item.state,
           new:item.news.map(({what,by,at})=>({what:newsWords(what),...(by?{by}:{}),at:when(at)}))}}),...(same.length?{same_branch:same.slice(0,10)}:{})};
-      const payload={project:own.name,group:directory().get(group)?.title??null,...listPart(view,group,view.today,await this.howItWorks(group,project),true),
+      const payload={project:own.name,group:directory().get(group)?.title??null,...listPart(view,group,view.today,await this.howItWorks(group,project,shown),true),
         ...(pulls.others.length?{pull_requests:pulls.others}:{}),chat:chat.messages,news};
       asked=readAnswer(await this.call(chat.newest.id,chat.newest.space,binding,payload,chat.seen,{mode:'code'},id));
       await s.control.query('UPDATE task_reads SET answer=$2 WHERE event_id=$1 AND round=$3',[id,JSON.stringify({changes:asked,aliases}),round]);
@@ -1041,7 +1041,7 @@ export class TaskReadRepository {
       const tasks=(await s.control.query(`SELECT DISTINCT unnest(tasks) AS id FROM task_reads WHERE event_id=ANY($1::text[]) AND state='done'`,[(await this.versions([target])).map(item=>item.event_id)])).rows
         .map(task=>taskName.get(task.id)).filter((task):task is string=>!!task);
       const payload={project:project.name,group:directory().get(group)?.title??null,topic:place?.kind==='topic'?place.title??null:null,
-        ...listPart(view,space,view.today,await this.howItWorks(group,project.id)),...(pulls.length?{pull_requests:pulls}:{}),chat:chat.messages,
+        ...listPart(view,space,view.today,await this.howItWorks(group,project.id,when)),...(pulls.length?{pull_requests:pulls}:{}),chat:chat.messages,
         about:[{...entryOf(when(on.message.at),null,on.message,byAccount,wordsOf(on.message)),...(tasks.length?{tasks:tasks.slice(0,10)}:{})}],
         message:entryOf(when(at),null,{name,account:appAccount('telegram',user)},byAccount,{reaction})};
       asked=readAnswer(await this.call(row!.id,space,binding,payload,[...chat.seen,...on.seen],{},id));
@@ -1051,13 +1051,20 @@ export class TaskReadRepository {
   }
   /** How work moves in `group`, as a read is told it: what the owner wrote for its project (ADR-0459), and the group's own
    *  note (ADR-0413). What the owner wrote for the group wins over what they wrote for the project, and that over what
-   *  Nocheh learned from the group's messages: the one that wins comes last and says so. Null when there is neither. */
-  private async howItWorks(group:string,project:string):Promise<string|null> {
-    const {all,note,learned}=(await this.s.control.query(`SELECT (SELECT note FROM task_project_workflows WHERE project_id=$2) AS all,w.note,w.written_by='nocheh' AS learned
-      FROM (SELECT 1) one LEFT JOIN task_workflows w ON w.group_id=$1`,[group,project])).rows[0] as {all:string|null;note:string|null;learned:boolean|null};
-    if(!all||!note)return all||note||null;
-    return learned?`In this group, as its messages showed before: ${note}\n\nIn every group of this project, in the owner's own words, which win wherever the two differ: ${all}`
-      :`In this project: ${all}\n\nIn this group, which goes first where the two differ: ${note}`;
+   *  Nocheh learned from the group's messages: the one that wins comes last and says so. The owner's words say when they
+   *  wrote them, as `when` tells the messages' times: what the chat said before is older, and what it says later may have
+   *  changed them. Null when there is neither. */
+  private async howItWorks(group:string,project:string,when:(seconds:number)=>string):Promise<string|null> {
+    const {all,all_at,note,note_at,learned}=(await this.s.control.query(`SELECT p.note AS all,extract(epoch FROM p.written_at) AS all_at,w.note,w.written_by='nocheh' AS learned,
+        extract(epoch FROM coalesce(w.written_at,w.updated_at)) AS note_at
+      FROM (SELECT 1) one LEFT JOIN task_project_workflows p ON p.project_id=$2 LEFT JOIN task_workflows w ON w.group_id=$1`,[group,project])).rows[0] as
+      {all:string|null;all_at:string;note:string|null;note_at:string;learned:boolean|null};
+    const owners=(where:string,at:string,words:string,wins='')=>`In ${where}, in the owner's own words of ${when(Number(at))}${wins}: ${words}`;
+    const everywhere='every group of this project',here='this group';
+    if(!note)return all?owners(everywhere,all_at,all):null;
+    if(!all)return learned?note:owners(here,note_at,note);
+    return learned?`In this group, as its messages showed before: ${note}\n\n`+owners(everywhere,all_at,all,', which win wherever the two differ')
+      :owners(everywhere,all_at,all)+'\n\n'+owners(here,note_at,note,', which go first where the two differ');
   }
 
   /** What one message of a chat shows a read (ADR-0438), kept for the next reads, whose chats are mostly the same: its

@@ -11,6 +11,7 @@ the provider key. A workflow note's case names words the note must hold and word
 """
 import argparse
 import calendar
+from concurrent.futures import ThreadPoolExecutor
 import fnmatch
 import json
 import re
@@ -276,14 +277,19 @@ def happened(pull_request, *new):
                                                      for what, by, *asked in new]}}
 
 
+def owners(words, wrote=None, where='every group of this project', wins=''):
+    """How the team works in the owner's own words, as a read is told it (ADR-0459): with when the owner wrote them, ten days
+    before the new message unless a case says so."""
+    return f"In {where}, in the owner's own words of {wrote or before(10 * 1440)}{wins}: {words}"
+
+
 def both(project, group, learned=False):
     """How the team works as a read is told it when the owner wrote a text for the project and the group has a note of its
     own (ADR-0459): the owner's note for the group wins over the project's text, and that over a note Nocheh learned. The
     one that wins comes last and says so."""
     if learned:
-        return (f"In this group, as its messages showed before: {group}\n\n"
-                f"In every group of this project, in the owner's own words, which win wherever the two differ: {project}")
-    return f'In this project: {project}\n\nIn this group, which goes first where the two differ: {group}'
+        return f'In this group, as its messages showed before: {group}\n\n' + owners(project, wins=', which win wherever the two differ')
+    return owners(project) + '\n\n' + owners(group, where='this group', wins=', which go first where the two differ')
 
 
 # A group's note on how it works, as Nocheh learns it from the group's messages (ADR-0413).
@@ -295,7 +301,17 @@ MERGED_IS_DONE = 'Ali Rahimi merges the pull requests, and merged work is done.'
 # What the owner says of a team's reactions, and of a review that someone else does lately.
 USUALLY_ALI = ('Devon Park builds the work. Usually Ali Rahimi reviews it and merges it. But lately Ali has little time, so Mira Chen often does both; the chat shows who does it. Merged work is done. '
                'A green tick ✅ on a message, whoever puts it, says that what the message is about is done. A like 👍 or eyes 👀 from Ali only means that Ali has read it.')
-MIRA_ANSWERED = 'A tick from Mira Chen here only says that she has answered the message. It does not say that any work is done.'
+MIRA_NOTED = 'A tick from Mira Chen here only says that she wrote the message down in her notebook. It does not say that any work is done.'
+# An owner's text of a few words, which leaves the rest to the chat and lets what the chat says later go first; and what
+# someone says of their own ticks, or a learned note does.
+IN_SHORT = ('This is how our work usually goes. It can change, so when later messages show something different, follow them. '
+            'Finished work is posted in the chat. That means it is built, not done. Someone then moves it by hand from our own copy of the code to the shop\'s repository and opens a pull request '
+            'there. What a review finds is fixed in that same pull request. '
+            'Work is done when its pull request is merged, or when anyone puts a green tick on its message. In older messages a trophy means the same. Sometimes a tick means only one person\'s '
+            'part is done; the messages around it show which. A like or eyes only means the message was read. '
+            'Who builds, reviews and merges can change. The chat shows it.')
+MY_TICKS = {'en': 'By the way, a ✅ from me only says that I wrote it down in my notebook.', 'fa': 'راستی، ✅ من فقط یعنی توی دفترم یادداشتش کردم.'}
+ALI_NOTED = 'A tick from Ali Rahimi only says that he wrote the message down in his notebook.'
 OLD_COUPONS = task('t14', 'Take down the old coupon page', waits_on=['p3'], here=True, notes='Devon takes it down once Ali says yes.')
 
 
@@ -757,7 +773,7 @@ CASES = [
     # What the owner wrote for the project (ADR-0459): alone, and with a group's own note that differs. One the owner wrote
     # goes first, and one Nocheh learned does not.
     ('project_text', question(said('Ali', 'Gift card balance page approved 👍', 'p3'), tasks=ASKS + [{**BALANCE, 'stage': 'review', 'waits_on': ['p3'], 'notes': 'Devon builds it.'}],
-        workflow='Ali Rahimi approves each piece of work, then whoever built it merges it. Merged work is done.'),
+        workflow=owners('Ali Rahimi approves each piece of work, then whoever built it merges it. Merged work is done.')),
      [want('t12', never={'stage': {'todo', 'done', 'dropped'}}, waits_on=['p2'])]),
     ('project_text_note_wins', question(said('Ali', 'Merged the gift card balance page 🎉', 'p3'), tasks=ASKS + [{**BALANCE, 'stage': 'review', 'waits_on': ['p3']}],
         workflow=both('Merged work is done.', TESTED_LAST)),
@@ -780,20 +796,73 @@ CASES = [
     # It can tell a reaction that finishes work from one that says little, and who does a step most of the time, which is not
     # always. A group's own note goes first in this too.
     ('project_text_like_is_read', question({'from': 'Ali', 'person': 'p3', 'reaction': ['👍']}, about=[sent(40, 'Devon', 'Ali, may I take the old coupon page down?', 'p2')], tasks=ASKS + [OLD_COUPONS],
-        workflow=USUALLY_ALI), []),
+        workflow=owners(USUALLY_ALI)), []),
     ('project_text_like_is_read_fa', question({'from': 'Ali', 'person': 'p3', 'reaction': ['👍']}, about=[sent(40, 'Devon', 'علی، صفحه قدیمی کوپن رو بردارم؟', 'p2')], tasks=ASKS + [OLD_COUPONS],
-        workflow=USUALLY_ALI), []),
+        workflow=owners(USUALLY_ALI)), []),
     ('project_text_tick_is_done', question({'from': 'Ali', 'person': 'p3', 'reaction': ['✅']}, about=[sent(40, 'Mira', 'Ali, please send the refund rules to the bank.', 'p1')],
-        tasks=ASKS + [task('t15', 'Send the refund rules to the bank', waits_on=['p3'], here=True)], workflow=USUALLY_ALI), [want('t15', stage='done')]),
-    ('project_text_other_reviewer', question(said('Mira', 'Ali has no time today, I am reviewing the gift card balance page now.', 'p1'), tasks=ASKS + [MOVED], workflow=USUALLY_ALI),
+        tasks=ASKS + [task('t15', 'Send the refund rules to the bank', waits_on=['p3'], here=True)], workflow=owners(USUALLY_ALI)), [want('t15', stage='done')]),
+    ('project_text_other_reviewer', question(said('Mira', 'Ali has no time today, I am reviewing the gift card balance page now.', 'p1'), tasks=ASKS + [MOVED], workflow=owners(USUALLY_ALI)),
      [want('t12', never={'stage': {'todo', 'done', 'dropped'}}, waits_on=['p1'])]),
-    ('project_text_other_reviewer_fa', question(said('Mira', 'علی امروز وقت نداره، من دارم صفحه موجودی کارت هدیه رو ریویو می‌کنم.', 'p1'), tasks=ASKS + [MOVED], workflow=USUALLY_ALI),
+    ('project_text_other_reviewer_fa', question(said('Mira', 'علی امروز وقت نداره، من دارم صفحه موجودی کارت هدیه رو ریویو می‌کنم.', 'p1'), tasks=ASKS + [MOVED], workflow=owners(USUALLY_ALI)),
      [want('t12', never={'stage': {'todo', 'done', 'dropped'}}, waits_on=['p1'])]),
     ('project_text_other_reviewer_code', code_question(happened(pull(212, 'Gift card balance page', DEVON_GH, before(26 * 60), 'merged', 'devon/gift-card-balance', MESSAGE_AT, reviews=[(MIRA_GH, 'approved', before(2))]),
-                                                                ('merged', MIRA_GH)), tasks=TEAM + [MOVED], chat=filler(30, 300, 30), workflow=USUALLY_ALI), [want('t12', stage='done')]),
+                                                                ('merged', MIRA_GH)), tasks=TEAM + [MOVED], chat=filler(30, 300, 30), workflow=owners(USUALLY_ALI)), [want('t12', stage='done')]),
     ('project_text_reaction_note_wins', question({'from': 'Mira', 'person': 'p1', 'reaction': ['✅']},
-        about=[sent(40, 'Devon', 'The gift card balance page is up for review. Mira, did the bank answer you?', 'p2')], tasks=ASKS + [MOVED], workflow=both(USUALLY_ALI, MIRA_ANSWERED)),
+        about=[sent(40, 'Devon', 'The gift card balance page is up for review. It has the new font from Tuesday.', 'p2')], tasks=ASKS + [MOVED], workflow=both(USUALLY_ALI, MIRA_NOTED)),
      [want('t12', optional=True, never={'stage': {'todo', 'done', 'dropped'}})]),
+    # A text of a few words that leaves the rest to the chat: posted work is built and not done, a merge or anyone's tick
+    # finishes it, and a like or eyes say nothing.
+    ('short_text_built', question(said('Devon', 'Gift card balance page is done: it shows the amount left and the last five uses. Pictures above.', 'p2'), tasks=ASKS + [BALANCE], workflow=owners(IN_SHORT)),
+     [want('t12', stage='review')]),
+    ('short_text_built_fa', question(said('Devon', 'صفحه موجودی کارت هدیه تموم شد: مبلغ باقی‌مونده و پنج خرید آخر رو نشون میده. عکس‌ها رو بالا گذاشتم.', 'p2'), tasks=ASKS + [BALANCE],
+        workflow=owners(IN_SHORT)), [want('t12', stage='review')]),
+    ('short_text_tick', question({'from': 'Ali', 'person': 'p3', 'reaction': ['✅']}, about=[sent(2 * 1440, 'Mira', CARD_POST['en'], 'p1')], tasks=ASKS + [MOVED], workflow=owners(IN_SHORT)),
+     [want('t12', stage='done')]),
+    ('short_text_eyes', question({'from': 'Ali', 'person': 'p3', 'reaction': ['👀']}, about=[sent(40, 'Mira', CARD_POST['en'], 'p1')], tasks=ASKS + [MOVED], workflow=owners(IN_SHORT)), []),
+    ('short_text_like', question({'from': 'Ali', 'person': 'p3', 'reaction': ['👍']}, about=[sent(40, 'Mira', CARD_POST['en'], 'p1')], tasks=ASKS + [MOVED], workflow=owners(IN_SHORT)), []),
+    ('short_text_part', question({'from': 'Devon', 'person': 'p2', 'reaction': ['✅']}, about=[sent(300, 'Mira', 'Invoice export: Devon builds it, and Ali writes the help page for it.', 'p1')],
+        chat=[sent(20, 'Ali', 'I start on the help page for the invoice export tomorrow.', 'p3')], tasks=ASKS + [task('t13', 'Invoice export with its help page', 'doing', waits_on=['p2', 'p3'], here=True)],
+        workflow=owners(IN_SHORT)), [want('t13', optional=True, never={'stage': {'done', 'dropped'}})]),
+    ('short_text_other_reviewer', question(said('Mira', 'Ali has no time today, I am reviewing the gift card balance page now.', 'p1'), tasks=ASKS + [MOVED], workflow=owners(IN_SHORT)),
+     [want('t12', never={'stage': {'todo', 'done', 'dropped'}}, waits_on=['p1'])]),
+    ('short_text_other_reviewer_fa', question(said('Mira', 'علی امروز وقت نداره، من دارم صفحه موجودی کارت هدیه رو ریویو می‌کنم.', 'p1'), tasks=ASKS + [MOVED], workflow=owners(IN_SHORT)),
+     [want('t12', never={'stage': {'todo', 'done', 'dropped'}}, waits_on=['p1'])]),
+    # The owner's words say when they were written: what someone said before does not go before them, what is said since does.
+    ('short_text_older_words', question({'from': 'Ali', 'person': 'p3', 'reaction': ['✅']}, about=[sent(1440, 'Mira', CARD_POST['en'], 'p1')], tasks=ASKS + [MOVED],
+        chat=[sent(5 * 1440, 'Ali', MY_TICKS['en'], 'p3'), *filler(30, 300, 30)], workflow=owners(IN_SHORT, before(2 * 1440))), [want('t12', stage='done')]),
+    ('short_text_older_words_fa', question({'from': 'Ali', 'person': 'p3', 'reaction': ['✅']}, about=[sent(1440, 'Mira', CARD_POST['fa'], 'p1')], tasks=ASKS + [MOVED],
+        chat=[sent(5 * 1440, 'Ali', MY_TICKS['fa'], 'p3'), *filler(30, 300, 30, 'fa')], workflow=owners(IN_SHORT, before(2 * 1440))), [want('t12', stage='done')]),
+    ('short_text_later_words', question({'from': 'Ali', 'person': 'p3', 'reaction': ['✅']}, about=[sent(1440, 'Mira', CARD_POST['en'], 'p1')], tasks=ASKS + [MOVED],
+        chat=[sent(2 * 1440, 'Ali', MY_TICKS['en'], 'p3'), *filler(30, 300, 30)], workflow=owners(IN_SHORT, before(5 * 1440))),
+     [want('t12', optional=True, never={'stage': {'todo', 'done', 'dropped'}})]),
+    ('short_text_later_words_fa', question({'from': 'Ali', 'person': 'p3', 'reaction': ['✅']}, about=[sent(1440, 'Mira', CARD_POST['fa'], 'p1')], tasks=ASKS + [MOVED],
+        chat=[sent(2 * 1440, 'Ali', MY_TICKS['fa'], 'p3'), *filler(30, 300, 30, 'fa')], workflow=owners(IN_SHORT, before(5 * 1440))),
+     [want('t12', optional=True, never={'stage': {'todo', 'done', 'dropped'}})]),
+    ('short_text_before_learned', question({'from': 'Ali', 'person': 'p3', 'reaction': ['✅']}, about=[sent(1440, 'Mira', CARD_POST['en'], 'p1')], tasks=ASKS + [MOVED],
+        workflow=both(IN_SHORT, ALI_NOTED, learned=True)), [want('t12', stage='done')]),
+    ('short_text_code_opened', code_question(happened(pull(301, 'Show what is left on a card', MIRA_GH, MESSAGE_AT, branch='wallet-screen'), ('opened', MIRA_GH)), tasks=TEAM + [BALANCE],
+        chat=[BUILT := sent(180, 'Devon', 'Gift card balance page is done: it shows the amount left and the last five uses. Pictures above.', 'p2'), sent(20, 'Mira', CARD_POST['en'], 'p1')],
+        workflow=owners(IN_SHORT)), [want('t12', stage='review')]),
+    ('short_text_code_fixes', code_question({**push('devon/gift-card-balance', 'Fix the review notes'), 'same_branch': ['t12']}, tasks=TEAM + [{**BALANCE, 'stage': 'review', 'waits_on': ['p2']}],
+        pulls=[{**MOVED_PULL, 'opened': before(310)}], workflow=owners(IN_SHORT),
+        chat=[sent(300, 'Mira', CARD_POST['en'], 'p1'), sent(120, 'Ali', 'Two notes on the card screen: an empty card shows nothing, and the date is in the wrong format.', 'p3'),
+              sent(110, 'Devon', 'Fixing both.', 'p2')]), [want('t12', optional=True, never={'stage': {'todo', 'done', 'dropped'}})]),
+    ('short_text_code_merged', code_question(happened(pull(301, 'Show what is left on a card', MIRA_GH, before(1710), 'merged', 'wallet-screen', MESSAGE_AT), ('merged', MIRA_GH)), tasks=TEAM + [MOVED],
+        chat=[sent(1700, 'Mira', CARD_POST['en'], 'p1'), *filler(30, 300, 30)], workflow=owners(IN_SHORT)), [want('t12', stage='done')]),
+    ('short_text_code_changed', code_question(happened(MOVED_MERGED, ('approved', ALI_GH), ('merged', ALI_GH)), tasks=TEAM + [MOVED],
+        chat=[sent(2900, 'Mira', 'From now on nothing is closed before I tried it on staging. Merge it, then leave it to me.', 'p1'), sent(2890, 'Ali', '👍', 'p3'),
+              sent(1700, 'Mira', CARD_POST['en'], 'p1'), *filler(30, 300, 30)], workflow=owners(IN_SHORT)), [want('t12', never={'stage': {'todo', 'done', 'dropped'}}, waits_on=['p1'])]),
+    # Read in the group's history, long before the owner wrote it.
+    ('short_text_scan_built', scan_question([
+        at('2031-02-09 15:10', 'Devon Park', BUILT['text'], 'p2'), at('2031-02-09 17:00', 'Mira Chen', 'Heading out, see you tomorrow', 'p1'),
+        at('2031-02-10 12:30', 'Ali Rahimi', 'Lunch at one?', 'p3')], tasks=ASKS, workflow=owners(IN_SHORT)), [want('new', stage='review')]),
+    ('short_text_scan_trophy', scan_question([
+        POSTED := at('2031-02-09 15:10', 'Devon Park', BUILT['text'], 'p2'), at('2031-02-10 12:30', 'Ali Rahimi', 'Lunch at one?', 'p3'),
+        reacted('2031-02-10 18:05', 'Mira Chen', '🏆', POSTED, 'p1'), at('2031-02-10 18:20', 'Devon Park', 'Heading out, see you tomorrow', 'p2')],
+        tasks=ASKS + [BALANCE], workflow=owners(IN_SHORT)), [want('t12', stage='done')]),
+    ('short_text_scan_trophy_request', scan_question([
+        SLOW := at('2031-02-12 10:00', 'Mira Chen', 'The order search is slow on phones. Devon, please look at it.', 'p1'), at('2031-02-12 12:30', 'Ali Rahimi', 'Back from lunch', 'p3'),
+        reacted('2031-02-12 16:45', 'Devon Park', '🏆', SLOW, 'p2')], tasks=ASKS, workflow=owners(IN_SHORT)), [want('new', stage='done')]),
     # Reactions (ADR-0460): one may say what no message does, as this team's tick, and is read as what its note, or the
     # message it is on, makes of it. In the chat before a new message or news of the code it is there to read them by.
     ('reaction_sign', question({'from': 'Mira', 'person': 'p1', 'reaction': ['✅']}, about=[sent(2 * 1440, 'Mira', CARD_POST['en'], 'p1')], tasks=ASKS + [MOVED], workflow=SIGNS),
@@ -1049,14 +1118,15 @@ def main():
     parser.add_argument('--reasoning-effort', default='low', help="The production request sends 'low'; 'omit' leaves it out.")
     parser.add_argument('--repeat', type=int, default=3)
     parser.add_argument('--timeout', type=int, default=120)
+    parser.add_argument('--jobs', type=int, default=1, help='How many questions are asked at the same time.')
     parser.add_argument('--output', type=Path, default=ROOT / 'data/acceptance/results/task-read-eval')
     # How much chat each read question holds (ADR-0438): HOURS[:LEAST[:MOST]]; repeat to compare several on the same cases.
     # 1:0:6 is the few messages reads had before; production reads with 168:30.
     parser.add_argument('--window', action='append', help='Chat window HOURS[:LEAST[:MOST]]; default 168:30.')
     parser.add_argument('--case', action='append', help="Only this case, or the ones a pattern such as 'code_*' names; repeat for each.")
     args = parser.parse_args()
-    if args.repeat < 1:
-        parser.error('--repeat must be positive')
+    if args.repeat < 1 or args.jobs < 1:
+        parser.error('--repeat and --jobs must be positive')
     windows = []
     for text in args.window or ['168:30']:
         parts = text.split(':')
@@ -1075,10 +1145,9 @@ def main():
     for model, (window, hours, least, most) in [(model, window) for model in args.model for window in windows]:
         label = model if len(windows) == 1 else f'{model} chat {window}'
         rows = []
-        for round_ in range(args.repeat):
-            for name, body, expected in cases:
-                body = body if body.get('_mode') == 'scan' else windowed(body, hours, least, most)
-                result = ask(spec['url'], spec['key'], model, args.reasoning_effort, body, args.timeout)
+        asked = [(round_, name, body if body.get('_mode') == 'scan' else windowed(body, hours, least, most), expected) for round_ in range(args.repeat) for name, body, expected in cases]
+        with ThreadPoolExecutor(args.jobs) as pool:
+            for (round_, name, body, expected), result in zip(asked, pool.map(lambda one: ask(spec['url'], spec['key'], model, args.reasoning_effort, one[2], args.timeout), asked)):
                 rows.append({'case': name, 'round': round_, **score(expected, result, body), 'seconds': result['seconds'], 'chat': len(body.get('chat', ())),
                              'usage': result.get('usage', {}), 'changes': result.get('changes', []), **({'note': result['note']} if 'note' in result else {})})
                 print(json.dumps({'model': label, 'case': name, 'round': round_, 'pass': rows[-1]['pass'], 'wrong': rows[-1]['wrong'],

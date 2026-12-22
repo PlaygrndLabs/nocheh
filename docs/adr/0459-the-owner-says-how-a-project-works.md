@@ -13,6 +13,8 @@ owner merges it.
 - A project can have several groups with different people in them and one way of working. What holds in all of them,
   such as who reviews or when work counts as done, had no place of its own: the owner had to write it into each group's
   note, also where a person it names is not in that group.
+- A team changes its ways, and a text with every detail of them is soon wrong. The owner expects the agent to see the
+  details in the messages, and to be told in general only what they do not show.
 </context>
 
 <decision>
@@ -25,6 +27,9 @@ owner merges it.
 - Where the two differ, the one that wins comes last and says so: a note the owner wrote for the group, because it says
   what is different there; but not a note Nocheh learned, which only shows what the group's messages looked like and
   tells what the owner's words leave open.
+- The owner's words, on a project or on one group, come with when the owner wrote them, by the same clock as the messages.
+  What someone said before then on how the team works gives way to them, and what is said later goes before them. So a few
+  general lines are enough, and they stay right when the team changes something: the chat says what.
 - The instructions call `workflow` a note on how the team works, and no longer one learned from the group's own messages.
 - The learning of a group's note does not see the project's text, so a note says only what the group's own messages
   show.
@@ -36,6 +41,8 @@ owner merges it.
 - While it is empty, a read is asked the same question as before.
 - It counts from the next read on. What the list says already stays.
 - What is true for one group alone belongs in that group's note.
-- Checks: `test/store-task-reads.test.ts`, a browser test in `test/dashboard-pages.browser.mjs`, and the 7 made-up
-  `project_text*` cases of `tools/acceptance/task_read_eval.py`.
+- Checks: `test/store-task-reads.test.ts`, `test/store-task-code-reads.test.ts`, a browser test in
+  `test/dashboard-pages.browser.mjs`, and the made-up `project_text*` and `short_text*` cases of
+  `tools/acceptance/task_read_eval.py`; the second kind has a text of a few general lines, and people who say otherwise
+  before and after it.
 </consequences>

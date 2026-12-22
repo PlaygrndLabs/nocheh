@@ -219,7 +219,9 @@ wrong, and Nocheh keeps your words; **Learn again** asks Nocheh to write it afre
 ([ADR-0413](adr/0413-each-group-has-a-learned-workflow-note.md)). What holds in all groups of a
 project, such as who reviews or when work is done, you write once on the project's page in Memory ›
 Projects, under **How this project works**. Nocheh reads it beside each group's note. Where the two
-differ, a note you wrote goes first, and your project's text goes before a note Nocheh learned
+differ, a note you wrote goes first, and your project's text goes before a note Nocheh learned. A few
+general lines are enough: Nocheh finds the rest in the messages, and what your team writes after you
+saved your text can still change how it reads it
 ([ADR-0459](adr/0459-the-owner-says-how-a-project-works.md)).
 
 Nocheh reads a group's messages with the reactions on them: who put which one, and when, also in

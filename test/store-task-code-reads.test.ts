@@ -196,8 +196,8 @@ test('news of a project\'s code is read by each of its groups with its own chat,
 
     // Once both groups talk, each reads the news with its own chat and its own note, beside the owner's words for
     // the project (ADR-0459): neither sees the other's chat, and a new task is the group's whose read added it.
-    await s.taskReads.saveProjectWorkflow(owner,{project,expected_revision:0,note:'Merged means done.'});
-    await db.query(`INSERT INTO task_workflows(group_id,note,written_by) VALUES($1,'Refunds are done once Ali paid one out.','owner')`,[B]);
+    const wrote=(await s.taskReads.saveProjectWorkflow(owner,{project,expected_revision:0,note:'Merged means done.'})).written_at!.slice(0,16).replace('T',' ');
+    await db.query(`INSERT INTO task_workflows(group_id,note,written_by,written_at) VALUES($1,'Refunds are done once Ali paid one out.','owner','2026-07-01T08:30:20Z')`,[B]);
     await say('The refund form goes live on Monday',2,B_TG,null);
     answer=question=>question.group==='Payments team'?[change('new',['title'],{title:'Refund form'})]:[];
     await call(push('feature/refunds',1,['Refund form']));
@@ -205,8 +205,9 @@ test('news of a project\'s code is read by each of its groups with its own chat,
     const of=(title:string)=>last(question=>question.group===title),shop=of('Shop team'),payments=of('Payments team');
     assert.deepEqual([shop.news.push,shop.news.push.branch],[payments.news.push,'feature/refunds'],'the same news');
     assert.deepEqual([shop.chat.map((item:any)=>item.text).includes('The refund form goes live on Monday'),payments.chat.map((item:any)=>item.text)],[false,['The refund form goes live on Monday']]);
-    assert.deepEqual([shop.workflow,payments.workflow],['Merged means done.',
-      'In this project: Merged means done.\n\nIn this group, which goes first where the two differ: Refunds are done once Ali paid one out.']);
+    const everywhere=`In every group of this project, in the owner's own words of ${wrote}: Merged means done.`;
+    assert.deepEqual([shop.workflow,payments.workflow],[everywhere,
+      everywhere+"\n\nIn this group, in the owner's own words of 2026-07-01 08:30, which go first where the two differ: Refunds are done once Ali paid one out."]);
     assert.deepEqual(payments.tasks.map((item:any)=>[item.title,item.here,item.place]).sort().slice(-2),[['Login page',undefined,'Shop team › Website'],['Payment API',true,undefined]]);
     assert.deepEqual((await db.query(`SELECT group_id FROM owner_tasks WHERE project_id=$1 AND title='Refund form'`,[project])).rows,[{group_id:B}]);
     await s.taskReads.saveProjectWorkflow(owner,{project,expected_revision:1,note:''});
