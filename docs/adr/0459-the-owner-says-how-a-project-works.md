@@ -1,0 +1,41 @@
+# ADR-0459: The owner says once how a project works
+
+<status>
+Proposed on 2026-12-22, after an owner asked for one rule on a project's way of working instead of one per group.
+Extends [ADR-0413](0413-each-group-has-a-learned-workflow-note.md) (a group's workflow note) and
+[ADR-0435](0435-the-reader-reads-like-a-teammate.md) (no rule for one case in the instruction). Accepted once the
+owner merges it.
+</status>
+
+<context>
+- How a team works is not written into Nocheh's instruction. Each group has a note on it, learned from its messages or
+  written by the owner.
+- A project can have several groups with different people in them and one way of working. What holds in all of them,
+  such as who reviews or when work counts as done, had no place of its own: the owner had to write it into each group's
+  note, also where a person it names is not in that group.
+</context>
+
+<decision>
+- A project's page in Memory › Projects has one text, "How this project works". The owner alone writes it, in plain
+  words, up to 2,000 characters. It is empty by default, and Nocheh never writes or changes it
+  (`task_project_workflows`; `GET` and `POST /v1/tasks/workflows` with `project`, on the owner API).
+- Every read of a group gets it with the group's own note as `workflow`: a message, a window of a history scan, and a
+  push or a pull request ([ADR-0458](0458-a-push-or-a-pull-request-is-read-with-each-groups-chat.md)). What a message
+  plainly says goes before both, as before.
+- Where the two differ, the one that wins comes last and says so: a note the owner wrote for the group, because it says
+  what is different there; but not a note Nocheh learned, which only shows what the group's messages looked like and
+  tells what the owner's words leave open.
+- The instructions call `workflow` a note on how the team works, and no longer one learned from the group's own messages.
+- The learning of a group's note does not see the project's text, so a note says only what the group's own messages
+  show.
+- There is no text for the whole install: two projects seldom work alike, and one text for all would reach groups the
+  owner did not think of.
+</decision>
+
+<consequences>
+- While it is empty, a read is asked the same question as before.
+- It counts from the next read on. What the list says already stays.
+- What is true for one group alone belongs in that group's note.
+- Checks: `test/store-task-reads.test.ts`, a browser test in `test/dashboard-pages.browser.mjs`, and the 6 made-up
+  `project_text*` cases of `tools/acceptance/task_read_eval.py`.
+</consequences>

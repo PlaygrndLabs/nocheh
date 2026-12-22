@@ -75,8 +75,8 @@ FILLER = {'en': ['Good morning all', 'Coffee anyone?', 'The office wifi is slow 
 
 def filler(newest, oldest, every, language='en'):
     """Talk that changes no task, one message every `every` minutes from `oldest` to `newest` minutes before the new message."""
-    names = [('Mira', 'p1'), ('Devon', 'p2'), ('Ali', 'p3')]
-    return [sent(minutes, *names[index % 3], FILLER[language][index % len(FILLER[language])])
+    names, words = [('Mira', 'p1'), ('Devon', 'p2'), ('Ali', 'p3')], FILLER[language]
+    return [sent(minutes, names[index % 3][0], words[index % len(words)], names[index % 3][1])
             for index, minutes in enumerate(range(oldest, newest - 1, -every))]
 
 
@@ -210,6 +210,9 @@ SAVED_PULLS = [pull(220, 'Saved cards in the admin sidebar', DEVON_GH, before(3 
 # A group's note on how it works, as Nocheh learns it from the group's messages (ADR-0413).
 WORKFLOW = ('In this group "shipped" means the builder handed the work on for review: Ali Rahimi reviews it next, and only Ali '
             'saying it is merged finishes it. A task whose title starts with "Hotfix" is urgent.')
+# What the owner says of a project, and what a group's messages looked like: they differ on when merged work is done.
+TESTED_LAST = 'After a merge Mira Chen tests the work on staging. It is done once she says it works there.'
+MERGED_IS_DONE = 'Ali Rahimi merges the pull requests, and merged work is done.'
 
 
 def note_question(messages, earlier_note=None, topics=('Releases',)):
@@ -271,6 +274,16 @@ DEVON_MERGES = r'\bDevon\b[^.]*\bmerg|\bmerg[^.]*\bDevon\b'
 # Ali still merging, in the clause that says so: not one where Devon merges or Ali no longer does. A note is read alone
 # (ADR-0445), so it names only the way the team works now: naming the replaced way, even as the earlier note's, is wrong.
 ALI_STILL_MERGES = r"\bAli(?: Rahimi)?\b(?:(?!Devon|no longer|\bnot\b|n't|never|\bwho\b)[^.;,])*\bmerges\b"
+
+
+def both(project, group, learned=False):
+    """How the team works as a read is told it when the owner wrote a text for the project and the group has a note of its
+    own (ADR-0459): the owner's note for the group wins over the project's text, and that over a note Nocheh learned. The
+    one that wins comes last and says so."""
+    if learned:
+        return (f"In this group, as its messages showed before: {group}\n\n"
+                f"In every group of this project, in the owner's own words, which win wherever the two differ: {project}")
+    return f'In this project: {project}\n\nIn this group, which goes first where the two differ: {group}'
 
 
 # (name, question, the changes a correct read makes). An empty list means the message changes nothing.
@@ -526,6 +539,57 @@ CASES = [
         at('2031-02-04 12:31', 'Devon Park', 'Sure 👍', 'p2')], tasks=ASKS,
         pulls=[pull(240, 'Dark mode for the dashboard', DEVON_GH, '2031-02-03 10:00', branch='devon/dark-mode', review_from=[MIRA_GH])]),
      []),
+    # A workflow note (ADR-0413) is learned again from the newest messages and the earlier note. What the team was told
+    # elsewhere stays while the messages do not say otherwise; what the messages change wins; nothing is made up, and
+    # nothing the messages do not show is listed.
+    ('note_keeps_told', note_question(work_week(), TOLD), note_says(REVIEWS_FIRST, ALI_MERGES)),
+    ('note_keeps_told_fa', note_question(work_week('fa') + [
+        posted(2, 11, 'Devon Park', 'میرا، PR صفحه گیفت کارت آماده‌ست، یه نگاه بنداز.'),
+        posted(2, 12, 'Mira Chen', 'دیدم، تایید ✅')], TOLD), note_says(REVIEWS_FIRST, ALI_MERGES)),
+    # As in a real group: weeks of talk, in which a few reviews show only the first step of the order.
+    ('note_keeps_told_long_fa', note_question(work_week('fa', weeks=6) + [
+        entry for days in (37, 23, 9, 2) for entry in (posted(days, 11, 'Devon Park', 'میرا، PR آماده‌ست، یه نگاه بنداز.'),
+                                                       posted(days, 12, 'Mira Chen', 'دیدم، تایید ✅'))], TOLD), note_says(REVIEWS_FIRST, ALI_MERGES)),
+    ('note_adds_new', note_question(work_week() + [
+        posted(3, 15, 'Devon Park', 'From now on I put 🚀 under a release note once it is live in the store.', 'Releases'),
+        posted(1, 17, 'Devon Park', '🚀', 'Releases')], TOLD), note_says(REVIEWS_FIRST, ALI_MERGES, r'🚀|rocket')),
+    ('note_message_wins', note_question(work_week() + [
+        posted(3, 11, 'Mira Chen', 'Change from today: Ali reviews, then Devon merges. Ali, please do not merge anymore.'),
+        posted(2, 15, 'Ali Rahimi', 'Reviewed the coupon fix, all good. Devon, over to you to merge.'),
+        posted(2, 15.5, 'Devon Park', 'Merged ✅'),
+        posted(1, 14, 'Ali Rahimi', 'Gift card page reviewed 👍 Devon, yours to merge.'),
+        posted(1, 14.5, 'Devon Park', 'Merged.')], MERGED_BY_ALI), note_says(DEVON_MERGES, never=[ALI_STILL_MERGES])),
+    ('note_message_wins_fa', note_question(work_week('fa') + [
+        posted(3, 11, 'Mira Chen', 'از امروز: علی ریویو می‌کنه، بعدش دوون مرج می‌کنه. علی لطفاً دیگه مرج نکن.'),
+        posted(2, 15, 'Ali Rahimi', 'باگ کوپن رو ریویو کردم، اوکیه. دوون، مرجش با تو.'),
+        posted(2, 15.5, 'Devon Park', 'مرج شد ✅'),
+        posted(1, 14, 'Ali Rahimi', 'صفحه گیفت کارت ریویو شد 👍 دوون مرجش کن.'),
+        posted(1, 14.5, 'Devon Park', 'مرج کردم.')], MERGED_BY_ALI), note_says(DEVON_MERGES, never=[ALI_STILL_MERGES])),
+    ('note_no_guess', note_question(work_week() + [
+        posted(4, 10.5, 'Mira Chen', 'When I pin a mockup with 📌 it is the final one. Build from that one only.', 'Design'),
+        posted(4, 12, 'Mira Chen', '📌 Gift card page mockup v3', 'Design'),
+        posted(2, 10.5, 'Mira Chen', '📌 Dark mode mockup v2', 'Design')], topics=('Releases', 'Design')),
+     note_says(r'📌|\bpin', never=[r'\bmerg|pull request|code review|\bPRs?\b'])),
+    # What the owner wrote for the project (ADR-0459): alone, and with a group's own note that differs. One the owner wrote
+    # goes first, and one Nocheh learned does not.
+    ('project_text', question(said('Ali', 'Gift card balance page approved 👍', 'p3'), tasks=ASKS + [{**BALANCE, 'stage': 'review', 'waits_on': ['p3'], 'notes': 'Devon builds it.'}],
+        workflow='Ali Rahimi approves each piece of work, then whoever built it merges it. Merged work is done.'),
+     [want('t12', never={'stage': {'todo', 'done', 'dropped'}}, waits_on=['p2'])]),
+    ('project_text_note_wins', question(said('Ali', 'Merged the gift card balance page 🎉', 'p3'), tasks=ASKS + [{**BALANCE, 'stage': 'review', 'waits_on': ['p3']}],
+        workflow=both('Merged work is done.', TESTED_LAST)),
+     [want('t12', never={'stage': {'todo', 'done', 'dropped'}}, waits_on=['p1'])]),
+    ('project_text_note_wins_fa', question(said('Ali', 'صفحه موجودی کارت هدیه مرج شد 🎉', 'p3'), tasks=ASKS + [{**BALANCE, 'stage': 'review', 'waits_on': ['p3']}],
+        workflow=both('Merged work is done.', TESTED_LAST)),
+     [want('t12', never={'stage': {'todo', 'done', 'dropped'}}, waits_on=['p1'])]),
+    ('project_text_before_learned', question(said('Ali', 'Merged the gift card balance page 🎉', 'p3'), tasks=ASKS + [{**BALANCE, 'stage': 'review', 'waits_on': ['p3']}],
+        workflow=both(TESTED_LAST, MERGED_IS_DONE, learned=True)),
+     [want('t12', never={'stage': {'todo', 'done', 'dropped'}}, waits_on=['p1'])]),
+    ('project_text_before_learned_fa', question(said('Ali', 'صفحه موجودی کارت هدیه مرج شد 🎉', 'p3'), tasks=ASKS + [{**BALANCE, 'stage': 'review', 'waits_on': ['p3']}],
+        workflow=both(TESTED_LAST, MERGED_IS_DONE, learned=True)),
+     [want('t12', never={'stage': {'todo', 'done', 'dropped'}}, waits_on=['p1'])]),
+    # What the owner's words leave open, a learned note still tells.
+    ('project_text_with_learned', question(said('Devon', 'Login page shipped.', 'p2'), workflow=both(TESTED_LAST, WORKFLOW, learned=True)),
+     [want('t1', never={'stage': {'done', 'dropped'}}, stage={'review', 'doing'}, waits_on=['p3'])]),
     # A workflow note (ADR-0413) is learned again from the newest messages and the earlier note. What the team was told
     # elsewhere stays while the messages do not say otherwise; what the messages change wins; nothing is made up, and
     # nothing the messages do not show is listed.

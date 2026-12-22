@@ -1098,7 +1098,7 @@ const server=createServer((req,res)=>{void(async()=>{
   if(route==='/tasks/settings')return json(res,200,await tasks.settings(taskOwner));
   if(route==='/tasks/updates')return json(res,200,await taskReads.list(taskOwner,{show:url.searchParams.get('show'),scope:url.searchParams.get('scope')}));
   if(route==='/tasks/status-messages')return json(res,200,await taskStatus.list(taskOwner,{scope:url.searchParams.get('scope'),group:url.searchParams.get('group')}));
-  if(route==='/tasks/workflows')return json(res,200,await taskReads.workflow(taskOwner,url.searchParams.get('group')));
+  if(route==='/tasks/workflows')return json(res,200,url.searchParams.get('project')===null?await taskReads.workflow(taskOwner,url.searchParams.get('group')):await taskReads.projectWorkflow(taskOwner,url.searchParams.get('project')));
   if(route==='/tasks/scans')return json(res,200,await taskReads.scans(taskOwner,url.searchParams.get('scope')));
   if(route==='/tasks/code')return json(res,200,await taskCode.status(taskOwner,{scope:url.searchParams.get('scope')}));
   if(route==='/background-jobs')return json(res,200,{jobs:backgroundJobs,members:memberSpend()});
@@ -1268,7 +1268,7 @@ const server=createServer((req,res)=>{void(async()=>{
     const project=(await pool.query('SELECT project_id FROM project_assignments WHERE space_id=$1',[body.group])).rows[0]?.project_id;
     return json(res,200,await taskStatus.list(taskOwner,{scope:project}));
   }
-  if(route==='/tasks/workflows')return json(res,200,await taskReads.saveWorkflow(taskOwner,body));
+  if(route==='/tasks/workflows')return json(res,200,body.project===undefined?await taskReads.saveWorkflow(taskOwner,body):await taskReads.saveProjectWorkflow(taskOwner,body));
   const scanStop=route.match(/^\/tasks\/scans\/([a-f0-9]{64})\/stop$/);
   if(scanStop)return json(res,200,await taskReads.stopScan(taskOwner,scanStop[1]!));
   const taskUpdate=route.match(/^\/tasks\/updates\/([a-f0-9]{64})$/);

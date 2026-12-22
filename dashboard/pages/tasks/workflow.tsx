@@ -1,7 +1,8 @@
 /**
- * How a group works (ADR-0413): a short note Nocheh learns from the group's own messages, which auto update reads with
- * every message of the group. The owner sees it on the group's page in Chats, can rewrite it (Nocheh then never
- * replaces it) or ask Nocheh to learn it again.
+ * How a team works, as auto update reads it with every message. A group's note (ADR-0413) is learned by Nocheh from the
+ * group's own messages: the owner sees it on the group's page in Chats, can rewrite it (Nocheh then never replaces it) or
+ * ask Nocheh to learn it again. A project's text (ADR-0459) is the owner's alone, on the project's page, and holds for all
+ * its groups; a note the owner wrote for one group goes before it.
  */
 import * as React from 'react';
 import {useResource} from '../../lib/resource';
@@ -19,9 +20,12 @@ type Workflow = {
   learning: boolean;
   revision: number;
 };
+type ProjectText = {project: string; note: string; written_at: string | null; revision: number};
 
-const about =
-  'A short note on how this team works here: who hands work to whom, what its signals mean, how it sets priority. Nocheh learns it from the group’s own messages, about once a week, and reads each new message with it when it updates tasks. Rewrite it if it is wrong: Nocheh then keeps your words.';
+const aboutGroup =
+  'A short note on how this team works here: who hands work to whom, what its signals mean, how it sets priority. Nocheh learns it from the group’s own messages, about once a week, and reads each new message with it when it updates tasks. Rewrite it if it is wrong: Nocheh then keeps your words. What is the same in all groups of a project goes in “How this project works”, on the project’s page.';
+const aboutProject =
+  'In your own words: who builds, who reviews and merges, what a tick means, when a task is done. Nocheh reads each new message in the project’s groups with it when it updates tasks. Only you change it. What is different in one group goes in that group’s own note, “How this group works”, on its page in Chats.';
 
 /** Where the note came from, in the owner's words. */
 function origin(flow: Workflow): string {
@@ -35,60 +39,113 @@ function origin(flow: Workflow): string {
   return `Learned by Nocheh from ${flow.messages} messages${day ? ` on ${day}` : ''}. It learns it again about once a week.`;
 }
 
-/** The note of one group, on its own page in Chats: shown for a group of an active project. */
-export function GroupWorkflow({chat}: {chat: string}) {
-  const flow = useResource<Workflow>('/tasks/workflows?group=' + encodeURIComponent(chat), 30000).data;
+/** The text of a group or a project, with Save and Discard. `more` is a button of its own beside them. */
+function Editor({
+  of,
+  text,
+  label,
+  placeholder,
+  saved,
+  more,
+}: {
+  of: {group: string} | {project: string};
+  text: {note: string; revision: number};
+  label: string;
+  placeholder: string;
+  saved: (note: string) => string;
+  more?: {label: string; body: Record<string, unknown>; done: string};
+}) {
   const command = useCommand();
   const feedback = useFeedback();
   const [draft, setDraft] = React.useState<string | null>(null);
-  if (!flow) return null;
-  const text = draft ?? flow.note;
-  const changed = draft !== null && draft.trim() !== flow.note;
+  const shown = draft ?? text.note;
+  const changed = draft !== null && draft.trim() !== text.note;
   const save = async (body: Record<string, unknown>, done: string) => {
-    if (await command.run('/tasks/workflows', {group: flow.group, expected_revision: flow.revision, ...body})) {
+    if (await command.run('/tasks/workflows', {...of, expected_revision: text.revision, ...body})) {
       setDraft(null);
       feedback.toast(done);
     } else feedback.toast('That did not save. Reload the page and try again.');
   };
   return (
+    <>
+      <Textarea
+        aria-label={label}
+        dir="auto"
+        rows={7}
+        maxLength={2000}
+        value={shown}
+        placeholder={placeholder}
+        onChange={event => setDraft(event.target.value)}
+      />
+      <div className="flex flex-wrap gap-2">
+        <Button disabled={!changed || command.busy} onClick={() => void save({note: shown}, saved(shown.trim()))}>
+          Save
+        </Button>
+        {changed && (
+          <Button variant="ghost" disabled={command.busy} onClick={() => setDraft(null)}>
+            Discard
+          </Button>
+        )}
+        {more && (
+          <Button variant="secondary" disabled={command.busy} onClick={() => void save(more.body, more.done)}>
+            {more.label}
+          </Button>
+        )}
+      </div>
+    </>
+  );
+}
+
+/** The note of one group, on its own page in Chats: shown for a group of an active project. */
+export function GroupWorkflow({chat}: {chat: string}) {
+  const flow = useResource<Workflow>('/tasks/workflows?group=' + encodeURIComponent(chat), 30000).data;
+  if (!flow) return null;
+  return (
     <Card aria-label="How this group works">
-      <CardHeader title="How this group works" description={about} />
+      <CardHeader title="How this group works" description={aboutGroup} />
       <div className="mt-3 space-y-3 border-t border-line px-5 py-3">
         <p className={flow.problem && !flow.note ? 'text-xs text-warn' : 'text-xs text-muted'}>{origin(flow)}</p>
-        <Textarea
-          aria-label="Workflow note"
-          dir="auto"
-          rows={7}
-          maxLength={2000}
-          value={text}
+        <Editor
+          of={{group: flow.group}}
+          text={flow}
+          label="Workflow note"
           placeholder="No note yet."
-          onChange={event => setDraft(event.target.value)}
+          saved={note =>
+            note ? 'Saved. Nocheh reads messages here with your note.' : 'Cleared. Nocheh learns it again.'
+          }
+          more={{
+            label: 'Learn again',
+            body: {learn: true},
+            done: 'Nocheh learns it again from the group’s messages now.',
+          }}
         />
-        <div className="flex flex-wrap gap-2">
-          <Button
-            disabled={!changed || command.busy}
-            onClick={() =>
-              void save(
-                {note: text},
-                text.trim() ? 'Saved. Nocheh reads messages here with your note.' : 'Cleared. Nocheh learns it again.',
-              )
-            }
-          >
-            Save
-          </Button>
-          {changed && (
-            <Button variant="ghost" disabled={command.busy} onClick={() => setDraft(null)}>
-              Discard
-            </Button>
-          )}
-          <Button
-            variant="secondary"
-            disabled={command.busy}
-            onClick={() => void save({learn: true}, 'Nocheh learns it again from the group’s messages now.')}
-          >
-            Learn again
-          </Button>
-        </div>
+      </div>
+    </Card>
+  );
+}
+
+/** The owner's text on one active project, on its page in Memory › Projects. */
+export function ProjectWorkflow({project}: {project: string}) {
+  const flow = useResource<ProjectText>('/tasks/workflows?project=' + encodeURIComponent(project), 30000).data;
+  if (!flow) return null;
+  return (
+    <Card aria-label="How this project works">
+      <CardHeader title="How this project works" description={aboutProject} />
+      <div className="mt-3 space-y-3 border-t border-line px-5 py-3">
+        {flow.note && flow.written_at && (
+          <p className="text-xs text-muted">Written by you on {new Date(flow.written_at).toLocaleDateString()}.</p>
+        )}
+        <Editor
+          of={{project: flow.project}}
+          text={flow}
+          label="How this project works"
+          placeholder="Empty: Nocheh goes by each group’s own note."
+          saved={note =>
+            note
+              ? 'Saved. Nocheh reads messages in the project’s groups with it.'
+              : 'Cleared. Nocheh goes by each group’s own note.'
+          }
+        />
       </div>
     </Card>
   );

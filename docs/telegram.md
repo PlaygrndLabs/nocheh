@@ -216,7 +216,11 @@ tick or a word means for the team, how it sets priority. Once a group has 30 mes
 short note on that, learns it again about once a week, and reads every new message there with it.
 The note is on the group's page in Chats under **How this group works**: rewrite it when it is
 wrong, and Nocheh keeps your words; **Learn again** asks Nocheh to write it afresh
-([ADR-0413](adr/0413-each-group-has-a-learned-workflow-note.md)).
+([ADR-0413](adr/0413-each-group-has-a-learned-workflow-note.md)). What holds in all groups of a
+project, such as who reviews or when work is done, you write once on the project's page in Memory ›
+Projects, under **How this project works**. Nocheh reads it beside each group's note. Where the two
+differ, a note you wrote goes first, and your project's text goes before a note Nocheh learned
+([ADR-0459](adr/0459-the-owner-says-how-a-project-works.md)).
 
 To build a project's full list from what its groups said before, ask Nocheh in your private chat,
 such as "read the Launch groups' history and fill its task list". Nocheh posts one card that says

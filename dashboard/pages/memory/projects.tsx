@@ -41,6 +41,7 @@ import {ChatPicker} from '../chats/chat-picker';
 import {JoinNotes} from '../chats/project';
 import {leaveTasksText, MoveTasksChoice, relatedGroupsHint, sharedChatsNote} from '../chats/rule-dialog';
 import {RoleAndSkills} from '../chats/role-skills';
+import {ProjectWorkflow} from '../tasks/workflow';
 import {PrivateAnswers} from './private-answers';
 import {certainty, EvidenceLinks, useChats, useCommand, when, type Conversation} from './shared';
 
@@ -462,6 +463,8 @@ function ProjectDetail({
       ) : (
         <>
           <ProjectChats project={project} context={context} />
+          {/* How the project works, in the owner's own words, read with every message of its groups (ADR-0459). */}
+          {!archived && <ProjectWorkflow project={project.id} />}
           <RoleAndSkills
             scope={'project:' + project.id}
             where={project.name}

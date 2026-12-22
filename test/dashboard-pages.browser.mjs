@@ -1491,6 +1491,33 @@ test('a group’s page shows how the group works, and the owner’s own note is 
   await page.close();
 });
 
+test('a project’s page holds the owner’s own words on how the project works, empty until the owner writes them', async () => {
+  // ADR-0459: each read of a message in one of the project’s groups gets them beside that group’s own note.
+  const {page, problems} = await open('memory?view=projects&project=' + 'ab'.repeat(32));
+  const card = page.getByRole('region', {name: 'How this project works'});
+  const words = card.getByRole('textbox', {name: 'How this project works'});
+  const save = card.getByRole('button', {name: 'Save'});
+  await words.waitFor();
+  assert.deepEqual([await words.inputValue(), await save.isDisabled()], ['', true]);
+  await words.fill('Not this.');
+  await card.getByRole('button', {name: 'Discard'}).click();
+  assert.equal(await words.inputValue(), '');
+  await words.fill('Mira reviews every change. A task is done once its work is on the site.\n');
+  await save.click();
+  await page.getByText('Saved. Nocheh reads messages in the project’s groups with it.').waitFor();
+  await page.reload();
+  await card.getByText('Written by you on', {exact: false}).waitFor();
+  assert.equal(await words.inputValue(), 'Mira reviews every change. A task is done once its work is on the site.');
+  if (process.env.NOCHEH_SHOT) await card.screenshot({path: process.env.NOCHEH_SHOT});
+  // Emptied, it is gone, and the fixture is as it was.
+  await words.fill('');
+  await save.click();
+  await page.getByText('Cleared. Nocheh goes by each group’s own note.').waitFor();
+  await card.getByText('Written by you on', {exact: false}).waitFor({state: 'detached'});
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
 test('a history scan the owner approved shows on the Updates tab with how far it got, and Stop while it runs', async () => {
   const {page, problems} = await open('tasks?view=updates');
   const id = 'a'.repeat(64);

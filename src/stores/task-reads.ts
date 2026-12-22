@@ -56,6 +56,11 @@ CREATE TABLE IF NOT EXISTS task_workflows (
  messages integer NOT NULL DEFAULT 0,tries integer NOT NULL DEFAULT 0,problem text CHECK(problem IS NULL OR problem ~ '^[a-z][a-z0-9_]{0,59}$'),
  next_at timestamptz NOT NULL DEFAULT now(),written_at timestamptz,revision integer NOT NULL DEFAULT 0,updated_at timestamptz NOT NULL DEFAULT now()
 );
+-- How a project works, in the owner's own words (ADR-0459): auto update reads it with every message of the project's
+-- groups, beside each group's own note.
+CREATE TABLE IF NOT EXISTS task_project_workflows (
+ project_id text PRIMARY KEY,note text NOT NULL CHECK(length(note)<=2000),written_at timestamptz NOT NULL DEFAULT now(),revision integer NOT NULL DEFAULT 1
+);
 -- A scan of a project's past group messages (ADR-0414), approved on the owner's card (owner_task_requests, same id):
 -- its groups read one after the other, each from the oldest message up to the moment of the approval, a window at a
 -- time; spot is the group it is at and after_at, after_id the last message it read there. It keeps no words.
@@ -380,6 +385,27 @@ export class TaskReadRepository {
     return {group:chat,note:row?.note??'',written_by:row?.written_by??'nocheh',messages:Number(row?.messages??0),written_at:row?.written_at?new Date(row.written_at).toISOString():null,
       problem:row?.problem??null,learning:!row||row.due===true&&row.written_by==='nocheh'&&!row.written_at,revision:Number(row?.revision??0)};
   }
+  /** How a project works, in the owner's own words (GET /v1/tasks/workflows?project=, ADR-0459): '' until the owner writes it. */
+  async projectWorkflow(principal:Reader,project:unknown):Promise<{project:string;note:string;written_at:string|null;revision:number}> {
+    admin(principal);
+    if(typeof project!=='string'||!/^[a-f0-9]{64}$/.test(project))throw new HttpError(400,'invalid_task_workflow');
+    const row=(await this.s.control.query(`SELECT w.note,w.written_at,w.revision FROM projects p LEFT JOIN task_project_workflows w ON w.project_id=p.id
+      WHERE p.id=$1 AND p.state='active'`,[project])).rows[0];
+    if(!row)throw new HttpError(404,'task_workflow_not_found');
+    return {project,note:row.note??'',written_at:row.written_at?new Date(row.written_at).toISOString():null,revision:Number(row.revision??0)};
+  }
+  /** The owner writes how a project works (POST /v1/tasks/workflows {project, expected_revision, note}); '' takes it away. */
+  async saveProjectWorkflow(principal:Reader,input:unknown) {
+    admin(principal);
+    const body=object(input),note=body.note;
+    if(Object.keys(body).some(key=>!['project','expected_revision','note','operation_id'].includes(key))||!Number.isSafeInteger(body.expected_revision)
+      ||typeof note!=='string'||note.length>WORKFLOW_NOTE)throw new HttpError(400,'invalid_task_workflow');
+    const {project,revision}=await this.projectWorkflow(principal,body.project);
+    const saved=revision!==body.expected_revision?0:(await this.s.control.query(`INSERT INTO task_project_workflows(project_id,note) VALUES($1,$2)
+      ON CONFLICT(project_id) DO UPDATE SET note=$2,written_at=now(),revision=task_project_workflows.revision+1 WHERE task_project_workflows.revision=$3`,[project,note.trim(),revision])).rowCount;
+    if(!saved)throw new HttpError(409,'task_workflow_changed');
+    return this.projectWorkflow(principal,project);
+  }
   /**
    * The owner's word on a group's workflow note (POST /v1/tasks/workflows {group, expected_revision, note} or
    * {group, expected_revision, learn:true}): a note of their own, which Nocheh then never replaces, or Nocheh to learn it
@@ -600,13 +626,13 @@ export class TaskReadRepository {
     }
     // A run of messages that are all passed over still moves the scan on.
     if(!last)return {rows:rows.length,messages,cursor,question:null,first,last:{id:'',space:group,at:0},binding};
-    const workflow=(await s.control.query(`SELECT note FROM task_workflows WHERE group_id=$1 AND note<>''`,[group])).rows[0]?.note as string|undefined;
+    const workflow=await this.howItWorks(group,scan.project_id);
     const place=chats.get(group),{aliases}=named(view),day=new Date(last.at).toISOString().slice(0,10);
     if(place?.title)seen.push(place.title);
     // The pull requests as they stood at the window's last message, timed like its messages (ADR-0450).
     const pulls=s.pulls?await s.pulls.pullsAt(scan.project_id,last.at,seconds=>new Date(seconds*1000).toISOString().slice(0,16).replace('T',' ')):[];
     const payload={project:scan.project_name??(await s.control.query('SELECT name FROM projects WHERE id=$1',[scan.project_id])).rows[0]?.name,group:place?.title??null,
-      ...listPart(view,group,day,workflow??null),history:{from:messages[0]!.at,to:messages.at(-1)!.at},...(pulls.length?{pull_requests:pulls}:{}),messages};
+      ...listPart(view,group,day,workflow),history:{from:messages[0]!.at,to:messages.at(-1)!.at},...(pulls.length?{pull_requests:pulls}:{}),messages};
     return {rows:rows.length,messages,cursor,question:{payload,aliases,seen},first,last,binding};
   }
 
@@ -798,8 +824,8 @@ export class TaskReadRepository {
       }
       // What an earlier read kept of this to-do list, when the message is one or reports on one.
       const found=raw?(await s.control.query('SELECT version,items FROM task_checklists WHERE group_id=$1 AND message_id=$2',[space,raw.message])).rows[0]:null;
-      // How this group works, as its note says (ADR-0413): a topic reads its group's.
-      const workflow=(await s.control.query(`SELECT note FROM task_workflows WHERE group_id=$1 AND note<>''`,[parentSpace(space)??space])).rows[0]?.note as string|undefined;
+      // How this group works (ADR-0413): a topic reads its group's note.
+      const workflow=await this.howItWorks(parentSpace(space)??space,project.id);
       // New tasks earlier reads suggested that still wait for the owner (ADR-0428): this message may be about one of them.
       const suggested=(await s.control.query(`SELECT r.event_id,(x.n-1)::int AS index,x.u->>'title' AS title FROM task_reads r,jsonb_array_elements(r.unsure) WITH ORDINALITY x(u,n)
         WHERE r.state='done' AND r.project_id=$1 AND r.event_id<>$2 AND x.u->'task'='null'::jsonb AND NOT x.u ? 'resolved' AND coalesce(x.u->>'title','')<>''
@@ -809,7 +835,7 @@ export class TaskReadRepository {
       const at=typeof sent==='string'&&/^[0-9]{1,12}$/.test(sent)?Number(sent):null;
       // The pull requests of the project's linked repositories, as they stood when the message was sent (ADR-0450).
       const pulls=s.pulls?await s.pulls.pullsAt(project.id,(at??Math.floor(Date.now()/1000))*1000,seconds=>localMinute(seconds,view.zone)):[];
-      const built=this.question(source,space,project.name,view,context,found?{version:Number(found.version),items:found.items}:null,workflow??null,suggested,chat,at,pulls);
+      const built=this.question(source,space,project.name,view,context,found?{version:Number(found.version),items:found.items}:null,workflow,suggested,chat,at,pulls);
       if('skip' in built)return {state:'skipped',reason:built.skip};
       aliases=built.aliases;list=built.list;
       const started=Date.now(),response=await this.call(id,space,binding,built.payload,built.seen);
@@ -825,6 +851,17 @@ export class TaskReadRepository {
       ON CONFLICT (group_id,message_id) DO UPDATE SET items=CASE WHEN excluded.version>=task_checklists.version THEN excluded.items ELSE task_checklists.items END,
         version=greatest(task_checklists.version,excluded.version),updated_at=now()`,[space,list.message,list.version,JSON.stringify(list.items)]);
     return outcome;
+  }
+
+  /** How work moves in `group`, as a read is told it: what the owner wrote for its project (ADR-0459), and the group's own
+   *  note (ADR-0413). What the owner wrote for the group wins over what they wrote for the project, and that over what
+   *  Nocheh learned from the group's messages: the one that wins comes last and says so. Null when there is neither. */
+  private async howItWorks(group:string,project:string):Promise<string|null> {
+    const {all,note,learned}=(await this.s.control.query(`SELECT (SELECT note FROM task_project_workflows WHERE project_id=$2) AS all,w.note,w.written_by='nocheh' AS learned
+      FROM (SELECT 1) one LEFT JOIN task_workflows w ON w.group_id=$1`,[group,project])).rows[0] as {all:string|null;note:string|null;learned:boolean|null};
+    if(!all||!note)return all||note||null;
+    return learned?`In this group, as its messages showed before: ${note}\n\nIn every group of this project, in the owner's own words, which win wherever the two differ: ${all}`
+      :`In this project: ${all}\n\nIn this group, which goes first where the two differ: ${note}`;
   }
 
   /** What one message of a chat shows a read (ADR-0438), kept for the next reads, whose chats are mostly the same: its

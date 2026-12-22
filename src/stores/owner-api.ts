@@ -89,8 +89,9 @@ export class OwnerStorageApi {
     if(path==='/v1/tasks/rebuild'&&method==='POST')return s.taskReads.rebuild(principal,input);
     if(path==='/v1/tasks/status-messages'&&method==='GET')return s.taskStatus.list(principal,{scope:q.get('scope'),group:q.get('group')});
     if(path==='/v1/tasks/status-messages'&&method==='POST')return s.taskStatus.set(principal,input);
-    if(path==='/v1/tasks/workflows'&&method==='GET')return s.taskReads.workflow(principal,q.get('group'));
-    if(path==='/v1/tasks/workflows'&&method==='POST')return s.taskReads.saveWorkflow(principal,input);
+    // How a team works: a group's note (ADR-0413), or the owner's text on a project (ADR-0459).
+    if(path==='/v1/tasks/workflows'&&method==='GET')return q.get('project')===null?s.taskReads.workflow(principal,q.get('group')):s.taskReads.projectWorkflow(principal,q.get('project'));
+    if(path==='/v1/tasks/workflows'&&method==='POST')return object(input).project===undefined?s.taskReads.saveWorkflow(principal,input):s.taskReads.saveProjectWorkflow(principal,input);
     if(path==='/v1/tasks/scans'&&method==='GET')return s.taskReads.scans(principal,q.get('scope'));
     // A message read again with another amount of chat, applying nothing, and the messages to try (ADR-0438).
     if(path==='/v1/tasks/reads/trial'&&method==='GET')return s.taskReads.trialEvents(principal,{scope:q.get('scope'),since:q.get('since'),until:q.get('until'),limit:limit(q.get('limit'),100,500)});

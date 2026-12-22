@@ -431,6 +431,19 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     await assert.rejects(s.taskReads.saveWorkflow(owner,{group:GP1,expected_revision:noted.revision-1,note:'Old'}),(error:any)=>error.status===409);
     noted=await s.taskReads.saveWorkflow(owner,{group:GP1,expected_revision:noted.revision,note:'  Reviews wait on Ali.  ',operation_id:'x'});
     assert.deepEqual([noted.note,noted.written_by],['Reviews wait on Ali.','owner']);
+    // The owner's text on the whole project (ADR-0459) is read beside a group's note: after one the owner wrote, before one
+    // Nocheh learned, and alone while the group has none. A save on an old revision is refused.
+    const works=()=>s.taskReads.projectWorkflow(owner,P1);
+    assert.deepEqual(await works(),{project:P1,note:'',written_at:null,revision:0});
+    await s.taskReads.saveProjectWorkflow(owner,{project:P1,expected_revision:0,note:'Merged.'});
+    const text=await s.taskReads.saveProjectWorkflow(owner,{project:P1,expected_revision:1,note:'  Merged means done.  ',operation_id:'x'});
+    assert.deepEqual([text.note,text.revision],['Merged means done.',2]);
+    for(const [refused,input] of [[409,{project:P1,expected_revision:0,note:'Old'}],[409,{project:P1,expected_revision:1,note:'Old'}],[400,{project:P1,expected_revision:2,note:'x'.repeat(2001)}],
+      [400,{project:P1,expected_revision:2,learn:true}],[400,{project:GP1,expected_revision:0,note:'x'}],[404,{project:'f'.repeat(64),expected_revision:0,note:'x'}]] as const)
+      await assert.rejects(s.taskReads.saveProjectWorkflow(owner,input),(error:any)=>error.status===refused);
+    assert.deepEqual(await works(),text);
+    const told=async(words:string)=>{await say(MEMBER_GP,words,51,{name:'Mira'});assert.equal(await s.taskReads.run(),1);return asked.at(-1)!.workflow;};
+    assert.equal(await told('Liked it'),'In this project: Merged means done.\n\nIn this group, which goes first where the two differ: Reviews wait on Ali.');
     await db.query(`UPDATE task_workflows SET next_at=now()-interval '1 day',written_at=now()-interval '30 days' WHERE group_id=$1`,[GP1]);
     assert.equal(await s.taskReads.learnWorkflows(10),0);
     note='Reviews go to the reviewer.';
@@ -439,6 +452,7 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     assert.equal(await s.taskReads.learnWorkflows(10),1);
     assert.equal(learned.at(-1)!.earlier_note,'Reviews wait on Ali.');
     assert.equal((await flow()).note,'Reviews go to the reviewer.');
+    assert.equal(await told('Liked this too'),'In this group, as its messages showed before: Reviews go to the reviewer.\n\nIn every group of this project, in the owner\'s own words, which win wherever the two differ: Merged means done.');
     // A failed try is noted with its reason and tried again later; an emptied note is gone.
     note=Error('runtime_unavailable');noted=await s.taskReads.saveWorkflow(owner,{group:GP1,expected_revision:(await flow()).revision,learn:true});
     assert.equal(await s.taskReads.learnWorkflows(10),0);
@@ -446,6 +460,9 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     assert.equal(await s.taskReads.learnWorkflows(10),0,'not at once');
     noted=await s.taskReads.saveWorkflow(owner,{group:GP1,expected_revision:(await flow()).revision,note:''});
     assert.deepEqual([noted.note,noted.written_by],['','nocheh']);
+    assert.equal(await told('Liked that too'),'Merged means done.');
+    await s.taskReads.saveProjectWorkflow(owner,{project:P1,expected_revision:2,note:''});
+    assert.equal(await told('And that one'),undefined);
     await assert.rejects(s.taskReads.workflow(owner,OWNER),(error:any)=>error.status===400);
 
     // A later message about a task replaces the change that still waits from an earlier one (ADR-0415): one per task waits.
