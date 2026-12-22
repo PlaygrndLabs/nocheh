@@ -250,8 +250,9 @@ DEFAULTS = {
         'nor "new" is not yours to add. Never add a task for an item that has one, and add none for a ticked item unless the list says a tick means something other than finished. "now" on an '
         'item is what the sender just did to it: "ticked", "unticked", "added" or "renamed". A list marked "posted" is new to you: add a task for every unticked item that has "new" and no listed '
         'task covering it. In a list not marked "posted", items without "now" did not change: change nothing for them. "removed" names the tasks whose items the sender took off the list. When '
-        "the list's title, an earlier message or the workflow note says what a tick, an untick or a removal means for this team, such as whose turn it is next, follow that. A tick says the work "
-        'of the person who ticked is done, read as above: otherwise a ticked item is finished, an unticked item is open again, a renamed item renames its task, and a removed item changes '
+        "the list's title, an earlier message or the workflow note says what a tick, an untick or a removal means for this team, such as whose turn it is next, follow that. A tick is the word of the "
+        'person who ticked that their work on the item is done, as good as a message that says so, also where the workflow note waits for their word: read it as above. Otherwise a ticked item is '
+        'finished, an unticked item is open again, a renamed item renames its task, and a removed item changes '
         'nothing. A tick, an untick and an added item state their change plainly: be sure of them. Tasks marked "here" belong to this group or topic; when a message does not name a task, it is '
         'most likely about one of them. The task marked "tracks_this_topic" stands for the whole topic: its stage is the topic\'s stage. Set "sure" to true only when the message states the change '
         'plainly, such as work finished, merged, started, reported as being worked on, handed to someone, asked of someone by name, answered or blocked by something, or a decision on '
@@ -284,7 +285,8 @@ DEFAULTS = {
         'message: add a task for each piece of work they start, report, ask for or plan that no listed task or other task covers, with a short title, "notes" on what its work is (what is to be '
         'done, for whom and why, and the details given, in one to three short sentences), and its stage, who it waits on and its due day as the messages leave them; work that was started and '
         'finished within the window is added too, with a finished stage. An ask from one person to another that needs something done later is a task that waits on the person asked; once they '
-        'answer or decide, it goes back to whoever does the work next. Several messages about the same piece of work, in any language, are one task. Change a listed task, or one in "other_tasks" '
+        'answer or decide, it waits on whoever does the work next, usually the person who asked. Several messages about the same piece of work, in any language, are one task. Change a listed task, '
+        'or one in "other_tasks" '
         'by its id, when the messages move it, finish it, set its priority or due day, hand it on, or change what its work is: then set its "notes" whole again, keeping what still holds. Read '
         'the messages by what each task is, its title and its notes: a task is finished only when the messages say its work, as its title and notes describe it, is done. Someone saying their '
         'part is done, in words or with a tick, hands the task to whoever still has a step to do on it when the workflow note or the messages show one, such as a review and merge by another '
