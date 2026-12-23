@@ -151,10 +151,13 @@ PostgreSQL pools, each capped at eight. SDK reconnection does not gate API start
 Inngest Redis uses AOF, `appendfsync always` and `noeviction`.
 
 Startup in the original-only layout: PostgreSQL and store provisioning →
-application healthy → Inngest (also waits for Redis). Initialization preserves
-existing data. Inngest retains its restricted database role and cannot connect to
-the archive. See [ADR-0054](adr/0054-postgres-owned-store-bootstrap.md). The
-legacy layout follows [ADR-0049](adr/0049-application-database-bootstrap.md).
+application healthy → Inngest (also waits for Redis), and → security service →
+Hermes. Jobs that wait at a start would call Hermes before it listens, so until it
+first answers, for at most two minutes, each asks again after 3 s (`agentStart` in
+`src/stores/workflow-service.ts`; the log says `agent_ready`, or `agent_wait_timeout`).
+Initialization preserves existing data. Inngest retains its restricted database role
+and cannot connect to the archive. See [ADR-0054](adr/0054-postgres-owned-store-bootstrap.md).
+The legacy layout follows [ADR-0049](adr/0049-application-database-bootstrap.md).
 
 </relationships>
 

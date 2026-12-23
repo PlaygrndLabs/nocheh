@@ -13,15 +13,21 @@ const databaseClientErrors = new Map([
   ['Connection terminated', 'database_connection_lost'],
   ['Query read timeout', 'database_query_timeout'],
 ]);
+/** An error's own code when it is a plain word or a number, never free text. */
+function plainCode(error: unknown): string | number | undefined {
+  // A web API's error, such as a fetch's timeout, has only an old number for a code; its name says it.
+  const given = error instanceof DOMException ? undefined : (error as {code?: unknown} | undefined)?.code;
+  return typeof given === 'number' || typeof given === 'string' && /^[\w.:,-]{1,120}$/.test(given) ? given : undefined;
+}
 /**
- * What went wrong, for a log line: the error's class, its plain code, and its top three frames as file:line. Never its
- * message text, which can quote what it was working on, and on more than one line.
+ * What went wrong, for a log line: the error's class, its plain code, and its top three frames as file:line. An error
+ * without a code gives its cause's: a fetch that fails says only "fetch failed", and its cause holds the reason, such as
+ * ECONNREFUSED. Never its message text, which can quote what it was working on, and on more than one line.
  */
 export function failureSummary(error: unknown): {kind: string; code: unknown; frames: string[] | undefined} {
   const message = error instanceof Error ? error.message : '';
-  // A web API's error, such as a fetch's timeout, has only an old number for a code; its name says it.
-  const given = error instanceof DOMException ? undefined : (error as {code?: unknown})?.code, plain = typeof given === 'number' || typeof given === 'string' && /^[\w.:,-]{1,120}$/.test(given) ? given : undefined;
-  const code = plain ?? databaseClientErrors.get(message) ?? (/^[a-z_]{3,80}$/.test(message) ? message : undefined);
+  const code = plainCode(error) ?? databaseClientErrors.get(message) ?? (/^[a-z_]{3,80}$/.test(message) ? message : undefined)
+    ?? (error instanceof Error ? plainCode(error.cause) : undefined);
   const stack = error instanceof Error ? error.stack : undefined, start = stack?.indexOf(message) ?? -1;
   const frames = stack?.slice(start < 0 ? 0 : start + message.length).split('\n').filter(line => /^\s+at \S/.test(line)).slice(0, 3);
   return {kind: error instanceof Error ? error.name : 'unknown', code,

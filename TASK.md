@@ -257,6 +257,8 @@ Checks and follow-ups:
   has `memory_review_unfinished` lines. Their counts say what uses up a review's input budget: many `refused` changes would
   mean full notes need another way to make room.
 - Development startup order: a full tester run of `project_groups_stay_apart` alone.
+- Jobs wait for the agent at a start: after the update, read only: the app's log has one `agent_ready` line at a start, and no
+  `workflow_execution_failed` line for `preparation` with the code `ECONNREFUSED` or `ENOTFOUND`.
 - A message waits for the running turn ([ADR-0321](docs/adr/0321-a-message-waits-for-the-running-turn.md)): the tester
   covers it (`message_waits_for_running_turn`); left is one live check, two messages in a row while the agent works.
 - An open repeating task reminds at every repeat ([ADR-0322](docs/adr/0322-an-open-repeating-task-reminds-at-every-repeat.md)):

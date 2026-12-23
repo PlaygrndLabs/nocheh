@@ -38,6 +38,11 @@ test('a failure log line names the error and its place, never its text or ids', 
   assert.equal(failureSummary(Object.assign(new Error('Dana was refused'), {code: 'Dana asked for the plan'})).code, undefined);
   const slow = failureSummary(new DOMException('The operation was aborted due to timeout', 'TimeoutError'));
   assert.deepEqual([slow.kind, slow.code], ['TimeoutError', undefined]);
+  // A fetch that fails says only "fetch failed"; the reason is its cause's code. The error's own code or word comes first.
+  const refused = Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:1'), {code: 'ECONNREFUSED'});
+  assert.equal(failureSummary(new TypeError('fetch failed', {cause: refused})).code, 'ECONNREFUSED');
+  assert.equal(failureSummary(new Error('agent_unavailable', {cause: refused})).code, 'agent_unavailable');
+  assert.equal(failureSummary(new TypeError('fetch failed', {cause: Object.assign(new Error('x'), {code: 'Dana asked for the plan'})})).code, undefined);
   assert.deepEqual(failureSummary('a plain text'), {kind: 'unknown', code: undefined, frames: undefined});
   assert.equal(safeRoute('/v1/workflows/imports/0f1e2d3c-1111-2222-3333-444455556666?q=hello'), '/v1/workflows/imports/:id');
   assert.equal(safeRoute('/api/nocheh/people/Dana%20Lee/notes'), '/api/nocheh/people/:id/notes');
