@@ -2275,8 +2275,8 @@ export class TaskRepository {
         coalesce((SELECT array_agg(p.entity_id ORDER BY p.entity_id) FROM owner_task_people p WHERE p.task_id=t.id AND p.role='assignee'),'{}') AS assignees,
         coalesce((SELECT array_agg(l.other_id ORDER BY l.other_id) FROM owner_task_links l JOIN owner_tasks o ON o.id=l.other_id AND o.project_id=t.project_id AND o.deleted_at IS NULL
           WHERE l.task_id=t.id AND l.kind='blocked_by'),'{}') AS blocked_by,
-        coalesce((SELECT max(coalesce((a.source->>'at')::bigint,extract(epoch FROM a.at)::bigint)) FROM owner_task_activity a
-          WHERE a.task_id=t.id AND a.changes ?| ARRAY['created','repeated_from','status_id','assignees']),extract(epoch FROM t.created_at)::bigint) AS since,
+        coalesce((SELECT max(coalesce((a.source->>'at')::bigint,floor(extract(epoch FROM a.at))::bigint)) FROM owner_task_activity a
+          WHERE a.task_id=t.id AND a.changes ?| ARRAY['created','repeated_from','status_id','assignees']),floor(extract(epoch FROM t.created_at))::bigint) AS since,
         ${closed('<=',AUTO_DONE_DAYS)} AS past
       FROM owner_tasks t WHERE t.project_id=$1 AND t.archived_at IS NULL AND t.deleted_at IS NULL AND (t.state='open' OR ${closed('>',AUTO_PAST_DAYS)})
       ORDER BY past,t.group_id IS NOT DISTINCT FROM $2 DESC,t.state='open' DESC,t.updated_at DESC,t.id LIMIT $3`,[project,group,AUTO_TASKS+AUTO_TITLES,at??null])).rows

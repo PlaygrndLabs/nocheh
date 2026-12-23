@@ -162,7 +162,7 @@ test('news of a project\'s code is read by each of its groups with its own chat,
 
     // A push whose words say little comes with the tasks that earlier news of its branch was about, and those that name
     // the branch. One that is plainly about a task but changes nothing of it is kept as such.
-    await db.query("UPDATE owner_task_activity SET at='2026-07-02T09:15:40Z' WHERE task_id=$1",[pay.id]);
+    await db.query("UPDATE owner_task_activity SET at='2026-07-02T09:15:59.7Z' WHERE task_id=$1",[pay.id]);
     await s.tasks.update(owner,pay.id,{operation_id:key+':branch',expected_revision:pay.revision,branches:['fix/cards']});
     answer=question=>[change(named(question,'Login page'),[])];
     await call(push('feature/login',5,['Fix tests']),push('fix/cards',5,['wip']),push('main',5,['Merge branch \'feature/login\' into \'main\''],{main:true}));
