@@ -1,5 +1,5 @@
 import type pg from 'pg';
-import type {Envelope} from '../archive.js';
+import {digest,type Envelope} from '../archive.js';
 import {desktopChannelTypes,telegramTopicId} from '../chats-telegram.js';
 import {HttpError,object} from '../http.js';
 import {desktopActor,observedSource} from '../observed-source.js';
@@ -27,14 +27,17 @@ export type EmojiNames=ReadonlyMap<string,string>;
 export const reactionWord=(value:any,names:EmojiNames):string=>value?.type==='custom_emoji'?names.get(value.custom_emoji_id??value.document_id)||'custom emoji'
   :value?.type==='paid'?'⭐':typeof value?.emoji==='string'?value.emoji.slice(0,16):'';
 
-/** What the importer says of a message beside it: `place`, how many messages of the same sender, second and words come before it
- *  in its chat; `alone`, whether it is its sender's only one of that second; `emojis`, the emoji its custom reactions stand for. */
-export interface ExportedPlace {place:number;alone:boolean;emojis:EmojiNames}
+/** One message of a row: the second it was sent, and the first 16 digits of its words' digest. */
+type Sent=readonly [at:number,words:string];
+/** What the importer says of a message beside it: `row`, what its sender sent close together there, in its order; `place`, which
+ *  of them it is; `emojis`, the emoji its custom reactions stand for. */
+export interface ExportedPlace {row:readonly Sent[];place:number;emojis:EmojiNames}
 export function exportedPlace(input:unknown):ExportedPlace {
-  const {place=0,alone=false,emojis={}}=input===undefined?{}:object(input),names=Object.entries(object(emojis));
-  if(!Number.isSafeInteger(place)||Number(place)<0||typeof alone!=='boolean'||names.length>100||names.some(([,name])=>typeof name!=='string'||!name||name.length>16))
+  const {row=[],place=0,emojis={}}=input===undefined?{}:object(input),names=Object.entries(object(emojis));
+  if(!Array.isArray(row)||row.length>100||row.some(item=>!Array.isArray(item)||item.length!==2||!Number.isSafeInteger(item[0])||item[0]<0||typeof item[1]!=='string'||!/^[a-f0-9]{16}$/.test(item[1]))
+    ||!Number.isSafeInteger(place)||Number(place)<0||Number(place)>Math.max(0,row.length-1)||names.length>100||names.some(([,name])=>typeof name!=='string'||!name||name.length>16))
     throw new HttpError(400,'invalid_exported_message');
-  return {place:Number(place),alone,emojis:new Map(names as [string,string][])};
+  return {row,place:Number(place),emojis:new Map(names as [string,string][])};
 }
 
 /** A message the archive holds, by any number it goes by: `live` when Nocheh received or sent it itself, `file` when its photo or
@@ -50,43 +53,69 @@ const senderOf=(message:Record<string,any>):string|null=>{
   const named=message.from_id??message.actor_id,id=named===undefined||named===null?record(message.sender_chat).id??record(message.from).id:desktopActor(named)?.external_id;
   return id===undefined||id===null?null:String(id);
 };
-const wordsOf=(text:string|null|undefined):string=>(text??'').normalize('NFC').replace(/\s+/g,' ').trim();
+/** The words of a message, however they are written, as the importer names them in a row. */
+const wordsDigest=(text:string|null|undefined):string=>digest((text??'').normalize('NFC').replace(/\s+/g,' ').trim()).slice(0,16);
+
+/** How many seconds apart Telegram may date one message of a basic group for two of its members (ADR-0469). */
+const APART=3;
+/**
+ * The message of `held` that the one at `place` of an exported row is. The two rows are laid side by side: what goes together
+ * keeps its order, and was sent at most APART seconds from each other. As many as can be are paired by their words, then the
+ * rest in other words, such as an edited one or a to-do list, which an export writes differently. Of several ways to pair as
+ * many the nearest in time counts: a row holds at most 100, so its seconds never add up to one pair more.
+ */
+function besideExported(row:readonly Sent[],place:number,held:readonly Found[]):Found|undefined {
+  const worth=([at,words]:Sent,item:Found)=>{const apart=Math.abs(at-Number(item.sent));return apart>APART?-Infinity:(item.words.has(words)?1e6:1e3)-apart;};
+  const best=[new Array<number>(held.length+1).fill(0)];
+  for(const [index,one] of row.entries()) {
+    const above=best[index]!,line=[0];
+    for(const [other,item] of held.entries())line.push(Math.max(above[other+1]!,line[other]!,above[other]!+worth(one,item)));
+    best.push(line);
+  }
+  for(let one=row.length,other=held.length;one>place&&other;) {
+    const now=best[one]![other]!;
+    if(now===best[one-1]![other])one--;
+    else if(now===best[one]![other-1])other--;
+    else if(--one===place)return held[other-1];
+    else other--;
+  }
+  return undefined;
+}
 
 /**
  * The message of the archive that an exported message is, or null when it holds none, or only an earlier version of it.
  * Telegram numbers a supergroup's or channel's messages once for everyone, so there its number alone tells, but below zero,
- * where an export puts what was said before the group became one. A basic group's are numbered for each member, so what Nocheh
- * received has other numbers there: it is found by who sent it, the second it was sent and its words, and among several alike,
- * as photos sent together are, by its place. A number that belongs to another message says that the export was made from
- * another account than an earlier one, which nothing may be stored under.
+ * where an export puts what was said before the group became one. A basic group's are numbered for each member, and dated for
+ * each up to a few seconds apart, so what Nocheh received has other numbers there: it is found beside what its sender sent
+ * around it. A number that belongs to another message says that the export was made from another account than an earlier one,
+ * which nothing may be stored under.
  */
-export async function heldMessage(archive:Pick<pg.Pool,'query'>,value:Envelope,id:string,{place,alone}:ExportedPlace):Promise<HeldMessage|null> {
-  const own=sourceObjectId(observedSource(value).object),message=messageOf(value.payload),sent=sentAt(message),sender=senderOf(message),words=wordsOf(value.text);
+export async function heldMessage(archive:Pick<pg.Pool,'query'>,value:Envelope,id:string,exported:ExportedPlace):Promise<HeldMessage|null> {
+  const own=sourceObjectId(observedSource(value).object),message=messageOf(value.payload),sent=sentAt(message),sender=senderOf(message);
+  const numbered=desktopChannelTypes.has(record(record(value.payload).chat).type)&&Number(value.source_id)>0,beside=numbered||sent===null?[]:exported.row;
+  const seconds=[...new Set(beside.flatMap(([at])=>Array.from({length:2*APART+1},(_,step)=>String(at-APART+step))))];
   const chat=sourceChat({channel:'telegram',scope:value.scope}),scopes=chat?archiveScopes([chat]):[value.scope],found=new Map<string,Found>();
   for(const row of (await archive.query(`WITH near AS (SELECT r.object_id FROM events e JOIN source_observations o ON o.event_id=e.id JOIN source_revisions r ON r.id=o.revision_id
-        WHERE e.scope=ANY($1::text[]) AND e.occurred_at=$2 AND e.channel='telegram' UNION SELECT $3
+        WHERE e.scope=ANY($1::text[]) AND e.occurred_at=ANY($2::text[]) AND e.channel='telegram' UNION SELECT $3
         UNION SELECT r.object_id FROM source_observations o JOIN source_revisions r ON r.id=o.revision_id WHERE o.event_id=$4)
       SELECT x.id AS object_id,x.platform,x.namespace,x.kind,x.external_id,e.id,e.revision,e.payload_hash,e.scope,e.origin,e.payload,e.original_text,
         EXISTS (SELECT 1 FROM artifacts a WHERE a.event_id=e.id AND a.file_hash IS NOT NULL AND a.kind<>'thumbnail' AND a.source_ref NOT LIKE 'desktop:thumbnail:%') AS file
       FROM near JOIN source_objects x ON x.id=near.object_id AND x.platform='telegram' AND x.kind='message' JOIN source_revisions r ON r.object_id=x.id
-        JOIN source_observations o ON o.revision_id=r.id JOIN events e ON e.id=o.event_id ORDER BY e.capture_sequence`,[scopes,sent,own,id])).rows) {
+        JOIN source_observations o ON o.revision_id=r.id JOIN events e ON e.id=o.event_id ORDER BY e.capture_sequence`,[scopes,seconds,own,id])).rows) {
     const payload=JSON.parse(row.payload.toString()),kept=messageOf(payload),reference:SourceReference={store:'archive',kind:'event',id:row.id,revision:row.revision,input_hash:row.payload_hash};
     const item:Found=found.get(row.object_id)??{id:row.object_id,identity:{platform:row.platform,namespace:row.namespace,kind:row.kind,external_id:row.external_id},
       reference,events:new Set(),live:false,file:false,topic:undefined,scopes:new Set(),words:new Set(),sent:sentAt(kept),sender:senderOf(kept)};
-    item.events.add(row.id);item.scopes.add(row.scope);item.words.add(wordsOf(row.original_text?.toString()));
+    item.events.add(row.id);item.scopes.add(row.scope);item.words.add(wordsDigest(row.original_text?.toString()));
     found.set(row.object_id,Object.assign(item,{reference,topic:payload.topic_id??telegramTopicId(kept),live:item.live||row.origin==='live',file:item.file||row.file===true}));
   }
   const again=[...found.values()].find(item=>item.events.has(id)),mine=again??found.get(own);
   if(mine&&!scopes.some(scope=>mine.scopes.has(scope)))throw new HttpError(409,'import_mapped_elsewhere');
   if(again)return again;
-  if(mine&&(mine.sent===null||sent===null||mine.sent===sent))return mine.live||mine.words.has(words)?mine:null;
-  const told=desktopChannelTypes.has(record(record(value.payload).chat).type)&&Number(value.source_id)>0;
-  const others=told||sent===null?[]:[...found.values()].filter(item=>item!==mine&&item.sent===sent&&item.sender===sender);
-  // What Nocheh received itself comes before an older numbering of the same chat. A message that is alone in its second is the
-  // same one in other words too: an edited one, or a to-do list, which an export writes differently.
+  if(mine&&(mine.sent===null||sent===null||mine.sent===sent))return mine.live||mine.words.has(wordsDigest(value.text))?mine:null;
+  const others=[...found.values()].filter(item=>item!==mine&&item.sent!==null&&item.sender===sender).sort((a,b)=>Number(a.identity.external_id)-Number(b.identity.external_id));
+  // In the order they came in, which their numbers keep. What Nocheh received itself comes before an older numbering of the chat.
   for(const live of [true,false]) {
-    const near=others.filter(item=>item.live===live),alike=near.filter(item=>item.words.has(words)).sort((a,b)=>Number(a.identity.external_id)-Number(b.identity.external_id));
-    const other=alike[place]??(alone&&near.length===1?near[0]:undefined);
+    const other=besideExported(beside,exported.place,others.filter(item=>item.live===live));
     if(other)return other;
   }
   if(mine)throw new HttpError(409,'import_other_account');

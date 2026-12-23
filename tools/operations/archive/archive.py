@@ -11,7 +11,6 @@ import unicodedata
 import urllib.parse
 import urllib.request
 import zlib
-from collections import Counter
 from pathlib import Path
 
 from services.off_record import DEFAULT_TAGS, marked, only_off_record, tag_list
@@ -19,6 +18,10 @@ from services.off_record import DEFAULT_TAGS, marked, only_off_record, tag_list
 ROOT=REPO_ROOT
 # The largest file the archive takes in one piece. A bigger file in an export is left out (ADR-0352).
 MAX_FILE=50*1024*1024
+# A row of messages one sender sent close together ends where no message of the archive could be either side of a gap, twice
+# the seconds Telegram may date it apart (APART in src/stores/exported-messages.ts), and at the most the archive takes.
+ROW_GAP=6
+ROW_LIMIT=100
 
 
 def digest(value):
@@ -160,14 +163,16 @@ def desktop_key(chat_type,chat_id,message):
 
 
 def desktop_places(messages):
-    """Where each message of an exported chat stands among those it could be taken for (ADR-0464), for the archive to find one
-    Nocheh received itself, which a basic group numbers otherwise: how many with the same sender, second and words come
-    before it, and whether it is its sender's only one of that second."""
-    def sent(message): return message.get('from_id') or message.get('actor_id'),str(message.get('date_unixtime'))
-    moments=Counter(map(sent,messages));seen=Counter();places=[]
-    for message in messages:
-        alike=sent(message),' '.join(unicodedata.normalize('NFC',desktop_text(message) or '').split())
-        places.append({'place':seen[alike],'alone':moments[sent(message)]==1});seen[alike]+=1
+    """Where each message of an exported chat stands, for the archive to find one Nocheh received itself, which a basic group
+    numbers and dates otherwise (ADR-0469): the row of messages its sender sent close together, each by its second and the
+    start of its words' digest, and which of them it is. An old export gives no such times, and so no row."""
+    times=[str(message.get('date_unixtime') or '') for message in messages]
+    rows={};places=[{'row':[],'place':0} for _ in messages]
+    for sent,index in sorted((int(at),index) for index,at in enumerate(times) if at.isdecimal()):
+        message=messages[index];sender=message.get('from_id') or message.get('actor_id');row=rows.get(sender)
+        if not row or sent-row[-1][0]>ROW_GAP or len(row)==ROW_LIMIT: row=rows[sender]=[]
+        words=' '.join(unicodedata.normalize('NFC',desktop_text(message) or '').split())
+        places[index]={'row':row,'place':len(row)};row.append([sent,digest(words)[:16]])
     return places
 
 

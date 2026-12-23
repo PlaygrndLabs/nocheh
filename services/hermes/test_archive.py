@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-from tools.operations.archive.archive import desktop_places, desktop_records, desktop_topics, media_path, message_text
+from tools.operations.archive.archive import desktop_places, desktop_records, desktop_topics, digest, media_path, message_text
 from . import archive_tools
 
 
@@ -114,15 +114,21 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual([event['payload'].get('topic_id') for event in records],[None,3,3,None,None,3,None,None,None,None])
         self.assertEqual(records[2]['payload']['message'],messages[2],'the exported message itself is unchanged')
 
-    def test_a_message_says_where_it_stands_among_those_it_could_be_taken_for(self):
+    def test_a_message_says_what_its_sender_sent_around_it(self):
         def message(user,at,text,**fields): return {'type':'message','from_id':user,'date_unixtime':str(at),'text':text,**fields}
         messages=[message('user1',10,'Three beds'),message('user1',10,''),message('user1',10,''),message('user2',10,''),message('user1',11,'Caf\u00e9  is\nopen'),
             message('user1',11,['Cafe\u0301 ',{'type':'bold','text':'is'},' open']),{'type':'service','actor_id':'user1','date_unixtime':'12','action':'pin_message','text':''},{'type':'message','text':'no time'}]
-        self.assertEqual([place['place'] for place in desktop_places(messages)],[0,0,1,0,0,1,0,0],'the same sender, second and words, however they are written')
-        self.assertEqual([place['alone'] for place in desktop_places(messages)],[False,False,False,True,False,False,True,True])
+        places=desktop_places(messages);words=[words for _,words in places[0]['row']]
+        self.assertEqual([place['place'] for place in places],[0,1,2,0,3,4,5,0],'each in the row of its sender')
+        self.assertEqual([sent for sent,_ in places[0]['row']],[10,10,10,11,11,12]);self.assertTrue(all(places[index]['row'] is places[0]['row'] for index in (1,2,4,5,6)))
+        self.assertEqual([len(set(words)),words[1],words[3]],[3,words[2],words[4]],'the same words, however they are written')
+        self.assertEqual([len(places[3]['row']),places[7]['row']],[1,[]],'and an old export gives no such time')
+        # Further apart no two are taken for each other, and a row is never longer than the archive takes.
+        self.assertEqual([place['place'] for place in desktop_places([message('user1',at,'Yes') for at in (10,16,24,23)])],[0,1,1,0],'a row is in the order of time')
+        self.assertEqual([place['place'] for place in desktop_places([message('user1',10,'') for _ in range(101)])],[*range(100),0])
         # Nothing off the record is counted: its place would say that it was there.
         document={'id':100,'type':'private_group','name':'Garden club','messages':[{'id':1,**message('user1',10,'Water #OTR')},{'id':2,**message('user1',10,'Water')}]}
-        self.assertEqual([record['export'] for record,_ in desktop_records(document,Path('.'),scope='-100')],[{'place':0,'alone':True,'emojis':{}}])
+        self.assertEqual([record['export'] for record,_ in desktop_records(document,Path('.'),scope='-100')],[{'row':[[10,digest('Water')[:16]]],'place':0,'emojis':{}}])
 
     def test_a_custom_emoji_goes_by_the_plain_one_its_picture_stands_for(self):
         with tempfile.TemporaryDirectory() as directory:

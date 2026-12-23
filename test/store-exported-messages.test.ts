@@ -20,10 +20,10 @@ type Chat={id:number;type:string};
  *  what else the export writes on it. */
 type Exported={id:number;at:number;text?:string;by?:number;[field:string]:unknown};
 /** The local time an export writes, here 4 hours ahead. */
-const local=(at:number)=>new Date((start+at*60+4*3600)*1000).toISOString().slice(0,19);
+const local=(at:number)=>new Date((start+Math.round(at*60)+4*3600)*1000).toISOString().slice(0,19);
 /** An exported message as the importer writes it, under the key everything on it gives. */
 function written(chat:Chat,{id,at,text='',by=DANA,...fields}:Exported) {
-  const message={id,type:'message',date:local(at),date_unixtime:String(start+at*60),from:'Someone',from_id:'user'+by,text,...fields},revision=digest(JSON.stringify(message));
+  const message={id,type:'message',date:local(at),date_unixtime:String(start+Math.round(at*60)),from:'Someone',from_id:'user'+by,text,...fields},revision=digest(JSON.stringify(message));
   return {message,revision,key:`telegram-desktop:${chat.type}:${chat.id}:${id}:${revision}`};
 }
 
@@ -45,19 +45,24 @@ async function open(label:string) {
   let serial=0;
   /** What Nocheh received itself: a message by the number it has for Nocheh, a newer version of it, or what Nocheh sent. */
   const live=async(chat:string,id:number,at:number,text:string|null,{by=DANA,kind='message',...fields}:Record<string,any>={})=>{
-    const update=++serial,sent=kind==='sent',message={message_id:id,date:start+at*60,chat:{id:Number(chat),type:chat===after?'supergroup':'group'},from:{id:by,is_bot:sent,first_name:'Someone'},...(text===null?{}:{text}),...fields};
+    const update=++serial,sent=kind==='sent',message={message_id:id,date:start+Math.round(at*60),chat:{id:Number(chat),type:chat===after?'supergroup':'group'},from:{id:by,is_bot:sent,first_name:'Someone'},...(text===null?{}:{text}),...fields};
     const value:Envelope={version:1,key:`${key}:live:${update}`,origin:'live',bot_id:String(BOT),kind:sent?'telegram_delivered_message':'telegram_update',scope:chat,source_id:String(id),
-      revision:String(update),occurred_at:String(start+at*60),text,payload:{update_id:update,[sent?'message':kind]:message}};
+      revision:String(update),occurred_at:String(start+Math.round(at*60)),text,payload:{update_id:update,[sent?'message':kind]:message}};
     return (await s.capture.capture(value)).source.reference.id;
   };
-  /** A whole export of a chat, as the importer brings it: each message with its place among those it could be taken for. */
+  /** A whole export of a chat, as the importer brings it: each message with the row its sender sent close together. */
   const bring=async(scope:string,chat:Chat,messages:Exported[],{emojis={},...job}:{emojis?:Record<string,string>;id?:string}={})=>{
-    const moment=(one:Exported)=>(one.by??DANA)+':'+one.at,alike=(one:Exported)=>moment(one)+':'+(one.text??'').replace(/\s+/g,' '),results:any[]=[];
-    for(const [index,one] of messages.entries()) {
-      const {message,revision,key}=written(chat,one),place=messages.slice(0,index).filter(other=>alike(other)===alike(one)).length;
+    const rows=new Map<number,[number,string][]>(),places=new Map<Exported,{row:[number,string][];place:number}>(),results:any[]=[];
+    for(const one of [...messages].sort((a,b)=>a.at-b.at)) {
+      const {at,by=DANA,text=''}=one,sent=start+Math.round(at*60);let row=rows.get(by);
+      if(!row||sent-row.at(-1)![0]>6)rows.set(by,row=[]);
+      places.set(one,{row,place:row.push([sent,digest(text.replace(/\s+/g,' ')).slice(0,16)])-1});
+    }
+    for(const one of messages) {
+      const {message,revision,key}=written(chat,one);
       const event:Envelope={version:1,key,origin:'import',bot_id:'desktop-export',kind:'telegram_desktop_message',scope,source_id:String(one.id),revision,occurred_at:message.date_unixtime,
         text:one.text??'',payload:{chat:{...chat,name:'Garden club'},message}};
-      results.push(await s.imports.record(owner,{event,export:{place,alone:messages.filter(other=>moment(other)===moment(one)).length===1,emojis},artifacts:[],derived:[]},job.id?job:undefined));
+      results.push(await s.imports.record(owner,{event,export:{...places.get(one),emojis},artifacts:[],derived:[]},job.id?job:undefined));
     }
     return results;
   };
@@ -72,9 +77,11 @@ const fixture={skip:process.env.NOCHEH_STORES_FIXTURE!=='1',timeout:180000};
 const ids=(results:any[])=>results.map(result=>result.id as string);
 
 test('what the importer says of an exported message is taken only in its exact shape',()=>{
-  assert.deepEqual(exportedPlace(undefined),{place:0,alone:false,emojis:new Map()});
-  assert.deepEqual(exportedPlace({place:2,alone:true,emojis:{'stickers/a.tgs':'✅'}}),{place:2,alone:true,emojis:new Map([['stickers/a.tgs','✅']])});
-  for(const bad of [null,'x',{place:-1},{place:'1'},{alone:'yes'},{emojis:[]},{emojis:{'stickers/a.tgs':''}},{emojis:{'stickers/a.tgs':'more than sixteen'}}])
+  const words=digest('Watered').slice(0,16),row=[[start,words],[start+1,words]];
+  assert.deepEqual(exportedPlace(undefined),{row:[],place:0,emojis:new Map()});
+  assert.deepEqual(exportedPlace({row,place:1,emojis:{'stickers/a.tgs':'✅'}}),{row,place:1,emojis:new Map([['stickers/a.tgs','✅']])});
+  for(const bad of [null,'x',{place:1},{row,place:-1},{row,place:2},{row,place:'1'},{row:'x'},{row:[start]},{row:[[start]]},{row:[[String(start),words]]},{row:[[start,'Watered']]},
+    {row:Array.from({length:101},()=>[start,words])},{emojis:[]},{emojis:{'stickers/a.tgs':''}},{emojis:{'stickers/a.tgs':'more than sixteen'}}])
     assert.throws(()=>exportedPlace(bad),{status:400},JSON.stringify(bad));
 });
 
@@ -124,6 +131,34 @@ test('an export of a basic group brings each message once, found by who sent it,
     await assert.rejects(bring(basic,chat,[{id:5012,at:20,text:'Never seen'}]),{status:409,code:'import_other_account'});
     await assert.rejects(bring(after,chat,[messages[0]!]),{status:409,code:'import_mapped_elsewhere'});
     assert.equal(await count(basic),before+2);
+  }finally{await close();}
+});
+
+// ADR-0469. Telegram dates a basic group's message for each member anew, a second or two apart.
+test('a message is found when Telegram dated it a few seconds apart for its sender and for Nocheh',fixture,async()=>{
+  const {basic,tail,live,bring,count,close}=await open('exported-apart'),chat={id:tail,type:'private_group'},second=1/60;
+  try{
+    const text=await live(basic,101,second,'See you at the gate');
+    // An album that Nocheh received in two seconds, and two photos that it received in one, of which one has words.
+    const album:string[]=[];for(let index=0;index<8;index++)album.push(await live(basic,110+index,1+(index>4?second:0),null,{by:EVE,media_group_id:'a'}));
+    const pair=[await live(basic,120,2+second,'Three beds'),await live(basic,121,2+second,null)];
+    // Two photos a second apart, both dated a second later for Nocheh: each is found, and none for the other.
+    const later=[await live(basic,122,3+second,null),await live(basic,123,3+2*second,null)];
+    // Edited since, without Nocheh's knowing, right after another message of the same sender.
+    const near=[await live(basic,124,4,'Bring gloves'),await live(basic,125,4+3*second,'And a spade')];
+    // Nocheh missed the first of two that say the same, and one that it received is gone from Telegram.
+    const yes=await live(basic,126,5+3*second,'Yes');await live(basic,127,6,'Gone since');
+    // Two that Telegram dated for Nocheh the other way round.
+    const turned=[await live(basic,128,8+2*second,'The gate is open'),await live(basic,129,8+second,'Come in')];
+    const received=[text,...album,...pair,...later,...near,yes,...turned],before=await count(basic);
+    const messages:Exported[]=[{id:5001,at:0,text:'See you at the gate'},...album.map((_,index)=>({id:5010+index,at:1,by:EVE})),{id:5020,at:2,text:'Three beds'},{id:5021,at:2+second},
+      {id:5022,at:3},{id:5023,at:3+second},{id:5024,at:4,text:'Bring gloves'},{id:5025,at:4+second,text:'And a big spade'},{id:5026,at:5,text:'Yes'},{id:5027,at:5+2*second,text:'Yes'},
+      {id:5028,at:6+4*second,text:'Said to nobody else'},{id:5029,at:7,text:'See you at the gate'},{id:5030,at:8,text:'The gate is open'},{id:5031,at:8+second,text:'Come in'}];
+    const results=await bring(basic,chat,messages),news=[5026,5028,5029],found=results.filter((_,index)=>!news.includes(messages[index]!.id));
+    assert.deepEqual(ids(found),received);assert.ok(found.every(result=>result.held&&result.live_copy));
+    assert.deepEqual(results.filter((_,index)=>news.includes(messages[index]!.id)).map(result=>result.duplicate),[false,false,false],'what Nocheh never received is stored');
+    assert.equal(await count(basic),before+3);
+    assert.deepEqual(ids(await bring(basic,chat,messages.map(one=>({...one,from:'Someone else'})))),ids(results));assert.equal(await count(basic),before+3);
   }finally{await close();}
 });
 

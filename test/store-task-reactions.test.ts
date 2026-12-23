@@ -82,7 +82,7 @@ test('a read, the workflow note and a history scan are shown who put which react
         recent:by.map(({user,name,at})=>({from:name,from_id:'user'+user,date:local(at)}))}))}:{})};
     const event:Envelope={version:1,key:`telegram-desktop:${chat.type}:${chat.id}:${id}:${digest(JSON.stringify(message))}`,origin:'import',bot_id:'desktop-export',
       kind:'telegram_desktop_message',scope:A_TG,source_id:String(id),revision:digest(JSON.stringify(message)),occurred_at:String(start+at*60),text,payload:{chat,message}};
-    const result=await s.imports.record(owner,{event,export:{place:0,alone:true,emojis},artifacts:[],derived:[]}) as any;
+    const result=await s.imports.record(owner,{event,export:{emojis},artifacts:[],derived:[]}) as any;
     await s.guards.prepare((await s.access.archive.captured(result.id)).reference,'fixture',s.detect);return result;
   };
   // The reactions among a question's messages, without the times, which are checked on their own, or the ids of a scan's.
