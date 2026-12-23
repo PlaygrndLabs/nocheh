@@ -22,8 +22,12 @@ owner merges it.
   words, up to 2,000 characters. It is empty by default, and Nocheh never writes or changes it
   (`task_project_workflows`; `GET` and `POST /v1/tasks/workflows` with `project`, on the owner API).
 - Every read of a group gets it with the group's own note: a message, a window of a history scan, and a push or a pull
-  request ([ADR-0458](0458-a-push-or-a-pull-request-is-read-with-each-groups-chat.md)). What a message plainly says goes
-  before both, as before.
+  request ([ADR-0458](0458-a-push-or-a-pull-request-is-read-with-each-groups-chat.md)). What a message plainly says of this
+  time goes before both, as before, also where they give a step, or the last word on the work, to one person alone: that
+  person may be away, and someone else merged it.
+- What the owner's words say of a sign holds wherever the sign is put. What they say of a tick holds for one on a message and
+  for one on an item of a to-do list alike, unless the list's own title or an earlier message says what a tick means there
+  ([ADR-0406](0406-a-to-do-list-in-a-group-is-read-as-tasks.md)).
 - The owner's words are the read's `workflow`. A note the owner wrote for the group comes last in it and says that it goes
   first where the two differ, because it says what is different there.
 - A note Nocheh learned only shows what the group's messages looked like. Beside the project's text it stands apart from the

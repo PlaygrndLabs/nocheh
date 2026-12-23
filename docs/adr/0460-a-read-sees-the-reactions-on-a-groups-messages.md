@@ -28,8 +28,8 @@ message that names the branch once it is merged. Extends
 <decision>
 - The chat of a read, of a message or of the code, a history scan's window and the messages a workflow note is learned
   from hold the reactions on their messages. Each is an entry of its own at the time it was put: `at`, `topic`, `from`
-  and `person` as for a message, `reaction`, its emoji, and `about`, the message it is on: when it was sent, by whom, and
-  its first 200 characters. Besides the messages, one question holds the newest 60.
+  and `person` as for a message, `reaction`, its emoji, and `about`, the message it is on: when it was sent, by whom,
+  again with `from` and `person`, and its first 200 characters. Besides the messages, one question holds the newest 60.
 - They are shown as they stood. An export lists what stood when it was made. Of the ones Nocheh received, a person's
   newest on a message replaces their earlier ones, and one taken back is gone. One put after the message that is read has
   not happened yet, and a read of a reaction is not shown that one as chat.

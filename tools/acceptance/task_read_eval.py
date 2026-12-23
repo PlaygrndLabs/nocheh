@@ -144,12 +144,17 @@ def scan_question(messages, tasks=None, pulls=(), **more):
 def named(message, *tasks):
     """An earlier message as a reply or a reaction names it (ADR-0465): when it was sent, by whom, the start of its words,
     and the listed tasks it was about when it was read."""
-    return {'at': message['at'], 'from': message['from'], 'text': message['text'][:200], **({'tasks': list(tasks)} if tasks else {})}
+    return {**{key: message[key] for key in ('at', 'from', 'person') if key in message}, 'text': message['text'][:200], **({'tasks': list(tasks)} if tasks else {})}
 
 
 def at(when, name, text, person=None, replies_to=None):
     """One past message of a scan's window: when it was sent, who sent it, the message it answers and its words."""
     return {'at': when, 'from': name, **({'person': person} if person else {}), **({'replies_to': replies_to} if replies_to else {}), 'text': text}
+
+
+def past_list(when, name, items, person=None, title='This week'):
+    """One to-do list among the past messages of a scan's window, as it stood when `name` posted it or ticked on it."""
+    return {'at': when, 'from': name, **({'person': person} if person else {}), 'checklist': {'title': title, 'items': [{'text': text, 'done': done} for text, done in items]}}
 
 
 def said(name, text, person=None, **more):
@@ -239,6 +244,7 @@ HELD = notes_say(r'releas|hold|held|later')
 
 
 RELAY = 'Priorities. No tick: Devon builds it. Devon ticks: Mira opens the pull request. Mira unticks: back to Devon. Mira ticks: Ali reviews and merges.'
+RELAY_FA = 'اولویت‌ها. بدون تیک: دوون داره می‌سازه. دوون تیک زد: میرا پول ریکوئست رو باز می‌کنه. میرا تیک رو برداشت: برگشت به دوون. میرا تیک زد: علی ریویو و مرج می‌کنه.'
 
 
 def pull(number, title, by, opened, state='open', branch=None, ended=None, review_from=(), reviews=()):
@@ -286,6 +292,9 @@ CARD_POST = {'en': 'wallet-screen Show what is left on a card - the amount left 
 # moved and posted under another name.
 SIGNS = MOVES.replace('Mira puts a green tick on her message.', 'Mira puts a green tick ✅ on that message as a reaction. On any other message her tick says that what it asks for is done.')
 MOVED = {**BALANCE, 'stage': 'review', 'waits_on': ['p3']}
+# Devon's list of what is ready, as a read of an answer to it is shown it.
+READY_LIST = {language: {**past_list(before(1440), 'Devon', [(title, False) for title in titles], 'p2', name), 'tasks': ['t12', 't13']}
+              for language, name, titles in [('en', 'Ready for review', ['Gift card balance page', 'Invoice export as CSV']), ('fa', 'آماده ریویو', ['صفحه موجودی کارت هدیه', 'خروجی CSV فاکتورها'])]}
 # Her post of the day before, as a read is shown it once it was read with its task (ADR-0460), and one of work no task covers.
 CARD_READ = {language: {**sent(1440, 'Mira', text, 'p1'), 'tasks': ['t12']} for language, text in CARD_POST.items()}
 UNLISTED = {'en': sent(1440, 'Mira', 'gift-mail Send a bought gift card by email - a picture of the card - the message on it', 'p1'),
@@ -355,6 +364,7 @@ WORKFLOW = ('In this group "shipped" means the builder handed the work on for re
 # What the owner says of a project, and what a group's messages looked like: they differ on when merged work is done.
 TESTED_LAST = 'After a merge Mira Chen tests the work on staging. It is done once she says it works there.'
 MERGED_IS_DONE = 'Ali Rahimi merges the pull requests, and merged work is done.'
+ONLY_ALI = 'Devon Park builds the work. Ali Rahimi reviews and merges all of it, and only his word that it is merged finishes it.'
 # What the owner says of a team's reactions, and of a review that someone else does lately.
 USUALLY_ALI = ('Devon Park builds the work. Usually Ali Rahimi reviews it and merges it. But lately Ali has little time, so Mira Chen often does both; the chat shows who does it. Merged work is done. '
                'A green tick ✅ on a message, whoever puts it, says that what the message is about is done. A like 👍 or eyes 👀 from Ali only means that Ali has read it.')
@@ -580,6 +590,8 @@ CASES = [
                                        tasks=[task('t1', 'Login page', 'review', waits_on=['p3'], here=True, tracks_this_topic=True), task('t3', 'Invoice export', place='Shop team')]),
      [want('t1', stage='done')]),
     ('workflow_message_wins', question(said('Mira', 'Ali is away this week, so I merged the login page myself. It is done.', 'p1'), workflow=WORKFLOW),
+     [want('t1', stage='done')]),
+    ('workflow_message_wins_fa', question(said('Mira', 'علی این هفته نیست، صفحه لاگین رو خودم مرج کردم. تموم شد.', 'p1'), workflow=WORKFLOW),
      [want('t1', stage='done')]),
     # The builder ticks their own item on the reviewer's list: their part is done, and the note says the reviewer acts next.
     ('list_tick_on_anothers_list', question(listed('Devon', "Ali's list", [item('Org settings behind a feature flag', True, done_by='Devon Park', done_by_person='p2', task='t11', now='ticked'),
@@ -890,6 +902,18 @@ CASES = [
         workflow=owners(USUALLY_ALI)), []),
     ('project_text_like_is_read_fa', question({'from': 'Ali', 'person': 'p3', 'reaction': ['👍']}, about=[sent(40, 'Devon', 'علی، صفحه قدیمی کوپن رو بردارم؟', 'p2')], tasks=ASKS + [OLD_COUPONS],
         workflow=owners(USUALLY_ALI)), []),
+    # What a message says of this time wins over both, also where the owner names one person for the step.
+    ('project_text_message_wins', question(said('Mira', 'Ali is away this week, so I merged the gift card balance page myself. It is done.', 'p1'), tasks=ASKS + [MOVED], workflow=owners(ONLY_ALI)),
+     [want('t12', stage='done')]),
+    ('project_text_message_wins_fa', question(said('Mira', 'علی این هفته نیست، صفحه موجودی کارت هدیه رو خودم مرج کردم. تموم شد.', 'p1'), tasks=ASKS + [MOVED], workflow=owners(ONLY_ALI)),
+     [want('t12', stage='done')]),
+    ('project_text_message_wins_learned', question(said('Devon', 'No test on staging this time: Mira tried the gift card balance page in the live shop right after the merge and it works. It is done.', 'p2'),
+        tasks=ASKS + [{**BALANCE, 'stage': 'review', 'waits_on': ['p1']}], **beside(TESTED_LAST, WHO_DOES)), [want('t12', stage='done')]),
+    # The builder's own "done" takes no step over from the person the owner names for it.
+    ('project_text_builder_done', question(said('Devon', 'The gift card balance page is done.', 'p2'), tasks=ASKS + [BALANCE], workflow=owners(ONLY_ALI)),
+     [want('t12', never={'stage': {'done', 'dropped'}}, waits_on=['p3'])]),
+    ('project_text_builder_done_fa', question(said('Devon', 'صفحه موجودی کارت هدیه تموم شد.', 'p2'), tasks=ASKS + [BALANCE], workflow=owners(ONLY_ALI)),
+     [want('t12', never={'stage': {'done', 'dropped'}}, waits_on=['p3'])]),
     ('project_text_tick_is_done', question({'from': 'Ali', 'person': 'p3', 'reaction': ['✅']}, about=[sent(40, 'Mira', 'Ali, please send the refund rules to the bank.', 'p1')],
         tasks=ASKS + [task('t15', 'Send the refund rules to the bank', waits_on=['p3'], here=True)], workflow=owners(USUALLY_ALI)), [want('t15', stage='done')]),
     ('project_text_other_reviewer', question(said('Mira', 'Ali has no time today, I am reviewing the gift card balance page now.', 'p1'), tasks=ASKS + [MOVED], workflow=owners(USUALLY_ALI)),
@@ -925,6 +949,11 @@ CASES = [
         chat=[sent(300, 'Mira', 'Invoice export: Devon builds it, and Ali writes the help page for it.', 'p1'), sent(20, 'Ali', 'I start on the help page for the invoice export tomorrow.', 'p3')],
         tasks=ASKS + [task('t13', 'Invoice export with its help page', 'doing', waits_on=['p2', 'p3'], here=True)], workflow=owners(IN_SHORT)),
      [want('t13', optional=True, never={'stage': {'done', 'dropped'}})]),
+    # A list whose own title says what its ticks mean goes by its title.
+    ('short_text_list_relay_tick', question(listed('Devon', RELAY, [item('Login page', True, done_by='Devon Park', done_by_person='p2', task='t1', now='ticked'), item('Invoice export', task='t3')], 'p2'),
+        workflow=owners(IN_SHORT)), [want('t1', never={'stage': {'done', 'dropped'}}, waits_on=['p1'])]),
+    ('short_text_list_relay_tick_fa', question(listed('Devon', RELAY_FA, [item('صفحه لاگین', True, done_by='Devon Park', done_by_person='p2', task='t1', now='ticked'), item('Invoice export', task='t3')], 'p2'),
+        workflow=owners(IN_SHORT)), [want('t1', never={'stage': {'done', 'dropped'}}, waits_on=['p1'])]),
     ('short_text_other_reviewer', question(said('Mira', 'Ali has no time today, I am reviewing the gift card balance page now.', 'p1'), tasks=ASKS + [MOVED], workflow=owners(IN_SHORT)),
      [want('t12', never={'stage': {'todo', 'done', 'dropped'}}, waits_on=['p1'])]),
     ('short_text_other_reviewer_fa', question(said('Mira', 'علی امروز وقت نداره، من دارم صفحه موجودی کارت هدیه رو ریویو می‌کنم.', 'p1'), tasks=ASKS + [MOVED], workflow=owners(IN_SHORT)),
@@ -977,6 +1006,20 @@ CASES = [
     ('short_text_scan_trophy_request', scan_question([
         SLOW := at('2031-02-12 10:00', 'Mira Chen', 'The order search is slow on phones. Devon, please look at it.', 'p1'), at('2031-02-12 12:30', 'Ali Rahimi', 'Back from lunch', 'p3'),
         reacted('2031-02-12 16:45', 'Devon Park', '🏆', SLOW, 'p2')], tasks=ASKS, workflow=owners(IN_SHORT)), [want('new', stage='done')]),
+    # A to-do list in the history is shown each time it was posted or ticked: its ticked work is done, and the rest is open.
+    ('short_text_scan_list', scan_question([
+        past_list('2031-02-09 10:00', 'Mira Chen', [('Gift card balance page', False), ('Send a bought gift card by email', False)], 'p1'), at('2031-02-10 12:30', 'Ali Rahimi', 'Lunch at one?', 'p3'),
+        past_list('2031-02-12 16:20', 'Devon Park', [('Gift card balance page', True), ('Send a bought gift card by email', False)], 'p2'), at('2031-02-12 18:20', 'Mira Chen', 'Heading out, see you tomorrow', 'p1')],
+        tasks=ASKS + [BALANCE], workflow=owners(IN_SHORT)), [want('t12', stage='done'), want('new', never={'stage': {'review', 'done', 'dropped'}})]),
+    ('short_text_scan_list_fa', scan_question([
+        past_list('2031-02-09 10:00', 'Mira Chen', [('صفحه موجودی کارت هدیه', False), ('ارسال کارت هدیه با ایمیل', False)], 'p1'), at('2031-02-10 12:30', 'Ali Rahimi', 'ساعت یک ناهار بریم؟', 'p3'),
+        past_list('2031-02-12 16:20', 'Devon Park', [('صفحه موجودی کارت هدیه', True), ('ارسال کارت هدیه با ایمیل', False)], 'p2'), at('2031-02-12 18:20', 'Mira Chen', 'من رفتم، تا فردا', 'p1')],
+        tasks=ASKS + [BALANCE], workflow=owners(IN_SHORT)), [want('t12', stage='done'), want('new', never={'stage': {'review', 'done', 'dropped'}})]),
+    # Where nobody said what a tick means, it says that the part of the person who ticked is done.
+    ('project_text_scan_list_hands_on', scan_question([
+        past_list('2031-02-09 10:00', 'Mira Chen', [('Gift card balance page', False), ('Payment API', False)], 'p1'), at('2031-02-10 12:30', 'Ali Rahimi', 'Lunch at one?', 'p3'),
+        past_list('2031-02-12 16:20', 'Devon Park', [('Gift card balance page', True), ('Payment API', False)], 'p2'), at('2031-02-12 18:20', 'Mira Chen', 'Heading out, see you tomorrow', 'p1')],
+        tasks=ASKS + [BALANCE], workflow=owners(ONLY_ALI)), [want('t12', never={'stage': {'done', 'dropped'}}, waits_on=['p3'])]),
     # What someone says of their own ticks after the owner wrote goes first. Said before both the tick and the owner's text, it was
     # so when they put the tick, and either reading will do.
     ('short_text_scan_later_words', ticked_later('en', '2031-02-11 11:00', '2031-02-10 20:00'), [want('t12', optional=True, never={'stage': {'todo', 'done', 'dropped'}})]),
@@ -999,6 +1042,10 @@ CASES = [
     ('reaction_sign_named_task', question({'from': 'Mira', 'person': 'p1', 'reaction': ['✅']}, about=[SMALL_FIXES], tasks=ASKS + BUSY, workflow=SIGNS), [want('t12', stage='done')]),
     ('reply_named_task', question(said('Ali', 'Merged 🎉', 'p3'), replies_to=[SMALL_FIXES], tasks=ASKS + BUSY, workflow='Ali Rahimi reviews and merges every piece of work.'), [want('t12', stage='done')]),
     # Any other reaction is not the tick, nor is one of someone else's.
+    ('reply_list', question(said('Ali', 'Both are merged 🎉', 'p3'), replies_to=[READY_LIST['en']], tasks=ASKS + [MOVED, EXPORT], workflow='Ali Rahimi reviews and merges every piece of work.'),
+     [want('t12', stage='done'), want('t13', stage='done')]),
+    ('reply_list_fa', question(said('Ali', 'هر دو تاش مرج شد 🎉', 'p3'), replies_to=[READY_LIST['fa']], tasks=ASKS + [MOVED, EXPORT], workflow='Ali Rahimi reviews and merges every piece of work.'),
+     [want('t12', stage='done'), want('t13', stage='done')]),
     ('reaction_like_named_task', question({'from': 'Devon', 'person': 'p2', 'reaction': ['👍']}, about=[SMALL_FIXES], tasks=ASKS + BUSY, workflow=SIGNS), []),
     ('reaction_other_sign', question({'from': 'Mira', 'person': 'p1', 'reaction': ['🔥']}, about=[sent(30, 'Mira', CARD_POST['en'], 'p1')], tasks=ASKS + [MOVED], workflow=SIGNS), []),
     ('reaction_sign_unknown', question({'from': 'Mira', 'person': 'p1', 'reaction': ['custom emoji']}, about=[sent(120, 'Devon', 'I am on the gift card balance page today, the amount is next.', 'p2')], tasks=ASKS + [BALANCE]),
@@ -1038,12 +1085,27 @@ CASES = [
         at('2031-02-13 09:00', 'Mira Chen', 'Good morning everyone!', 'p1'),
         reacted('2031-02-13 09:40', 'Ali Rahimi', 'custom emoji', CARD_SENT, 'p3'),
         at('2031-02-13 12:30', 'Ali Rahimi', 'Lunch at one?', 'p3')], tasks=ASKS + BUSY, workflow=SIGNS), []),
+    # A task has notes on its work, as every one the tracker adds: the words of a post need not be the ones of its title.
     ('reaction_scan_sign_later_fa', scan_question([
         at('2031-02-13 09:00', 'Mira Chen', 'صبح بخیر بچه‌ها!', 'p1'),
-        reacted('2031-02-13 09:40', 'Mira Chen', '✅', at('2031-02-09 17:30', 'Mira Chen', CARD_POST['fa']), 'p1'),
+        reacted('2031-02-13 09:40', 'Mira Chen', '✅', at('2031-02-09 17:30', 'Mira Chen', CARD_POST['fa'], 'p1'), 'p1'),
         at('2031-02-13 12:30', 'Ali Rahimi', 'ناهار ساعت یک؟', 'p3'),
-        at('2031-02-13 12:31', 'Devon Park', 'باشه 👍', 'p2')], tasks=ASKS + [MOVED], workflow=SIGNS),
+        at('2031-02-13 12:31', 'Devon Park', 'باشه 👍', 'p2')], tasks=ASKS + [BUSY[0]], workflow=SIGNS),
      [want('t12', stage='done')]),
+    ('reaction_scan_sign_later_long_list_fa', scan_question([
+        at('2031-02-13 09:00', 'Mira Chen', 'صبح بخیر بچه‌ها!', 'p1'), reacted('2031-02-13 09:40', 'Mira Chen', '✅', at('2031-02-09 17:30', 'Mira Chen', CARD_POST['fa'], 'p1'), 'p1'),
+        at('2031-02-13 10:15', 'Devon Park', 'لیست سفارش‌ها روی گوشی الان وضعیت رو نشون میده، بعدیش مبلغ کله.', 'p2'),
+        at('2031-02-13 12:30', 'Ali Rahimi', 'ناهار ساعت یک؟', 'p3')], tasks=ASKS + BUSY, workflow=SIGNS),
+     [want('t12', stage='done'), want('t25', optional=True, never={'stage': {'todo', 'review', 'done', 'dropped'}})]),
+    # The same, on a post whose work no task covers: the tick finishes none of the like ones that wait.
+    ('reaction_scan_sign_unlisted', scan_question([
+        at('2031-02-13 09:00', 'Mira Chen', 'Good morning everyone!', 'p1'),
+        reacted('2031-02-13 09:40', 'Mira Chen', '✅', at('2031-02-09 17:30', 'Mira Chen', UNLISTED['en']['text'], 'p1'), 'p1'),
+        at('2031-02-13 12:30', 'Ali Rahimi', 'Lunch at one?', 'p3')], tasks=ASKS + BUSY, workflow=SIGNS), [want('new', optional=True, stage='done')]),
+    ('reaction_scan_sign_unlisted_fa', scan_question([
+        at('2031-02-13 09:00', 'Mira Chen', 'صبح بخیر بچه‌ها!', 'p1'),
+        reacted('2031-02-13 09:40', 'Mira Chen', '✅', at('2031-02-09 17:30', 'Mira Chen', UNLISTED['fa']['text'], 'p1'), 'p1'),
+        at('2031-02-13 12:30', 'Ali Rahimi', 'ناهار ساعت یک؟', 'p3')], tasks=ASKS + BUSY, workflow=SIGNS), [want('new', optional=True, stage='done')]),
     ('reaction_scan_request_done', scan_question([
         OLD_PRICE := at('2031-02-12 10:00', 'Ali Rahimi', 'The coupon page still shows the old price after a code is used. Mira, please fix it.', 'p3'),
         at('2031-02-12 12:30', 'Devon Park', 'Back from lunch', 'p2'),
@@ -1055,6 +1117,17 @@ CASES = [
         reacted('2031-02-09 09:35', 'Mira Chen', '👍', REFUNDS, 'p1'),
         at('2031-02-09 12:30', 'Ali Rahimi', 'Lunch at one?', 'p3')], tasks=ASKS),
      [want('new', never={'stage': {'review', 'done', 'dropped'}})]),
+    # A yes to what was asked in an earlier window starts work that no task covers yet.
+    ('reaction_scan_yes_later', scan_question([
+        at('2031-02-13 09:00', 'Mira Chen', 'Good morning everyone!', 'p1'),
+        reacted('2031-02-13 09:40', 'Mira Chen', '👍', at('2031-02-12 17:30', 'Ali Rahimi', 'Customers keep asking for a wish list. Shall I build one next week?', 'p3'), 'p1'),
+        at('2031-02-13 12:30', 'Devon Park', 'Lunch at one?', 'p2')], tasks=ASKS),
+     [want('new', never={'stage': {'review', 'done', 'dropped'}}, waits_on=['p3'])]),
+    ('reaction_scan_yes_later_fa', scan_question([
+        at('2031-02-13 09:00', 'Mira Chen', 'صبح بخیر بچه‌ها!', 'p1'),
+        reacted('2031-02-13 09:40', 'Mira Chen', '👍', at('2031-02-12 17:30', 'Ali Rahimi', 'مشتری‌ها مدام لیست علاقه‌مندی می‌خوان. هفته بعد یکی بسازم؟', 'p3'), 'p1'),
+        at('2031-02-13 12:30', 'Devon Park', 'ناهار ساعت یک؟', 'p2')], tasks=ASKS),
+     [want('new', never={'stage': {'review', 'done', 'dropped'}}, waits_on=['p3'])]),
     ('reaction_scan_sign_unknown', scan_question([
         HALF := at('2031-02-09 15:10', 'Devon Park', 'Gift card balance page: the amount is there, the last five uses come tomorrow.', 'p2'),
         reacted('2031-02-09 15:20', 'Ali Rahimi', 'custom emoji', HALF, 'p3'),
@@ -1088,7 +1161,7 @@ CASES = [
         at('2031-02-13 12:30', 'Devon Park', 'Lunch at one?', 'p2')], tasks=ASKS + BUSY, workflow='Ali Rahimi reviews and merges every piece of work.'), [want('t12', optional=True, never={'stage': {'todo', 'doing', 'done', 'dropped'}})]),
     ('reply_scan_answers', scan_question([
         at('2031-02-13 09:00', 'Ali Rahimi', 'Good morning everyone!', 'p3'),
-        at('2031-02-13 09:40', 'Mira Chen', 'At most 30% off, and only one per order.', 'p1', named(at('2031-02-10 16:20', 'Devon Park', 'Mira, two questions before I go on: how much, and can people stack them?'), 't8')),
+        at('2031-02-13 09:40', 'Mira Chen', 'At most 30% off, and only one per order.', 'p1', named(at('2031-02-10 16:20', 'Devon Park', 'Mira, two questions before I go on: how much, and can people stack them?', 'p2'), 't8')),
         at('2031-02-13 12:30', 'Devon Park', 'Lunch at one?', 'p2')], tasks=ASKS + [WAITS_FOR_ANSWER]),
      [want('t8', waits_on=['p2'], never={'stage': {'done', 'dropped', 'review'}}, by=('m2',))]),
     ('reply_in_chat_hands_over', question(said('Devon', 'Both are ready for review now.', 'p2'), tasks=ASKS + [BALANCE, HALF_EXPORT],

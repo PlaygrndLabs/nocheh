@@ -131,7 +131,7 @@ test('news of a project\'s code is read by each of its groups with its own chat,
     assert.deepEqual([first.project,first.group,first.bound],['Shop','Shop team',A],'asked under a one-time key of a message of the group');
     const chat=untimed(first.chat),[{text:words,person}]=chat,by={from:'Owner',person};
     assert.match(words,/^The login page is next, Ali reviews it\. The test login is .+$/);
-    assert.deepEqual(chat,[{topic:'Website',...by,text:words},{topic:'Website',...by,reaction:['👀'],about:{at:first.chat[0].at,from:'Owner',text:words}},{...by,text:'Anything else for this week?'}],
+    assert.deepEqual(chat,[{topic:'Website',...by,text:words},{topic:'Website',...by,reaction:['👀'],about:{at:first.chat[0].at,...by,text:words}},{...by,text:'Anything else for this week?'}],
       'with the reactions on its messages (ADR-0460)');
     assert.deepEqual(first.tasks.map((task:any)=>[task.title,task.stage,task.here,task.place]).sort(),[['Login page','todo',true,'Website'],['Payment API','doing',undefined,'Payments team']]);
     const [{push:told}]=untimed([first.news]);

@@ -255,7 +255,9 @@ A Telegram to-do list in the group is read too. Each item becomes a task with th
 its title, unless a task with that title is already there. Ticking an item finishes its task and
 unticking opens it again; rewording an item renames its task; a new item adds a task. When the
 list's title says what a tick means for your team, for example whose turn is next, Nocheh follows
-that instead ([ADR-0406](adr/0406-a-to-do-list-in-a-group-is-read-as-tasks.md)).
+that instead ([ADR-0406](adr/0406-a-to-do-list-in-a-group-is-read-as-tasks.md)). So it does when you
+wrote it in "How this project works" or in the group's own note, for a tick on a message or on a
+list alike ([ADR-0459](adr/0459-the-owner-says-how-a-project-works.md)).
 
 ## Status message in a group
 

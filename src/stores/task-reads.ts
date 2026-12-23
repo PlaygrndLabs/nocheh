@@ -247,9 +247,9 @@ function entryOf(at:string,topic:string|null,who:{name:string;account:string|nul
 const wordsOf=({text,list}:Pick<ShownMessage,'text'|'list'>)=>list?{checklist:{...(list.title?{title:list.title}:{}),items:list.items.slice(0,LIST_ITEMS).map(item=>({text:item.text,done:item.done}))}}:{text};
 /** The message a reaction is on, or a reply answers (ADR-0465): when it was sent, by whom, and how it starts; and those words,
  *  which the secret check read with it. */
-function earlierOne(on:Pick<ShownMessage,'at'|'name'|'text'|'list'>,when:(seconds:number)=>string):{says:Record<string,unknown>;seen:string[]} {
+function earlierOne(on:Pick<ShownMessage,'at'|'name'|'account'|'text'|'list'>,when:(seconds:number)=>string,byAccount:ReadonlyMap<string,string>):{says:Record<string,unknown>;seen:string[]} {
   const text=cut(on.list?[on.list.title,...on.list.items.map(item=>item.text)].filter(Boolean).join(', '):on.text,EARLIER_TEXT);
-  return {says:{at:when(on.at),...(on.name?{from:on.name}:{}),text},seen:[on.name,text].filter(Boolean)};
+  return {says:entryOf(when(on.at),null,on,byAccount,{text}),seen:[on.name,text].filter(Boolean)};
 }
 /** The same message as the read of that reaction or reply alone is shown it: in full, with the listed `tasks` it was about when
  *  it was read. */
@@ -602,7 +602,7 @@ export class TaskReadRepository {
     messages.reverse();
     // What a tick or another reaction means to the team shows only beside the messages they are on (ADR-0460).
     for(const {object,put} of (await this.reactionsOn([...on.keys()],{principal,binding,bots})).slice(-REACTIONS)) {
-      const message=on.get(object)!,{says,seen:words}=earlierOne(message,minute);
+      const message=on.get(object)!,{says,seen:words}=earlierOne({...message,account:null},minute,new Map());
       messages.push(entryOf(minute(put.at),message.topic,put,new Map(),{reaction:put.reaction,about:says}));seen.push(...words);
     }
     messages.sort((a,b)=>a.at===b.at?0:a.at!<b.at!?-1:1);
@@ -722,7 +722,7 @@ export class TaskReadRepository {
       :new Set((await s.control.query(`SELECT event_id FROM task_reads WHERE event_id=ANY($1::text[]) AND state='done'`,[rows.map(row=>row.id)])).rows.map(row=>row.event_id as string));
     const {aliases,taskName,byAccount}=named(view),minute=(at:number)=>new Date(at*1000).toISOString().slice(0,16).replace('T',' ');
     const listed:{at:number;entry:Record<string,unknown>;said:Said}[]=[],seen:string[]=[],earlier:{object:string;says:Record<string,unknown>}[]=[];
-    const answers=await this.answered(rows,to,minute);
+    const answers=await this.answered(rows,to,minute,byAccount);
     let room=SCAN_ROOM,ended=rows.length<SCAN_WINDOW*3,cursor={at:Number(scan.after_at),id:scan.after_id as string},last:{id:string;space:string;at:number}|null=null;
     for(const row of rows) {
       const at=Number(row.at),found=listed.length<SCAN_WINDOW&&!read.has(row.id)?await this.look(row,to):null;
@@ -740,7 +740,7 @@ export class TaskReadRepository {
     const messages=listed.length;
     // The reactions put since the last window, on any message however old: a tick may come days after its message (ADR-0460).
     if(rows.length)for(const {row,space,message,put} of await this.reactedBetween(Math.max(Number(scan.after_at),since-1),ended?until:cursor.at,to)) {
-      const topic=topicName(space,group),{says,seen:words}=earlierOne(message,minute);
+      const topic=topicName(space,group),{says,seen:words}=earlierOne(message,minute,byAccount);
       listed.push({at:put.at,entry:entryOf(minute(put.at),topic,put,byAccount,{reaction:put.reaction,about:says}),said:{event:row,space,account:put.account,name:put.name}});seen.push(...words,...(topic?[topic]:[]));
       earlier.push({object:put.object,says});
       if(!last||put.at>last.at)last={id:last?.id??row,space:last?.space??space,at:put.at};
@@ -794,21 +794,21 @@ export class TaskReadRepository {
   /** The message that each of these answers, or that a reaction is put on (`kind`), by the answering one's own event, as a read
    *  of `to` may be shown it (ADR-0465): its newest version. A topic's opening, which every message in a topic answers, has no
    *  words and is none. */
-  private async answered(rows:readonly {id?:string}[],to:Audience,when:(seconds:number)=>string,kind:'reply_to'|'reaction_to'='reply_to'):
+  private async answered(rows:readonly {id?:string}[],to:Audience,when:(seconds:number)=>string,byAccount:ReadonlyMap<string,string>,kind:'reply_to'|'reaction_to'='reply_to'):
     Promise<(event:string)=>Promise<{object:string;shown:{message:ShownMessage;seen:string[]};says:Record<string,unknown>;seen:string[]}|null>> {
     const links=rows.length?(await this.s.archive.pool.query(`SELECT event_id,target_id FROM source_relations WHERE kind=$2 AND event_id=ANY($1::text[])`,[rows.map(row=>row.id),kind])).rows:[];
     const on=new Map(links.map(link=>[link.event_id as string,link.target_id as string])),newest=new Map((await this.newest([...on.values()])).map(row=>[row.object_id as string,row]));
     return async event=>{
       const object=on.get(event),row=object&&newest.get(object),shown=row?await this.look(row,to):null;
-      return shown?{object:object!,shown,...earlierOne(shown.message,when)}:null;
+      return shown?{object:object!,shown,...earlierOne(shown.message,when,byAccount)}:null;
     };
   }
   /** The message that the one of `event` answers, or that a reaction is put on (`kind`), as a read of it alone is shown it: as the
    *  chat shows a message, with the listed tasks it was about (ADR-0460). Null for none, and for one the chat may not show. */
   private async under(event:string,kind:'reply_to'|'reaction_to',to:Audience,view:AutoView):Promise<{entry:Record<string,unknown>;seen:string[]}|null> {
-    const when=(seconds:number)=>localMinute(seconds,view.zone),on=await (await this.answered([{id:event}],to,when,kind))(event);
+    const when=(seconds:number)=>localMinute(seconds,view.zone),{taskName,byAccount}=named(view),on=await (await this.answered([{id:event}],to,when,byAccount,kind))(event);
     if(!on)return null;
-    const {taskName,byAccount}=named(view),tasks=(await this.tasksNamed([on.object],taskName)).get(on.object);
+    const tasks=(await this.tasksNamed([on.object],taskName)).get(on.object);
     return {entry:wholeOne(on.shown.message,when,byAccount,tasks),seen:on.shown.seen};
   }
   /** The tasks each of these messages was about when it was read, by its event: the ones its own read changed or was plainly
@@ -1272,7 +1272,7 @@ export class TaskReadRepository {
     const kept:{at:number;entry:Record<string,unknown>}[]=[],on=new Map<string,ShownMessage&{topic:string|null}>(),seen:string[]=[],looked=new Set<string>();
     let room=CHAT_ROOM,full=false,limit=0,newest:{id:string;space:string}|null=null;
     const take=async(list:Record<string,any>[],enough:()=>boolean)=>{
-      const answers=await this.answered(list,to,when);
+      const answers=await this.answered(list,to,when,byAccount);
       for(const row of list) {
         if(full||enough())return;
         if(looked.has(row.id))continue;
@@ -1294,7 +1294,7 @@ export class TaskReadRepository {
     if(kept.length<Math.min(window.least,most)&&!full)await take(await rows(CHAT_LEAST_DAYS*86400),()=>kept.length>=Math.min(window.least,most));
     kept.reverse();
     for(const {object,put} of (await this.reactionsOn([...on.keys()],to,'event' in until?until.event:until.put)).filter(({put})=>put.at<=limit).slice(-REACTIONS)) {
-      const message=on.get(object)!,{says,seen:words}=earlierOne(message,when);
+      const message=on.get(object)!,{says,seen:words}=earlierOne(message,when,byAccount);
       kept.push({at:put.at,entry:entryOf(when(put.at),message.topic,put,byAccount,{reaction:put.reaction,about:says})});seen.push(...words);
     }
     return {messages:kept.sort((a,b)=>a.at-b.at).map(item=>item.entry),seen,newest};

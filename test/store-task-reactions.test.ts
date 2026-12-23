@@ -181,7 +181,7 @@ test('a read, the workflow note and a history scan are shown who put which react
     assert.deepEqual(lines.map(entry=>[entry.from,entry.reaction,entry.about.text]),
       [['Eve',['👍'],branch],['Ali T',['custom emoji'],branch],['Mira',['👍','🎉'],'Shall we ship it on Monday?'],['Dana',['👏'],'History line 45'],['Owner',['👌'],'History line 44']]);
     assert.deepEqual(minutes(group),[4,43,206,207,208]);
-    assert.deepEqual(group.filter(entry=>entry.replies_to).map(entry=>[entry.text,entry.replies_to]),[['History line 5',on],['History line 42',on],['This one is out',{at:when(44),from:'Ali T',text:'History line 44'}]],
+    assert.deepEqual(group.filter(entry=>entry.replies_to).map(entry=>[entry.text,entry.replies_to]),[['History line 5',on],['History line 42',on],['This one is out',{at:when(44),from:'Ali T',person:alias(asked[0]),text:'History line 44'}]],
       'with the message each reply answers');
     const topic=await chatOf('And here?',301,true);
     assert.deepEqual(put(topic).map(entry=>[entry.from,entry.reaction]),[['Owner',['✅']]]);
