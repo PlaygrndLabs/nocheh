@@ -28,6 +28,12 @@ Proposed on 2026-12-23, after a report posted two days late moved a task back th
 - A change of the title, the notes, the priority, the day or the blockers does not count: it says nothing of how far the work is.
 - **The code compares nothing.** Which day a report is about, and whether it says more than the list knows, is in its words. The
   reader judges that, as a teammate would.
+- **The instruction says one general thing about time.** A message tells how work stood at its own time, or at an earlier one, as
+  a report posted late does. A task that stands as it does `since` a later time than that has moved on, so the message changes
+  neither its stage nor who it waits on. No kind of report, topic or stage is named.
+- **A history scan sees many messages at once**, so it is told one thing more: the last message about a piece of work is not
+  always its newest news. Where another message, posted before or after, shows that the work went on, the late one changes
+  nothing, and an old ask for a step the work is past makes no new task.
 </decision>
 
 <consequences>
@@ -35,7 +41,11 @@ Proposed on 2026-12-23, after a report posted two days late moved a task back th
   made it, until the list is built again.
 - A question grows by about ten tokens for each task shown in full, at most 60 of them.
 - A report that brings something new about a task still changes it, however late it comes.
+- On made-up look-alikes with a late report, one answer each, a live read moved the task back in 52 of 240 answers as it was, in
+  38 of 240 with `since` and no word about it, and in none of 216 with the words above; it missed one other change.
+- A scan that saw a late report after the message that handed the work in was wrong in 20 of 20 answers with `since` alone, in 9
+  of 20 while its words spoke of "newer messages", and in none of 24 as it is told now.
 - Checks: `test/store-task-reads.test.ts`, `test/store-task-code-reads.test.ts`, `test/store-task-reactions.test.ts`, and the
-  made-up cases `late_*`, `read_after_newer*`, `log_*` and `scan_late_*` of `tools/acceptance/task_read_eval.py`, half of them with
-  the report in a topic that holds nothing else.
+  made-up cases `late_*`, `read_after_newer*`, `log_*`, `scan_late_*` and `scan_older_*` of `tools/acceptance/task_read_eval.py`,
+  half of the reports in a topic that holds nothing else.
 </consequences>

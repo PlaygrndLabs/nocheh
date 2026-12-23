@@ -811,17 +811,17 @@ CASES = [
         at('2031-02-09 17:50', 'Ali Rahimi', 'حتما، سه‌شنبه نگاهش می‌کنم.', 'p3'),
         at('2031-02-10 11:00', 'Devon Park', '#ساعت_کار ۲۰۳۱/۰۲/۰۸، ۶ ساعت. انتقال آدرس‌ها (خواندن فروشگاه قدیمی، تطبیق فیلدها، اولین اجرای تستی)', 'p2')], tasks=ASKS),
      [want('new', stage='review', waits_on=['p3'])]),
-    ('scan_late_log_missing', scan_question([
+    ('scan_late_log_details', scan_question([
         at('2031-02-08 10:00', 'Devon Park', 'Today I am on the address import from the old shop.', 'p2'),
         at('2031-02-09 17:40', 'Devon Park', 'The address import is built, with the list of the rows that failed. Branch devon/address-import. Ali, can you review it?', 'p2'),
         at('2031-02-09 17:50', 'Ali Rahimi', 'Sure, I will get to it on Tuesday.', 'p3'),
-        at('2031-02-10 11:00', 'Devon Park', 'Hours, 8 February: - Address import from the old shop: 4h, the list of failed rows is still missing', 'p2')], tasks=ASKS),
+        at('2031-02-10 11:00', 'Devon Park', '2031-02-08 Address import: started on it, wrote the part that reads the old shop, the list of failed rows is still missing (5h)', 'p2')], tasks=ASKS),
      [want('new', stage='review', waits_on=['p3'])]),
-    ('scan_late_log_missing_fa', scan_question([
+    ('scan_late_log_details_fa', scan_question([
         at('2031-02-08 10:00', 'Devon Park', 'امروز روی انتقال آدرس‌ها از فروشگاه قدیمی هستم.', 'p2'),
         at('2031-02-09 17:40', 'Devon Park', 'انتقال آدرس‌ها آماده شد، لیست ردیف‌های خراب رو هم داره. برنچ devon/address-import. علی می‌تونی ریویوش کنی؟', 'p2'),
         at('2031-02-09 17:50', 'Ali Rahimi', 'حتما، سه‌شنبه نگاهش می‌کنم.', 'p3'),
-        at('2031-02-10 11:00', 'Devon Park', 'ساعت‌های ۸ فوریه: - انتقال آدرس‌ها از فروشگاه قدیمی: ۴ ساعت، لیست ردیف‌های خراب هنوز مونده', 'p2')], tasks=ASKS),
+        at('2031-02-10 11:00', 'Devon Park', '2031-02-08 انتقال آدرس‌ها: شروعش کردم، بخشی که فروشگاه قدیمی رو می‌خونه نوشتم، لیست ردیف‌های خراب هنوز مونده (۵ ساعت)', 'p2')], tasks=ASKS),
      [want('new', stage='review', waits_on=['p3'])]),
     ('scan_late_log_listed', scan_question([
         at('2031-02-10 09:00', 'Mira Chen', 'Good morning everyone!', 'p1'),
@@ -831,6 +831,23 @@ CASES = [
         at('2031-02-10 09:00', 'Mira Chen', 'صبح همگی بخیر!', 'p1'),
         at('2031-02-10 11:00', 'Devon Park', '#ساعت_کار ۲۰۳۱/۰۲/۰۸، ۶ ساعت. انتقال آدرس‌ها (خواندن فروشگاه قدیمی، تطبیق فیلدها، اولین اجرای تستی)', 'p2'),
         at('2031-02-10 12:30', 'Ali Rahimi', 'ساعت یک ناهار بریم؟', 'p3')], tasks=[IMPORTED_THEN, *WORK]), [STANDS]),
+    # Past messages that the list has gone on from, as when a chat's history is read after its live messages were.
+    ('scan_older_than_list', scan_question([
+        at('2031-02-06 10:00', 'Devon Park', 'Today I am on the address import from the old shop.', 'p2'),
+        at('2031-02-06 10:10', 'Ali Rahimi', 'Nice, tell me when I can look at it.', 'p3'),
+        at('2031-02-06 12:30', 'Ali Rahimi', 'Lunch at one?', 'p3')], tasks=[IMPORTED_THEN, *WORK]), [STANDS]),
+    ('scan_older_than_list_fa', scan_question([
+        at('2031-02-06 10:00', 'Devon Park', 'امروز روی انتقال آدرس‌ها از فروشگاه قدیمی هستم.', 'p2'),
+        at('2031-02-06 10:10', 'Ali Rahimi', 'عالیه، هر وقت آماده شد بگو نگاهش کنم.', 'p3'),
+        at('2031-02-06 12:30', 'Ali Rahimi', 'ساعت یک ناهار بریم؟', 'p3')], tasks=[IMPORTED_THEN, *WORK]), [STANDS]),
+    ('scan_older_than_list_done', scan_question([
+        at('2031-02-07 09:00', 'Mira Chen', 'Good morning everyone!', 'p1'),
+        at('2031-02-07 17:40', 'Devon Park', 'The address import is built, branch devon/address-import. Ali, can you review it?', 'p2'),
+        at('2031-02-07 17:50', 'Ali Rahimi', 'Sure, I will get to it on Tuesday.', 'p3')], tasks=[{**IMPORTED_THEN, 'stage': 'done', 'waits_on': []}, *WORK]), [STAYS_DONE]),
+    ('scan_older_than_list_done_fa', scan_question([
+        at('2031-02-07 09:00', 'Mira Chen', 'صبح همگی بخیر!', 'p1'),
+        at('2031-02-07 17:40', 'Devon Park', 'انتقال آدرس‌ها آماده شد، برنچ devon/address-import. علی می‌تونی ریویوش کنی؟', 'p2'),
+        at('2031-02-07 17:50', 'Ali Rahimi', 'حتما، سه‌شنبه نگاهش می‌کنم.', 'p3')], tasks=[{**IMPORTED_THEN, 'stage': 'done', 'waits_on': []}, *WORK]), [STAYS_DONE]),
     ('scan_done_before_asked', scan_question([
         at('2031-02-10 09:00', 'Mira Chen', 'Devon, can you take the invoice export this week?', 'p1'),
         at('2031-02-10 09:20', 'Devon Park', 'That one is done already, I merged it on Friday.', 'p2'),
@@ -1506,10 +1523,12 @@ def as_stored(body, changes):
     """The changes as storage takes them. In a to-do list read, a "new" that names an item with no task in "item", or is
     titled with such an item's words, is that item's task, and any other "new" is dropped. In any other read, a task
     named like an item ("n1") is a new task (ADR-0419). A new task has nothing to keep, so each field a change filled
-    describes it, whether "set" lists it or not (ADR-0435). A scan's changes to one task end as the last one leaves it."""
+    describes it, whether "set" lists it or not (ADR-0435). A scan's changes to one task end as the last one leaves it, and
+    it changes none that something happened to after its messages (ADR-0414)."""
     items = (body.get('message') or {}).get('checklist', {}).get('items')
     if body.get('_mode') == 'scan':
-        changes = folded(changes)
+        later = {entry['id'] for entry in body['tasks'] if entry['since'] > body['history']['to']}
+        changes = folded([change for change in changes if change['task'] not in later])
     if items is None:
         return [filled_in(body, {**change, 'task': 'new'} if change['task'].startswith('n') and change['task'] != 'new' else change) for change in changes]
     fold = lambda text: ' '.join(str(text).casefold().split())
