@@ -1669,14 +1669,16 @@ def folded(changes):
 
 
 def filled_in(body, change):
-    """A change to a new task with each field it filled listed in "set". A list item's task takes a title of the
-    model's only when the owner chose a title language, and a suggestion's keeps its own unless "set" names "title"."""
+    """A change to a new task with each field it filled listed in "set". One it lists there but leaves empty is not set: storage
+    makes the same task either way. A list item's task takes a title of the model's only when the owner chose a title language,
+    and a suggestion's keeps its own unless "set" names "title"."""
     if change['task'].startswith('t'):
         return change
     item = re.fullmatch(r'n[1-9]\d?', change['task'])
-    more = [field for field in FIELDS if field not in change['set'] and (field != 'title' or change['task'] == 'new' or item and body.get('title_language'))
-            and (change.get(field).strip() if isinstance(change.get(field), str) else change.get(field))]
-    return {**change, 'set': [*change['set'], *more]} if more else change
+    filled = [field for field in FIELDS if (change.get(field).strip() if isinstance(change.get(field), str) else change.get(field))]
+    named = [field for field in change['set'] if field in filled or change['task'] != 'new' and not item]
+    more = [field for field in filled if field not in change['set'] and (field != 'title' or change['task'] == 'new' or item and body.get('title_language'))]
+    return {**change, 'set': [*named, *more]}
 
 
 def changed_since(body, result):

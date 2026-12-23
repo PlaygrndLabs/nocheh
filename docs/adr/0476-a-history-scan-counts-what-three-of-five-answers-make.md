@@ -11,7 +11,8 @@ the owner merges it.
 - A history scan writes months of work into a list with nobody watching. A slip there finishes a task that is open, and stays
   unseen among hundreds of right changes.
 - In the hardest made-up windows one answer in ten or twenty makes the same slip, such as reading someone's tick by the owner's text
-  after that person said that theirs means something else. Other words in the instruction moved such slips from one case to another.
+  after that person said that theirs means something else. Other words in the instruction mostly moved such slips from one case to
+  another. On such a sign it had said two things in two places: go by the owner's text, and, further on, by what is from later.
 - When two of three answers decide, a slip that one answer in ten makes passes once in 36 windows of its kind.
 - A window's answers are asked for at the same time, so more of them cost money, and hardly any time.
 - Within a window a task often moves twice, and one message may ask for several things. One answer names each step, another only
@@ -40,6 +41,9 @@ the owner merges it.
 - **The changes are made in the order of the messages they name**, each one from where the one before it left the task, so a task
   ends as the last message leaves it, whichever answer named which change first. Several changes of one task in one answer are
   all made, in a read too.
+- **The instruction of a scan says one thing about a sign**: a reaction or a tick means what the newest words on it say, in the
+  owner's text or in the messages. It still names no sign and no meaning. It also says in one sentence that an ask waits on the
+  person asked until they answer, and then on whoever does the work.
 - Every other read keeps its one to three answers (ADR-0467): most messages change nothing, and each is read with a week of chat.
 </decision>
 
@@ -51,6 +55,9 @@ the owner merges it.
   changes were matched first, and 371 when they were matched as listed.
 - A window costs five calls instead of three. The card of a history scan and the count before a rebuild say so: five for a window,
   one to three for a read.
+- Where someone had said what their own sign means, 4 of 60 single answers still went by the owner's text, and none of 240 with one
+  sentence on it. Where a thumbs-up said yes to someone's offer, 3 of 40 named the one who agreed as the one to do the work, and 3
+  nobody. Now 8 of 120 name nobody, and none the wrong person.
 - What most answers misread stays wrong, whatever their number. Only better words or more context help there.
 - Asking until all agree would take longer with each window that holds several pieces of work, and counting only what all five
   make would lose more of the right changes than it stops wrong ones.
