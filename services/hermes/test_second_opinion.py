@@ -71,6 +71,9 @@ class SecondOpinionTests(unittest.TestCase):
             # What fewer of them make is a guess, whichever came first.
             answer = together([done, slip], [done], [slip], [done], [])
             self.assertEqual((made(answer), [entry['task'] for entry in answer if not entry['sure']]), ([('t1', {'stage': 'done'})], ['t2']))
+            # New work needs two of them (ADR-0479).
+            lens = change('new', item='m2', title='Order the lens')
+            self.assertEqual(made(together([done, lens], [done], [slip, lens], [done], [slip])), [('t1', {'stage': 'done'}), ('new', {'title': 'Order the lens'})])
             self.assertEqual(together([], [], [], [], []), [])
             # One that fails soon, as a busy provider refuses it, is asked for once more a little later.
             down = RuntimeError('provider down')
@@ -103,6 +106,38 @@ class SecondOpinionTests(unittest.TestCase):
         self.assertEqual(made(agreed([[named], [], [unnamed], [named], []])), [('new', {'title': 'Order the lens', 'stage': 'todo', 'waits_on': ['p1']})])
         self.assertEqual(made(agreed([[named], [unnamed], [unnamed], [named], []])), [('new', {'title': 'Order the lens', 'stage': 'todo'})])
         self.assertEqual(made(agreed([[named], [], [], [named], []])), [])
+
+    def test_new_work_stands_with_fewer_answers_when_the_others_passed_over_it(self):
+        page, other = change('new', item='m4', title='Make the sale page', stage='todo', waits_on=['p2']), change('t9', item='m1', stage='doing')
+        sure = lambda *answers: [work for work in made(agreed(list(answers), 2)) if work[0] != 't9']
+        # Two that find it are enough, each by the message it read, with what both say of it. One alone is a guess, as is a change
+        # of a listed task that fewer than three make.
+        later = change('new', item='m6', title='Sale page', stage='todo', due='2031-03-17')
+        self.assertEqual(sure([page], [other], [later], [other], [other]), [('new', {'title': 'Make the sale page', 'stage': 'todo'})])
+        self.assertEqual(sure([page], [other], [other], [other], [other]), [])
+        self.assertEqual(sure([change('t1', stage='done')], [change('t1', stage='done')], [other], [other], [other]), [])
+        # An answer that changes nothing passed over nothing: it says there is no work here. Saying what is talked about changes nothing.
+        for nothing in ([], [change('t9', item='m1')], [{**other, 'sure': False}]):
+            self.assertEqual(sure([page], [other], [later], [other], nothing), [])
+        # What the other three took for a listed task, by either message, is no new work.
+        listed = change('t3', item='m6', stage='doing')
+        self.assertEqual(sure([page, other], [listed], [later], [listed], [listed]), [('t3', {'stage': 'doing'})])
+        self.assertEqual(sure([page], [change('t3', item='m6'), other], [later], [change('t3', item='m6'), other], [change('t3', item='m6'), other]), [('t3', {})])
+        # Nor is it when they made one task of what these two took apart.
+        whole, part = change('new', item='m4', title='Sale prices and page'), change('new', item='m4', title='Sale prices')
+        self.assertEqual(sure([whole], [whole], [whole], [part, page], [part, page]), [('new', {'title': 'Sale prices and page'})])
+
+    def test_new_work_is_as_far_as_more_than_half_of_its_answers_say_at_the_least(self):
+        stages, lens = ['todo', 'doing', 'review', 'done', 'dropped'], lambda stage='': change('new', item='m2', title='Order the lens', **({'stage': stage} if stage else {}))
+        far = lambda *said: agreed([[lens(stage)] for stage in said] + [[]] * (5 - len(said)), stages=stages)[0]
+        self.assertEqual([far(*said)['stage'] for said in (('done', 'review', 'todo'), ('done', 'doing', 'done', 'doing'), ('doing', '', 'review'))], ['review', 'doing', 'doing'])
+        # What most of them say stands as it is, and work that is no further than the first stage needs none.
+        self.assertEqual([far(*said)['stage'] for said in (('done', 'todo', 'done'), ('done', '', ''), ('todo', '', 'review', ''))], ['done', '', ''])
+        self.assertEqual(far('done', 'review', 'todo')['set'], ['title', 'stage'])
+        # Two that add it are both right at the least at the earlier one. Answers that move a listed task to different stages leave it.
+        both = lambda *changes: made(agreed([[one, change('t9', item='m1', stage='doing')] for one in changes] + [[change('t9', item='m1', stage='doing')]] * 3, 2, stages))
+        self.assertEqual(both(lens('done'), lens('review'))[-1], ('new', {'title': 'Order the lens', 'stage': 'review'}))
+        self.assertEqual(made(agreed([[change('t1', stage=stage)] for stage in ('done', 'review', 'doing')], stages=stages)), [])
 
     def test_new_work_is_the_same_by_its_message_or_its_title(self):
         # One message asks for one thing, whatever each answer calls it. A field of new work counts though "set" leaves it out.

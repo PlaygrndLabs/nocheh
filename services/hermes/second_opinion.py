@@ -4,8 +4,9 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 
-# How many answers a history scan asks for, all at the same time (ADR-0476).
-AT_ONCE = 5
+# How many answers a history scan asks for, all at the same time (ADR-0476), and how many of them are enough for new work: a
+# window holds much at once, and an answer that finds some of it passes over some more (ADR-0479).
+AT_ONCE, FOUND = 5, 2
 # One that failed within SOON seconds, as when the provider is busy, is asked for once more after PAUSE seconds. Both leave a
 # whole call its time within the read's own.
 SOON, PAUSE = 20, 5
@@ -15,13 +16,14 @@ WORDS = ('title', 'notes')
 EMPTY = {'title': '', 'stage': '', 'priority': 0, 'waits_on': [], 'blocked_by': [], 'due': '', 'notes': ''}
 
 
-def settle(ask, at_once=False):
+def settle(ask, at_once=False, stages=()):
     """Each call of `ask` gives one answer, a list of changes. The first stands when it changes nothing, as most do. One that
     changes something is asked for again, and a third time when the two differ: what two answers make is sure, and the rest is
     a guess, which changes nothing. With `at_once`, for a question whose answer nearly always changes something, AT_ONCE
-    answers are asked for at the same time, and what most of them make is sure (ADR-0476)."""
+    answers are asked for at the same time, and what most of them make is sure (ADR-0476), as is new work that FOUND of them add.
+    `stages` are the ids of the project's stages, from the first to the last."""
     if at_once:
-        return agreed(together(ask))
+        return agreed(together(ask), FOUND, stages)
     first = ask()
     if not makes(first):
         return first
@@ -97,8 +99,11 @@ def alike(one, other):
     return 1 + place + shared + sum(theirs.get(field) == value for field, value in fields(one).items())
 
 
-def agreed(answers):
-    """The changes most of the answers make, each field with the value most of them give it; then the others, as guesses."""
+def agreed(answers, found=None, stages=()):
+    """The changes most of the answers make, each field with the value most of them give it; then the others, as guesses. New work
+    stands already when `found` answers add it, with two exceptions (ADR-0479). An answer that changes nothing at all says no to
+    it. And where a change that stands names one of its messages, most answers took that message for other work, listed or new.
+    With `stages`, new work whose answers give it different ones is as far as more than half of them say it is at the least."""
     most, groups = len(answers) // 2 + 1, []
     for answer in answers:
         # An answer has one say on each change. Its changes join the ones they are most alike, the closest first, so one
@@ -109,18 +114,25 @@ def agreed(answers):
             if near and index in rest and place in free:
                 free.pop(place).append(rest.pop(index))
         groups += [[change] for change in rest.values()]
+    few = bool(found) and all(makes(answer) for answer in answers)
+    told = {change.get('item') for group in groups if len(group) >= most for change in group} - {None, ''}
     sure, guesses = [], []
     for group in groups:
         said, own = [fields(change) for change in group], group[0]['task'].startswith('t')
-        # What a listed task is changed to is what most answers say. Once most of them make new work, the ones that do settle its fields.
+        enough = len(group) >= most or few and not own and len(group) >= found and told.isdisjoint(change.get('item') for change in group)
+        # What a listed task is changed to is what most answers say. Once enough of them make new work, the ones that do settle its fields.
         needed = most if own else len(group) // 2 + 1
         both = [{field for field, value in mine.items() if sum(theirs.get(field) == value for theirs in said) >= needed} for mine in said]
         # The change that holds most of what they agree on gives the words: its title, its notes, its reason and its message.
         best = max(range(len(group)), key=lambda index: len(both[index]))
         held = {**{field: change[field] for change, names in zip(reversed(group), reversed(both)) for field in names},
                 **{field: group[best][field] for field in both[best]}}
+        if stages and not own and 'stage' not in held:
+            # One without a stage is at the first, where storage puts new work that has none.
+            far = sorted(stages.index(change['stage']) if change['stage'] in stages else 0 for change in group)[(len(group) - 1) // 2]
+            held |= {'stage': stages[far]} if far else {}
         # Answers that change a listed task and agree on no field of it leave it as it is.
-        if len(group) >= most and (held or not all(said) or not own):
+        if enough and (held or not all(said) or not own):
             sure.append({**group[best], **EMPTY, **({'item': ''} if 'item' in said[best] else {}), **held, 'set': [field for field in FIELDS if field in held]})
         else:
             guesses.append({**group[0], 'sure': False})

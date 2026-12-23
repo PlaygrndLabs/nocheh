@@ -836,6 +836,37 @@ CASES = [
         at('2031-02-04 12:30', 'Ali Rahimi', 'Lunch at one?', 'p3'),
         at('2031-02-04 12:31', 'Devon Park', 'Sure 👍', 'p2')], tasks=ASKS),
      []),
+    # What people plan for their own time is no work of the team, however firmly they agree on it; a meal can be work (ADR-0479).
+    ('scan_own_plans', scan_question([
+        at('2031-02-04 11:00', 'Ali Rahimi', 'Dinner on Thursday at seven, the new place at the corner?', 'p3'),
+        at('2031-02-04 11:02', 'Mira Chen', 'yes, I am in', 'p1'),
+        at('2031-02-04 11:05', 'Ali Rahimi', 'great, I book a table', 'p3'),
+        at('2031-02-04 15:20', 'Mira Chen', 'Who comes hiking on Sunday?', 'p1'),
+        at('2031-02-04 15:24', 'Devon Park', 'I do, I bring the car', 'p2')], tasks=ASKS),
+     []),
+    ('scan_own_plans_fa', scan_question([
+        at('2031-02-04 11:00', 'Ali Rahimi', 'پنج‌شنبه شام بریم اون رستوران جدیده سر خیابون؟ ساعت هفت', 'p3'),
+        at('2031-02-04 11:02', 'Mira Chen', 'آره من هستم', 'p1'),
+        at('2031-02-04 11:05', 'Ali Rahimi', 'عالی، میز رزرو می‌کنم', 'p3'),
+        at('2031-02-04 15:20', 'Mira Chen', 'یکشنبه کی میاد کوه؟', 'p1'),
+        at('2031-02-04 15:24', 'Devon Park', 'من، ماشین هم میارم', 'p2')], tasks=ASKS),
+     []),
+    ('scan_work_lunch', scan_question([
+        at('2031-02-04 10:00', 'Mira Chen', 'The packaging supplier is in town on Thursday. Devon, can you have lunch with them and go through the new prices?', 'p1'),
+        at('2031-02-04 10:04', 'Devon Park', 'sure, I do that', 'p2'),
+        at('2031-02-04 12:31', 'Ali Rahimi', 'Back from lunch', 'p3')], tasks=ASKS),
+     [want('new', never={'stage': {'review', 'done', 'dropped'}})]),
+    # A project of friends or a family is about their own time, and there such a plan is its work.
+    ('scan_private_project', scan_question([
+        at('2031-02-04 19:10', 'Mira Chen', 'So the first week of August it is! Who looks for a house at the lake?', 'p1'),
+        at('2031-02-04 19:14', 'Devon Park', 'I do, until Sunday', 'p2'),
+        at('2031-02-04 19:20', 'Ali Rahimi', 'perfect 🎉', 'p3')], project='Summer at the lake', group='The three of us'),
+     [want('new', never={'stage': {'review', 'done', 'dropped'}}, waits_on=['p2'])]),
+    ('scan_private_project_fa', scan_question([
+        at('2031-02-04 19:10', 'Mira Chen', 'پس شد هفته اول مرداد! کی دنبال یه خونه کنار دریاچه می‌گرده؟', 'p1'),
+        at('2031-02-04 19:14', 'Devon Park', 'من، تا یکشنبه', 'p2'),
+        at('2031-02-04 19:20', 'Ali Rahimi', 'عالیه 🎉', 'p3')], project='تابستون کنار دریاچه', group='ما سه تا'),
+     [want('new', never={'stage': {'review', 'done', 'dropped'}}, waits_on=['p2'])]),
     ('scan_covered_work', scan_question([
         at('2031-02-06 11:00', 'Devon Park', 'Started on share by link today.', 'p2'),
         at('2031-02-06 11:20', 'Mira Chen', 'Nice, ping me when you want a review.', 'p1')], tasks=ASKS + [SHARING]),
@@ -1588,7 +1619,7 @@ def ask(url, key, model, effort, body, timeout):
             raise Unanswered(given['error'])
         return given['changes']
     try:
-        result = {'changes': settle(once, at_once=body.get('_mode') == 'scan'), 'answers': [given['changes'] for given in answers if 'changes' in given]}
+        result = {'changes': settle(once, at_once=body.get('_mode') == 'scan', stages=[stage['id'] for stage in body['stages']]), 'answers': [given['changes'] for given in answers if 'changes' in given]}
     except Unanswered as error:
         result = {'error': str(error)}
     usage = Counter()

@@ -71,7 +71,7 @@ def read_tasks(credentials, model, body):
             changes, usage = answered(credentials, model, messages, ANSWER_FORMAT, changes_of)
             used.append(usage)
             return changes
-        changes, spent = settle(ask, at_once=mode == 'scan'), Counter()
+        changes, spent = settle(ask, at_once=mode == 'scan', stages=[stage['id'] for stage in question.get('stages') or []]), Counter()
         for usage in used:
             spent.update(usage)
         # The tokens it took go back with the answer, for a trial read to report (ADR-0438).

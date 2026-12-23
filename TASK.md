@@ -220,8 +220,9 @@ Checks and follow-ups:
   in its task's notes.
 - A rebuild dates work by its messages ([ADR-0472](docs/adr/0472-work-is-dated-by-its-messages-and-stays-known.md)) and reads only
   the last week one by one ([ADR-0473](docs/adr/0473-a-rebuild-reads-only-the-last-week-one-by-one.md)). Its scan counts what three
-  of five answers make ([ADR-0476](docs/adr/0476-a-history-scan-counts-what-three-of-five-answers-make.md)) and shows each window
-  the talk before it ([ADR-0477](docs/adr/0477-a-window-of-past-messages-shows-the-talk-before-it.md)). With the first rebuild on
+  of five answers make ([ADR-0476](docs/adr/0476-a-history-scan-counts-what-three-of-five-answers-make.md)), new work also when two
+  add it ([ADR-0479](docs/adr/0479-two-answers-are-enough-for-new-work-in-a-history-scan.md)), and shows each window the talk
+  before it ([ADR-0477](docs/adr/0477-a-window-of-past-messages-shows-the-talk-before-it.md)). With the first rebuild on
   the company install, which the owner approved, note how long it takes and how many model calls, then check the new list against
   the chat: what stands as finished this week, open tasks whose message has a tick, and tasks for the same work.
 - Files of every type ([ADR-0420](docs/adr/0420-files-of-every-type-are-read-and-long-ones-in-parts.md)): after the
