@@ -247,7 +247,10 @@ function entryOf(at:string,topic:string|null,who:{name:string;account:string|nul
   const person=who.account?byAccount.get(who.account):undefined;
   return {at,...(topic?{topic}:{}),...(who.name?{from:who.name}:{}),...(person?{person}:{}),...says};
 }
-const wordsOf=({text,list}:Pick<ShownMessage,'text'|'list'>)=>list?{checklist:{...(list.title?{title:list.title}:{}),items:list.items.slice(0,LIST_ITEMS).map(item=>({text:item.text,done:item.done}))}}:{text};
+/** A ticked item of a to-do list, with its tick as the sign it is (ADR-0475), so what a team says of a tick is read of it as of one
+ *  on a message. */
+const tickOf=(item:Pick<ListItem,'done'>)=>item.done?{tick:'✅'}:{};
+const wordsOf=({text,list}:Pick<ShownMessage,'text'|'list'>)=>list?{checklist:{...(list.title?{title:list.title}:{}),items:list.items.slice(0,LIST_ITEMS).map(item=>({text:item.text,...tickOf(item)}))}}:{text};
 /** The message a reaction is on, or a reply answers (ADR-0465): when it was sent, by whom, and how it starts; and those words,
  *  which the secret check read with it. */
 function earlierOne(on:Pick<ShownMessage,'at'|'name'|'account'|'text'|'list'>,when:(seconds:number)=>string,byAccount:ReadonlyMap<string,string>):{says:Record<string,unknown>;seen:string[]} {
@@ -1381,7 +1384,7 @@ export class TaskReadRepository {
         let fresh:string|undefined;
         if(!task&&(whole||did)){fresh='n'+(Object.keys(kept.fresh).length+1);kept.fresh[fresh]={item:item.id,title:item.text};}
         seen.push(item.text);if(item.by?.name)seen.push(item.by.name);
-        return {text:item.text,done:item.done,...(item.done&&item.by?.name?{done_by:item.by.name}:{}),...(item.done&&who?{done_by_person:who}:{}),
+        return {text:item.text,...tickOf(item),...(item.done&&item.by?.name?{ticked_by:item.by.name}:{}),...(item.done&&who?{ticked_by_person:who}:{}),
           ...(task?{task:taskName.get(task)}:fresh?{new:fresh}:{}),...(did?{now:did}:{})};
       });
       const anew=new Set(Object.values(kept.fresh).map(item=>fold(item.title)));

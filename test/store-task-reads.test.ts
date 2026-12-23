@@ -309,10 +309,10 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     assert.equal(asked.at(-1)!.message.text,undefined,'a list goes as its items, not as text');
     assert.deepEqual([asked.at(-1)!.message.from,shown().title,shown().posted],['Mira','Sprint 12',true]);
     const loginItem=item('Login page');
-    assert.deepEqual([loginItem.done,loginItem.new,/^t\d+$/.test(loginItem.task)],[false,undefined,true],'an item titled like a task is that task');
-    assert.deepEqual(shown().items.slice(1).map((entry:any)=>[entry.text,entry.done,entry.new,entry.now]),[['Refund flow',false,'n1',undefined],['گزارش ماهانه',false,'n2',undefined],
-      ['Search filters',false,'n3',undefined],['Email templates ***',false,'n4',undefined],['صفحه پرداخت',false,'n5',undefined],['Old cleanup',true,'n6',undefined]],'the secret check reads a list\'s items too');
-    assert.equal(item('Old cleanup').done_by,'Mira');
+    assert.deepEqual([loginItem.tick,loginItem.new,/^t\d+$/.test(loginItem.task)],[undefined,undefined,true],'an item titled like a task is that task');
+    assert.deepEqual(shown().items.slice(1).map((entry:any)=>[entry.text,entry.tick,entry.new,entry.now]),[['Refund flow',undefined,'n1',undefined],['گزارش ماهانه',undefined,'n2',undefined],
+      ['Search filters',undefined,'n3',undefined],['Email templates ***',undefined,'n4',undefined],['صفحه پرداخت',undefined,'n5',undefined],['Old cleanup','✅','n6',undefined]],'the secret check reads a list\'s items too');
+    assert.equal(item('Old cleanup').ticked_by,'Mira');
     read=await row(posted.id);
     assert.deepEqual(read.applied.map((entry:any)=>[entry.title,entry.created,entry.fields]),[['Refund flow',true,{title:'Refund flow'}],['گزارش ماهانه',true,{title:'گزارش ماهانه',priority:3}],
       ['Search filters',true,{title:'Search filters',stage:'doing'}],['Email templates ***',true,{title:'Email templates ***'}],['صفحه پرداخت',true,{title:'صفحه پرداخت'}]],
@@ -339,7 +339,8 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     let listAsked=asked.length;
     assert.equal(await s.taskReads.run(),2);
     assert.equal(asked.length,listAsked+1);
-    assert.deepEqual([asked.at(-1)!.message.from,shown().posted,item('Refund flow').now,item('Refund flow').done,item('Search filters').now],['Mira',undefined,'ticked',true,undefined]);
+    assert.deepEqual([asked.at(-1)!.message.from,shown().posted,item('Refund flow').now,item('Refund flow').tick,item('Search filters').now],['Mira',undefined,'ticked','✅',undefined]);
+    assert.deepEqual(asked.at(-1)!.chat.find((entry:any)=>entry.checklist).checklist.items.map((entry:any)=>entry.tick),[...Array(6).fill(undefined),'✅'],'the chat shows the list as it was posted, by the same sign');
     assert.deepEqual([item('Old cleanup').task,item('Old cleanup').new],[undefined,undefined],'an item the notice is not about, with no task, cannot be added by this read');
     assert.deepEqual([(await row(tick.id)).applied.map((entry:any)=>[entry.task,entry.fields]),(await row(tickEdit.id)).reason],[[[refund.id,{stage:'done'}]],'list_unchanged']);
     assert.equal((await s.tasks.get(owner,refund.id)).status,'done');

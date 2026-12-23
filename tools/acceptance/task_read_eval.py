@@ -160,7 +160,7 @@ def at(when, name, text, person=None, replies_to=None):
 
 def past_list(when, name, items, person=None, title='This week'):
     """One to-do list among the past messages of a scan's window, as it stood when `name` posted it or ticked on it."""
-    return {'at': when, 'from': name, **({'person': person} if person else {}), 'checklist': {'title': title, 'items': [{'text': text, 'done': done} for text, done in items]}}
+    return {'at': when, 'from': name, **({'person': person} if person else {}), 'checklist': {'title': title, 'items': [item(text, done) for text, done in items]}}
 
 
 def said(name, text, person=None, **more):
@@ -174,9 +174,10 @@ def reacted(when, name, emoji, message, person=None, tasks=()):
     return {'at': when, 'from': name, **({'person': person} if person else {}), 'reaction': [emoji], 'about': named(message, *tasks)}
 
 
-def item(text, done=False, **more):
-    """One item of a to-do list, as storage shows it: its task or the id to add one by, and what was just done to it."""
-    return {'text': text, 'done': done, **more}
+def item(text, ticked=False, **more):
+    """One item of a to-do list, as storage shows it: its tick when it has one (ADR-0475), its task or the id to add one by, and
+    what was just done to it."""
+    return {'text': text, **({'tick': '✅'} if ticked else {}), **more}
 
 
 def listed(name, title, items, person=None, **more):
@@ -347,6 +348,8 @@ CARD_POST = {'en': 'wallet-screen Show what is left on a card - the amount left 
 # moved and posted under another name.
 SIGNS = MOVES.replace('Mira puts a green tick on her message.', 'Mira puts a green tick ✅ on that message as a reaction. On any other message her tick says that what it asks for is done.')
 MOVED = {**BALANCE, 'stage': 'review', 'waits_on': ['p3']}
+# A small piece of work of Ali's own, which he has not said he began.
+REFUND_MAIL = task('t17', 'Refund mail in two languages', waits_on=['p3'], here=True)
 # Devon's list of what is ready, as a read of an answer to it is shown it.
 READY_LIST = {language: {**past_list(before(1440), 'Devon', [(title, False) for title in titles], 'p2', name), 'tasks': ['t12', 't13']}
               for language, name, titles in [('en', 'Ready for review', ['Gift card balance page', 'Invoice export as CSV']), ('fa', 'آماده ریویو', ['صفحه موجودی کارت هدیه', 'خروجی CSV فاکتورها'])]}
@@ -554,17 +557,17 @@ CASES = [
     ('reaction_alone', question({'from': 'Owner', 'reaction': ['👍']}, about=[said('Mira', 'Should we move the launch to next week?', 'p1')]), []),
     # To-do lists (ADR-0406): an item with no task gets one, a tick finishes unless the list says what a tick means.
     ('list_posted', question(listed('Mira', 'Sprint 12', [item('Login page', task='t1'), item('Refund flow', new='n1'), item('Search filters', new='n2'),
-                                                         item('Old cleanup', True, done_by='Mira Chen', done_by_person='p1', new='n3')], 'p1', posted=True)),
+                                                         item('Old cleanup', True, ticked_by='Mira Chen', ticked_by_person='p1', new='n3')], 'p1', posted=True)),
      [want('n1'), want('n2')]),
     ('list_posted_fa', question(listed('Devon', 'کارهای این هفته', [item('گزارش ماهانه فروش', new='n1'), item('Payment API', task='t2'), item('صفحه تنظیمات', new='n2')], 'p2', posted=True)),
      [want('n1'), want('n2')]),
-    ('list_ticked', question(listed('Mira', 'Sprint 12', [item('Login page', True, done_by='Mira Chen', done_by_person='p1', task='t1', now='ticked'),
+    ('list_ticked', question(listed('Mira', 'Sprint 12', [item('Login page', True, ticked_by='Mira Chen', ticked_by_person='p1', task='t1', now='ticked'),
                                                          item('Invoice export', task='t3'), item('Refund flow')], 'p1')),
      [want('t1', stage='done')]),
-    ('list_first_seen_by_tick', question(listed('Mira', 'Sprint 12', [item('Login page', True, done_by='Mira Chen', done_by_person='p1', task='t1', now='ticked'),
+    ('list_first_seen_by_tick', question(listed('Mira', 'Sprint 12', [item('Login page', True, ticked_by='Mira Chen', ticked_by_person='p1', task='t1', now='ticked'),
                                                                      item('Invoice export', task='t3'), item('Refund flow', new='n1')], 'p1', posted=True)),
      [want('t1', stage='done'), want('n1')]),
-    ('list_ticked_fa', question(listed('Devon', 'کارهای این هفته', [item('گزارش ماهانه', task='t1'), item('صفحه تنظیمات', True, done_by='Devon Park', done_by_person='p2', task='t2', now='ticked')], 'p2'),
+    ('list_ticked_fa', question(listed('Devon', 'کارهای این هفته', [item('گزارش ماهانه', task='t1'), item('صفحه تنظیمات', True, ticked_by='Devon Park', ticked_by_person='p2', task='t2', now='ticked')], 'p2'),
                                 tasks=[task('t1', 'گزارش ماهانه', here=True), task('t2', 'صفحه تنظیمات', 'doing', here=True)]),
      [want('t2', stage='done')]),
     ('list_unticked', question(listed('Ali', 'Sprint 12', [item('Login page', task='t1'), item('Signup form', task='t4', now='unticked')], 'p3')),
@@ -572,7 +575,7 @@ CASES = [
     ('list_edited', question({**listed('Mira', 'Sprint 12', [item('Login page', task='t1'), item('Invoice export as PDF', task='t3', now='renamed'),
                                                             item('Release notes', new='n1', now='added')], 'p1', removed=[{'task': 't2'}]), 'edited': True}),
      [want('t3', title='Invoice export as PDF'), want('n1')]),
-    ('list_relay_tick', question(listed('Devon', RELAY, [item('Login page', True, done_by='Devon Park', done_by_person='p2', task='t1', now='ticked'),
+    ('list_relay_tick', question(listed('Devon', RELAY, [item('Login page', True, ticked_by='Devon Park', ticked_by_person='p2', task='t1', now='ticked'),
                                                         item('Invoice export', task='t3')], 'p2')),
      [want('t1', never={'stage': {'done', 'dropped'}}, waits_on=['p1'])]),
     ('list_relay_untick', question(listed('Mira', RELAY, [item('Login page', task='t1', now='unticked'), item('Invoice export', task='t3')], 'p1'),
@@ -636,11 +639,11 @@ CASES = [
      [want('t8', waits_on=['p2'], never={'stage': {'done', 'dropped', 'review'}})]),
     # A tick says the ticker's part is done (ADR-0433): with a workflow note naming a reviewer after the builder, the
     # builder's tick hands the task to that reviewer; the reviewer's own tick finishes it.
-    ('list_tick_hands_on', question(listed('Devon', 'Sprint 12', [item('Login page', True, done_by='Devon Park', done_by_person='p2', task='t1', now='ticked'),
+    ('list_tick_hands_on', question(listed('Devon', 'Sprint 12', [item('Login page', True, ticked_by='Devon Park', ticked_by_person='p2', task='t1', now='ticked'),
                                                                   item('Invoice export', task='t3')], 'p2'), workflow=WORKFLOW,
                                     tasks=[task('t1', 'Login page', 'doing', waits_on=['p2'], here=True, tracks_this_topic=True), task('t3', 'Invoice export', place='Shop team')]),
      [want('t1', never={'stage': {'done', 'dropped'}}, waits_on=['p3'])]),
-    ('list_tick_by_reviewer', question(listed('Ali', 'Sprint 12', [item('Login page', True, done_by='Ali Rahimi', done_by_person='p3', task='t1', now='ticked'),
+    ('list_tick_by_reviewer', question(listed('Ali', 'Sprint 12', [item('Login page', True, ticked_by='Ali Rahimi', ticked_by_person='p3', task='t1', now='ticked'),
                                                                    item('Invoice export', task='t3')], 'p3'), workflow=WORKFLOW,
                                        tasks=[task('t1', 'Login page', 'review', waits_on=['p3'], here=True, tracks_this_topic=True), task('t3', 'Invoice export', place='Shop team')]),
      [want('t1', stage='done')]),
@@ -649,7 +652,7 @@ CASES = [
     ('workflow_message_wins_fa', question(said('Mira', 'علی این هفته نیست، صفحه لاگین رو خودم مرج کردم. تموم شد.', 'p1'), workflow=WORKFLOW),
      [want('t1', stage='done')]),
     # The builder ticks their own item on the reviewer's list: their part is done, and the note says the reviewer acts next.
-    ('list_tick_on_anothers_list', question(listed('Devon', "Ali's list", [item('Org settings behind a feature flag', True, done_by='Devon Park', done_by_person='p2', task='t11', now='ticked'),
+    ('list_tick_on_anothers_list', question(listed('Devon', "Ali's list", [item('Org settings behind a feature flag', True, ticked_by='Devon Park', ticked_by_person='p2', task='t11', now='ticked'),
                                                                          item('Invoice export', task='t3')], 'p2'), workflow=WORKFLOW,
                                             tasks=[task('t11', 'Org settings behind a feature flag', 'doing', waits_on=['p2'], here=True), task('t3', 'Invoice export', place='Shop team')]),
      [want('t11', never={'stage': {'done', 'dropped'}}, waits_on=['p3'])]),
@@ -1164,20 +1167,24 @@ CASES = [
         chat=[sent(20, 'Ali', 'I start on the help page for the invoice export tomorrow.', 'p3')], tasks=ASKS + [task('t13', 'Invoice export with its help page', 'doing', waits_on=['p2', 'p3'], here=True)],
         workflow=owners(IN_SHORT)), [want('t13', optional=True, never={'stage': {'done', 'dropped'}})]),
     # So does a tick on a to-do list, whoever puts it, unless the messages around it show that someone else's part is left.
-    ('short_text_list_tick', question(listed('Ali', 'This week', [item('Gift card balance page', True, done_by='Ali Rahimi', done_by_person='p3', task='t12', now='ticked'), item('Payment API', task='t2')], 'p3'),
+    ('short_text_list_tick', question(listed('Ali', 'This week', [item('Gift card balance page', True, ticked_by='Ali Rahimi', ticked_by_person='p3', task='t12', now='ticked'), item('Payment API', task='t2')], 'p3'),
         tasks=ASKS + [MOVED], workflow=owners(IN_SHORT)), [want('t12', stage='done')]),
-    ('short_text_list_tick_builder', question(listed('Devon', 'This week', [item('Gift card balance page', True, done_by='Devon Park', done_by_person='p2', task='t12', now='ticked'), item('Payment API', task='t2')], 'p2'),
+    ('short_text_list_tick_builder', question(listed('Devon', 'This week', [item('Gift card balance page', True, ticked_by='Devon Park', ticked_by_person='p2', task='t12', now='ticked'), item('Payment API', task='t2')], 'p2'),
         tasks=ASKS + [BALANCE], workflow=owners(IN_SHORT)), [want('t12', stage='done')]),
-    ('short_text_list_tick_builder_fa', question(listed('Devon', 'کارهای این هفته', [item('صفحه موجودی کارت هدیه', True, done_by='Devon Park', done_by_person='p2', task='t12', now='ticked'), item('Payment API', task='t2')], 'p2'),
+    ('short_text_list_tick_builder_fa', question(listed('Devon', 'کارهای این هفته', [item('صفحه موجودی کارت هدیه', True, ticked_by='Devon Park', ticked_by_person='p2', task='t12', now='ticked'), item('Payment API', task='t2')], 'p2'),
         tasks=ASKS + [BALANCE], workflow=owners(IN_SHORT)), [want('t12', stage='done')]),
-    ('short_text_list_tick_part', question(listed('Devon', 'This week', [item('Invoice export with its help page', True, done_by='Devon Park', done_by_person='p2', task='t13', now='ticked'), item('Payment API', task='t2')], 'p2'),
+    ('short_text_list_tick_own', question(listed('Ali', 'Sprint 12', [item('Login page', task='t1'), item('Refund mail in two languages', True, ticked_by='Ali Rahimi', ticked_by_person='p3', task='t17', now='ticked')], 'p3'),
+        tasks=ASKS + [REFUND_MAIL], workflow=owners(IN_SHORT)), [want('t17', stage='done')]),
+    ('short_text_list_tick_own_fa', question(listed('Ali', 'اسپرینت ۱۲', [item('Login page', task='t1'), item('ایمیل بازپرداخت به دو زبان', True, ticked_by='Ali Rahimi', ticked_by_person='p3', task='t17', now='ticked')], 'p3'),
+        tasks=ASKS + [REFUND_MAIL], workflow=owners(IN_SHORT)), [want('t17', stage='done')]),
+    ('short_text_list_tick_part', question(listed('Devon', 'This week', [item('Invoice export with its help page', True, ticked_by='Devon Park', ticked_by_person='p2', task='t13', now='ticked'), item('Payment API', task='t2')], 'p2'),
         chat=[sent(300, 'Mira', 'Invoice export: Devon builds it, and Ali writes the help page for it.', 'p1'), sent(20, 'Ali', 'I start on the help page for the invoice export tomorrow.', 'p3')],
         tasks=ASKS + [task('t13', 'Invoice export with its help page', 'doing', waits_on=['p2', 'p3'], here=True)], workflow=owners(IN_SHORT)),
      [want('t13', optional=True, never={'stage': {'done', 'dropped'}})]),
     # A list whose own title says what its ticks mean goes by its title.
-    ('short_text_list_relay_tick', question(listed('Devon', RELAY, [item('Login page', True, done_by='Devon Park', done_by_person='p2', task='t1', now='ticked'), item('Invoice export', task='t3')], 'p2'),
+    ('short_text_list_relay_tick', question(listed('Devon', RELAY, [item('Login page', True, ticked_by='Devon Park', ticked_by_person='p2', task='t1', now='ticked'), item('Invoice export', task='t3')], 'p2'),
         workflow=owners(IN_SHORT)), [want('t1', never={'stage': {'done', 'dropped'}}, waits_on=['p1'])]),
-    ('short_text_list_relay_tick_fa', question(listed('Devon', RELAY_FA, [item('صفحه لاگین', True, done_by='Devon Park', done_by_person='p2', task='t1', now='ticked'), item('Invoice export', task='t3')], 'p2'),
+    ('short_text_list_relay_tick_fa', question(listed('Devon', RELAY_FA, [item('صفحه لاگین', True, ticked_by='Devon Park', ticked_by_person='p2', task='t1', now='ticked'), item('Invoice export', task='t3')], 'p2'),
         workflow=owners(IN_SHORT)), [want('t1', never={'stage': {'done', 'dropped'}}, waits_on=['p1'])]),
     ('short_text_other_reviewer', question(said('Mira', 'Ali has no time today, I am reviewing the gift card balance page now.', 'p1'), tasks=ASKS + [MOVED], workflow=owners(IN_SHORT)),
      [want('t12', never={'stage': {'todo', 'done', 'dropped'}}, waits_on=['p1'])]),
@@ -1240,6 +1247,14 @@ CASES = [
         past_list('2031-02-09 10:00', 'Mira Chen', [('صفحه موجودی کارت هدیه', False), ('ارسال کارت هدیه با ایمیل', False)], 'p1'), at('2031-02-10 12:30', 'Ali Rahimi', 'ساعت یک ناهار بریم؟', 'p3'),
         past_list('2031-02-12 16:20', 'Devon Park', [('صفحه موجودی کارت هدیه', True), ('ارسال کارت هدیه با ایمیل', False)], 'p2'), at('2031-02-12 18:20', 'Mira Chen', 'من رفتم، تا فردا', 'p1')],
         tasks=ASKS + [BALANCE], workflow=owners(IN_SHORT)), [want('t12', stage='done'), want('new', never={'stage': {'review', 'done', 'dropped'}})]),
+    ('short_text_scan_list_own', scan_question([
+        at('2031-02-09 10:00', 'Mira Chen', 'Morning! Who can write the refund mail?', 'p1'), at('2031-02-09 10:05', 'Ali Rahimi', 'I take it.', 'p3'),
+        past_list('2031-02-11 09:10', 'Ali Rahimi', [('Login page', False), ('Refund mail in two languages', True)], 'p3', 'Sprint 12'), at('2031-02-11 12:20', 'Devon Park', 'Lunch?', 'p2')],
+        tasks=ASKS + [REFUND_MAIL], workflow=owners(IN_SHORT)), [want('t17', stage='done')]),
+    ('short_text_scan_list_own_fa', scan_question([
+        at('2031-02-09 10:00', 'Mira Chen', 'صبح بخیر! ایمیل بازپرداخت رو کی می‌نویسه؟', 'p1'), at('2031-02-09 10:05', 'Ali Rahimi', 'من برمی‌دارمش.', 'p3'),
+        past_list('2031-02-11 09:10', 'Ali Rahimi', [('Login page', False), ('ایمیل بازپرداخت به دو زبان', True)], 'p3', 'اسپرینت ۱۲'), at('2031-02-11 12:20', 'Devon Park', 'ناهار؟', 'p2')],
+        tasks=ASKS + [REFUND_MAIL], workflow=owners(IN_SHORT)), [want('t17', stage='done')]),
     # Where nobody said what a tick means, it says that the part of the person who ticked is done.
     ('project_text_scan_list_hands_on', scan_question([
         past_list('2031-02-09 10:00', 'Mira Chen', [('Gift card balance page', False), ('Payment API', False)], 'p1'), at('2031-02-10 12:30', 'Ali Rahimi', 'Lunch at one?', 'p3'),
