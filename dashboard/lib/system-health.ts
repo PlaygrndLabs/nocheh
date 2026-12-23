@@ -1,5 +1,5 @@
 /** Pure reading of `GET /monitoring`: work counts and the list of things that need a look. */
-import type {Tone} from '../ui/core';
+import type {Tone} from '../ui/status';
 import {href} from './routes';
 import {
   count,

@@ -1,6 +1,8 @@
 /** System › Health: is everything running, and if not, what needs a look. */
 import {useState, type ReactNode} from 'react';
 import {AlertTriangle, ArrowRight, ArrowUpRight, CheckCircle2, XCircle} from 'lucide-react';
+import {Skeleton} from '@/components/ui/skeleton';
+import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table';
 import {useSubTab} from '../../lib/navigation';
 import {useResource} from '../../lib/resource';
 import {href} from '../../lib/routes';
@@ -26,26 +28,15 @@ import {
   whatsappStates,
 } from '../../lib/system-format';
 import {cn} from '../../lib/utils';
-import {
-  Badge,
-  Card,
-  CardHeader,
-  Details,
-  Dot,
-  LoadError,
-  LoadingRows,
-  Notice,
-  Pager,
-  Segmented,
-  Skeleton,
-  Table,
-  Td,
-  Technical,
-  Th,
-  type Tone,
-} from '../../ui/core';
-import {LinkButton} from '../../ui/link-button';
+import {LinkButton} from '../../ui/action';
+import {Details, Technical} from '../../ui/details';
+import {Segmented} from '../../ui/form';
+import {Pager} from '../../ui/pager';
+import {Section, SectionHeader, SectionBody} from '../../ui/section';
+import {LoadError, LoadingRows, Notice} from '../../ui/states';
+import {Dot, StatusBadge, type Tone} from '../../ui/status';
 import {SubPanel, SubTabs} from '../../ui/page';
+import {Meter} from '../../ui/stat';
 
 const subTabs = ['status', 'services', 'storage', 'diagnostics'] as const;
 
@@ -94,9 +85,9 @@ export function HealthView() {
           {m ? (
             <Diagnostics m={m} />
           ) : (
-            <Card>
+            <Section>
               {monitoring.error ? <LoadError what="diagnostics" className="m-5" /> : <LoadingRows rows={4} />}
-            </Card>
+            </Section>
           )}
         </SubPanel>
       )}
@@ -107,7 +98,7 @@ export function HealthView() {
 /** A state as a dot and its words: lighter than a pill in a table. */
 function State({tone, children}: {tone: Tone; children: ReactNode}) {
   return (
-    <span className="inline-flex items-center gap-1.5 text-[13px] whitespace-nowrap">
+    <span className="inline-flex items-center gap-1.5 text-sm whitespace-nowrap">
       <Dot tone={tone} />
       {children}
     </span>
@@ -134,8 +125,8 @@ function StatusCard({m, error}: {m: any; error: boolean}) {
       ? `${list.length} ${list.length === 1 ? 'thing needs' : 'things need'} a look`
       : 'Everything is running';
   return (
-    <Card className="overflow-hidden">
-      <div className="flex items-center gap-4 px-5 py-5">
+    <Section className="overflow-hidden">
+      <div className="flex items-center gap-4 px-4 py-5">
         {headline === null ? (
           <div className="flex-1 space-y-2">
             <Skeleton className="h-6 w-56" />
@@ -146,16 +137,16 @@ function StatusCard({m, error}: {m: any; error: boolean}) {
             <span
               className={cn(
                 'grid size-10 shrink-0 place-items-center rounded-full',
-                tone === 'good' && 'bg-good-soft text-good',
-                tone === 'warn' && 'bg-warn-soft text-warn',
-                tone === 'bad' && 'bg-bad-soft text-bad',
+                tone === 'good' && 'bg-success/10 text-success',
+                tone === 'warn' && 'bg-warning/10 text-warning',
+                tone === 'bad' && 'bg-destructive/10 text-destructive',
               )}
             >
               <Icon className="size-5" aria-hidden />
             </span>
             <div className="min-w-0">
               <p className="text-lg font-semibold">{headline}</p>
-              <p className="text-[13px] text-muted">
+              <p className="text-sm text-muted-foreground">
                 {m
                   ? `Checked ${ago(m.checked_at)} · updates every 10 seconds`
                   : 'Nocheh may be restarting. This page keeps trying.'}
@@ -165,31 +156,28 @@ function StatusCard({m, error}: {m: any; error: boolean}) {
         )}
       </div>
       {list.length > 0 && (
-        <div className="border-t border-line">
-          <Table aria-label="Things that need a look" className="max-sm:block">
-            <thead className="sr-only">
-              <tr>
-                <Th scope="col">What</Th>
-                <Th scope="col">More</Th>
-                <Th scope="col">Action</Th>
-              </tr>
-            </thead>
-            <tbody className="max-sm:block">
+        <div className="border-t">
+          <Table stack aria-label="Things that need a look">
+            <TableHeader className="sr-only">
+              <TableRow>
+                <TableHead scope="col">What</TableHead>
+                <TableHead scope="col">More</TableHead>
+                <TableHead scope="col">Action</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {list.map(item => (
-                <tr
-                  key={item.text}
-                  className="last:[&>td]:border-b-0 max-sm:flex max-sm:flex-wrap max-sm:items-center max-sm:gap-x-3 max-sm:border-b max-sm:border-line max-sm:px-4 max-sm:py-2"
-                >
-                  <Td className="font-medium max-sm:w-full max-sm:border-0 max-sm:p-0">
+                <TableRow key={item.text}>
+                  <TableCell className="font-medium stacked:w-full">
                     <span className="flex items-baseline gap-2.5">
                       <Dot tone={item.tone} className="translate-y-[-1px]" />
                       {item.text}
                     </span>
-                  </Td>
-                  <Td className="text-[13px] text-muted max-sm:flex-1 max-sm:border-0 max-sm:p-0 max-sm:pl-[18px]">
+                  </TableCell>
+                  <TableCell className="text-sm text-muted-foreground stacked:flex-1 stacked:pl-[18px]">
                     {item.detail}
-                  </Td>
-                  <Td className="py-1.5 text-right whitespace-nowrap max-sm:border-0 max-sm:p-0">
+                  </TableCell>
+                  <TableCell className="py-1.5 text-right whitespace-nowrap">
                     <span className="inline-flex gap-2">
                       {item.seen && <MarkSeen target={item.seen} />}
                       {item.link && (
@@ -198,14 +186,14 @@ function StatusCard({m, error}: {m: any; error: boolean}) {
                         </LinkButton>
                       )}
                     </span>
-                  </Td>
-                </tr>
+                  </TableCell>
+                </TableRow>
               ))}
-            </tbody>
+            </TableBody>
           </Table>
         </div>
       )}
-    </Card>
+    </Section>
   );
 }
 
@@ -216,27 +204,25 @@ function Services({m, error}: {m: any; error: boolean}) {
     s.state === 'unhealthy' ? 0 : s.state === 'running' ? 1 : s.state === 'optional-stopped' ? 3 : 2;
   const rows = [...(services ?? [])].sort((a, b) => rank(a) - rank(b));
   return (
-    <Card>
-      <CardHeader title="Services" description="The programs that make up Nocheh on this machine." />
-      <div className="mt-3">
+    <Section>
+      <SectionHeader title="Services" description="The programs that make up Nocheh on this machine." />
+      <div className="border-t">
         {!m && !error ? (
           <LoadingRows rows={5} />
         ) : !services ? (
-          <div className="px-5 pb-5">
+          <div className="p-4">
             <LoadError what="services" />
           </div>
         ) : (
-          <Table aria-label="Services">
-            <thead>
-              <tr>
-                <Th scope="col">Service</Th>
-                <Th scope="col" className="max-sm:hidden">
-                  Runs
-                </Th>
-                <Th scope="col">State</Th>
-              </tr>
-            </thead>
-            <tbody>
+          <Table stack aria-label="Services">
+            <TableHeader>
+              <TableRow>
+                <TableHead scope="col">Service</TableHead>
+                <TableHead scope="col">Runs</TableHead>
+                <TableHead scope="col">State</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {rows.map(row => {
                 const state = serviceState(row.state);
                 const runs = [
@@ -250,24 +236,23 @@ function Services({m, error}: {m: any; error: boolean}) {
                   .filter(Boolean)
                   .join(' · ');
                 return (
-                  <tr key={row.service} className="last:[&>td]:border-b-0">
-                    <Td>
+                  <TableRow key={row.service}>
+                    <TableCell className="stacked:w-full">
                       <p className="font-medium">{serviceName(row)}</p>
-                      <p className="text-[13px] text-muted">{servicePurpose(row)}</p>
-                      <p className="text-xs text-muted sm:hidden">{runs}</p>
-                    </Td>
-                    <Td className="text-[13px] text-muted max-sm:hidden">{runs}</Td>
-                    <Td>
+                      <p className="text-sm text-muted-foreground">{servicePurpose(row)}</p>
+                    </TableCell>
+                    <TableCell className="text-sm text-muted-foreground stacked:order-last">{runs}</TableCell>
+                    <TableCell>
                       <State tone={state.tone}>{state.label}</State>
-                    </Td>
-                  </tr>
+                    </TableCell>
+                  </TableRow>
                 );
               })}
-            </tbody>
+            </TableBody>
           </Table>
         )}
       </div>
-    </Card>
+    </Section>
   );
 }
 
@@ -277,12 +262,12 @@ function WorkSummary({m}: {m: any}) {
   const team = workers(health);
   const reasons: any[] = Array.isArray(health?.waiting_reasons) ? health.waiting_reasons : [];
   const figure = (label: string, value: number, tone?: Tone) => (
-    <div className="rounded-lg bg-subtle px-3 py-2.5">
-      <p className="text-xs text-muted">{label}</p>
+    <div className="rounded-lg bg-muted px-3 py-2.5">
+      <p className="text-xs text-muted-foreground">{label}</p>
       <p
         className={cn(
           'tabular text-xl font-semibold',
-          tone === 'bad' && value > 0 && 'text-bad',
+          tone === 'bad' && value > 0 && 'text-destructive',
           tone === 'info' && value > 0 && 'text-info',
         )}
       >
@@ -291,8 +276,8 @@ function WorkSummary({m}: {m: any}) {
     </div>
   );
   return (
-    <Card>
-      <CardHeader
+    <Section>
+      <SectionHeader
         title="Background work"
         description="Replies, imports, memory updates and other tasks Nocheh runs in the background."
         action={
@@ -301,11 +286,11 @@ function WorkSummary({m}: {m: any}) {
           </LinkButton>
         }
       />
-      <div className="space-y-3 px-5 py-4">
+      <SectionBody className="space-y-3">
         {!m ? (
           <Skeleton className="h-16 w-full" />
         ) : !counts.available ? (
-          <p className="text-sm text-muted">Background work couldn’t be checked right now.</p>
+          <p className="text-sm text-muted-foreground">Background work couldn’t be checked right now.</p>
         ) : (
           <>
             <div className="grid grid-cols-3 gap-2">
@@ -313,16 +298,16 @@ function WorkSummary({m}: {m: any}) {
               {figure('Waiting', counts.queued + counts.waiting)}
               {figure('Failed', counts.failed + counts.retrying, 'bad')}
             </div>
-            <p className="text-[13px] text-muted">
+            <p className="text-sm text-muted-foreground">
               {team.total ? `${team.connected} of ${team.total} workers connected` : 'No workers registered'}
               {' · '}
               {health.last_success_at ? `last finished ${ago(health.last_success_at)}` : 'nothing finished yet'}
             </p>
             {counts.queued + counts.waiting > 0 && reasons.length > 0 && (
-              <ul className="space-y-1 text-[13px]">
+              <ul className="space-y-1 text-sm">
                 {reasons.slice(0, 3).map((row, index) => (
                   <li key={index} className="flex justify-between gap-3">
-                    <span className="text-muted">{waitingReason(row)}</span>
+                    <span className="text-muted-foreground">{waitingReason(row)}</span>
                     <span className="tabular font-medium">{count(row.count)}</span>
                   </li>
                 ))}
@@ -330,22 +315,22 @@ function WorkSummary({m}: {m: any}) {
             )}
           </>
         )}
-      </div>
-    </Card>
+      </SectionBody>
+    </Section>
   );
 }
 
 function ConnectionRow({name, tone, state, detail}: {name: string; tone: Tone; state: string; detail?: ReactNode}) {
   return (
-    <tr className="last:[&>*]:border-b-0">
-      <Th scope="row" className="bg-transparent text-sm font-medium whitespace-normal text-fg">
+    <TableRow>
+      <TableHead scope="row">
         {name}
-        {detail && <span className="block text-[13px] font-normal break-words text-muted">{detail}</span>}
-      </Th>
-      <Td className="text-right">
+        {detail && <span className="block text-sm font-normal break-words text-muted-foreground">{detail}</span>}
+      </TableHead>
+      <TableCell className="text-right">
         <State tone={tone}>{state}</State>
-      </Td>
-    </tr>
+      </TableCell>
+    </TableRow>
   );
 }
 
@@ -371,8 +356,8 @@ function Connections({m}: {m: any}) {
   const capture = worker(m?.application?.workers?.capture);
   const scheduler = worker(m?.application?.workers?.workflows);
   return (
-    <Card>
-      <CardHeader
+    <Section>
+      <SectionHeader
         title="Connections"
         description="Telegram, WhatsApp, the assistant and the workers behind them."
         action={
@@ -381,12 +366,12 @@ function Connections({m}: {m: any}) {
           </LinkButton>
         }
       />
-      <div className="mt-3 border-t border-line">
+      <div className="border-t">
         {!m ? (
           <LoadingRows rows={4} />
         ) : (
           <Table aria-label="Connections">
-            <tbody>
+            <TableBody>
               <ConnectionRow
                 name="Telegram"
                 tone={telegram.tone}
@@ -452,31 +437,31 @@ function Connections({m}: {m: any}) {
               />
               <ConnectionRow name="Message capture" tone={capture.tone} state={capture.label} />
               <ConnectionRow name="Background work scheduler" tone={scheduler.tone} state={scheduler.label} />
-            </tbody>
+            </TableBody>
           </Table>
         )}
         {capabilities.length > 0 && (
-          <Details summary="What the assistant can do" className="border-t border-line px-5 py-3">
+          <Details summary="What the assistant can do" className="border-t px-4 py-3">
             <ul className="grid gap-1 sm:grid-cols-2">
               {capabilities.map(([name, on]) => (
-                <li key={name} className="flex items-center gap-2 text-[13px]">
+                <li key={name} className="flex items-center gap-2 text-sm">
                   <Dot tone={on ? 'good' : 'neutral'} />
-                  <span className={cn(!on && 'text-muted')}>{capabilityName(name)}</span>
+                  <span className={cn(!on && 'text-muted-foreground')}>{capabilityName(name)}</span>
                 </li>
               ))}
             </ul>
           </Details>
         )}
       </div>
-    </Card>
+    </Section>
   );
 }
 
 function Models({m}: {m: any}) {
   const routes: any[] | null = Array.isArray(m?.routes) ? m.routes : null;
   return (
-    <Card>
-      <CardHeader
+    <Section>
+      <SectionHeader
         title="Models"
         description="The model each part uses."
         action={
@@ -485,52 +470,52 @@ function Models({m}: {m: any}) {
           </LinkButton>
         }
       />
-      <div className="mt-3 border-t border-line">
+      <div className="border-t">
         {!m ? (
           <LoadingRows rows={4} />
         ) : !routes ? (
-          <p className="px-5 py-4 text-[13px] text-muted">Model settings couldn’t be read.</p>
+          <p className="px-4 py-4 text-sm text-muted-foreground">Model settings couldn’t be read.</p>
         ) : (
           <Table aria-label="Models">
-            <tbody>
+            <TableBody>
               {routes.map(route => (
-                <tr key={route.part} className="last:[&>*]:border-b-0">
-                  <Th scope="row" className="bg-transparent py-2 text-[13px] font-normal text-fg">
+                <TableRow key={route.part}>
+                  <TableHead scope="row" className="py-2 font-normal">
                     {routeName(route.part, route.label)}
-                  </Th>
-                  <Td className="py-2 text-right text-[13px] text-muted">
+                  </TableHead>
+                  <TableCell className="py-2 text-right text-sm text-muted-foreground">
                     {route.configured ? (
                       `${route.provider_name || route.provider} · ${route.model || 'default model'}`
                     ) : (
                       <State tone="warn">Not set up</State>
                     )}
-                  </Td>
-                </tr>
+                  </TableCell>
+                </TableRow>
               ))}
-            </tbody>
+            </TableBody>
           </Table>
         )}
         {Array.isArray(m?.keys) && m.keys.length > 0 && (
-          <Details summary="Internal keys" className="border-t border-line px-5 py-3">
-            <p className="mb-2 text-[13px] text-muted">
+          <Details summary="Internal keys" className="border-t px-4 py-3">
+            <p className="mb-2 text-sm text-muted-foreground">
               Nocheh makes these for its own services. Their values never leave the installation.
             </p>
             <ul className="space-y-2">
               {m.keys.map((key: {name: string; service: string; usage: string; present: boolean}) => (
-                <li key={key.name} className="flex items-start justify-between gap-3 text-[13px]">
+                <li key={key.name} className="flex items-start justify-between gap-3 text-sm">
                   <span className="min-w-0">
                     <span className="block font-medium">{key.service}</span>
-                    <span className="block text-muted">{key.usage}</span>
-                    <code className="text-xs break-all text-muted">{key.name}</code>
+                    <span className="block text-muted-foreground">{key.usage}</span>
+                    <code className="text-xs break-all text-muted-foreground">{key.name}</code>
                   </span>
-                  <Badge tone={key.present ? 'good' : 'bad'}>{key.present ? 'Set' : 'Missing'}</Badge>
+                  <StatusBadge tone={key.present ? 'good' : 'bad'}>{key.present ? 'Set' : 'Missing'}</StatusBadge>
                 </li>
               ))}
             </ul>
           </Details>
         )}
       </div>
-    </Card>
+    </Section>
   );
 }
 
@@ -552,48 +537,41 @@ function Storage() {
   if (error && !data) return <LoadError what="storage" />;
   if (!data)
     return (
-      <Card>
+      <Section>
         <LoadingRows rows={4} />
-      </Card>
+      </Section>
     );
   return (
     <div className="grid gap-5 lg:grid-cols-2 lg:items-start">
       <div className="space-y-5">
-        <Card>
-          <CardHeader
+        <Section>
+          <SectionHeader
             title="Databases"
             description="Disk used by each database. Your original messages are kept forever."
             action={<span className="tabular text-xl font-semibold">{bytes(total)}</span>}
           />
-          <div className="mt-3 border-t border-line">
+          <div className="border-t">
             <Table aria-label="Databases">
-              <tbody>
+              <TableBody>
                 {databases.map(row => (
-                  <tr key={row.database} className="last:[&>*]:border-b-0">
-                    <Th scope="row" className="bg-transparent text-sm font-normal text-fg">
+                  <TableRow key={row.database}>
+                    <TableHead scope="row" className="font-normal">
                       {storeName(row)}
-                    </Th>
-                    <Td className="w-2/5 align-middle max-sm:hidden">
-                      {row.state === 'measured' && (
-                        <div className="h-1.5 rounded-full bg-subtle">
-                          <div
-                            className="h-full rounded-full bg-accent"
-                            style={{width: `${Math.max(1, (100 * row.bytes) / max)}%`}}
-                          />
-                        </div>
-                      )}
-                    </Td>
-                    <Td className="tabular text-right whitespace-nowrap text-muted">
+                    </TableHead>
+                    <TableCell className="w-2/5 stacked:hidden">
+                      {row.state === 'measured' && <Meter value={Math.max(max / 100, row.bytes)} max={max} />}
+                    </TableCell>
+                    <TableCell className="tabular text-right whitespace-nowrap text-muted-foreground">
                       {row.state === 'measured' ? bytes(row.bytes) : 'Not running'}
-                    </Td>
-                  </tr>
+                    </TableCell>
+                  </TableRow>
                 ))}
-              </tbody>
+              </TableBody>
             </Table>
           </div>
-        </Card>
-        <Card>
-          <CardHeader
+        </Section>
+        <Section>
+          <SectionHeader
             title="Local files"
             description={`Logs keep at most ${data.docker_logs?.max_files_per_container ?? '—'} files of ${
               data.docker_logs?.max_size_per_file ?? '—'
@@ -602,69 +580,68 @@ function Storage() {
             }.`}
             action={
               <span className="tabular text-xl font-semibold">
-                {partial && <span className="text-sm font-normal text-muted">at least </span>}
+                {partial && <span className="text-sm font-normal text-muted-foreground">at least </span>}
                 {bytes(folderTotal)}
               </span>
             }
           />
-          <div className="mt-3 border-t border-line">
+          <div className="border-t">
             {!folders.length ? (
-              <p className="px-5 py-4 text-[13px] text-muted">No local folders were measured.</p>
+              <p className="px-4 py-4 text-sm text-muted-foreground">No local folders were measured.</p>
             ) : (
               <Table aria-label="Local folders">
-                <tbody>
+                <TableBody>
                   {folders.map(row => (
-                    <tr key={row.path} className="last:[&>*]:border-b-0">
-                      <Th
-                        scope="row"
-                        className="bg-transparent py-2 font-mono text-xs font-normal break-all whitespace-normal text-fg"
-                      >
+                    <TableRow key={row.path}>
+                      <TableHead scope="row" className="py-2 font-mono text-xs font-normal break-all">
                         {row.path}
-                      </Th>
-                      <Td className="tabular py-2 text-right text-[13px] whitespace-nowrap text-muted">
+                      </TableHead>
+                      <TableCell className="tabular py-2 text-right text-sm whitespace-nowrap text-muted-foreground">
                         {row.complete === false ? 'at least ' : ''}
                         {bytes(row.bytes)}
-                      </Td>
-                    </tr>
+                      </TableCell>
+                    </TableRow>
                   ))}
-                </tbody>
+                </TableBody>
               </Table>
             )}
           </div>
-        </Card>
+        </Section>
       </div>
-      <Card>
-        <CardHeader title="Largest tables" description="The biggest tables across the databases, largest first." />
-        <div className="mt-3 border-t border-line">
+      <Section>
+        <SectionHeader title="Largest tables" description="The biggest tables across the databases, largest first." />
+        <div className="border-t">
           {!largest.length ? (
-            <p className="px-5 py-4 text-[13px] text-muted">No table sizes were measured.</p>
+            <p className="px-4 py-4 text-sm text-muted-foreground">No table sizes were measured.</p>
           ) : (
             <>
               <Table aria-label="Largest tables">
-                <thead>
-                  <tr>
-                    <Th scope="col">Table</Th>
-                    <Th scope="col">Database</Th>
-                    <Th scope="col" className="text-right">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead scope="col">Table</TableHead>
+                    <TableHead scope="col">Database</TableHead>
+                    <TableHead scope="col" className="text-right">
                       Size
-                    </Th>
-                    <Th scope="col" className="text-right">
+                    </TableHead>
+                    <TableHead scope="col" className="text-right">
                       Rows
-                    </Th>
-                  </tr>
-                </thead>
-                <tbody>
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
                   {largest.slice(page * TABLES, page * TABLES + TABLES).map(row => (
-                    <tr key={row.database + ':' + row.table}>
-                      <Td className="py-2 font-mono text-xs break-all">{row.table}</Td>
-                      <Td className="py-2 text-[13px] text-muted">{row.database}</Td>
-                      <Td className="tabular py-2 text-right text-[13px] whitespace-nowrap">{bytes(row.bytes)}</Td>
-                      <Td className="tabular py-2 text-right text-[13px] whitespace-nowrap text-muted">
+                    <TableRow key={row.database + ':' + row.table}>
+                      <TableCell className="py-2 font-mono text-xs break-all">{row.table}</TableCell>
+                      <TableCell className="py-2 text-sm text-muted-foreground">{row.database}</TableCell>
+                      <TableCell className="tabular py-2 text-right text-sm whitespace-nowrap">
+                        {bytes(row.bytes)}
+                      </TableCell>
+                      <TableCell className="tabular py-2 text-right text-sm whitespace-nowrap text-muted-foreground">
                         ~{count(row.estimated_rows)}
-                      </Td>
-                    </tr>
+                      </TableCell>
+                    </TableRow>
                   ))}
-                </tbody>
+                </TableBody>
               </Table>
               <Pager
                 page={page}
@@ -675,7 +652,7 @@ function Storage() {
             </>
           )}
         </div>
-      </Card>
+      </Section>
     </div>
   );
 }
@@ -720,8 +697,8 @@ function Diagnostics({m}: {m: any}) {
           {m.runtime?.status?.whatsapp === 'connected' && ' WhatsApp is working again.'}
         </Notice>
       )}
-      <Card>
-        <CardHeader
+      <Section>
+        <SectionHeader
           title="Latest Telegram messages"
           description="How the newest messages from Telegram were handled."
           action={
@@ -740,50 +717,49 @@ function Diagnostics({m}: {m: any}) {
             />
           }
         />
-        <div className="mt-3 border-t border-line">
+        <div className="border-t">
           {!Array.isArray(archive.workflows) ? (
-            <p className="px-5 py-4 text-[13px] text-muted">Telegram history couldn’t be read.</p>
+            <p className="px-4 py-4 text-sm text-muted-foreground">Telegram history couldn’t be read.</p>
           ) : !shown.length ? (
-            <p className="px-5 py-4 text-[13px] text-muted">
+            <p className="px-4 py-4 text-sm text-muted-foreground">
               {updates.length ? 'Nothing needs attention.' : 'No Telegram messages have arrived yet.'}
             </p>
           ) : (
             <>
               <Table aria-label="Latest Telegram messages">
-                <thead>
-                  <tr>
-                    <Th scope="col">Received</Th>
-                    <Th scope="col" className="text-right">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead scope="col">Received</TableHead>
+                    <TableHead scope="col" className="text-right">
                       Tries
-                    </Th>
-                    <Th scope="col">Status</Th>
-                    <Th scope="col">
+                    </TableHead>
+                    <TableHead scope="col">Status</TableHead>
+                    <TableHead scope="col">
                       <span className="sr-only">Open</span>
-                    </Th>
-                  </tr>
-                </thead>
-                <tbody>
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
                   {shown.slice(at * UPDATES, at * UPDATES + UPDATES).map(row => {
                     const state = updateStates[row.state] ?? {label: readable(row.state), tone: 'neutral' as Tone};
                     return (
-                      <tr key={row.event_id}>
-                        <Td className="py-2 text-[13px]">{dateTime(row.received_at)}</Td>
-                        <Td className="tabular py-2 text-right text-[13px] text-muted">{row.attempts}</Td>
-                        <Td className="py-2">
+                      <TableRow key={row.event_id}>
+                        <TableCell className="py-2 text-sm">{dateTime(row.received_at)}</TableCell>
+                        <TableCell className="tabular py-2 text-right text-sm text-muted-foreground">
+                          {row.attempts}
+                        </TableCell>
+                        <TableCell className="py-2">
                           <State tone={state.tone}>{state.label}</State>
-                        </Td>
-                        <Td className="py-2 text-right text-[13px]">
-                          <a
-                            className="text-accent-text hover:underline"
-                            href={href('messages', {source: row.event_id})}
-                          >
+                        </TableCell>
+                        <TableCell className="py-2 text-right text-sm">
+                          <a className="link" href={href('messages', {source: row.event_id})}>
                             Open
                           </a>
-                        </Td>
-                      </tr>
+                        </TableCell>
+                      </TableRow>
                     );
                   })}
-                </tbody>
+                </TableBody>
               </Table>
               <Pager
                 page={at}
@@ -794,10 +770,10 @@ function Diagnostics({m}: {m: any}) {
             </>
           )}
         </div>
-        <div className="border-t border-line px-5 py-3">
+        <div className="border-t px-4 py-3">
           <Technical value={m} summary="Full status data" />
         </div>
-      </Card>
+      </Section>
     </>
   );
 }

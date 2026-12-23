@@ -4,13 +4,17 @@
  * values as in Settings › Tasks; every other part is switched on its own page, beside the settings it needs.
  */
 import {useState} from 'react';
+import {Button} from '@/components/ui/button';
+import {Switch} from '@/components/ui/switch';
 import {apiPost, type ApiError} from '../../lib/api';
 import {useDraftSource} from '../../lib/drafts';
 import {hiddenPages, menuPages, pageTabs, pageTitles, type MenuPage} from '../../lib/page-tabs';
 import {refreshResources, useResource} from '../../lib/resource';
 import {href} from '../../lib/routes';
 import {useSettings} from '../../lib/settings';
-import {Badge, Button, Card, CardHeader, SettingRow, Switch} from '../../ui/core';
+import {Section, SectionHeader} from '../../ui/section';
+import {SettingRow} from '../../ui/setting';
+import {StatusBadge} from '../../ui/status';
 import {Unsaved} from './telegram';
 
 export const featureKeys = ['NOCHEH_MENU_HIDDEN'];
@@ -20,15 +24,15 @@ type Flags = {topic_names: boolean; auto_update: boolean};
 /** What a page holds, for the owner deciding whether it stays in the menu. */
 const pageText: Record<MenuPage, string> = {
   schedules: 'What Nocheh does at set times, such as a morning brief.',
-  members: 'The people who may use Nocheh besides you.',
-  keys: 'The keys the assistant works with, and “Stop everything now”.',
   messages: 'Every saved message, and importing chat history.',
-  memory: 'Facts, people, projects and what Nocheh learned.',
-  usage: 'What the models cost.',
+  members: 'The people who may use Nocheh besides you.',
+  memory: 'Facts, people and what Nocheh learned.',
   connections: 'Notion, Gmail, Google Sheets and GitHub.',
+  keys: 'The keys the assistant works with, and “Stop everything now”.',
+  usage: 'What the models cost.',
 };
-/** The pages a tracker does not need: what is left is tasks, chats, members, messages and memory. */
-const trackerHides: MenuPage[] = ['schedules', 'keys', 'usage', 'connections'];
+/** The pages a tracker does not need: what is left is tasks, projects, chats, messages, members and memory. */
+const trackerHides = hiddenPages('schedules,connections,keys,usage');
 
 const settingsTab = (view: keyof typeof pageTabs.settings) => ({
   label: 'Settings › ' + pageTabs.settings[view],
@@ -40,11 +44,11 @@ function State({on, text, where}: {on: boolean | null; text?: string; where: {la
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 sm:justify-end">
       {on !== null && (
-        <Badge tone={on ? 'good' : 'neutral'} dot>
+        <StatusBadge tone={on ? 'good' : 'neutral'} dot>
           {text ?? (on ? 'On' : 'Off')}
-        </Badge>
+        </StatusBadge>
       )}
-      <a href={where.href} className="text-[13px] text-accent-text hover:underline">
+      <a href={where.href} className="text-sm link">
         {where.label}
       </a>
     </div>
@@ -94,20 +98,23 @@ export function FeatureSettings() {
   });
 
   const hidden = hiddenPages(s.value('NOCHEH_MENU_HIDDEN'));
-  const hide = (pages: MenuPage[]) =>
-    s.set('NOCHEH_MENU_HIDDEN', menuPages.filter(page => pages.includes(page)).join(','));
+  const hide = (pages: MenuPage[]) => {
+    const next = menuPages.filter(page => pages.includes(page)).join(',');
+    // The saved pages may stand in another order, which is the same choice.
+    const saved = s.saved('NOCHEH_MENU_HIDDEN');
+    s.set('NOCHEH_MENU_HIDDEN', hiddenPages(saved).join(',') === next ? saved : next);
+  };
   const setting = (key: string, on: string) => (s.data ? s.saved(key) === on : null);
 
   return (
     <>
-      <Card aria-labelledby="feature-parts-title">
-        <CardHeader
+      <Section aria-labelledby="feature-parts-title">
+        <SectionHeader
           id="feature-parts-title"
           title="Parts of Nocheh"
           description="What this install uses. A part with more settings is switched on its own page, linked on the right."
-          className="pb-3"
         />
-        <div className="border-t border-line">
+        <div className="border-t">
           <SettingRow
             htmlFor="feature-auto-update"
             title={
@@ -121,10 +128,10 @@ export function FeatureSettings() {
             <div className="flex sm:justify-end">
               <Switch
                 id="feature-auto-update"
-                label="Update tasks from group messages"
+                aria-label="Update tasks from group messages"
                 checked={flag('auto_update')}
                 disabled={!tasks.data || s.busy}
-                onChange={on => setFlag('auto_update', on)}
+                onCheckedChange={on => setFlag('auto_update', on)}
               />
             </div>
           </SettingRow>
@@ -141,10 +148,10 @@ export function FeatureSettings() {
             <div className="flex sm:justify-end">
               <Switch
                 id="feature-topic-names"
-                label="Stage in Telegram topic names"
+                aria-label="Stage in Telegram topic names"
                 checked={flag('topic_names')}
                 disabled={!tasks.data || s.busy}
-                onChange={on => setFlag('topic_names', on)}
+                onCheckedChange={on => setFlag('topic_names', on)}
               />
             </div>
           </SettingRow>
@@ -184,9 +191,9 @@ export function FeatureSettings() {
             />
           </SettingRow>
         </div>
-      </Card>
-      <Card aria-labelledby="feature-menu-title">
-        <CardHeader
+      </Section>
+      <Section aria-labelledby="feature-menu-title">
+        <SectionHeader
           id="feature-menu-title"
           title={
             <>
@@ -197,10 +204,11 @@ export function FeatureSettings() {
           description="A page you don’t use can leave the menu. Hiding a page turns nothing off: its work goes on, and search and links still open it."
           action={
             <div className="flex flex-wrap gap-2">
-              <Button size="sm" disabled={s.busy || !hidden.length} onClick={() => hide([])}>
+              <Button variant="outline" size="sm" disabled={s.busy || !hidden.length} onClick={() => hide([])}>
                 Show every page
               </Button>
               <Button
+                variant="outline"
                 size="sm"
                 disabled={s.busy || hidden.join() === trackerHides.join()}
                 title="Keeps Members, Messages and Memory beside the pages that always show"
@@ -210,29 +218,31 @@ export function FeatureSettings() {
               </Button>
             </div>
           }
-          className="pb-3"
         />
-        <div className="border-t border-line">
-          {menuPages.map(page => (
-            <SettingRow
-              key={page}
-              htmlFor={'feature-page-' + page}
-              title={pageTitles[page]}
-              description={pageText[page]}
-            >
-              <div className="flex sm:justify-end">
-                <Switch
-                  id={'feature-page-' + page}
-                  label={`Show ${pageTitles[page]} in the menu`}
-                  checked={!hidden.includes(page)}
-                  disabled={s.busy}
-                  onChange={on => hide(on ? hidden.filter(item => item !== page) : [...hidden, page])}
-                />
-              </div>
-            </SettingRow>
-          ))}
+        <div className="overflow-hidden border-t">
+          <div className="-mt-px grid sm:grid-cols-2">
+            {menuPages.map(page => (
+              <SettingRow
+                key={page}
+                className="first:border-t sm:odd:border-r"
+                htmlFor={'feature-page-' + page}
+                title={pageTitles[page]}
+                description={pageText[page]}
+              >
+                <div className="flex sm:justify-end">
+                  <Switch
+                    id={'feature-page-' + page}
+                    aria-label={`Show ${pageTitles[page]} in the menu`}
+                    checked={!hidden.includes(page)}
+                    disabled={s.busy}
+                    onCheckedChange={on => hide(on ? hidden.filter(item => item !== page) : [...hidden, page])}
+                  />
+                </div>
+              </SettingRow>
+            ))}
+          </div>
         </div>
-      </Card>
+      </Section>
     </>
   );
 }

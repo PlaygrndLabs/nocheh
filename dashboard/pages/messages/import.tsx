@@ -5,6 +5,8 @@
  */
 import {useRef, useState} from 'react';
 import {FileArchive, FolderOpen, History, Upload} from 'lucide-react';
+import {Button} from '@/components/ui/button';
+import {NativeSelect, NativeSelectOption} from '@/components/ui/native-select';
 import {apiBase, apiPost, authedFetch} from '../../lib/api';
 import {useServedGroups} from '../../lib/chat-directory';
 import {currentAppId, isOn} from '../../lib/chats-model';
@@ -31,43 +33,18 @@ import {
   voiceCostLabel,
   type ImportJob,
 } from '../../lib/messages-format';
-import {
-  Badge,
-  Button,
-  Card,
-  CardBody,
-  CardHeader,
-  Empty,
-  LoadError,
-  LoadingRows,
-  Notice,
-  Select,
-  Stat,
-} from '../../ui/core';
+import {Action} from '../../ui/action';
+import {Section, SectionBody, SectionHeader} from '../../ui/section';
+import {Stat, Meter} from '../../ui/stat';
+import {EmptyState, LoadError, LoadingRows, Notice} from '../../ui/states';
+import {StatusBadge} from '../../ui/status';
 import {useFeedback} from '../../ui/overlay';
 import {useChatNames} from './chat-names';
+import {List} from '../../ui/list';
+import {TickLine} from '../../ui/form';
 
 /** Browsers read this non-standard attribute to let the owner pick a whole folder. */
 const folderPicker = {webkitdirectory: ''} as Record<string, string>;
-
-function Progress({value, max, label}: {value: number; max: number; label: string}) {
-  const percent = max > 0 ? Math.min(100, Math.round((100 * value) / max)) : 0;
-  return (
-    <div>
-      <div
-        role="progressbar"
-        aria-label={label}
-        aria-valuemin={0}
-        aria-valuemax={max}
-        aria-valuenow={value}
-        className="h-2 overflow-hidden rounded-full bg-subtle"
-      >
-        <div className="h-full rounded-full bg-accent transition-[width]" style={{width: percent + '%'}} />
-      </div>
-      <p className="mt-1.5 text-xs text-muted">{label}</p>
-    </div>
-  );
-}
 
 const UPLOAD_PIECE = 16 * 1024 * 1024;
 
@@ -131,12 +108,12 @@ export function ImportView() {
 
   return (
     <div className="space-y-5">
-      <Card>
-        <CardHeader
+      <Section>
+        <SectionHeader
           title="Import Telegram history"
           description="In Telegram Desktop, open a chat or Settings › Advanced › Export Telegram data, and choose JSON."
         />
-        <CardBody className="space-y-4">
+        <SectionBody className="space-y-4">
           <div className="flex flex-wrap gap-2">
             <FilePick
               label="Choose ZIP or JSON"
@@ -154,12 +131,12 @@ export function ImportView() {
               onFiles={send}
             />
           </div>
-          <p className="text-xs text-muted">
+          <p className="text-xs text-muted-foreground">
             Pick the folder or a ZIP to include photos, voice notes and videos; a JSON file alone brings text only.
             Limits: 128 MB for the messages file (result.json) and 4 GB in all. A file over 50 MB is left out; its
             message is still imported.
           </p>
-          {upload && !upload.error && <Progress value={upload.done} max={upload.total} label={upload.stage} />}
+          {upload && !upload.error && <Meter caption value={upload.done} max={upload.total} label={upload.stage} />}
           {upload?.error && (
             <Notice
               tone="bad"
@@ -173,8 +150,8 @@ export function ImportView() {
               {upload.error}
             </Notice>
           )}
-        </CardBody>
-      </Card>
+        </SectionBody>
+      </Section>
 
       {selected && <ImportReview key={selected.id} job={selected} />}
       {selectedId && !selected && jobs.data && (
@@ -183,50 +160,50 @@ export function ImportView() {
         </Notice>
       )}
 
-      <Card>
-        <CardHeader title="Past imports" />
-        {jobs.error && <LoadError what="imports" onRetry={() => void refreshResources()} className="mx-5 mt-3" />}
+      <Section>
+        <SectionHeader title="Past imports" />
+        {jobs.error && <LoadError what="imports" onRetry={() => void refreshResources()} className="mx-4 mt-3" />}
         {!jobs.data && !jobs.error && <LoadingRows rows={2} />}
         {jobs.data && !imports.length && (
-          <Empty icon={History} title="No imports yet">
+          <EmptyState icon={History} title="No imports yet">
             Imports you start appear here with their progress, so you can come back and resume one.
-          </Empty>
+          </EmptyState>
         )}
         {!!imports.length && (
-          <ul className="mt-3 border-t border-line">
+          <ul className="border-t">
             {imports.map(job => {
               const status = importStatus(job);
               const total = job.preview?.messages ?? 0;
               return (
-                <li key={job.id} className="border-b border-line last:border-b-0">
+                <li key={job.id} className="border-b last:border-b-0">
                   <button
                     type="button"
                     onClick={() => setParams({job: job.id === selectedId ? null : job.id})}
                     aria-current={job.id === selectedId || undefined}
                     className={cn(
-                      'flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-5 py-3 text-left text-sm hover:bg-subtle/60',
-                      job.id === selectedId && 'bg-accent-soft/50',
+                      'flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 text-left text-sm hover:bg-accent/60',
+                      job.id === selectedId && 'bg-accent/50',
                     )}
                   >
                     <span className="min-w-0 flex-1">
                       <span className="block truncate font-medium">
                         {job.preview?.chats.map(chat => chat.name).join(', ') || 'Telegram export'}
                       </span>
-                      <span className="text-xs text-muted">
+                      <span className="text-xs text-muted-foreground">
                         {fullTime(job.created_at)}
                         {total ? ` · ${job.completed} of ${total} messages` : ''}
                       </span>
                     </span>
-                    <Badge tone={status.tone} dot>
+                    <StatusBadge tone={status.tone} dot>
                       {status.label}
-                    </Badge>
+                    </StatusBadge>
                   </button>
                 </li>
               );
             })}
           </ul>
         )}
-      </Card>
+      </Section>
     </div>
   );
 }
@@ -251,7 +228,7 @@ function FilePick({
   const input = useRef<HTMLInputElement>(null);
   return (
     <>
-      <Button variant={primary ? 'primary' : 'secondary'} disabled={disabled} onClick={() => input.current?.click()}>
+      <Button variant={primary ? 'default' : 'outline'} disabled={disabled} onClick={() => input.current?.click()}>
         <Icon aria-hidden /> {label}
       </Button>
       <input
@@ -341,8 +318,8 @@ function ImportReview({job}: {job: ImportJob}) {
 
   if (!preview)
     return (
-      <Card>
-        <CardHeader
+      <Section>
+        <SectionHeader
           title={job.state === 'preview_failed' ? 'Couldn’t read this export' : 'Upload not finished'}
           description={
             job.state === 'preview_failed'
@@ -350,33 +327,33 @@ function ImportReview({job}: {job: ImportJob}) {
               : 'This export was never checked, so it can’t be imported. Choose the export again above.'
           }
           action={
-            <Badge tone={status.tone} dot>
+            <StatusBadge tone={status.tone} dot>
               {status.label}
-            </Badge>
+            </StatusBadge>
           }
         />
-        <CardBody />
-      </Card>
+        <SectionBody />
+      </Section>
     );
 
   const total = preview.messages;
   return (
-    <Card>
-      <CardHeader
+    <Section>
+      <SectionHeader
         title="Review and import"
         description={`Uploaded ${fullTime(job.created_at)}`}
         action={
           <>
-            <Badge tone={status.tone} dot>
+            <StatusBadge tone={status.tone} dot>
               {status.label}
-            </Badge>
+            </StatusBadge>
             <Button variant="ghost" size="sm" onClick={() => setParams({job: null})}>
               Close
             </Button>
           </>
         }
       />
-      <CardBody className="space-y-5">
+      <SectionBody className="space-y-5">
         <div className="grid grid-cols-3 gap-2 sm:gap-3">
           <Stat label="Messages" value={total.toLocaleString()} />
           <Stat label="Files included" value={preview.supplied_files.toLocaleString()} />
@@ -387,13 +364,15 @@ function ImportReview({job}: {job: ImportJob}) {
           />
         </div>
         {dateSpan(preview.first_at, preview.last_at) && (
-          <p className="text-[13px] text-muted">Messages from {dateSpan(preview.first_at, preview.last_at)}</p>
+          <p className="text-sm text-muted-foreground">Messages from {dateSpan(preview.first_at, preview.last_at)}</p>
         )}
         {preview.missing_files > 0 && (
-          <p className="text-xs text-muted">Messages with missing files are still imported with their text.</p>
+          <p className="text-xs text-muted-foreground">
+            Messages with missing files are still imported with their text.
+          </p>
         )}
         {!!preview.off_record_messages && (
-          <p className="text-xs text-muted">
+          <p className="text-xs text-muted-foreground">
             {preview.off_record_messages.toLocaleString()}{' '}
             {preview.off_record_messages === 1 ? 'message is' : 'messages are'} off the record and left out.
           </p>
@@ -412,7 +391,7 @@ function ImportReview({job}: {job: ImportJob}) {
 
         <div className="space-y-2">
           <h3 className="text-sm font-semibold">Where each chat belongs</h3>
-          <p className="text-[13px] text-muted">
+          <p className="text-sm text-muted-foreground">
             {resume
               ? 'Chosen when the import started. They can’t change, even when it resumes.'
               : 'By default an imported chat is private to you. Mapping it to a group lets the assistant use it there.'}
@@ -423,7 +402,7 @@ function ImportReview({job}: {job: ImportJob}) {
               again in a minute.
             </Notice>
           )}
-          <ul className="divide-y divide-line rounded-lg border border-line">
+          <List bordered>
             {preview.chats.map(chat => (
               <li
                 key={chat.id}
@@ -433,7 +412,7 @@ function ImportReview({job}: {job: ImportJob}) {
                   <span className="block truncate font-medium" dir="auto">
                     {chat.name}
                   </span>
-                  <span className="text-xs text-muted">
+                  <span className="text-xs text-muted-foreground">
                     {chat.messages.toLocaleString()} messages
                     {chat.topics ? ` · ${chat.topics.toLocaleString()} ${chat.topics === 1 ? 'topic' : 'topics'}` : ''}
                     {dateSpan(chat.first_at, chat.last_at) ? ` · ${dateSpan(chat.first_at, chat.last_at)}` : ''}
@@ -441,13 +420,13 @@ function ImportReview({job}: {job: ImportJob}) {
                   {(() => {
                     const match = matchingGroup(chat, groups);
                     return editable && match && chosenMapping[chat.id] !== match ? (
-                      <span className="block text-xs text-warn">
+                      <span className="block text-xs text-warning">
                         This is {groupName(match)}. Share it with that chat so messages already saved aren’t kept twice.
                       </span>
                     ) : null;
                   })()}
                 </label>
-                <Select
+                <NativeSelect
                   id={`map-${chat.id}`}
                   className="sm:w-72"
                   value={chosenMapping[chat.id] ?? ''}
@@ -459,64 +438,61 @@ function ImportReview({job}: {job: ImportJob}) {
                     setMapping(next);
                   }}
                 >
-                  <option value="">Private to you (separate history)</option>
-                  {owner && <option value={owner}>Add to your private chat with the assistant</option>}
+                  <NativeSelectOption value="">Private to you (separate history)</NativeSelectOption>
+                  {owner && (
+                    <NativeSelectOption value={owner}>Add to your private chat with the assistant</NativeSelectOption>
+                  )}
                   {groups.map(group => (
-                    <option key={group} value={group}>
+                    <NativeSelectOption key={group} value={group}>
                       Share with {groupName(group)}
-                    </option>
+                    </NativeSelectOption>
                   ))}
                   {chosenMapping[chat.id] &&
                     chosenMapping[chat.id] !== owner &&
                     !groups.includes(chosenMapping[chat.id]!) && (
-                      <option value={chosenMapping[chat.id]}>{chatName(chosenMapping[chat.id]!)}</option>
+                      <NativeSelectOption value={chosenMapping[chat.id]}>
+                        {chatName(chosenMapping[chat.id]!)}
+                      </NativeSelectOption>
                     )}
-                </Select>
+                </NativeSelect>
               </li>
             ))}
-          </ul>
+          </List>
         </div>
 
-        <label
-          className={cn(
-            'flex items-start gap-3 rounded-lg border border-line p-3',
-            editable && 'cursor-pointer hover:bg-subtle/60',
-          )}
+        <TickLine
+          className="rounded-lg border p-3"
+          checked={chosenLearn}
+          disabled={!editable || !!busy}
+          onChange={setLearn}
         >
-          <input
-            type="checkbox"
-            className="mt-0.5 size-4 accent-accent"
-            checked={chosenLearn}
-            disabled={!editable || !!busy}
-            onChange={event => setLearn(event.target.checked)}
-          />
-          <span className="text-sm">
-            <span className="font-medium">Let the assistant learn from this history</span>
-            <span className="mt-0.5 block text-[13px] text-muted">
-              Optional. Without it, imported messages are kept and searchable but not learned from. With it, long-term
-              memory learns from them; Assistant notes learn from live chats only.
-              {resume ? ' This choice is kept when resuming.' : ''}
-              {job.preview && ' ' + learningCostLabel(job.preview.learning)}
-            </span>
+          <span className="font-medium">Let the assistant learn from this history</span>
+          <span className="mt-0.5 block text-sm text-muted-foreground">
+            Optional. Without it, imported messages are kept and searchable but not learned from. With it, long-term
+            memory learns from them; Assistant notes learn from live chats only.
+            {resume ? ' This choice is kept when resuming.' : ''}
+            {job.preview && ' ' + learningCostLabel(job.preview.learning)}
           </span>
-        </label>
+        </TickLine>
 
         {job.state !== 'ready' && total > 0 && (
-          <Progress
+          <Meter
+            caption
             value={job.completed}
             max={total}
             label={`${job.completed.toLocaleString()} of ${total.toLocaleString()} messages${job.duplicates ? ` · ${job.duplicates.toLocaleString()} already kept` : ''}`}
           />
         )}
         {job.state === 'complete' && job.prepared && !job.prepared_at && (
-          <Progress
+          <Meter
+            caption
             value={job.prepared.ready + job.prepared.failed}
             max={Math.max(1, job.prepared.total)}
             label={preparationLabel(job.prepared)}
           />
         )}
         {job.state === 'complete' && job.prepared_at && (
-          <p className="text-sm text-muted">
+          <p className="text-sm text-muted-foreground">
             Ready: every message is saved, read and checked for secrets. You can ask about this chat now.
           </p>
         )}
@@ -531,23 +507,23 @@ function ImportReview({job}: {job: ImportJob}) {
           </Notice>
         )}
 
-        <div className="flex flex-wrap items-center gap-2 border-t border-line pt-4">
+        <div className="flex flex-wrap items-center gap-2 border-t pt-4">
           {canStart(job) && (
-            <Button variant="primary" busy={busy === 'start'} disabled={!!busy} onClick={() => void act('start')}>
+            <Action busy={busy === 'start'} disabled={!!busy} onClick={() => void act('start')}>
               {job.completed || resume ? 'Resume import' : 'Start import'}
-            </Button>
+            </Action>
           )}
           {job.state === 'running' && (
-            <Button variant="danger" busy={busy === 'cancel'} disabled={!!busy} onClick={() => void act('cancel')}>
+            <Action variant="destructive" busy={busy === 'cancel'} disabled={!!busy} onClick={() => void act('cancel')}>
               Stop import
-            </Button>
+            </Action>
           )}
           {job.state === 'complete' && (
-            <Button variant="secondary" onClick={() => (location.hash = '#messages')}>
+            <Button variant="outline" onClick={() => (location.hash = '#messages')}>
               See imported messages
             </Button>
           )}
-          <span className="text-xs text-muted">
+          <span className="text-xs text-muted-foreground">
             Old messages are archived only; no replies are sent.
             {job.preview && ' ' + secretCheckCostLabel(job.preview.secret_check)}
             {job.preview?.voice?.notes || job.preview?.voice?.videos ? ' ' + voiceCostLabel(job.preview.voice) : ''}
@@ -556,7 +532,7 @@ function ImportReview({job}: {job: ImportJob}) {
             {job.preview && ' These costs are for the whole export; a message Nocheh already has costs nothing.'}
           </span>
         </div>
-      </CardBody>
-    </Card>
+      </SectionBody>
+    </Section>
   );
 }

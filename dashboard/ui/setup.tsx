@@ -4,8 +4,9 @@
  */
 import * as React from 'react';
 import {Check, Copy} from 'lucide-react';
+import {Button} from '@/components/ui/button';
 import {cn} from '../lib/utils';
-import {Button, Dot, type Tone} from './core';
+import {Dot, type Tone} from './status';
 import {Dialog, useFeedback} from './overlay';
 
 export type SetupStatus = {tone: Tone; text: string};
@@ -51,11 +52,11 @@ export function SetupWindow({
       description={description}
       footer={
         <div className="mr-auto flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-4 gap-y-1 py-1">
-          <p role="status" className="flex items-center gap-2 text-[13px] text-fg">
+          <p role="status" className="flex items-center gap-2 text-sm text-foreground">
             <Dot tone={status.tone} className={cn(busy && 'animate-pulse')} />
             {status.text}
           </p>
-          {busy && <p className="text-[12px] text-muted">Closing this window won’t stop it.</p>}
+          {busy && <p className="text-xs text-muted-foreground">Closing this window won’t stop it.</p>}
         </div>
       }
     >
@@ -84,12 +85,12 @@ export function SetupStep({
         <span
           className={cn(
             'flex size-6 shrink-0 items-center justify-center rounded-full border text-xs font-medium',
-            done ? 'border-good/25 bg-good-soft text-good' : 'border-line',
+            done ? 'border-success/25 bg-success/10 text-success' : 'border-border',
           )}
         >
           {done ? <Check aria-label="Done" className="size-3.5" /> : number}
         </span>
-        {!last && <span aria-hidden className="mt-1 w-px flex-1 bg-line" />}
+        {!last && <span aria-hidden className="mt-1 w-px flex-1 bg-border" />}
       </div>
       <div className="grid min-w-0 gap-2.5 pb-1">
         <p className="pt-0.5 text-sm font-medium">{title}</p>
@@ -101,7 +102,7 @@ export function SetupStep({
 
 /** Muted words under a step's title. */
 export function SetupText({children}: {children: React.ReactNode}) {
-  return <p className="text-[13px] text-muted">{children}</p>;
+  return <p className="text-sm text-muted-foreground">{children}</p>;
 }
 
 /** A link or address to copy, cut to one line, with a copy button. */
@@ -116,7 +117,7 @@ export function CopyLine({value, label, children}: {value: string; label: string
     }
   };
   return (
-    <div className="flex min-w-0 items-center gap-2 rounded-lg border border-line bg-subtle py-1.5 pr-1.5 pl-3">
+    <div className="flex min-w-0 items-center gap-2 rounded-lg border bg-muted py-1.5 pr-1.5 pl-3">
       <span className="min-w-0 flex-1 truncate font-mono text-xs select-all" title={value}>
         {children ?? value}
       </span>

@@ -6,12 +6,12 @@
 import * as React from 'react';
 import {Dialog as DialogPrimitive} from 'radix-ui';
 import {CornerDownLeft, Search} from 'lucide-react';
+import {Spinner} from '@/components/ui/spinner';
 import {apiGet} from '../lib/api';
 import {chatName, type Chat, type Directory} from '../lib/chats-model';
 import {href} from '../lib/routes';
 import {rank, scheduleRowId, staticItems, type SearchItem, type SearchTarget} from '../lib/search';
 import {cn} from '../lib/utils';
-import {Spinner} from './core';
 
 const LIMIT = 5;
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
@@ -90,8 +90,8 @@ function listItems(lists: Lists | null, query: string): SearchItem[] {
     key: 'project:' + project.id,
     group: 'Projects',
     title: project.name ?? 'Unnamed project',
-    detail: 'Memory › Projects',
-    href: href('memory', {view: 'projects', project: project.id}),
+    detail: 'Projects',
+    href: href('projects', {project: project.id}),
   }));
   const schedules = lists.schedules.map(row => ({
     key: 'schedule:' + row.profile + ':' + row.id,
@@ -119,7 +119,7 @@ function findTarget(target: SearchTarget): HTMLElement | null {
   return null;
 }
 
-const marks = ['ring-2', 'ring-accent', 'ring-offset-2', 'ring-offset-surface', 'rounded-md'];
+const marks = ['ring-2', 'ring-primary', 'ring-offset-2', 'ring-offset-background', 'rounded-md'];
 const unmark = (element: HTMLElement) => {
   element.classList.remove(...marks);
   delete element.dataset.searchFound;
@@ -164,7 +164,7 @@ export function SearchButton({onClick, compact}: {onClick: () => void; compact?:
       aria-label={compact ? 'Search' : undefined}
       aria-keyshortcuts="Meta+K Control+K"
       className={cn(
-        'flex items-center gap-2.5 rounded-lg border border-line bg-bg text-[13px] text-muted hover:border-line-strong hover:text-fg',
+        'flex items-center gap-2.5 rounded-lg border bg-background text-sm text-muted-foreground hover:border-input hover:text-foreground',
         compact ? 'size-9 justify-center' : 'h-9 w-full px-3',
       )}
     >
@@ -172,7 +172,7 @@ export function SearchButton({onClick, compact}: {onClick: () => void; compact?:
       {!compact && (
         <>
           <span className="flex-1 text-left">Search</span>
-          <kbd className="rounded border border-line px-1.5 font-sans text-[11px]">{searchShortcut}</kbd>
+          <kbd className="rounded border px-1.5 font-sans text-xs">{searchShortcut}</kbd>
         </>
       )}
     </button>
@@ -294,16 +294,16 @@ export function CommandSearch({open: shown, onOpenChange}: {open: boolean; onOpe
   return (
     <DialogPrimitive.Root key={layer} open={shown} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-overlay" />
+        <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/50" />
         <DialogPrimitive.Content
           id="command-search"
           aria-describedby={undefined}
           onCloseAutoFocus={event => chosen.current && event.preventDefault()}
-          className="fixed top-[12dvh] left-1/2 z-50 flex max-h-[min(70dvh,560px)] w-[calc(100vw-24px)] max-w-xl -translate-x-1/2 flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-xl focus:outline-none"
+          className="fixed top-[12dvh] left-1/2 z-50 flex max-h-[min(70dvh,560px)] w-[calc(100vw-24px)] max-w-xl -translate-x-1/2 flex-col overflow-hidden rounded-xl border bg-card shadow-xl focus:outline-none"
         >
           <DialogPrimitive.Title className="sr-only">Search the dashboard</DialogPrimitive.Title>
-          <div className="flex items-center gap-2.5 border-b border-line px-4">
-            <Search aria-hidden className="size-4 shrink-0 text-muted" />
+          <div className="flex items-center gap-2.5 border-b px-4">
+            <Search aria-hidden className="size-4 shrink-0 text-muted-foreground" />
             <input
               autoFocus
               role="combobox"
@@ -316,12 +316,10 @@ export function CommandSearch({open: shown, onOpenChange}: {open: boolean; onOpe
               value={typed}
               onChange={event => setTyped(event.target.value)}
               onKeyDown={onKeyDown}
-              className="h-12 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted"
+              className="h-12 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
             />
             {searching && <Spinner className="size-4" />}
-            <kbd className="hidden rounded border border-line px-1.5 font-sans text-[11px] text-muted sm:block">
-              Esc
-            </kbd>
+            <kbd className="hidden rounded border px-1.5 font-sans text-xs text-muted-foreground sm:block">Esc</kbd>
           </div>
           <div
             ref={listRef}
@@ -335,7 +333,7 @@ export function CommandSearch({open: shown, onOpenChange}: {open: boolean; onOpe
               if (!rows.length) return null;
               return (
                 <div key={group} role="group" aria-label={group} className="pb-1">
-                  <div className="px-2.5 pt-2 pb-1 text-[11px] font-semibold tracking-wide text-muted uppercase">
+                  <div className="px-2.5 pt-2 pb-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
                     {query ? group : 'Go to'}
                   </div>
                   {rows.map(item => {
@@ -353,12 +351,17 @@ export function CommandSearch({open: shown, onOpenChange}: {open: boolean; onOpe
                         onClick={() => choose(item)}
                         className={cn(
                           'flex cursor-pointer items-center gap-3 rounded-lg px-2.5 py-2 text-sm',
-                          selected ? 'bg-accent-soft text-accent-text' : 'text-fg',
+                          selected ? 'bg-accent text-primary' : 'text-foreground',
                         )}
                       >
                         <span className="min-w-0 flex-1 truncate">{item.title}</span>
                         {item.detail && (
-                          <span className={cn('shrink-0 truncate text-xs', selected ? 'opacity-80' : 'text-muted')}>
+                          <span
+                            className={cn(
+                              'shrink-0 truncate text-xs',
+                              selected ? 'opacity-80' : 'text-muted-foreground',
+                            )}
+                          >
                             {item.detail}
                           </span>
                         )}
@@ -370,7 +373,7 @@ export function CommandSearch({open: shown, onOpenChange}: {open: boolean; onOpe
               );
             })}
             {query && !searching && items.length === 1 && (
-              <p className="px-2.5 py-3 text-[13px] text-muted">No pages, settings or items match “{query}”.</p>
+              <p className="px-2.5 py-3 text-sm text-muted-foreground">No pages, settings or items match “{query}”.</p>
             )}
           </div>
         </DialogPrimitive.Content>

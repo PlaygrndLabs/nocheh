@@ -5,12 +5,17 @@
  */
 import {lazy, Suspense, useState, type ComponentProps} from 'react';
 import {Gauge} from 'lucide-react';
+import {Skeleton} from '@/components/ui/skeleton';
+import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table';
 import {useParam, useSubTab} from '../lib/navigation';
 import {useResource} from '../lib/resource';
 import {setParams} from '../lib/routes';
 import {compact, cost, count, duration, partName} from '../lib/system-format';
 import {cn} from '../lib/utils';
-import {Card, CardHeader, Empty, LoadError, Segmented, Skeleton, Stat, Table, Td, Th} from '../ui/core';
+import {Segmented} from '../ui/form';
+import {Section, SectionHeader, SectionBody} from '../ui/section';
+import {Stat} from '../ui/stat';
+import {EmptyState, LoadError} from '../ui/states';
 import {Page, SubPanel, SubTabs} from '../ui/page';
 import {
   addRow,
@@ -22,6 +27,7 @@ import {
   type UsageRow,
 } from '../lib/system-usage';
 import {RecentReplies, ReplyDrawer, ReplySpeed, type TimingSummary} from './usage/reply-speed';
+import {CellName} from '../ui/list';
 
 const DailyChart = lazy(() => import('./usage/daily-chart'));
 
@@ -32,6 +38,21 @@ const periods = [
 ] as const;
 type Period = (typeof periods)[number]['value'];
 const subTabs = ['cost', 'days', 'speed', 'replies'] as const;
+
+/** "30 days", or "30d" on a phone, where the choice shares the bar with the page's name. */
+function PeriodName({label}: {label: string}) {
+  const [count, days] = label.split(' ');
+  if (!days) return label;
+  return (
+    <span>
+      {count}
+      <span className="max-sm:sr-only"> {days}</span>
+      <span aria-hidden className="sm:hidden">
+        d
+      </span>
+    </span>
+  );
+}
 
 export default function UsagePage() {
   const param = useParam('days');
@@ -66,7 +87,7 @@ export default function UsagePage() {
         <Segmented
           label="Period"
           value={days}
-          options={periods.map(p => ({value: p.value, label: p.label}))}
+          options={periods.map(p => ({value: p.value, label: <PeriodName label={p.label} />}))}
           onChange={value => setParams({days: value === '7' ? null : value}, true)}
         />
       }
@@ -132,22 +153,22 @@ export default function UsagePage() {
 
       {tab === 'days' && (
         <SubPanel id="days" current={tab}>
-          <Card>
-            <CardHeader title="Calls per day" description="Days are counted in UTC." />
+          <Section>
+            <SectionHeader title="Calls per day" description="Days are counted in UTC." />
             {!data ? (
               !usage.error && (
-                <div className="px-5 pt-3 pb-5">
+                <SectionBody>
                   <Skeleton className="h-72 w-full" />
-                </div>
+                </SectionBody>
               )
             ) : days === '1' ? (
-              <Empty icon={Gauge} title="Today is one day">
+              <EmptyState icon={Gauge} title="Today is one day">
                 Choose 7 days or 30 days at the top to compare days.
-              </Empty>
+              </EmptyState>
             ) : !rows.length ? (
-              <Empty icon={Gauge} title="No model calls in this period">
+              <EmptyState icon={Gauge} title="No model calls in this period">
                 Calls appear here as Nocheh replies, checks messages for secrets and builds memory.
-              </Empty>
+              </EmptyState>
             ) : (
               <div className="px-2 pt-2 pb-3 sm:px-4">
                 <Suspense fallback={<Skeleton className="h-72 w-full" />}>
@@ -155,7 +176,7 @@ export default function UsagePage() {
                 </Suspense>
               </div>
             )}
-          </Card>
+          </Section>
         </SubPanel>
       )}
 
@@ -179,8 +200,8 @@ function Breakdown({data, loading, notes}: {data: Usage | null; loading: boolean
   const [by, setBy] = useState<'part' | 'model'>('part');
   const rows = data?.rows ?? [];
   return (
-    <Card>
-      <CardHeader
+    <Section>
+      <SectionHeader
         title="Where it goes"
         description={
           by === 'part' ? 'Each part of Nocheh that calls a model.' : 'Each provider and model that was called.'
@@ -198,19 +219,19 @@ function Breakdown({data, loading, notes}: {data: Usage | null; loading: boolean
           />
         }
       />
-      <div className="mt-3">
+      <div className="border-t">
         {loading ? (
-          <div className="space-y-2 px-5 pb-5">
+          <div className="space-y-2 p-4">
             {[0, 1, 2, 3].map(i => (
               <Skeleton key={i} className="h-9 w-full" />
             ))}
           </div>
         ) : !data ? (
-          <Empty title="Usage isn’t available">It will appear here once the usage tracker answers.</Empty>
+          <EmptyState title="Usage isn’t available">It will appear here once the usage tracker answers.</EmptyState>
         ) : !rows.length ? (
-          <Empty icon={Gauge} title="No model calls in this period">
+          <EmptyState icon={Gauge} title="No model calls in this period">
             Calls appear here as Nocheh replies, checks messages for secrets and builds memory.
-          </Empty>
+          </EmptyState>
         ) : by === 'part' ? (
           <PartTable data={data} />
         ) : (
@@ -218,21 +239,21 @@ function Breakdown({data, loading, notes}: {data: Usage | null; loading: boolean
         )}
       </div>
       {notes.length > 0 && (
-        <ul aria-label="About these numbers" className="space-y-1 border-t border-line px-5 py-3 text-xs text-muted">
+        <ul aria-label="About these numbers" className="space-y-1 border-t px-4 py-3 text-xs text-muted-foreground">
           {notes.map(note => (
             <li key={note}>{note}</li>
           ))}
         </ul>
       )}
-    </Card>
+    </Section>
   );
 }
 
 const Num = ({className, ...props}: ComponentProps<'td'>) => (
-  <Td className={cn('tabular text-right whitespace-nowrap', className)} {...props} />
+  <TableCell className={cn('tabular text-right whitespace-nowrap stacked:text-left', className)} {...props} />
 );
 const NumTh = ({className, ...props}: ComponentProps<'th'>) => (
-  <Th className={cn('text-right', className)} {...props} />
+  <TableHead className={cn('text-right', className)} {...props} />
 );
 
 function PartTable({data}: {data: Usage}) {
@@ -244,17 +265,17 @@ function PartTable({data}: {data: Usage}) {
   const unused = ids.filter(id => !byPart.has(id));
   return (
     <>
-      <Table aria-label="Usage by part">
-        <thead>
-          <tr>
-            <Th scope="col">Part</Th>
-            <Th scope="col">Provider and model</Th>
+      <Table stack aria-label="Usage by part">
+        <TableHeader>
+          <TableRow>
+            <TableHead scope="col">Part</TableHead>
+            <TableHead scope="col">Provider and model</TableHead>
             <NumTh scope="col">Calls</NumTh>
             <NumTh scope="col">Tokens in</NumTh>
             <NumTh scope="col">Tokens out</NumTh>
             <NumTh scope="col">Cost</NumTh>
-          </tr>
-        </thead>
+          </TableRow>
+        </TableHeader>
         {used.map(id => {
           const total = byPart.get(id)!;
           const models = [...lines].filter(([key]) => key.startsWith(id + '\u0000'));
@@ -263,42 +284,64 @@ function PartTable({data}: {data: Usage}) {
             return (names.get(provider + '\u0000' + model) ?? provider) + ' · ' + model;
           };
           return (
-            <tbody key={id}>
-              <tr>
-                <Td className="font-medium whitespace-nowrap">
+            <TableBody key={id}>
+              <TableRow>
+                <TableCell className="font-medium whitespace-nowrap stacked:flex-1">
                   {partName(id, data.parts.find(p => p.id === id)?.label)}
-                </Td>
-                <Td className={cn('min-w-48', models.length > 1 && 'text-muted')}>
+                </TableCell>
+                <TableCell
+                  className={cn(
+                    'min-w-48 stacked:order-1 stacked:w-full',
+                    models.length > 1 && 'text-muted-foreground',
+                  )}
+                >
                   {models.length === 1 ? label(models[0]![0]) : `${models.length} models`}
-                </Td>
-                <Num>
+                </TableCell>
+                <Num className="stacked:order-2">
+                  <CellName>Calls</CellName>
                   {count(total.calls)}
-                  {failures(total) && <span className="block text-xs text-bad">{failures(total)}</span>}
+                  {failures(total) && <span className="block text-xs text-destructive">{failures(total)}</span>}
                 </Num>
-                <Num>
+                <Num className="stacked:order-2">
+                  <CellName>In</CellName>
                   {compact(total.input)}
-                  {cachedShare(total) && <span className="block text-xs text-muted">{cachedShare(total)}</span>}
+                  {cachedShare(total) && (
+                    <span className="block text-xs text-muted-foreground">{cachedShare(total)}</span>
+                  )}
                 </Num>
-                <Num>{compact(total.output)}</Num>
-                <Num className={cn(total.unknown && 'text-warn')}>{cost(total)}</Num>
-              </tr>
+                <Num className="stacked:order-2">
+                  <CellName>Out</CellName>
+                  {compact(total.output)}
+                </Num>
+                <Num className={cn(total.unknown && 'text-warning')}>{cost(total)}</Num>
+              </TableRow>
               {models.length > 1 &&
                 models.map(([key, line]) => (
-                  <tr key={key} className="text-[13px] text-muted">
-                    <Td className="border-b-0 py-1.5" />
-                    <Td className="py-1.5">{label(key)}</Td>
-                    <Num className="py-1.5">{count(line.calls)}</Num>
-                    <Num className="py-1.5">{compact(line.input)}</Num>
-                    <Num className="py-1.5">{compact(line.output)}</Num>
+                  <TableRow key={key} className="text-sm text-muted-foreground">
+                    {/* Stacked, it is the line break between the model with its cost and its counts. */}
+                    <TableCell className="border-b-0 py-1.5 stacked:order-1 stacked:w-full" />
+                    <TableCell className="py-1.5 stacked:flex-1">{label(key)}</TableCell>
+                    <Num className="py-1.5 stacked:order-2">
+                      <CellName>Calls</CellName>
+                      {count(line.calls)}
+                    </Num>
+                    <Num className="py-1.5 stacked:order-2">
+                      <CellName>In</CellName>
+                      {compact(line.input)}
+                    </Num>
+                    <Num className="py-1.5 stacked:order-2">
+                      <CellName>Out</CellName>
+                      {compact(line.output)}
+                    </Num>
                     <Num className="py-1.5">{cost(line)}</Num>
-                  </tr>
+                  </TableRow>
                 ))}
-            </tbody>
+            </TableBody>
           );
         })}
       </Table>
       {unused.length > 0 && (
-        <p className="px-5 py-3 text-xs text-muted">
+        <p className="px-4 py-3 text-xs text-muted-foreground">
           Not used in this period: {unused.map(id => partName(id, data.parts.find(p => p.id === id)?.label)).join(', ')}
           .
         </p>
@@ -318,35 +361,41 @@ function ModelTable({rows}: {rows: UsageRow[]}) {
   }
   const sorted = [...byModel].sort((a, b) => b[1].calls - a[1].calls);
   return (
-    <Table aria-label="Usage by provider and model">
-      <thead>
-        <tr>
-          <Th scope="col">Provider</Th>
-          <Th scope="col">Model</Th>
-          <Th scope="col">Used for</Th>
+    <Table stack aria-label="Usage by provider and model">
+      <TableHeader>
+        <TableRow>
+          <TableHead scope="col">Provider</TableHead>
+          <TableHead scope="col">Model</TableHead>
+          <TableHead scope="col">Used for</TableHead>
           <NumTh scope="col">Calls</NumTh>
           <NumTh scope="col">Tokens</NumTh>
           <NumTh scope="col">Cost</NumTh>
-        </tr>
-      </thead>
-      <tbody>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
         {sorted.map(([key, total]) => {
           const entry = info.get(key)!;
           return (
-            <tr key={key}>
-              <Td className="font-medium whitespace-nowrap">{entry.provider}</Td>
-              <Td className="whitespace-nowrap">{entry.model || '—'}</Td>
-              <Td className="min-w-40 text-muted">{[...entry.parts].join(', ')}</Td>
-              <Num>
+            <TableRow key={key}>
+              <TableCell className="font-medium whitespace-nowrap">{entry.provider}</TableCell>
+              <TableCell className="whitespace-nowrap stacked:flex-1">{entry.model || '—'}</TableCell>
+              <TableCell className="min-w-40 text-muted-foreground stacked:order-1 stacked:w-full">
+                {[...entry.parts].join(', ')}
+              </TableCell>
+              <Num className="stacked:order-2">
+                <CellName>Calls</CellName>
                 {count(total.calls)}
-                {failures(total) && <span className="block text-xs text-bad">{failures(total)}</span>}
+                {failures(total) && <span className="block text-xs text-destructive">{failures(total)}</span>}
               </Num>
-              <Num>{compact(total.input + total.output)}</Num>
-              <Num className={cn(total.unknown && 'text-warn')}>{cost(total)}</Num>
-            </tr>
+              <Num className="stacked:order-2">
+                <CellName>Tokens</CellName>
+                {compact(total.input + total.output)}
+              </Num>
+              <Num className={cn(total.unknown && 'text-warning')}>{cost(total)}</Num>
+            </TableRow>
           );
         })}
-      </tbody>
+      </TableBody>
     </Table>
   );
 }

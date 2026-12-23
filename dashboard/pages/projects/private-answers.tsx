@@ -1,11 +1,13 @@
 /**
- * Memory › Projects › a project: the record of its Answer privately buttons (ADR-0249). Each row says when the
+ * Projects › a project: the record of its Answer privately buttons (ADR-0249). Each row says when the
  * question was asked, where, which groups the private answer could read (frozen at the tap) and what became of it,
  * with a link to the archived question. Read only.
  */
 import {refreshResources, useResource} from '../../lib/resource';
-import {Badge, LoadError, LoadingRows, type Tone} from '../../ui/core';
-import {useChats, when} from './shared';
+import {Section, SectionHeader} from '../../ui/section';
+import {LoadError, LoadingRows} from '../../ui/states';
+import {StatusBadge, type Tone} from '../../ui/status';
+import {useChats, when} from '../memory/shared';
 
 type PrivateAnswer = {
   id: string;
@@ -43,38 +45,39 @@ export function PrivateAnswers({project}: {project: string}) {
     30000,
   );
   return (
-    <section>
-      <h3 className="mb-1 text-sm font-semibold">Private answers</h3>
-      <p className="mb-2 text-[13px] text-muted">
-        Under your own answer in a group of this project, Answer privately answers the same question in your private
-        chat from all of the project’s groups. Only you can use it, and it only reads.
-      </p>
+    <Section>
+      <SectionHeader
+        title="Private answers"
+        description="Under your own answer in a group of this project, Answer privately answers the same question in your private chat from all of the project’s groups. Only you can use it, and it only reads."
+        className="border-b"
+      />
       {list.error && !list.data && (
-        <LoadError what="private answers" error={list.error} onRetry={() => void refreshResources()} />
+        <LoadError className="m-4" what="private answers" error={list.error} onRetry={() => void refreshResources()} />
       )}
       {!list.data && !list.error && <LoadingRows rows={2} />}
-      {list.data && !list.data.answers.length && <p className="text-[13px] text-muted">No button offered yet.</p>}
+      {list.data && !list.data.answers.length && (
+        <p className="px-4 py-4 text-sm text-muted-foreground">No button offered yet.</p>
+      )}
       {list.data && list.data.answers.length > 0 && (
-        <ul className="divide-y divide-border rounded-lg border border-border text-[13px]">
+        <ul className="divide-y text-sm">
           {list.data.answers.slice(0, 20).map(row => {
             const state = states[row.state] ?? {label: row.state, tone: 'neutral' as Tone};
             const reason = row.refusal_code ? (reasons[row.refusal_code] ?? row.refusal_code.replace(/_/g, ' ')) : '';
             return (
-              <li key={row.id} className="space-y-1 px-3 py-2">
+              <li key={row.id} className="space-y-1 px-4 py-2.5">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-medium">{chats.name(row.from_chat_id)}</span>
-                  <Badge tone={state.tone}>{state.label}</Badge>
-                  {reason && <span className="text-muted">({reason})</span>}
+                  <StatusBadge tone={state.tone}>{state.label}</StatusBadge>
+                  {reason && <span className="text-muted-foreground">({reason})</span>}
                   <span className="flex-1" />
-                  <span className="text-muted">{when(row.offered_at)}</span>
+                  <span className="text-muted-foreground">{when(row.offered_at)}</span>
                 </div>
                 {row.read_chats && (
-                  <p className="text-muted">Could read: {row.read_chats.map(chat => chats.name(chat)).join(', ')}</p>
+                  <p className="text-muted-foreground">
+                    Could read: {row.read_chats.map(chat => chats.name(chat)).join(', ')}
+                  </p>
                 )}
-                <a
-                  className="text-accent-text hover:underline"
-                  href={'#messages?source=' + encodeURIComponent(row.question_event)}
-                >
+                <a className="link" href={'#messages?source=' + encodeURIComponent(row.question_event)}>
                   The question
                 </a>
               </li>
@@ -83,8 +86,8 @@ export function PrivateAnswers({project}: {project: string}) {
         </ul>
       )}
       {list.data && list.data.answers.length > 20 && (
-        <p className="mt-2 text-[13px] text-muted">Showing the latest 20.</p>
+        <p className="border-t px-4 py-2.5 text-xs text-muted-foreground">Showing the latest 20.</p>
       )}
-    </section>
+    </Section>
   );
 }

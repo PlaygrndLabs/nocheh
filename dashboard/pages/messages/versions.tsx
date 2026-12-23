@@ -4,13 +4,22 @@
  * engine. Each reading has its own copy the assistant reads.
  */
 import {useEffect, useState} from 'react';
+import {Button} from '@/components/ui/button';
+import {NativeSelect, NativeSelectOption} from '@/components/ui/native-select';
+import {Skeleton} from '@/components/ui/skeleton';
 import {useResource, refreshResources} from '../../lib/resource';
 import {decode, fullTime} from '../../lib/messages-format';
 import {sourceContentLabel} from '../../../src/source-content';
-import {Badge, Button, Field, LoadError, Notice, Segmented, Select, Skeleton, Technical} from '../../ui/core';
+import {Action} from '../../ui/action';
+import {Technical} from '../../ui/details';
+import {FormField, Segmented} from '../../ui/form';
+import {LoadError, Notice} from '../../ui/states';
+import {StatusBadge} from '../../ui/status';
 import {useFeedback} from '../../ui/overlay';
 import {GuardEditor} from './agent-copy';
 import {useCommand} from './use-command';
+import {List} from '../../ui/list';
+import {Quote} from '../../ui/quote';
 
 type Version = {
   id: string;
@@ -57,20 +66,22 @@ export function GeneratedVersions({id}: {id: string}) {
       )}
       {!versions.data && !versions.error && <Skeleton className="h-12 w-full" />}
       {versions.data && !versions.data.versions.length && (
-        <p className="text-[13px] text-muted">Nothing generated yet. Transcripts and file readings appear here.</p>
+        <p className="text-sm text-muted-foreground">
+          Nothing generated yet. Transcripts and file readings appear here.
+        </p>
       )}
       {!!versions.data?.versions.length && (
-        <ul className="divide-y divide-line rounded-lg border border-line">
+        <List bordered>
           {versions.data.versions.map(version => (
             <li key={version.id} className="px-3 py-2.5">
-              <div className="flex flex-wrap items-center gap-2 text-[13px]">
+              <div className="flex flex-wrap items-center gap-2 text-sm">
                 <span className="font-medium">{kindName(version.kind)}</span>
                 {version.active ? (
-                  <Badge tone="good">In use</Badge>
+                  <StatusBadge tone="good">In use</StatusBadge>
                 ) : !version.guard_revision ? (
-                  <Badge tone="info">Being prepared</Badge>
+                  <StatusBadge tone="info">Being prepared</StatusBadge>
                 ) : null}
-                <span className="text-muted">{fullTime(version.created_at)}</span>
+                <span className="text-muted-foreground">{fullTime(version.created_at)}</span>
                 <Button
                   variant="link"
                   size="sm"
@@ -84,7 +95,7 @@ export function GeneratedVersions({id}: {id: string}) {
               {open === version.id && <VersionDetail version={version} />}
             </li>
           ))}
-        </ul>
+        </List>
       )}
       {(cursors.length > 1 || versions.data?.next) && (
         <div className="flex gap-2">
@@ -120,30 +131,26 @@ function VersionDetail({version}: {version: Version}) {
   return (
     <div className="mt-3 space-y-3">
       <div>
-        <p className="mb-1 text-xs font-medium text-muted">Generated output</p>
-        <pre
-          dir="auto"
-          className="max-h-48 overflow-auto rounded-md bg-subtle px-3 py-2 font-sans text-[13px] whitespace-pre-wrap break-words"
-        >
-          {decode(detail.data.content_base64) || 'Empty'}
-        </pre>
+        <p className="mb-1 text-xs font-medium text-muted-foreground">Generated output</p>
+        <Quote>{decode(detail.data.content_base64) || 'Empty'}</Quote>
       </div>
       <div>
-        <p className="mb-1 text-xs font-medium text-muted">Copy the assistant reads</p>
+        <p className="mb-1 text-xs font-medium text-muted-foreground">Copy the assistant reads</p>
         <GuardEditor kind="derived_artifacts" id={version.id} emptyText="This version is still being prepared." />
       </div>
       {canUse && !version.active && (
         <div className="flex flex-wrap items-center gap-2">
-          <Button
+          <Action
             size="sm"
-            variant="primary"
             busy={command.busy === 'activate'}
             disabled={!version.guard_revision}
             onClick={() => void activate()}
           >
             Use this version
-          </Button>
-          <span className="text-xs text-muted">Memory that depends on it is refreshed. Older versions stay here.</span>
+          </Action>
+          <span className="text-xs text-muted-foreground">
+            Memory that depends on it is refreshed. Older versions stay here.
+          </span>
         </div>
       )}
       {command.error && <Notice tone="bad">{command.error}</Notice>}
@@ -202,41 +209,47 @@ export function Reprocess({id, files}: {id: string; files: any[]}) {
       }}
     >
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Original file" htmlFor={`reprocess-file-${id}`}>
-          <Select id={`reprocess-file-${id}`} value={file} onChange={event => setFile(event.target.value)}>
-            <option value="">Choose a file</option>
+        <FormField label="Original file" htmlFor={`reprocess-file-${id}`}>
+          <NativeSelect id={`reprocess-file-${id}`} value={file} onChange={event => setFile(event.target.value)}>
+            <NativeSelectOption value="">Choose a file</NativeSelectOption>
             {files.map(item => (
-              <option key={item.id} value={item.id} disabled={!item.file_hash}>
+              <NativeSelectOption key={item.id} value={item.id} disabled={!item.file_hash}>
                 {item.metadata?.file_name || sourceContentLabel(item.kind)}
                 {!item.file_hash ? ' (not downloaded yet)' : ''}
-              </option>
+              </NativeSelectOption>
             ))}
-          </Select>
-        </Field>
-        <Field
+          </NativeSelect>
+        </FormField>
+        <FormField
           label="Engine"
           htmlFor={`reprocess-engine-${id}`}
           error={engines.error ? 'Engines couldn’t be loaded.' : undefined}
         >
-          <Select id={`reprocess-engine-${id}`} value={engine} onChange={event => setEngine(event.target.value)}>
-            <option value="">Choose an engine</option>
+          <NativeSelect id={`reprocess-engine-${id}`} value={engine} onChange={event => setEngine(event.target.value)}>
+            <NativeSelectOption value="">Choose an engine</NativeSelectOption>
             {(engines.data?.engines ?? []).map(item => (
-              <option
+              <NativeSelectOption
                 key={item.producer + '@' + item.producer_version}
                 value={item.producer + '@' + item.producer_version}
               >
                 {kindName(item.kind)} · {item.producer} {item.producer_version}
-              </option>
+              </NativeSelectOption>
             ))}
-          </Select>
-        </Field>
+          </NativeSelect>
+        </FormField>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <Button type="submit" size="sm" busy={command.busy === 'reprocess'} disabled={!original?.file_hash || !choice}>
+        <Action
+          variant="outline"
+          type="submit"
+          size="sm"
+          busy={command.busy === 'reprocess'}
+          disabled={!original?.file_hash || !choice}
+        >
           Make a new version
-        </Button>
+        </Action>
         {job && (
-          <span role="status" className="text-[13px] text-muted">
+          <span role="status" className="text-sm text-muted-foreground">
             {status.data?.state === 'done'
               ? 'Done.'
               : status.data?.state === 'failed'

@@ -4,18 +4,23 @@
  * A topic is tracked by picking it here; the row is an ordinary task, so its history, undo and reminders work as on
  * any other.
  */
-import * as React from 'react';
 import {useState} from 'react';
 import {AlertCircle, Hash, Pencil, X} from 'lucide-react';
+import {Button} from '@/components/ui/button';
+import {NativeSelect, NativeSelectOption} from '@/components/ui/native-select';
+import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table';
 import {cn} from '../../lib/utils';
 import type {Chat} from '../../lib/chats-model';
-import {Badge, Button, Card, Empty, Select, Table, Td, Th} from '../../ui/core';
+import {Section} from '../../ui/section';
+import {EmptyState} from '../../ui/states';
+import {StatusBadge} from '../../ui/status';
 import {useFeedback} from '../../ui/overlay';
 import {ChatPicker} from '../chats/chat-picker';
 import {useCommand, when} from '../memory/shared';
 import {ListField} from './fields';
 import {StatusMessages} from './status-messages';
 import {priorityOf, scopeName, statusOf, statusesOf, type Scope, type Task, type TaskSettings} from './model';
+import {RowName} from '../../ui/list';
 
 /** A topic or group by its own name; the group a topic is in shows beside it, not in it. */
 export const ownName = (chat: Chat | null) => chat?.name?.trim() || (chat?.kind === 'topic' ? 'Topic' : 'Group');
@@ -43,29 +48,28 @@ function TopicRow({
     if (await command.run('/tasks/' + task.id, {expected_revision: task.revision, ...body})) feedback.toast(done);
   };
   return (
-    <tr className={cn(task.state === 'dropped' && 'text-muted')}>
-      <Td>
-        <button type="button" onClick={onOpen} className="text-left font-medium break-words hover:underline" dir="auto">
-          {topic}
-        </button>
+    <TableRow className={cn(task.state === 'dropped' && 'text-muted-foreground')}>
+      <TableCell>
+        <RowName onClick={onOpen}>{topic}</RowName>
         {detail && (
-          <p className="mt-0.5 text-xs break-words text-muted" dir="auto">
+          <p className="mt-0.5 text-xs break-words text-muted-foreground" dir="auto">
             {detail}
           </p>
         )}
         {task.topic_problem && (
-          <p className="mt-1 text-xs text-warn">
+          <p className="mt-1 text-xs text-warning">
             {task.topic_problem === 'no_permission'
               ? 'Telegram didn’t let Nocheh put the stage in this topic’s name. Make Nocheh an admin of the group that can manage topics; it tries again on its own.'
               : 'Telegram refused to rename this topic, so its name has no stage. Nocheh tries again on its own.'}
           </p>
         )}
-        {command.error && <p className="mt-1 text-xs text-bad">{command.error}</p>}
-      </Td>
-      <Td>
-        <Select
+        {command.error && <p className="mt-1 text-xs text-destructive">{command.error}</p>}
+      </TableCell>
+      <TableCell>
+        <NativeSelect
+          size="sm"
           aria-label={`Stage of ${topic}`}
-          className="h-8 w-full text-[13px]"
+
           value={task.status}
           disabled={command.busy}
           onChange={event => {
@@ -75,33 +79,35 @@ function TopicRow({
         >
           {/* A stage its list no longer names still shows, so the row never claims another one. */}
           {!stages.some(item => item.id === task.status) && (
-            <option value={task.status}>{statusOf(settings, task.status, task.project_id)?.name ?? task.status}</option>
+            <NativeSelectOption value={task.status}>
+              {statusOf(settings, task.status, task.project_id)?.name ?? task.status}
+            </NativeSelectOption>
           )}
           {stages.map(item => (
-            <option key={item.id} value={item.id}>
+            <NativeSelectOption key={item.id} value={item.id}>
               {item.name}
-            </option>
+            </NativeSelectOption>
           ))}
-        </Select>
-      </Td>
-      <Td dir="auto">
+        </NativeSelect>
+      </TableCell>
+      <TableCell dir="auto">
         {task.assignees.length ? (
           task.assignees.map(person => person.name).join(', ')
         ) : (
-          <span className="text-muted">Nobody</span>
+          <span className="text-muted-foreground">Nobody</span>
         )}
-      </Td>
-      <Td>
+      </TableCell>
+      <TableCell>
         {!!task.priority && priority ? (
-          <Badge tone={priority.color}>
+          <StatusBadge tone={priority.color}>
             <AlertCircle className="size-3" aria-hidden /> {priority.name}
-          </Badge>
+          </StatusBadge>
         ) : (
-          <span className="text-muted">None</span>
+          <span className="text-muted-foreground">None</span>
         )}
-      </Td>
-      <Td className="text-[13px] whitespace-nowrap text-muted">{when(task.updated_at)}</Td>
-      <Td>
+      </TableCell>
+      <TableCell className="text-sm whitespace-nowrap text-muted-foreground">{when(task.updated_at)}</TableCell>
+      <TableCell>
         <div className="flex justify-end gap-1">
           <Button variant="ghost" size="icon-sm" aria-label={`Edit ${topic}`} onClick={onOpen}>
             <Pencil aria-hidden />
@@ -119,8 +125,8 @@ function TopicRow({
             <X aria-hidden />
           </Button>
         </div>
-      </Td>
-    </tr>
+      </TableCell>
+    </TableRow>
   );
 }
 
@@ -161,7 +167,7 @@ export function TrackTopic({
           onPick={space => void track(space)}
           hint="Pick a group or one of its topics. It gets one row here, at the project’s first stage."
         />
-        {command.error && <p className="mt-1 text-xs text-bad">{command.error}</p>}
+        {command.error && <p className="mt-1 text-xs text-destructive">{command.error}</p>}
       </div>
     </div>
   );
@@ -187,30 +193,30 @@ export function Topics({
   return (
     <>
       <TrackTopic key={scope} scopes={scopes} scope={scope} tracked={tasks} find={find} />
-      <Card>
+      <Section>
         {tasks.length ? (
           <Table aria-label="Topics" className="sm:table-fixed">
-            <thead>
-              <tr>
-                <Th scope="col">Topic</Th>
-                <Th scope="col" className="w-44">
+            <TableHeader>
+              <TableRow>
+                <TableHead scope="col">Topic</TableHead>
+                <TableHead scope="col" className="w-44">
                   Stage
-                </Th>
-                <Th scope="col" className="w-44">
+                </TableHead>
+                <TableHead scope="col" className="w-44">
                   Waits on
-                </Th>
-                <Th scope="col" className="w-24">
+                </TableHead>
+                <TableHead scope="col" className="w-24">
                   Priority
-                </Th>
-                <Th scope="col" className="w-44">
+                </TableHead>
+                <TableHead scope="col" className="w-44">
                   Changed
-                </Th>
-                <Th scope="col" className="w-[5.5rem]">
+                </TableHead>
+                <TableHead scope="col" className="w-[5.5rem]">
                   <span className="sr-only">Actions</span>
-                </Th>
-              </tr>
-            </thead>
-            <tbody>
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {tasks.map(task => {
                 const chat = find(task.group_id!);
                 const topic = ownName(chat);
@@ -231,16 +237,16 @@ export function Topics({
                   />
                 );
               })}
-            </tbody>
+            </TableBody>
           </Table>
         ) : (
-          <Empty icon={Hash} title="No topic is tracked">
+          <EmptyState icon={Hash} title="No topic is tracked">
             {projects.length
               ? 'Pick a group or a topic above. Its row shows the stage its work is at, who it waits on and its priority.'
-              : 'A tracked topic belongs to a project. Add a project in Memory › Projects, then pick a topic here.'}
-          </Empty>
+              : 'A tracked topic belongs to a project. Add a project in Projects, then pick a topic here.'}
+          </EmptyState>
         )}
-      </Card>
+      </Section>
       {/* A status message belongs to one project's group, so the switches show on a project's list. */}
       {/^[a-f0-9]{64}$/.test(scope) && <StatusMessages key={'status:' + scope} scope={scope} />}
     </>

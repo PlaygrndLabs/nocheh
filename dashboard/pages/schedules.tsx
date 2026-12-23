@@ -4,7 +4,10 @@
  * only be deleted. The same page is a tab of the mini app.
  */
 import * as React from 'react';
-import {CalendarClock, History, Pause, Play, PlayCircle, Search, Trash2} from 'lucide-react';
+import {CalendarClock, History, Pause, Play, PlayCircle, Trash2} from 'lucide-react';
+import {Button} from '@/components/ui/button';
+import {NativeSelect, NativeSelectOption} from '@/components/ui/native-select';
+import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table';
 import {apiPost} from '../lib/api';
 import {problemText} from '../lib/messages-format';
 import {useParam} from '../lib/navigation';
@@ -12,12 +15,15 @@ import {refreshResources, useResource} from '../lib/resource';
 import {scheduleRowId} from '../lib/search';
 import {nextRunText, scheduleStateKey, scheduleWhen, type ScheduleStateKey} from '../lib/schedule-format';
 import {ago, dateTime, duration} from '../lib/system-format';
-import {Badge, Button, Card, Empty, Input, LoadError, LoadingRows, Select, Table, Td, Th, type Tone} from '../ui/core';
+import {SearchField, Toolbar} from '../ui/toolbar';
+import {ChoiceChips} from '../ui/choice';
+import {Action, LinkButton} from '../ui/action';
+import {Section} from '../ui/section';
+import {EmptyState, LoadError, LoadingRows} from '../ui/states';
+import {StatusBadge, type Tone} from '../ui/status';
 import {useFeedback} from '../ui/overlay';
 import {Page} from '../ui/page';
-import {LinkButton} from '../ui/link-button';
 import {href, setParams} from '../lib/routes';
-import {Chips} from './tasks/fields';
 import {zoneName} from './settings/general';
 
 export type Schedule = {
@@ -168,12 +174,8 @@ export default function Schedules({settingsLink = true}: {settingsLink?: boolean
     .filter(key => key !== 'not_saved' || counts[key] > 0 || key === state)
     .map(key => ({
       value: key,
-      label: (
-        <>
-          {key === 'all' ? 'All' : scheduleStates[key].label}
-          <span className="text-xs text-muted">{counts[key]}</span>
-        </>
-      ),
+      label: key === 'all' ? 'All' : scheduleStates[key].label,
+      count: counts[key],
     }));
   return (
     <Page
@@ -182,8 +184,9 @@ export default function Schedules({settingsLink = true}: {settingsLink?: boolean
     >
       <OwnerTimeZone settingsLink={settingsLink} />
       {rows.length > 0 && (
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <Chips
+        <Toolbar>
+          <ChoiceChips
+            size="sm"
             label="State"
             value={state}
             onChange={value => setParams({state: value === 'all' ? null : value})}
@@ -191,47 +194,45 @@ export default function Schedules({settingsLink = true}: {settingsLink?: boolean
           />
           <div className="flex items-center gap-2">
             {chats.length > 1 && (
-              <Select
+              <NativeSelect
+                size="sm"
                 aria-label="Chat"
                 value={chat ?? ''}
-                className="h-8 min-w-0 flex-1 text-[13px] sm:w-auto sm:max-w-56 sm:flex-none"
+                className="min-w-0 flex-1 sm:w-auto sm:max-w-56 sm:flex-none"
                 onChange={event => setParams({chat: event.target.value || null})}
               >
-                <option value="">All chats</option>
+                <NativeSelectOption value="">All chats</NativeSelectOption>
                 {chats.map(([key, name]) => (
-                  <option key={key} value={key}>
+                  <NativeSelectOption key={key} value={key}>
                     {name}
-                  </option>
+                  </NativeSelectOption>
                 ))}
-              </Select>
+              </NativeSelect>
             )}
-            <div className="relative min-w-0 flex-1 sm:flex-none">
-              <Search className="pointer-events-none absolute top-2 left-2.5 size-4 text-muted" aria-hidden />
-              <Input
-                type="search"
-                aria-label="Search schedules"
-                placeholder="Search"
-                value={search}
-                className="h-8 w-full pl-8 text-[13px] sm:w-44"
-                onChange={event => setSearch(event.target.value)}
-              />
-            </div>
+            <SearchField
+              label="Search schedules"
+              size="sm"
+              className="min-w-0 flex-1 sm:w-44 sm:flex-none"
+              placeholder="Search"
+              value={search}
+              onChange={event => setSearch(event.target.value)}
+            />
           </div>
-        </div>
+        </Toolbar>
       )}
-      <Card>
+      <Section>
         {error ? (
-          <div className="p-5">
+          <div className="p-4">
             <LoadError what="the schedules" />
           </div>
         ) : !data ? (
           <LoadingRows rows={4} />
         ) : !rows.length ? (
-          <Empty icon={CalendarClock} title="No schedules yet">
+          <EmptyState icon={CalendarClock} title="No schedules yet">
             Ask in your private chat, for example “every weekday at 8, send me a short brief”.
-          </Empty>
+          </EmptyState>
         ) : !shown.length ? (
-          <Empty icon={CalendarClock} title="No schedules match">
+          <EmptyState icon={CalendarClock} title="No schedules match">
             <Button
               size="sm"
               variant="ghost"
@@ -242,42 +243,42 @@ export default function Schedules({settingsLink = true}: {settingsLink?: boolean
             >
               Show all schedules
             </Button>
-          </Empty>
+          </EmptyState>
         ) : (
           <Table aria-label="Schedules">
-            <thead>
-              <tr>
-                <Th scope="col">Name</Th>
-                <Th scope="col" className="hidden md:table-cell">
+            <TableHeader>
+              <TableRow>
+                <TableHead scope="col">Name</TableHead>
+                <TableHead scope="col" className="hidden md:table-cell">
                   Chat
-                </Th>
-                <Th scope="col" className="hidden sm:table-cell">
+                </TableHead>
+                <TableHead scope="col" className="hidden sm:table-cell">
                   When
-                </Th>
-                <Th scope="col" className="hidden sm:table-cell">
+                </TableHead>
+                <TableHead scope="col" className="hidden sm:table-cell">
                   State
-                </Th>
-                <Th scope="col" className="hidden sm:table-cell">
+                </TableHead>
+                <TableHead scope="col" className="hidden sm:table-cell">
                   Next run
-                </Th>
-                <Th scope="col" className="hidden sm:table-cell">
+                </TableHead>
+                <TableHead scope="col" className="hidden sm:table-cell">
                   Last result
-                </Th>
-                <Th scope="col">
+                </TableHead>
+                <TableHead scope="col">
                   <span className="sr-only">Actions</span>
-                </Th>
-              </tr>
-            </thead>
-            <tbody>
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {shown.map(row => (
                 <ScheduleRow key={row.profile + ':' + row.id} row={row} zone={zone} />
               ))}
-            </tbody>
+            </TableBody>
           </Table>
         )}
-      </Card>
+      </Section>
       {filtered && shown.length > 0 && (
-        <p className="text-xs text-muted">
+        <p className="text-xs text-muted-foreground">
           Showing {shown.length} of {rows.length} schedules.
         </p>
       )}
@@ -294,9 +295,9 @@ function OwnerTimeZone({settingsLink}: {settingsLink: boolean}) {
   const value = data?.time_zone;
   if (!value) return null;
   return (
-    <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted">
+    <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
       <span>
-        New schedules run in your time zone, <span className="font-medium text-fg">{zoneName(value)}</span>.
+        New schedules run in your time zone, <span className="font-medium text-foreground">{zoneName(value)}</span>.
         {!settingsLink && ' Change it in the dashboard’s Settings › General, or tell Nocheh in your private chat.'}
       </span>
       {settingsLink && (
@@ -351,56 +352,56 @@ function ScheduleRow({row, zone}: {row: Schedule; zone: string | null}) {
   };
   return (
     <>
-      <tr id={scheduleRowId(row)} className={stateKey === 'finished' ? 'text-muted' : undefined}>
-        <Td>
+      <TableRow id={scheduleRowId(row)} className={stateKey === 'finished' ? 'text-muted-foreground' : undefined}>
+        <TableCell>
           <div className="font-medium" dir="auto">
             {row.name || 'Unnamed schedule'}
           </div>
-          <div className="text-xs text-muted md:hidden" dir="auto">
+          <div className="text-xs text-muted-foreground md:hidden" dir="auto">
             {scheduleChat(row)}
           </div>
           {/* On a phone the row's other columns fold in here. */}
-          <div className="text-xs text-muted sm:hidden">
+          <div className="text-xs text-muted-foreground sm:hidden">
             {when}
             {stateKey === 'on' && nextRun(row) !== '—' && ' · Next: ' + nextRun(row)}
           </div>
           <div className="mt-1 sm:hidden">
-            <Badge tone={state.tone} dot title={state.hint}>
+            <StatusBadge tone={state.tone} dot title={state.hint}>
               {state.label}
-            </Badge>
-            {stateKey === 'not_saved' && <span className="ml-2 text-xs text-muted">{nextRun(row)}</span>}
+            </StatusBadge>
+            {stateKey === 'not_saved' && <span className="ml-2 text-xs text-muted-foreground">{nextRun(row)}</span>}
           </div>
-        </Td>
-        <Td className="hidden md:table-cell" dir="auto">
+        </TableCell>
+        <TableCell className="hidden md:table-cell" dir="auto">
           {scheduleChat(row)}
-        </Td>
-        <Td className="hidden whitespace-nowrap sm:table-cell" title={row.schedule || undefined}>
+        </TableCell>
+        <TableCell className="hidden whitespace-nowrap sm:table-cell" title={row.schedule || undefined}>
           <span>{when}</span>
-          {ownZone && <div className="text-xs text-muted">{ownZone}</div>}
-        </Td>
-        <Td className="hidden whitespace-nowrap sm:table-cell">
-          <Badge tone={state.tone} dot title={state.hint}>
+          {ownZone && <div className="text-xs text-muted-foreground">{ownZone}</div>}
+        </TableCell>
+        <TableCell className="hidden whitespace-nowrap sm:table-cell">
+          <StatusBadge tone={state.tone} dot title={state.hint}>
             {state.label}
-          </Badge>
-        </Td>
-        <Td
+          </StatusBadge>
+        </TableCell>
+        <TableCell
           className="hidden whitespace-nowrap sm:table-cell"
           title={row.next_run_at ? dateTime(row.next_run_at) : undefined}
         >
           {nextRun(row)}
-        </Td>
-        <Td className="hidden whitespace-nowrap sm:table-cell">
+        </TableCell>
+        <TableCell className="hidden whitespace-nowrap sm:table-cell">
           <span className="inline-flex items-center gap-2">
-            <Badge tone={result.tone} dot title={row.last_run_at ? dateTime(row.last_run_at) : undefined}>
+            <StatusBadge tone={result.tone} dot title={row.last_run_at ? dateTime(row.last_run_at) : undefined}>
               {result.label}
-            </Badge>
+            </StatusBadge>
             {/* The time is the last finished run's; a run under way has none yet. */}
             {row.last_run_at && !row.running && !row.pending && (
-              <span className="text-xs text-muted">{ago(row.last_run_at)}</span>
+              <span className="text-xs text-muted-foreground">{ago(row.last_run_at)}</span>
             )}
           </span>
-        </Td>
-        <Td className="whitespace-nowrap text-right">
+        </TableCell>
+        <TableCell className="whitespace-nowrap text-right">
           <div className="inline-flex gap-1">
             <Button
               size="icon-sm"
@@ -413,7 +414,7 @@ function ScheduleRow({row, zone}: {row: Schedule; zone: string | null}) {
               <History aria-hidden />
             </Button>
             {row.state !== 'completed' && row.saved !== false && (
-              <Button
+              <Action
                 size="icon-sm"
                 variant="ghost"
                 busy={busy === (row.enabled ? 'pause' : 'resume')}
@@ -423,9 +424,9 @@ function ScheduleRow({row, zone}: {row: Schedule; zone: string | null}) {
                 title={row.enabled ? 'Pause' : 'Resume'}
               >
                 {row.enabled ? <Pause aria-hidden /> : <Play aria-hidden />}
-              </Button>
+              </Action>
             )}
-            <Button
+            <Action
               size="icon-sm"
               variant="ghost"
               busy={busy === 'run'}
@@ -435,8 +436,8 @@ function ScheduleRow({row, zone}: {row: Schedule; zone: string | null}) {
               title="Run now"
             >
               <PlayCircle aria-hidden />
-            </Button>
-            <Button
+            </Action>
+            <Action
               size="icon-sm"
               variant="ghost"
               busy={busy === 'delete'}
@@ -446,16 +447,16 @@ function ScheduleRow({row, zone}: {row: Schedule; zone: string | null}) {
               title="Delete"
             >
               <Trash2 aria-hidden />
-            </Button>
+            </Action>
           </div>
-        </Td>
-      </tr>
+        </TableCell>
+      </TableRow>
       {log && (
-        <tr>
-          <td colSpan={7} className="bg-subtle/60 px-2 py-2 sm:px-4">
+        <TableRow>
+          <TableCell colSpan={7} className="bg-muted/60 px-2 py-2 sm:px-4">
             <ScheduleRuns row={row} />
-          </td>
-        </tr>
+          </TableCell>
+        </TableRow>
       )}
     </>
   );
@@ -470,43 +471,45 @@ function ScheduleRuns({row}: {row: Schedule}) {
   );
   if (error) return <LoadError what="the runs" />;
   if (!data) return <LoadingRows rows={2} />;
-  if (!data.runs.length) return <p className="py-1 text-sm text-muted">No runs yet.</p>;
+  if (!data.runs.length) return <p className="py-1 text-sm text-muted-foreground">No runs yet.</p>;
   return (
     <Table aria-label={`Runs of ${row.name || 'this schedule'}`}>
-      <thead>
-        <tr>
-          <Th scope="col">Started</Th>
-          <Th scope="col" className="hidden sm:table-cell">
+      <TableHeader>
+        <TableRow>
+          <TableHead scope="col">Started</TableHead>
+          <TableHead scope="col" className="hidden sm:table-cell">
             How
-          </Th>
-          <Th scope="col">Result</Th>
-          <Th scope="col" className="hidden sm:table-cell">
+          </TableHead>
+          <TableHead scope="col">Result</TableHead>
+          <TableHead scope="col" className="hidden sm:table-cell">
             Took
-          </Th>
-        </tr>
-      </thead>
-      <tbody>
+          </TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
         {data.runs.map(run => {
           const result = runResult(run);
           return (
-            <tr key={run.id}>
-              <Td className="whitespace-nowrap" title={dateTime(run.started_at)}>
+            <TableRow key={run.id}>
+              <TableCell className="whitespace-nowrap" title={dateTime(run.started_at)}>
                 {runTime.format(new Date(run.started_at))}
-                <div className="text-xs text-muted sm:hidden">{triggers[run.trigger] ?? run.trigger}</div>
-              </Td>
-              <Td className="hidden whitespace-nowrap sm:table-cell">{triggers[run.trigger] ?? run.trigger}</Td>
-              <Td className="whitespace-nowrap">
-                <Badge tone={result.tone} dot title={run.error_code ?? undefined}>
+                <div className="text-xs text-muted-foreground sm:hidden">{triggers[run.trigger] ?? run.trigger}</div>
+              </TableCell>
+              <TableCell className="hidden whitespace-nowrap sm:table-cell">
+                {triggers[run.trigger] ?? run.trigger}
+              </TableCell>
+              <TableCell className="whitespace-nowrap">
+                <StatusBadge tone={result.tone} dot title={run.error_code ?? undefined}>
                   {result.label}
-                </Badge>
-              </Td>
-              <Td className="hidden whitespace-nowrap sm:table-cell">
+                </StatusBadge>
+              </TableCell>
+              <TableCell className="hidden whitespace-nowrap sm:table-cell">
                 {run.finished_at ? duration(Date.parse(run.finished_at) - Date.parse(run.started_at)) : '—'}
-              </Td>
-            </tr>
+              </TableCell>
+            </TableRow>
           );
         })}
-      </tbody>
+      </TableBody>
     </Table>
   );
 }

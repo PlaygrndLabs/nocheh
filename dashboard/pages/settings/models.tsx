@@ -2,29 +2,23 @@
  * Settings › Models: the providers Nocheh may call, and which model each part
  * uses. One provider and one main model is enough; parts can differ if wanted.
  */
-import {useEffect, useMemo, useRef, useState} from 'react';
+import {useEffect, useMemo, useRef, useState, type ReactNode} from 'react';
 import {CheckCircle2, KeyRound, Loader2, Pencil, Plus, Server, Trash2, XCircle} from 'lucide-react';
+import {Button} from '@/components/ui/button';
+import {Input} from '@/components/ui/input';
+import {NativeSelect, NativeSelectOption} from '@/components/ui/native-select';
+import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table';
 import {apiPost} from '../../lib/api';
 import {useParam} from '../../lib/navigation';
 import {setParams} from '../../lib/routes';
 import {useResource} from '../../lib/resource';
 import {useSettings, type ProviderPart, type ProviderRow} from '../../lib/settings';
 import {cn} from '../../lib/utils';
-import {
-  Badge,
-  Button,
-  Card,
-  CardHeader,
-  Empty,
-  Field,
-  Input,
-  Notice,
-  SecretInput,
-  Select,
-  Table,
-  Td,
-  Th,
-} from '../../ui/core';
+import {ChoiceCards} from '../../ui/choice';
+import {FormField, SecretInput, TickLine} from '../../ui/form';
+import {Section, SectionHeader} from '../../ui/section';
+import {EmptyState, Notice} from '../../ui/states';
+import {StatusBadge} from '../../ui/status';
 import {Dialog, useFeedback} from '../../ui/overlay';
 import {SubPanel, SubTabs} from '../../ui/page';
 
@@ -91,26 +85,26 @@ function ListingStatus({listing, className}: {listing: Listing | null; className
   if (!listing) return null;
   if (listing.loading)
     return (
-      <p className={cn('flex items-center gap-1.5 text-xs text-muted', className)} role="status">
+      <p className={cn('flex items-center gap-1.5 text-xs text-muted-foreground', className)} role="status">
         <Loader2 className="size-3.5 animate-spin" aria-hidden /> Checking connection…
       </p>
     );
   if (listing.error)
     return (
-      <p className={cn('flex items-start gap-1.5 text-xs text-bad', className)} role="status">
+      <p className={cn('flex items-start gap-1.5 text-xs text-destructive', className)} role="status">
         <XCircle className="mt-px size-3.5 shrink-0" aria-hidden />
         <span>
           {listError(listing.error)}{' '}
           {listing.retry && (
-            <button type="button" className="font-medium underline underline-offset-2" onClick={listing.retry}>
+            <Button variant="link" className="h-auto p-0 text-xs text-destructive underline" onClick={listing.retry}>
               Try again
-            </button>
+            </Button>
           )}
         </span>
       </p>
     );
   return (
-    <p className={cn('flex items-center gap-1.5 text-xs text-good', className)} role="status">
+    <p className={cn('flex items-center gap-1.5 text-xs text-success', className)} role="status">
       <CheckCircle2 className="size-3.5" aria-hidden />
       {listing.models.length
         ? `Connected · ${listing.models.length} models`
@@ -220,34 +214,33 @@ export function ModelSettings() {
       />
 
       <SubPanel id="providers" current={tab}>
-        <Card>
-          <CardHeader
-            className="pb-3"
+        <Section>
+          <SectionHeader
             title="Providers"
             description="Services Nocheh sends model requests to. Keys stay on your server and are never shown again."
             action={
-              <Button variant="primary" disabled={busy} onClick={() => setEditing({mode: 'add'})}>
+              <Button disabled={busy} onClick={() => setEditing({mode: 'add'})}>
                 <Plus aria-hidden /> Add provider
               </Button>
             }
           />
           {added.length === 0 ? (
-            <Empty icon={Server} title="No providers yet">
+            <EmptyState icon={Server} title="No providers yet">
               Add OpenAI, Anthropic, or any OpenAI-compatible gateway with its address and key.
-            </Empty>
+            </EmptyState>
           ) : (
-            <Table aria-label="Providers" className="max-sm:block [&>tbody]:max-sm:block">
-              <thead className="max-sm:sr-only">
-                <tr>
-                  <Th scope="col">Provider</Th>
-                  <Th scope="col">Connection</Th>
-                  <Th scope="col">Used for</Th>
-                  <Th scope="col">
+            <Table stack aria-label="Providers">
+              <TableHeader>
+                <TableRow>
+                  <TableHead scope="col">Provider</TableHead>
+                  <TableHead scope="col">Connection</TableHead>
+                  <TableHead scope="col">Used for</TableHead>
+                  <TableHead scope="col">
                     <span className="sr-only">Actions</span>
-                  </Th>
-                </tr>
-              </thead>
-              <tbody className="[&>tr:last-child>*]:border-b-0">
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
                 {added.map(provider => (
                   <ProviderItem
                     key={provider.id}
@@ -261,10 +254,10 @@ export function ModelSettings() {
                     onRemove={provider.kind === 'custom' ? () => void remove(provider) : undefined}
                   />
                 ))}
-              </tbody>
+              </TableBody>
             </Table>
           )}
-        </Card>
+        </Section>
       </SubPanel>
 
       <SubPanel id="models" current={tab}>
@@ -323,20 +316,22 @@ function ProviderItem({
   );
   const listing = useModelList(request);
   return (
-    <tr className="max-sm:flex max-sm:flex-col max-sm:border-b max-sm:border-line max-sm:py-2 max-sm:last:border-b-0 max-sm:[&>td]:border-0 max-sm:[&>td]:py-1">
-      <Td>
+    <TableRow>
+      <TableCell className="stacked:w-full">
         <div className="flex flex-wrap items-center gap-2">
           <p className="font-medium">{provider.name}</p>
-          {provider.unsaved || provider.newKey ? <Badge tone="warn">Not saved yet</Badge> : null}
-          {!provider.has_key && <Badge tone="bad">No key</Badge>}
+          {provider.unsaved || provider.newKey ? <StatusBadge tone="warn">Not saved yet</StatusBadge> : null}
+          {!provider.has_key && <StatusBadge tone="bad">No key</StatusBadge>}
         </div>
-        <p className="truncate text-xs text-muted">{provider.url}</p>
-      </Td>
-      <Td>
+        <p className="truncate text-xs text-muted-foreground">{provider.url}</p>
+      </TableCell>
+      <TableCell>
         <ListingStatus listing={listing} />
-      </Td>
-      <Td className="text-[13px] text-muted">{usedBy.length ? usedBy.join(', ') : 'Not used yet'}</Td>
-      <Td className="text-right whitespace-nowrap">
+      </TableCell>
+      <TableCell className="stacked:w-full text-sm text-muted-foreground">
+        {usedBy.length ? usedBy.join(', ') : 'Not used yet'}
+      </TableCell>
+      <TableCell className="stacked:ml-auto text-right whitespace-nowrap">
         <Button size="sm" variant="ghost" disabled={busy} onClick={onEdit} aria-label={`Edit ${provider.name}`}>
           <Pencil aria-hidden /> Edit
         </Button>
@@ -352,8 +347,8 @@ function ProviderItem({
             <Trash2 aria-hidden /> Remove
           </Button>
         )}
-      </Td>
-    </tr>
+      </TableCell>
+    </TableRow>
   );
 }
 
@@ -438,9 +433,10 @@ function ProviderDialog({
       description={editing ? undefined : 'Nocheh checks that it answers before you add it.'}
       footer={
         <>
-          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
           <Button
-            variant="primary"
             disabled={!valid}
             onClick={() =>
               onSubmit({
@@ -462,36 +458,24 @@ function ProviderDialog({
     >
       <div className="space-y-4">
         {!editing && (
-          <div role="radiogroup" aria-label="Kind of provider" className="grid gap-2 sm:grid-cols-3">
-            {[
-              {id: 'openai', title: 'OpenAI', hint: 'API key'},
-              {id: 'anthropic', title: 'Anthropic', hint: 'API key'},
-              {id: 'custom', title: 'Custom', hint: 'Any OpenAI-compatible address'},
+          <ChoiceCards
+            label="Kind of provider"
+            className="sm:grid-cols-3"
+            value={kind}
+            onChange={setKind}
+            options={[
+              {value: 'openai', title: 'OpenAI', text: 'API key'},
+              {value: 'anthropic', title: 'Anthropic', text: 'API key'},
+              {value: 'custom', title: 'Custom', text: 'Any OpenAI-compatible address'},
             ].map(option => {
-              const taken = option.id !== 'custom' && !presetsLeft.includes(option.id);
-              return (
-                <button
-                  key={option.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={kind === option.id}
-                  disabled={taken}
-                  onClick={() => setKind(option.id)}
-                  className={cn(
-                    'rounded-lg border px-3 py-2.5 text-left transition-colors disabled:opacity-50',
-                    kind === option.id ? 'border-accent bg-accent-soft' : 'border-line hover:border-line-strong',
-                  )}
-                >
-                  <span className="block text-sm font-medium">{option.title}</span>
-                  <span className="block text-xs text-muted">{taken ? 'Already added' : option.hint}</span>
-                </button>
-              );
+              const taken = option.value !== 'custom' && !presetsLeft.includes(option.value);
+              return {...option, text: taken ? 'Already added' : option.text, disabled: taken};
             })}
-          </div>
+          />
         )}
         {custom && (
           <>
-            <Field label="Name" htmlFor="provider-name" error={nameError} hint="Any name you’ll recognise.">
+            <FormField label="Name" htmlFor="provider-name" error={nameError} hint="Any name you’ll recognise.">
               <Input
                 id="provider-name"
                 value={name}
@@ -499,8 +483,8 @@ function ProviderDialog({
                 onChange={e => setName(e.target.value)}
                 autoFocus
               />
-            </Field>
-            <Field
+            </FormField>
+            <FormField
               label="Address"
               htmlFor="provider-url"
               error={urlError}
@@ -513,10 +497,10 @@ function ProviderDialog({
                 placeholder="https://gateway.example.com"
                 onChange={e => setUrl(e.target.value)}
               />
-            </Field>
+            </FormField>
           </>
         )}
-        <Field
+        <FormField
           label="API key"
           htmlFor="provider-key"
           aside={savedKey && !addressChanged ? 'A key is saved' : undefined}
@@ -529,7 +513,10 @@ function ProviderDialog({
           }
         >
           <div className="relative">
-            <KeyRound className="pointer-events-none absolute top-2.5 left-3 size-4 text-muted" aria-hidden />
+            <KeyRound
+              className="pointer-events-none absolute top-2.5 left-3 size-4 text-muted-foreground"
+              aria-hidden
+            />
             <SecretInput
               id="provider-key"
               className="pl-9"
@@ -540,34 +527,27 @@ function ProviderDialog({
               autoFocus={!custom}
             />
           </div>
-        </Field>
+        </FormField>
         <div className="min-h-5">
           {request ? (
             <ListingStatus listing={listing} />
           ) : (
-            <p className="text-xs text-muted">Enter the details to check the connection.</p>
+            <p className="text-xs text-muted-foreground">Enter the details to check the connection.</p>
           )}
         </div>
         {!editing && (
-          <div className="space-y-3 rounded-lg border border-line bg-subtle/50 p-3">
-            <label className="flex items-start gap-2.5 text-sm">
-              <input
-                type="checkbox"
-                className="mt-0.5 size-4 accent-[var(--accent)]"
-                checked={makeMain}
-                onChange={e => setMakeMain(e.target.checked)}
-              />
-              <span>
-                <span className="font-medium">Use it for everything</span>
-                <span className="block text-xs text-muted">
-                  Makes it the main provider. You can still pick other models per part.
-                </span>
-              </span>
-            </label>
+          <div className="space-y-3 rounded-lg border bg-muted/50 p-3">
+            <TickLine
+              hint="Makes it the main provider. You can still pick other models per part."
+              checked={makeMain}
+              onChange={setMakeMain}
+            >
+              <span className="font-medium">Use it for everything</span>
+            </TickLine>
             {makeMain && (
-              <Field labelHidden label="Model" htmlFor="provider-model">
+              <FormField labelHidden label="Model" htmlFor="provider-model">
                 <ModelInput id="provider-model" value={model} onChange={setModel} listing={listing} />
-              </Field>
+              </FormField>
             )}
           </div>
         )}
@@ -612,20 +592,16 @@ function ModelInput({
           onChange={e => onChange(e.target.value.trim())}
         />
         {models.length > 0 && (
-          <button
-            type="button"
-            className="text-xs font-medium text-accent-text hover:underline"
-            onClick={() => setTyping(false)}
-          >
+          <Button variant="link" size="sm" className="h-auto p-0 text-xs" onClick={() => setTyping(false)}>
             Choose from the list
-          </button>
+          </Button>
         )}
       </div>
     );
   }
   const options = value && !models.includes(value) ? [value, ...models] : models;
   return (
-    <Select
+    <NativeSelect
       id={id}
       value={value}
       disabled={disabled}
@@ -635,18 +611,20 @@ function ModelInput({
       }}
     >
       {inherit !== undefined ? (
-        <option value="">{inherit}</option>
+        <NativeSelectOption value="">{inherit}</NativeSelectOption>
       ) : (
-        !value && <option value="">{listing?.loading ? 'Loading models…' : 'Choose a model'}</option>
+        !value && (
+          <NativeSelectOption value="">{listing?.loading ? 'Loading models…' : 'Choose a model'}</NativeSelectOption>
+        )
       )}
       {options.map(model => (
-        <option key={model} value={model}>
+        <NativeSelectOption key={model} value={model}>
           {model}
-        </option>
+        </NativeSelectOption>
       ))}
-      {listing?.loading && !models.length && value && <option disabled>Loading models…</option>}
-      <option value={TYPE_OTHER}>Type another name…</option>
-    </Select>
+      {listing?.loading && !models.length && value && <NativeSelectOption disabled>Loading models…</NativeSelectOption>}
+      <NativeSelectOption value={TYPE_OTHER}>Type another name…</NativeSelectOption>
+    </NativeSelect>
   );
 }
 
@@ -672,6 +650,21 @@ function useProviderModels(provider: Provider | undefined): Listing | null {
   return useModelList(request);
 }
 
+const COLUMNS = 'sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1.2fr)]';
+
+/** One part of the table of models: what it is, its provider and its model. On a phone the three follow each other. */
+function ModelRow({title, hint, children}: {title: string; hint: string; children: ReactNode}) {
+  return (
+    <div className={cn('grid gap-3 border-t px-4 py-2.5 sm:items-start', COLUMNS)}>
+      <div>
+        <p className="text-sm font-medium">{title}</p>
+        <p className="text-sm text-muted-foreground">{hint}</p>
+      </div>
+      {children}
+    </div>
+  );
+}
+
 /** The main model and, if wanted, a different one for each part. */
 function ModelChoices({providers, name}: {providers: Provider[]; name: (id: string) => string}) {
   const settings = useSettings();
@@ -691,49 +684,47 @@ function ModelChoices({providers, name}: {providers: Provider[]; name: (id: stri
   const voiceKey = providers.find(p => p.id === voiceProvider)?.has_key;
   const providerOptions = (blank: string) => (
     <>
-      <option value="">{blank}</option>
+      <NativeSelectOption value="">{blank}</NativeSelectOption>
       {providers.map(p => (
-        <option key={p.id} value={p.id}>
+        <NativeSelectOption key={p.id} value={p.id}>
           {p.name}
           {p.has_key ? '' : ' (no key)'}
-        </option>
+        </NativeSelectOption>
       ))}
     </>
   );
 
   return (
-    <Card>
-      <CardHeader
+    <Section>
+      <SectionHeader
         title="Models"
         description="One main model is enough. Pick a different one for a part only if you want to."
-        className="pb-3"
       />
-      <div className="border-t border-line">
+      <div>
         {/* Column headings for a wide screen; on a phone each field shows its own label. */}
         <div
           aria-hidden
-          className="hidden gap-3 border-b border-line bg-subtle/60 px-5 py-2 text-xs font-medium text-muted sm:grid sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1.2fr)]"
+          className={cn(
+            'hidden gap-3 border-t bg-muted/60 px-4 py-2 text-xs font-medium text-muted-foreground sm:grid',
+            COLUMNS,
+          )}
         >
           <span>Part</span>
           <span>Provider</span>
           <span>Model</span>
         </div>
-        <div className="grid gap-3 px-5 py-2.5 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1.2fr)] sm:items-start">
-          <div>
-            <p className="text-sm font-medium">Main model</p>
-            <p className="text-[13px] text-muted">Used for every part below that says “Same as main”.</p>
-          </div>
-          <Field labelHidden label="Provider" htmlFor="main-provider">
-            <Select
+        <ModelRow title="Main model" hint="Used for every part below that says “Same as main”.">
+          <FormField labelHidden label="Provider" htmlFor="main-provider">
+            <NativeSelect
               id="main-provider"
               value={main}
               disabled={busy || !providers.length}
               onChange={e => settings.set('NOCHEH_PROVIDER', e.target.value)}
             >
               {providerOptions(providers.length ? 'Choose a provider' : 'Add a provider first')}
-            </Select>
-          </Field>
-          <Field
+            </NativeSelect>
+          </FormField>
+          <FormField
             labelHidden
             label="Model"
             htmlFor="main-model"
@@ -747,22 +738,19 @@ function ModelChoices({providers, name}: {providers: Provider[]; name: (id: stri
               onChange={value => settings.set('NOCHEH_MODEL', value)}
             />
             {main && <ListingStatus listing={mainListing} className="mt-1.5" />}
-          </Field>
-        </div>
+          </FormField>
+        </ModelRow>
         {parts.map(part => (
           <PartRow key={part.id} part={part} providers={providers} name={name} providerOptions={providerOptions} />
         ))}
         <BackupRow providers={providers} name={name} />
         <LookupRow providers={providers} />
-        <div className="grid gap-3 border-t border-line px-5 py-2.5 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1.2fr)] sm:items-start">
-          <div>
-            <p className="text-sm font-medium">Memory search</p>
-            <p className="text-[13px] text-muted">
-              Makes memory searchable. Needs OpenAI or a gateway that offers the same embedding models.
-            </p>
-          </div>
-          <Field labelHidden label="Provider" htmlFor="embedding-provider">
-            <Select
+        <ModelRow
+          title="Memory search"
+          hint="Makes memory searchable. Needs OpenAI or a gateway that offers the same embedding models."
+        >
+          <FormField labelHidden label="Provider" htmlFor="embedding-provider">
+            <NativeSelect
               id="embedding-provider"
               value={embeddingProvider}
               disabled={busy}
@@ -776,14 +764,14 @@ function ModelChoices({providers, name}: {providers: Provider[]; name: (id: stri
                     : [{id: embeddingProvider, name: name(embeddingProvider)} as Provider],
                 )
                 .map(p => (
-                  <option key={p.id} value={p.id}>
+                  <NativeSelectOption key={p.id} value={p.id}>
                     {p.name}
                     {p.has_key === false ? ' (no key)' : ''}
-                  </option>
+                  </NativeSelectOption>
                 ))}
-            </Select>
-          </Field>
-          <Field
+            </NativeSelect>
+          </FormField>
+          <FormField
             labelHidden
             label="Model"
             htmlFor="embedding-model"
@@ -797,36 +785,31 @@ function ModelChoices({providers, name}: {providers: Provider[]; name: (id: stri
                     : `Memory is stored with ${locked}. Choosing another model rebuilds long-term memory.`
             }
           >
-            <Select
+            <NativeSelect
               id="embedding-model"
               value={embeddingModel}
               disabled={busy}
               onChange={e => settings.set('NOCHEH_EMBEDDING_MODEL', e.target.value)}
             >
               {(data.models?.embedding ?? [embeddingModel]).map(model => (
-                <option key={model} value={model}>
+                <NativeSelectOption key={model} value={model}>
                   {model}
-                </option>
+                </NativeSelectOption>
               ))}
-            </Select>
-          </Field>
-        </div>
-        <div className="grid gap-3 border-t border-line px-5 py-2.5 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1.2fr)] sm:items-start">
-          <div>
-            <p className="text-sm font-medium">Voice notes</p>
-            <p className="text-[13px] text-muted">
-              Turns voice notes, audio files and the speech in videos into text, which is checked for secrets like typed
-              text. Needs OpenAI or a gateway that offers the same transcription models. Every recording is turned into
-              text whole, whoever sent it.
-            </p>
-          </div>
-          <Field
+            </NativeSelect>
+          </FormField>
+        </ModelRow>
+        <ModelRow
+          title="Voice notes"
+          hint="Turns voice notes, audio files and the speech in videos into text, which is checked for secrets like typed text. Needs OpenAI or a gateway that offers the same transcription models. Every recording is turned into text whole, whoever sent it."
+        >
+          <FormField
             labelHidden
             label="Provider"
             htmlFor="voice-provider"
             hint={voiceKey === false ? 'This provider has no key yet, so voice notes are only archived.' : undefined}
           >
-            <Select
+            <NativeSelect
               id="voice-provider"
               value={voiceProvider}
               disabled={busy}
@@ -840,32 +823,32 @@ function ModelChoices({providers, name}: {providers: Provider[]; name: (id: stri
                     : [{id: voiceProvider, name: name(voiceProvider)} as Provider],
                 )
                 .map(p => (
-                  <option key={p.id} value={p.id}>
+                  <NativeSelectOption key={p.id} value={p.id}>
                     {p.name}
                     {p.has_key === false ? ' (no key)' : ''}
-                  </option>
+                  </NativeSelectOption>
                 ))}
-            </Select>
-          </Field>
-          <Field labelHidden label="Model" htmlFor="voice-model" hint="Price per hour of audio, from OpenAI.">
-            <Select
+            </NativeSelect>
+          </FormField>
+          <FormField labelHidden label="Model" htmlFor="voice-model" hint="Price per hour of audio, from OpenAI.">
+            <NativeSelect
               id="voice-model"
               value={voiceModel}
               disabled={busy}
               onChange={e => settings.set('NOCHEH_TRANSCRIPTION_MODEL', e.target.value)}
             >
               {voiceModels.map(row => (
-                <option key={row.model} value={row.model}>
+                <NativeSelectOption key={row.model} value={row.model}>
                   {row.model}
                   {row.usd_per_minute ? ` ($${(row.usd_per_minute * 60).toFixed(2)} per hour)` : ''}
-                </option>
+                </NativeSelectOption>
               ))}
-            </Select>
-          </Field>
-        </div>
+            </NativeSelect>
+          </FormField>
+        </ModelRow>
         <SpendingRow />
       </div>
-    </Card>
+    </Section>
   );
 }
 
@@ -886,22 +869,17 @@ function SpendingRow() {
   const valid = value === '' || /^(?:[1-9]\d{0,4}|100000)$/.test(value);
   const usd = (n: number, unpriced: number) => `$${n.toFixed(2)}${unpriced ? ' + unpriced' : ''}`;
   return (
-    <div className="grid gap-3 border-t border-line px-5 py-2.5 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1.2fr)] sm:items-start">
-      <div>
-        <p className="text-sm font-medium">Monthly spending limit</p>
-        <p className="text-[13px] text-muted">
-          Counts every model call: replies, memory, the secret check, images and voice notes. You get a warning in your
-          private chat at 80%. At the limit only your private chat gets answers; schedules, background jobs, members,
-          groups and memory learning wait until next month or until you raise it. Leave empty for no limit.
-        </p>
-      </div>
-      <p className="text-[13px] text-muted sm:pt-2">
+    <ModelRow
+      title="Monthly spending limit"
+      hint="Counts every model call: replies, memory, the secret check, images and voice notes. You get a warning in your private chat at 80%. At the limit only your private chat gets answers; schedules, background jobs, members, groups and memory learning wait until next month or until you raise it. Leave empty for no limit."
+    >
+      <p className="text-sm text-muted-foreground sm:pt-2">
         {data
           ? `This month ${usd(data.spent_usd, data.unpriced)}. Last month ${usd(data.last_month_usd, data.last_month_unpriced)}.`
           : 'Spend not read yet.'}
         {data?.paused ? ' Paused now.' : ''}
       </p>
-      <Field
+      <FormField
         labelHidden
         label="Monthly limit in dollars"
         htmlFor="monthly-limit"
@@ -915,8 +893,8 @@ function SpendingRow() {
           disabled={settings.busy}
           onChange={e => settings.set('NOCHEH_MONTHLY_LIMIT_USD', e.target.value.replace(/\D/g, ''))}
         />
-      </Field>
-    </div>
+      </FormField>
+    </ModelRow>
   );
 }
 
@@ -928,18 +906,14 @@ function BackupRow({providers, name}: {providers: Provider[]; name: (id: string)
   const replyModel = settings.value('NOCHEH_REPLY_MODEL') || settings.value('NOCHEH_MODEL');
   const backup = settings.value('NOCHEH_REPLY_BACKUP_MODEL');
   return (
-    <div className="grid gap-3 border-t border-line px-5 py-2.5 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1.2fr)] sm:items-start">
-      <div>
-        <p className="text-sm font-medium">Backup for replies</p>
-        <p className="text-[13px] text-muted">
-          Answers instead when the replies model fails after its retries, such as during a provider outage. Leave empty
-          for none.
-        </p>
-      </div>
-      <p className="text-[13px] text-muted sm:pt-2">
+    <ModelRow
+      title="Backup for replies"
+      hint="Answers instead when the replies model fails after its retries, such as during a provider outage. Leave empty for none."
+    >
+      <p className="text-sm text-muted-foreground sm:pt-2">
         {provider ? `Same as replies (${name(provider)})` : 'Same as replies'}
       </p>
-      <Field
+      <FormField
         labelHidden
         label="Backup model"
         htmlFor="reply-backup-model"
@@ -953,8 +927,8 @@ function BackupRow({providers, name}: {providers: Provider[]; name: (id: string)
           inherit="None"
           onChange={value => settings.set('NOCHEH_REPLY_BACKUP_MODEL', value)}
         />
-      </Field>
-    </div>
+      </FormField>
+    </ModelRow>
   );
 }
 
@@ -974,16 +948,12 @@ function LookupRow({providers}: {providers: Provider[]}) {
   })();
   const lookup = settings.value('NOCHEH_MEMORY_LOOKUP_MODEL');
   return (
-    <div className="grid gap-3 border-t border-line px-5 py-2.5 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1.2fr)] sm:items-start">
-      <div>
-        <p className="text-sm font-medium">Memory lookups</p>
-        <p className="text-[13px] text-muted">
-          Answers the agent's questions to memory. Memory is built to run these on a small, fast model. Leave empty to
-          use the memory model. Needs Anthropic as the memory provider.
-        </p>
-      </div>
-      <p className="text-[13px] text-muted sm:pt-2">Same as memory</p>
-      <Field
+    <ModelRow
+      title="Memory lookups"
+      hint="Answers the agent's questions to memory. Memory is built to run these on a small, fast model. Leave empty to use the memory model. Needs Anthropic as the memory provider."
+    >
+      <p className="text-sm text-muted-foreground sm:pt-2">Same as memory</p>
+      <FormField
         labelHidden
         label="Memory lookup model"
         htmlFor="memory-lookup-model"
@@ -997,8 +967,8 @@ function LookupRow({providers}: {providers: Provider[]}) {
           inherit="Same as memory"
           onChange={value => settings.set('NOCHEH_MEMORY_LOOKUP_MODEL', value)}
         />
-      </Field>
-    </div>
+      </FormField>
+    </ModelRow>
   );
 }
 
@@ -1011,7 +981,7 @@ function PartRow({
   part: ProviderPart;
   providers: Provider[];
   name: (id: string) => string;
-  providerOptions: (blank: string) => React.ReactNode;
+  providerOptions: (blank: string) => ReactNode;
 }) {
   const settings = useSettings();
   const busy = settings.busy;
@@ -1024,22 +994,18 @@ function PartRow({
   const mainModel = settings.value('NOCHEH_MODEL');
   const own = part.defaults?.[effective];
   return (
-    <div className="grid gap-3 border-t border-line px-5 py-2.5 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1.2fr)] sm:items-start">
-      <div>
-        <p className="text-sm font-medium">{text.title}</p>
-        <p className="text-[13px] text-muted">{text.hint}</p>
-      </div>
-      <Field labelHidden label="Provider" htmlFor={part.id + '-provider'}>
-        <Select
+    <ModelRow title={text.title} hint={text.hint}>
+      <FormField labelHidden label="Provider" htmlFor={part.id + '-provider'}>
+        <NativeSelect
           id={part.id + '-provider'}
           value={chosen}
           disabled={busy || !providers.length}
           onChange={e => settings.set(part.provider_setting, e.target.value)}
         >
           {providerOptions(main ? `Same as main (${name(main)})` : 'Same as main')}
-        </Select>
-      </Field>
-      <Field labelHidden label="Model" htmlFor={part.id + '-model'}>
+        </NativeSelect>
+      </FormField>
+      <FormField labelHidden label="Model" htmlFor={part.id + '-model'}>
         <ModelInput
           id={part.id + '-model'}
           value={model}
@@ -1049,7 +1015,7 @@ function PartRow({
           onChange={value => settings.set(part.model_setting, value)}
         />
         {chosen && <ListingStatus listing={listing} className="mt-1.5" />}
-      </Field>
-    </div>
+      </FormField>
+    </ModelRow>
   );
 }

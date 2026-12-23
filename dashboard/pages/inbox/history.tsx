@@ -1,14 +1,18 @@
 /** What Nocheh did, one sub-tab of one table each: decided actions and their results, memory organizing, and assistant runs. */
 import {useState, type ReactNode} from 'react';
 import {Bot, CalendarClock, FolderTree, History as HistoryIcon, MessageSquare} from 'lucide-react';
+import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table';
 import {refreshResources, useResource} from '../../lib/resource';
 import {href} from '../../lib/routes';
 import {decisionLink, proposalState} from '../../lib/supervision';
 import {useSubTab} from '../../lib/navigation';
-import {Card, CardHeader, Dot, Empty, LoadError, LoadingRows, Pager, Table, Td, Th, type Tone} from '../../ui/core';
+import {Pager} from '../../ui/pager';
+import {Section, SectionHeader} from '../../ui/section';
+import {EmptyState, LoadError, LoadingRows} from '../../ui/states';
+import {Dot, type Tone} from '../../ui/status';
 import {SubPanel, SubTabs} from '../../ui/page';
 import {runName} from './drawers';
-import {proposalTitle} from './knowledge-review';
+import {proposalTitle} from './decision-lines';
 import {
   actionIcon,
   actionName,
@@ -54,21 +58,20 @@ export function History() {
       />
       {tab === 'actions' && (
         <SubPanel id="actions" current={tab}>
-          <Card>
-            <CardHeader
+          <Section>
+            <SectionHeader
               title="Actions"
               description="Messages and actions Nocheh ran or you decided on, why each was allowed, and how they turned out."
-              className="pb-3"
             />
-            {queue.error && <LoadError className="mx-5 mb-3" what="actions" onRetry={() => void refreshResources()} />}
+            {queue.error && <LoadError className="mx-4 mb-3" what="actions" onRetry={() => void refreshResources()} />}
             {!queue.data ? (
               queue.error ? null : (
                 <LoadingRows rows={3} />
               )
             ) : actions.length === 0 ? (
-              <Empty icon={HistoryIcon} title="No decided actions yet">
+              <EmptyState icon={HistoryIcon} title="No decided actions yet">
                 After you approve or deny something in Waiting, it shows here with its result.
-              </Empty>
+              </EmptyState>
             ) : (
               <HistoryTable
                 label="Actions"
@@ -97,7 +100,7 @@ export function History() {
               onPage={setActionPage}
               labels={['Newer', 'Older']}
             />
-          </Card>
+          </Section>
         </SubPanel>
       )}
 
@@ -109,28 +112,27 @@ export function History() {
 
       {tab === 'runs' && (
         <SubPanel id="runs" current={tab}>
-          <Card>
-            <CardHeader
+          <Section>
+            <SectionHeader
               title="Assistant runs"
               description="Scheduled jobs and other assistant runs, latest 50."
-              className="pb-3"
               action={
-                <a className="text-[13px] text-accent-text hover:underline" href="#schedules">
+                <a className="text-sm link" href="#schedules">
                   Manage schedules
                 </a>
               }
             />
             {status.error && (
-              <LoadError className="mx-5 mb-3" what="assistant runs" onRetry={() => void refreshResources()} />
+              <LoadError className="mx-4 mb-3" what="assistant runs" onRetry={() => void refreshResources()} />
             )}
             {!status.data ? (
               status.error ? null : (
                 <LoadingRows rows={3} />
               )
             ) : runs.length === 0 ? (
-              <Empty icon={Bot} title="No runs yet">
+              <EmptyState icon={Bot} title="No runs yet">
                 Scheduled jobs and other runs of the assistant show here.
-              </Empty>
+              </EmptyState>
             ) : (
               <HistoryTable
                 label="Assistant runs"
@@ -158,7 +160,7 @@ export function History() {
               onPage={setRunPage}
               labels={['Newer', 'Older']}
             />
-          </Card>
+          </Section>
         </SubPanel>
       )}
     </div>
@@ -185,60 +187,67 @@ function HistoryTable({label, columns, rows}: {label: string; columns: string[];
   const places = columns.includes('Where');
   const reasons = columns.includes('Because');
   return (
-    <Table aria-label={label} className="border-t border-line max-sm:block [&>tbody]:max-sm:block">
-      <thead className="max-sm:sr-only">
-        <tr>
+    <Table stack={reasons ? 'wide' : true} aria-label={label} className="border-t">
+      <TableHeader>
+        <TableRow>
           {columns.map(column => (
-            <Th key={column} scope="col" className={column === 'When' ? 'text-right' : undefined}>
+            <TableHead key={column} scope="col" className={column === 'When' ? 'text-right' : undefined}>
               {column}
-            </Th>
+            </TableHead>
           ))}
-        </tr>
-      </thead>
-      <tbody>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
         {rows.map(row => (
           // On a phone the name takes the first line and the rest wraps under it.
-          <tr
-            key={row.id}
-            className="hover:bg-subtle max-sm:flex max-sm:flex-wrap max-sm:items-center max-sm:gap-x-3 max-sm:border-b max-sm:border-line max-sm:px-4 max-sm:py-2 max-sm:[&>td]:border-0 max-sm:[&>td]:p-0"
-          >
-            <Td className="whitespace-nowrap max-sm:w-full">
+          <TableRow key={row.id}>
+            <TableCell className="whitespace-nowrap stacked:w-full">
               <a href={row.href} className="flex items-center gap-2 font-medium hover:underline">
-                <span aria-hidden className="text-muted">
+                <span aria-hidden className="text-muted-foreground">
                   {row.icon}
                 </span>
                 {row.title}
               </a>
-            </Td>
-            <Td
-              className={`max-w-0 text-[13px] text-muted max-sm:w-full max-sm:max-w-none ${reasons ? 'sm:w-[24%]' : 'sm:w-[40%]'}`}
+            </TableCell>
+            <TableCell
+              className={`max-w-0 text-sm text-muted-foreground stacked:w-full stacked:max-w-none ${reasons ? 'sm:w-[24%]' : 'sm:w-[40%]'}`}
             >
               <span dir="auto" className="block truncate" title={row.summary}>
                 {row.summary}
               </span>
-            </Td>
-            {places && <Td className="text-[13px] text-muted">{row.place}</Td>}
+            </TableCell>
+            {places && (
+              <TableCell
+                className="max-w-44 truncate text-muted-foreground stacked:max-w-full stacked:whitespace-normal"
+                title={row.place}
+              >
+                {row.place}
+              </TableCell>
+            )}
             {reasons && (
-              <Td
-                className={`max-w-0 text-[13px] sm:w-[28%] max-sm:w-full max-sm:max-w-none ${row.because ? '' : 'max-sm:hidden'}`}
+              <TableCell
+                className={`max-w-0 text-sm sm:w-[28%] stacked:w-full stacked:max-w-none ${row.because ? '' : 'stacked:hidden'}`}
               >
                 <span dir="auto" className="block truncate" title={row.because}>
                   {row.because || '—'}
                 </span>
-              </Td>
+              </TableCell>
             )}
-            <Td className="text-[13px] whitespace-nowrap">
+            <TableCell className="text-sm whitespace-nowrap">
               <span className="flex items-center gap-2">
                 <Dot tone={row.tone} />
                 {row.state}
               </span>
-            </Td>
-            <Td className="text-right text-[13px] whitespace-nowrap text-muted" title={fullTime(row.time)}>
+            </TableCell>
+            <TableCell
+              className="text-right text-sm whitespace-nowrap text-muted-foreground"
+              title={fullTime(row.time)}
+            >
               {fromNow(row.time)}
-            </Td>
-          </tr>
+            </TableCell>
+          </TableRow>
         ))}
-      </tbody>
+      </TableBody>
     </Table>
   );
 }
@@ -265,23 +274,22 @@ function Organizing() {
   const items = all.slice(0, PAGE);
   const next = all.length > PAGE ? items.at(-1)!.id : (list.data?.next ?? null);
   return (
-    <Card>
-      <CardHeader
+    <Section>
+      <SectionHeader
         title="Memory organizing"
         description="Projects Nocheh created or chats it sorted, with your decisions. Open one to cancel or undo it."
-        className="pb-3"
       />
       {list.error && (
-        <LoadError className="mx-5 mb-3" what="organizing changes" onRetry={() => void refreshResources()} />
+        <LoadError className="mx-4 mb-3" what="organizing changes" onRetry={() => void refreshResources()} />
       )}
       {!list.data ? (
         list.error ? null : (
           <LoadingRows rows={2} />
         )
       ) : items.length === 0 ? (
-        <Empty icon={FolderTree} title="No organizing changes yet">
+        <EmptyState icon={FolderTree} title="No organizing changes yet">
           When Nocheh suggests or makes a change to your projects, it shows here.
-        </Empty>
+        </EmptyState>
       ) : (
         <HistoryTable
           label="Memory organizing"
@@ -306,6 +314,6 @@ function Organizing() {
           setCursors(current => (page < current.length - 1 ? current.slice(0, page + 1) : [...current, next!]))
         }
       />
-    </Card>
+    </Section>
   );
 }

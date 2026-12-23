@@ -1,5 +1,5 @@
 /** Tasks as the owner API returns them, and small helpers the Tasks pages share. */
-import type {Tone} from '../../ui/core';
+import type {Tone} from '../../ui/status';
 
 export type TaskState = 'open' | 'done' | 'dropped';
 export type Person = {id: string; name: string};
@@ -187,11 +187,12 @@ export type TaskPage = {
 export const scopeName = (scope: Scope | undefined) =>
   !scope ? 'Personal' : scope.id === 'personal' ? 'Personal' : scope.name || 'Project';
 
-/** Today as the owner's own calendar day, YYYY-MM-DD. */
-export function localToday(): string {
-  const now = new Date();
-  return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+/** A moment's day on the owner's own calendar, YYYY-MM-DD. */
+export function localDay(moment: string | Date): string {
+  const at = new Date(moment);
+  return new Date(at.getTime() - at.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 }
+export const localToday = (): string => localDay(new Date());
 
 /** A calendar day such as "Fri 4 Jan", with the year only when it isn't this year. */
 export function day(value: string): string {

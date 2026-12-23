@@ -17,7 +17,7 @@ import {
   type Original,
   type Originals,
 } from './memory-sources';
-import {Badge} from '../ui/core';
+import {StatusBadge} from '../ui/status';
 
 /** A short date such as "12 Oct 2026, 14:05". */
 export function sentAt(value: string | null | undefined): string {
@@ -80,16 +80,18 @@ export function OriginalItem({
 }) {
   const view = originalView(original);
   if ('text' in view)
-    return <span className="text-muted">{'unavailable' in view ? view.text : linkText + ' · ' + view.text}</span>;
+    return (
+      <span className="text-muted-foreground">{'unavailable' in view ? view.text : linkText + ' · ' + view.text}</span>
+    );
   if (view.link === current) return <span className="font-medium">This message</span>;
   const when = sentAt(view.at);
   return (
     <span>
-      <a className="text-accent-text hover:underline" href={href('messages', {source: view.link})}>
+      <a className="link" href={href('messages', {source: view.link})}>
         {linkText}
       </a>
       {!short && (
-        <span dir="auto" className="text-muted">
+        <span dir="auto" className="text-muted-foreground">
           {' · ' + view.label + (when ? ' · ' + when : '')}
         </span>
       )}
@@ -116,9 +118,10 @@ export function OriginalList({
   label?: string;
   item?: string;
 }) {
-  if (!originals.length && !more) return <p className={cn('text-[13px] text-muted', className)}>No linked messages.</p>;
+  if (!originals.length && !more)
+    return <p className={cn('text-sm text-muted-foreground', className)}>No linked messages.</p>;
   return (
-    <ul aria-label={label} className={cn('space-y-0.5 text-[13px]', short && 'flex flex-wrap gap-x-4', className)}>
+    <ul aria-label={label} className={cn('space-y-0.5 text-sm', short && 'flex flex-wrap gap-x-4', className)}>
       {originals.map((original, index) => (
         <li key={index} className="break-words">
           <OriginalItem
@@ -129,7 +132,7 @@ export function OriginalList({
           />
         </li>
       ))}
-      {more > 0 && <li className="text-muted">and {more.toLocaleString()} more</li>}
+      {more > 0 && <li className="text-muted-foreground">and {more.toLocaleString()} more</li>}
     </ul>
   );
 }
@@ -139,15 +142,15 @@ export function FactItem({fact, current}: {fact: Fact; current?: string}) {
   const badge = factBadge(fact);
   const learned = sentAt(fact.learned_at);
   return (
-    <li className="space-y-1.5 rounded-lg border border-line px-3.5 py-3">
+    <li className="space-y-1.5 rounded-lg border px-3.5 py-3">
       <p dir="auto" className="text-sm break-words">
         {fact.text}
       </p>
-      <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
         {badge && (
-          <Badge tone={badge.tone} dot>
+          <StatusBadge tone={badge.tone} dot>
             {badge.label}
-          </Badge>
+          </StatusBadge>
         )}
         {learned && <span>Learned {learned}</span>}
       </div>

@@ -11,7 +11,8 @@ import {Skeleton} from '@/components/ui/skeleton';
 import {memberApi, MemberApiError, operationId} from './api';
 import {type WordKey} from './i18n';
 import {chooseLook, savedLook} from './launch';
-import {Action, ChoiceChips} from './parts';
+import {ChoiceChips} from '../ui/choice';
+import {Action} from '../ui/action';
 import {useToast, useWords} from './shared';
 import {MemberScheduleList} from './schedules';
 

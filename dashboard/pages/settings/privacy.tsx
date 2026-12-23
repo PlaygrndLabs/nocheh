@@ -1,21 +1,17 @@
 import {useState} from 'react';
 import {ArrowRight, ExternalLink} from 'lucide-react';
+import {Button} from '@/components/ui/button';
+import {Input} from '@/components/ui/input';
+import {NativeSelect, NativeSelectOption} from '@/components/ui/native-select';
 import {apiPost, type ApiError} from '../../lib/api';
 import {useSubTab} from '../../lib/navigation';
 import {adoptSavedSettings, useSettings, type SettingsView} from '../../lib/settings';
 import {operationError} from '../../lib/system-format';
-import {
-  Button,
-  Card,
-  CardHeader,
-  Input,
-  Notice,
-  SecretInput,
-  Segmented,
-  Select,
-  SettingRow,
-  ToggleCard,
-} from '../../ui/core';
+import {Action} from '../../ui/action';
+import {SecretInput, Segmented} from '../../ui/form';
+import {Section, SectionHeader} from '../../ui/section';
+import {SettingRow, ToggleCard} from '../../ui/setting';
+import {Notice} from '../../ui/states';
 import {useFeedback} from '../../ui/overlay';
 import {CopyLine, SetupStep, SetupText, SetupWindow, setupStatus} from '../../ui/setup';
 import {SubPanel, SubTabs} from '../../ui/page';
@@ -90,7 +86,7 @@ const storageKeys = [
 
 function OutLink({href, children}: {href: string; children: React.ReactNode}) {
   return (
-    <a className="text-accent-text underline-offset-2 hover:underline" href={href} target="_blank" rel="noreferrer">
+    <a className="link" href={href} target="_blank" rel="noreferrer">
       {children}
     </a>
   );
@@ -252,9 +248,9 @@ function OffsiteSettings() {
     </SettingRow>
   );
   const connectButton = (
-    <Button variant="primary" busy={busy} disabled={!ready || s.busy || busy} onClick={() => void connect()}>
+    <Action busy={busy} disabled={!ready || s.busy || busy} onClick={() => void connect()}>
       Connect
-    </Button>
+    </Action>
   );
   const problemNotice = problem && (
     <Notice tone="bad">
@@ -306,7 +302,7 @@ function OffsiteSettings() {
             <span className="font-semibold">dash.cloudflare.com</span>/api-tokens?name=nocheh-offsite-setup
           </CopyLine>
           <div>
-            <Button size="sm" asChild>
+            <Button variant="outline" size="sm" asChild>
               <a href={cloudflareTokenPage} target="_blank" rel="noreferrer">
                 Open Cloudflare <ExternalLink aria-hidden className="size-3.5" />
               </a>
@@ -337,29 +333,29 @@ function OffsiteSettings() {
           </div>
           {accounts && (
             <div className="grid gap-1.5">
-              <label htmlFor="offsite-cloudflare-account" className="text-[13px] text-muted">
+              <label htmlFor="offsite-cloudflare-account" className="text-sm text-muted-foreground">
                 This token reaches more than one account. Pick the one for the copies.
               </label>
               <div className="flex gap-2">
-                <Select
+                <NativeSelect
                   id="offsite-cloudflare-account"
                   value={account}
                   disabled={busy}
                   onChange={e => setAccount(e.target.value)}
                 >
                   {accounts.map(row => (
-                    <option key={row.id} value={row.id}>
+                    <NativeSelectOption key={row.id} value={row.id}>
                       {row.name || row.id}
-                    </option>
+                    </NativeSelectOption>
                   ))}
-                </Select>
+                </NativeSelect>
                 {connectButton}
               </div>
             </div>
           )}
           {askAccount && !accounts && (
             <div className="grid gap-1.5">
-              <label htmlFor="offsite-cloudflare-account-id" className="text-[13px] text-muted">
+              <label htmlFor="offsite-cloudflare-account-id" className="text-sm text-muted-foreground">
                 Cloudflare didn’t say which account this token is for. Copy the Account ID from your Cloudflare account
                 home.
               </label>
@@ -394,7 +390,7 @@ function OffsiteSettings() {
             their space. Then create an application key with Read and Write access to that bucket only.
           </SetupText>
           <div>
-            <Button size="sm" asChild>
+            <Button variant="outline" size="sm" asChild>
               <a href={backblazeKeysPage} target="_blank" rel="noreferrer">
                 Open Backblaze <ExternalLink aria-hidden className="size-3.5" />
               </a>
@@ -472,7 +468,7 @@ function OffsiteSettings() {
         </div>
       </SettingRow>
       {((problem && !setupOpen) || done) && (
-        <div className="border-t border-line px-5 py-4">
+        <div className="border-t px-4 py-4">
           {problem
             ? problemNotice
             : done && (
@@ -505,6 +501,7 @@ function OffsiteSettings() {
         >
           <div className="flex sm:justify-end">
             <Button
+              variant="outline"
               size="sm"
               disabled={s.busy}
               onClick={() => {
@@ -530,7 +527,7 @@ function OffsiteSettings() {
           }
         >
           <div className="flex sm:justify-end">
-            <Button size="sm" variant="primary" disabled={s.busy} onClick={() => setSetupOpen(true)}>
+            <Button size="sm" disabled={s.busy} onClick={() => setSetupOpen(true)}>
               {provider === 'cloudflare' ? 'Connect Cloudflare' : 'Connect Backblaze'}
             </Button>
           </div>
@@ -573,7 +570,7 @@ function OffsiteSettings() {
         </p>,
       )}
       {!configured('NOCHEH_OFFSITE_PASSPHRASE') && !s.value('NOCHEH_OFFSITE_PASSPHRASE') && (
-        <div className="border-t border-line px-5 py-4">
+        <div className="border-t px-4 py-4">
           <Notice tone="warn" title="Copies are not encrypted.">
             Without a passphrase, anyone who gets into this storage account can read your messages and files.
           </Notice>
@@ -590,19 +587,19 @@ function OffsiteSettings() {
         description="Older copies are deleted after each new one. Copies still locked by the storage stay until their lock ends."
       >
         <div className="flex gap-2 sm:justify-end">
-          <Select
+          <NativeSelect
             id="NOCHEH_OFFSITE_KEEP"
             aria-label="Off-site copies to keep"
             value={customKeep ? 'custom' : keep}
             disabled={s.busy}
             onChange={e => s.set('NOCHEH_OFFSITE_KEEP', e.target.value === 'custom' ? '10' : e.target.value)}
           >
-            <option value="3">Last 3</option>
-            <option value="7">Last 7</option>
-            <option value="14">Last 14</option>
-            <option value="30">Last 30</option>
-            <option value="custom">Other…</option>
-          </Select>
+            <NativeSelectOption value="3">Last 3</NativeSelectOption>
+            <NativeSelectOption value="7">Last 7</NativeSelectOption>
+            <NativeSelectOption value="14">Last 14</NativeSelectOption>
+            <NativeSelectOption value="30">Last 30</NativeSelectOption>
+            <NativeSelectOption value="custom">Other…</NativeSelectOption>
+          </NativeSelect>
           {customKeep && (
             <Input
               aria-label="Off-site copies to keep, number"
@@ -679,19 +676,19 @@ function BackupSettings() {
         description="Older automatic backups are deleted. Backups you start yourself are never deleted."
       >
         <div className="flex gap-2 sm:justify-end">
-          <Select
+          <NativeSelect
             id="NOCHEH_BACKUP_KEEP"
             aria-label="Automatic backups to keep"
             value={customKeep ? 'custom' : keep}
             disabled={s.busy}
             onChange={e => s.set('NOCHEH_BACKUP_KEEP', e.target.value === 'custom' ? '10' : e.target.value)}
           >
-            <option value="3">Last 3</option>
-            <option value="7">Last 7</option>
-            <option value="14">Last 14</option>
-            <option value="30">Last 30</option>
-            <option value="custom">Other…</option>
-          </Select>
+            <NativeSelectOption value="3">Last 3</NativeSelectOption>
+            <NativeSelectOption value="7">Last 7</NativeSelectOption>
+            <NativeSelectOption value="14">Last 14</NativeSelectOption>
+            <NativeSelectOption value="30">Last 30</NativeSelectOption>
+            <NativeSelectOption value="custom">Other…</NativeSelectOption>
+          </NativeSelect>
           {customKeep && (
             <Input
               aria-label="Automatic backups to keep, number"
@@ -717,21 +714,21 @@ function Retention({setting, label}: {setting: string; label: string}) {
   const custom = !presets.includes(value);
   return (
     <div className="flex gap-2">
-      <Select
+      <NativeSelect
         id={setting}
         aria-label={label}
         value={custom ? 'custom' : value}
         disabled={s.busy}
         onChange={e => s.set(setting, e.target.value === 'custom' ? '60' : e.target.value)}
       >
-        <option value="0">Forever</option>
-        <option value="14">2 weeks</option>
-        <option value="30">30 days</option>
-        <option value="90">90 days</option>
-        <option value="180">6 months</option>
-        <option value="365">1 year</option>
-        <option value="custom">Other…</option>
-      </Select>
+        <NativeSelectOption value="0">Forever</NativeSelectOption>
+        <NativeSelectOption value="14">2 weeks</NativeSelectOption>
+        <NativeSelectOption value="30">30 days</NativeSelectOption>
+        <NativeSelectOption value="90">90 days</NativeSelectOption>
+        <NativeSelectOption value="180">6 months</NativeSelectOption>
+        <NativeSelectOption value="365">1 year</NativeSelectOption>
+        <NativeSelectOption value="custom">Other…</NativeSelectOption>
+      </NativeSelect>
       {custom && (
         <Input
           aria-label={label + ' in days'}
@@ -785,13 +782,9 @@ export function PrivacySettings() {
       </div>
       <SubPanel id="password" current={tab}>
         <PasswordSettings />
-        <Card>
-          <CardHeader
-            title="Secret check"
-            description="Protects passwords and keys that appear in your messages."
-            className="pb-3"
-          />
-          <div className="border-t border-line">
+        <Section>
+          <SectionHeader title="Secret check" description="Protects passwords and keys that appear in your messages." />
+          <div className="border-t">
             <SettingRow
               title={
                 <>
@@ -819,17 +812,16 @@ export function PrivacySettings() {
               </div>
             </SettingRow>
           </div>
-        </Card>
+        </Section>
         {has('NOCHEH_OFF_RECORD_TAGS') && <OffRecordSettings />}
       </SubPanel>
       <SubPanel id="records" current={tab}>
-        <Card>
-          <CardHeader
+        <Section>
+          <SectionHeader
             title="How long to keep records"
             description="Your messages and files are always kept. These are only Nocheh’s own work records."
-            className="pb-3"
           />
-          <div className="border-t border-line">
+          <div className="border-t">
             {has('NOCHEH_WORKFLOW_HISTORY_RETENTION_DAYS') && (
               <SettingRow
                 htmlFor="NOCHEH_WORKFLOW_HISTORY_RETENTION_DAYS"
@@ -859,7 +851,7 @@ export function PrivacySettings() {
               </SettingRow>
             )}
           </div>
-        </Card>
+        </Section>
         {has('NOCHEH_BACKUP_SCHEDULE') && <BackupSettings />}
       </SubPanel>
       {offsite && (

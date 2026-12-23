@@ -4,17 +4,22 @@
  * project's groups. GitHub app is Nocheh's one GitHub app, whose repositories are each yours or one project's.
  * Every tab stays on the page, so a Notion, GitHub or Google sign-in that returns is finished whichever tab is open.
  */
+import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table';
 import {useView} from '../lib/navigation';
 import {pageTabs, tabIds} from '../lib/page-tabs';
 import {refreshResources, useResource} from '../lib/resource';
-import {Badge, Card, CardHeader, LoadError, LoadingRows, Table, Td, Th} from '../ui/core';
-import {LinkButton} from '../ui/link-button';
+import {href} from '../lib/routes';
+import {LinkButton} from '../ui/action';
+import {Section, SectionHeader} from '../ui/section';
+import {LoadError, LoadingRows} from '../ui/states';
+import {StatusBadge} from '../ui/status';
 import {Page, Tabs} from '../ui/page';
 import {ConnectionSettings, notionAccount} from './settings/connections';
 import {GithubConnection} from './settings/github';
 import {ProjectGitlab} from './settings/gitlab';
 import {GmailConnection} from './settings/gmail';
 import {ProjectSheets, SheetsConnection} from './settings/sheets';
+import {CellName} from '../ui/list';
 
 const views = tabIds('connections');
 const labels = pageTabs.connections;
@@ -41,31 +46,31 @@ function ProjectNotion({project}: {project: string}) {
   }>('/connections/notion' + query);
   const saved = useResource<{enabled: boolean}>('/notion' + query);
   if ((signIn.error && !signIn.data) || (saved.error && !saved.data))
-    return <span className="text-muted">Couldn’t check</span>;
-  if (!signIn.data || !saved.data) return <span className="text-muted">…</span>;
+    return <span className="text-muted-foreground">Couldn’t check</span>;
+  if (!signIn.data || !saved.data) return <span className="text-muted-foreground">…</span>;
   if (signIn.data.reconnect)
     return (
-      <Badge tone="warn" dot>
+      <StatusBadge tone="warn" dot>
         Sign in again
-      </Badge>
+      </StatusBadge>
     );
-  if (!signIn.data.connected) return <span className="text-muted">None</span>;
+  if (!signIn.data.connected) return <span className="text-muted-foreground">None</span>;
   const account = notionAccount(signIn.data);
   return (
     <span className="inline-flex flex-wrap items-center gap-2">
       {saved.data.enabled ? (
-        <Badge tone="good" dot>
+        <StatusBadge tone="good" dot>
           On
-        </Badge>
+        </StatusBadge>
       ) : (
-        <Badge dot>Connected, off</Badge>
+        <StatusBadge dot>Connected, off</StatusBadge>
       )}
-      {account && <span className="text-[13px] text-fg">{account}</span>}
+      {account && <span className="text-sm text-foreground">{account}</span>}
     </span>
   );
 }
 
-/** Each project's own connections in one table; changes are made in the project, in Memory › Projects. */
+/** Each project's own connections in one table; changes are made in the project, in Projects. */
 function ProjectConnections() {
   const projects = useResource<{projects: ProjectRow[]; next: string | null}>('/projects?after=', 30000);
   const links = useResource<{repos: RepoLink[]}>('/github-projects', 30000);
@@ -73,67 +78,71 @@ function ProjectConnections() {
     return <LoadError what="the projects’ connections" onRetry={() => void refreshResources()} />;
   if (!projects.data || !links.data)
     return (
-      <Card>
+      <Section>
         <LoadingRows rows={3} />
-      </Card>
+      </Section>
     );
   const repos = (id: string) => links.data!.repos.filter(link => link.project_id === id).map(link => link.repo);
   const listed = projects.data.projects.filter(project => project.state === 'active');
   return (
-    <Card aria-labelledby="project-connections-title">
-      <CardHeader
+    <Section aria-labelledby="project-connections-title">
+      <SectionHeader
         id="project-connections-title"
         title="Projects’ connections"
         description="Each project’s own Notion, GitHub and Google Sheets. Everyone who talks to Nocheh in a project’s groups can use them, and so can your private chat. Groups in no project and other projects never reach them. GitLab says whether the project’s GitLab reports pushes and merge requests to its tasks. Open a project to change its connections."
       />
-      <div className="mt-3 border-t border-line">
+      <div className="border-t">
         {listed.length ? (
-          <Table aria-label="Projects’ connections">
-            <thead>
-              <tr>
-                <Th scope="col">Project</Th>
-                <Th scope="col">Notion</Th>
-                <Th scope="col">GitHub</Th>
-                <Th scope="col">Google Sheets</Th>
-                <Th scope="col">GitLab</Th>
-                <Th scope="col">
+          <Table stack aria-label="Projects’ connections">
+            <TableHeader>
+              <TableRow>
+                <TableHead scope="col">Project</TableHead>
+                <TableHead scope="col">Notion</TableHead>
+                <TableHead scope="col">GitHub</TableHead>
+                <TableHead scope="col">Google Sheets</TableHead>
+                <TableHead scope="col">GitLab</TableHead>
+                <TableHead scope="col">
                   <span className="sr-only">Open</span>
-                </Th>
-              </tr>
-            </thead>
-            <tbody>
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {listed.map(project => {
                 const own = repos(project.id);
                 return (
-                  <tr key={project.id} className="last:[&>td]:border-b-0">
-                    <Td className="font-medium">{project.name}</Td>
-                    <Td>
+                  <TableRow key={project.id}>
+                    <TableCell className="font-medium stacked:w-full">{project.name}</TableCell>
+                    <TableCell>
+                      <CellName>Notion</CellName>
                       <ProjectNotion project={project.id} />
-                    </Td>
-                    <Td className="text-[13px]">
-                      {own.length ? own.join(', ') : <span className="text-muted">None</span>}
-                    </Td>
-                    <Td>
+                    </TableCell>
+                    <TableCell className="text-sm">
+                      <CellName>GitHub</CellName>
+                      {own.length ? own.join(', ') : <span className="text-muted-foreground">None</span>}
+                    </TableCell>
+                    <TableCell>
+                      <CellName>Google Sheets</CellName>
                       <ProjectSheets project={project.id} />
-                    </Td>
-                    <Td>
+                    </TableCell>
+                    <TableCell>
+                      <CellName>GitLab</CellName>
                       <ProjectGitlab project={project.id} />
-                    </Td>
-                    <Td className="py-1.5 text-right whitespace-nowrap">
-                      <LinkButton size="sm" href={'#memory?view=projects&project=' + encodeURIComponent(project.id)}>
+                    </TableCell>
+                    <TableCell className="py-1.5 text-right whitespace-nowrap stacked:ml-auto">
+                      <LinkButton size="sm" href={href('projects', {project: project.id, tab: 'connections'})}>
                         Open<span className="sr-only"> {project.name}</span>
                       </LinkButton>
-                    </Td>
-                  </tr>
+                    </TableCell>
+                  </TableRow>
                 );
               })}
-            </tbody>
+            </TableBody>
           </Table>
         ) : (
-          <p className="px-5 py-4 text-[13px] text-muted">No active project yet. Make one in Memory › Projects.</p>
+          <p className="px-4 py-4 text-sm text-muted-foreground">No active project yet. Make one in Projects.</p>
         )}
       </div>
-    </Card>
+    </Section>
   );
 }
 
@@ -150,8 +159,8 @@ function YourRepositories() {
   for (const copy of status.data.copies ?? []) names.set(copy.repo.toLowerCase(), copy.repo);
   const mine = [...names.entries()].filter(([key]) => !taken.has(key)).map(([, name]) => name);
   return (
-    <Card aria-labelledby="your-github-title">
-      <CardHeader
+    <Section aria-labelledby="your-github-title">
+      <SectionHeader
         id="your-github-title"
         title="Your GitHub repositories"
         description={
@@ -169,7 +178,7 @@ function YourRepositories() {
           </LinkButton>
         }
       />
-    </Card>
+    </Section>
   );
 }
 

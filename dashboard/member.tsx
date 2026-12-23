@@ -2,7 +2,7 @@
  * The members' app (step 5, ADR-0265): what a member opens from the menu button in their own private chat with Nocheh,
  * at /m/, only from the groups they joined, through `/api/member` only. It opens on one to-do list (ADR-0452); the
  * topic board, groups, trash and settings are behind the round menu button, each with its way back to the list. The
- * page is made of shadcn/ui parts in shadcn's own colours (ADR-0454), and of nothing the owner's pages are made of.
+ * page is made of the same shadcn/ui parts and colours as the owner's pages (ADR-0454, ADR-0466).
  *
  * It imports nothing from the owner's pages, lib/api.ts or mini.tsx, never reads the owner page's storage keys, strips
  * the launch from the address at once, renders no raw HTML and follows only http(s) links.

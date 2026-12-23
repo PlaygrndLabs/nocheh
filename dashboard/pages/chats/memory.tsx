@@ -1,12 +1,17 @@
 /** "Memory": what this chat can recall, and what other chats share into it. */
 import {ArrowRight} from 'lucide-react';
+import {Badge} from '@/components/ui/badge';
 import {useResource} from '../../lib/resource';
 import {type Chat} from '../../lib/chats-model';
-import {Badge, Button, Card, CardBody, CardHeader, Details, type Tone} from '../../ui/core';
+import {Action} from '../../ui/action';
+import {Details} from '../../ui/details';
+import {Section, SectionBody, SectionHeader} from '../../ui/section';
+import {StatusBadge, type Tone} from '../../ui/status';
 import {useFeedback} from '../../ui/overlay';
 import {ActionError, memoryRequestsHref, rulesHref, useAction, type Telegram} from './shared';
 import {ChatSuggestions} from './suggestions';
 import type {ChatContext} from './detail';
+import {List} from '../../ui/list';
 
 type Grant = {
   id: string;
@@ -53,13 +58,13 @@ export function MemoryCard({chat, telegram, context}: {chat: Chat; telegram: Tel
       ' It never sees your private chat or other groups, except what you share below.';
 
   return (
-    <Card>
-      <CardHeader title="Memory" action={badge && <Badge tone={badge.tone}>{badge.label}</Badge>} />
-      <CardBody className="space-y-5 pt-2">
+    <Section>
+      <SectionHeader title="Memory" action={badge && <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>} />
+      <SectionBody className="space-y-5 pt-2">
         <p className="text-sm">
           {recall}{' '}
           {chat.kind !== 'private' && (
-            <a href={rulesHref({tab: 'defaults'})} className="font-medium text-accent-text hover:underline">
+            <a href={rulesHref({tab: 'defaults'})} className="link font-medium">
               Change topic memory
             </a>
           )}
@@ -74,8 +79,8 @@ export function MemoryCard({chat, telegram, context}: {chat: Chat; telegram: Tel
             </Details>
           </>
         )}
-      </CardBody>
-    </Card>
+      </SectionBody>
+    </Section>
   );
 }
 
@@ -107,11 +112,11 @@ function SharedFacts({space}: {space: string}) {
     <section>
       <Subhead>Facts shared into this chat</Subhead>
       {resource.error && !resource.data ? (
-        <p className="text-[13px] text-warn">Shared facts couldn’t be loaded. Try again shortly.</p>
+        <p className="text-sm text-warning">Shared facts couldn’t be loaded. Try again shortly.</p>
       ) : !resource.data ? (
-        <p className="text-[13px] text-muted">Loading…</p>
+        <p className="text-sm text-muted-foreground">Loading…</p>
       ) : current.length ? (
-        <ul className="divide-y divide-line rounded-lg border border-line">
+        <List bordered>
           {current.map(grant => (
             <li key={grant.id} className="flex flex-wrap items-start gap-x-4 gap-y-2 px-4 py-3">
               <div className="min-w-0 flex-1">
@@ -119,29 +124,31 @@ function SharedFacts({space}: {space: string}) {
                   {grant.wording || 'The approved wording isn’t available.'}
                 </p>
                 <div className="mt-1 flex flex-wrap gap-1.5">
-                  <Badge>{grant.mode === 'one_time' ? 'Posts once' : 'Until revoked'}</Badge>
+                  <Badge variant="secondary">{grant.mode === 'one_time' ? 'Posts once' : 'Until revoked'}</Badge>
                   {grant.state === 'suspended' &&
                     (grant.suspended_reason === 'private_evidence_unconfirmed' ? (
-                      <Badge tone="warn">Paused: it came from a private chat. Share it again to confirm.</Badge>
+                      <StatusBadge tone="warn">
+                        Paused: it came from a private chat. Share it again to confirm.
+                      </StatusBadge>
                     ) : (
-                      <Badge tone="warn">Paused until you approve its new wording</Badge>
+                      <StatusBadge tone="warn">Paused until you approve its new wording</StatusBadge>
                     ))}
                 </div>
               </div>
-              <Button
+              <Action
                 size="sm"
-                variant="danger"
+                variant="destructive"
                 busy={action.busy === grant.id}
                 disabled={!!action.busy}
                 onClick={() => void revoke(grant)}
               >
                 Revoke
-              </Button>
+              </Action>
             </li>
           ))}
-        </ul>
+        </List>
       ) : (
-        <p className="text-[13px] text-muted">
+        <p className="text-sm text-muted-foreground">
           Nothing shared yet. Facts you approve from the Inbox, or share from Memory, appear here.
         </p>
       )}
@@ -156,7 +163,7 @@ function RulesInto({context}: {context: ChatContext | null}) {
     <section>
       <Subhead
         action={
-          <a href={rulesHref()} className="text-[13px] font-medium text-accent-text hover:underline">
+          <a href={rulesHref()} className="text-sm link font-medium">
             Sharing rules
           </a>
         }
@@ -164,29 +171,29 @@ function RulesInto({context}: {context: ChatContext | null}) {
         Chats that share into this one
       </Subhead>
       {!context ? (
-        <p className="text-[13px] text-muted">Loading…</p>
+        <p className="text-sm text-muted-foreground">Loading…</p>
       ) : rules.length ? (
-        <ul className="divide-y divide-line rounded-lg border border-line">
+        <List bordered>
           {rules.map(rule => (
             <li key={rule.id}>
               <a
                 href={rulesHref({rule: rule.id})}
-                className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 hover:bg-subtle"
+                className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 hover:bg-accent/50"
               >
                 <span className="min-w-0 flex-1 truncate text-sm font-medium" dir="auto">
                   {rule.name}
                 </span>
-                <span className="text-xs text-muted">
+                <span className="text-xs text-muted-foreground">
                   from {rule.sources.length} {rule.sources.length === 1 ? 'chat' : 'chats'}
                   {rule.through_group ? ' · through its group' : ''}
                 </span>
-                <Badge tone={rule.enabled ? 'good' : 'neutral'}>{rule.enabled ? 'On' : 'Off'}</Badge>
+                <StatusBadge tone={rule.enabled ? 'good' : 'neutral'}>{rule.enabled ? 'On' : 'Off'}</StatusBadge>
               </a>
             </li>
           ))}
-        </ul>
+        </List>
       ) : (
-        <p className="text-[13px] text-muted">No other chat shares into this one.</p>
+        <p className="text-sm text-muted-foreground">No other chat shares into this one.</p>
       )}
     </section>
   );
@@ -202,7 +209,7 @@ function PendingRequests({space}: {space: string}) {
   return (
     <a
       href={memoryRequestsHref}
-      className="flex items-center gap-3 rounded-lg border border-warn/30 bg-warn-soft px-4 py-3 text-sm hover:border-warn/60"
+      className="flex items-center gap-3 rounded-lg border border-warning/30 bg-warning/10 px-4 py-3 text-sm hover:border-warning/60"
     >
       <span className="flex-1">
         <strong>
@@ -211,7 +218,7 @@ function PendingRequests({space}: {space: string}) {
         </strong>{' '}
         to share a fact here {pending === 1 ? 'waits' : 'wait'} for you.
       </span>
-      <span className="flex items-center gap-1 font-medium text-accent-text">
+      <span className="flex items-center gap-1 font-medium text-primary">
         Review in Inbox <ArrowRight className="size-4" aria-hidden />
       </span>
     </a>

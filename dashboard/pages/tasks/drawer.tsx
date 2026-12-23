@@ -19,24 +19,20 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import {Button} from '@/components/ui/button';
+import {Input} from '@/components/ui/input';
+import {NativeSelect, NativeSelectOption} from '@/components/ui/native-select';
+import {Switch} from '@/components/ui/switch';
+import {Textarea} from '@/components/ui/textarea';
 import {apiGet} from '../../lib/api';
 import {href} from '../../lib/routes';
 import {Markdown} from '../../lib/markdown';
 import {useResource} from '../../lib/resource';
 import {cn} from '../../lib/utils';
-import {
-  Badge,
-  Button,
-  Field,
-  Input,
-  LoadError,
-  LoadingRows,
-  Notice,
-  Segmented,
-  Select,
-  Switch,
-  Textarea,
-} from '../../ui/core';
+import {Action} from '../../ui/action';
+import {FormField, Segmented} from '../../ui/form';
+import {LoadError, LoadingRows, Notice} from '../../ui/states';
+import {StatusBadge} from '../../ui/status';
 import {Drawer, useFeedback} from '../../ui/overlay';
 import {ChatPicker} from '../chats/chat-picker';
 import {errorWords, useCommand, when} from '../memory/shared';
@@ -61,10 +57,12 @@ import {
   type Reminder,
   type Repeat,
   type Scope,
-  type Task,
   type TaskPage,
   type TaskSettings,
 } from './model';
+import {Checkbox} from '@/components/ui/checkbox';
+import {ChoiceToggles} from '../../ui/choice';
+import {RowName} from '../../ui/list';
 
 type Draft = {
   title: string;
@@ -315,19 +313,18 @@ export function TaskDrawer({
   const trashed = !!task?.deleted_at;
   const actions = draft && task && !trashed && (
     <>
-      <Button size="sm" disabled={!dirty || command.busy} onClick={discard}>
+      <Button variant="outline" size="sm" disabled={!dirty || command.busy} onClick={discard}>
         Discard
       </Button>
-      <Button
+      <Action
         size="sm"
-        variant="primary"
         busy={command.busy}
         disabled={!dirty || !draft.title.trim()}
         onClick={() => void save()}
         title={dirty ? undefined : 'No unsaved changes'}
       >
         Save
-      </Button>
+      </Action>
     </>
   );
   return (
@@ -354,16 +351,22 @@ export function TaskDrawer({
           <div className="flex w-full flex-wrap gap-2">
             {trashed ? (
               <>
-                <Button size="sm" disabled={command.busy} onClick={() => void act({trashed: false}, 'Task restored.')}>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={command.busy}
+                  onClick={() => void act({trashed: false}, 'Task restored.')}
+                >
                   <RotateCcw aria-hidden /> Restore
                 </Button>
-                <Button size="sm" variant="danger" disabled={command.busy} onClick={() => void remove()}>
+                <Button size="sm" variant="destructive" disabled={command.busy} onClick={() => void remove()}>
                   <Trash2 aria-hidden /> Delete for good
                 </Button>
               </>
             ) : (
               <>
                 <Button
+                  variant="outline"
                   size="sm"
                   disabled={command.busy || dirty}
                   onClick={() =>
@@ -378,7 +381,7 @@ export function TaskDrawer({
                 </Button>
                 <Button
                   size="sm"
-                  variant="danger"
+                  variant="destructive"
                   disabled={command.busy || dirty}
                   onClick={() => void act({trashed: true}, 'Task moved to the trash.')}
                 >
@@ -415,11 +418,11 @@ export function TaskDrawer({
   );
 }
 
-function Section({title, children, aside}: {title: string; children: React.ReactNode; aside?: React.ReactNode}) {
+function Part({title, children, aside}: {title: string; children: React.ReactNode; aside?: React.ReactNode}) {
   return (
-    <section className="space-y-3 border-t border-line pt-4">
+    <section className="space-y-3 border-t pt-4">
       <div className="flex items-center justify-between gap-2">
-        <h3 className="text-[13px] font-semibold">{title}</h3>
+        <h3 className="text-sm font-semibold">{title}</h3>
         {aside}
       </div>
       {children}
@@ -463,15 +466,16 @@ function TaskForm({
     <fieldset disabled={readOnly} className="min-w-0 space-y-4">
       {error && <Notice tone="bad">{error}</Notice>}
       {task.parent && (
-        <button
-          type="button"
-          className="inline-flex items-center gap-1 text-[13px] text-accent-text hover:underline"
+        <Button
+          variant="link"
+          size="sm"
+          className="h-auto justify-start p-0 text-left whitespace-normal"
           onClick={() => onOpen(task.parent!.id)}
         >
-          <CornerLeftUp className="size-3.5" aria-hidden /> Under “{task.parent.title}”
-        </button>
+          <CornerLeftUp aria-hidden /> Under “{task.parent.title}”
+        </Button>
       )}
-      <Field label="Task" htmlFor="task-panel-title">
+      <FormField label="Task" htmlFor="task-panel-title">
         <Input
           id="task-panel-title"
           value={draft.title}
@@ -479,37 +483,41 @@ function TaskForm({
           onChange={event => set('title', event.target.value)}
           dir="auto"
         />
-      </Field>
+      </FormField>
       <div className="grid gap-4 sm:grid-cols-3">
-        <Field label="Status" htmlFor="task-panel-status">
-          <Select id="task-panel-status" value={draft.status} onChange={event => set('status', event.target.value)}>
+        <FormField label="Status" htmlFor="task-panel-status">
+          <NativeSelect
+            id="task-panel-status"
+            value={draft.status}
+            onChange={event => set('status', event.target.value)}
+          >
             {/* The list the task will be in: a project may have its own stages. A status that list does not name
                 shows until the save, which gives the task that list's status of the same kind. */}
             {!stages.some(status => status.id === draft.status) && (
-              <option value={draft.status}>
+              <NativeSelectOption value={draft.status}>
                 {statusOf(settings, draft.status, task.project_id)?.name ?? draft.status}
-              </option>
+              </NativeSelectOption>
             )}
             {stages.map(status => (
-              <option key={status.id} value={status.id}>
+              <NativeSelectOption key={status.id} value={status.id}>
                 {status.name}
-              </option>
+              </NativeSelectOption>
             ))}
-          </Select>
-        </Field>
-        <Field label="Priority" htmlFor="task-panel-priority">
-          <Select
+          </NativeSelect>
+        </FormField>
+        <FormField label="Priority" htmlFor="task-panel-priority">
+          <NativeSelect
             id="task-panel-priority"
             value={String(draft.priority)}
             onChange={event => set('priority', Number(event.target.value))}
           >
             {settings?.priorities.map(priority => (
-              <option key={priority.level} value={priority.level}>
+              <NativeSelectOption key={priority.level} value={priority.level}>
                 {priority.name}
-              </option>
+              </NativeSelectOption>
             ))}
-          </Select>
-        </Field>
+          </NativeSelect>
+        </FormField>
         <ListField
           id="task-panel"
           scopes={scopes}
@@ -520,15 +528,15 @@ function TaskForm({
         />
       </div>
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-        <Field label="Start" htmlFor="task-panel-start">
+        <FormField label="Start" htmlFor="task-panel-start">
           <Input
             id="task-panel-start"
             type="date"
             value={draft.start_on}
             onChange={event => set('start_on', event.target.value)}
           />
-        </Field>
-        <Field label="Start time" htmlFor="task-panel-start-time">
+        </FormField>
+        <FormField label="Start time" htmlFor="task-panel-start-time">
           <Input
             id="task-panel-start-time"
             type="time"
@@ -536,16 +544,16 @@ function TaskForm({
             disabled={!draft.start_on}
             onChange={event => set('start_time', event.target.value)}
           />
-        </Field>
-        <Field label="Due" htmlFor="task-panel-due">
+        </FormField>
+        <FormField label="Due" htmlFor="task-panel-due">
           <Input
             id="task-panel-due"
             type="date"
             value={draft.due_on}
             onChange={event => set('due_on', event.target.value)}
           />
-        </Field>
-        <Field label="Due time" htmlFor="task-panel-due-time">
+        </FormField>
+        <FormField label="Due time" htmlFor="task-panel-due-time">
           <Input
             id="task-panel-due-time"
             type="time"
@@ -553,9 +561,9 @@ function TaskForm({
             disabled={!draft.due_on}
             onChange={event => set('due_time', event.target.value)}
           />
-        </Field>
+        </FormField>
       </div>
-      {zone && <p className="-mt-2 text-xs text-muted">Times are in {zone.replace(/_/g, ' ')}.</p>}
+      {zone && <p className="-mt-2 text-xs text-muted-foreground">Times are in {zone.replace(/_/g, ' ')}.</p>}
       <RepeatField repeat={draft.repeat} onRepeat={value => set('repeat', value)} />
       <RemindersField
         reminders={draft.reminders}
@@ -605,7 +613,7 @@ function TaskForm({
       {!!settings?.properties.length && (
         <PropertiesField settings={settings} values={draft.properties} onValues={value => set('properties', value)} />
       )}
-      <Field
+      <FormField
         label="Notes"
         htmlFor="task-panel-notes"
         aside={
@@ -632,11 +640,11 @@ function TaskForm({
             onChange={event => set('notes', event.target.value)}
           />
         ) : draft.notes.trim() ? (
-          <Markdown text={draft.notes} className="rounded-lg border border-line px-3 py-2" />
+          <Markdown text={draft.notes} className="rounded-lg border px-3 py-2" />
         ) : (
-          <p className="rounded-lg border border-dashed border-line px-3 py-2 text-sm text-muted">No notes yet.</p>
+          <p className="rounded-lg border border-dashed px-3 py-2 text-sm text-muted-foreground">No notes yet.</p>
         )}
-      </Field>
+      </FormField>
       <LinksField task={task} draft={draft} set={set} />
       <AttachmentsField attachments={draft.attachments} onAttachments={value => set('attachments', value)} />
       <TaskBranches task={task} editing={editing} readOnly={readOnly} />
@@ -644,7 +652,7 @@ function TaskForm({
       <Comments task={task} readOnly={readOnly} />
       <History task={task} settings={settings} editing={editing} />
       {!!Object.keys(task.external).length && (
-        <p className="text-xs text-muted">
+        <p className="text-xs text-muted-foreground">
           Linked outside Nocheh:{' '}
           {Object.entries(task.external)
             .map(([name, value]) => name + ' ' + value)
@@ -660,8 +668,8 @@ function RepeatField({repeat, onRepeat}: {repeat: Repeat | null; onRepeat: (repe
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-end gap-3">
-        <Field label="Repeat" htmlFor="task-panel-repeat" className="w-44">
-          <Select
+        <FormField label="Repeat" htmlFor="task-panel-repeat" className="w-44">
+          <NativeSelect
             id="task-panel-repeat"
             value={unit}
             onChange={event =>
@@ -676,16 +684,16 @@ function RepeatField({repeat, onRepeat}: {repeat: Repeat | null; onRepeat: (repe
               )
             }
           >
-            <option value="none">Doesn’t repeat</option>
-            <option value="day">Daily</option>
-            <option value="week">Weekly</option>
-            <option value="month">Monthly</option>
-            <option value="year">Yearly</option>
-          </Select>
-        </Field>
+            <NativeSelectOption value="none">Doesn’t repeat</NativeSelectOption>
+            <NativeSelectOption value="day">Daily</NativeSelectOption>
+            <NativeSelectOption value="week">Weekly</NativeSelectOption>
+            <NativeSelectOption value="month">Monthly</NativeSelectOption>
+            <NativeSelectOption value="year">Yearly</NativeSelectOption>
+          </NativeSelect>
+        </FormField>
         {repeat && (
           <>
-            <Field label="Every" htmlFor="task-panel-every" className="w-24">
+            <FormField label="Every" htmlFor="task-panel-every" className="w-24">
               <Input
                 id="task-panel-every"
                 type="number"
@@ -696,48 +704,34 @@ function RepeatField({repeat, onRepeat}: {repeat: Repeat | null; onRepeat: (repe
                   onRepeat({...repeat, every: Math.max(1, Math.min(365, Number(event.target.value) || 1))})
                 }
               />
-            </Field>
-            <Field label="Count from" htmlFor="task-panel-from" className="w-44">
-              <Select
+            </FormField>
+            <FormField label="Count from" htmlFor="task-panel-from" className="w-44">
+              <NativeSelect
                 id="task-panel-from"
                 value={repeat.from}
                 onChange={event => onRepeat({...repeat, from: event.target.value as Repeat['from']})}
               >
-                <option value="due">Its due day</option>
-                <option value="done">The day it’s done</option>
-              </Select>
-            </Field>
+                <NativeSelectOption value="due">Its due day</NativeSelectOption>
+                <NativeSelectOption value="done">The day it’s done</NativeSelectOption>
+              </NativeSelect>
+            </FormField>
           </>
         )}
       </div>
       {repeat?.unit === 'week' && (
-        <div role="group" aria-label="Repeat on" className="flex flex-wrap gap-1">
-          {weekdayNames.map((name, index) => {
-            const on = !!repeat.weekdays?.includes(index);
-            return (
-              <button
-                key={name}
-                type="button"
-                aria-pressed={on}
-                className={cn(
-                  'h-7 rounded-md border px-2 text-xs',
-                  on ? 'border-accent bg-accent-soft text-accent-text' : 'border-line text-muted hover:text-fg',
-                )}
-                onClick={() => {
-                  const days = on
-                    ? repeat.weekdays!.filter(item => item !== index)
-                    : [...(repeat.weekdays ?? []), index].sort();
-                  const {weekdays: _old, ...rest} = repeat;
-                  onRepeat(days.length ? {...rest, weekdays: days} : rest);
-                }}
-              >
-                {name}
-              </button>
-            );
-          })}
-        </div>
+        <ChoiceToggles
+          label="Repeat on"
+          value={(repeat.weekdays ?? []).map(String)}
+          options={weekdayNames.map((name, index) => ({value: String(index), label: name}))}
+          onChange={days => {
+            const {weekdays: _old, ...rest} = repeat;
+            onRepeat(days.length ? {...rest, weekdays: days.map(Number).sort()} : rest);
+          }}
+        />
       )}
-      {repeat && <p className="text-xs text-muted">{repeatText(repeat)}. Finishing it makes the next one.</p>}
+      {repeat && (
+        <p className="text-xs text-muted-foreground">{repeatText(repeat)}. Finishing it makes the next one.</p>
+      )}
     </div>
   );
 }
@@ -773,7 +767,7 @@ function RemindersField({
 }) {
   const own = reminders.filter(item => item.set_by === 'owner').length;
   return (
-    <Field
+    <FormField
       label="Reminders"
       hint={
         'Yours are sent to your private chat with Nocheh' +
@@ -785,7 +779,7 @@ function RemindersField({
         {reminders.map((item, index) => (
           <div key={index}>
             <div className="flex items-center gap-2">
-              <Bell className="size-4 shrink-0 text-muted" aria-hidden />
+              <Bell className="size-4 shrink-0 text-muted-foreground" aria-hidden />
               <Input
                 type="datetime-local"
                 aria-label={'Reminder ' + (index + 1)}
@@ -805,15 +799,15 @@ function RemindersField({
               </Button>
             </div>
             {item.source && (
-              <p className="mt-1 pl-6 text-xs text-muted" dir="auto">
+              <p className="mt-1 pl-6 text-xs text-muted-foreground" dir="auto">
                 {item.source}
               </p>
             )}
           </div>
         ))}
         {sent.map((item, index) => (
-          <div key={index} className="text-xs text-muted">
-            <p className={cn('flex items-center gap-2', item.state === 'failed' && 'text-bad')}>
+          <div key={index} className="text-xs text-muted-foreground">
+            <p className={cn('flex items-center gap-2', item.state === 'failed' && 'text-destructive')}>
               {item.state === 'failed' ? (
                 <X className="size-3.5" aria-hidden />
               ) : (
@@ -828,16 +822,21 @@ function RemindersField({
             )}
           </div>
         ))}
-        <Button size="sm" disabled={own >= OWN_REMINDERS} onClick={() => onReminders([...reminders, newReminder('')])}>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={own >= OWN_REMINDERS}
+          onClick={() => onReminders([...reminders, newReminder('')])}
+        >
           <Plus aria-hidden /> Add reminder
         </Button>
         {own >= OWN_REMINDERS && (
-          <p className="text-xs text-muted">
+          <p className="text-xs text-muted-foreground">
             A task keeps up to {OWN_REMINDERS} reminders of your own. Remove one to add another.
           </p>
         )}
       </div>
-    </Field>
+    </FormField>
   );
 }
 
@@ -864,31 +863,31 @@ function PropertiesField({
         const value = values[property.id];
         if (property.type === 'checkbox')
           return (
-            <Field key={property.id} label={property.name} htmlFor={id}>
+            <FormField key={property.id} label={property.name} htmlFor={id}>
               <Switch
                 id={id}
-                label={property.name}
+                aria-label={property.name}
                 checked={value === true}
-                onChange={on => set(property.id, on || null)}
+                onCheckedChange={on => set(property.id, on || null)}
               />
-            </Field>
+            </FormField>
           );
         if (property.type === 'select')
           return (
-            <Field key={property.id} label={property.name} htmlFor={id}>
-              <Select
+            <FormField key={property.id} label={property.name} htmlFor={id}>
+              <NativeSelect
                 id={id}
                 value={String(value ?? '')}
                 onChange={event => set(property.id, event.target.value || null)}
               >
-                <option value="">—</option>
+                <NativeSelectOption value="">—</NativeSelectOption>
                 {property.options.map(option => (
-                  <option key={option.id} value={option.id}>
+                  <NativeSelectOption key={option.id} value={option.id}>
                     {option.name}
-                  </option>
+                  </NativeSelectOption>
                 ))}
-              </Select>
-            </Field>
+              </NativeSelect>
+            </FormField>
           );
         if (property.type === 'multi_select' || property.type === 'person') {
           const chosen = Array.isArray(value) ? (value as string[]) : [];
@@ -903,33 +902,18 @@ function PropertiesField({
               />
             );
           return (
-            <Field key={property.id} label={property.name}>
-              <div role="group" aria-label={property.name} className="flex flex-wrap gap-1">
-                {property.options.map(option => {
-                  const on = chosen.includes(option.id);
-                  return (
-                    <button
-                      key={option.id}
-                      type="button"
-                      aria-pressed={on}
-                      onClick={() =>
-                        set(property.id, on ? chosen.filter(item => item !== option.id) : [...chosen, option.id])
-                      }
-                      className={cn(
-                        'h-7 rounded-md border px-2 text-xs',
-                        on ? 'border-accent bg-accent-soft text-accent-text' : 'border-line text-muted hover:text-fg',
-                      )}
-                    >
-                      {option.name}
-                    </button>
-                  );
-                })}
-              </div>
-            </Field>
+            <FormField key={property.id} label={property.name}>
+              <ChoiceToggles
+                label={property.name}
+                value={chosen}
+                options={property.options.map(option => ({value: option.id, label: option.name}))}
+                onChange={next => set(property.id, next)}
+              />
+            </FormField>
           );
         }
         return (
-          <Field key={property.id} label={property.name} htmlFor={id}>
+          <FormField key={property.id} label={property.name} htmlFor={id}>
             <Input
               id={id}
               type={
@@ -954,7 +938,7 @@ function PropertiesField({
                 )
               }
             />
-          </Field>
+          </FormField>
         );
       })}
     </div>
@@ -1004,15 +988,18 @@ function LinksField({
   const picker = (key: 'blocked_by' | 'related', label: string, hint: string) => {
     const chosen = draft[key];
     return (
-      <Field label={label} htmlFor={'task-panel-' + key} hint={hint}>
+      <FormField label={label} htmlFor={'task-panel-' + key} hint={hint}>
         <div className="space-y-2">
           {!!chosen.length && (
             <ul className="space-y-1" aria-label={label}>
               {chosen.map(item => (
                 <li key={item.id} className="flex items-center gap-2 text-sm">
-                  <Link2 className="size-3.5 shrink-0 text-muted" aria-hidden />
+                  <Link2 className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
                   <span
-                    className={cn('min-w-0 flex-1 truncate', item.state !== 'open' && 'text-muted line-through')}
+                    className={cn(
+                      'min-w-0 flex-1 truncate',
+                      item.state !== 'open' && 'text-muted-foreground line-through',
+                    )}
                     dir="auto"
                   >
                     {item.title}
@@ -1034,7 +1021,7 @@ function LinksField({
               ))}
             </ul>
           )}
-          <Select
+          <NativeSelect
             id={'task-panel-' + key}
             value=""
             onChange={event => {
@@ -1043,17 +1030,17 @@ function LinksField({
                 set(key, [...chosen, {id: item.id, title: item.title, state: item.state, project_id: item.project_id}]);
             }}
           >
-            <option value="">Add a task…</option>
+            <NativeSelectOption value="">Add a task…</NativeSelectOption>
             {candidates
               .filter(item => !chosen.some(other => other.id === item.id))
               .map(item => (
-                <option key={item.id} value={item.id}>
+                <NativeSelectOption key={item.id} value={item.id}>
                   {item.title}
-                </option>
+                </NativeSelectOption>
               ))}
-          </Select>
+          </NativeSelect>
         </div>
-      </Field>
+      </FormField>
     );
   };
   return (
@@ -1061,7 +1048,7 @@ function LinksField({
       {picker('blocked_by', 'Waiting on', 'Tasks that must be done first.')}
       {picker('related', 'Related', 'Shown on both tasks.')}
       {!!task.blocking.length && (
-        <p className="text-xs text-muted sm:col-span-2">
+        <p className="text-xs text-muted-foreground sm:col-span-2">
           Holding up: {task.blocking.map(item => item.title).join(', ')}
         </p>
       )}
@@ -1080,7 +1067,7 @@ function AttachmentsField({
   const [label, setLabel] = useState('');
   const valid = /^https?:\/\/\S+$/.test(address.trim());
   return (
-    <Field
+    <FormField
       label="Links and messages"
       htmlFor="task-panel-link"
       hint="Web links, and messages Nocheh keeps that belong with this task: up to 20 of each."
@@ -1091,12 +1078,12 @@ function AttachmentsField({
             {attachments.map((item, index) => (
               <li key={index} className="flex items-center gap-2 text-sm">
                 {item.kind === 'link' ? (
-                  <ExternalLink className="size-3.5 shrink-0 text-muted" aria-hidden />
+                  <ExternalLink className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
                 ) : (
-                  <MessageSquare className="size-3.5 shrink-0 text-muted" aria-hidden />
+                  <MessageSquare className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
                 )}
                 <a
-                  className="min-w-0 flex-1 truncate text-accent-text hover:underline"
+                  className="min-w-0 flex-1 truncate underline-offset-4 hover:underline"
                   href={item.kind === 'link' ? item.url : '#messages?source=' + encodeURIComponent(item.id)}
                   {...(item.kind === 'link' ? {target: '_blank', rel: 'noreferrer noopener'} : {})}
                   dir="auto"
@@ -1134,6 +1121,7 @@ function AttachmentsField({
               onChange={event => setLabel(event.target.value)}
             />
             <Button
+              variant="outline"
               disabled={!valid}
               onClick={() => {
                 onAttachments([...attachments, {kind: 'link', id: null, url: address.trim(), title: label.trim()}]);
@@ -1146,7 +1134,7 @@ function AttachmentsField({
           </div>
         )}
       </div>
-    </Field>
+    </FormField>
   );
 }
 
@@ -1167,11 +1155,11 @@ function Subtasks({
     if (await command.run('/tasks', {title, parent: task.id})) setTitle('');
   };
   return (
-    <Section
+    <Part
       title="Subtasks"
       aside={
         task.subtasks.length ? (
-          <span className="text-xs text-muted">
+          <span className="text-xs text-muted-foreground">
             {task.subtasks.length - open} of {task.subtasks.length} done
           </span>
         ) : null
@@ -1181,42 +1169,32 @@ function Subtasks({
         <ul className="space-y-1" aria-label="Subtasks">
           {task.subtasks.map(item => (
             <li key={item.id} className="flex items-center gap-2">
-              <button
-                type="button"
-                role="checkbox"
-                aria-checked={item.state === 'done'}
+              <Checkbox
+                checked={item.state === 'done'}
                 aria-label={item.state === 'open' ? `Mark “${item.title}” done` : `Reopen “${item.title}”`}
                 disabled={command.busy}
-                onClick={() =>
+                onCheckedChange={() =>
                   void command.run('/tasks/' + item.id, {
                     expected_revision: item.revision,
                     state: item.state === 'open' ? 'done' : 'open',
                   })
                 }
+              />
+              <RowName
                 className={cn(
-                  'flex size-4.5 shrink-0 items-center justify-center rounded border border-line-strong hover:border-accent',
-                  item.state === 'done' && 'border-accent bg-accent text-on-accent',
-                )}
-              >
-                {item.state === 'done' && <Check className="size-3" aria-hidden />}
-              </button>
-              <button
-                type="button"
-                className={cn(
-                  'min-w-0 flex-1 truncate text-left text-sm hover:underline',
-                  item.state !== 'open' && 'text-muted line-through',
+                  'min-w-0 flex-1 truncate text-sm font-normal',
+                  item.state !== 'open' && 'text-muted-foreground line-through',
                 )}
                 onClick={() => onOpen(item.id)}
-                dir="auto"
               >
                 {item.title}
-              </button>
+              </RowName>
               {item.status !== statusesOf(settings, task.project_id)[0]?.id && item.state === 'open' && (
-                <Badge tone={statusOf(settings, item.status, task.project_id)?.color ?? 'neutral'}>
+                <StatusBadge tone={statusOf(settings, item.status, task.project_id)?.color ?? 'neutral'}>
                   {statusOf(settings, item.status, task.project_id)?.name}
-                </Badge>
+                </StatusBadge>
               )}
-              {item.due_on && <span className="text-xs text-muted">{day(item.due_on)}</span>}
+              {item.due_on && <span className="text-xs text-muted-foreground">{day(item.due_on)}</span>}
             </li>
           ))}
         </ul>
@@ -1235,12 +1213,12 @@ function Subtasks({
           maxLength={300}
           onChange={event => setTitle(event.target.value)}
         />
-        <Button type="submit" disabled={!title.trim()} busy={command.busy}>
+        <Action variant="outline" type="submit" disabled={!title.trim()} busy={command.busy}>
           <Plus aria-hidden /> Add
-        </Button>
+        </Action>
       </form>
-      {command.error && <p className="text-xs text-bad">{command.error}</p>}
-    </Section>
+      {command.error && <p className="text-xs text-destructive">{command.error}</p>}
+    </Part>
   );
 }
 
@@ -1249,26 +1227,27 @@ export function Comments({task, readOnly}: {task: Detail; readOnly: boolean}) {
   const feedback = useFeedback();
   const [text, setText] = useState('');
   return (
-    <Section title="Comments">
-      {!task.comments.length && <p className="text-sm text-muted">No comments yet.</p>}
+    <Part title="Comments">
+      {!task.comments.length && <p className="text-sm text-muted-foreground">No comments yet.</p>}
       <ul className="space-y-3" aria-label="Comments">
         {task.comments.map(comment => (
           <li key={comment.id} className="group space-y-0.5">
-            <p className="flex items-center gap-2 text-xs text-muted">
-              <span className="font-medium text-fg">{actorName(comment.author)}</span>
+            <p className="flex items-center gap-2 text-xs text-muted-foreground">
+              <span className="font-medium text-foreground">{actorName(comment.author)}</span>
               {originPlace(comment.origin)} · {when(comment.created_at)}
               {!readOnly && (
-                <button
-                  type="button"
-                  className="ml-auto text-muted opacity-0 group-hover:opacity-100 hover:text-bad focus:opacity-100"
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  className="ml-auto text-muted-foreground group-hover:opacity-100 hover:text-destructive focus-visible:opacity-100 pointer-fine:opacity-0"
                   aria-label="Remove comment"
                   onClick={async () => {
                     if (await feedback.confirm({title: 'Remove this comment?', confirm: 'Remove', danger: true}))
                       await command.run('/tasks/' + task.id + '/comments', {remove: comment.id});
                   }}
                 >
-                  <X className="size-3.5" aria-hidden />
-                </button>
+                  <X aria-hidden />
+                </Button>
               )}
             </p>
             <Markdown text={comment.body} />
@@ -1292,13 +1271,13 @@ export function Comments({task, readOnly}: {task: Detail; readOnly: boolean}) {
             dir="auto"
             onChange={event => setText(event.target.value)}
           />
-          <Button type="submit" size="sm" disabled={!text.trim()} busy={command.busy}>
+          <Action variant="outline" type="submit" size="sm" disabled={!text.trim()} busy={command.busy}>
             Comment
-          </Button>
+          </Action>
         </form>
       )}
-      {command.error && <p className="text-xs text-bad">{command.error}</p>}
-    </Section>
+      {command.error && <p className="text-xs text-destructive">{command.error}</p>}
+    </Part>
   );
 }
 
@@ -1404,17 +1383,18 @@ export function History({
     });
     if (saved) feedback.toast(mode === 'undo' ? 'Change undone.' : 'Version restored.');
   };
-  const link = 'rounded text-accent-text hover:underline disabled:text-muted disabled:no-underline';
   return (
-    <Section title="History">
+    <Part title="History">
       {editing && task.activity.some(entry => entry.undo || entry.restore) && (
-        <p className="text-xs text-muted">Save or discard your edits to undo a change or restore a version.</p>
+        <p className="text-xs text-muted-foreground">
+          Save or discard your edits to undo a change or restore a version.
+        </p>
       )}
-      {command.error && <p className="text-xs text-bad">{command.error}</p>}
+      {command.error && <p className="text-xs text-destructive">{command.error}</p>}
       <ul className="space-y-2" aria-label="History">
         {task.activity.map(entry => (
           <li key={entry.id} className="text-xs">
-            <span className="flex flex-wrap items-baseline gap-x-3 text-muted">
+            <span className="flex flex-wrap items-baseline gap-x-3 text-muted-foreground">
               <span>
                 {when(entry.at)} · {actorName(entry.actor)}
                 {!entry.code && originPlace(entry.origin) && ' ' + originPlace(entry.origin)}
@@ -1422,41 +1402,42 @@ export function History({
               {(entry.undo || entry.restore) && (
                 <span className="ml-auto flex gap-3">
                   {entry.undo && (
-                    <button
-                      type="button"
-                      className={link}
+                    <Button
+                      variant="link"
+                      size="sm"
+                      className="h-auto p-0 text-xs"
                       disabled={editing || command.busy}
                       aria-label={`Undo the change of ${when(entry.at)}`}
                       onClick={() => revert(entry, 'undo')}
                     >
                       Undo
-                    </button>
+                    </Button>
                   )}
                   {entry.restore && (
-                    <button
-                      type="button"
-                      className={link}
+                    <Button
+                      variant="link"
+                      size="sm"
+                      className="h-auto p-0 text-xs"
                       disabled={editing || command.busy}
                       aria-label={`Restore the version of ${when(entry.at)}`}
                       onClick={() => revert(entry, 'restore')}
                     >
                       Restore this version
-                    </button>
+                    </Button>
                   )}
                 </span>
               )}
             </span>
-            <span className="block text-fg">{describe(entry.changes, settings, task.project_id).join('; ')}</span>
+            <span className="block text-foreground">
+              {describe(entry.changes, settings, task.project_id).join('; ')}
+            </span>
             {entry.message && (
-              <span className="block text-muted">
+              <span className="block text-muted-foreground">
                 {fromMessage(entry.message)}
                 {openMessage && (
                   <>
                     {' · '}
-                    <a
-                      className="text-accent-text hover:underline"
-                      href={href('messages', {source: entry.message.event})}
-                    >
+                    <a className="link" href={href('messages', {source: entry.message.event})}>
                       Open the message
                     </a>
                   </>
@@ -1464,34 +1445,29 @@ export function History({
               </span>
             )}
             {entry.code && (
-              <span className="block break-words text-muted">
+              <span className="block break-words text-muted-foreground">
                 From {entry.code.kind === 'push' ? 'a ' : ''}
                 {codeWords(entry.code)}
                 {entry.code.url && (
                   <>
                     {' · '}
-                    <a
-                      className="text-accent-text hover:underline"
-                      href={entry.code.url}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
+                    <a className="link" href={entry.code.url} target="_blank" rel="noreferrer">
                       Open on {codeHost(entry.code)}
                     </a>
                   </>
                 )}
               </span>
             )}
-            {entry.why && <span className="block text-muted">Reason: {entry.why}</span>}
+            {entry.why && <span className="block text-muted-foreground">Reason: {entry.why}</span>}
           </li>
         ))}
       </ul>
-      <p className="text-xs text-muted">
+      <p className="text-xs text-muted-foreground">
         Added by {actorName(task.created_by)} {when(task.created_at)}
         {task.finished_by && task.done_at
           ? ` · ${task.state === 'done' ? 'Done' : 'Dropped'} by ${actorName(task.finished_by)} ${when(task.done_at)}`
           : ''}
       </p>
-    </Section>
+    </Part>
   );
 }

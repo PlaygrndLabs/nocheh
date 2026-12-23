@@ -4,9 +4,13 @@
  * it. These save at once with their own buttons, never with Save at the top.
  */
 import {useState} from 'react';
+import {Input} from '@/components/ui/input';
 import {apiPost, type ApiError} from '../../lib/api';
 import {refreshResources, useResource} from '../../lib/resource';
-import {Button, Card, CardHeader, Input, LoadError, LoadingRows, SettingRow} from '../../ui/core';
+import {Action} from '../../ui/action';
+import {Section, SectionHeader} from '../../ui/section';
+import {SettingRow} from '../../ui/setting';
+import {LoadError, LoadingRows} from '../../ui/states';
 import {useFeedback} from '../../ui/overlay';
 import {errorWords, when} from '../memory/shared';
 
@@ -86,23 +90,22 @@ export function PasswordSettings() {
   if (lock.error && !data) return <LoadError what="the password" onRetry={() => void refreshResources()} />;
   if (!data)
     return (
-      <Card>
+      <Section>
         <LoadingRows rows={2} />
-      </Card>
+      </Section>
     );
   return (
-    <Card>
-      <CardHeader
+    <Section>
+      <SectionHeader
         title="Password"
         description="One password for this dashboard and the Telegram mini app. Each browser and phone asks for it once, then stays signed in for 30 days of use."
-        className="pb-3"
       />
-      <div className="border-t border-line">
+      <div className="border-t">
         <SettingRow
           title="Change password"
           description={
             problem ? (
-              <span className="text-bad" role="alert">
+              <span className="text-destructive" role="alert">
                 {problem}
               </span>
             ) : (
@@ -136,9 +139,9 @@ export function PasswordSettings() {
               disabled={!!busy}
               onChange={e => setNext(e.target.value)}
             />
-            <Button type="submit" busy={busy === 'password'} disabled={!current || !next || !!busy}>
+            <Action variant="outline" type="submit" busy={busy === 'password'} disabled={!current || !next || !!busy}>
               Change password
-            </Button>
+            </Action>
           </form>
         </SettingRow>
         <SettingRow
@@ -152,17 +155,17 @@ export function PasswordSettings() {
           }
         >
           <div className="flex sm:justify-end">
-            <Button
-              variant="danger"
+            <Action
+              variant="destructive"
               busy={busy === 'sign-out'}
               disabled={!others.length || !!busy}
               onClick={() => void signOutOthers()}
             >
               Sign out everywhere else
-            </Button>
+            </Action>
           </div>
         </SettingRow>
       </div>
-    </Card>
+    </Section>
   );
 }

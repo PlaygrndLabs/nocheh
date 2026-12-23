@@ -18,7 +18,10 @@ import {memberApi, operationId} from './api';
 import type {WordKey} from './i18n';
 import {readUi, writeUi} from './launch';
 import {MemberTaskDrawer} from './drawer';
-import {Action, ChoiceRow, Nothing, PickerButton, SectionCard} from './parts';
+import {ChoiceRow, PickerButton} from '../ui/choice';
+import {Action} from '../ui/action';
+import {SectionCard} from '../ui/phone';
+import {Nothing} from './parts';
 import {
   assigneeText,
   emptyBoard,

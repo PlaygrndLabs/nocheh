@@ -7,10 +7,10 @@
  * message, with no switch of its own, and shows in the group only while the bot has a main Mini App, which the owner
  * sets in BotFather. The switch is on the project's Topics tab and on the group's own page in Chats.
  */
-import * as React from 'react';
+import {Switch} from '@/components/ui/switch';
 import {useResource} from '../../lib/resource';
 import {href} from '../../lib/routes';
-import {Card, CardHeader, Switch} from '../../ui/core';
+import {Section, SectionHeader} from '../../ui/section';
 import {useFeedback} from '../../ui/overlay';
 import {useCommand} from '../memory/shared';
 
@@ -57,26 +57,28 @@ function GroupSwitch({group, app, title}: {group: StatusGroup; app: boolean | nu
           <p className="font-medium break-words" dir="auto">
             {title ?? name}
           </p>
-          <p className={state.problem ? 'mt-0.5 text-xs text-warn' : 'mt-0.5 text-xs text-muted'}>{state.text}</p>
+          <p className={state.problem ? 'mt-0.5 text-xs text-warning' : 'mt-0.5 text-xs text-muted-foreground'}>
+            {state.text}
+          </p>
         </div>
         <Switch
           checked={group.on}
           disabled={command.busy}
-          label={`Pin task list in ${name}`}
-          onChange={on => void turn(on)}
+          aria-label={`Pin task list in ${name}`}
+          onCheckedChange={on => void turn(on)}
         />
       </div>
       {group.on && app === false && (
-        <p className="text-xs text-warn">
+        <p className="text-xs text-warning">
           Its “Open board” button is not shown yet: the bot has no main Mini App. Set it once in BotFather, as{' '}
-          <a href={href('settings', {view: 'telegram', tab: 'miniapp'})} className="text-accent-text hover:underline">
+          <a href={href('settings', {view: 'telegram', tab: 'miniapp'})} className="link">
             Settings › Telegram › Mini app
           </a>{' '}
           says. The button appears within 10 minutes.
         </p>
       )}
       {group.on && app === true && (
-        <p className="text-xs text-muted">
+        <p className="text-xs text-muted-foreground">
           Its “Open board” button opens the project’s board for members; anyone else sees a closed page.
         </p>
       )}
@@ -90,16 +92,16 @@ export function StatusMessages({scope}: {scope: string}) {
   const groups = list.data?.groups ?? [];
   if (!groups.length) return null;
   return (
-    <Card>
-      <CardHeader title="Pin the task list in a group" description={about} />
-      <ul className="mt-3 divide-y divide-line border-t border-line" aria-label="Pinned task lists">
+    <Section>
+      <SectionHeader title="Pin the task list in a group" description={about} />
+      <ul className="divide-y border-t" aria-label="Pinned task lists">
         {groups.map(group => (
-          <li key={group.id} className="px-5 py-3">
+          <li key={group.id} className="px-4 py-3">
             <GroupSwitch group={group} app={list.data?.app ?? null} />
           </li>
         ))}
       </ul>
-    </Card>
+    </Section>
   );
 }
 
@@ -109,11 +111,11 @@ export function GroupStatusMessage({chat}: {chat: string}) {
   const group = list.data?.groups.find(item => item.id === chat);
   if (!group) return null;
   return (
-    <Card aria-label="Pin task list in this group">
-      <CardHeader title="Pin task list in this group" description={about} />
-      <div className="mt-3 border-t border-line px-5 py-3">
+    <Section aria-label="Pin task list in this group">
+      <SectionHeader title="Pin task list in this group" description={about} />
+      <div className="border-t px-4 py-3">
         <GroupSwitch group={group} app={list.data?.app ?? null} title="Pinned task list" />
       </div>
-    </Card>
+    </Section>
   );
 }

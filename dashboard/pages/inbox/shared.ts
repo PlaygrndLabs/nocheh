@@ -4,9 +4,9 @@ import {useChatDirectory} from '../../lib/chat-directory';
 import {Globe, Plug, Send, Terminal, type LucideIcon} from 'lucide-react';
 import {apiPost} from '../../lib/api';
 import {privateChatErrors} from '../../lib/chats-model';
-import {refreshResources, useResource} from '../../lib/resource';
+import {refreshResources} from '../../lib/resource';
 import type {DecisionKind} from '../../lib/supervision';
-import type {Tone} from '../../ui/core';
+import type {Tone} from '../../ui/status';
 
 export type Action = {
   id: string;

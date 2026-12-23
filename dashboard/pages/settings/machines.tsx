@@ -6,6 +6,11 @@
  */
 import {useState} from 'react';
 import {Copy, KeyRound, Pencil, Plus, PlugZap, ScrollText, Server, Trash2} from 'lucide-react';
+import {Button} from '@/components/ui/button';
+import {Input} from '@/components/ui/input';
+import {Switch} from '@/components/ui/switch';
+import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table';
+import {Textarea} from '@/components/ui/textarea';
 import {apiPost} from '../../lib/api';
 import {
   addressHint,
@@ -30,24 +35,12 @@ import {
 import {refreshResources, useResource} from '../../lib/resource';
 import {href} from '../../lib/routes';
 import {ago, dateTime} from '../../lib/system-format';
-import {
-  Button,
-  Card,
-  Dot,
-  Empty,
-  Field,
-  Input,
-  LoadError,
-  LoadingRows,
-  Notice,
-  Switch,
-  Table,
-  Td,
-  Textarea,
-  Th,
-  ToggleCard,
-} from '../../ui/core';
-import {LinkButton} from '../../ui/link-button';
+import {Action, LinkButton} from '../../ui/action';
+import {FormField} from '../../ui/form';
+import {Section} from '../../ui/section';
+import {ToggleCard} from '../../ui/setting';
+import {EmptyState, LoadError, LoadingRows, Notice} from '../../ui/states';
+import {Dot} from '../../ui/status';
 import {SetupStep, SetupText, SetupWindow, setupStatus} from '../../ui/setup';
 import {Dialog, useFeedback} from '../../ui/overlay';
 
@@ -208,9 +201,9 @@ export function MachineSettings() {
   if (status.error && !status.data) return <LoadError what="your machines" onRetry={() => void refreshResources()} />;
   if (!status.data)
     return (
-      <Card>
+      <Section>
         <LoadingRows rows={3} />
-      </Card>
+      </Section>
     );
   const data = status.data;
   return (
@@ -232,34 +225,34 @@ export function MachineSettings() {
         onChange={next => void setEnabled(next)}
       >
         {problem && (
-          <div className="border-b border-line px-5 py-4">
+          <div className="border-b px-4 py-4">
             <Notice tone="bad">{problem}</Notice>
           </div>
         )}
-        <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
           <h3 className="text-sm font-medium">Your machines</h3>
-          <Button size="sm" variant="primary" disabled={!data.available} onClick={() => setAdding(true)}>
+          <Button size="sm" disabled={!data.available} onClick={() => setAdding(true)}>
             <Plus aria-hidden /> Add machine
           </Button>
         </div>
         {!data.machines.length ? (
-          <Empty icon={Server} title="No machines yet" className="border-t border-line">
+          <EmptyState icon={Server} title="No machines yet" className="border-t">
             Add a machine, put its public key on it, then press Test. A job you ask for in your private chat or a
             project’s group can then work on it after you approve its plan.
-          </Empty>
+          </EmptyState>
         ) : (
-          <Table aria-label="Machines" className="border-t border-line max-sm:block [&>tbody]:max-sm:block">
-            <thead className="max-sm:sr-only">
-              <tr>
-                <Th scope="col">Machine</Th>
-                <Th scope="col">State</Th>
-                <Th scope="col">Use</Th>
-                <Th scope="col">
+          <Table stack aria-label="Machines" className="border-t">
+            <TableHeader>
+              <TableRow>
+                <TableHead scope="col">Machine</TableHead>
+                <TableHead scope="col">State</TableHead>
+                <TableHead scope="col">Use</TableHead>
+                <TableHead scope="col">
                   <span className="sr-only">Actions</span>
-                </Th>
-              </tr>
-            </thead>
-            <tbody>
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {data.machines.map(machine => (
                 <MachineRow
                   key={machine.id}
@@ -276,10 +269,10 @@ export function MachineSettings() {
                   onRemove={() => void remove(machine)}
                 />
               ))}
-            </tbody>
+            </TableBody>
           </Table>
         )}
-        <p className="px-5 py-3 text-xs text-muted">
+        <p className="px-4 py-3 text-xs text-muted-foreground">
           {loginHint} Every command a job runs is in System ›{' '}
           <a className="underline" href={href('system', {view: 'machines'})}>
             Machine log
@@ -317,11 +310,11 @@ function MachineRow(props: {
   const state = machineStatus(machine);
   const error = state.tone === 'warn' ? machine.test_error : null;
   return (
-    <tr className="max-sm:block max-sm:border-b max-sm:border-line max-sm:py-2 max-sm:[&>td]:block max-sm:[&>td]:border-0 max-sm:[&>td]:py-1">
-      <Td className="sm:w-[30%]">
+    <TableRow>
+      <TableCell className="stacked:w-full sm:w-[30%]">
         <p className="font-medium break-all">{machine.name}</p>
-        <p className="mt-0.5 font-mono text-[13px] break-all text-muted">{endpoint(machine)}</p>
-        <p className="mt-0.5 text-xs text-muted">
+        <p className="mt-0.5 font-mono text-sm break-all text-muted-foreground">{endpoint(machine)}</p>
+        <p className="mt-0.5 text-xs text-muted-foreground">
           Host key:{' '}
           {machine.host_key ? (
             <span className="font-mono break-all">{machine.host_key}</span>
@@ -329,13 +322,13 @@ function MachineRow(props: {
             'trusted on the first good test'
           )}
         </p>
-      </Td>
-      <Td className="sm:w-[24%]">
-        <p className="flex items-center gap-2 text-[13px]">
+      </TableCell>
+      <TableCell className="stacked:w-full sm:w-[24%]">
+        <p className="flex items-center gap-2 text-sm">
           <Dot tone={state.tone} />
           {state.label}
         </p>
-        <p className="mt-0.5 text-xs text-muted">
+        <p className="mt-0.5 text-xs text-muted-foreground">
           {machine.tested_at ? (
             <>
               Last good test <time title={dateTime(machine.tested_at)}>{ago(machine.tested_at)}</time>
@@ -345,32 +338,35 @@ function MachineRow(props: {
           )}
           {machine.jobs > 0 && ` · ${machine.jobs === 1 ? '1 job works' : `${machine.jobs} jobs work`} on it`}
         </p>
-        {error && <p className="mt-1 text-xs text-warn">{machineAdvice(error, machine.login)}</p>}
+        {error && <p className="mt-1 text-xs text-warning">{machineAdvice(error, machine.login)}</p>}
         {machineNotes(machine).map(note => (
-          <p key={note.text} className={`mt-1 text-xs ${note.tone === 'warn' ? 'text-warn' : 'text-muted'}`}>
+          <p
+            key={note.text}
+            className={`mt-1 text-xs ${note.tone === 'warn' ? 'text-warning' : 'text-muted-foreground'}`}
+          >
             {note.text}
           </p>
         ))}
-      </Td>
-      <Td>
+      </TableCell>
+      <TableCell>
         <Switch
-          label={'Use ' + machine.name}
+          aria-label={'Use ' + machine.name}
           checked={machine.enabled}
           disabled={busy === 'enable:' + machine.id}
-          onChange={props.onEnable}
+          onCheckedChange={props.onEnable}
         />
-      </Td>
-      <Td>
+      </TableCell>
+      <TableCell className="stacked:ml-auto">
         <div className="flex flex-wrap gap-x-1 gap-y-1.5 sm:justify-end">
-          <Button
+          <Action
             size="sm"
-            variant="secondary"
+            variant="outline"
             busy={busy === 'test:' + machine.id}
             disabled={!available}
             onClick={props.onTest}
           >
             <PlugZap aria-hidden /> Test
-          </Button>
+          </Action>
           <Button size="sm" variant="ghost" onClick={props.onEdit}>
             <Pencil aria-hidden /> Edit
           </Button>
@@ -378,20 +374,20 @@ function MachineRow(props: {
             <Copy aria-hidden /> Copy setup command
           </Button>
           {machine.host_key && (
-            <Button size="sm" variant="ghost" busy={busy === 'trust:' + machine.id} onClick={props.onTrust}>
+            <Action size="sm" variant="ghost" busy={busy === 'trust:' + machine.id} onClick={props.onTrust}>
               <KeyRound aria-hidden /> Trust a new host key
-            </Button>
+            </Action>
           )}
           <LinkButton href={href('system', {view: 'machines', machine: machine.id})} variant="ghost">
             <ScrollText aria-hidden /> Log
           </LinkButton>
-          <Button size="sm" variant="ghost" busy={busy === 'remove:' + machine.id} onClick={props.onRemove}>
+          <Action size="sm" variant="ghost" busy={busy === 'remove:' + machine.id} onClick={props.onRemove}>
             <Trash2 aria-hidden /> Remove
-          </Button>
+          </Action>
         </div>
         {keyShown && (
           <div className="mt-3 space-y-2">
-            <p className="text-[13px] text-muted">
+            <p className="text-sm text-muted-foreground">
               This browser didn’t allow copying. Select the command and copy it. {setupLine(machine.login)}
             </p>
             <PublicKey value={setupCommand(machine.public_key)} label={'Setup command for ' + machine.name} />
@@ -400,8 +396,8 @@ function MachineRow(props: {
             </Button>
           </div>
         )}
-      </Td>
-    </tr>
+      </TableCell>
+    </TableRow>
   );
 }
 
@@ -439,7 +435,7 @@ function MachineFields({
         onSubmit();
       }}
     >
-      <Field label="Name" htmlFor={id + '-name'} error={problems.name} className="sm:col-span-2">
+      <FormField label="Name" htmlFor={id + '-name'} error={problems.name} className="sm:col-span-2">
         <Input
           id={id + '-name'}
           placeholder="build-vm"
@@ -448,12 +444,12 @@ function MachineFields({
           value={draft.name}
           onChange={edit('name')}
         />
-      </Field>
-      <Field
+      </FormField>
+      <FormField
         label="Address"
         htmlFor={id + '-address'}
         error={problems.address}
-        hint={local ? <span className="text-warn">{localHint}</span> : addressHint}
+        hint={local ? <span className="text-warning">{localHint}</span> : addressHint}
       >
         <Input
           id={id + '-address'}
@@ -464,8 +460,8 @@ function MachineFields({
           value={draft.address}
           onChange={edit('address')}
         />
-      </Field>
-      <Field label="Port" htmlFor={id + '-port'} error={problems.port}>
+      </FormField>
+      <FormField label="Port" htmlFor={id + '-port'} error={problems.port}>
         <Input
           id={id + '-port'}
           inputMode="numeric"
@@ -474,8 +470,14 @@ function MachineFields({
           value={draft.port}
           onChange={edit('port')}
         />
-      </Field>
-      <Field label="Login" htmlFor={id + '-login'} error={problems.login} hint={loginHint} className="sm:col-span-2">
+      </FormField>
+      <FormField
+        label="Login"
+        htmlFor={id + '-login'}
+        error={problems.login}
+        hint={loginHint}
+        className="sm:col-span-2"
+      >
         <Input
           id={id + '-login'}
           placeholder="nocheh"
@@ -486,7 +488,7 @@ function MachineFields({
           value={draft.login}
           onChange={edit('login')}
         />
-      </Field>
+      </FormField>
       {problem && (
         <Notice tone="bad" className="sm:col-span-2">
           {problem}
@@ -594,9 +596,9 @@ function AddMachine({open, onClose, taken}: {open: boolean; onClose: () => void;
               onSubmit={() => void add()}
             />
             <div>
-              <Button variant="primary" type="submit" form="add-machine" busy={busy === 'add'}>
+              <Action type="submit" form="add-machine" busy={busy === 'add'}>
                 Add machine
-              </Button>
+              </Action>
             </div>
           </>
         )}
@@ -607,14 +609,14 @@ function AddMachine({open, onClose, taken}: {open: boolean; onClose: () => void;
             <SetupText>{setupLine(added.login)}</SetupText>
             <PublicKey value={setupCommand(added.public_key)} label={'Setup command for ' + added.name} />
             <div className="flex flex-wrap items-center gap-2">
-              <Button size="sm" onClick={() => void copy('command')}>
+              <Button variant="outline" size="sm" onClick={() => void copy('command')}>
                 <Copy aria-hidden /> Copy setup command
               </Button>
               <Button size="sm" variant="ghost" onClick={() => void copy('key')}>
                 <Copy aria-hidden /> Copy public key
               </Button>
               {copyFailed && (
-                <span className="text-[13px] text-muted">
+                <span className="text-sm text-muted-foreground">
                   This browser didn’t allow copying. Select the command above.
                 </span>
               )}
@@ -628,10 +630,12 @@ function AddMachine({open, onClose, taken}: {open: boolean; onClose: () => void;
         <SetupText>Nocheh signs in once, checks the machine and remembers its host key.</SetupText>
         {added && (
           <div className="flex flex-wrap gap-2">
-            <Button variant="primary" busy={busy === 'test'} onClick={() => void test()}>
+            <Action busy={busy === 'test'} onClick={() => void test()}>
               <PlugZap aria-hidden /> {tested ? 'Test again' : 'Test'}
+            </Action>
+            <Button variant="outline" onClick={close}>
+              {tested?.ok ? 'Done' : 'Later'}
             </Button>
-            <Button onClick={close}>{tested?.ok ? 'Done' : 'Later'}</Button>
           </div>
         )}
         {added && tested?.ok && (
@@ -704,10 +708,12 @@ function EditMachine({machine, onClose, taken}: {machine: Machine; onClose: () =
       description="A new address, port or login needs a new Test. Its key stays the same."
       footer={
         <>
-          <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" type="submit" form="edit-machine" busy={busy}>
-            Save
+          <Button variant="outline" onClick={onClose}>
+            Cancel
           </Button>
+          <Action type="submit" form="edit-machine" busy={busy}>
+            Save
+          </Action>
         </>
       }
     >

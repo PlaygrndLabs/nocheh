@@ -35,12 +35,15 @@ import {
 import {Item, ItemActions, ItemContent, ItemMedia} from '@/components/ui/item';
 import {Skeleton} from '@/components/ui/skeleton';
 import {Textarea} from '@/components/ui/textarea';
-import {ToggleGroup, ToggleGroupItem} from '@/components/ui/toggle-group';
 import {cn} from '../lib/utils';
 import {memberApi, operationId} from './api';
 import {readUi, writeUi} from './launch';
 import {MemberTaskDrawer, historyLines} from './drawer';
-import {Action, ChoiceChips, ChoiceRow, FormField, Nothing, PartTitle, PickerButton, SectionCard} from './parts';
+import {FormField} from '../ui/form';
+import {ChoiceChips, ChoiceRow, ChoiceTiles, PickerButton, type Tile} from '../ui/choice';
+import {FloatingAction, SectionCard} from '../ui/phone';
+import {Action} from '../ui/action';
+import {Nothing, PartTitle} from './parts';
 import {
   actorName,
   AudienceLine,
@@ -282,7 +285,7 @@ export function MemberList({
     : !onTurn.length
       ? t('sum_turn_none') + ' ' + openLine
       : (onTurn.length === 1 ? t('sum_turn_one') : t('sum_turn_many', {count: onTurn.length})) + late(lateTurn);
-  const tiles: Tile[] = [
+  const tiles: Tile<Pill>[] = [
     {
       value: 'all',
       label: t('pill_open'),
@@ -359,7 +362,7 @@ export function MemberList({
             !failed && <Skeleton className="h-5 w-56" />
           )}
         </header>
-        <Tiles label={t('show')} value={pill} tiles={tiles} loading={!page} onChange={setPill} />
+        <ChoiceTiles label={t('show')} value={pill} tiles={tiles} loading={!page} onChange={setPill} />
         {filtered && (
           <Button
             variant="secondary"
@@ -434,16 +437,10 @@ export function MemberList({
         </section>
       </div>
       {write && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 flex justify-center px-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
-          <Button
-            size="lg"
-            onClick={() => setAdding(true)}
-            className="pointer-events-auto h-12 rounded-full px-6 text-[15px] shadow-lg"
-          >
-            <Plus className="size-5" aria-hidden />
-            {t('add_todos')}
-          </Button>
-        </div>
+        <FloatingAction onClick={() => setAdding(true)}>
+          <Plus aria-hidden />
+          {t('add_todos')}
+        </FloatingAction>
       )}
       <Sheet open={picking} onClose={() => setPicking(false)} title={t('projects')}>
         <div role="radiogroup" aria-label={t('projects')} className="space-y-0.5">
@@ -512,60 +509,6 @@ export function MemberList({
         />
       )}
     </div>
-  );
-}
-
-/** One number of the page: what it counts, the count, and a few words under it. */
-type Tile = {value: Pill; label: string; count: number; note: string; tone?: 'bad' | 'good'};
-/** The page's numbers, side by side. Each is also the switch for what the list shows: the chosen one is outlined. */
-function Tiles({
-  label,
-  value,
-  tiles,
-  loading,
-  onChange,
-}: {
-  label: string;
-  value: Pill;
-  tiles: Tile[];
-  loading: boolean;
-  onChange: (value: Pill) => void;
-}) {
-  return (
-    <ToggleGroup
-      type="single"
-      role="radiogroup"
-      aria-label={label}
-      variant="outline"
-      spacing={2}
-      value={value}
-      onValueChange={next => next && onChange(next as Pill)}
-      className={cn('grid w-full', tiles.length === 3 ? 'grid-cols-3' : 'grid-cols-2')}
-    >
-      {tiles.map(tile => (
-        <ToggleGroupItem
-          key={tile.value}
-          value={tile.value}
-          className="h-auto w-full flex-col items-start justify-start gap-1.5 rounded-xl bg-card p-3 text-left whitespace-normal hover:bg-card hover:text-foreground data-[state=on]:border-primary data-[state=on]:bg-card data-[state=on]:ring-1 data-[state=on]:ring-primary"
-        >
-          <span className="text-xs font-normal text-muted-foreground">{tile.label}</span>
-          {loading ? (
-            <Skeleton className="h-6 w-8" />
-          ) : (
-            <span className="text-2xl leading-none font-semibold tabular-nums">{tile.count}</span>
-          )}
-          <span
-            className={cn(
-              'text-xs leading-tight font-normal text-muted-foreground',
-              !loading && tile.tone === 'bad' && 'text-destructive',
-              !loading && tile.tone === 'good' && 'text-emerald-600 dark:text-emerald-400',
-            )}
-          >
-            {loading ? '\u00a0' : tile.note}
-          </span>
-        </ToggleGroupItem>
-      ))}
-    </ToggleGroup>
   );
 }
 

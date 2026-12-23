@@ -4,7 +4,7 @@
  */
 import {useParam, useView} from '../lib/navigation';
 import {pageTabs, tabIds} from '../lib/page-tabs';
-import {LoadError, Notice} from '../ui/core';
+import {LoadError, Notice} from '../ui/states';
 import {Page, Tabs} from '../ui/page';
 import {loadSettings} from '../lib/settings';
 import {ChatList} from './chats/chat-list';
@@ -40,7 +40,7 @@ export default function ChatsPage() {
           tone="warn"
           title="Telegram is off"
           action={
-            <a href={telegramSettingsHref} className="text-[13px] font-medium text-accent-text hover:underline">
+            <a href={telegramSettingsHref} className="text-sm link font-medium">
               Settings › Telegram
             </a>
           }

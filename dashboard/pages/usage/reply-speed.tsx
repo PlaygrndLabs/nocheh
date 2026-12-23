@@ -5,13 +5,18 @@
  */
 import {useState} from 'react';
 import {ArrowUpRight, Timer} from 'lucide-react';
+import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table';
 import {useResource} from '../../lib/resource';
 import {href, setParams} from '../../lib/routes';
 import {dateTime, duration, stageName, timingCategories, timingCategory} from '../../lib/system-format';
 import {cn} from '../../lib/utils';
-import {Badge, Card, CardHeader, Empty, LoadError, LoadingRows, Notice, Pager, Table, Td, Th} from '../../ui/core';
+import {LinkButton} from '../../ui/action';
+import {Pager} from '../../ui/pager';
+import {Section, SectionHeader} from '../../ui/section';
+import {EmptyState, LoadError, LoadingRows, Notice} from '../../ui/states';
 import {Drawer} from '../../ui/overlay';
-import {LinkButton} from '../../ui/link-button';
+import {CellName, List, RowName} from '../../ui/list';
+import {Meter} from '../../ui/stat';
 
 type Stage = {stage: string; label: string; category: string; messages: number; ms_p50: number; ms_p95: number};
 export type TimingSummary = {
@@ -68,7 +73,7 @@ function SplitBar({parts, label}: {parts: {category: string; ms: number}[]; labe
               style={{background: timingCategory(part.category).color}}
             />
             <span>{timingCategory(part.category).label}</span>
-            <span className="tabular text-muted">
+            <span className="tabular text-muted-foreground">
               {duration(part.ms)} · {Math.round((100 * part.ms) / sum)}%
             </span>
           </li>
@@ -80,20 +85,26 @@ function SplitBar({parts, label}: {parts: {category: string; ms: number}[]; labe
 
 const Kind = ({category}: {category: string}) => {
   const kind = timingCategory(category);
-  return <Badge tone={kind.tone}>{kind.label}</Badge>;
+  // The same colour as in the bar above it.
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <span aria-hidden className="size-2.5 shrink-0 rounded-sm" style={{background: kind.color}} />
+      {kind.label}
+    </span>
+  );
 };
 
 const NoReplies = () => (
-  <Empty icon={Timer} title="No replies measured yet">
+  <EmptyState icon={Timer} title="No replies measured yet">
     Timing appears here after Nocheh answers a message in Telegram.
-  </Empty>
+  </EmptyState>
 );
 
 /** How long a reply takes and which stages the time goes to. */
 export function ReplySpeed({summary, error}: {summary: TimingSummary | null; error: boolean}) {
   return (
-    <Card>
-      <CardHeader
+    <Section>
+      <SectionHeader
         title="Reply speed"
         description={
           summary?.messages
@@ -101,9 +112,9 @@ export function ReplySpeed({summary, error}: {summary: TimingSummary | null; err
             : 'From a message arriving to the reply being sent.'
         }
       />
-      <div className="mt-3">
+      <div className="border-t">
         {error && !summary ? (
-          <div className="px-5 pb-5">
+          <div className="p-4">
             <LoadError what="reply timing" />
           </div>
         ) : !summary ? (
@@ -112,20 +123,20 @@ export function ReplySpeed({summary, error}: {summary: TimingSummary | null; err
           <NoReplies />
         ) : (
           <>
-            <div className="grid gap-4 px-5 pb-4 sm:grid-cols-[auto_1fr] sm:gap-8">
+            <div className="grid gap-4 p-4 sm:grid-cols-[auto_1fr] sm:gap-8">
               <dl className="flex gap-6">
                 <div>
-                  <dt className="text-[13px] text-muted">Typical</dt>
+                  <dt className="text-sm text-muted-foreground">Typical</dt>
                   <dd className="tabular text-2xl font-semibold tracking-tight">{duration(summary.reply_ms_p50)}</dd>
                 </div>
                 <div>
-                  <dt className="text-[13px] text-muted">Slow replies</dt>
+                  <dt className="text-sm text-muted-foreground">Slow replies</dt>
                   <dd className="tabular text-2xl font-semibold tracking-tight">{duration(summary.reply_ms_p95)}</dd>
-                  <p className="text-xs text-muted">1 in 20 take longer</p>
+                  <p className="text-xs text-muted-foreground">1 in 20 take longer</p>
                 </div>
               </dl>
               <div className="min-w-0">
-                <p className="mb-2 text-[13px] text-muted">Where a typical reply’s time goes</p>
+                <p className="mb-2 text-sm text-muted-foreground">Where a typical reply’s time goes</p>
                 <SplitBar
                   label="Typical reply time by kind"
                   parts={summary.stages.map(stage => ({category: stage.category, ms: stage.ms_p50}))}
@@ -135,44 +146,50 @@ export function ReplySpeed({summary, error}: {summary: TimingSummary | null; err
 
             {summary.stages.length > 0 && (
               <Table aria-label="Reply time by stage">
-                <thead>
-                  <tr>
-                    <Th scope="col">Stage</Th>
-                    <Th scope="col" className="hidden sm:table-cell">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead scope="col">Stage</TableHead>
+                    <TableHead scope="col" className="hidden sm:table-cell">
                       Kind
-                    </Th>
-                    <Th scope="col" className="text-right">
+                    </TableHead>
+                    <TableHead scope="col" className="text-right">
                       Typical
-                    </Th>
-                    <Th scope="col" className="text-right">
+                    </TableHead>
+                    <TableHead scope="col" className="text-right">
                       Slow
-                    </Th>
-                    <Th scope="col" className="hidden text-right sm:table-cell">
+                    </TableHead>
+                    <TableHead scope="col" className="hidden text-right sm:table-cell">
                       Replies
-                    </Th>
-                  </tr>
-                </thead>
-                <tbody>
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
                   {summary.stages.map(stage => (
-                    <tr key={stage.stage}>
-                      <Td className="py-2 sm:min-w-44">
+                    <TableRow key={stage.stage}>
+                      <TableCell className="py-2 sm:min-w-44">
                         {stageName(stage.stage)}
                         <span className="mt-1 block sm:hidden">
                           <Kind category={stage.category} />
                         </span>
-                      </Td>
-                      <Td className="hidden py-2 sm:table-cell">
+                      </TableCell>
+                      <TableCell className="hidden py-2 sm:table-cell">
                         <Kind category={stage.category} />
-                      </Td>
-                      <Td className="tabular py-2 text-right whitespace-nowrap">{duration(stage.ms_p50)}</Td>
-                      <Td className="tabular py-2 text-right whitespace-nowrap">{duration(stage.ms_p95)}</Td>
-                      <Td className="tabular hidden py-2 text-right text-muted sm:table-cell">{stage.messages}</Td>
-                    </tr>
+                      </TableCell>
+                      <TableCell className="tabular py-2 text-right whitespace-nowrap">
+                        {duration(stage.ms_p50)}
+                      </TableCell>
+                      <TableCell className="tabular py-2 text-right whitespace-nowrap">
+                        {duration(stage.ms_p95)}
+                      </TableCell>
+                      <TableCell className="tabular hidden py-2 text-right text-muted-foreground sm:table-cell">
+                        {stage.messages}
+                      </TableCell>
+                    </TableRow>
                   ))}
-                </tbody>
+                </TableBody>
               </Table>
             )}
-            <p className="px-5 py-3 text-xs text-muted">
+            <p className="px-4 py-3 text-xs text-muted-foreground">
               {Object.entries(timingCategories)
                 .filter(([id]) => id !== 'unmeasured')
                 .map(([id, kind]) => `${kind.label}: ${kindNote[id]}`)
@@ -181,7 +198,7 @@ export function ReplySpeed({summary, error}: {summary: TimingSummary | null; err
           </>
         )}
       </div>
-    </Card>
+    </Section>
   );
 }
 
@@ -193,11 +210,11 @@ export function RecentReplies({summary, error}: {summary: TimingSummary | null; 
   const recent = summary?.recent ?? [];
   const shown = recent.slice(page * REPLIES, (page + 1) * REPLIES);
   return (
-    <Card>
-      <CardHeader title="Recent replies" description="Open a reply to see where its time went." />
-      <div className="mt-3">
+    <Section>
+      <SectionHeader title="Recent replies" description="Open a reply to see where its time went." />
+      <div className="border-t">
         {error && !summary ? (
-          <div className="px-5 pb-5">
+          <div className="p-4">
             <LoadError what="reply timing" />
           </div>
         ) : !summary ? (
@@ -206,46 +223,43 @@ export function RecentReplies({summary, error}: {summary: TimingSummary | null; 
           <NoReplies />
         ) : (
           <>
-            <Table aria-label="Recent replies">
-              <thead>
-                <tr>
-                  <Th scope="col">Message arrived</Th>
-                  <Th scope="col">Note</Th>
-                  <Th scope="col" className="text-right">
+            <Table stack aria-label="Recent replies">
+              <TableHeader>
+                <TableRow>
+                  <TableHead scope="col">Message arrived</TableHead>
+                  <TableHead scope="col">Note</TableHead>
+                  <TableHead scope="col" className="text-right">
                     Not measured
-                  </Th>
-                  <Th scope="col" className="text-right">
+                  </TableHead>
+                  <TableHead scope="col" className="text-right">
                     Reply time
-                  </Th>
-                </tr>
-              </thead>
-              <tbody>
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
                 {shown.map(item => (
-                  <tr key={item.event_id} className="hover:bg-subtle">
-                    <Td>
-                      <button
-                        type="button"
-                        onClick={() => setParams({reply: item.event_id})}
-                        className="font-medium hover:underline"
-                      >
-                        {dateTime(item.started_at)}
-                      </button>
-                    </Td>
-                    <Td className="text-muted">
+                  <TableRow key={item.event_id} className="hover:bg-accent/50">
+                    <TableCell className="stacked:flex-1">
+                      <RowName onClick={() => setParams({reply: item.event_id})}>{dateTime(item.started_at)}</RowName>
+                    </TableCell>
+                    <TableCell className="text-muted-foreground stacked:order-1 stacked:w-full stacked:empty:hidden">
                       {item.complete === false ? 'Incomplete' : slow(item.reply_ms, summary) ? 'Slower than usual' : ''}
-                    </Td>
-                    <Td className="tabular text-right whitespace-nowrap text-muted">{duration(item.unmeasured_ms)}</Td>
-                    <Td
+                    </TableCell>
+                    <TableCell className="tabular text-right whitespace-nowrap text-muted-foreground stacked:order-1">
+                      <CellName>Not measured</CellName>
+                      {duration(item.unmeasured_ms)}
+                    </TableCell>
+                    <TableCell
                       className={cn(
                         'tabular text-right font-medium whitespace-nowrap',
-                        slow(item.reply_ms, summary) && 'text-warn',
+                        slow(item.reply_ms, summary) && 'text-warning',
                       )}
                     >
                       {duration(item.reply_ms)}
-                    </Td>
-                  </tr>
+                    </TableCell>
+                  </TableRow>
                 ))}
-              </tbody>
+              </TableBody>
             </Table>
             <Pager
               page={page}
@@ -257,7 +271,7 @@ export function RecentReplies({summary, error}: {summary: TimingSummary | null; 
           </>
         )}
       </div>
-    </Card>
+    </Section>
   );
 }
 
@@ -283,7 +297,7 @@ export function ReplyDrawer({id}: {id: string | null}) {
       description={data?.started_at ? dateTime(data.started_at) : undefined}
       footer={
         valid && (
-          <LinkButton href={href('messages', {source: id})} variant="secondary">
+          <LinkButton href={href('messages', {source: id})} variant="outline">
             Open the message <ArrowUpRight aria-hidden />
           </LinkButton>
         )
@@ -301,11 +315,11 @@ export function ReplyDrawer({id}: {id: string | null}) {
         <div className="space-y-5">
           <dl className="grid grid-cols-2 gap-4">
             <div>
-              <dt className="text-[13px] text-muted">Reply time</dt>
+              <dt className="text-sm text-muted-foreground">Reply time</dt>
               <dd className="tabular text-2xl font-semibold">{duration(data.reply_ms)}</dd>
             </div>
             <div>
-              <dt className="text-[13px] text-muted">Attempts</dt>
+              <dt className="text-sm text-muted-foreground">Attempts</dt>
               <dd className="tabular text-2xl font-semibold">{data.attempts}</dd>
             </div>
           </dl>
@@ -314,30 +328,27 @@ export function ReplyDrawer({id}: {id: string | null}) {
           )}
           <SplitBar label="This reply’s time by kind" parts={data.stages} />
           {!data.stages.length ? (
-            <p className="text-sm text-muted">No stage timing was recorded for this message.</p>
+            <p className="text-sm text-muted-foreground">No stage timing was recorded for this message.</p>
           ) : (
-            <ul className="divide-y divide-line rounded-lg border border-line">
+            <List bordered>
               {data.stages.map(stage => (
                 <li key={stage.stage} className="px-4 py-3">
                   <div className="flex items-center gap-2">
                     <span className="min-w-0 flex-1 text-sm">
                       {stageName(stage.stage)}
-                      {stage.calls > 1 && <span className="text-muted"> · {stage.calls} calls</span>}
+                      {stage.calls > 1 && <span className="text-muted-foreground"> · {stage.calls} calls</span>}
                     </span>
                     <span className="tabular text-sm font-medium">{duration(stage.ms)}</span>
                   </div>
                   <div className="mt-1.5 flex items-center gap-2">
-                    <div className="h-1.5 flex-1 rounded-full bg-subtle">
-                      <div
-                        className="h-full rounded-full"
-                        style={{width: `${(100 * stage.ms) / max}%`, background: timingCategory(stage.category).color}}
-                      />
-                    </div>
-                    <span className="w-28 text-right text-xs text-muted">{timingCategory(stage.category).label}</span>
+                    <Meter value={stage.ms} max={max} color={timingCategory(stage.category).color} className="flex-1" />
+                    <span className="w-28 text-right text-xs text-muted-foreground">
+                      {timingCategory(stage.category).label}
+                    </span>
                   </div>
                 </li>
               ))}
-            </ul>
+            </List>
           )}
         </div>
       )}

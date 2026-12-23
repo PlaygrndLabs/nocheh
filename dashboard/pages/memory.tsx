@@ -1,7 +1,6 @@
 /**
  * Memory: what Nocheh knows, and correcting it. Facts it learned, the people
- * it knows, projects that group chats, the assistant's own notes, and the
- * long-term memory service.
+ * it knows, the assistant's own notes, and the long-term memory service.
  */
 import {useView} from '../lib/navigation';
 import {pageTabs, tabIds} from '../lib/page-tabs';
@@ -10,7 +9,6 @@ import {Facts} from './memory/facts';
 import {LongTerm} from './memory/longterm';
 import {Notes} from './memory/notes';
 import {People} from './memory/people';
-import {Projects} from './memory/projects';
 
 const views = tabIds('memory');
 const labels = pageTabs.memory;
@@ -25,7 +23,6 @@ export default function Memory() {
     >
       {view === 'facts' && <Facts />}
       {view === 'people' && <People />}
-      {view === 'projects' && <Projects />}
       {view === 'notes' && <Notes />}
       {view === 'longterm' && <LongTerm />}
     </Page>

@@ -1,6 +1,11 @@
 /** Create or edit a sharing rule: which chats' facts may be used in which chat. */
 import {useState} from 'react';
-import {Button, Field, Input, Segmented, Switch, Textarea} from '../../ui/core';
+import {Button} from '@/components/ui/button';
+import {Input} from '@/components/ui/input';
+import {Switch} from '@/components/ui/switch';
+import {Textarea} from '@/components/ui/textarea';
+import {Action} from '../../ui/action';
+import {FormField, Segmented, TickLine} from '../../ui/form';
 import {Dialog} from '../../ui/overlay';
 import {chatName} from '../../lib/chats-model';
 import {useChatDirectory} from '../../lib/chat-directory';
@@ -75,16 +80,9 @@ export function MoveTasksChoice({from, to, onChange}: {from: string; to: string;
   return (
     <div className="space-y-2">
       <p>{moveTasksText(from, to)}</p>
-      <label className="flex cursor-pointer items-start gap-2.5">
-        <input
-          type="checkbox"
-          className="mt-1 size-4 accent-accent"
-          onChange={event => onChange(event.target.checked)}
-        />
-        <span>
-          Take its tasks along to {to}, with every task under them. {from}’s chats then no longer see them.
-        </span>
-      </label>
+      <TickLine onChange={onChange}>
+        Take its tasks along to {to}, with every task under them. {from}’s chats then no longer see them.
+      </TickLine>
     </div>
   );
 }
@@ -164,18 +162,20 @@ export function RuleDialog({
       onOpenChange={onOpenChange}
       title={rule ? 'Edit sharing rule' : 'New sharing rule'}
       description={ruleAudienceText(destination ? chatName(target) : null)}
-      className="max-w-xl"
+      className="sm:max-w-xl"
       footer={
         <>
-          <Button onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button variant="primary" busy={action.busy === 'save'} disabled={!ready} onClick={() => void save()}>
-            {rule ? 'Save' : 'Create rule'}
+          <Button variant="outline" onClick={() => onOpenChange(false)}>
+            Cancel
           </Button>
+          <Action busy={action.busy === 'save'} disabled={!ready} onClick={() => void save()}>
+            {rule ? 'Save' : 'Create rule'}
+          </Action>
         </>
       }
     >
       <div className="space-y-5">
-        <Field label="Name" htmlFor="rule-name">
+        <FormField label="Name" htmlFor="rule-name">
           <Input
             id="rule-name"
             value={name}
@@ -184,7 +184,7 @@ export function RuleDialog({
             placeholder="e.g. Trip notes for the family group"
             onChange={event => setName(event.target.value)}
           />
-        </Field>
+        </FormField>
         <ChatPicker
           label="Share facts from"
           value={sources}
@@ -203,7 +203,7 @@ export function RuleDialog({
           hint="Groups and topics only. Private chats never share."
         />
         <div className="space-y-1.5">
-          <p className="text-[13px] font-medium">How</p>
+          <p className="text-sm font-medium">How</p>
           <Segmented
             label="How facts are shared"
             value={mode}
@@ -213,11 +213,11 @@ export function RuleDialog({
             ]}
             onChange={setMode}
           />
-          <p className="text-xs text-muted">{modeText[mode].hint}</p>
+          <p className="text-xs text-muted-foreground">{modeText[mode].hint}</p>
         </div>
         {/* Only the filter reads the notes. Hidden for a rule you approve, they are still kept and saved with it. */}
         {mode === 'filtered' && (
-          <Field label="Privacy notes (optional)" htmlFor="rule-notes" hint={privacyNotesHint}>
+          <FormField label="Privacy notes (optional)" htmlFor="rule-notes" hint={privacyNotesHint}>
             <Textarea
               id="rule-notes"
               value={instructions}
@@ -226,13 +226,13 @@ export function RuleDialog({
               dir="auto"
               onChange={event => setInstructions(event.target.value)}
             />
-          </Field>
+          </FormField>
         )}
         <div className="flex items-center justify-between gap-4">
           <label htmlFor="rule-on" className="text-sm font-medium">
             Rule is on
           </label>
-          <Switch id="rule-on" checked={enabled} onChange={setEnabled} label="Rule is on" />
+          <Switch id="rule-on" checked={enabled} onCheckedChange={setEnabled} aria-label="Rule is on" />
         </div>
       </div>
       <ActionError text={action.error} />

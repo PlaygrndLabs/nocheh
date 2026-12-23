@@ -1,13 +1,19 @@
 /** Settings › Assistant: how much Nocheh may do without asking, its role and skills for your private chat and for groups, the tools every chat may use, limits for each chat and for background jobs, the sealed box for jobs, and its built-in instructions. */
 import {useEffect, useState} from 'react';
 import {RotateCcw} from 'lucide-react';
+import {Badge} from '@/components/ui/badge';
+import {Button} from '@/components/ui/button';
+import {Input} from '@/components/ui/input';
+import {NativeSelect, NativeSelectOption} from '@/components/ui/native-select';
 import {apiPost, type ApiError} from '../../lib/api';
 import {useDraftSource} from '../../lib/drafts';
 import {refreshResources, useResource} from '../../lib/resource';
-import {cn} from '../../lib/utils';
 import {useChatDirectory} from '../../lib/chat-directory';
 import {chatName, unknownChat} from '../../lib/chats-model';
-import {Badge, Button, Card, CardHeader, Field, Input, LoadError, LoadingRows, Select} from '../../ui/core';
+import {ChoiceCards} from '../../ui/choice';
+import {FormField} from '../../ui/form';
+import {Section, SectionBody, SectionHeader} from '../../ui/section';
+import {LoadError, LoadingRows} from '../../ui/states';
 import {RoleAndSkills} from '../chats/role-skills';
 import {ToolSwitches} from '../chats/tools';
 import {BuiltInInstructions} from './instructions';
@@ -79,41 +85,36 @@ function OwnerFreedom() {
     discard: () => setChoice(null),
   });
   return (
-    <Card>
-      <CardHeader title="Acting for you" description="How much Nocheh may do without asking. No restart needed." />
-      <div className="px-5 pt-3 pb-5">
+    <Section>
+      <SectionHeader title="Acting for you" description="How much Nocheh may do without asking. No restart needed." />
+      <SectionBody>
         {error && !data ? (
           <LoadError what="this setting" />
         ) : !data ? (
           <LoadingRows rows={2} />
         ) : (
-          <div role="radiogroup" aria-label="Acting for you" className="grid gap-2 sm:grid-cols-2">
-            {freedom.map(option => (
-              <button
-                key={option.value}
-                type="button"
-                role="radio"
-                aria-checked={selected === option.value}
-                onClick={() => setChoice(option.value === saved ? null : option.value)}
-                className={cn(
-                  'rounded-lg border p-3.5 text-left transition-colors',
-                  selected === option.value ? 'border-accent bg-accent-soft' : 'border-line hover:border-line-strong',
-                )}
-              >
-                <span className="flex items-center gap-2 text-sm font-medium">
+          <ChoiceCards
+            label="Acting for you"
+            className="sm:grid-cols-2"
+            value={selected}
+            onChange={value => setChoice(value === saved ? null : value)}
+            options={freedom.map(option => ({
+              value: option.value,
+              title: (
+                <>
                   {option.title}
-                  {option.value === saved && selected !== saved && <Badge>Current</Badge>}
+                  {option.value === saved && selected !== saved && <Badge variant="secondary">Current</Badge>}
                   {option.value === 'approval_required' && (
-                    <span className="text-xs font-normal text-muted">(default)</span>
+                    <span className="text-xs font-normal text-muted-foreground">(default)</span>
                   )}
-                </span>
-                <span className="mt-1 block text-[13px] text-muted">{option.text}</span>
-              </button>
-            ))}
-          </div>
+                </>
+              ),
+              text: option.text,
+            }))}
+          />
         )}
-      </div>
-    </Card>
+      </SectionBody>
+    </Section>
   );
 }
 
@@ -179,35 +180,35 @@ function Limits() {
   });
 
   return (
-    <Card>
-      <CardHeader
+    <Section>
+      <SectionHeader
         title="Assistant limits"
         description="Defaults apply to every chat; a chat can have its own values. No restart needed."
         action={
-          <Select aria-label="Which chat" value={scope} onChange={e => setScope(e.target.value)} className="w-56">
-            <option value="">Defaults for every chat</option>
+          <NativeSelect aria-label="Which chat" value={scope} onChange={e => setScope(e.target.value)} className="w-56">
+            <NativeSelectOption value="">Defaults for every chat</NativeSelectOption>
             {(profiles.data?.profiles ?? []).map((p: any) => (
-              <option key={p.scope} value={p.scope}>
+              <NativeSelectOption key={p.scope} value={p.scope}>
                 {chatLabel(p.scope, p.owner)}
-              </option>
+              </NativeSelectOption>
             ))}
-          </Select>
+          </NativeSelect>
         }
       />
-      <div className="mt-3 border-t border-line">
+      <div className="border-t">
         {prefs.error && !data ? (
           <LoadError what="assistant limits" error={prefs.error} className="m-5" />
         ) : !data ? (
           <LoadingRows rows={3} />
         ) : (
-          <div className="grid gap-x-6 gap-y-5 px-5 py-5 sm:grid-cols-2">
+          <div className="grid gap-x-6 gap-y-5 px-4 py-5 sm:grid-cols-2">
             {Object.entries(data.schema).map(([key, spec]) => {
               const reset = changes[key] === null;
               const value = reset ? '' : (changes[key] ?? data.values[key] ?? '');
               const own = scope ? data.origins[key] === 'profile' : data.origins[key] !== 'default';
               const [title, hint] = names[key] ?? [key, ''];
               return (
-                <Field
+                <FormField
                   key={key}
                   label={title}
                   htmlFor={'pref-' + key}
@@ -226,14 +227,14 @@ function Limits() {
                 >
                   <div className="flex gap-2">
                     {spec.choices ? (
-                      <Select id={'pref-' + key} value={value} onChange={e => edit(key, e.target.value)}>
-                        {reset && <option value="">Default</option>}
+                      <NativeSelect id={'pref-' + key} value={value} onChange={e => edit(key, e.target.value)}>
+                        {reset && <NativeSelectOption value="">Default</NativeSelectOption>}
                         {spec.choices.map(choice => (
-                          <option key={choice} value={choice}>
+                          <NativeSelectOption key={choice} value={choice}>
                             {choice[0]!.toUpperCase() + choice.slice(1)}
-                          </option>
+                          </NativeSelectOption>
                         ))}
-                      </Select>
+                      </NativeSelect>
                     ) : (
                       <Input
                         id={'pref-' + key}
@@ -247,6 +248,7 @@ function Limits() {
                       />
                     )}
                     <Button
+                      variant="outline"
                       size="icon"
                       aria-label={`Reset ${title} to ${scope ? 'the default' : 'the built-in value'}`}
                       title={scope ? 'Use the default' : 'Use the built-in value'}
@@ -256,13 +258,13 @@ function Limits() {
                       <RotateCcw aria-hidden />
                     </Button>
                   </div>
-                </Field>
+                </FormField>
               );
             })}
           </div>
         )}
       </div>
-    </Card>
+    </Section>
   );
 }
 

@@ -1,11 +1,19 @@
 /** Nocheh noticed a name: remember it as a person or project, or link an account to someone known. */
 import {useId, useState} from 'react';
+import {Input} from '@/components/ui/input';
+import {NativeSelect, NativeSelectOptGroup, NativeSelectOption} from '@/components/ui/native-select';
 import {useResource} from '../../lib/resource';
 import {decisionLink} from '../../lib/supervision';
-import {Badge, Button, Details, Field, Input, Notice, Select, Technical} from '../../ui/core';
+import {Action} from '../../ui/action';
+import {Details, Technical} from '../../ui/details';
+import {FormField} from '../../ui/form';
+import {Notice} from '../../ui/states';
+import {StatusBadge} from '../../ui/status';
 import {useFeedback} from '../../ui/overlay';
 import {EvidenceLinks, ReviewDrawer, type ReviewState} from './review-drawer';
+import {identityTitle} from './decision-lines';
 import {stateLabel, useCommand} from './shared';
+import {List} from '../../ui/list';
 
 /** Another name for the same person or project, waiting on this card. */
 type FoldedName = {id: string; name: string; reason?: string; revision: number; source_reference?: {id: string} | null};
@@ -27,12 +35,6 @@ type Suggestion = {
 type Known = {id: string; name: string; kind: string};
 
 const ENTITY_ID = /^[a-f0-9]{64}$/;
-
-export function identityTitle(kind: string | undefined, name: string) {
-  if (kind === 'project') return `Remember the project “${name}”?`;
-  if (kind === 'binding') return `Is this account ${name}?`;
-  return `Remember “${name}”?`;
-}
 
 export function IdentityReview({
   suggestion,
@@ -106,64 +108,74 @@ export function IdentityReview({
       footer={
         pending && !folded && maybe ? (
           <>
-            <Button
-              variant="primary"
+            <Action
               busy={command.busy === 'same'}
               disabled={locked || review.stale}
               onClick={() => void decide('confirm', suggestion.candidate_entity_id!, 'same')}
             >
               Same person
-            </Button>
-            <Button
+            </Action>
+            <Action
+              variant="outline"
               busy={command.busy === 'new'}
               disabled={locked || review.stale}
               onClick={() => void decide('confirm', '', 'new')}
             >
               Someone new
-            </Button>
-            <Button busy={command.busy === 'reject'} disabled={locked} onClick={() => void decide('reject')}>
+            </Action>
+            <Action
+              variant="outline"
+              busy={command.busy === 'reject'}
+              disabled={locked}
+              onClick={() => void decide('reject')}
+            >
               Dismiss
-            </Button>
+            </Action>
           </>
         ) : pending && !folded ? (
           <>
-            <Button
-              variant="primary"
+            <Action
               busy={command.busy === 'confirm'}
               disabled={locked || review.stale || (binding && (!target.trim() || !!targetError))}
               onClick={() => void decide('confirm', target.trim())}
             >
               {binding ? 'Link' : 'Remember'}
-            </Button>
-            <Button busy={command.busy === 'reject'} disabled={locked} onClick={() => void decide('reject')}>
+            </Action>
+            <Action
+              variant="outline"
+              busy={command.busy === 'reject'}
+              disabled={locked}
+              onClick={() => void decide('reject')}
+            >
               Dismiss
-            </Button>
+            </Action>
           </>
         ) : undefined
       }
     >
       {!pending && (
-        <Badge tone={tone} dot>
+        <StatusBadge tone={tone} dot>
           {label}
-        </Badge>
+        </StatusBadge>
       )}
       {folded && (
         <Notice
           tone="info"
           title="This name waits on another card"
           action={
-            <Button
+            <Action
+              variant="outline"
               size="sm"
               busy={command.busy === 'split:' + suggestion.id}
               disabled={locked}
               onClick={() => void split(suggestion)}
             >
               Not the same
-            </Button>
+            </Action>
           }
         >
           Nocheh thinks it is the same {suggestion.kind === 'project' ? 'project' : 'person'}.{' '}
-          <a className="text-accent-text hover:underline" href={decisionLink('entity', suggestion.merged_into!)}>
+          <a className="link" href={decisionLink('entity', suggestion.merged_into!)}>
             Open that card
           </a>{' '}
           to answer for every name at once.
@@ -177,35 +189,38 @@ export function IdentityReview({
         </Notice>
       )}
       {suggestion.reason && (
-        <blockquote dir="auto" className="border-l-2 border-line-strong pl-3 text-sm text-fg/80">
+        <blockquote dir="auto" className="border-l-2 border-input pl-3 text-sm text-foreground/80">
           {suggestion.reason}
         </blockquote>
       )}
       {pending && also.length > 0 && (
         <div>
-          <h3 className="text-[13px] font-medium text-muted">Also called</h3>
-          <p className="mt-0.5 text-xs text-muted">Remember keeps every name below for this one {suggestion.kind}.</p>
-          <ul className="mt-2 divide-y divide-line rounded-lg border border-line" aria-label="Also called">
+          <h3 className="text-sm font-medium text-muted-foreground">Also called</h3>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            Remember keeps every name below for this one {suggestion.kind}.
+          </p>
+          <List bordered aria-label="Also called" className="mt-2">
             {also.map(name => (
               <li key={name.id} className="flex items-center justify-between gap-3 px-3 py-2">
                 <span dir="auto" className="min-w-0 text-sm break-words">
                   {name.name}
                 </span>
-                <Button
+                <Action
+                  variant="outline"
                   size="sm"
                   busy={command.busy === 'split:' + name.id}
                   disabled={locked}
                   onClick={() => void split(name)}
                 >
                   Not the same
-                </Button>
+                </Action>
               </li>
             ))}
-          </ul>
+          </List>
         </div>
       )}
       {binding && pending && (
-        <Field
+        <FormField
           label="Person to link to"
           htmlFor={id + '-target'}
           error={targetError}
@@ -219,7 +234,7 @@ export function IdentityReview({
             disabled={!!command.busy}
             onChange={event => setTarget(event.target.value)}
           />
-        </Field>
+        </FormField>
       )}
       {pending && !folded && !binding && (
         <SameAs suggestion={suggestion} locked={locked || !!review.stale} onClose={onClose} />
@@ -276,39 +291,39 @@ function SameAs({suggestion, locked, onClose}: {suggestion: Suggestion; locked: 
   return (
     <Details summary="Same as…">
       <div className="space-y-3">
-        <p className="text-[13px] text-muted">
+        <p className="text-sm text-muted-foreground">
           Is this the same {kind} as another name? Pick it. A waiting card then answers for both names, and a {kind}{' '}
           Nocheh knows gets this name too.
         </p>
         <div className="flex flex-wrap items-end gap-2">
-          <Field label="Same as" htmlFor={id + '-same'} className="min-w-48 flex-1">
-            <Select id={id + '-same'} value={choice} onChange={event => setChoice(event.target.value)}>
-              <option value="">Choose…</option>
+          <FormField label="Same as" htmlFor={id + '-same'} className="min-w-48 flex-1">
+            <NativeSelect id={id + '-same'} value={choice} onChange={event => setChoice(event.target.value)}>
+              <NativeSelectOption value="">Choose…</NativeSelectOption>
               {waiting.length > 0 && (
-                <optgroup label="Waiting for you">
+                <NativeSelectOptGroup label="Waiting for you">
                   {waiting.map(card => (
-                    <option key={card.id} value={'card:' + card.id}>
+                    <NativeSelectOption key={card.id} value={'card:' + card.id}>
                       {card.name}
-                    </option>
+                    </NativeSelectOption>
                   ))}
-                </optgroup>
+                </NativeSelectOptGroup>
               )}
               {remembered.length > 0 && (
-                <optgroup label={kind === 'project' ? 'Projects Nocheh knows' : 'People Nocheh knows'}>
+                <NativeSelectOptGroup label={kind === 'project' ? 'Projects Nocheh knows' : 'People Nocheh knows'}>
                   {remembered.map(entity => (
-                    <option key={entity.id} value={'entity:' + entity.id}>
+                    <NativeSelectOption key={entity.id} value={'entity:' + entity.id}>
                       {entity.name}
-                    </option>
+                    </NativeSelectOption>
                   ))}
-                </optgroup>
+                </NativeSelectOptGroup>
               )}
-            </Select>
-          </Field>
-          <Button busy={!!command.busy} disabled={locked || !chosen} onClick={() => void apply()}>
+            </NativeSelect>
+          </FormField>
+          <Action variant="outline" busy={!!command.busy} disabled={locked || !chosen} onClick={() => void apply()}>
             {type === 'entity' ? 'Remember as this' : 'Move to that card'}
-          </Button>
+          </Action>
         </div>
-        {command.error && <p className="text-xs text-bad">{command.error}</p>}
+        {command.error && <p className="text-xs text-destructive">{command.error}</p>}
       </div>
     </Details>
   );

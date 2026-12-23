@@ -1,24 +1,39 @@
-/** Home: is Nocheh working, what needs the owner, what setup is left, and a few numbers for today. */
-import {AlertTriangle, ArrowRight, CheckCircle2, Circle, CircleDashed, XCircle} from 'lucide-react';
+/** Home: one line on how Nocheh is, a few numbers for today, what needs the owner, and what is left to set up. */
+import {AlertTriangle, ArrowRight, Check, CheckCircle2, Circle, CircleDashed} from 'lucide-react';
+import {Badge} from '@/components/ui/badge';
+import {Skeleton} from '@/components/ui/skeleton';
 import {setupSteps, type SetupStep} from '../lib/get-started';
 import {useResource} from '../lib/resource';
 import {href} from '../lib/routes';
 import {useSettings} from '../lib/settings';
 import {memoryAvailability} from '../lib/supervision';
 import {sendIssue} from '../lib/system-health';
-import {cn} from '../lib/utils';
-import {Badge, Card, CardHeader, LoadError, Skeleton, Stat, type Tone} from '../ui/core';
+import {List, ListRow} from '../ui/list';
 import {Page} from '../ui/page';
+import {Section, SectionHeader} from '../ui/section';
+import {Stat} from '../ui/stat';
+import {EmptyState, LoadError, LoadingRows} from '../ui/states';
+import {Dot, type Tone} from '../ui/status';
+import {useDecisionLine} from './inbox/decision-lines';
+import {byNewest, fromNow, type DecisionList} from './inbox/shared';
+import {day, localDay, taskQueries, type TaskPage} from './tasks/model';
 
 type Item = {tone: Tone; text: string; detail?: string; link: string; action: string};
 
 const money = (value: number) =>
   value === 0 ? '$0' : value < 0.01 ? '<$0.01' : '$' + value.toFixed(value < 10 ? 2 : 0);
+/** Waiting decisions shown here; the inbox has the rest. */
+const DECISIONS = 5;
+/** Tasks finished this week shown here; the Tasks page has the rest. */
+const FINISHED = 5;
 
 export default function Home() {
   const monitoring = useResource<any>('/monitoring', 15000);
   const status = useResource<any>('/status', 30000);
-  const decisions = useResource<any>('/decisions?limit=1', 30000);
+  const decisions = useResource<DecisionList>('/decisions?limit=' + DECISIONS, 30000);
+  const decisionLine = useDecisionLine();
+  const due = useResource<TaskPage>(`/tasks?${taskQueries.today}&scope=all&limit=1`, 60000);
+  const done = useResource<TaskPage>(`/tasks?${taskQueries.done}&scope=all&limit=${FINISHED}`, 60000);
   const memory = useResource<any>('/memory/longterm', 30000);
   const usage = useResource<any>('/usage?days=1', 60000);
   const settings = useSettings();
@@ -58,13 +73,6 @@ export default function Home() {
       link: href('settings', {view: 'models'}),
       action: 'Choose a model',
     });
-  if (waiting)
-    items.push({
-      tone: 'warn',
-      text: waiting === 1 ? '1 decision is waiting for you' : `${waiting} decisions are waiting for you`,
-      link: href('inbox'),
-      action: 'Open inbox',
-    });
   if (down.length)
     items.push({
       tone: 'bad',
@@ -102,165 +110,223 @@ export default function Home() {
       action: 'Open memory',
     });
 
+  const broken = items.filter(item => item.tone === 'bad').length;
   const loading = !m && !monitoring.error;
-  const headline = loading
+  // The page's one line: how Nocheh is, then how much waits.
+  const summary: {tone: Tone; text: string} | null = loading
     ? null
-    : monitoring.error && !m
-      ? {
-          tone: 'warn' as Tone,
-          text: 'Status unavailable',
-          detail: 'Nocheh’s status couldn’t be read. It may be restarting.',
-        }
-      : items.some(i => i.tone === 'bad')
-        ? {tone: 'bad' as Tone, text: 'Something needs attention', detail: 'See below for what isn’t working.'}
-        : items.length
-          ? {tone: 'warn' as Tone, text: 'Nocheh is running', detail: 'A few things need you.'}
-          : open.size
-            ? {tone: 'warn' as Tone, text: 'Nocheh is running', detail: 'Finish setting it up below.'}
-            : {tone: 'good' as Tone, text: 'Nocheh is running', detail: 'Everything is working and nothing needs you.'};
+    : !m
+      ? {tone: 'warn', text: 'Nocheh’s status couldn’t be read. It may be restarting.'}
+      : {
+          tone: broken ? 'bad' : items.length || waiting || open.size ? 'warn' : 'good',
+          text: [
+            m.application?.ok === false
+              ? 'Nocheh isn’t answering.'
+              : broken
+                ? `Nocheh is running, but ${broken === 1 ? 'one thing isn’t' : `${broken} things aren’t`} working.`
+                : 'Nocheh is running.',
+            waiting
+              ? `${waiting === 1 ? '1 decision waits' : `${waiting} decisions wait`} for you.`
+              : items.length || broken
+                ? ''
+                : open.size
+                  ? 'Finish setting it up below.'
+                  : 'Nothing needs you.',
+          ]
+            .filter(Boolean)
+            .join(' '),
+        };
 
   const rows: any[] = usage.data?.rows ?? [];
   const cost = rows.reduce((n, r) => n + (r.cost_usd ?? 0), 0);
   const costKnown = rows.every(r => r.cost_complete !== false && r.cost_usd !== null);
   const replies = rows.filter(r => r.part === 'reply').reduce((n, r) => n + (r.calls ?? 0), 0);
-  const HeadIcon = headline?.tone === 'good' ? CheckCircle2 : headline?.tone === 'bad' ? XCircle : AlertTriangle;
+  const number = (known: boolean, failed: unknown, value: string) => (known ? value : failed ? '—' : '…');
+  const decided = [...(decisions.data?.items ?? [])].sort(byNewest);
+  const dueCount = due.data?.counts.today ?? 0;
+  const week = new Date(Date.now() - 7 * 86400000).toISOString();
+  const finished = (done.data?.tasks ?? []).filter(task => (task.done_at ?? '') >= week);
 
   return (
     <Page title="Home">
-      {/* What needs the owner and what is left to set up sit side by side, so Today stays on the first screen. */}
-      <div className={cn('grid items-start gap-5', open.size > 0 && 'lg:grid-cols-2')}>
-        <Card className="overflow-hidden">
-          <div className="flex items-center gap-4 px-5 py-5">
-            {headline ? (
-              <>
-                <span
-                  className={cn(
-                    'grid size-11 shrink-0 place-items-center rounded-full',
-                    headline.tone === 'good' && 'bg-good-soft text-good',
-                    headline.tone === 'warn' && 'bg-warn-soft text-warn',
-                    headline.tone === 'bad' && 'bg-bad-soft text-bad',
-                  )}
-                >
-                  <HeadIcon className="size-6" aria-hidden />
-                </span>
-                <div>
-                  <p className="text-lg font-semibold">{headline.text}</p>
-                  <p className="text-sm text-muted">{headline.detail}</p>
-                </div>
-              </>
-            ) : (
-              <div className="w-full space-y-2">
-                <Skeleton className="h-6 w-48" />
-                <Skeleton className="h-4 w-72" />
-              </div>
-            )}
-          </div>
-          {items.length > 0 && (
-            <ul aria-label="What needs you" className="border-t border-line">
-              {items.map(item => (
-                <li key={item.text} className="border-b border-line last:border-b-0">
-                  <a href={item.link} className="flex items-center gap-3 px-5 py-3 transition-colors hover:bg-subtle">
-                    <span
-                      aria-hidden
-                      className={cn(
-                        'size-2 shrink-0 rounded-full',
-                        item.tone === 'bad' ? 'bg-bad' : item.tone === 'warn' ? 'bg-warn' : 'bg-muted',
-                      )}
-                    />
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-sm font-medium">{item.text}</span>
-                      {item.detail && <span className="block text-xs text-muted">{item.detail}</span>}
-                    </span>
-                    <span className="hidden shrink-0 items-center gap-1 text-[13px] font-medium text-accent-text sm:flex">
-                      {item.action} <ArrowRight className="size-3.5" aria-hidden />
-                    </span>
-                    <ArrowRight className="size-4 shrink-0 text-muted sm:hidden" aria-hidden />
-                  </a>
-                </li>
-              ))}
-            </ul>
-          )}
-          {decisions.error && !decisions.data && (
-            <p className="flex items-center gap-2 border-t border-line px-5 py-3 text-xs text-muted">
-              <CircleDashed className="size-3.5" aria-hidden /> Waiting decisions couldn’t be checked.{' '}
-              <a className="font-medium text-accent-text hover:underline" href={href('inbox')}>
-                Open inbox
-              </a>
-            </p>
-          )}
-        </Card>
+      {summary ? (
+        <p className="flex items-center gap-2.5 text-lg font-medium text-balance">
+          <Dot tone={summary.tone} className="size-2.5" />
+          {summary.text}
+        </p>
+      ) : (
+        <Skeleton className="h-7 w-80 max-w-full" />
+      )}
 
-        {open.size > 0 && <GetStarted steps={setup} />}
-      </div>
-
-      <div>
-        <h2 className="mb-3 text-sm font-medium text-muted">Today</h2>
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <Stat
-            label="Replies sent"
-            value={usage.data ? replies.toLocaleString() : usage.error ? '—' : '…'}
-            href={href('usage')}
-          />
-          <Stat
-            label="Model cost"
-            value={
-              usage.data ? (costKnown ? money(cost) : rows.length ? money(cost) + '+' : '$0') : usage.error ? '—' : '…'
-            }
-            hint={usage.data && !costKnown ? 'Some calls can’t be priced' : undefined}
-            href={href('usage')}
-          />
-          <Stat
-            label="Messages kept"
-            value={status.data ? Number(status.data.archive?.events ?? 0).toLocaleString() : status.error ? '—' : '…'}
-            hint="All time"
-            href={href('messages')}
-          />
-          <Stat
-            label="Long-term memory"
-            value={
-              <span className="text-lg">
-                {memory.data
-                  ? availability.state === 'ready'
-                    ? memory.data.syncing
-                      ? 'Learning'
-                      : 'Up to date'
-                    : availability.state === 'disabled'
-                      ? 'Off'
-                      : 'Limited'
-                  : memory.error
-                    ? '—'
-                    : '…'}
-              </span>
-            }
-            hint={memory.data?.syncing ? 'Catching up on new messages' : undefined}
-            href={href('memory', {view: 'longterm'})}
-          />
-        </div>
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Stat
+          label="Waiting for you"
+          value={number(!!decisions.data, decisions.error, String(waiting))}
+          hint={!decisions.data ? undefined : waiting ? 'In your inbox' : 'Nothing to decide'}
+          href={href('inbox')}
+        />
+        <Stat
+          label="Tasks for today"
+          value={number(!!due.data, due.error, String(dueCount))}
+          hint={due.data ? `${due.data.counts.open} open in all` : undefined}
+          href={href('tasks', {view: 'today'})}
+        />
+        <Stat
+          label="Replies today"
+          value={number(!!usage.data, usage.error, replies.toLocaleString())}
+          href={href('usage')}
+        />
+        <Stat
+          label="Cost today"
+          value={number(!!usage.data, usage.error, costKnown ? money(cost) : rows.length ? money(cost) + '+' : '$0')}
+          hint={usage.data && !costKnown ? 'Some calls can’t be priced' : undefined}
+          href={href('usage')}
+        />
       </div>
 
       {monitoring.error && m && <LoadError what="the latest status" />}
 
-      <Card>
-        <CardHeader title="Where things are" description="Everything Nocheh keeps belongs to you." />
-        <div className="grid gap-px overflow-hidden rounded-b-xl bg-line sm:grid-cols-3">
-          {[
-            {title: 'Chats', text: 'Turn Nocheh on in a group and see who are members there.', link: href('chats')},
-            {title: 'Messages', text: 'Search every message, and import old Telegram history.', link: href('messages')},
-            {title: 'Memory', text: 'See and correct what Nocheh has learned.', link: href('memory')},
-          ].map(card => (
-            <a
-              key={card.title}
-              href={card.link}
-              className="mt-px bg-surface px-5 py-4 transition-colors hover:bg-subtle"
-            >
-              <span className="flex items-center gap-1 text-sm font-medium">
-                {card.title} <ArrowRight className="size-3.5 text-muted" aria-hidden />
-              </span>
-              <span className="mt-0.5 block text-[13px] text-muted">{card.text}</span>
-            </a>
-          ))}
+      <div className="grid items-start gap-4 lg:grid-cols-3">
+        <div className="space-y-4 lg:col-span-2">
+          <Section>
+            <SectionHeader
+              title={
+                <>
+                  Needs you
+                  {waiting + items.length > 0 && (
+                    <Badge variant="secondary" className="tabular-nums">
+                      {waiting + items.length}
+                    </Badge>
+                  )}
+                </>
+              }
+              className="border-b"
+            />
+            {loading || (!decisions.data && !decisions.error) ? (
+              <LoadingRows rows={3} />
+            ) : items.length + decided.length === 0 ? (
+              // Without Nocheh's status, or the waiting decisions, nobody can say that nothing needs the owner.
+              m &&
+              decisions.data && (
+                <EmptyState icon={CheckCircle2} title="Nothing needs you right now">
+                  When Nocheh wants to send a message, run something or share a fact, it asks here first.
+                </EmptyState>
+              )
+            ) : (
+              <List aria-label="What needs you">
+                {items.map(item => (
+                  <ListRow
+                    key={item.text}
+                    href={item.link}
+                    icon={AlertTriangle}
+                    tone={item.tone}
+                    title={item.text}
+                    detail={item.detail}
+                    action={item.action}
+                  />
+                ))}
+                {decided.map(item => {
+                  const {title, summary, where, Icon} = decisionLine(item);
+                  return (
+                    <ListRow
+                      key={item.kind + ':' + item.id}
+                      href={href('inbox', {kind: item.kind, decision: item.id})}
+                      icon={Icon}
+                      title={title}
+                      detail={<span className="line-clamp-1">{summary || where}</span>}
+                      aside={fromNow(item.created_at)}
+                      action="Review"
+                    />
+                  );
+                })}
+              </List>
+            )}
+            {waiting > decided.length && decided.length > 0 && (
+              <p className="border-t px-4 py-2.5 text-sm">
+                <a className="link" href={href('inbox')}>
+                  {waiting - decided.length} more in the inbox
+                </a>
+              </p>
+            )}
+            {monitoring.error && !m && (
+              <p className="flex flex-wrap items-center gap-2 border-t px-4 py-3 text-sm text-muted-foreground first-of-type:border-t-0">
+                <CircleDashed className="size-3.5" aria-hidden /> What isn’t working couldn’t be checked.
+                <a className="link" href={href('system')}>
+                  Open System
+                </a>
+              </p>
+            )}
+            {decisions.error && !decisions.data && (
+              <p className="flex flex-wrap items-center gap-2 border-t px-4 py-3 text-sm text-muted-foreground">
+                <CircleDashed className="size-3.5" aria-hidden /> Waiting decisions couldn’t be checked.
+                <a className="link" href={href('inbox')}>
+                  Open inbox
+                </a>
+              </p>
+            )}
+          </Section>
         </div>
-      </Card>
+
+        <div className="space-y-4">
+          {open.size > 0 && <GetStarted steps={setup} />}
+          {finished.length > 0 && (
+            <Section>
+              <SectionHeader
+                title="Done this week"
+                className="border-b"
+                action={
+                  <a className="text-sm link" href={href('tasks', {view: 'done'})}>
+                    All
+                  </a>
+                }
+              />
+              <List aria-label="Done this week">
+                {finished.map(task => (
+                  <ListRow
+                    key={task.id}
+                    href={href('tasks', {view: 'done', task: task.id})}
+                    media={<Check className="size-4 text-success" aria-hidden />}
+                    title={<span className="line-clamp-1 font-normal">{task.title}</span>}
+                    aside={day(localDay(task.done_at!))}
+                    className="py-2.5"
+                  />
+                ))}
+              </List>
+            </Section>
+          )}
+          <Section>
+            <SectionHeader title="What Nocheh keeps" className="border-b" />
+            <List aria-label="What Nocheh keeps">
+              <ListRow
+                href={href('messages')}
+                title={<span className="font-normal">Messages</span>}
+                aside={number(
+                  !!status.data,
+                  status.error,
+                  Number(status.data?.archive?.events ?? 0).toLocaleString() + ' in all',
+                )}
+                className="py-2.5"
+              />
+              <ListRow
+                href={href('memory', {view: 'longterm'})}
+                title={<span className="font-normal">Long-term memory</span>}
+                aside={number(
+                  !!memory.data,
+                  memory.error,
+                  availability.state === 'ready'
+                    ? memory.data?.syncing
+                      ? 'Catching up'
+                      : 'Up to date'
+                    : availability.state === 'disabled'
+                      ? 'Off'
+                      : 'Limited',
+                )}
+                className="py-2.5"
+              />
+            </List>
+          </Section>
+        </div>
+      </div>
     </Page>
   );
 }
@@ -269,51 +335,49 @@ export default function Home() {
 function GetStarted({steps}: {steps: SetupStep[]}) {
   const done = steps.filter(step => step.done).length;
   return (
-    <Card>
-      <CardHeader
+    <Section>
+      <SectionHeader
         id="get-started"
         title="Get started"
-        description="A few steps to set up Nocheh. This list goes away once they’re all done."
         action={
-          <Badge>
+          <Badge variant="secondary">
             {done} of {steps.length} done
           </Badge>
         }
+        className="border-b"
       />
-      <ol aria-labelledby="get-started" className="mt-3 border-t border-line">
+      <ol aria-labelledby="get-started" className="divide-y">
         {steps.map(step => (
-          <li key={step.id} className="border-b border-line last:border-b-0">
-            {step.done ? (
-              <div className="flex items-center gap-3 px-5 py-3">
-                <CheckCircle2 className="size-5 shrink-0 text-good" aria-hidden />
-                <span className="text-sm text-muted">
-                  <span className="sr-only">Done: </span>
-                  {step.title}
+          <ListRow
+            key={step.id}
+            href={step.done ? undefined : step.link}
+            media={
+              step.done ? (
+                <CheckCircle2 className="size-4 text-success" aria-hidden />
+              ) : step.warning ? (
+                <AlertTriangle className="size-4 text-warning" aria-hidden />
+              ) : (
+                <Circle className="size-4 text-muted-foreground" aria-hidden />
+              )
+            }
+            title={
+              <span className={step.done ? 'font-normal text-muted-foreground' : undefined}>
+                <span className="sr-only">{step.done ? 'Done: ' : 'To do: '}</span>
+                {step.title}
+              </span>
+            }
+            detail={step.done ? undefined : <span className="block text-xs">{step.detail}</span>}
+            meta={
+              !step.done && (
+                <span className="inline-flex items-center gap-1 font-medium text-foreground">
+                  {step.action} <ArrowRight className="size-3" aria-hidden />
                 </span>
-              </div>
-            ) : (
-              <a href={step.link} className="flex items-center gap-3 px-5 py-3 transition-colors hover:bg-subtle">
-                {step.warning ? (
-                  <AlertTriangle className="size-5 shrink-0 text-warn" aria-hidden />
-                ) : (
-                  <Circle className="size-5 shrink-0 text-muted" aria-hidden />
-                )}
-                <span className="min-w-0 flex-1">
-                  <span className="block text-sm font-medium">
-                    <span className="sr-only">To do: </span>
-                    {step.title}
-                  </span>
-                  <span className="block text-xs text-muted">{step.detail}</span>
-                </span>
-                <span className="hidden shrink-0 items-center gap-1 text-[13px] font-medium text-accent-text sm:flex">
-                  {step.action} <ArrowRight className="size-3.5" aria-hidden />
-                </span>
-                <ArrowRight className="size-4 shrink-0 text-muted sm:hidden" aria-hidden />
-              </a>
-            )}
-          </li>
+              )
+            }
+            className="py-2.5"
+          />
         ))}
       </ol>
-    </Card>
+    </Section>
   );
 }

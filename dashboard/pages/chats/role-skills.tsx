@@ -8,10 +8,16 @@
  */
 import {useState} from 'react';
 import {Plus, Trash2} from 'lucide-react';
+import {Button} from '@/components/ui/button';
+import {Input} from '@/components/ui/input';
+import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table';
+import {Textarea} from '@/components/ui/textarea';
 import {apiPost, type ApiError} from '../../lib/api';
 import {useDraftSource} from '../../lib/drafts';
 import {refreshResources, useResource} from '../../lib/resource';
-import {Button, Card, CardHeader, Field, Input, LoadError, LoadingRows, Table, Td, Textarea, Th} from '../../ui/core';
+import {FormField} from '../../ui/form';
+import {Section, SectionHeader, SectionBody} from '../../ui/section';
+import {LoadError, LoadingRows} from '../../ui/states';
 import {Drawer} from '../../ui/overlay';
 
 export type Skill = {name: string; description: string; body: string};
@@ -123,16 +129,16 @@ export function RoleAndSkills({
   });
 
   return (
-    <Card>
-      <CardHeader title={title} description={description} />
-      <div className="px-5 pt-3 pb-5">
+    <Section>
+      <SectionHeader title={title} description={description} />
+      <SectionBody>
         {persona.error && !data ? (
           <LoadError what="the role and skills" error={persona.error} />
         ) : !data ? (
           <LoadingRows rows={2} />
         ) : (
           <div className="space-y-5">
-            <Field
+            <FormField
               label="Role"
               htmlFor={'role-' + scope}
               error={checked ? problems.role : undefined}
@@ -157,11 +163,11 @@ export function RoleAndSkills({
                   setRole(event.target.value);
                 }}
               />
-            </Field>
+            </FormField>
             <div className="space-y-3">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <h3 className="text-[13px] font-medium">Skills</h3>
-                <p className="text-xs text-muted">
+                <h3 className="text-sm font-medium">Skills</h3>
+                <p className="text-xs text-muted-foreground">
                   {fallback
                     ? own
                       ? 'Your private chat can use these.'
@@ -174,43 +180,43 @@ export function RoleAndSkills({
                 </p>
               </div>
               {checked && problems.skills && (
-                <p className="text-xs text-bad" role="alert">
+                <p className="text-xs text-destructive" role="alert">
                   {problems.skills}
                 </p>
               )}
               {!currentSkills.length ? (
-                <p className="text-[13px] text-muted">No skills yet.</p>
+                <p className="text-sm text-muted-foreground">No skills yet.</p>
               ) : (
-                <div className="overflow-hidden rounded-lg border border-line">
+                <div className="overflow-hidden rounded-lg border">
                   <Table aria-label={'Skills in ' + where} className="table-fixed">
-                    <thead>
-                      <tr>
-                        <Th scope="col" className="w-2/5 sm:w-1/4">
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead scope="col" className="w-2/5 sm:w-1/4">
                           Name
-                        </Th>
-                        <Th scope="col">When to use it</Th>
-                        <Th scope="col" className="w-28">
+                        </TableHead>
+                        <TableHead scope="col">When to use it</TableHead>
+                        <TableHead scope="col" className="w-28">
                           <span className="sr-only">Edit or remove</span>
-                        </Th>
-                      </tr>
-                    </thead>
-                    <tbody>
+                        </TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
                       {currentSkills.map((skill, index) => (
-                        <tr key={index} className="last:[&>td]:border-b-0">
-                          <Td className="font-mono text-[13px] break-words">
-                            {skill.name || <span className="font-sans text-muted">New skill</span>}
-                          </Td>
-                          <Td className="text-[13px] text-muted">
+                        <TableRow key={index}>
+                          <TableCell className="font-mono text-sm break-words">
+                            {skill.name || <span className="font-sans text-muted-foreground">New skill</span>}
+                          </TableCell>
+                          <TableCell className="text-sm text-muted-foreground">
                             <span className="line-clamp-2" dir="auto">
                               {skill.description}
                             </span>
                             {checked && problems[index] && (
-                              <span className="block text-xs text-bad" role="alert">
+                              <span className="block text-xs text-destructive" role="alert">
                                 {problems[index]}
                               </span>
                             )}
-                          </Td>
-                          <Td className="py-1.5 text-right whitespace-nowrap">
+                          </TableCell>
+                          <TableCell className="py-1.5 text-right whitespace-nowrap">
                             <Button
                               size="sm"
                               variant="ghost"
@@ -232,14 +238,15 @@ export function RoleAndSkills({
                             >
                               <Trash2 aria-hidden />
                             </Button>
-                          </Td>
-                        </tr>
+                          </TableCell>
+                        </TableRow>
                       ))}
-                    </tbody>
+                    </TableBody>
                   </Table>
                 </div>
               )}
               <Button
+                variant="outline"
                 size="sm"
                 disabled={currentSkills.length >= LIMITS.skills}
                 onClick={() => {
@@ -253,7 +260,7 @@ export function RoleAndSkills({
             </div>
           </div>
         )}
-      </div>
+      </SectionBody>
       <Drawer
         open={open !== null && !!currentSkills[open]}
         onOpenChange={next => !next && setOpen(null)}
@@ -261,16 +268,14 @@ export function RoleAndSkills({
         description={'A skill Nocheh may use in ' + where + '.'}
         footer={
           <>
-            <Button variant="primary" onClick={() => setOpen(null)}>
-              Done
-            </Button>
-            <p className="ml-auto self-center text-xs text-muted">Save from the top of the page.</p>
+            <Button onClick={() => setOpen(null)}>Done</Button>
+            <p className="ml-auto self-center text-xs text-muted-foreground">Save from the top of the page.</p>
           </>
         }
       >
         {open !== null && currentSkills[open] && (
           <div className="space-y-4">
-            <Field label="Name" htmlFor={`skill-${scope}-${open}-name`}>
+            <FormField label="Name" htmlFor={`skill-${scope}-${open}-name`}>
               <Input
                 id={`skill-${scope}-${open}-name`}
                 value={currentSkills[open].name}
@@ -279,8 +284,8 @@ export function RoleAndSkills({
                 spellCheck={false}
                 onChange={event => editSkill(open, {name: event.target.value})}
               />
-            </Field>
-            <Field label="When to use it" htmlFor={`skill-${scope}-${open}-when`}>
+            </FormField>
+            <FormField label="When to use it" htmlFor={`skill-${scope}-${open}-when`}>
               <Input
                 id={`skill-${scope}-${open}-when`}
                 dir="auto"
@@ -288,8 +293,8 @@ export function RoleAndSkills({
                 placeholder="When someone asks what to cook this week."
                 onChange={event => editSkill(open, {description: event.target.value})}
               />
-            </Field>
-            <Field
+            </FormField>
+            <FormField
               label="Instructions"
               htmlFor={`skill-${scope}-${open}-body`}
               error={checked ? problems[open] : undefined}
@@ -302,10 +307,10 @@ export function RoleAndSkills({
                 placeholder="What Nocheh should do when this skill applies."
                 onChange={event => editSkill(open, {body: event.target.value})}
               />
-            </Field>
+            </FormField>
           </div>
         )}
       </Drawer>
-    </Card>
+    </Section>
   );
 }

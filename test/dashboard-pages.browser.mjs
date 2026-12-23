@@ -33,15 +33,16 @@ const pages = [
   ['home', 'Home'],
   ['inbox', 'Inbox'],
   ['tasks', 'Tasks'],
+  ['projects', 'Projects'],
   ['schedules', 'Schedules'],
   ['chats', 'Chats'],
-  ['members', 'Members'],
-  ['keys', 'Keys'],
   ['messages', 'Messages'],
+  ['members', 'Members'],
   ['memory', 'Memory'],
+  ['connections', 'Connections'],
+  ['keys', 'Keys'],
   ['usage', 'Usage'],
   ['system', 'System'],
-  ['connections', 'Connections'],
   ['settings', 'Settings'],
 ];
 /** Every page, every tab, and an open chat. */
@@ -60,7 +61,11 @@ const routes = [
   ['members?member=' + MIRA, 'Members'],
   ['members?add=new', 'Members'],
   ['messages?view=import', 'Messages'],
-  ...['people', 'projects', 'notes', 'longterm'].map(view => ['memory?view=' + view, 'Memory']),
+  ...['people', 'notes', 'longterm'].map(view => ['memory?view=' + view, 'Memory']),
+  ...['', '&tab=role', '&tab=connections', '&tab=knowledge'].map(tab => [
+    'projects?project=' + 'ab'.repeat(32) + tab,
+    'Projects',
+  ]),
   ...['work', 'sends', 'machines', 'backups', 'databases'].map(view => ['system?view=' + view, 'System']),
   ...[
     'general',
@@ -266,7 +271,7 @@ test('the sidebar lists the open page’s tabs and opens any page’s tab direct
   await page.getByRole('tab', {name: 'Long-term memory', selected: true}).waitFor();
   assert.match(page.url(), /#memory\?view=longterm$/);
   await page.getByRole('button', {name: 'Collapse navigation'}).click();
-  assert.equal(await nav.getByRole('list').count(), 0);
+  assert.equal(await nav.getByRole('list', {name: /tabs$/}).count(), 0);
   await page.getByRole('button', {name: 'Expand navigation'}).click();
   await page.evaluate(() => localStorage.removeItem('nocheh.sidebar-groups.v1'));
   assert.deepEqual(problems, []);
@@ -321,14 +326,15 @@ test('Settings › Features lists the parts of Nocheh with their state and choos
     (await menu.getByRole('switch').evaluateAll(all => all.map(item => item.getAttribute('aria-label')))).map(name =>
       name.replace(/^Show (.*) in the menu$/, '$1'),
     ),
-    ['Schedules', 'Members', 'Keys', 'Messages', 'Memory', 'Usage', 'Connections'],
+    ['Schedules', 'Messages', 'Members', 'Memory', 'Connections', 'Keys', 'Usage'],
   );
   // The pages of the menu, without the tabs listed under the open page.
   const listed = async () =>
-    (await nav.locator(':scope > div > div > a').allTextContents()).map(text => text.trim().replace(/\d+$/, ''));
+    (await nav.locator('[data-sidebar=menu-button]').allTextContents()).map(text => text.trim().replace(/\d+$/, ''));
   await menu.getByRole('button', {name: 'Tracker pages only'}).click();
   for (const name of ['Schedules', 'Keys', 'Usage', 'Connections'])
     assert.equal(await menu.getByRole('switch', {name: `Show ${name} in the menu`}).isChecked(), false, name);
+  assert.equal(await menu.getByRole('button', {name: 'Tracker pages only'}).isDisabled(), true, 'it is chosen now');
   await menu.getByText('Not saved').waitFor();
   assert.deepEqual(
     await listed(),
@@ -336,7 +342,7 @@ test('Settings › Features lists the parts of Nocheh with their state and choos
     'nothing leaves before Save',
   );
   await save();
-  const kept = ['Home', 'Inbox', 'Tasks', 'Chats', 'Members', 'Messages', 'Memory', 'System', 'Settings'];
+  const kept = ['Home', 'Inbox', 'Tasks', 'Projects', 'Chats', 'Messages', 'Members', 'Memory', 'System', 'Settings'];
   assert.deepEqual(await listed(), kept);
   // A hidden page still opens by its address, and shows in the menu while it is open.
   await page.goto(origin + '/#keys');
@@ -346,7 +352,7 @@ test('Settings › Features lists the parts of Nocheh with their state and choos
   await page.goto(origin + '/#settings?view=features');
   await menu.getByRole('switch', {name: 'Show Usage in the menu'}).click();
   await save();
-  assert.deepEqual(await listed(), [...kept.slice(0, 7), 'Usage', ...kept.slice(7)]);
+  assert.deepEqual(await listed(), [...kept.slice(0, 8), 'Usage', ...kept.slice(8)]);
   await menu.getByRole('button', {name: 'Show every page'}).click();
   await save();
   assert.deepEqual(
@@ -370,7 +376,8 @@ test('old bookmarks open the page and tab that now hold them', async () => {
     ['sharing', 'Chats', 'Sharing', '#chats?view=rules'],
     ['archive', 'Messages', null, '#messages'],
     ['imports', 'Messages', 'Import', '#messages?view=import'],
-    ['projects', 'Memory', 'Projects', '#memory?view=projects'],
+    ['memory?view=projects', 'Projects', null, '#projects'],
+    ['memory?project=p1&view=projects', 'Projects', null, '#projects?project=p1'],
     ['learned', 'Memory', 'Facts', '#memory?view=facts'],
     ['memoryMap', 'Memory', 'People', '#memory?view=people'],
     ['memoryMap?request=r1', 'Inbox', null, '#inbox?kind=memory_access&decision=r1'],
@@ -396,7 +403,8 @@ test('home leads with what needs the owner', async () => {
   const {page, problems} = await open('home');
   const needs = page.getByRole('list', {name: 'What needs you'});
   await needs.getByRole('link').first().waitFor();
-  await page.getByRole('heading', {name: 'Today'}).waitFor();
+  await page.getByRole('link', {name: /^Waiting for you\s*\d+/}).waitFor();
+  await page.getByRole('link', {name: /^Replies today/}).waitFor();
   assert.deepEqual(problems, []);
   await page.close();
 });
@@ -546,7 +554,7 @@ test('WhatsApp is turned on with the owner’s number, and the spare phone is li
   await card.getByText('Linked as Spare phone · +15550000002.').waitFor({timeout: 20000});
   assert.equal(await card.getByLabel('Pairing code').count(), 0);
   await card.getByRole('button', {name: 'Unlink'}).click();
-  await page.getByRole('dialog', {name: 'Unlink the spare phone?'}).getByRole('button', {name: 'Unlink'}).click();
+  await page.getByRole('alertdialog', {name: 'Unlink the spare phone?'}).getByRole('button', {name: 'Unlink'}).click();
   await card.getByText('Not linked').waitFor();
   // Off again, so the rest of the preview runs without WhatsApp.
   await page.getByRole('switch', {name: 'WhatsApp', exact: true}).click();
@@ -1049,13 +1057,13 @@ test('the memory search model can be changed after confirming a memory rebuild',
   const bar = page.getByRole('region', {name: 'Save changes'});
   // Cancelling the confirmation saves nothing.
   await bar.getByRole('button', {name: 'Save'}).click();
-  let dialog = page.getByRole('dialog', {name: 'Switch memory search to text-embedding-3-large?'});
+  let dialog = page.getByRole('alertdialog', {name: 'Switch memory search to text-embedding-3-large?'});
   await dialog.getByText(/learns again from your saved messages/).waitFor();
   await dialog.getByRole('button', {name: 'Cancel'}).click();
   await dialog.waitFor({state: 'detached'});
   await bar.getByText('1 unsaved change').waitFor();
   await bar.getByRole('button', {name: 'Save'}).click();
-  dialog = page.getByRole('dialog', {name: 'Switch memory search to text-embedding-3-large?'});
+  dialog = page.getByRole('alertdialog', {name: 'Switch memory search to text-embedding-3-large?'});
   await dialog.getByRole('button', {name: 'Switch and rebuild'}).click();
   await page.getByRole('status').filter({hasText: 'Saved and applied.'}).waitFor();
   await bar.getByText('No unsaved changes').waitFor();
@@ -1119,7 +1127,7 @@ test('a task is added, edited, finished and reopened from the Tasks page', async
     .filter({hasText: /→ High/})
     .getByRole('button', {name: /^Restore the version/})
     .click();
-  const restore = page.getByRole('dialog', {name: 'Restore this version?'});
+  const restore = page.getByRole('alertdialog', {name: 'Restore this version?'});
   await restore.getByRole('button', {name: 'Restore', exact: true}).click();
   await page.getByRole('status').filter({hasText: 'Version restored.'}).waitFor();
   await history.getByText(/Restored an earlier version/).waitFor();
@@ -1784,7 +1792,7 @@ test('Notion is connected through its sign-in, turned on with an approval choice
   await card.getByRole('switch', {name: 'Use Notion', checked: true}).waitFor();
   assert.equal(await card.getByLabel('Ask me first').inputValue(), 'everything');
   await card.getByRole('button', {name: 'Disconnect'}).click();
-  await page.getByRole('dialog', {name: 'Disconnect Notion?'}).getByRole('button', {name: 'Disconnect'}).click();
+  await page.getByRole('alertdialog', {name: 'Disconnect Notion?'}).getByRole('button', {name: 'Disconnect'}).click();
   await card.getByText('Not connected').waitFor();
   await card.getByRole('switch', {name: 'Use Notion', checked: false}).waitFor();
   // A wrong Business-plan token is refused in plain words.
@@ -1824,7 +1832,7 @@ test('your Gmail takes your Google keys, signs in through Google and disconnects
   assert.equal(new URL(page.url()).search, '');
   assert.match(page.url(), /#connections$/);
   await card.getByRole('button', {name: 'Disconnect'}).click();
-  await page.getByRole('dialog', {name: 'Disconnect Gmail?'}).getByRole('button', {name: 'Disconnect'}).click();
+  await page.getByRole('alertdialog', {name: 'Disconnect Gmail?'}).getByRole('button', {name: 'Disconnect'}).click();
   await card.getByText('Not connected').waitFor();
   // With the keys still saved, the button says what the error messages say: Connect Gmail.
   await card.getByRole('button', {name: 'Connect Gmail'}).click();
@@ -1888,7 +1896,10 @@ test('Google Sheets connect for you or a project, each with its own picked sheet
   await box('Sample budget Made', true).waitFor();
   // All sheets asks first, then saves at once.
   await card.getByRole('radio', {name: 'All sheets'}).click();
-  await page.getByRole('dialog', {name: 'Open all sheets?'}).getByRole('button', {name: 'Open all sheets'}).click();
+  await page
+    .getByRole('alertdialog', {name: 'Open all sheets?'})
+    .getByRole('button', {name: 'Open all sheets'})
+    .click();
   await card.getByRole('radio', {name: 'All sheets', checked: true}).waitFor();
   await page.reload();
   await card.getByRole('radio', {name: 'All sheets', checked: true}).waitFor();
@@ -1896,10 +1907,9 @@ test('Google Sheets connect for you or a project, each with its own picked sheet
   await box('Sample budget Made', true).click();
   await box('Sample budget Made').waitFor({state: 'detached'});
   // A project's has its own sign-in and list, and shows on the Projects tab.
-  const project = 'memory?view=projects&project=' + 'ab'.repeat(32);
+  const project = 'projects?tab=connections&project=' + 'ab'.repeat(32);
   await page.goto(origin + '/#' + project);
-  const drawer = page.getByRole('dialog', {name: 'Aurora field guide'});
-  const sheets = drawer.getByRole('region', {name: 'Google Sheets for this project'});
+  const sheets = page.getByRole('region', {name: 'Google Sheets for this project'});
   await sheets.getByText('Not connected').waitFor();
   await sheets.getByRole('radio', {name: 'Picked sheets', checked: true}).waitFor();
   await sheets.getByRole('button', {name: 'Connect Google Sheets'}).click();
@@ -1916,18 +1926,20 @@ test('Google Sheets connect for you or a project, each with its own picked sheet
   await row.getByText('1 sheet').waitFor();
   await page.goto(origin + '/#' + project);
   await sheets.getByRole('button', {name: 'Disconnect'}).click();
-  await page.getByRole('dialog', {name: 'Disconnect Google Sheets?'}).getByRole('button', {name: 'Disconnect'}).click();
+  await page
+    .getByRole('alertdialog', {name: 'Disconnect Google Sheets?'})
+    .getByRole('button', {name: 'Disconnect'})
+    .click();
   await sheets.getByText('Not connected').waitFor();
   assert.deepEqual(problems, []);
   await page.close();
 });
 
 test('a project has its own Notion: its sign-in and switch are apart from yours, and Nothing asks me is not offered', async () => {
-  // ADR-0268: the project's Notion card in Memory › Projects signs in on its own and comes back to Connections.
-  const project = 'memory?view=projects&project=' + 'ab'.repeat(32);
+  // ADR-0268: the project's Notion card in Projects signs in on its own and comes back to Connections.
+  const project = 'projects?tab=connections&project=' + 'ab'.repeat(32);
   const {page, problems} = await open(project);
-  const drawer = page.getByRole('dialog', {name: 'Aurora field guide'});
-  const card = drawer.getByRole('region', {name: 'Notion for this project'});
+  const card = page.getByRole('region', {name: 'Notion for this project'});
   await card.getByText('Not connected').waitFor();
   await card.getByRole('button', {name: 'Connect Notion'}).click();
   await page.getByRole('status').filter({hasText: 'The project’s Notion is connected.'}).waitFor();
@@ -1935,7 +1947,7 @@ test('a project has its own Notion: its sign-in and switch are apart from yours,
   await page.getByRole('region', {name: 'Your Notion', exact: true}).getByText('Not connected').waitFor();
   await page.goto(origin + '/#' + project);
   await card.getByText('Connected to Synthetic workspace').waitFor();
-  // In the drawer each change saves at once: the page's Save is behind it.
+  // Each change of a project's card saves at once.
   await card.getByRole('switch', {name: 'Use this project’s Notion'}).click();
   await card.getByRole('switch', {name: 'Use this project’s Notion', checked: true}).waitFor();
   assert.deepEqual(await card.getByLabel('Ask me first').locator('option').allTextContents(), [
@@ -1982,7 +1994,7 @@ test('GitHub is connected through its own app, lists the chosen repositories, co
   await widgets.getByRole('button', {name: 'Copy'}).click();
   await page.getByRole('status').filter({hasText: 'example-org/widgets is copied.'}).waitFor();
   await card.getByRole('button', {name: 'Disconnect'}).click();
-  await page.getByRole('dialog', {name: 'Disconnect GitHub?'}).getByRole('button', {name: 'Disconnect'}).click();
+  await page.getByRole('alertdialog', {name: 'Disconnect GitHub?'}).getByRole('button', {name: 'Disconnect'}).click();
   await card.getByText('Not connected').waitFor();
   // The app stays on GitHub until the owner deletes it there.
   assert.equal(
@@ -2021,17 +2033,15 @@ test('a repository is linked to a project from Connections or from the project, 
   await row.getByText('example-org/widgets').waitFor();
   assert.equal(
     await row.getByRole('link', {name: 'Open Aurora field guide'}).getAttribute('href'),
-    '#memory?view=projects&project=' + 'ab'.repeat(32),
+    '#projects?project=' + 'ab'.repeat(32) + '&tab=connections',
   );
   await page.goto(origin + '/#connections');
   const yours = page.getByRole('region', {name: 'Your GitHub repositories'});
   await yours.getByText('example-org/gadgets', {exact: false}).waitFor();
   assert.equal(await yours.getByText('example-org/widgets', {exact: false}).count(), 0);
-  const project = 'memory?view=projects&project=' + 'ab'.repeat(32);
+  const project = 'projects?tab=connections&project=' + 'ab'.repeat(32);
   await page.goto(origin + '/#' + project);
-  const github = page
-    .getByRole('dialog', {name: 'Aurora field guide'})
-    .getByRole('region', {name: 'GitHub for this project'});
+  const github = page.getByRole('region', {name: 'GitHub for this project'});
   const listed = github.getByRole('list', {name: 'This project’s repositories'});
   await listed.getByText('example-org/widgets').waitFor();
   await github.getByLabel('Repository to link').selectOption({label: 'example-org/gadgets'});
@@ -2057,7 +2067,7 @@ test('a repository is linked to a project from Connections or from the project, 
   assert.equal(await card.getByLabel('Who uses example-org/widgets').inputValue(), '');
   // Back as the next test expects it: not connected.
   await card.getByRole('button', {name: 'Disconnect'}).click();
-  await page.getByRole('dialog', {name: 'Disconnect GitHub?'}).getByRole('button', {name: 'Disconnect'}).click();
+  await page.getByRole('alertdialog', {name: 'Disconnect GitHub?'}).getByRole('button', {name: 'Disconnect'}).click();
   await card.getByText('Not connected').waitFor();
   assert.deepEqual(problems, []);
   await page.close();
@@ -2161,7 +2171,7 @@ test('a machine is added with its public key, tested, edited, turned off and rem
   const move = page.getByRole('dialog', {name: 'Edit build-vm'});
   await move.getByRole('textbox', {name: 'Port'}).fill('2200');
   await move.getByRole('button', {name: 'Save'}).click();
-  const moving = page.getByRole('dialog', {name: 'Change where Nocheh reaches build-vm?'});
+  const moving = page.getByRole('alertdialog', {name: 'Change where Nocheh reaches build-vm?'});
   assert.equal(
     (await moving.textContent()).includes(
       'A job works on it. Nocheh forgets the host key it trusts for build-vm. Jobs running on it stop, and cards waiting for your approval are withdrawn. Then press Test, so Nocheh trusts the machine again.',
@@ -2176,7 +2186,7 @@ test('a machine is added with its public key, tested, edited, turned off and rem
   await page.getByRole('dialog', {name: 'Edit lab-vm-2'}).getByRole('textbox', {name: 'Address'}).fill('192.0.2.21');
   await page.getByRole('dialog', {name: 'Edit lab-vm-2'}).getByRole('button', {name: 'Save'}).click();
   await page
-    .getByRole('dialog', {name: 'Change where Nocheh reaches lab-vm-2?'})
+    .getByRole('alertdialog', {name: 'Change where Nocheh reaches lab-vm-2?'})
     .getByRole('button', {name: 'Change and forget the host key'})
     .click();
   await page.getByRole('status').filter({hasText: 'lab-vm-2 is changed. Press Test to trust its host key.'}).waitFor();
@@ -2194,14 +2204,17 @@ test('a machine is added with its public key, tested, edited, turned off and rem
 
   // Turning a machine with a running job off asks first; Cancel leaves it on.
   await row('build-vm').getByRole('switch', {name: 'Use build-vm'}).click();
-  const offMachine = page.getByRole('dialog', {name: 'Turn off build-vm?'});
+  const offMachine = page.getByRole('alertdialog', {name: 'Turn off build-vm?'});
   await offMachine.getByText('A job works on it.', {exact: false}).waitFor();
   await offMachine.getByRole('button', {name: 'Cancel'}).click();
   assert.equal(await row('build-vm').getByRole('switch', {name: 'Use build-vm'}).getAttribute('aria-checked'), 'true');
 
   // The one switch for everything asks first; while it is off the card says so and folds the machines away.
   await card.getByRole('switch', {name: 'Machine control'}).click();
-  await page.getByRole('dialog', {name: 'Turn off machine control?'}).getByRole('button', {name: 'Turn off'}).click();
+  await page
+    .getByRole('alertdialog', {name: 'Turn off machine control?'})
+    .getByRole('button', {name: 'Turn off'})
+    .click();
   await card.getByText('Off: no job can work on your machines until you turn it on.').waitFor();
   await list.waitFor({state: 'detached'});
   await card.getByRole('switch', {name: 'Machine control'}).click();
@@ -2212,12 +2225,12 @@ test('a machine is added with its public key, tested, edited, turned off and rem
   // A new host key is trusted only after a confirm and the next Test; Remove asks too.
   await row('lab-vm-2').getByRole('button', {name: 'Trust a new host key'}).click();
   await page
-    .getByRole('dialog', {name: 'Trust a new host key for lab-vm-2?'})
+    .getByRole('alertdialog', {name: 'Trust a new host key for lab-vm-2?'})
     .getByRole('button', {name: 'Forget the old key'})
     .click();
   await row('lab-vm-2').getByText('Not tested').waitFor();
   await row('lab-vm-2').getByRole('button', {name: 'Remove'}).click();
-  await page.getByRole('dialog', {name: 'Remove lab-vm-2?'}).getByRole('button', {name: 'Remove'}).click();
+  await page.getByRole('alertdialog', {name: 'Remove lab-vm-2?'}).getByRole('button', {name: 'Remove'}).click();
   await page.getByRole('status').filter({hasText: 'lab-vm-2 is removed.'}).waitFor();
   await row('lab-vm-2').waitFor({state: 'detached'});
 
@@ -2275,7 +2288,7 @@ test('a machine is added with its public key, tested, edited, turned off and rem
   await detail.getByRole('button', {name: 'Close'}).click();
   // Stop says that it ends the programs on the machine too; Cancel leaves the job running.
   await job.getByRole('button', {name: 'Stop'}).click();
-  const stop = page.getByRole('dialog', {name: 'Stop this job?'});
+  const stop = page.getByRole('alertdialog', {name: 'Stop this job?'});
   await stop.getByText('Nocheh also ends the programs it started on build-vm.', {exact: false}).waitFor();
   await stop.getByRole('button', {name: 'Cancel'}).click();
   // A machine job still waiting has run nothing there, and Stop says so.
@@ -2413,7 +2426,7 @@ test('moving a task into a project’s list names the chats that will see it fir
   const panel = page.getByRole('dialog').filter({has: page.locator('#task-panel-list')});
   await panel.locator('#task-panel-list').selectOption({label: 'Studio launch'});
   await panel.getByRole('button', {name: 'Save'}).click();
-  const ask = page.getByRole('dialog', {name: 'Move to Studio launch?'});
+  const ask = page.getByRole('alertdialog', {name: 'Move to Studio launch?'});
   await ask
     .getByText(
       /People in Aurora planning will see this task from now on, and so will chats you add to this project later\. Earlier comments and history/,
@@ -2445,7 +2458,7 @@ test('moving a task into a project’s list names the chats that will see it fir
   const effort = 'Effort ' + String(Date.now()).slice(-4);
   await columns.getByRole('listitem').last().getByRole('textbox').first().fill(effort);
   // Sharing it names every project's chats first, and says the values already in it show there too.
-  const share = page.getByRole('dialog', {name: `Let project chats see “${effort}”?`});
+  const share = page.getByRole('alertdialog', {name: `Let project chats see “${effort}”?`});
   await shared.click();
   await share
     .getByText(
@@ -2506,8 +2519,8 @@ test('a project ticks the groups that share memory, and a group joins one only a
       body: JSON.stringify({...body, revision: body.expected_revision + 1}),
     });
   });
-  await tickPage.goto(origin + '/#memory?view=projects&project=' + 'ab'.repeat(32));
-  const tickDrawer = tickPage.getByRole('dialog', {name: 'Aurora field guide'});
+  await tickPage.goto(origin + '/#projects?project=' + 'ab'.repeat(32));
+  const tickDrawer = tickPage.getByRole('main');
   await tickDrawer.getByText('All groups share memory').waitFor();
   await tickDrawer.getByRole('button', {name: 'Edit'}).click();
   const tickDialog = tickPage.getByRole('dialog', {name: 'Edit project'});
@@ -2538,8 +2551,8 @@ test('a project ticks the groups that share memory, and a group joins one only a
   assert.deepEqual(saves.at(-1).own_groups, []);
   await tickPage.close();
 
-  const {page, problems} = await open('memory?view=projects&project=' + 'ab'.repeat(32));
-  const drawer = page.getByRole('dialog', {name: 'Aurora field guide'});
+  const {page, problems} = await open('projects?project=' + 'ab'.repeat(32));
+  const drawer = page.getByRole('main');
   await drawer.getByRole('button', {name: 'Edit'}).click();
   const dialog = page.getByRole('dialog', {name: 'Edit project'});
   await dialog.getByLabel('Name').waitFor();
@@ -2557,7 +2570,7 @@ test('a project ticks the groups that share memory, and a group joins one only a
   assert.equal(await drawer.getByRole('button', {name: /Use the ID/}).count(), 0);
   // Each row says where the group is now, and picking one asks at once: there is no separate Add button.
   await drawer.getByRole('option', {name: /Weekend notes.*No project/}).click();
-  const ask = page.getByRole('dialog', {name: /^Add .+ to Aurora field guide\?$/});
+  const ask = page.getByRole('alertdialog', {name: /^Add .+ to Aurora field guide\?$/});
   await ask.getByText('Already in Aurora field guide: Aurora planning.').waitFor();
   const text = await ask.textContent();
   const order = [
@@ -2583,7 +2596,7 @@ test('a project ticks the groups that share memory, and a group joins one only a
     .filter({hasText: 'Aurora planning'})
     .getByRole('button', {name: 'Remove', exact: true});
   await member.click();
-  const removing = page.getByRole('dialog', {name: 'Remove Aurora planning from Aurora field guide?'});
+  const removing = page.getByRole('alertdialog', {name: 'Remove Aurora planning from Aurora field guide?'});
   await removing
     .getByText(
       'Its tasks, and its topics’ tasks, stay on Aurora field guide’s list. Aurora field guide’s chats still see them. This group no longer does.',
@@ -2611,11 +2624,11 @@ test('a project ticks the groups that share memory, and a group joins one only a
       }),
     }),
   );
-  await moving.goto(origin + '/#memory?view=projects&project=' + 'ab'.repeat(32));
-  const movingDrawer = moving.getByRole('dialog', {name: 'Aurora field guide'});
+  await moving.goto(origin + '/#projects?project=' + 'ab'.repeat(32));
+  const movingDrawer = moving.getByRole('main');
   await movingDrawer.getByPlaceholder('Search by name or Telegram ID').fill('Weekend');
   await movingDrawer.getByRole('option', {name: /Weekend notes.*In Garden redesign/}).click();
-  const moveHere = moving.getByRole('dialog', {name: /^Move .+\?$/});
+  const moveHere = moving.getByRole('alertdialog', {name: /^Move .+\?$/});
   await moveHere.getByText('It is in Garden redesign now.', {exact: false}).waitFor();
   await moveHere
     .getByText(
@@ -2637,7 +2650,7 @@ test('a project ticks the groups that share memory, and a group joins one only a
   assert.equal(await chat.getByRole('switch', {name: /Don’t share into/}).count(), 0);
   assert.equal(await chat.locator('#chat-project option', {hasText: '· shares'}).count(), 0);
   await chat.locator('#chat-project').selectOption({label: 'Garden redesign'});
-  const move = chat.getByRole('dialog', {name: 'Move Aurora planning to Garden redesign?'});
+  const move = chat.getByRole('alertdialog', {name: 'Move Aurora planning to Garden redesign?'});
   await move.getByText('No other group is in Garden redesign yet.').waitFor();
   await move
     .getByText(
@@ -2655,7 +2668,7 @@ test('a project ticks the groups that share memory, and a group joins one only a
     return route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify({...body, revision: 9})});
   });
   await chat.locator('#chat-project').selectOption({label: 'No project'});
-  const leave = chat.getByRole('dialog', {name: 'Remove Aurora planning from Aurora field guide?'});
+  const leave = chat.getByRole('alertdialog', {name: 'Remove Aurora planning from Aurora field guide?'});
   await leave
     .getByText(
       'Its tasks, and its topics’ tasks, stay on Aurora field guide’s list. Aurora field guide’s chats still see them. This group no longer does.',
@@ -2685,7 +2698,7 @@ test('a project ticks the groups that share memory, and a group joins one only a
     return route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify({...body, revision: 9})});
   });
   await taking.locator('#chat-project').selectOption({label: 'Garden redesign'});
-  const takeMove = taking.getByRole('dialog', {name: 'Move Aurora planning to Garden redesign?'});
+  const takeMove = taking.getByRole('alertdialog', {name: 'Move Aurora planning to Garden redesign?'});
   await takeMove
     .getByRole('checkbox', {name: /Take its tasks along to Garden redesign, with every task under them\./})
     .check();
@@ -2811,7 +2824,7 @@ test('a project ticks the groups that share memory, and a group joins one only a
   await placed.goto(origin + '/#chats?chat=-10073');
   const placedSwitch = placed.getByRole('switch', {name: 'Nocheh in this group'});
   await placedSwitch.click();
-  const turnOn = placed.getByRole('dialog', {name: 'Turn Nocheh on in Weekend notes?'});
+  const turnOn = placed.getByRole('alertdialog', {name: 'Turn Nocheh on in Weekend notes?'});
   await turnOn.getByText('Already in Aurora field guide: Aurora planning.').waitFor();
   await turnOn
     .getByText('Everyone in these groups, members or not, can see answers built from all of them.', {exact: false})
@@ -2831,7 +2844,7 @@ test('a project ticks the groups that share memory, and a group joins one only a
   assert.equal(await placed.getByRole('dialog', {name: 'Which project does this group join?'}).count(), 0);
   // Turning it off asks first: Nocheh stays in the group, silent, and its members keep their switches.
   await placed.getByRole('switch', {name: 'Nocheh in this group', checked: true}).click();
-  const turnOff = placed.getByRole('dialog', {name: 'Turn Nocheh off in “Weekend notes”?'});
+  const turnOff = placed.getByRole('alertdialog', {name: 'Turn Nocheh off in “Weekend notes”?'});
   await turnOff.getByText('It stays in the group, silent. Its members keep their switches.').waitFor();
   await turnOff.getByRole('button', {name: 'Turn off'}).click();
   await placed.getByRole('switch', {name: 'Nocheh in this group', checked: false}).waitFor();
@@ -2920,9 +2933,8 @@ test('a project ticks the groups that share memory, and a group joins one only a
 });
 
 test('a project lists its Answer privately buttons: where, what the answer could read and what became of it', async () => {
-  const {page, problems} = await open('memory?view=projects&project=' + 'ab'.repeat(32));
-  const drawer = page.getByRole('dialog', {name: 'Aurora field guide'});
-  const section = drawer.locator('section', {has: page.getByRole('heading', {name: 'Private answers'})});
+  const {page, problems} = await open('projects?tab=knowledge&project=' + 'ab'.repeat(32));
+  const section = page.locator('section', {has: page.getByRole('heading', {name: 'Private answers'})});
   const rows = section.getByRole('listitem');
   await rows.first().waitFor();
   assert.equal(await rows.count(), 2);
@@ -2985,7 +2997,7 @@ test('Notes lists past conversations as a table, each named by its title or firs
 });
 
 test('turning automatic organizing on is what lets it create projects, with no separate switch', async () => {
-  const {page, problems} = await open('memory?view=projects');
+  const {page, problems} = await open('projects');
   const card = page.locator('section', {has: page.getByRole('heading', {name: 'Automatic organizing'})});
   const row = card.getByRole('row').filter({hasText: 'Organize the travel group'});
   await row.waitFor();
@@ -3092,7 +3104,7 @@ test('a group first seen after the new ids and a group Telegram upgraded open li
   await list.open('Night sky club');
   await page.getByRole('region', {name: 'Save changes'}).getByText('No unsaved changes').waitFor();
   await page.getByRole('switch', {name: 'Nocheh in this group', checked: true}).click();
-  const off = page.getByRole('dialog', {name: 'Turn Nocheh off in “Night sky club”?'});
+  const off = page.getByRole('alertdialog', {name: 'Turn Nocheh off in “Night sky club”?'});
   await off.getByText('It stays in the group, silent. Its members keep their switches.').waitFor();
   await off.getByRole('button', {name: 'Turn off'}).click();
   await page.getByRole('switch', {name: 'Nocheh in this group', checked: false}).waitFor();
@@ -3186,7 +3198,7 @@ test('a group’s Members here card is read-only, links each member, offers Make
   // Turning the group off and on again changes no setting and no member.
   await page.getByRole('switch', {name: 'Nocheh in this group', checked: true}).click();
   await page
-    .getByRole('dialog', {name: 'Turn Nocheh off in “Garden swap”?'})
+    .getByRole('alertdialog', {name: 'Turn Nocheh off in “Garden swap”?'})
     .getByRole('button', {name: 'Turn off'})
     .click();
   await card.getByText('Nocheh is off in this group, so nobody talks to it here until you turn it on.').waitFor();
@@ -3429,7 +3441,7 @@ test('a group that moves to a page not read yet is never dropped quietly, and sh
     assert.equal(await map.inputValue(), '-2000000000099');
     // The mapping still goes to a group, so starting asks first. Cancelling starts nothing.
     await page.getByRole('button', {name: 'Start import'}).click();
-    const dialog = page.getByRole('dialog', {name: 'Share imported history with a group?'});
+    const dialog = page.getByRole('alertdialog', {name: 'Share imported history with a group?'});
     await dialog.getByRole('button', {name: 'Cancel'}).click();
     await dialog.waitFor({state: 'detached'});
     await page.getByRole('button', {name: 'Start import'}).waitFor();
@@ -3567,7 +3579,7 @@ test('a share from the private side names where it came from and who will see it
   await choice.selectOption({label: 'Aurora planning'});
   await card.getByText('Who will see it: everyone in Aurora planning.').waitFor();
   await card.getByRole('button', {name: 'Share', exact: true}).click();
-  const ask = people.getByRole('dialog', {name: 'Share something from a private chat?'});
+  const ask = people.getByRole('alertdialog', {name: 'Share something from a private chat?'});
   await ask
     .getByText('This fact comes from your private chat. Everyone in Aurora planning will see the wording below.')
     .waitFor();
@@ -3891,13 +3903,13 @@ test('Keys lists each person’s keys, and Stop everything now ends them first, 
   const stop = page.getByRole('button', {name: 'Stop everything now'});
   const confirmStop = async () => {
     await stop.click();
-    const dialog = page.getByRole('dialog', {name: 'Stop everything now?'});
+    const dialog = page.getByRole('alertdialog', {name: 'Stop everything now?'});
     await dialog.getByRole('button', {name: 'Cancel'}).waitFor();
     await dialog.getByRole('button', {name: 'Stop everything'}).click();
   };
   // Cancel sends nothing.
   await stop.click();
-  await page.getByRole('dialog', {name: 'Stop everything now?'}).getByRole('button', {name: 'Cancel'}).click();
+  await page.getByRole('alertdialog', {name: 'Stop everything now?'}).getByRole('button', {name: 'Cancel'}).click();
   assert.deepEqual(posts, []);
   // The services don't start with the new login: the old one is back, and the keys stay ended.
   writeFileSync('/tmp/nocheh-ui-scenario', 'login-rollback');
@@ -4185,14 +4197,14 @@ test('Pause this member saves at once, and Remove asks first', async () => {
   await page.getByRole('heading', {name: 'Omar Haddad', level: 2}).waitFor();
   await memberPart(page, 'Pause or remove');
   await page.getByRole('button', {name: 'Remove', exact: true}).click();
-  const ask = page.getByRole('dialog', {name: 'Remove Omar Haddad as a member?'});
+  const ask = page.getByRole('alertdialog', {name: 'Remove Omar Haddad as a member?'});
   await ask.getByText('Their tasks and reminders stay.', {exact: false}).waitFor();
   await ask.getByRole('button', {name: 'Cancel'}).click();
   await ask.waitFor({state: 'detached'});
   assert.equal(posts.filter(({path}) => path.endsWith('/remove')).length, 0);
   await page.getByRole('button', {name: 'Remove', exact: true}).click();
   await page
-    .getByRole('dialog', {name: 'Remove Omar Haddad as a member?'})
+    .getByRole('alertdialog', {name: 'Remove Omar Haddad as a member?'})
     .getByRole('button', {name: 'Remove'})
     .click();
   await page.getByRole('status').filter({hasText: 'Omar Haddad is no longer a member.'}).waitFor();
@@ -4330,7 +4342,6 @@ test('the owner reads where group web pages and outside tools skip the card, and
   const groupTools =
     'In a group, web pages and outside tools run without a card when you ask, or a member with “Web pages and outside tools” on asks, unless the model built an address or input that could carry data; commands still wait, and Notion is never used in a group.';
   const {page, problems} = await open('home');
-  await page.getByText('Turn Nocheh on in a group and see who are members there.').waitFor();
   // The preview keeps no owner freedom setting, and the Inbox has no allowed action left here.
   await page.route('**/api/nocheh/owner-autonomy', route =>
     route.fulfill({json: {mode: 'approval_required', revision: 1}}),
@@ -5813,7 +5824,7 @@ test('Facts, People and Inbox review name each original next to its link', async
   await people.close();
   const {page: inbox, problems: inboxProblems} = await open('inbox?kind=memory_access&decision=' + '4'.repeat(64));
   const drawer = inbox.getByRole('dialog');
-  await drawer.locator('summary', {hasText: 'Why Nocheh suggested this'}).click();
+  await drawer.getByRole('button', {name: 'Why Nocheh suggested this'}).click();
   await drawer.getByRole('link', {name: 'Open the original message'}).waitFor();
   await drawer.getByText(label, {exact: false}).waitFor();
   assert.deepEqual([...factProblems, ...peopleProblems, ...inboxProblems], []);
@@ -6065,7 +6076,7 @@ test('Cmd+K search finds pages, settings, chats, members, people, projects, task
     ['mira', 'Chats', 'Mira Chen', /#chats\?chat=73$/],
     ['mira', 'Members', 'Mira Chen', new RegExp('#members\\?member=' + MIRA + '$')],
     ['mira', 'People', 'Mira Chen', /#memory\?view=people&person=\w+$/],
-    ['aurora', 'Projects', 'Aurora field guide', /#memory\?view=projects&project=\w+$/],
+    ['aurora', 'Projects', 'Aurora field guide', /#projects\?project=\w+$/],
     ['rent', 'Tasks', 'Pay the rent', /#tasks\?task=\w+$/],
     ['brief', 'Schedules', 'Morning brief', /#schedules$/],
     ['backups', 'Pages', 'Backups', /#system\?view=backups$/],
@@ -6080,9 +6091,9 @@ test('Cmd+K search finds pages, settings, chats, members, people, projects, task
     assert.match(page.url(), address, `${group}: ${title}`);
     // A schedule has no page of its own: its row is shown.
     if (group === 'Schedules') await page.locator('tr[data-search-found]', {hasText: title}).waitFor();
-    // A person and a project open in a side panel; the next search must still open over it.
-    if (group === 'People' || group === 'Projects')
-      await page.getByRole('dialog', {name: title}).getByRole('heading', {name: title}).waitFor();
+    // A person opens in a side panel; the next search must still open over it. A project has a page of its own.
+    if (group === 'People') await page.getByRole('dialog', {name: title}).getByRole('heading', {name: title}).waitFor();
+    if (group === 'Projects') await page.getByRole('main').getByRole('heading', {name: title}).waitFor();
   }
   // The arrow keys and Enter pick a result.
   const box = await search(page, 'speed');
@@ -6116,7 +6127,7 @@ test('a panel that finishes opening after the search stays under it', async () =
   await results(page, 'Projects')
     .getByRole('option', {name: /Aurora field guide/})
     .click({timeout: 5000});
-  await page.waitForURL(/#memory\?view=projects&project=\w+$/);
+  await page.waitForURL(/#projects\?project=\w+$/);
   assert.deepEqual(problems, []);
   await page.close();
 });
@@ -6174,9 +6185,134 @@ test('the theme is found by searching "dark" and the sidebar and Settings › Ge
   await page.close();
 });
 
+test('a table with many columns stacks its rows on a tablet, so what each is about can be read', async () => {
+  for (const [route, table] of [
+    ['tasks', 'Tasks'],
+    ['tasks?view=updates', 'Updates'],
+    ['messages', 'Messages'],
+    ['inbox?view=history', 'Actions'],
+  ]) {
+    const {page} = await open(route, {width: 820, height: 1000});
+    const shown = page.getByRole('table', {name: table});
+    await shown.getByRole('row').nth(1).waitFor();
+    const sizes = await shown.evaluate(element => ({
+      over: element.scrollWidth - element.parentElement.clientWidth,
+      // Every row's words are at least as wide as a short name; before, the columns beside them took all the room.
+      names: [...element.querySelectorAll('tbody tr')].map(row =>
+        Math.max(...[...row.querySelectorAll('a, button, p, span')].map(item => item.getBoundingClientRect().width)),
+      ),
+    }));
+    assert.ok(sizes.over <= 0, `${route} runs ${sizes.over} px over its card`);
+    assert.ok(Math.min(...sizes.names) > 60, `${route}: ${sizes.names}`);
+    await page.close();
+  }
+});
+
+test('a choice with long names stays inside its window on a narrow phone', async () => {
+  for (const [route, opener, choice] of [
+    ['members', 'Add member', 'Who to add'],
+    ['chats?view=rules', 'New rule', 'How facts are shared'],
+  ]) {
+    const {page} = await open(route, {width: 320, height: 700});
+    await page.getByRole('button', {name: opener}).first().click();
+    const options = page.getByRole('dialog').getByRole('radiogroup', {name: choice});
+    await options.waitFor();
+    const over = await options.evaluate(group => {
+      const edge = group.getBoundingClientRect().right;
+      const box = group.closest('[role=dialog]').getBoundingClientRect();
+      return Math.max(edge - box.right, ...[...group.children].map(item => item.getBoundingClientRect().right - edge));
+    });
+    assert.ok(over <= 0, `${choice} runs ${over} px past its edge`);
+    await page.close();
+  }
+});
+
+test('a filter’s All is a choice like the others, and the open tab of a page leads back to its start', async () => {
+  const {page, problems} = await open('messages');
+  const filter = page.getByRole('radiogroup', {name: 'Direction'});
+  const all = filter.getByRole('radio', {name: 'All'});
+  assert.equal(await all.isChecked(), true);
+  await filter.getByRole('radio', {name: 'Incoming'}).click();
+  await page.waitForURL(/dir=incoming/);
+  assert.equal(await all.isChecked(), false);
+  await all.click();
+  await page.waitForURL(url => !url.hash.includes('dir='));
+  assert.equal(await all.isChecked(), true);
+  await page.goto(origin + '/#chats?chat=-10042');
+  await page.getByRole('tab', {name: /^Chats/}).click();
+  await page.waitForURL(url => url.hash === '#chats');
+  await page.getByRole('table', {name: 'Chats'}).waitFor();
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
+test('a question longer than the screen scrolls, with its answer in view', async () => {
+  const {page} = await open('settings?view=privacy', {width: 320, height: 180});
+  await page.getByRole('button', {name: 'Sign out everywhere else'}).click();
+  const question = page.getByRole('alertdialog');
+  await question.getByRole('button', {name: 'Cancel'}).waitFor();
+  await page.waitForFunction(() => {
+    const box = document.querySelector('[role=alertdialog]').getBoundingClientRect();
+    return box.top >= 0 && box.bottom <= innerHeight;
+  });
+  const box = await question.getByRole('button', {name: 'Cancel'}).boundingBox();
+  assert.ok(box.y >= 0 && box.y + box.height <= 180, JSON.stringify(box));
+  await question.getByRole('button', {name: 'Cancel'}).click();
+  await question.waitFor({state: 'detached'});
+  await page.close();
+});
+
+test('the folded menu reaches its last page on a short screen', async () => {
+  const {page} = await open('home', {width: 1366, height: 560});
+  await page.getByRole('button', {name: 'Collapse navigation'}).click();
+  const settings = page.getByRole('navigation', {name: 'Main'}).getByRole('link', {name: 'Settings'});
+  await page.getByRole('navigation', {name: 'Main'}).getByRole('link', {name: 'Inbox'}).hover();
+  await page.mouse.wheel(0, 600);
+  await page.waitForFunction(
+    element => element.getBoundingClientRect().bottom <= innerHeight,
+    await settings.elementHandle(),
+  );
+  await settings.click();
+  await page.waitForURL(/#settings/);
+  await page.close();
+});
+
+test('on a phone a search from the menu lands on the setting, and the bar says what waits to be saved', async () => {
+  const {page, problems} = await open('home', {width: 390, height: 844});
+  await page.getByRole('button', {name: 'Open navigation'}).click();
+  await page
+    .getByRole('dialog')
+    .getByRole('button', {name: /Search/})
+    .click();
+  await page.keyboard.type('quiet hours');
+  await page
+    .getByRole('option', {name: /Quiet hours/})
+    .first()
+    .waitFor();
+  await page.keyboard.press('Enter');
+  const quiet = page.getByRole('switch', {name: 'Quiet hours'});
+  await quiet.waitFor();
+  await page.waitForFunction(() => document.activeElement?.id === 'quiet-hours');
+  assert.equal(await page.getByRole('dialog').count(), 0, 'the menu is closed');
+  await quiet.click();
+  const bar = page.getByRole('region', {name: 'Save changes'});
+  const words = bar.getByText('1 unsaved change', {exact: true});
+  await words.waitFor();
+  const whole = element => element.scrollWidth <= element.clientWidth;
+  assert.equal(await words.evaluate(whole), true, 'its words are not cut');
+  // The two times go under what they are for, not beside it.
+  const row = page.locator('[data-setting-row]').filter({has: quiet});
+  const [text, times] = await row.evaluate(element => [...element.children].map(item => item.getBoundingClientRect()));
+  assert.ok(text.width > 280 && times.top >= text.bottom, JSON.stringify([text, times]));
+  await bar.getByRole('button', {name: 'Discard'}).click();
+  await words.waitFor({state: 'detached'});
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
 test('the search opens from the phone header', async () => {
   const {page, problems} = await open('home', {width: 390, height: 844});
-  await page.getByRole('banner').getByRole('button', {name: 'Search'}).click();
+  await page.getByRole('main').getByRole('button', {name: 'Search'}).click();
   await page.getByRole('combobox', {name: 'Search the dashboard'}).fill('quiet');
   await results(page, 'Settings')
     .getByRole('option', {name: /Quiet hours/})
@@ -6230,10 +6366,10 @@ test('the mini app is light by default, and keeps the look chosen on this phone'
   await more.click();
   const look = page.getByRole('radiogroup', {name: 'Look'});
   assert.equal(await look.getByRole('radio', {name: 'Light'}).getAttribute('aria-checked'), 'true');
-  assert.deepEqual(await lastColours(page), ['{"color":"#fafafd"}', '{"color":"#fafafd"}', '{"color":"#ffffff"}']);
+  assert.deepEqual(await lastColours(page), ['{"color":"#ffffff"}', '{"color":"#ffffff"}', '{"color":"#ffffff"}']);
   await look.getByRole('radio', {name: 'Dark'}).click();
   assert.equal(await isDark(page), true);
-  assert.deepEqual(await lastColours(page), ['{"color":"#070b1b"}', '{"color":"#070b1b"}', '{"color":"#0f1326"}']);
+  assert.deepEqual(await lastColours(page), ['{"color":"#0a0a0a"}', '{"color":"#0a0a0a"}', '{"color":"#0a0a0a"}']);
   // The choice is kept on this phone.
   await page.reload();
   await look.getByRole('radio', {name: 'Dark'}).waitFor();
@@ -6434,7 +6570,7 @@ test('the mini app keeps Health, the archive and trash, the look and signing out
   const row = page.getByRole('listitem').filter({hasText: title});
   await row.getByRole('button', {name: title}).click();
   await page.getByRole('dialog', {name: title}).getByRole('button', {name: 'More actions'}).click();
-  await page.getByRole('dialog', {name: 'This task'}).getByRole('button', {name: 'Move to trash'}).click();
+  await page.getByRole('menuitem', {name: 'Move to trash'}).click();
   await page.getByText('Task moved to the trash.').waitFor();
   await row.waitFor({state: 'detached'});
 
@@ -6522,10 +6658,8 @@ test('a project’s GitLab is turned on with an address and a secret shown once,
   // ADR-0400: GitLab calls Nocheh on the mini app’s public address; the owner pastes the address and the secret there.
   const aurora = 'ab'.repeat(32),
     studio = '8'.repeat(64);
-  const {page, problems} = await open('memory?view=projects&project=' + aurora);
-  const card = page
-    .getByRole('dialog', {name: 'Aurora field guide'})
-    .getByRole('region', {name: 'GitLab for this project'});
+  const {page, problems} = await open('projects?tab=connections&project=' + aurora);
+  const card = page.getByRole('region', {name: 'GitLab for this project'});
   // Without a saved public address there is nowhere for GitLab to call.
   await card.getByText('Off', {exact: true}).waitFor();
   await card.getByText('none is saved yet', {exact: false}).waitFor();
@@ -6558,10 +6692,8 @@ test('a project’s GitLab is turned on with an address and a secret shown once,
         }).then(answer => answer.json()),
       [path, body],
     );
-  const settings = await withAddress('memory?view=projects&project=' + aurora);
-  const gitlab = settings
-    .getByRole('dialog', {name: 'Aurora field guide'})
-    .getByRole('region', {name: 'GitLab for this project'});
+  const settings = await withAddress('projects?tab=connections&project=' + aurora);
+  const gitlab = settings.getByRole('region', {name: 'GitLab for this project'});
   await gitlab.getByRole('button', {name: 'Turn on'}).click();
   await gitlab.getByText('Waiting for GitLab').waitFor();
   await gitlab.getByText('Copy the secret now').waitFor();
@@ -6602,16 +6734,19 @@ test('a project’s GitLab is turned on with an address and a secret shown once,
   // The GitLab column is the fifth: Project, Notion, GitHub, Google Sheets, GitLab.
   await row.getByRole('cell').nth(4).getByText('On', {exact: true}).waitFor();
   // A new secret replaces the old one, and Disconnect ends it.
-  await settings.goto(origin + '/#memory?view=projects&project=' + aurora);
+  await settings.goto(origin + '/#projects?tab=connections&project=' + aurora);
   await gitlab.getByRole('button', {name: 'New secret'}).click();
   await settings
-    .getByRole('dialog', {name: 'Make a new secret?'})
+    .getByRole('alertdialog', {name: 'Make a new secret?'})
     .getByRole('button', {name: 'Make a new secret'})
     .click();
   await gitlab.getByText('Copy the secret now').waitFor();
   assert.notEqual(await gitlab.getByLabel('Secret', {exact: true}).innerText(), secret);
   await gitlab.getByRole('button', {name: 'Disconnect'}).click();
-  await settings.getByRole('dialog', {name: 'Disconnect GitLab?'}).getByRole('button', {name: 'Disconnect'}).click();
+  await settings
+    .getByRole('alertdialog', {name: 'Disconnect GitLab?'})
+    .getByRole('button', {name: 'Disconnect'})
+    .click();
   await gitlab.getByText('Off', {exact: true}).waitFor();
   await settings.close();
 

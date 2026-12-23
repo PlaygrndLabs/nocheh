@@ -14,7 +14,8 @@ import {
   type Directory,
   type IdentityGroup,
 } from '../../lib/chats-model';
-import {Badge, Notice} from '../../ui/core';
+import {Notice} from '../../ui/states';
+import {StatusBadge} from '../../ui/status';
 import {useFeedback} from '../../ui/overlay';
 
 export const chatHref = (space: string) => href('chats', {chat: space});
@@ -133,9 +134,9 @@ export function useAction(describe: (error: unknown) => string = chatError) {
 export function Unsaved({show = true}: {show?: boolean}) {
   if (!show) return null;
   return (
-    <Badge tone="warn" dot>
+    <StatusBadge tone="warn" dot>
       Not saved yet
-    </Badge>
+    </StatusBadge>
   );
 }
 

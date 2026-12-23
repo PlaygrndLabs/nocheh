@@ -1,5 +1,6 @@
 /**
- * Messages › list: search and filter every kept message in a table that fits one screen; a row opens its detail. Other people's private chats with Nocheh
+ * Messages › list: search and filter every kept message in a table that fits one screen; a row opens its detail. Other
+ * people's private chats with Nocheh
  * (members', and those of people who wrote privately without being one) are left out of the default list and kept under
  * their own "Members' chats" filter, so they never show when the owner shares their screen (step 4).
  */
@@ -17,6 +18,9 @@ import {
   Smile,
   X,
 } from 'lucide-react';
+import {Button} from '@/components/ui/button';
+import {NativeSelect, NativeSelectOptGroup, NativeSelectOption} from '@/components/ui/native-select';
+import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table';
 import {useParam} from '../../lib/navigation';
 import {useResource, refreshResources} from '../../lib/resource';
 import {href, setParams} from '../../lib/routes';
@@ -38,22 +42,12 @@ import {
   type MessageRow,
   type ReplyPreview,
 } from '../../lib/messages-format';
-import {
-  Badge,
-  Button,
-  Card,
-  Dot,
-  Empty,
-  Input,
-  LoadError,
-  LoadingRows,
-  Pager,
-  Segmented,
-  Select,
-  Table,
-  Td,
-  Th,
-} from '../../ui/core';
+import {SearchField} from '../../ui/toolbar';
+import {Segmented} from '../../ui/form';
+import {Pager} from '../../ui/pager';
+import {Section} from '../../ui/section';
+import {EmptyState, LoadError, LoadingRows} from '../../ui/states';
+import {Dot, StatusBadge} from '../../ui/status';
 import {chatFilter, membersChats, useChatNames, useOtherPrivate} from './chat-names';
 
 /** Rows seen in the list, so the detail can show a message's reply state. */
@@ -161,44 +155,27 @@ export function MessageListView({onOpen}: {onOpen: (id: string) => void}) {
   };
 
   return (
-    <Card>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line px-4 py-3 sm:px-5">
+    <Section>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-4 py-3">
         <form
           role="search"
-          className="relative min-w-56 flex-1"
+          className="min-w-56 flex-1"
           onSubmit={event => {
             event.preventDefault();
             setParams({q: draft.trim()}, true);
           }}
         >
-          <Search
-            className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted"
-            aria-hidden
-          />
-          <label htmlFor="message-search" className="sr-only">
-            Search messages
-          </label>
-          <Input
+          <SearchField
+            label="Search messages"
             id="message-search"
-            type="search"
             value={draft}
             onChange={event => setDraft(event.target.value)}
             placeholder="Search the words in a message…"
-            className="pr-9 pl-9"
+            onClear={() => {
+              setDraft('');
+              setParams({q: null}, true);
+            }}
           />
-          {draft && (
-            <button
-              type="button"
-              aria-label="Clear search"
-              onClick={() => {
-                setDraft('');
-                setParams({q: null}, true);
-              }}
-              className="absolute top-1/2 right-2 grid size-6 -translate-y-1/2 place-items-center rounded text-muted hover:bg-subtle hover:text-fg"
-            >
-              <X className="size-4" aria-hidden />
-            </button>
-          )}
         </form>
         <div className="flex flex-wrap items-center gap-2">
           <Segmented<Direction>
@@ -216,47 +193,49 @@ export function MessageListView({onOpen}: {onOpen: (id: string) => void}) {
             <label htmlFor="message-chat" className="sr-only">
               Chat
             </label>
-            <Select
+            <NativeSelect
+              size="sm"
               id="message-chat"
               value={chat}
               onChange={event => setParams({chat: event.target.value || null}, true)}
-              className="h-8 min-w-0 flex-1 text-[13px] sm:w-52 sm:flex-none"
+              className="min-w-0 flex-1 sm:w-52 sm:flex-none"
             >
-              <option value="">Your chats and groups</option>
-              <option value={membersChats}>Members’ chats</option>
+              <NativeSelectOption value="">Your chats and groups</NativeSelectOption>
+              <NativeSelectOption value={membersChats}>Members’ chats</NativeSelectOption>
               {chat && chat !== membersChats && !scopes.data?.scopes?.some(item => item.scope === chat) && (
-                <option value={chat}>{chatName(chat)}</option>
+                <NativeSelectOption value={chat}>{chatName(chat)}</NativeSelectOption>
               )}
               {ownScopes.map(item => (
-                <option key={item.scope} value={item.scope}>
+                <NativeSelectOption key={item.scope} value={item.scope}>
                   {chatName(item.scope)} · {item.events}
-                </option>
+                </NativeSelectOption>
               ))}
               {memberScopes.length > 0 && (
-                <optgroup label="Members’ chats">
+                <NativeSelectOptGroup label="Members’ chats">
                   {memberScopes.map(item => (
-                    <option key={item.scope} value={item.scope}>
+                    <NativeSelectOption key={item.scope} value={item.scope}>
                       {chatName(item.scope)} · {item.events}
-                    </option>
+                    </NativeSelectOption>
                   ))}
-                </optgroup>
+                </NativeSelectOptGroup>
               )}
-            </Select>
+            </NativeSelect>
             <label htmlFor="message-reply" className="sr-only">
               Reply state
             </label>
-            <Select
+            <NativeSelect
+              size="sm"
               id="message-reply"
               value={reply}
               onChange={event => setParams({reply: event.target.value || null}, true)}
-              className="h-8 min-w-0 flex-1 text-[13px] sm:w-52 sm:flex-none"
+              className="min-w-0 flex-1 sm:w-52 sm:flex-none"
             >
               {replyFilters.map(option => (
-                <option key={option.value} value={option.value}>
+                <NativeSelectOption key={option.value} value={option.value}>
                   {option.label}
-                </option>
+                </NativeSelectOption>
               ))}
-            </Select>
+            </NativeSelect>
           </div>
           {(filtered || q) && (
             <Button variant="ghost" size="sm" onClick={clearAll}>
@@ -269,12 +248,12 @@ export function MessageListView({onOpen}: {onOpen: (id: string) => void}) {
       {list.error && <LoadError what="messages" onRetry={() => void refreshResources()} className="m-4 sm:m-5" />}
       {!list.data && !list.error && <LoadingRows rows={6} />}
       {list.data && !visible.length && (
-        <Empty
+        <EmptyState
           icon={q ? Search : MessageSquare}
           title={filtered || q ? 'No messages match' : 'No messages yet'}
           action={
             filtered || q ? (
-              <Button size="sm" onClick={clearAll}>
+              <Button variant="outline" size="sm" onClick={clearAll}>
                 Clear search and filters
               </Button>
             ) : undefined
@@ -285,24 +264,24 @@ export function MessageListView({onOpen}: {onOpen: (id: string) => void}) {
               ? `Nothing kept contains “${q}”. Try fewer or different words.`
               : 'Change or clear a filter to see more.'
             : 'Messages appear here as soon as Nocheh receives them in Telegram. You can also import old Telegram chats.'}
-        </Empty>
+        </EmptyState>
       )}
       {!!visible.length && (
-        <Table aria-label={q ? 'Search results' : 'Messages'} className="max-sm:block [&>tbody]:max-sm:block">
-          <thead className="max-sm:sr-only">
-            <tr>
-              <Th scope="col">Message</Th>
-              <Th scope="col">Nocheh’s reply</Th>
-              <Th scope="col">Chat</Th>
-              <Th scope="col">When</Th>
-              <Th scope="col">State</Th>
-            </tr>
-          </thead>
-          <tbody>
+        <Table stack="wide" aria-label={q ? 'Search results' : 'Messages'}>
+          <TableHeader>
+            <TableRow>
+              <TableHead scope="col">Message</TableHead>
+              <TableHead scope="col">Nocheh’s reply</TableHead>
+              <TableHead scope="col">Chat</TableHead>
+              <TableHead scope="col">When</TableHead>
+              <TableHead scope="col">State</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
             {visible.map(row => (
               <MessageItem key={rowId(row)} row={row} chat={chatName(row.scope)} onOpen={onOpen} />
             ))}
-          </tbody>
+          </TableBody>
         </Table>
       )}
       {list.data && !!visible.length && (
@@ -318,7 +297,7 @@ export function MessageListView({onOpen}: {onOpen: (id: string) => void}) {
           }
         />
       )}
-    </Card>
+    </Section>
   );
 }
 
@@ -332,76 +311,79 @@ function MessageItem({row, chat, onOpen}: {row: MessageRow; chat: string; onOpen
   const sender = rowSender(row);
   return (
     // On a phone the message takes the first line and its chat, time and state share the next.
-    <tr className="hover:bg-subtle/60 max-sm:flex max-sm:flex-wrap max-sm:items-center max-sm:gap-x-3 max-sm:border-b max-sm:border-line max-sm:px-4 max-sm:py-2 max-sm:[&>td]:border-0 max-sm:[&>td]:p-0">
-      <Td className="max-w-0 sm:w-[32%] max-sm:w-full max-sm:max-w-none">
+    <TableRow>
+      <TableCell className="max-w-0 sm:w-[32%] stacked:w-full stacked:max-w-none">
         <button
           type="button"
           onClick={() => onOpen(id)}
           className="flex w-full min-w-0 items-center gap-2 text-left focus-visible:underline focus-visible:outline-none"
         >
           <span
-            className={cn('shrink-0', isAssistant(row.kind) ? 'text-accent-text' : 'text-muted')}
+            className={cn('shrink-0', isAssistant(row.kind) ? 'text-primary' : 'text-muted-foreground')}
             title={typeName(row)}
           >
             <Icon className="size-4" aria-hidden />
             <span className="sr-only">{typeName(row)}</span>
           </span>
-          <span dir="auto" className={cn('truncate text-sm', !words && !row.reaction_preview && 'text-muted italic')}>
+          <span
+            dir="auto"
+            className={cn('truncate text-sm', !words && !row.reaction_preview && 'text-muted-foreground italic')}
+          >
             {text}
           </span>
         </button>
         {row.transcript_preview != null && (
-          <p className="mt-0.5 truncate pl-6 text-xs text-muted" dir="auto">
+          <p className="mt-0.5 truncate pl-6 text-xs text-muted-foreground" dir="auto">
             <span className="font-medium">Transcript (generated):</span> {row.transcript_preview || 'empty'}
           </p>
         )}
         {words && !!row.content_types?.length && (
-          <p className="mt-0.5 flex items-center gap-1 pl-6 text-xs text-muted">
+          <p className="mt-0.5 flex items-center gap-1 pl-6 text-xs text-muted-foreground">
             <Paperclip className="size-3" aria-hidden /> {contentText(row.content_types)}
           </p>
         )}
         {action && row.action_review && (
           <a
             href={href('inbox', {action: row.action_review.id})}
-            className="mt-1 ml-6 flex w-fit flex-wrap items-center gap-1.5 text-xs font-medium text-accent-text hover:underline"
+            className="mt-1 ml-6 flex w-fit flex-wrap items-center gap-1.5 text-xs font-medium underline-offset-4 hover:underline"
           >
-            <Badge tone={action.tone}>
+            <StatusBadge tone={action.tone}>
               {action.label}
               {row.action_review.count > 1 ? ` (${row.action_review.count})` : ''}
-            </Badge>
+            </StatusBadge>
             Open the review ›
           </a>
         )}
-      </Td>
-      <Td className="max-w-0 sm:w-[24%] max-sm:w-full max-sm:max-w-none max-sm:pl-6">
+      </TableCell>
+      <TableCell className="max-w-0 sm:w-[24%] stacked:w-full stacked:max-w-none stacked:pl-6">
         {(row.reply_messages ?? []).map(message => (
           <ReplyItem key={message.id} message={message} onOpen={onOpen} />
         ))}
-      </Td>
-      <Td className="max-w-48 truncate text-[13px] whitespace-nowrap text-muted max-sm:max-w-none">
+      </TableCell>
+      <TableCell className="max-w-48 truncate text-sm whitespace-nowrap text-muted-foreground stacked:max-w-none">
         {sender && (
-          <span className="text-fg/80" dir="auto">
+          <span className="text-foreground/80" dir="auto">
             {sender} <span aria-hidden>in</span>{' '}
           </span>
         )}
-        <span className="text-fg/80">{chat}</span>
-      </Td>
-      <Td className="text-[13px] whitespace-nowrap text-muted">
+        <span className="text-foreground/80">{chat}</span>
+      </TableCell>
+      <TableCell className="text-sm whitespace-nowrap text-muted-foreground">
         <time dateTime={row.received_at} title={fullTime(row.received_at)}>
           {when(row.received_at)}
         </time>
-      </Td>
-      <Td className="text-[13px] whitespace-nowrap">
+      </TableCell>
+      <TableCell className="text-sm whitespace-nowrap">
         {status && (
           <span className="flex items-center gap-2" title={status.note}>
             <Dot tone={status.tone} />
             {status.label}
           </span>
         )}
-        {row.retired && <span className="block text-xs text-muted">Hidden from assistant</span>}
+        {row.retired && <span className="block text-xs text-muted-foreground">Hidden from assistant</span>}
         {row.live_copy && (
           <span
-            className="block text-xs text-muted"
+            className="block text-xs text-muted-foreground"
             title="This imported message was also saved from the live chat, so the assistant uses that copy."
           >
             Also saved live
@@ -409,14 +391,14 @@ function MessageItem({row, chat, onOpen}: {row: MessageRow; chat: string; onOpen
         )}
         {!row.retired && row.agent_copy?.state === 'pending' && (
           <span
-            className="block text-xs text-warn"
+            className="block text-xs text-warning"
             title="The assistant can’t use this message until its copy is ready."
           >
             Assistant copy not ready
           </span>
         )}
-      </Td>
-    </tr>
+      </TableCell>
+    </TableRow>
   );
 }
 
@@ -428,7 +410,7 @@ function ReplyItem({message, onOpen}: {message: ReplyPreview; onOpen: (id: strin
       onClick={() => onOpen(message.id)}
       aria-label={'Open the assistant’s reply: ' + text}
       title={fullTime(message.received_at)}
-      className="flex w-full min-w-0 items-center gap-1.5 text-left text-[13px] text-muted hover:text-fg"
+      className="flex w-full min-w-0 items-center gap-1.5 text-left text-sm text-muted-foreground hover:text-foreground"
     >
       <CornerDownRight className="size-3.5 shrink-0 sm:hidden" aria-hidden />
       <span dir="auto" className="truncate">

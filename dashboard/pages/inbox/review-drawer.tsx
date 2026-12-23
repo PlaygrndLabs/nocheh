@@ -1,9 +1,11 @@
 /** The side panel every Inbox item opens in, with the notices all reviews share. */
 import * as React from 'react';
 import {RefreshCw} from 'lucide-react';
-import {Button, Notice} from '../../ui/core';
+import {Button} from '@/components/ui/button';
+import {Notice} from '../../ui/states';
 import {Drawer} from '../../ui/overlay';
 import {OriginalItem, useNamedOriginals} from '../../lib/originals';
+import {Quote} from '../../ui/quote';
 
 export type ReviewState = {
   /** The item changed elsewhere after this panel opened. */
@@ -41,7 +43,7 @@ export function ReviewDrawer({
             title="This changed somewhere else"
             action={
               review.onReload && (
-                <Button size="sm" onClick={review.onReload}>
+                <Button variant="outline" size="sm" onClick={review.onReload}>
                   <RefreshCw aria-hidden /> Reload
                 </Button>
               )
@@ -70,7 +72,7 @@ export function ReviewDrawer({
 export function Fact({label, children}: {label: React.ReactNode; children: React.ReactNode}) {
   return (
     <div className="min-w-0">
-      <dt className="text-xs text-muted">{label}</dt>
+      <dt className="text-xs text-muted-foreground">{label}</dt>
       <dd className="mt-0.5 text-sm break-words first-letter:uppercase">{children}</dd>
     </div>
   );
@@ -84,16 +86,8 @@ export function Facts({children}: {children: React.ReactNode}) {
 export function Exact({label, children, mono}: {label: React.ReactNode; children: React.ReactNode; mono?: boolean}) {
   return (
     <div>
-      <p className="mb-1.5 text-xs font-medium text-muted">{label}</p>
-      <div
-        dir="auto"
-        className={
-          'max-h-80 overflow-auto rounded-lg border border-line bg-subtle px-3.5 py-3 text-sm break-words whitespace-pre-wrap' +
-          (mono ? ' font-mono text-[13px]' : '')
-        }
-      >
-        {children}
-      </div>
+      <p className="mb-1.5 text-xs font-medium text-muted-foreground">{label}</p>
+      <Quote mono={mono}>{children}</Quote>
     </div>
   );
 }
@@ -116,7 +110,7 @@ export function EvidenceLinks({ids}: {ids: (string | undefined | null)[]}) {
             {original ? (
               <OriginalItem original={original} linkText={text} />
             ) : (
-              <a className="text-accent-text hover:underline" href={'#messages?source=' + encodeURIComponent(id)}>
+              <a className="link" href={'#messages?source=' + encodeURIComponent(id)}>
                 {text}
               </a>
             )}

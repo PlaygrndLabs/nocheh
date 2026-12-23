@@ -3,13 +3,12 @@
  * a field to set one. Only those columns: the owner's private columns and person columns never reach the page, and a
  * value under any other key is not shown. A choice shows by its option's name, never its id.
  */
-import * as React from 'react';
 import type {MemberTaskColumn} from '../../src/member-app-wire';
 import {Checkbox} from '@/components/ui/checkbox';
 import {Input} from '@/components/ui/input';
 import {Label} from '@/components/ui/label';
 import {NativeSelect, NativeSelectOption} from '@/components/ui/native-select';
-import {FormField} from './parts';
+import {FormField} from '../ui/form';
 import {Plain, safeHref, useWords, type Board} from './shared';
 
 /** The column types the page shows and sets; a column of any other type is left out. */

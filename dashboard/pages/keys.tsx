@@ -5,12 +5,16 @@
  */
 import {useEffect, useState, useSyncExternalStore} from 'react';
 import {KeyRound, OctagonX} from 'lucide-react';
+import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table';
 import type {KeyList, KeyPerson, KeyStopCounts, KeyStopResult} from '../../src/key-wire';
 import {apiGet, apiPost, type ApiError} from '../lib/api';
 import {refreshResources, useResource} from '../lib/resource';
 import {followJob, type ApplyJob, type ApplyOutcome} from '../lib/settings';
 import {ago, dateTime} from '../lib/system-format';
-import {Button, Card, Dot, Empty, LoadError, LoadingRows, Notice, Table, Td, Th} from '../ui/core';
+import {Action} from '../ui/action';
+import {Section} from '../ui/section';
+import {EmptyState, LoadError, LoadingRows, Notice} from '../ui/states';
+import {Dot} from '../ui/status';
 import {useFeedback} from '../ui/overlay';
 import {Page} from '../ui/page';
 import {elapsed} from '../ui/save-bar';
@@ -41,28 +45,25 @@ export function lastStopLine(stopped: {at: string} & KeyStopCounts): string {
 function People({list, loading}: {list: KeyList | null; loading: boolean}) {
   const people = list?.people ?? [];
   return (
-    <Card>
+    <Section>
       {loading && <LoadingRows rows={2} />}
-      {list && !people.length && <Empty icon={KeyRound} title="No one has keys yet" />}
+      {list && !people.length && <EmptyState icon={KeyRound} title="No one has keys yet" />}
       {people.length > 0 && (
-        <Table aria-label="People and their keys" className="max-sm:block [&>tbody]:max-sm:block">
-          <thead className="max-sm:sr-only">
-            <tr>
-              <Th scope="col">Person</Th>
-              <Th scope="col">State</Th>
-              <Th scope="col">Open keys</Th>
-              <Th scope="col">Last used</Th>
-            </tr>
-          </thead>
-          <tbody>
+        <Table stack aria-label="People and their keys">
+          <TableHeader>
+            <TableRow>
+              <TableHead scope="col">Person</TableHead>
+              <TableHead scope="col">State</TableHead>
+              <TableHead scope="col">Open keys</TableHead>
+              <TableHead scope="col">Last used</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
             {people.map(person => {
               const name = personName(person);
               return (
-                <tr
-                  key={person.person}
-                  className="hover:bg-subtle/60 max-sm:flex max-sm:flex-wrap max-sm:items-center max-sm:gap-x-3 max-sm:gap-y-0.5 max-sm:border-b max-sm:border-line max-sm:px-4 max-sm:py-2.5 max-sm:[&>td]:border-0 max-sm:[&>td]:p-0"
-                >
-                  <Td className="max-w-0 sm:w-[35%] max-sm:w-full max-sm:max-w-none">
+                <TableRow key={person.person}>
+                  <TableCell className="max-w-0 sm:w-[35%] stacked:w-full stacked:max-w-none">
                     {person.person === 'owner' ? (
                       <span className="block truncate font-medium">{name}</span>
                     ) : (
@@ -74,18 +75,18 @@ function People({list, loading}: {list: KeyList | null; loading: boolean}) {
                         {name}
                       </a>
                     )}
-                  </Td>
-                  <Td className="text-[13px] whitespace-nowrap">
+                  </TableCell>
+                  <TableCell className="text-sm whitespace-nowrap">
                     <span className="inline-flex items-center gap-1.5">
                       <Dot tone={person.state === 'paused' ? 'warn' : 'good'} />
                       {person.state === 'paused' ? 'Paused' : 'On'}
                     </span>
-                  </Td>
-                  <Td className="tabular text-[13px] whitespace-nowrap">
+                  </TableCell>
+                  <TableCell className="tabular text-sm whitespace-nowrap">
                     {person.open.toLocaleString()}
                     <span className="sm:hidden"> open</span>
-                  </Td>
-                  <Td className="text-[13px] whitespace-nowrap text-muted">
+                  </TableCell>
+                  <TableCell className="text-sm whitespace-nowrap text-muted-foreground">
                     {person.last_use ? (
                       <time dateTime={person.last_use} title={dateTime(person.last_use)}>
                         <span className="sm:hidden">Used </span>
@@ -94,14 +95,14 @@ function People({list, loading}: {list: KeyList | null; loading: boolean}) {
                     ) : (
                       'Not in 30 days'
                     )}
-                  </Td>
-                </tr>
+                  </TableCell>
+                </TableRow>
               );
             })}
-          </tbody>
+          </TableBody>
         </Table>
       )}
-    </Card>
+    </Section>
   );
 }
 
@@ -246,21 +247,21 @@ function StopEverything({stopped}: {stopped: KeyList['stopped']}) {
             ? `Restarting services… ${elapsed(progress.started)}`
             : '';
   return (
-    <Card className="border-bad/40 px-5 py-4">
+    <Section className="border-destructive/40 px-4 py-4">
       <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
         <div className="min-w-0 flex-1 basis-80">
-          <h2 className="text-[15px] font-semibold">Stop everything now</h2>
-          <p className="mt-0.5 text-[13px] text-muted">
+          <h2 className="text-sm font-semibold">Stop everything now</h2>
+          <p className="mt-0.5 text-sm text-muted-foreground">
             Ends every key in use, cancels waiting approval cards, follow-ups, jobs and runs, then gives the agent a new
             login. Services restart for about a minute; new messages work again after that.
           </p>
         </div>
-        <Button variant="danger" busy={busy} disabled={busy} onClick={() => void stop()}>
+        <Action variant="destructive" busy={busy} disabled={busy} onClick={() => void stop()}>
           <OctagonX aria-hidden /> Stop everything now
-        </Button>
+        </Action>
       </div>
       {line && (
-        <p role="status" className="tabular mt-3 text-[13px] text-muted">
+        <p role="status" className="tabular mt-3 text-sm text-muted-foreground">
           {line}
         </p>
       )}
@@ -270,11 +271,11 @@ function StopEverything({stopped}: {stopped: KeyList['stopped']}) {
         </Notice>
       )}
       {stopped && (
-        <p className="mt-3 text-xs text-muted" data-testid="keys-last-stop">
+        <p className="mt-3 text-xs text-muted-foreground" data-testid="keys-last-stop">
           <span title={dateTime(stopped.at)}>{lastStopLine(stopped)}</span>
         </p>
       )}
-    </Card>
+    </Section>
   );
 }
 

@@ -6,31 +6,38 @@
  */
 import {useState} from 'react';
 import {Hash, Plus} from 'lucide-react';
+import {Badge} from '@/components/ui/badge';
+import {Button} from '@/components/ui/button';
+import {Input} from '@/components/ui/input';
 import {chatName, type Chat} from '../../lib/chats-model';
-import {Badge, Button, Card, CardBody, CardHeader, Field, Input} from '../../ui/core';
+import {Action} from '../../ui/action';
+import {FormField} from '../../ui/form';
+import {Section, SectionBody, SectionHeader} from '../../ui/section';
+import {StatusBadge} from '../../ui/status';
 import {Dialog} from '../../ui/overlay';
 import {ActionError, chatHref, useAction} from './shared';
+import {List} from '../../ui/list';
 
 export function TopicsCard({group, topics}: {group: Chat; topics: Chat[]}) {
   const action = useAction();
   const [adding, setAdding] = useState(false);
   return (
-    <Card>
-      <CardHeader
+    <Section>
+      <SectionHeader
         title="Topics"
         description="New topics show up once someone writes in them."
         action={
-          <Button size="sm" onClick={() => setAdding(true)}>
+          <Button variant="outline" size="sm" onClick={() => setAdding(true)}>
             <Plus aria-hidden /> Add an older topic
           </Button>
         }
       />
-      <CardBody className="pt-3">
+      <SectionBody className="pt-3">
         {topics.length ? (
-          <ul className="divide-y divide-line rounded-lg border border-line">
+          <List bordered>
             {topics.map(topic => (
               <li key={topic.space_id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5">
-                <Hash className="size-4 shrink-0 text-muted" aria-hidden />
+                <Hash className="size-4 shrink-0 text-muted-foreground" aria-hidden />
                 <a
                   href={chatHref(topic.space_id)}
                   className="min-w-0 flex-1 truncate text-sm font-medium hover:underline"
@@ -38,11 +45,11 @@ export function TopicsCard({group, topics}: {group: Chat; topics: Chat[]}) {
                 >
                   {chatName(topic)}
                 </a>
-                {topic.closed && <Badge>Closed</Badge>}
-                {topic.registered && <Badge tone="info">Added by you</Badge>}
-                {!topic.observed_at && !topic.registered && <Badge>No messages yet</Badge>}
+                {topic.closed && <Badge variant="secondary">Closed</Badge>}
+                {topic.registered && <StatusBadge tone="info">Added by you</StatusBadge>}
+                {!topic.observed_at && !topic.registered && <Badge variant="secondary">No messages yet</Badge>}
                 {topic.registered && (
-                  <Button
+                  <Action
                     size="sm"
                     variant="ghost"
                     busy={action.busy === topic.space_id}
@@ -58,18 +65,18 @@ export function TopicsCard({group, topics}: {group: Chat; topics: Chat[]}) {
                     }
                   >
                     Remove
-                  </Button>
+                  </Action>
                 )}
               </li>
             ))}
-          </ul>
+          </List>
         ) : (
-          <p className="text-sm text-muted">No topics seen yet.</p>
+          <p className="text-sm text-muted-foreground">No topics seen yet.</p>
         )}
         <ActionError text={action.error} />
-      </CardBody>
+      </SectionBody>
       <AddTopic group={group} open={adding} onOpenChange={setAdding} />
-    </Card>
+    </Section>
   );
 }
 
@@ -107,15 +114,12 @@ function AddTopic({group, open, onOpenChange}: {group: Chat; open: boolean; onOp
       description="In Telegram, open the topic and use Copy link. Adding a topic changes nobody’s access."
       footer={
         <>
-          <Button onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button
-            variant="primary"
-            busy={action.busy === 'add'}
-            disabled={!link.trim() || !name.trim()}
-            onClick={() => void submit()}
-          >
-            Add topic
+          <Button variant="outline" onClick={() => onOpenChange(false)}>
+            Cancel
           </Button>
+          <Action busy={action.busy === 'add'} disabled={!link.trim() || !name.trim()} onClick={() => void submit()}>
+            Add topic
+          </Action>
         </>
       }
     >
@@ -126,15 +130,15 @@ function AddTopic({group, open, onOpenChange}: {group: Chat; open: boolean; onOp
           if (link.trim() && name.trim()) void submit();
         }}
       >
-        <Field label="Topic link or number" htmlFor="topic-link">
+        <FormField label="Topic link or number" htmlFor="topic-link">
           <Input
             id="topic-link"
             value={link}
             placeholder="https://t.me/c/…/12"
             onChange={event => setLink(event.target.value)}
           />
-        </Field>
-        <Field label="Topic name" htmlFor="topic-name">
+        </FormField>
+        <FormField label="Topic name" htmlFor="topic-name">
           <Input
             id="topic-name"
             value={name}
@@ -142,7 +146,7 @@ function AddTopic({group, open, onOpenChange}: {group: Chat; open: boolean; onOp
             maxLength={128}
             onChange={event => setName(event.target.value)}
           />
-        </Field>
+        </FormField>
         <button type="submit" hidden />
       </form>
       <ActionError text={action.error} />

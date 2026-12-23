@@ -19,7 +19,7 @@ DEFAULT_STATE = INSTALLATION_ROOT / 'data/local'
 # The dashboard and executor reach Docker through this socket, as a member of its group (ADR-0048).
 DOCKER_SOCKET = Path('/var/run/docker.sock')
 # The dashboard pages that may leave the menu (ADR-0397). The other pages always show: they hold what needs the owner.
-MENU_PAGES = ('schedules', 'members', 'keys', 'messages', 'memory', 'usage', 'connections')
+MENU_PAGES = ('schedules', 'messages', 'members', 'memory', 'connections', 'keys', 'usage')
 DEFAULTS = {
     'NOCHEH_CONFIG_VERSION': '1', 'NOCHEH_WORKSPACE': workspaces.DEFAULT, 'NOCHEH_PORT': '8780', 'NOCHEH_MODEL': 'claude-sonnet-5-5',
     'NOCHEH_GUARD_MODE': 'on', 'NOCHEH_OFF_RECORD_TAGS': ','.join(OFF_RECORD_TAGS), 'NOCHEH_SECURITY_RUNTIME': 'isolated', 'NOCHEH_MEMORY_CONTEXT': 'evidence',

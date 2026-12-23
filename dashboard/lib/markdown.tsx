@@ -13,7 +13,7 @@ function inline(text: string, key: string): React.ReactNode[] {
     const id = key + '-' + match.index;
     if (match[1])
       parts.push(
-        <code key={id} className="rounded bg-subtle px-1 font-mono text-[0.9em]">
+        <code key={id} className="rounded bg-muted px-1 font-mono text-[0.9em]">
           {match[1].slice(1, -1)}
         </code>,
       );
@@ -21,7 +21,7 @@ function inline(text: string, key: string): React.ReactNode[] {
     else if (match[3]) parts.push(<em key={id}>{inline(match[3].slice(1, -1), id)}</em>);
     else
       parts.push(
-        <a key={id} href={match[5]} target="_blank" rel="noreferrer noopener" className="text-accent-text underline">
+        <a key={id} href={match[5]} target="_blank" rel="noreferrer noopener" className="text-primary underline">
           {match[4]}
         </a>,
       );
@@ -42,7 +42,7 @@ export function Markdown({text, className}: {text: string; className?: string}) 
       for (i++; i < lines.length && !/^```/.test(lines[i]!); i++) code.push(lines[i]!);
       i++;
       blocks.push(
-        <pre key={key} className="overflow-x-auto rounded-lg bg-subtle p-3 font-mono text-xs">
+        <pre key={key} className="overflow-x-auto rounded-lg bg-muted p-3 font-mono text-xs">
           {code.join('\n')}
         </pre>,
       );
@@ -64,7 +64,7 @@ export function Markdown({text, className}: {text: string; className?: string}) 
         items.push(
           <li key={'i' + i}>
             {box ? (
-              <span className={box[1] === ' ' ? '' : 'text-muted line-through'}>
+              <span className={box[1] === ' ' ? '' : 'text-muted-foreground line-through'}>
                 {box[1] === ' ' ? '☐ ' : '☑ '}
                 {inline(box[2]!, 'i' + i)}
               </span>
@@ -89,7 +89,7 @@ export function Markdown({text, className}: {text: string; className?: string}) 
       const quote: string[] = [];
       for (; i < lines.length && /^>\s?/.test(lines[i]!); i++) quote.push(lines[i]!.replace(/^>\s?/, ''));
       blocks.push(
-        <blockquote key={key} className="border-l-2 border-line-strong pl-3 text-muted">
+        <blockquote key={key} className="border-l-2 border-input pl-3 text-muted-foreground">
           {inline(quote.join(' '), key)}
         </blockquote>,
       );

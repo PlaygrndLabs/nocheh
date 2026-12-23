@@ -3,10 +3,15 @@
  * group chats, an answer in any of its groups uses all of them (ADR-0267); otherwise only that group (ADR-0247).
  */
 import {useState} from 'react';
+import {Button} from '@/components/ui/button';
+import {NativeSelect, NativeSelectOption} from '@/components/ui/native-select';
+import {Spinner} from '@/components/ui/spinner';
 import {useResource} from '../../lib/resource';
 import {href} from '../../lib/routes';
 import {chatName, parentOf, type Chat} from '../../lib/chats-model';
-import {Button, Card, CardBody, CardHeader, Notice, Select, Spinner} from '../../ui/core';
+import {Action} from '../../ui/action';
+import {Section, SectionBody, SectionHeader} from '../../ui/section';
+import {Notice} from '../../ui/states';
 import {Dialog, useFeedback} from '../../ui/overlay';
 import {
   leaveTasksText,
@@ -125,15 +130,12 @@ export function JoinProjectDialog({chat, open, onDone}: {chat: Chat; open: boole
       description={`Choose before Nocheh answers in ${name}. A family group belongs in none.`}
       footer={
         <>
-          <Button onClick={onDone}>Cancel</Button>
-          <Button
-            variant="primary"
-            busy={action.busy === 'join'}
-            disabled={choice === UNANSWERED}
-            onClick={() => void save()}
-          >
-            Turn on
+          <Button variant="outline" onClick={onDone}>
+            Cancel
           </Button>
+          <Action busy={action.busy === 'join'} disabled={choice === UNANSWERED} onClick={() => void save()}>
+            Turn on
+          </Action>
         </>
       }
     >
@@ -141,23 +143,28 @@ export function JoinProjectDialog({chat, open, onDone}: {chat: Chat; open: boole
         <label htmlFor="join-project" className="sr-only">
           Project for this group
         </label>
-        <Select id="join-project" className="w-full" value={choice} onChange={event => setChoice(event.target.value)}>
-          <option value={UNANSWERED} disabled>
+        <NativeSelect
+          id="join-project"
+
+          value={choice}
+          onChange={event => setChoice(event.target.value)}
+        >
+          <NativeSelectOption value={UNANSWERED} disabled>
             Choose a project…
-          </option>
-          <option value={NEW}>New project “{fresh}”</option>
-          <option value={NONE}>None</option>
+          </NativeSelectOption>
+          <NativeSelectOption value={NEW}>New project “{fresh}”</NativeSelectOption>
+          <NativeSelectOption value={NONE}>None</NativeSelectOption>
           {choices.map(item => (
-            <option key={item.id} value={item.id}>
+            <NativeSelectOption key={item.id} value={item.id}>
               {item.name}
-            </option>
+            </NativeSelectOption>
           ))}
-        </Select>
+        </NativeSelect>
         {project ? (
           <JoinNotes space={group} name={name} project={project} names={names} />
         ) : (
-          <p className="text-[13px] text-muted">
-            {choice === NEW && 'A new project with only this group in it. You can rename it in Memory › Projects. '}
+          <p className="text-sm text-muted-foreground">
+            {choice === NEW && 'A new project with only this group in it. You can rename it in Projects. '}
             {relatedGroupsHint}
           </p>
         )}
@@ -212,34 +219,31 @@ function TopicProject({chat}: {chat: Chat}) {
   const names = useChatNames();
   const project = group.data?.project ?? null;
   return (
-    <Card>
-      <CardHeader title="Project" description="A topic always follows its group’s project." />
-      <CardBody className="pt-3 text-[13px]">
+    <Section>
+      <SectionHeader title="Project" description="A topic always follows its group’s project." />
+      <SectionBody className="pt-3 text-sm">
         {group.error && !group.data ? (
-          <p className="text-warn">Projects couldn’t be loaded. Try again shortly.</p>
+          <p className="text-warning">Projects couldn’t be loaded. Try again shortly.</p>
         ) : !group.data ? (
-          <p className="text-muted">Loading…</p>
+          <p className="text-muted-foreground">Loading…</p>
         ) : (
           <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <span>
               Follows{' '}
-              <a href={chatHref(parent)} className="font-medium text-accent-text hover:underline" dir="auto">
+              <a href={chatHref(parent)} className="link font-medium" dir="auto">
                 {names(parent)}
               </a>
               ’s project: <strong dir="auto">{project ? project.name : 'none'}</strong>.
             </span>
             {project && (
-              <a
-                href={href('memory', {view: 'projects', project: project.id})}
-                className="font-medium text-accent-text hover:underline"
-              >
+              <a href={href('projects', {project: project.id})} className="link font-medium">
                 Open project
               </a>
             )}
           </p>
         )}
-      </CardBody>
-    </Card>
+      </SectionBody>
+    </Section>
   );
 }
 
@@ -309,16 +313,16 @@ function GroupProject({chat, served}: {chat: Chat; served: boolean}) {
   const loading = !data || !projects.data;
   const failed = (effective.error && !data) || (projects.error && !projects.data);
   return (
-    <Card>
-      <CardHeader
+    <Section>
+      <SectionHeader
         title="Project"
         description="A project gives its groups a role, skills and a task list. While it shares its group chats, an answer in any of its groups can use all of them."
       />
-      <CardBody className="pt-3">
+      <SectionBody className="pt-3">
         {failed ? (
-          <p className="text-[13px] text-warn">Projects couldn’t be loaded. Try again shortly.</p>
+          <p className="text-sm text-warning">Projects couldn’t be loaded. Try again shortly.</p>
         ) : loading ? (
-          <p className="text-[13px] text-muted">Loading…</p>
+          <p className="text-sm text-muted-foreground">Loading…</p>
         ) : (
           <div className="space-y-3">
             {unanswered && (
@@ -326,9 +330,9 @@ function GroupProject({chat, served}: {chat: Chat; served: boolean}) {
                 tone="warn"
                 title="Which project does this group join?"
                 action={
-                  <Button size="sm" busy={action.busy === 'save'} onClick={() => save(NONE)}>
+                  <Action variant="outline" size="sm" busy={action.busy === 'save'} onClick={() => save(NONE)}>
                     None
-                  </Button>
+                  </Action>
                 }
               >
                 Choose its project below, or None. {relatedGroupsHint}
@@ -338,37 +342,34 @@ function GroupProject({chat, served}: {chat: Chat; served: boolean}) {
               <label htmlFor="chat-project" className="sr-only">
                 Project for this group
               </label>
-              <Select
+              <NativeSelect
                 id="chat-project"
-                className="w-full sm:w-80"
+                className="sm:w-80"
                 value={value}
                 disabled={!!action.busy}
                 onChange={event => void change(event.target.value)}
               >
                 {unanswered && (
-                  <option value={UNANSWERED} disabled>
+                  <NativeSelectOption value={UNANSWERED} disabled>
                     Choose a project…
-                  </option>
+                  </NativeSelectOption>
                 )}
-                <option value={NONE}>No project</option>
+                <NativeSelectOption value={NONE}>No project</NativeSelectOption>
                 {choices.map(project => (
-                  <option key={project.id} value={project.id}>
+                  <NativeSelectOption key={project.id} value={project.id}>
                     {project.name}
-                  </option>
+                  </NativeSelectOption>
                 ))}
-              </Select>
+              </NativeSelect>
               {action.busy && <Spinner />}
               {data.project && (
-                <a
-                  href={href('memory', {view: 'projects', project: data.project.id})}
-                  className="text-[13px] font-medium text-accent-text hover:underline"
-                >
+                <a href={href('projects', {project: data.project.id})} className="text-sm link font-medium">
                   Open project
                 </a>
               )}
             </div>
             {data.project && (
-              <p className="text-[13px] text-muted">
+              <p className="text-sm text-muted-foreground">
                 {otherGroupsText(
                   data.project.name,
                   (choices.find(project => project.id === data.project!.id)?.groups ?? [])
@@ -385,17 +386,17 @@ function GroupProject({chat, served}: {chat: Chat; served: boolean}) {
           </div>
         )}
         {!loading && !failed && !choices.length && (
-          <p className="mt-2 text-[13px] text-muted">
+          <p className="mt-2 text-sm text-muted-foreground">
             No projects yet. Create one in{' '}
-            <a href={href('memory', {view: 'projects'})} className="font-medium text-accent-text hover:underline">
-              Memory › Projects
+            <a href={href('projects')} className="link font-medium">
+              Projects
             </a>
             .
           </p>
         )}
         <ActionError text={action.error} />
-      </CardBody>
-    </Card>
+      </SectionBody>
+    </Section>
   );
 }
 
@@ -410,7 +411,7 @@ export function PrivateChatProject({chat, yours}: {chat: Chat; yours: boolean}) 
   const action = useAction();
   const own = effective.data?.own_assignment;
   const never = yours ? 'Your private chat never joins a project.' : 'A private chat never joins a project.';
-  if (own?.mode !== 'assigned') return <p className="px-1 text-[13px] text-muted">{never}</p>;
+  if (own?.mode !== 'assigned') return <p className="px-1 text-sm text-muted-foreground">{never}</p>;
   const name = projects.data?.projects.find(project => project.id === own.project_id)?.name;
   const topic = chat.kind === 'topic';
   return (
@@ -419,7 +420,8 @@ export function PrivateChatProject({chat, yours}: {chat: Chat; yours: boolean}) 
         tone="warn"
         title="An older setting puts this chat in a project"
         action={
-          <Button
+          <Action
+            variant="outline"
             size="sm"
             busy={action.busy === 'remove'}
             onClick={() =>
@@ -437,7 +439,7 @@ export function PrivateChatProject({chat, yours}: {chat: Chat; yours: boolean}) 
             }
           >
             Remove it
-          </Button>
+          </Action>
         }
       >
         {never} Nocheh ignores the setting that puts it in {name ?? 'a project'}. Remove it, also so a reset can run.

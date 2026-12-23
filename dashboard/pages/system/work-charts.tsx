@@ -12,8 +12,9 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table';
 import {count, dateTime, duration, families, familyName} from '../../lib/system-format';
-import {Details, Table, Td, Th} from '../../ui/core';
+import {Details} from '../../ui/details';
 
 export type Bucket = {
   start: string;
@@ -35,9 +36,14 @@ export type Metrics = {
   buckets: Bucket[];
 };
 
-const axis = {tick: {fill: 'var(--muted)', fontSize: 11}, tickLine: false, axisLine: false} as const;
+const axis = {tick: {fill: 'var(--muted-foreground)', fontSize: 11}, tickLine: false, axisLine: false} as const;
 const legend = (
-  <Legend iconType="plainline" iconSize={14} itemSorter={null} wrapperStyle={{fontSize: 12, color: 'var(--muted)'}} />
+  <Legend
+    iconType="plainline"
+    iconSize={14}
+    itemSorter={null}
+    wrapperStyle={{fontSize: 12, color: 'var(--muted-foreground)'}}
+  />
 );
 
 function Tip({
@@ -53,12 +59,12 @@ function Tip({
 }) {
   if (!active || !payload?.length) return null;
   return (
-    <div className="rounded-lg border border-line bg-surface px-3 py-2 text-xs shadow-lg">
+    <div className="rounded-lg border bg-card px-3 py-2 text-xs shadow-lg">
       <p className="mb-1 font-medium">{dateTime(String(label))}</p>
       {payload.map(item => (
         <p key={item.dataKey} className="flex items-center gap-2">
           <span aria-hidden className="size-2 rounded-sm" style={{background: item.color}} />
-          <span className="text-muted">{item.name}</span>
+          <span className="text-muted-foreground">{item.name}</span>
           <span className="tabular ml-auto pl-3 font-medium">{item.value == null ? '—' : format(item.value)}</span>
         </p>
       ))}
@@ -70,7 +76,7 @@ function Panel({title, note, children}: {title: string; note: string; children: 
   return (
     <section>
       <h3 className="text-sm font-semibold">{title}</h3>
-      <p className="text-xs text-muted">{note}</p>
+      <p className="text-xs text-muted-foreground">{note}</p>
       <div className="mt-2 h-44" role="img" aria-label={title}>
         {children}
       </div>
@@ -127,7 +133,7 @@ export default function WorkCharts({
               <Line
                 dataKey="admitted"
                 name="Started"
-                stroke="var(--info)"
+                stroke="var(--chart-1)"
                 strokeWidth={2}
                 dot={false}
                 isAnimationActive={false}
@@ -135,7 +141,7 @@ export default function WorkCharts({
               <Line
                 dataKey="completed"
                 name="Finished"
-                stroke="var(--good)"
+                stroke="var(--chart-3)"
                 strokeWidth={2}
                 strokeDasharray="5 3"
                 dot={false}
@@ -150,13 +156,19 @@ export default function WorkCharts({
               {grid}
               {x}
               <YAxis allowDecimals={false} width={34} {...axis} />
-              <Tooltip content={<Tip />} cursor={{fill: 'var(--subtle)'}} />
+              <Tooltip content={<Tip />} cursor={{fill: 'var(--muted)'}} />
               {legend}
-              <Bar dataKey="completed" name="Done" fill="var(--good)" radius={[4, 4, 0, 0]} isAnimationActive={false} />
+              <Bar
+                dataKey="completed"
+                name="Done"
+                fill="var(--success)"
+                radius={[4, 4, 0, 0]}
+                isAnimationActive={false}
+              />
               <Bar
                 dataKey="terminal_failed"
                 name="Failed"
-                fill="var(--bad)"
+                fill="var(--destructive)"
                 radius={[4, 4, 0, 0]}
                 isAnimationActive={false}
               />
@@ -181,7 +193,7 @@ export default function WorkCharts({
               <Line
                 dataKey="completion_ms_p50"
                 name="Typical"
-                stroke="var(--accent)"
+                stroke="var(--chart-1)"
                 strokeWidth={2}
                 dot={{r: 2}}
                 isAnimationActive={false}
@@ -189,7 +201,7 @@ export default function WorkCharts({
               <Line
                 dataKey="completion_ms_p95"
                 name="Slow (1 in 20)"
-                stroke="var(--accent)"
+                stroke="var(--chart-1)"
                 strokeOpacity={0.55}
                 strokeWidth={2}
                 strokeDasharray="4 4"
@@ -202,7 +214,7 @@ export default function WorkCharts({
         {counts && (
           <section>
             <h3 className="text-sm font-semibold">Right now, by kind</h3>
-            <p className="text-xs text-muted">
+            <p className="text-xs text-muted-foreground">
               {workload.length
                 ? 'Tasks that are running, waiting or failed.'
                 : 'Nothing is running, waiting or failed.'}
@@ -225,14 +237,14 @@ export default function WorkCharts({
                     <XAxis type="number" allowDecimals={false} {...axis} />
                     <YAxis type="category" dataKey="name" width={140} interval={0} {...axis} />
                     <Tooltip
-                      cursor={{fill: 'var(--subtle)'}}
+                      cursor={{fill: 'var(--muted)'}}
                       content={({active, payload, label}) =>
                         active && payload?.length ? (
-                          <div className="rounded-lg border border-line bg-surface px-3 py-2 text-xs shadow-lg">
+                          <div className="rounded-lg border bg-card px-3 py-2 text-xs shadow-lg">
                             <p className="mb-1 font-medium">{label}</p>
                             {payload.map(item => (
                               <p key={String(item.dataKey)} className="flex gap-3">
-                                <span className="text-muted">{item.name}</span>
+                                <span className="text-muted-foreground">{item.name}</span>
                                 <span className="tabular ml-auto font-medium">{String(item.value)}</span>
                               </p>
                             ))}
@@ -246,7 +258,7 @@ export default function WorkCharts({
                       name="Running"
                       stackId="now"
                       fill="var(--info)"
-                      stroke="var(--surface)"
+                      stroke="var(--card)"
                       strokeWidth={2}
                       isAnimationActive={false}
                     />
@@ -254,8 +266,8 @@ export default function WorkCharts({
                       dataKey="waiting"
                       name="Waiting"
                       stackId="now"
-                      fill="var(--warn)"
-                      stroke="var(--surface)"
+                      fill="var(--warning)"
+                      stroke="var(--card)"
                       strokeWidth={2}
                       isAnimationActive={false}
                     />
@@ -263,8 +275,8 @@ export default function WorkCharts({
                       dataKey="failed"
                       name="Failed"
                       stackId="now"
-                      fill="var(--bad)"
-                      stroke="var(--surface)"
+                      fill="var(--destructive)"
+                      stroke="var(--card)"
                       strokeWidth={2}
                       isAnimationActive={false}
                     />
@@ -272,8 +284,8 @@ export default function WorkCharts({
                       dataKey="uncertain"
                       name="Uncertain"
                       stackId="now"
-                      fill="var(--muted)"
-                      stroke="var(--surface)"
+                      fill="var(--muted-foreground)"
+                      stroke="var(--card)"
                       strokeWidth={2}
                       isAnimationActive={false}
                     />
@@ -286,46 +298,46 @@ export default function WorkCharts({
       </div>
       <Details summary="Show as a table" className="mt-4">
         <Table aria-label="Background work history">
-          <thead>
-            <tr>
-              <Th scope="col">From</Th>
-              <Th scope="col" className="text-right">
+          <TableHeader>
+            <TableRow>
+              <TableHead scope="col">From</TableHead>
+              <TableHead scope="col" className="text-right">
                 Started
-              </Th>
-              <Th scope="col" className="text-right">
+              </TableHead>
+              <TableHead scope="col" className="text-right">
                 Done
-              </Th>
-              <Th scope="col" className="text-right">
+              </TableHead>
+              <TableHead scope="col" className="text-right">
                 Failed
-              </Th>
-              <Th scope="col" className="text-right">
+              </TableHead>
+              <TableHead scope="col" className="text-right">
                 Typical time
-              </Th>
-              <Th scope="col" className="text-right">
+              </TableHead>
+              <TableHead scope="col" className="text-right">
                 Slow time
-              </Th>
-              <Th scope="col" className="text-right">
+              </TableHead>
+              <TableHead scope="col" className="text-right">
                 Samples
-              </Th>
-            </tr>
-          </thead>
-          <tbody>
+              </TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
             {data.map(row => (
-              <tr key={row.start}>
-                <Td className="whitespace-nowrap">
+              <TableRow key={row.start}>
+                <TableCell className="whitespace-nowrap">
                   <time dateTime={row.start} title={'Until ' + dateTime(row.end)}>
                     {dateTime(row.start)}
                   </time>
-                </Td>
-                <Td className="tabular text-right">{row.admitted}</Td>
-                <Td className="tabular text-right">{row.completed}</Td>
-                <Td className="tabular text-right">{row.terminal_failed}</Td>
-                <Td className="tabular text-right">{duration(row.completion_ms_p50)}</Td>
-                <Td className="tabular text-right">{duration(row.completion_ms_p95)}</Td>
-                <Td className="tabular text-right">{row.completion_samples}</Td>
-              </tr>
+                </TableCell>
+                <TableCell className="tabular text-right">{row.admitted}</TableCell>
+                <TableCell className="tabular text-right">{row.completed}</TableCell>
+                <TableCell className="tabular text-right">{row.terminal_failed}</TableCell>
+                <TableCell className="tabular text-right">{duration(row.completion_ms_p50)}</TableCell>
+                <TableCell className="tabular text-right">{duration(row.completion_ms_p95)}</TableCell>
+                <TableCell className="tabular text-right">{row.completion_samples}</TableCell>
+              </TableRow>
             ))}
-          </tbody>
+          </TableBody>
         </Table>
       </Details>
     </>

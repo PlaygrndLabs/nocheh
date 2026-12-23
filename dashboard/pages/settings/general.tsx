@@ -1,10 +1,15 @@
 /** Settings › General: what every part of Nocheh follows, starting with the owner's time zone, and the dashboard's theme. */
 import {useMemo, useState} from 'react';
+import {Badge} from '@/components/ui/badge';
+import {Button} from '@/components/ui/button';
+import {NativeSelect, NativeSelectOption} from '@/components/ui/native-select';
 import {apiPost} from '../../lib/api';
 import {useDraftSource} from '../../lib/drafts';
 import {refreshResources, useResource} from '../../lib/resource';
 import {setTheme, themeNames, useTheme, type Theme} from '../../lib/theme';
-import {Badge, Button, Card, CardHeader, LoadError, LoadingRows, Segmented, Select} from '../../ui/core';
+import {Segmented} from '../../ui/form';
+import {Section, SectionHeader} from '../../ui/section';
+import {LoadError, LoadingRows} from '../../ui/states';
 
 export function knownZones(): string[] {
   try {
@@ -47,42 +52,42 @@ function OwnerTimeZone() {
   });
   const pick = (zone: string) => setChoice(zone === saved ? null : zone);
   return (
-    <Card>
-      <CardHeader
+    <Section>
+      <SectionHeader
         title="Your time zone"
         description="Every part of Nocheh follows it: task dates, Today and Upcoming, and reminders; new schedules; quiet hours; the 4 AM start of each chat’s new day; and the daily backup. Schedules already set keep the time zone they were set in. Members can choose their own for their private chat."
       />
-      <div className="flex flex-wrap items-center gap-2 border-t border-line px-5 py-4">
+      <div className="flex flex-wrap items-center gap-2 border-t px-4 py-4">
         {error && !data ? (
           <LoadError what="your time zone" />
         ) : !saved || !selected ? (
           <LoadingRows rows={1} />
         ) : (
           <>
-            <Select
+            <NativeSelect
               id="owner-time-zone"
               aria-label="Your time zone"
               value={selected}
-              className="w-full sm:w-64"
+              className="sm:w-64"
               onChange={event => pick(event.target.value)}
             >
               {zones.map(zone => (
-                <option key={zone} value={zone}>
+                <NativeSelectOption key={zone} value={zone}>
                   {zoneName(zone)}
-                </option>
+                </NativeSelectOption>
               ))}
-            </Select>
+            </NativeSelect>
             {device && device !== selected && (
               <Button size="sm" variant="ghost" onClick={() => pick(device)}>
                 Use this device’s ({zoneName(device)})
               </Button>
             )}
-            {selected !== saved && <Badge>Not saved</Badge>}
-            <span className="w-full text-xs text-muted">You can also tell Nocheh in your private chat.</span>
+            {selected !== saved && <Badge variant="secondary">Not saved</Badge>}
+            <span className="w-full text-xs text-muted-foreground">You can also tell Nocheh in your private chat.</span>
           </>
         )}
       </div>
-    </Card>
+    </Section>
   );
 }
 
@@ -90,12 +95,12 @@ function OwnerTimeZone() {
 function DashboardTheme() {
   const theme = useTheme();
   return (
-    <Card>
-      <CardHeader
+    <Section>
+      <SectionHeader
         title="Theme"
-        description="Light or dark look for the dashboard in this browser. It changes at once. The mini app follows Telegram’s own light or dark mode."
+        description="Light or dark look for the dashboard in this browser. It changes at once. The mini app has its own choice, under More."
       />
-      <div id="dashboard-theme" className="border-t border-line px-5 py-4">
+      <div id="dashboard-theme" className="border-t px-4 py-4">
         <Segmented<Theme>
           label="Theme"
           value={theme}
@@ -103,7 +108,7 @@ function DashboardTheme() {
           options={(Object.keys(themeNames) as Theme[]).map(value => ({value, label: themeNames[value]}))}
         />
       </div>
-    </Card>
+    </Section>
   );
 }
 

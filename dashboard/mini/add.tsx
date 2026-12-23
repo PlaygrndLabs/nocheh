@@ -1,14 +1,17 @@
 /**
- * Adding a task from the phone: one box at the bottom of the list. Only the title is needed; the list, due day,
- * priority and a tag are optional choices beside it, each a native picker.
+ * Adding a task from the phone: a button over the end of the list, and a sheet with one box. Only the title is needed;
+ * the list, due day, priority and a tag are optional choices under it, each a native picker.
  */
 import * as React from 'react';
 import {useState} from 'react';
 import {CalendarClock, Flag, Folder, Plus, Tag} from 'lucide-react';
+import {Button} from '@/components/ui/button';
+import {Input} from '@/components/ui/input';
 import {cn} from '../lib/utils';
-import {Badge, Button, Input, Notice} from '../ui/core';
+import {Action} from '../ui/action';
 import {useFeedback} from '../ui/overlay';
-import {overlayControl, Sheet} from '../ui/phone';
+import {FloatingAction, overlayControl, Sheet} from '../ui/phone';
+import {Notice} from '../ui/states';
 import {useCommand} from '../pages/memory/shared';
 import {day, priorityOf, scopeName, type Scope, type TaskSettings} from '../pages/tasks/model';
 
@@ -35,18 +38,22 @@ function Pick({
   control: React.ReactNode;
 }) {
   return (
-    <label
+    <Button
+      asChild
+      variant={chosen ? 'secondary' : 'outline'}
       className={cn(
-        'relative inline-flex h-11 max-w-full items-center gap-1.5 rounded-xl border px-3 text-sm font-medium',
-        chosen ? 'border-accent-soft bg-accent-soft text-accent-text' : 'border-line-strong bg-surface text-fg',
+        'relative h-10 max-w-full min-w-0 shrink border shadow-none has-[:focus-visible]:ring-[3px] has-[:focus-visible]:ring-ring/50',
+        chosen && 'border-transparent',
       )}
     >
-      <Icon className="size-4 shrink-0" aria-hidden />
-      <span className="truncate" dir="auto">
-        {children}
-      </span>
-      {control}
-    </label>
+      <label>
+        <Icon aria-hidden />
+        <span className="truncate" dir="auto">
+          {children}
+        </span>
+        {control}
+      </label>
+    </Button>
   );
 }
 
@@ -109,22 +116,10 @@ export function AddTask({
   };
   return (
     <>
-      <div className="shrink-0 px-3 pt-1 pb-2.5">
-        <button
-          type="button"
-          onClick={() => setOpen(true)}
-          className="flex h-12 w-full items-center gap-2.5 rounded-xl border border-line-strong bg-surface pr-2 pl-3.5 text-left text-[15px] text-muted shadow-card"
-        >
-          <Plus className="size-5 shrink-0 text-accent" aria-hidden />
-          <span className="flex-1">Add a task</span>
-          {projects && (
-            <Badge tone="accent">
-              <Folder className="size-3" aria-hidden />
-              <span dir="auto">{targetName}</span>
-            </Badge>
-          )}
-        </button>
-      </div>
+      <FloatingAction onClick={() => setOpen(true)}>
+        <Plus aria-hidden />
+        Add a task
+      </FloatingAction>
       <Sheet open={open} onOpenChange={next => (next ? setOpen(true) : close())} title="New task">
         <form
           className="space-y-3"
@@ -140,7 +135,7 @@ export function AddTask({
             placeholder="What needs doing?"
             autoFocus
             dir="auto"
-            className="h-12 text-base"
+            className="h-11 text-base"
             onChange={event => setTitle(event.target.value)}
           />
           <div className="flex flex-wrap gap-2">
@@ -228,16 +223,10 @@ export function AddTask({
           </div>
           {command.error && <Notice tone="bad">{command.error}</Notice>}
           <div className="flex items-center gap-3">
-            <p className="flex-1 text-[13px] text-muted">Only the title is needed.</p>
-            <Button
-              type="submit"
-              variant="primary"
-              className="h-11 px-6 text-[15px]"
-              busy={command.busy}
-              disabled={!title.trim()}
-            >
+            <p className="flex-1 text-sm text-muted-foreground">Only the title is needed.</p>
+            <Action type="submit" size="lg" busy={command.busy} disabled={!title.trim()}>
               <Plus aria-hidden /> Add
-            </Button>
+            </Action>
           </div>
         </form>
       </Sheet>

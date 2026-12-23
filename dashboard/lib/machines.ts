@@ -2,7 +2,7 @@
  * Rules and words of Settings › Machines and System › Machine log, kept apart from the pages so
  * tests need no browser. The patterns are the store's own; the key itself never reaches the dashboard.
  */
-import type {Tone} from '../ui/core';
+import type {Tone} from '../ui/status';
 
 export type Machine = {
   id: string;

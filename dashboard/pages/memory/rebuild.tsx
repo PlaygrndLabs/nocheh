@@ -5,22 +5,14 @@
  * what it would send before anything is sent.
  */
 import {useState, type ReactNode} from 'react';
+import {Button} from '@/components/ui/button';
+import {Input} from '@/components/ui/input';
+import {Table, TableBody, TableHead, TableHeader, TableRow} from '@/components/ui/table';
 import {refreshResources, useResource} from '../../lib/resource';
-import {
-  ActionRow,
-  Button,
-  Card,
-  CardBody,
-  CardHeader,
-  Field,
-  Input,
-  LoadError,
-  LoadingRows,
-  Notice,
-  Segmented,
-  Table,
-  Th,
-} from '../../ui/core';
+import {Action} from '../../ui/action';
+import {FormField, Segmented} from '../../ui/form';
+import {ActionRow, Section, SectionBody, SectionHeader} from '../../ui/section';
+import {LoadError, LoadingRows, Notice} from '../../ui/states';
 import {Dialog, useFeedback} from '../../ui/overlay';
 import {ChatPicker} from '../chats/chat-picker';
 import {CONFLICT_TEXT, useCommand} from './shared';
@@ -60,40 +52,40 @@ export function Rebuild({revision, attached}: {revision: number; attached: boole
     </>
   );
   return (
-    <Card>
-      <CardHeader
+    <Section>
+      <SectionHeader
         title="Re-run or replace"
         description="Make long-term memory learn again from your saved messages. Your messages themselves never change, and retired messages are always left out."
       />
       {estimate.error && (
-        <CardBody>
+        <SectionBody>
           <LoadError what="what this would send" onRetry={() => void refreshResources()} />
-        </CardBody>
+        </SectionBody>
       )}
       {!data && !estimate.error && (
-        <CardBody>
+        <SectionBody>
           <LoadingRows rows={3} />
-        </CardBody>
+        </SectionBody>
       )}
       {data && (
         <>
-          <Table aria-label="Re-run or replace" className="max-sm:block">
-            <thead className="max-sm:sr-only">
-              <tr>
-                <Th scope="col">Action</Th>
-                <Th scope="col">What it does</Th>
-                <Th scope="col">
+          <Table stack aria-label="Re-run or replace">
+            <TableHeader>
+              <TableRow>
+                <TableHead scope="col">Action</TableHead>
+                <TableHead scope="col">What it does</TableHead>
+                <TableHead scope="col">
                   <span className="sr-only">Run</span>
-                </Th>
-              </tr>
-            </thead>
-            <tbody className="max-sm:block">
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               <Retry failed={data.failed_learning} attached={attached} />
               <ActionRow
                 title="Re-learn chats"
                 detail="Long-term memory forgets what it learned from the chats you choose and learns them again from their saved messages."
               >
-                <Button size="sm" disabled={!attached} onClick={() => setOpen('relearn')}>
+                <Button variant="outline" size="sm" disabled={!attached} onClick={() => setOpen('relearn')}>
                   Re-learn…
                 </Button>
               </ActionRow>
@@ -101,11 +93,11 @@ export function Rebuild({revision, attached}: {revision: number; attached: boole
                 title="Replace long-term memory"
                 detail="Starts a new long-term memory and deletes the current one completely, including everything it learned."
               >
-                <Button size="sm" variant="danger" onClick={() => setOpen('replace')}>
+                <Button size="sm" variant="destructive" onClick={() => setOpen('replace')}>
                   Replace…
                 </Button>
               </ActionRow>
-            </tbody>
+            </TableBody>
           </Table>
           <Dialog
             open={open === 'relearn'}
@@ -134,7 +126,7 @@ export function Rebuild({revision, attached}: {revision: number; attached: boole
           </Dialog>
         </>
       )}
-    </Card>
+    </Section>
   );
 }
 
@@ -145,7 +137,7 @@ function Problem({error}: {error: string}) {
       tone={error === CONFLICT_TEXT ? 'warn' : 'bad'}
       action={
         error === CONFLICT_TEXT && (
-          <Button size="sm" onClick={() => void refreshResources()}>
+          <Button variant="outline" size="sm" onClick={() => void refreshResources()}>
             Reload
           </Button>
         )
@@ -175,7 +167,7 @@ function Retry({failed, attached}: {failed: number | null; attached: boolean}) {
         <>
           <p>
             Learning that failed runs again on the messages long-term memory already has. Nothing is sent again.{' '}
-            <span className="text-fg">
+            <span className="text-foreground">
               {failed === null
                 ? 'Couldn’t check for failed learning right now.'
                 : failed
@@ -187,9 +179,15 @@ function Retry({failed, attached}: {failed: number | null; attached: boolean}) {
         </>
       }
     >
-      <Button size="sm" busy={command.busy} disabled={!attached || !failed} onClick={() => void retry()}>
+      <Action
+        variant="outline"
+        size="sm"
+        busy={command.busy}
+        disabled={!attached || !failed}
+        onClick={() => void retry()}
+      >
         Retry failed learning
-      </Button>
+      </Action>
     </ActionRow>
   );
 }
@@ -245,7 +243,7 @@ function Relearn({
       />
       {scope === 'chosen' && <ChatPicker label="Chats to re-learn" value={chats} onChange={setChats} multiple />}
       {ready && (
-        <p className="text-[13px]">
+        <p className="text-sm">
           {estimate.messages
             ? `Long-term memory forgets what it learned from ${
                 scope === 'all' ? 'every chat' : 'these chats'
@@ -254,19 +252,18 @@ function Relearn({
         </p>
       )}
       {ready && estimate.messages > 0 && (
-        <p className="text-xs text-muted">{cost} Messages are learned again in the form they were first learned in.</p>
+        <p className="text-xs text-muted-foreground">
+          {cost} Messages are learned again in the form they were first learned in.
+        </p>
       )}
       <Problem error={command.error} />
       <div className="flex justify-end gap-2">
-        <Button onClick={done}>Cancel</Button>
-        <Button
-          variant="primary"
-          busy={command.busy}
-          disabled={!attached || !ready || !estimate.messages}
-          onClick={() => void relearn()}
-        >
-          Re-learn
+        <Button variant="outline" onClick={done}>
+          Cancel
         </Button>
+        <Action busy={command.busy} disabled={!attached || !ready || !estimate.messages} onClick={() => void relearn()}>
+          Re-learn
+        </Action>
       </div>
     </div>
   );
@@ -303,19 +300,19 @@ function Replace({saved, revision, cost, done}: {saved: number; revision: number
           {value: 'empty', label: 'Empty'},
         ]}
       />
-      <p className="text-[13px]">
+      <p className="text-sm">
         {from === 'archive'
           ? `Up to ${count(saved, 'saved message', 'saved messages')} you allowed it to learn will be sent again.`
           : 'Only messages that arrive from now on are learned.'}
       </p>
       {from === 'archive' && (
-        <p className="text-[13px] text-muted">
+        <p className="text-sm text-muted-foreground">
           They are learned by today’s rules: other people’s forwards and the text of your files get their own place, and
           Nocheh’s own cards, notices and reminders are left out.
         </p>
       )}
-      {from === 'archive' && <p className="text-xs text-muted">{cost}</p>}
-      <Field label={`Type “${CONFIRM_WORD}” to confirm`} htmlFor="memory-replace-confirm" className="max-w-xs">
+      {from === 'archive' && <p className="text-xs text-muted-foreground">{cost}</p>}
+      <FormField label={`Type “${CONFIRM_WORD}” to confirm`} htmlFor="memory-replace-confirm" className="max-w-xs">
         <Input
           id="memory-replace-confirm"
           value={typed}
@@ -325,13 +322,15 @@ function Replace({saved, revision, cost, done}: {saved: number; revision: number
             command.clear();
           }}
         />
-      </Field>
+      </FormField>
       <Problem error={command.error} />
       <div className="flex justify-end gap-2">
-        <Button onClick={done}>Cancel</Button>
-        <Button variant="danger" busy={command.busy} disabled={!confirmed} onClick={() => void replace()}>
-          Replace long-term memory
+        <Button variant="outline" onClick={done}>
+          Cancel
         </Button>
+        <Action variant="destructive" busy={command.busy} disabled={!confirmed} onClick={() => void replace()}>
+          Replace long-term memory
+        </Action>
       </div>
     </div>
   );

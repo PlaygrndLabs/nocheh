@@ -7,10 +7,12 @@
  */
 import {useState} from 'react';
 import {Contact, Scale, UserPlus} from 'lucide-react';
+import {Button} from '@/components/ui/button';
 import {useParam} from '../lib/navigation';
 import {refreshResources} from '../lib/resource';
 import {setParams} from '../lib/routes';
-import {Button, Card, Empty, LoadError} from '../ui/core';
+import {Section} from '../ui/section';
+import {EmptyState, LoadError} from '../ui/states';
 import {Page} from '../ui/page';
 import {AddMember} from './members/add';
 import {MemberDetail} from './members/detail';
@@ -34,13 +36,13 @@ export default function MembersPage() {
       title="Members"
       description="People who may talk to Nocheh in your groups and in their private chat with it, and what each may do there. Switches save at once; the daily cap has its own Save."
       actions={
-        <Button variant="primary" disabled={!data} onClick={() => setParams({add: 'new'})}>
+        <Button disabled={!data} onClick={() => setParams({add: 'new'})}>
           <UserPlus aria-hidden /> Add member
         </Button>
       }
     >
       {laws && (
-        <p className="mb-5 flex items-start gap-2 text-[13px] text-muted" data-testid="members-local-laws">
+        <p className="mb-5 flex items-start gap-2 text-sm text-muted-foreground" data-testid="members-local-laws">
           <Scale className="mt-0.5 size-4 shrink-0" aria-hidden />
           <span>{laws}</span>
         </p>
@@ -57,16 +59,16 @@ export default function MembersPage() {
           />
         ) : (
           data && (
-            <Card>
-              <Empty icon={Contact} title="This member isn’t here any more">
+            <Section>
+              <EmptyState icon={Contact} title="This member isn’t here any more">
                 They were removed. Choose another member, or add them again.
                 <span className="mt-3 block">
-                  <Button size="sm" onClick={() => setParams({member: null, tab: null})}>
+                  <Button variant="outline" size="sm" onClick={() => setParams({member: null, tab: null})}>
                     All members
                   </Button>
                 </span>
-              </Empty>
-            </Card>
+              </EmptyState>
+            </Section>
           )
         )
       ) : (

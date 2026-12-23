@@ -1,11 +1,53 @@
-/** Dialogs, side panels, confirmations and toasts. */
+/** Dialogs, side panels, confirmations and toasts, put together from shadcn/ui's. */
 import * as React from 'react';
-import {Dialog as DialogPrimitive} from 'radix-ui';
 import {CheckCircle2, X, XCircle} from 'lucide-react';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import {Button} from '@/components/ui/button';
+import {
+  Dialog as DialogRoot,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import {
+  Sheet,
+  SheetClose,
+  SheetContent,
+  SheetDescription,
+  SheetFooter,
+  SheetHeader,
+  SheetTitle,
+} from '@/components/ui/sheet';
 import {cn} from '../lib/utils';
-import {Button} from './core';
 
-/** A centred window for a short task, such as adding a provider. */
+type PanelProps = {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  title: React.ReactNode;
+  description?: React.ReactNode;
+  children?: React.ReactNode;
+  footer?: React.ReactNode;
+};
+const described = (description: React.ReactNode) => (description ? {} : {'aria-describedby': undefined});
+const closeButton = (
+  <Button variant="ghost" size="icon-sm" className="-my-1 -mr-1.5" aria-label="Close">
+    <X aria-hidden />
+  </Button>
+);
+
+/** A centred window for a short task, such as adding a provider. Its title and buttons stay while its middle scrolls. */
 export function Dialog({
   open,
   onOpenChange,
@@ -14,46 +56,29 @@ export function Dialog({
   children,
   footer,
   className,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  title: React.ReactNode;
-  description?: React.ReactNode;
-  children?: React.ReactNode;
-  footer?: React.ReactNode;
-  className?: string;
-}) {
+}: PanelProps & {className?: string}) {
   return (
-    <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
-      <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-overlay" />
-        <DialogPrimitive.Content
-          className={cn(
-            'fixed top-1/2 left-1/2 z-50 flex max-h-[min(90dvh,760px)] w-[calc(100vw-24px)] max-w-lg -translate-x-1/2 -translate-y-1/2 flex-col rounded-xl border border-line bg-surface shadow-xl focus:outline-none',
-            className,
-          )}
-          {...(description ? {} : {'aria-describedby': undefined})}
-        >
-          <div className="flex items-start justify-between gap-4 border-b border-line px-5 py-4">
-            <div>
-              <DialogPrimitive.Title className="text-base font-semibold">{title}</DialogPrimitive.Title>
-              {description && (
-                <DialogPrimitive.Description className="mt-0.5 text-[13px] text-muted">
-                  {description}
-                </DialogPrimitive.Description>
-              )}
-            </div>
-            <DialogPrimitive.Close asChild>
-              <Button variant="ghost" size="icon-sm" aria-label="Close">
-                <X aria-hidden />
-              </Button>
-            </DialogPrimitive.Close>
+    <DialogRoot open={open} onOpenChange={onOpenChange}>
+      <DialogContent
+        showCloseButton={false}
+        className={cn('flex max-h-[min(90dvh,760px)] flex-col gap-0 rounded-xl p-0', className)}
+        {...described(description)}
+      >
+        <DialogHeader className="flex-row items-start justify-between gap-4 px-5 pt-5 pb-3 text-left">
+          <div className="min-w-0 space-y-1.5">
+            <DialogTitle className="text-base leading-snug break-words">{title}</DialogTitle>
+            {description && <DialogDescription>{description}</DialogDescription>}
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{children}</div>
-          {footer && <div className="flex flex-wrap justify-end gap-2 border-t border-line px-5 py-3">{footer}</div>}
-        </DialogPrimitive.Content>
-      </DialogPrimitive.Portal>
-    </DialogPrimitive.Root>
+          <DialogClose asChild>{closeButton}</DialogClose>
+        </DialogHeader>
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 pt-1 pb-5">{children}</div>
+        {footer && (
+          <DialogFooter className="flex-row flex-wrap justify-end rounded-b-xl border-t bg-muted/40 px-5 py-3">
+            {footer}
+          </DialogFooter>
+        )}
+      </DialogContent>
+    </DialogRoot>
   );
 }
 
@@ -67,51 +92,36 @@ export function Drawer({
   footer,
   actions,
   wide,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  title: React.ReactNode;
-  description?: React.ReactNode;
-  children?: React.ReactNode;
-  footer?: React.ReactNode;
+}: PanelProps & {
   /** Buttons at the top, beside Close, such as Save and Discard for an edit. */
   actions?: React.ReactNode;
   wide?: boolean;
 }) {
   return (
-    <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
-      <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-overlay" />
-        <DialogPrimitive.Content
-          className={cn(
-            'fixed inset-y-0 right-0 z-50 flex w-full flex-col border-l border-line bg-surface shadow-xl focus:outline-none',
-            wide ? 'max-w-3xl' : 'max-w-xl',
-          )}
-          {...(description ? {} : {'aria-describedby': undefined})}
-        >
-          <div className="flex items-start justify-between gap-4 border-b border-line px-5 py-4">
-            <div className="min-w-0">
-              <DialogPrimitive.Title className="text-base font-semibold break-words">{title}</DialogPrimitive.Title>
-              {description && (
-                <DialogPrimitive.Description className="mt-0.5 text-[13px] text-muted">
-                  {description}
-                </DialogPrimitive.Description>
-              )}
-            </div>
-            <div className="flex shrink-0 items-center gap-2">
-              {actions}
-              <DialogPrimitive.Close asChild>
-                <Button variant="ghost" size="icon-sm" aria-label="Close">
-                  <X aria-hidden />
-                </Button>
-              </DialogPrimitive.Close>
-            </div>
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      <SheetContent
+        side="right"
+        showCloseButton={false}
+        className={cn(
+          'w-full gap-0 outline-none data-[state=closed]:duration-200 data-[state=open]:duration-200',
+          wide ? 'sm:max-w-3xl' : 'sm:max-w-xl',
+        )}
+        {...described(description)}
+      >
+        <SheetHeader className="flex-row items-start justify-between gap-4 border-b px-5 py-4">
+          <div className="min-w-0 space-y-1">
+            <SheetTitle className="text-base leading-snug break-words">{title}</SheetTitle>
+            {description && <SheetDescription>{description}</SheetDescription>}
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{children}</div>
-          {footer && <div className="flex flex-wrap gap-2 border-t border-line px-5 py-3">{footer}</div>}
-        </DialogPrimitive.Content>
-      </DialogPrimitive.Portal>
-    </DialogPrimitive.Root>
+          <div className="flex shrink-0 items-center gap-2">
+            {actions}
+            <SheetClose asChild>{closeButton}</SheetClose>
+          </div>
+        </SheetHeader>
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{children}</div>
+        {footer && <SheetFooter className="mt-0 flex-row flex-wrap border-t px-5 py-3">{footer}</SheetFooter>}
+      </SheetContent>
+    </Sheet>
   );
 }
 
@@ -126,7 +136,9 @@ const FeedbackContext = React.createContext<Feedback>({toast: () => {}, confirm:
 /** Toasts and confirmation dialogs for the whole app. */
 export function FeedbackProvider({children}: {children: React.ReactNode}) {
   const [toasts, setToasts] = React.useState<Toast[]>([]);
-  const [pending, setPending] = React.useState<(ConfirmOptions & {resolve: (ok: boolean) => void}) | null>(null);
+  // The last question stays while its window closes, so its words don't vanish first.
+  const [question, setQuestion] = React.useState<(ConfirmOptions & {resolve: (ok: boolean) => void}) | null>(null);
+  const [asking, setAsking] = React.useState(false);
   const counter = React.useRef(0);
   const value = React.useMemo<Feedback>(
     () => ({
@@ -135,32 +147,39 @@ export function FeedbackProvider({children}: {children: React.ReactNode}) {
         setToasts(current => [...current.slice(-2), {id, text, tone}]);
         setTimeout(() => setToasts(current => current.filter(toast => toast.id !== id)), tone === 'bad' ? 8000 : 4000);
       },
-      confirm: options => new Promise<boolean>(resolve => setPending({...options, resolve})),
+      confirm: options =>
+        new Promise<boolean>(resolve => {
+          setQuestion({...options, resolve});
+          setAsking(true);
+        }),
     }),
     [],
   );
   const close = (ok: boolean) => {
-    pending?.resolve(ok);
-    setPending(null);
+    question?.resolve(ok);
+    setAsking(false);
   };
   return (
     <FeedbackContext.Provider value={value}>
       {children}
-      <Dialog
-        open={!!pending}
-        onOpenChange={open => !open && close(false)}
-        title={pending?.title ?? ''}
-        footer={
-          <>
-            <Button onClick={() => close(false)}>Cancel</Button>
-            <Button variant={pending?.danger ? 'danger' : 'primary'} onClick={() => close(true)}>
-              {pending?.confirm ?? 'Continue'}
-            </Button>
-          </>
-        }
-      >
-        {pending?.body && <div className="text-sm text-fg/80">{pending.body}</div>}
-      </Dialog>
+      <AlertDialog open={asking} onOpenChange={open => !open && close(false)}>
+        <AlertDialogContent className="flex max-h-[min(90dvh,760px)] flex-col" {...described(question?.body)}>
+          <AlertDialogHeader className="flex min-h-0 flex-col items-start text-left">
+            <AlertDialogTitle className="text-base">{question?.title}</AlertDialogTitle>
+            {question?.body && (
+              <AlertDialogDescription asChild className="min-h-0 w-full overflow-y-auto">
+                <div>{question.body}</div>
+              </AlertDialogDescription>
+            )}
+          </AlertDialogHeader>
+          <AlertDialogFooter className="flex-row justify-end">
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction variant={question?.danger ? 'destructive' : 'default'} onClick={() => close(true)}>
+              {question?.confirm ?? 'Continue'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <div
         aria-live="polite"
         className="pointer-events-none fixed top-4 right-4 left-4 z-[60] flex flex-col items-end gap-2 sm:left-auto"
@@ -169,12 +188,12 @@ export function FeedbackProvider({children}: {children: React.ReactNode}) {
           <div
             key={toast.id}
             role={toast.tone === 'bad' ? 'alert' : 'status'}
-            className="pointer-events-auto flex w-full max-w-sm items-start gap-2 rounded-lg border border-line bg-surface px-4 py-3 text-sm shadow-lg"
+            className="pointer-events-auto flex w-full max-w-sm animate-in items-start gap-2 rounded-lg border bg-popover px-4 py-3 text-sm text-popover-foreground shadow-lg fade-in-0 slide-in-from-top-2"
           >
             {toast.tone === 'bad' ? (
-              <XCircle className="mt-0.5 size-4 shrink-0 text-bad" aria-hidden />
+              <XCircle className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden />
             ) : (
-              <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-good" aria-hidden />
+              <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-success" aria-hidden />
             )}
             <span className="min-w-0 flex-1">{toast.text}</span>
           </div>

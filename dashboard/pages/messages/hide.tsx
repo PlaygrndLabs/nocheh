@@ -8,11 +8,17 @@
  */
 import {useState} from 'react';
 import {Eye, EyeOff, Undo2} from 'lucide-react';
+import {Badge} from '@/components/ui/badge';
+import {Skeleton} from '@/components/ui/skeleton';
 import {useResource, refreshResources} from '../../lib/resource';
 import {fullTime} from '../../lib/messages-format';
-import {Badge, Button, Details, LoadError, Notice, Skeleton} from '../../ui/core';
+import {Action} from '../../ui/action';
+import {Details} from '../../ui/details';
+import {LoadError, Notice} from '../../ui/states';
+import {StatusBadge} from '../../ui/status';
 import {useFeedback} from '../../ui/overlay';
 import {useCommand} from './use-command';
+import {TickLine} from '../../ui/form';
 
 type Related = {event_id: string; relation: 'reply' | 'quote'; text: string | null; retired: boolean; revision: number};
 type Retirement = {
@@ -93,18 +99,17 @@ export function HideControl({id}: {id: string}) {
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-3" role="status" aria-live="polite">
         {state.retired ? (
-          <Badge>
+          <Badge variant="secondary">
             <EyeOff className="size-3" aria-hidden /> Hidden from assistant
           </Badge>
         ) : (
-          <Badge tone="good">
+          <StatusBadge tone="good">
             <Eye className="size-3" aria-hidden /> The assistant may use this
-          </Badge>
+          </StatusBadge>
         )}
         <div className="ml-auto flex flex-wrap gap-2">
           {state.retired ? (
-            <Button
-              variant="primary"
+            <Action
               size="sm"
               busy={command.busy === 'toggle'}
               disabled={!!command.busy}
@@ -112,10 +117,10 @@ export function HideControl({id}: {id: string}) {
             >
               <Undo2 aria-hidden />
               {hiddenReplies.length ? `Undo hiding, with ${plural(hiddenReplies.length)}` : 'Undo hiding'}
-            </Button>
+            </Action>
           ) : (
-            <Button
-              variant="danger"
+            <Action
+              variant="destructive"
               size="sm"
               busy={command.busy === 'toggle'}
               disabled={!!command.busy}
@@ -123,11 +128,11 @@ export function HideControl({id}: {id: string}) {
             >
               <EyeOff aria-hidden />
               {selected.length ? `Hide with ${plural(selected.length)}` : 'Hide from assistant'}
-            </Button>
+            </Action>
           )}
         </div>
       </div>
-      <p className="text-[13px] text-muted">
+      <p className="text-sm text-muted-foreground">
         {state.retired
           ? `${hiddenBecause[state.authority ?? 'owner']}The assistant won’t use this message or its edits in replies or learning. ${
               state.authority === 'off_record'
@@ -138,46 +143,38 @@ export function HideControl({id}: {id: string}) {
       </p>
 
       {offered.length > 0 && (
-        <fieldset className="space-y-2 rounded-lg border border-line p-3">
-          <legend className="px-1 text-[13px] font-medium">
+        <fieldset className="space-y-2 rounded-lg border p-3">
+          <legend className="px-1 text-sm font-medium">
             {state.retired ? 'Assistant replies still in use' : 'Also hide these assistant replies?'}
           </legend>
-          <p className="text-xs text-muted">
+          <p className="text-xs text-muted-foreground">
             {state.retired
               ? 'They are separate messages and stay in use unless you tick them.'
               : 'Direct replies are ticked, so the assistant can’t learn this message from them. Untick any to keep it in use.'}
           </p>
           {offered.map(reply => (
-            <label
+            <TickLine
               key={reply.event_id}
-              className="flex cursor-pointer items-start gap-2.5 rounded-md p-1.5 hover:bg-subtle"
+              checked={ticked(reply)}
+              disabled={!!command.busy}
+              onChange={() => toggle(reply)}
             >
-              <input
-                type="checkbox"
-                className="mt-1 size-4 accent-accent"
-                checked={ticked(reply)}
-                disabled={!!command.busy}
-                onChange={() => toggle(reply)}
-              />
-              <span className="min-w-0 text-[13px]">
-                <span className="font-medium">
-                  {reply.relation === 'reply' ? 'Direct reply' : 'Quotes this message'}
-                </span>
-                <span dir="auto" className="line-clamp-2 block text-muted">
-                  {reply.text || 'Reply without text'}
-                </span>
+              <span className="font-medium">{reply.relation === 'reply' ? 'Direct reply' : 'Quotes this message'}</span>
+              <span dir="auto" className="line-clamp-2 block text-muted-foreground">
+                {reply.text || 'Reply without text'}
               </span>
-            </label>
+            </TickLine>
           ))}
           {state.retired && (
-            <Button
+            <Action
+              variant="outline"
               size="sm"
               busy={command.busy === 'replies'}
               disabled={!selected.length || !!command.busy}
               onClick={() => void hideSelected()}
             >
               Hide {selected.length ? plural(selected.length) : 'selected replies'}
-            </Button>
+            </Action>
           )}
         </fieldset>
       )}
@@ -190,11 +187,11 @@ export function HideControl({id}: {id: string}) {
 
       {!!state.history?.length && (
         <Details summary="History of this choice">
-          <ul className="space-y-1 text-[13px]">
+          <ul className="space-y-1 text-sm">
             {state.history.map(item => (
               <li key={item.revision} className="flex flex-wrap gap-x-2">
                 <span className="font-medium">{item.retired ? 'Hidden' : 'Brought back'}</span>
-                <span className="text-muted">{fullTime(item.created_at)}</span>
+                <span className="text-muted-foreground">{fullTime(item.created_at)}</span>
               </li>
             ))}
           </ul>

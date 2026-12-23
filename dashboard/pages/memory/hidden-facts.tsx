@@ -3,11 +3,15 @@
  * corrected (ADR-0423). They are kept, never deleted, and Bring back makes one visible again, with its group copies.
  */
 import {useState} from 'react';
+import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table';
 import {apiPost} from '../../lib/api';
 import {factsReasonText, type FactsReason} from '../../lib/memory-sources';
 import {sentAt} from '../../lib/originals';
 import {refreshResources, useResource} from '../../lib/resource';
-import {Button, Card, CardBody, CardHeader, LoadError, LoadingRows, Pager, Table, Td, Th} from '../../ui/core';
+import {Action} from '../../ui/action';
+import {Pager} from '../../ui/pager';
+import {Section, SectionBody, SectionHeader} from '../../ui/section';
+import {LoadError, LoadingRows} from '../../ui/states';
 import {useFeedback} from '../../ui/overlay';
 import {errorWords, useCursorPages} from './shared';
 
@@ -48,43 +52,43 @@ export function HiddenFacts() {
     }
   };
   return (
-    <Card>
-      <CardHeader
+    <Section>
+      <SectionHeader
         title="Hidden facts"
         description="Facts hidden by a clean-up, or that you hid or corrected. They are kept, not deleted. Replies don’t use them until you bring one back."
       />
       {page.error && !page.data ? (
-        <CardBody>
+        <SectionBody>
           <LoadError what="hidden facts" error={page.error} onRetry={() => void refreshResources()} />
-        </CardBody>
+        </SectionBody>
       ) : !page.data ? (
         <LoadingRows rows={2} />
       ) : (
         !facts.length && (
-          <CardBody>
-            <p className="text-[13px] text-muted">
+          <SectionBody>
+            <p className="text-sm text-muted-foreground">
               {page.data.reason ? factsReasonText(page.data.reason, 'list') : 'Nothing is hidden.'}
             </p>
-          </CardBody>
+          </SectionBody>
         )
       )}
       {facts.length > 0 && (
-        <Table aria-label="Hidden facts" className="max-sm:block">
-          <thead className="max-sm:sr-only">
-            <tr>
-              <Th scope="col">Fact</Th>
-              <Th scope="col">Why hidden</Th>
-              <Th scope="col">
+        <Table stack aria-label="Hidden facts">
+          <TableHeader>
+            <TableRow>
+              <TableHead scope="col">Fact</TableHead>
+              <TableHead scope="col">Why hidden</TableHead>
+              <TableHead scope="col">
                 <span className="sr-only">Bring back</span>
-              </Th>
-            </tr>
-          </thead>
-          <tbody className="max-sm:block">
+              </TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
             {facts.map(fact => (
-              <tr key={fact.id} className="max-sm:block max-sm:border-b max-sm:border-line max-sm:py-2">
-                <Td dir="auto" className="break-words max-sm:block max-sm:border-0 max-sm:py-1 sm:w-[46%]">
+              <TableRow key={fact.id}>
+                <TableCell dir="auto" className="stacked:w-full break-words sm:w-[46%]">
                   {fact.text}
-                  <p className="mt-0.5 text-xs text-muted">
+                  <p className="mt-0.5 text-xs text-muted-foreground">
                     {[
                       fact.about,
                       fact.where === 'group' ? 'In a group’s memory' : null,
@@ -93,19 +97,25 @@ export function HiddenFacts() {
                       .filter(Boolean)
                       .join(' · ')}
                   </p>
-                </Td>
-                <Td className="text-xs text-muted max-sm:block max-sm:border-0 max-sm:py-1">
+                </TableCell>
+                <TableCell className="stacked:flex-1 text-xs text-muted-foreground">
                   <p>{why[fact.reason]}</p>
                   {fact.hidden_at && <p>Hidden {sentAt(fact.hidden_at)}</p>}
-                </Td>
-                <Td className="max-sm:block max-sm:border-0 max-sm:py-1 sm:text-right">
-                  <Button size="sm" busy={busy === fact.id} disabled={!!busy} onClick={() => void bringBack(fact)}>
+                </TableCell>
+                <TableCell className="stacked:ml-auto sm:text-right">
+                  <Action
+                    variant="outline"
+                    size="sm"
+                    busy={busy === fact.id}
+                    disabled={!!busy}
+                    onClick={() => void bringBack(fact)}
+                  >
                     Bring back
-                  </Button>
-                </Td>
-              </tr>
+                  </Action>
+                </TableCell>
+              </TableRow>
             ))}
-          </tbody>
+          </TableBody>
         </Table>
       )}
       <Pager
@@ -114,6 +124,6 @@ export function HiddenFacts() {
         onPage={next => cursor.go(next, page.data?.next)}
         labels={['Newer', 'Older']}
       />
-    </Card>
+    </Section>
   );
 }

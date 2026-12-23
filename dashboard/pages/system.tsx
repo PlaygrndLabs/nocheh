@@ -8,7 +8,7 @@ import {pageTabs, tabIds} from '../lib/page-tabs';
 import {useResource} from '../lib/resource';
 import {href} from '../lib/routes';
 import {chatSends, workCounts} from '../lib/system-health';
-import {LinkButton} from '../ui/link-button';
+import {LinkButton} from '../ui/action';
 import {Page, Tabs} from '../ui/page';
 import {BackupsView} from './system/backups';
 import {DatabasesView} from './system/databases';
@@ -28,7 +28,7 @@ export default function SystemPage() {
       title="System"
       description="Health, background work, what Nocheh sent to chat apps, the machine log, backups and databases."
       actions={
-        <LinkButton href={href('usage')} variant="secondary" size="sm">
+        <LinkButton href={href('usage')} variant="outline" size="sm">
           <Gauge aria-hidden /> Usage and reply speed
         </LinkButton>
       }

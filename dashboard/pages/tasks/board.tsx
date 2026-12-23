@@ -4,12 +4,13 @@
  * off the board; finished ones sit in their column until archived. A column shows
  * a few cards at a time, so the board fits one screen.
  */
-import * as React from 'react';
 import {useState} from 'react';
+import {Button} from '@/components/ui/button';
+import {NativeSelect, NativeSelectOption} from '@/components/ui/native-select';
 import {useCommand} from '../memory/shared';
 import {cn} from '../../lib/utils';
 import {ChevronLeft, ChevronRight} from 'lucide-react';
-import {Button, Dot, Select} from '../../ui/core';
+import {Dot} from '../../ui/status';
 import {useFeedback} from '../../ui/overlay';
 import {TaskRow} from './row';
 import {statusOf, statusesOf, type Task, type TaskSettings} from './model';
@@ -77,7 +78,7 @@ export function Board({
   const dragged = tasks.find(task => task.id === dragging);
   return (
     <div className="space-y-2">
-      {command.error && <p className="text-sm text-bad">{command.error}</p>}
+      {command.error && <p className="text-sm text-destructive">{command.error}</p>}
       <div className="-mx-4 flex gap-3 overflow-x-auto px-4 pb-2 sm:mx-0 sm:px-0" aria-label="Board">
         {columns.map(status => {
           const all = byStatus(status.id);
@@ -90,8 +91,8 @@ export function Board({
               key={status.id}
               aria-label={status.name}
               className={cn(
-                'flex min-w-52 flex-1 basis-0 flex-col rounded-xl border border-line bg-subtle/60 p-2 max-sm:w-72 max-sm:flex-none',
-                over === status.id && 'border-accent',
+                'flex min-w-52 flex-1 basis-0 flex-col rounded-xl border bg-muted/60 p-2 max-sm:w-72 max-sm:flex-none',
+                over === status.id && 'border-primary',
               )}
               onDragOver={event => {
                 if (!dragging) return;
@@ -106,10 +107,10 @@ export function Board({
                 setDragging(null);
               }}
             >
-              <h3 className="flex items-center gap-2 px-1.5 pt-1 pb-2 text-[13px] font-semibold">
+              <h3 className="flex items-center gap-2 px-1.5 pt-1 pb-2 text-sm font-semibold">
                 <Dot tone={status.color} />
                 {status.name}
-                <span className="font-normal text-muted">{all.length}</span>
+                <span className="font-normal text-muted-foreground">{all.length}</span>
               </h3>
               <ul className="flex min-h-12 flex-col gap-2" aria-label={status.name + ' tasks'}>
                 {cards.map(task => (
@@ -145,25 +146,26 @@ export function Board({
                       },
                     }}
                     footer={
-                      <Select
+                      <NativeSelect
                         aria-label={`Status of “${task.title}”`}
                         value={task.status}
-                        className="mt-1.5 h-7 text-xs"
+                        size="sm"
+                        className="mt-1.5"
                         disabled={command.busy}
                         onChange={event => void move(task, event.target.value, null)}
                       >
                         {statusesOf(settings, task.project_id).map(option => (
-                          <option key={option.id} value={option.id}>
+                          <NativeSelectOption key={option.id} value={option.id}>
                             {option.name}
-                          </option>
+                          </NativeSelectOption>
                         ))}
-                      </Select>
+                      </NativeSelect>
                     }
                   />
                 ))}
               </ul>
               {last > 0 && (
-                <div className="mt-2 flex items-center justify-between gap-2 px-1 text-xs text-muted">
+                <div className="mt-2 flex items-center justify-between gap-2 px-1 text-xs text-muted-foreground">
                   <span>
                     {page * SHOWN + 1}–{page * SHOWN + cards.length} of {all.length}
                   </span>

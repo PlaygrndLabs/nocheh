@@ -10,6 +10,7 @@ const load = async contents => {
     write: false,
     format: 'esm',
     platform: 'node',
+    tsconfig: 'tsconfig.dashboard.json',
     jsx: 'automatic',
     loader: {'.tsx': 'tsx'},
   });

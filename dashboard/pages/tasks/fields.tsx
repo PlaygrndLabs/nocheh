@@ -1,45 +1,9 @@
 /** Form fields the Tasks page, its add form and the task panel share. */
-import * as React from 'react';
-import {X} from 'lucide-react';
+import {NativeSelect, NativeSelectOption} from '@/components/ui/native-select';
 import {useResource} from '../../lib/resource';
-import {cn} from '../../lib/utils';
-import {Field, Select} from '../../ui/core';
+import {FormField} from '../../ui/form';
 import {scopeName, type Person, type Scope} from './model';
-
-/** Small toggle buttons for choosing one list or tag. */
-export function Chips({
-  label,
-  value,
-  options,
-  onChange,
-}: {
-  label: string;
-  value: string;
-  options: {value: string; label: React.ReactNode}[];
-  onChange: (value: string) => void;
-}) {
-  return (
-    <div role="radiogroup" aria-label={label} className="flex flex-wrap gap-1.5">
-      {options.map(option => (
-        <button
-          key={option.value}
-          type="button"
-          role="radio"
-          aria-checked={value === option.value}
-          onClick={() => onChange(option.value)}
-          className={cn(
-            'inline-flex h-7 items-center gap-1.5 rounded-full border px-3 text-[13px] transition-colors',
-            value === option.value
-              ? 'border-accent bg-accent-soft font-medium text-accent-text'
-              : 'border-line text-muted hover:border-line-strong hover:text-fg',
-          )}
-        >
-          {option.label}
-        </button>
-      ))}
-    </div>
-  );
-}
+import {Chip, ChipList} from '../../ui/chip';
 
 /** The list a task belongs to: personal, or one project's own list. */
 export function ListField({
@@ -59,15 +23,15 @@ export function ListField({
 }) {
   if (!scopes.some(row => row.id !== 'personal')) return null;
   return (
-    <Field label="List" htmlFor={id + '-list'} className="w-44" {...(hint ? {hint} : {})}>
-      <Select id={id + '-list'} value={scope} disabled={disabled} onChange={event => onScope(event.target.value)}>
+    <FormField label="List" htmlFor={id + '-list'} className="w-44" {...(hint ? {hint} : {})}>
+      <NativeSelect id={id + '-list'} value={scope} disabled={disabled} onChange={event => onScope(event.target.value)}>
         {scopes.map(row => (
-          <option key={row.id} value={row.id}>
+          <NativeSelectOption key={row.id} value={row.id}>
             {scopeName(row)}
-          </option>
+          </NativeSelectOption>
         ))}
-      </Select>
-    </Field>
+      </NativeSelect>
+    </FormField>
   );
 }
 
@@ -102,24 +66,12 @@ export function TagsField({
   };
   return (
     <>
-      <Field label="Tags" htmlFor={id + '-tags'} {...(className ? {className} : {})}>
-        <div className="flex min-h-9 flex-wrap items-center gap-1 rounded-lg border border-line bg-surface px-1.5 py-0.5 focus-within:border-accent">
+      <FormField label="Tags" htmlFor={id + '-tags'} {...(className ? {className} : {})}>
+        <div className="flex min-h-9 flex-wrap items-center gap-1 rounded-lg border bg-card px-1.5 py-0.5 focus-within:border-primary">
           {tags.map(tag => (
-            <span
-              key={tag}
-              className="inline-flex items-center gap-0.5 rounded-md bg-subtle py-0.5 pr-0.5 pl-2 text-xs"
-              dir="auto"
-            >
+            <Chip key={tag} remove={'Remove tag ' + tag} onRemove={() => onTags(tags.filter(item => item !== tag))}>
               {tag}
-              <button
-                type="button"
-                aria-label={'Remove tag ' + tag}
-                className="rounded p-0.5 text-muted hover:bg-line hover:text-fg"
-                onClick={() => onTags(tags.filter(item => item !== tag))}
-              >
-                <X className="size-3" aria-hidden />
-              </button>
-            </span>
+            </Chip>
           ))}
           <input
             id={id + '-tags'}
@@ -127,7 +79,7 @@ export function TagsField({
             maxLength={40}
             list={id + '-known-tags'}
             placeholder={tags.length ? '' : 'Optional'}
-            className="h-7 min-w-20 flex-1 bg-transparent px-1 text-sm outline-none placeholder:text-muted"
+            className="h-7 min-w-20 flex-1 bg-transparent px-1 text-sm outline-none placeholder:text-muted-foreground"
             onChange={event => onPending(event.target.value.replace(',', ''))}
             onKeyDown={event => {
               if (event.key === 'Enter' || event.key === ',') {
@@ -138,12 +90,12 @@ export function TagsField({
             }}
           />
         </div>
-      </Field>
+      </FormField>
       <datalist id={id + '-known-tags'}>
         {known
           .filter(name => !tags.some(tag => sameTag(tag, name)))
           .map(name => (
-            <option key={name} value={name} />
+            <NativeSelectOption key={name} value={name} />
           ))}
       </datalist>
     </>
@@ -167,29 +119,23 @@ export function PeopleField({
   const known = useResource<{entities: Person[]}>('/entities?kind=person&q=&after=&state=active', 60000);
   const others = (known.data?.entities ?? []).filter(person => !people.some(chosen => chosen.id === person.id));
   return (
-    <Field label={label} htmlFor={id} hint={hint}>
+    <FormField label={label} htmlFor={id} hint={hint}>
       <div className="space-y-2">
         {!!people.length && (
-          <ul className="flex flex-wrap gap-1.5" aria-label={'Chosen ' + label.toLowerCase()}>
+          <ChipList label={'Chosen ' + label.toLowerCase()}>
             {people.map(person => (
-              <li
+              <Chip
                 key={person.id}
-                className="inline-flex items-center gap-1 rounded-full border border-line bg-subtle py-0.5 pr-1 pl-2.5 text-xs"
+                item
+                remove={'Remove ' + person.name}
+                onRemove={() => onPeople(people.filter(item => item.id !== person.id))}
               >
-                <span dir="auto">{person.name}</span>
-                <button
-                  type="button"
-                  aria-label={'Remove ' + person.name}
-                  className="rounded-full p-0.5 text-muted hover:bg-line hover:text-fg"
-                  onClick={() => onPeople(people.filter(item => item.id !== person.id))}
-                >
-                  <X className="size-3.5" aria-hidden />
-                </button>
-              </li>
+                {person.name}
+              </Chip>
             ))}
-          </ul>
+          </ChipList>
         )}
-        <Select
+        <NativeSelect
           id={id}
           value=""
           disabled={!others.length}
@@ -198,14 +144,16 @@ export function PeopleField({
             if (person) onPeople([...people, {id: person.id, name: person.name}]);
           }}
         >
-          <option value="">{known.data && !others.length ? 'No more people to add' : 'Add a person…'}</option>
+          <NativeSelectOption value="">
+            {known.data && !others.length ? 'No more people to add' : 'Add a person…'}
+          </NativeSelectOption>
           {others.map(person => (
-            <option key={person.id} value={person.id}>
+            <NativeSelectOption key={person.id} value={person.id}>
               {person.name}
-            </option>
+            </NativeSelectOption>
           ))}
-        </Select>
+        </NativeSelect>
       </div>
-    </Field>
+    </FormField>
   );
 }

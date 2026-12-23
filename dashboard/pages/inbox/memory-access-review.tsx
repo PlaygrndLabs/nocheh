@@ -1,11 +1,17 @@
 /** A chat asked to use something from your memory: see where it came from and who will see it, edit the wording,
  * choose how long, approve or not. */
 import {useId, useState} from 'react';
-import {Badge, Button, Details, Field, Notice, Segmented, Technical, Textarea} from '../../ui/core';
+import {Textarea} from '@/components/ui/textarea';
+import {Action} from '../../ui/action';
+import {Details, Technical} from '../../ui/details';
+import {FormField, Segmented, TickLine} from '../../ui/form';
+import {Notice} from '../../ui/states';
+import {StatusBadge} from '../../ui/status';
 import {useFeedback} from '../../ui/overlay';
 import {useChatDirectory} from '../../lib/chat-directory';
 import {EvidenceLinks, Fact, Facts, ReviewDrawer, type ReviewState} from './review-drawer';
 import {fromNow, fullTime, stateLabel, useChatNames, useCommand} from './shared';
+import {Quote} from '../../ui/quote';
 
 type Request = {
   id: string;
@@ -83,25 +89,29 @@ export function MemoryAccessReview({
       footer={
         pending ? (
           <>
-            <Button
-              variant="primary"
+            <Action
               busy={command.busy === 'approve'}
               disabled={locked || review.stale || !wording.trim()}
               onClick={() => void decide(mode)}
             >
               {mode === 'one_time' ? `Post it once in ${where}` : 'Share until I revoke it'}
-            </Button>
-            <Button busy={command.busy === 'reject'} disabled={locked} onClick={() => void decide('reject')}>
+            </Action>
+            <Action
+              variant="outline"
+              busy={command.busy === 'reject'}
+              disabled={locked}
+              onClick={() => void decide('reject')}
+            >
               Don’t share
-            </Button>
+            </Action>
           </>
         ) : undefined
       }
     >
       {!pending && (
-        <Badge tone={tone} dot>
+        <StatusBadge tone={tone} dot>
           {label}
-        </Badge>
+        </StatusBadge>
       )}
       {review.stale && pending && (
         <Notice tone="warn" title="Can’t be shared in this form">
@@ -124,7 +134,7 @@ export function MemoryAccessReview({
       </Facts>
       {pending ? (
         <>
-          <Field
+          <FormField
             label="Wording the chat may see"
             htmlFor={id + '-wording'}
             hint="You can shorten or soften it before sharing."
@@ -139,9 +149,9 @@ export function MemoryAccessReview({
               disabled={!!command.busy}
               onChange={event => setWording(event.target.value)}
             />
-          </Field>
+          </FormField>
           <div className="space-y-1.5">
-            <p className="text-[13px] font-medium">How long</p>
+            <p className="text-sm font-medium">How long</p>
             <Segmented
               label="How long"
               value={mode}
@@ -152,7 +162,7 @@ export function MemoryAccessReview({
                 {value: 'persistent', label: 'Until I revoke it'},
               ]}
             />
-            <p className="text-xs text-muted">
+            <p className="text-xs text-muted-foreground">
               {mode === 'one_time'
                 ? 'Nocheh posts this exact wording there now.'
                 : request.audience?.group
@@ -160,23 +170,14 @@ export function MemoryAccessReview({
                   : `Nocheh may use it when it answers in ${where} only, until you revoke it under Chats.`}
             </p>
             {mode === 'persistent' && (
-              <label className="flex cursor-pointer items-start gap-2.5 pt-1 text-[13px]">
-                <input
-                  type="checkbox"
-                  className="mt-0.5 size-4 accent-accent"
-                  checked={post}
-                  disabled={!!command.busy}
-                  onChange={event => setPost(event.target.checked)}
-                />
-                <span>Also post it in {where} now</span>
-              </label>
+              <TickLine checked={post} disabled={!!command.busy} onChange={setPost}>
+                Also post it in {where} now
+              </TickLine>
             )}
           </div>
         </>
       ) : (
-        <div dir="auto" className="rounded-lg border border-line bg-subtle px-3.5 py-3 text-sm whitespace-pre-wrap">
-          {request.wording || 'The wording couldn’t be read.'}
-        </div>
+        <Quote>{request.wording || 'The wording couldn’t be read.'}</Quote>
       )}
       <Details summary="Why Nocheh suggested this">
         <div className="space-y-3 text-sm">

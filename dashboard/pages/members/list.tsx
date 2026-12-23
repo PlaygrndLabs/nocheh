@@ -1,6 +1,8 @@
 /** The table of members, and the daily message and schedule caps every member shares. */
 import {useState} from 'react';
 import {Contact} from 'lucide-react';
+import {Input} from '@/components/ui/input';
+import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table';
 import {
   DAILY_MESSAGES_MAX,
   DAILY_MESSAGES_MIN,
@@ -12,7 +14,12 @@ import {
 import type {Person} from '../../lib/chats-model';
 import {setParams} from '../../lib/routes';
 import {cn} from '../../lib/utils';
-import {Button, Card, Dot, Empty, Field, Input, LoadingRows, Pager, Table, Td, Th} from '../../ui/core';
+import {Action} from '../../ui/action';
+import {FormField} from '../../ui/form';
+import {Pager} from '../../ui/pager';
+import {Section} from '../../ui/section';
+import {EmptyState, LoadingRows} from '../../ui/states';
+import {Dot} from '../../ui/status';
 import {ActionError, useAction} from '../chats/shared';
 import {memberHref} from './hooks';
 import {byName, groupSummary, memberError, personMeta, personName, type MemberAnswer} from './model';
@@ -34,35 +41,32 @@ export function MemberList({
   const paused = members.filter(member => member.state === 'paused').length;
   const last = Math.max(0, Math.ceil(members.length / PAGE) - 1);
   const current = Math.min(page, last);
-  const none = <span className="text-muted max-sm:hidden">—</span>;
+  const none = <span className="text-muted-foreground max-sm:hidden">—</span>;
   return (
-    <Card>
+    <Section>
       {loading && <LoadingRows rows={3} />}
       {list && !members.length && (
-        <Empty icon={Contact} title="No members yet">
+        <EmptyState icon={Contact} title="No members yet">
           Add someone Nocheh has seen in your groups, or add them by their Telegram user ID.
-        </Empty>
+        </EmptyState>
       )}
       {members.length > 0 && (
-        <Table aria-label="Members" className="max-sm:block [&>tbody]:max-sm:block">
-          <thead className="max-sm:sr-only">
-            <tr>
-              <Th scope="col">Member</Th>
-              <Th scope="col">Telegram</Th>
-              <Th scope="col">State</Th>
-              <Th scope="col">Groups</Th>
-              <Th scope="col">Private chat</Th>
-            </tr>
-          </thead>
-          <tbody>
+        <Table stack aria-label="Members">
+          <TableHeader>
+            <TableRow>
+              <TableHead scope="col">Member</TableHead>
+              <TableHead scope="col">Telegram</TableHead>
+              <TableHead scope="col">State</TableHead>
+              <TableHead scope="col">Groups</TableHead>
+              <TableHead scope="col">Private chat</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
             {members.slice(current * PAGE, (current + 1) * PAGE).map(member => {
               const meta = personMeta(member, known);
               return (
-                <tr
-                  key={member.id}
-                  className="hover:bg-subtle/60 max-sm:flex max-sm:flex-wrap max-sm:items-center max-sm:gap-x-3 max-sm:gap-y-0.5 max-sm:border-b max-sm:border-line max-sm:px-4 max-sm:py-2.5 max-sm:[&>td]:border-0 max-sm:[&>td]:p-0"
-                >
-                  <Td className="max-w-0 sm:w-[30%] max-sm:w-full max-sm:max-w-none">
+                <TableRow key={member.id}>
+                  <TableCell className="max-w-0 sm:w-[30%] stacked:w-full stacked:max-w-none">
                     <a
                       href={memberHref(member.id)}
                       onClick={event => {
@@ -74,23 +78,25 @@ export function MemberList({
                     >
                       {personName(member, known)}
                     </a>
-                  </Td>
-                  <Td className="text-[13px] whitespace-nowrap text-muted">{meta || none}</Td>
-                  <Td className="text-[13px] whitespace-nowrap">
+                  </TableCell>
+                  <TableCell className="text-sm whitespace-nowrap text-muted-foreground">{meta || none}</TableCell>
+                  <TableCell className="text-sm whitespace-nowrap">
                     <span className="inline-flex items-center gap-1.5">
                       <Dot tone={member.state === 'paused' ? 'warn' : 'good'} />
                       {member.state === 'paused' ? 'Paused' : 'Active'}
                     </span>
-                  </Td>
-                  <Td className="text-[13px] whitespace-nowrap text-muted">{groupSummary(member)}</Td>
-                  <Td className="text-[13px] whitespace-nowrap text-muted">
+                  </TableCell>
+                  <TableCell className="text-sm whitespace-nowrap text-muted-foreground">
+                    {groupSummary(member)}
+                  </TableCell>
+                  <TableCell className="text-sm whitespace-nowrap text-muted-foreground">
                     <span className="sm:hidden">Private chat </span>
                     <span>{member.permissions.private_chat ? 'On' : 'Off'}</span>
-                  </Td>
-                </tr>
+                  </TableCell>
+                </TableRow>
               );
             })}
-          </tbody>
+          </TableBody>
         </Table>
       )}
       <Pager
@@ -103,7 +109,7 @@ export function MemberList({
             : undefined
         }
       />
-    </Card>
+    </Section>
   );
 }
 
@@ -153,12 +159,12 @@ function MemberCap({
     }
   };
   return (
-    <Card className="px-5 py-4">
+    <Section className="px-4 py-4">
       <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
         <div className="min-w-0 flex-1 basis-80">
-          <h2 className="text-[15px] font-semibold">{title}</h2>
-          <p className="mt-0.5 text-[13px] text-muted">{line(value)}</p>
-          <p className={cn('mt-1 text-xs', draft !== null && !valid ? 'text-bad' : 'text-muted')}>
+          <h2 className="text-sm font-semibold">{title}</h2>
+          <p className="mt-0.5 text-sm text-muted-foreground">{line(value)}</p>
+          <p className={cn('mt-1 text-xs', draft !== null && !valid ? 'text-destructive' : 'text-muted-foreground')}>
             {draft !== null && !valid ? range : hint}
           </p>
         </div>
@@ -169,7 +175,7 @@ function MemberCap({
             void save();
           }}
         >
-          <Field label={label} htmlFor={id} className="w-80 min-w-0 shrink">
+          <FormField label={label} htmlFor={id} className="w-80 min-w-0 shrink">
             <Input
               id={id}
               type="number"
@@ -184,14 +190,14 @@ function MemberCap({
                 action.clear();
               }}
             />
-          </Field>
-          <Button type="submit" busy={action.busy === id} disabled={!valid || number === value}>
+          </FormField>
+          <Action variant="outline" type="submit" busy={action.busy === id} disabled={!valid || number === value}>
             Save
-          </Button>
+          </Action>
         </form>
       </div>
       <ActionError text={action.error} />
-    </Card>
+    </Section>
   );
 }
 
