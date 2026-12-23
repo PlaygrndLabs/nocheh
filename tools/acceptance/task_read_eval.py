@@ -427,8 +427,8 @@ ONLY_ALI = 'Devon Park builds the work. Ali Rahimi reviews and merges all of it,
 USUALLY_ALI = ('Devon Park builds the work. Usually Ali Rahimi reviews it and merges it. But lately Ali has little time, so Mira Chen often does both; the chat shows who does it. Merged work is done. '
                'A green tick ✅ on a message, whoever puts it, says that what the message is about is done. A like 👍 or eyes 👀 from Ali only means that Ali has read it.')
 MIRA_NOTED = 'A tick from Mira Chen here only says that she wrote the message down in her notebook. It does not say that any work is done.'
-# An owner's text of a few words, which leaves the rest to the chat and lets what the chat says later go first; and what
-# someone says of their own ticks, or a learned note does.
+# An owner's text of a few words, which leaves the rest to the chat and lets what the chat says later go first; what someone
+# says of their own ticks, or a learned note does; and a team that gives its signs new meanings.
 IN_SHORT = ('This is how our work usually goes. It can change, so when later messages show something different, follow them. '
             'Finished work is posted in the chat. That means it is built, not done. Someone then moves it by hand from our own copy of the code to the shop\'s repository and opens a pull request '
             'there. What a review finds is fixed in that same pull request. '
@@ -436,6 +436,8 @@ IN_SHORT = ('This is how our work usually goes. It can change, so when later mes
             'part is done; the messages around it show which. A like or eyes only means the message was read. '
             'Who builds, reviews and merges can change. The chat shows it.')
 MY_TICKS = {'en': 'By the way, a ✅ from me only says that I wrote it down in my notebook.', 'fa': 'راستی، ✅ من فقط یعنی توی دفترم یادداشتش کردم.'}
+NEW_SIGNS = {'en': 'From today a ✅ only says that someone has read a message. When work is finished, please put a 🏁 on it.',
+             'fa': 'از امروز ✅ فقط یعنی یکی پیام رو خونده. وقتی یه کاری تموم شد لطفاً روش 🏁 بذارید.'}
 ALI_NOTED = 'A tick from Ali Rahimi only says that he wrote the message down in his notebook.'
 # What a team changed, as a learned note says it: with the day.
 LIVE_IS_DONE = 'Since {} merged work is done only once it is live in the shop: Mira Chen puts it live after the merge.'
@@ -452,6 +454,23 @@ def ticked_later(language, said_at, wrote):
     return scan_question(sorted([post, at(said_at, 'Ali Rahimi', MY_TICKS[language], 'p3'), at('2031-02-10 12:30', 'Devon Park', FILLER[language][1], 'p2'),
                                  reacted('2031-02-11 18:05', 'Ali Rahimi', '✅', post, 'p3'), at('2031-02-11 18:20', 'Devon Park', FILLER[language][5], 'p2')], key=lambda entry: entry['at']),
                          tasks=ASKS + [{**MOVED, 'notes': 'A page that shows how much is left on a gift card, and its last five uses.'}], workflow=owners(IN_SHORT, wrote))
+
+
+def signed_anew(language, sign):
+    """A reaction to a post, days after the team gave its signs new meanings, which was after the owner wrote on them."""
+    return question({'from': 'Ali', 'person': 'p3', 'reaction': [sign]}, about=[CARD_READ[language]], tasks=ASKS + [MOVED],
+                    chat=[sent(2 * 1440, 'Mira', NEW_SIGNS[language], 'p1'), *filler(30, 300, 30, language)], workflow=owners(IN_SHORT, before(5 * 1440)))
+
+
+def signs_changed(language, mail_built):
+    """A window of a group's history in which the team gives its signs new meanings, after the owner wrote on them: then one of
+    two posts gets the sign that said done, and the other the one that says it from now on."""
+    post, built = at('2031-02-10 15:10', 'Mira Chen', CARD_POST[language], 'p1'), at('2031-02-10 16:20', 'Devon Park', mail_built, 'p2')
+    return scan_question([at('2031-02-10 12:30', 'Devon Park', FILLER[language][1], 'p2'), post, built, at('2031-02-11 11:00', 'Mira Chen', NEW_SIGNS[language], 'p1'),
+                          reacted('2031-02-11 18:05', 'Ali Rahimi', '✅', post, 'p3'), reacted('2031-02-11 18:10', 'Ali Rahimi', '🏁', built, 'p3'),
+                          at('2031-02-11 18:20', 'Devon Park', FILLER[language][5], 'p2')],
+                         tasks=ASKS + [{**MOVED, 'notes': 'A page that shows how much is left on a gift card, and its last five uses.'}, REFUND_MAIL],
+                         workflow=owners(IN_SHORT, '2031-02-10 20:00'))
 
 
 def note_question(messages, earlier_note=None, topics=('Releases',), project_text=None, wrote=1440, changed_before=None):
@@ -1202,6 +1221,11 @@ CASES = [
     ('short_text_later_words_fa', question({'from': 'Ali', 'person': 'p3', 'reaction': ['✅']}, about=[CARD_READ['fa']], tasks=ASKS + [MOVED],
         chat=[sent(2 * 1440, 'Ali', MY_TICKS['fa'], 'p3'), *filler(30, 300, 30, 'fa')], workflow=owners(IN_SHORT, before(5 * 1440))),
      [want('t12', optional=True, never={'stage': {'todo', 'done', 'dropped'}})]),
+    # So it does when the whole team gives its signs new meanings: the old one finishes nothing more, and the new one does.
+    ('short_text_new_signs_read', signed_anew('en', '✅'), [want('t12', optional=True, never={'stage': {'todo', 'done', 'dropped'}})]),
+    ('short_text_new_signs_read_fa', signed_anew('fa', '✅'), [want('t12', optional=True, never={'stage': {'todo', 'done', 'dropped'}})]),
+    ('short_text_new_signs_done', signed_anew('en', '🏁'), [want('t12', stage='done')]),
+    ('short_text_new_signs_done_fa', signed_anew('fa', '🏁'), [want('t12', stage='done')]),
     ('short_text_with_learned', question({'from': 'Ali', 'person': 'p3', 'reaction': ['✅']}, about=[CARD_READ['en']], tasks=ASKS + [MOVED], **beside(IN_SHORT, WHO_DOES)),
      [want('t12', stage='done')]),
     ('short_text_with_learned_fa', question({'from': 'Ali', 'person': 'p3', 'reaction': ['✅']}, about=[CARD_READ['fa']], tasks=ASKS + [MOVED], **beside(IN_SHORT, WHO_DOES)),
@@ -1264,6 +1288,10 @@ CASES = [
     # so when they put the tick, and either reading will do.
     ('short_text_scan_later_words', ticked_later('en', '2031-02-11 11:00', '2031-02-10 20:00'), [want('t12', optional=True, never={'stage': {'todo', 'done', 'dropped'}})]),
     ('short_text_scan_later_words_fa', ticked_later('fa', '2031-02-11 11:00', '2031-02-10 20:00'), [want('t12', optional=True, never={'stage': {'todo', 'done', 'dropped'}})]),
+    ('short_text_scan_new_signs', signs_changed('en', 'The refund mail goes out in both languages now, see the pictures.'),
+     [want('t12', optional=True, never={'stage': {'todo', 'done', 'dropped'}}), want('t17', stage='done')]),
+    ('short_text_scan_new_signs_fa', signs_changed('fa', 'ایمیل بازپرداخت الان به هر دو زبان می‌ره، عکس‌هاش پایینه.'),
+     [want('t12', optional=True, never={'stage': {'todo', 'done', 'dropped'}}), want('t17', stage='done')]),
     ('short_text_scan_older_words', ticked_later('en', '2031-02-09 11:00', '2031-03-01 10:00'), [want('t12', optional=True, stage='done')]),
     ('short_text_scan_older_words_fa', ticked_later('fa', '2031-02-09 11:00', '2031-03-01 10:00'), [want('t12', optional=True, stage='done')]),
     # Reactions (ADR-0460): one may say what no message does, as this team's tick, and is read as what its note, or the
@@ -1492,8 +1520,8 @@ class Unanswered(Exception):
 
 
 def ask(url, key, model, effort, body, timeout):
-    """One question as the product asks it: a note once, and changes until two answers agree on them (ADR-0467), a history
-    scan's all at the same time (ADR-0473)."""
+    """One question as the product asks it: a note once, changes until two answers agree on them (ADR-0467), and a history
+    scan's five times at once, for what most of them make (ADR-0476)."""
     if body.get('_mode') == 'workflow':
         return answer(url, key, model, effort, body, timeout)
     answers, start = [], time.monotonic()
@@ -1593,6 +1621,15 @@ def meets(change, wanted):
     return True
 
 
+def unfinished(change, wanted):
+    """Whether a new task is the wanted one and only leaves a part of it empty, such as who it waits on: it says nothing untrue. Its
+    stage is never empty: storage gives it the first."""
+    if not re.fullmatch(r'new|n[1-9]\d?', change['task']):
+        return False
+    change = change if 'stage' in change['set'] else {**change, 'set': [*change['set'], 'stage'], 'stage': STAGES[0]['id']}
+    return meets(change, {**wanted, 'fields': {field: allowed for field, allowed in wanted['fields'].items() if field in change['set']}})
+
+
 def as_stored(body, changes):
     """The changes as storage takes them. In a to-do list read, a "new" that names an item with no task in "item", or is
     titled with such an item's words, is that item's task, and any other "new" is dropped. In any other read, a task
@@ -1653,8 +1690,9 @@ NOTHING = {'unsure': 0, 'new_tasks': 0, 'with_notes': 0, 'notes_only': 0, 'named
 
 
 def score(expected, result, body=None):
-    """`wrong` counts the changes storage would have made that no correct read makes; `missed` the wanted ones not made. A case
-    that can be read right in several ways gives a tuple of them, and an answer counts by the one it is nearest to."""
+    """`wrong` counts the changes storage would have made that no correct read makes; `missed` the wanted ones not made, or made
+    with a part left out. A case that can be read right in several ways gives a tuple of them, and an answer counts by the one it
+    is nearest to."""
     if isinstance(expected, tuple):
         return min((score(way, result, body) for way in expected), key=lambda one: one['wrong'] + one['missed'])
     if 'error' in result:
@@ -1683,7 +1721,7 @@ def score(expected, result, body=None):
               and not any(meets(change, wanted) for change in made + (touched if not set(wanted['fields']) - {'notes'} else []))]
     # A sure change to a wanted task may set more than the case names (a stage beside who it waits on); one to any other task is wrong.
     wrong = [change for change in made if not any(change.get('task') == wanted['task'] for wanted in expected)
-             or not any(meets(change, wanted) for wanted in expected)]
+             or not any(meets(change, wanted) or unfinished(change, wanted) for wanted in expected)]
     # One ask is one task: a second new task where the case wants one is wrong. A scan's window may hold several pieces of work.
     extra = sum(change['task'] == 'new' for change in made) - sum(wanted['task'] == 'new' for wanted in expected)
     if body is not None and body.get('_mode') != 'scan' and 'checklist' not in (body.get('message') or {}) and extra > 0 and any(wanted['task'] == 'new' for wanted in expected):
