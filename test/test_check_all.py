@@ -1,12 +1,15 @@
 """tools/development/check_all.py and the tester's end-of-run health check: failures are found and named exactly."""
+import argparse
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from tools.paths import ROOT
 from tools.development import check_all, upstream_tests
@@ -31,6 +34,80 @@ class CompareTests(unittest.TestCase):
         for section in check_all.SECTIONS + check_all.ON_REQUEST:
             for name, entry in listed[section].items():
                 self.assertTrue(entry.get('reason') and entry.get('since'), name)
+
+
+class PartTests(unittest.TestCase):
+    def test_a_part_is_one_of_a_whole_number_of_parts(self):
+        self.assertEqual(check_all.share('2/3'), (2, 3))
+        for text in ('0/3', '4/3', '3', '1/0', '-1/3', 'a/b', '1/2/3'):
+            with self.assertRaises(argparse.ArgumentTypeError, msg=text):
+                check_all.share(text)
+
+    def test_github_runs_every_part_of_every_section_once(self):
+        runs = re.findall(r'^ +run: (--.*)$', (ROOT / '.github/workflows/checks.yml').read_text(), re.M)
+        found = {}
+        for line in runs:
+            sections, part = re.fullmatch(r'(?:--setup )?--only ([a-z ]+?)(?: --part (\S+))?', line).groups()
+            for section in sections.split():
+                found.setdefault(section, []).append(check_all.share(part or '1/1'))
+        self.assertEqual(sorted(found), sorted(check_all.SECTIONS))
+        for section, parts in found.items():
+            self.assertEqual(sorted(parts), [(number + 1, len(parts)) for number in range(len(parts))], section)
+
+    def test_the_parts_of_a_folder_of_python_tests_run_each_module_once(self):
+        with tempfile.TemporaryDirectory() as folder:
+            tests = Path(folder) / 'sample'
+            tests.mkdir()
+            for name in 'abcde':
+                (tests / f'test_{name}.py').write_text('import unittest\nclass T(unittest.TestCase):\n'
+                                                       '    def test_one(self): self.fail()\n    def test_two(self): self.fail()\n')
+            (tests / 'test_broken.py').write_text('import not_a_module_anywhere\n')
+            for selection in (['--start', str(tests), '--top', str(tests)],
+                              ['--modules'] + [f'test_{name}' for name in ('a', 'b', 'broken', 'c', 'd', 'e')]):
+                ran = []
+                for part in ('1/3', '2/3', '3/3'):
+                    out = Path(folder) / 'result.json'
+                    subprocess.run([sys.executable, '-m', 'tools.development.unittest_report', '--out', str(out), '--part', part]
+                                   + selection, cwd=ROOT, capture_output=True,
+                                   env={**os.environ, 'PYTHONPATH': os.pathsep.join((str(ROOT), str(tests)))})
+                    result = json.loads(out.read_text())
+                    self.assertLess(result['ran'], 11)
+                    ran += [item['test'] for item in result['failed']]
+                self.assertEqual(len(ran), 11)
+                self.assertEqual(sorted(set(ran)), sorted(ran))
+
+    def test_the_parts_of_the_node_tests_run_each_file_once(self):
+        with tempfile.TemporaryDirectory() as folder:
+            files = [f'dist/test/{name}.test.js' for name in 'abcd'] + [f'test/dashboard-{name}.test.mjs' for name in 'ab']
+            for name in files:
+                (Path(folder) / name).parent.mkdir(parents=True, exist_ok=True)
+                (Path(folder) / name).touch()
+            with patch.object(check_all, 'ROOT', Path(folder)), patch.object(check_all, 'node_files', lambda results, files, label: files):
+                parts = [check_all.node(None, part=(number, 4)) for number in (1, 2, 3, 4)]
+                self.assertEqual(check_all.node(None), files)
+        self.assertEqual([len(part) for part in parts], [2, 2, 1, 1])
+        self.assertEqual(sorted(sum(parts, [])), files)
+
+    @unittest.skipUnless(shutil.which('node'), 'needs Node')
+    def test_the_parts_of_the_browser_tests_run_each_test_once(self):
+        # The file's own lines that pick a part, with made-up tests in place of the page tests.
+        lines = (ROOT / 'test/dashboard-pages.browser.mjs').read_text().splitlines()
+        start = next(index for index, line in enumerate(lines) if line.startswith('const [part, parts] ='))
+        picked = '\n'.join(lines[start:lines.index('};', start) + 1])
+        script = ('const names = [], run = name => names.push(name);\n' + picked +
+                  "\nfor (let index = 0; index < 10; index++) test('t' + index, () => {});\nconsole.log(names.join(' '));\n")
+        ran = []
+        for part in ('1/4', '2/4', '3/4', '4/4'):
+            ran.append(subprocess.check_output(['node', '--input-type=module', '-e', script], text=True,
+                                               env={**os.environ, 'NOCHEH_BROWSER_PART': part}).split())
+        self.assertEqual([len(names) for names in ran], [3, 3, 2, 2])
+        self.assertEqual(sorted(sum(ran, [])), sorted(f't{index}' for index in range(10)))
+        for part in ('0/4', '5/4', '2', 'all'):
+            self.assertNotEqual(subprocess.run(['node', '--input-type=module', '-e', script], capture_output=True,
+                                               env={**os.environ, 'NOCHEH_BROWSER_PART': part}).returncode, 0, part)
+        environment = {key: value for key, value in os.environ.items() if key != 'NOCHEH_BROWSER_PART'}
+        self.assertEqual(len(subprocess.check_output(['node', '--input-type=module', '-e', script], text=True,
+                                                     env=environment).split()), 10)
 
 
 class UpstreamTests(unittest.TestCase):

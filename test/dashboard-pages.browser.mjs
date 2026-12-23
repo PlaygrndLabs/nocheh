@@ -5,8 +5,10 @@
  * Needs `npm run build`, a disposable PostgreSQL reachable through the usual
  * PG* variables, and Chromium (PLAYWRIGHT_CHROMIUM_EXECUTABLE, or the browser
  * Playwright manages). Run with `npm run test:dashboard-browser`.
+ * NOCHEH_BROWSER_PART=2/3 runs every third test, from the second on, so that
+ * several machines share the file.
  */
-import {test, before, after} from 'node:test';
+import {test as run, before, after} from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
@@ -17,6 +19,13 @@ import {chromium} from 'playwright-core';
 import {accountIdFor, chatIdFor, chatShortId} from '../dist/src/chats.js';
 import {memberIdFor} from '../dist/src/members.js';
 import {build} from 'esbuild';
+
+const [part, parts] = (process.env.NOCHEH_BROWSER_PART || '1/1').split('/').map(Number);
+if (!(part >= 1 && part <= parts)) throw Error('NOCHEH_BROWSER_PART is a part such as 2/3');
+let found = 0;
+const test = (...args) => {
+  if (found++ % parts === part - 1) run(...args);
+};
 
 const port = Number(process.env.NOCHEH_DASHBOARD_PORT || 18900 + Math.floor(Math.random() * 500));
 const origin = `http://127.0.0.1:${port}`;

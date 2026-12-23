@@ -3,6 +3,7 @@
     python -m tools.development.unittest_report --out result.json --start services/hermes [--top .]
     python -m tools.development.unittest_report --out result.json --modules services.honcho.test_meter ...
 
+--part 2/3 runs every third test module, from the second on, in the order they are found.
 A module that cannot be imported counts as one failed test named after the module.
 """
 import argparse
@@ -48,10 +49,14 @@ def main():
     parser.add_argument('--start', help='Folder to discover test_*.py in')
     parser.add_argument('--top', default='.', help='Top-level folder for discovery')
     parser.add_argument('--modules', nargs='*', default=[], help='Test modules to load by name instead')
+    parser.add_argument('--part', default='1/1', help='Run only this part of the modules, such as 2/3')
     args = parser.parse_args()
     loader = unittest.TestLoader()
     suite = (loader.discover(args.start, pattern='test_*.py', top_level_dir=args.top) if args.start
              else loader.loadTestsFromNames(args.modules))
+    # Both hold one suite per module.
+    number, parts = map(int, args.part.split('/'))
+    suite = unittest.TestSuite(list(suite)[number - 1::parts])
     started = time.monotonic()
     result = unittest.TextTestRunner(resultclass=Result, verbosity=1, stream=sys.stderr).run(suite)
     with open(args.out, 'w') as output:

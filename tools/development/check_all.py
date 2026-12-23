@@ -1,6 +1,6 @@
 """Run every test suite and say which failures are new.
 
-    python3 -m tools.development.check_all [--setup] [--only SECTION ...] [--skip SECTION ...] [--no-build]
+    python3 -m tools.development.check_all [--setup] [--only SECTION ...] [--skip SECTION ...] [--part N/M] [--no-build]
 
 Sections, in this order:
   load     every tracked Python file compiles
@@ -8,6 +8,9 @@ Sections, in this order:
            switch on, so the storage tests run too. Tests that need the Inngest acceptance fixture stay skipped.
   browser  the dashboard page tests in Chromium, against the same Postgres
   python   the Python unit tests of services/hermes, services/telegram, services/reader, services/honcho and test/
+
+--part 2/3 runs the second of three parts of each section, so that several machines share it, as GitHub's checks do:
+every third Node test file, browser test, Python test module and compiled Python file, from the second on.
 
 One more section runs only when asked for with --only, before an upgrade of Hermes or Honcho goes live:
   upstream Hermes's and Honcho's own tests at the pinned revisions (tools/development/upstream_tests.py). It needs
@@ -23,10 +26,10 @@ What it needs:
   Chromium for the browser section (PLAYWRIGHT_CHROMIUM_EXECUTABLE, or Playwright's).
   Docker for the test that stops a real database container; it is skipped without it, except in GitHub's checks.
 
-A failure listed in test/known-failures.json is shown but does not fail the run. A listed test that passes now is
-shown too, so it can come off the list, unless the entry says "flaky": true (it fails only sometimes or only in
-some environments, such as when not run as root). The run fails on any other failure. Results and logs go to
-data/test-results/<time>/.
+A failure listed in test/known-failures.json is shown but does not fail the run. A run without --part and --files also
+shows a listed test that passes now, so it can come off the list, unless the entry says "flaky": true (it fails only
+sometimes or only in some environments, such as when not run as root). The run fails on any other failure. Results and
+logs go to data/test-results/<time>/, with the part in the folder's name when there is one.
 """
 from tools.paths import ROOT
 from tools.development.store_tests import DATABASES, ROLES
@@ -108,6 +111,14 @@ def ports():
     return os.environ.get('NOCHEH_CHECK_PGPORTS', os.environ.get('PGPORT', '5432')).replace(',', ' ').split()
 
 
+def share(text):
+    """--part: '2/3' is the second of three parts. The parts of a list together hold each item once."""
+    number, _, parts = text.partition('/')
+    if not (number.isdecimal() and parts.isdecimal() and 1 <= int(number) <= int(parts)):
+        raise argparse.ArgumentTypeError('name a part as 1/3, 2/3 or 3/3')
+    return int(number), int(parts)
+
+
 def psql(port, database, sql):
     return subprocess.check_output(['psql', '-X', '-q', '-A', '-t', '-v', 'ON_ERROR_STOP=1', '-p', port, '-d', database, '-c', sql],
                                    text=True).strip()
@@ -126,10 +137,10 @@ def reset(port):
     psql(port, 'postgres', 'CREATE DATABASE nocheh')
 
 
-def load(results, only=None):
+def load(results, only=None, part=(1, 1)):
     """Every tracked Python file compiles, with the Python the services run on when it is there."""
     python = str(HERMES_PYTHON) if HERMES_PYTHON.exists() else sys.executable
-    files = run(['git', 'ls-files', '*.py'], capture_output=True, text=True, check=True).stdout.split()
+    files = run(['git', 'ls-files', '*.py'], capture_output=True, text=True, check=True).stdout.split()[part[0] - 1::part[1]]
     script = ('import sys\nfor name in sys.argv[1:]:\n    try: compile(open(name, "rb").read(), name, "exec")\n'
               '    except SyntaxError as error: print(name + ": " + str(error))\n')
     output = run([python, '-c', script] + files, capture_output=True, text=True).stdout
@@ -137,12 +148,12 @@ def load(results, only=None):
     return {'ran': len(files), 'failed': failed}
 
 
-def node_file(name, port, logs, label, seconds=FILE_SECONDS):
+def node_file(name, port, logs, label, seconds=FILE_SECONDS, extra=None):
     """One compiled test file against a freshly emptied cluster: its failed tests."""
     reset(port)
     environment = {**os.environ, 'PGPORT': port, 'PGDATABASE': 'nocheh', 'SERVICE_TOKEN': SERVICE_TOKEN, 'AGENT_KEY': AGENT_KEY,
                    'NOCHEH_STORES_FIXTURE': '1', 'TELEGRAM_ENABLED': 'false',
-                   'PYTHONPATH': os.pathsep.join(filter(None, [str(ROOT), os.environ.get('PYTHONPATH')]))}
+                   'PYTHONPATH': os.pathsep.join(filter(None, [str(ROOT), os.environ.get('PYTHONPATH')])), **(extra or {})}
     # The workflow fixture switch also opens tests that need the Inngest acceptance fixture (workflow-bootstrap,
     # workflow-inspection), which this command does not start; as in ./bin/nocheh test, only database recovery gets it.
     if name.endswith('database-recovery.test.js'):
@@ -165,7 +176,7 @@ def node_file(name, port, logs, label, seconds=FILE_SECONDS):
     return int(counts.get('pass', 0)) + int(counts.get('fail', 0)), int(counts.get('skipped', 0)), found
 
 
-def node_files(results, files, label, seconds=FILE_SECONDS):
+def node_files(results, files, label, seconds=FILE_SECONDS, extra=None):
     """Each file on its own, against a freshly emptied cluster; one worker per cluster."""
     logs = results / label
     logs.mkdir()
@@ -180,7 +191,7 @@ def node_files(results, files, label, seconds=FILE_SECONDS):
                     return
                 name = queue.pop()
             try:
-                outcome = node_file(name, port, logs, label, seconds)
+                outcome = node_file(name, port, logs, label, seconds, extra)
             except Exception as error:  # a cluster that cannot be reset fails the file, never passes it unseen
                 say(f'  FAIL {name} (checker error)')
                 outcome = 0, 0, [{'test': name + ' :: (whole file)', 'error': f'checker error: {error}'[:300]}]
@@ -195,14 +206,17 @@ def node_files(results, files, label, seconds=FILE_SECONDS):
             'failed': sorted((item for _, _, found in outcomes for item in found), key=lambda item: item['test'])}
 
 
-def node(results, only=None):
+def node(results, only=None, part=(1, 1)):
     files = sorted(str(path.relative_to(ROOT)) for path in (ROOT / 'dist/test').glob('*.test.js'))
     files += sorted(str(path.relative_to(ROOT)) for path in (ROOT / 'test').glob('dashboard-*.test.mjs'))
-    return node_files(results, [name for name in files if not only or any(part in name for part in only)], 'node')
+    files = [name for name in files if not only or any(text in name for text in only)]
+    return node_files(results, files[part[0] - 1::part[1]], 'node')
 
 
-def browser(results, only=None):
-    return node_files(results, ['test/dashboard-pages.browser.mjs'], 'browser', BROWSER_SECONDS)
+def browser(results, only=None, part=(1, 1)):
+    # One file holds every page test, so it picks its own part.
+    return node_files(results, ['test/dashboard-pages.browser.mjs'], 'browser', BROWSER_SECONDS,
+                      {'NOCHEH_BROWSER_PART': '%d/%d' % part})
 
 
 # name, Python, PYTHONPATH (besides the repository), how its tests are found
@@ -217,7 +231,7 @@ PYTHON_SUITES = (
 )
 
 
-def python(results, only=None):
+def python(results, only=None, part=(1, 1)):
     logs = results / 'python'
     logs.mkdir()
     ran, skipped, failed = 0, 0, []
@@ -234,7 +248,7 @@ def python(results, only=None):
                 environment.pop('SERVICE_TOKEN'); environment['AGENT_KEY'] = AGENT_KEY
             out = logs / (name + '.json')
             with (logs / (name + '.log')).open('w') as log:
-                run([str(interpreter), '-m', 'tools.development.unittest_report', '--out', str(out)] + selection,
+                run([str(interpreter), '-m', 'tools.development.unittest_report', '--out', str(out), '--part', '%d/%d' % part] + selection,
                     env=environment, stdout=log, stderr=subprocess.STDOUT)
         if not out.exists():
             row = {'ran': 0, 'skipped': 0, 'failed': [{'test': name + ' (whole suite)', 'error': f'did not finish; see python/{name}.log'}]}
@@ -248,7 +262,7 @@ def python(results, only=None):
     return {'ran': ran, 'skipped': skipped, 'failed': failed}
 
 
-def upstream(results, only=None):
+def upstream(results, only=None, part=(1, 1)):
     return upstream_tests.upstream(results, only)
 
 
@@ -270,12 +284,17 @@ def main():
     parser.add_argument('--no-build', action='store_true', help='Use the compiled Node tests already in dist/')
     parser.add_argument('--files', nargs='+', help='Only Node test files whose path has one of these parts, Python '
                         'suites with these names (hermes, telegram, reader, honcho, tools), and upstream suites (honcho, hermes)')
+    parser.add_argument('--part', type=share, default=(1, 1), metavar='N/M', help='Run only part N of M of each section')
     args = parser.parse_args()
     sections = [name for name in (args.only or SECTIONS) if name not in args.skip]
+    if args.part != (1, 1) and 'upstream' in sections:
+        parser.error('the upstream section has no parts')
     if args.setup:
         setup(sections)
     known = json.loads(KNOWN.read_text())
-    results = ROOT / 'data/test-results' / time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())
+    # Parts that start together in one checkout each write a folder of their own.
+    results = ROOT / 'data/test-results' / (time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())
+                                            + ('' if args.part == (1, 1) else '-part-%d-of-%d' % args.part))
     results.mkdir(parents=True)
     # The Python section reads dist/ too (test_telegram_mock_members runs the built Telegram launch check).
     if {'node', 'browser', 'python'} & set(sections) and not args.no_build:
@@ -284,8 +303,9 @@ def main():
     for section in sections:
         say(f'== {section}')
         started = time.monotonic()
-        row = compare(section, globals()[section](results, args.files), known)
-        if args.files:
+        row = compare(section, globals()[section](results, args.files, args.part), known)
+        # A listed failure that is not among those run here may be in another part.
+        if args.files or args.part != (1, 1):
             row['fixed'] = []
         summary[section] = {**row, 'seconds': round(time.monotonic() - started)}
         say(f"   {row['ran']} ran, {row.get('skipped', 0)} skipped, {len(row['new'])} new failures, {len(row['known'])} known, "

@@ -1,5 +1,6 @@
 # Every test suite, on each pull request and on main: python3 -m tools.development.check_all.
-# The sections run side by side in three jobs, each with the same set-up; the job named "checks" passes only when all do.
+# The sections run side by side, the slow ones in parts, in jobs with the same set-up; the job named "checks" passes only
+# when all do. test/test_check_all.py keeps the list of parts whole.
 # Synthetic data and made-up credentials only. No repository secrets, no model calls, no write access.
 name: Checks
 
@@ -17,19 +18,29 @@ concurrency:
 
 jobs:
   suite:
-    name: ${{ matrix.section }}
+    name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
         include:
-          - section: node
-            run: --only node
-          - section: browser
-            run: --only browser
+          - name: node 1
+            run: --only node --part 1/2
+          - name: node 2
+            run: --only node --part 2/2
+          - name: browser 1
+            run: --only browser --part 1/4
+          - name: browser 2
+            run: --only browser --part 2/4
+          - name: browser 3
+            run: --only browser --part 3/4
+          - name: browser 4
+            run: --only browser --part 4/4
           # The load section compiles with the Hermes Python that --setup makes.
-          - section: python
-            run: --setup --only load python
+          - name: python 1
+            run: --setup --only load python --part 1/2
+          - name: python 2
+            run: --setup --only load python --part 2/2
     timeout-minutes: 75
     env:
       NODE_VERSION: 26.13.1
@@ -73,14 +84,18 @@ jobs:
             pg_isready -h 127.0.0.1 -p "$port"
           done
 
-      - name: Run the ${{ matrix.section }} tests
+      # In every job, so that a mistake in one row is seen by the others.
+      - name: Check that the parts above hold every test
+        run: python3 -m unittest discover -s test -p test_check_all.py -k PartTests
+
+      - name: Run the ${{ matrix.name }} tests
         run: python3 -m tools.development.check_all ${{ matrix.run }}
 
       - name: Keep the results
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: test-results-${{ matrix.section }}
+          name: test-results-${{ matrix.name }}
           path: data/test-results/
           retention-days: 14
 
@@ -92,7 +107,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Every section passed
+      - name: Every part passed
         run: test "$RESULT" = success
         env:
           RESULT: ${{ needs.suite.result }}

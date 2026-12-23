@@ -205,11 +205,13 @@ freshly reset synthetic cluster (one worker per cluster named in
 of `services/hermes`, `services/telegram`, `services/reader`, `services/honcho`
 and `test/`. `--setup` makes its two Python environments under `data/test-env/`.
 A failure listed with its reason in `test/known-failures.json` is shown but does
-not fail the run; any other failure does, and a listed test that passes again is
-named so it comes off the list. GitHub runs it on every pull request and on main
-(`.github/workflows/checks.yml`), with synthetic data and no secrets: the node,
-browser and Python sections in three jobs side by side, and one `checks` result
-that passes only when all three do.
+not fail the run; any other failure does. A run without `--part` also names a
+listed test that passes again, so it comes off the list. GitHub runs it on every
+pull request and on main (`.github/workflows/checks.yml`), with synthetic data and
+no secrets: the node, browser and Python sections side by side, each in parts on
+machines of their own (`--part 2/4` runs the second of four), and one `checks`
+result that passes only when all of them do. A browser test must not rely on an
+earlier one: the test before it may run on another machine.
 
 Before an upgrade of Hermes or Honcho goes live, `check_all --setup --only upstream`
 runs their own tests at the pinned revisions on Nocheh's Python and Postgres
