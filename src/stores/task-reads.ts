@@ -113,9 +113,9 @@ export async function requestTaskRead(client:Pick<pg.PoolClient,'query'>,source:
  *  yet. Nocheh learns its own note again after WORKFLOW_DAYS days. */
 export const WORKFLOW_MESSAGES=400,WORKFLOW_TEXT=300,WORKFLOW_ROOM=45000,WORKFLOW_FEWEST=30,WORKFLOW_DAYS=7,WORKFLOW_NOTE=2000;
 /** A history scan (ADR-0414) asks about up to SCAN_WINDOW messages at once, each cut to SCAN_TEXT characters, within
- *  SCAN_ROOM characters; one answer may make up to SCAN_CHANGES changes, of which SCAN_NEW new tasks. A window the
+ *  SCAN_ROOM characters; it may make up to SCAN_CHANGES changes, of which SCAN_NEW new tasks (ADR-0476). A window the
  *  model does not answer is asked again up to SCAN_TRIES times before the scan stops as failed. */
-export const SCAN_WINDOW=40,SCAN_TEXT=500,SCAN_ROOM=24000,SCAN_CHANGES=20,SCAN_NEW=10,SCAN_TRIES=5;
+export const SCAN_WINDOW=40,SCAN_TEXT=500,SCAN_ROOM=24000,SCAN_CHANGES=40,SCAN_NEW=20,SCAN_TRIES=5;
 /** A rebuild (ADR-0437) reads the messages of this many last days one by one, and older ones in its scan's windows, which
  *  takes a small part of the time (ADR-0473). */
 export const REBUILD_DAYS=7;
@@ -125,6 +125,9 @@ export const READ_WAIT_MINUTES=60;
 export const READ_TRIES=5;
 /** At most this many changes, and this many new tasks among them, are taken from one message. */
 export const READ_CHANGES=5,READ_NEW=2;
+/** What comes back for a question holds the changes of up to five answers to it (ADR-0476), the ones most of them make first and
+ *  then the guesses: at most this many in all. */
+const ANSWERED_CHANGES=250;
 /** A read is shown the chat before its message (ADR-0438): what people sent in the message's own chat or topic in the
  *  CHAT_HOURS before it, and at least the last CHAT_LEAST messages of the CHAT_LEAST_DAYS before it whatever their age,
  *  oldest first, each cut to CHAT_TEXT characters; the newest that fit in CHAT_ROOM characters are kept. */
@@ -361,20 +364,23 @@ const strings=(value:unknown,limit:number):string[]|null=>Array.isArray(value)&&
 /** A day a read may set: a real calendar day, written YYYY-MM-DD. */
 const isDay=(value:string):boolean=>/^\d{4}-\d{2}-\d{2}$/.test(value)&&!Number.isNaN(Date.parse(value+'T00:00:00Z'))&&new Date(value+'T00:00:00Z').toISOString().slice(0,10)===value;
 /** The model's answer, checked in full (TASK_READ contract): {"changes":[{task,set,title,stage,priority,waits_on,blocked_by,due,sure,why}]}.
- *  `task` is a listed task ("t1"), "new", or a to-do list item that has no task yet ("n1"). */
-export function readAnswer(value:unknown):Asked[] {
+ *  `task` is a listed task ("t1"), "new", or a to-do list item that has no task yet ("n1"). One change out of shape refuses the
+ *  answer to a read, and is left out of a `scan`'s, which holds the changes of many messages. */
+export function readAnswer(value:unknown,scan=false):Asked[] {
   const body=object(value),changes=body.changes;
-  if(!Array.isArray(changes)||changes.length>LIST_ITEMS)throw new HttpError(502,'task_read_answer_rejected');
-  return changes.map(item=>{
+  if(!Array.isArray(changes)||changes.length>ANSWERED_CHANGES)throw new HttpError(502,'task_read_answer_rejected');
+  return changes.flatMap(item=>{
     const row=item&&typeof item==='object'&&!Array.isArray(item)?item as Record<string,unknown>:null;
     const set=row?strings(row.set,FIELDS.length):null,waits=row?strings(row.waits_on,20):null,blocked=row?strings(row.blocked_by,20):null;
     if(!row||typeof row.task!=='string'||!/^(new|t[1-9]\d{0,3}|[ns][1-9]\d?)$/.test(row.task)||!set||set.some(field=>!(FIELDS as readonly string[]).includes(field))||!waits||!blocked
       ||typeof row.title!=='string'||typeof row.stage!=='string'||!Number.isSafeInteger(row.priority)||typeof row.sure!=='boolean'||typeof row.why!=='string'
       ||row.due!==undefined&&(typeof row.due!=='string'||row.due.length>40)||row.notes!==undefined&&(typeof row.notes!=='string'||row.notes.length>NOTES_WRITTEN*4)
-      ||row.item!==undefined&&typeof row.item!=='string')
+      ||row.item!==undefined&&typeof row.item!=='string') {
+      if(scan)return [];
       throw new HttpError(502,'task_read_answer_rejected');
-    return {task:row.task,set:set as Field[],title:row.title,stage:row.stage,priority:Number(row.priority),waits_on:waits,blocked_by:blocked,due:typeof row.due==='string'?row.due:'',
-      notes:typeof row.notes==='string'?row.notes:'',item:(typeof row.item==='string'?row.item.match(/\b[nm][1-9]\d{0,2}\b/g):null)?.at(-1)??'',sure:row.sure,why:cut(row.why,200)};
+    }
+    return [{task:row.task,set:set as Field[],title:row.title,stage:row.stage,priority:Number(row.priority),waits_on:waits,blocked_by:blocked,due:typeof row.due==='string'?row.due:'',
+      notes:typeof row.notes==='string'?row.notes:'',item:(typeof row.item==='string'?row.item.match(/\b[nm][1-9]\d{0,2}\b/g):null)?.at(-1)??'',sure:row.sure,why:cut(row.why,200)}];
   });
 }
 
@@ -695,7 +701,7 @@ export class TaskReadRepository {
       }
       let outcome:Outcome={state:'done',applied:[],unsure:[]};
       if(window.question) {
-        const asked=readAnswer(await this.call(window.last.id,window.last.space,window.binding,window.question.payload,window.question.seen,{mode:'scan'}));
+        const asked=readAnswer(await this.call(window.last.id,window.last.space,window.binding,window.question.payload,window.question.seen,{mode:'scan'}),true);
         const sender:Sender={actor:{kind:'nocheh'},account:null};
         outcome=await this.apply(window.last.id,scan.project_id,group,sender,view,window.question.aliases,asked,window.last.at/1000,null,{before:window.last.at,said:window.said},'scan:'+scan.id);
         if(outcome.state==='done') {

@@ -19,6 +19,10 @@ the owner merges it.
   votes for the last one were counted apart.
 - Storage took a second change of one task from the same window for the first one made again, and dropped it. A task that was
   built and then finished within one window stayed unfinished.
+- What counts and what is a guess come back to storage as one list. Storage refused a list of more than 30 changes, and one with a
+  change out of shape. A busy window went over that at each try, and after five tries the whole scan ended as failed. Storage also
+  took at most ten new tasks from a window and dropped the others, and a list that starts empty finds more than that in its first
+  windows.
 - One call that failed, for a busy provider or an answer out of shape, failed its window, which then waited at least five minutes
   to be asked again.
 </context>
@@ -29,6 +33,8 @@ the owner merges it.
 - **New work counts when three of them make it**, and each of its fields takes the value that most of those who make it give.
 - **What is most alike goes together first** when the changes of several answers are matched, so an answer that names one more
   step, or one more thing that a message asks for, still has its say on the rest. This holds for every read.
+- **A window may make up to 40 changes, 20 of them new tasks.** The guesses after them are only counted, however many, and a change
+  out of shape is left out alone.
 - **An answer that fails has no say.** What most of the others make counts, as long as three are left. With fewer, the window is
   asked again later, as before.
 - **The changes are made in the order of the messages they name**, each one from where the one before it left the task, so a task

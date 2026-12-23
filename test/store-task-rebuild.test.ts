@@ -150,6 +150,13 @@ test('a rebuild scans what is older than a week and dates work by its messages, 
     assert.deepEqual((await db.query(`SELECT t.title,array_agg(a.changes->'status_id'->>'to' ORDER BY a.id) AS moved,t.status_id FROM owner_tasks t JOIN owner_task_activity a ON a.task_id=t.id
       WHERE t.project_id=$1 AND t.deleted_at IS NULL AND a.changes ? 'status_id' GROUP BY t.id ORDER BY t.title`,[project])).rows,
       [{title:'Help page',moved:['doing','done'],status_id:'done'},{title:'Search page',moved:['todo','doing'],status_id:'doing'}]);
+
+    // What five answers say of a busy window is a long list: what most of them make is written, and the guesses after it are counted.
+    const busy=Array.from({length:15},(_,index)=>`Page number ${index+1}`);
+    scanAnswer=()=>[...busy.map(title=>change('new',['title'],{title,item:'m1'})),change('page',['title'],{title:'No task of the list'}),...busy.map(title=>change('new',['title'],{title:title+', maybe',sure:false}))];
+    await db.query('INSERT INTO task_scans(id,project_id,groups,until) VALUES($1,$2,$3,now())',[digest(key+':scan-2'),project,[A]]);
+    await drain();
+    assert.deepEqual((await db.query('SELECT state,windows,added,left_out FROM task_scans WHERE id=$1',[digest(key+':scan-2')])).rows,[{state:'done',windows:1,added:15,left_out:15}]);
   } finally {
     // What this test wrote outside the archive goes, so a later test finds no project or read of it.
     await db.query('DELETE FROM task_reads WHERE project_id=$1 OR group_id=$2',[project,A]);

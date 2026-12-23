@@ -39,8 +39,11 @@ test('the answer of a task read is taken only in its exact shape',()=>{
   assert.deepEqual(['m7','m7, m12','t2','n0',''].map(item=>readAnswer({changes:[change('t1',[],{item})]})[0]!.item),['m7','m12','','','']);
   for(const bad of [{},{changes:{}},{changes:[{}]},{changes:[change('task-1',['stage'])]},{changes:[change('t1',['color'])]},{changes:[change('t1',['stage'],{priority:'high'})]},
     {changes:[change('t1',['notes'],{notes:7})]},{changes:[change('t1',[],{item:7})]},
-    {changes:[change('t1',['stage'],{sure:'yes'})]},{changes:[change('t1',['waits_on'],{waits_on:'p1'})]},{changes:Array.from({length:31},()=>change('t1',['stage']))},{changes:[change('n0',[])]},{changes:[change('n100',[])]}])
+    {changes:[change('t1',['stage'],{sure:'yes'})]},{changes:[change('t1',['waits_on'],{waits_on:'p1'})]},{changes:Array.from({length:251},()=>change('t1',['stage']))},{changes:[change('n0',[])]},{changes:[change('n100',[])]}])
     assert.throws(()=>readAnswer(bad),{code:'task_read_answer_rejected'},JSON.stringify(bad).slice(0,80));
+  // ADR-0476: what a window of a history scan shows holds the changes of several answers, so one out of shape goes alone.
+  assert.deepEqual(readAnswer({changes:[change('task-1',['stage']),change('t1',['stage'],{stage:'done'})]},true).map(entry=>entry.task),['t1']);
+  assert.throws(()=>readAnswer({changes:{}},true),{code:'task_read_answer_rejected'});
 });
 
 // ADR-0395: while the owner has it on, each message of a project's group is read once and the project's tasks follow it.
