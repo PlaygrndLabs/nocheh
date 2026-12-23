@@ -32,7 +32,7 @@ async function installation(name:string,engine:(path:string)=>unknown=()=>({})) 
   const say=async(id:number,text:string,at:number,extra:Record<string,unknown>={})=>{
     const u=++update,message={message_id:id,date:1_800_000_000+at*60,chat:where,from:{id:200+id,is_bot:false,first_name:'Person '+id},text,...extra};
     const source=await save({version:1,key:key+':'+u,origin:'live',kind:'telegram_update',bot_id:key,scope:chat,source_id:String(id),revision:String(u),
-      occurred_at:String(1_800_000_000+at*60),text,payload:{update_id:u,message}} as Envelope);
+      occurred_at:String(1_800_000_000+at*60),text,payload:{update_id:u,['edit_date' in extra?'edited_message':'message']:message}} as Envelope);
     await s.guards.prepare(source,'fixture',detect);return source;
   };
   /** Marked as the Telegram service would mark it, a while ago. */
@@ -272,5 +272,35 @@ test('a removal waits for a reply that is reading the message, closes what was a
     await f.mark(own);assert.equal(await f.purge.run(),1);const first=await stamp();
     await f.again(own);await later_on();assert.equal(await f.purge.run(),1);
     assert.deepEqual([await stamp(),(await stores.archive.query('SELECT 1 FROM events WHERE id=$1',[own.id])).rowCount],[first,0]);
+  }finally{await f.close();}
+});
+
+test('an edited reply whose edit says nothing new once the message it answers is cut out of it stays in memory (ADR-0474)',fixture,async()=>{
+  const f=await installation('edited-reply'),{s,stores,say}=f;
+  try {
+    assert.equal((await s.memory.attachByDefault()).connection.attached,true);
+    const answered=(text:string)=>({message_id:2,date:1_800_000_060,chat:f.where,from:{id:202,first_name:'Person 2'},text});
+    const first=await say(1,'The launch is on Friday.',0),marked=await say(2,WORDS,1);
+    // The reply was edited after the message it answers had changed, so its two revisions differ only in the copy of that one.
+    const reply=await say(3,'I will do it on Monday.',2,{reply_to_message:answered('Where is the vault password kept?')});
+    const edit=await say(3,'I will do it on Monday.',2,{reply_to_message:answered(WORDS),edit_date:1_800_000_300});
+    const revisions=()=>s.access.retirements!.revisions(edit.id);
+    const held=async()=>(await stores.control.query("SELECT source_reference->>'id' AS id FROM memory_ingestion_receipts WHERE source_reference->>'id'=ANY($1::text[]) AND retired_at IS NULL",[[reply.id,edit.id]])).rows.map(row=>row.id);
+    assert.deepEqual(await revisions(),[reply.id,edit.id]);
+    for(const source of [first,marked,reply,edit])await s.memory.queueSource(source);
+    await stores.control.query("UPDATE memory_ingestion_receipts SET state='done',remote_id=id");
+    assert.deepEqual(await held(),[edit.id],'memory holds the edit alone');
+
+    await f.mark(marked);assert.equal(await f.purge.run(),1);
+    assert.deepEqual(await revisions(),[reply.id],'with that copy cut to its ids, the edit changed nothing');
+    const binding=await s.guards.state();
+    let page=await s.memory.sweep('',binding);while(!page.done)page=await s.memory.sweep(page.after,binding);
+    assert.deepEqual(await held(),[],'the edit leaves as an earlier text');
+
+    const asked=(await stores.control.query("SELECT job_id FROM workflow_registry WHERE family='honcho' AND job_id=ANY($1::text[])",[[reply,edit].map(source=>'ingest:'+source.id)])).rows;
+    assert.equal(asked.length,1,'the reply is asked for again');
+    const work=storageWorkflowOperations(s,async()=>{throw Error('no_runtime_call_expected');}),authority={owner:'inngest' as const,epoch:1};
+    await work.honcho!(asked[0].job_id,authority);
+    assert.deepEqual(await held(),[reply.id],'and written as it now stands, once');
   }finally{await f.close();}
 });

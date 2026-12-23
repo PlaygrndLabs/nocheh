@@ -625,10 +625,13 @@ export class NativeMemoryRepository {
   private async revisions(eventId:string):Promise<string[]> {
     return await this.contexts.access.retirements?.revisions(eventId)??[];
   }
+  /** The event that holds a message as it is now: its last revision, the only one memory writes. */
+  async latest(eventId:string):Promise<string> {
+    return (await this.revisions(eventId)).at(-1)??eventId;
+  }
   /** Whether a write holds an earlier revision of an edited message. */
   private async superseded(row:any):Promise<boolean> {
-    const revisions=await this.revisions(row.source_reference.id);
-    return revisions.length>0&&revisions.at(-1)!==row.source_reference.id;
+    return await this.latest(row.source_reference.id)!==row.source_reference.id;
   }
   /** How long, in milliseconds, an edit waits before memory learns it (ADR-0357): until its message has had no newer edit
    *  for editSettleMs, so a burst of edits, such as ticks on a to-do list, is learned once. 0 for a message as first
@@ -1152,15 +1155,14 @@ export class NativeMemoryRepository {
         AND EXISTS (SELECT 1 FROM memory_sessions s WHERE s.workspace=d.workspace AND s.session_id=d.session_id)
       WHERE g.installation_generation=$1 AND g.representation_version=$2 AND g.state<>'retired' AND (r.retired_at IS NULL OR d.receipt_id IS NOT NULL) AND r.id>$3
       ORDER BY r.id LIMIT $4`,[binding.generation,this.protocol,after,limit])).rows;
-    const invalid=new Map<string,any[]>(),superseded=new Map<string,any[]>(),staying=new Set<string>(),again:string[]=[];let rebuilt=0;
+    const invalid=new Map<string,any[]>(),superseded:any[]=[],staying=new Set<string>(),again:string[]=[];let rebuilt=0;
     for(const row of rows) {
       if(row.replaced){if(this.engine.forgetWrites&&!await this.valid(row,binding,{superseded:true}))again.push(row.id);continue;}
       if(await this.valid(row,binding)){staying.add(row.session_id);continue;}
       // An earlier revision of an edited message leaves by itself, with only the facts resting on it, as the edit's own
-      // learning would take it out (ADR-0357); its session stays.
-      if(this.engine.forgetWrites&&await this.superseded(row)&&await this.valid(row,binding,{superseded:true})) {
-        superseded.set(row.generation,[...superseded.get(row.generation)??[],row]);continue;
-      }
+      // learning would take it out (ADR-0357); its session stays. The message is asked for as it is now, since the last
+      // revision's own learning may have ended before (ADR-0474).
+      if(this.engine.forgetWrites&&await this.superseded(row)&&await this.valid(row,binding,{superseded:true})){superseded.push(row);continue;}
       invalid.set(row.session_id,[...invalid.get(row.session_id)??[],row]);
     }
     for(const [session,gone] of invalid) {
@@ -1169,7 +1171,9 @@ export class NativeMemoryRepository {
       else{await this.rebuild(generation,session_key);rebuilt++;}
     }
     // A write a rebuild above retired is gone with its session already.
-    for(const [workspace,stale] of superseded)await this.replace(workspace,stale);
+    if(superseded.length)await this.within(async db=>{
+      await retireWrites(db,superseded.map(row=>row.id));await requestIngest(db,superseded.map(row=>String(row.source_reference.id)));
+    });
     if(again.length)await this.within(db=>removeReplacedWrites(db,again));
     await this.guards.assertCurrent(binding);
     return {after:rows.at(-1)?.id??after,done:rows.length<limit,rebuilt};

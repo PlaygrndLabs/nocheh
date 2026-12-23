@@ -1,7 +1,8 @@
 import type pg from 'pg';
 import {requestWorkflow} from '../workflows/store.js';
 
-/** Learn these sources again as they are now. Each ask is a job of its own, so one asked while another runs is not lost. */
+/** Learn these sources again as they are now, an edited message by its last revision whichever one is named here (ADR-0474).
+ *  Each ask is a job of its own, so one asked while another runs is not lost. */
 export async function requestIngest(db:pg.PoolClient,sources:Iterable<string>):Promise<void> {
   for(const source of new Set(sources))await requestWorkflow(db,'honcho','ingest:'+source,await nextRequest(db));
 }
