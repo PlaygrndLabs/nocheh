@@ -67,9 +67,10 @@ test('a read, the workflow note and a history scan are shown who put which react
     const reference=(await s.capture.capture(envelope)).source.reference;await s.guards.prepare(reference,'fixture',s.detect);return {...reference,message:update};
   };
   const person=(id:string|number,first_name:string)=>({id:Number(id),is_bot:false,first_name});
-  // A live message, `at` minutes after the start, in the group or its topic; and a reaction to one, which replaces what
-  // the same person had on it.
-  const say=(from:string|number,name:string,text:string,at:number,topic=false)=>live(at,update=>({message:{message_id:update,from:person(from,name),text,...(topic?{message_thread_id:7,is_topic_message:true}:{})}}),text);
+  // A live message, `at` minutes after the start, in the group or its topic, or one that answers another; and a reaction to
+  // one, which replaces what the same person had on it.
+  const say=(from:string|number,name:string,text:string,at:number,topic=false,replies=0)=>live(at,update=>({message:{message_id:update,from:person(from,name),text,...(topic?{message_thread_id:7,is_topic_message:true}:{}),
+    ...(replies?{reply_to_message:{message_id:replies,date:start,chat:{id:Number(A_TG),type:'supergroup'}}}:{})}}),text);
   const react=(from:string|number,name:string,message:number,at:number,now:object[],before:object[]=[])=>live(at,()=>({message_reaction:{message_id:message,user:person(from,name),old_reaction:before,new_reaction:now}}),null);
   const emoji=(...list:string[])=>list.map(one=>({type:'emoji',emoji:one})),custom=(...ids:string[])=>ids.map(id=>({type:'custom_emoji',custom_emoji_id:id}));
   // One message of a Telegram Desktop export, which writes the local time where it was made, here 4 hours ahead.
@@ -89,6 +90,7 @@ test('a read, the workflow note and a history scan are shown who put which react
   const when=(at:number)=>new Date((start+at*60)*1000).toISOString().slice(0,16).replace('T',' ');
   const minutes=(messages:any[])=>messages.filter(entry=>'reaction' in entry).map(entry=>(Date.parse(entry.at.replace(' ','T')+':00Z')/1000-start)/60);
   const alias=(question:any)=>question.people.find((one:any)=>one.name==='Ali the reviewer').id as string;
+  const task=(question:any,title:string)=>[...question.tasks,...question.other_tasks??[]].find((one:any)=>one.title===title).id as string;
   const branch='wallet-screen | Show what is left on a card | The amount left, the last five uses';
   try {
     await seedChats(db,fixture);await seedMembers(db,memberAppMembers());
@@ -124,13 +126,14 @@ test('a read, the workflow note and a history scan are shown who put which react
     scanAnswer=question=>question.messages.some((entry:any)=>entry.text===branch)
       ?[change(['title','stage'],{title:'Wallet screen',stage:'doing',item:said(question,entry=>entry.text===branch),why:'Dana posted the branch.'})]
       :[change(['stage'],{task:question.messages.find((entry:any)=>entry.reaction&&entry.from==='Ali T').about.tasks[0],stage:'done',item:said(question,entry=>entry.reaction&&entry.from==='Ali T'),why:'Ali ticked it.'}),
+        change([],{task:task(question,'Wallet screen'),item:said(question,entry=>entry.text==='History line 44'),why:'Ali tells of it.'}),
         change(['title'],{title:'Check the card',item:'m99',why:'Nobody knows where from.'})];
     await s.taskReads.rebuild(owner,{project,apply:true,operation_id:key+':rebuild'});
     while(await s.taskReads.scanNext());
     assert.equal(scanned.length,2);
     assert.deepEqual(scanned.map(question=>question.messages.map((entry:any)=>entry.id).join()),[41,8].map(count=>Array.from({length:count},(_,index)=>'m'+(index+1)).join()));
     // A later window is told which task the message was about that a reaction is on, or a reply answers (ADR-0465).
-    const wallet=scanned[1]!.tasks.find((task:any)=>task.title==='Wallet screen').id;
+    const wallet=task(scanned[1],'Wallet screen');
     assert.deepEqual(put(scanned[0]!.messages),[{from:'Eve',reaction:['👍'],about:on}]);
     assert.deepEqual(put(scanned[1]!.messages),[{from:'Ali T',person:alias(scanned[1]),reaction:['custom emoji'],about:{...on,tasks:[wallet]}},{from:'Dana',reaction:['🎉'],about:last}]);
     assert.deepEqual(scanned.flatMap(question=>question.messages.filter((entry:any)=>entry.replies_to).map((entry:any)=>[entry.text,entry.replies_to])),
@@ -156,23 +159,30 @@ test('a read, the workflow note and a history scan are shown who put which react
     await react(MEMBER_GP,'Mira',page.message,205,[],emoji('🔥'));
     await react(MEMBER_GP,'Mira',plan.message,206,emoji('👍','🎉'));
     await react(dana,'Dana',newest,207,emoji('👏'),emoji('🎉'));
+    await react(OWNER,'Owner',newest-1,208,emoji('👌'));
     const known=telegram;telegram=null;
     await s.taskReads.run(50);
     assert.deepEqual((await db.query(`SELECT state,tries,reason FROM task_reads WHERE state<>'done' AND state<>'skipped'`)).rows,[{state:'pending',tries:1,reason:'telegram_unavailable'}]);
     telegram=known;await db.query('UPDATE task_reads SET next_at=now()');await s.taskReads.run(50);
     const reactions=asked.filter(question=>question.message.reaction);
     assert.deepEqual(reactions.map(question=>[question.topic,question.message.from,question.message.reaction,question.about[0].at,question.about[0].text.slice(0,18)]),
-      [[null,'Mira',['👍','🎉'],when(201),'Shall we ship it o'],['Website','Owner',['✅'],when(200),'The export page is']],'not one that was replaced or taken back, nor one of someone who may not move tasks');
-    assert.deepEqual(reactions.map(question=>put(question.chat).filter(entry=>entry.from===question.message.from)),[[],[]]);
+      [[null,'Mira',['👍','🎉'],when(201),'Shall we ship it o'],[null,'Owner',['👌'],when(44),'History line 44'],['Website','Owner',['✅'],when(200),'The export page is']],'not one that was replaced or taken back, nor one of someone who may not move tasks');
+    assert.deepEqual(reactions.map(question=>put(question.chat).filter(entry=>entry.from===question.message.from)),[[],[],[]]);
+    // A reaction or a reply to a message that only an export brought is read with it all the same, and with the task the scan
+    // found it to be about while it changed nothing (ADR-0465).
+    await say(OWNER,'Owner','This one is out',209,false,newest-1);await s.taskReads.run();
+    const reply=asked.at(-1)!,old=(question:any)=>[{at:when(44),from:'Ali T',person:alias(question),text:'History line 44',tasks:[task(question,'Wallet screen')]}];
+    assert.deepEqual([reactions[1]!.about,reply.message.text,reply.replies_to],[old(reactions[1]),'This one is out',old(reply)]);
 
     // The read of a later message is shown them as they stand: each person's newest, in place of the one an export lists too,
     // and none that was taken back. A topic and its group stay two conversations.
     const chatOf=async(text:string,at:number,topic=false)=>{asked.length=0;await say(OWNER,'Owner',text,at,topic);await s.taskReads.run();assert.equal(asked.length,1);return asked[0]!.chat as any[];};
     const group=await chatOf('What is left?',300),lines=put(group);
     assert.deepEqual(lines.map(entry=>[entry.from,entry.reaction,entry.about.text]),
-      [['Eve',['👍'],branch],['Ali T',['custom emoji'],branch],['Mira',['👍','🎉'],'Shall we ship it on Monday?'],['Dana',['👏'],'History line 45']]);
-    assert.deepEqual(minutes(group),[4,43,206,207]);
-    assert.deepEqual(group.filter(entry=>entry.replies_to).map(entry=>[entry.text,entry.replies_to]),[['History line 5',on],['History line 42',on]],'with the message each reply answers');
+      [['Eve',['👍'],branch],['Ali T',['custom emoji'],branch],['Mira',['👍','🎉'],'Shall we ship it on Monday?'],['Dana',['👏'],'History line 45'],['Owner',['👌'],'History line 44']]);
+    assert.deepEqual(minutes(group),[4,43,206,207,208]);
+    assert.deepEqual(group.filter(entry=>entry.replies_to).map(entry=>[entry.text,entry.replies_to]),[['History line 5',on],['History line 42',on],['This one is out',{at:when(44),from:'Ali T',text:'History line 44'}]],
+      'with the message each reply answers');
     const topic=await chatOf('And here?',301,true);
     assert.deepEqual(put(topic).map(entry=>[entry.from,entry.reaction]),[['Owner',['✅']]]);
     assert.match(put(topic)[0].about.text,/^The export page is up, .+ opens it$/);

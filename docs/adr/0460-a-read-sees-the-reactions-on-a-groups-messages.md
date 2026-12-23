@@ -42,7 +42,9 @@ message that names the branch once it is merged. Extends
   known by its picture ([ADR-0464](0464-a-message-is-kept-once-however-often-its-chat-is-exported.md)).
 - What a new message replies to, or is a reaction to, comes with when that was sent and with `tasks`: the listed tasks it
   was about when it was read, in any of its versions. Each read keeps the tasks it changed and those it was plainly about
-  (`task_reads.tasks`), as news of a branch already did.
+  (`task_reads.tasks`), as news of a branch already did. That message is shown as the chat shows it, so one that only an
+  export brought is there too, although memory learns nothing from it: a tick on it was passed over as a message with no
+  words before.
 - What a reaction means is the team's to say: the instructions give it the meaning that the group's note or the owner's
   text for the project ([ADR-0459](0459-the-owner-says-how-a-project-works.md)) has for it, whatever the message it is
   on asks. Only where they say nothing of it, one that shows agreement on a question or a proposal is a yes, as before
@@ -68,7 +70,8 @@ message that names the branch once it is merged. Extends
   after it, where they now stand (ADR-0459).
 - Checks: `test/store-task-reactions.test.ts` (an export with reactions put minutes and days later, in the note, both
   windows of a scan and a later read's chat; live ones that are replaced, taken back, or put later than the message that is
-  read; custom emojis with Telegram there, away, and not knowing one), `test/store-task-reads.test.ts` (the tasks of an
+  read; one on, and a reply to, a message that only an export brought; custom emojis with Telegram there, away, and not
+  knowing one), `test/store-task-reads.test.ts` (the tasks of an
   answered and a liked message), `test/store-task-code-reads.test.ts` (with the topic it is in),
   `services/telegram/test_telegram_http_fixture.py` (the names, from a fake Telegram), and the made-up `reaction_*` cases,
   `reply_named_task` and `note_learns_reaction` of `tools/acceptance/task_read_eval.py`.

@@ -29,13 +29,14 @@ Proposed on 2026-12-22, with [ADR-0460](0460-a-read-sees-the-reactions-on-a-grou
   last message, as before: one wrong id does not throw away a window that is read and paid for.
 - **What an earlier message was about.** In a scan, `replies_to` and `about` have `tasks`, as they do in a read of a new message: the
   listed tasks that message was about when it was read. For a message that a scan read, those are the tasks that a scan changed
-  from it, which their histories know.
+  from it, which their histories know, and the ones it was sure the message is about while it had nothing to change, which
+  `task_scan_links` keeps: a post that only shows what the list knows already is what a team often ticks days later.
 </decision>
 
 <consequences>
 - The chat holds as much as before: the words of an answered message count toward its limit of characters, as the reply's own do.
-- A scan finds a task by what was said of it only where a change was kept with that message. A message that spoke of a task and
-  changed nothing leaves no trace, as before.
+- A scan names one message for each change. When several messages of a window are about one task, a later tick on one of them
+  that was not named finds its task by that message's words alone.
 - What a workflow note is learned from stays as it was, without what a reply answers.
 - The histories of changes that a scan made before this keep the message they were kept with.
 - Checks: `test/store-task-reactions.test.ts` (replies in a window and in a chat, the message, the sender and the topic of each

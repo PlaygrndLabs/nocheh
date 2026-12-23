@@ -88,6 +88,11 @@ CREATE TABLE IF NOT EXISTS task_scans (
 -- A rebuild's scan (ADR-0437) reads only the messages no read holds, dates what it writes by them without keeping it off
 -- the current list, and holds every read until it ends.
 ALTER TABLE task_scans ADD COLUMN IF NOT EXISTS fresh boolean NOT NULL DEFAULT false;
+-- The task a scan found a message to be about while it changed nothing (ADR-0465), by the message's event. What it changed
+-- from a message, the task's history knows.
+CREATE TABLE IF NOT EXISTS task_scan_links (
+ event_id text NOT NULL,task_id text NOT NULL REFERENCES owner_tasks(id) ON DELETE CASCADE,PRIMARY KEY(event_id,task_id)
+);
 CREATE TABLE IF NOT EXISTS task_checklists (
  group_id text NOT NULL,message_id text NOT NULL CHECK(message_id ~ '^[0-9]{1,20}$'),version bigint NOT NULL DEFAULT 0,
  items jsonb NOT NULL DEFAULT '{}'::jsonb CHECK(jsonb_typeof(items)='object'),updated_at timestamptz NOT NULL DEFAULT now(),
@@ -246,6 +251,10 @@ function earlierOne(on:Pick<ShownMessage,'at'|'name'|'text'|'list'>,when:(second
   const text=cut(on.list?[on.list.title,...on.list.items.map(item=>item.text)].filter(Boolean).join(', '):on.text,EARLIER_TEXT);
   return {says:{at:when(on.at),...(on.name?{from:on.name}:{}),text},seen:[on.name,text].filter(Boolean)};
 }
+/** The same message as the read of that reaction or reply alone is shown it: in full, with the listed `tasks` it was about when
+ *  it was read. */
+const wholeOne=(on:ShownMessage,when:(seconds:number)=>string,byAccount:ReadonlyMap<string,string>,tasks:readonly string[]=[])=>
+  ({...entryOf(when(on.at),null,on,byAccount,wordsOf(on)),...(on.edited?{edited:true}:{}),...(tasks.length?{tasks}:{})});
 /** A project's tasks and people under short names (t1, p1), as each question names them. */
 function named(view:AutoView) {
   const aliases:Aliases={tasks:{},people:{}},taskName=new Map<string,string>(),personName=new Map<string,string>(),byAccount=new Map<string,string>();
@@ -782,22 +791,33 @@ export class TaskReadRepository {
     return objects.length?(await this.s.archive.pool.query(newestOf('r.object_id=ANY($1::text[])'),[[...new Set(objects)]])).rows:[];
   }
 
-  /** The message that each of these answers, by the answering one's own event, as a read of `to` may be shown it (ADR-0465): its
-   *  newest version. A topic's opening, which every message in a topic answers, has no words and is none. */
-  private async answered(rows:readonly Record<string,any>[],to:Audience,when:(seconds:number)=>string):Promise<(event:string)=>Promise<{object:string;says:Record<string,unknown>;seen:string[]}|null>> {
-    const links=rows.length?(await this.s.archive.pool.query(`SELECT event_id,target_id FROM source_relations WHERE kind='reply_to' AND event_id=ANY($1::text[])`,[rows.map(row=>row.id)])).rows:[];
+  /** The message that each of these answers, or that a reaction is put on (`kind`), by the answering one's own event, as a read
+   *  of `to` may be shown it (ADR-0465): its newest version. A topic's opening, which every message in a topic answers, has no
+   *  words and is none. */
+  private async answered(rows:readonly {id?:string}[],to:Audience,when:(seconds:number)=>string,kind:'reply_to'|'reaction_to'='reply_to'):
+    Promise<(event:string)=>Promise<{object:string;shown:{message:ShownMessage;seen:string[]};says:Record<string,unknown>;seen:string[]}|null>> {
+    const links=rows.length?(await this.s.archive.pool.query(`SELECT event_id,target_id FROM source_relations WHERE kind=$2 AND event_id=ANY($1::text[])`,[rows.map(row=>row.id),kind])).rows:[];
     const on=new Map(links.map(link=>[link.event_id as string,link.target_id as string])),newest=new Map((await this.newest([...on.values()])).map(row=>[row.object_id as string,row]));
     return async event=>{
       const object=on.get(event),row=object&&newest.get(object),shown=row?await this.look(row,to):null;
-      return shown?{object:object!,...earlierOne(shown.message,when)}:null;
+      return shown?{object:object!,shown,...earlierOne(shown.message,when)}:null;
     };
   }
+  /** The message that the one of `event` answers, or that a reaction is put on (`kind`), as a read of it alone is shown it: as the
+   *  chat shows a message, with the listed tasks it was about (ADR-0460). Null for none, and for one the chat may not show. */
+  private async under(event:string,kind:'reply_to'|'reaction_to',to:Audience,view:AutoView):Promise<{entry:Record<string,unknown>;seen:string[]}|null> {
+    const when=(seconds:number)=>localMinute(seconds,view.zone),on=await (await this.answered([{id:event}],to,when,kind))(event);
+    if(!on)return null;
+    const {taskName,byAccount}=named(view),tasks=(await this.tasksNamed([on.object],taskName)).get(on.object);
+    return {entry:wholeOne(on.shown.message,when,byAccount,tasks),seen:on.shown.seen};
+  }
   /** The tasks each of these messages was about when it was read, by its event: the ones its own read changed or was plainly
-   *  about (ADR-0460), and the ones a history scan changed from it (ADR-0465). */
+   *  about (ADR-0460), and the ones a history scan changed from it or found it to be about (ADR-0465). */
   private async tasksOf(events:readonly string[]):Promise<Map<string,string[]>> {
     const found=new Map<string,string[]>();
     for(const row of events.length?(await this.s.control.query(`SELECT event_id AS event,unnest(tasks) AS task FROM task_reads WHERE event_id=ANY($1::text[]) AND state='done'
-      UNION SELECT source->>'event',task_id FROM owner_task_activity WHERE source->>'event'=ANY($1::text[]) ORDER BY 1,2`,[events])).rows:[])found.set(row.event,[...found.get(row.event)??[],row.task]);
+      UNION SELECT source->>'event',task_id FROM owner_task_activity WHERE source->>'event'=ANY($1::text[])
+      UNION SELECT event_id,task_id FROM task_scan_links WHERE event_id=ANY($1::text[]) ORDER BY 1,2`,[events])).rows:[])found.set(row.event,[...found.get(row.event)??[],row.task]);
     return found;
   }
   /** The same by message, in any of its versions, and by the names (`taskName`) that a question gives the listed tasks. */
@@ -1029,9 +1049,12 @@ export class TaskReadRepository {
       const pulls=s.pulls?await s.pulls.pullsAt(project.id,(at??Math.floor(Date.now()/1000))*1000,seconds=>localMinute(seconds,view.zone)):[];
       // A read of a custom emoji that Telegram cannot be asked about now is tried again: which one it is, is what it says.
       const names=await this.emojiNames(reactions);
-      // The tasks the message it answers or is put on was about when that was read: the words of a branch's post need not be the task's.
+      // The message it answers or is put on, and the tasks that one was about when it was read: the words of a branch's post need
+      // not be the task's. It is shown as the chat shows it, for memory learns from none that only an export brought. What a chat
+      // leaves out, such as Nocheh's own message, comes from what memory reads with this one.
       const told=await this.tasksOf(context.observations.map(item=>item.source.id));
-      const built=this.question(source,space,project.name,view,context,found?{version:Number(found.version),items:found.items}:null,workflow,suggested,chat,at,pulls,names,told);
+      const under=await this.under(id,reactions?'reaction_to':'reply_to',{space,whole:false,principal:s.access.principal(space),binding,bots:new Set(await nochehTelegramAccounts(s.control))},view);
+      const built=this.question(source,space,project.name,view,context,found?{version:Number(found.version),items:found.items}:null,workflow,suggested,chat,at,pulls,names,told,under);
       if('skip' in built)return {state:'skipped',reason:built.skip};
       aliases=built.aliases;list=built.list;
       const started=Date.now(),response=await this.call(id,space,binding,built.payload,built.seen);
@@ -1113,11 +1136,11 @@ export class TaskReadRepository {
       const when=(seconds:number)=>localMinute(seconds,view.zone),chat=await this.chat({at,put:id},space,view,binding,{hours:CHAT_HOURS,least:CHAT_LEAST});
       const place=directory().get(space),group=parentSpace(space)??space,pulls=s.pulls?await s.pulls.pullsAt(project.id,at*1000,when):[];
       // The tasks its message was about when that was read, as a received reaction is told them.
-      const tasks=(await this.tasksNamed([target],taskName)).get(target)??[];
+      const tasks=(await this.tasksNamed([target],taskName)).get(target);
       const workflow=await this.howItWorks(group,project.id,when);
       const payload={project:project.name,group:directory().get(group)?.title??null,topic:place?.kind==='topic'?place.title??null:null,
         ...listPart(view,space,view.today,workflow),...(pulls.length?{pull_requests:pulls}:{}),chat:withMoments(chat.messages,workflow),
-        about:[{...entryOf(when(on.message.at),null,on.message,byAccount,wordsOf(on.message)),...(tasks.length?{tasks}:{})}],
+        about:[wholeOne(on.message,when,byAccount,tasks)],
         message:entryOf(when(at),null,{name,account:appAccount('telegram',user)},byAccount,{reaction})};
       asked=readAnswer(await this.call(row!.id,space,binding,payload,[...chat.seen,...on.seen],{},id));
       await s.control.query('UPDATE task_reads SET answer=$2 WHERE event_id=$1 AND round=$3',[id,JSON.stringify({changes:asked,aliases}),round]);
@@ -1284,10 +1307,10 @@ export class TaskReadRepository {
    */
   private question(source:CapturedSource,space:string,project:string,view:AutoView,context:PreparedLearningContext,state:ListState|null,workflow:HowItWorks,
     suggested:readonly {event:string;index:number;title:string}[],chat:{messages:Record<string,unknown>[];seen:string[]},sent:number|null,pulls:readonly Record<string,unknown>[],names:EmojiNames,
-    told:ReadonlyMap<string,string[]>):{payload:Record<string,unknown>;aliases:Aliases;seen:string[];list:ListKept|null}|{skip:string} {
+    told:ReadonlyMap<string,string[]>,under:{entry:Record<string,unknown>;seen:string[]}|null):{payload:Record<string,unknown>;aliases:Aliases;seen:string[];list:ListKept|null}|{skip:string} {
     const app=isChatApp(source.channel)?source.channel:'telegram',chats=directory();
     const {aliases,taskName,byAccount}=named(view);
-    const seen:string[]=[...chat.seen];
+    const seen:string[]=[...chat.seen,...under?.seen??[]];
     const brief=(item:PreparedLearningContext['observations'][number],limit:number)=>{
       const value=item.value as any,payload=value?.payload??{};
       const kind=['message','edited_message','channel_post','edited_channel_post','message_reaction'].find(name=>payload[name]&&typeof payload[name]==='object');
@@ -1360,9 +1383,9 @@ export class TaskReadRepository {
       const tasks=[...new Set(items.filter(other=>other===item||key!==null&&messageOf(other)===key).flatMap(other=>told.get(other.source.id)??[]))].map(task=>taskName.get(task)).filter(name=>!!name);
       return {...(Number.isSafeInteger(date)?{at:localMinute(date,view.zone)}:{}),...brief(item,600),...(tasks.length?{tasks:tasks.slice(0,10)}:{})};
     });
-    const answers=earlier(others.filter(item=>replied.has(item.source.id)));
+    const answers=under&&!('reaction' in message)?[under.entry]:earlier(others.filter(item=>replied.has(item.source.id)));
     // A reaction is read with the message it is on.
-    const on='reaction' in message?messageOf(own):null,about=on===null?[]:earlier(others.filter(item=>messageOf(item)===on)).filter(item=>'text' in item);
+    const on='reaction' in message?messageOf(own):null,about=on===null?[]:under?[under.entry]:earlier(others.filter(item=>messageOf(item)===on)).filter(item=>'text' in item);
     // A message with no words, and a reaction on nothing Nocheh can read, say nothing about a task.
     if(!('text' in message)&&!('checklist' in message)&&!('reaction' in message&&about.length))return {skip:'no_words'};
     const place=chats.get(space),group=place?.kind==='topic'?chats.get(chats.parentOf(space)??''):place;
@@ -1402,7 +1425,7 @@ export class TaskReadRepository {
     const applied:ReadChange[]=[],unsure:ReadChange[]=[],tasks=new Map(view.tasks.map(task=>[task.id,task]));
     const people=new Map(view.people.map(person=>[person.id,person.name])),titles=new Map(view.tasks.map(task=>[task.id,task.title]));
     const writer=sender.actor.kind==='owner'?{owner:true as const}:{account:sender.account,name:sender.actor.kind==='member'?sender.actor.name??null:null};
-    let added=0;const made=new Set<string>(),touched=new Set<string>(),replaced:{event:string;index:number}[]=[];
+    let added=0;const made=new Set<string>(),touched=new Set<string>(),about:{event:string;task:string}[]=[],replaced:{event:string;index:number}[]=[];
     // A to-do list may change one task per item; any other message at most READ_CHANGES.
     for(const [index,given] of asked.slice(0,list?LIST_ITEMS:scan?SCAN_CHANGES:READ_CHANGES).entries()) {
       // Outside a list read there are no item ids: a new task named like one ("n1") is a plain new task, not lost (ADR-0419).
@@ -1422,6 +1445,7 @@ export class TaskReadRepository {
       // A history scan never changes a task that something happened to after the messages it read (ADR-0414).
       if(scan&&task&&(task.touched??0)>scan.before)continue;
       if(fresh)made.add(fresh.item);
+      const said=scan?.said.get(change.item);
       // An item with no task yet whose work a listed task covers, in any language, stands for that task from now on (ADR-0435).
       const covered=list&&task&&change.item&&change.sure&&!sender.readOnly?list.fresh[change.item]:undefined;
       if(covered&&!made.has(covered.item)){made.add(covered.item);if(list!.items[covered.item])list!.items[covered.item]!.task=task!.id;}
@@ -1457,7 +1481,7 @@ export class TaskReadRepository {
         if(fields.due===task.due){delete fields.due;delete body.due_on;}
         if(fields.notes!==undefined&&fields.notes===cut(task.notes,NOTES_WRITTEN)){delete fields.notes;delete body.notes;}
         // A message the reader is sure is about a task, with nothing of it to change, still shows the task is alive (ADR-0411).
-        if(!Object.keys(body).length){if(change.sure&&!sender.readOnly)touched.add(task.id);continue;}
+        if(!Object.keys(body).length){if(change.sure&&!sender.readOnly){touched.add(task.id);if(said)about.push({event:said.event,task:task.id});}continue;}
       }
       const shown:NonNullable<ReadChange['shown']>={...(fields.stage?{stage:view.stages.find(stage=>stage.id===fields.stage)?.name??fields.stage}:{}),
         ...(fields.waits_on?{waits_on:fields.waits_on.map(person=>people.get(person)??'Someone')}:{}),...(fields.blocked_by?{blocked_by:fields.blocked_by.map(other=>titles.get(other)??'A task')}:{})};
@@ -1471,7 +1495,6 @@ export class TaskReadRepository {
       // Someone who may only read tasks changes none: what their message says is left out.
       if(!change.sure||sender.readOnly){unsure.push(sender.readOnly&&change.sure?{...entry,problem:'sender_reads_only'}:entry);continue;}
       if(!task&&!fresh&&++added>(scan?SCAN_NEW:READ_NEW)){unsure.push({...entry,problem:'too_many_new_tasks'});continue;}
-      const said=scan?.said.get(change.item);
       try {
         const written=await this.s.tasks.autoApply({event,project,group:said?.space??space,writer:said?{account:said.account,name:said.name||null}:writer,
           ...(said?{source:said.event}:{}),...(round?{round}:{}),...(code?{code}:{})},{key:task?task.id:fresh?'item:'+fresh.item:'new:'+index,task:task?.id??null,...(task?{revision:task.revision}:{}),body,why:change.why});
@@ -1489,6 +1512,7 @@ export class TaskReadRepository {
     }
     const alive=[...touched].filter(task=>!applied.some(entry=>entry.task===task));
     await this.s.tasks.autoTouch(project,alive,scan?new Date(scan.before):null);
+    if(about.length)await this.s.control.query('INSERT INTO task_scan_links(event_id,task_id) SELECT * FROM unnest($1::text[],$2::text[]) ON CONFLICT DO NOTHING',[about.map(one=>one.event),about.map(one=>one.task)]);
     // Each suggestion this read took up is replaced, as a later message about a listed task replaces its (ADR-0415).
     for(const entry of replaced)await this.s.control.query(`UPDATE task_reads SET unsure=jsonb_set(unsure,ARRAY[$2::text],(unsure->$2::int)||jsonb_build_object('resolved','superseded','resolved_at',now()))
       WHERE event_id=$1 AND state='done' AND event_id<>$3 AND NOT (unsure->$2::int) ? 'resolved'`,[entry.event,entry.index,id]);
