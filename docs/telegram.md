@@ -239,7 +239,9 @@ are not kept twice ([ADR-0464](adr/0464-a-message-is-kept-once-however-often-its
 
 A report can come late, such as the hours of Monday posted on Wednesday. Nocheh knows since when each
 task stands as it does, so a report of an earlier day does not move back a task that has gone on since
-([ADR-0468](adr/0468-a-task-says-since-when-it-stands-as-it-does.md)).
+([ADR-0468](adr/0468-a-task-says-since-when-it-stands-as-it-does.md)). It knows finished work for a month, so a
+summary of the week or a release note does not add it once more
+([ADR-0472](adr/0472-work-is-dated-by-its-messages-and-stays-known.md)).
 
 Each task's notes say what its work is and what was decided about it. When someone says no to such a
 decision, the notes say that too, so the point does not look settled while people still talk about it
@@ -253,11 +255,12 @@ To build a project's full list from what its groups said before, ask Nocheh in y
 such as "read the Launch groups' history and fill its task list". Nocheh posts one card that says
 which groups it reads, how many messages and how many model calls it can take. Nothing is read until
 you approve. Then it reads the messages a few dozen at a time and adds the work they show, finished
-work too. What it finds waits in the backlog, so the pinned list stays short; a task comes back to
-it once someone talks about it. It never changes a task that changed after those messages, and each
-change is in its task's history with Undo and a link to the message that shows it
-([ADR-0465](adr/0465-a-reply-shows-what-it-answers-and-a-change-its-message.md)). Tasks › Updates shows
-how far it got, with **Stop** ([ADR-0414](adr/0414-a-history-scan-fills-the-backlog.md)).
+work too, each dated by its messages. What it finds waits in the backlog, so the pinned list stays
+short; a task comes back to it once someone talks about it. It never changes a task that changed
+after those messages, and each change is in its task's history with Undo and a link to the message
+that shows it ([ADR-0465](adr/0465-a-reply-shows-what-it-answers-and-a-change-its-message.md)).
+Tasks › Updates shows how far it got, with **Stop**
+([ADR-0414](adr/0414-a-history-scan-fills-the-backlog.md)).
 
 A Telegram to-do list in the group is read too. Each item becomes a task with the item's words as
 its title, unless a task with that title is already there. Ticking an item finishes its task and

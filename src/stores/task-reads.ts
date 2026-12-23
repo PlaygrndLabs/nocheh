@@ -677,7 +677,8 @@ export class TaskReadRepository {
     const groups=scan.groups as string[],spot=Number(scan.spot);
     if(spot>=groups.length)return finish('done');
     const group=groups[spot]!;
-    const view=await s.tasks.autoView(scan.project_id,group);
+    // The list as of where this window begins, so work finished shortly before it is still there to be found (ADR-0472).
+    const view=await s.tasks.autoView(scan.project_id,group,new Date(Number(scan.after_at)*1000));
     if(!view)return finish('stopped','turned_off');
     try {
       const window=await this.scanWindow(scan,group,view);
@@ -693,7 +694,7 @@ export class TaskReadRepository {
         outcome=await this.apply(window.last.id,scan.project_id,group,sender,view,window.question.aliases,asked,window.last.at/1000,null,{before:window.last.at,said:window.said},'scan:'+scan.id);
         if(outcome.state==='done') {
           const added=outcome.applied.filter(entry=>entry.created).map(entry=>entry.task!),changed=outcome.applied.filter(entry=>!entry.created).map(entry=>({id:entry.task!,before:view.tasks.find(task=>task.id===entry.task)?.touched??0}));
-          await s.tasks.scanned(scan.project_id,added,changed,new Date(window.first),new Date(window.last.at),!scan.fresh);
+          await s.tasks.scanned(scan.project_id,added,changed,new Date(window.last.at),!scan.fresh);
         }
       }
       const applied=outcome.state==='done'?outcome.applied:[],unsure=outcome.state==='done'?outcome.unsure:[];
@@ -747,7 +748,7 @@ export class TaskReadRepository {
       if(!last||put.at>last.at)last={id:last?.id??row,space:last?.space??space,at:put.at};
     }
     // A run of messages that are all passed over still moves the scan on.
-    if(!last)return {rows:rows.length,messages,cursor,question:null,said:new Map<string,Said>(),first:0,last:{id:'',space:group,at:0},binding};
+    if(!last)return {rows:rows.length,messages,cursor,question:null,said:new Map<string,Said>(),last:{id:'',space:group,at:0},binding};
     listed.sort((a,b)=>a.at-b.at);
     // What an earlier window, or a read, found the message to be about that one of these answers or is put on (ADR-0465).
     const tasks=await this.tasksNamed(earlier.map(item=>item.object),taskName);
@@ -760,7 +761,7 @@ export class TaskReadRepository {
     const payload={project:scan.project_name??(await s.control.query('SELECT name FROM projects WHERE id=$1',[scan.project_id])).rows[0]?.name,group:place?.title??null,
       ...listPart(view,group,day,workflow,minute),history:{from:listed[0]!.entry.at,to:listed.at(-1)!.entry.at},...(pulls.length?{pull_requests:pulls}:{}),
       messages:withMoments(listed.map((item,index)=>({id:'m'+(index+1),...item.entry})),workflow)};
-    return {rows:rows.length,messages,cursor,question:{payload,aliases,seen},said:new Map(listed.map((item,index)=>['m'+(index+1),item.said])),first:listed[0]!.at*1000,last:{...last,at:last.at*1000},binding};
+    return {rows:rows.length,messages,cursor,question:{payload,aliases,seen},said:new Map(listed.map((item,index)=>['m'+(index+1),item.said])),last:{...last,at:last.at*1000},binding};
   }
 
   /** The reactions exports list (ADR-0464), as `where` picks them, oldest first: none of Nocheh's own (`bots`), nor of a person
@@ -1342,7 +1343,8 @@ export class TaskReadRepository {
       // An update of the list older than one already read says nothing new.
       if(state&&(event.what==='posted'||event.what==='edited')&&state.version>event.version)return {skip:'list_read_newer'};
       const known=state?.items??{},byTitle=new Map<string,AutoView['tasks']>();
-      for(const task of view.tasks){const key=fold(task.title);byTitle.set(key,[...byTitle.get(key)??[],task]);}
+      // An item with the title of work finished a while ago is that work once more, not the finished task (ADR-0472).
+      for(const task of view.tasks)if(!task.past){const key=fold(task.title);byTitle.set(key,[...byTitle.get(key)??[],task]);}
       // The task an item stands for: the one an earlier read kept, else the only task, or the only open one, titled with the item's own words.
       const taskOf=(item:ListItem):string|null=>{
         const held=known[item.id]?.task;if(held&&taskName.has(held))return held;

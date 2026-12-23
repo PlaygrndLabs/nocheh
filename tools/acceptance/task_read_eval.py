@@ -255,6 +255,10 @@ ASKED_NOW = task('t3', 'Invoice export', waits_on=['p2'], since=before(20), here
 STANDS = want('t50', optional=True, never={'stage': {'todo', 'doing', 'done', 'dropped'}, 'waits_on': {('p1',), ('p2',), ('p2', 'p3')}})
 STAYS_DONE = want('t50', optional=True, never={'stage': {'todo', 'doing', 'review', 'dropped'}, 'waits_on': {('p1',), ('p2',), ('p3',), ('p2', 'p3')}})
 GOES_ON = want('t2', optional=True, never={'stage': {'todo', 'done', 'dropped'}})
+# Work finished weeks ago, which a question shows by its title alone (ADR-0472): a word on it leaves it finished, and adds nothing.
+FINISHED = [*OTHERS, {'id': 't70', 'title': 'Address import from the old shop', 'closed': True}, {'id': 't71', 'title': 'Coupon codes', 'closed': True},
+            {'id': 't72', 'title': 'New footer', 'closed': True}, {'id': 't73', 'title': 'Newsletter', 'closed': True}]
+STILL_DONE = [want(entry['id'], optional=True, never={'stage': {'todo', 'doing', 'review', 'dropped'}}) for entry in FINISHED if entry.get('closed')]
 
 
 SETTLED = [task('t1', 'Login page', here=True, tracks_this_topic=True), task('t3', 'Invoice export', 'doing', waits_on=['p2'], here=True),
@@ -848,6 +852,58 @@ CASES = [
         at('2031-02-07 09:00', 'Mira Chen', 'صبح همگی بخیر!', 'p1'),
         at('2031-02-07 17:40', 'Devon Park', 'انتقال آدرس‌ها آماده شد، برنچ devon/address-import. علی می‌تونی ریویوش کنی؟', 'p2'),
         at('2031-02-07 17:50', 'Ali Rahimi', 'حتما، سه‌شنبه نگاهش می‌کنم.', 'p3')], tasks=[{**IMPORTED_THEN, 'stage': 'done', 'waits_on': []}, *WORK]), [STAYS_DONE]),
+    # Work finished weeks ago is told of once more: in a late log, a summary, a release note, or news of its branch.
+    ('past_log', question(said('Devon', 'Hours, 4 March: - Address import from the old shop: 5h - Payment API: 1h', 'p2'), tasks=WORK, other_tasks=FINISHED), [*STILL_DONE, GOES_ON]),
+    ('past_log_fa', question(said('Devon', 'ساعت‌های ۴ مارس: - انتقال آدرس‌ها از فروشگاه قدیمی: ۵ ساعت - API پرداخت: ۱ ساعت', 'p2'), tasks=WORK, other_tasks=FINISHED), [*STILL_DONE, GOES_ON]),
+    ('past_summary', question(said('Mira', 'What we finished in the last two weeks: the address import, the coupon codes and the new footer. Thanks everyone!', 'p1'),
+                              tasks=WORK, other_tasks=FINISHED), STILL_DONE),
+    ('past_summary_fa', question(said('Mira', 'کارهایی که این دو هفته تموم کردیم: انتقال آدرس‌ها، کدهای تخفیف و فوتر جدید. دم همه گرم!', 'p1'), tasks=WORK, other_tasks=FINISHED), STILL_DONE),
+    ('past_release', question(said('Mira', 'Release 2.4 is out 🎉 - Address import from the old shop - Coupon codes - New footer', 'p1'), tasks=WORK, other_tasks=FINISHED), STILL_DONE),
+    ('past_release_fa', question(said('Mira', 'نسخه ۲.۴ منتشر شد 🎉 - انتقال آدرس‌ها از فروشگاه قدیمی - کدهای تخفیف - فوتر جدید', 'p1'), tasks=WORK, other_tasks=FINISHED), STILL_DONE),
+    ('past_scan_log', scan_question([
+        at('2031-02-10 09:00', 'Mira Chen', 'Good morning everyone!', 'p1'),
+        at('2031-02-10 11:00', 'Devon Park', '#worklog 01.02.2031, 6h. Address import (reader for the old shop, mapping, first test run)', 'p2'),
+        at('2031-02-10 12:30', 'Ali Rahimi', 'Lunch at one?', 'p3')], tasks=WORK, other_tasks=FINISHED), STILL_DONE),
+    ('past_scan_log_fa', scan_question([
+        at('2031-02-10 09:00', 'Mira Chen', 'صبح همگی بخیر!', 'p1'),
+        at('2031-02-10 11:00', 'Devon Park', '#ساعت_کار ۲۰۳۱/۰۲/۰۱، ۶ ساعت. انتقال آدرس‌ها (خواندن فروشگاه قدیمی، تطبیق فیلدها، اولین اجرای تستی)', 'p2'),
+        at('2031-02-10 12:30', 'Ali Rahimi', 'ساعت یک ناهار بریم؟', 'p3')], tasks=WORK, other_tasks=FINISHED), STILL_DONE),
+    ('past_scan_release', scan_question([
+        at('2031-02-10 15:00', 'Mira Chen', 'Release 2.4 is out 🎉 - Address import from the old shop - Coupon codes - New footer', 'p1'),
+        at('2031-02-10 15:04', 'Ali Rahimi', 'Great work, everyone.', 'p3')], tasks=WORK, other_tasks=FINISHED), STILL_DONE),
+    ('past_scan_release_fa', scan_question([
+        at('2031-02-10 15:00', 'Mira Chen', 'نسخه ۲.۴ منتشر شد 🎉 - انتقال آدرس‌ها از فروشگاه قدیمی - کدهای تخفیف - فوتر جدید', 'p1'),
+        at('2031-02-10 15:04', 'Ali Rahimi', 'دمتون گرم، عالی بود.', 'p3')], tasks=WORK, other_tasks=FINISHED), STILL_DONE),
+    ('past_code_merged', code_question(happened(pull(230, 'Import the addresses of the old shop', DEVON_GH, before(9 * 1440), 'merged', 'devon/address-import', MESSAGE_AT), ('merged', ALI_GH)),
+                                       other_tasks=FINISHED, chat=[*filler(60, 1300, 90)]), STILL_DONE),
+    ('past_code_merged_fa', code_question(happened(pull(230, 'Import the addresses of the old shop', DEVON_GH, before(9 * 1440), 'merged', 'devon/address-import', MESSAGE_AT), ('merged', ALI_GH)),
+                                          other_tasks=FINISHED, chat=[*filler(60, 1300, 90, 'fa')]), STILL_DONE),
+    ('past_code_push', code_question(push('devon/address-import', 'Fix a typo in the log of the address import'), other_tasks=FINISHED, chat=[*filler(60, 1300, 90)]), STILL_DONE),
+    ('past_code_push_fa', code_question(push('devon/address-import', 'Fix a typo in the log of the address import'), other_tasks=FINISHED, chat=[*filler(60, 1300, 90, 'fa')]), STILL_DONE),
+    # Like work is new work. Work that goes on after all is open again, as that task or as a new one.
+    ('past_like_work', question(said('Mira', 'Devon, next please bring the orders of the old shop over too, the way you did the addresses.', 'p1'), tasks=WORK, other_tasks=FINISHED),
+     [want('new', never={'stage': {'done', 'dropped'}}, waits_on=['p2'])]),
+    ('past_like_work_fa', question(said('Mira', 'دوون، بعدش لطفا سفارش‌های فروشگاه قدیمی رو هم منتقل کن، همون‌جوری که آدرس‌ها رو آوردی.', 'p1'), tasks=WORK, other_tasks=FINISHED),
+     [want('new', never={'stage': {'done', 'dropped'}}, waits_on=['p2'])]),
+    ('past_scan_like_work', scan_question([
+        at('2031-02-10 15:00', 'Mira Chen', 'Devon, next please bring the orders of the old shop over too, the way you did the addresses.', 'p1'),
+        at('2031-02-10 15:04', 'Devon Park', 'Will do, I start on it tomorrow.', 'p2')], tasks=WORK, other_tasks=FINISHED), [want('new', never={'stage': {'done', 'dropped'}}, waits_on=['p2'])]),
+    ('past_scan_like_work_fa', scan_question([
+        at('2031-02-10 15:00', 'Mira Chen', 'دوون، بعدش لطفا سفارش‌های فروشگاه قدیمی رو هم منتقل کن، همون‌جوری که آدرس‌ها رو آوردی.', 'p1'),
+        at('2031-02-10 15:04', 'Devon Park', 'باشه، فردا شروعش می‌کنم.', 'p2')], tasks=WORK, other_tasks=FINISHED), [want('new', never={'stage': {'done', 'dropped'}}, waits_on=['p2'])]),
+    ('past_bug', question(said('Mira', 'The address import left out every address without a zip code. Devon, can you fix that?', 'p1'), tasks=WORK, other_tasks=FINISHED),
+     ([want('new', never={'stage': {'done', 'dropped'}}, waits_on=['p2'])], [want('t70', stage={'todo', 'doing'}, waits_on=['p2'])])),
+    ('past_bug_fa', question(said('Mira', 'انتقال آدرس‌ها همه آدرس‌هایی که کد پستی نداشتن رو جا انداخته. دوون می‌تونی درستش کنی؟', 'p1'), tasks=WORK, other_tasks=FINISHED),
+     ([want('new', never={'stage': {'done', 'dropped'}}, waits_on=['p2'])], [want('t70', stage={'todo', 'doing'}, waits_on=['p2'])])),
+    ('past_open_again', question(said('Devon', 'The address import is not finished after all: the old shop keeps company addresses in a second table. I am on it again.', 'p2'), tasks=WORK, other_tasks=FINISHED),
+     ([want('t70', stage='doing')], [want('new', stage='doing')])),
+    ('past_open_again_fa', question(said('Devon', 'انتقال آدرس‌ها هنوز تموم نشده: فروشگاه قدیمی آدرس شرکت‌ها رو توی یه جدول دیگه نگه می‌داره. دوباره دارم روش کار می‌کنم.', 'p2'), tasks=WORK, other_tasks=FINISHED),
+     ([want('t70', stage='doing')], [want('new', stage='doing')])),
+    # What a team does every week is on each week's list, and is work again each time.
+    ('past_weekly_item', question(listed('Mira', 'This week', [item('Newsletter', new='n1'), item('Payment API', task='t2')], 'p1', posted=True), tasks=WORK, other_tasks=FINISHED),
+     ([want('n1')], [want('t73', stage={'todo', 'doing'})])),
+    ('past_weekly_item_fa', question(listed('Mira', 'این هفته', [item('خبرنامه', new='n1'), item('API پرداخت', task='t2')], 'p1', posted=True), tasks=WORK, other_tasks=FINISHED),
+     ([want('n1')], [want('t73', stage={'todo', 'doing'})])),
     ('scan_done_before_asked', scan_question([
         at('2031-02-10 09:00', 'Mira Chen', 'Devon, can you take the invoice export this week?', 'p1'),
         at('2031-02-10 09:20', 'Devon Park', 'That one is done already, I merged it on Friday.', 'p2'),
@@ -1579,7 +1635,10 @@ NOTHING = {'unsure': 0, 'new_tasks': 0, 'with_notes': 0, 'notes_only': 0, 'named
 
 
 def score(expected, result, body=None):
-    """`wrong` counts the changes storage would have made that no correct read makes; `missed` the wanted ones not made."""
+    """`wrong` counts the changes storage would have made that no correct read makes; `missed` the wanted ones not made. A case
+    that can be read right in several ways gives a tuple of them, and an answer counts by the one it is nearest to."""
+    if isinstance(expected, tuple):
+        return min((score(way, result, body) for way in expected), key=lambda one: one['wrong'] + one['missed'])
     if 'error' in result:
         return {'pass': False, 'wrong': 0, 'missed': len(expected['says'] if isinstance(expected, dict) else expected), **NOTHING, 'error': result['error']}
     if 'note' in result:
