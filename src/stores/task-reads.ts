@@ -1470,6 +1470,8 @@ export class TaskReadRepository {
       if(scan&&task&&(task.touched??0)>scan.before)continue;
       if(fresh)made.add(fresh.item);
       const said=scan?.said.get(change.item);
+      // An answer may change one task more than once, as a window that shows it built and then finished does: each is a change of its own.
+      const nth=task?asked.slice(0,index).filter(other=>aliases.tasks[other.task]===task.id).length:0;
       // An item with no task yet whose work a listed task covers, in any language, stands for that task from now on (ADR-0435).
       const covered=list&&task&&change.item&&change.sure&&!sender.readOnly?list.fresh[change.item]:undefined;
       if(covered&&!made.has(covered.item)){made.add(covered.item);if(list!.items[covered.item])list!.items[covered.item]!.task=task!.id;}
@@ -1521,12 +1523,12 @@ export class TaskReadRepository {
       if(!task&&!fresh&&++added>(scan?SCAN_NEW:READ_NEW)){unsure.push({...entry,problem:'too_many_new_tasks'});continue;}
       try {
         const written=await this.s.tasks.autoApply({event,project,group:said?.space??space,writer:said?{account:said.account,name:said.name||null}:writer,
-          ...(said?{source:said.event,at:said.at}:at===null?{}:{at}),...(round?{round}:{}),...(code?{code}:{})},{key:task?task.id:fresh?'item:'+fresh.item:'new:'+index,task:task?.id??null,...(task?{revision:task.revision}:{}),body,why:change.why});
+          ...(said?{source:said.event,at:said.at}:at===null?{}:{at}),...(round?{round}:{}),...(code?{code}:{})},{key:task?task.id+(nth?':'+nth:''):fresh?'item:'+fresh.item:'new:'+index,task:task?.id??null,...(task?{revision:task.revision}:{}),body,why:change.why});
         applied.push({...entry,task:written.id});
         // The item stands for its new task from now on, whatever either is renamed to.
         if(fresh&&list!.items[fresh.item])list!.items[fresh.item]!.task=written.id;
-        // A later change of the same message to the same task builds on this one.
-        if(task)tasks.set(task.id,{...task,revision:written.revision});
+        // A later change of the same answer to the same task builds on this one.
+        if(task){const {stage,waits_on,...same}=fields;tasks.set(task.id,{...task,...same,...(stage?{status:stage}:{}),...(waits_on?{assignees:waits_on}:{}),revision:written.revision});}
       } catch(error) {
         if(!(error instanceof HttpError)||error.status>=500)throw error;
         // The same change again after a pass that died is already in the list; anything else the list refused is left out.

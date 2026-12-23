@@ -136,11 +136,20 @@ test('a rebuild scans what is older than a week and dates work by its messages, 
     // Another rebuild, a week later for that reaction: the scan shows it, and its own read goes.
     await db.query('UPDATE exported_reactions SET put_at=$1 WHERE put_at=$2',[ago(8),ago(1)+60]);
     assert.equal((await s.taskReads.rebuild(owner,{project,apply:false}) as any).reads,kept.length+2,'with the two new messages');
-    scanned.length=0;scanAnswer=()=>[];
+    scanned.length=0;scanAnswer=()=>[change('new',['title','stage'],{title:'Search page',stage:'doing',item:'m1'}),change('new',['title','stage'],{title:'Help page',stage:'todo',item:'m1'})];
     await s.taskReads.rebuild(owner,{project,apply:true,operation_id:key+':2'});
     assert.equal((await db.query('SELECT 1 FROM task_reads WHERE put IS NOT NULL')).rowCount,0);
     await drain();
     assert.deepEqual(scanned.map(words),[[first,start,card,footer,['Owner',['🏆'],card],['Mira',['👀'],footer]]]);
+
+    // A task may move twice within one window: each change starts from where the one before left it, also back to where the task stood.
+    const moves=[['Search page','todo','m2'],['Search page','doing','m3'],['Help page','doing','m2'],['Help page','done','m4']] as const;
+    scanAnswer=question=>moves.map(([title,stage,item])=>change(task(question,title).id,['stage'],{stage,item}));
+    await db.query('INSERT INTO task_scans(id,project_id,groups,until) VALUES($1,$2,$3,now())',[digest(key+':scan'),project,[A]]);
+    await drain();
+    assert.deepEqual((await db.query(`SELECT t.title,array_agg(a.changes->'status_id'->>'to' ORDER BY a.id) AS moved,t.status_id FROM owner_tasks t JOIN owner_task_activity a ON a.task_id=t.id
+      WHERE t.project_id=$1 AND t.deleted_at IS NULL AND a.changes ? 'status_id' GROUP BY t.id ORDER BY t.title`,[project])).rows,
+      [{title:'Help page',moved:['doing','done'],status_id:'done'},{title:'Search page',moved:['todo','doing'],status_id:'doing'}]);
   } finally {
     // What this test wrote outside the archive goes, so a later test finds no project or read of it.
     await db.query('DELETE FROM task_reads WHERE project_id=$1 OR group_id=$2',[project,A]);

@@ -14,6 +14,11 @@ the owner merges it.
   after that person said that theirs means something else. Other words in the instruction moved such slips from one case to another.
 - When two of three answers decide, a slip that one answer in ten makes passes once in 36 windows of its kind.
 - A window's answers are asked for at the same time, so more of them cost money, and hardly any time.
+- Within a window a task often moves twice, and one message may ask for several things. One answer names each step, another only
+  the last one. Matched in the order in which each answer lists its changes, an earlier step took the place of the last one, and the
+  votes for the last one were counted apart.
+- Storage took a second change of one task from the same window for the first one made again, and dropped it. A task that was
+  built and then finished within one window stayed unfinished.
 - One call that failed, for a busy provider or an answer out of shape, failed its window, which then waited at least five minutes
   to be asked again.
 </context>
@@ -22,22 +27,27 @@ the owner merges it.
 - **A history scan asks for five answers, and a change to a listed task counts when three of them make it**, each field with the
   value that three of them give.
 - **New work counts when three of them make it**, and each of its fields takes the value that most of those who make it give.
+- **What is most alike goes together first** when the changes of several answers are matched, so an answer that names one more
+  step, or one more thing that a message asks for, still has its say on the rest. This holds for every read.
 - **An answer that fails has no say.** What most of the others make counts, as long as three are left. With fewer, the window is
   asked again later, as before.
-- **The changes are made in the order of the messages they name**, so a task ends as the last message leaves it, whichever answer
-  named which change first.
-- Every other read keeps its one to three answers (ADR-0467): most messages change nothing, and each is read with a week of its chat.
+- **The changes are made in the order of the messages they name**, each one from where the one before it left the task, so a task
+  ends as the last message leaves it, whichever answer named which change first. Several changes of one task in one answer are
+  all made, in a read too.
+- Every other read keeps its one to three answers (ADR-0467): most messages change nothing, and each is read with a week of chat.
 </decision>
 
 <consequences>
 - A slip that one answer in ten makes passes once in about 115 windows of its kind instead of once in 36, and one that one answer
   in twenty makes once in about 860 instead of once in 140. A right change that an answer now and then misses is lost less often
   too.
+- In 1,500 made-up windows with five uneven answers each, 79 of 6,030 tasks ended elsewhere or did not move when the closest
+  changes were matched first, and 371 when they were matched as listed.
 - A window costs five calls instead of three. The card of a history scan and the count before a rebuild say so: five for a window,
   one to three for a read.
 - What most answers misread stays wrong, whatever their number. Only better words or more context help there.
 - Asking until all agree would take longer with each window that holds several pieces of work, and counting only what all five
   make would lose more of the right changes than it stops wrong ones.
-- Checks: `services/hermes/test_second_opinion.py`, `services/hermes/test_task_reads.py`, and the windows of past messages in
-  `tools/acceptance/task_read_eval.py`, asked as the product asks them.
+- Checks: `services/hermes/test_second_opinion.py`, `services/hermes/test_task_reads.py`, `test/store-task-rebuild.test.ts`, and the
+  windows of past messages in `tools/acceptance/task_read_eval.py`, asked as the product asks them.
 </consequences>
