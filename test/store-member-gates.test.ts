@@ -60,7 +60,8 @@ test('members are checked before every effect in their groups, the owner first, 
     fixture.chats=[...fixture.chats.filter(row=>!(row.member_id===member&&row.chat_id===chat)),{member_id:member,chat_id:chat,enabled:false}];});
   const leftIn=(account:string,chat:string)=>variant(fixture=>{
     fixture.presence=fixture.presence.map(row=>row.account_id===account&&row.chat_id===chat?{...row,state:'left' as const}:row);});
-  const bot=String(Date.now()).slice(-9);let update=0;
+  // Never a leading 0: Telegram's own number for the bot would lose it, and a reply to the bot would name someone else.
+  const bot='5'+String(Date.now()).slice(-8);let update=0;
   /** One live Telegram message, taken in as the bot hands it over. Only a message the test dispatches carries its update
    * id: a turn waits for an earlier update in its chat that has not started, and the others are never dispatched here. */
   const capture=async(telegram:string,from:number|string,text:string,extra:Record<string,unknown>={},ordered=false)=>{
