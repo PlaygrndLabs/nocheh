@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFile} from 'node:fs/promises';
+import {readdir, readFile} from 'node:fs/promises';
 import {build} from 'esbuild';
 
 /*
@@ -61,20 +61,24 @@ test('the member page imports nothing of the owner’s pages, API client or mini
   }
 });
 
-test('the member page is built from shadcn/ui parts, and names colours the way they do', async () => {
-  // The owner's pages keep their hand-made parts; the members' app takes none of them (ADR-0454).
-  for (const path of inputs) {
-    assert.notEqual(path, 'dashboard/ui/core.tsx');
-    assert.notEqual(path, 'dashboard/ui/phone.tsx');
-  }
+test('every page of the dashboard and of both phone apps is built from shadcn/ui parts, and names colours the way they do', async () => {
+  // One set of parts for everyone (ADR-0454, ADR-0466): shadcn/ui's own, and compositions of them in dashboard/ui.
   assert.ok(own.some(path => path.startsWith('dashboard/components/ui/')));
-  // On the members' page `muted` and `accent` are soft fills, as shadcn/ui means them, so quiet text is
-  // `text-muted-foreground`; the owner pages' own colour names would show the wrong colour here.
+  const files = (await readdir('dashboard', {recursive: true}))
+    .map(path => 'dashboard/' + path.replaceAll('\\', '/'))
+    .filter(path => /\.tsx?$/.test(path) && !path.startsWith('dashboard/dist/'));
+  assert.ok(files.length > 100);
+  // `muted` and `accent` are soft fills, as shadcn/ui means them, so quiet text is `text-muted-foreground`; the names
+  // the dashboard had before are no colour at all now.
   const legacy =
-    /\b(?:text-muted(?!-foreground)|text-fg|text-bad|text-good|text-warn|text-accent-text|text-on-accent|bg-surface|bg-subtle|bg-accent-soft|border-line(?:-strong)?|divide-line|shadow-card)(?![\w-])/;
-  for (const path of own.filter(path => /^dashboard\/(?:member[./]|components\/ui\/)/.test(path))) {
-    const found = (await readFile(path, 'utf8')).match(legacy);
+    /\b(?:text-muted(?!-foreground)|shadow-card|(?:bg|text|border|divide|ring|ring-offset|outline|fill|stroke)-(?:fg|bad|good|warn|surface|subtle|line|line-strong|accent-text|accent-soft|on-accent))(?![\w-])/;
+  // A tick or a list to pick from is shadcn/ui's; a native picker is drawn only where it lies unseen over a phone's line.
+  const byHand = /<input[^>]*type="(?:checkbox|radio)"|role="(?:checkbox|switch)"|window\.(?:alert|confirm)\(/;
+  for (const path of files) {
+    const text = await readFile(path, 'utf8');
+    const found = text.match(legacy) ?? (path.startsWith('dashboard/components/ui/') ? null : text.match(byHand));
     assert.equal(found, null, `${path} uses ${found?.[0]}`);
+    assert.doesNotMatch(text, /from '[^']*\/(?:ui\/core|link-button)'/, path);
   }
 });
 

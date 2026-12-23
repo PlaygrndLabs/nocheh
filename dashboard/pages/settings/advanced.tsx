@@ -1,6 +1,10 @@
+import {Input} from '@/components/ui/input';
+import {Switch} from '@/components/ui/switch';
 import {useSettings, type SettingsView} from '../../lib/settings';
 import {settingLabel, settingLabels} from '../../lib/setting-labels';
-import {Card, CardHeader, Input, SecretInput, SettingRow, Switch} from '../../ui/core';
+import {SecretInput} from '../../ui/form';
+import {Section, SectionHeader} from '../../ui/section';
+import {SettingRow} from '../../ui/setting';
 import {Unsaved, telegramKeys} from './telegram';
 import {whatsappKeys} from './whatsapp';
 import {speedKeys} from './speed';
@@ -29,13 +33,9 @@ export function AdvancedSettings() {
   const s = useSettings();
   const keys = advancedKeys(s.data);
   return (
-    <Card>
-      <CardHeader
-        title="Advanced"
-        description="Rarely needed. Change these only if you know what they do."
-        className="pb-3"
-      />
-      <div className="border-t border-line">
+    <Section>
+      <SectionHeader title="Advanced" description="Rarely needed. Change these only if you know what they do." />
+      <div className="border-t">
         {keys.map(key => {
           const field = s.field(key)!;
           return (
@@ -63,10 +63,10 @@ export function AdvancedSettings() {
                 <div className="flex sm:justify-end">
                   <Switch
                     id={'adv-' + key}
-                    label={settingLabel(key)}
+                    aria-label={settingLabel(key)}
                     checked={s.value(key) === 'true'}
                     disabled={s.busy}
-                    onChange={on => s.set(key, on ? 'true' : 'false')}
+                    onCheckedChange={on => s.set(key, on ? 'true' : 'false')}
                   />
                 </div>
               ) : field.secret ? (
@@ -91,6 +91,6 @@ export function AdvancedSettings() {
           );
         })}
       </div>
-    </Card>
+    </Section>
   );
 }

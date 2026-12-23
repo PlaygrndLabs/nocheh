@@ -4,9 +4,13 @@ How the dashboard is built and tested. The owner guide is [dashboard.md](dashboa
 
 ## Look, layout and workflow charts
 
-The owner dashboard uses a small set of locally owned Radix-based components
-(`dashboard/ui`), Tailwind semantic colour tokens, Lucide, and Recharts, with no
-page stylesheet. Appearance follows the system by default; Light, Dark, or Match device
+The dashboard, the owner's mini app and the members' app are built from shadcn/ui parts
+(`dashboard/components/ui`, copied from its registry) and compositions of them
+(`dashboard/ui`), with Tailwind, Lucide and Recharts and no page stylesheet
+([ADR-0466](adr/0466-the-whole-dashboard-is-built-from-shadcn-ui-parts.md)).
+`dashboard/tailwind.css` holds one set of colours with shadcn/ui's names: `muted` and
+`accent` are soft fills, quiet text is `text-muted-foreground`, and a status is
+`success`, `warning`, `info` or `destructive`. Appearance follows the system by default; Light, Dark, or Match device
 is persisted locally (`dashboard/lib/theme.ts`), chosen from the sidebar or Settings › General. The sidebar lists each page's tabs under it (from
 `dashboard/lib/page-tabs.ts`, which the pages read too); the open page's tabs show,
 and the chevron beside a page shows or hides its tabs, remembered locally. The
@@ -52,9 +56,22 @@ count in the labeled category, rather than an unavailable observation.
 No sampling service, uptime claim, or provider analytics collection is added.
 
 Page implementations live under `dashboard/pages/` (one file per page, its tabs
-in a folder of the same name). Shared components live in `dashboard/ui/`: `core.tsx`
-(buttons, cards, fields, badges, tables), `overlay.tsx` (dialogs, side panels,
-confirmations, toasts), `page.tsx` (page frame and tabs) and `save-bar.tsx`. The
+in a folder of the same name). They import shadcn/ui parts from `@/components/ui/…` and
+what several pages share from `dashboard/ui/`, one file per kind:
+
+| File | Holds |
+| --- | --- |
+| `page`, `save-bar` | A page's bar with its title, actions, Save and Discard; tabs and sub-tabs |
+| `section`, `list`, `details`, `quote` | A card with its heading and body; rows with a pill at the end; what folds; quoted text |
+| `form`, `setting`, `choice`, `chip`, `toolbar` | Fields and tick lines; a setting as a row or a switch card; pills, cards and tiles to choose from; picked things; search and filters above a table |
+| `stat`, `status`, `pager` | Number tiles and thin bars; status words with their colour; a table's pages |
+| `overlay`, `states`, `action` | Dialogs, side panels, confirmations and toasts; loading, empty and failed; a button that shows it is busy |
+| `phone` | What the two phone apps are laid out with |
+
+Look there before writing a new part. On a phone a table marked `stack` shows each row as lines of its own;
+`stack="wide"` does so in any card under 58rem, for a table with many columns. Styles for a stacked row use the
+`stacked:` variant. Look at a changed page at 360, 820 and 1024 px, where text is cut first. `npx prettier` runs on `.ts`, `.tsx` and `.css` only: the
+three HTML files are served as they are. The
 owner API client (`dashboard/lib/api.ts`), data subscriptions (`resource.ts`), routes,
 the shared settings draft store (`settings.ts`) and other draft sources (`drafts.ts`)
 live in `dashboard/lib/`. All browser code is TypeScript/TSX checked with

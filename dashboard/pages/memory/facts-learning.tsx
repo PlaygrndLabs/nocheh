@@ -3,7 +3,8 @@
  * learned by long-term memory only; Facts and People facts already saved stay as they are.
  */
 import {useResource} from '../../lib/resource';
-import {Notice, ToggleCard} from '../../ui/core';
+import {ToggleCard} from '../../ui/setting';
+import {Notice} from '../../ui/states';
 import {useFeedback} from '../../ui/overlay';
 import {useCommand} from './shared';
 

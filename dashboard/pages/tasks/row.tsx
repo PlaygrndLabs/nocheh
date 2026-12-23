@@ -5,7 +5,6 @@ import {
   ArchiveRestore,
   Bell,
   CalendarClock,
-  Check as CheckIcon,
   Folder,
   ListTree,
   MessageCircle,
@@ -22,23 +21,27 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import {Button} from '@/components/ui/button';
+import {TableCell, TableRow} from '@/components/ui/table';
 import {cn} from '../../lib/utils';
-import {Badge, Button, Dot, Td} from '../../ui/core';
+import {Dot, StatusBadge} from '../../ui/status';
 import {useFeedback} from '../../ui/overlay';
 import {useCommand, when} from '../memory/shared';
 import {day, localToday, priorityOf, repeatText, statusOf, statusesOf, type Task, type TaskSettings} from './model';
+import {Checkbox} from '@/components/ui/checkbox';
+import {RowName} from '../../ui/list';
 
 /** Start and due, with times: "Starts Mon 3 · Due Fri 7, 09:30". */
 function dates(task: Task, today: string) {
   const open = task.state === 'open';
   const overdue = open && !!task.due_on && task.due_on < today;
   const due = task.due_on && (
-    <Badge tone={overdue ? 'bad' : task.due_on === today ? 'warn' : 'neutral'}>
+    <StatusBadge tone={overdue ? 'bad' : task.due_on === today ? 'warn' : 'neutral'}>
       <CalendarClock className="size-3" aria-hidden />
       {overdue ? 'Overdue · ' : task.due_on === today ? 'Today · ' : 'Due '}
       {day(task.due_on)}
       {task.due_time ? ', ' + task.due_time : ''}
-    </Badge>
+    </StatusBadge>
   );
   const start = task.start_on && task.start_on > today && (
     <span>
@@ -79,26 +82,18 @@ function TaskCheck({task, actions, className}: {task: Task; actions: Actions; cl
   const open = task.state === 'open';
   if (task.deleted_at) return null;
   return (
-    <button
-      type="button"
-      role="checkbox"
-      aria-checked={task.state === 'done'}
+    <Checkbox
+      checked={task.state === 'done'}
       aria-label={open ? `Mark “${task.title}” done` : `Reopen “${task.title}”`}
       disabled={actions.command.busy}
-      onClick={() =>
+      onCheckedChange={() =>
         void actions.change(
           {state: open ? 'done' : 'open'},
           open ? (task.repeat ? 'Task done. The next one is on your list.' : 'Task done.') : 'Task reopened.',
         )
       }
-      className={cn(
-        'flex size-5 shrink-0 items-center justify-center rounded-md border border-line-strong transition-colors hover:border-accent disabled:opacity-50',
-        task.state === 'done' && 'border-accent bg-accent text-on-accent',
-        className,
-      )}
-    >
-      {task.state === 'done' && <CheckIcon className="size-3.5" aria-hidden />}
-    </button>
+      className={cn('size-[18px] hover:border-primary', className)}
+    />
   );
 }
 
@@ -107,7 +102,12 @@ export function RowActions({task, actions, onOpen}: {task: Task; actions: Action
   const {command, change, remove} = actions;
   return task.deleted_at ? (
     <>
-      <Button size="sm" disabled={command.busy} onClick={() => void change({trashed: false}, 'Task restored.')}>
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={command.busy}
+        onClick={() => void change({trashed: false}, 'Task restored.')}
+      >
         <RotateCcw aria-hidden /> Restore
       </Button>
       <Button
@@ -121,7 +121,12 @@ export function RowActions({task, actions, onOpen}: {task: Task; actions: Action
       </Button>
     </>
   ) : task.archived_at ? (
-    <Button size="sm" disabled={command.busy} onClick={() => void change({archived: false}, 'Task back in its list.')}>
+    <Button
+      variant="outline"
+      size="sm"
+      disabled={command.busy}
+      onClick={() => void change({archived: false}, 'Task back in its list.')}
+    >
       <ArchiveRestore aria-hidden /> Unarchive
     </Button>
   ) : task.state === 'open' ? (
@@ -140,7 +145,12 @@ export function RowActions({task, actions, onOpen}: {task: Task; actions: Action
       </Button>
     </>
   ) : task.state === 'dropped' ? (
-    <Button size="sm" disabled={command.busy} onClick={() => void change({state: 'open'}, 'Task reopened.')}>
+    <Button
+      variant="outline"
+      size="sm"
+      disabled={command.busy}
+      onClick={() => void change({state: 'open'}, 'Task reopened.')}
+    >
       <RotateCcw aria-hidden /> Restore
     </Button>
   ) : null;
@@ -182,55 +192,53 @@ export function TaskRow({
       {...item}
       className={cn(
         'flex items-start gap-3',
-        card ? 'rounded-xl border border-line bg-surface px-4 py-3 shadow-sm' : 'px-5 py-3',
+        card ? 'rounded-xl border bg-card px-4 py-3 shadow-sm' : 'px-4 py-3',
         compact && 'px-3 py-2',
         itemClass,
       )}
     >
       <TaskCheck task={task} actions={actions} className="mt-0.5" />
       <div className="min-w-0 flex-1">
-        <button
-          type="button"
+        <RowName
           onClick={onOpen}
           className={cn(
-            'text-left text-sm break-words hover:underline',
-            !open && 'text-muted line-through',
-            compact && 'block max-w-full truncate',
+            'text-sm font-normal',
+            !open && 'text-muted-foreground line-through',
+            compact && 'block truncate',
           )}
           title={compact ? task.title : undefined}
-          dir="auto"
         >
           {task.title}
-        </button>
+        </RowName>
         {task.notes && !compact && (
-          <p className="mt-0.5 line-clamp-2 text-[13px] break-words whitespace-pre-line text-muted" dir="auto">
+          <p className="mt-0.5 line-clamp-2 text-sm break-words whitespace-pre-line text-muted-foreground" dir="auto">
             {task.notes.replace(/[*_`#>]+/g, '')}
           </p>
         )}
         {/* A board card keeps what is set on it to one line, so a column's cards stay the same height. */}
         <div
           className={cn(
-            'mt-1 flex items-center gap-x-3 gap-y-1 text-xs text-muted',
+            'mt-1 flex items-center gap-x-3 gap-y-1 text-xs text-muted-foreground',
             compact
               ? 'overflow-hidden [mask-image:linear-gradient(to_right,black_85%,transparent)] whitespace-nowrap [&>*]:shrink-0'
               : 'flex-wrap',
           )}
         >
           {open && status && status.id !== firstStatus && !compact && (
-            <Badge tone={status.color} dot>
+            <StatusBadge tone={status.color} dot>
               {status.name}
-            </Badge>
+            </StatusBadge>
           )}
           {!!task.priority && priority && (
-            <Badge tone={priority.color}>
+            <StatusBadge tone={priority.color}>
               <AlertCircle className="size-3" aria-hidden /> {priority.name}
-            </Badge>
+            </StatusBadge>
           )}
           {dates(task, localToday())}
           {!!blocked.length && open && (
-            <Badge tone="warn" title={'Waiting on ' + blocked.map(item => item.title).join(', ')}>
+            <StatusBadge tone="warn" title={'Waiting on ' + blocked.map(item => item.title).join(', ')}>
               Waiting on {blocked.length === 1 ? '1 task' : blocked.length + ' tasks'}
-            </Badge>
+            </StatusBadge>
           )}
           {task.repeat && (
             <span className="inline-flex items-center gap-1" title={repeatText(task.repeat)}>
@@ -274,10 +282,10 @@ export function TaskRow({
           {task.tags.map(tag => (
             <span
               key={tag}
-              className="inline-flex items-center gap-1 rounded-md bg-subtle px-1.5 py-0.5 text-fg"
+              className="inline-flex items-center gap-1 rounded-md bg-muted px-1.5 py-0.5 text-foreground"
               dir="auto"
             >
-              <Tag className="size-3 text-muted" aria-hidden /> {tag}
+              <Tag className="size-3 text-muted-foreground" aria-hidden /> {tag}
             </span>
           ))}
           {!!task.comments && (
@@ -307,7 +315,7 @@ export function TaskRow({
           )}
         </div>
         {footer}
-        {command.error && <p className="mt-1 text-xs text-bad">{command.error}</p>}
+        {command.error && <p className="mt-1 text-xs text-destructive">{command.error}</p>}
       </div>
       {!compact && (
         <div className="flex shrink-0 gap-1">
@@ -322,7 +330,7 @@ export function TaskRow({
 export const taskColumns = [
   {name: 'Task', width: ''},
   {name: 'Status', width: 'w-[7.5rem]'},
-  {name: 'Priority', width: 'w-24'},
+  {name: 'Priority', width: 'w-[6.5rem]'},
   {name: 'Due', width: 'w-48'},
   {name: 'List', width: 'w-40'},
 ] as const;
@@ -354,43 +362,44 @@ export function TaskTableRow({
   const overdue = open && !!task.due_on && task.due_on < today;
   const start = open && task.start_on && task.start_on > today ? task.start_on : null;
   const people = [...task.assignees, ...task.people.filter(p => !task.assignees.some(a => a.name === p.name))];
-  const none = <span className="text-muted">—</span>;
+  const none = <span className="text-muted-foreground">—</span>;
   // On a phone the row stacks, and a column with nothing in it is left out.
   const cell = (filled: boolean, className: string) =>
-    cn('py-2 align-middle text-[13px]', className, !filled && 'max-sm:hidden');
+    cn('py-2 align-middle text-sm', className, !filled && 'stacked:hidden');
   const mark = 'inline-flex shrink-0 items-center gap-1';
   return (
-    <tr className="hover:bg-subtle/60 max-sm:flex max-sm:flex-wrap max-sm:items-center max-sm:gap-x-3 max-sm:gap-y-1 max-sm:border-b max-sm:border-line max-sm:px-4 max-sm:py-2.5 max-sm:[&>td]:border-0 max-sm:[&>td]:p-0">
-      <Td className="py-2 pr-0 align-middle">
+    <TableRow>
+      <TableCell className="py-2 pr-0 stacked:self-start stacked:pt-0.5">
         <TaskCheck task={task} actions={actions} />
-      </Td>
-      <Td className="py-2 align-middle max-sm:min-w-0 max-sm:flex-1 max-sm:basis-3/4">
-        <div className="flex min-w-0 items-center gap-2 overflow-hidden max-sm:flex-wrap">
-          <button
-            type="button"
+      </TableCell>
+      <TableCell className="py-2 stacked:min-w-0 stacked:flex-1 stacked:basis-3/4">
+        <div className="flex min-w-0 items-center gap-2 overflow-hidden stacked:flex-wrap">
+          <RowName
             onClick={onOpen}
             className={cn(
-              'min-w-0 truncate text-left text-sm hover:underline max-sm:whitespace-normal',
-              !open && 'text-muted line-through',
+              'min-w-0 truncate text-sm font-normal stacked:whitespace-normal',
+              !open && 'text-muted-foreground line-through',
             )}
-            dir="auto"
           >
             {task.title}
-          </button>
+          </RowName>
           {task.notes && (
-            <span className="min-w-0 flex-[1_1000_0%] truncate text-[13px] text-muted max-sm:basis-full" dir="auto">
+            <span
+              className="min-w-0 flex-[1_1000_0%] truncate text-sm text-muted-foreground stacked:basis-full"
+              dir="auto"
+            >
               {task.notes.replace(/[*_`#>]+/g, '').replace(/\s+/g, ' ')}
             </span>
           )}
-          <span className="ml-auto flex max-w-[55%] shrink-0 items-center gap-2.5 overflow-hidden text-xs whitespace-nowrap text-muted max-sm:ml-0 max-sm:max-w-full max-sm:flex-wrap">
+          <span className="ml-auto flex max-w-[55%] shrink-0 items-center gap-2.5 overflow-hidden text-xs whitespace-nowrap text-muted-foreground stacked:ml-0 stacked:max-w-full stacked:flex-wrap">
             {!!blocked.length && open && (
-              <Badge
+              <StatusBadge
                 tone="warn"
                 className="shrink-0"
                 title={'Waiting on ' + blocked.map(item => item.title).join(', ')}
               >
                 Waiting on {blocked.length === 1 ? '1 task' : blocked.length + ' tasks'}
-              </Badge>
+              </StatusBadge>
             )}
             {task.repeat && (
               <span className={mark} title={repeatText(task.repeat)}>
@@ -445,17 +454,17 @@ export function TaskTableRow({
             {task.tags.map(tag => (
               <span
                 key={tag}
-                className="inline-flex shrink-0 items-center gap-1 rounded-md bg-subtle px-1.5 py-0.5 text-fg"
+                className="inline-flex shrink-0 items-center gap-1 rounded-md bg-muted px-1.5 py-0.5 text-foreground"
                 dir="auto"
               >
-                <Tag className="size-3 text-muted" aria-hidden /> {tag}
+                <Tag className="size-3 text-muted-foreground" aria-hidden /> {tag}
               </span>
             ))}
           </span>
         </div>
-        {actions.command.error && <p className="mt-1 text-xs text-bad">{actions.command.error}</p>}
-      </Td>
-      <Td className={cell(true, 'whitespace-nowrap')}>
+        {actions.command.error && <p className="mt-1 text-xs text-destructive">{actions.command.error}</p>}
+      </TableCell>
+      <TableCell className={cell(true, 'whitespace-nowrap')}>
         {open ? (
           status ? (
             <span className="inline-flex max-w-full items-center gap-1.5">
@@ -465,13 +474,13 @@ export function TaskTableRow({
             none
           )
         ) : (
-          <span className="text-muted">
+          <span className="text-muted-foreground">
             {task.state === 'done' ? 'Done' : 'Dropped'}
             {task.done_at ? ' ' + when(task.done_at) : ''}
           </span>
         )}
-      </Td>
-      <Td className={cell(!!task.priority && !!priority, 'whitespace-nowrap')}>
+      </TableCell>
+      <TableCell className={cell(!!task.priority && !!priority, 'whitespace-nowrap')}>
         {!!task.priority && priority ? (
           <span className="inline-flex max-w-full items-center gap-1.5">
             <Dot tone={priority.color} /> <span className="truncate">{priority.name}</span>
@@ -479,15 +488,19 @@ export function TaskTableRow({
         ) : (
           none
         )}
-      </Td>
-      <Td className={cell(open && !!(task.due_on || start), 'whitespace-nowrap')}>
+      </TableCell>
+      <TableCell className={cell(open && !!(task.due_on || start), 'whitespace-nowrap')}>
         {open && (task.due_on || start) ? (
           <span className="block truncate" title={start ? 'Starts ' + day(start) : undefined}>
             {task.due_on ? (
               <span
                 className={cn(
                   'inline-flex items-center gap-1',
-                  overdue ? 'font-medium text-bad' : task.due_on === today ? 'font-medium text-warn' : undefined,
+                  overdue
+                    ? 'font-medium text-destructive'
+                    : task.due_on === today
+                      ? 'font-medium text-warning'
+                      : undefined,
                 )}
               >
                 <CalendarClock className="size-3" aria-hidden />
@@ -496,7 +509,7 @@ export function TaskTableRow({
                 {task.due_time ? ', ' + task.due_time : ''}
               </span>
             ) : (
-              <span className="text-muted">
+              <span className="text-muted-foreground">
                 Starts {day(start!)}
                 {task.start_time ? ', ' + task.start_time : ''}
               </span>
@@ -505,8 +518,8 @@ export function TaskTableRow({
         ) : (
           none
         )}
-      </Td>
-      <Td className={cell(!!(list || group), 'text-muted')} dir="auto">
+      </TableCell>
+      <TableCell className={cell(!!(list || group), 'text-muted-foreground')} dir="auto">
         {list || group ? (
           <span className="flex min-w-0 items-center gap-1" title={[list, group].filter(Boolean).join(' · ')}>
             {list ? (
@@ -519,12 +532,12 @@ export function TaskTableRow({
         ) : (
           none
         )}
-      </Td>
-      <Td className="py-1.5 pl-0 align-middle whitespace-nowrap max-sm:ml-auto">
+      </TableCell>
+      <TableCell className="py-1.5 pl-0 whitespace-nowrap stacked:ml-auto">
         <div className="flex justify-end gap-1">
           <RowActions task={task} actions={actions} onOpen={onOpen} />
         </div>
-      </Td>
-    </tr>
+      </TableCell>
+    </TableRow>
   );
 }

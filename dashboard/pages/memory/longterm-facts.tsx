@@ -4,6 +4,11 @@
  * its words (ADR-0423); either keeps the old one under Clean up › Hidden facts.
  */
 import {useState, type ReactNode} from 'react';
+import {Button} from '@/components/ui/button';
+import {Input} from '@/components/ui/input';
+import {NativeSelect, NativeSelectOption} from '@/components/ui/native-select';
+import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table';
+import {Textarea} from '@/components/ui/textarea';
 import {apiPost} from '../../lib/api';
 import {useParam} from '../../lib/navigation';
 import {setParams} from '../../lib/routes';
@@ -19,23 +24,12 @@ import {
   type Person,
 } from '../../lib/memory-sources';
 import {OriginalList, sentAt} from '../../lib/originals';
-import {
-  Button,
-  Card,
-  CardBody,
-  CardHeader,
-  Dot,
-  Field,
-  Input,
-  LoadError,
-  LoadingRows,
-  Pager,
-  Select,
-  Table,
-  Td,
-  Textarea,
-  Th,
-} from '../../ui/core';
+import {Action} from '../../ui/action';
+import {FormField} from '../../ui/form';
+import {Pager} from '../../ui/pager';
+import {Section, SectionBody, SectionHeader} from '../../ui/section';
+import {LoadError, LoadingRows} from '../../ui/states';
+import {Dot} from '../../ui/status';
 import {Dialog, useFeedback} from '../../ui/overlay';
 import {ChatPicker} from '../chats/chat-picker';
 import {errorWords, useCursorPages, useDebounced} from './shared';
@@ -80,19 +74,19 @@ export function LongTermFacts() {
     setPart({filter, page: next, index: older ? 0 : PARTS});
   };
   return (
-    <Card>
-      <CardHeader
+    <Section>
+      <SectionHeader
         title="Facts it learned"
         description="Newest first. Each fact links to the messages it came from. Hide a wrong fact or correct its words; the old one is kept under Clean up › Hidden facts."
       />
-      <CardBody className="space-y-4">
+      <SectionBody className="space-y-4">
         {counted ? (
-          <p className="text-[13px]" title="Exact: the fact names every message it came from.">
+          <p className="text-sm" title="Exact: the fact names every message it came from.">
             {coverageLine(counted)}
           </p>
         ) : (
           coverage.data?.reason === 'unavailable' && (
-            <p className="text-[13px] text-muted">{factsReasonText('unavailable', 'list')}</p>
+            <p className="text-sm text-muted-foreground">{factsReasonText('unavailable', 'list')}</p>
           )
         )}
         <div className="grid items-start gap-3 sm:grid-cols-3">
@@ -103,7 +97,7 @@ export function LongTermFacts() {
             noOthersPrivate
             compact
           />
-          <Field label="Find a person" htmlFor="facts-person-search">
+          <FormField label="Find a person" htmlFor="facts-person-search">
             <Input
               id="facts-person-search"
               type="search"
@@ -112,17 +106,21 @@ export function LongTermFacts() {
               value={typed}
               onChange={event => setTyped(event.target.value)}
             />
-          </Field>
-          <Field label="About person" htmlFor="facts-person">
-            <Select id="facts-person" value={about} onChange={event => setParams({about: event.target.value}, true)}>
-              <option value="">Anyone</option>
+          </FormField>
+          <FormField label="About person" htmlFor="facts-person">
+            <NativeSelect
+              id="facts-person"
+              value={about}
+              onChange={event => setParams({about: event.target.value}, true)}
+            >
+              <NativeSelectOption value="">Anyone</NativeSelectOption>
               {options.map(person => (
-                <option key={person.id} value={person.id}>
+                <NativeSelectOption key={person.id} value={person.id}>
                   {person.name}
-                </option>
+                </NativeSelectOption>
               ))}
-            </Select>
-          </Field>
+            </NativeSelect>
+          </FormField>
         </div>
         {page.error && !page.data ? (
           <LoadError what="facts" error={page.error} onRetry={() => void refreshResources()} />
@@ -130,27 +128,29 @@ export function LongTermFacts() {
           <LoadingRows rows={3} />
         ) : (
           !facts.length && (
-            <p className="text-[13px] text-muted">{factsReasonText(page.data.reason, 'list', !!page.data.next)}</p>
+            <p className="text-sm text-muted-foreground">
+              {factsReasonText(page.data.reason, 'list', !!page.data.next)}
+            </p>
           )
         )}
-      </CardBody>
+      </SectionBody>
       {shown.length > 0 && (
-        <Table aria-label="Facts" className="max-sm:block">
-          <thead className="max-sm:sr-only">
-            <tr>
-              <Th scope="col">Fact</Th>
-              <Th scope="col">Learned</Th>
-              <Th scope="col">Where it came from</Th>
-              <Th scope="col">
+        <Table stack aria-label="Facts">
+          <TableHeader>
+            <TableRow>
+              <TableHead scope="col">Fact</TableHead>
+              <TableHead scope="col">Learned</TableHead>
+              <TableHead scope="col">Where it came from</TableHead>
+              <TableHead scope="col">
                 <span className="sr-only">Hide or correct</span>
-              </Th>
-            </tr>
-          </thead>
-          <tbody className="max-sm:block">
+              </TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
             {shown.map(fact => (
               <FactRow key={fact.id} fact={fact} editing={editing} />
             ))}
-          </tbody>
+          </TableBody>
         </Table>
       )}
       <Pager
@@ -160,7 +160,7 @@ export function LongTermFacts() {
         labels={['Newer', 'Older']}
       />
       {editing.dialog}
-    </Card>
+    </Section>
   );
 }
 
@@ -201,6 +201,7 @@ export function FactButtons({fact, editing}: {fact: Fact; editing: FactEditing})
   return (
     <div className="flex gap-2 sm:justify-end">
       <Button
+        variant="outline"
         size="sm"
         disabled={!!editing.busy}
         onClick={() => editing.correct(fact)}
@@ -208,7 +209,8 @@ export function FactButtons({fact, editing}: {fact: Fact; editing: FactEditing})
       >
         Correct
       </Button>
-      <Button
+      <Action
+        variant="outline"
         size="sm"
         busy={editing.busy === fact.id}
         disabled={!!editing.busy}
@@ -216,7 +218,7 @@ export function FactButtons({fact, editing}: {fact: Fact; editing: FactEditing})
         aria-label={'Hide: ' + fact.text}
       >
         Hide
-      </Button>
+      </Action>
     </div>
   );
 }
@@ -250,7 +252,7 @@ function CorrectForm({fact, onDone}: {fact: Fact; onDone: () => void}) {
         void save();
       }}
     >
-      <Field label="Fact" htmlFor="correct-fact-text" error={problem}>
+      <FormField label="Fact" htmlFor="correct-fact-text" error={problem}>
         <Textarea
           id="correct-fact-text"
           dir="auto"
@@ -261,14 +263,14 @@ function CorrectForm({fact, onDone}: {fact: Fact; onDone: () => void}) {
             setProblem('');
           }}
         />
-      </Field>
+      </FormField>
       <div className="flex justify-end gap-2">
         <Button type="button" variant="ghost" onClick={onDone}>
           Cancel
         </Button>
-        <Button type="submit" variant="primary" busy={busy} disabled={!words || words === fact.text.trim()}>
+        <Action type="submit" busy={busy} disabled={!words || words === fact.text.trim()}>
           Save correction
-        </Button>
+        </Action>
       </div>
     </form>
   );
@@ -279,11 +281,11 @@ function CorrectForm({fact, onDone}: {fact: Fact; onDone: () => void}) {
 function FactRow({fact, editing}: {fact: Fact; editing: FactEditing}) {
   const badge = factBadge(fact);
   return (
-    <tr className="max-sm:block max-sm:border-b max-sm:border-line max-sm:py-2">
-      <Td dir="auto" className="break-words max-sm:block max-sm:border-0 max-sm:py-1 sm:w-[38%]">
+    <TableRow>
+      <TableCell dir="auto" className="stacked:w-full break-words sm:w-[38%]">
         {fact.text}
-      </Td>
-      <Td className="space-y-1 text-xs text-muted max-sm:block max-sm:border-0 max-sm:py-1 sm:w-44">
+      </TableCell>
+      <TableCell className="stacked:w-full space-y-1 text-xs text-muted-foreground sm:w-44">
         <p>{sentAt(fact.learned_at)}</p>
         {badge && (
           <p className="flex items-center gap-1.5">
@@ -291,13 +293,13 @@ function FactRow({fact, editing}: {fact: Fact; editing: FactEditing}) {
             {badge.label}
           </p>
         )}
-      </Td>
-      <Td className="max-sm:block max-sm:border-0 max-sm:py-1">
+      </TableCell>
+      <TableCell className="stacked:w-full">
         <OriginalList originals={fact.originals} more={fact.more} label="Where it came from" />
-      </Td>
-      <Td className="max-sm:block max-sm:border-0 max-sm:py-1 sm:w-48 sm:text-right">
+      </TableCell>
+      <TableCell className="stacked:w-full sm:w-48 sm:text-right">
         <FactButtons fact={fact} editing={editing} />
-      </Td>
-    </tr>
+      </TableCell>
+    </TableRow>
   );
 }

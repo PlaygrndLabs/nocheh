@@ -5,24 +5,19 @@
  */
 import {useState} from 'react';
 import {ArrowDown, ArrowUp, Plus, Trash2, X} from 'lucide-react';
+import {Button} from '@/components/ui/button';
+import {Input} from '@/components/ui/input';
+import {NativeSelect, NativeSelectOption} from '@/components/ui/native-select';
 import {apiPost, type ApiError} from '../../lib/api';
 import {useDraftSource} from '../../lib/drafts';
 import {useSubTab} from '../../lib/navigation';
 import {refreshResources, useResource} from '../../lib/resource';
 import {chatName} from '../../lib/chats-model';
 import {useChatDirectory} from '../../lib/chat-directory';
-import {
-  Button,
-  Card,
-  CardHeader,
-  Dot,
-  Input,
-  LoadError,
-  LoadingRows,
-  Select,
-  ToggleCard,
-  type Tone,
-} from '../../ui/core';
+import {Section, SectionHeader} from '../../ui/section';
+import {ToggleCard} from '../../ui/setting';
+import {LoadError, LoadingRows} from '../../ui/states';
+import {Dot, type Tone} from '../../ui/status';
 import {useFeedback} from '../../ui/overlay';
 import {SubPanel, SubTabs} from '../../ui/page';
 import {errorWords} from '../memory/shared';
@@ -35,6 +30,7 @@ import {
   type TaskPage,
   type TaskSettings,
 } from '../tasks/model';
+import {TickLine} from '../../ui/form';
 
 type Saved = TaskSettings & {revision: string};
 const colors: {value: Tone; label: string}[] = [
@@ -107,9 +103,9 @@ function StatusList({
   const move = moved;
   return (
     <>
-      <ul className="mt-3 divide-y divide-line border-t border-line" aria-label={label}>
+      <ul className="divide-y border-t" aria-label={label}>
         {statuses.map((status, index) => (
-          <li key={status.id} className="flex flex-wrap items-center gap-2 px-5 py-2.5">
+          <li key={status.id} className="flex flex-wrap items-center gap-2 px-4 py-2.5">
             <Dot tone={status.color} />
             <Input
               aria-label={'Status name ' + (index + 1)}
@@ -121,7 +117,7 @@ function StatusList({
                 onChange(statuses.map((item, at) => (at === index ? {...item, name: event.target.value} : item)))
               }
             />
-            <Select
+            <NativeSelect
               aria-label={'Kind of ' + (status.name || 'status')}
               value={status.category}
               className="w-36"
@@ -134,12 +130,12 @@ function StatusList({
               }
             >
               {kinds.map(kind => (
-                <option key={kind.value} value={kind.value}>
+                <NativeSelectOption key={kind.value} value={kind.value}>
                   {kind.label}
-                </option>
+                </NativeSelectOption>
               ))}
-            </Select>
-            <Select
+            </NativeSelect>
+            <NativeSelect
               aria-label={'Color of ' + (status.name || 'status')}
               value={status.color}
               className="w-28"
@@ -150,11 +146,11 @@ function StatusList({
               }
             >
               {colors.map(color => (
-                <option key={color.value} value={color.value}>
+                <NativeSelectOption key={color.value} value={color.value}>
                   {color.label}
-                </option>
+                </NativeSelectOption>
               ))}
-            </Select>
+            </NativeSelect>
             <span className="ml-auto flex gap-1">
               <Button
                 variant="ghost"
@@ -192,8 +188,9 @@ function StatusList({
           </li>
         ))}
       </ul>
-      <div className="border-t border-line px-5 py-3">
+      <div className="border-t px-4 py-3">
         <Button
+          variant="outline"
           size="sm"
           disabled={statuses.length >= 20}
           onClick={() =>
@@ -319,11 +316,10 @@ export function TaskSettingsPanel() {
   if (saved.error && !data) return <LoadError what="task settings" onRetry={() => void refreshResources()} />;
   if (!value)
     return (
-      <Card>
+      <Section>
         <LoadingRows rows={4} />
-      </Card>
+      </Section>
     );
-  const move = moved;
   // Each project can have its own stages (ADR-0392); one list is edited at a time.
   const projects = (lists.data?.scopes ?? []).filter(scope => scope.id !== 'personal');
   const chosen = projects.find(project => project.id === list);
@@ -341,24 +337,29 @@ export function TaskSettingsPanel() {
         ]}
       />
       <SubPanel id="statuses" current={tab}>
-        <Card>
-          <CardHeader
+        <Section>
+          <SectionHeader
             title="Statuses"
             description="The steps a task goes through, in board order. Each belongs to one kind: not started, in progress, done or dropped. Removing a status moves its tasks to the first status of the same kind. A project can have its own stages in place of these."
           />
-          <div className="flex flex-wrap items-center gap-2 px-5 pt-3">
-            <label htmlFor="status-list" className="text-[13px] text-muted">
+          <div className="flex flex-wrap items-center gap-2 px-4 pb-3">
+            <label htmlFor="status-list" className="text-sm text-muted-foreground">
               Stages for
             </label>
-            <Select id="status-list" className="w-72" value={list} onChange={event => setList(event.target.value)}>
-              <option value="">Every list (your statuses)</option>
+            <NativeSelect
+              id="status-list"
+              className="w-72"
+              value={list}
+              onChange={event => setList(event.target.value)}
+            >
+              <NativeSelectOption value="">Every list (your statuses)</NativeSelectOption>
               {projects.map(project => (
-                <option key={project.id} value={project.id}>
+                <NativeSelectOption key={project.id} value={project.id}>
                   {scopeName(project)}
                   {value.project_statuses?.[project.id] ? ' (own stages)' : ''}
-                </option>
+                </NativeSelectOption>
               ))}
-            </Select>
+            </NativeSelect>
             {chosen && own && (
               <Button
                 size="sm"
@@ -373,13 +374,14 @@ export function TaskSettingsPanel() {
             )}
           </div>
           {chosen && !own ? (
-            <div className="space-y-3 px-5 py-4">
-              <p className="text-sm text-muted">
+            <div className="space-y-3 px-4 py-4">
+              <p className="text-sm text-muted-foreground">
                 {scopeName(chosen)} uses your statuses. Give it its own stages when its work goes through other steps,
                 such as Design, Build, Review and Test. Its tasks then pick from them, in the dashboard, the chats and
                 the members’ app.
               </p>
               <Button
+                variant="outline"
                 size="sm"
                 onClick={() =>
                   edit({...value, project_statuses: {...value.project_statuses, [chosen.id]: value.statuses}})
@@ -401,7 +403,7 @@ export function TaskSettingsPanel() {
               onChange={next => edit({...value, statuses: next})}
             />
           )}
-        </Card>
+        </Section>
         {/* A tracked topic's stage in its Telegram name (ADR-0394): a rename, never a message. */}
         <ToggleCard
           id="topic-names"
@@ -424,7 +426,7 @@ export function TaskSettingsPanel() {
           onChange={next => edit({...value, auto_update: next})}
         >
           {/* The language of the titles it writes (ADR-0427): empty keeps each message's own language. */}
-          <div className="flex flex-wrap items-center gap-2 px-5 py-3">
+          <div className="flex flex-wrap items-center gap-2 px-4 py-3">
             <label htmlFor="title-language" className="text-sm">
               Write task titles in
             </label>
@@ -436,16 +438,18 @@ export function TaskSettingsPanel() {
               value={value.title_language ?? ''}
               onChange={event => edit({...value, title_language: event.target.value})}
             />
-            <span className="text-sm text-muted">Such as English. Titles of tasks it adds or renames from now on.</span>
+            <span className="text-sm text-muted-foreground">
+              Such as English. Titles of tasks it adds or renames from now on.
+            </span>
           </div>
         </ToggleCard>
         {/* The backlog (ADR-0410): a project's quiet open tasks leave its current list by themselves. */}
-        <Card>
-          <CardHeader
+        <Section>
+          <SectionHeader
             title="Backlog"
             description="An open task of a project that nobody touched for this many days moves to the backlog. The group’s task list and the Open tab show the current tasks and only count the backlog. A task comes back by itself when something happens to it. Tasks with the highest priority, or a start or due day that is near, always stay current."
           />
-          <div className="flex flex-wrap items-center gap-2 border-t border-line px-5 py-3">
+          <div className="flex flex-wrap items-center gap-2 border-t px-4 py-3">
             <label htmlFor="current-days" className="text-sm">
               Days without a change
             </label>
@@ -464,21 +468,21 @@ export function TaskSettingsPanel() {
                 })
               }
             />
-            <span className="text-sm text-muted">0 keeps every open task current.</span>
+            <span className="text-sm text-muted-foreground">0 keeps every open task current.</span>
           </div>
-        </Card>
+        </Section>
       </SubPanel>
 
       <SubPanel id="priorities" current={tab}>
-        <Card>
-          <CardHeader
+        <Section>
+          <SectionHeader
             title="Priorities"
             description="Five levels, from level 0 (none) to level 4 (most urgent). Name them as you like."
           />
-          <ul className="mt-3 divide-y divide-line border-t border-line" aria-label="Priorities">
+          <ul className="divide-y border-t" aria-label="Priorities">
             {value.priorities.map((priority, index) => (
-              <li key={priority.level} className="flex flex-wrap items-center gap-2 px-5 py-2.5">
-                <span className="w-20 text-xs text-muted">{levels[priority.level]}</span>
+              <li key={priority.level} className="flex flex-wrap items-center gap-2 px-4 py-2.5">
+                <span className="w-20 text-xs text-muted-foreground">{levels[priority.level]}</span>
                 <Dot tone={priority.color} />
                 <Input
                   aria-label={'Priority name ' + levels[priority.level]}
@@ -495,7 +499,7 @@ export function TaskSettingsPanel() {
                     })
                   }
                 />
-                <Select
+                <NativeSelect
                   aria-label={'Color of ' + (priority.name || 'priority')}
                   value={priority.color}
                   className="w-28"
@@ -509,25 +513,25 @@ export function TaskSettingsPanel() {
                   }
                 >
                   {colors.map(color => (
-                    <option key={color.value} value={color.value}>
+                    <NativeSelectOption key={color.value} value={color.value}>
                       {color.label}
-                    </option>
+                    </NativeSelectOption>
                   ))}
-                </Select>
+                </NativeSelect>
               </li>
             ))}
           </ul>
-        </Card>
+        </Section>
       </SubPanel>
 
       <SubPanel id="columns" current={tab}>
-        <Card>
-          <CardHeader
+        <Section>
+          <SectionHeader
             title="Your columns"
             description="Extra fields every task can have, like a column in a Notion table: text, a number, choices, a date, a checkbox, a link or people. Removing a column, or one of its choices, clears it from tasks. A column stays private to you unless you let project chats see it."
           />
           {!!value.properties.length && (
-            <ul className="mt-3 divide-y divide-line border-t border-line" aria-label="Your columns">
+            <ul className="divide-y border-t" aria-label="Your columns">
               {value.properties.map((property, index) => {
                 const change = (patch: Partial<TaskSettings['properties'][number]>) =>
                   edit({
@@ -536,7 +540,7 @@ export function TaskSettingsPanel() {
                   });
                 const choices = property.type === 'select' || property.type === 'multi_select';
                 return (
-                  <li key={property.id} className="space-y-2 px-5 py-3">
+                  <li key={property.id} className="space-y-2 px-4 py-3">
                     <div className="flex flex-wrap items-center gap-2">
                       <Input
                         aria-label={'Column name ' + (index + 1)}
@@ -546,7 +550,7 @@ export function TaskSettingsPanel() {
                         dir="auto"
                         onChange={event => change({name: event.target.value})}
                       />
-                      <Select
+                      <NativeSelect
                         aria-label={'Type of ' + (property.name || 'column')}
                         value={property.type}
                         className="w-40"
@@ -556,11 +560,11 @@ export function TaskSettingsPanel() {
                         }}
                       >
                         {types.map(type => (
-                          <option key={type.value} value={type.value}>
+                          <NativeSelectOption key={type.value} value={type.value}>
                             {type.label}
-                          </option>
+                          </NativeSelectOption>
                         ))}
-                      </Select>
+                      </NativeSelect>
                       <Button
                         variant="ghost"
                         size="icon-sm"
@@ -571,29 +575,25 @@ export function TaskSettingsPanel() {
                         <Trash2 aria-hidden />
                       </Button>
                     </div>
-                    <label className="flex items-center gap-2 text-[13px]">
-                      <input
-                        type="checkbox"
-                        className="size-4 accent-[var(--accent)]"
-                        checked={!!property.shared}
-                        disabled={!property.shared && !shareReady}
-                        onChange={async event => {
-                          const shared = event.target.checked;
-                          const name = property.name.trim() ? `“${property.name.trim()}”` : 'this column';
-                          if (
-                            shared &&
-                            !(await feedback.confirm({
-                              title: `Let project chats see ${name}?`,
-                              body: shareNotice(name, lists.data?.scopes ?? [], groupName),
-                              confirm: 'Let them see it',
-                            }))
-                          )
-                            return;
-                          change({shared});
-                        }}
-                      />
+                    <TickLine
+                      checked={!!property.shared}
+                      disabled={!property.shared && !shareReady}
+                      onChange={async shared => {
+                        const name = property.name.trim() ? `“${property.name.trim()}”` : 'this column';
+                        if (
+                          shared &&
+                          !(await feedback.confirm({
+                            title: `Let project chats see ${name}?`,
+                            body: shareNotice(name, lists.data?.scopes ?? [], groupName),
+                            confirm: 'Let them see it',
+                          }))
+                        )
+                          return;
+                        change({shared});
+                      }}
+                    >
                       Project chats can see this column
-                    </label>
+                    </TickLine>
                     {choices && (
                       <div
                         className="flex flex-wrap items-center gap-1.5"
@@ -603,7 +603,7 @@ export function TaskSettingsPanel() {
                         {property.options.map((option, at) => (
                           <span
                             key={option.id}
-                            className="inline-flex items-center gap-1 rounded-md border border-line py-0.5 pr-0.5 pl-1.5"
+                            className="inline-flex items-center gap-1 rounded-md border py-0.5 pr-0.5 pl-1.5"
                           >
                             <Input
                               aria-label={'Choice ' + (at + 1)}
@@ -619,17 +619,19 @@ export function TaskSettingsPanel() {
                                 })
                               }
                             />
-                            <button
-                              type="button"
+                            <Button
+                              variant="ghost"
+                              size="icon-xs"
+                              className="text-muted-foreground"
                               aria-label={'Remove choice ' + option.name}
-                              className="rounded p-0.5 text-muted hover:bg-subtle hover:text-fg"
                               onClick={() => change({options: property.options.filter((_, i) => i !== at)})}
                             >
-                              <X className="size-3.5" aria-hidden />
-                            </button>
+                              <X aria-hidden />
+                            </Button>
                           </span>
                         ))}
                         <Button
+                          variant="outline"
                           size="sm"
                           disabled={property.options.length >= 50}
                           onClick={() =>
@@ -657,8 +659,9 @@ export function TaskSettingsPanel() {
               })}
             </ul>
           )}
-          <div className="mt-3 border-t border-line px-5 py-3">
+          <div className="border-t px-4 py-3">
             <Button
+              variant="outline"
               size="sm"
               disabled={value.properties.length >= 30}
               onClick={() =>
@@ -683,7 +686,7 @@ export function TaskSettingsPanel() {
               <Plus aria-hidden /> Add column
             </Button>
           </div>
-        </Card>
+        </Section>
       </SubPanel>
     </div>
   );

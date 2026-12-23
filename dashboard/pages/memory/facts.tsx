@@ -3,30 +3,25 @@
  * and conventions), and correcting or retiring any of it.
  */
 import {useEffect, useState} from 'react';
+import {Badge} from '@/components/ui/badge';
+import {Button} from '@/components/ui/button';
+import {NativeSelect, NativeSelectOptGroup, NativeSelectOption} from '@/components/ui/native-select';
+import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table';
+import {Textarea} from '@/components/ui/textarea';
 import {HideUnusedCard} from './retire-old-facts';
 import {FactsLearningCard} from './facts-learning';
-import {Lightbulb, Search} from 'lucide-react';
+import {Lightbulb} from 'lucide-react';
 import {useParam} from '../../lib/navigation';
 import {setParams} from '../../lib/routes';
 import {refreshResources, useResource} from '../../lib/resource';
-import {
-  Badge,
-  Button,
-  Card,
-  Empty,
-  Field,
-  Input,
-  LoadError,
-  LoadingRows,
-  Notice,
-  Pager,
-  Select,
-  Table,
-  Td,
-  Technical,
-  Textarea,
-  Th,
-} from '../../ui/core';
+import {SearchField} from '../../ui/toolbar';
+import {Action} from '../../ui/action';
+import {Technical} from '../../ui/details';
+import {FormField} from '../../ui/form';
+import {Pager} from '../../ui/pager';
+import {Section} from '../../ui/section';
+import {EmptyState, LoadError, LoadingRows, Notice} from '../../ui/states';
+import {StatusBadge} from '../../ui/status';
 import {Drawer, useFeedback} from '../../ui/overlay';
 import {
   CONFLICT_TEXT,
@@ -104,21 +99,16 @@ export function Facts() {
   return (
     <>
       <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
-        <Field label="Search" htmlFor="facts-search" className="sm:min-w-56 sm:flex-1">
-          <div className="relative">
-            <Search className="pointer-events-none absolute top-2.5 left-3 size-4 text-muted" aria-hidden />
-            <Input
-              id="facts-search"
-              type="search"
-              className="pl-9"
-              placeholder="Words in a fact"
-              value={query}
-              onChange={event => setQuery(event.target.value)}
-            />
-          </div>
-        </Field>
-        <Field label="Learned in" htmlFor="facts-scope" className="sm:w-64">
-          <Select
+        <FormField label="Search" htmlFor="facts-search" className="sm:min-w-56 sm:flex-1">
+          <SearchField
+            id="facts-search"
+            placeholder="Words in a fact"
+            value={query}
+            onChange={event => setQuery(event.target.value)}
+          />
+        </FormField>
+        <FormField label="Learned in" htmlFor="facts-scope" className="sm:w-64">
+          <NativeSelect
             id="facts-scope"
             value={scopeValue}
             onChange={event => {
@@ -130,70 +120,74 @@ export function Facts() {
               );
             }}
           >
-            <option value="">All chats and projects</option>
-            {!knownScope && <option value={scopeValue}>{project ? 'Chosen project' : chats.name(chat)}</option>}
+            <NativeSelectOption value="">All chats and projects</NativeSelectOption>
+            {!knownScope && (
+              <NativeSelectOption value={scopeValue}>
+                {project ? 'Chosen project' : chats.name(chat)}
+              </NativeSelectOption>
+            )}
             {!!projects.data?.projects.length && (
-              <optgroup label="Projects">
+              <NativeSelectOptGroup label="Projects">
                 {projects.data.projects.map(p => (
-                  <option key={p.id} value={'project:' + p.id}>
+                  <NativeSelectOption key={p.id} value={'project:' + p.id}>
                     {p.name}
                     {p.state === 'archived' ? ' (archived)' : ''}
-                  </option>
+                  </NativeSelectOption>
                 ))}
-              </optgroup>
+              </NativeSelectOptGroup>
             )}
             {!!chats.items.length && (
-              <optgroup label="Chats">
+              <NativeSelectOptGroup label="Chats">
                 {chats.items.map(c => (
-                  <option key={c.space_id} value={'chat:' + c.space_id}>
+                  <NativeSelectOption key={c.space_id} value={'chat:' + c.space_id}>
                     {chats.name(c.space_id)}
-                  </option>
+                  </NativeSelectOption>
                 ))}
-              </optgroup>
+              </NativeSelectOptGroup>
             )}
-          </Select>
-        </Field>
-        <Field label="Show" htmlFor="facts-show" className="sm:w-48">
-          <Select
+          </NativeSelect>
+        </FormField>
+        <FormField label="Show" htmlFor="facts-show" className="sm:w-48">
+          <NativeSelect
             id="facts-show"
             value={show}
             onChange={event => setParams({show: event.target.value === 'current' ? null : event.target.value}, true)}
           >
-            <option value="current">Current facts</option>
-            <option value="revised">Only revised</option>
-            <option value="unsure">Unsure or conflicting</option>
-            <option value="retired">Retired</option>
-          </Select>
-        </Field>
+            <NativeSelectOption value="current">Current facts</NativeSelectOption>
+            <NativeSelectOption value="revised">Only revised</NativeSelectOption>
+            <NativeSelectOption value="unsure">Unsure or conflicting</NativeSelectOption>
+            <NativeSelectOption value="retired">Retired</NativeSelectOption>
+          </NativeSelect>
+        </FormField>
       </div>
 
-      <Card>
+      <Section>
         {list.error && <LoadError className="m-4" what="learned facts" onRetry={() => void refreshResources()} />}
         {!list.data && !list.error ? (
           <LoadingRows rows={5} />
         ) : list.data && visible.length === 0 ? (
-          <Empty icon={Lightbulb} title={list.data.entries.length ? 'Nothing matches' : 'Nothing learned yet'}>
+          <EmptyState icon={Lightbulb} title={list.data.entries.length ? 'Nothing matches' : 'Nothing learned yet'}>
             {list.data.entries.length
               ? 'Try other words or another filter.'
               : scope
                 ? 'Nothing has been learned in this chat or project yet.'
                 : 'Facts appear here as Nocheh learns from chats it is allowed to learn from.'}
-          </Empty>
+          </EmptyState>
         ) : (
-          <Table aria-label="Facts" className="max-sm:block">
-            <thead className="max-sm:sr-only">
-              <tr>
-                <Th scope="col">Fact</Th>
-                <Th scope="col">Learned in</Th>
-                <Th scope="col">Kind</Th>
-                <Th scope="col">Status</Th>
-              </tr>
-            </thead>
-            <tbody className="max-sm:block">
+          <Table stack aria-label="Facts">
+            <TableHeader>
+              <TableRow>
+                <TableHead scope="col">Fact</TableHead>
+                <TableHead scope="col">Learned in</TableHead>
+                <TableHead scope="col">Kind</TableHead>
+                <TableHead scope="col">Status</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {visible.map(item => (
                 <FactRow key={item.id} item={item} where={where(item)} onOpen={() => setParams({entry: item.id})} />
               ))}
-            </tbody>
+            </TableBody>
           </Table>
         )}
         <Pager
@@ -204,7 +198,7 @@ export function Facts() {
             list.data ? `${visible.length} shown` + (needle || show !== 'current' ? ' on this page' : '') : undefined
           }
         />
-      </Card>
+      </Section>
 
       {/* Whether new messages are learned here at all (ADR-0422), then Nocheh's rule for long-term memory's facts (ADR-0299). */}
       <div className="mt-5 space-y-5">
@@ -228,42 +222,43 @@ function FactBadges({item, where, full = true}: {item: Learned; where?: string; 
   const sure = certainty[learning.uncertainty ?? ''];
   return (
     <div className="flex flex-wrap gap-1.5">
-      {where && <Badge>{where}</Badge>}
-      {full && <Badge>{kindLabel[item.kind] ?? 'Fact'}</Badge>}
-      {item.retired && <Badge>Retired</Badge>}
-      {!item.retired && item.author === 'owner' && <Badge tone="accent">Corrected by you</Badge>}
-      {!item.retired && item.author !== 'owner' && item.active_revision > 1 && <Badge tone="accent">Revised</Badge>}
-      {!item.retired && item.author !== 'owner' && sure && <Badge tone={sure.tone}>{sure.label}</Badge>}
-      {!item.retired && !!learning.conflicts?.length && <Badge tone="warn">Conflicts</Badge>}
+      {where && <StatusBadge title={where}>{where}</StatusBadge>}
+      {full && <Badge variant="secondary">{kindLabel[item.kind] ?? 'Fact'}</Badge>}
+      {item.retired && <Badge variant="secondary">Retired</Badge>}
+      {!item.retired && item.author === 'owner' && <StatusBadge tone="accent">Corrected by you</StatusBadge>}
+      {!item.retired && item.author !== 'owner' && item.active_revision > 1 && (
+        <StatusBadge tone="accent">Revised</StatusBadge>
+      )}
+      {!item.retired && item.author !== 'owner' && sure && <StatusBadge tone={sure.tone}>{sure.label}</StatusBadge>}
+      {!item.retired && !!learning.conflicts?.length && <StatusBadge tone="warn">Conflicts</StatusBadge>}
     </div>
   );
 }
 
 /** One fact as a table row; the whole row opens it. On a phone the cells stack. */
 function FactRow({item, where, onOpen}: {item: Learned; where: string; onOpen: () => void}) {
-  const cell = 'max-sm:block max-sm:border-0 max-sm:py-0.5';
+  const cell = 'stacked:w-full';
   return (
-    <tr
-      onClick={onOpen}
-      className="cursor-pointer transition-colors hover:bg-subtle/60 max-sm:block max-sm:border-b max-sm:border-line max-sm:py-2"
-    >
-      <Td className={cell}>
+    <TableRow onClick={onOpen} className="cursor-pointer">
+      <TableCell className={cell}>
         <button type="button" className="block w-full text-left focus-visible:underline focus-visible:outline-none">
-          <span className="block text-xs font-medium text-muted">{item.subject}</span>
+          <span className="block text-xs font-medium text-muted-foreground">{item.subject}</span>
           <span
-            className={'line-clamp-2 text-sm break-words ' + (item.retired ? 'text-muted line-through' : '')}
+            className={'line-clamp-2 text-sm break-words ' + (item.retired ? 'text-muted-foreground line-through' : '')}
             dir="auto"
           >
             {item.text}
           </span>
         </button>
-      </Td>
-      <Td className={cell + ' text-[13px] text-muted sm:w-56'}>{where}</Td>
-      <Td className={cell + ' text-[13px] text-muted sm:w-28'}>{kindLabel[item.kind] ?? 'Fact'}</Td>
-      <Td className={cell + ' sm:w-44'}>
+      </TableCell>
+      <TableCell className={cell + ' text-sm text-muted-foreground sm:w-56'}>{where}</TableCell>
+      <TableCell className={cell + ' text-sm text-muted-foreground sm:w-28'}>
+        {kindLabel[item.kind] ?? 'Fact'}
+      </TableCell>
+      <TableCell className={cell + ' sm:w-44'}>
         <FactBadges item={item} full={false} />
-      </Td>
-    </tr>
+      </TableCell>
+    </TableRow>
   );
 }
 
@@ -379,10 +374,13 @@ function FactDetail({
     <div className="space-y-6">
       <section className="space-y-2">
         <FactBadges item={item} where={where} />
-        <p className={'text-[15px] leading-relaxed break-words ' + (item.retired ? 'text-muted' : '')} dir="auto">
+        <p
+          className={'text-sm leading-relaxed break-words ' + (item.retired ? 'text-muted-foreground' : '')}
+          dir="auto"
+        >
           {item.text}
         </p>
-        <p className="text-xs text-muted">
+        <p className="text-xs text-muted-foreground">
           {authorLabel(item.author)} · {when(item.revised_at)}
           {item.active_revision > 1 ? ` · version ${item.active_revision}` : ''}
         </p>
@@ -395,7 +393,7 @@ function FactDetail({
           <ul className="mt-1 space-y-0.5">
             {learning.conflicts.map((other, index) => (
               <li key={other}>
-                <a className="text-accent-text hover:underline" href={'#memory?view=facts&entry=' + other}>
+                <a className="link" href={'#memory?view=facts&entry=' + other}>
                   Conflicting fact {learning.conflicts!.length > 1 ? index + 1 : ''}
                 </a>
               </li>
@@ -405,13 +403,13 @@ function FactDetail({
       )}
 
       <form
-        className="space-y-3 rounded-xl border border-line p-4"
+        className="space-y-3 rounded-xl border p-4"
         onSubmit={event => {
           event.preventDefault();
           void save(false);
         }}
       >
-        <Field
+        <FormField
           label={item.retired ? 'Restore with this wording' : 'Correct it'}
           htmlFor="fact-text"
           hint="Your wording replaces what Nocheh learned. The earlier version stays in the history."
@@ -427,12 +425,13 @@ function FactDetail({
               command.clear();
             }}
           />
-        </Field>
+        </FormField>
         {conflict ? (
           <Notice
             tone="warn"
             action={
               <Button
+                variant="outline"
                 size="sm"
                 onClick={async () => {
                   command.clear();
@@ -450,21 +449,21 @@ function FactDetail({
           command.error && <Notice tone="bad">{command.error}</Notice>
         )}
         <div className="flex flex-wrap gap-2">
-          <Button
-            type="submit"
-            variant="primary"
-            busy={command.busy}
-            disabled={!text.trim() || conflict || (!dirty && !item.retired)}
-          >
+          <Action type="submit" busy={command.busy} disabled={!text.trim() || conflict || (!dirty && !item.retired)}>
             {item.retired ? 'Restore' : 'Save correction'}
-          </Button>
+          </Action>
           {dirty && (
             <Button variant="ghost" disabled={command.busy} onClick={() => setText(item.text)}>
               Undo changes
             </Button>
           )}
           {!item.retired && (
-            <Button variant="danger" className="sm:ml-auto" disabled={command.busy} onClick={() => void save(true)}>
+            <Button
+              variant="destructive"
+              className="sm:ml-auto"
+              disabled={command.busy}
+              onClick={() => void save(true)}
+            >
               Retire
             </Button>
           )}
@@ -489,16 +488,16 @@ function OriginalWording({id, versions}: {id: string; versions: Version[] | null
   );
   const first = inFirst ?? original.data?.versions[0];
   return (
-    <section className="rounded-xl bg-subtle/70 p-4">
-      <h3 className="text-[13px] font-medium text-muted">Originally learned as</h3>
+    <section className="rounded-xl bg-muted/70 p-4">
+      <h3 className="text-sm font-medium text-muted-foreground">Originally learned as</h3>
       {first ? (
         <p className="mt-1 text-sm break-words" dir="auto">
           {first.text}
         </p>
       ) : original.error ? (
-        <p className="mt-1 text-[13px] text-muted">Couldn’t load the original wording.</p>
+        <p className="mt-1 text-sm text-muted-foreground">Couldn’t load the original wording.</p>
       ) : (
-        <p className="mt-1 text-[13px] text-muted">Loading…</p>
+        <p className="mt-1 text-sm text-muted-foreground">Loading…</p>
       )}
     </section>
   );
@@ -516,17 +515,17 @@ function History({id, first, firstNext}: {id: string; first: Version[] | null; f
   return (
     <section>
       <h3 className="mb-2 text-sm font-semibold">History</h3>
-      {older.error && !versions && <p className="text-[13px] text-muted">Couldn’t load the history.</p>}
+      {older.error && !versions && <p className="text-sm text-muted-foreground">Couldn’t load the history.</p>}
       {!versions && !older.error && <LoadingRows rows={2} />}
       {versions && (
-        <ol className="space-y-3 border-l border-line pl-4">
+        <ol className="space-y-3 border-l pl-4">
           {items.map(version => (
             <li key={version.revision} className="relative">
               <span
                 aria-hidden
-                className="absolute top-1.5 -left-[21px] size-2.5 rounded-full border-2 border-surface bg-line-strong"
+                className="absolute top-1.5 -left-[21px] size-2.5 rounded-full border-2 border-background bg-input"
               />
-              <p className="text-xs text-muted">
+              <p className="text-xs text-muted-foreground">
                 Version {version.revision} · {authorLabel(version.author)} · {when(version.created_at)}
                 {version.retired ? ' · retired' : ''}
               </p>
@@ -540,12 +539,12 @@ function History({id, first, firstNext}: {id: string; first: Version[] | null; f
       {(before.length > 0 || next) && (
         <div className="mt-3 flex gap-2">
           {before.length > 0 && (
-            <Button size="sm" onClick={() => setBefore(stack => stack.slice(0, -1))}>
+            <Button variant="outline" size="sm" onClick={() => setBefore(stack => stack.slice(0, -1))}>
               Newer
             </Button>
           )}
           {next && (
-            <Button size="sm" onClick={() => setBefore(stack => [...stack, next])}>
+            <Button variant="outline" size="sm" onClick={() => setBefore(stack => [...stack, next])}>
               Older
             </Button>
           )}

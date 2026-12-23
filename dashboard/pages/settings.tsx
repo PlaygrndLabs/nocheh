@@ -2,7 +2,8 @@
 import {useSettings} from '../lib/settings';
 import {useView} from '../lib/navigation';
 import {pageTabs, tabIds} from '../lib/page-tabs';
-import {LoadError, LoadingRows, Card} from '../ui/core';
+import {Section} from '../ui/section';
+import {LoadError, LoadingRows} from '../ui/states';
 import {Page, Tabs} from '../ui/page';
 import {ModelSettings} from './settings/models';
 import {TelegramSettings, UnsavedDot, telegramKeys} from './settings/telegram';
@@ -55,9 +56,9 @@ export default function Settings() {
     body = settings.error ? (
       <LoadError what="settings" onRetry={() => void loadSettings()} />
     ) : (
-      <Card>
+      <Section>
         <LoadingRows rows={4} />
-      </Card>
+      </Section>
     );
   else
     body = (

@@ -1,7 +1,9 @@
 /** "Nocheh here": whether Nocheh answers in this chat, and how. */
 import {useState} from 'react';
+import {Switch} from '@/components/ui/switch';
 import {useFeedback} from '../../ui/overlay';
-import {Card, CardBody, CardHeader, Notice, Switch} from '../../ui/core';
+import {Section, SectionBody, SectionHeader} from '../../ui/section';
+import {Notice} from '../../ui/states';
 import {
   chatName,
   chatStateLabels,
@@ -30,11 +32,11 @@ function telegramProblem(chat: Chat): string | null {
 function ReplyMode({telegram}: {telegram: Telegram}) {
   const names = telegram.names.length ? telegram.names.map(name => `“${name}”`).join(' or ') : 'its name';
   return (
-    <p className="text-[13px] text-muted">
+    <p className="text-sm text-muted-foreground">
       {telegram.replies === 'all'
         ? 'Answers every message from you and the members who can talk here.'
         : `Answers only when called: a reply to it, its @username, or a message starting with ${names}.`}{' '}
-      <a href={telegramSettingsHref} className="font-medium text-accent-text hover:underline">
+      <a href={telegramSettingsHref} className="link font-medium">
         Change in Settings › Telegram
       </a>
     </p>
@@ -47,14 +49,14 @@ export function NochehHere({chat, parent, telegram}: {chat: Chat; parent: Chat |
   if (chat.kind === 'private') {
     const owner = chat.owner === true;
     return (
-      <Card>
-        <CardHeader title="Nocheh here" />
-        <CardBody className="pt-2 text-sm">
+      <Section>
+        <SectionHeader title="Nocheh here" />
+        <SectionBody className="pt-2 text-sm">
           {owner
             ? 'Always on. Only you talk to Nocheh here.'
             : 'Off. Nocheh only answers you in private chats, so it doesn’t reply to this person.'}
-        </CardBody>
-      </Card>
+        </SectionBody>
+      </Section>
     );
   }
 
@@ -66,21 +68,21 @@ export function NochehHere({chat, parent, telegram}: {chat: Chat; parent: Chat |
     const on = isOn(base);
     const state = base.state && base.state !== 'active' && base.state !== 'off' ? base.state : null;
     const link = (
-      <a href={chatHref(group)} className="font-medium text-accent-text hover:underline" dir="auto">
+      <a href={chatHref(group)} className="link font-medium" dir="auto">
         {parent ? chatName(parent) : 'the group'}
       </a>
     );
     return (
-      <Card>
-        <CardHeader title="Nocheh here" />
-        <CardBody className="space-y-2 pt-2">
+      <Section>
+        <SectionHeader title="Nocheh here" />
+        <SectionBody className="space-y-2 pt-2">
           {problem && switchable(base) && <Notice tone="warn">{problem}</Notice>}
           {state ? (
             <>
               <p className="text-sm">
                 Follows its group, {link}: <strong>{chatStateLabels[state]}</strong>.
               </p>
-              <p className="text-[13px] text-muted">{chatStateText(base)}</p>
+              <p className="text-sm text-muted-foreground">{chatStateText(base)}</p>
             </>
           ) : (
             <p className="text-sm">
@@ -88,8 +90,8 @@ export function NochehHere({chat, parent, telegram}: {chat: Chat; parent: Chat |
             </p>
           )}
           {on && <ReplyMode telegram={telegram} />}
-        </CardBody>
-      </Card>
+        </SectionBody>
+      </Section>
     );
   }
 
@@ -151,9 +153,9 @@ function GroupPresence({chat, problem, telegram}: {chat: Chat; problem: string |
       : 'Off in this group';
   const canSwitch = switchable(chat);
   return (
-    <Card>
-      <CardHeader title="Nocheh here" />
-      <CardBody className="space-y-3 pt-2">
+    <Section>
+      <SectionHeader title="Nocheh here" />
+      <SectionBody className="space-y-3 pt-2">
         {problem && canSwitch && <Notice tone="warn">{problem}</Notice>}
         <div className="flex items-center justify-between gap-4">
           <div className="min-w-0">
@@ -164,22 +166,22 @@ function GroupPresence({chat, problem, telegram}: {chat: Chat; problem: string |
             ) : (
               <p className="text-sm font-medium">{title}</p>
             )}
-            <p className="mt-0.5 text-[13px] text-muted">{chatStateText(chat)}</p>
+            <p className="mt-0.5 text-sm text-muted-foreground">{chatStateText(chat)}</p>
           </div>
           {canSwitch && (
             <Switch
               id="group-on"
               checked={on}
               disabled={!!action.busy || (!on && (!join.settled || !currentAppId(chat)))}
-              onChange={value => void change(value)}
-              label="Nocheh in this group"
+              onCheckedChange={value => void change(value)}
+              aria-label="Nocheh in this group"
             />
           )}
         </div>
         {on && <ReplyMode telegram={telegram} />}
         <ActionError text={action.error} />
-      </CardBody>
+      </SectionBody>
       {asking && <JoinProjectDialog chat={chat} open onDone={() => setAsking(false)} />}
-    </Card>
+    </Section>
   );
 }

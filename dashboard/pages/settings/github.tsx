@@ -10,24 +10,20 @@
  */
 import {useEffect, useRef, useState} from 'react';
 import {Copy, ExternalLink, RefreshCw, Trash2, Unplug} from 'lucide-react';
+import {Button} from '@/components/ui/button';
+import {Input} from '@/components/ui/input';
+import {NativeSelect, NativeSelectOption} from '@/components/ui/native-select';
 import {apiPost, type ApiError} from '../../lib/api';
 import {copyingRow, offersDisconnect, pullsLine, type PullReads} from '../../lib/github';
 import {refreshResources, useResource} from '../../lib/resource';
 import {ago, dateTime} from '../../lib/system-format';
-import {
-  Badge,
-  Button,
-  Card,
-  CardHeader,
-  Facts,
-  Details,
-  Input,
-  LoadError,
-  LoadingRows,
-  Notice,
-  Select,
-  SettingRow,
-} from '../../ui/core';
+import {Action} from '../../ui/action';
+import {Details} from '../../ui/details';
+import {Section, SectionHeader} from '../../ui/section';
+import {SettingRow} from '../../ui/setting';
+import {Facts} from '../../ui/stat';
+import {LoadError, LoadingRows, Notice} from '../../ui/states';
+import {StatusBadge} from '../../ui/status';
 import {useFeedback} from '../../ui/overlay';
 import {errorWords} from '../memory/shared';
 
@@ -267,9 +263,9 @@ export function GithubConnection() {
     return <LoadError what="the GitHub connection" onRetry={() => void refreshResources()} />;
   if (!status.data)
     return (
-      <Card>
+      <Section>
         <LoadingRows rows={3} />
-      </Card>
+      </Section>
     );
   const data = status.data;
   const copies = data.copies ?? [];
@@ -299,33 +295,33 @@ export function GithubConnection() {
   const connectedAt = isoOf(data.connected_at);
 
   return (
-    <Card aria-labelledby="github-title">
-      <CardHeader
+    <Section aria-labelledby="github-title">
+      <SectionHeader
         id="github-title"
         title="GitHub app"
         description="Nocheh’s own GitHub app. Each repository it reads is yours, used only in your private chat, or one project’s, used in that project’s groups too. Background jobs read a copy of a repository in their sealed box; no GitHub key ever goes there."
         action={
           data.reconnect ? (
-            <Badge tone="warn" dot>
+            <StatusBadge tone="warn" dot>
               Connect again
-            </Badge>
+            </StatusBadge>
           ) : data.connected ? (
-            <Badge tone="good" dot>
+            <StatusBadge tone="good" dot>
               Connected{data.app ? ' to ' + data.app.account : ''}
-            </Badge>
+            </StatusBadge>
           ) : (
-            <Badge dot>Not connected</Badge>
+            <StatusBadge dot>Not connected</StatusBadge>
           )
         }
       />
-      <div className="mt-3 border-t border-line">
+      <div className="border-t">
         {problem && (
-          <div className="px-5 pt-4">
+          <div className="px-4 pt-4">
             <Notice tone="bad">{problem}</Notice>
           </div>
         )}
         {forgotten && !data.app && (
-          <div className="px-5 pt-4">
+          <div className="px-4 pt-4">
             <Notice tone="warn">
               Delete {forgotten.name} on GitHub too. Without its key it can do nothing, but it still has the
               repositories you gave it.{' '}
@@ -361,21 +357,21 @@ export function GithubConnection() {
         >
           {data.connected && data.app ? (
             <div className="flex flex-wrap gap-2 sm:justify-end">
-              <Button variant="secondary" asChild>
+              <Button variant="outline" asChild>
                 <a href={data.app.install_url}>
                   <ExternalLink aria-hidden /> Choose repositories
                 </a>
               </Button>
-              <Button variant="ghost" busy={busy === 'disconnect'} onClick={() => void disconnect()}>
+              <Action variant="ghost" busy={busy === 'disconnect'} onClick={() => void disconnect()}>
                 <Unplug aria-hidden /> Disconnect
-              </Button>
+              </Action>
             </div>
           ) : (
             <div className="grid gap-3">
               <div className="flex flex-wrap gap-2">
-                <Button busy={busy === 'connect'} disabled={!!busy} onClick={() => void connect()}>
+                <Action variant="outline" busy={busy === 'connect'} disabled={!!busy} onClick={() => void connect()}>
                   <ExternalLink aria-hidden /> Connect GitHub
-                </Button>
+                </Action>
                 {data.reconnect && data.app && (
                   <Button variant="ghost" asChild>
                     <a href={data.app.settings_url} target="_blank" rel="noreferrer">
@@ -384,13 +380,13 @@ export function GithubConnection() {
                   </Button>
                 )}
                 {offersDisconnect(data) && (
-                  <Button variant="ghost" busy={busy === 'disconnect'} onClick={() => void disconnect()}>
+                  <Action variant="ghost" busy={busy === 'disconnect'} onClick={() => void disconnect()}>
                     <Unplug aria-hidden /> Disconnect
-                  </Button>
+                  </Action>
                 )}
               </div>
               <Details summary="Repositories in an organization you run">
-                <label className="grid gap-1 text-[13px] text-muted">
+                <label className="grid gap-1 text-sm text-muted-foreground">
                   GitHub makes the app for this organization instead of your own account. Leave it empty for your own
                   repositories.
                   <Input
@@ -406,7 +402,7 @@ export function GithubConnection() {
             </div>
           )}
         </SettingRow>
-        <div className="border-t border-line px-5 py-4">
+        <div className="border-t px-4 py-4">
           <h3 className="text-sm font-medium">Repositories</h3>
           {data.copies === null && (
             <Notice tone="warn" className="mt-3">
@@ -414,13 +410,13 @@ export function GithubConnection() {
             </Notice>
           )}
           {!rows.length ? (
-            <p className="mt-2 text-[13px] text-muted">
+            <p className="mt-2 text-sm text-muted-foreground">
               {data.connected
                 ? 'The app reads no repository yet. Choose repositories on GitHub, then refresh the list.'
                 : 'Connect GitHub to list the repositories its app reads.'}
             </p>
           ) : (
-            <ul className="mt-2 divide-y divide-line" aria-label="Repositories">
+            <ul className="mt-2 divide-y" aria-label="Repositories">
               {rows.map(row => {
                 const saved = row.copy;
                 return (
@@ -429,12 +425,12 @@ export function GithubConnection() {
                       <p className="truncate font-medium">
                         {row.name}
                         {row.listed && (
-                          <span className="ml-2 text-xs font-normal text-muted">
+                          <span className="ml-2 text-xs font-normal text-muted-foreground">
                             {row.listed.private ? 'Private' : 'Public'}
                           </span>
                         )}
                       </p>
-                      <p className="text-[13px] text-muted">
+                      <p className="text-sm text-muted-foreground">
                         {copyingName === row.name
                           ? 'Copying… this can take a few minutes'
                           : !saved
@@ -448,46 +444,47 @@ export function GithubConnection() {
                       )}
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
-                      <Select
+                      <NativeSelect
+                        size="sm"
                         aria-label={'Who uses ' + row.name}
-                        className="h-8 w-auto text-[13px]"
+                        className="w-auto"
                         value={linked.get(row.name.toLowerCase()) ?? ''}
                         disabled={busy === 'link:' + row.name}
                         onChange={event => void link(row.name, event.target.value)}
                       >
-                        <option value="">You only</option>
+                        <NativeSelectOption value="">You only</NativeSelectOption>
                         {active.map(project => (
-                          <option key={project.id} value={project.id}>
+                          <NativeSelectOption key={project.id} value={project.id}>
                             Project: {project.name}
-                          </option>
+                          </NativeSelectOption>
                         ))}
                         {(() => {
                           const id = linked.get(row.name.toLowerCase());
                           return id && !active.some(project => project.id === id) ? (
-                            <option value={id}>An archived project</option>
+                            <NativeSelectOption value={id}>An archived project</NativeSelectOption>
                           ) : null;
                         })()}
-                      </Select>
+                      </NativeSelect>
                       {data.connected && (
-                        <Button
+                        <Action
                           size="sm"
-                          variant="secondary"
+                          variant="outline"
                           busy={copyingName === row.name}
                           disabled={!!copying}
                           onClick={() => void copy(row.name, !!saved?.missing)}
                         >
                           <Copy aria-hidden /> {saved ? 'Copy again' : 'Copy'}
-                        </Button>
+                        </Action>
                       )}
                       {saved && (
-                        <Button
+                        <Action
                           size="sm"
                           variant="ghost"
                           busy={busy === 'remove:' + row.name}
                           onClick={() => void remove(row.name)}
                         >
                           <Trash2 aria-hidden /> Remove
-                        </Button>
+                        </Action>
                       )}
                     </div>
                   </li>
@@ -496,10 +493,10 @@ export function GithubConnection() {
             </ul>
           )}
           {data.connected && (
-            <div className="mt-3 flex flex-wrap gap-2 border-t border-line pt-3">
-              <Button variant="ghost" busy={busy === 'list'} onClick={() => void refreshList()}>
+            <div className="mt-3 flex flex-wrap gap-2 border-t pt-3">
+              <Action variant="ghost" busy={busy === 'list'} onClick={() => void refreshList()}>
                 <RefreshCw aria-hidden /> Refresh list
-              </Button>
+              </Action>
               <form
                 className="flex min-w-0 flex-1 basis-64 flex-wrap justify-end gap-2"
                 onSubmit={event => {
@@ -516,18 +513,20 @@ export function GithubConnection() {
                   className="min-w-0 flex-1 basis-48"
                   onChange={event => setOther(event.target.value)}
                 />
-                <Button type="submit" variant="secondary" busy={copyingElsewhere} disabled={!other.trim() || !!copying}>
+                <Action type="submit" variant="outline" busy={copyingElsewhere} disabled={!other.trim() || !!copying}>
                   Copy
-                </Button>
+                </Action>
               </form>
               {copyingElsewhere && (
-                <p className="basis-full text-right text-[13px] text-muted">Copying… this can take a few minutes</p>
+                <p className="basis-full text-right text-sm text-muted-foreground">
+                  Copying… this can take a few minutes
+                </p>
               )}
             </div>
           )}
         </div>
       </div>
-    </Card>
+    </Section>
   );
 }
 
@@ -535,7 +534,7 @@ export function GithubConnection() {
 function PullsLine({reads, settings}: {reads: PullReads | null | undefined; settings: string | undefined}) {
   const line = pullsLine(reads, ago);
   return (
-    <p className={'text-[13px] ' + (line.problem ? 'text-warn' : 'text-muted')}>
+    <p className={'text-sm ' + (line.problem ? 'text-warning' : 'text-muted-foreground')}>
       {line.text}
       {reads?.problem === 'github_pulls_not_allowed' && settings && (
         <>
@@ -549,8 +548,8 @@ function PullsLine({reads, settings}: {reads: PullReads | null | undefined; sett
   );
 }
 
-/** A project's GitHub repositories in its drawer (ADR-0269): linked by name, used in its groups' code jobs and lookups.
- *  Each change saves at once, as the page's Save sits behind the drawer. */
+/** A project's GitHub repositories on its page (ADR-0269): linked by name, used in its groups' code jobs and lookups.
+ *  Each change saves at once. */
 export function ProjectGithub({project}: {project: {id: string; name: string}}) {
   const status = useResource<GithubStatus>('/connections/github');
   const links = useResource<{repos: RepoLink[]}>('/github-projects', 30000);
@@ -580,16 +579,16 @@ export function ProjectGithub({project}: {project: {id: string; name: string}}) 
   for (const copy of status.data?.copies ?? []) names.set(copy.repo.toLowerCase(), copy.repo);
   const free = [...names.entries()].filter(([key]) => !taken.has(key)).sort((a, b) => a[0].localeCompare(b[0]));
   return (
-    <Card aria-labelledby={'project-github-' + project.id}>
-      <CardHeader
+    <Section aria-labelledby={'project-github-' + project.id}>
+      <SectionHeader
         id={'project-github-' + project.id}
         title="GitHub for this project"
         description="Nocheh looks these repositories up in this project’s groups, and code jobs you start there read only these. Other projects and groups in no project never use them."
       />
-      <div className="mt-3 grid gap-3 border-t border-line px-5 py-4">
+      <div className="mt-3 grid gap-3 border-t px-4 py-4">
         {problem && <Notice tone="bad">{problem}</Notice>}
         {!status.data?.connected && (
-          <p className="text-[13px] text-muted">
+          <p className="text-sm text-muted-foreground">
             Connect GitHub in Connections › GitHub app first.{' '}
             <a className="underline" href="#connections?view=github">
               Open it
@@ -597,7 +596,7 @@ export function ProjectGithub({project}: {project: {id: string; name: string}}) 
           </p>
         )}
         {mine.length ? (
-          <ul className="divide-y divide-line" aria-label="This project’s repositories">
+          <ul className="divide-y" aria-label="This project’s repositories">
             {mine.map(repo => (
               <li key={repo} className="flex items-center justify-between gap-2 py-2">
                 <div className="min-w-0">
@@ -607,42 +606,43 @@ export function ProjectGithub({project}: {project: {id: string; name: string}}) 
                     settings={status.data?.app?.settings_url}
                   />
                 </div>
-                <Button size="sm" variant="ghost" busy={busy === repo} onClick={() => void save(repo, false)}>
+                <Action size="sm" variant="ghost" busy={busy === repo} onClick={() => void save(repo, false)}>
                   <Unplug aria-hidden /> Unlink
-                </Button>
+                </Action>
               </li>
             ))}
           </ul>
         ) : (
-          <p className="text-[13px] text-muted">No repository is linked to this project yet.</p>
+          <p className="text-sm text-muted-foreground">No repository is linked to this project yet.</p>
         )}
         {free.length > 0 && (
           <div className="flex flex-wrap items-center gap-2">
-            <Select
+            <NativeSelect
+              size="sm"
               aria-label="Repository to link"
-              className="h-8 w-auto text-[13px]"
+              className="w-auto"
               value={choice}
               onChange={event => setChoice(event.target.value)}
             >
-              <option value="">Choose a repository</option>
+              <NativeSelectOption value="">Choose a repository</NativeSelectOption>
               {free.map(([key, name]) => (
-                <option key={key} value={name}>
+                <NativeSelectOption key={key} value={name}>
                   {name}
-                </option>
+                </NativeSelectOption>
               ))}
-            </Select>
-            <Button
+            </NativeSelect>
+            <Action
               size="sm"
-              variant="secondary"
+              variant="outline"
               disabled={!choice}
               busy={busy === choice}
               onClick={() => void save(choice, true)}
             >
               Link
-            </Button>
+            </Action>
           </div>
         )}
       </div>
-    </Card>
+    </Section>
   );
 }

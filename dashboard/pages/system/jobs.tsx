@@ -7,32 +7,25 @@
  */
 import {useState} from 'react';
 import {Check, Circle, CircleDot, Pause, Play, ScrollText, Square} from 'lucide-react';
+import {Input} from '@/components/ui/input';
+import {Switch} from '@/components/ui/switch';
+import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table';
 import {apiPost, type ApiError} from '../../lib/api';
 import {useDraftSource} from '../../lib/drafts';
 import {cleanupLine, machineErrorPhrase} from '../../lib/machines';
 import {refreshResources, useResource} from '../../lib/resource';
 import {href} from '../../lib/routes';
 import {ago, dateTime} from '../../lib/system-format';
-import {
-  Badge,
-  Button,
-  Card,
-  CardHeader,
-  Dot,
-  Field,
-  Input,
-  LoadError,
-  LoadingRows,
-  Pager,
-  SettingRow,
-  Switch,
-  Table,
-  Td,
-  Th,
-  type Tone,
-} from '../../ui/core';
+import {Action} from '../../ui/action';
+import {FormField} from '../../ui/form';
+import {Pager} from '../../ui/pager';
+import {Section, SectionHeader} from '../../ui/section';
+import {SettingRow} from '../../ui/setting';
+import {LoadError, LoadingRows} from '../../ui/states';
+import {Dot, StatusBadge, type Tone} from '../../ui/status';
 import {Drawer, useFeedback} from '../../ui/overlay';
 import {useChatNames} from '../messages/chat-names';
+import {RowName} from '../../ui/list';
 
 type Todo = {content: string; status: string};
 export type Job = {
@@ -125,8 +118,8 @@ const jobError = (code: string) =>
 function Plan({steps}: {steps: string[]}) {
   return (
     <div>
-      <p className="text-xs font-medium text-muted">Plan</p>
-      <ol className="mt-1 list-decimal space-y-0.5 pl-5 text-[13px]" aria-label="Plan">
+      <p className="text-xs font-medium text-muted-foreground">Plan</p>
+      <ol className="mt-1 list-decimal space-y-0.5 pl-4 text-sm" aria-label="Plan">
         {steps.map((step, index) => (
           <li key={index} dir="auto">
             {step}
@@ -151,16 +144,16 @@ export function MemberSpendRow({
   const paused = spend.paused;
   return (
     <div
-      className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-3"
+      className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3"
       aria-label="Member jobs today"
     >
-      <div className="min-w-0 text-[13px]">
+      <div className="min-w-0 text-sm">
         <p>
           Jobs members approved themselves spent <span className="font-medium">{money(spend.spent_usd)}</span> today
           (UTC). Notice at {money(spend.notice_usd)}, pause at {money(spend.pause_usd)}.
         </p>
         {paused && (
-          <p className="text-warn">
+          <p className="text-warning">
             {paused.by === 'auto'
               ? `Member jobs paused by themselves until ${dateTime(paused.until)}.`
               : `Member jobs paused by you since ${dateTime(paused.since)}.`}{' '}
@@ -169,13 +162,13 @@ export function MemberSpendRow({
         )}
       </div>
       {paused ? (
-        <Button size="sm" variant="primary" busy={busy} onClick={() => onPause(false)}>
+        <Action size="sm" busy={busy} onClick={() => onPause(false)}>
           <Play aria-hidden /> Resume member jobs
-        </Button>
+        </Action>
       ) : (
-        <Button size="sm" variant="secondary" busy={busy} onClick={() => onPause(true)}>
+        <Action size="sm" variant="outline" busy={busy} onClick={() => onPause(true)}>
           <Pause aria-hidden /> Pause member jobs
-        </Button>
+        </Action>
       )}
     </div>
   );
@@ -184,22 +177,22 @@ export function MemberSpendRow({
 function TodoList({items}: {items: Todo[]}) {
   if (!items.length) return null;
   return (
-    <ul className="mt-2 space-y-1 text-[13px]" aria-label="To-do list">
+    <ul className="mt-2 space-y-1 text-sm" aria-label="To-do list">
       {items.slice(0, 12).map((item, index) => (
         <li key={index} className="flex items-start gap-2">
           {item.status === 'completed' ? (
-            <Check aria-label="Done" className="mt-0.5 size-3.5 shrink-0 text-good" />
+            <Check aria-label="Done" className="mt-0.5 size-3.5 shrink-0 text-success" />
           ) : item.status === 'in_progress' ? (
-            <CircleDot aria-label="In progress" className="mt-0.5 size-3.5 shrink-0 text-accent-text" />
+            <CircleDot aria-label="In progress" className="mt-0.5 size-3.5 shrink-0 text-primary" />
           ) : (
-            <Circle aria-label="Not started" className="mt-0.5 size-3.5 shrink-0 text-muted" />
+            <Circle aria-label="Not started" className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
           )}
-          <span dir="auto" className={item.status === 'completed' ? 'text-muted line-through' : undefined}>
+          <span dir="auto" className={item.status === 'completed' ? 'text-muted-foreground line-through' : undefined}>
             {item.content}
           </span>
         </li>
       ))}
-      {items.length > 12 && <li className="text-muted">and {items.length - 12} more</li>}
+      {items.length > 12 && <li className="text-muted-foreground">and {items.length - 12} more</li>}
     </ul>
   );
 }
@@ -278,9 +271,9 @@ export function BackgroundJobs() {
   const detail = list.find(job => job.id === shown) ?? null;
   const stopButton = (job: Job) =>
     open.has(job.state) && (
-      <Button
+      <Action
         size="sm"
-        variant="danger"
+        variant="destructive"
         busy={busy === job.id}
         aria-label={`Stop ${job.title ?? 'job'}`}
         onClick={event => {
@@ -289,17 +282,17 @@ export function BackgroundJobs() {
         }}
       >
         <Square aria-hidden /> Stop
-      </Button>
+      </Action>
     );
   const problem = (job: Job) =>
     (job.state === 'failed' || job.state === 'stopped') && job.error_code ? jobError(job.error_code) : '';
   return (
-    <Card>
-      <CardHeader
+    <Section>
+      <SectionHeader
         title="Background jobs"
         description="Long work the assistant asked to do, such as reading a whole chat. Each one runs after Approve on its card in Telegram and sends its report to the chat where it was asked."
       />
-      <div className="mt-3 border-t border-line">
+      <div className="border-t">
         {jobs.data?.members && (
           <MemberSpendRow
             spend={jobs.data.members}
@@ -312,67 +305,58 @@ export function BackgroundJobs() {
         ) : !jobs.data ? (
           <LoadingRows rows={2} />
         ) : !list.length ? (
-          <p className="px-5 py-4 text-[13px] text-muted">
+          <p className="px-4 py-4 text-sm text-muted-foreground">
             No jobs yet. When you ask for something big in Telegram, the assistant offers a job with its time and cost.
           </p>
         ) : (
           <>
-            <Table aria-label="Background jobs" className="max-sm:block">
-              <thead className="max-sm:sr-only">
-                <tr>
-                  <Th scope="col">Job</Th>
-                  <Th scope="col">Status</Th>
-                  <Th scope="col">Progress</Th>
-                  <Th scope="col">
+            <Table stack aria-label="Background jobs">
+              <TableHeader>
+                <TableRow>
+                  <TableHead scope="col">Job</TableHead>
+                  <TableHead scope="col">Status</TableHead>
+                  <TableHead scope="col">Progress</TableHead>
+                  <TableHead scope="col">
                     <span className="sr-only">Stop</span>
-                  </Th>
-                </tr>
-              </thead>
-              <tbody className="max-sm:block">
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
                 {list.slice(at * JOBS, at * JOBS + JOBS).map(job => {
                   const [label, tone] = jobLabel(job);
                   const cleanup = job.machine ? cleanupLine(job.machine_cleanup, job.machine.name) : null;
                   const error = problem(job);
                   return (
-                    <tr
-                      key={job.id}
-                      className="cursor-pointer hover:bg-subtle/60 max-sm:flex max-sm:flex-wrap max-sm:items-center max-sm:gap-x-3 max-sm:border-b max-sm:border-line max-sm:px-4 max-sm:py-2"
-                      onClick={() => setShown(job.id)}
-                    >
-                      <Td className="max-sm:w-full max-sm:border-0 max-sm:p-0">
-                        <button
-                          type="button"
-                          className="text-left font-medium hover:underline"
-                          dir="auto"
-                          onClick={() => setShown(job.id)}
-                        >
-                          {job.title ?? 'Job'}
-                        </button>
-                        <p className="text-xs text-muted">{whereLine(job, chatName)}</p>
-                      </Td>
-                      <Td className="text-[13px] whitespace-nowrap max-sm:border-0 max-sm:p-0 max-sm:py-1">
+                    <TableRow key={job.id} className="cursor-pointer" onClick={() => setShown(job.id)}>
+                      <TableCell className="stacked:w-full">
+                        <RowName onClick={() => setShown(job.id)}>{job.title ?? 'Job'}</RowName>
+                        <p className="text-xs text-muted-foreground">{whereLine(job, chatName)}</p>
+                      </TableCell>
+                      <TableCell className="text-sm whitespace-nowrap">
                         <span className="inline-flex items-center gap-1.5">
                           <Dot tone={tone} />
                           {label}
                         </span>
-                      </Td>
-                      <Td
-                        className="text-[13px] text-muted max-sm:order-3 max-sm:w-full max-sm:border-0 max-sm:p-0"
+                      </TableCell>
+                      <TableCell
+                        className="text-sm text-muted-foreground stacked:order-3 stacked:w-full"
                         title={dateTime(job.created_at)}
                       >
                         {jobProgress(job)}
                         {error && <span className="block">{error}</span>}
                         {cleanup && (
-                          <span className={`block ${cleanup.tone === 'warn' ? 'text-warn' : ''}`}>{cleanup.text}</span>
+                          <span className={`block ${cleanup.tone === 'warn' ? 'text-warning' : ''}`}>
+                            {cleanup.text}
+                          </span>
                         )}
-                      </Td>
-                      <Td className="py-1.5 text-right whitespace-nowrap max-sm:ml-auto max-sm:border-0 max-sm:p-0">
+                      </TableCell>
+                      <TableCell className="py-1.5 text-right whitespace-nowrap stacked:ml-auto">
                         {stopButton(job)}
-                      </Td>
-                    </tr>
+                      </TableCell>
+                    </TableRow>
                   );
                 })}
-              </tbody>
+              </TableBody>
             </Table>
             <Pager
               page={at}
@@ -393,34 +377,34 @@ export function BackgroundJobs() {
         {detail && (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center gap-2">
-              <Badge tone={jobLabel(detail)[1]} dot>
+              <StatusBadge tone={jobLabel(detail)[1]} dot>
                 {jobLabel(detail)[0]}
-              </Badge>
-              <span className="text-[13px] text-muted" title={dateTime(detail.created_at)}>
+              </StatusBadge>
+              <span className="text-sm text-muted-foreground" title={dateTime(detail.created_at)}>
                 {jobProgress(detail)}
               </span>
             </div>
-            {problem(detail) && <p className="text-[13px] text-muted">{problem(detail)}</p>}
+            {problem(detail) && <p className="text-sm text-muted-foreground">{problem(detail)}</p>}
             {detail.machine &&
               (cleanup =>
                 cleanup && (
-                  <p className={`text-[13px] ${cleanup.tone === 'warn' ? 'text-warn' : 'text-muted'}`}>
+                  <p className={`text-sm ${cleanup.tone === 'warn' ? 'text-warning' : 'text-muted-foreground'}`}>
                     {cleanup.text}
                   </p>
                 ))(cleanupLine(detail.machine_cleanup, detail.machine.name))}
             {detail.machine && detail.steps?.length ? <Plan steps={detail.steps} /> : null}
             {detail.todo.length > 0 && (
               <div>
-                <p className="text-xs font-medium text-muted">To-do list</p>
+                <p className="text-xs font-medium text-muted-foreground">To-do list</p>
                 <TodoList items={detail.todo} />
               </div>
             )}
             {!detail.todo.length && !(detail.machine && detail.steps?.length) && (
-              <p className="text-[13px] text-muted">This job has no plan or to-do list.</p>
+              <p className="text-sm text-muted-foreground">This job has no plan or to-do list.</p>
             )}
             {detail.machine && detail.started_at && (
               <a
-                className="inline-flex items-center gap-1 text-[13px] text-accent-text hover:underline"
+                className="inline-flex items-center gap-1 text-sm link"
                 href={href('system', {view: 'machines', job: detail.id})}
               >
                 <ScrollText className="size-3.5" aria-hidden /> Commands it ran on {detail.machine.name}
@@ -429,7 +413,7 @@ export function BackgroundJobs() {
           </div>
         )}
       </Drawer>
-    </Card>
+    </Section>
   );
 }
 
@@ -531,21 +515,21 @@ export function BackgroundJobLimits() {
     discard: reset,
   });
   return (
-    <Card>
-      <CardHeader
+    <Section>
+      <SectionHeader
         title="Background jobs"
         description="Limits for long work the assistant runs after Approve, such as reading a whole chat. A job approved with a higher estimate gets half again over its estimate. The two member marks count what jobs members approved themselves spend in a UTC day."
       />
-      <div className="mt-3 border-t border-line">
+      <div className="border-t">
         {saved.error && !data ? (
           <LoadError what="the job limits" className="m-5" onRetry={() => void refreshResources()} />
         ) : !data ? (
           <LoadingRows rows={3} />
         ) : (
           <>
-            <div className="grid gap-4 px-5 py-4 sm:grid-cols-3">
+            <div className="grid gap-4 px-4 py-4 sm:grid-cols-3">
               {fields.map(field => (
-                <Field key={field.key} label={field.title} hint={field.hint} htmlFor={'job-' + field.key}>
+                <FormField key={field.key} label={field.title} hint={field.hint} htmlFor={'job-' + field.key}>
                   <Input
                     id={'job-' + field.key}
                     type="number"
@@ -556,7 +540,7 @@ export function BackgroundJobLimits() {
                     value={String(value(field.key) ?? '')}
                     onChange={e => edit(field.key, Number(e.target.value))}
                   />
-                </Field>
+                </FormField>
               ))}
             </div>
             <SettingRow
@@ -566,14 +550,14 @@ export function BackgroundJobLimits() {
             >
               <Switch
                 id="job-box-tools"
-                label="Sealed box for jobs"
+                aria-label="Sealed box for jobs"
                 checked={box}
-                onChange={next => edit('box_tools', next)}
+                onCheckedChange={next => edit('box_tools', next)}
               />
             </SettingRow>
           </>
         )}
       </div>
-    </Card>
+    </Section>
   );
 }

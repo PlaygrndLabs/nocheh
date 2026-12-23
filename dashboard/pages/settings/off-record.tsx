@@ -1,9 +1,13 @@
 import {useRef, useState} from 'react';
-import {X} from 'lucide-react';
+import {Button} from '@/components/ui/button';
+import {Input} from '@/components/ui/input';
 import {addOffRecordTags, offRecordTags} from '../../lib/off-record';
 import {useSettings} from '../../lib/settings';
-import {Button, Card, CardHeader, Input, Notice, SettingRow} from '../../ui/core';
+import {Section, SectionHeader} from '../../ui/section';
+import {SettingRow} from '../../ui/setting';
+import {Notice} from '../../ui/states';
 import {Unsaved} from './telegram';
+import {Chip, ChipList} from '../../ui/chip';
 
 const setting = 'NOCHEH_OFF_RECORD_TAGS';
 
@@ -33,13 +37,12 @@ export function OffRecordSettings() {
     card.current?.focus();
   };
   return (
-    <Card>
-      <CardHeader
+    <Section>
+      <SectionHeader
         title="Off the record"
         description="Nocheh never saves, reads or answers a Telegram message with one of these hashtags."
-        className="pb-3"
       />
-      <div className="border-t border-line">
+      <div className="border-t">
         <SettingRow
           title={
             <>
@@ -49,7 +52,7 @@ export function OffRecordSettings() {
           }
           description={
             problem ? (
-              <span className="text-bad" role="alert">
+              <span className="text-destructive" role="alert">
                 {problem}
               </span>
             ) : typed.trim() ? (
@@ -63,27 +66,13 @@ export function OffRecordSettings() {
         >
           <div className="space-y-2 outline-none" ref={card} tabIndex={-1}>
             {tags.length > 0 && (
-              <ul className="flex flex-wrap gap-1.5" aria-label="Off-the-record hashtags">
+              <ChipList label="Off-the-record hashtags">
                 {tags.map(tag => (
-                  <li
-                    key={tag}
-                    className="inline-flex max-w-full items-center gap-1 rounded-full border border-line bg-subtle py-0.5 pr-1 pl-2.5 text-xs"
-                  >
-                    <span className="truncate" dir="auto">
-                      {'#' + tag}
-                    </span>
-                    <button
-                      type="button"
-                      disabled={s.busy}
-                      aria-label={'Remove #' + tag}
-                      className="rounded-full p-0.5 text-muted hover:bg-line hover:text-fg"
-                      onClick={() => remove(tag)}
-                    >
-                      <X className="size-3.5" aria-hidden />
-                    </button>
-                  </li>
+                  <Chip key={tag} item disabled={s.busy} remove={'Remove #' + tag} onRemove={() => remove(tag)}>
+                    {'#' + tag}
+                  </Chip>
                 ))}
-              </ul>
+              </ChipList>
             )}
             <form
               className="flex gap-2"
@@ -105,20 +94,20 @@ export function OffRecordSettings() {
                   setProblem('');
                 }}
               />
-              <Button type="submit" disabled={s.busy}>
+              <Button variant="outline" type="submit" disabled={s.busy}>
                 Add
               </Button>
             </form>
           </div>
         </SettingRow>
         {!tags.length && (
-          <div className="border-t border-line px-5 py-4">
+          <div className="border-t px-4 py-4">
             <Notice tone="warn" title="No hashtag is off the record.">
               Nocheh saves every message it gets.
             </Notice>
           </div>
         )}
       </div>
-    </Card>
+    </Section>
   );
 }

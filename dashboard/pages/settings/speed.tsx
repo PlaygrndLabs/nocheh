@@ -1,5 +1,8 @@
+import {NativeSelect, NativeSelectOption} from '@/components/ui/native-select';
 import {useSettings} from '../../lib/settings';
-import {Card, CardHeader, Notice, Select, SettingRow} from '../../ui/core';
+import {Section, SectionHeader} from '../../ui/section';
+import {SettingRow} from '../../ui/setting';
+import {Notice} from '../../ui/states';
 import {Unsaved} from './telegram';
 
 export const speedKeys = ['NOCHEH_PARALLEL_REPLIES', 'NOCHEH_PARALLEL_RUNS', 'NOCHEH_PARALLEL_GUARD_CHECKS'];
@@ -37,13 +40,12 @@ export function SpeedSettings() {
           Chats answered at once can’t be more than assistant runs at once. Lower it or raise the runs.
         </Notice>
       )}
-      <Card>
-        <CardHeader
+      <Section>
+        <SectionHeader
           title="Speed"
           description="How much Nocheh does at the same time. Higher is faster but uses more memory and model calls."
-          className="pb-3"
         />
-        <div className="border-t border-line">
+        <div className="border-t">
           {rows.map(row => (
             <SettingRow
               key={row.key}
@@ -56,22 +58,22 @@ export function SpeedSettings() {
               }
               description={row.description}
             >
-              <Select
+              <NativeSelect
                 id={row.key}
                 value={s.value(row.key)}
                 disabled={s.busy}
                 onChange={e => s.set(row.key, e.target.value)}
               >
                 {row.options.map(option => (
-                  <option key={option} value={option}>
+                  <NativeSelectOption key={option} value={option}>
                     {option}
-                  </option>
+                  </NativeSelectOption>
                 ))}
-              </Select>
+              </NativeSelect>
             </SettingRow>
           ))}
         </div>
-      </Card>
+      </Section>
     </>
   );
 }

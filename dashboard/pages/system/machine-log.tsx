@@ -5,6 +5,8 @@
  */
 import {useState, type ReactNode} from 'react';
 import {ScrollText} from 'lucide-react';
+import {NativeSelect, NativeSelectOption} from '@/components/ui/native-select';
+import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table';
 import {
   commandAdvice,
   commandKinds,
@@ -19,25 +21,16 @@ import {useParam} from '../../lib/navigation';
 import {useResource} from '../../lib/resource';
 import {href, setParams} from '../../lib/routes';
 import {ago, bytes, count, dateTime, duration} from '../../lib/system-format';
-import {
-  Badge,
-  Card,
-  CardHeader,
-  Empty,
-  Field,
-  LoadError,
-  LoadingRows,
-  Notice,
-  Pager,
-  Select,
-  Table,
-  Td,
-  Technical,
-  Th,
-} from '../../ui/core';
+import {Technical} from '../../ui/details';
+import {FormField, TickLine} from '../../ui/form';
+import {Pager} from '../../ui/pager';
+import {Section, SectionHeader} from '../../ui/section';
+import {EmptyState, LoadError, LoadingRows, Notice} from '../../ui/states';
+import {StatusBadge} from '../../ui/status';
 import {Drawer} from '../../ui/overlay';
 import {Exact} from '../inbox/review-drawer';
 import type {Job} from './jobs';
+import {RowName} from '../../ui/list';
 
 type Page = {commands: MachineCommand[]; next: number | null};
 
@@ -57,39 +50,37 @@ export function MachineLogView() {
   return (
     <>
       <div className="flex flex-wrap items-end gap-3">
-        <Field label="Machine" htmlFor="log-machine" className="w-full sm:w-56">
-          <Select
+        <FormField label="Machine" htmlFor="log-machine" className="w-full sm:w-56">
+          <NativeSelect
             id="log-machine"
             value={machine}
             onChange={e => setParams({machine: e.target.value, command: null}, true)}
           >
-            <option value="">All machines</option>
+            <NativeSelectOption value="">All machines</NativeSelectOption>
             {[...machineNames].map(([id, name]) => (
-              <option key={id} value={id}>
+              <NativeSelectOption key={id} value={id}>
                 {name}
-              </option>
+              </NativeSelectOption>
             ))}
-          </Select>
-        </Field>
-        <Field label="Job" htmlFor="log-job" className="w-full sm:w-72">
-          <Select id="log-job" value={job} onChange={e => setParams({job: e.target.value, command: null}, true)}>
-            <option value="">All jobs</option>
+          </NativeSelect>
+        </FormField>
+        <FormField label="Job" htmlFor="log-job" className="w-full sm:w-72">
+          <NativeSelect id="log-job" value={job} onChange={e => setParams({job: e.target.value, command: null}, true)}>
+            <NativeSelectOption value="">All jobs</NativeSelectOption>
             {[...jobTitles].map(([id, title]) => (
-              <option key={id} value={id}>
+              <NativeSelectOption key={id} value={id}>
                 {title}
-              </option>
+              </NativeSelectOption>
             ))}
-          </Select>
-        </Field>
-        <label className="flex h-9 items-center gap-2 text-[13px]">
-          <input
-            type="checkbox"
-            className="size-4 accent-[var(--accent)]"
-            checked={all}
-            onChange={e => setParams({all: e.target.checked ? '1' : null, command: null}, true)}
-          />
+          </NativeSelect>
+        </FormField>
+        <TickLine
+          className="h-9 items-center"
+          checked={all}
+          onChange={ticked => setParams({all: ticked ? '1' : null, command: null}, true)}
+        >
           All commands, also internal ones
-        </label>
+        </TickLine>
       </div>
       <Log key={machine + ':' + job + ':' + all} machine={machine} job={job} all={all} />
     </>
@@ -102,71 +93,72 @@ function Log({machine, job, all}: {machine: string; job: string; all: boolean}) 
   const rows = data?.commands ?? [];
   const filtered = !!(machine || job);
   return (
-    <Card>
-      <CardHeader
+    <Section>
+      <SectionHeader
         title="Machine log"
         description="Every command a job ran on your machines, newest first, as the assistant asked for it. Nocheh keeps fingerprints of what ran and of what it printed, not the output."
       />
-      <div className="mt-3">
+      <div className="border-t">
         {error && (
-          <div className="px-5 pb-3">
+          <div className="p-4">
             <LoadError what="the machine log" />
           </div>
         )}
         {!data && !error ? (
           <LoadingRows rows={5} />
         ) : data && !rows.length ? (
-          <Empty icon={ScrollText} title={filtered ? 'No commands match' : 'No commands yet'}>
+          <EmptyState icon={ScrollText} title={filtered ? 'No commands match' : 'No commands yet'}>
             {filtered
               ? 'Try another machine or job.'
               : 'Commands appear here when a job you approved works on one of your machines.'}
-          </Empty>
+          </EmptyState>
         ) : rows.length ? (
           <>
             <Table aria-label="Machine commands">
-              <thead>
-                <tr>
-                  <Th scope="col">Time</Th>
-                  <Th scope="col" className="hidden md:table-cell">
+              <TableHeader>
+                <TableRow>
+                  <TableHead scope="col">Time</TableHead>
+                  <TableHead scope="col" className="hidden md:table-cell">
                     Machine
-                  </Th>
-                  <Th scope="col" className="hidden lg:table-cell">
+                  </TableHead>
+                  <TableHead scope="col" className="hidden lg:table-cell">
                     Job
-                  </Th>
-                  <Th scope="col" className="hidden sm:table-cell">
+                  </TableHead>
+                  <TableHead scope="col" className="hidden sm:table-cell">
                     Kind
-                  </Th>
-                  <Th scope="col">Command</Th>
-                  <Th scope="col">Exit</Th>
-                  <Th scope="col" className="hidden sm:table-cell">
+                  </TableHead>
+                  <TableHead scope="col">Command</TableHead>
+                  <TableHead scope="col">Exit</TableHead>
+                  <TableHead scope="col" className="hidden sm:table-cell">
                     State
-                  </Th>
-                </tr>
-              </thead>
-              <tbody>
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
                 {rows.map(row => {
                   const [state, tone] = commandState(row.state);
                   const exit = exitBadge(row.exit_code);
                   return (
-                    <tr
+                    <TableRow
                       key={row.id}
-                      className="cursor-pointer hover:bg-subtle/60 [&>td]:align-middle"
+                      className="cursor-pointer hover:bg-accent/60 [&>td]:align-middle"
                       onClick={() => setParams({command: String(row.id)})}
                     >
-                      <Td className="whitespace-nowrap text-muted">
+                      <TableCell className="whitespace-nowrap text-muted-foreground">
                         <time dateTime={row.started_at} title={dateTime(row.started_at)}>
                           {ago(row.started_at)}
                         </time>
-                      </Td>
-                      <Td className="hidden max-w-40 truncate md:table-cell">{row.machine_name}</Td>
-                      <Td className="hidden max-w-56 truncate text-muted lg:table-cell" dir="auto">
+                      </TableCell>
+                      <TableCell className="hidden max-w-40 truncate md:table-cell">{row.machine_name}</TableCell>
+                      <TableCell className="hidden max-w-56 truncate text-muted-foreground lg:table-cell" dir="auto">
                         {row.job_title ?? (row.job_id ? 'Job ' + row.job_id.slice(0, 8) : '—')}
-                      </Td>
-                      <Td className="hidden text-muted sm:table-cell">{commandKinds[row.kind] ?? row.kind}</Td>
-                      <Td className="w-full max-w-0 min-w-40">
-                        <button
-                          type="button"
-                          className="block w-full truncate text-left font-mono text-[13px] leading-5 hover:underline"
+                      </TableCell>
+                      <TableCell className="hidden text-muted-foreground sm:table-cell">
+                        {commandKinds[row.kind] ?? row.kind}
+                      </TableCell>
+                      <TableCell className="w-full max-w-0 min-w-40">
+                        <RowName
+                          className="block w-full truncate font-mono font-normal"
                           title={row.command}
                           onClick={event => {
                             event.stopPropagation();
@@ -174,19 +166,23 @@ function Log({machine, job, all}: {machine: string; job: string; all: boolean}) 
                           }}
                         >
                           {row.command}
-                        </button>
-                        <p className="text-xs text-muted md:hidden">{row.machine_name}</p>
-                      </Td>
-                      <Td className="tabular">
-                        {exit ? <Badge tone={exit.tone}>{exit.label}</Badge> : <span className="text-muted">—</span>}
-                      </Td>
-                      <Td className="hidden whitespace-nowrap sm:table-cell">
-                        <Badge tone={tone}>{state}</Badge>
-                      </Td>
-                    </tr>
+                        </RowName>
+                        <p className="text-xs text-muted-foreground md:hidden">{row.machine_name}</p>
+                      </TableCell>
+                      <TableCell className="tabular">
+                        {exit ? (
+                          <StatusBadge tone={exit.tone}>{exit.label}</StatusBadge>
+                        ) : (
+                          <span className="text-muted-foreground">—</span>
+                        )}
+                      </TableCell>
+                      <TableCell className="hidden whitespace-nowrap sm:table-cell">
+                        <StatusBadge tone={tone}>{state}</StatusBadge>
+                      </TableCell>
+                    </TableRow>
                   );
                 })}
-              </tbody>
+              </TableBody>
             </Table>
             <Pager
               page={pages.length - 1}
@@ -200,7 +196,7 @@ function Log({machine, job, all}: {machine: string; job: string; all: boolean}) 
         ) : null}
       </div>
       <CommandDrawer rows={rows} loaded={!!data} />
-    </Card>
+    </Section>
   );
 }
 
@@ -222,7 +218,7 @@ function CommandDrawer({rows, loaded}: {rows: MachineCommand[]; loaded: boolean}
         [
           'Job',
           row.job_id ? (
-            <a className="text-accent-text hover:underline" href={href('system', {view: 'machines', job: row.job_id})}>
+            <a className="link" href={href('system', {view: 'machines', job: row.job_id})}>
               {row.job_title ?? 'Job ' + row.job_id.slice(0, 8)}
             </a>
           ) : (
@@ -253,12 +249,14 @@ function CommandDrawer({rows, loaded}: {rows: MachineCommand[]; loaded: boolean}
       ) : (
         <div className="space-y-5">
           <div className="flex flex-wrap items-center gap-2">
-            <Badge tone={tone} dot>
+            <StatusBadge tone={tone} dot>
               {state}
-            </Badge>
-            {row.error_code && <span className="text-[13px] text-muted">{machineErrorWords(row.error_code)}</span>}
+            </StatusBadge>
+            {row.error_code && (
+              <span className="text-sm text-muted-foreground">{machineErrorWords(row.error_code)}</span>
+            )}
           </div>
-          {commandAdvice(row.error_code) && <p className="text-[13px] text-warn">{commandAdvice(row.error_code)}</p>}
+          {commandAdvice(row.error_code) && <p className="text-sm text-warning">{commandAdvice(row.error_code)}</p>}
           <Exact
             label={
               row.kind === 'test' || row.kind === 'cleanup'
@@ -272,26 +270,26 @@ function CommandDrawer({rows, loaded}: {rows: MachineCommand[]; loaded: boolean}
           <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
             {facts.map(([label, value]) => (
               <div key={label} className="min-w-0">
-                <dt className="text-xs text-muted">{label}</dt>
+                <dt className="text-xs text-muted-foreground">{label}</dt>
                 <dd className="mt-0.5 break-words">{value}</dd>
               </div>
             ))}
           </dl>
           {row.script_sha256 && (
             <div>
-              <p className="mb-1 text-xs text-muted">Fingerprint of what ran (SHA-256)</p>
-              <p className="font-mono text-[13px] break-all">{row.script_sha256}</p>
+              <p className="mb-1 text-xs text-muted-foreground">Fingerprint of what ran (SHA-256)</p>
+              <p className="font-mono text-sm break-all">{row.script_sha256}</p>
             </div>
           )}
           <div>
-            <p className="mb-1 text-xs text-muted">Fingerprint of what it printed (SHA-256)</p>
+            <p className="mb-1 text-xs text-muted-foreground">Fingerprint of what it printed (SHA-256)</p>
             {running ? (
-              <p className="text-[13px]">Not known yet</p>
+              <p className="text-sm">Not known yet</p>
             ) : (
-              <p className="font-mono text-[13px] break-all">{row.output_sha256 ?? '—'}</p>
+              <p className="font-mono text-sm break-all">{row.output_sha256 ?? '—'}</p>
             )}
           </div>
-          <p className="text-xs text-muted">
+          <p className="text-xs text-muted-foreground">
             Log entry {count(row.id)}.{' '}
             {row.script_sha256
               ? 'What ran is the whole script the machine got: the command with the assistant’s own setup around it. '

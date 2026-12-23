@@ -5,6 +5,9 @@
  */
 import {useEffect, useRef, useState, type ReactNode} from 'react';
 import {Bot, CornerDownRight, Download, FileText, Lock, Play} from 'lucide-react';
+import {Badge} from '@/components/ui/badge';
+import {Button} from '@/components/ui/button';
+import {Skeleton} from '@/components/ui/skeleton';
 import {apiBase, authedFetch, download, exportJSON} from '../../lib/api';
 import {useResource, refreshResources} from '../../lib/resource';
 import {href} from '../../lib/routes';
@@ -28,7 +31,10 @@ import {
   type ReplyPreview,
 } from '../../lib/messages-format';
 import {sourceContentLabel} from '../../../src/source-content';
-import {Badge, Button, Details, LoadError, Notice, Skeleton, Technical} from '../../ui/core';
+import {Action} from '../../ui/action';
+import {Details, Technical} from '../../ui/details';
+import {LoadError, Notice} from '../../ui/states';
+import {StatusBadge} from '../../ui/status';
 import {Drawer, useFeedback} from '../../ui/overlay';
 import {GuardEditor} from './agent-copy';
 import {HideControl} from './hide';
@@ -37,10 +43,11 @@ import {useChatNames} from './chat-names';
 import {useCommand} from './use-command';
 import {LearnedSection, ThreadSection} from './thread';
 import {GeneratedVersions, Reprocess} from './versions';
+import {Quote} from '../../ui/quote';
 
-function Section({title, aside, children}: {title: ReactNode; aside?: ReactNode; children: ReactNode}) {
+function Part({title, aside, children}: {title: ReactNode; aside?: ReactNode; children: ReactNode}) {
   return (
-    <section className="border-t border-line pt-4 first:border-t-0 first:pt-0">
+    <section className="border-t pt-4 first:border-t-0 first:pt-0">
       <div className="mb-2.5 flex flex-wrap items-center gap-2">
         <h3 className="text-sm font-semibold">{title}</h3>
         {aside}
@@ -142,53 +149,55 @@ function MessageDetail({id, record, onOpen}: {id: string; record: any; onOpen: (
       {(status || action) && (
         <div className="flex flex-wrap items-center gap-2">
           {status && (
-            <Badge tone={status.tone} dot>
+            <StatusBadge tone={status.tone} dot>
               {status.label}
-            </Badge>
+            </StatusBadge>
           )}
-          {status?.note && <span className="text-xs text-muted">{status.note}</span>}
+          {status?.note && <span className="text-xs text-muted-foreground">{status.note}</span>}
           {action && (
             <a
               href={href('inbox', {action: action.id})}
               className="rounded-full focus-visible:ring-2 focus-visible:ring-ring"
             >
-              <Badge tone={actionStatus(action).tone} className="underline-offset-2 hover:underline">
+              <StatusBadge tone={actionStatus(action).tone} className="underline-offset-2 hover:underline">
                 {actionStatus(action).label}
                 {action.count > 1 ? ` (${action.count})` : ''} ›
-              </Badge>
+              </StatusBadge>
             </a>
           )}
         </div>
       )}
 
-      <Section
+      <Part
         title="Original"
         aside={
-          <Badge>
+          <Badge variant="secondary">
             <Lock className="size-3" aria-hidden /> Never changed
           </Badge>
         }
       >
-        <div className="rounded-lg border border-line bg-subtle/50 px-3.5 py-3">
-          {sender && <p className="mb-1 text-xs font-medium text-muted">{sender}</p>}
+        <div className="rounded-lg border bg-muted/50 px-3.5 py-3">
+          {sender && <p className="mb-1 text-xs font-medium text-muted-foreground">{sender}</p>}
           {text ? (
             <p dir="auto" className="text-sm whitespace-pre-wrap break-words">
               {text}
             </p>
           ) : (
-            <p className="text-sm text-muted italic">
+            <p className="text-sm text-muted-foreground italic">
               {row?.reaction_preview ? reactionText(row) : types.length ? contentText(types) : 'Message without text'}
             </p>
           )}
           {structured && (
-            <p dir="auto" className="mt-1 text-[13px]">
+            <p dir="auto" className="mt-1 text-sm">
               {structured}
             </p>
           )}
           {text && types.length > 0 && (
             <div className="mt-2 flex flex-wrap gap-1.5">
               {types.map(type => (
-                <Badge key={type}>{sourceContentLabel(type)}</Badge>
+                <Badge variant="secondary" key={type}>
+                  {sourceContentLabel(type)}
+                </Badge>
               ))}
             </div>
           )}
@@ -200,21 +209,21 @@ function MessageDetail({id, record, onOpen}: {id: string; record: any; onOpen: (
             ))}
           </ul>
         )}
-      </Section>
+      </Part>
 
       {replies.length > 0 && (
-        <Section title="Assistant replied">
+        <Part title="Assistant replied">
           <ul className="space-y-2">
             {replies.map(reply => (
               <li key={reply.id}>
                 <button
                   type="button"
                   onClick={() => onOpen(reply.id)}
-                  className="flex w-full items-start gap-2 rounded-lg border border-line px-3 py-2 text-left hover:bg-subtle"
+                  className="flex w-full items-start gap-2 rounded-lg border px-3 py-2 text-left hover:bg-accent/50"
                 >
-                  <CornerDownRight className="mt-0.5 size-4 shrink-0 text-muted" aria-hidden />
+                  <CornerDownRight className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
                   <span className="min-w-0 flex-1">
-                    <span className="flex items-center gap-1.5 text-xs text-muted">
+                    <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
                       <Bot className="size-3.5" aria-hidden /> {when(reply.received_at)}
                     </span>
                     <span dir="auto" className="line-clamp-3 block text-sm">
@@ -225,44 +234,46 @@ function MessageDetail({id, record, onOpen}: {id: string; record: any; onOpen: (
               </li>
             ))}
           </ul>
-        </Section>
+        </Part>
       )}
 
-      <Section title="Thread">
+      <Part title="Thread">
         <ThreadSection id={id} />
-      </Section>
+      </Part>
 
-      <Section title="Learned into memory">
+      <Part title="Learned into memory">
         <LearnedSection id={id} />
-      </Section>
+      </Part>
 
       {(hasSpeech(types) || transcripts.length > 0) && (
-        <Section title="Transcript" aside={<Badge tone="info">Generated</Badge>}>
+        <Part title="Transcript" aside={<StatusBadge tone="info">Generated</StatusBadge>}>
           {transcripts.length ? (
             transcripts.map(item => (
               <div key={item.id} className="space-y-1">
                 {transcripts.length > 1 && (
-                  <p className="text-xs font-medium text-muted">
+                  <p className="text-xs font-medium text-muted-foreground">
                     {files.find(file => file.id === item.artifact_id)?.metadata?.file_name || 'Audio'}
                   </p>
                 )}
                 <p dir="auto" className="text-sm whitespace-pre-wrap break-words">
-                  {decode(item.content_base64) || <span className="text-muted italic">The transcript is empty.</span>}
+                  {decode(item.content_base64) || (
+                    <span className="text-muted-foreground italic">The transcript is empty.</span>
+                  )}
                 </p>
               </div>
             ))
           ) : (
-            <p className="text-[13px] text-muted">
+            <p className="text-sm text-muted-foreground">
               {archivedVoice
                 ? 'Archived without transcription. The original audio is kept above.'
                 : 'No transcript yet.'}
             </p>
           )}
-        </Section>
+        </Part>
       )}
 
-      <Section title="Copy the assistant uses">
-        <p className="mb-3 text-[13px] text-muted">
+      <Part title="Copy the assistant uses">
+        <p className="mb-3 text-sm text-muted-foreground">
           Edit this when the assistant should read different wording. The original above never changes.
         </p>
         <GuardEditor kind="events" id={id} onPrepare={() => void prepareNow()} preparing={prepare.busy === 'prepare'} />
@@ -271,24 +282,24 @@ function MessageDetail({id, record, onOpen}: {id: string; record: any; onOpen: (
             {prepare.error}
           </Notice>
         )}
-      </Section>
+      </Part>
 
       {telegram && (
-        <Section title="Hide from the assistant">
+        <Part title="Hide from the assistant">
           <HideControl id={id} />
-        </Section>
+        </Part>
       )}
 
-      <section className="border-t border-line pt-4">
+      <section className="border-t pt-4">
         <Details summary="More details">
           <div className="space-y-5">
             <div>
-              <h4 className="mb-2 text-[13px] font-semibold">Generated versions</h4>
+              <h4 className="mb-2 text-sm font-semibold">Generated versions</h4>
               <GeneratedVersions id={id} />
             </div>
             {files.length > 0 && (
               <div>
-                <h4 className="mb-2 text-[13px] font-semibold">Make a new reading of a file</h4>
+                <h4 className="mb-2 text-sm font-semibold">Make a new reading of a file</h4>
                 <Reprocess id={id} files={files} />
               </div>
             )}
@@ -296,7 +307,7 @@ function MessageDetail({id, record, onOpen}: {id: string; record: any; onOpen: (
               .filter(file => file.state === 'ready')
               .map(file => (
                 <div key={file.id}>
-                  <h4 className="mb-2 text-[13px] font-semibold">
+                  <h4 className="mb-2 text-sm font-semibold">
                     File details the assistant sees · {file.metadata?.file_name || sourceContentLabel(file.kind)}
                   </h4>
                   <GuardEditor kind="artifacts" id={file.id} emptyText="These file details are still being prepared." />
@@ -304,21 +315,17 @@ function MessageDetail({id, record, onOpen}: {id: string; record: any; onOpen: (
               ))}
             {otherGenerated.map(item => (
               <div key={item.id}>
-                <h4 className="mb-2 flex items-center gap-2 text-[13px] font-semibold">
+                <h4 className="mb-2 flex items-center gap-2 text-sm font-semibold">
                   {item.kind.replaceAll('_', ' ').replace(/^./, (letter: string) => letter.toUpperCase())}
-                  <Badge tone="info">Generated</Badge>
+                  <StatusBadge tone="info">Generated</StatusBadge>
                 </h4>
-                <pre
-                  dir="auto"
-                  className="max-h-48 overflow-auto rounded-md bg-subtle px-3 py-2 font-sans text-[13px] whitespace-pre-wrap break-words"
-                >
-                  {decode(item.content_base64)}
-                </pre>
+                <Quote>{decode(item.content_base64)}</Quote>
                 <Technical summary="How it was made" value={item.provenance} />
               </div>
             ))}
             <div className="flex flex-wrap gap-2">
               <Button
+                variant="outline"
                 size="sm"
                 onClick={() =>
                   exportJSON(
@@ -329,9 +336,9 @@ function MessageDetail({id, record, onOpen}: {id: string; record: any; onOpen: (
               >
                 <Download aria-hidden /> Download original as JSON
               </Button>
-              <Button size="sm" variant="ghost" busy={prepare.busy === 'prepare'} onClick={() => void prepareNow()}>
+              <Action size="sm" variant="ghost" busy={prepare.busy === 'prepare'} onClick={() => void prepareNow()}>
                 Prepare the assistant’s copy again
-              </Button>
+              </Action>
             </div>
             <Technical summary="Full stored record" value={record} />
           </div>
@@ -402,25 +409,26 @@ function FileRow({file}: {file: any}) {
   }
 
   return (
-    <li className="rounded-lg border border-line px-3 py-2.5">
+    <li className="rounded-lg border px-3 py-2.5">
       <div className="flex flex-wrap items-center gap-2">
-        <FileText className="size-4 shrink-0 text-muted" aria-hidden />
-        <span className="min-w-0 flex-1 text-[13px]">
+        <FileText className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+        <span className="min-w-0 flex-1 text-sm">
           <span className="font-medium">{sourceContentLabel(file.kind)}</span>
           {name && (
-            <span dir="auto" className="ml-1.5 break-all text-muted">
+            <span dir="auto" className="ml-1.5 break-all text-muted-foreground">
               {name}
             </span>
           )}
-          {length && <span className="ml-1.5 text-muted">{length}</span>}
+          {length && <span className="ml-1.5 text-muted-foreground">{length}</span>}
         </span>
-        {!ready && <Badge>Not downloaded yet</Badge>}
+        {!ready && <Badge variant="secondary">Not downloaded yet</Badge>}
         {ready && media && !url && (
-          <Button size="sm" variant="ghost" busy={loading} onClick={() => void preview()}>
+          <Action size="sm" variant="ghost" busy={loading} onClick={() => void preview()}>
             <Play aria-hidden /> {media === 'image' ? 'View' : 'Play'}
-          </Button>
+          </Action>
         )}
         <Button
+          variant="outline"
           size="sm"
           disabled={!ready}
           onClick={() => download(`/artifacts/${file.id}/download`, name || file.kind + '-' + file.id.slice(0, 8))}
@@ -446,7 +454,7 @@ function FileRow({file}: {file: any}) {
           alt={'Original ' + sourceContentLabel(file.kind).toLowerCase()}
         />
       )}
-      {problem && <p className="mt-1 text-xs text-muted">{problem}</p>}
+      {problem && <p className="mt-1 text-xs text-muted-foreground">{problem}</p>}
     </li>
   );
 }

@@ -10,21 +10,17 @@
  */
 import {useState} from 'react';
 import {Copy, KeyRound, Plug, Unplug} from 'lucide-react';
+import {Button} from '@/components/ui/button';
+import {Switch} from '@/components/ui/switch';
 import {refreshResources, useResource} from '../../lib/resource';
 import {useSettings} from '../../lib/settings';
 import {ago} from '../../lib/system-format';
-import {
-  Badge,
-  Button,
-  Card,
-  CardHeader,
-  Facts,
-  LoadError,
-  LoadingRows,
-  Notice,
-  SettingRow,
-  Switch,
-} from '../../ui/core';
+import {Action} from '../../ui/action';
+import {Section, SectionHeader} from '../../ui/section';
+import {SettingRow} from '../../ui/setting';
+import {Facts} from '../../ui/stat';
+import {LoadError, LoadingRows, Notice} from '../../ui/states';
+import {StatusBadge} from '../../ui/status';
 import {useFeedback} from '../../ui/overlay';
 import {useCommand, when} from '../memory/shared';
 
@@ -53,17 +49,17 @@ export function hookAddress(miniApp: string, project: string): string | null {
 /** One project's GitLab state for the Connections table. */
 export function ProjectGitlab({project}: {project: string}) {
   const status = useResource<CodeConnection>('/tasks/code?scope=' + encodeURIComponent(project));
-  if (status.error && !status.data) return <span className="text-muted">Couldn’t check</span>;
-  if (!status.data) return <span className="text-muted">…</span>;
-  if (!status.data.connected) return <span className="text-muted">None</span>;
+  if (status.error && !status.data) return <span className="text-muted-foreground">Couldn’t check</span>;
+  if (!status.data) return <span className="text-muted-foreground">…</span>;
+  if (!status.data.connected) return <span className="text-muted-foreground">None</span>;
   return status.data.received_at ? (
-    <Badge tone="good" dot>
+    <StatusBadge tone="good" dot>
       On
-    </Badge>
+    </StatusBadge>
   ) : (
-    <Badge tone="warn" dot>
+    <StatusBadge tone="warn" dot>
       Waiting for GitLab
-    </Badge>
+    </StatusBadge>
   );
 }
 
@@ -71,14 +67,11 @@ function CopyRow({label, value}: {label: string; value: string}) {
   const feedback = useFeedback();
   return (
     <div className="flex items-center gap-2">
-      <code
-        className="min-w-0 flex-1 rounded-md bg-subtle px-2 py-1.5 font-mono text-[12px] break-all"
-        aria-label={label}
-      >
+      <code className="min-w-0 flex-1 rounded-md bg-muted px-2 py-1.5 font-mono text-xs break-all" aria-label={label}>
         {value}
       </code>
       <Button
-        variant="secondary"
+        variant="outline"
         size="sm"
         onClick={() =>
           void navigator.clipboard.writeText(value).then(
@@ -139,41 +132,41 @@ export function GitlabConnection({project}: {project: {id: string; name: string}
     return <LoadError what="this project’s GitLab" onRetry={() => void refreshResources()} />;
   if (!status.data)
     return (
-      <Card>
+      <Section>
         <LoadingRows rows={2} />
-      </Card>
+      </Section>
     );
   const data = status.data;
   const miniApp = settings.saved('NOCHEH_MINI_APP_URL') ?? '';
   const address = hookAddress(miniApp, project.id);
   return (
-    <Card aria-labelledby={id}>
-      <CardHeader
+    <Section aria-labelledby={id}>
+      <SectionHeader
         id={id}
         title="GitLab for this project"
         description="GitLab tells Nocheh about each push and merge request. Nocheh reads the branch, who it is by and each commit’s first line together with the chat of the project’s groups, and updates the tasks that work is for. A task can also name its branches, and then shows their last push and merge request. Nocheh reads no code and never calls GitLab."
         action={
           !data.connected ? (
-            <Badge dot>Off</Badge>
+            <StatusBadge dot>Off</StatusBadge>
           ) : data.received_at ? (
-            <Badge tone="good" dot>
+            <StatusBadge tone="good" dot>
               Connected
-            </Badge>
+            </StatusBadge>
           ) : (
-            <Badge tone="warn" dot>
+            <StatusBadge tone="warn" dot>
               Waiting for GitLab
-            </Badge>
+            </StatusBadge>
           )
         }
       />
-      <div className="mt-3 border-t border-line">
+      <div className="border-t">
         {command.error && (
-          <div className="px-5 pt-4">
+          <div className="px-4 pt-4">
             <Notice tone="bad">{command.error}</Notice>
           </div>
         )}
         {!address && (
-          <div className="px-5 pt-4">
+          <div className="px-4 pt-4">
             <Notice tone="warn">
               GitLab reaches Nocheh on the mini app’s public address, and none is saved yet. Set it in{' '}
               <a className="underline" href="#settings?view=telegram&tab=miniapp">
@@ -189,25 +182,20 @@ export function GitlabConnection({project}: {project: {id: string; name: string}
             description="Turning it on makes an address and a secret for this project. You paste both into the webhook settings of each GitLab project that holds its code."
           >
             <div className="flex sm:justify-end">
-              <Button
-                variant="primary"
-                busy={command.busy}
-                disabled={command.busy || !address}
-                onClick={() => void turn(true)}
-              >
+              <Action busy={command.busy} disabled={command.busy || !address} onClick={() => void turn(true)}>
                 <Plug aria-hidden /> Turn on
-              </Button>
+              </Action>
             </div>
           </SettingRow>
         ) : (
           <>
-            <div className="space-y-3 px-5 py-4">
+            <div className="space-y-3 px-4 py-4">
               {secret && (
                 <Notice tone="info" title="Copy the secret now">
                   It is shown only this once. If you lose it, make a new one.
                 </Notice>
               )}
-              <ol className="list-decimal space-y-2.5 pl-5 text-[13px]">
+              <ol className="list-decimal space-y-2.5 pl-4 text-sm">
                 <li>
                   On GitLab, open the project, then <strong>Settings › Webhooks › Add new webhook</strong>.
                 </li>
@@ -218,7 +206,7 @@ export function GitlabConnection({project}: {project: {id: string; name: string}
                   {address ? (
                     <CopyRow label="Webhook address" value={address} />
                   ) : (
-                    <p className="text-muted">No address yet.</p>
+                    <p className="text-muted-foreground">No address yet.</p>
                   )}
                 </li>
                 <li className="space-y-1.5">
@@ -228,7 +216,7 @@ export function GitlabConnection({project}: {project: {id: string; name: string}
                   {secret ? (
                     <CopyRow label="Secret" value={secret} />
                   ) : (
-                    <p className="text-muted">Hidden. It was shown once, when it was made.</p>
+                    <p className="text-muted-foreground">Hidden. It was shown once, when it was made.</p>
                   )}
                 </li>
                 <li>
@@ -257,7 +245,7 @@ export function GitlabConnection({project}: {project: {id: string; name: string}
               }
             >
               <div className="flex flex-wrap gap-2 sm:justify-end">
-                <Button variant="secondary" disabled={command.busy} onClick={() => void renew()}>
+                <Button variant="outline" disabled={command.busy} onClick={() => void renew()}>
                   <KeyRound aria-hidden /> New secret
                 </Button>
                 <Button variant="ghost" disabled={command.busy} onClick={() => void disconnect()}>
@@ -275,8 +263,8 @@ export function GitlabConnection({project}: {project: {id: string; name: string}
               <div className="flex sm:justify-end">
                 <Switch
                   checked={data.notices.merge}
-                  onChange={on => void tell('merge', on)}
-                  label="Tell the group about merge requests"
+                  onCheckedChange={on => void tell('merge', on)}
+                  aria-label="Tell the group about merge requests"
                   disabled={command.busy}
                 />
               </div>
@@ -291,8 +279,8 @@ export function GitlabConnection({project}: {project: {id: string; name: string}
               <div className="flex sm:justify-end">
                 <Switch
                   checked={data.notices.push}
-                  onChange={on => void tell('push', on)}
-                  label="Tell the group about pushes"
+                  onCheckedChange={on => void tell('push', on)}
+                  aria-label="Tell the group about pushes"
                   disabled={command.busy}
                 />
               </div>
@@ -300,6 +288,6 @@ export function GitlabConnection({project}: {project: {id: string; name: string}
           </>
         )}
       </div>
-    </Card>
+    </Section>
   );
 }

@@ -3,7 +3,7 @@
  * Internal names (service ids, workflow families, stage codes) never reach the
  * screen directly; unknown codes fall back to readable text.
  */
-import type {Tone} from '../ui/core';
+import type {Tone} from '../ui/status';
 
 /** `snake_case` → "snake case", for codes without a known name. */
 export const readable = (value: unknown): string =>
@@ -208,15 +208,15 @@ export function controlError(code: string): string {
 
 /* ---------- Reply timing ---------- */
 
-export const timingCategories: Record<string, {label: string; tone: Tone; color: string}> = {
-  internal: {label: 'Internal', tone: 'neutral', color: 'var(--muted)'},
-  workflow: {label: 'Waiting', tone: 'warn', color: 'var(--warn)'},
-  third_party: {label: 'Outside service', tone: 'info', color: 'var(--info)'},
-  llm: {label: 'Model', tone: 'accent', color: 'var(--accent)'},
-  unmeasured: {label: 'Not measured', tone: 'neutral', color: 'var(--strong-border)'},
+export const timingCategories: Record<string, {label: string; color: string}> = {
+  internal: {label: 'Internal', color: 'var(--muted-foreground)'},
+  workflow: {label: 'Waiting', color: 'var(--chart-2)'},
+  third_party: {label: 'Outside service', color: 'var(--chart-3)'},
+  llm: {label: 'Model', color: 'var(--chart-1)'},
+  unmeasured: {label: 'Not measured', color: 'var(--input)'},
 };
 export const timingCategory = (category: string) =>
-  timingCategories[category] ?? {label: readable(category), tone: 'neutral' as Tone, color: 'var(--muted)'};
+  timingCategories[category] ?? {label: readable(category), color: 'var(--muted-foreground)'};
 
 const stages: Record<string, string> = {
   capture: 'Saving the message',

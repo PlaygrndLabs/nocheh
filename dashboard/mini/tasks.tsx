@@ -1,11 +1,13 @@
 /**
  * Tasks in the mini app: the same lists and owner API as the dashboard's Tasks page, laid out for a phone. One list
- * picker, tasks as short lines grouped by status, an add box at the bottom, and a task that opens as its own page.
- * Dropped, archived and trashed tasks are reached from More.
+ * picker, one line that says what is due, four numbers that switch what shows, tasks as short lines in a card for each
+ * status, a button that adds one, and a task that opens as its own page. The backlog and the dropped, archived and
+ * trashed tasks are reached from More.
  */
-import * as React from 'react';
 import {useDeferredValue, useRef, useState} from 'react';
-import {ArrowLeft, CalendarClock, Flag, Folder, ListChecks, ListFilter, Search, Tag, X} from 'lucide-react';
+import {CalendarClock, Flag, Folder, ListChecks, ListFilter, Search, Tag, X} from 'lucide-react';
+import {Button} from '@/components/ui/button';
+import {Skeleton} from '@/components/ui/skeleton';
 import {chatName} from '../lib/chats-model';
 import {useChatDirectory} from '../lib/chat-directory';
 import {useParam} from '../lib/navigation';
@@ -13,8 +15,11 @@ import {pageTabs} from '../lib/page-tabs';
 import {refreshResources, useResource} from '../lib/resource';
 import {setParams} from '../lib/routes';
 import {cn} from '../lib/utils';
-import {Badge, Button, Card, Empty, Input, LoadError, LoadingRows, Segmented, type Tone} from '../ui/core';
-import {ChoiceRow, LineGroup, PickerButton, Sheet, TaskLine} from '../ui/phone';
+import {ChoiceRow, ChoiceTiles, PickerButton} from '../ui/choice';
+import {PhonePage, SectionCard, Sheet, TaskLine} from '../ui/phone';
+import {EmptyState, LoadError} from '../ui/states';
+import {StatusBadge, toneText, type Tone} from '../ui/status';
+import {SearchField} from '../ui/toolbar';
 import {when} from '../pages/memory/shared';
 import {TaskDrawer} from '../pages/tasks/drawer';
 import {
@@ -42,15 +47,6 @@ type View = (typeof mainViews)[number] | (typeof keptViews)[number];
 const isKept = (view: View): view is (typeof keptViews)[number] => (keptViews as readonly string[]).includes(view);
 /** The most the owner API lists at once; a longer list says so and is narrowed by list, tag or search. */
 const LIMIT = 200;
-
-const toneText: Record<Tone, string> = {
-  neutral: 'text-muted',
-  good: 'text-good',
-  warn: 'text-warn',
-  bad: 'text-bad',
-  info: 'text-info',
-  accent: 'text-accent-text',
-};
 
 type Group = {title: string | null; tone?: Tone; tasks: Task[]};
 
@@ -94,7 +90,7 @@ function Line({
       meta={
         <>
           {details.join(' · ')}
-          {actions.command.error && <span className="text-bad"> {actions.command.error}</span>}
+          {actions.command.error && <span className="text-destructive"> {actions.command.error}</span>}
         </>
       }
       done={task.state === 'done'}
@@ -118,13 +114,13 @@ function Line({
             {!!task.priority && priority && (
               <Flag className={cn('size-4 shrink-0', toneText[priority.color])} aria-label={priority.name} />
             )}
-            {!!waiting.length && !task.due_on && <Badge tone="warn">Waiting</Badge>}
+            {!!waiting.length && !task.due_on && <StatusBadge tone="warn">Waiting</StatusBadge>}
             {task.due_on && (
-              <Badge tone={overdue ? 'bad' : task.due_on === today ? 'warn' : 'neutral'} className="shrink-0">
+              <StatusBadge tone={overdue ? 'bad' : task.due_on === today ? 'warn' : 'neutral'} className="shrink-0">
                 <CalendarClock className="size-3" aria-hidden />
                 {overdue ? 'Overdue · ' : ''}
                 {task.due_on === today ? 'Today' : day(task.due_on)}
-              </Badge>
+              </StatusBadge>
             )}
           </>
         )
@@ -206,154 +202,137 @@ export function PhoneTasks() {
   } else groups = [{title: null, tasks}];
   groups = groups.filter(group => group.tasks.length);
 
+  const counts = page?.counts;
+  const due = counts?.today ?? 0;
+  const open = openCount ?? 0;
+  // The counts are of what the search and the tag leave, so then the line says only how many that is.
+  const summary =
+    query || tag
+      ? `${open || 'No'} open ${open === 1 ? 'task' : 'tasks'} ${query ? 'match your search' : 'with this tag'}.`
+      : (due ? `${due} ${due === 1 ? 'task' : 'tasks'} for today.` : 'Nothing for today.') +
+        (open ? ` ${open} ${open === 1 ? 'is' : 'are'} open.` : ' No task is open.');
   return (
-    <div className="mx-auto flex h-full w-full max-w-xl flex-col">
-      <header className="shrink-0 space-y-2 px-3 pt-2 pb-2.5">
-        <div className="flex items-center justify-between gap-2 pl-1.5">
-          {isKept(view) ? (
-            <div className="flex min-w-0 items-center gap-1">
-              <Button variant="ghost" size="icon" className="-ml-2 size-11" aria-label="Back to More" asChild>
-                <a href="#more">
-                  <ArrowLeft aria-hidden />
-                </a>
-              </Button>
-              <h1 className="truncate text-xl font-bold tracking-tight">Backlog, archive and trash</h1>
-            </div>
-          ) : (
-            <PickerButton
-              label={`List: ${listName}. Change list`}
-              note={openCount !== undefined && `${openCount} open`}
-              onClick={() => setSheet('list')}
-            >
-              {listName}
-            </PickerButton>
-          )}
-          <div className="flex shrink-0">
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-11"
-              aria-label="Search tasks"
-              aria-expanded={searching}
-              onClick={() => {
-                setSearching(!searching);
-                setSearch('');
-              }}
-            >
-              <Search aria-hidden />
-            </Button>
-            {!!tags.length && (
+    <div className="relative h-full">
+      <div className="h-full overflow-y-auto">
+        <PhonePage
+          className={isKept(view) ? undefined : 'pb-24'}
+          title={isKept(view) ? 'Backlog, archive and trash' : 'Tasks'}
+          {...(isKept(view)
+            ? {back: {href: '#more', label: 'Back to More'}}
+            : {
+                heading: (
+                  <PickerButton label={`List: ${listName}. Change list`} onClick={() => setSheet('list')}>
+                    {listName}
+                  </PickerButton>
+                ),
+                summary: page ? <p>{summary}</p> : !list.error && <Skeleton className="h-5 w-56" />,
+              })}
+          actions={
+            <>
               <Button
                 variant="ghost"
-                size="icon"
-                className={cn('size-11', tag && 'text-accent-text')}
-                aria-label="Filter by tag"
-                onClick={() => setSheet('tag')}
+                size="icon-lg"
+                aria-label="Search tasks"
+                aria-expanded={searching}
+                onClick={() => {
+                  setSearching(!searching);
+                  setSearch('');
+                }}
               >
-                <ListFilter aria-hidden />
+                <Search aria-hidden />
               </Button>
-            )}
-          </div>
-        </div>
-        {searching && (
-          <Input
-            type="search"
-            aria-label="Search"
-            placeholder="Search tasks"
-            autoFocus
-            value={search}
-            className="h-10 text-[15px]"
-            onChange={event => setSearch(event.target.value)}
-          />
-        )}
-        {isKept(view) ? (
-          <Segmented
-            full
+              {!!tags.length && (
+                <Button
+                  variant={tag ? 'secondary' : 'ghost'}
+                  size="icon-lg"
+                  aria-label="Filter by tag"
+                  onClick={() => setSheet('tag')}
+                >
+                  <ListFilter aria-hidden />
+                </Button>
+              )}
+            </>
+          }
+        >
+          {searching && (
+            <SearchField
+              label="Search"
+              placeholder="Search tasks"
+              autoFocus
+              value={search}
+              onChange={event => setSearch(event.target.value)}
+              onClear={() => setSearch('')}
+            />
+          )}
+          <ChoiceTiles<View>
             label="Show"
             value={view}
+            loading={!counts}
             onChange={show}
-            options={keptViews.map(id => ({
+            tiles={(isKept(view) ? keptViews : mainViews).map(id => ({
               value: id,
-              label: `${pageTabs.tasks[id]}${page?.counts[id] ? ' ' + page.counts[id] : ''}`,
+              label: pageTabs.tasks[id],
+              count: counts?.[id],
             }))}
           />
-        ) : (
-          <Segmented
-            full
-            label="Show"
-            value={view}
-            onChange={show}
-            options={mainViews.map(id => ({
-              value: id,
-              label: (
-                <>
-                  {pageTabs.tasks[id]}
-                  {id !== 'done' && !!page?.counts[id] && (
-                    <span className="ml-1 font-normal text-muted">{page.counts[id]}</span>
-                  )}
-                </>
-              ),
-            }))}
-          />
-        )}
-        {tag && (
-          <button
-            type="button"
-            onClick={() => choose({tag: null})}
-            className="inline-flex h-8 items-center gap-1.5 rounded-full border border-accent bg-accent-soft pr-2 pl-3 text-[13px] font-medium text-accent-text"
-            aria-label={`Tag: ${tag}. Show every tag`}
-          >
-            <Tag className="size-3.5" aria-hidden />
-            <span dir="auto">{tag}</span>
-            <X className="size-3.5" aria-hidden />
-          </button>
-        )}
-      </header>
-
-      <div className="min-h-0 flex-1 space-y-3.5 overflow-y-auto px-3 pb-3">
-        {list.error && <LoadError what="tasks" onRetry={() => void refreshResources()} />}
-        {!list.data ? (
-          !list.error && (
-            <Card>
-              <div className="p-5">
-                <LoadingRows rows={4} />
-              </div>
-            </Card>
-          )
-        ) : !groups.length ? (
-          <Card>
-            <Empty icon={ListChecks} title={query ? 'No tasks match' : emptyTasks[view]}>
-              {view === 'open' && !query && 'Add a task below, or ask Nocheh in your private chat.'}
-              {view === 'trash' && 'Tasks in the trash can be restored, or deleted for good.'}
-            </Empty>
-          </Card>
-        ) : (
-          groups.map(group => (
-            <LineGroup
-              key={group.title ?? 'all'}
-              title={group.title}
-              count={group.tasks.length}
-              {...(group.tone ? {tone: group.tone} : {})}
+          {tag && (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => choose({tag: null})}
+              className="max-w-full rounded-full"
+              aria-label={`Tag: ${tag}. Show every tag`}
             >
-              {group.tasks.map(task => (
-                <Line
-                  key={task.id}
-                  task={task}
-                  page={list.data!}
-                  list={
-                    scope === 'all' ? scopeName(scopes.find(row => row.id === (task.project_id ?? 'personal'))) : null
-                  }
-                  onOpen={() => setParams({task: task.id})}
-                />
-              ))}
-            </LineGroup>
-          ))
-        )}
-        {list.data?.next && (
-          <p className="px-1.5 text-[13px] text-muted">
-            These are the first {LIMIT}. Pick a list or a tag, or search, to see the rest.
-          </p>
-        )}
+              <Tag aria-hidden />
+              <span className="truncate" dir="auto">
+                {tag}
+              </span>
+              <X aria-hidden />
+            </Button>
+          )}
+          {list.error && <LoadError what="tasks" onRetry={() => void refreshResources()} />}
+          {!list.data ? (
+            !list.error && <Skeleton className="h-60 w-full rounded-xl" />
+          ) : !groups.length ? (
+            <SectionCard>
+              <EmptyState icon={ListChecks} title={query ? 'No tasks match' : emptyTasks[view]}>
+                {view === 'open' && !query && 'Add a task below, or ask Nocheh in your private chat.'}
+                {view === 'trash' && 'Tasks in the trash can be restored, or deleted for good.'}
+              </EmptyState>
+            </SectionCard>
+          ) : (
+            groups.map(group => (
+              <SectionCard
+                key={group.title ?? 'all'}
+                title={group.title}
+                label={group.title ?? undefined}
+                count={group.tasks.length}
+                tone={group.tone}
+              >
+                <ul>
+                  {group.tasks.map(task => (
+                    <Line
+                      key={task.id}
+                      task={task}
+                      page={list.data!}
+                      list={
+                        scope === 'all'
+                          ? scopeName(scopes.find(row => row.id === (task.project_id ?? 'personal')))
+                          : null
+                      }
+                      onOpen={() => setParams({task: task.id})}
+                    />
+                  ))}
+                </ul>
+              </SectionCard>
+            ))
+          )}
+          {list.data?.next && (
+            <p className="px-1 text-sm text-muted-foreground">
+              These are the first {LIMIT}. Pick a list or a tag, or search, to see the rest.
+            </p>
+          )}
+        </PhonePage>
       </div>
 
       {!isKept(view) && page && (
@@ -383,13 +362,13 @@ export function PhoneTasks() {
             <ChoiceRow
               key={row.id}
               chosen={scope === row.id}
+              icon={row.id === 'personal' ? undefined : Folder}
               note={row.open}
               onChoose={() => {
                 choose({list: row.id, tag: null});
                 setSheet(null);
               }}
             >
-              {row.id !== 'personal' && <Folder className="size-4 shrink-0 text-muted" aria-hidden />}
               {scopeName(row)}
             </ChoiceRow>
           ))}
@@ -410,13 +389,13 @@ export function PhoneTasks() {
             <ChoiceRow
               key={row.name}
               chosen={tag === row.name}
+              icon={Tag}
               note={row.open}
               onChoose={() => {
                 choose({tag: row.name});
                 setSheet(null);
               }}
             >
-              <Tag className="size-4 shrink-0 text-muted" aria-hidden />
               {row.name}
             </ChoiceRow>
           ))}

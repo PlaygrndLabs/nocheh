@@ -3,7 +3,7 @@ import {useCallback, useEffect, useRef, useState} from 'react';
 import {apiPost} from '../../lib/api';
 import {currentAppId, privateChatErrors, type Chat} from '../../lib/chats-model';
 import {useChatDirectory} from '../../lib/chat-directory';
-import {refreshResources, useResource} from '../../lib/resource';
+import {refreshResources} from '../../lib/resource';
 import {OriginalItem, useNamedOriginals} from '../../lib/originals';
 import {cn} from '../../lib/utils';
 
@@ -163,9 +163,9 @@ export function EvidenceLinks({sources, className}: {sources?: {id: string}[] | 
   const list = (sources ?? []).filter(source => source?.id);
   const shown = list.slice(0, 12);
   const named = useNamedOriginals(shown.map(source => source.id));
-  if (!list.length) return <p className={cn('text-[13px] text-muted', className)}>No linked messages.</p>;
+  if (!list.length) return <p className={cn('text-sm text-muted-foreground', className)}>No linked messages.</p>;
   return (
-    <ul className={cn('space-y-0.5 text-[13px]', className)} aria-label="Original messages">
+    <ul className={cn('space-y-0.5 text-sm', className)} aria-label="Original messages">
       {shown.map((source, index) => {
         const text = 'Original message' + (list.length > 1 ? ' ' + (index + 1) : '');
         const original = named.get(source.id);
@@ -174,46 +174,15 @@ export function EvidenceLinks({sources, className}: {sources?: {id: string}[] | 
             {original ? (
               <OriginalItem original={original} linkText={text} />
             ) : (
-              <a
-                className="text-accent-text hover:underline"
-                href={'#messages?source=' + encodeURIComponent(source.id)}
-              >
+              <a className="link" href={'#messages?source=' + encodeURIComponent(source.id)}>
                 {text}
               </a>
             )}
           </li>
         );
       })}
-      {list.length > 12 && <li className="text-muted">and {list.length - 12} more</li>}
+      {list.length > 12 && <li className="text-muted-foreground">and {list.length - 12} more</li>}
     </ul>
-  );
-}
-
-/** A thin bar for "how much of something is used". */
-export function Meter({
-  value,
-  label,
-  tone = 'accent',
-}: {
-  value: number;
-  label: string;
-  tone?: 'accent' | 'warn' | 'bad';
-}) {
-  const percent = Math.max(0, Math.min(100, value));
-  return (
-    <div
-      role="progressbar"
-      aria-label={label}
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={Math.round(percent)}
-      className="h-2 w-full overflow-hidden rounded-full bg-subtle"
-    >
-      <div
-        className={cn('h-full rounded-full', tone === 'bad' ? 'bg-bad' : tone === 'warn' ? 'bg-warn' : 'bg-accent')}
-        style={{width: percent + '%'}}
-      />
-    </div>
   );
 }
 

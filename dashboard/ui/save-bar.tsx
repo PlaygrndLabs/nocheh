@@ -4,12 +4,12 @@
  */
 import {useEffect, useRef, useState} from 'react';
 import {AlertTriangle, Loader2} from 'lucide-react';
+import {Button} from '@/components/ui/button';
 import {useDraftSources} from '../lib/drafts';
 import {apiGet} from '../lib/api';
 import {discardSettings, memoryRebuildModel, saveSettings, useSettings} from '../lib/settings';
 import {settingLabel} from '../lib/setting-labels';
 import {cn} from '../lib/utils';
-import {Button} from './core';
 import {useFeedback} from './overlay';
 
 type SaveState = {
@@ -174,29 +174,36 @@ export function SaveControls({state, persistent}: {state: SaveState; persistent?
   const idle = !state.visible;
 
   return (
-    <div role="region" aria-label="Save changes" className="flex min-w-0 flex-wrap items-center justify-end gap-2">
+    <div
+      role="region"
+      aria-label="Save changes"
+      className="flex min-w-0 items-center justify-end gap-2 max-sm:contents"
+    >
       <span
         aria-live="polite"
+        data-save-words={idle ? undefined : ''}
         title={detail || undefined}
         className={cn(
-          'flex min-w-0 items-center gap-1.5 text-[13px]',
-          failed ? 'text-bad' : busy || idle ? 'text-muted' : 'text-fg/80',
+          'flex min-w-0 items-center gap-1.5 text-sm',
+          // On a phone the words take a line of their own under the bar, and only when there is something to say.
+          idle ? 'max-sm:sr-only' : 'max-sm:order-last max-sm:basis-full',
+          failed ? 'text-destructive' : busy || idle ? 'text-muted-foreground' : 'text-foreground/80',
         )}
       >
         {busy ? (
-          <Loader2 className="size-3.5 shrink-0 animate-spin text-accent" aria-hidden />
+          <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" aria-hidden />
         ) : failed ? (
           <AlertTriangle className="size-3.5 shrink-0" aria-hidden />
         ) : (
-          !idle && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warn" />
+          !idle && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warning" />
         )}
         <span className="truncate">{text}</span>
         {detail && <span className="sr-only">: {detail}</span>}
       </span>
-      <Button size="sm" disabled={busy || count === 0} onClick={state.discard}>
+      <Button variant="outline" size="sm" disabled={busy || count === 0} onClick={state.discard}>
         Discard
       </Button>
-      <Button size="sm" variant="primary" disabled={busy || idle} onClick={() => void state.save()}>
+      <Button size="sm" disabled={busy || idle} onClick={() => void state.save()}>
         {failed ? 'Try again' : count || idle || busy ? 'Save' : 'Apply now'}
       </Button>
     </div>

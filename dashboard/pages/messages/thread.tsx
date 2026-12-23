@@ -6,10 +6,12 @@
  * opens and when you check again: never on a live update or a timer.
  */
 import {useState} from 'react';
+import {Skeleton} from '@/components/ui/skeleton';
 import {refreshResources, useResource} from '../../lib/resource';
 import {factsReasonText, threadRows, type LearnedFromMessage, type MessageThread} from '../../lib/memory-sources';
 import {FactItem, OriginalItem, OriginalList} from '../../lib/originals';
-import {Button, LoadError, Skeleton} from '../../ui/core';
+import {Action} from '../../ui/action';
+import {LoadError} from '../../ui/states';
 
 export function ThreadSection({id}: {id: string}) {
   const thread = useResource<MessageThread>('/events/' + id + '/thread');
@@ -17,12 +19,13 @@ export function ThreadSection({id}: {id: string}) {
     return <LoadError what="this message’s thread" error={thread.error} onRetry={() => void refreshResources()} />;
   if (!thread.data) return <Skeleton className="h-12 w-full" />;
   const rows = threadRows(thread.data);
-  if (!rows.length) return <p className="text-[13px] text-muted">It isn’t a reply, and nothing replies to it yet.</p>;
+  if (!rows.length)
+    return <p className="text-sm text-muted-foreground">It isn’t a reply, and nothing replies to it yet.</p>;
   return (
-    <dl className="space-y-2.5 text-[13px]">
+    <dl className="space-y-2.5 text-sm">
       {rows.map(row => (
         <div key={row.kind}>
-          <dt className="text-xs font-medium text-muted">{row.heading}</dt>
+          <dt className="text-xs font-medium text-muted-foreground">{row.heading}</dt>
           <dd className="mt-0.5 break-words">
             {row.kind === 'reply_to' && <OriginalItem original={row.original} linkText="The message it replies to" />}
             {(row.kind === 'reply_elsewhere' || row.kind === 'reply_private' || row.kind === 'forward') && (
@@ -31,7 +34,7 @@ export function ThreadSection({id}: {id: string}) {
             {row.kind === 'topic' && (
               <>
                 <span dir="auto">{row.label}</span>
-                {row.opens && <span className="text-muted"> · this message opens the topic</span>}
+                {row.opens && <span className="text-muted-foreground"> · this message opens the topic</span>}
                 {row.opening && (
                   <span className="mt-0.5 block">
                     <OriginalItem original={row.opening} linkText="The topic’s first message" />
@@ -63,14 +66,14 @@ export function LearnedSection({id}: {id: string}) {
   if (!learned.data) return <Skeleton className="h-12 w-full" />;
   const {facts, reason, more} = learned.data;
   const again = (
-    <Button size="sm" variant="ghost" busy={learned.loading} onClick={() => setAsked(value => value + 1)}>
+    <Action size="sm" variant="ghost" busy={learned.loading} onClick={() => setAsked(value => value + 1)}>
       Check again
-    </Button>
+    </Action>
   );
   if (!facts.length)
     return (
       <div className="flex flex-wrap items-center gap-2">
-        <p className="text-[13px] text-muted">{factsReasonText(reason, 'message')}</p>
+        <p className="text-sm text-muted-foreground">{factsReasonText(reason, 'message')}</p>
         {again}
       </div>
     );
@@ -81,7 +84,7 @@ export function LearnedSection({id}: {id: string}) {
           <FactItem key={fact.id} fact={fact} current={id} />
         ))}
       </ul>
-      {more && <p className="mt-2 text-xs text-muted">Only the first page is shown.</p>}
+      {more && <p className="mt-2 text-xs text-muted-foreground">Only the first page is shown.</p>}
       <div className="mt-2">{again}</div>
     </>
   );

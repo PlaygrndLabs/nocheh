@@ -1,21 +1,16 @@
+import {Input} from '@/components/ui/input';
+import {Switch} from '@/components/ui/switch';
 import {useSubTab} from '../../lib/navigation';
 import {useResource} from '../../lib/resource';
 import {useSettings} from '../../lib/settings';
 import {href} from '../../lib/routes';
-import {
-  Badge,
-  Card,
-  CardHeader,
-  Facts,
-  Input,
-  Notice,
-  SecretInput,
-  Segmented,
-  SettingRow,
-  Switch,
-  ToggleCard,
-} from '../../ui/core';
-import {LinkButton} from '../../ui/link-button';
+import {LinkButton} from '../../ui/action';
+import {SecretInput, Segmented} from '../../ui/form';
+import {Section, SectionHeader} from '../../ui/section';
+import {SettingRow, ToggleCard} from '../../ui/setting';
+import {Facts} from '../../ui/stat';
+import {Notice} from '../../ui/states';
+import {StatusBadge} from '../../ui/status';
 import {SubPanel, SubTabs} from '../../ui/page';
 import {FindIdButton, FoundPeople, useFindTelegramId} from './telegram-id';
 
@@ -84,21 +79,21 @@ const changeOwner = './bin/nocheh config set TELEGRAM_OWNER_ID <id>';
 /** Marks a control whose value differs from the saved one. */
 export function Unsaved({show}: {show: boolean}) {
   return show ? (
-    <Badge tone="warn" className="ml-2 align-middle">
+    <StatusBadge tone="warn" className="ml-2 align-middle">
       Not saved
-    </Badge>
+    </StatusBadge>
   ) : null;
 }
 
 /** The dot on a tab or sub-tab that holds an unsaved setting. */
 export function UnsavedDot({show}: {show: boolean}) {
-  return show ? <span aria-label="(unsaved)" className="size-1.5 rounded-full bg-warn" /> : null;
+  return show ? <span aria-label="(unsaved)" className="size-1.5 rounded-full bg-warning" /> : null;
 }
 
 /** @BotFather, where a bot's token and its Group Privacy are set, opened in Telegram. */
 function BotFather() {
   return (
-    <a href="https://t.me/BotFather" target="_blank" rel="noreferrer" className="text-accent-text hover:underline">
+    <a href="https://t.me/BotFather" target="_blank" rel="noreferrer" className="link">
       @BotFather
     </a>
   );
@@ -258,13 +253,12 @@ export function TelegramSettings() {
         </ToggleCard>
       </SubPanel>
       <SubPanel id="activity" current={tab}>
-        <Card>
-          <CardHeader
+        <Section>
+          <SectionHeader
             title="Activity and notices"
             description="What Nocheh shows while it works, and what it tells you when something fails."
-            className="pb-3"
           />
-          <div className="border-t border-line">
+          <div className="border-t">
             <SettingRow
               title={
                 <>
@@ -278,10 +272,10 @@ export function TelegramSettings() {
               <div className="flex sm:justify-end">
                 <Switch
                   id="telegram-typing"
-                  label="Show typing while working"
+                  aria-label="Show typing while working"
                   checked={s.value('TELEGRAM_TYPING') !== 'false'}
                   disabled={s.busy}
-                  onChange={on => s.set('TELEGRAM_TYPING', on ? 'true' : 'false')}
+                  onCheckedChange={on => s.set('TELEGRAM_TYPING', on ? 'true' : 'false')}
                 />
               </div>
             </SettingRow>
@@ -298,10 +292,10 @@ export function TelegramSettings() {
               <div className="flex sm:justify-end">
                 <Switch
                   id="telegram-reactions"
-                  label="React while working"
+                  aria-label="React while working"
                   checked={s.value('TELEGRAM_REACTIONS') !== 'false'}
                   disabled={s.busy}
-                  onChange={on => s.set('TELEGRAM_REACTIONS', on ? 'true' : 'false')}
+                  onCheckedChange={on => s.set('TELEGRAM_REACTIONS', on ? 'true' : 'false')}
                 />
               </div>
             </SettingRow>
@@ -318,10 +312,10 @@ export function TelegramSettings() {
               <div className="flex sm:justify-end">
                 <Switch
                   id="telegram-problem-notices"
-                  label="Tell me about problems"
+                  aria-label="Tell me about problems"
                   checked={s.value('TELEGRAM_PROBLEM_NOTICES') === 'true'}
                   disabled={s.busy}
-                  onChange={on => s.set('TELEGRAM_PROBLEM_NOTICES', on ? 'true' : 'false')}
+                  onCheckedChange={on => s.set('TELEGRAM_PROBLEM_NOTICES', on ? 'true' : 'false')}
                 />
               </div>
             </SettingRow>
@@ -346,30 +340,29 @@ export function TelegramSettings() {
               />
             </SettingRow>
           </div>
-        </Card>
+        </Section>
       </SubPanel>
 
       <SubPanel id="groups" current={tab}>
-        <Card>
-          <CardHeader
+        <Section>
+          <SectionHeader
             title="In groups"
             description={
               <>
                 Add Nocheh to a group yourself in Telegram, and it is on there at once. If someone else adds it, it
                 leaves. Turn it on or off in a group in{' '}
-                <a className="font-medium text-accent-text hover:underline" href={href('chats')}>
+                <a className="link" href={href('chats')}>
                   Chats
                 </a>
                 , and choose who may talk to it there on the{' '}
-                <a className="font-medium text-accent-text hover:underline" href={href('members')}>
+                <a className="link" href={href('members')}>
                   Members
                 </a>{' '}
                 page.
               </>
             }
-            className="pb-3"
           />
-          <div className="border-t border-line">
+          <div className="border-t">
             <SettingRow
               title={
                 <>
@@ -441,17 +434,16 @@ export function TelegramSettings() {
               </div>
             </SettingRow>
           </div>
-        </Card>
+        </Section>
       </SubPanel>
 
       <SubPanel id="miniapp" current={tab}>
-        <Card>
-          <CardHeader
+        <Section>
+          <SectionHeader
             title="Mini app"
             description="Home, Inbox and Tasks on your phone, from the button next to the message box in your private chat with Nocheh. Only your Telegram account can open it, with your Nocheh password; Settings and System stay here. Your members get their own small app at its own address."
-            className="pb-3"
           />
-          <div className="border-t border-line">
+          <div className="border-t">
             <SettingRow
               title={
                 <>
@@ -481,14 +473,14 @@ export function TelegramSettings() {
                 description="Every private chat with Nocheh gets the menu button. Only active members can open the app. Others see a closed page."
               >
                 <dl
-                  className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-[13px]"
+                  className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm"
                   aria-label="Mini app addresses"
                 >
-                  <dt className="text-muted">Yours</dt>
+                  <dt className="text-muted-foreground">Yours</dt>
                   <dd className="truncate font-mono" dir="ltr">
                     {addresses.owner}
                   </dd>
-                  <dt className="text-muted">Members’ app</dt>
+                  <dt className="text-muted-foreground">Members’ app</dt>
                   <dd className="truncate font-mono" dir="ltr">
                     {addresses.members}
                   </dd>
@@ -500,7 +492,7 @@ export function TelegramSettings() {
                 title="“Open board” button in groups"
                 description="A group’s pinned task list has a button that opens the project’s board on the phone. Telegram opens it only when the bot has a main Mini App. Set it once, and every pinned task list gets the button within 10 minutes."
               >
-                <p className="text-[13px] text-muted">
+                <p className="text-sm text-muted-foreground">
                   In <BotFather />, open your bot, then Mini Apps › Main App, turn it on, and give it the Members’ app
                   address above. BotFather’s chat menus name it Bot Settings › Configure Mini App › Enable Mini App. You
                   are passed on to your own page when you press the button, and with your own address there, members are
@@ -540,7 +532,7 @@ export function TelegramSettings() {
               </div>
             </SettingRow>
           </div>
-        </Card>
+        </Section>
         <OutsideDashboard />
       </SubPanel>
     </>
@@ -574,13 +566,12 @@ function OutsideDashboard() {
     </SettingRow>
   );
   return (
-    <Card>
-      <CardHeader
+    <Section>
+      <SectionHeader
         title="Dashboard from anywhere"
         description="Open this dashboard at your own address, at home or outside. Cloudflare Access asks for a code sent to your email before anyone reaches the Nocheh password. Leave empty to keep the dashboard on this computer only."
-        className="pb-3"
       />
-      <div className="border-t border-line">
+      <div className="border-t">
         {row(
           'NOCHEH_DASHBOARD_OUTSIDE_URL',
           'Address',
@@ -603,7 +594,7 @@ function OutsideDashboard() {
           '64 letters and digits',
         )}
       </div>
-    </Card>
+    </Section>
   );
 }
 
@@ -632,17 +623,17 @@ function QuietHoursRow() {
               id="quiet-hours-start"
               type="time"
               aria-label="Quiet hours start"
-              className="w-28"
+              className="w-[7.85rem] px-2 sm:w-28 sm:px-3"
               value={start}
               disabled={s.busy}
               onChange={e => e.target.value && set(e.target.value, end!)}
             />
-            <span className="text-sm text-muted">to</span>
+            <span className="text-sm text-muted-foreground">to</span>
             <Input
               id="quiet-hours-end"
               type="time"
               aria-label="Quiet hours end"
-              className="w-28"
+              className="w-[7.85rem] px-2 sm:w-28 sm:px-3"
               value={end}
               disabled={s.busy}
               onChange={e => e.target.value && set(start!, e.target.value)}
@@ -651,10 +642,10 @@ function QuietHoursRow() {
         )}
         <Switch
           id="quiet-hours"
-          label="Quiet hours"
+          aria-label="Quiet hours"
           checked={on}
           disabled={s.busy}
-          onChange={next => s.set('NOCHEH_QUIET_HOURS', next ? '23:00-07:00' : '')}
+          onCheckedChange={next => s.set('NOCHEH_QUIET_HOURS', next ? '23:00-07:00' : '')}
         />
       </div>
     </SettingRow>

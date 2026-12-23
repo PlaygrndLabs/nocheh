@@ -4,9 +4,16 @@
  * defaults and for one chat's own settings.
  */
 import {useId, useState} from 'react';
+import {Button} from '@/components/ui/button';
+import {NativeSelect, NativeSelectOption} from '@/components/ui/native-select';
+import {Skeleton} from '@/components/ui/skeleton';
+import {Switch} from '@/components/ui/switch';
 import {refreshResources, useResource} from '../../lib/resource';
 import {lifetimeChoices, lifetimeLabel} from '../../lib/chats-model';
-import {Badge, Button, LoadError, Notice, Segmented, Select, Skeleton, Switch} from '../../ui/core';
+import {Action} from '../../ui/action';
+import {Segmented} from '../../ui/form';
+import {LoadError, Notice} from '../../ui/states';
+import {StatusBadge} from '../../ui/status';
 import {ActionError, useAction} from './shared';
 
 type Values = {
@@ -74,11 +81,11 @@ export function ChatSuggestions({space}: {space: string}) {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <Badge tone={custom ? 'accent' : 'neutral'}>
+        <StatusBadge tone={custom ? 'accent' : 'neutral'}>
           {custom ? 'Own settings for this chat' : 'Uses your defaults'}
-        </Badge>
+        </StatusBadge>
         {custom && (
-          <Button
+          <Action
             size="sm"
             variant="ghost"
             busy={action.busy === 'reset'}
@@ -92,7 +99,7 @@ export function ChatSuggestions({space}: {space: string}) {
             }
           >
             Use defaults
-          </Button>
+          </Action>
         )}
       </div>
       <ActionError text={action.error} />
@@ -138,19 +145,21 @@ function SuggestionForm({
         void onSave(values, action.run);
       }}
     >
-      <div className="divide-y divide-line">
+      <div className="divide-y">
         <div className={row}>
           <div className="min-w-0">
             <label htmlFor={id + '-suggest'} className="text-sm font-medium">
               Suggest facts from other chats
             </label>
-            <p className="text-[13px] text-muted">When a fact could help here, Nocheh asks you first in the Inbox.</p>
+            <p className="text-sm text-muted-foreground">
+              When a fact could help here, Nocheh asks you first in the Inbox.
+            </p>
           </div>
           <Switch
             id={id + '-suggest'}
             checked={!off}
-            onChange={value => set('suggestions', value ? 'related' : 'off')}
-            label="Suggest facts from other chats"
+            onCheckedChange={value => set('suggestions', value ? 'related' : 'off')}
+            aria-label="Suggest facts from other chats"
           />
         </div>
         <div className={row}>
@@ -171,7 +180,7 @@ function SuggestionForm({
           <label htmlFor={id + '-ttl'} className="text-sm font-medium">
             A request waits for you
           </label>
-          <Select
+          <NativeSelect
             id={id + '-ttl'}
             className="sm:w-40"
             value={String(values.request_ttl_seconds)}
@@ -179,25 +188,25 @@ function SuggestionForm({
             onChange={event => set('request_ttl_seconds', Number(event.target.value))}
           >
             {lifetimes.map(choice => (
-              <option key={choice.seconds} value={choice.seconds}>
+              <NativeSelectOption key={choice.seconds} value={choice.seconds}>
                 {choice.label}
-              </option>
+              </NativeSelectOption>
             ))}
-          </Select>
+          </NativeSelect>
         </div>
         <div className={row}>
           <div className="min-w-0">
             <label htmlFor={id + '-notify'} className="text-sm font-medium">
               Tell me about new requests
             </label>
-            <p className="text-[13px] text-muted">A short note in your private chat, without the fact itself.</p>
+            <p className="text-sm text-muted-foreground">A short note in your private chat, without the fact itself.</p>
           </div>
           <Switch
             id={id + '-notify'}
             checked={values.notify_owner}
             disabled={off}
-            onChange={value => set('notify_owner', value)}
-            label="Tell me about new requests"
+            onCheckedChange={value => set('notify_owner', value)}
+            aria-label="Tell me about new requests"
           />
         </div>
         <div className={row}>
@@ -205,7 +214,7 @@ function SuggestionForm({
             <label htmlFor={id + '-followup'} className="text-sm font-medium">
               Answer right after I approve
             </label>
-            <p className="text-[13px] text-muted">
+            <p className="text-sm text-muted-foreground">
               After you approve “Until I revoke it”, also post it in the chat. “Post it once” always posts.
             </p>
           </div>
@@ -213,20 +222,20 @@ function SuggestionForm({
             id={id + '-followup'}
             checked={values.auto_followup}
             disabled={off}
-            onChange={value => set('auto_followup', value)}
-            label="Answer right after I approve"
+            onCheckedChange={value => set('auto_followup', value)}
+            aria-label="Answer right after I approve"
           />
         </div>
       </div>
       <ActionError text={action.error} />
       {changed && (
         <div className="mt-3 flex flex-wrap justify-end gap-2">
-          <Button onClick={() => setValues(initial)} disabled={!!action.busy}>
+          <Button variant="outline" onClick={() => setValues(initial)} disabled={!!action.busy}>
             Cancel
           </Button>
-          <Button type="submit" variant="primary" busy={action.busy === 'save'}>
+          <Action type="submit" busy={action.busy === 'save'}>
             Save
-          </Button>
+          </Action>
         </div>
       )}
     </form>

@@ -1,6 +1,6 @@
 /** Plain-language labels for kept messages, their reply state and import jobs. Pure functions only. */
 import {sourceContentLabel, sourceContentTypes} from '../../src/source-content';
-import type {Tone} from '../ui/core';
+import type {Tone} from '../ui/status';
 
 export type ReplyPreview = {id: string; text: string | null; received_at: string; content_types?: string[]};
 export type ActionReview = {id: string; state: string; count: number};

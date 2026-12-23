@@ -8,7 +8,10 @@ import {useState} from 'react';
 import {apiPost, type ApiError} from '../../lib/api';
 import {useDraftSource} from '../../lib/drafts';
 import {refreshResources, useResource} from '../../lib/resource';
-import {Card, CardHeader, LoadError, LoadingRows, Segmented, SettingRow} from '../../ui/core';
+import {Segmented} from '../../ui/form';
+import {Section, SectionHeader} from '../../ui/section';
+import {SettingRow} from '../../ui/setting';
+import {LoadError, LoadingRows} from '../../ui/states';
 
 type Tool = 'shell' | 'browser' | 'mcp';
 type Origin = 'default' | 'every_chat' | 'chat' | 'topic';
@@ -101,9 +104,9 @@ export function ToolSwitches({
 
   const failed = (own.error && !data) || (parentSpace && parent.error && !inherited);
   return (
-    <Card>
-      <CardHeader title={title} description={description} />
-      <div className="mt-3 border-t border-line">
+    <Section>
+      <SectionHeader title={title} description={description} />
+      <div className="border-t">
         {failed ? (
           <LoadError what="the tools" className="m-5" />
         ) : !data || (parentSpace && !inherited) ? (
@@ -122,7 +125,7 @@ export function ToolSwitches({
                     options={choices}
                     onChange={choice => edit(tool, choice)}
                   />
-                  <p className="text-xs text-muted">
+                  <p className="text-xs text-muted-foreground">
                     Default: {fallback ? 'on' : 'off'}, {from}.
                   </p>
                 </div>
@@ -131,6 +134,6 @@ export function ToolSwitches({
           })
         )}
       </div>
-    </Card>
+    </Section>
   );
 }

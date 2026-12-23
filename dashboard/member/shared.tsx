@@ -4,7 +4,7 @@
  * (dashboard/components/ui, ADR-0454).
  */
 import * as React from 'react';
-import {CircleAlert, CircleCheck, X} from 'lucide-react';
+import {CircleAlert, CircleCheck} from 'lucide-react';
 import type {
   MemberActor,
   MemberMe,
@@ -13,15 +13,7 @@ import type {
   MemberTaskColumn,
   MemberTaskStatus,
 } from '../../src/member-app-wire';
-import {Button} from '@/components/ui/button';
-import {
-  Sheet as SheetRoot,
-  SheetClose,
-  SheetContent,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
-} from '@/components/ui/sheet';
+import {Sheet as PhoneSheet} from '../ui/phone';
 import {cn} from '../lib/utils';
 import {memberAppErrors} from '../../src/member-app-wire';
 import {MemberApiError} from './api';
@@ -198,46 +190,11 @@ export function AudienceLine({projectName}: {projectName: string}) {
 
 /** A panel that rises from the bottom, for one task, one form or a short choice, with its own Close. */
 export function Sheet({
-  open,
   onClose,
-  title,
-  children,
-  footer,
-}: {
-  open: boolean;
-  onClose: () => void;
-  title: React.ReactNode;
-  children?: React.ReactNode;
-  footer?: React.ReactNode;
-}) {
+  ...props
+}: Omit<React.ComponentProps<typeof PhoneSheet>, 'onOpenChange' | 'closeLabel'> & {onClose: () => void}) {
   const {t} = useWords();
-  return (
-    <SheetRoot open={open} onOpenChange={next => !next && onClose()}>
-      <SheetContent
-        side="bottom"
-        showCloseButton={false}
-        aria-describedby={undefined}
-        className="mx-auto max-h-[92dvh] w-full max-w-xl gap-0 rounded-t-2xl data-[state=closed]:duration-200 data-[state=open]:duration-300"
-      >
-        <SheetHeader className="flex-row items-start justify-between gap-3 py-2.5 pr-2.5 pl-4">
-          <SheetTitle className="min-w-0 py-1.5 text-base leading-snug break-words" dir="auto">
-            {title}
-          </SheetTitle>
-          <SheetClose asChild>
-            <Button variant="ghost" size="icon" className="shrink-0 rounded-full" aria-label={t('close')}>
-              <X aria-hidden />
-            </Button>
-          </SheetClose>
-        </SheetHeader>
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">{children}</div>
-        {footer && (
-          <SheetFooter className="flex-row flex-wrap justify-end border-t px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-            {footer}
-          </SheetFooter>
-        )}
-      </SheetContent>
-    </SheetRoot>
-  );
+  return <PhoneSheet {...props} closeLabel={t('close')} onOpenChange={next => !next && onClose()} />;
 }
 
 type Toast = {id: number; text: string; bad: boolean};

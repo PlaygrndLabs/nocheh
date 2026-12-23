@@ -1,31 +1,25 @@
 /** Sharing: which chats' facts may be used in which chat, and the defaults for every chat, each on its own sub-tab. */
 import {useState} from 'react';
 import {Plus, Share2} from 'lucide-react';
+import {Button} from '@/components/ui/button';
+import {Switch} from '@/components/ui/switch';
+import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table';
 import {refreshResources, useResource} from '../../lib/resource';
 import {setParams} from '../../lib/routes';
 import {useParam, useSubTab} from '../../lib/navigation';
 import {chatName, unknownChat} from '../../lib/chats-model';
 import {useChatDirectory} from '../../lib/chat-directory';
-import {
-  Button,
-  Card,
-  CardHeader,
-  Empty,
-  LoadError,
-  LoadingRows,
-  Pager,
-  Segmented,
-  SettingRow,
-  Switch,
-  Table,
-  Td,
-  Th,
-} from '../../ui/core';
+import {Segmented} from '../../ui/form';
+import {Pager} from '../../ui/pager';
+import {Section, SectionHeader} from '../../ui/section';
+import {SettingRow} from '../../ui/setting';
+import {EmptyState, LoadError, LoadingRows} from '../../ui/states';
 import {SubPanel, SubTabs} from '../../ui/page';
 import {modeText, ruleBody, RuleDialog, type Rule} from './rule-dialog';
 import {RuleDrawer} from './rule-drawer';
 import {ActionError, Unsaved, useAction, type Telegram} from './shared';
 import {DefaultSuggestions} from './suggestions';
+import {RowName} from '../../ui/list';
 
 /** Rules on one page of the table. */
 const PAGE = 10;
@@ -59,94 +53,86 @@ export function SharingView({telegram}: {telegram: Telegram}) {
         ]}
       />
       <SubPanel id="rules" current={tab}>
-        <Card>
-          <CardHeader
+        <Section>
+          <SectionHeader
             title="Sharing rules"
             description="A group answer uses only that group, or its whole project while the project shares its group chats. A rule is your exception: it lets a group use facts from others, and you and every member there see what it lets in. Only you make rules."
             action={
-              <Button variant="primary" onClick={() => setEditing('new')}>
+              <Button onClick={() => setEditing('new')}>
                 <Plus aria-hidden /> New rule
               </Button>
             }
           />
-          <div className="mt-3 border-t border-line">
+          <div className="border-t">
             {rules.error && !rules.data ? (
               <LoadError className="m-4" what="sharing rules" onRetry={() => void refreshResources()} />
             ) : !rules.data ? (
               <LoadingRows rows={3} />
             ) : shown.length ? (
-              <Table aria-label="Sharing rules" className="max-sm:block [&>tbody]:max-sm:block">
-                <thead className="max-sm:sr-only">
-                  <tr>
-                    <Th scope="col">Rule</Th>
-                    <Th scope="col">Shares from</Th>
-                    <Th scope="col">Into</Th>
-                    <Th scope="col">How</Th>
-                    <Th scope="col">On</Th>
-                  </tr>
-                </thead>
-                <tbody>
+              <Table stack aria-label="Sharing rules">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead scope="col">Rule</TableHead>
+                    <TableHead scope="col">Shares from</TableHead>
+                    <TableHead scope="col">Into</TableHead>
+                    <TableHead scope="col">How</TableHead>
+                    <TableHead scope="col">On</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
                   {shown.map(rule => (
-                    <tr
-                      key={rule.id}
-                      className="hover:bg-subtle/60 max-sm:flex max-sm:flex-wrap max-sm:items-center max-sm:gap-x-3 max-sm:gap-y-1 max-sm:border-b max-sm:border-line max-sm:px-4 max-sm:py-2.5 max-sm:[&>td]:border-0 max-sm:[&>td]:p-0"
-                    >
-                      <Td className="max-w-0 align-middle sm:w-[32%] max-sm:w-full max-sm:max-w-none">
-                        <button
-                          type="button"
-                          className="block max-w-full truncate text-left text-sm font-medium hover:underline"
-                          onClick={() => setParams({rule: rule.id})}
-                          dir="auto"
-                        >
+                    <TableRow key={rule.id}>
+                      <TableCell className="max-w-0 sm:w-[32%] stacked:w-full stacked:max-w-none">
+                        <RowName className="block truncate" onClick={() => setParams({rule: rule.id})}>
                           {rule.name}
-                        </button>
+                        </RowName>
                         {!!rule.private_sources?.length && (
-                          <span className="block truncate text-xs text-warn">
+                          <span className="block truncate text-xs text-warning">
                             Reads a private chat. Nocheh skips it.
                           </span>
                         )}
-                      </Td>
-                      <Td
-                        className="max-w-0 truncate align-middle text-[13px] text-muted sm:w-[24%] max-sm:max-w-none"
+                      </TableCell>
+                      <TableCell
+                        className="max-w-0 truncate text-sm text-muted-foreground sm:w-[24%] stacked:max-w-none"
                         dir="auto"
                       >
                         <span className="sm:hidden">From </span>
                         {rule.sources.map(name).join(', ')}
-                      </Td>
-                      <Td
-                        className="max-w-0 truncate align-middle text-[13px] text-muted sm:w-[20%] max-sm:max-w-none"
+                      </TableCell>
+                      <TableCell
+                        className="max-w-0 truncate text-sm text-muted-foreground sm:w-[20%] stacked:max-w-none"
                         dir="auto"
                       >
                         <span className="sm:hidden">into </span>
                         {name(rule.destination)}
-                      </Td>
-                      <Td className="align-middle text-[13px] whitespace-nowrap text-muted">
+                      </TableCell>
+                      <TableCell className="text-sm whitespace-nowrap text-muted-foreground">
                         {modeText[rule.mode].label}
-                      </Td>
-                      <Td className="align-middle max-sm:ml-auto">
+                      </TableCell>
+                      <TableCell className="stacked:ml-auto">
                         <Switch
                           checked={rule.enabled}
                           disabled={!!action.busy}
-                          label={(rule.enabled ? 'Turn off ' : 'Turn on ') + rule.name}
-                          onChange={enabled =>
+                          aria-label={(rule.enabled ? 'Turn off ' : 'Turn on ') + rule.name}
+                          onCheckedChange={enabled =>
                             void action.run(rule.id, '/sharing/rules', ruleBody({...rule, enabled}, rule.revision), {
                               success: enabled ? 'Rule turned on.' : 'Rule turned off.',
                             })
                           }
                         />
-                      </Td>
-                    </tr>
+                      </TableCell>
+                    </TableRow>
                   ))}
-                </tbody>
+                </TableBody>
               </Table>
             ) : (
-              <Empty icon={Share2} title="No sharing rules">
+              <EmptyState icon={Share2} title="No sharing rules">
                 Without a rule, nothing from one chat is used in another unless you approve it in the Inbox. Projects
                 never share between their groups.
-              </Empty>
+              </EmptyState>
             )}
             {action.error && (
-              <div className="px-5 pb-3">
+              <div className="px-4 pb-3">
                 <ActionError text={action.error} />
               </div>
             )}
@@ -158,12 +144,15 @@ export function SharingView({telegram}: {telegram: Telegram}) {
               setPages(current => (page < current.length - 1 ? current.slice(0, page + 1) : [...current, next!]))
             }
           />
-        </Card>
+        </Section>
       </SubPanel>
 
       <SubPanel id="defaults" current={tab}>
-        <Card id="defaults">
-          <CardHeader title="Defaults" description="Used by every chat unless you set something else for one chat." />
+        <Section id="defaults">
+          <SectionHeader
+            title="Defaults"
+            description="Used by every chat unless you set something else for one chat."
+          />
           <div className="mt-2">
             <SettingRow
               title={
@@ -190,9 +179,9 @@ export function SharingView({telegram}: {telegram: Telegram}) {
                 />
               </div>
             </SettingRow>
-            <div className="border-t border-line px-5 pt-4 pb-2">
+            <div className="border-t px-4 pt-4 pb-2">
               <h3 className="text-sm font-medium">Fact suggestions</h3>
-              <p className="mt-0.5 text-[13px] text-muted">
+              <p className="mt-0.5 text-sm text-muted-foreground">
                 When a fact from another chat could help, Nocheh can ask you before sharing it.
               </p>
               <div className="mt-2 pb-2">
@@ -200,7 +189,7 @@ export function SharingView({telegram}: {telegram: Telegram}) {
               </div>
             </div>
           </div>
-        </Card>
+        </Section>
       </SubPanel>
 
       {editing && (

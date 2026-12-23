@@ -1,86 +1,26 @@
 @import 'tailwindcss';
 @source "./**/*.{ts,tsx}";
 @custom-variant dark (&:where(.dark, .dark *));
+/* Inside a table that stacks its rows, where it has no room for its columns (components/ui/table.tsx): on a phone, and
+   for a table with many columns on a tablet too. */
+@custom-variant stacked {
+  @media (width < 40rem) {
+    &:where([data-stack], [data-stack] *) {
+      @slot;
+    }
+  }
+  @container table (width < 58rem) {
+    &:where([data-stack='wide'], [data-stack='wide'] *) {
+      @slot;
+    }
+  }
+}
 
-/* Semantic colours, taken from the logo: lavender accent, navy dark mode, mint for things that work.
-   Pages use these names, never raw palette colours. */
+/* One set of colours for every page: the owner's dashboard, the owner's phone app and the members' app (ADR-0466).
+   The names are shadcn/ui's: near black on white, light or dark. `muted` and `accent` are soft fills, so quiet text is
+   muted-foreground. Beside shadcn's own there are success, warning, info and teal for states, and chart-1 to chart-5
+   for charts. Pages use these names, never raw palette colours; a soft fill is the colour at a low opacity. */
 :root {
-  --bg: oklch(0.985 0.004 290);
-  --surface: oklch(1 0 0);
-  --subtle: oklch(0.966 0.008 290);
-  --border: oklch(0.91 0.012 290);
-  --strong-border: oklch(0.84 0.016 290);
-  --text: oklch(0.22 0.035 272);
-  --muted: oklch(0.5 0.03 275);
-  --accent: oklch(0.53 0.17 293);
-  --accent-hover: oklch(0.47 0.17 293);
-  --accent-soft: oklch(0.95 0.03 293);
-  --accent-text: oklch(0.46 0.16 293);
-  --on-accent: oklch(0.99 0 0);
-  --good: oklch(0.55 0.11 170);
-  --good-soft: oklch(0.95 0.04 170);
-  --warn: oklch(0.55 0.12 70);
-  --warn-soft: oklch(0.96 0.05 85);
-  --bad: oklch(0.54 0.18 27);
-  --bad-soft: oklch(0.96 0.03 27);
-  --info: oklch(0.52 0.13 250);
-  --info-soft: oklch(0.96 0.025 250);
-  --ring: oklch(0.6 0.15 293 / 0.45);
-  --shadow: 0 1px 2px oklch(0.2 0.03 272 / 0.06), 0 1px 3px oklch(0.2 0.03 272 / 0.04);
-  --overlay: oklch(0.2 0.03 272 / 0.4);
-}
-.dark {
-  --bg: oklch(0.155 0.035 272);
-  --surface: oklch(0.195 0.038 272);
-  --subtle: oklch(0.23 0.04 272);
-  --border: oklch(0.29 0.04 272);
-  --strong-border: oklch(0.36 0.045 272);
-  --text: oklch(0.95 0.012 85);
-  --muted: oklch(0.72 0.03 275);
-  --accent: oklch(0.76 0.13 296);
-  --accent-hover: oklch(0.81 0.12 296);
-  --accent-soft: oklch(0.3 0.08 293);
-  --accent-text: oklch(0.82 0.11 296);
-  --on-accent: oklch(0.17 0.04 272);
-  --good: oklch(0.85 0.12 172);
-  --good-soft: oklch(0.3 0.06 172);
-  --warn: oklch(0.8 0.12 80);
-  --warn-soft: oklch(0.32 0.05 75);
-  --bad: oklch(0.72 0.15 27);
-  --bad-soft: oklch(0.31 0.06 27);
-  --info: oklch(0.74 0.11 250);
-  --info-soft: oklch(0.3 0.05 250);
-  --ring: oklch(0.76 0.13 296 / 0.5);
-  --shadow: 0 1px 2px oklch(0 0 0 / 0.3);
-  --overlay: oklch(0.08 0.03 272 / 0.6);
-}
-
-/* shadcn/ui parts (dashboard/components/ui, ADR-0454) read shadcn's own names: background, card, primary, muted and
-   the rest. On the owner's pages those names take the logo's colours above, and --radius keeps Tailwind's own corners.
-   Two names mean something else there: `accent` is the brand colour and `muted` is quiet text, where shadcn means a
-   soft fill by both. So a shadcn part belongs on a page only once that page sets shadcn's meanings, as .member does. */
-:root {
-  --radius: 0.5rem;
-  --background: var(--bg);
-  --foreground: var(--text);
-  --card: var(--surface);
-  --card-foreground: var(--text);
-  --popover: var(--surface);
-  --popover-foreground: var(--text);
-  --primary: var(--accent);
-  --primary-foreground: var(--on-accent);
-  --secondary: var(--subtle);
-  --secondary-foreground: var(--text);
-  --muted-foreground: var(--muted);
-  --accent-foreground: var(--on-accent);
-  --destructive: var(--bad);
-  --input: var(--strong-border);
-}
-
-/* The members' app (ADR-0454): shadcn's neutral colours as they come, near black on white, light unless the phone
-   chose dark. Only the members' page sets .member. Here `accent` and `muted` are shadcn's soft fills, so the page
-   writes quiet text as muted-foreground. The names of the owner's pages follow, for the page's body and focus ring. */
-:root.member {
   --radius: 0.625rem;
   --background: oklch(1 0 0);
   --foreground: oklch(0.145 0 0);
@@ -93,22 +33,31 @@
   --secondary: oklch(0.97 0 0);
   --secondary-foreground: oklch(0.205 0 0);
   --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
+  --muted-foreground: oklch(0.52 0 0);
   --accent: oklch(0.97 0 0);
   --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
+  /* Dark enough to read as small words on their own soft fill. */
+  --destructive: oklch(0.52 0.215 27.3);
+  --success: oklch(0.51 0.149 150.069);
+  --warning: oklch(0.54 0.158 48.998);
+  --info: oklch(0.54 0.215 262.881);
+  --teal: oklch(0.511 0.096 186.391);
   --border: oklch(0.922 0 0);
   --input: oklch(0.922 0 0);
   --ring: oklch(0.708 0 0);
-  --bg: var(--background);
-  --surface: var(--card);
-  --subtle: var(--muted);
-  --strong-border: var(--input);
-  --text: var(--foreground);
-  --on-accent: var(--accent-foreground);
-  --overlay: oklch(0 0 0 / 0.5);
+  --chart-1: #257de0;
+  --chart-2: #f47230;
+  --chart-3: #00b894;
+  --chart-4: #f2a600;
+  --chart-5: #ee7fac;
+  --sidebar: oklch(0.985 0 0);
+  --sidebar-foreground: oklch(0.145 0 0);
+  --sidebar-accent: oklch(0.955 0 0);
+  --sidebar-accent-foreground: oklch(0.205 0 0);
+  --sidebar-border: oklch(0.922 0 0);
+  --sidebar-ring: oklch(0.708 0 0);
 }
-:root.member.dark {
+.dark {
   --background: oklch(0.145 0 0);
   --foreground: oklch(0.985 0 0);
   --card: oklch(0.205 0 0);
@@ -124,9 +73,24 @@
   --accent: oklch(0.269 0 0);
   --accent-foreground: oklch(0.985 0 0);
   --destructive: oklch(0.704 0.191 22.216);
+  --success: oklch(0.792 0.17 151.711);
+  --warning: oklch(0.828 0.16 84.429);
+  --info: oklch(0.707 0.165 254.624);
+  --teal: oklch(0.777 0.152 181.912);
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 15%);
   --ring: oklch(0.556 0 0);
+  --chart-1: #338ced;
+  --chart-2: #e76624;
+  --chart-3: #00a888;
+  --chart-4: #d28e05;
+  --chart-5: #e24d8b;
+  --sidebar: oklch(0.205 0 0);
+  --sidebar-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.269 0 0);
+  --sidebar-accent-foreground: oklch(0.985 0 0);
+  --sidebar-border: oklch(1 0 0 / 10%);
+  --sidebar-ring: oklch(0.556 0 0);
 }
 
 @theme inline {
@@ -144,36 +108,31 @@
   --color-primary-foreground: var(--primary-foreground);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-info: var(--info);
+  --color-teal: var(--teal);
   --color-border: var(--border);
   --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
   --animate-in: enter var(--tw-duration, 150ms) var(--tw-ease, ease) both;
   --animate-out: exit var(--tw-duration, 150ms) var(--tw-ease, ease) both;
-  --color-bg: var(--bg);
-  --color-surface: var(--surface);
-  --color-subtle: var(--subtle);
-  --color-line: var(--border);
-  --color-line-strong: var(--strong-border);
-  --color-fg: var(--text);
-  --color-muted: var(--muted);
-  --color-accent: var(--accent);
-  --color-accent-hover: var(--accent-hover);
-  --color-accent-soft: var(--accent-soft);
-  --color-accent-text: var(--accent-text);
-  --color-on-accent: var(--on-accent);
-  --color-good: var(--good);
-  --color-good-soft: var(--good-soft);
-  --color-warn: var(--warn);
-  --color-warn-soft: var(--warn-soft);
-  --color-bad: var(--bad);
-  --color-bad-soft: var(--bad-soft);
-  --color-info: var(--info);
-  --color-info-soft: var(--info-soft);
-  --color-ring: var(--ring);
-  --color-overlay: var(--overlay);
-  --shadow-card: var(--shadow);
   --font-sans:
     ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', 'Noto Sans', 'Noto Sans Arabic',
     Tahoma, sans-serif;
@@ -244,9 +203,19 @@
   --tw-exit-translate-x: 100%;
 }
 
+/* A link inside words: underlined quietly, and darker under the pointer. */
+@utility link {
+  text-decoration-line: underline;
+  text-decoration-color: color-mix(in oklab, currentColor 35%, transparent);
+  text-underline-offset: 4px;
+  &:hover {
+    text-decoration-color: currentColor;
+  }
+}
+
 @layer base {
   /* shadcn's base: every border takes the border colour unless a class says otherwise. */
-  :root.member * {
+  * {
     @apply border-border outline-ring/50;
   }
   html {
@@ -256,7 +225,7 @@
     color-scheme: dark;
   }
   body {
-    @apply bg-bg text-fg font-sans antialiased;
+    @apply bg-background text-foreground font-sans antialiased;
     font-size: 14px;
     line-height: 1.5;
   }

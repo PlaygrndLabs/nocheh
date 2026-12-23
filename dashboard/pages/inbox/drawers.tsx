@@ -6,7 +6,9 @@
 import {useEffect, useState} from 'react';
 import {refreshResources, useResource} from '../../lib/resource';
 import type {DecisionKind} from '../../lib/supervision';
-import {Badge, Empty, LoadError, LoadingRows, Notice, Technical} from '../../ui/core';
+import {Technical} from '../../ui/details';
+import {EmptyState, LoadError, LoadingRows, Notice} from '../../ui/states';
+import {StatusBadge} from '../../ui/status';
 import {ActionReview} from './action-review';
 import {IdentityReview} from './identity-review';
 import {KnowledgeReview} from './knowledge-review';
@@ -31,7 +33,7 @@ function Missing({title, error, onClose}: {title: string; error: string; onClose
   return (
     <ReviewDrawer title={/not_found/.test(error) ? 'Not found' : title} onClose={onClose}>
       {/not_found/.test(error) ? (
-        <Empty title="Nothing to decide here">It was already handled, or it no longer exists.</Empty>
+        <EmptyState title="Nothing to decide here">It was already handled, or it no longer exists.</EmptyState>
       ) : (
         <LoadError what="this item" onRetry={() => void refreshResources()} />
       )}
@@ -117,7 +119,7 @@ export function RunDrawer({id, onClose}: {id: string; onClose: () => void}) {
         {status.error && !status.data ? (
           <LoadError what="assistant runs" onRetry={() => void refreshResources()} />
         ) : (
-          <Empty title="Not in the recent list">Only the latest 50 runs are kept here.</Empty>
+          <EmptyState title="Not in the recent list">Only the latest 50 runs are kept here.</EmptyState>
         )}
         <OriginalLink id={id} />
       </ReviewDrawer>
@@ -126,9 +128,9 @@ export function RunDrawer({id, onClose}: {id: string; onClose: () => void}) {
   const [label, tone] = stateLabel(run.state);
   return (
     <ReviewDrawer title={runName(run)} onClose={onClose}>
-      <Badge tone={tone} dot>
+      <StatusBadge tone={tone} dot>
         {label}
-      </Badge>
+      </StatusBadge>
       {run.error_code && (
         <Notice tone={run.state === 'failed' ? 'bad' : 'warn'} title="What went wrong">
           {run.error_code.replaceAll('_', ' ')}
@@ -148,7 +150,7 @@ export function RunDrawer({id, onClose}: {id: string; onClose: () => void}) {
       </Facts>
       <OriginalLink id={run.event_id} />
       {run.channel === 'scheduler' && (
-        <a className="text-sm text-accent-text hover:underline" href="#schedules">
+        <a className="text-sm link" href="#schedules">
           Manage schedules
         </a>
       )}
@@ -159,7 +161,7 @@ export function RunDrawer({id, onClose}: {id: string; onClose: () => void}) {
 
 function OriginalLink({id}: {id: string}) {
   return (
-    <a className="block text-sm text-accent-text hover:underline" href={'#messages?source=' + encodeURIComponent(id)}>
+    <a className="block text-sm link" href={'#messages?source=' + encodeURIComponent(id)}>
       Open the original message
     </a>
   );

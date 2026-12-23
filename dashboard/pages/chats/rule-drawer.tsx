@@ -1,13 +1,23 @@
 /** One sharing rule: what it does, texts waiting for approval, and what was shared. */
 import {useState} from 'react';
 import {Pencil, Search} from 'lucide-react';
+import {Button} from '@/components/ui/button';
+import {Input} from '@/components/ui/input';
+import {Spinner} from '@/components/ui/spinner';
+import {Textarea} from '@/components/ui/textarea';
 import {refreshResources, useResource} from '../../lib/resource';
 import {chatName, formatDate, sourceHits, unknownChat} from '../../lib/chats-model';
 import {useChatDirectory} from '../../lib/chat-directory';
-import {Badge, Button, Details, Field, Input, Notice, Spinner, Textarea} from '../../ui/core';
+import {Action} from '../../ui/action';
+import {Details} from '../../ui/details';
+import {FormField, TickLine} from '../../ui/form';
+import {Notice} from '../../ui/states';
+import {StatusBadge} from '../../ui/status';
 import {Drawer, useFeedback} from '../../ui/overlay';
 import {modeText, ruleBody, unusedNotesText, type Rule} from './rule-dialog';
 import {ActionError, chatHref, useAction} from './shared';
+import {List} from '../../ui/list';
+import {Quote} from '../../ui/quote';
 
 type Preview = {
   id: string;
@@ -71,10 +81,11 @@ export function RuleDrawer({
       footer={
         rule && (
           <>
-            <Button onClick={() => onEdit(rule)}>
+            <Button variant="outline" onClick={() => onEdit(rule)}>
               <Pencil aria-hidden /> Edit
             </Button>
-            <Button
+            <Action
+              variant="outline"
               busy={action.busy === 'toggle'}
               onClick={() =>
                 void action.run(
@@ -88,7 +99,7 @@ export function RuleDrawer({
               }
             >
               {rule.enabled ? 'Turn off' : 'Turn on'}
-            </Button>
+            </Action>
           </>
         )
       }
@@ -111,35 +122,37 @@ export function RuleDrawer({
             </Notice>
           )}
           <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm">
-            <dt className="text-muted">State</dt>
+            <dt className="text-muted-foreground">State</dt>
             <dd>
-              <Badge tone={rule.enabled ? 'good' : 'neutral'}>{rule.enabled ? 'On' : 'Off'}</Badge>
+              <StatusBadge tone={rule.enabled ? 'good' : 'neutral'}>{rule.enabled ? 'On' : 'Off'}</StatusBadge>
             </dd>
-            <dt className="text-muted">From</dt>
+            <dt className="text-muted-foreground">From</dt>
             <dd className="flex flex-wrap gap-x-3 gap-y-1">
               {rule.sources.map(space => (
-                <a key={space} href={chatHref(space)} className="text-accent-text hover:underline" dir="auto">
+                <a key={space} href={chatHref(space)} className="link" dir="auto">
                   {name(space)}
                 </a>
               ))}
             </dd>
-            <dt className="text-muted">Into</dt>
+            <dt className="text-muted-foreground">Into</dt>
             <dd>
-              <a href={chatHref(rule.destination)} className="text-accent-text hover:underline" dir="auto">
+              <a href={chatHref(rule.destination)} className="link" dir="auto">
                 {name(rule.destination)}
               </a>
             </dd>
-            <dt className="text-muted">How</dt>
+            <dt className="text-muted-foreground">How</dt>
             <dd>{modeText[rule.mode].label}</dd>
             {/* Saved notes always show here, even on a rule you approve, where only the filter would read them. */}
             {rule.instructions.trim() && (
               <>
-                <dt className="text-muted">Privacy notes</dt>
+                <dt className="text-muted-foreground">Privacy notes</dt>
                 <dd>
                   <span className="block whitespace-pre-wrap" dir="auto">
                     {rule.instructions}
                   </span>
-                  {rule.mode === 'approved' && <span className="block text-xs text-muted">{unusedNotesText}</span>}
+                  {rule.mode === 'approved' && (
+                    <span className="block text-xs text-muted-foreground">{unusedNotesText}</span>
+                  )}
                 </dd>
               </>
             )}
@@ -147,7 +160,7 @@ export function RuleDrawer({
           {rule.mode === 'approved' ? (
             <ApprovedSharing rule={rule} />
           ) : (
-            <p className="text-[13px] text-muted">
+            <p className="text-sm text-muted-foreground">
               When {name(rule.destination)} asks about something, Nocheh checks these chats and tries to pass on only
               what’s relevant and not private. Each passed-on text lasts a short while.
             </p>
@@ -177,12 +190,12 @@ function ApprovedSharing({rule}: {rule: Rule}) {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-semibold">Share a text</h3>
         {!composing && !reviewing && (
-          <Button size="sm" variant="primary" disabled={!rule.enabled} onClick={() => setComposing(true)}>
+          <Button size="sm" disabled={!rule.enabled} onClick={() => setComposing(true)}>
             Write a text to share
           </Button>
         )}
       </div>
-      {!rule.enabled && <p className="text-[13px] text-muted">Turn the rule on to share texts.</p>}
+      {!rule.enabled && <p className="text-sm text-muted-foreground">Turn the rule on to share texts.</p>}
       {composing && (
         <ShareForm
           rule={rule}
@@ -196,17 +209,17 @@ function ApprovedSharing({rule}: {rule: Rule}) {
       {reviewing && <PreviewReview id={reviewing} onDone={() => setReviewing(null)} />}
       {!composing && !reviewing && waiting.length > 0 && (
         <div>
-          <p className="mb-2 text-[13px] text-muted">Prepared, waiting for your approval:</p>
-          <ul className="divide-y divide-line rounded-lg border border-line">
+          <p className="mb-2 text-sm text-muted-foreground">Prepared, waiting for your approval:</p>
+          <List bordered>
             {waiting.slice(0, 5).map(preview => (
               <li key={preview.id} className="flex items-center gap-3 px-4 py-2.5">
                 <span className="flex-1 text-sm">Prepared {formatDate(preview.created_at)}</span>
-                <Button size="sm" onClick={() => setReviewing(preview.id)}>
+                <Button variant="outline" size="sm" onClick={() => setReviewing(preview.id)}>
                   Review
                 </Button>
               </li>
             ))}
-          </ul>
+          </List>
         </div>
       )}
     </section>
@@ -238,7 +251,7 @@ function ShareForm({rule, onCancel, onPrepared}: {rule: Rule; onCancel: () => vo
     if (result?.id) onPrepared(result.id);
   };
   return (
-    <div className="space-y-4 rounded-lg border border-line p-4">
+    <div className="space-y-4 rounded-lg border p-4">
       <form
         className="flex items-end gap-2"
         onSubmit={event => {
@@ -246,7 +259,7 @@ function ShareForm({rule, onCancel, onPrepared}: {rule: Rule; onCancel: () => vo
           setQuery(draft.trim());
         }}
       >
-        <Field label="Messages the text is based on" htmlFor="share-search" className="min-w-0 flex-1">
+        <FormField label="Messages the text is based on" htmlFor="share-search" className="min-w-0 flex-1">
           <Input
             id="share-search"
             type="search"
@@ -254,49 +267,47 @@ function ShareForm({rule, onCancel, onPrepared}: {rule: Rule; onCancel: () => vo
             placeholder="Search messages in the source chats"
             onChange={event => setDraft(event.target.value)}
           />
-        </Field>
-        <Button type="submit" aria-label="Search messages" disabled={!draft.trim()}>
+        </FormField>
+        <Button variant="outline" type="submit" aria-label="Search messages" disabled={!draft.trim()}>
           <Search aria-hidden />
         </Button>
       </form>
       {query && (
-        <div className="max-h-56 overflow-y-auto rounded-lg border border-line">
+        <div className="max-h-56 overflow-y-auto rounded-lg border">
           {search.error && !search.data ? (
-            <p className="px-3 py-2 text-[13px] text-warn">Search isn’t available right now.</p>
+            <p className="px-3 py-2 text-sm text-warning">Search isn’t available right now.</p>
           ) : !search.data ? (
-            <p className="px-3 py-2 text-[13px] text-muted">Searching…</p>
+            <p className="px-3 py-2 text-sm text-muted-foreground">Searching…</p>
           ) : hits.length ? (
             <ul>
               {hits.map(hit => {
                 const checked = chosen.some(item => item.id === hit.id);
                 return (
-                  <li key={hit.id} className="border-b border-line last:border-b-0">
-                    <label className="flex cursor-pointer items-start gap-2.5 px-3 py-2 text-sm hover:bg-subtle">
-                      <input
-                        type="checkbox"
-                        className="mt-1"
-                        checked={checked}
-                        disabled={!checked && chosen.length >= 10}
-                        onChange={() => toggle(hit)}
-                      />
-                      <span className="min-w-0 flex-1">
-                        <span className="line-clamp-2" dir="auto">
-                          {hit.text?.trim() || 'Message without text'}
-                        </span>
-                        {hit.occurred_at && <span className="text-xs text-muted">{formatDate(hit.occurred_at)}</span>}
+                  <li key={hit.id} className="border-b last:border-b-0">
+                    <TickLine
+                      className="px-3 py-2 hover:bg-accent/50"
+                      checked={checked}
+                      disabled={!checked && chosen.length >= 10}
+                      onChange={() => toggle(hit)}
+                    >
+                      <span className="line-clamp-2" dir="auto">
+                        {hit.text?.trim() || 'Message without text'}
                       </span>
-                    </label>
+                      {hit.occurred_at && (
+                        <span className="text-xs text-muted-foreground">{formatDate(hit.occurred_at)}</span>
+                      )}
+                    </TickLine>
                   </li>
                 );
               })}
             </ul>
           ) : (
-            <p className="px-3 py-2 text-[13px] text-muted">No messages from this rule’s chats match.</p>
+            <p className="px-3 py-2 text-sm text-muted-foreground">No messages from this rule’s chats match.</p>
           )}
         </div>
       )}
-      <p className="text-xs text-muted">{chosen.length} of 10 messages chosen.</p>
-      <Field label="Text to share" htmlFor="share-text" hint="Only this text reaches the chat, never the messages.">
+      <p className="text-xs text-muted-foreground">{chosen.length} of 10 messages chosen.</p>
+      <FormField label="Text to share" htmlFor="share-text" hint="Only this text reaches the chat, never the messages.">
         <Textarea
           id="share-text"
           rows={4}
@@ -305,20 +316,19 @@ function ShareForm({rule, onCancel, onPrepared}: {rule: Rule; onCancel: () => vo
           value={text}
           onChange={event => setText(event.target.value)}
         />
-      </Field>
+      </FormField>
       <ActionError text={action.error} />
       <div className="flex flex-wrap justify-end gap-2">
-        <Button onClick={onCancel} disabled={!!action.busy}>
+        <Button variant="outline" onClick={onCancel} disabled={!!action.busy}>
           Cancel
         </Button>
-        <Button
-          variant="primary"
+        <Action
           busy={action.busy === 'prepare'}
           disabled={!chosen.length || !text.trim()}
           onClick={() => void prepare()}
         >
           Check text
-        </Button>
+        </Action>
       </div>
     </div>
   );
@@ -334,7 +344,7 @@ function PreviewReview({id, onDone}: {id: string; onDone: () => void}) {
       <Notice
         tone="warn"
         action={
-          <Button size="sm" onClick={onDone}>
+          <Button variant="outline" size="sm" onClick={onDone}>
             Close
           </Button>
         }
@@ -347,15 +357,13 @@ function PreviewReview({id, onDone}: {id: string; onDone: () => void}) {
   const canApprove =
     preview.state === 'ready' && preview.current && rule?.enabled && rule.mode === 'approved' && !!preview.text?.trim();
   return (
-    <div className="space-y-3 rounded-lg border border-line p-4">
+    <div className="space-y-3 rounded-lg border p-4">
       {preview.state !== 'ready' ? (
         <Notice tone="info">Nocheh is still checking this text. Look again in a moment.</Notice>
       ) : (
         <>
-          <p className="text-[13px] font-medium">This exact text will be available in the chat:</p>
-          <blockquote className="rounded-lg bg-subtle p-3 text-sm whitespace-pre-wrap" dir="auto">
-            {preview.text || 'Nothing can be shared from these messages.'}
-          </blockquote>
+          <p className="text-sm font-medium">This exact text will be available in the chat:</p>
+          <Quote>{preview.text || 'Nothing can be shared from these messages.'}</Quote>
         </>
       )}
       {!preview.current && (
@@ -363,12 +371,11 @@ function PreviewReview({id, onDone}: {id: string; onDone: () => void}) {
       )}
       <ActionError text={action.error} />
       <div className="flex flex-wrap justify-end gap-2">
-        <Button onClick={onDone} disabled={!!action.busy}>
+        <Button variant="outline" onClick={onDone} disabled={!!action.busy}>
           {canApprove ? 'Not now' : 'Close'}
         </Button>
         {canApprove && (
-          <Button
-            variant="primary"
+          <Action
             busy={action.busy === 'approve'}
             onClick={async () => {
               const result = await action.run(
@@ -385,7 +392,7 @@ function PreviewReview({id, onDone}: {id: string; onDone: () => void}) {
             }}
           >
             Approve and share
-          </Button>
+          </Action>
         )}
       </div>
     </div>
@@ -430,17 +437,17 @@ function SharedTexts({rule}: {rule: Rule}) {
       <li key={release.id} className="space-y-2 px-4 py-3">
         <div className="flex flex-wrap items-center gap-2">
           <span className="flex-1 text-sm">{formatDate(release.created_at)}</span>
-          <Badge tone={state.tone}>{state.label}</Badge>
+          <StatusBadge tone={state.tone}>{state.label}</StatusBadge>
           {state.label === 'Shared' && (
-            <Button
+            <Action
               size="sm"
-              variant="danger"
+              variant="destructive"
               busy={action.busy === release.id}
               disabled={!!action.busy}
               onClick={() => void revoke(release)}
             >
               Revoke
-            </Button>
+            </Action>
           )}
         </div>
         <ReleaseText previewId={release.preview_id} />
@@ -451,24 +458,29 @@ function SharedTexts({rule}: {rule: Rule}) {
     <section className="space-y-2">
       <h3 className="text-sm font-semibold">Shared texts</h3>
       {releases.error && !releases.data ? (
-        <p className="text-[13px] text-warn">Shared texts couldn’t be loaded.</p>
+        <p className="text-sm text-warning">Shared texts couldn’t be loaded.</p>
       ) : !releases.data ? (
-        <p className="text-[13px] text-muted">Loading…</p>
+        <p className="text-sm text-muted-foreground">Loading…</p>
       ) : active.length ? (
-        <ul className="divide-y divide-line rounded-lg border border-line">{active.map(row)}</ul>
+        <List bordered>{active.map(row)}</List>
       ) : (
-        <p className="text-[13px] text-muted">Nothing is shared through this rule right now.</p>
+        <p className="text-sm text-muted-foreground">Nothing is shared through this rule right now.</p>
       )}
       {past.length > 0 && (
         <Details summary={`Earlier (${past.length})`}>
-          <ul className="divide-y divide-line rounded-lg border border-line">{past.map(row)}</ul>
+          <List bordered>{past.map(row)}</List>
         </Details>
       )}
       <ActionError text={action.error} />
       {releases.error && releases.data && (
-        <button type="button" className="text-xs text-warn underline" onClick={() => void refreshResources()}>
+        <Button
+          variant="link"
+          size="sm"
+          className="h-auto p-0 text-xs text-warning underline"
+          onClick={() => void refreshResources()}
+        >
           May be out of date. Reload
-        </button>
+        </Button>
       )}
     </section>
   );
@@ -489,11 +501,7 @@ function ReleaseText({previewId}: {previewId: string}) {
 
 function LoadedText({previewId}: {previewId: string}) {
   const resource = useResource<Preview>('/sharing/previews/' + previewId);
-  if (resource.error && !resource.data) return <p className="text-[13px] text-warn">The text couldn’t be loaded.</p>;
+  if (resource.error && !resource.data) return <p className="text-sm text-warning">The text couldn’t be loaded.</p>;
   if (!resource.data) return <Spinner />;
-  return (
-    <blockquote className="rounded-lg bg-subtle p-3 text-sm whitespace-pre-wrap" dir="auto">
-      {resource.data.text || 'The text isn’t available any more.'}
-    </blockquote>
-  );
+  return <Quote>{resource.data.text || 'The text isn’t available any more.'}</Quote>;
 }

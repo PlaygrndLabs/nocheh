@@ -6,23 +6,19 @@
  * who asked, in that chat, for 12 hours or always. Every control saves at once.
  */
 import {useState} from 'react';
-import {ExternalLink, Plus, Search, Unplug} from 'lucide-react';
+import {ExternalLink, Plus, Unplug} from 'lucide-react';
+import {Input} from '@/components/ui/input';
 import {apiPost, type ApiError} from '../../lib/api';
 import {refreshResources, useResource} from '../../lib/resource';
 import {ago} from '../../lib/system-format';
-import {
-  Badge,
-  Button,
-  Card,
-  CardHeader,
-  Facts,
-  Input,
-  LoadError,
-  LoadingRows,
-  Notice,
-  Segmented,
-  SettingRow,
-} from '../../ui/core';
+import {SearchField} from '../../ui/toolbar';
+import {Action} from '../../ui/action';
+import {Segmented, TickLine} from '../../ui/form';
+import {Section, SectionHeader} from '../../ui/section';
+import {SettingRow} from '../../ui/setting';
+import {Facts} from '../../ui/stat';
+import {LoadError, LoadingRows, Notice} from '../../ui/states';
+import {StatusBadge} from '../../ui/status';
 import {useFeedback} from '../../ui/overlay';
 import {errorWords, useDebounced, when} from '../memory/shared';
 
@@ -162,9 +158,9 @@ export function SheetsConnection({project}: {project?: {id: string; name: string
     return <LoadError what="Google Sheets" onRetry={() => void refreshResources()} />;
   if (!status.data || !list.data)
     return (
-      <Card>
+      <Section>
         <LoadingRows rows={3} />
-      </Card>
+      </Section>
     );
   const data = status.data,
     saved = list.data;
@@ -184,8 +180,8 @@ export function SheetsConnection({project}: {project?: {id: string; name: string
   const title = project ? 'Google Sheets for this project' : 'Your Google Sheets';
   const id = 'sheets-' + connection;
   return (
-    <Card aria-labelledby={id}>
-      <CardHeader
+    <Section aria-labelledby={id}>
+      <SectionHeader
         id={id}
         title={title}
         description={
@@ -195,21 +191,21 @@ export function SheetsConnection({project}: {project?: {id: string; name: string
         }
         action={
           data.connected ? (
-            <Badge tone="good" dot>
+            <StatusBadge tone="good" dot>
               Connected{data.email ? ' to ' + data.email : ''}
-            </Badge>
+            </StatusBadge>
           ) : data.reconnect ? (
-            <Badge tone="warn" dot>
+            <StatusBadge tone="warn" dot>
               Sign in again
-            </Badge>
+            </StatusBadge>
           ) : (
-            <Badge dot>Not connected</Badge>
+            <StatusBadge dot>Not connected</StatusBadge>
           )
         }
       />
-      <div className="mt-3 border-t border-line">
+      <div className="border-t">
         {problem && (
-          <div className="px-5 pt-4">
+          <div className="px-4 pt-4">
             <Notice tone="bad">{problem}</Notice>
           </div>
         )}
@@ -260,19 +256,19 @@ export function SheetsConnection({project}: {project?: {id: string; name: string
           }
         >
           <div className="flex flex-wrap gap-2 sm:justify-end">
-            <Button
-              variant={data.connected ? 'secondary' : 'primary'}
+            <Action
+              variant={data.connected ? 'outline' : 'default'}
               busy={busy === 'connect'}
               disabled={!data.client || !!busy}
               onClick={() => void connect()}
             >
               <ExternalLink aria-hidden />{' '}
               {signedIn ? 'Connect again' : !project && data.gmail ? 'Allow Google Sheets' : 'Connect Google Sheets'}
-            </Button>
+            </Action>
             {project && signedIn && (
-              <Button variant="ghost" busy={busy === 'disconnect'} disabled={!!busy} onClick={() => void disconnect()}>
+              <Action variant="ghost" busy={busy === 'disconnect'} disabled={!!busy} onClick={() => void disconnect()}>
                 <Unplug aria-hidden /> Disconnect
-              </Button>
+              </Action>
             )}
           </div>
         </SettingRow>
@@ -297,57 +293,45 @@ export function SheetsConnection({project}: {project?: {id: string; name: string
             />
           </div>
         </SettingRow>
-        <div className="grid gap-3 border-t border-line px-5 py-4">
+        <div className="grid gap-3 border-t px-4 py-4">
           {listing && (
-            <div className="relative">
-              <Search
-                aria-hidden
-                className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted"
-              />
-              <Input
-                type="search"
-                aria-label="Search your sheets"
-                autoComplete="off"
-                placeholder="Search your sheets by name"
-                value={typed}
-                maxLength={100}
-                className="pl-9"
-                onChange={event => setTyped(event.target.value)}
-              />
-            </div>
+            <SearchField
+              label="Search your sheets"
+              autoComplete="off"
+              placeholder="Search your sheets by name"
+              value={typed}
+              maxLength={100}
+              onChange={event => setTyped(event.target.value)}
+            />
           )}
           {saved.access === 'all' && saved.sheets.length > 0 && (
-            <p className="text-[13px] text-muted">
+            <p className="text-sm text-muted-foreground">
               All sheets are open now. The ticked ones stay picked for Picked sheets.
             </p>
           )}
           {rows.length ? (
-            <ul className="divide-y divide-line" aria-label={project ? 'This project’s sheets' : 'Your sheets'}>
+            <ul className="divide-y" aria-label={project ? 'This project’s sheets' : 'Your sheets'}>
               {rows.map(row => (
                 <li key={row.sheet}>
-                  <label className="flex cursor-pointer items-center gap-3 py-2">
-                    <input
-                      type="checkbox"
-                      className="size-4 shrink-0 accent-[var(--accent)]"
-                      checked={row.picked}
-                      disabled={!!busy || (!row.picked && !data.connected)}
-                      onChange={() =>
-                        void (row.picked ? remove(row.sheet, row.name) : add(row.sheet, 'pick:' + row.sheet))
-                      }
-                    />
-                    <span className="min-w-0">
-                      <span className="block truncate font-medium">{row.name}</span>
-                      {row.changed_at && (
-                        <span className="block text-[13px] text-muted">Changed {ago(row.changed_at)}</span>
-                      )}
-                    </span>
-                  </label>
+                  <TickLine
+                    className="py-2"
+                    checked={row.picked}
+                    disabled={!!busy || (!row.picked && !data.connected)}
+                    onChange={() =>
+                      void (row.picked ? remove(row.sheet, row.name) : add(row.sheet, 'pick:' + row.sheet))
+                    }
+                  >
+                    <span className="block truncate font-medium">{row.name}</span>
+                    {row.changed_at && (
+                      <span className="block text-sm text-muted-foreground">Changed {ago(row.changed_at)}</span>
+                    )}
+                  </TickLine>
                 </li>
               ))}
             </ul>
           ) : (
             (!listing || found.data) && (
-              <p className="text-[13px] text-muted">
+              <p className="text-sm text-muted-foreground">
                 {words
                   ? 'No sheet has that in its name.'
                   : listing
@@ -365,7 +349,7 @@ export function SheetsConnection({project}: {project?: {id: string; name: string
               !found.data && <LoadingRows rows={2} />
             ))}
           {data.connected && !data.list && (
-            <p className="text-[13px] text-muted">
+            <p className="text-sm text-muted-foreground">
               To tick sheets from a list of yours, turn on the Google Drive API, then press Connect again and allow
               Nocheh to see your Drive file names. Nocheh lists only sheets, only here.
             </p>
@@ -387,18 +371,18 @@ export function SheetsConnection({project}: {project?: {id: string; name: string
               className="min-w-0 flex-1 basis-64"
               onChange={event => setLink(event.target.value)}
             />
-            <Button
+            <Action
               type="submit"
-              variant="secondary"
+              variant="outline"
               busy={busy === 'add'}
               disabled={!data.connected || !link.trim() || !!busy}
             >
               <Plus aria-hidden /> Add
-            </Button>
+            </Action>
           </form>
         </div>
       </div>
-    </Card>
+    </Section>
   );
 }
 
@@ -408,17 +392,17 @@ export function ProjectSheets({project}: {project: string}) {
   const status = useResource<SheetsStatus>('/connections/sheets' + query);
   const list = useResource<SheetsList>('/sheets' + query);
   if ((status.error && !status.data) || (list.error && !list.data))
-    return <span className="text-muted">Couldn’t check</span>;
-  if (!status.data || !list.data) return <span className="text-muted">…</span>;
+    return <span className="text-muted-foreground">Couldn’t check</span>;
+  if (!status.data || !list.data) return <span className="text-muted-foreground">…</span>;
   if (status.data.reconnect)
     return (
-      <Badge tone="warn" dot>
+      <StatusBadge tone="warn" dot>
         Sign in again
-      </Badge>
+      </StatusBadge>
     );
-  if (!status.data.connected) return <span className="text-muted">None</span>;
+  if (!status.data.connected) return <span className="text-muted-foreground">None</span>;
   return (
-    <span className="text-[13px] text-fg">
+    <span className="text-sm text-foreground">
       {list.data.access === 'all'
         ? 'All sheets'
         : list.data.sheets.length === 1

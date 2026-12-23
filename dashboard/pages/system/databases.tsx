@@ -1,26 +1,22 @@
 /** System › Databases: a read-only look inside Nocheh's databases. No SQL, no editing. */
 import {useState, type FormEvent} from 'react';
 import {ArrowDown, ArrowUp, ArrowUpDown, Database, RefreshCw, Search, X} from 'lucide-react';
+import {Badge} from '@/components/ui/badge';
+import {Button} from '@/components/ui/button';
+import {Input} from '@/components/ui/input';
+import {NativeSelect, NativeSelectOption} from '@/components/ui/native-select';
+import {Skeleton} from '@/components/ui/skeleton';
 import {useParam} from '../../lib/navigation';
 import {refreshResources, useLiveResources, useResource} from '../../lib/resource';
 import {setParams} from '../../lib/routes';
 import {bytes, count, databaseName} from '../../lib/system-format';
 import {cn} from '../../lib/utils';
-import {
-  Badge,
-  Button,
-  Card,
-  CardHeader,
-  Empty,
-  Field,
-  Input,
-  LoadError,
-  LoadingRows,
-  Pager,
-  Select,
-  Skeleton,
-  type Tone,
-} from '../../ui/core';
+import {Action} from '../../ui/action';
+import {FormField} from '../../ui/form';
+import {Pager} from '../../ui/pager';
+import {Section, SectionHeader} from '../../ui/section';
+import {EmptyState, LoadError, LoadingRows} from '../../ui/states';
+import {StatusBadge, type Tone} from '../../ui/status';
 
 type Entry = {id: string; name: string; engine: 'postgres' | 'sqlite'};
 type Status = Entry & {
@@ -76,26 +72,26 @@ export function DatabasesView() {
     return <LoadError what="the database list" onRetry={() => void refreshResources()} />;
   if (!catalog.data)
     return (
-      <Card>
+      <Section>
         <LoadingRows rows={3} />
-      </Card>
+      </Section>
     );
   if (!databases.length)
     return (
-      <Card>
-        <Empty icon={Database} title="No databases found">
+      <Section>
+        <EmptyState icon={Database} title="No databases found">
           Databases appear here once Nocheh’s services have started.
-        </Empty>
-      </Card>
+        </EmptyState>
+      </Section>
     );
 
   const showName = (t: TableEntry) => (t.schema === 'public' || t.schema === 'main' ? t.name : key(t));
   return (
     <>
-      <Card>
-        <div className="grid gap-4 px-5 py-3 md:grid-cols-3">
-          <Field label="Database" htmlFor="db-select">
-            <Select
+      <Section>
+        <div className="grid gap-4 px-4 py-3 md:grid-cols-3">
+          <FormField label="Database" htmlFor="db-select">
+            <NativeSelect
               id="db-select"
               value={current?.id ?? ''}
               onChange={e => {
@@ -104,13 +100,13 @@ export function DatabasesView() {
               }}
             >
               {databases.map(db => (
-                <option key={db.id} value={db.id}>
+                <NativeSelectOption key={db.id} value={db.id}>
                   {databaseName(db)} · {stateOf(status.data?.databases.find(s => s.id === db.id)).label}
-                </option>
+                </NativeSelectOption>
               ))}
-            </Select>
-          </Field>
-          <Field label="Find a table" htmlFor="db-search">
+            </NativeSelect>
+          </FormField>
+          <FormField label="Find a table" htmlFor="db-search">
             <Input
               id="db-search"
               type="search"
@@ -119,36 +115,38 @@ export function DatabasesView() {
               disabled={!all.length}
               onChange={e => setSearch(e.target.value)}
             />
-          </Field>
-          <Field
+          </FormField>
+          <FormField
             label="Table"
             htmlFor="db-table"
             hint={tables.data && all.length && !matching.length ? 'No table matches that name.' : undefined}
           >
-            <Select
+            <NativeSelect
               id="db-table"
               value={selected ? key(selected) : ''}
               disabled={!all.length}
               onChange={e => setParams({table: e.target.value}, true)}
             >
               {!all.length && (
-                <option value="">{tables.data ? 'No tables' : tables.error ? 'Tables unavailable' : 'Loading…'}</option>
+                <NativeSelectOption value="">
+                  {tables.data ? 'No tables' : tables.error ? 'Tables unavailable' : 'Loading…'}
+                </NativeSelectOption>
               )}
               {options.map(t => (
-                <option key={key(t)} value={key(t)}>
+                <NativeSelectOption key={key(t)} value={key(t)}>
                   {showName(t)}
                   {t.estimated_rows != null ? ` · ~${count(t.estimated_rows)} rows` : ''}
-                </option>
+                </NativeSelectOption>
               ))}
-            </Select>
-          </Field>
+            </NativeSelect>
+          </FormField>
         </div>
         {current && (
-          <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-line px-5 py-3 text-[13px]">
-            <Badge tone={stateOf(currentStatus).tone} dot>
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-t px-4 py-3 text-sm">
+            <StatusBadge tone={stateOf(currentStatus).tone} dot>
               {stateOf(currentStatus).label}
-            </Badge>
-            <Badge>Read only</Badge>
+            </StatusBadge>
+            <Badge variant="secondary">Read only</Badge>
             {[
               ['Engine', current.engine === 'sqlite' ? 'SQLite' : 'PostgreSQL'],
               ['Name', currentStatus?.identifier],
@@ -158,27 +156,27 @@ export function DatabasesView() {
               ['Version', currentStatus?.version],
             ].map(([label, value]) => (
               <span key={label} className="min-w-0">
-                <span className="text-muted">{label} </span>
+                <span className="text-muted-foreground">{label} </span>
                 <span className="break-all">{value ?? '—'}</span>
               </span>
             ))}
             {currentStatus?.detail && currentStatus.state !== 'available' && (
-              <span className="w-full text-muted">{currentStatus.detail}.</span>
+              <span className="w-full text-muted-foreground">{currentStatus.detail}.</span>
             )}
           </div>
         )}
         {status.error && !status.data && (
-          <p className="border-t border-line px-5 py-3 text-[13px] text-muted">Database status couldn’t be checked.</p>
+          <p className="border-t px-4 py-3 text-sm text-muted-foreground">Database status couldn’t be checked.</p>
         )}
-      </Card>
+      </Section>
       {tables.error && !tables.data ? (
         <LoadError what="tables" />
       ) : tables.data && !all.length ? (
-        <Card>
-          <Empty icon={Database} title="This database has no tables yet">
+        <Section>
+          <EmptyState icon={Database} title="This database has no tables yet">
             Tables appear once the service using it has started.
-          </Empty>
-        </Card>
+          </EmptyState>
+        </Section>
       ) : current && selected ? (
         <RowsCard
           key={current.id + ':' + key(selected)}
@@ -188,9 +186,9 @@ export function DatabasesView() {
           live={live}
         />
       ) : (
-        <Card>
+        <Section>
           <LoadingRows rows={4} />
-        </Card>
+        </Section>
       )}
     </>
   );
@@ -243,8 +241,8 @@ function RowsCard({
     setOffset(0);
   };
   return (
-    <Card>
-      <CardHeader
+    <Section>
+      <SectionHeader
         title={<span className="font-mono text-sm">{title}</span>}
         description={
           data
@@ -254,9 +252,10 @@ function RowsCard({
         action={
           <>
             <form onSubmit={apply} className="flex flex-wrap items-center gap-2">
-              <Select
+              <NativeSelect
+                size="sm"
                 aria-label="Column"
-                className="h-8 w-44 text-[13px]"
+                className="w-44"
                 value={column}
                 onChange={e => {
                   setColumn(e.target.value);
@@ -264,23 +263,23 @@ function RowsCard({
                   else if (filter) setOffset(0);
                 }}
               >
-                <option value="">Choose a column</option>
+                <NativeSelectOption value="">Choose a column</NativeSelectOption>
                 {columns.map(c => (
-                  <option key={c.name} value={c.name}>
+                  <NativeSelectOption key={c.name} value={c.name}>
                     {c.name}
-                  </option>
+                  </NativeSelectOption>
                 ))}
-              </Select>
+              </NativeSelect>
               <Input
                 aria-label="Contains"
                 type="search"
-                className="h-8 w-56 text-[13px]"
+                className="h-8 w-56 text-sm"
                 value={draft}
                 disabled={!column}
                 placeholder="Contains this text"
                 onChange={e => setDraft(e.target.value)}
               />
-              <Button type="submit" size="sm" disabled={!column}>
+              <Button variant="outline" type="submit" size="sm" disabled={!column}>
                 <Search aria-hidden /> Filter
               </Button>
               {filter && (
@@ -289,10 +288,10 @@ function RowsCard({
                 </Button>
               )}
             </form>
-            <Badge tone={live === 'live' ? 'good' : 'warn'} dot>
+            <StatusBadge tone={live === 'live' ? 'good' : 'warn'} dot>
               {live === 'live' ? 'Live' : live === 'connecting' ? 'Connecting…' : 'Live updates paused'}
-            </Badge>
-            <Button
+            </StatusBadge>
+            <Action
               variant="ghost"
               size="icon-sm"
               aria-label="Reload"
@@ -300,32 +299,32 @@ function RowsCard({
               onClick={() => void refreshResources()}
             >
               {!(loading && data) && <RefreshCw aria-hidden />}
-            </Button>
+            </Action>
           </>
         }
       />
-      <div className="mt-3">
+      <div className="border-t">
         {error && (
-          <div className="px-5 pb-3">
+          <div className="p-4">
             <LoadError what="rows" />
           </div>
         )}
         {!data ? (
           error ? null : (
-            <div className="space-y-2 px-5 pb-5">
+            <div className="space-y-2 p-4">
               {[0, 1, 2, 3, 4].map(i => (
                 <Skeleton key={i} className="h-8 w-full" />
               ))}
             </div>
           )
         ) : !data.rows.length ? (
-          <Empty title={filter ? 'No rows match' : 'This table is empty'}>
+          <EmptyState title={filter ? 'No rows match' : 'This table is empty'}>
             {filter ? 'Try other text or another column.' : undefined}
-          </Empty>
+          </EmptyState>
         ) : (
           <>
             <div className="overflow-x-auto">
-              <table className="w-full border-collapse text-left text-[13px]" aria-label={'Rows in ' + title}>
+              <table className="w-full border-collapse text-left text-sm" aria-label={'Rows in ' + title}>
                 <thead>
                   <tr>
                     {columns.map(c => {
@@ -336,18 +335,19 @@ function RowsCard({
                           key={c.name}
                           scope="col"
                           aria-sort={active ? (sort!.direction === 'asc' ? 'ascending' : 'descending') : 'none'}
-                          className="border-b border-line bg-subtle/60 px-3 py-2 align-bottom font-medium whitespace-nowrap"
+                          className="border-b bg-muted/60 px-3 py-2 align-bottom font-medium whitespace-nowrap"
                         >
-                          <button
-                            type="button"
+                          <Button
+                            variant="ghost"
+                            size="xs"
+                            className="-mx-2"
                             onClick={() => sortBy(c.name)}
-                            className="inline-flex items-center gap-1 text-xs hover:text-accent-text"
                             title={'Sort by ' + c.name}
                           >
                             {c.name}
-                            <Icon className={cn('size-3.5', !active && 'text-muted/60')} aria-hidden />
-                          </button>
-                          <span className="block text-[11px] font-normal text-muted">{c.type}</span>
+                            <Icon className={cn('size-3.5', !active && 'text-muted-foreground/60')} aria-hidden />
+                          </Button>
+                          <span className="block text-xs font-normal text-muted-foreground">{c.type}</span>
                         </th>
                       );
                     })}
@@ -355,14 +355,14 @@ function RowsCard({
                 </thead>
                 <tbody>
                   {data.rows.map((row, index) => (
-                    <tr key={offset + index} className="hover:bg-subtle/50">
+                    <tr key={offset + index} className="hover:bg-accent/50">
                       {columns.map(c => (
                         <td
                           key={c.name}
                           title={row[c.name] ?? 'NULL'}
-                          className="max-w-72 truncate border-b border-line px-3 py-1.5 align-top font-mono text-xs"
+                          className="max-w-72 truncate border-b px-3 py-1.5 align-top font-mono text-xs"
                         >
-                          {row[c.name] ?? <span className="text-muted/70 italic">NULL</span>}
+                          {row[c.name] ?? <span className="text-muted-foreground/70 italic">NULL</span>}
                         </td>
                       ))}
                     </tr>
@@ -379,6 +379,6 @@ function RowsCard({
           </>
         )}
       </div>
-    </Card>
+    </Section>
   );
 }

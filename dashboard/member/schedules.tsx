@@ -10,7 +10,8 @@ import {NativeSelect, NativeSelectOption} from '@/components/ui/native-select';
 import {Skeleton} from '@/components/ui/skeleton';
 import {memberApi, MemberApiError, operationId} from './api';
 import {type WordKey} from './i18n';
-import {Action, FormField} from './parts';
+import {FormField} from '../ui/form';
+import {Action} from '../ui/action';
 import {useToast, useWords} from './shared';
 
 const toasts: Record<MemberScheduleRequest['action'], WordKey> = {

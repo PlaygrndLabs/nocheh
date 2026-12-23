@@ -9,16 +9,23 @@ test('current page names open as they are',()=>{
  for(const page of pageIds)assert.deepEqual(resolveRoute('#'+page+'?view=x'),{page,hash:null});
 });
 
-test('Members is its own page, right after Chats, and opens a member or the add flow by its details',()=>{
- assert.equal(pageIds.indexOf('members'),pageIds.indexOf('chats')+1);
+test('Members is its own page, among the chats, and opens a member or the add flow by its details',()=>{
+ assert.equal(pageIds.indexOf('members'),pageIds.indexOf('messages')+1);
  assert.deepEqual(resolveRoute('#members?member='+'a'.repeat(64)),{page:'members',hash:null});
  assert.equal(href('members',{add:'b'.repeat(64)}),'#members?add='+'b'.repeat(64));
 });
 
-test('Keys is its own page, right after Members',()=>{
- assert.equal(pageIds.indexOf('keys'),pageIds.indexOf('members')+1);
+test('Keys is its own page, right after Connections',()=>{
+ assert.equal(pageIds.indexOf('keys'),pageIds.indexOf('connections')+1);
  assert.deepEqual(resolveRoute('#keys'),{page:'keys',hash:null});
  assert.equal(href('keys'),'#keys');
+});
+
+test('Projects is its own page, right after Tasks, and the old Memory tab opens it (ADR-0466)',()=>{
+ assert.equal(pageIds.indexOf('projects'),pageIds.indexOf('tasks')+1);
+ assert.deepEqual(resolveRoute('#projects?project=p1'),{page:'projects',hash:null});
+ assert.deepEqual(resolveRoute('#memory?view=projects'),{page:'projects',hash:'#projects'});
+ assert.deepEqual(resolveRoute('#memory?view=projects&project=p1'),{page:'projects',hash:'#projects?project=p1'});
 });
 
 test('links Nocheh already sent keep working, with their details',()=>{
@@ -36,7 +43,6 @@ test('old page names lead to the page and tab that now own them',()=>{
  assert.deepEqual(resolveRoute('#sharing'),{page:'chats',hash:'#chats?view=rules'});
  assert.deepEqual(resolveRoute('#archive?source=abc'),{page:'messages',hash:'#messages?source=abc'});
  assert.deepEqual(resolveRoute('#imports'),{page:'messages',hash:'#messages?view=import'});
- assert.deepEqual(resolveRoute('#projects?project=p1'),{page:'memory',hash:'#memory?project=p1&view=projects'});
  assert.deepEqual(resolveRoute('#honcho'),{page:'memory',hash:'#memory?view=longterm'});
  assert.deepEqual(resolveRoute('#graph'),{page:'memory',hash:'#memory?view=people'});
  assert.deepEqual(resolveRoute('#monitoring'),{page:'system',hash:'#system'});

@@ -7,15 +7,16 @@ export const pageIds = [
   'home',
   'inbox',
   'tasks',
+  'projects',
   'schedules',
   'chats',
-  'members',
-  'keys',
   'messages',
+  'members',
   'memory',
+  'connections',
+  'keys',
   'usage',
   'system',
-  'connections',
   'settings',
 ] as const;
 export type PageId = (typeof pageIds)[number];
@@ -28,7 +29,6 @@ const aliases: Record<string, {page: PageId; view?: string}> = {
   spaces: {page: 'chats', view: 'rules'},
   archive: {page: 'messages'},
   imports: {page: 'messages', view: 'import'},
-  projects: {page: 'memory', view: 'projects'},
   graph: {page: 'memory', view: 'people'},
   entities: {page: 'memory', view: 'people'},
   memoryMap: {page: 'memory', view: 'people'},
@@ -75,6 +75,12 @@ export function resolveRoute(hash: string): {page: PageId; hash: string | null} 
   // Connections was a Settings tab, with Notion and GitHub sub-tabs; it is its own page now (ADR-0271).
   if (page === 'settings' && view === 'connections')
     return {page: 'connections', hash: params.get('tab') === 'github' ? '#connections?view=github' : '#connections'};
+  // Projects was a Memory tab; it is its own page now (ADR-0466).
+  if (page === 'memory' && view === 'projects') {
+    params.delete('view');
+    const query = params.toString();
+    return {page: 'projects', hash: '#projects' + (query ? '?' + query : '')};
+  }
   const renamed = view !== null ? viewAliases[page]?.[view] : undefined;
   if (renamed !== undefined) {
     if (renamed) params.set('view', renamed);

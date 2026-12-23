@@ -6,9 +6,16 @@
  */
 import {useEffect, useRef, useState} from 'react';
 import {ExternalLink, KeyRound, Unplug} from 'lucide-react';
+import {Button} from '@/components/ui/button';
+import {Input} from '@/components/ui/input';
 import {apiPost, type ApiError} from '../../lib/api';
 import {refreshResources, useResource} from '../../lib/resource';
-import {Badge, Button, Card, CardHeader, Facts, Input, LoadError, LoadingRows, Notice, SettingRow} from '../../ui/core';
+import {Action} from '../../ui/action';
+import {Section, SectionHeader} from '../../ui/section';
+import {SettingRow} from '../../ui/setting';
+import {Facts} from '../../ui/stat';
+import {LoadError, LoadingRows, Notice} from '../../ui/states';
+import {StatusBadge} from '../../ui/status';
 import {useFeedback} from '../../ui/overlay';
 import {CopyLine, SetupStep, SetupText, SetupWindow, setupStatus} from '../../ui/setup';
 import {errorWords, when} from '../memory/shared';
@@ -65,7 +72,7 @@ function useGmailReturn(onDone: (message: string, failed?: boolean) => void) {
           result?.for !== 'sheets'
             ? 'Gmail is connected. Ask Nocheh about your mail in your private chat.'
             : result.project
-              ? 'Google Sheets is connected for the project. Pick its sheets in Memory › Projects.'
+              ? 'Google Sheets is connected for the project. Pick its sheets in Projects.'
               : 'Google Sheets is connected. Pick your sheets in Your Google Sheets.',
         );
         void refreshResources();
@@ -129,9 +136,9 @@ export function GmailConnection() {
   if (status.error && !status.data) return <LoadError what="Gmail" onRetry={() => void refreshResources()} />;
   if (!status.data)
     return (
-      <Card>
+      <Section>
         <LoadingRows rows={3} />
-      </Card>
+      </Section>
     );
   const data = status.data;
   const keysNeeded = !data.client || editing;
@@ -147,14 +154,14 @@ export function GmailConnection() {
   });
   const problemNotice = problem && <Notice tone="bad">{problem}</Notice>;
   const connectButton = (
-    <Button
-      variant={data.connected ? 'secondary' : 'primary'}
+    <Action
+      variant={data.connected ? 'outline' : 'default'}
       busy={busy === 'connect'}
       disabled={!data.client || !!busy}
       onClick={() => void connect()}
     >
       <ExternalLink aria-hidden /> {data.connected ? 'Connect again' : 'Connect Gmail'}
-    </Button>
+    </Action>
   );
   const changeKeys = () => {
     setProblem(null);
@@ -162,7 +169,7 @@ export function GmailConnection() {
     setSetupOpen(true);
   };
   return (
-    <Card aria-labelledby="gmail-title">
+    <Section aria-labelledby="gmail-title">
       <SetupWindow
         open={setupOpen}
         onOpenChange={next => {
@@ -176,7 +183,7 @@ export function GmailConnection() {
         <SetupStep number={1} title="Make your Google keys" done={!keysNeeded}>
           {keysNeeded && (
             <>
-              <ol className="grid list-decimal gap-1.5 pl-5 text-[13px] text-muted">
+              <ol className="grid list-decimal gap-1.5 pl-4 text-sm text-muted-foreground">
                 <li>
                   Signed in to Google with the Gmail you want Nocheh to read, open{' '}
                   <a className="underline" href={personalPage} target="_blank" rel="noreferrer">
@@ -189,7 +196,7 @@ export function GmailConnection() {
                 <li>Under Authorized redirect URIs, add this address:</li>
               </ol>
               <CopyLine value={returnAddress()} label="Address" />
-              <ol start={4} className="grid list-decimal gap-1.5 pl-5 text-[13px] text-muted">
+              <ol start={4} className="grid list-decimal gap-1.5 pl-4 text-sm text-muted-foreground">
                 <li>Press Continue, then copy the Client ID and Client secret. Google shows the secret only once.</li>
                 <li>
                   Turn on the{' '}
@@ -230,9 +237,14 @@ export function GmailConnection() {
                 className="min-w-0 flex-1 basis-48"
                 onChange={event => setSecret(event.target.value)}
               />
-              <Button type="submit" busy={busy === 'keys'} disabled={!clientId.trim() || !secret.trim() || !!busy}>
+              <Action
+                variant="outline"
+                type="submit"
+                busy={busy === 'keys'}
+                disabled={!clientId.trim() || !secret.trim() || !!busy}
+              >
                 <KeyRound aria-hidden /> Save keys
-              </Button>
+              </Action>
               {editing && (
                 <Button variant="ghost" type="button" onClick={() => setEditing(false)}>
                   Cancel
@@ -255,27 +267,27 @@ export function GmailConnection() {
           {!keysNeeded && problemNotice}
         </SetupStep>
       </SetupWindow>
-      <CardHeader
+      <SectionHeader
         id="gmail-title"
         title="Your Gmail"
         description="Your own Gmail, read only, used only in your private chat. Nocheh can search your mail and read a message or a whole conversation when you ask. Groups and members never reach it, and nothing is copied into memory."
         action={
           data.connected ? (
-            <Badge tone="good" dot>
+            <StatusBadge tone="good" dot>
               Connected{data.email ? ' to ' + data.email : ''}
-            </Badge>
+            </StatusBadge>
           ) : data.reconnect ? (
-            <Badge tone="warn" dot>
+            <StatusBadge tone="warn" dot>
               Sign in again
-            </Badge>
+            </StatusBadge>
           ) : (
-            <Badge dot>Not connected</Badge>
+            <StatusBadge dot>Not connected</StatusBadge>
           )
         }
       />
-      <div className="mt-3 border-t border-line">
+      <div className="border-t">
         {problem && !setupOpen && (
-          <div className="px-5 pt-4">
+          <div className="px-4 pt-4">
             <Notice tone="bad">{problem}</Notice>
           </div>
         )}
@@ -287,7 +299,7 @@ export function GmailConnection() {
                 'Saved for the client ' + (data.client ?? '').split('-')[0] + '…. New keys sign you out of Gmail here.'
               }
             >
-              <Button variant="secondary" onClick={changeKeys}>
+              <Button variant="outline" onClick={changeKeys}>
                 <KeyRound aria-hidden /> Change keys
               </Button>
             </SettingRow>
@@ -311,14 +323,14 @@ export function GmailConnection() {
             >
               <div className="flex flex-wrap gap-2 sm:justify-end">
                 {connectButton}
-                <Button
+                <Action
                   variant="ghost"
                   busy={busy === 'disconnect'}
                   disabled={!!busy}
                   onClick={() => void disconnect()}
                 >
                   <Unplug aria-hidden /> Disconnect
-                </Button>
+                </Action>
               </div>
             </SettingRow>
           </>
@@ -332,13 +344,11 @@ export function GmailConnection() {
             }
           >
             <div className="flex sm:justify-end">
-              <Button variant="primary" onClick={() => setSetupOpen(true)}>
-                {data.client ? 'Connect Gmail' : 'Set up Gmail'}
-              </Button>
+              <Button onClick={() => setSetupOpen(true)}>{data.client ? 'Connect Gmail' : 'Set up Gmail'}</Button>
             </div>
           </SettingRow>
         )}
       </div>
-    </Card>
+    </Section>
   );
 }

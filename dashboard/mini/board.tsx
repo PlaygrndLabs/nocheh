@@ -7,18 +7,21 @@
  * A project that tracks no topic shows its open tasks the same way (ADR-0402), so a group without topics has a board
  * too, and a group's "Open board" button always has something to open.
  */
-import * as React from 'react';
 import {useRef, useState} from 'react';
 import {ChevronDown, Flag, Folder, Hash, Plus} from 'lucide-react';
+import {Button} from '@/components/ui/button';
+import {Skeleton} from '@/components/ui/skeleton';
 import {useChatDirectory} from '../lib/chat-directory';
 import {chatName} from '../lib/chats-model';
 import {useParam} from '../lib/navigation';
 import {refreshResources, useResource} from '../lib/resource';
 import {setParams} from '../lib/routes';
 import {cn} from '../lib/utils';
-import {Button, Card, Dot, Empty, LoadError, LoadingRows, type Tone} from '../ui/core';
+import {ChoiceChips, ChoiceRow, PickerButton} from '../ui/choice';
 import {useFeedback} from '../ui/overlay';
-import {ChoiceChips, ChoiceRow, LineGroup, PickerButton, Sheet, TaskLine} from '../ui/phone';
+import {PhonePage, SectionCard, Sheet, TaskLine} from '../ui/phone';
+import {EmptyState, LoadError} from '../ui/states';
+import {Dot, toneText, type Tone} from '../ui/status';
 import {useCommand} from '../pages/memory/shared';
 import {priorityOf, scopeName, statusOf, statusesOf, taskQueries, type Task, type TaskPage} from '../pages/tasks/model';
 import {ownName, TrackTopic} from '../pages/tasks/topics';
@@ -26,15 +29,6 @@ import {OpenTask} from './tasks';
 
 /** The most the owner API lists at once. */
 const LIMIT = 200;
-
-const toneText: Record<Tone, string> = {
-  neutral: 'text-muted',
-  good: 'text-good',
-  warn: 'text-warn',
-  bad: 'text-bad',
-  info: 'text-info',
-  accent: 'text-accent-text',
-};
 
 type Group = {title: string; tone?: Tone; tasks: Task[]};
 
@@ -75,18 +69,19 @@ function TopicLine({
         priority && <Flag className={cn('size-4 shrink-0', toneText[priority.color])} aria-label={priority.name} />
       }
       actions={
-        <button
-          type="button"
+        <Button
+          variant="outline"
+          size="sm"
           onClick={onStage}
           aria-label={`Stage of ${topic}: ${stage?.name ?? task.status}. Change stage`}
-          className="inline-flex h-9 max-w-36 items-center gap-1.5 rounded-full border border-line-strong bg-surface pr-2 pl-2.5 text-[13px] font-medium"
+          className="max-w-36 min-w-0 rounded-full font-normal"
         >
           {stage && <Dot tone={stage.color} />}
           <span className="truncate" dir="auto">
             {stage?.name ?? task.status}
           </span>
-          <ChevronDown className="size-3.5 shrink-0 text-muted" aria-hidden />
-        </button>
+          <ChevronDown className="size-3.5 text-muted-foreground" aria-hidden />
+        </Button>
       }
       onOpen={onOpen}
     />
@@ -171,103 +166,103 @@ export function PhoneBoard() {
     }
   };
 
-  return (
-    <div className="mx-auto flex h-full w-full max-w-xl flex-col">
-      <header className="flex shrink-0 items-center justify-between gap-2 px-3 pt-2 pb-2.5 pl-4.5">
-        <PickerButton
-          label={`Project: ${listName}. Change project`}
-          note={
-            list.data &&
-            [
-              (topics.length || !standIns.length) && `${topics.length} ${topics.length === 1 ? 'topic' : 'topics'}`,
-              standIns.length && `${standIns.length} ${standIns.length === 1 ? 'task' : 'tasks'}`,
-            ]
-              .filter(Boolean)
-              .join(' · ')
-          }
-          onClick={() => setSheet('list')}
-        >
-          {listName}
-        </PickerButton>
-        {!!projects.length && (
-          <Button
-            variant="ghost"
-            size="icon"
-            className="size-11 shrink-0"
-            aria-label="Track a topic"
-            onClick={() => setSheet('track')}
-          >
-            <Plus aria-hidden />
-          </Button>
-        )}
-      </header>
+  const some = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+  const onSomeone = tasks.filter(task => task.assignees.length).length;
+  const summary = [
+    [
+      (topics.length || !standIns.length) && some(topics.length, 'topic', 'topics'),
+      standIns.length && some(standIns.length, 'task', 'tasks'),
+    ]
+      .filter(Boolean)
+      .join(' and ') + ' on the board.',
+    onSomeone && `${onSomeone} ${onSomeone === 1 ? 'waits' : 'wait'} on someone.`,
+  ]
+    .filter(Boolean)
+    .join(' ');
+  const ready = !!list.data && (!!open.data || !!open.error);
 
-      <div className="min-h-0 flex-1 space-y-3.5 overflow-y-auto px-3 pb-3">
+  return (
+    <div className="h-full overflow-y-auto">
+      <PhonePage
+        title="Board"
+        heading={
+          <PickerButton label={`Project: ${listName}. Change project`} onClick={() => setSheet('list')}>
+            {listName}
+          </PickerButton>
+        }
+        actions={
+          !!projects.length && (
+            <Button variant="ghost" size="icon-lg" aria-label="Track a topic" onClick={() => setSheet('track')}>
+              <Plus aria-hidden />
+            </Button>
+          )
+        }
+        summary={ready ? <p>{summary}</p> : !list.error && <Skeleton className="h-5 w-56" />}
+      >
         {list.error && <LoadError what="topics" onRetry={() => void refreshResources()} />}
         {plain && (
-          <p className="px-1.5 text-[13px] text-muted">
+          <p className="text-sm text-muted-foreground">
             No topic is tracked in this project, so its open tasks are shown, by stage.
           </p>
         )}
         {!single && standIns.length > 0 && (
-          <p className="px-1.5 text-[13px] text-muted">A project that tracks no topic shows its open tasks.</p>
+          <p className="text-sm text-muted-foreground">A project that tracks no topic shows its open tasks.</p>
         )}
-        {!list.data || (!open.data && !open.error) ? (
-          !list.error && (
-            <Card>
-              <div className="p-5">
-                <LoadingRows rows={4} />
-              </div>
-            </Card>
-          )
+        {!ready ? (
+          !list.error && <Skeleton className="h-60 w-full rounded-xl" />
         ) : !groups.length ? (
-          <Card>
-            <Empty icon={Hash} title="Nothing on the board yet">
+          <SectionCard>
+            <EmptyState icon={Hash} title="Nothing on the board yet">
               {projects.length
                 ? 'A project’s open tasks show here by stage. Tap + to track a group or a topic as one line instead.'
                 : 'A tracked topic belongs to a project. Add a project on the dashboard, then track a topic here.'}
-            </Empty>
-          </Card>
+            </EmptyState>
+          </SectionCard>
         ) : (
           groups.map(group => (
-            <LineGroup
+            <SectionCard
               key={group.title}
               title={group.title}
+              label={group.title}
               count={group.tasks.length}
-              {...(group.tone ? {tone: group.tone} : {})}
+              tone={group.tone}
             >
-              {group.tasks.map(task => {
-                const chat = task.group_id ? chats.find(task.group_id) : null;
-                const topic = lineName(task);
-                return (
-                  <TopicLine
-                    key={task.id}
-                    task={task}
-                    page={list.data!}
-                    topic={topic}
-                    detail={[
-                      task.tracks_topic
-                        ? chat?.kind === 'topic'
-                          ? chat.parent_name?.trim()
-                          : null
-                        : task.group_id && groupName(task.group_id),
-                      task.title !== topic ? task.title : null,
-                    ].filter((item): item is string => !!item)}
-                    onOpen={() => setParams({task: task.id})}
-                    onStage={() => {
-                      command.clear();
-                      setMoving(task.id);
-                    }}
-                  />
-                );
-              })}
-            </LineGroup>
+              <ul>
+                {group.tasks.map(task => {
+                  const chat = task.group_id ? chats.find(task.group_id) : null;
+                  const topic = lineName(task);
+                  return (
+                    <TopicLine
+                      key={task.id}
+                      task={task}
+                      page={list.data!}
+                      topic={topic}
+                      detail={[
+                        task.tracks_topic
+                          ? chat?.kind === 'topic'
+                            ? chat.parent_name?.trim()
+                            : null
+                          : task.group_id && groupName(task.group_id),
+                        task.title !== topic ? task.title : null,
+                      ].filter((item): item is string => !!item)}
+                      onOpen={() => setParams({task: task.id})}
+                      onStage={() => {
+                        command.clear();
+                        setMoving(task.id);
+                      }}
+                    />
+                  );
+                })}
+              </ul>
+            </SectionCard>
           ))
         )}
         {list.data?.next && (
-          <p className="px-1.5 text-[13px] text-muted">These are the first {LIMIT}. Pick a project to see the rest.</p>
+          <p className="px-1 text-sm text-muted-foreground">
+            These are the first {LIMIT}. Pick a project to see the rest.
+          </p>
         )}
-      </div>
+      </PhonePage>
 
       <Sheet open={sheet === 'list'} onOpenChange={() => setSheet(null)} title="Show topics of">
         <div role="radiogroup" aria-label="Project" className="space-y-0.5">
@@ -275,8 +270,7 @@ export function PhoneBoard() {
             All projects
           </ChoiceRow>
           {projects.map(row => (
-            <ChoiceRow key={row.id} chosen={scope === row.id} onChoose={() => choose(row.id)}>
-              <Folder className="size-4 shrink-0 text-muted" aria-hidden />
+            <ChoiceRow key={row.id} chosen={scope === row.id} icon={Folder} onChoose={() => choose(row.id)}>
               {scopeName(row)}
             </ChoiceRow>
           ))}
@@ -298,7 +292,7 @@ export function PhoneBoard() {
               options={stages.map(stage => ({value: stage.id, label: stage.name, tone: stage.color}))}
               onChange={stage => void move(stage)}
             />
-            {command.error && <p className="text-xs text-bad">{command.error}</p>}
+            {command.error && <p className="text-xs text-destructive">{command.error}</p>}
             {moved.tracks_topic && (
               <div className="pt-2">
                 <Button variant="ghost" size="sm" disabled={command.busy} onClick={() => void stop()}>

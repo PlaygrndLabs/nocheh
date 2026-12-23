@@ -1,12 +1,71 @@
 /**
- * Building blocks for the phone apps: sheets that rise from the bottom, groups of short task lines and tap-sized
- * choices. Nothing here calls an API, so the owner's mini app and the members' app can both be made of them.
+ * What the two phone apps are laid out with, put together from shadcn/ui parts: a page with its heading, a sheet that
+ * rises from the bottom, a card of short lines, one task as a line, one value as a line, and the button that floats
+ * over a list. Nothing here calls an API, so the owner's phone app and the members' app are both made of them.
  */
 import * as React from 'react';
-import {Dialog as DialogPrimitive} from 'radix-ui';
-import {Check, ChevronDown, ChevronRight, X} from 'lucide-react';
+import {ArrowLeft, ChevronRight, X} from 'lucide-react';
+import {Badge} from '@/components/ui/badge';
+import {Button} from '@/components/ui/button';
+import {Card} from '@/components/ui/card';
+import {Checkbox} from '@/components/ui/checkbox';
+import {Item, ItemActions, ItemContent, ItemMedia} from '@/components/ui/item';
+import {
+  Sheet as SheetRoot,
+  SheetClose,
+  SheetContent,
+  SheetFooter,
+  SheetHeader,
+  SheetTitle,
+} from '@/components/ui/sheet';
 import {cn} from '../lib/utils';
-import {Button, Dot, type Tone} from './core';
+import {Dot, type Tone} from './status';
+
+/**
+ * A page: its heading with what can be done beside it, one line that sums it up, then its cards. A heading that is a
+ * choice itself, such as which list shows, goes in `heading`, and `title` is read out.
+ */
+export function PhonePage({
+  title,
+  heading,
+  back,
+  actions,
+  summary,
+  className,
+  children,
+}: {
+  title: React.ReactNode;
+  heading?: React.ReactNode;
+  /** Where the arrow before the heading leads, for a page inside another. */
+  back?: {href: string; label: string};
+  actions?: React.ReactNode;
+  summary?: React.ReactNode;
+  className?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className={cn('mx-auto w-full max-w-xl space-y-4 px-4 pt-3 pb-8', className)}>
+      <header className="space-y-1.5">
+        <div className="flex min-h-10 items-center gap-1">
+          {back && (
+            <Button variant="ghost" size="icon-lg" className="-ml-2.5" aria-label={back.label} asChild>
+              <a href={back.href}>
+                <ArrowLeft aria-hidden />
+              </a>
+            </Button>
+          )}
+          <div className="min-w-0 flex-1">
+            {heading && <h1 className="sr-only">{title}</h1>}
+            {heading ?? <h1 className="text-xl leading-snug font-semibold tracking-tight">{title}</h1>}
+          </div>
+          {actions && <div className="flex shrink-0 items-center">{actions}</div>}
+        </div>
+        {summary && <div className="text-[15px] leading-snug text-pretty">{summary}</div>}
+      </header>
+      {children}
+    </div>
+  );
+}
 
 /**
  * A panel over the page. It rises from the bottom for a short choice or form; `full` covers the screen for one item,
@@ -20,185 +79,109 @@ export function Sheet({
   children,
   footer,
   full,
+  closeLabel = 'Close',
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  title: string;
+  title: React.ReactNode;
   header?: React.ReactNode;
   children?: React.ReactNode;
   footer?: React.ReactNode;
   full?: boolean;
+  closeLabel?: string;
 }) {
   return (
-    <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
-      <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-overlay" />
-        <DialogPrimitive.Content
-          aria-describedby={undefined}
+    <SheetRoot open={open} onOpenChange={onOpenChange}>
+      <SheetContent
+        side="bottom"
+        showCloseButton={false}
+        aria-describedby={undefined}
+        className={cn(
+          'mx-auto w-full max-w-xl gap-0 outline-none data-[state=closed]:duration-200 data-[state=open]:duration-300',
+          full ? 'h-dvh border-t-0' : 'max-h-[92dvh] rounded-t-2xl',
+        )}
+      >
+        {header ? (
+          <>
+            <SheetTitle className="sr-only">{title}</SheetTitle>
+            {header}
+          </>
+        ) : (
+          <SheetHeader className="flex-row items-start justify-between gap-3 py-2.5 pr-2.5 pl-4">
+            <SheetTitle className="min-w-0 py-1.5 text-base leading-snug break-words" dir="auto">
+              {title}
+            </SheetTitle>
+            <SheetClose asChild>
+              <Button variant="ghost" size="icon" className="shrink-0 rounded-full" aria-label={closeLabel}>
+                <X aria-hidden />
+              </Button>
+            </SheetClose>
+          </SheetHeader>
+        )}
+        <div
           className={cn(
-            'fixed inset-x-0 bottom-0 z-50 mx-auto flex w-full max-w-xl flex-col focus:outline-none',
-            full
-              ? 'top-0 bg-bg'
-              : 'max-h-[88dvh] rounded-t-2xl border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] shadow-xl',
+            'min-h-0 flex-1 overflow-y-auto px-4 pb-4',
+            !footer && 'pb-[max(1rem,env(safe-area-inset-bottom))]',
           )}
         >
-          {header ? (
-            <>
-              <DialogPrimitive.Title className="sr-only">{title}</DialogPrimitive.Title>
-              {header}
-            </>
-          ) : (
-            <div className="flex items-center justify-between gap-3 py-1.5 pr-1.5 pl-4">
-              <DialogPrimitive.Title className="text-[15px] font-semibold">{title}</DialogPrimitive.Title>
-              <DialogPrimitive.Close asChild>
-                <Button variant="ghost" size="icon" className="size-11" aria-label="Close">
-                  <X aria-hidden />
-                </Button>
-              </DialogPrimitive.Close>
-            </div>
-          )}
-          <div className={cn('min-h-0 flex-1 overflow-y-auto', full ? 'px-3 pb-4' : 'px-4 pb-4')}>{children}</div>
-          {footer && (
-            <div
-              className={cn(
-                'flex gap-2 border-t border-line px-3 pt-2.5',
-                full ? 'bg-bg pb-[max(0.75rem,env(safe-area-inset-bottom))]' : 'pb-3',
-              )}
-            >
-              {footer}
-            </div>
-          )}
-        </DialogPrimitive.Content>
-      </DialogPrimitive.Portal>
-    </DialogPrimitive.Root>
+          {children}
+        </div>
+        {footer && (
+          <SheetFooter className="flex-row flex-wrap justify-end border-t px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+            {footer}
+          </SheetFooter>
+        )}
+      </SheetContent>
+    </SheetRoot>
   );
 }
 
-/** A page's heading that is also its main choice, such as which list is shown: big text, a chevron, a small count. */
-export function PickerButton({
-  children,
-  note,
-  onClick,
-  label,
-}: {
-  children: React.ReactNode;
-  note?: React.ReactNode;
-  onClick: () => void;
-  label: string;
-}) {
-  return (
-    <button type="button" aria-label={label} onClick={onClick} className="flex h-11 min-w-0 items-center gap-1.5">
-      <span className="truncate text-xl font-bold tracking-tight" dir="auto">
-        {children}
-      </span>
-      <ChevronDown className="size-[18px] shrink-0 text-muted" aria-hidden />
-      {note && <span className="ml-1 shrink-0 text-[13px] text-muted">{note}</span>}
-    </button>
-  );
-}
-
-/** One choice in a sheet's list, such as a task list: its name, a count, and a tick on the chosen one. */
-export function ChoiceRow({
-  chosen,
-  onChoose,
-  children,
-  note,
-}: {
-  chosen: boolean;
-  onChoose: () => void;
-  children: React.ReactNode;
-  note?: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      role="radio"
-      aria-checked={chosen}
-      onClick={onChoose}
-      className={cn(
-        'flex min-h-12 w-full items-center gap-3 rounded-lg px-3 text-left text-[15px]',
-        chosen ? 'bg-accent-soft font-semibold text-accent-text' : 'hover:bg-subtle',
-      )}
-    >
-      <span className="flex min-w-0 flex-1 items-center gap-2 truncate" dir="auto">
-        {children}
-      </span>
-      {note !== undefined && <span className="text-[13px] font-normal text-muted">{note}</span>}
-      <Check className={cn('size-4 shrink-0', !chosen && 'invisible')} aria-hidden />
-    </button>
-  );
-}
-
-/** Tap-sized choices in a row that wraps, such as a task's stage: the chosen one is filled. */
-export function ChoiceChips<T extends string>({
-  label,
-  value,
-  options,
-  onChange,
-  disabled,
-}: {
-  label: string;
-  value: T | null;
-  options: {value: T; label: React.ReactNode; tone?: Tone}[];
-  onChange: (value: T) => void;
-  disabled?: boolean;
-}) {
-  return (
-    <div role="radiogroup" aria-label={label} className="flex flex-wrap gap-2">
-      {options.map(option => (
-        <button
-          key={option.value}
-          type="button"
-          role="radio"
-          aria-checked={value === option.value}
-          disabled={disabled}
-          onClick={() => onChange(option.value)}
-          className={cn(
-            'inline-flex h-10 items-center gap-1.5 rounded-full border px-3.5 text-sm font-medium transition-colors disabled:opacity-60',
-            value === option.value
-              ? 'border-accent bg-accent text-on-accent'
-              : 'border-line-strong bg-surface text-fg hover:bg-subtle',
-          )}
-        >
-          {option.tone && value !== option.value && <Dot tone={option.tone} />}
-          {option.label}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-/** Lines that belong together under one small heading, such as the tasks of one stage. */
-export function LineGroup({
+/** A card for one part of a page, such as one stage's tasks: its title with a count beside it, then its lines. */
+export function SectionCard({
   title,
   count,
   tone,
+  action,
+  label,
+  className,
   children,
 }: {
-  title?: string | null;
+  title?: React.ReactNode;
   count?: number;
+  /** A dot before the title, in a stage's colour. */
   tone?: Tone;
+  action?: React.ReactNode;
+  /** Makes it a place on the page that a screen reader can go to. */
+  label?: string;
+  className?: string;
   children: React.ReactNode;
 }) {
   return (
-    <section aria-label={title ?? undefined} className="space-y-1.5">
-      {title && (
-        <h2 className="flex items-center gap-2 px-1.5 text-[13px] font-semibold text-muted">
-          {tone && <Dot tone={tone} />}
-          <span dir="auto">{title}</span>
-          {count !== undefined && <span className="font-normal">{count}</span>}
-        </h2>
-      )}
-      <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-surface shadow-card">
+    <Card asChild className={cn('block gap-0 overflow-hidden py-0 shadow-xs', className)}>
+      <section aria-label={label}>
+        {title && (
+          <div className="flex min-h-11 items-center gap-2 border-b px-4 py-2">
+            {tone && <Dot tone={tone} />}
+            <h2 className="min-w-0 text-sm font-semibold break-words" dir="auto">
+              {title}
+            </h2>
+            {count !== undefined && (
+              <Badge variant="secondary" className="tabular-nums">
+                {count}
+              </Badge>
+            )}
+            {action && <div className="ml-auto flex items-center gap-2">{action}</div>}
+          </div>
+        )}
         {children}
-      </ul>
-    </section>
+      </section>
+    </Card>
   );
 }
 
 /**
- * One task as a short line: a tick box, its title, one line of details under it, and on the right what matters most,
- * such as its due day. Tapping the line opens the task.
+ * One task as a line: a tick, its title, one line of details under it, and on the right what matters most, such as its
+ * due day. Tapping the line opens the task.
  */
 export function TaskLine({
   title,
@@ -218,60 +201,60 @@ export function TaskLine({
   done?: boolean;
   /** Finished or removed: the title is struck through. */
   faded?: boolean;
-  /** The tick box; none for a task that can't be finished from here, such as one in the trash. */
+  /** The tick; none for a task that can't be finished from here, such as one in the trash. */
   tick?: {label: string; busy?: boolean; onTick: () => void};
   onOpen: () => void;
 }) {
   return (
-    <li className="flex min-h-[54px] items-center">
-      {tick ? (
-        <button
-          type="button"
-          role="checkbox"
-          aria-checked={!!done}
-          aria-label={tick.label}
-          disabled={tick.busy}
-          onClick={tick.onTick}
-          className="flex size-11 shrink-0 items-center justify-center disabled:opacity-50"
-        >
-          <span
-            className={cn(
-              'flex size-[21px] items-center justify-center rounded-md border-[1.75px] border-line-strong bg-surface',
-              done && 'border-accent bg-accent text-on-accent',
-            )}
-          >
-            {done && <Check className="size-3.5" aria-hidden />}
-          </span>
-        </button>
-      ) : (
-        <span className="w-3.5 shrink-0" />
+    <Item
+      asChild
+      size="sm"
+      className={cn(
+        'flex-nowrap gap-1 rounded-none border-x-0 border-t-0 border-border py-1 pr-2 last:border-b-0',
+        tick ? 'pl-1.5' : 'pl-4',
       )}
-      <button
-        type="button"
-        onClick={onOpen}
-        className="flex min-w-0 flex-1 items-center gap-2 self-stretch py-2 pr-3 text-left"
-      >
-        <span className="min-w-0 flex-1">
-          <span
-            className={cn(
-              'line-clamp-2 text-[15px] leading-snug font-medium break-words',
-              faded && 'text-muted line-through',
-            )}
-            dir="auto"
+    >
+      <li>
+        {tick && (
+          <ItemMedia className="size-9">
+            <Checkbox
+              checked={!!done}
+              disabled={tick.busy}
+              onCheckedChange={tick.onTick}
+              aria-label={tick.label}
+              className="relative size-5 rounded-full after:absolute after:-inset-2.5"
+            />
+          </ItemMedia>
+        )}
+        <ItemContent className="min-w-0">
+          <button
+            type="button"
+            onClick={onOpen}
+            className="flex min-h-11 min-w-0 items-center gap-2 rounded-sm py-1.5 pr-1 text-start outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
           >
-            {title}
-          </span>
-          {meta && (
-            // Every detail stays readable: the line wraps instead of cutting off who the task waits on.
-            <span className="line-clamp-3 block text-[12.5px] break-words text-muted" dir="auto">
-              {meta}
+            <span className="min-w-0 flex-1 space-y-0.5">
+              <span
+                className={cn(
+                  'line-clamp-3 text-[15px] leading-snug font-medium break-words',
+                  faded && 'font-normal text-muted-foreground line-through',
+                )}
+                dir="auto"
+              >
+                {title}
+              </span>
+              {meta && (
+                // Every detail stays readable: the line wraps instead of cutting off who the task waits on.
+                <span className="line-clamp-3 text-xs break-words text-muted-foreground" dir="auto">
+                  {meta}
+                </span>
+              )}
             </span>
-          )}
-        </span>
-        {aside}
-      </button>
-      {actions && <span className="flex shrink-0 items-center gap-1 pr-2">{actions}</span>}
-    </li>
+            {aside && <span className="flex shrink-0 items-center gap-2">{aside}</span>}
+          </button>
+        </ItemContent>
+        {actions && <ItemActions className="shrink-0 gap-1">{actions}</ItemActions>}
+      </li>
+    </Item>
   );
 }
 
@@ -292,33 +275,47 @@ export function ValueRow({
   control?: React.ReactNode;
   after?: React.ReactNode;
 }) {
+  const line = 'relative flex min-h-12 w-full min-w-0 items-center gap-3 py-2 pr-3 pl-4 text-start text-sm';
   const inner = (
     <>
-      <span className="w-[5.5rem] shrink-0 text-[13.5px] text-muted">{label}</span>
-      <span className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 text-sm font-medium" dir="auto">
+      <span className="w-20 shrink-0 text-muted-foreground">{label}</span>
+      <span className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 font-medium" dir="auto">
         {children}
       </span>
+      {control}
+      {(control || onOpen) && !after && <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />}
     </>
   );
-  const line = 'relative flex min-h-12 w-full items-center gap-3 py-1.5 pr-2.5 pl-3.5 text-left';
   return (
-    <li className="flex items-center">
+    <li className="flex items-center border-b last:border-b-0">
       {control ? (
-        <label className={line}>
+        <label className={cn(line, 'has-[:focus-visible]:bg-accent')}>{inner}</label>
+      ) : onOpen ? (
+        <button type="button" onClick={onOpen} className={cn(line, 'outline-none focus-visible:bg-accent')}>
           {inner}
-          {control}
-          {!after && <ChevronRight className="size-4 shrink-0 text-line-strong" aria-hidden />}
-        </label>
-      ) : (
-        <button type="button" onClick={onOpen} className={line}>
-          {inner}
-          <ChevronRight className="size-4 shrink-0 text-line-strong" aria-hidden />
         </button>
+      ) : (
+        <div className={line}>{inner}</div>
       )}
       {after}
     </li>
   );
 }
 
-/** The class that lays a native picker over its ValueRow, invisible but tappable. */
+/** The class that lays a native picker over its line or button, invisible but tappable. */
 export const overlayControl = 'absolute inset-0 size-full cursor-pointer opacity-0';
+
+/** The page's main action, floating over the end of its list. The page around it is `relative`. */
+export function FloatingAction({children, ...props}: React.ComponentProps<typeof Button>) {
+  return (
+    <div className="pointer-events-none absolute inset-x-0 bottom-0 flex justify-center px-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+      <Button
+        size="lg"
+        className="pointer-events-auto h-12 rounded-full px-6 text-[15px] shadow-lg [&_svg]:size-5"
+        {...props}
+      >
+        {children}
+      </Button>
+    </div>
+  );
+}

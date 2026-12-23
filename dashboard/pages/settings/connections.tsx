@@ -3,27 +3,22 @@
  * The card's switch comes first; the owner signs in to Notion inside it, then turns it on and chooses which Notion
  * calls ask first. The sign-in stays with the other keys and is never shown again. On/off and approvals save from the
  * top of the page.
- * A project's own Notion uses the same card in Memory › Projects (ADR-0268).
+ * A project's own Notion uses the same card in Projects (ADR-0268).
  */
 import {useEffect, useRef, useState} from 'react';
 import {ExternalLink, Unplug} from 'lucide-react';
+import {Input} from '@/components/ui/input';
+import {NativeSelect, NativeSelectOption} from '@/components/ui/native-select';
 import {apiPost, type ApiError} from '../../lib/api';
 import {useDraftSource} from '../../lib/drafts';
 import {refreshResources, useResource} from '../../lib/resource';
-import {
-  Badge,
-  Button,
-  Card,
-  Facts,
-  Details,
-  Input,
-  LoadError,
-  LoadingRows,
-  Notice,
-  Select,
-  SettingRow,
-  ToggleCard,
-} from '../../ui/core';
+import {Action} from '../../ui/action';
+import {Details} from '../../ui/details';
+import {Section} from '../../ui/section';
+import {SettingRow, ToggleCard} from '../../ui/setting';
+import {Facts} from '../../ui/stat';
+import {LoadError, LoadingRows, Notice} from '../../ui/states';
+import {StatusBadge} from '../../ui/status';
 import {useFeedback} from '../../ui/overlay';
 import {errorWords, when} from '../memory/shared';
 
@@ -96,7 +91,7 @@ function useNotionReturn(onDone: (message: string, failed?: boolean) => void) {
       () => {
         onDone(
           project
-            ? 'The project’s Notion is connected. Turn it on in the project’s Notion card in Memory › Projects.'
+            ? 'The project’s Notion is connected. Turn it on in the project’s Notion card in Projects.'
             : 'Notion is connected. Turn it on and save.',
         );
         void refreshResources();
@@ -139,7 +134,7 @@ export function NotionConnection({
   const dirty = !!draft && !!data && (draft.enabled !== data.enabled || draft.approval !== data.approval);
   const edit = (next: Partial<Pick<NotionSettings, 'enabled' | 'approval'>>) => {
     if (!value) return;
-    // A project's card sits in a drawer, over the page's Save: each change there saves at once.
+    // A project's card saves each change at once, as its other connections do.
     if (project) {
       void run('setting', async () => {
         await apiPost('/notion', {...target, expected_revision: data?.revision, ...next});
@@ -231,9 +226,9 @@ export function NotionConnection({
     return <LoadError what="connections" onRetry={() => void refreshResources()} />;
   if (!signIn.data || !value)
     return (
-      <Card>
+      <Section>
         <LoadingRows rows={3} />
-      </Card>
+      </Section>
     );
   const status = signIn.data;
   const suffix = project ? '-' + project.id.slice(0, 8) : '',
@@ -256,15 +251,15 @@ export function NotionConnection({
       }
       badge={
         status.connected ? (
-          <Badge tone="good" dot>
+          <StatusBadge tone="good" dot>
             Connected{status.workspace ? ' to ' + status.workspace : ''}
-          </Badge>
+          </StatusBadge>
         ) : status.reconnect ? (
-          <Badge tone="warn" dot>
+          <StatusBadge tone="warn" dot>
             Sign in again
-          </Badge>
+          </StatusBadge>
         ) : (
-          <Badge dot>Not connected</Badge>
+          <StatusBadge dot>Not connected</StatusBadge>
         )
       }
       checked={value.enabled}
@@ -274,7 +269,7 @@ export function NotionConnection({
       open={!status.connected}
     >
       {shownProblem && (
-        <div className="px-5 pt-4">
+        <div className="px-4 pt-4">
           <Notice tone="bad">{shownProblem}</Notice>
         </div>
       )}
@@ -305,23 +300,23 @@ export function NotionConnection({
         }
       >
         <div className="flex flex-wrap gap-2 sm:justify-end">
-          <Button
-            variant={status.connected ? 'secondary' : 'primary'}
+          <Action
+            variant={status.connected ? 'outline' : 'default'}
             busy={busy === 'connect'}
             disabled={!!busy}
             onClick={() => void connect()}
           >
             <ExternalLink aria-hidden /> {status.connected ? 'Connect again' : 'Connect Notion'}
-          </Button>
+          </Action>
           {(status.connected || status.reconnect) && (
-            <Button variant="ghost" busy={busy === 'disconnect'} disabled={!!busy} onClick={() => void disconnect()}>
+            <Action variant="ghost" busy={busy === 'disconnect'} disabled={!!busy} onClick={() => void disconnect()}>
               <Unplug aria-hidden /> Disconnect
-            </Button>
+            </Action>
           )}
         </div>
       </SettingRow>
       {!status.connected && (
-        <div className="border-t border-line px-5 py-4">
+        <div className="border-t px-4 py-4">
           <Details summary="On a Notion Business plan? Paste an MCP token instead">
             <form
               className="flex flex-wrap gap-2"
@@ -340,9 +335,9 @@ export function NotionConnection({
                 className="min-w-0 flex-1 basis-64"
                 onChange={event => setToken(event.target.value)}
               />
-              <Button type="submit" busy={busy === 'token'} disabled={!token.trim() || !!busy}>
+              <Action variant="outline" type="submit" busy={busy === 'token'} disabled={!token.trim() || !!busy}>
                 Save token
-              </Button>
+              </Action>
             </form>
           </Details>
         </div>
@@ -354,7 +349,7 @@ export function NotionConnection({
           description={
             <>
               Which Notion calls wait for your yes in your private chat and the Inbox.
-              {value.approval === 'nothing' && <span className="mt-1 block text-warn">{nothingAsksWarning}</span>}
+              {value.approval === 'nothing' && <span className="mt-1 block text-warning">{nothingAsksWarning}</span>}
             </>
           }
           more={
@@ -382,7 +377,7 @@ export function NotionConnection({
             )
           }
         >
-          <Select
+          <NativeSelect
             id={approvalId}
             value={value.approval}
             onChange={event => edit({approval: event.target.value as Approval})}
@@ -390,11 +385,11 @@ export function NotionConnection({
             {approvals
               .filter(item => !project || item.value !== 'nothing')
               .map(item => (
-                <option key={item.value} value={item.value}>
+                <NativeSelectOption key={item.value} value={item.value}>
                   {item.label}
-                </option>
+                </NativeSelectOption>
               ))}
-          </Select>
+          </NativeSelect>
         </SettingRow>
       )}
     </ToggleCard>

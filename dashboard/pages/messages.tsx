@@ -6,7 +6,7 @@ import {useParam, useView} from '../lib/navigation';
 import {pageTabs, tabIds} from '../lib/page-tabs';
 import {useLiveResources} from '../lib/resource';
 import {setParams} from '../lib/routes';
-import {Badge} from '../ui/core';
+import {StatusBadge} from '../ui/status';
 import {Page, Tabs} from '../ui/page';
 import {MessageDrawer} from './messages/detail';
 import {ImportView} from './messages/import';
@@ -28,9 +28,9 @@ export default function Messages() {
       description="Every message Nocheh has kept, exactly as received, and the copy the assistant reads."
       actions={
         live === 'reconnecting' && (
-          <Badge tone="warn" dot>
+          <StatusBadge tone="warn" dot>
             Live updates paused
-          </Badge>
+          </StatusBadge>
         )
       }
       tabs={

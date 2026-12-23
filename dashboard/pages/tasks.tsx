@@ -7,28 +7,24 @@
  */
 import * as React from 'react';
 import {useDeferredValue, useState} from 'react';
-import {Archive, Folder, LayoutGrid, ListChecks, Plus, Search, Table2, Tag} from 'lucide-react';
+import {Archive, Folder, LayoutGrid, ListChecks, Plus, Table2, Tag} from 'lucide-react';
+import {Input} from '@/components/ui/input';
+import {NativeSelect, NativeSelectOption} from '@/components/ui/native-select';
+import {Table, TableBody, TableHead, TableHeader, TableRow} from '@/components/ui/table';
 import {chatName} from '../lib/chats-model';
 import {useChatDirectory} from '../lib/chat-directory';
 import {useParam, useView} from '../lib/navigation';
 import {setParams} from '../lib/routes';
 import {pageTabs, tabIds} from '../lib/page-tabs';
 import {refreshResources, useResource} from '../lib/resource';
-import {
-  Button,
-  Card,
-  Empty,
-  Field,
-  Input,
-  LoadError,
-  LoadingRows,
-  Notice,
-  Pager,
-  Segmented,
-  Select,
-  Table,
-  Th,
-} from '../ui/core';
+import {cn} from '../lib/utils';
+import {SearchField, Toolbar} from '../ui/toolbar';
+import {ChoiceChips} from '../ui/choice';
+import {Action} from '../ui/action';
+import {FormField, Segmented} from '../ui/form';
+import {Pager} from '../ui/pager';
+import {Section} from '../ui/section';
+import {EmptyState, LoadError, LoadingRows, Notice} from '../ui/states';
 import {useFeedback} from '../ui/overlay';
 import {Page, Tabs} from '../ui/page';
 import {useCommand} from './memory/shared';
@@ -36,7 +32,7 @@ import {Board} from './tasks/board';
 import {TaskDrawer} from './tasks/drawer';
 import {Topics} from './tasks/topics';
 import {Updates, type UpdateShow} from './tasks/updates';
-import {Chips, ListField, TagsField, withPending} from './tasks/fields';
+import {ListField, TagsField, withPending} from './tasks/fields';
 import {
   addDays,
   day,
@@ -134,36 +130,36 @@ export default function Tasks() {
   const pager = <Pager page={page} hasNext={!!list.data?.next} onPage={setPage} />;
   /** The table: every task of the page with the same columns, under a line for its day where the tab groups by day. */
   const table = (groups: {title: string | null; tasks: Task[]}[]) => (
-    <Card>
-      <Table aria-label="Tasks" className="sm:table-fixed max-sm:block [&>tbody]:max-sm:block">
-        <thead className="max-sm:sr-only">
-          <tr>
-            <Th scope="col" className="w-9 pr-0">
+    <Section>
+      <Table stack="wide" aria-label="Tasks" className="table-fixed">
+        <TableHeader>
+          <TableRow>
+            <TableHead scope="col" className="w-9 pr-0">
               <span className="sr-only">Done</span>
-            </Th>
+            </TableHead>
             {taskColumns.map(column => (
-              <Th key={column.name} scope="col" className={column.width}>
+              <TableHead key={column.name} scope="col" className={column.width}>
                 {column.name}
-              </Th>
+              </TableHead>
             ))}
-            <Th scope="col" className={wideActions ? 'w-40' : 'w-[5.5rem]'}>
+            <TableHead scope="col" className={wideActions ? 'w-40' : 'w-[5.5rem]'}>
               <span className="sr-only">Actions</span>
-            </Th>
-          </tr>
-        </thead>
-        <tbody>
+            </TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
           {groups.map(({title, tasks}) => (
             <React.Fragment key={title ?? 'all'}>
               {title && (
-                <tr className="max-sm:block">
-                  <th
+                <TableRow>
+                  <TableHead
                     scope="colgroup"
                     colSpan={taskColumns.length + 2}
-                    className="border-b border-line px-4 pt-2.5 pb-1 text-left text-xs font-semibold text-muted max-sm:block"
+                    className="border-b px-4 pt-2.5 pb-1 text-left text-xs font-semibold text-muted-foreground"
                   >
                     {title}
-                  </th>
-                </tr>
+                  </TableHead>
+                </TableRow>
               )}
               {tasks.map(task => (
                 <TaskTableRow
@@ -176,10 +172,10 @@ export default function Tasks() {
               ))}
             </React.Fragment>
           ))}
-        </tbody>
+        </TableBody>
       </Table>
       {pager}
-    </Card>
+    </Section>
   );
   const cards = (tasks: Task[]) => (
     <ul aria-label="Tasks" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
@@ -202,7 +198,7 @@ export default function Tasks() {
       <>
         {filled.map(({title, tasks}) => (
           <section key={title} className="space-y-2" aria-label={title}>
-            <h2 className="text-[13px] font-semibold text-muted">{title}</h2>
+            <h2 className="text-sm font-semibold text-muted-foreground">{title}</h2>
             {cards(tasks)}
           </section>
         ))}
@@ -215,11 +211,11 @@ export default function Tasks() {
   let body: React.ReactNode;
   if (!list.data)
     body = !list.error && (
-      <Card>
-        <div className="p-5">
+      <Section>
+        <div className="p-4">
           <LoadingRows rows={4} />
         </div>
-      </Card>
+      </Section>
     );
   else if (view === 'board')
     body = list.data.tasks.some(task => task.state !== 'dropped') ? (
@@ -231,11 +227,11 @@ export default function Tasks() {
         onOpen={task => openTask(task.id)}
       />
     ) : (
-      <Card>
-        <Empty icon={ListChecks} title={empty.board}>
+      <Section>
+        <EmptyState icon={ListChecks} title={empty.board}>
           Add a task above; drag cards between columns to change their status.
-        </Empty>
-      </Card>
+        </EmptyState>
+      </Section>
     );
   else if (view === 'topics')
     body = (
@@ -263,8 +259,8 @@ export default function Tasks() {
     );
   else if (!listed.length)
     body = (
-      <Card>
-        <Empty icon={ListChecks} title={query ? 'No tasks match' : empty[view]}>
+      <Section>
+        <EmptyState icon={ListChecks} title={query ? 'No tasks match' : empty[view]}>
           {view === 'open' &&
             !query &&
             'Add a task above, or ask Nocheh in your private chat to remember something for you.'}
@@ -272,8 +268,8 @@ export default function Tasks() {
             !query &&
             'Open tasks of a project that nobody touched for a while wait here. One comes back to Open by itself when something happens to it.'}
           {view === 'trash' && 'Tasks in the trash can be restored, or deleted for good.'}
-        </Empty>
-      </Card>
+        </EmptyState>
+      </Section>
     );
   else if (view === 'today' && today)
     body = grouped([
@@ -317,9 +313,10 @@ export default function Tasks() {
       }
     >
       {/* Filters first; on a phone the layout switch goes below them, not between them. */}
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+      <Toolbar className="sm:flex-nowrap sm:items-start">
         <div className="min-w-0 space-y-2">
-          <Chips
+          <ChoiceChips
+            size="sm"
             label="List"
             value={scope}
             onChange={value => choose({list: value === 'all' ? null : value, tag: null})}
@@ -327,18 +324,15 @@ export default function Tasks() {
               {value: 'all', label: 'All'},
               ...scopes.map(row => ({
                 value: row.id,
-                label: (
-                  <>
-                    {row.id === 'personal' ? null : <Folder className="size-3.5" aria-hidden />}
-                    {scopeName(row)}
-                    {!!row.open && <span className="text-xs text-muted">{row.open}</span>}
-                  </>
-                ),
+                label: scopeName(row),
+                icon: row.id === 'personal' ? undefined : Folder,
+                count: row.open || null,
               })),
             ]}
           />
           {!!tags.length && (
-            <Chips
+            <ChoiceChips
+              size="sm"
               label="Tag"
               value={tag ?? '*'}
               onChange={value => choose({tag: value === '*' ? null : value})}
@@ -346,12 +340,8 @@ export default function Tasks() {
                 {value: '*', label: 'All'},
                 ...tags.map(row => ({
                   value: row.name,
-                  label: (
-                    <>
-                      <Tag className="size-3.5" aria-hidden />
-                      {row.name}
-                    </>
-                  ),
+                  label: row.name,
+                  icon: Tag,
                 })),
               ]}
             />
@@ -359,20 +349,17 @@ export default function Tasks() {
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
           {view !== 'updates' && (
-            <div className="relative">
-              <Search className="pointer-events-none absolute top-2 left-2.5 size-4 text-muted" aria-hidden />
-              <Input
-                type="search"
-                aria-label="Search tasks"
-                placeholder="Search"
-                value={search}
-                className="h-8 w-44 pl-8 text-[13px]"
-                onChange={event => {
-                  setPage(0);
-                  setSearch(event.target.value);
-                }}
-              />
-            </div>
+            <SearchField
+              label="Search tasks"
+              size="sm"
+              className="w-44"
+              placeholder="Search"
+              value={search}
+              onChange={event => {
+                setPage(0);
+                setSearch(event.target.value);
+              }}
+            />
           )}
           {view !== 'board' && view !== 'topics' && view !== 'updates' && (
             <Segmented
@@ -401,7 +388,7 @@ export default function Tasks() {
             />
           )}
         </div>
-      </div>
+      </Toolbar>
       {['open', 'today', 'upcoming', 'board'].includes(view) && (
         <AddTask
           key={scope + view}
@@ -435,7 +422,8 @@ function ArchiveFinished({scope}: {scope: string}) {
   const command = useCommand();
   const feedback = useFeedback();
   return (
-    <Button
+    <Action
+      variant="outline"
       size="sm"
       busy={command.busy}
       onClick={async () => {
@@ -444,7 +432,7 @@ function ArchiveFinished({scope}: {scope: string}) {
       }}
     >
       <Archive aria-hidden /> Archive finished
-    </Button>
+    </Action>
   );
 }
 
@@ -499,7 +487,7 @@ function AddTask({
         void add();
       }}
     >
-      <Field label="New task" htmlFor="task-title" className="min-w-0 flex-1 basis-64">
+      <FormField label="New task" htmlFor="task-title" className="min-w-0 flex-1 basis-64">
         <Input
           id="task-title"
           value={title}
@@ -508,38 +496,41 @@ function AddTask({
           onChange={event => setTitle(event.target.value)}
           dir="auto"
         />
-      </Field>
-      <ListField id="task" scopes={scopes} scope={scope} onScope={setScope} />
-      <TagsField
-        id="task"
-        tags={tags}
-        onTags={setTags}
-        pending={pending}
-        onPending={setPending}
-        known={known}
-        className="w-48"
-      />
-      {settings && (
-        <Field label="Priority" htmlFor="task-priority" className="w-36">
-          <Select
-            id="task-priority"
-            value={String(priority)}
-            onChange={event => setPriority(Number(event.target.value))}
-          >
-            {settings.priorities.map(item => (
-              <option key={item.level} value={item.level}>
-                {item.name}
-              </option>
-            ))}
-          </Select>
-        </Field>
-      )}
-      <Field label="Due" htmlFor="task-due" className="w-40">
-        <Input id="task-due" type="date" value={due} onChange={event => setDue(event.target.value)} />
-      </Field>
-      <Button type="submit" variant="primary" busy={command.busy} disabled={!title.trim()}>
+      </FormField>
+      {/* On a phone these wait until there is a task to set them on, so the list stays on the screen. */}
+      <div className={cn('contents', !title.trim() && 'max-sm:hidden')}>
+        <ListField id="task" scopes={scopes} scope={scope} onScope={setScope} />
+        <TagsField
+          id="task"
+          tags={tags}
+          onTags={setTags}
+          pending={pending}
+          onPending={setPending}
+          known={known}
+          className="w-48"
+        />
+        {settings && (
+          <FormField label="Priority" htmlFor="task-priority" className="w-36">
+            <NativeSelect
+              id="task-priority"
+              value={String(priority)}
+              onChange={event => setPriority(Number(event.target.value))}
+            >
+              {settings.priorities.map(item => (
+                <NativeSelectOption key={item.level} value={item.level}>
+                  {item.name}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
+          </FormField>
+        )}
+        <FormField label="Due" htmlFor="task-due" className="w-40">
+          <Input id="task-due" type="date" value={due} onChange={event => setDue(event.target.value)} />
+        </FormField>
+      </div>
+      <Action type="submit" busy={command.busy} disabled={!title.trim()}>
         <Plus aria-hidden /> Add
-      </Button>
+      </Action>
       {command.error && (
         <Notice tone="bad" className="w-full">
           {command.error}

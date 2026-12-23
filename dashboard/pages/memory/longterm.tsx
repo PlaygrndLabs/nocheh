@@ -4,38 +4,31 @@
  * it; the facts it learned with where each came from; and a look at what it holds.
  */
 import {useEffect, useRef, useState, type ReactNode} from 'react';
+import {Button} from '@/components/ui/button';
+import {Input} from '@/components/ui/input';
+import {NativeSelect, NativeSelectOption} from '@/components/ui/native-select';
+import {Skeleton} from '@/components/ui/skeleton';
+import {Switch} from '@/components/ui/switch';
+import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table';
 import {apiPost} from '../../lib/api';
 import {useParam} from '../../lib/navigation';
 import {refreshResources, useResource} from '../../lib/resource';
 import {setParams} from '../../lib/routes';
-import {
-  Badge,
-  Button,
-  Card,
-  CardBody,
-  CardHeader,
-  Field,
-  Input,
-  LoadError,
-  LoadingRows,
-  Notice,
-  Select,
-  SettingRow,
-  Skeleton,
-  Switch,
-  Table,
-  Td,
-  Technical,
-  Th,
-  type Tone,
-} from '../../ui/core';
+import {Action} from '../../ui/action';
+import {Technical} from '../../ui/details';
+import {FormField, TickLine} from '../../ui/form';
+import {Section, SectionBody, SectionHeader} from '../../ui/section';
+import {LoadError, LoadingRows, Notice} from '../../ui/states';
+import {StatusBadge, type Tone} from '../../ui/status';
 import {Dialog, useFeedback} from '../../ui/overlay';
 import {SubPanel, SubTabs} from '../../ui/page';
 import {HiddenFacts} from './hidden-facts';
 import {LongTermFacts} from './longterm-facts';
 import {Rebuild} from './rebuild';
 import {RetireOldFactsCard} from './retire-old-facts';
-import {CONFLICT_TEXT, Meter, errorWords, useCommand} from './shared';
+import {CONFLICT_TEXT, errorWords, useCommand} from './shared';
+import {Meter} from '../../ui/stat';
+import {List} from '../../ui/list';
 
 type MemoryStatus = {
   connection: {attached: boolean; verified: boolean; revision?: number; include_history?: boolean};
@@ -114,7 +107,7 @@ export function LongTerm() {
         ]}
       />
       <SubPanel id="status" current={tab}>
-        <div className="grid items-start gap-5 lg:grid-cols-[3fr_2fr]">
+        <div className="grid items-start gap-5 xl:grid-cols-[3fr_2fr]">
           <StatusCard memory={memory} service={service} />
           <div className="grid gap-5">
             <BudgetCard editable={budgetEditable} />
@@ -122,7 +115,7 @@ export function LongTerm() {
         </div>
       </SubPanel>
       <SubPanel id="actions" current={tab}>
-        <div className="grid items-start gap-5 lg:grid-cols-[3fr_2fr]">
+        <div className="grid items-start gap-5 xl:grid-cols-[3fr_2fr]">
           {memory.data && <Rebuild revision={memory.data.connection.revision ?? 0} attached={attached} />}
           {memory.data?.engine?.capabilities?.inspect && (
             <Browse running={!!service.data?.running} workspace={memory.data.workspace?.id ?? ''} />
@@ -147,20 +140,17 @@ export function LongTerm() {
 function StatusRow({label, tone, value, detail}: {label: string; tone: Tone; value: string; detail?: ReactNode}) {
   return (
     // On a phone the check and its status share a line and what it means sits under them.
-    <tr className="max-sm:flex max-sm:flex-wrap max-sm:items-center max-sm:border-b max-sm:border-line max-sm:py-1.5">
-      <Th
-        scope="row"
-        className="bg-transparent text-[13px] font-normal text-fg max-sm:flex-1 max-sm:border-0 max-sm:py-1"
-      >
+    <TableRow>
+      <TableHead scope="row" className="font-normal stacked:flex-1">
         {label}
-      </Th>
-      <Td className="whitespace-nowrap max-sm:border-0 max-sm:py-1">
-        <Badge tone={tone} dot>
+      </TableHead>
+      <TableCell className="whitespace-nowrap">
+        <StatusBadge tone={tone} dot>
           {value}
-        </Badge>
-      </Td>
-      <Td className="text-xs text-muted max-sm:w-full max-sm:border-0 max-sm:pt-0 max-sm:pb-1">{detail}</Td>
-    </tr>
+        </StatusBadge>
+      </TableCell>
+      <TableCell className="text-xs text-muted-foreground stacked:w-full">{detail}</TableCell>
+    </TableRow>
   );
 }
 
@@ -186,16 +176,16 @@ function StatusCard({
 
   if (!data)
     return (
-      <Card>
-        <CardHeader title="Long-term memory" />
-        <CardBody>
+      <Section>
+        <SectionHeader title="Long-term memory" />
+        <SectionBody>
           {memory.error ? (
             <LoadError what="long-term memory" onRetry={() => void refreshResources()} />
           ) : (
             <Skeleton className="h-48" />
           )}
-        </CardBody>
-      </Card>
+        </SectionBody>
+      </Section>
     );
 
   const {attached} = data.connection;
@@ -255,65 +245,55 @@ function StatusCard({
   };
 
   return (
-    <Card>
-      <CardHeader
+    <Section>
+      <SectionHeader
         title="Long-term memory"
         description="Remembers across chats and months, beyond the assistant’s short notes."
         action={
           data.engine && (
-            <Badge tone="neutral" title="The memory engine Nocheh uses. Another engine can replace it later.">
+            <StatusBadge tone="neutral" title="The memory engine Nocheh uses. Another engine can replace it later.">
               Engine: {data.engine.name}
-            </Badge>
+            </StatusBadge>
           )
         }
       />
       {memory.error && (
-        <div className="px-5 pb-3">
+        <div className="px-4 pb-3">
           <LoadError what="the latest status" onRetry={() => void refreshResources()} />
         </div>
       )}
-      <Table aria-label="Long-term memory status" className="table-fixed max-sm:block">
-        <thead className="max-sm:sr-only">
-          <tr>
-            <Th scope="col" className="w-2/5 sm:w-1/4">
+      <Table stack aria-label="Long-term memory status" className="table-fixed">
+        <TableHeader>
+          <TableRow>
+            <TableHead scope="col" className="w-2/5 sm:w-1/4">
               Check
-            </Th>
-            <Th scope="col" className="sm:w-1/4">
+            </TableHead>
+            <TableHead scope="col" className="sm:w-1/4">
               Status
-            </Th>
-            <Th scope="col">What it means</Th>
-          </tr>
-        </thead>
-        <tbody className="max-sm:block">
+            </TableHead>
+            <TableHead scope="col">What it means</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
           <StatusRow label="Connected" tone={connected[0]} value={connected[1]} detail={connected[2]} />
           <StatusRow label="Up to date" tone={fresh[0]} value={fresh[1]} detail={fresh[2]} />
           <StatusRow label="Usable" tone={usable[0]} value={usable[1]} detail={usable[2]} />
           <ServiceChecks service={service} />
-        </tbody>
+        </TableBody>
       </Table>
-      <CardBody className="space-y-3">
+      <SectionBody className="space-y-3">
         {!attached && (
-          <fieldset className="space-y-0.5">
-            <legend className="mb-1 text-[13px] font-medium">When connecting</legend>
-            <label className="-mx-2 flex min-h-9 cursor-pointer items-center gap-3 rounded-md px-2 py-1 text-sm hover:bg-subtle">
-              <input
-                type="checkbox"
-                className="size-4 shrink-0 accent-accent"
-                checked={history}
-                onChange={event => setHistory(event.target.checked)}
-              />
-              <span>Include older history you already agreed to share</span>
-            </label>
-            <label className="-mx-2 flex min-h-9 cursor-pointer items-center gap-3 rounded-md px-2 py-1 text-sm hover:bg-subtle">
-              <input
-                type="checkbox"
-                className="size-4 shrink-0 accent-accent"
-                checked={catchUp}
-                onChange={event => setCatchUp(event.target.checked)}
-              />
-              <span>Catch up on messages that arrived while it was disconnected</span>
-            </label>
-            <p className="text-xs text-muted">This doesn’t allow learning from anything you haven’t already allowed.</p>
+          <fieldset className="space-y-2">
+            <legend className="mb-1 text-sm font-medium">When connecting</legend>
+            <TickLine checked={history} onChange={setHistory}>
+              Include older history you already agreed to share
+            </TickLine>
+            <TickLine checked={catchUp} onChange={setCatchUp}>
+              Catch up on messages that arrived while it was disconnected
+            </TickLine>
+            <p className="text-xs text-muted-foreground">
+              This doesn’t allow learning from anything you haven’t already allowed.
+            </p>
           </fieldset>
         )}
         {command.error && (
@@ -321,7 +301,7 @@ function StatusCard({
             tone={command.error === CONFLICT_TEXT ? 'warn' : 'bad'}
             action={
               command.error === CONFLICT_TEXT && (
-                <Button size="sm" onClick={() => void refreshResources().then(command.clear)}>
+                <Button variant="outline" size="sm" onClick={() => void refreshResources().then(command.clear)}>
                   Reload
                 </Button>
               )
@@ -333,17 +313,17 @@ function StatusCard({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <Technical value={data} />
           {attached ? (
-            <Button variant="danger" size="sm" busy={command.busy} onClick={() => void change(false)}>
+            <Action variant="destructive" size="sm" busy={command.busy} onClick={() => void change(false)}>
               Disconnect
-            </Button>
+            </Action>
           ) : (
-            <Button variant="primary" busy={command.busy} onClick={() => void change(true)}>
+            <Action busy={command.busy} onClick={() => void change(true)}>
               Connect long-term memory
-            </Button>
+            </Action>
           )}
         </div>
-      </CardBody>
-    </Card>
+      </SectionBody>
+    </Section>
   );
 }
 
@@ -351,11 +331,11 @@ function StatusCard({
 function ServiceChecks({service}: {service: {data: ServiceStatus | null; error: string}}) {
   if (!service.data)
     return (
-      <tr>
-        <Td colSpan={3} className="text-[13px] text-muted">
+      <TableRow>
+        <TableCell colSpan={3} className="text-sm text-muted-foreground">
           {service.error ? 'Couldn’t check the memory service.' : 'Checking the memory service…'}
-        </Td>
-      </tr>
+        </TableCell>
+      </TableRow>
     );
   const rows: [string, boolean, string, ReactNode][] = [
     [
@@ -371,7 +351,7 @@ function ServiceChecks({service}: {service: {data: ServiceStatus | null; error: 
       service.data.reasoning_provider_configured ? (
         'The model that learns facts from messages.'
       ) : (
-        <a className="text-accent-text hover:underline" href="#settings?view=models">
+        <a className="link" href="#settings?view=models">
           Choose
         </a>
       ),
@@ -399,13 +379,13 @@ function BudgetCard({editable}: {editable: boolean}) {
   const [editing, setEditing] = useState<'search' | 'thinking' | null>(null);
   const monthly = data?.mode === 'monthly';
   return (
-    <Card>
-      <CardHeader
+    <Section>
+      <SectionHeader
         title="Limits this month"
         description="Memory search and memory thinking each have their own spending limit. Thinking has none until you set one."
       />
       {budget.error && (
-        <div className="px-5 pb-3">
+        <div className="px-4 pb-3">
           <LoadError what="the limits" onRetry={() => void refreshResources()} />
         </div>
       )}
@@ -413,24 +393,24 @@ function BudgetCard({editable}: {editable: boolean}) {
       {data && (
         <>
           <Table aria-label="Limits this month" className="table-fixed">
-            <thead>
-              <tr>
-                <Th scope="col">Limit</Th>
-                <Th scope="col">Used</Th>
-                <Th scope="col" className="w-24">
+            <TableHeader>
+              <TableRow>
+                <TableHead scope="col">Limit</TableHead>
+                <TableHead scope="col">Used</TableHead>
+                <TableHead scope="col" className="w-28">
                   <span className="sr-only">Change</span>
-                </Th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <Th scope="row" className="bg-transparent align-top text-[13px] font-normal whitespace-normal text-fg">
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              <TableRow>
+                <TableHead scope="row" className="align-top font-normal">
                   Memory search spending
-                </Th>
-                <Td className="space-y-1.5">
+                </TableHead>
+                <TableCell className="space-y-1.5">
                   <p className="tabular text-sm">
                     <span className="font-semibold">{usd(data.counted_toward_cap_usd)}</span>
-                    <span className="text-muted"> of {usd(data.limit_usd)}</span>
+                    <span className="text-muted-foreground"> of {usd(data.limit_usd)}</span>
                   </p>
                   {data.limit_usd > 0 && (
                     <Meter
@@ -440,29 +420,29 @@ function BudgetCard({editable}: {editable: boolean}) {
                           ? 'bad'
                           : data.counted_toward_cap_usd / data.limit_usd > 0.8
                             ? 'warn'
-                            : 'accent'
+                            : 'neutral'
                       }
                       label="Spending limit used"
                     />
                   )}
-                  <p className="text-xs text-muted">{usd(data.remaining_usd)} left</p>
-                </Td>
-                <Td className="text-right">
+                  <p className="text-xs text-muted-foreground">{usd(data.remaining_usd)} left</p>
+                </TableCell>
+                <TableCell className="text-right">
                   {editable && (
-                    <Button size="sm" onClick={() => setEditing('search')}>
+                    <Button variant="outline" size="sm" onClick={() => setEditing('search')}>
                       Change
                     </Button>
                   )}
-                </Td>
-              </tr>
-              <tr>
-                <Th scope="row" className="bg-transparent align-top text-[13px] font-normal whitespace-normal text-fg">
+                </TableCell>
+              </TableRow>
+              <TableRow>
+                <TableHead scope="row" className="align-top font-normal">
                   Memory thinking spending
-                </Th>
-                <Td className="space-y-1.5">
+                </TableHead>
+                <TableCell className="space-y-1.5">
                   <p className="tabular text-sm">
                     <span className="font-semibold">{usd(data.thinking_spent_usd)}</span>
-                    <span className="text-muted">
+                    <span className="text-muted-foreground">
                       {data.thinking_limit_usd === null ? ', no limit' : ` of ${usd(data.thinking_limit_usd)}`}
                     </span>
                   </p>
@@ -476,34 +456,34 @@ function BudgetCard({editable}: {editable: boolean}) {
                               ? 'bad'
                               : data.thinking_spent_usd / data.thinking_limit_usd > 0.8
                                 ? 'warn'
-                                : 'accent'
+                                : 'neutral'
                           }
                           label="Thinking spending limit used"
                         />
                       )}
-                      <p className="text-xs text-muted">{usd(data.thinking_remaining_usd)} left</p>
+                      <p className="text-xs text-muted-foreground">{usd(data.thinking_remaining_usd)} left</p>
                     </>
                   )}
-                  <p className="text-xs text-muted">{data.reasoning_requests.toLocaleString()} requests</p>
-                </Td>
-                <Td className="text-right">
+                  <p className="text-xs text-muted-foreground">{data.reasoning_requests.toLocaleString()} requests</p>
+                </TableCell>
+                <TableCell className="text-right">
                   {editable && (
-                    <Button size="sm" onClick={() => setEditing('thinking')}>
+                    <Button variant="outline" size="sm" onClick={() => setEditing('thinking')}>
                       Change
                     </Button>
                   )}
-                </Td>
-              </tr>
-            </tbody>
+                </TableCell>
+              </TableRow>
+            </TableBody>
           </Table>
-          <CardBody className="space-y-1.5 text-xs text-muted">
+          <SectionBody className="space-y-1.5 text-xs text-muted-foreground">
             <p>
               Estimated search cost so far: {usd(data.estimated_embedding_cost_usd)} for{' '}
               {data.embedding_requests.toLocaleString()} searches ({data.embedding_tokens.toLocaleString()} tokens
               reported). Thinking is counted at the model’s list price. Both are estimates, not your provider’s bill.
             </p>
             {!!data.thinking_unpriced_requests && (
-              <p className="text-warn">
+              <p className="text-warning">
                 {data.thinking_unpriced_requests.toLocaleString()} thinking{' '}
                 {data.thinking_unpriced_requests === 1 ? 'request has' : 'requests have'} no known price and{' '}
                 {data.thinking_unpriced_requests === 1 ? 'isn’t' : 'aren’t'} counted. While a thinking limit is on, a
@@ -511,7 +491,7 @@ function BudgetCard({editable}: {editable: boolean}) {
               </p>
             )}
             {!!data.embedding_unreported_requests && (
-              <p className="text-warn">
+              <p className="text-warning">
                 {data.embedding_unreported_requests.toLocaleString()}{' '}
                 {data.embedding_unreported_requests === 1 ? 'search came' : 'searches came'} back without a usage
                 report, so each still counts its full reserved amount.
@@ -531,7 +511,7 @@ function BudgetCard({editable}: {editable: boolean}) {
             )}
             {!editable && <p>Connect long-term memory to change the limits.</p>}
             {monthly && <p>Both reset each month.</p>}
-          </CardBody>
+          </SectionBody>
           <Dialog
             open={editing === 'search'}
             onOpenChange={open => !open && setEditing(null)}
@@ -550,7 +530,7 @@ function BudgetCard({editable}: {editable: boolean}) {
           </Dialog>
         </>
       )}
-    </Card>
+    </Section>
   );
 }
 
@@ -600,8 +580,8 @@ function ThinkingLimitForm({budget}: {budget: Budget}) {
         <Switch
           id="thinking-limit-on"
           checked={enabled}
-          label="Limit thinking spending each month"
-          onChange={checked => {
+          aria-label="Limit thinking spending each month"
+          onCheckedChange={checked => {
             setOn(checked);
             setProblem('');
             command.clear();
@@ -612,14 +592,14 @@ function ThinkingLimitForm({budget}: {budget: Budget}) {
         </label>
       </div>
       {enabled && (
-        <Field
+        <FormField
           label="Monthly limit (US dollars)"
           htmlFor="thinking-limit"
           error={problem}
           hint={`From $0 (pause) to ${usd(max)}. Spent so far this month: ${usd(budget.thinking_spent_usd)}.`}
         >
           <div className="relative w-40">
-            <span className="pointer-events-none absolute top-2 left-3 text-sm text-muted">$</span>
+            <span className="pointer-events-none absolute top-2 left-3 text-sm text-muted-foreground">$</span>
             <Input
               id="thinking-limit"
               inputMode="decimal"
@@ -632,11 +612,11 @@ function ThinkingLimitForm({budget}: {budget: Budget}) {
               }}
             />
           </div>
-        </Field>
+        </FormField>
       )}
-      <Button type="submit" variant="primary" busy={command.busy} disabled={!changed}>
+      <Action type="submit" busy={command.busy} disabled={!changed}>
         Save
-      </Button>
+      </Action>
       {command.error && <Notice tone="bad">{command.error}</Notice>}
     </form>
   );
@@ -677,14 +657,14 @@ function LimitForm({budget}: {budget: Budget}) {
       }}
     >
       <div className="flex flex-wrap items-end gap-2">
-        <Field
+        <FormField
           label="Monthly limit (US dollars)"
           htmlFor="memory-limit"
           error={problem}
           hint={`From $0 (pause) to ${usd(max)}.`}
         >
           <div className="relative w-40">
-            <span className="pointer-events-none absolute top-2 left-3 text-sm text-muted">$</span>
+            <span className="pointer-events-none absolute top-2 left-3 text-sm text-muted-foreground">$</span>
             <Input
               id="memory-limit"
               inputMode="decimal"
@@ -697,10 +677,9 @@ function LimitForm({budget}: {budget: Budget}) {
               }}
             />
           </div>
-        </Field>
-        <Button
+        </FormField>
+        <Action
           type="submit"
-          variant="primary"
           className="mb-[22px]"
           busy={command.busy}
           disabled={
@@ -711,13 +690,14 @@ function LimitForm({budget}: {budget: Budget}) {
           }
         >
           Save limit
-        </Button>
+        </Action>
       </div>
       {conflict ? (
         <Notice
           tone="warn"
           action={
             <Button
+              variant="outline"
               size="sm"
               onClick={async () => {
                 command.clear();
@@ -770,15 +750,15 @@ function Browse({running, workspace}: {running: boolean; workspace: string}) {
   };
   const items = listItems(result);
   return (
-    <Card>
-      <CardHeader
+    <Section>
+      <SectionHeader
         title="What it remembers"
         description="Look at what long-term memory has stored. Looking doesn’t change anything."
       />
-      <CardBody className="space-y-4">
+      <SectionBody className="space-y-4">
         <div className="flex flex-wrap items-end gap-3">
-          <Field label="Show" htmlFor="browse-kind" className="w-56">
-            <Select
+          <FormField label="Show" htmlFor="browse-kind" className="w-56">
+            <NativeSelect
               id="browse-kind"
               value={kind}
               onChange={event => {
@@ -787,14 +767,14 @@ function Browse({running, workspace}: {running: boolean; workspace: string}) {
               }}
             >
               {(Object.keys(kindText) as Kind[]).map(value => (
-                <option key={value} value={value}>
+                <NativeSelectOption key={value} value={value}>
                   {kindText[value]}
-                </option>
+                </NativeSelectOption>
               ))}
-            </Select>
-          </Field>
+            </NativeSelect>
+          </FormField>
           {kind !== 'workspace' && (
-            <Field label="Memory space" htmlFor="browse-space" className="min-w-48 flex-1">
+            <FormField label="Memory space" htmlFor="browse-space" className="min-w-48 flex-1">
               <Input
                 id="browse-space"
                 value={space}
@@ -804,38 +784,41 @@ function Browse({running, workspace}: {running: boolean; workspace: string}) {
                   setResult(null);
                 }}
               />
-            </Field>
+            </FormField>
           )}
-          <Button
+          <Action
+            variant="outline"
             busy={busy}
             disabled={!running || (kind !== 'workspace' && !chosenSpace.trim())}
             onClick={() => void look()}
           >
             Look
-          </Button>
+          </Action>
         </div>
-        {!running && <p className="text-[13px] text-muted">Available while the memory service is running.</p>}
+        {!running && <p className="text-sm text-muted-foreground">Available while the memory service is running.</p>}
         {error && <Notice tone="bad">{error}</Notice>}
         {result?.error && <Notice tone="warn">{errorWords(result.error)}</Notice>}
         {result && !result.error && (
           <>
             {items.length ? (
-              <ul className="divide-y divide-line rounded-lg border border-line">
+              <List bordered>
                 {items.slice(0, 50).map((item, index) => (
                   <li key={index} className="px-4 py-2 text-sm break-all">
                     {item}
                   </li>
                 ))}
-              </ul>
+              </List>
             ) : (
-              <p className="text-[13px] text-muted">Nothing stored here yet.</p>
+              <p className="text-sm text-muted-foreground">Nothing stored here yet.</p>
             )}
-            {result.complete === false && <p className="text-xs text-muted">Only the first page is shown.</p>}
+            {result.complete === false && (
+              <p className="text-xs text-muted-foreground">Only the first page is shown.</p>
+            )}
             <Technical value={result} summary="Full answer" />
           </>
         )}
-      </CardBody>
-    </Card>
+      </SectionBody>
+    </Section>
   );
 }
 

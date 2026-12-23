@@ -1,5 +1,6 @@
 /** One chat, in four sub-tabs: where Nocheh answers and its members; its role and skills; what it may do and the tools it may use; what it remembers and, for a group or topic, its project. */
 import {ArrowLeft} from 'lucide-react';
+import {Button} from '@/components/ui/button';
 import {refreshResources, useResource} from '../../lib/resource';
 import {setParams} from '../../lib/routes';
 import {useSubTab} from '../../lib/navigation';
@@ -17,7 +18,8 @@ import {
   telegramProfile,
   type Chat,
 } from '../../lib/chats-model';
-import {Button, Card, CardBody, CardHeader, LoadError} from '../../ui/core';
+import {Section, SectionBody, SectionHeader} from '../../ui/section';
+import {LoadError} from '../../ui/states';
 import {AllowedActions} from './actions';
 import {ChatSwitch, ShortId} from './chat-list';
 import {MemoryCard} from './memory';
@@ -102,16 +104,12 @@ export function ChatDetail({space, telegram}: {space: string; telegram: Telegram
             </h2>
             {short && <ShortId value={short} />}
           </div>
-          <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[13px] text-muted">
+          <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
             <span>
               {chat.kind === 'topic' ? (
                 <>
                   Topic in{' '}
-                  <a
-                    href={chatHref(parentId ?? '')}
-                    className="font-medium text-accent-text hover:underline"
-                    dir="auto"
-                  >
+                  <a href={chatHref(parentId ?? '')} className="link font-medium" dir="auto">
                     {parent ? chatName(parent) : 'its group'}
                   </a>
                 </>
@@ -128,13 +126,7 @@ export function ChatDetail({space, telegram}: {space: string; telegram: Telegram
             {profile && (
               <>
                 <span aria-hidden>·</span>
-                <a
-                  href={profile.href}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="font-medium text-accent-text hover:underline"
-                  dir="ltr"
-                >
+                <a href={profile.href} target="_blank" rel="noreferrer" className="link font-medium" dir="ltr">
                   {profile.handle}
                 </a>
               </>
@@ -183,14 +175,14 @@ export function ChatDetail({space, telegram}: {space: string; telegram: Telegram
             }
           />
         ) : chat.kind === 'topic' ? (
-          <p className="px-1 text-[13px] text-muted">
+          <p className="px-1 text-sm text-muted-foreground">
             This topic uses its group’s role and skills.{' '}
-            <a href={chatHref(parentId ?? '')} className="font-medium text-accent-text hover:underline">
+            <a href={chatHref(parentId ?? '')} className="link font-medium">
               Open the group
             </a>
           </p>
         ) : (
-          <p className="px-1 text-[13px] text-muted">
+          <p className="px-1 text-sm text-muted-foreground">
             {group
               ? 'A group gets its own role and skills once Nocheh is on in it.'
               : 'Only your own private chat has a role and skills of its own.'}
@@ -255,14 +247,14 @@ function UnknownChat({chat, loading}: {chat: Chat; loading: boolean}) {
         </header>
         <BackToChats selected={chat.space_id} />
       </div>
-      <Card>
-        <CardHeader title="Nocheh here" />
-        <CardBody className="pt-2 text-sm">
+      <Section>
+        <SectionHeader title="Nocheh here" />
+        <SectionBody className="pt-2 text-sm">
           {loading
             ? 'Loading this chat…'
             : 'Nocheh doesn’t know this chat. It shows here once Nocheh sees a message from it.'}
-        </CardBody>
-      </Card>
+        </SectionBody>
+      </Section>
     </div>
   );
 }

@@ -5,12 +5,22 @@
  */
 import {useState} from 'react';
 import {History, Pencil, RotateCcw} from 'lucide-react';
+import {Button} from '@/components/ui/button';
+import {Skeleton} from '@/components/ui/skeleton';
+import {Spinner} from '@/components/ui/spinner';
+import {Textarea} from '@/components/ui/textarea';
 import {apiGet} from '../../lib/api';
 import {useResource, refreshResources} from '../../lib/resource';
 import {fullTime, problemText, replaceRepeated} from '../../lib/messages-format';
-import {Badge, Button, Details, Field, LoadError, Notice, Skeleton, Spinner, Textarea} from '../../ui/core';
+import {Action} from '../../ui/action';
+import {Details} from '../../ui/details';
+import {FormField} from '../../ui/form';
+import {LoadError, Notice} from '../../ui/states';
+import {StatusBadge} from '../../ui/status';
 import {useFeedback} from '../../ui/overlay';
 import {useCommand} from './use-command';
+import {List} from '../../ui/list';
+import {Quote} from '../../ui/quote';
 
 type Guard = {
   id?: string;
@@ -61,9 +71,9 @@ export function GuardEditor({
         title={latest.state === 'failed' ? 'Preparing the copy failed' : 'No copy yet'}
         action={
           onPrepare && (
-            <Button size="sm" busy={preparing} onClick={onPrepare}>
+            <Action variant="outline" size="sm" busy={preparing} onClick={onPrepare}>
               {latest.state === 'failed' ? 'Try again' : 'Prepare now'}
-            </Button>
+            </Action>
           )
         }
       >
@@ -123,33 +133,29 @@ export function GuardEditor({
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        <Badge tone={latest.author === 'owner' ? 'accent' : 'neutral'}>{authorLabel(latest.author)}</Badge>
-        {latest.active_revision && <span className="text-xs text-muted">Version {latest.active_revision}</span>}
-        {differs && <span className="text-xs text-muted">· differs from the original</span>}
+        <StatusBadge tone={latest.author === 'owner' ? 'accent' : 'neutral'}>{authorLabel(latest.author)}</StatusBadge>
+        {latest.active_revision && (
+          <span className="text-xs text-muted-foreground">Version {latest.active_revision}</span>
+        )}
+        {differs && <span className="text-xs text-muted-foreground">· differs from the original</span>}
         {!draft && (
-          <Button size="sm" className="ml-auto" onClick={startEdit}>
+          <Button variant="outline" size="sm" className="ml-auto" onClick={startEdit}>
             <Pencil aria-hidden /> Edit
           </Button>
         )}
       </div>
 
-      {!draft && (
-        <pre
-          dir="auto"
-          className="max-h-72 overflow-auto rounded-lg border border-line bg-surface px-3 py-2.5 font-sans text-sm whitespace-pre-wrap break-words"
-        >
-          {shown(current) || <span className="text-muted italic">{NO_TEXT}</span>}
-        </pre>
-      )}
+      {!draft && <Quote>{shown(current) || <span className="text-muted-foreground italic">{NO_TEXT}</span>}</Quote>}
 
       {draft && (
-        <div className="space-y-3 rounded-lg border border-accent/40 bg-accent-soft/30 p-3">
+        <div className="space-y-3 rounded-lg border border-primary/40 bg-accent/30 p-3">
           {stale && (
             <Notice
               tone="warn"
               title="This changed somewhere else"
               action={
                 <Button
+                  variant="outline"
                   size="sm"
                   onClick={() => {
                     command.setError('');
@@ -161,13 +167,13 @@ export function GuardEditor({
               }
             >
               Reload to see the latest, your text is kept.
-              <span dir="auto" className="mt-1 line-clamp-3 block text-muted">
+              <span dir="auto" className="mt-1 line-clamp-3 block text-muted-foreground">
                 Latest: {shown(current) || NO_TEXT}
               </span>
             </Notice>
           )}
           {hasText && (
-            <Field label="Text the assistant reads" htmlFor={`guard-${kind}-${id}`}>
+            <FormField label="Text the assistant reads" htmlFor={`guard-${kind}-${id}`}>
               <Textarea
                 id={`guard-${kind}-${id}`}
                 dir="auto"
@@ -176,10 +182,10 @@ export function GuardEditor({
                 disabled={!!command.busy}
                 onChange={event => setDraft({...draft, text: event.target.value})}
               />
-            </Field>
+            </FormField>
           )}
           <Details summary={hasText ? 'Other fields (advanced)' : 'Fields'} open={!hasText}>
-            <Field label="Fields as JSON" htmlFor={`guard-fields-${kind}-${id}`} error={draft.fieldsError}>
+            <FormField label="Fields as JSON" htmlFor={`guard-fields-${kind}-${id}`} error={draft.fieldsError}>
               <Textarea
                 id={`guard-fields-${kind}-${id}`}
                 rows={8}
@@ -188,7 +194,7 @@ export function GuardEditor({
                 disabled={!!command.busy}
                 onChange={event => setDraft({...draft, fields: event.target.value, fieldsError: ''})}
               />
-            </Field>
+            </FormField>
           </Details>
           {command.error && !stale && (
             <Notice tone="bad" title="Not saved">
@@ -196,20 +202,22 @@ export function GuardEditor({
             </Notice>
           )}
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant="primary" busy={command.busy === 'save'} onClick={() => void save()}>
+            <Action busy={command.busy === 'save'} onClick={() => void save()}>
               Save copy
-            </Button>
+            </Action>
             <Button variant="ghost" disabled={!!command.busy} onClick={() => setDraft(null)}>
               Cancel
             </Button>
-            <span className="text-xs text-muted">Only the assistant’s copy changes.</span>
+            <span className="text-xs text-muted-foreground">Only the assistant’s copy changes.</span>
           </div>
         </div>
       )}
 
       {!draft && command.error && <Notice tone="bad">{command.error}</Notice>}
       {latest.error_code && (
-        <p className="text-xs text-muted">Last preparation problem: {latest.error_code.replaceAll('_', ' ')}</p>
+        <p className="text-xs text-muted-foreground">
+          Last preparation problem: {latest.error_code.replaceAll('_', ' ')}
+        </p>
       )}
 
       <Details summary="Earlier versions">
@@ -256,33 +264,28 @@ function VersionHistory({
   if (!history.data && history.error)
     return <LoadError what="earlier versions" onRetry={() => void refreshResources()} />;
   if (!history.data) return <Skeleton className="h-10 w-full" />;
-  if (!history.data.revisions.length) return <p className="text-[13px] text-muted">No saved versions yet.</p>;
+  if (!history.data.revisions.length) return <p className="text-sm text-muted-foreground">No saved versions yet.</p>;
   return (
     <div className="space-y-2">
-      <ul className="divide-y divide-line rounded-lg border border-line">
+      <List bordered>
         {history.data.revisions.map(item => (
           <li key={item.revision} className="px-3 py-2">
-            <div className="flex flex-wrap items-center gap-2 text-[13px]">
-              <History className="size-3.5 text-muted" aria-hidden />
+            <div className="flex flex-wrap items-center gap-2 text-sm">
+              <History className="size-3.5 text-muted-foreground" aria-hidden />
               <span className="font-medium">Version {item.revision}</span>
-              <span className="text-muted">
+              <span className="text-muted-foreground">
                 {authorLabel(item.author)} · {fullTime(item.created_at)}
               </span>
-              {item.revision === active && <Badge tone="good">In use</Badge>}
+              {item.revision === active && <StatusBadge tone="good">In use</StatusBadge>}
               <Button variant="link" size="sm" className="ml-auto" onClick={() => void view(item.revision)}>
                 {loading === item.revision ? <Spinner /> : open?.revision === item.revision ? 'Hide' : 'View'}
               </Button>
             </div>
             {open?.revision === item.revision && (
               <div className="mt-2 space-y-2">
-                <pre
-                  dir="auto"
-                  className="max-h-60 overflow-auto rounded-md bg-subtle px-3 py-2 font-sans text-[13px] whitespace-pre-wrap break-words"
-                >
-                  {open.text}
-                </pre>
+                <Quote>{open.text}</Quote>
                 {item.revision !== active && (
-                  <Button size="sm" disabled={busy} onClick={() => onRestore(item.revision)}>
+                  <Button variant="outline" size="sm" disabled={busy} onClick={() => onRestore(item.revision)}>
                     <RotateCcw aria-hidden /> Use this version
                   </Button>
                 )}
@@ -290,8 +293,8 @@ function VersionHistory({
             )}
           </li>
         ))}
-      </ul>
-      {problem && <p className="text-xs text-bad">{problem}</p>}
+      </List>
+      {problem && <p className="text-xs text-destructive">{problem}</p>}
       {(before.length > 0 || history.data.next) && (
         <div className="flex gap-2">
           {before.length > 0 && (

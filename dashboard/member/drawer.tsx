@@ -19,7 +19,8 @@ import {memberApi, operationId} from './api';
 import type {Translate, WordKey} from './i18n';
 import {Branches} from './code';
 import {boardColumns, ColumnFields, columnPatch, ColumnValue, draftsOf, StatusField} from './columns';
-import {Action, FormField} from './parts';
+import {FormField} from '../ui/form';
+import {Action} from '../ui/action';
 import {
   actorName,
   assigneeText,

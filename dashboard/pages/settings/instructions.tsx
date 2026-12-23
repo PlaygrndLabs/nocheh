@@ -4,26 +4,18 @@
  * drawer; resetting brings back the built-in text, which then follows future updates.
  */
 import {useState} from 'react';
-import {RotateCcw, Search} from 'lucide-react';
+import {RotateCcw} from 'lucide-react';
+import {Button} from '@/components/ui/button';
+import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table';
+import {Textarea} from '@/components/ui/textarea';
 import {apiPost, type ApiError} from '../../lib/api';
 import {useDraftSource} from '../../lib/drafts';
 import {refreshResources, useResource} from '../../lib/resource';
-import {
-  Button,
-  Card,
-  CardBody,
-  CardHeader,
-  Dot,
-  Input,
-  LoadError,
-  LoadingRows,
-  Pager,
-  Table,
-  Td,
-  Textarea,
-  Th,
-  type Tone,
-} from '../../ui/core';
+import {SearchField} from '../../ui/toolbar';
+import {Pager} from '../../ui/pager';
+import {Section, SectionBody, SectionHeader} from '../../ui/section';
+import {LoadError, LoadingRows} from '../../ui/states';
+import {Dot, type Tone} from '../../ui/status';
 import {Drawer} from '../../ui/overlay';
 
 const PAGE = 12;
@@ -449,86 +441,82 @@ export function BuiltInInstructions() {
   const custom = (key: string) => (changes[key] === null ? false : key in changes || data?.texts[key] !== undefined);
 
   return (
-    <Card>
-      <CardHeader
+    <Section>
+      <SectionHeader
         title="Built-in instructions"
         description="What Nocheh is told behind the scenes. Change any of them, or reset one to bring back the built-in text. No restart needed."
       />
-      <div className="px-5 pb-3">
-        <div className="relative max-w-sm">
-          <Search className="pointer-events-none absolute top-2.5 left-3 size-4 text-muted" aria-hidden />
-          <Input
-            type="search"
-            aria-label="Find an instruction"
-            className="pl-9"
-            placeholder="Find an instruction"
-            value={typed}
-            onChange={event => {
-              setTyped(event.target.value);
-              setPage(0);
-            }}
-          />
-        </div>
+      <div className="px-4 pb-3">
+        <SearchField
+          label="Find an instruction"
+          className="max-w-sm"
+          placeholder="Find an instruction"
+          value={typed}
+          onChange={event => {
+            setTyped(event.target.value);
+            setPage(0);
+          }}
+        />
       </div>
       {prompts.error && !data ? (
-        <CardBody>
+        <SectionBody>
           <LoadError what="the instructions" error={prompts.error} />
-        </CardBody>
+        </SectionBody>
       ) : !data ? (
-        <CardBody>
+        <SectionBody>
           <LoadingRows rows={3} />
-        </CardBody>
+        </SectionBody>
       ) : !rows.length ? (
-        <CardBody>
-          <p className="text-[13px] text-muted">No instruction matches. Try other words.</p>
-        </CardBody>
+        <SectionBody>
+          <p className="text-sm text-muted-foreground">No instruction matches. Try other words.</p>
+        </SectionBody>
       ) : (
         <Table aria-label="Built-in instructions">
-          <thead>
-            <tr>
-              <Th scope="col">Instruction</Th>
-              <Th scope="col">Status</Th>
-              <Th scope="col">
+          <TableHeader>
+            <TableRow>
+              <TableHead scope="col">Instruction</TableHead>
+              <TableHead scope="col">Status</TableHead>
+              <TableHead scope="col">
                 <span className="sr-only">Edit</span>
-              </Th>
-            </tr>
-          </thead>
-          <tbody>
+              </TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
             {rows.map(({key, title, hint}) => {
               const state = status(key);
               const error = checked ? problem(key) : null;
               return (
-                <tr
+                <TableRow
                   key={key}
                   onClick={() => setOpen(key)}
-                  className="cursor-pointer transition-colors hover:bg-subtle/60"
+                  className="cursor-pointer transition-colors hover:bg-accent/60"
                 >
-                  <Td className="py-2">
-                    <span className="block text-[13px] font-medium">{title}</span>
-                    <span className="line-clamp-1 text-xs text-muted" title={hint}>
+                  <TableCell className="py-2">
+                    <span className="block text-sm font-medium">{title}</span>
+                    <span className="line-clamp-1 text-xs text-muted-foreground" title={hint}>
                       {hint}
                     </span>
                     {error && (
-                      <span className="block text-xs text-bad" role="alert">
+                      <span className="block text-xs text-destructive" role="alert">
                         {error}
                       </span>
                     )}
-                  </Td>
-                  <Td className="py-2 text-[13px] whitespace-nowrap">
+                  </TableCell>
+                  <TableCell className="py-2 text-sm whitespace-nowrap">
                     <span className="inline-flex items-center gap-1.5">
                       <Dot tone={statusTone[state] ?? 'warn'} />
                       {state}
                     </span>
-                  </Td>
-                  <Td className="py-1.5 text-right">
+                  </TableCell>
+                  <TableCell className="py-1.5 text-right">
                     <Button size="sm" variant="ghost" aria-label={'Edit ' + title}>
                       Edit
                     </Button>
-                  </Td>
-                </tr>
+                  </TableCell>
+                </TableRow>
               );
             })}
-          </tbody>
+          </TableBody>
         </Table>
       )}
       {data && (
@@ -551,13 +539,15 @@ export function BuiltInInstructions() {
         description={editing?.hint}
         footer={
           <>
-            <Button variant="primary" onClick={() => setOpen(null)}>
-              Done
-            </Button>
-            <Button disabled={!editing || !custom(editing.key)} onClick={() => editing && edit(editing.key, null)}>
+            <Button onClick={() => setOpen(null)}>Done</Button>
+            <Button
+              variant="outline"
+              disabled={!editing || !custom(editing.key)}
+              onClick={() => editing && edit(editing.key, null)}
+            >
               <RotateCcw aria-hidden /> Reset to built-in
             </Button>
-            <p className="ml-auto self-center text-xs text-muted">Save from the top of the page.</p>
+            <p className="ml-auto self-center text-xs text-muted-foreground">Save from the top of the page.</p>
           </>
         }
       >
@@ -572,7 +562,7 @@ export function BuiltInInstructions() {
           />
         )}
       </Drawer>
-    </Card>
+    </Section>
   );
 }
 
@@ -597,15 +587,15 @@ function InstructionText(props: {
       />
       <div className="flex flex-wrap items-center justify-between gap-2">
         {error ? (
-          <p className="text-xs text-bad" role="alert">
+          <p className="text-xs text-destructive" role="alert">
             {error}
           </p>
         ) : (
-          <p className="text-xs text-muted">
+          <p className="text-xs text-muted-foreground">
             {value.length.toLocaleString()} of {limit.toLocaleString()} characters
           </p>
         )}
-        <p className="flex items-center gap-1.5 text-xs text-muted">
+        <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
           <Dot tone={statusTone[status] ?? 'warn'} />
           {status}
         </p>

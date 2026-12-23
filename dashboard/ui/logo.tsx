@@ -1,5 +1,4 @@
 /** Nocheh's pixel logo: the brain with a visor, and the "nocheh" wordmark. Drawn on a pixel grid, so edges stay crisp. */
-import * as React from 'react';
 import {cn} from '../lib/utils';
 
 /** Logo colours. They stay the same in light and dark mode. */

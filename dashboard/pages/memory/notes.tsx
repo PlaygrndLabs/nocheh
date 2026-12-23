@@ -5,27 +5,17 @@
  */
 import {useEffect, useState} from 'react';
 import {MessageSquareText, NotebookPen} from 'lucide-react';
+import {Button} from '@/components/ui/button';
+import {NativeSelect, NativeSelectOption} from '@/components/ui/native-select';
+import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table';
 import {useParam, useSubTab} from '../../lib/navigation';
 import {setParams} from '../../lib/routes';
 import {refreshResources, useResource} from '../../lib/resource';
-import {
-  Button,
-  Card,
-  CardBody,
-  CardHeader,
-  Dot,
-  Empty,
-  Field,
-  LoadError,
-  LoadingRows,
-  Notice,
-  Pager,
-  Select,
-  Table,
-  Td,
-  Th,
-  type Tone,
-} from '../../ui/core';
+import {FormField} from '../../ui/form';
+import {Pager} from '../../ui/pager';
+import {Section, SectionBody, SectionHeader} from '../../ui/section';
+import {EmptyState, LoadError, LoadingRows, Notice} from '../../ui/states';
+import {Dot, type Tone} from '../../ui/status';
 import {Drawer} from '../../ui/overlay';
 import {SubPanel, SubTabs} from '../../ui/page';
 import {ago, dateTime} from '../../lib/system-format';
@@ -33,6 +23,7 @@ import {noteDayText, noteWords, type NoteEntry} from '../../lib/memory-sources';
 import {OriginalList} from '../../lib/originals';
 import {useChats} from './shared';
 import {earlierSuffix, notesProfiles, type Profile} from './notes-profiles';
+import {Quote} from '../../ui/quote';
 
 /** One note, with where it came from in your words (ADR-0257); `from` is the fixed kind its colour is keyed on, and
  * `day` and `originals` the day it names and the messages its writer read (ADR-0261 step 4). */
@@ -172,29 +163,29 @@ export function Notes() {
   if (!profiles.data) return <LoadingRows rows={4} />;
   if (!list.length)
     return (
-      <Card>
-        <Empty icon={NotebookPen} title="No chats set up yet">
+      <Section>
+        <EmptyState icon={NotebookPen} title="No chats set up yet">
           Notes appear once your Telegram chat or a group is set up in Settings and the assistant has talked there.
-        </Empty>
-      </Card>
+        </EmptyState>
+      </Section>
     );
 
   return (
     <>
       <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
-        <Field label="Chat" htmlFor="notes-profile" className="w-full max-w-sm">
-          <Select
+        <FormField label="Chat" htmlFor="notes-profile" className="w-full max-w-sm">
+          <NativeSelect
             id="notes-profile"
             value={profile?.profile ?? ''}
             onChange={event => setParams({profile: event.target.value, session: null}, true)}
           >
             {list.map(p => (
-              <option key={p.profile} value={p.profile}>
+              <NativeSelectOption key={p.profile} value={p.profile}>
                 {label(p)}
-              </option>
+              </NativeSelectOption>
             ))}
-          </Select>
-        </Field>
+          </NativeSelect>
+        </FormField>
         <SubTabs
           label="Assistant notes"
           value={tab}
@@ -212,19 +203,19 @@ export function Notes() {
 
       {tab !== 'conversations' && (
         <SubPanel id={tab} current={tab}>
-          <Card>
-            <CardHeader
+          <Section>
+            <SectionHeader
               title={title(tab === 'about' ? 'USER.md' : 'MEMORY.md')}
               description="What the assistant wrote down for itself. Check important points against the original messages."
             />
             {keptOut > 0 && (
-              <p className="px-5 pt-1 text-[13px] text-muted">
+              <p className="px-4 pt-1 text-sm text-muted-foreground">
                 {keptOut === 1
                   ? '1 message from a person not allowed there was kept out of your notes (it’s still in group memory).'
                   : `${keptOut} messages from people not allowed there were kept out of your notes (they’re still in group memory).`}
               </p>
             )}
-            <CardBody className="space-y-5">
+            <SectionBody className="space-y-5">
               {!memory.data && !memory.error ? (
                 <LoadingRows rows={3} />
               ) : (
@@ -236,33 +227,30 @@ export function Notes() {
                     {note.entries?.length ? (
                       <NotesTable label={title(note.name)} entries={note.entries} />
                     ) : note.exists && note.text ? (
-                      <pre
-                        className="rounded-lg bg-subtle p-3 font-sans text-[13px] leading-relaxed break-words whitespace-pre-wrap"
-                        dir="auto"
-                      >
-                        {noteWords(note.text)}
-                      </pre>
+                      <Quote>{noteWords(note.text)}</Quote>
                     ) : (
-                      <p className="text-[13px] text-muted">Nothing written yet.</p>
+                      <p className="text-sm text-muted-foreground">Nothing written yet.</p>
                     )}
-                    {note.truncated && <p className="mt-1 text-xs text-muted">Showing the first part only.</p>}
+                    {note.truncated && (
+                      <p className="mt-1 text-xs text-muted-foreground">Showing the first part only.</p>
+                    )}
                   </section>
                 ))
               )}
-            </CardBody>
-          </Card>
+            </SectionBody>
+          </Section>
         </SubPanel>
       )}
 
       {tab === 'conversations' && (
         <SubPanel id="conversations" current={tab}>
-          <Card>
-            <CardHeader
+          <Section>
+            <SectionHeader
               title="Past conversations"
               description="What the assistant said in this chat, latest first. Open one to read it."
             />
             {conversations.error && (
-              <div className="px-5 pb-3">
+              <div className="px-4 pb-3">
                 <LoadError
                   what="past conversations"
                   error={conversations.error}
@@ -273,33 +261,37 @@ export function Notes() {
             {!conversations.data && !conversations.error ? (
               <LoadingRows rows={3} />
             ) : conversations.data && sessions.length === 0 ? (
-              <Empty icon={MessageSquareText} title={page ? 'Nothing older' : 'No conversations yet'} className="py-6">
+              <EmptyState
+                icon={MessageSquareText}
+                title={page ? 'Nothing older' : 'No conversations yet'}
+                className="py-6"
+              >
                 {page
                   ? 'Go back to the latest conversations.'
                   : 'They appear after the assistant answers in this chat.'}
-              </Empty>
+              </EmptyState>
             ) : (
               sessions.length > 0 && (
-                <div className="mt-3 border-t border-line">
+                <div className="border-t">
                   <Table aria-label="Past conversations" className="table-fixed">
-                    <thead>
-                      <tr>
-                        <Th scope="col">Conversation</Th>
-                        <Th scope="col" className="hidden w-40 sm:table-cell">
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead scope="col">Conversation</TableHead>
+                        <TableHead scope="col" className="hidden w-40 sm:table-cell">
                           Where
-                        </Th>
-                        <Th scope="col" className="hidden w-28 sm:table-cell">
+                        </TableHead>
+                        <TableHead scope="col" className="hidden w-28 sm:table-cell">
                           Messages
-                        </Th>
-                        <Th scope="col" className="w-32">
+                        </TableHead>
+                        <TableHead scope="col" className="w-32">
                           Last active
-                        </Th>
-                      </tr>
-                    </thead>
-                    <tbody>
+                        </TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
                       {sessions.map(item => (
-                        <tr key={item.id} className="hover:bg-subtle/60">
-                          <Td className="min-w-0 py-2">
+                        <TableRow key={item.id} className="hover:bg-accent/60">
+                          <TableCell className="min-w-0 py-2">
                             <button
                               type="button"
                               onClick={() => setParams({session: item.id})}
@@ -309,20 +301,30 @@ export function Notes() {
                                 {sessionName(item)}
                               </span>
                               {item.title.trim() && item.preview?.trim() && (
-                                <span className="min-w-0 flex-[1_1000_0%] truncate text-xs text-muted" dir="auto">
+                                <span
+                                  className="min-w-0 flex-[1_1000_0%] truncate text-xs text-muted-foreground"
+                                  dir="auto"
+                                >
                                   {item.preview}
                                 </span>
                               )}
                             </button>
-                          </Td>
-                          <Td className="hidden py-2 text-muted sm:table-cell">{sessionWhere(item.source)}</Td>
-                          <Td className="hidden py-2 text-muted sm:table-cell">{item.messages ?? '—'}</Td>
-                          <Td className="py-2 whitespace-nowrap text-muted" title={dateTime(item.last_active)}>
+                          </TableCell>
+                          <TableCell className="hidden py-2 text-muted-foreground sm:table-cell">
+                            {sessionWhere(item.source)}
+                          </TableCell>
+                          <TableCell className="hidden py-2 text-muted-foreground sm:table-cell">
+                            {item.messages ?? '—'}
+                          </TableCell>
+                          <TableCell
+                            className="py-2 whitespace-nowrap text-muted-foreground"
+                            title={dateTime(item.last_active)}
+                          >
                             {sessionDay(item.last_active)}
-                          </Td>
-                        </tr>
+                          </TableCell>
+                        </TableRow>
                       ))}
-                    </tbody>
+                    </TableBody>
                   </Table>
                 </div>
               )
@@ -333,7 +335,7 @@ export function Notes() {
               labels={['Newer', 'Older']}
               onPage={setPage}
             />
-          </Card>
+          </Section>
         </SubPanel>
       )}
 
@@ -359,39 +361,39 @@ function NotesTable({label, entries}: {label: string; entries: Entry[]}) {
   useEffect(() => setPage(current => Math.min(current, Math.max(0, pages - 1))), [pages]);
   const rows = entries.slice(page * NOTES_PAGE, (page + 1) * NOTES_PAGE);
   return (
-    <div className="overflow-hidden rounded-lg border border-line">
+    <div className="overflow-hidden rounded-lg border">
       <Table aria-label={label} className="table-fixed">
-        <thead>
-          <tr>
-            <Th scope="col">Note</Th>
-            <Th scope="col" className="hidden w-2/5 sm:table-cell">
+        <TableHeader>
+          <TableRow>
+            <TableHead scope="col">Note</TableHead>
+            <TableHead scope="col" className="hidden w-2/5 sm:table-cell">
               Where it came from
-            </Th>
-          </tr>
-        </thead>
-        <tbody>
+            </TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
           {rows.map((entry, index) => (
             // On a phone each note's source sits under it, not beside it.
-            <tr key={page * NOTES_PAGE + index} className="block border-b border-line last:border-b-0 sm:table-row">
-              <Td
-                className="block border-b-0 pb-1 text-[13px] leading-relaxed break-words whitespace-pre-wrap sm:table-cell sm:pb-2.5"
+            <TableRow key={page * NOTES_PAGE + index} className="block border-b last:border-b-0 sm:table-row">
+              <TableCell
+                className="block border-b-0 pb-1 text-sm leading-relaxed break-words whitespace-pre-wrap sm:table-cell sm:pb-2.5"
                 dir="auto"
               >
                 {noteWords(entry.text)}
-              </Td>
-              <Td className="block space-y-1 border-b-0 pt-0 sm:table-cell sm:pt-2.5">
-                <p className="flex items-baseline gap-1.5 text-xs text-muted" title={entry.label}>
+              </TableCell>
+              <TableCell className="block space-y-1 border-b-0 pt-0 sm:table-cell sm:pt-2.5">
+                <p className="flex items-baseline gap-1.5 text-xs text-muted-foreground" title={entry.label}>
                   <Dot tone={fromTone[entry.from] ?? 'neutral'} className="size-1.5 translate-y-[-1px]" />
                   <span className="min-w-0 break-words">{entry.label}</span>
                 </p>
                 <NoteSources entry={entry} />
-              </Td>
-            </tr>
+              </TableCell>
+            </TableRow>
           ))}
-        </tbody>
+        </TableBody>
       </Table>
       {pages > 1 && (
-        <div className="border-t border-line">
+        <div className="border-t">
           <Pager
             page={page}
             hasNext={page + 1 < pages}
@@ -409,7 +411,7 @@ function NoteSources({entry}: {entry: Entry}) {
   const day = noteDayText(entry.day);
   if (!day && !entry.originals?.length) return null;
   return (
-    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-xs text-muted">
+    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
       {day && <span>{day}</span>}
       {!!entry.originals?.length && (
         <OriginalList originals={entry.originals} short className="text-xs" label="Original messages" />
@@ -437,10 +439,16 @@ function Conversation({profile, session, title}: {profile: Profile | null; sessi
       footer={
         (offset > 0 || messages.data?.next_offset != null) && (
           <>
-            <Button size="sm" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - 50))}>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={offset === 0}
+              onClick={() => setOffset(Math.max(0, offset - 50))}
+            >
               Earlier
             </Button>
             <Button
+              variant="outline"
               size="sm"
               disabled={messages.data?.next_offset == null}
               onClick={() => setOffset(messages.data!.next_offset!)}
@@ -460,18 +468,14 @@ function Conversation({profile, session, title}: {profile: Profile | null; sessi
             key={message.id || index}
             className={
               'rounded-xl px-4 py-3 ' +
-              (message.role === 'assistant'
-                ? 'bg-accent-soft/60'
-                : message.role === 'user'
-                  ? 'bg-subtle'
-                  : 'border border-line')
+              (message.role === 'assistant' ? 'bg-accent/60' : message.role === 'user' ? 'bg-muted' : 'border')
             }
           >
-            <p className="mb-1 text-xs font-medium text-muted">{roleLabel[message.role] ?? message.role}</p>
+            <p className="mb-1 text-xs font-medium text-muted-foreground">{roleLabel[message.role] ?? message.role}</p>
             <pre className="font-sans text-sm leading-relaxed break-words whitespace-pre-wrap" dir="auto">
               {typeof message.content === 'string' ? message.content : JSON.stringify(message.content, null, 2)}
             </pre>
-            {message.truncated && <p className="mt-1 text-xs text-muted">Shortened.</p>}
+            {message.truncated && <p className="mt-1 text-xs text-muted-foreground">Shortened.</p>}
           </li>
         ))}
       </ol>

@@ -1,10 +1,12 @@
 /** "Allowed actions": standing permissions Nocheh may use here without asking again. */
 import {actionKindLabel, formatDate, type Chat} from '../../lib/chats-model';
 import {href} from '../../lib/routes';
-import {Button, Card, CardBody, CardHeader} from '../../ui/core';
+import {Action} from '../../ui/action';
+import {Section, SectionBody, SectionHeader} from '../../ui/section';
 import {useFeedback} from '../../ui/overlay';
 import {ActionError, useAction} from './shared';
 import type {ChatContext, Permission} from './detail';
+import {List} from '../../ui/list';
 
 /** `group`: the chat is a group or one of its topics, never the owner's private chat or one of its topics. */
 export function AllowedActions({chat, group, context}: {chat: Chat; group: boolean; context: ChatContext | null}) {
@@ -30,8 +32,8 @@ export function AllowedActions({chat, group, context}: {chat: Chat; group: boole
       );
   };
   return (
-    <Card>
-      <CardHeader
+    <Section>
+      <SectionHeader
         title="Allowed actions"
         description={
           chat.kind === 'topic'
@@ -41,45 +43,45 @@ export function AllowedActions({chat, group, context}: {chat: Chat; group: boole
             : undefined
         }
       />
-      <CardBody className="pt-3">
+      <SectionBody className="pt-3">
         {!context ? (
-          <p className="text-[13px] text-muted">Loading…</p>
+          <p className="text-sm text-muted-foreground">Loading…</p>
         ) : permissions.length ? (
-          <ul className="divide-y divide-line rounded-lg border border-line">
+          <List bordered>
             {permissions.map(permission => (
               <li key={permission.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium">{actionKindLabel[permission.kind] ?? 'Other actions'}</p>
-                  <p className="text-xs text-muted">
+                  <p className="text-xs text-muted-foreground">
                     {permission.remaining} {permission.remaining === 1 ? 'use' : 'uses'} left · until{' '}
                     {formatDate(permission.expires_at)}
                   </p>
                 </div>
-                <Button
+                <Action
                   size="sm"
-                  variant="danger"
+                  variant="destructive"
                   busy={action.busy === permission.id}
                   disabled={!!action.busy}
                   onClick={() => void revoke(permission)}
                 >
                   Revoke
-                </Button>
+                </Action>
               </li>
             ))}
-          </ul>
+          </List>
         ) : (
-          <p className="text-sm text-muted">
+          <p className="text-sm text-muted-foreground">
             {group
               ? 'Web pages and outside tools other than Notion run without a card when you ask here, or a member with “Web pages and outside tools” on asks, unless the model built an address or input that could carry data. A message for this chat asked for here goes out without one. Commands still wait for your approval in the '
               : 'Nothing without asking. Each action waits for your approval in the '}
-            <a href={href('inbox')} className="font-medium text-accent-text hover:underline">
+            <a href={href('inbox')} className="link font-medium">
               Inbox
             </a>
             .
           </p>
         )}
         <ActionError text={action.error} />
-      </CardBody>
-    </Card>
+      </SectionBody>
+    </Section>
   );
 }

@@ -5,14 +5,20 @@
  */
 import {useState} from 'react';
 import {UserPlus} from 'lucide-react';
+import {Button} from '@/components/ui/button';
+import {Input} from '@/components/ui/input';
+import {NativeSelect, NativeSelectOption} from '@/components/ui/native-select';
 import type {MemberGroupRef, MemberList, MemberResult} from '../../../src/member-wire';
 import {chatStateLabels, validUserId, type Person} from '../../lib/chats-model';
 import {setParams} from '../../lib/routes';
-import {Button, Field, Input, Notice, Segmented, Select} from '../../ui/core';
+import {Action} from '../../ui/action';
+import {FormField, Segmented, TickLine} from '../../ui/form';
+import {Notice} from '../../ui/states';
 import {Dialog} from '../../ui/overlay';
 import {ActionError, useAction, useTelegram} from '../chats/shared';
 import {memberHref} from './hooks';
 import {addGroups, byName, memberError, personMeta, personName, type MemberAnswer} from './model';
+import {List} from '../../ui/list';
 
 type Mode = 'seen' | 'id';
 
@@ -92,10 +98,12 @@ export function AddMember({
       description="They may talk to Nocheh in the groups you tick, with every permission on. You can change any of it after."
       footer={
         <>
-          <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" busy={action.busy === 'add'} disabled={!ready} onClick={() => void submit()}>
-            <UserPlus aria-hidden /> Add member
+          <Button variant="outline" onClick={onClose}>
+            Cancel
           </Button>
+          <Action busy={action.busy === 'add'} disabled={!ready} onClick={() => void submit()}>
+            <UserPlus aria-hidden /> Add member
+          </Action>
         </>
       }
     >
@@ -121,15 +129,19 @@ export function AddMember({
         {already && (
           <Notice tone="info">
             {personName(already, known)} is already a member.{' '}
-            <a href={memberHref(already.id)} className="font-medium text-accent-text hover:underline">
+            <a href={memberHref(already.id)} className="link font-medium">
               Open their page
             </a>
           </Notice>
         )}
         {mode === 'seen' ? (
           people.length ? (
-            <Field label="Person" htmlFor="add-person" hint="People Telegram shows in your groups who aren’t members.">
-              <Select
+            <FormField
+              label="Person"
+              htmlFor="add-person"
+              hint="People Telegram shows in your groups who aren’t members."
+            >
+              <NativeSelect
                 id="add-person"
                 value={chosen}
                 onChange={event => {
@@ -137,25 +149,25 @@ export function AddMember({
                   setUnticked(new Set());
                 }}
               >
-                <option value="">Choose someone</option>
+                <NativeSelectOption value="">Choose someone</NativeSelectOption>
                 {people.map(item => {
                   const meta = personMeta(item, known);
                   return (
-                    <option key={item.account_id} value={item.account_id}>
+                    <NativeSelectOption key={item.account_id} value={item.account_id}>
                       {personName(item, known) + (meta ? ' · ' + meta : '')}
-                    </option>
+                    </NativeSelectOption>
                   );
                 })}
-              </Select>
-            </Field>
+              </NativeSelect>
+            </FormField>
           ) : (
-            <p className="text-sm text-muted">
+            <p className="text-sm text-muted-foreground">
               Nobody new is seen in your groups yet. People show here once they write in a group Nocheh is in. You can
               still add someone by their Telegram user ID.
             </p>
           )
         ) : (
-          <Field
+          <FormField
             label="Telegram user ID"
             htmlFor="add-telegram-id"
             error={idError}
@@ -172,42 +184,38 @@ export function AddMember({
                 setIdError('');
               }}
             />
-          </Field>
+          </FormField>
         )}
         {(mode === 'id' || target) && (
           <fieldset className="space-y-2">
-            <legend className="text-[13px] font-medium">Groups</legend>
-            <p className="text-xs text-muted">
+            <legend className="text-sm font-medium">Groups</legend>
+            <p className="text-xs text-muted-foreground">
               {mode === 'seen'
                 ? 'Every group Telegram shows them in is ticked. A group you untick stays off until you switch it on.'
                 : 'Every group Nocheh is in. Tick where they may talk; the others stay off until you switch them on.'}{' '}
               A group they join later starts on.
             </p>
             {shown.length ? (
-              <ul className="divide-y divide-line rounded-lg border border-line">
+              <List bordered>
                 {shown.map(group => (
                   <li key={group.chat_id}>
-                    <label className="flex items-center gap-2.5 px-3 py-2 text-sm">
-                      <input
-                        type="checkbox"
-                        className="size-4 accent-[var(--accent)]"
-                        checked={on(group.chat_id)}
-                        onChange={event => toggle(group.chat_id, event.target.checked)}
-                      />
-                      <span className="min-w-0 flex-1 truncate" dir="auto">
+                    <TickLine
+                      className="px-3 py-2"
+                      aside={group.state !== 'active' && `Nocheh: ${chatStateLabels[group.state]}`}
+                      checked={on(group.chat_id)}
+                      onChange={ticked => toggle(group.chat_id, ticked)}
+                    >
+                      <span className="block truncate" dir="auto">
                         {group.title?.trim() || 'Unnamed group'}
                       </span>
-                      {group.state !== 'active' && (
-                        <span className="shrink-0 text-xs text-muted">Nocheh: {chatStateLabels[group.state]}</span>
-                      )}
-                    </label>
+                    </TickLine>
                   </li>
                 ))}
-              </ul>
+              </List>
             ) : (
-              <p className="text-sm text-muted">Nocheh isn’t in any group yet.</p>
+              <p className="text-sm text-muted-foreground">Nocheh isn’t in any group yet.</p>
             )}
-            {!anyOn && shown.length > 0 && <p className="text-xs text-muted">Tick at least one group.</p>}
+            {!anyOn && shown.length > 0 && <p className="text-xs text-muted-foreground">Tick at least one group.</p>}
           </fieldset>
         )}
         <ActionError text={action.error} />

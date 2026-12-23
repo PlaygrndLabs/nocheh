@@ -4,12 +4,19 @@
  * no Save bar, so only the open sub-tab is on the page.
  */
 import {ArrowLeft, UserMinus} from 'lucide-react';
+import {Button} from '@/components/ui/button';
+import {NativeSelect, NativeSelectOption} from '@/components/ui/native-select';
+import {Switch} from '@/components/ui/switch';
 import type {MemberChanges, MemberItem, MemberPermission, MemberRemoved, MemberResult} from '../../../src/member-wire';
 import {chatStateLabels, type Person} from '../../lib/chats-model';
 import {useSubTab} from '../../lib/navigation';
 import {setParams} from '../../lib/routes';
 import {cn} from '../../lib/utils';
-import {Badge, Button, Card, CardHeader, Notice, Segmented, Select, Switch} from '../../ui/core';
+import {Action} from '../../ui/action';
+import {Segmented} from '../../ui/form';
+import {Section, SectionHeader} from '../../ui/section';
+import {Notice} from '../../ui/states';
+import {StatusBadge} from '../../ui/status';
 import {SubPanel, SubTabs} from '../../ui/page';
 import {useFeedback} from '../../ui/overlay';
 import {useResource} from '../../lib/resource';
@@ -98,9 +105,9 @@ export function MemberDetail({
             <h2 className="truncate text-lg font-semibold" dir="auto">
               {name}
             </h2>
-            {paused ? <Badge tone="warn">Paused</Badge> : <Badge tone="good">Active</Badge>}
+            {paused ? <StatusBadge tone="warn">Paused</StatusBadge> : <StatusBadge tone="good">Active</StatusBadge>}
           </div>
-          <p className="mt-0.5 text-[13px] text-muted">
+          <p className="mt-0.5 text-sm text-muted-foreground">
             {[
               meta,
               Number.isNaN(added.getTime())
@@ -116,18 +123,19 @@ export function MemberDetail({
           <Button variant="ghost" size="sm" onClick={() => setParams({member: null, tab: null})}>
             <ArrowLeft aria-hidden /> All members
           </Button>
-          <Select
+          <NativeSelect
+            size="sm"
             aria-label="Open another member"
             value={member.id}
-            className="h-8 w-auto max-w-56 text-[13px]"
+            className="w-auto max-w-56"
             onChange={event => setParams({member: event.target.value})}
           >
             {[...members].sort(byName(known)).map(item => (
-              <option key={item.id} value={item.id}>
+              <NativeSelectOption key={item.id} value={item.id}>
                 {personName(item, known)}
-              </option>
+              </NativeSelectOption>
             ))}
-          </Select>
+          </NativeSelect>
         </div>
       </div>
       {member.owner_linked && (
@@ -144,9 +152,9 @@ export function MemberDetail({
       <SubTabs label="This member" tabs={[...subTabs]} value={tab} onChange={setTab} />
       {tab === 'can' && (
         <SubPanel id="can" current={tab}>
-          <Card>
-            <CardHeader title="What they can do" description="In every group that is on for them." />
-            <div className="mt-3 border-t border-line">
+          <Section>
+            <SectionHeader title="What they can do" description="In every group that is on for them." />
+            <div className="border-t">
               <Row
                 id="member-talk"
                 title="Talk to Nocheh in groups they joined"
@@ -175,10 +183,10 @@ export function MemberDetail({
                   }
                 />
               ))}
-              <div className="flex flex-col gap-2 border-t border-line px-5 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+              <div className="flex flex-col gap-2 border-t px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
                 <div className="min-w-0">
                   <p className="text-sm font-medium">Tasks</p>
-                  <p className="text-[13px] text-muted">
+                  <p className="text-sm text-muted-foreground">
                     {allowed.tasks === 'read' ? 'Read only' : 'Read and write'}, in groups and the members’ app: the
                     whole task list of each project with a group they joined.
                   </p>
@@ -220,21 +228,21 @@ export function MemberDetail({
                 }
               />
             </div>
-            <p className="border-t border-line px-5 py-3 text-[13px] text-muted">
+            <p className="border-t px-4 py-3 text-sm text-muted-foreground">
               Members open the app from the menu button in their private chat with Nocheh.
             </p>
-          </Card>
+          </Section>
         </SubPanel>
       )}
       {tab === 'chats' && (
         <SubPanel id="chats" current={tab}>
           <div className="grid items-start gap-5 lg:grid-cols-2">
-            <Card>
-              <CardHeader
+            <Section>
+              <SectionHeader
                 title="Private chat"
                 description="Their own chat with Nocheh in Telegram. Group talk off doesn’t stop it."
               />
-              <div className="mt-3 border-t border-line">
+              <div className="border-t">
                 <Row
                   id="member-private-chat"
                   title="Private chat with Nocheh"
@@ -280,19 +288,19 @@ export function MemberDetail({
                   }
                 />
               </div>
-            </Card>
-            <Card>
-              <CardHeader
+            </Section>
+            <Section>
+              <SectionHeader
                 title="Groups"
                 description="Where they may talk to Nocheh. A group they join later is on until you switch it off. Their first message in a group is enough to talk there; posts into it from another group and their jobs there wait until Telegram has shown them in it."
               />
               {member.groups.length ? (
-                <ul className="mt-3 divide-y divide-line border-t border-line">
+                <ul className="divide-y border-t">
                   {member.groups.map(group => {
                     const [presence, tone] = presenceLabel(group.telegram);
                     const title = group.title?.trim() || 'Unnamed group';
                     return (
-                      <li key={group.chat_id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3">
+                      <li key={group.chat_id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
                         <div className="min-w-0 flex-1">
                           <a
                             href={chatHref(group.chat_id)}
@@ -302,18 +310,20 @@ export function MemberDetail({
                             {title}
                           </a>
                           <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                            <Badge tone={tone}>{presence}</Badge>
-                            {group.new && <Badge tone="info">New here</Badge>}
+                            <StatusBadge tone={tone}>{presence}</StatusBadge>
+                            {group.new && <StatusBadge tone="info">New here</StatusBadge>}
                             {group.state !== 'active' && (
-                              <span className="text-xs text-muted">Nocheh here: {chatStateLabels[group.state]}</span>
+                              <span className="text-xs text-muted-foreground">
+                                Nocheh here: {chatStateLabels[group.state]}
+                              </span>
                             )}
                           </div>
                         </div>
                         <Switch
                           checked={group.on}
                           disabled={busy}
-                          label={`${name} in ${title}`}
-                          onChange={on =>
+                          aria-label={`${name} in ${title}`}
+                          onCheckedChange={on =>
                             void change(
                               'group:' + group.chat_id,
                               {groups: {[group.chat_id]: on}},
@@ -326,19 +336,19 @@ export function MemberDetail({
                   })}
                 </ul>
               ) : (
-                <p className="px-5 py-4 text-sm text-muted">
+                <p className="px-4 py-4 text-sm text-muted-foreground">
                   No groups yet. They show once Telegram shows them in a group.
                 </p>
               )}
-            </Card>
+            </Section>
           </div>
         </SubPanel>
       )}
       {tab === 'pause' && (
         <SubPanel id="pause" current={tab}>
-          <Card>
-            <CardHeader title="Pause or remove" />
-            <div className="mt-3 border-t border-line">
+          <Section>
+            <SectionHeader title="Pause or remove" />
+            <div className="border-t">
               <Row
                 id="member-pause"
                 title="Pause this member"
@@ -353,20 +363,25 @@ export function MemberDetail({
                   )
                 }
               />
-              <div className="flex flex-col gap-2 border-t border-line px-5 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+              <div className="flex flex-col gap-2 border-t px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
                 <div className="min-w-0">
                   <p className="text-sm font-medium">Remove this member</p>
-                  <p className="text-[13px] text-muted">
+                  <p className="text-sm text-muted-foreground">
                     Deletes them and their switches, and their private chat stops. Their tasks, reminders and messages
                     stay.
                   </p>
                 </div>
-                <Button variant="danger" busy={action.busy === 'remove'} disabled={busy} onClick={() => void remove()}>
+                <Action
+                  variant="destructive"
+                  busy={action.busy === 'remove'}
+                  disabled={busy}
+                  onClick={() => void remove()}
+                >
                   <UserMinus aria-hidden /> Remove
-                </Button>
+                </Action>
               </div>
             </div>
-          </Card>
+          </Section>
         </SubPanel>
       )}
       <ActionError text={action.error} />
@@ -394,17 +409,17 @@ function Row({
   return (
     <div
       className={cn(
-        'flex items-center justify-between gap-4 border-t border-line py-2.5 pr-5 first:border-t-0',
-        nested ? 'pl-10' : 'pl-5',
+        'flex items-center justify-between gap-4 border-t py-2.5 pr-4 first:border-t-0',
+        nested ? 'pl-10' : 'pl-4',
       )}
     >
       <div className="min-w-0">
         <label htmlFor={id} className="text-sm font-medium">
           {title}
         </label>
-        <p className="text-[13px] text-muted">{hint}</p>
+        <p className="text-sm text-muted-foreground">{hint}</p>
       </div>
-      <Switch id={id} label={title} checked={checked} disabled={disabled} onChange={onChange} />
+      <Switch id={id} aria-label={title} checked={checked} disabled={disabled} onCheckedChange={onChange} />
     </div>
   );
 }
@@ -426,30 +441,30 @@ function MemberTimeZone({
   const owner = useResource<{time_zone: string}>('/tasks/settings').data?.time_zone;
   const zones = [...new Set(['UTC', ...knownZones(), ...(value ? [value] : [])])].sort();
   return (
-    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-line py-2.5 pr-5 pl-5">
+    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t py-2.5 pr-4 pl-4">
       <div className="min-w-0">
         <label htmlFor="member-time-zone" className="text-sm font-medium">
           Time zone
         </label>
-        <p className="text-[13px] text-muted">
+        <p className="text-sm text-muted-foreground">
           Their new schedules, quiet hours, reminders and the 4 AM start of their chat’s day follow it. They can change
           it too, in the members’ app or by asking.
         </p>
       </div>
-      <Select
+      <NativeSelect
         id="member-time-zone"
         value={value ?? ''}
         disabled={disabled}
-        className="w-full sm:w-56"
+        className="sm:w-56"
         onChange={event => onChange(event.target.value || null)}
       >
-        <option value="">Same as yours{owner ? ` (${zoneName(owner)})` : ''}</option>
+        <NativeSelectOption value="">Same as yours{owner ? ` (${zoneName(owner)})` : ''}</NativeSelectOption>
         {zones.map(zone => (
-          <option key={zone} value={zone}>
+          <NativeSelectOption key={zone} value={zone}>
             {zoneName(zone)}
-          </option>
+          </NativeSelectOption>
         ))}
-      </Select>
+      </NativeSelect>
     </div>
   );
 }

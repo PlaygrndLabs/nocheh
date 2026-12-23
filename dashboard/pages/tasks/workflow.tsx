@@ -5,8 +5,10 @@
  * its groups; a note the owner wrote for one group goes before it.
  */
 import * as React from 'react';
+import {Button} from '@/components/ui/button';
+import {Textarea} from '@/components/ui/textarea';
 import {useResource} from '../../lib/resource';
-import {Button, Card, CardHeader, Textarea} from '../../ui/core';
+import {Section, SectionHeader} from '../../ui/section';
 import {useFeedback} from '../../ui/overlay';
 import {useCommand} from '../memory/shared';
 
@@ -80,7 +82,11 @@ function Editor({
         onChange={event => setDraft(event.target.value)}
       />
       <div className="flex flex-wrap gap-2">
-        <Button disabled={!changed || command.busy} onClick={() => void save({note: shown}, saved(shown.trim()))}>
+        <Button
+          variant="outline"
+          disabled={!changed || command.busy}
+          onClick={() => void save({note: shown}, saved(shown.trim()))}
+        >
           Save
         </Button>
         {changed && (
@@ -89,7 +95,7 @@ function Editor({
           </Button>
         )}
         {more && (
-          <Button variant="secondary" disabled={command.busy} onClick={() => void save(more.body, more.done)}>
+          <Button variant="outline" disabled={command.busy} onClick={() => void save(more.body, more.done)}>
             {more.label}
           </Button>
         )}
@@ -103,10 +109,12 @@ export function GroupWorkflow({chat}: {chat: string}) {
   const flow = useResource<Workflow>('/tasks/workflows?group=' + encodeURIComponent(chat), 30000).data;
   if (!flow) return null;
   return (
-    <Card aria-label="How this group works">
-      <CardHeader title="How this group works" description={aboutGroup} />
-      <div className="mt-3 space-y-3 border-t border-line px-5 py-3">
-        <p className={flow.problem && !flow.note ? 'text-xs text-warn' : 'text-xs text-muted'}>{origin(flow)}</p>
+    <Section aria-label="How this group works">
+      <SectionHeader title="How this group works" description={aboutGroup} />
+      <div className="mt-3 space-y-3 border-t px-4 py-3">
+        <p className={flow.problem && !flow.note ? 'text-xs text-warning' : 'text-xs text-muted-foreground'}>
+          {origin(flow)}
+        </p>
         <Editor
           of={{group: flow.group}}
           text={flow}
@@ -122,20 +130,22 @@ export function GroupWorkflow({chat}: {chat: string}) {
           }}
         />
       </div>
-    </Card>
+    </Section>
   );
 }
 
-/** The owner's text on one active project, on its page in Memory › Projects. */
+/** The owner's text on one active project, on its page in Projects. */
 export function ProjectWorkflow({project}: {project: string}) {
   const flow = useResource<ProjectText>('/tasks/workflows?project=' + encodeURIComponent(project), 30000).data;
   if (!flow) return null;
   return (
-    <Card aria-label="How this project works">
-      <CardHeader title="How this project works" description={aboutProject} />
-      <div className="mt-3 space-y-3 border-t border-line px-5 py-3">
+    <Section aria-label="How this project works">
+      <SectionHeader title="How this project works" description={aboutProject} />
+      <div className="mt-3 space-y-3 border-t px-4 py-3">
         {flow.note && flow.written_at && (
-          <p className="text-xs text-muted">Written by you on {new Date(flow.written_at).toLocaleDateString()}.</p>
+          <p className="text-xs text-muted-foreground">
+            Written by you on {new Date(flow.written_at).toLocaleDateString()}.
+          </p>
         )}
         <Editor
           of={{project: flow.project}}
@@ -149,6 +159,6 @@ export function ProjectWorkflow({project}: {project: string}) {
           }
         />
       </div>
-    </Card>
+    </Section>
   );
 }

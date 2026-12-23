@@ -3,35 +3,31 @@
  * relate, and which chats may use a fact about them.
  */
 import {useState, type ReactNode} from 'react';
-import {ChevronRight, Eye, Pencil, Search, Share2, UserRound} from 'lucide-react';
+import {ChevronRight, Eye, Pencil, Share2, UserRound} from 'lucide-react';
+import {Badge} from '@/components/ui/badge';
+import {Avatar, AvatarFallback} from '@/components/ui/avatar';
+import {Button} from '@/components/ui/button';
+import {Input} from '@/components/ui/input';
+import {NativeSelect, NativeSelectOption} from '@/components/ui/native-select';
+import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table';
+import {Textarea} from '@/components/ui/textarea';
 import {factsReasonText, type FactsPage} from '../../lib/memory-sources';
 import {useParam} from '../../lib/navigation';
 import {OriginalNames, sentAt} from '../../lib/originals';
 import {href, setParams} from '../../lib/routes';
 import {refreshResources, useResource} from '../../lib/resource';
-import {
-  Badge,
-  Button,
-  Card,
-  Details,
-  Empty,
-  Field,
-  Input,
-  LoadError,
-  LoadingRows,
-  Notice,
-  Pager,
-  Table,
-  Td,
-  Th,
-  Segmented,
-  Select,
-  Technical,
-  Textarea,
-} from '../../ui/core';
+import {SearchField} from '../../ui/toolbar';
+import {Action} from '../../ui/action';
+import {Details, Technical} from '../../ui/details';
+import {FormField, Segmented} from '../../ui/form';
+import {Pager} from '../../ui/pager';
+import {Section} from '../../ui/section';
+import {EmptyState, LoadError, LoadingRows, Notice} from '../../ui/states';
+import {StatusBadge} from '../../ui/status';
 import {Drawer, useFeedback} from '../../ui/overlay';
 import {FactButtons, useFactEditing} from './longterm-facts';
 import {CONFLICT_TEXT, certainty, EvidenceLinks, useChats, useCommand, useCursorPages, useDebounced} from './shared';
+import {RowName} from '../../ui/list';
 
 type Entity = {
   id: string;
@@ -127,7 +123,7 @@ export function People() {
           action={
             <a
               href="#inbox?filter=entity"
-              className="inline-flex h-8 items-center rounded-lg border border-line-strong bg-surface px-2.5 text-[13px] font-medium text-fg hover:bg-subtle"
+              className="inline-flex h-8 items-center rounded-lg border border-input bg-card px-2.5 text-sm font-medium text-foreground hover:bg-accent/50"
             >
               Review in Inbox
             </a>
@@ -137,82 +133,71 @@ export function People() {
         </Notice>
       )}
       <RenamedNotice names={renamed.map(entity => entity.name)} />
-      <Field label="Search people" htmlFor="people-search" className="max-w-md">
-        <div className="relative">
-          <Search className="pointer-events-none absolute top-2.5 left-3 size-4 text-muted" aria-hidden />
-          <Input
-            id="people-search"
-            type="search"
-            className="pl-9"
-            placeholder="Name"
-            value={typed}
-            onChange={event => setTyped(event.target.value)}
-          />
-        </div>
-      </Field>
-      <Card>
+      <FormField label="Search people" htmlFor="people-search" className="max-w-md">
+        <SearchField
+          id="people-search"
+          placeholder="Name"
+          value={typed}
+          onChange={event => setTyped(event.target.value)}
+        />
+      </FormField>
+      <Section>
         {list.error && <LoadError className="m-4" what="people" onRetry={() => void refreshResources()} />}
         {!list.data && !list.error ? (
           <LoadingRows rows={4} />
         ) : list.data && people.length === 0 ? (
-          <Empty icon={UserRound} title={query ? 'No one by that name' : 'No people yet'}>
+          <EmptyState icon={UserRound} title={query ? 'No one by that name' : 'No people yet'}>
             {query
               ? 'Try part of the name.'
               : 'People appear here when Nocheh learns about them from chats it may learn from.'}
-          </Empty>
+          </EmptyState>
         ) : (
           <Table aria-label="People">
-            <thead>
-              <tr>
-                <Th scope="col">Person</Th>
-                <Th scope="col" className="max-sm:hidden">
+            <TableHeader>
+              <TableRow>
+                <TableHead scope="col">Person</TableHead>
+                <TableHead scope="col" className="max-sm:hidden">
                   Name
-                </Th>
-                <Th scope="col" className="w-8">
+                </TableHead>
+                <TableHead scope="col" className="w-8">
                   <span className="sr-only">Open</span>
-                </Th>
-              </tr>
-            </thead>
-            <tbody>
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {sorted.map(entity => (
-                <tr
+                <TableRow
                   key={entity.id}
                   onClick={() => setParams({person: entity.id})}
-                  className="cursor-pointer transition-colors hover:bg-subtle/60"
+                  className="cursor-pointer transition-colors hover:bg-accent/60"
                 >
-                  <Td className="align-middle">
+                  <TableCell className="align-middle">
                     <div className="flex min-w-0 items-center gap-2.5">
-                      <span
-                        aria-hidden
-                        className="grid size-7 shrink-0 place-items-center rounded-full bg-accent-soft text-xs font-semibold text-accent-text"
-                      >
-                        {entity.name.trim().slice(0, 1).toUpperCase() || '?'}
-                      </span>
-                      <button
-                        type="button"
-                        className="min-w-0 truncate text-left text-sm font-medium focus-visible:underline focus-visible:outline-none"
-                      >
-                        {entity.name}
-                      </button>
+                      <Avatar aria-hidden className="size-7">
+                        <AvatarFallback className="text-xs font-medium">
+                          {entity.name.trim().slice(0, 1).toUpperCase() || '?'}
+                        </AvatarFallback>
+                      </Avatar>
+                      <RowName className="min-w-0 truncate">{entity.name}</RowName>
                       {entity.owner && (
-                        <Badge tone="accent" title="This is you.">
+                        <StatusBadge tone="accent" title="This is you.">
                           You
-                        </Badge>
+                        </StatusBadge>
                       )}
                     </div>
-                    <div className="mt-1 pl-9.5 text-[13px] text-muted sm:hidden">
+                    <div className="mt-1 pl-9.5 text-sm text-muted-foreground sm:hidden">
                       <NameSource entity={entity} />
                     </div>
-                  </Td>
-                  <Td className="align-middle text-[13px] text-muted max-sm:hidden">
+                  </TableCell>
+                  <TableCell className="align-middle text-sm text-muted-foreground max-sm:hidden">
                     <NameSource entity={entity} />
-                  </Td>
-                  <Td className="w-8 align-middle">
-                    <ChevronRight className="size-4 text-muted" aria-hidden />
-                  </Td>
-                </tr>
+                  </TableCell>
+                  <TableCell className="w-8 align-middle">
+                    <ChevronRight className="size-4 text-muted-foreground" aria-hidden />
+                  </TableCell>
+                </TableRow>
               ))}
-            </tbody>
+            </TableBody>
           </Table>
         )}
         <Pager
@@ -221,7 +206,7 @@ export function People() {
           onPage={page => paging.go(page, list.data?.next)}
           summary={list.data ? `${people.length} ${people.length === 1 ? 'person' : 'people'}` : undefined}
         />
-      </Card>
+      </Section>
       <PersonDrawer id={person} onClose={() => setParams({person: null})} />
     </>
   );
@@ -231,7 +216,7 @@ export function People() {
 function NameSource({entity}: {entity: Entity}) {
   if (entity.people_name)
     return (
-      <Badge title="You set this name. Everyone sees it.">
+      <Badge variant="secondary" title="You set this name. Everyone sees it.">
         <Eye aria-hidden className="size-3" /> Shown
       </Badge>
     );
@@ -291,12 +276,12 @@ function PersonDetail({
       <section>
         <h3 className="mb-2 text-sm font-semibold">What Nocheh knows</h3>
         {learning.data?.enabled === false && (
-          <p className="mb-2 text-[13px] text-muted">
+          <p className="mb-2 text-sm text-muted-foreground">
             Facts learning is off, so this list doesn’t grow. Long-term memory keeps learning below.
           </p>
         )}
         {facts.length === 0 ? (
-          <p className="text-[13px] text-muted">No facts about this person yet.</p>
+          <p className="text-sm text-muted-foreground">No facts about this person yet.</p>
         ) : (
           <ul className="space-y-3">
             {facts.map(claim => (
@@ -311,7 +296,7 @@ function PersonDetail({
       <section>
         <h3 className="mb-2 text-sm font-semibold">Relationships</h3>
         {relationships.length === 0 ? (
-          <p className="text-[13px] text-muted">No known relationships.</p>
+          <p className="text-sm text-muted-foreground">No known relationships.</p>
         ) : (
           <ul className="space-y-3">
             {relationships.map(claim => {
@@ -339,7 +324,7 @@ function PersonDetail({
       </section>
 
       {data.partial && <Notice>Only the first 200 facts are shown.</Notice>}
-      {grants.error && <p className="text-[13px] text-muted">Couldn’t check which chats may use these facts.</p>}
+      {grants.error && <p className="text-sm text-muted-foreground">Couldn’t check which chats may use these facts.</p>}
       <MergePerson entity={entity} />
       <Technical value={{entity, bindings: data.bindings}} />
     </div>
@@ -366,26 +351,23 @@ function PersonLongTermFacts({entity}: {entity: Entity}) {
       ) : !page.data ? (
         <LoadingRows rows={2} />
       ) : facts.length === 0 ? (
-        <p className="text-[13px] text-muted">{factsReasonText(page.data.reason, 'list')}</p>
+        <p className="text-sm text-muted-foreground">{factsReasonText(page.data.reason, 'list')}</p>
       ) : (
         <ul aria-label="Long-term facts" className="space-y-3">
           {facts.map(fact => (
             <li key={fact.id} className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
               <div className="min-w-0">
-                <p dir="auto" className="break-words text-[13px]">
+                <p dir="auto" className="break-words text-sm">
                   {fact.text}
                 </p>
-                <p className="text-xs text-muted">{sentAt(fact.learned_at)}</p>
+                <p className="text-xs text-muted-foreground">{sentAt(fact.learned_at)}</p>
               </div>
               <FactButtons fact={fact} editing={editing} />
             </li>
           ))}
         </ul>
       )}
-      <a
-        className="mt-2 block text-[13px] text-accent-text hover:underline"
-        href={href('memory', {view: 'longterm', about: entity.id})}
-      >
+      <a className="mt-2 block text-sm link" href={href('memory', {view: 'longterm', about: entity.id})}>
         Everything long-term memory learned about {entity.name}
       </a>
       {editing.dialog}
@@ -413,6 +395,7 @@ function RenamedNotice({names}: {names: string[]}) {
       title="Names you set are shown to everyone"
       action={
         <Button
+          variant="outline"
           size="sm"
           onClick={() => {
             try {
@@ -452,7 +435,7 @@ function NoteEditor({entity, saved}: {entity: Entity; saved: PrivateNote}) {
           feedback.toast(note.trim() ? 'Note saved.' : 'Note cleared.');
       }}
     >
-      <Field
+      <FormField
         label="Private note"
         htmlFor="person-note"
         hint="Only you see this. Nocheh uses it only in your private chat, never in groups, with members or in memory."
@@ -465,10 +448,16 @@ function NoteEditor({entity, saved}: {entity: Entity; saved: PrivateNote}) {
           rows={3}
           onChange={event => setNote(event.target.value)}
         />
-      </Field>
-      <Button type="submit" size="sm" busy={command.busy} disabled={note.trim() === saved.note.trim()}>
+      </FormField>
+      <Action
+        variant="outline"
+        type="submit"
+        size="sm"
+        busy={command.busy}
+        disabled={note.trim() === saved.note.trim()}
+      >
         Save note
-      </Button>
+      </Action>
     </form>
   );
 }
@@ -484,7 +473,8 @@ function NameEditor({entity, mergedInto}: {entity: Entity; mergedInto: string | 
         tone="info"
         title={`Merged into ${mergedInto ?? 'another person'}`}
         action={
-          <Button
+          <Action
+            variant="outline"
             size="sm"
             busy={command.busy}
             onClick={async () => {
@@ -493,7 +483,7 @@ function NameEditor({entity, mergedInto}: {entity: Entity; mergedInto: string | 
             }}
           >
             Undo merge
-          </Button>
+          </Action>
         }
       >
         {command.error || 'Facts about this name are shown under that person.'}
@@ -503,12 +493,12 @@ function NameEditor({entity, mergedInto}: {entity: Entity; mergedInto: string | 
     return (
       <div className="space-y-1">
         <div className="flex flex-wrap items-center gap-2">
-          <Badge>Person</Badge>
+          <Badge variant="secondary">Person</Badge>
           <Button size="sm" variant="ghost" onClick={() => setEditing(true)}>
             <Pencil aria-hidden /> Rename
           </Button>
         </div>
-        {entity.people_name && <p className="text-[13px] text-muted">{SHOWN_NAME}</p>}
+        {entity.people_name && <p className="text-sm text-muted-foreground">{SHOWN_NAME}</p>}
       </div>
     );
   return (
@@ -527,7 +517,7 @@ function NameEditor({entity, mergedInto}: {entity: Entity; mergedInto: string | 
         }
       }}
     >
-      <Field label="Name" htmlFor="person-name" hint={SHOWN_NAME} error={command.error}>
+      <FormField label="Name" htmlFor="person-name" hint={SHOWN_NAME} error={command.error}>
         <Input
           id="person-name"
           value={name}
@@ -535,18 +525,17 @@ function NameEditor({entity, mergedInto}: {entity: Entity; mergedInto: string | 
           onChange={event => setName(event.target.value)}
           autoFocus
         />
-      </Field>
+      </FormField>
       <div className="flex gap-2">
-        <Button
+        <Action
           type="submit"
-          variant="primary"
           size="sm"
           busy={command.busy}
           // A name Nocheh took from Telegram can be kept as it is: saving it makes it the name everyone reads.
           disabled={!name.trim() || (name.trim() === entity.name && !!entity.people_name)}
         >
           Save name
-        </Button>
+        </Action>
         <Button
           size="sm"
           variant="ghost"
@@ -576,29 +565,28 @@ function ClaimItem({
 }) {
   const [mode, setMode] = useState<'view' | 'edit' | 'share'>('view');
   const sure = certainty[claim.uncertainty];
-  const chats = useChats();
   return (
-    <li className="rounded-xl border border-line p-4">
-      {heading && <p className="mb-1 text-[13px] font-medium text-muted">{heading}</p>}
+    <li className="rounded-xl border p-4">
+      {heading && <p className="mb-1 text-sm font-medium text-muted-foreground">{heading}</p>}
       <p className="text-sm break-words" dir="auto">
         {claim.content}
       </p>
       <div className="mt-2 flex flex-wrap gap-1.5">
         {claim.author === 'owner' ? (
-          <Badge tone="accent">Corrected by you</Badge>
+          <StatusBadge tone="accent">Corrected by you</StatusBadge>
         ) : (
-          sure && <Badge tone={sure.tone}>{sure.label}</Badge>
+          sure && <StatusBadge tone={sure.tone}>{sure.label}</StatusBadge>
         )}
-        <Badge>{attributionLabel[claim.attribution] ?? words(claim.attribution)}</Badge>
+        <Badge variant="secondary">{attributionLabel[claim.attribution] ?? words(claim.attribution)}</Badge>
       </div>
       <EvidenceLinks sources={claim.evidence} className="mt-2" />
       {mode === 'view' && (
         <div className="mt-3 flex flex-wrap gap-2">
-          <Button size="sm" onClick={() => setMode('edit')}>
+          <Button variant="outline" size="sm" onClick={() => setMode('edit')}>
             <Pencil aria-hidden /> Correct
           </Button>
           {shareable && (
-            <Button size="sm" onClick={() => setMode('share')}>
+            <Button variant="outline" size="sm" onClick={() => setMode('share')}>
               <Share2 aria-hidden /> Let a chat use it
             </Button>
           )}
@@ -629,16 +617,18 @@ function ClaimHistory({claim}: {claim: Claim}) {
     );
   const versions = page.data?.versions;
   return (
-    <section className="mt-3 border-t border-line pt-3">
-      <h4 className="mb-2 text-[13px] font-medium text-muted">Earlier versions</h4>
-      {page.error && !versions && <p className="text-[13px] text-muted">Couldn’t load earlier versions.</p>}
+    <section className="mt-3 border-t pt-3">
+      <h4 className="mb-2 text-sm font-medium text-muted-foreground">Earlier versions</h4>
+      {page.error && !versions && <p className="text-sm text-muted-foreground">Couldn’t load earlier versions.</p>}
       {!versions && !page.error && <LoadingRows rows={2} />}
-      {versions && !versions.length && <p className="text-[13px] text-muted">No earlier versions you can see.</p>}
+      {versions && !versions.length && (
+        <p className="text-sm text-muted-foreground">No earlier versions you can see.</p>
+      )}
       {versions && versions.length > 0 && (
         <ol className="space-y-2">
           {versions.map(version => (
             <li key={version.revision}>
-              <p className="text-xs text-muted">
+              <p className="text-xs text-muted-foreground">
                 Version {version.revision} · {version.author === 'owner' ? 'You' : 'Nocheh'} ·{' '}
                 {new Date(version.created_at).toLocaleString()}
                 {version.retired ? ' · retired' : ''}
@@ -652,12 +642,12 @@ function ClaimHistory({claim}: {claim: Claim}) {
       )}
       <div className="mt-2 flex gap-2">
         {before.length > 1 && (
-          <Button size="sm" onClick={() => setBefore(stack => stack.slice(0, -1))}>
+          <Button variant="outline" size="sm" onClick={() => setBefore(stack => stack.slice(0, -1))}>
             Newer
           </Button>
         )}
         {page.data?.next && (
-          <Button size="sm" onClick={() => setBefore(stack => [...stack, page.data!.next!])}>
+          <Button variant="outline" size="sm" onClick={() => setBefore(stack => [...stack, page.data!.next!])}>
             Older
           </Button>
         )}
@@ -726,13 +716,13 @@ function ClaimEditor({claim, shared, onDone}: {claim: Claim; shared: boolean; on
   const id = 'claim-' + claim.id.slice(0, 8);
   return (
     <form
-      className="mt-3 space-y-3 border-t border-line pt-3"
+      className="mt-3 space-y-3 border-t pt-3"
       onSubmit={event => {
         event.preventDefault();
         void save(false);
       }}
     >
-      <Field label="Wording" htmlFor={id + '-text'}>
+      <FormField label="Wording" htmlFor={id + '-text'}>
         <Textarea
           id={id + '-text'}
           rows={3}
@@ -741,9 +731,9 @@ function ClaimEditor({claim, shared, onDone}: {claim: Claim; shared: boolean; on
           dir="auto"
           onChange={event => setContent(event.target.value)}
         />
-      </Field>
+      </FormField>
       {audience.data && (
-        <p className="text-xs text-muted">
+        <p className="text-xs text-muted-foreground">
           {'Who can read the new wording: ' +
             (readers ? 'everyone in ' + chats.name(readers.group ?? readers.space) : 'only you') +
             '.'}
@@ -751,34 +741,34 @@ function ClaimEditor({claim, shared, onDone}: {claim: Claim; shared: boolean; on
         </p>
       )}
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Who said it" htmlFor={id + '-who'}>
-          <Select
+        <FormField label="Who said it" htmlFor={id + '-who'}>
+          <NativeSelect
             id={id + '-who'}
             value={attribution}
             onChange={event => setAttribution(event.target.value as Claim['attribution'])}
           >
-            <option value="direct">They said it themselves</option>
-            <option value="reported">Someone else said it</option>
-            <option value="inferred">Nocheh guessed it</option>
-          </Select>
-        </Field>
-        <Field label="How sure" htmlFor={id + '-sure'}>
-          <Select id={id + '-sure'} value={uncertainty} onChange={event => setUncertainty(event.target.value)}>
-            <option value="explicit">Stated clearly</option>
-            <option value="supported">Likely</option>
-            <option value="uncertain">Unsure</option>
-          </Select>
-        </Field>
+            <NativeSelectOption value="direct">They said it themselves</NativeSelectOption>
+            <NativeSelectOption value="reported">Someone else said it</NativeSelectOption>
+            <NativeSelectOption value="inferred">Nocheh guessed it</NativeSelectOption>
+          </NativeSelect>
+        </FormField>
+        <FormField label="How sure" htmlFor={id + '-sure'}>
+          <NativeSelect id={id + '-sure'} value={uncertainty} onChange={event => setUncertainty(event.target.value)}>
+            <NativeSelectOption value="explicit">Stated clearly</NativeSelectOption>
+            <NativeSelectOption value="supported">Likely</NativeSelectOption>
+            <NativeSelectOption value="uncertain">Unsure</NativeSelectOption>
+          </NativeSelect>
+        </FormField>
         {claim.object_entity_id && (
-          <Field label="Relationship" htmlFor={id + '-kind'}>
-            <Select id={id + '-kind'} value={kind} onChange={event => setKind(event.target.value)}>
+          <FormField label="Relationship" htmlFor={id + '-kind'}>
+            <NativeSelect id={id + '-kind'} value={kind} onChange={event => setKind(event.target.value)}>
               {Object.entries(relationshipLabel).map(([value, label]) => (
-                <option key={value} value={value}>
+                <NativeSelectOption key={value} value={value}>
                   {label}
-                </option>
+                </NativeSelectOption>
               ))}
-            </Select>
-          </Field>
+            </NativeSelect>
+          </FormField>
         )}
       </div>
       {command.error && (
@@ -786,7 +776,7 @@ function ClaimEditor({claim, shared, onDone}: {claim: Claim; shared: boolean; on
           tone={command.error === CONFLICT_TEXT ? 'warn' : 'bad'}
           action={
             command.error === CONFLICT_TEXT && (
-              <Button size="sm" onClick={() => void refreshResources()}>
+              <Button variant="outline" size="sm" onClick={() => void refreshResources()}>
                 Reload
               </Button>
             )
@@ -796,13 +786,19 @@ function ClaimEditor({claim, shared, onDone}: {claim: Claim; shared: boolean; on
         </Notice>
       )}
       <div className="flex flex-wrap gap-2">
-        <Button type="submit" variant="primary" size="sm" busy={command.busy} disabled={!content.trim()}>
+        <Action type="submit" size="sm" busy={command.busy} disabled={!content.trim()}>
           Save correction
-        </Button>
+        </Action>
         <Button size="sm" variant="ghost" disabled={command.busy} onClick={onDone}>
           Cancel
         </Button>
-        <Button size="sm" variant="danger" className="ml-auto" disabled={command.busy} onClick={() => void save(true)}>
+        <Button
+          size="sm"
+          variant="destructive"
+          className="ml-auto"
+          disabled={command.busy}
+          onClick={() => void save(true)}
+        >
           Retire
         </Button>
       </div>
@@ -828,7 +824,7 @@ function ShareForm({claim, onDone}: {claim: Claim; onDone: () => void}) {
   const confirm = !!audience.data?.confirm_required;
   return (
     <form
-      className="mt-3 space-y-3 border-t border-line pt-3"
+      className="mt-3 space-y-3 border-t pt-3"
       onSubmit={async event => {
         event.preventDefault();
         if (
@@ -854,28 +850,30 @@ function ShareForm({claim, onDone}: {claim: Claim; onDone: () => void}) {
         }
       }}
     >
-      <p className="text-[13px] text-muted">Only the wording below is shared. The original messages stay private.</p>
+      <p className="text-sm text-muted-foreground">
+        Only the wording below is shared. The original messages stay private.
+      </p>
       {audience.data && (
-        <p className="text-[13px]">
-          <span className="text-muted">Came from: </span>
+        <p className="text-sm">
+          <span className="text-muted-foreground">Came from: </span>
           {sourceNames(audience.data.sources)}
         </p>
       )}
-      <Field
+      <FormField
         label="Chat"
         htmlFor={id + '-chat'}
         hint={destination ? 'Who will see it: everyone in ' + chats.name(seers) + '.' : 'Groups and topics only.'}
       >
-        <Select id={id + '-chat'} value={destination} onChange={event => setDestination(event.target.value)}>
-          <option value="">Choose a group or topic…</option>
+        <NativeSelect id={id + '-chat'} value={destination} onChange={event => setDestination(event.target.value)}>
+          <NativeSelectOption value="">Choose a group or topic…</NativeSelectOption>
           {groups.map(chat => (
-            <option key={chat.space_id} value={chat.space_id}>
+            <NativeSelectOption key={chat.space_id} value={chat.space_id}>
               {chats.name(chat.space_id)}
-            </option>
+            </NativeSelectOption>
           ))}
-        </Select>
-      </Field>
-      <Field label="Wording the chat may use" htmlFor={id + '-text'}>
+        </NativeSelect>
+      </FormField>
+      <FormField label="Wording the chat may use" htmlFor={id + '-text'}>
         <Textarea
           id={id + '-text'}
           rows={3}
@@ -884,7 +882,7 @@ function ShareForm({claim, onDone}: {claim: Claim; onDone: () => void}) {
           dir="auto"
           onChange={event => setWording(event.target.value)}
         />
-      </Field>
+      </FormField>
       <div className="flex flex-wrap items-end gap-3">
         <Segmented
           label="How long"
@@ -909,9 +907,8 @@ function ShareForm({claim, onDone}: {claim: Claim; onDone: () => void}) {
       </div>
       {command.error && <Notice tone="bad">{command.error}</Notice>}
       <div className="flex flex-wrap gap-2">
-        <Button
+        <Action
           type="submit"
-          variant="primary"
           size="sm"
           busy={command.busy}
           disabled={
@@ -919,7 +916,7 @@ function ShareForm({claim, onDone}: {claim: Claim; onDone: () => void}) {
           }
         >
           Share
-        </Button>
+        </Action>
         <Button size="sm" variant="ghost" disabled={command.busy} onClick={onDone}>
           Cancel
         </Button>
@@ -933,13 +930,13 @@ function GrantList({grants}: {grants: Grant[]}) {
   const command = useCommand();
   const chats = useChats();
   return (
-    <div className="mt-3 border-t border-line pt-3">
+    <div className="mt-3 border-t pt-3">
       <ul className="space-y-2">
         {grants.map(grant => (
-          <li key={grant.id} className="flex flex-wrap items-center justify-between gap-2 text-[13px]">
+          <li key={grant.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
             <span className="min-w-0">
               {chats.name(grant.destination)}
-              <span className="text-muted">
+              <span className="text-muted-foreground">
                 {grant.state === 'suspended'
                   ? grant.suspended_reason === 'private_evidence_unconfirmed'
                     ? ' · paused: it came from a private chat, share it again to confirm'
@@ -974,7 +971,7 @@ function GrantList({grants}: {grants: Grant[]}) {
           </li>
         ))}
       </ul>
-      {command.error && <p className="mt-2 text-xs text-bad">{command.error}</p>}
+      {command.error && <p className="mt-2 text-xs text-destructive">{command.error}</p>}
     </div>
   );
 }
@@ -990,20 +987,22 @@ function MergePerson({entity}: {entity: Entity}) {
   return (
     <Details summary="Same person as someone else?">
       <div className="space-y-3">
-        <p className="text-[13px] text-muted">Merge two names that are really one person. You can undo it later.</p>
+        <p className="text-sm text-muted-foreground">
+          Merge two names that are really one person. You can undo it later.
+        </p>
         <div className="flex flex-wrap items-end gap-2">
-          <Field label="Merge into" htmlFor="merge-target" className="min-w-48 flex-1">
-            <Select id="merge-target" value={target} onChange={event => setTarget(event.target.value)}>
-              <option value="">Choose a person…</option>
+          <FormField label="Merge into" htmlFor="merge-target" className="min-w-48 flex-1">
+            <NativeSelect id="merge-target" value={target} onChange={event => setTarget(event.target.value)}>
+              <NativeSelectOption value="">Choose a person…</NativeSelectOption>
               {others.map(person => (
-                <option key={person.id} value={person.id}>
+                <NativeSelectOption key={person.id} value={person.id}>
                   {person.name}
-                </option>
+                </NativeSelectOption>
               ))}
-            </Select>
-          </Field>
-          <Button
-            variant="danger"
+            </NativeSelect>
+          </FormField>
+          <Action
+            variant="destructive"
             busy={command.busy}
             disabled={!target}
             onClick={async () => {
@@ -1025,9 +1024,9 @@ function MergePerson({entity}: {entity: Entity}) {
             }}
           >
             Merge
-          </Button>
+          </Action>
         </div>
-        {command.error && <p className="text-xs text-bad">{command.error}</p>}
+        {command.error && <p className="text-xs text-destructive">{command.error}</p>}
       </div>
     </Details>
   );

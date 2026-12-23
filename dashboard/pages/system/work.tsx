@@ -1,6 +1,9 @@
 /** System › Background work: the assistant's jobs, the tasks behind the scenes with each one's detail, and their history. */
 import {lazy, Suspense, useState, type ReactNode} from 'react';
 import {ArrowUpRight, ListChecks} from 'lucide-react';
+import {NativeSelect, NativeSelectOption} from '@/components/ui/native-select';
+import {Skeleton} from '@/components/ui/skeleton';
+import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table';
 import {apiPost} from '../../lib/api';
 import {useParam, useSubTab} from '../../lib/navigation';
 import {refreshResources, useResource} from '../../lib/resource';
@@ -22,31 +25,19 @@ import {
   timeZone,
   waitingReason,
 } from '../../lib/system-format';
-import {
-  Badge,
-  Button,
-  Card,
-  CardHeader,
-  Empty,
-  LoadError,
-  LoadingRows,
-  Notice,
-  Pager,
-  Segmented,
-  Select,
-  Skeleton,
-  Table,
-  Td,
-  Technical,
-  Th,
-  type Tone,
-} from '../../ui/core';
+import {Action, LinkButton} from '../../ui/action';
+import {Technical} from '../../ui/details';
+import {Segmented} from '../../ui/form';
+import {Pager} from '../../ui/pager';
+import {Section, SectionHeader} from '../../ui/section';
+import {EmptyState, LoadError, LoadingRows, Notice} from '../../ui/states';
+import {StatusBadge, type Tone} from '../../ui/status';
 import {Drawer, useFeedback} from '../../ui/overlay';
 import type {Metrics} from './work-charts';
-import {LinkButton} from '../../ui/link-button';
 import {SubPanel, SubTabs} from '../../ui/page';
 import {BackgroundJobs} from './jobs';
 import {MarkSeen} from './mark-seen';
+import {List, RowName} from '../../ui/list';
 
 const WorkCharts = lazy(() => import('./work-charts'));
 
@@ -56,19 +47,20 @@ const subTabs = ['jobs', 'tasks', 'history'] as const;
 
 function KindSelect({kind}: {kind: string}) {
   return (
-    <Select
+    <NativeSelect
+      size="sm"
       aria-label="Kind of work"
-      className="h-8 w-44 text-[13px]"
+      className="w-44"
       value={kind}
       onChange={e => setParams({kind: e.target.value}, true)}
     >
-      <option value="">All kinds</option>
+      <NativeSelectOption value="">All kinds</NativeSelectOption>
       {Object.entries(families).map(([id, label]) => (
-        <option key={id} value={id}>
+        <NativeSelectOption key={id} value={id}>
           {label}
-        </option>
+        </NativeSelectOption>
       ))}
-    </Select>
+    </NativeSelect>
   );
 }
 
@@ -139,25 +131,25 @@ function Figures({
 }) {
   return (
     <Table aria-label={label}>
-      <tbody>
+      <TableBody>
         {rows.map(row => (
-          <tr key={row.name} className="last:[&>*]:border-b-0">
-            <Th scope="row" className="bg-transparent py-2 text-[13px] font-normal whitespace-normal text-fg">
+          <TableRow key={row.name}>
+            <TableHead scope="row" className="py-2 font-normal">
               {row.name}
-              {row.hint && <span className="block text-xs text-muted">{row.hint}</span>}
-            </Th>
-            <Td
+              {row.hint && <span className="block text-xs text-muted-foreground">{row.hint}</span>}
+            </TableHead>
+            <TableCell
               className={cn(
                 'tabular py-2 text-right font-semibold whitespace-nowrap',
-                row.tone === 'bad' && 'text-bad',
-                row.tone === 'warn' && 'text-warn',
+                row.tone === 'bad' && 'text-destructive',
+                row.tone === 'warn' && 'text-warning',
               )}
             >
               {row.value}
-            </Td>
-          </tr>
+            </TableCell>
+          </TableRow>
         ))}
-      </tbody>
+      </TableBody>
     </Table>
   );
 }
@@ -171,8 +163,8 @@ function RightNow({health, loaded}: {health: any; loaded: boolean}) {
   const denied = rows.filter(row => row.state === 'denied').reduce((n, row) => n + row.count, 0);
   const backlog: number | null = typeof health?.outbox?.pending === 'number' ? health.outbox.pending : null;
   return (
-    <Card>
-      <CardHeader
+    <Section>
+      <SectionHeader
         title="Right now"
         description="Counts every kind of work."
         action={
@@ -181,7 +173,7 @@ function RightNow({health, loaded}: {health: any; loaded: boolean}) {
           </LinkButton>
         }
       />
-      <div className="mt-3 border-t border-line">
+      <div className="border-t">
         {!loaded ? (
           <LoadingRows rows={5} />
         ) : (
@@ -220,11 +212,11 @@ function RightNow({health, loaded}: {health: any; loaded: boolean}) {
         )}
       </div>
       {counts.available && denied > 0 && (
-        <p className="border-t border-line px-5 py-3 text-xs text-muted">
+        <p className="border-t px-4 py-3 text-xs text-muted-foreground">
           {count(denied)} {denied === 1 ? 'task was' : 'tasks were'} denied or refused. They are closed, not failed.
         </p>
       )}
-    </Card>
+    </Section>
   );
 }
 
@@ -236,19 +228,19 @@ function Waiting({health}: {health: any}) {
     : [];
   if (!(counts.queued + counts.waiting > 0 && reasons.length > 0)) return null;
   return (
-    <Card>
-      <CardHeader
+    <Section>
+      <SectionHeader
         title="Why work is waiting"
         description={health?.oldest_waiting ? `Oldest has waited since ${dateTime(health.oldest_waiting)}.` : undefined}
       />
-      <div className="mt-3 border-t border-line">
+      <div className="border-t">
         <Figures
           label="By reason"
           rows={reasons.slice(0, 5).map(row => ({name: waitingReason(row), value: count(row.count)}))}
         />
       </div>
       {byFamily.length > 0 && (
-        <div className="border-t border-line">
+        <div className="border-t">
           <Figures
             label="By kind of work"
             rows={byFamily.slice(0, 5).map(row => ({
@@ -259,10 +251,10 @@ function Waiting({health}: {health: any}) {
           />
         </div>
       )}
-      <p className="border-t border-line px-5 py-3 text-xs text-muted">
+      <p className="border-t px-4 py-3 text-xs text-muted-foreground">
         These count tasks, not messages: one message can start several tasks.
       </p>
-    </Card>
+    </Section>
   );
 }
 
@@ -274,8 +266,8 @@ function History({kind, counts}: {kind: string; counts: any[] | null}) {
   );
   const current = data && data.range === range && (data.family ?? '') === kind ? data : null;
   return (
-    <Card>
-      <CardHeader
+    <Section>
+      <SectionHeader
         title="History"
         description={`Times in ${timeZone()}. ${range === '24h' ? 'One bar per hour.' : 'One bar per 6 hours.'}`}
         action={
@@ -294,7 +286,7 @@ function History({kind, counts}: {kind: string; counts: any[] | null}) {
           </>
         }
       />
-      <div className="px-5 py-4">
+      <div className="px-4 py-4">
         {error && <LoadError what="history" className="mb-4" />}
         {!current ? (
           error ? null : (
@@ -306,13 +298,13 @@ function History({kind, counts}: {kind: string; counts: any[] | null}) {
           </Suspense>
         )}
         {current && (
-          <p className="mt-3 text-xs text-muted">
+          <p className="mt-3 text-xs text-muted-foreground">
             Updated {ago(current.observed_at)}
             {loading ? ' · refreshing…' : ' · every minute'}
           </p>
         )}
       </div>
-    </Card>
+    </Section>
   );
 }
 
@@ -336,107 +328,104 @@ function Runs({kind, status, counts}: {kind: string; status: string; counts: Ret
       ? {state: status as 'failed' | 'ambiguous', count: status === 'failed' ? counts.failed : counts.uncertain}
       : null;
   return (
-    <Card>
-      <CardHeader
+    <Section>
+      <SectionHeader
         title="Tasks"
         description="Newest first. Open one to see its steps, or retry or cancel it."
         action={
           <>
             {group && group.count > 0 && <MarkSeen target={group} label="Mark all as seen" />}
             <KindSelect kind={kind} />
-            <Select
+            <NativeSelect
+              size="sm"
               aria-label="Status"
-              className="h-8 w-44 text-[13px]"
+              className="w-44"
               value={status}
               onChange={e => setParams({status: e.target.value}, true)}
             >
-              <option value="">Any status</option>
+              <NativeSelectOption value="">Any status</NativeSelectOption>
               {Object.entries(runStates).map(([id, state]) => (
-                <option key={id} value={id}>
+                <NativeSelectOption key={id} value={id}>
                   {state.label}
-                </option>
+                </NativeSelectOption>
               ))}
-            </Select>
+            </NativeSelect>
           </>
         }
       />
-      <div className="mt-3">
+      <div className="border-t">
         {error && (
-          <div className="px-5 pb-3">
+          <div className="p-4">
             <LoadError what="tasks" />
           </div>
         )}
         {!data && !error ? (
           <LoadingRows rows={6} />
         ) : data && !rows.length ? (
-          <Empty icon={ListChecks} title={kind || status ? 'No tasks match' : 'No background work yet'}>
+          <EmptyState icon={ListChecks} title={kind || status ? 'No tasks match' : 'No background work yet'}>
             {kind || status
               ? 'Try another kind or status.'
               : 'Tasks appear here when Nocheh replies, imports chats or updates memory.'}
-          </Empty>
+          </EmptyState>
         ) : rows.length ? (
           <>
             <Table aria-label="Background tasks">
-              <thead>
-                <tr>
-                  <Th scope="col">Task</Th>
-                  <Th scope="col">Status</Th>
-                  <Th scope="col" className="hidden md:table-cell">
+              <TableHeader>
+                <TableRow>
+                  <TableHead scope="col">Task</TableHead>
+                  <TableHead scope="col">Status</TableHead>
+                  <TableHead scope="col" className="hidden md:table-cell">
                     Step
-                  </Th>
-                  <Th scope="col" className="hidden text-right sm:table-cell">
+                  </TableHead>
+                  <TableHead scope="col" className="hidden text-right sm:table-cell">
                     Tries
-                  </Th>
-                  <Th scope="col" className="hidden sm:table-cell">
+                  </TableHead>
+                  <TableHead scope="col" className="hidden sm:table-cell">
                     Updated
-                  </Th>
-                </tr>
-              </thead>
-              <tbody>
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
                 {rows.map(row => {
                   const state = runState(row.state);
                   return (
-                    <tr
+                    <TableRow
                       key={row.id}
-                      className="cursor-pointer hover:bg-subtle/60"
+                      className="cursor-pointer hover:bg-accent/60"
                       onClick={() => setParams({run: row.id})}
                     >
-                      <Td className="min-w-44">
-                        <button
-                          type="button"
-                          className="text-left font-medium hover:underline"
-                          onClick={() => setParams({run: row.id})}
-                        >
-                          {familyName(row.family)}
-                        </button>
-                        {row.waiting_reason && <p className="text-xs text-muted">{reason(row.waiting_reason)}</p>}
-                        <p className="text-xs text-muted sm:hidden">Updated {ago(row.updated_at)}</p>
-                      </Td>
-                      <Td>
+                      <TableCell className="min-w-44">
+                        <RowName onClick={() => setParams({run: row.id})}>{familyName(row.family)}</RowName>
+                        {row.waiting_reason && (
+                          <p className="text-xs text-muted-foreground">{reason(row.waiting_reason)}</p>
+                        )}
+                        <p className="text-xs text-muted-foreground sm:hidden">Updated {ago(row.updated_at)}</p>
+                      </TableCell>
+                      <TableCell>
                         <span className="inline-flex flex-wrap items-center gap-2">
-                          <Badge tone={state.tone}>{state.label}</Badge>
-                          {row.seen_at && <span className="text-xs text-muted">Seen</span>}
+                          <StatusBadge tone={state.tone}>{state.label}</StatusBadge>
+                          {row.seen_at && <span className="text-xs text-muted-foreground">Seen</span>}
                           {unseen(row) && <MarkSeen target={{id: row.id}} />}
                         </span>
-                      </Td>
-                      <Td className="hidden min-w-32 text-muted md:table-cell">
+                      </TableCell>
+                      <TableCell className="hidden min-w-32 text-muted-foreground md:table-cell">
                         {sentence(readable(row.stage)) || '—'}
                         {row.total != null && (
                           <span className="block text-xs">
                             {count(row.completed)} of {count(row.total)} done
                           </span>
                         )}
-                      </Td>
-                      <Td className="tabular hidden text-right sm:table-cell">{row.attempts}</Td>
-                      <Td className="hidden whitespace-nowrap text-muted sm:table-cell">
+                      </TableCell>
+                      <TableCell className="tabular hidden text-right sm:table-cell">{row.attempts}</TableCell>
+                      <TableCell className="hidden whitespace-nowrap text-muted-foreground sm:table-cell">
                         <time dateTime={row.updated_at} title={dateTime(row.updated_at)}>
                           {ago(row.updated_at)}
                         </time>
-                      </Td>
-                    </tr>
+                      </TableCell>
+                    </TableRow>
                   );
                 })}
-              </tbody>
+              </TableBody>
             </Table>
             <Pager
               page={pages.length - 1}
@@ -449,7 +438,7 @@ function Runs({kind, status, counts}: {kind: string; status: string; counts: Ret
           </>
         ) : null}
       </div>
-    </Card>
+    </Section>
   );
 }
 
@@ -520,23 +509,18 @@ function RunDrawer() {
       footer={
         detail && (
           <>
-            <Button
-              variant="primary"
-              busy={busy === 'retry'}
-              disabled={!!busy || !detail.can_retry}
-              onClick={() => control('retry')}
-            >
+            <Action busy={busy === 'retry'} disabled={!!busy || !detail.can_retry} onClick={() => control('retry')}>
               Retry now
-            </Button>
-            <Button
-              variant="danger"
+            </Action>
+            <Action
+              variant="destructive"
               busy={busy === 'cancel'}
               disabled={!!busy || !detail.can_cancel}
               onClick={() => control('cancel')}
             >
               Cancel task
-            </Button>
-            {unseen(detail) && <MarkSeen target={{id: detail.id}} size="md" />}
+            </Action>
+            {unseen(detail) && <MarkSeen target={{id: detail.id}} size="default" />}
           </>
         )
       }
@@ -552,14 +536,11 @@ function RunDrawer() {
       ) : (
         <div className="space-y-5">
           <div className="flex flex-wrap items-center gap-2">
-            <Badge tone={state!.tone} dot>
+            <StatusBadge tone={state!.tone} dot>
               {state!.label}
-            </Badge>
+            </StatusBadge>
             {detail.source_event_id && (
-              <a
-                className="text-sm text-accent-text hover:underline"
-                href={href('messages', {source: detail.source_event_id})}
-              >
+              <a className="text-sm link" href={href('messages', {source: detail.source_event_id})}>
                 Open the message
               </a>
             )}
@@ -567,12 +548,12 @@ function RunDrawer() {
           {problem && <Notice tone="bad">{problem}</Notice>}
           {error && <Notice tone="warn">This may be out of date. Check again before retrying.</Notice>}
           {!detail.can_retry && !detail.can_cancel && detail.control_reason && (
-            <p className="text-[13px] text-muted">{sentence(reason(detail.control_reason))}.</p>
+            <p className="text-sm text-muted-foreground">{sentence(reason(detail.control_reason))}.</p>
           )}
           <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
             {facts.map(([label, value]) => (
               <div key={label}>
-                <dt className="text-xs text-muted">{label}</dt>
+                <dt className="text-xs text-muted-foreground">{label}</dt>
                 <dd>{value}</dd>
               </div>
             ))}
@@ -580,18 +561,18 @@ function RunDrawer() {
           <section>
             <h3 className="mb-2 text-sm font-semibold">Steps with outside effects</h3>
             {!detail.receipts?.length ? (
-              <p className="text-[13px] text-muted">No step has had an outside effect yet.</p>
+              <p className="text-sm text-muted-foreground">No step has had an outside effect yet.</p>
             ) : (
-              <ul className="divide-y divide-line rounded-lg border border-line">
+              <List bordered>
                 {detail.receipts.map((receipt: any) => (
                   <li key={receipt.step + ':' + receipt.attempt} className="flex items-center gap-3 px-3 py-2 text-sm">
                     <div className="min-w-0 flex-1">
                       <p>{sentence(readable(receipt.step))}</p>
-                      <p className="text-xs text-muted">
+                      <p className="text-xs text-muted-foreground">
                         Try {receipt.attempt} · {dateTime(receipt.updated_at)}
                       </p>
                     </div>
-                    <Badge
+                    <StatusBadge
                       tone={
                         receipt.state === 'done'
                           ? 'good'
@@ -603,10 +584,10 @@ function RunDrawer() {
                       }
                     >
                       {sentence(readable(receipt.state))}
-                    </Badge>
+                    </StatusBadge>
                   </li>
                 ))}
-              </ul>
+              </List>
             )}
           </section>
           {detail.runs?.length > 0 && (
@@ -616,14 +597,14 @@ function RunDrawer() {
                 {detail.runs.slice(0, 10).map((run: any) => (
                   <li key={run.run_id} className="flex flex-wrap justify-between gap-2">
                     <a
-                      className="text-accent-text hover:underline"
+                      className="link"
                       href={'/inngest/run?runID=' + encodeURIComponent(run.run_id)}
                       target="_blank"
                       rel="noreferrer"
                     >
                       Run {run.dispatch} <ArrowUpRight className="inline size-3.5" aria-hidden />
                     </a>
-                    <span className="text-xs text-muted">{dateTime(run.seen_at)}</span>
+                    <span className="text-xs text-muted-foreground">{dateTime(run.seen_at)}</span>
                   </li>
                 ))}
               </ul>
@@ -636,7 +617,7 @@ function RunDrawer() {
                 {detail.controls.map((item: any) => (
                   <li key={item.revision + ':' + item.action} className="flex justify-between gap-2">
                     <span>{item.action === 'retry' ? 'Retried' : 'Cancelled'}</span>
-                    <span className="text-xs text-muted">{dateTime(item.created_at)}</span>
+                    <span className="text-xs text-muted-foreground">{dateTime(item.created_at)}</span>
                   </li>
                 ))}
               </ul>

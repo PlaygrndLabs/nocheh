@@ -4,25 +4,18 @@
  */
 import {useState} from 'react';
 import {Send} from 'lucide-react';
+import {Skeleton} from '@/components/ui/skeleton';
+import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table';
 import {useParam} from '../../lib/navigation';
 import {useResource} from '../../lib/resource';
 import {href, setParams} from '../../lib/routes';
 import {chatSends, sendSummary, type ChatSend} from '../../lib/system-health';
 import {ago, dateTime, sendApp, sendReason, sendState, sendWhat} from '../../lib/system-format';
-import {
-  Badge,
-  Card,
-  CardHeader,
-  Empty,
-  LoadError,
-  LoadingRows,
-  Pager,
-  Segmented,
-  Skeleton,
-  Table,
-  Td,
-  Th,
-} from '../../ui/core';
+import {Segmented} from '../../ui/form';
+import {Pager} from '../../ui/pager';
+import {Section, SectionHeader} from '../../ui/section';
+import {EmptyState, LoadError, LoadingRows} from '../../ui/states';
+import {StatusBadge} from '../../ui/status';
 
 type Filter = 'all' | 'problems';
 type Page = {records: ChatSend[]; next: string | null};
@@ -32,8 +25,8 @@ export function SendsView() {
   const monitoring = useResource<any>('/monitoring', 10000);
   const summary = chatSends(monitoring.data);
   return (
-    <Card>
-      <CardHeader
+    <Section>
+      <SectionHeader
         title="Sent to apps"
         description="Replies, cards, notices and reactions Nocheh sent to your chat apps, newest first. Only what kind it was, where and how it went is kept, never the words."
         action={
@@ -49,23 +42,23 @@ export function SendsView() {
           />
         }
       />
-      <div className="px-5 pt-2 text-[13px]">
+      <div className="px-4 pt-2 text-sm">
         {summary ? (
           <p>{sendSummary(summary)}</p>
         ) : monitoring.data || monitoring.error ? (
-          <p className="text-muted">The last day couldn’t be counted right now.</p>
+          <p className="text-muted-foreground">The last day couldn’t be counted right now.</p>
         ) : (
           <Skeleton className="h-5 w-72 max-w-full" />
         )}
       </div>
       <Sends key={filter} filter={filter} />
-    </Card>
+    </Section>
   );
 }
 
 /** Where a send went: the chat's name when Nocheh knows it, with its topic, linked to that chat (ADR-0252). */
 function ChatName({row}: {row: ChatSend}) {
-  if (!row.chat) return <span className="text-muted">—</span>;
+  if (!row.chat) return <span className="text-muted-foreground">—</span>;
   const topic = row.thread ?? row.topic;
   const name = (row.chat_title ?? row.chat) + (topic != null ? ` · topic ${topic}` : '');
   if (!row.chat_id) return <>{name}</>;
@@ -89,7 +82,7 @@ function Sends({filter}: {filter: Filter}) {
   return (
     <div className="mt-3">
       {error && (
-        <div className="px-5 pb-3">
+        <div className="px-4 pb-3">
           <LoadError what="what was sent" />
         </div>
       )}
@@ -98,9 +91,9 @@ function Sends({filter}: {filter: Filter}) {
       ) : data && !rows.length && pages.length > 1 ? (
         // An older page can come back empty, such as when its starting point has expired.
         <>
-          <Empty icon={Send} title="Nothing older">
+          <EmptyState icon={Send} title="Nothing older">
             Go back to the newest sends.
-          </Empty>
+          </EmptyState>
           <Pager
             page={pages.length - 1}
             hasNext={false}
@@ -110,51 +103,51 @@ function Sends({filter}: {filter: Filter}) {
           />
         </>
       ) : data && !rows.length ? (
-        <Empty icon={Send} title={filter === 'problems' ? 'Nothing failed' : 'Nothing sent yet'}>
+        <EmptyState icon={Send} title={filter === 'problems' ? 'Nothing failed' : 'Nothing sent yet'}>
           {filter === 'problems'
             ? 'Sends a chat app refused or never answered appear here.'
             : 'Replies, cards, notices and reactions appear here when Nocheh sends them.'}
-        </Empty>
+        </EmptyState>
       ) : rows.length ? (
         <>
           <Table aria-label="Sent to apps">
-            <thead>
-              <tr>
-                <Th scope="col" className="hidden sm:table-cell">
+            <TableHeader>
+              <TableRow>
+                <TableHead scope="col" className="hidden sm:table-cell">
                   When
-                </Th>
-                <Th scope="col" className="hidden md:table-cell">
+                </TableHead>
+                <TableHead scope="col" className="hidden md:table-cell">
                   App
-                </Th>
-                <Th scope="col" className="hidden sm:table-cell">
+                </TableHead>
+                <TableHead scope="col" className="hidden sm:table-cell">
                   Chat
-                </Th>
-                <Th scope="col">What</Th>
-                <Th scope="col">Result</Th>
-                <Th scope="col" className="hidden sm:table-cell">
+                </TableHead>
+                <TableHead scope="col">What</TableHead>
+                <TableHead scope="col">Result</TableHead>
+                <TableHead scope="col" className="hidden sm:table-cell">
                   Reason
-                </Th>
-              </tr>
-            </thead>
-            <tbody>
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {rows.map(row => {
                 const state = sendState(row);
                 const reason = sendReason(row);
                 return (
-                  <tr key={row.id}>
-                    <Td className="hidden whitespace-nowrap text-muted sm:table-cell">
+                  <TableRow key={row.id}>
+                    <TableCell className="hidden whitespace-nowrap text-muted-foreground sm:table-cell">
                       <time dateTime={row.at} title={dateTime(row.at)}>
                         {ago(row.at)}
                       </time>
-                    </Td>
-                    <Td className="hidden md:table-cell">{sendApp(row.channel)}</Td>
-                    <Td className="hidden max-w-56 truncate sm:table-cell">
+                    </TableCell>
+                    <TableCell className="hidden md:table-cell">{sendApp(row.channel)}</TableCell>
+                    <TableCell className="hidden max-w-56 truncate sm:table-cell">
                       <ChatName row={row} />
-                    </Td>
-                    <Td className="min-w-28">
+                    </TableCell>
+                    <TableCell className="min-w-28">
                       {sendWhat(row)}
                       {/* Phones show where and when under what was sent. */}
-                      <p className="max-w-52 truncate text-xs text-muted sm:hidden">
+                      <p className="max-w-52 truncate text-xs text-muted-foreground sm:hidden">
                         {row.chat && (
                           <>
                             <ChatName row={row} />
@@ -163,16 +156,18 @@ function Sends({filter}: {filter: Filter}) {
                         )}
                         <time dateTime={row.at}>{ago(row.at)}</time>
                       </p>
-                    </Td>
-                    <Td>
-                      <Badge tone={state.tone}>{state.label}</Badge>
-                      {reason && <p className="mt-0.5 text-xs text-muted sm:hidden">{reason}</p>}
-                    </Td>
-                    <Td className="hidden min-w-40 text-muted sm:table-cell">{reason || '—'}</Td>
-                  </tr>
+                    </TableCell>
+                    <TableCell>
+                      <StatusBadge tone={state.tone}>{state.label}</StatusBadge>
+                      {reason && <p className="mt-0.5 text-xs text-muted-foreground sm:hidden">{reason}</p>}
+                    </TableCell>
+                    <TableCell className="hidden min-w-40 text-muted-foreground sm:table-cell">
+                      {reason || '—'}
+                    </TableCell>
+                  </TableRow>
                 );
               })}
-            </tbody>
+            </TableBody>
           </Table>
           <Pager
             page={pages.length - 1}
@@ -183,7 +178,7 @@ function Sends({filter}: {filter: Filter}) {
             }
             summary={`Page ${pages.length} · updates every 10 seconds`}
           />
-          <p className="border-t border-line px-5 py-3 text-xs text-muted">
+          <p className="border-t px-4 py-3 text-xs text-muted-foreground">
             Uncertain means the app didn’t answer, so it may still have arrived. Not sent means Nocheh held it back
             itself.
           </p>

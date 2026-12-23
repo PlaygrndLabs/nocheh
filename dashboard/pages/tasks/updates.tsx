@@ -4,11 +4,16 @@
  * change it made is an ordinary change of its task, so it is undone from that task's history. One it was not sure of
  * is left out and asked of nobody (ADR-0433); it stays here: Apply makes it as the owner's own change, Dismiss clears it.
  */
-import * as React from 'react';
 import {Check, GitBranch, MessageSquare, Sparkles, X} from 'lucide-react';
+import {Badge} from '@/components/ui/badge';
+import {Button} from '@/components/ui/button';
+import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table';
 import {useResource} from '../../lib/resource';
 import {href} from '../../lib/routes';
-import {Badge, Button, Card, Empty, LoadingRows, Segmented, Table, Td, Th} from '../../ui/core';
+import {Segmented} from '../../ui/form';
+import {Section} from '../../ui/section';
+import {EmptyState, LoadingRows} from '../../ui/states';
+import {StatusBadge} from '../../ui/status';
 import {useFeedback} from '../../ui/overlay';
 import {useCommand, when} from '../memory/shared';
 import {
@@ -22,6 +27,7 @@ import {
   type Scope,
   type TaskSettings,
 } from './model';
+import {RowName} from '../../ui/list';
 
 type Fields = Partial<{
   title: string;
@@ -117,16 +123,16 @@ function ChangeRow({
   const words = changeWords(change, settings, row.project_id);
   const problem = change.problem ? (problems[change.problem] ?? 'The task list refused it.') : '';
   return (
-    <tr>
+    <TableRow>
       {first && (
-        <Td rowSpan={span} className="align-top">
+        <TableCell rowSpan={span} className="align-top stacked:w-full">
           <p className="break-words" dir="auto">
             {place}
           </p>
-          <p className="mt-0.5 text-xs whitespace-nowrap text-muted">{when(row.at)}</p>
+          <p className="mt-0.5 text-xs whitespace-nowrap text-muted-foreground">{when(row.at)}</p>
           {!row.code ? (
             <a
-              className="mt-1 inline-flex items-center gap-1 text-xs text-accent-text hover:underline"
+              className="mt-1 inline-flex items-center gap-1 text-xs link"
               href={href('messages', {source: row.message ?? row.event})}
             >
               <MessageSquare className="size-3" aria-hidden /> Open the message
@@ -134,7 +140,7 @@ function ChangeRow({
           ) : (
             row.code.url && (
               <a
-                className="mt-1 inline-flex items-center gap-1 text-xs text-accent-text hover:underline"
+                className="mt-1 inline-flex items-center gap-1 text-xs link"
                 href={row.code.url}
                 target="_blank"
                 rel="noreferrer"
@@ -143,39 +149,33 @@ function ChangeRow({
               </a>
             )
           )}
-        </Td>
+        </TableCell>
       )}
-      <Td className="align-top">
+      <TableCell className="align-top stacked:w-full">
         {change.task ? (
-          <button
-            type="button"
-            className="text-left font-medium break-words hover:underline"
-            dir="auto"
-            onClick={() => onOpen(change.task!)}
-          >
-            {change.title}
-          </button>
+          <RowName onClick={() => onOpen(change.task!)}>{change.title}</RowName>
         ) : (
           <span className="font-medium break-words" dir="auto">
             {change.title}
           </span>
         )}
-        {change.created && <p className="mt-0.5 text-xs text-muted">New task</p>}
-      </Td>
-      <Td className="align-top">
+        {change.created && <p className="mt-0.5 text-xs text-muted-foreground">New task</p>}
+      </TableCell>
+      <TableCell className="align-top stacked:w-full">
         <p className="break-words" dir="auto">
           {words}
         </p>
-        <p className="mt-0.5 text-xs break-words text-muted" dir="auto">
+        <p className="mt-0.5 text-xs break-words text-muted-foreground" dir="auto">
           {change.why}
         </p>
-        {problem && <p className="mt-0.5 text-xs text-warn">{problem}</p>}
-        {command.error && <p className="mt-1 text-xs text-bad">{command.error}</p>}
-      </Td>
-      <Td className="align-top">
+        {problem && <p className="mt-0.5 text-xs text-warning">{problem}</p>}
+        {command.error && <p className="mt-1 text-xs text-destructive">{command.error}</p>}
+      </TableCell>
+      <TableCell className="align-top">
         {waiting ? (
           <div className="flex justify-end gap-1">
             <Button
+              variant="outline"
               size="sm"
               disabled={command.busy}
               aria-label={`Apply the change to ${change.title}`}
@@ -185,7 +185,7 @@ function ChangeRow({
             </Button>
             <Button
               size="sm"
-              variant="secondary"
+              variant="outline"
               disabled={command.busy}
               aria-label={`Dismiss the change to ${change.title}`}
               onClick={() => void answer('dismiss')}
@@ -196,18 +196,18 @@ function ChangeRow({
         ) : (
           <div className="flex justify-end">
             {change.resolved === 'dismissed' ? (
-              <Badge>Dismissed</Badge>
+              <Badge variant="secondary">Dismissed</Badge>
             ) : change.resolved === 'superseded' ? (
-              <Badge>Replaced by a later {row.code ? 'update' : 'message'}</Badge>
+              <Badge variant="secondary">Replaced by a later {row.code ? 'update' : 'message'}</Badge>
             ) : change.resolved === 'applied' ? (
-              <Badge tone="good">Applied by you</Badge>
+              <StatusBadge tone="good">Applied by you</StatusBadge>
             ) : (
-              <Badge tone="accent">By Nocheh</Badge>
+              <StatusBadge tone="accent">By Nocheh</StatusBadge>
             )}
           </div>
         )}
-      </Td>
-    </tr>
+      </TableCell>
+    </TableRow>
   );
 }
 
@@ -252,29 +252,33 @@ function Scans({scope}: {scope: string}) {
   const scans = list.data?.scans ?? [];
   if (!scans.length) return null;
   return (
-    <Card aria-label="History scans">
-      <div className="px-5 py-3">
+    <Section aria-label="History scans">
+      <div className="px-4 py-3">
         <p className="font-medium">Reading past messages</p>
-        <p className="mt-0.5 text-xs text-muted">
+        <p className="mt-0.5 text-xs text-muted-foreground">
           Ask Nocheh in your private chat to read a project’s past messages for tasks. What it finds waits in the
           backlog, and each change is in its task’s history with Undo.
         </p>
       </div>
-      <ul className="divide-y divide-line border-t border-line">
+      <ul className="divide-y border-t">
         {scans.map(scan => (
-          <li key={scan.id} className="flex items-center justify-between gap-4 px-5 py-3">
+          <li key={scan.id} className="flex items-center justify-between gap-4 px-4 py-3">
             <div className="min-w-0">
               <p className="text-sm font-medium break-words" dir="auto">
                 {scan.project_name ?? 'A project'}
                 {scan.rebuild ? ' (rebuild)' : ''}
               </p>
-              <p className={scan.state === 'failed' ? 'mt-0.5 text-xs text-warn' : 'mt-0.5 text-xs text-muted'}>
+              <p
+                className={
+                  scan.state === 'failed' ? 'mt-0.5 text-xs text-warning' : 'mt-0.5 text-xs text-muted-foreground'
+                }
+              >
                 {scanWords(scan)}
               </p>
             </div>
             {scan.state === 'running' && (
               <Button
-                variant="secondary"
+                variant="outline"
                 size="sm"
                 disabled={command.busy}
                 onClick={() =>
@@ -289,7 +293,7 @@ function Scans({scope}: {scope: string}) {
           </li>
         ))}
       </ul>
-    </Card>
+    </Section>
   );
 }
 
@@ -320,13 +324,13 @@ export function Updates({
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-[13px] text-muted">
+        <p className="text-sm text-muted-foreground">
           {on ? (
             'Nocheh reads each message in your projects’ groups, and each push and pull request of their code when it is connected, and keeps their tasks current by itself. A change it made is undone from the task’s history; a guess is left out.'
           ) : (
             <>
               Updates from group messages are off, so nothing new comes here. Turn them on in{' '}
-              <a className="text-accent-text hover:underline" href={href('settings', {view: 'tasks'})}>
+              <a className="link" href={href('settings', {view: 'tasks'})}>
                 Settings › Tasks
               </a>
               .
@@ -345,30 +349,30 @@ export function Updates({
         />
       </div>
       <Scans scope={scope} />
-      <Card>
+      <Section>
         {!list.data ? (
           !list.error && (
-            <div className="p-5">
+            <div className="p-4">
               <LoadingRows rows={3} />
             </div>
           )
         ) : rows.length ? (
-          <Table aria-label="Updates" className="sm:table-fixed">
-            <thead>
-              <tr>
-                <Th scope="col" className="w-52">
+          <Table stack="wide" aria-label="Updates" className="table-fixed">
+            <TableHeader>
+              <TableRow>
+                <TableHead scope="col" className="w-52">
                   From
-                </Th>
-                <Th scope="col" className="w-64">
+                </TableHead>
+                <TableHead scope="col" className="w-64">
                   Task
-                </Th>
-                <Th scope="col">Change</Th>
-                <Th scope="col" className="w-56">
+                </TableHead>
+                <TableHead scope="col">Change</TableHead>
+                <TableHead scope="col" className="w-56">
                   <span className="sr-only">Answer</span>
-                </Th>
-              </tr>
-            </thead>
-            <tbody>
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {rows.map(row => {
                 const changes = [
                   ...row.unsure.filter(change => show === 'all' || !change.resolved),
@@ -397,16 +401,16 @@ export function Updates({
                   />
                 ));
               })}
-            </tbody>
+            </TableBody>
           </Table>
         ) : (
-          <Empty icon={Sparkles} title={show === 'needs' ? 'Nothing left out' : 'Nothing has changed yet'}>
+          <EmptyState icon={Sparkles} title={show === 'needs' ? 'Nothing left out' : 'Nothing has changed yet'}>
             {show === 'needs'
               ? 'Nocheh asks nobody: a change it is not sure of is left out and kept here. Apply one if it was right.'
               : 'When a message in a project’s group, or a push or pull request of its code, changes a task, the change shows here.'}
-          </Empty>
+          </EmptyState>
         )}
-      </Card>
+      </Section>
     </>
   );
 }

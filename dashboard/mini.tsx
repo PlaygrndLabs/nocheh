@@ -11,9 +11,7 @@ import {createRoot} from 'react-dom/client';
 import {
   Activity,
   Archive,
-  ArrowLeft,
   CalendarClock,
-  ChevronRight,
   Inbox as InboxIcon,
   ListChecks,
   LockKeyhole,
@@ -22,6 +20,10 @@ import {
   MoreHorizontal,
   SquareKanban,
 } from 'lucide-react';
+import {Button} from '@/components/ui/button';
+import {Badge} from '@/components/ui/badge';
+import {Input} from '@/components/ui/input';
+import {Skeleton} from '@/components/ui/skeleton';
 import {useHash, useParam} from './lib/navigation';
 import {useInboxCount} from './lib/inbox';
 import {apiPost, authedFetch} from './lib/api';
@@ -32,22 +34,14 @@ import {decisionLabels, type DecisionKind} from './lib/supervision';
 import {applyLook, lookNames, looks, toLook, type Look} from './lib/look';
 import {cn} from './lib/utils';
 import {readBoardStart} from '../src/board-link';
-import {
-  Badge,
-  Button,
-  Card,
-  CardBody,
-  Dot,
-  Field,
-  Input,
-  LoadError,
-  LoadingRows,
-  Notice,
-  Segmented,
-  Skeleton,
-} from './ui/core';
+import {Action} from './ui/action';
+import {FormField, Segmented} from './ui/form';
+import {ListRow} from './ui/list';
+import {LoadError, LoadingRows, Notice} from './ui/states';
+import {Dot, StatusBadge} from './ui/status';
 import {FeedbackProvider, useFeedback} from './ui/overlay';
-import {Page} from './ui/page';
+import {PhoneContext} from './ui/page';
+import {PhonePage, SectionCard} from './ui/phone';
 import {ActionDrawer, DecisionDrawer} from './pages/inbox/drawers';
 import {Waiting} from './pages/inbox/waiting';
 import {PhoneBoard} from './mini/board';
@@ -216,7 +210,7 @@ function SignIn({onSignedIn}: {onSignedIn: () => void}) {
         <LogoMark className="w-8" /> Nocheh
       </div>
       <form onSubmit={submit} className="space-y-4">
-        <Field label="Password" htmlFor="mini-password" error={problem}>
+        <FormField label="Password" htmlFor="mini-password" error={problem}>
           <Input
             id="mini-password"
             type="password"
@@ -226,12 +220,12 @@ function SignIn({onSignedIn}: {onSignedIn: () => void}) {
             disabled={busy}
             onChange={e => setPassword(e.target.value)}
           />
-        </Field>
-        <Button type="submit" variant="primary" className="w-full" busy={busy} disabled={!password}>
+        </FormField>
+        <Action type="submit" className="w-full" busy={busy} disabled={!password}>
           <LockKeyhole aria-hidden /> Sign in
-        </Button>
+        </Action>
       </form>
-      <p className="text-[13px] text-muted">
+      <p className="text-sm text-muted-foreground">
         Your Nocheh password, the same one as the dashboard. This phone stays signed in until you sign out or don’t open
         the mini app for 30 days.
       </p>
@@ -289,7 +283,11 @@ function Locked({children}: {children: React.ReactNode}) {
         <Notice
           tone="bad"
           title="Nocheh can’t be reached"
-          action={<Button onClick={() => void check()}>Try again</Button>}
+          action={
+            <Button variant="outline" onClick={() => void check()}>
+              Try again
+            </Button>
+          }
         >
           Check that Nocheh is running at home.
         </Notice>
@@ -301,9 +299,9 @@ function Locked({children}: {children: React.ReactNode}) {
 function SignOut() {
   const [busy, setBusy] = React.useState(false);
   return (
-    <Button
+    <Action
       variant="ghost"
-      className="h-11 w-full justify-start text-[15px]"
+      className="h-12 w-full justify-start rounded-none px-4"
       busy={busy}
       onClick={async () => {
         setBusy(true);
@@ -313,7 +311,7 @@ function SignOut() {
       }}
     >
       <LogOut aria-hidden /> Sign out of this phone
-    </Button>
+    </Action>
   );
 }
 
@@ -321,9 +319,8 @@ function SignOut() {
 function LookChoice() {
   const [look, setLook] = React.useState(savedLook);
   return (
-    <Card>
-      <CardBody className="space-y-2 px-3.5 py-3">
-        <h2 className="text-[15px] font-semibold">Look</h2>
+    <SectionCard title="Look">
+      <div className="space-y-2 px-4 py-3.5">
         <Segmented
           full
           label="Look"
@@ -337,36 +334,9 @@ function LookChoice() {
             showLook(next);
           }}
         />
-        <p className="text-[13px] text-muted">Kept on this phone.</p>
-      </CardBody>
-    </Card>
-  );
-}
-
-/** One line of More that opens a page: an icon, a name, what it holds now, and a mark when it needs a look. */
-function MoreLink({
-  href,
-  icon: Icon,
-  title,
-  children,
-  mark,
-}: {
-  href: string;
-  icon: React.ComponentType<{className?: string}>;
-  title: string;
-  children: React.ReactNode;
-  mark?: React.ReactNode;
-}) {
-  return (
-    <a href={href} className="flex min-h-[60px] items-center gap-3 px-3.5 py-2">
-      <Icon className="size-5 shrink-0 text-accent-text" aria-hidden />
-      <span className="min-w-0 flex-1">
-        <span className="block text-[15px] font-semibold">{title}</span>
-        <span className="block truncate text-[13px] text-muted">{children}</span>
-      </span>
-      {mark}
-      <ChevronRight className="size-4 shrink-0 text-line-strong" aria-hidden />
-    </a>
+        <p className="text-sm text-muted-foreground">Kept on this phone.</p>
+      </div>
+    </SectionCard>
   );
 }
 
@@ -374,40 +344,44 @@ function MoreLink({
 function MiniMore() {
   const monitoring = useResource<any>('/monitoring', 30000);
   const list = issues(monitoring.data);
-  const worst = list.some(item => item.tone === 'bad') ? 'bad' : 'warn';
+  const worst = !list.length ? 'good' : list.some(item => item.tone === 'bad') ? 'bad' : 'warn';
   return (
-    <Page title="More">
-      <Card className="divide-y divide-line">
-        <MoreLink
-          href="#problems"
-          icon={Activity}
-          title="Health"
-          mark={
-            monitoring.data && (list.length ? <Badge tone={worst}>{list.length}</Badge> : <Badge tone="good">OK</Badge>)
-          }
-        >
-          {!monitoring.data
-            ? monitoring.error
-              ? 'Couldn’t be checked just now'
-              : 'Checking…'
-            : list.length
-              ? `${list.length} ${list.length === 1 ? 'thing needs' : 'things need'} a look`
-              : 'Everything is running'}
-        </MoreLink>
-        <MoreLink href="#tasks?view=backlog" icon={Archive} title="Backlog, archive and trash">
-          Quiet, dropped, archived and deleted tasks
-        </MoreLink>
-      </Card>
+    <PhonePage title="More">
+      <SectionCard>
+        <ul className="divide-y">
+          <ListRow
+            href="#problems"
+            icon={Activity}
+            title="Health"
+            detail={
+              !monitoring.data
+                ? monitoring.error
+                  ? 'Couldn’t be checked just now'
+                  : 'Checking…'
+                : list.length
+                  ? `${list.length} ${list.length === 1 ? 'thing needs' : 'things need'} a look`
+                  : 'Everything is running'
+            }
+            aside={monitoring.data && <StatusBadge tone={worst}>{list.length || 'OK'}</StatusBadge>}
+            action="Open"
+          />
+          <ListRow
+            href="#tasks?view=backlog"
+            icon={Archive}
+            title="Backlog, archive and trash"
+            detail="Quiet, dropped, archived and deleted tasks"
+            action="Open"
+          />
+        </ul>
+      </SectionCard>
       <LookChoice />
-      <Card>
-        <CardBody className="px-2.5 py-2">
-          <SignOut />
-        </CardBody>
-      </Card>
-      <p className="flex items-center gap-2 px-1 text-[13px] text-muted">
+      <SectionCard>
+        <SignOut />
+      </SectionCard>
+      <p className="flex items-center gap-2 px-1 text-sm text-muted-foreground">
         <Monitor className="size-4" aria-hidden /> Settings are on your dashboard at home.
       </p>
-    </Page>
+    </PhonePage>
   );
 }
 
@@ -436,49 +410,44 @@ function MiniProblems() {
     }
   };
   return (
-    <Page
-      title={
-        <span className="flex items-center gap-1">
-          <Button variant="ghost" size="icon" className="-ml-2 size-11" aria-label="Back to More" asChild>
-            <a href="#more">
-              <ArrowLeft aria-hidden />
-            </a>
-          </Button>
-          Health
-        </span>
+    <PhonePage
+      title="Health"
+      back={{href: '#more', label: 'Back to More'}}
+      summary={
+        m &&
+        (list.length
+          ? `${list.length} ${list.length === 1 ? 'thing needs' : 'things need'} a look.`
+          : 'Everything is running.')
       }
-      description="What needs a look, the same as System › Health on the dashboard."
     >
       {monitoring.error && !m && <LoadError what="health" />}
       {!m && !monitoring.error && <Skeleton className="h-24 w-full rounded-xl" />}
-      {m && (
-        <Card>
-          {list.length ? (
-            <ul>
-              {list.map(item => (
-                <li key={item.text} className="flex items-start gap-3 border-t border-line px-4 py-3 first:border-t-0">
-                  <Dot tone={item.tone} className="mt-1.5" />
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium">{item.text}</p>
-                    {item.detail && <p className="text-[13px] text-muted">{item.detail}</p>}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <CardBody className="text-sm">Everything is running.</CardBody>
-          )}
-        </Card>
+      {!!list.length && (
+        <SectionCard>
+          <ul className="divide-y">
+            {list.map(item => (
+              <ListRow
+                key={item.text}
+                media={<Dot tone={item.tone} />}
+                // What is wrong is read here in full; there is nowhere else on the phone to read it.
+                className="[&_[data-slot=item-title]]:line-clamp-none"
+                title={item.text}
+                detail={item.detail}
+              />
+            ))}
+          </ul>
+        </SectionCard>
       )}
       {retryable > 0 && (
-        <Button onClick={retry} busy={busy} disabled={busy}>
+        <Action variant="outline" onClick={retry} busy={busy} disabled={busy}>
           Retry {retryable} failed {retryable === 1 ? 'task' : 'tasks'} now
-        </Button>
+        </Action>
       )}
-      <p className="flex items-center gap-2 text-[13px] text-muted">
-        <Monitor className="size-4" aria-hidden /> Other fixes, such as choosing another model, are on your dashboard.
+      <p className="flex items-start gap-2 px-1 text-sm text-muted-foreground">
+        <Monitor className="mt-0.5 size-4 shrink-0" aria-hidden /> Other fixes, such as choosing another model, are on
+        your dashboard, under System › Health.
       </p>
-    </Page>
+    </PhonePage>
   );
 }
 
@@ -487,8 +456,12 @@ function MiniInbox() {
   const decision = useParam('decision');
   const action = useParam('action');
   const validKind = !!kind && Object.hasOwn(decisionLabels, kind);
+  const waiting = useInboxCount();
   return (
-    <Page title="Inbox" description="Things waiting for your yes or no.">
+    <PhonePage
+      title="Inbox"
+      summary={waiting ? `${waiting} ${waiting === 1 ? 'thing waits' : 'things wait'} for your yes or no.` : undefined}
+    >
       <Waiting />
       {decision && validKind && (
         <DecisionDrawer
@@ -499,7 +472,7 @@ function MiniInbox() {
         />
       )}
       {action && !decision && <ActionDrawer key={action} id={action} onClose={() => setParams({action: null}, true)} />}
-    </Page>
+    </PhonePage>
   );
 }
 
@@ -527,18 +500,24 @@ function MiniApp({launched}: {launched: boolean}) {
   return (
     <Locked>
       <div className="flex h-dvh flex-col">
-        {/* Tasks keeps its add box in view and scrolls its own list, as Board does; the other pages scroll whole. */}
+        {/* Tasks keeps its add button in view and scrolls under it, as Board does; the other pages scroll here. */}
         <main
+          // Each page starts at its top.
+          key={page}
           className={cn('min-h-0 flex-1', page === 'tasks' || page === 'board' ? 'overflow-hidden' : 'overflow-y-auto')}
         >
           {page === 'tasks' && <PhoneTasks />}
           {page === 'board' && <PhoneBoard />}
           {page === 'inbox' && <MiniInbox />}
-          {page === 'schedules' && <Schedules settingsLink={false} />}
+          {page === 'schedules' && (
+            <PhoneContext value>
+              <Schedules settingsLink={false} />
+            </PhoneContext>
+          )}
           {page === 'more' && <MiniMore />}
           {page === 'problems' && <MiniProblems />}
         </main>
-        <nav aria-label="Main" className="flex border-t border-line bg-surface pb-[env(safe-area-inset-bottom)]">
+        <nav aria-label="Main" className="flex border-t bg-card pb-[env(safe-area-inset-bottom)]">
           {tabs.map(({id, title, Icon}) => (
             <a
               key={id}
@@ -552,19 +531,19 @@ function MiniApp({launched}: {launched: boolean}) {
               }
               aria-current={lit(id) ? 'page' : undefined}
               className={cn(
-                'relative flex flex-1 flex-col items-center gap-0.5 py-2 text-[11px] font-medium',
-                lit(id) ? 'text-accent-text' : 'text-muted',
+                'relative flex flex-1 flex-col items-center gap-0.5 py-2 text-xs font-medium',
+                lit(id) ? 'text-primary' : 'text-muted-foreground',
               )}
             >
               <Icon className="size-5" />
               {title}
               {id === 'inbox' && !!waiting && (
-                <span className="absolute top-1 left-1/2 ml-2 rounded-full bg-accent px-1.5 text-[10px] leading-4 font-semibold text-on-accent">
+                <Badge className="absolute top-1 left-1/2 ml-2 h-4 px-1.5 text-[10px] tabular-nums">
                   {waiting > 99 ? '99+' : waiting}
-                </span>
+                </Badge>
               )}
               {id === 'more' && unwell && (
-                <span className="absolute top-1.5 left-1/2 ml-2.5 size-2 rounded-full bg-bad">
+                <span className="absolute top-1.5 left-1/2 ml-2.5 size-2 rounded-full bg-destructive">
                   <span className="sr-only">Health needs a look</span>
                 </span>
               )}

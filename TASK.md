@@ -98,8 +98,12 @@ Nocheh is in development mode and not yet released. Everything below is built an
   Connections, Members and Sent to apps pages; a Cmd+K search for pages, settings and the owner's data; one shared
   on/off card, switch first and settings inside, for Notion, off-site copies, automatic backups, machines, Telegram and
   hiding replaced facts.
-- Mini app: light by default with a Look choice; opens on a Tasks page made for a phone (one list picker, short rows
-  with a tick, an add box that needs only a title, a full-page task); Health, archive and trash and signing out are
+- Dashboard: every page, the owner's mini app and the members' app are built from shadcn/ui parts in one neutral look;
+  the menu has three groups, and Projects is a page of its own
+  ([ADR-0466](docs/adr/0466-the-whole-dashboard-is-built-from-shadcn-ui-parts.md)); checked in the preview, not yet on
+  a live install or in a real Telegram app.
+- Mini app: light by default with a Look choice; opens on a Tasks page made for a phone (one list picker, number
+  tiles, short rows with a tick, an add sheet that needs only a title, a full-page task); Health, archive and trash and signing out are
   under More ([ADR-0391](docs/adr/0391-the-mini-apps-tasks-page-is-made-for-a-phone.md)). The members' app opens on
   one numbered to-do list with a menu, adds many to-dos at once, and lets members with write access reorder the list
   and hand a task's turn ([ADR-0452](docs/adr/0452-the-members-app-is-one-to-do-list.md)), built from shadcn/ui parts

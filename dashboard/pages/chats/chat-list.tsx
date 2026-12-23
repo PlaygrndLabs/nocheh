@@ -1,6 +1,8 @@
 /** The table of every chat: search, private chats, then groups with their topics, ten a page. */
 import {useDeferredValue, useState} from 'react';
 import {Hash, RefreshCw, Search} from 'lucide-react';
+import {NativeSelect, NativeSelectOption} from '@/components/ui/native-select';
+import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table';
 import {apiPost} from '../../lib/api';
 import {useServedGroups} from '../../lib/chat-directory';
 import {refreshResources} from '../../lib/resource';
@@ -15,7 +17,12 @@ import {
   type Chat,
 } from '../../lib/chats-model';
 import {cn} from '../../lib/utils';
-import {Button, Card, Dot, Empty, Input, LoadError, LoadingRows, Pager, Select, Table, Td, Th} from '../../ui/core';
+import {SearchField} from '../../ui/toolbar';
+import {Action} from '../../ui/action';
+import {Pager} from '../../ui/pager';
+import {Section} from '../../ui/section';
+import {EmptyState, LoadError, LoadingRows} from '../../ui/states';
+import {Dot} from '../../ui/status';
 import {useFeedback} from '../../ui/overlay';
 import {useChats} from './shared';
 
@@ -77,32 +84,23 @@ export function ChatList() {
   };
 
   return (
-    <Card>
-      <div className="flex flex-wrap items-center gap-2 border-b border-line p-3">
-        <div className="relative min-w-0 flex-1 basis-64 sm:max-w-sm">
-          <Search
-            className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted"
-            aria-hidden
-          />
-          <label htmlFor="chat-search" className="sr-only">
-            Find a chat
-          </label>
-          <Input
-            id="chat-search"
-            type="search"
-            value={query}
-            placeholder="Find a chat by name or Telegram ID"
-            className="pl-9"
-            onChange={event => {
-              setPage(0);
-              setQuery(event.target.value);
-            }}
-          />
-        </div>
-        <Button
+    <Section>
+      <div className="flex flex-wrap items-center gap-2 border-b p-3">
+        <SearchField
+          label="Find a chat"
+          className="flex-1 basis-64 sm:max-w-sm"
+          id="chat-search"
+          value={query}
+          placeholder="Find a chat by name or Telegram ID"
+          onChange={event => {
+            setPage(0);
+            setQuery(event.target.value);
+          }}
+        />
+        <Action
           variant="ghost"
           size="sm"
-          className="text-muted sm:ml-auto"
+          className="text-muted-foreground sm:ml-auto"
           busy={refreshing}
           disabled={!canRefresh}
           title="Asks Telegram for the current group names. Nothing is sent to anyone."
@@ -111,7 +109,7 @@ export function ChatList() {
           {!refreshing && <RefreshCw aria-hidden />}
           {refreshing ? 'Checking with Telegram…' : 'Refresh group names'}
           <span className="sr-only"> (asks Telegram for names; nothing is sent to anyone)</span>
-        </Button>
+        </Action>
       </div>
       {directory.error && !directory.data && (
         <LoadError className="m-3" what="chats" onRetry={() => void refreshResources()} />
@@ -119,28 +117,28 @@ export function ChatList() {
       {!directory.data && !directory.error && <LoadingRows rows={5} />}
       {directory.data && (
         <>
-          {directory.error && <p className="px-4 pt-3 text-xs text-warn">The list may be out of date.</p>}
+          {directory.error && <p className="px-4 pt-3 text-xs text-warning">The list may be out of date.</p>}
           {!rows.length ? (
-            <Empty icon={Search} title={deferred ? 'No chats match' : 'No chats yet'}>
+            <EmptyState icon={Search} title={deferred ? 'No chats match' : 'No chats yet'}>
               {deferred
                 ? 'Try another name or ID.'
                 : 'Message the bot in Telegram, or add it to a group, and the chat shows up here.'}
-            </Empty>
+            </EmptyState>
           ) : (
-            <Table aria-label="Chats" className="max-sm:block [&>tbody]:max-sm:block">
-              <thead className="max-sm:sr-only">
-                <tr>
-                  <Th scope="col">Chat</Th>
-                  <Th scope="col">Kind</Th>
-                  <Th scope="col">Nocheh here</Th>
-                  <Th scope="col">Short ID</Th>
-                </tr>
-              </thead>
-              <tbody>
+            <Table stack aria-label="Chats">
+              <TableHeader>
+                <TableRow>
+                  <TableHead scope="col">Chat</TableHead>
+                  <TableHead scope="col">Kind</TableHead>
+                  <TableHead scope="col">Nocheh here</TableHead>
+                  <TableHead scope="col">Short ID</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
                 {shown.map(row => (
                   <Row key={row.chat.space_id} {...row} />
                 ))}
-              </tbody>
+              </TableBody>
             </Table>
           )}
           <Pager
@@ -157,16 +155,16 @@ export function ChatList() {
           />
         </>
       )}
-    </Card>
+    </Section>
   );
 }
 
 function Row({chat, nested, state}: Listed) {
   const short = shortIdLabel(chat);
-  const none = <span className="text-muted max-sm:hidden">—</span>;
+  const none = <span className="text-muted-foreground max-sm:hidden">—</span>;
   return (
-    <tr className="hover:bg-subtle/60 max-sm:flex max-sm:flex-wrap max-sm:items-center max-sm:gap-x-3 max-sm:border-b max-sm:border-line max-sm:px-4 max-sm:py-2 max-sm:[&>td]:border-0 max-sm:[&>td]:p-0">
-      <Td className="max-w-0 py-2 sm:w-[46%] max-sm:w-full max-sm:max-w-none">
+    <TableRow>
+      <TableCell className="max-w-0 py-2 sm:w-[46%] stacked:w-full stacked:max-w-none">
         <a
           href={'#chats?chat=' + encodeURIComponent(chat.space_id)}
           onClick={event => {
@@ -175,14 +173,14 @@ function Row({chat, nested, state}: Listed) {
           }}
           className={cn('flex min-w-0 items-center gap-2 hover:underline', nested && 'sm:pl-6')}
         >
-          {nested && <Hash className="size-3.5 shrink-0 text-muted" aria-hidden />}
-          <span dir="auto" className={cn('min-w-0 truncate', nested ? 'text-[13px]' : 'font-medium')}>
+          {nested && <Hash className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />}
+          <span dir="auto" className={cn('min-w-0 truncate', nested ? 'text-sm' : 'font-medium')}>
             {chatName(chat)}
           </span>
-          {chat.closed && <span className="shrink-0 text-xs text-muted">Closed</span>}
+          {chat.closed && <span className="shrink-0 text-xs text-muted-foreground">Closed</span>}
         </a>
-      </Td>
-      <Td className="py-2 text-[13px] whitespace-nowrap text-muted">
+      </TableCell>
+      <TableCell className="py-2 text-sm whitespace-nowrap text-muted-foreground">
         {nested && chat.parent_name ? (
           <>
             Topic in <span dir="auto">{chat.parent_name}</span>
@@ -190,19 +188,19 @@ function Row({chat, nested, state}: Listed) {
         ) : (
           kindLabel(chat)
         )}
-      </Td>
-      <Td className="py-2 text-[13px] whitespace-nowrap">
+      </TableCell>
+      <TableCell className="py-2 text-sm whitespace-nowrap">
         {state ? (
           <span className="inline-flex items-center gap-1.5">
             <Dot tone={state === 'active' ? 'good' : 'neutral'} />
-            <span className={state === 'active' ? undefined : 'text-muted'}>{chatStateLabels[state]}</span>
+            <span className={state === 'active' ? undefined : 'text-muted-foreground'}>{chatStateLabels[state]}</span>
           </span>
         ) : (
           none
         )}
-      </Td>
-      <Td className="py-2 whitespace-nowrap">{short ? <ShortId value={short} /> : none}</Td>
-    </tr>
+      </TableCell>
+      <TableCell className="py-2 whitespace-nowrap">{short ? <ShortId value={short} /> : none}</TableCell>
+    </TableRow>
   );
 }
 
@@ -214,24 +212,25 @@ export function ChatSwitch({selected}: {selected: string}) {
   const {identities, items} = useChats();
   const rows = listed(chatTree(items, identities.data?.groups ?? [], ''));
   return (
-    <Select
+    <NativeSelect
+      size="sm"
       aria-label="Open another chat"
       value={rows.some(row => row.chat.space_id === selected) ? selected : ''}
-      className="h-8 w-auto max-w-64 text-[13px]"
+      className="w-auto max-w-64"
       onChange={event => event.target.value && setParams({chat: event.target.value})}
     >
-      <option value="" disabled>
+      <NativeSelectOption value="" disabled>
         Open another chat
-      </option>
+      </NativeSelectOption>
       {rows.map(({chat, nested}) => {
         const short = shortIdLabel(chat);
         return (
-          <option key={chat.space_id} value={chat.space_id}>
+          <NativeSelectOption key={chat.space_id} value={chat.space_id}>
             {(nested ? '\u00a0\u00a0# ' : '') + chatName(chat) + (short ? ' ' + short : '')}
-          </option>
+          </NativeSelectOption>
         );
       })}
-    </Select>
+    </NativeSelect>
   );
 }
 
@@ -239,7 +238,7 @@ export function ChatSwitch({selected}: {selected: string}) {
 export function ShortId({value}: {value: string}) {
   return (
     <span
-      className="shrink-0 font-mono text-xs text-muted"
+      className="shrink-0 font-mono text-xs text-muted-foreground"
       title="Short ID: a card or notice adds it after a name that reads like another chat’s"
     >
       {value}

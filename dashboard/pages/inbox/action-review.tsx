@@ -1,7 +1,13 @@
 /** Review of one external action or Telegram message: the exact thing, then Approve or Deny.
  *  An unclear outcome waits here until the owner says whether it happened, or dismisses it. */
 import {useId, useState} from 'react';
-import {Badge, Button, Details, Field, Notice, Select, Switch, Technical} from '../../ui/core';
+import {NativeSelect, NativeSelectOption} from '@/components/ui/native-select';
+import {Switch} from '@/components/ui/switch';
+import {Action} from '../../ui/action';
+import {Details, Technical} from '../../ui/details';
+import {FormField} from '../../ui/form';
+import {Notice} from '../../ui/states';
+import {StatusBadge} from '../../ui/status';
 import {useFeedback} from '../../ui/overlay';
 import {Exact, Fact, Facts, ReviewDrawer, type ReviewState} from './review-drawer';
 import {
@@ -15,7 +21,7 @@ import {
   problemText,
   useChatNames,
   useCommand,
-  type Action,
+  type Action as QueuedAction,
 } from './shared';
 
 const durations = [
@@ -27,7 +33,15 @@ const durations = [
 const useCounts = [1, 3, 10, 50];
 type Resolution = 'ran' | 'not_run' | 'dismissed';
 
-export function ActionReview({action, review, onClose}: {action: Action; review: ReviewState; onClose: () => void}) {
+export function ActionReview({
+  action,
+  review,
+  onClose,
+}: {
+  action: QueuedAction;
+  review: ReviewState;
+  onClose: () => void;
+}) {
   const {toast} = useFeedback();
   const chat = useChatNames();
   const command = useCommand();
@@ -107,29 +121,29 @@ export function ActionReview({action, review, onClose}: {action: Action; review:
 
   const allowControls = (
     <div className="flex flex-wrap gap-3">
-      <Field label="How long" htmlFor={id + '-minutes'} className="min-w-40 flex-1">
-        <Select
+      <FormField label="How long" htmlFor={id + '-minutes'} className="min-w-40 flex-1">
+        <NativeSelect
           id={id + '-minutes'}
           value={minutes}
           disabled={locked}
           onChange={e => setMinutes(Number(e.target.value))}
         >
           {durations.map(d => (
-            <option key={d.minutes} value={d.minutes}>
+            <NativeSelectOption key={d.minutes} value={d.minutes}>
               {d.label.replace('for ', '')}
-            </option>
+            </NativeSelectOption>
           ))}
-        </Select>
-      </Field>
-      <Field label="How many times" htmlFor={id + '-uses'} className="min-w-40 flex-1">
-        <Select id={id + '-uses'} value={uses} disabled={locked} onChange={e => setUses(Number(e.target.value))}>
+        </NativeSelect>
+      </FormField>
+      <FormField label="How many times" htmlFor={id + '-uses'} className="min-w-40 flex-1">
+        <NativeSelect id={id + '-uses'} value={uses} disabled={locked} onChange={e => setUses(Number(e.target.value))}>
           {useCounts.map(n => (
-            <option key={n} value={n}>
+            <NativeSelectOption key={n} value={n}>
               {n === 1 ? 'Once' : `Up to ${n} times`}
-            </option>
+            </NativeSelectOption>
           ))}
-        </Select>
-      </Field>
+        </NativeSelect>
+      </FormField>
     </div>
   );
 
@@ -149,43 +163,57 @@ export function ActionReview({action, review, onClose}: {action: Action; review:
       footer={
         pending ? (
           <>
-            <Button
-              variant="primary"
+            <Action
               busy={command.busy === 'approve' || command.busy === 'grant'}
               disabled={locked || review.stale}
               onClick={() => void decide('approve')}
             >
               {telegram ? 'Approve and send' : again ? 'Approve and allow again' : 'Approve'}
-            </Button>
-            <Button busy={command.busy === 'deny'} disabled={locked} onClick={() => void decide('deny')}>
+            </Action>
+            <Action
+              variant="outline"
+              busy={command.busy === 'deny'}
+              disabled={locked}
+              onClick={() => void decide('deny')}
+            >
               Deny
-            </Button>
+            </Action>
           </>
         ) : unclear ? (
           <>
-            <Button busy={command.busy === 'ran'} disabled={locked} onClick={() => void resolve('ran')}>
+            <Action
+              variant="outline"
+              busy={command.busy === 'ran'}
+              disabled={locked}
+              onClick={() => void resolve('ran')}
+            >
               {telegram ? 'It was sent' : 'It ran'}
-            </Button>
-            <Button busy={command.busy === 'not_run'} disabled={locked} onClick={() => void resolve('not_run')}>
+            </Action>
+            <Action
+              variant="outline"
+              busy={command.busy === 'not_run'}
+              disabled={locked}
+              onClick={() => void resolve('not_run')}
+            >
               {telegram ? 'It wasn’t sent' : 'It didn’t run'}
-            </Button>
-            <Button
+            </Action>
+            <Action
               variant="ghost"
               busy={command.busy === 'dismissed'}
               disabled={locked}
               onClick={() => void resolve('dismissed')}
             >
               Dismiss
-            </Button>
+            </Action>
           </>
         ) : undefined
       }
     >
       <div className="flex flex-wrap items-center gap-2">
-        <Badge tone={tone} dot>
+        <StatusBadge tone={tone} dot>
           {label}
-        </Badge>
-        <span className="text-xs text-muted" title={fullTime(action.created_at)}>
+        </StatusBadge>
+        <span className="text-xs text-muted-foreground" title={fullTime(action.created_at)}>
           Asked {fromNow(action.created_at)}
         </span>
       </div>
@@ -234,7 +262,7 @@ export function ActionReview({action, review, onClose}: {action: Action; review:
         <>
           {action.summary && (
             <div>
-              <p className="text-xs font-medium text-muted">The assistant says</p>
+              <p className="text-xs font-medium text-muted-foreground">The assistant says</p>
               <p className="mt-1 text-sm">{action.summary}</p>
             </div>
           )}
@@ -255,15 +283,20 @@ export function ActionReview({action, review, onClose}: {action: Action; review:
       )}
 
       {!telegram && pending && (
-        <div className="rounded-lg border border-line p-4">
+        <div className="rounded-lg border p-4">
           <div className="flex items-start justify-between gap-4">
             <div>
               <p className="text-sm font-medium">Allow this exact action again</p>
-              <p className="mt-0.5 text-[13px] text-muted">
+              <p className="mt-0.5 text-sm text-muted-foreground">
                 Next time Nocheh asks for exactly this, it runs without asking you.
               </p>
             </div>
-            <Switch checked={again} onChange={setAgain} label="Allow this exact action again" disabled={locked} />
+            <Switch
+              checked={again}
+              onCheckedChange={setAgain}
+              aria-label="Allow this exact action again"
+              disabled={locked}
+            />
           </div>
           {again && <div className="mt-4">{allowControls}</div>}
         </div>
@@ -274,20 +307,24 @@ export function ActionReview({action, review, onClose}: {action: Action; review:
       {!telegram && !pending && action.state !== 'ambiguous' && (
         <Details summary="Allow this exact action without asking">
           <div className="space-y-3">
-            <p className="text-[13px] text-muted">When Nocheh asks for exactly this again, it runs straight away.</p>
+            <p className="text-sm text-muted-foreground">
+              When Nocheh asks for exactly this again, it runs straight away.
+            </p>
             {allowControls}
-            <Button busy={command.busy === 'grant'} disabled={locked} onClick={() => void allowOnly()}>
+            <Action
+              variant="outline"
+              busy={command.busy === 'grant'}
+              disabled={locked}
+              onClick={() => void allowOnly()}
+            >
               Allow {durationText(minutes, uses)}
-            </Button>
+            </Action>
           </div>
         </Details>
       )}
 
       {action.event_id && (
-        <a
-          className="block text-sm text-accent-text hover:underline"
-          href={'#messages?source=' + encodeURIComponent(action.event_id)}
-        >
+        <a className="block text-sm link" href={'#messages?source=' + encodeURIComponent(action.event_id)}>
           Open the message that asked for this
         </a>
       )}
@@ -313,14 +350,18 @@ function ResultBlock({result}: {result: unknown}) {
         : undefined;
   return (
     <div className="space-y-2">
-      {text ? <Exact label="Result">{text}</Exact> : <p className="text-xs font-medium text-muted">Result</p>}
+      {text ? (
+        <Exact label="Result">{text}</Exact>
+      ) : (
+        <p className="text-xs font-medium text-muted-foreground">Result</p>
+      )}
       <Technical value={result} summary="Full result" />
     </div>
   );
 }
 
 /** Why it ran, and who or what asked when that says more (ADR-0294). */
-function becauseFacts(action: Action, chat: (id: string) => string) {
+function becauseFacts(action: QueuedAction, chat: (id: string) => string) {
   const because = becauseText(action.because, chat);
   const asked = becauseText(action.asked, chat);
   return (

@@ -1,6 +1,11 @@
 /** System › Backups: back up, restore, export, check and restart, with a history of past tasks. */
 import {useState, type ReactNode} from 'react';
 import {Download, History, Settings} from 'lucide-react';
+import {Button} from '@/components/ui/button';
+import {Input} from '@/components/ui/input';
+import {NativeSelect, NativeSelectOption} from '@/components/ui/native-select';
+import {Spinner} from '@/components/ui/spinner';
+import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table';
 import {apiPost, download} from '../../lib/api';
 import {useParam, useSubTab} from '../../lib/navigation';
 import {refreshResources, useResource} from '../../lib/resource';
@@ -16,29 +21,16 @@ import {
   serviceName,
   serviceState,
 } from '../../lib/system-format';
-import {
-  ActionRow,
-  Badge,
-  Button,
-  Card,
-  CardHeader,
-  Dot,
-  Empty,
-  Field,
-  Input,
-  LoadError,
-  LoadingRows,
-  Notice,
-  Pager,
-  Select,
-  Spinner,
-  Table,
-  Td,
-  Technical,
-  Th,
-} from '../../ui/core';
+import {Action} from '../../ui/action';
+import {Technical} from '../../ui/details';
+import {FormField} from '../../ui/form';
+import {Pager} from '../../ui/pager';
+import {ActionRow, Section, SectionHeader} from '../../ui/section';
+import {EmptyState, LoadError, LoadingRows, Notice} from '../../ui/states';
+import {Dot, StatusBadge} from '../../ui/status';
 import {Dialog, Drawer, useFeedback} from '../../ui/overlay';
 import {SubPanel, SubTabs} from '../../ui/page';
+import {List, RowName} from '../../ui/list';
 
 type Job = {
   id: string;
@@ -126,11 +118,10 @@ const zipName = (job: Job) =>
   job.kind === 'operations.portable-export' ? 'nocheh-archive-memory.zip' : 'nocheh-archive.zip';
 const running = (job: Job) => job.state === 'running' || job.state === 'queued';
 
-function DownloadButton({job, size = 'sm'}: {job: Job; size?: 'sm' | 'md'}) {
+function DownloadButton({job, size = 'sm'}: {job: Job; size?: 'sm' | 'default'}) {
   return (
     <Button
       size={size}
-      variant="primary"
       onClick={event => {
         event.stopPropagation();
         download('/exports/' + job.id + '/download', zipName(job));
@@ -218,7 +209,7 @@ export function BackupsView() {
             {last && state && (
               <p className="flex items-center gap-1.5 text-xs">
                 Last run {ago(last.created_at)}
-                <span className="inline-flex items-center gap-1.5 text-fg">
+                <span className="inline-flex items-center gap-1.5 text-foreground">
                   <Dot tone={state.tone} />
                   {state.label}
                 </span>
@@ -231,18 +222,24 @@ export function BackupsView() {
         <span className="inline-flex items-center justify-end gap-2">
           {last && isExport(last) && last.state === 'complete' && <DownloadButton job={last} />}
           {action === 'restore' ? (
-            <Button size="sm" disabled={!!active || !backups.length} onClick={() => setRestoring(true)}>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={!!active || !backups.length}
+              onClick={() => setRestoring(true)}
+            >
               {label}
             </Button>
           ) : (
-            <Button
+            <Action
+              variant="outline"
               size="sm"
               busy={busy === action}
               disabled={!!busy || !!active || unavailable}
               onClick={() => ask(action)}
             >
               {label}
-            </Button>
+            </Action>
           )}
         </span>
       </ActionRow>
@@ -277,20 +274,20 @@ export function BackupsView() {
       </div>
       {tab === 'actions' && (
         <SubPanel id="actions" current={tab}>
-          <Card className="overflow-hidden">
-            <Table aria-label="Backup and maintenance actions" className="max-sm:block">
-              <thead className="max-sm:sr-only">
-                <tr>
-                  <Th scope="col" className="w-52">
+          <Section className="overflow-hidden">
+            <Table stack aria-label="Backup and maintenance actions">
+              <TableHeader>
+                <TableRow>
+                  <TableHead scope="col" className="w-52">
                     Action
-                  </Th>
-                  <Th scope="col">What it does</Th>
-                  <Th scope="col">
+                  </TableHead>
+                  <TableHead scope="col">What it does</TableHead>
+                  <TableHead scope="col">
                     <span className="sr-only">Start</span>
-                  </Th>
-                </tr>
-              </thead>
-              <tbody className="[&>tr:last-child>*]:border-b-0 max-sm:block">
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
                 {row(
                   'backup',
                   'Back up now',
@@ -304,10 +301,7 @@ export function BackupsView() {
                             (schedule.next_at ? ` Next ${dateTime(schedule.next_at)}.` : '')
                           : 'Automatic backups are off.'}{' '}
                         {schedule.skipped === 'low_disk' && 'The last one was skipped: not enough free disk space. '}
-                        <a
-                          className="text-accent-text underline-offset-2 hover:underline"
-                          href={href('settings', {view: 'privacy', tab: 'records'})}
-                        >
+                        <a className="link" href={href('settings', {view: 'privacy', tab: 'records'})}>
                           Change
                         </a>
                       </p>
@@ -343,10 +337,7 @@ export function BackupsView() {
                   offsite && (
                     <p className="text-xs">
                       {offsiteSummary(offsite, !!latest('offsite') && running(latest('offsite')!))}{' '}
-                      <a
-                        className="text-accent-text underline-offset-2 hover:underline"
-                        href={href('settings', {view: 'privacy', tab: 'offsite'})}
-                      >
+                      <a className="link" href={href('settings', {view: 'privacy', tab: 'offsite'})}>
                         {offsite.enabled ? 'Change' : 'Set up'}
                       </a>
                     </p>
@@ -385,9 +376,9 @@ export function BackupsView() {
                   'Restarts the assistant and workers. Replies pause for about a minute.',
                   'Restart…',
                 )}
-              </tbody>
+              </TableBody>
             </Table>
-          </Card>
+          </Section>
         </SubPanel>
       )}
       {tab === 'history' && (
@@ -481,29 +472,31 @@ function RestoreDialog({
       description="This makes a second, switched-off copy of Nocheh from the backup. Telegram and scheduled work stay off in it."
       footer={
         <>
-          <Button onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button
-            variant="danger"
+          <Button variant="outline" onClick={() => onOpenChange(false)}>
+            Cancel
+          </Button>
+          <Action
+            variant="destructive"
             busy={busy}
             disabled={!ready}
             onClick={() => chosen && onRestore(chosen.id, portNumber)}
           >
             Restore backup
-          </Button>
+          </Action>
         </>
       }
     >
       <div className="space-y-4">
-        <Field label="Backup" htmlFor="restore-backup">
-          <Select id="restore-backup" value={chosen?.id ?? ''} onChange={e => setBackup(e.target.value)}>
+        <FormField label="Backup" htmlFor="restore-backup">
+          <NativeSelect id="restore-backup" value={chosen?.id ?? ''} onChange={e => setBackup(e.target.value)}>
             {backups.map(b => (
-              <option key={b.id} value={b.id}>
+              <NativeSelectOption key={b.id} value={b.id}>
                 {dateTime(b.created_at)} · {count(b.files)} files{b.automatic ? ' · automatic' : ''}
-              </option>
+              </NativeSelectOption>
             ))}
-          </Select>
-        </Field>
-        <Field
+          </NativeSelect>
+        </FormField>
+        <FormField
           label="Address for the restored copy"
           htmlFor="restore-port"
           hint="A free local port between 1024 and 65535. The copy opens there so you can check it."
@@ -515,11 +508,11 @@ function RestoreDialog({
             value={port}
             onChange={e => setPort(e.target.value.replace(/\D/g, ''))}
           />
-        </Field>
+        </FormField>
         <Notice tone="warn">Restoring uses disk space and runs extra services until you remove the copy.</Notice>
-        <Field label={<>Type “restore” to confirm</>} htmlFor="restore-confirm">
+        <FormField label={<>Type “restore” to confirm</>} htmlFor="restore-confirm">
           <Input id="restore-confirm" value={typed} autoComplete="off" onChange={e => setTyped(e.target.value)} />
-        </Field>
+        </FormField>
         {problem && <Notice tone="bad">{problem}</Notice>}
       </div>
     </Dialog>
@@ -532,71 +525,59 @@ function JobHistory({tasks, loading}: {tasks: Job[]; loading: boolean}) {
   const [page, setPage] = useState(0);
   const at = Math.min(page, Math.max(0, Math.ceil(tasks.length / HISTORY) - 1));
   return (
-    <Card>
-      <CardHeader
+    <Section>
+      <SectionHeader
         title="History"
         description="Backups, exports, checks, restarts and settings changes being applied."
       />
-      <div className="mt-3 border-t border-line">
+      <div className="border-t">
         {loading ? (
           <LoadingRows rows={3} />
         ) : !tasks.length ? (
-          <Empty icon={History} title="Nothing here yet">
+          <EmptyState icon={History} title="Nothing here yet">
             Tasks you start under Actions, and settings you apply, are listed here with their result.
-          </Empty>
+          </EmptyState>
         ) : (
           <>
-            <Table aria-label="History" className="max-sm:block">
-              <thead className="max-sm:sr-only">
-                <tr>
-                  <Th scope="col">Task</Th>
-                  <Th scope="col">Result</Th>
-                  <Th scope="col">When</Th>
-                  <Th scope="col">Status</Th>
-                  <Th scope="col">
+            <Table stack aria-label="History">
+              <TableHeader>
+                <TableRow>
+                  <TableHead scope="col">Task</TableHead>
+                  <TableHead scope="col">Result</TableHead>
+                  <TableHead scope="col">When</TableHead>
+                  <TableHead scope="col">Status</TableHead>
+                  <TableHead scope="col">
                     <span className="sr-only">Download</span>
-                  </Th>
-                </tr>
-              </thead>
-              <tbody className="max-sm:block">
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
                 {tasks.slice(at * HISTORY, at * HISTORY + HISTORY).map(job => {
                   const state = jobState(job.state);
                   return (
-                    <tr
-                      key={job.id}
-                      className="cursor-pointer hover:bg-subtle/60 max-sm:flex max-sm:flex-wrap max-sm:items-center max-sm:gap-x-3 max-sm:border-b max-sm:border-line max-sm:px-4 max-sm:py-2"
-                      onClick={() => setParams({job: job.id})}
-                    >
-                      <Td className="max-sm:w-full max-sm:border-0 max-sm:p-0">
-                        <button
-                          type="button"
-                          className="text-left font-medium hover:underline"
-                          onClick={() => setParams({job: job.id})}
-                        >
-                          {taskName(job)}
-                        </button>
-                      </Td>
-                      <Td className="text-[13px] text-muted max-sm:w-full max-sm:border-0 max-sm:p-0">
-                        {jobOutcome(job)}
-                      </Td>
-                      <Td className="text-[13px] whitespace-nowrap text-muted max-sm:border-0 max-sm:p-0 max-sm:py-1">
+                    <TableRow key={job.id} className="cursor-pointer" onClick={() => setParams({job: job.id})}>
+                      <TableCell className="stacked:w-full">
+                        <RowName onClick={() => setParams({job: job.id})}>{taskName(job)}</RowName>
+                      </TableCell>
+                      <TableCell className="text-sm text-muted-foreground stacked:w-full">{jobOutcome(job)}</TableCell>
+                      <TableCell className="text-sm whitespace-nowrap text-muted-foreground">
                         <time dateTime={job.created_at} title={dateTime(job.created_at)}>
                           {ago(job.created_at)}
                         </time>
-                      </Td>
-                      <Td className="text-[13px] whitespace-nowrap max-sm:border-0 max-sm:p-0">
+                      </TableCell>
+                      <TableCell className="text-sm whitespace-nowrap">
                         <span className="inline-flex items-center gap-1.5">
                           <Dot tone={state.tone} />
                           {state.label}
                         </span>
-                      </Td>
-                      <Td className="py-1.5 text-right whitespace-nowrap max-sm:ml-auto max-sm:border-0 max-sm:p-0">
+                      </TableCell>
+                      <TableCell className="py-1.5 text-right whitespace-nowrap stacked:ml-auto">
                         {isExport(job) && job.state === 'complete' && <DownloadButton job={job} />}
-                      </Td>
-                    </tr>
+                      </TableCell>
+                    </TableRow>
                   );
                 })}
-              </tbody>
+              </TableBody>
             </Table>
             <Pager
               page={at}
@@ -607,7 +588,7 @@ function JobHistory({tasks, loading}: {tasks: Job[]; loading: boolean}) {
           </>
         )}
       </div>
-    </Card>
+    </Section>
   );
 }
 
@@ -623,7 +604,9 @@ function JobDrawer({tasks}: {tasks: Job[]}) {
       onOpenChange={open => !open && setParams({job: null})}
       title={job ? taskName(job) : 'Task'}
       description={job ? dateTime(job.created_at) : undefined}
-      footer={job && isExport(job) && job.state === 'complete' ? <DownloadButton job={job} size="md" /> : undefined}
+      footer={
+        job && isExport(job) && job.state === 'complete' ? <DownloadButton job={job} size="default" /> : undefined
+      }
     >
       {!job ? (
         <Notice tone="warn" title="This task isn’t in the list">
@@ -632,32 +615,32 @@ function JobDrawer({tasks}: {tasks: Job[]}) {
       ) : (
         <div className="space-y-5">
           <div className="flex items-center gap-2">
-            <Badge tone={state!.tone} dot>
+            <StatusBadge tone={state!.tone} dot>
               {state!.label}
-            </Badge>
+            </StatusBadge>
             <span className="text-sm">{jobOutcome(job)}</span>
           </div>
           {result.execution_holds && Object.values(result.execution_holds).some(Boolean) && (
             <Notice tone="info">The restored copy is on hold so you can check waiting work before using it.</Notice>
           )}
           {result.status === 'restored_inactive' && (
-            <p className="text-sm text-muted">
+            <p className="text-sm text-muted-foreground">
               {count(result.verified_tables?.length ?? 0)} tables and {count(result.verified_state_files ?? 0)} files
               checked.
             </p>
           )}
           {containers.length > 0 && (
-            <ul className="divide-y divide-line rounded-lg border border-line">
+            <List bordered>
               {containers.map(row => {
                 const service = serviceState(row.state);
                 return (
                   <li key={row.service} className="flex items-center gap-3 px-3 py-2 text-sm">
                     <span className="min-w-0 flex-1">{serviceName(row)}</span>
-                    <Badge tone={service.tone}>{service.label}</Badge>
+                    <StatusBadge tone={service.tone}>{service.label}</StatusBadge>
                   </li>
                 );
               })}
-            </ul>
+            </List>
           )}
           <Technical value={job} />
         </div>

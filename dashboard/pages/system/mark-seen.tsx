@@ -4,7 +4,7 @@ import {useState} from 'react';
 import {Eye} from 'lucide-react';
 import {apiPost} from '../../lib/api';
 import {refreshResources} from '../../lib/resource';
-import {Button} from '../../ui/core';
+import {Action} from '../../ui/action';
 import {useFeedback} from '../../ui/overlay';
 
 type Target = {id: string} | {state: 'failed' | 'ambiguous' | 'learning'; count: number};
@@ -15,7 +15,7 @@ export function MarkSeen({
   label = 'Mark as seen',
 }: {
   target: Target;
-  size?: 'sm' | 'md';
+  size?: 'sm' | 'default';
   label?: string;
 }) {
   const {toast, confirm} = useFeedback();
@@ -46,7 +46,8 @@ export function MarkSeen({
     }
   };
   return (
-    <Button
+    <Action
+      variant="outline"
       size={size}
       busy={busy}
       onClick={event => {
@@ -56,6 +57,6 @@ export function MarkSeen({
     >
       <Eye aria-hidden />
       {label}
-    </Button>
+    </Action>
   );
 }

@@ -4,12 +4,18 @@
  * unlinked here too. The code is shown once and never kept.
  */
 import {useEffect, useState} from 'react';
+import {Input} from '@/components/ui/input';
+import {Switch} from '@/components/ui/switch';
 import {apiPost, type ApiError} from '../../lib/api';
 import {useResource} from '../../lib/resource';
 import {useSettings} from '../../lib/settings';
 import {dateTime, whatsappReason} from '../../lib/system-format';
 import {useFeedback} from '../../ui/overlay';
-import {Badge, Button, Card, CardHeader, Input, Notice, SettingRow, Switch, ToggleCard, type Tone} from '../../ui/core';
+import {Action} from '../../ui/action';
+import {Section, SectionHeader} from '../../ui/section';
+import {SettingRow, ToggleCard} from '../../ui/setting';
+import {Notice} from '../../ui/states';
+import {StatusBadge, type Tone} from '../../ui/status';
 import {Unsaved} from './telegram';
 
 export const whatsappKeys = ['WHATSAPP_ENABLED', 'WHATSAPP_OWNER_ID', 'WHATSAPP_TYPING', 'WHATSAPP_REACTIONS'];
@@ -147,7 +153,7 @@ export function WhatsAppSettings() {
           htmlFor="whatsapp-owner"
         >
           <div className="flex items-center gap-2">
-            <span aria-hidden className="text-sm text-muted">
+            <span aria-hidden className="text-sm text-muted-foreground">
               +
             </span>
             <Input
@@ -175,10 +181,10 @@ export function WhatsAppSettings() {
           <div className="flex sm:justify-end">
             <Switch
               id="whatsapp-typing"
-              label="Show typing in WhatsApp"
+              aria-label="Show typing in WhatsApp"
               checked={s.value('WHATSAPP_TYPING') !== 'false'}
               disabled={s.busy}
-              onChange={on => s.set('WHATSAPP_TYPING', on ? 'true' : 'false')}
+              onCheckedChange={on => s.set('WHATSAPP_TYPING', on ? 'true' : 'false')}
             />
           </div>
         </SettingRow>
@@ -195,10 +201,10 @@ export function WhatsAppSettings() {
           <div className="flex sm:justify-end">
             <Switch
               id="whatsapp-reactions"
-              label="React in WhatsApp"
+              aria-label="React in WhatsApp"
               checked={s.value('WHATSAPP_REACTIONS') !== 'false'}
               disabled={s.busy}
-              onChange={on => s.set('WHATSAPP_REACTIONS', on ? 'true' : 'false')}
+              onCheckedChange={on => s.set('WHATSAPP_REACTIONS', on ? 'true' : 'false')}
             />
           </div>
         </SettingRow>
@@ -281,35 +287,34 @@ function LinkedPhone({ownerNumber}: {ownerNumber: string}) {
   };
 
   return (
-    <Card aria-labelledby="whatsapp-link-title">
-      <CardHeader
+    <Section aria-labelledby="whatsapp-link-title">
+      <SectionHeader
         id="whatsapp-link-title"
         title={
           <>
             Linked phone{' '}
-            <Badge tone={summary.tone} className="ml-1 align-middle">
+            <StatusBadge tone={summary.tone} className="ml-1 align-middle">
               {summary.label}
-            </Badge>
+            </StatusBadge>
           </>
         }
         description="The spare phone whose number Nocheh answers from. Keep it charged and online now and then."
-        className="pb-3"
       />
-      <div className="border-t border-line">
+      <div className="border-t">
         {link.error && !current ? (
-          <p role="alert" className="px-5 py-4 text-[13px] text-bad">
+          <p role="alert" className="px-4 py-4 text-sm text-destructive">
             {problem({message: link.error})}
           </p>
         ) : (
-          summary.detail && <p className="px-5 py-4 text-[13px] text-muted">{summary.detail}</p>
+          summary.detail && <p className="px-4 py-4 text-sm text-muted-foreground">{summary.detail}</p>
         )}
         {code && (
-          <div role="status" className="border-t border-line px-5 py-4">
-            <p className="text-[13px] text-muted">Your code</p>
+          <div role="status" className="border-t px-4 py-4">
+            <p className="text-sm text-muted-foreground">Your code</p>
             <p className="mt-1 font-mono text-3xl font-semibold tracking-widest" aria-label="Pairing code">
               {shownCode(code.code)}
             </p>
-            <ol className="mt-3 list-decimal space-y-0.5 pl-5 text-[13px]">
+            <ol className="mt-3 list-decimal space-y-0.5 pl-4 text-sm">
               <li>On the spare phone, open WhatsApp › Settings › Linked devices.</li>
               <li>Tap Link a device, then Link with phone number instead.</li>
               <li>Type the code. It works until {dateTime(code.expires_at)}.</li>
@@ -332,27 +337,32 @@ function LinkedPhone({ownerNumber}: {ownerNumber: string}) {
                 disabled={!!busy}
                 onChange={e => setPhone(e.target.value)}
               />
-              <Button disabled={!!busy || !phone.trim()} busy={busy === 'pair'} onClick={() => void pair()}>
+              <Action
+                variant="outline"
+                disabled={!!busy || !phone.trim()}
+                busy={busy === 'pair'}
+                onClick={() => void pair()}
+              >
                 {code ? 'New code' : 'Get code'}
-              </Button>
+              </Action>
             </div>
           </SettingRow>
         )}
         {canUnlink && (
           <SettingRow title="Unlink" description="Removes the link and deletes its keys. Link a phone again any time.">
             <div className="flex sm:justify-end">
-              <Button variant="danger" disabled={!!busy} busy={busy === 'unlink'} onClick={() => void unlink()}>
+              <Action variant="destructive" disabled={!!busy} busy={busy === 'unlink'} onClick={() => void unlink()}>
                 Unlink
-              </Button>
+              </Action>
             </div>
           </SettingRow>
         )}
         {error && (
-          <p role="alert" className="border-t border-line px-5 py-3 text-[13px] text-bad">
+          <p role="alert" className="border-t px-4 py-3 text-sm text-destructive">
             {error}
           </p>
         )}
       </div>
-    </Card>
+    </Section>
   );
 }

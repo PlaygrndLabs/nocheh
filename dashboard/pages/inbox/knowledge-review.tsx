@@ -1,12 +1,16 @@
 /** A proposed change to how memory is organized: projects, names, corrections, sharing rules. */
 import type {ReactNode} from 'react';
-import {Badge, Button, Details, Notice, Technical} from '../../ui/core';
+import {Action} from '../../ui/action';
+import {Details, Technical} from '../../ui/details';
+import {Notice} from '../../ui/states';
+import {StatusBadge} from '../../ui/status';
 import {useFeedback} from '../../ui/overlay';
 import {knowledgeDecisionControls} from '../../lib/supervision';
 import {otherGroupsText, projectTasksWarning, relatedGroupsHint, sharingProjectNote} from '../chats/rule-dialog';
 import {useChatDirectory} from '../../lib/chat-directory';
 import {OriginalNames} from '../../lib/originals';
 import {EvidenceLinks, Fact, Facts, ReviewDrawer, type ReviewState} from './review-drawer';
+import {proposalEffect, proposalTitle} from './decision-lines';
 import {stateLabel, useChatNames, useCommand} from './shared';
 
 type ProjectGroups = {id: string; name: string; groups: string[]};
@@ -66,33 +70,6 @@ export type Proposal = {
   /** Private chats a proposal saved before they were refused still names; it never applies (ADR-0242). */
   private_chats?: string[];
 };
-
-const titles: Record<string, string> = {
-  organization: 'Organize chats into projects',
-  project_save: 'Save a project',
-  project_assignment: 'Move a chat to a project',
-  entity_rename: 'Rename someone',
-  entity_correct: 'Correct something Nocheh knows',
-  entity_merge: 'Treat two people as one',
-  entity_unmerge: 'Separate two people',
-  sharing_rule: 'Change a sharing rule',
-  fact_grant: 'Let a chat use a fact',
-  fact_revoke: 'Stop a chat using a fact',
-};
-const effects: Record<string, string> = {
-  organization: 'Creates projects and moves chats into them.',
-  project_save: 'Saves this project’s name, description and status. Archiving keeps its history.',
-  project_assignment: 'Changes which project this chat belongs to.',
-  entity_rename: 'Changes the name Nocheh shows for them.',
-  entity_correct: 'Replaces what Nocheh believes with your correction. The old version is kept in history.',
-  entity_merge: 'Links these as the same person. Check the evidence first.',
-  entity_unmerge: 'Undoes a link between two people. The earlier decision stays in history.',
-  sharing_rule: 'Changes which chats share with which, and how.',
-  fact_grant: 'Lets this chat use the wording below.',
-  fact_revoke: 'Stops this chat using the fact from now on. Messages already sent stay sent.',
-};
-export const proposalTitle = (kind: string) => titles[kind] ?? 'Change how memory is organized';
-export const proposalEffect = (kind: string) => effects[kind] ?? 'Applies the exact change shown.';
 
 const fieldLabels: Record<string, string> = {
   name: 'Name',
@@ -192,48 +169,55 @@ export function KnowledgeReview({
   if (proposal.state === 'review')
     footer = (
       <>
-        <Button
-          variant="primary"
+        <Action
           busy={command.busy === 'approve'}
           disabled={!controls.approve || privateChats.length > 0}
           onClick={() => void decide('approve', 'Approved. It applies in a moment.')}
         >
           Approve
-        </Button>
-        <Button
+        </Action>
+        <Action
+          variant="outline"
           busy={command.busy === 'reject'}
           disabled={!controls.reject}
           onClick={() => void decide('reject', 'Rejected.')}
         >
           Reject
-        </Button>
+        </Action>
       </>
     );
   else if (['queued', 'waiting'].includes(proposal.state))
     footer = (
-      <Button
+      <Action
+        variant="outline"
         busy={command.busy === 'cancel'}
         disabled={!controls.cancel}
         onClick={() => void decide('cancel', 'Cancelled.')}
       >
         Cancel this change
-      </Button>
+      </Action>
     );
   else if (['stale', 'failed'].includes(proposal.state))
     footer = (
-      <Button
+      <Action
+        variant="outline"
         busy={command.busy === 'cancel'}
         disabled={!controls.cancel}
         onClick={() => void decide('cancel', 'Dismissed.')}
       >
         Dismiss
-      </Button>
+      </Action>
     );
   else if (proposal.state === 'applied' && kind === 'organization')
     footer = (
-      <Button variant="danger" busy={command.busy === 'undo'} disabled={!controls.undo} onClick={() => void undo()}>
+      <Action
+        variant="destructive"
+        busy={command.busy === 'undo'}
+        disabled={!controls.undo}
+        onClick={() => void undo()}
+      >
         Undo
-      </Button>
+      </Action>
     );
 
   const topics = Object.entries(proposal.affected_topics ?? {}).filter(([, list]) => list.length > 0);
@@ -253,9 +237,9 @@ export function KnowledgeReview({
         error={command.error}
         footer={footer}
       >
-        <Badge tone={tone} dot>
+        <StatusBadge tone={tone} dot>
           {label}
-        </Badge>
+        </StatusBadge>
         {proposal.state === 'stale' && (
           <Notice tone="warn" title="Can’t be applied">
             Something changed after this was prepared. Dismiss it; Nocheh will suggest a fresh one if still needed.
@@ -269,7 +253,7 @@ export function KnowledgeReview({
           </Notice>
         )}
         {['queued', 'waiting'].includes(proposal.state) && (
-          <p className="text-[13px] text-muted">
+          <p className="text-sm text-muted-foreground">
             You approved this. It applies when Nocheh is not in the middle of a reply.
           </p>
         )}
@@ -297,7 +281,7 @@ export function KnowledgeReview({
           </Notice>
         )}
         {content.reason && (
-          <blockquote dir="auto" className="border-l-2 border-line-strong pl-3 text-sm text-fg/80">
+          <blockquote dir="auto" className="border-l-2 border-input pl-3 text-sm text-foreground/80">
             {content.reason}
           </blockquote>
         )}
@@ -309,9 +293,11 @@ export function KnowledgeReview({
                 <h3 className="mb-2 text-sm font-semibold">New projects</h3>
                 <ul className="space-y-2">
                   {content.creates.map((create: any) => (
-                    <li key={create.key} className="rounded-lg border border-line p-3">
+                    <li key={create.key} className="rounded-lg border p-3">
                       <p className="text-sm font-medium">{create.name}</p>
-                      {create.description && <p className="mt-0.5 text-[13px] text-muted">{create.description}</p>}
+                      {create.description && (
+                        <p className="mt-0.5 text-sm text-muted-foreground">{create.description}</p>
+                      )}
                       <div className="mt-2">
                         <EvidenceLinks ids={create.evidence_ids ?? []} />
                       </div>
@@ -325,11 +311,11 @@ export function KnowledgeReview({
                 <h3 className="mb-2 text-sm font-semibold">Chats to move</h3>
                 <ul className="space-y-2">
                   {content.assignments.map((assignment: any) => (
-                    <li key={assignment.space_id} className="rounded-lg border border-line p-3">
+                    <li key={assignment.space_id} className="rounded-lg border p-3">
                       <p className="text-sm">
                         <span className="font-medium">{chat(assignment.space_id)}</span> → {projectName(assignment)}
                       </p>
-                      {assignment.reason && <p className="mt-0.5 text-[13px] text-muted">{assignment.reason}</p>}
+                      {assignment.reason && <p className="mt-0.5 text-sm text-muted-foreground">{assignment.reason}</p>}
                       <div className="mt-2">
                         <EvidenceLinks ids={assignment.evidence_ids ?? []} />
                       </div>
@@ -392,8 +378,8 @@ export function KnowledgeReview({
         {topics.length > 0 && (
           <section>
             <h3 className="mb-1 text-sm font-semibold">Topics that follow their group</h3>
-            <p className="mb-2 text-[13px] text-muted">These topics move with their group too.</p>
-            <ul className="list-disc space-y-0.5 pl-5 text-sm">
+            <p className="mb-2 text-sm text-muted-foreground">These topics move with their group too.</p>
+            <ul className="list-disc space-y-0.5 pl-4 text-sm">
               {topics
                 .flatMap(([, list]) => list)
                 .map(topic => (

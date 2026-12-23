@@ -4,7 +4,8 @@
  * (ADR-0252): a chat is chosen from the list, never typed as an id.
  */
 import {useDeferredValue, useId, useState, type ReactNode} from 'react';
-import {Check, X} from 'lucide-react';
+import {Check} from 'lucide-react';
+import {Input} from '@/components/ui/input';
 import {useResource} from '../../lib/resource';
 import {useChatDirectory} from '../../lib/chat-directory';
 import {
@@ -17,8 +18,8 @@ import {
   type Directory,
 } from '../../lib/chats-model';
 import {cn} from '../../lib/utils';
-import {Input} from '../../ui/core';
 import {otherPrivate} from '../messages/chat-names';
+import {Chip, ChipList} from '../../ui/chip';
 
 export function ChatPicker({
   label,
@@ -90,31 +91,17 @@ export function ChatPicker({
 
   return (
     <div className={compact ? 'space-y-1.5' : 'space-y-2'}>
-      <label htmlFor={id} className="text-[13px] font-medium">
+      <label htmlFor={id} className="text-sm font-medium">
         {label}
       </label>
       {value.length > 0 && (
-        <ul className="flex flex-wrap gap-1.5" aria-label={'Chosen: ' + label}>
+        <ChipList label={'Chosen: ' + label}>
           {value.map(space => (
-            <li
-              key={space}
-              className="inline-flex max-w-full items-center gap-1 rounded-full border border-line bg-subtle py-0.5 pr-1 pl-2.5 text-xs"
-            >
-              <span className="truncate" dir="auto">
-                {chip(space)}
-              </span>
-              <button
-                type="button"
-                disabled={disabled}
-                aria-label={'Remove ' + chip(space)}
-                className="rounded-full p-0.5 text-muted hover:bg-line hover:text-fg"
-                onClick={() => toggle(space)}
-              >
-                <X className="size-3.5" aria-hidden />
-              </button>
-            </li>
+            <Chip key={space} item disabled={disabled} remove={'Remove ' + chip(space)} onRemove={() => toggle(space)}>
+              {chip(space)}
+            </Chip>
           ))}
-        </ul>
+        </ChipList>
       )}
       <div
         className="relative"
@@ -136,14 +123,14 @@ export function ChatPicker({
         {(!compact || open) && (
           <div
             className={cn(
-              'max-h-48 overflow-y-auto rounded-lg border border-line',
-              compact && 'absolute inset-x-0 top-full z-20 mt-1 bg-surface shadow-lg',
+              'max-h-48 overflow-y-auto rounded-lg border',
+              compact && 'absolute inset-x-0 top-full z-20 mt-1 bg-card shadow-lg',
             )}
           >
             {resource.error && !resource.data ? (
-              <p className="px-3 py-2 text-[13px] text-warn">Chats couldn’t be loaded. Try again shortly.</p>
+              <p className="px-3 py-2 text-sm text-warning">Chats couldn’t be loaded. Try again shortly.</p>
             ) : !resource.data ? (
-              <p className="px-3 py-2 text-[13px] text-muted">Loading…</p>
+              <p className="px-3 py-2 text-sm text-muted-foreground">Loading…</p>
             ) : (
               <ul role="listbox" aria-label={label} aria-multiselectable={multiple || undefined}>
                 {rows.map(row => {
@@ -155,32 +142,29 @@ export function ChatPicker({
                         disabled={disabled}
                         onClick={() => toggle(row.space_id)}
                         className={cn(
-                          'flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-subtle',
-                          chosen && 'bg-accent-soft',
+                          'flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-accent/50',
+                          chosen && 'bg-accent',
                         )}
                       >
                         <span className="min-w-0 flex-1 truncate" dir="auto">
                           {display(row)}
                           {/* A chat with no name is told apart by its Telegram ID, which the search finds too. */}
                           {!row.name?.trim() && currentAppId(row) && (
-                            <span className="ml-2 text-xs text-muted">{currentAppId(row)}</span>
+                            <span className="ml-2 text-xs text-muted-foreground">{currentAppId(row)}</span>
                           )}
                         </span>
-                        <span className="shrink-0 text-xs text-muted">
+                        <span className="shrink-0 text-xs text-muted-foreground">
                           {detail ? detail(row) : wholeGroups ? null : kindLabel(row)}
                         </span>
                         {!onPick && (
-                          <Check
-                            className={cn('size-4 shrink-0 text-accent-text', !chosen && 'invisible')}
-                            aria-hidden
-                          />
+                          <Check className={cn('size-4 shrink-0 text-primary', !chosen && 'invisible')} aria-hidden />
                         )}
                       </button>
                     </li>
                   );
                 })}
                 {!rows.length && (
-                  <li className="px-3 py-2 text-[13px] text-muted">
+                  <li className="px-3 py-2 text-sm text-muted-foreground">
                     {deferred && refused.length && wholeGroups
                       ? 'Only whole groups can be chosen here. A topic follows its group, and a private chat never joins.'
                       : deferred && refused.length && groupsOnly
@@ -195,7 +179,7 @@ export function ChatPicker({
           </div>
         )}
       </div>
-      {hint && <p className="text-xs text-muted">{hint}</p>}
+      {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
     </div>
   );
 }

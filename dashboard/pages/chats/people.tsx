@@ -4,13 +4,17 @@
  * someone seen here who isn't a member has "Make member", which opens the add flow with them (step 3).
  */
 import {UserPlus} from 'lucide-react';
+import {Button} from '@/components/ui/button';
 import {refreshResources} from '../../lib/resource';
 import {href} from '../../lib/routes';
 import {isOn, type Chat} from '../../lib/chats-model';
-import {Badge, Button, Card, CardBody, CardHeader, LoadError, LoadingRows} from '../../ui/core';
+import {Section, SectionBody, SectionHeader} from '../../ui/section';
+import {LoadError, LoadingRows} from '../../ui/states';
+import {StatusBadge} from '../../ui/status';
 import {addMemberHref, memberHref, useKnownPeople, useMembers} from '../members/hooks';
 import {byName, inGroup, memberHere, personMeta, personName} from '../members/model';
 import type {Telegram} from './shared';
+import {List} from '../../ui/list';
 
 export function MembersHere({group: chat, telegram}: {group: Chat; telegram: Telegram}) {
   const list = useMembers();
@@ -24,8 +28,8 @@ export function MembersHere({group: chat, telegram}: {group: Chat; telegram: Tel
   const talking = members.filter(member => memberHere(member, group)?.label === 'Can talk here').length;
 
   return (
-    <Card>
-      <CardHeader
+    <Section>
+      <SectionHeader
         title="Members here"
         description={
           on
@@ -35,27 +39,27 @@ export function MembersHere({group: chat, telegram}: {group: Chat; telegram: Tel
             : 'Nocheh is off in this group, so nobody talks to it here until you turn it on.'
         }
         action={
-          <a href={href('members')} className="text-[13px] font-medium text-accent-text hover:underline">
+          <a href={href('members')} className="link text-sm font-medium">
             Members page
           </a>
         }
       />
-      <CardBody className="pt-3">
+      <SectionBody className="pt-3">
         {list.error && !list.data ? (
           <LoadError what="members" onRetry={() => void refreshResources()} />
         ) : !list.data ? (
           <LoadingRows rows={2} />
         ) : (
           <>
-            <ul aria-label="Members here" className="divide-y divide-line rounded-lg border border-line">
+            <List bordered aria-label="Members here">
               <li className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-medium" dir="auto">
                     {(owner && known.get(owner)?.name) || 'You'}
                   </p>
-                  {owner && <p className="text-xs text-muted">ID {owner}</p>}
+                  {owner && <p className="text-xs text-muted-foreground">ID {owner}</p>}
                 </div>
-                <Badge tone="good">You · always</Badge>
+                <StatusBadge tone="good">You · always</StatusBadge>
               </li>
               {members.map(member => {
                 const status = memberHere(member, group)!;
@@ -65,29 +69,26 @@ export function MembersHere({group: chat, telegram}: {group: Chat; telegram: Tel
                     <div className="min-w-0 flex-1">
                       <a
                         href={memberHref(member.id)}
-                        className="block truncate text-sm font-medium text-accent-text hover:underline"
+                        className="block truncate text-sm font-medium underline-offset-4 hover:underline"
                         dir="auto"
                       >
                         {personName(member, known)}
                       </a>
-                      {meta && <p className="text-xs text-muted">{meta}</p>}
+                      {meta && <p className="text-xs text-muted-foreground">{meta}</p>}
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
-                      {status.group.new && <Badge tone="info">New here</Badge>}
-                      <Badge tone={status.tone}>{status.label}</Badge>
+                      {status.group.new && <StatusBadge tone="info">New here</StatusBadge>}
+                      <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
                     </div>
                   </li>
                 );
               })}
-            </ul>
-            {!members.length && <p className="mt-3 text-[13px] text-muted">No members here yet.</p>}
+            </List>
+            {!members.length && <p className="mt-3 text-sm text-muted-foreground">No members here yet.</p>}
             {people.length > 0 && (
               <>
-                <h3 className="mt-5 text-[13px] font-medium">Seen here, not members</h3>
-                <ul
-                  aria-label="Seen here, not members"
-                  className="mt-2 divide-y divide-line rounded-lg border border-line"
-                >
+                <h3 className="mt-5 text-sm font-medium">Seen here, not members</h3>
+                <List bordered aria-label="Seen here, not members" className="mt-2">
                   {people.map(person => {
                     const name = personName(person, known);
                     const meta = personMeta(person, known);
@@ -97,9 +98,9 @@ export function MembersHere({group: chat, telegram}: {group: Chat; telegram: Tel
                           <p className="truncate text-sm font-medium" dir="auto">
                             {name}
                           </p>
-                          {meta && <p className="text-xs text-muted">{meta}</p>}
+                          {meta && <p className="text-xs text-muted-foreground">{meta}</p>}
                         </div>
-                        <Button asChild size="sm">
+                        <Button variant="outline" asChild size="sm">
                           <a href={addMemberHref(person.account_id)} aria-label={'Make ' + name + ' a member'}>
                             <UserPlus aria-hidden /> Make member
                           </a>
@@ -107,18 +108,18 @@ export function MembersHere({group: chat, telegram}: {group: Chat; telegram: Tel
                       </li>
                     );
                   })}
-                </ul>
+                </List>
               </>
             )}
             {!people.length && !members.length && (
-              <p className="mt-1 text-[13px] text-muted">
+              <p className="mt-1 text-sm text-muted-foreground">
                 People show here once Nocheh sees them write in this group. You can also add a member by their Telegram
                 user ID on the Members page.
               </p>
             )}
           </>
         )}
-      </CardBody>
-    </Card>
+      </SectionBody>
+    </Section>
   );
 }

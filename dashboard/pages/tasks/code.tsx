@@ -6,8 +6,10 @@
  */
 import {useState} from 'react';
 import {GitBranch, GitMerge, X} from 'lucide-react';
+import {Button} from '@/components/ui/button';
+import {Input} from '@/components/ui/input';
 import {ago} from '../../lib/system-format';
-import {Badge, Button, Input} from '../../ui/core';
+import {StatusBadge} from '../../ui/status';
 import {useCommand} from '../memory/shared';
 import type {CodeBranch, Detail} from './model';
 
@@ -29,20 +31,20 @@ function BranchState({branch}: {branch: CodeBranch}) {
   const {push, merge} = branch;
   const count = push?.commits ?? null;
   return (
-    <div className="min-w-0 space-y-0.5 text-xs text-muted">
+    <div className="min-w-0 space-y-0.5 text-xs text-muted-foreground">
       {merge && (
         <p className="flex flex-wrap items-center gap-1.5">
           <GitMerge aria-hidden className="size-3.5 shrink-0" />
           {merge.url ? (
-            <a className="text-accent-text hover:underline" href={merge.url} target="_blank" rel="noreferrer">
+            <a className="link" href={merge.url} target="_blank" rel="noreferrer">
               Merge request !{merge.id}
             </a>
           ) : (
             <span>Merge request !{merge.id}</span>
           )}
-          <Badge tone={mergeWords[merge.state].tone}>{mergeWords[merge.state].label}</Badge>
+          <StatusBadge tone={mergeWords[merge.state].tone}>{mergeWords[merge.state].label}</StatusBadge>
           {merge.title && (
-            <span dir="auto" className="min-w-0 break-words text-fg">
+            <span dir="auto" className="min-w-0 break-words text-foreground">
               {merge.title}
             </span>
           )}
@@ -55,7 +57,7 @@ function BranchState({branch}: {branch: CodeBranch}) {
           {push.title && (
             <>
               {': '}
-              <span dir="auto" className="text-fg">
+              <span dir="auto" className="text-foreground">
                 {push.title}
               </span>
             </>
@@ -93,15 +95,17 @@ export function TaskBranches({
   };
   const typedOk = branchPattern.test(typed.trim());
   return (
-    <section className="space-y-3 border-t border-line pt-4" aria-label="Branches">
-      <h3 className="text-[13px] font-semibold">Branches</h3>
-      {editing && !readOnly && <p className="text-xs text-muted">Save or discard your edits to change the branches.</p>}
-      {command.error && <p className="text-xs text-bad">{command.error}</p>}
+    <section className="space-y-3 border-t pt-4" aria-label="Branches">
+      <h3 className="text-sm font-semibold">Branches</h3>
+      {editing && !readOnly && (
+        <p className="text-xs text-muted-foreground">Save or discard your edits to change the branches.</p>
+      )}
+      {command.error && <p className="text-xs text-destructive">{command.error}</p>}
       {code.branches.length > 0 && (
         <ul className="space-y-2.5" aria-label="Branches of this task">
           {code.branches.map(branch => (
             <li key={branch.name} className="flex items-start gap-2">
-              <GitBranch aria-hidden className="mt-0.5 size-3.5 shrink-0 text-muted" />
+              <GitBranch aria-hidden className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
               <div className="min-w-0 flex-1 space-y-1">
                 <p className="font-mono text-[12.5px] break-all">{branch.name}</p>
                 <BranchState branch={branch} />
@@ -125,11 +129,13 @@ export function TaskBranches({
         <>
           {code.choices.length > 0 && (
             <div className="space-y-1.5">
-              <p className="text-xs text-muted">Pushed lately and on no task yet. Tap one to put it on this task.</p>
+              <p className="text-xs text-muted-foreground">
+                Pushed lately and on no task yet. Tap one to put it on this task.
+              </p>
               <div className="flex flex-wrap gap-1.5">
                 {code.choices.map(name => (
-                  <Button key={name} variant="secondary" size="sm" disabled={locked} onClick={() => void add(name)}>
-                    <GitBranch aria-hidden /> <span className="font-mono text-[12px]">{name}</span>
+                  <Button key={name} variant="outline" size="sm" disabled={locked} onClick={() => void add(name)}>
+                    <GitBranch aria-hidden /> <span className="font-mono text-xs">{name}</span>
                   </Button>
                 ))}
               </div>
@@ -152,7 +158,7 @@ export function TaskBranches({
               autoComplete="off"
               spellCheck={false}
             />
-            <Button type="submit" variant="secondary" disabled={locked || !typedOk}>
+            <Button type="submit" variant="outline" disabled={locked || !typedOk}>
               Add
             </Button>
           </form>
