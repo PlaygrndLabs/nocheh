@@ -219,8 +219,8 @@ short note on that, learns it again about once a week, and reads every new messa
 The note is on the group's page in Chats under **How this group works**: rewrite it when it is
 wrong, and Nocheh keeps your words; **Learn again** asks Nocheh to write it afresh
 ([ADR-0413](adr/0413-each-group-has-a-learned-workflow-note.md)). What holds in all groups of a
-project, such as who reviews or when work is done, you write once on the project's page in Memory ›
-Projects, under **How this project works**. Nocheh reads it beside each group's note. Where the two
+project, such as who reviews or when work is done, you write once on the project's page in Projects,
+under **How this project works**. Nocheh reads it beside each group's note. Where the two
 differ, a note you wrote goes first, and your project's text goes before a note Nocheh learned. After
 you change the project's text, Nocheh learns its own notes again beside it, and keeps in them only
 what adds to your text, which may be nothing. A few general lines are enough: Nocheh finds the rest
