@@ -113,9 +113,10 @@ export async function requestTaskRead(client:Pick<pg.PoolClient,'query'>,source:
  *  yet. Nocheh learns its own note again after WORKFLOW_DAYS days. */
 export const WORKFLOW_MESSAGES=400,WORKFLOW_TEXT=300,WORKFLOW_ROOM=45000,WORKFLOW_FEWEST=30,WORKFLOW_DAYS=7,WORKFLOW_NOTE=2000;
 /** A history scan (ADR-0414) asks about up to SCAN_WINDOW messages at once, each cut to SCAN_TEXT characters, within
- *  SCAN_ROOM characters; it may make up to SCAN_CHANGES changes, of which SCAN_NEW new tasks (ADR-0476). A window the
- *  model does not answer is asked again up to SCAN_TRIES times before the scan stops as failed. */
-export const SCAN_WINDOW=40,SCAN_TEXT=500,SCAN_ROOM=24000,SCAN_CHANGES=40,SCAN_NEW=20,SCAN_TRIES=5;
+ *  SCAN_ROOM characters, and shows the SCAN_BEFORE messages right before them (ADR-0477); it may make up to SCAN_CHANGES
+ *  changes, of which SCAN_NEW new tasks (ADR-0476). A window the model does not answer is asked again up to SCAN_TRIES times
+ *  before the scan stops as failed. */
+export const SCAN_WINDOW=40,SCAN_BEFORE=15,SCAN_TEXT=500,SCAN_ROOM=24000,SCAN_CHANGES=40,SCAN_NEW=20,SCAN_TRIES=5;
 /** A rebuild (ADR-0437) reads the messages of this many last days one by one, and older ones in its scan's windows, which
  *  takes a small part of the time (ADR-0473). */
 export const REBUILD_DAYS=7;
@@ -765,6 +766,9 @@ export class TaskReadRepository {
     // What an earlier window, or a read, found the message to be about that one of these answers or is put on (ADR-0465).
     const tasks=await this.tasksNamed(earlier.map(item=>item.object),taskName);
     for(const {object,says} of earlier)if(tasks.has(object))says.tasks=tasks.get(object);
+    // The talk goes on from the messages right before the window, so a short "done" at its start is read by what it answers.
+    const before=await this.chat({at:listed[0]!.at-1},group,view,binding,{hours:CHAT_HOURS,least:SCAN_BEFORE,most:SCAN_BEFORE},{when:minute,taskName});
+    seen.push(...before.seen);
     const workflow=await this.howItWorks(group,scan.project_id,minute);
     const place=chats.get(group),day=new Date(last.at*1000).toISOString().slice(0,10);
     if(place?.title)seen.push(place.title);
@@ -772,7 +776,7 @@ export class TaskReadRepository {
     const pulls=s.pulls?await s.pulls.pullsAt(scan.project_id,last.at*1000,minute):[];
     const payload={project:scan.project_name??(await s.control.query('SELECT name FROM projects WHERE id=$1',[scan.project_id])).rows[0]?.name,group:place?.title??null,
       ...listPart(view,group,day,workflow,minute),history:{from:listed[0]!.entry.at,to:listed.at(-1)!.entry.at},...(pulls.length?{pull_requests:pulls}:{}),
-      messages:withMoments(listed.map((item,index)=>({id:'m'+(index+1),...item.entry})),workflow)};
+      ...(before.messages.length?{before:before.messages}:{}),messages:withMoments(listed.map((item,index)=>({id:'m'+(index+1),...item.entry})),workflow)};
     return {rows:rows.length,messages,cursor,question:{payload,aliases,seen},said:new Map(listed.map((item,index)=>['m'+(index+1),item.said])),last:{...last,at:last.at*1000},binding};
   }
 
@@ -1279,10 +1283,11 @@ export class TaskReadRepository {
    *  what was sent in `space` before the message `until.event`, or up to the second `until.at`: for a reaction that only an
    *  export lists, the read `until.put`, in its own chat or topic (ADR-0464), and for a read of the code (ADR-0458) in the group
    *  `space` with all its topics, each message under its topic's name; and the reactions put on those messages by then, each at
-   *  its own time. */
-  private async chat(until:{event:string}|{at:number;put?:string},space:string,view:AutoView,binding:GuardBinding,window:ChatWindow):
-    Promise<{messages:Record<string,unknown>[];seen:string[];newest:{id:string;space:string}|null}> {
-    const s=this.s,{byAccount}=named(view),when=(seconds:number)=>localMinute(seconds,view.zone),whole='at' in until&&!until.put,to:Audience={space,whole,principal:s.access.principal(space),binding,bots:new Set(await nochehTelegramAccounts(s.control))};
+   *  its own time. A history scan's window is shown the messages before it this way too, `told` in its own clock and with the
+   *  listed tasks each was about (ADR-0477). */
+  private async chat(until:{event:string}|{at:number;put?:string},space:string,view:AutoView,binding:GuardBinding,window:ChatWindow,
+    told:{when:(seconds:number)=>string;taskName:ReadonlyMap<string,string>}|null=null):Promise<{messages:Record<string,unknown>[];seen:string[];newest:{id:string;space:string}|null}> {
+    const s=this.s,{byAccount}=named(view),when=told?.when??((seconds:number)=>localMinute(seconds,view.zone)),whole='at' in until&&!until.put,to:Audience={space,whole,principal:s.access.principal(space),binding,bots:new Set(await nochehTelegramAccounts(s.control))};
     const own='at' in until?`SELECT $1::bigint AS at,'infinity'::timestamptz AS received_at,'' AS object_id`:`SELECT e.occurred_at::bigint AS at,e.received_at,r.object_id FROM events e
         JOIN source_observations o ON o.event_id=e.id JOIN source_revisions r ON r.id=o.revision_id WHERE e.id=$1 AND e.occurred_at ~ '^[0-9]{1,12}$' LIMIT 1`;
     // The newest version of each message sent before then, newest first, as far back as `seconds`.
@@ -1293,8 +1298,8 @@ export class TaskReadRepository {
           AND e.occurred_at::bigint>own.at-$3 AND (e.occurred_at::bigint<own.at OR e.occurred_at::bigint=own.at AND e.received_at<own.received_at)
         ORDER BY r.object_id,e.received_at DESC,e.id DESC) latest
       WHERE convert_from(payload,'UTF8')::jsonb ?| $4::text[] ORDER BY at DESC,received_at DESC,id DESC LIMIT $5`,
-      ['at' in until?until.at:until.event,archiveScopes([space]),seconds,['message','edited_message'],CHAT_ROWS])).rows;
-    const kept:{at:number;entry:Record<string,unknown>}[]=[],on=new Map<string,ShownMessage&{topic:string|null}>(),seen:string[]=[],looked=new Set<string>();
+      ['at' in until?until.at:until.event,archiveScopes([space]),seconds,['message','edited_message'],told?SCAN_BEFORE*10:CHAT_ROWS])).rows;
+    const kept:{at:number;entry:Record<string,unknown>;object?:string}[]=[],on=new Map<string,ShownMessage&{topic:string|null}>(),seen:string[]=[],looked=new Set<string>();
     let room=CHAT_ROOM,full=false,limit=0,newest:{id:string;space:string}|null=null;
     const take=async(list:Record<string,any>[],enough:()=>boolean)=>{
       const answers=await this.answered(list,to,when,byAccount);
@@ -1308,7 +1313,7 @@ export class TaskReadRepository {
         const entry=entryOf(when(message.at),topic,message,byAccount,{...(answer?{replies_to:answer.says}:{}),...wordsOf(message),...(message.edited?{edited:true}:{})});
         const size=JSON.stringify(entry).length;
         if(size>room){full=true;return;}
-        room-=size;kept.push({at:message.at,entry});seen.push(...found.seen,...answer?.seen??[],...(topic?[topic]:[]));
+        room-=size;kept.push({at:message.at,entry,object:row.object_id});seen.push(...found.seen,...answer?.seen??[],...(topic?[topic]:[]));
         on.set(row.object_id,{...message,topic});limit=Number(row.own_at);
         newest??={id:row.id,space:found.space};
       }
@@ -1318,6 +1323,8 @@ export class TaskReadRepository {
     // A quiet chat still shows its last messages, whatever their age.
     if(kept.length<Math.min(window.least,most)&&!full)await take(await rows(CHAT_LEAST_DAYS*86400),()=>kept.length>=Math.min(window.least,most));
     kept.reverse();
+    const about=told?await this.tasksNamed([...on.keys()],told.taskName):null;
+    for(const {object,entry} of kept)if(about?.has(object!))entry.tasks=about.get(object!);
     for(const {object,put} of (await this.reactionsOn([...on.keys()],to,'event' in until?until.event:until.put)).filter(({put})=>put.at<=limit).slice(-REACTIONS)) {
       const message=on.get(object)!,{says,seen:words}=earlierOne(message,when,byAccount);
       kept.push({at:put.at,entry:entryOf(when(put.at),message.topic,put,byAccount,{reaction:put.reaction,about:says})});seen.push(...words);

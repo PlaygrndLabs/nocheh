@@ -157,6 +157,15 @@ test('a rebuild scans what is older than a week and dates work by its messages, 
     await db.query('INSERT INTO task_scans(id,project_id,groups,until) VALUES($1,$2,$3,now())',[digest(key+':scan-2'),project,[A]]);
     await drain();
     assert.deepEqual((await db.query('SELECT state,windows,added,left_out FROM task_scans WHERE id=$1',[digest(key+':scan-2')])).rows,[{state:'done',windows:1,added:15,left_out:15}]);
+
+    // A window is shown the messages right before it too (ADR-0477), each with the tasks the scan found it to be about.
+    for(let index=1;index<=42;index++)await exported(dana,'Dana',`Old message ${index}`,ago(60)+index*60);
+    scanned.length=0;
+    scanAnswer=question=>question.messages.filter((entry:any)=>entry.text==='Old message 40').map((entry:any)=>change('new',['title','stage'],{title:'Old work',stage:'doing',item:entry.id}));
+    await db.query('INSERT INTO task_scans(id,project_id,groups,until) VALUES($1,$2,$3,now())',[digest(key+':scan-3'),project,[A]]);
+    await drain();
+    assert.deepEqual(scanned.map(question=>[question.before?.map((entry:any)=>[entry.id,entry.text,entry.tasks]),question.messages[0].text]),
+      [[undefined,'Old message 1'],[Array.from({length:15},(_,index)=>[undefined,`Old message ${index+26}`,index===14?[task(scanned[1],'Old work').id]:undefined]),'Old message 41']]);
   } finally {
     // What this test wrote outside the archive goes, so a later test finds no project or read of it.
     await db.query('DELETE FROM task_reads WHERE project_id=$1 OR group_id=$2',[project,A]);

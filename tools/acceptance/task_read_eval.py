@@ -104,11 +104,17 @@ TALK = {'en': (['the newsletter', 'the supplier call', 'the spring photos', 'the
                 'یه سوال راجع به {} دارم، ولی عجله‌ای نیست.', '{} بیشتر از چیزی که فکر می‌کردم طول کشید.', 'نکته خوبی بود راجع به {}.', 'ایمیل {} رو خوندم، چیز جدیدی نداشت.'])}
 
 
+TALK_BEFORE = 15  # The messages right before a history scan's window that storage shows with it (ADR-0477).
+
+
 def talked(body, characters, language='en'):
     """The question with about this many characters of a busy group's talk, none of it about the list, spread over the week
-    before the last half hour of its chat. Each eighth message or so has a reaction, and four in ten answer an earlier one."""
-    if not characters or 'chat' not in body:
+    before the last half hour of its chat. Each eighth message or so has a reaction, and four in ten answer an earlier one.
+    A history scan's window is shown only the newest of such talk, right before its messages."""
+    scan = body.get('_mode') == 'scan'
+    if not characters or not scan and 'chat' not in body:
         return body
+    until = body['messages'][0]['at'] if scan else MESSAGE_AT
     (subjects, lines), names, pick, words = TALK[language], [('Mira', 'p1'), ('Devon', 'p2'), ('Ali', 'p3')], random.Random(7), []
     while characters > 0:
         words.append((pick.choice(names), pick.choice(lines).format(pick.choice(subjects)), pick.random() < 0.12, pick.random() < 0.4))
@@ -116,11 +122,12 @@ def talked(body, characters, language='en'):
     talk, step = [], (7 * 1440 - 60) / len(words)
     for index, ((name, person), text, liked, answers) in enumerate(words):
         earlier = next((entry for entry in reversed(talk[-6:]) if answers and 'text' in entry and entry['person'] != person), None)
-        talk.append(sent(round(7 * 1440 - 20 - index * step), name, text[0].upper() + text[1:], person, replies_to=earlier and named(earlier)))
+        talk.append(sent(0, name, text[0].upper() + text[1:], person, replies_to=earlier and named(earlier), at=before(round(7 * 1440 - 20 - index * step), until)))
         if liked:
             other, account = pick.choice([one for one in names if one[0] != name])
-            talk.append(reacted(before(round(7 * 1440 - 20 - (index + 0.4) * step)), other, pick.choice(['👍', '😂', '👀']), talk[-1], account))
-    return {**body, 'chat': sorted([*talk, *body['chat']], key=lambda entry: entry['at'])}
+            talk.append(reacted(before(round(7 * 1440 - 20 - (index + 0.4) * step), until), other, pick.choice(['👍', '😂', '👀']), talk[-1], account))
+    shown = sorted([*talk, *body.get('before' if scan else 'chat', ())], key=lambda entry: entry['at'])
+    return {**body, 'before': shown[-TALK_BEFORE:]} if scan else {**body, 'chat': shown}
 
 
 def windowed(body, hours, least, most):
@@ -317,6 +324,15 @@ BALANCE = task('t12', 'Gift card balance page', 'doing', waits_on=['p2'], here=T
 BALANCE_PULL = pull(212, 'Gift card balance page', DEVON_GH, before(26 * 60), branch='devon/gift-card-balance', review_from=[ALI_GH])
 EXPORT = task('t13', 'Invoice export as CSV', 'review', waits_on=['p3'], here=True)
 EXPORT_PULL = pull(215, 'Export invoices as CSV', DEVON_GH, before(2 * 1440), 'merged', 'devon/invoice-csv', before(12), reviews=[(ALI_GH, 'approved', before(14))])
+# What was asked right before a window began: a question nobody answered yet, and an ask with the task it became.
+WRAPPING_ASKED = {'en': at('2031-02-12 16:20', 'Ali Rahimi', 'Customers keep asking for gift wrapping. Shall I add it to the checkout?', 'p3'),
+                  'fa': at('2031-02-12 16:20', 'Ali Rahimi', 'مشتری‌ها مدام کادوپیچی می‌خوان. من اضافه‌ش کنم به صفحه پرداخت؟', 'p3')}
+OLD_ADDRESS = task('t31', 'Send the contact form to the new address', waits_on=['p2'], here=True, since='2031-02-12 16:20',
+                   notes='The contact form still sends its mails to the old address. They go to the new one from now on.')
+ADDRESS_ASKED = {'en': [{**at('2031-02-12 16:20', 'Mira Chen', 'Devon, the contact form still sends its mails to the old address. Can you change it?', 'p1'), 'tasks': ['t31']},
+                        at('2031-02-12 16:26', 'Devon Park', 'sure', 'p2')],
+                 'fa': [{**at('2031-02-12 16:20', 'Mira Chen', 'دوون، فرم تماس هنوز ایمیل‌هاش رو به آدرس قدیمی می‌فرسته. عوضش می‌کنی؟', 'p1'), 'tasks': ['t31']},
+                        at('2031-02-12 16:26', 'Devon Park', 'باشه', 'p2')]}
 # The export before anyone began it, and the balance page's pull request after Mira approved it, merged, and closed unmerged.
 TO_EXPORT = task('t13', 'Invoice export as CSV', waits_on=['p2'], here=True)
 APPROVED_PULL = pull(212, 'Gift card balance page', DEVON_GH, before(26 * 60), branch='devon/gift-card-balance', reviews=[(MIRA_GH, 'approved', MESSAGE_AT)])
@@ -824,6 +840,44 @@ CASES = [
         at('2031-02-06 11:00', 'Devon Park', 'Started on share by link today.', 'p2'),
         at('2031-02-06 11:20', 'Mira Chen', 'Nice, ping me when you want a review.', 'p1')], tasks=ASKS + [SHARING]),
      [want('t9', never={'stage': {'done', 'dropped'}})]),
+    # The messages right before a window are there to read it by (ADR-0477): the list holds what they asked, and a short answer to them
+    # says what it means.
+    ('scan_before_done', scan_question([
+        at('2031-02-12 17:05', 'Devon Park', 'done', 'p2'),
+        at('2031-02-12 17:20', 'Mira Chen', 'works, thanks!', 'p1'),
+        at('2031-02-12 17:40', 'Ali Rahimi', 'Heading out, see you tomorrow', 'p3')], tasks=[*ASKS, OLD_ADDRESS], before=ADDRESS_ASKED['en']),
+     [want('t31', stage='done')]),
+    ('scan_before_done_fa', scan_question([
+        at('2031-02-12 17:05', 'Devon Park', 'درست شد', 'p2'),
+        at('2031-02-12 17:20', 'Mira Chen', 'کار می‌کنه، مرسی!', 'p1'),
+        at('2031-02-12 17:40', 'Ali Rahimi', 'من رفتم، تا فردا', 'p3')], tasks=[*ASKS, OLD_ADDRESS], before=ADDRESS_ASKED['fa']),
+     [want('t31', stage='done')]),
+    ('scan_before_known', scan_question([
+        at('2031-02-12 17:05', 'Ali Rahimi', 'The office wifi is slow again', 'p3'),
+        at('2031-02-13 09:02', 'Devon Park', 'Good morning all', 'p2')], tasks=[*ASKS, OLD_ADDRESS], before=ADDRESS_ASKED['en']),
+     []),
+    ('scan_before_known_fa', scan_question([
+        at('2031-02-12 17:05', 'Ali Rahimi', 'اینترنت دفتر باز کنده', 'p3'),
+        at('2031-02-13 09:02', 'Devon Park', 'صبح بخیر', 'p2')], tasks=[*ASKS, OLD_ADDRESS], before=ADDRESS_ASKED['fa']),
+     []),
+    ('scan_before_agreed', scan_question([
+        at('2031-02-12 16:50', 'Mira Chen', 'yes please, this week if you can', 'p1'),
+        at('2031-02-12 17:05', 'Devon Park', 'Back from lunch', 'p2')], tasks=ASKS,
+        before=[WRAPPING_ASKED['en']]),
+     [want('new', never={'stage': {'review', 'done', 'dropped'}}, waits_on=['p3'])]),
+    ('scan_before_agreed_fa', scan_question([
+        at('2031-02-12 16:50', 'Mira Chen', 'آره لطفا، اگه می‌شه همین هفته', 'p1'),
+        at('2031-02-12 17:05', 'Devon Park', 'از ناهار برگشتم', 'p2')], tasks=ASKS,
+        before=[WRAPPING_ASKED['fa']]),
+     [want('new', never={'stage': {'review', 'done', 'dropped'}}, waits_on=['p3'])]),
+    ('scan_before_undecided', scan_question([
+        at('2031-02-12 17:05', 'Devon Park', 'Back from lunch', 'p2'),
+        at('2031-02-13 09:02', 'Mira Chen', 'Good morning all', 'p1')], tasks=ASKS, before=[WRAPPING_ASKED['en']]),
+     []),
+    ('scan_before_undecided_fa', scan_question([
+        at('2031-02-12 17:05', 'Devon Park', 'از ناهار برگشتم', 'p2'),
+        at('2031-02-13 09:02', 'Mira Chen', 'صبح بخیر', 'p1')], tasks=ASKS, before=[WRAPPING_ASKED['fa']]),
+     []),
     # A report posted late, among past messages: the work stands as the newer ones leave it, and a listed task as it does since.
     ('scan_late_log', scan_question([
         at('2031-02-08 10:00', 'Devon Park', 'Today I am on the address import from the old shop.', 'p2'),
@@ -1500,7 +1554,7 @@ CASES = [
 
 # The parts of a question in the order storage tells them.
 ORDER = ('project', 'group', 'topic', 'topics', 'stages', 'priorities', 'people', 'today', 'title_language', 'tasks', 'other_tasks', 'suggested', 'group_habits', 'workflow',
-         'earlier_note', 'changed_before', 'history', 'pull_requests', 'chat', 'messages', 'project_text', 'replies_to', 'about', 'message', 'news')
+         'earlier_note', 'changed_before', 'history', 'pull_requests', 'chat', 'before', 'messages', 'project_text', 'replies_to', 'about', 'message', 'news')
 OWNERS_WORDS = re.compile(r"In (every group of this project|this group), in the owner's own words of (\d{4}-\d\d-\d\d \d\d:\d\d)")
 
 
@@ -1747,7 +1801,7 @@ def main():
     # How much chat each read question holds (ADR-0438): HOURS[:LEAST[:MOST]]; repeat to compare several on the same cases.
     # 1:0:6 is the few messages reads had before; production reads with 168:30.
     parser.add_argument('--window', action='append', help='Chat window HOURS[:LEAST[:MOST]]; default 168:30.')
-    parser.add_argument('--talk', type=int, default=0, metavar='CHARACTERS', help="Made-up talk around each read's chat, as in a busy group; production shows up to 100,000 characters.")
+    parser.add_argument('--talk', type=int, default=0, metavar='CHARACTERS', help="Made-up talk around each read's chat, as in a busy group, and right before a scan's window; production shows a read up to 100,000 characters.")
     parser.add_argument('--case', action='append', help="Only this case, or the ones a pattern such as 'code_*' names; repeat for each.")
     args = parser.parse_args()
     if args.repeat < 1 or args.jobs < 1:
@@ -1770,7 +1824,7 @@ def main():
     for model, (window, hours, least, most) in [(model, window) for model in args.model for window in windows]:
         label = model if len(windows) == 1 else f'{model} chat {window}'
         rows = []
-        asked = [(round_, name, body if body.get('_mode') == 'scan' else talked(windowed(body, hours, least, most), args.talk, 'fa' if name.endswith('_fa') else 'en'), expected)
+        asked = [(round_, name, talked(windowed(body, hours, least, most), args.talk, 'fa' if name.endswith('_fa') else 'en'), expected)
                  for round_ in range(args.repeat) for name, body, expected in cases]
         with ThreadPoolExecutor(args.jobs) as pool:
             for (round_, name, body, expected), result in zip(asked, pool.map(lambda one: ask(spec['url'], spec['key'], model, args.reasoning_effort, one[2], args.timeout), asked)):
