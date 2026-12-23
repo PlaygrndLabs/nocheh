@@ -112,6 +112,15 @@ class SecondOpinionTests(unittest.TestCase):
         moved, done = change('t1', item='m9', stage='review'), change('t1', item='m10', stage='done')
         self.assertEqual([(entry['item'], entry['stage']) for entry in agreed([[done], [moved, done], [moved, done]])], [('m9', 'review'), ('m10', 'done')])
 
+    def test_an_answer_that_names_more_has_its_say_on_the_rest(self):
+        # Four of five say that the task is done, and two of them name an earlier step first.
+        moved, done = change('t1', item='m3', stage='doing'), change('t1', item='m9', stage='done')
+        self.assertEqual(made(agreed([[done], [moved, done], [moved, done], [done], []])), [('t1', {'stage': 'done'})])
+        # One message asks for three things, and an answer that leaves one out counts for the other two.
+        lens, dome, bank = (change('new', item='m2', title=title, waits_on=[who]) for title, who in (('Order the lens', 'p1'), ('Paint the dome', 'p2'), ('Call the bank', 'p3')))
+        answer = agreed([[dome, bank], [lens, dome, bank], [lens, dome], [lens, bank], [lens, dome, bank]])
+        self.assertEqual(sorted((entry['title'], entry['waits_on']) for entry in answer if entry['sure']), [('Call the bank', ['p3']), ('Order the lens', ['p1']), ('Paint the dome', ['p2'])])
+
     def test_a_list_item_is_its_own_task_until_two_answers_name_a_listed_one(self):
         # "new" with an item's id is that item's task, and a listed task that covers an item is another claim.
         answer, asked = settled([change('n1', stage='done')], [change('new', item='n1', stage='done')])

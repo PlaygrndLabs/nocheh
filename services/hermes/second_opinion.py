@@ -85,17 +85,14 @@ def agreed(answers):
     """The changes most of the answers make, each field with the value most of them give it; then the others, as guesses."""
     most, groups = len(answers) // 2 + 1, []
     for answer in answers:
-        # An answer has one say on each change.
-        free = list(groups)
-        for change in answer:
-            if change.get('sure') is not True:
-                continue
-            group = max(free, key=lambda other: alike(other[0], change), default=None)
-            if group is not None and alike(group[0], change):
-                group.append(change)
-                free = [other for other in free if other is not group]
-            else:
-                groups.append([change])
+        # An answer has one say on each change. Its changes join the ones they are most alike, the closest first, so one
+        # more step of a task, or one more ask of a message, takes no other's place.
+        rest, free = dict(enumerate(change for change in answer if change.get('sure') is True)), dict(enumerate(groups))
+        pairs = [(alike(group[0], change), index, place) for index, change in rest.items() for place, group in free.items()]
+        for near, index, place in sorted(pairs, key=lambda pair: -pair[0]):
+            if near and index in rest and place in free:
+                free.pop(place).append(rest.pop(index))
+        groups += [[change] for change in rest.values()]
     sure, guesses = [], []
     for group in groups:
         said, own = [fields(change) for change in group], group[0]['task'].startswith('t')
