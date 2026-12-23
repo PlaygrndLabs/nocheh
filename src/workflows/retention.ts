@@ -2,6 +2,7 @@ import pg from 'pg';
 import {pathToFileURL} from 'node:url';
 import {setTimeout as delay} from 'node:timers/promises';
 import {secret} from '../config.js';
+import {failureSummary} from '../http.js';
 import {closedStates} from './store.js';
 
 /**
@@ -17,23 +18,18 @@ export function retentionDays(value=process.env.NOCHEH_WORKFLOW_HISTORY_RETENTIO
   return Number(value);
 }
 
-export const prunedTables=['spans','history','traces','function_runs','function_finishes','events','event_batches','trace_runs','worker_connections'] as const;
+export const prunedTables=['traces','function_runs','function_finishes','events','event_batches','trace_runs','worker_connections'] as const;
 export type Pruned=Record<typeof prunedTables[number],number>;
 /**
- * Remove history of runs whose newest recorded activity precedes the cutoff,
- * one bounded batch per call. A run that is still active keeps all of its rows,
- * and an event is kept while any run it triggered is still recorded.
- * Inngest stores `timestamp without time zone` columns in UTC and the
- * `trace_runs` and `worker_connections` times as Unix milliseconds; a run
- * that has not ended records a negative `ended_at`.
+ * Remove one bounded batch of run records older than the cutoff from every
+ * table but `spans` and `history`. An event is kept while any run it triggered
+ * is still recorded. Inngest stores `timestamp without time zone` columns in
+ * UTC and the `trace_runs` and `worker_connections` times as Unix
+ * milliseconds; a run that has not ended records a negative `ended_at`.
  */
 export async function pruneWorkflowHistory(client:pg.ClientBase,cutoff:Date,batch=2000):Promise<Pruned> {
   if(!Number.isSafeInteger(batch)||batch<1)throw Error('invalid_retention_batch');
   const utc=`($1::timestamptz AT TIME ZONE 'UTC')`,count=async(sql:string,values:unknown[]=[cutoff,batch])=>(await client.query(sql,values)).rowCount??0;
-  const spans=await count(`WITH old AS (SELECT run_id FROM spans GROUP BY run_id HAVING max(end_time)<$1 LIMIT $2)
-    DELETE FROM spans s USING old WHERE s.run_id=old.run_id`);
-  const history=await count(`WITH old AS (SELECT run_id FROM history GROUP BY run_id HAVING max(created_at)<${utc} LIMIT $2)
-    DELETE FROM history h USING old WHERE h.run_id=old.run_id`);
   const traces=await count(`DELETE FROM traces WHERE ctid IN (SELECT ctid FROM traces WHERE "timestamp"<${utc} LIMIT $2)`,[cutoff,batch*20]);
   const function_runs=await count(`DELETE FROM function_runs WHERE ctid IN (SELECT r.ctid FROM function_runs r WHERE r.run_started_at<${utc}
     AND NOT EXISTS (SELECT 1 FROM history h WHERE h.run_id=r.run_id AND h.created_at>=${utc})
@@ -46,7 +42,7 @@ export async function pruneWorkflowHistory(client:pg.ClientBase,cutoff:Date,batc
     AND NOT EXISTS (SELECT 1 FROM spans s WHERE s.run_id=t.run_id::text AND s.end_time>=to_timestamp($1/1000.0)) LIMIT $2)`,[cutoff.getTime(),batch]);
   const worker_connections=await count(`DELETE FROM worker_connections WHERE ctid IN (SELECT ctid FROM worker_connections
     WHERE disconnected_at IS NOT NULL AND greatest(disconnected_at,recorded_at,inserted_at)<$1 LIMIT $2)`,[cutoff.getTime(),batch]);
-  return {spans,history,traces,function_runs,function_finishes,events,event_batches,trace_runs,worker_connections};
+  return {traces,function_runs,function_finishes,events,event_batches,trace_runs,worker_connections};
 }
 
 /** Repeat bounded batches until one removes nothing, pausing so live writes keep priority. */
@@ -59,8 +55,41 @@ async function drain<T extends Record<string,number>>(prune:()=>Promise<T>,pause
     await delay(pause);
   }
 }
-/** Drain everything past the cutoff. */
-export const expireWorkflowHistory=(client:pg.ClientBase,cutoff:Date,pause=200)=>drain(()=>pruneWorkflowHistory(client,cutoff),pause);
+/** The time a run began, as the start of its id: Inngest's run ids are ULIDs, 48 bits of Unix milliseconds first. */
+function runIdTime(at:Date):{text:string;bytes:Buffer} {
+  const digits='0123456789ABCDEFGHJKMNPQRSTVWXYZ',ms=at.getTime();
+  return {text:Array.from({length:10},(_,index)=>digits[Math.floor(ms/32**(9-index))%32]).join(''),bytes:Buffer.from(ms.toString(16).padStart(12,'0'),'hex')};
+}
+/**
+ * Remove the `spans` or `history` of runs whose newest row precedes the cutoff; a
+ * run that is still active keeps all of its rows. It walks the runs that began
+ * before the cutoff once, in the order of their ids, and deletes them by their
+ * counted rows, about `batch` at a time. Runs hold a few rows or thousands (400
+ * looks at most, `coordinatedFunctions`), so a batch of 2,000 runs could hold a
+ * million rows: it outlasted the statement limit, and so did every later pass,
+ * on the same runs (ADR-0478).
+ */
+async function expireRuns(client:pg.ClientBase,table:'spans'|'history',cutoff:Date,pause:number,batch=5000):Promise<number> {
+  const began=runIdTime(cutoff),[old,first,until]=table==='spans'?['end_time<$1','',began.text]:[`created_at<($1::timestamptz AT TIME ZONE 'UTC')`,Buffer.alloc(0),began.bytes];
+  for(let after:unknown=first,removed=0;;) {
+    const found=(await client.query(`SELECT run_id,bool_and(${old}) AS idle,count(*)::int AS rows FROM ${table} WHERE run_id>$2 AND run_id<$3 GROUP BY run_id ORDER BY run_id LIMIT 50`,
+      [cutoff,after,until])).rows as {run_id:unknown;idle:boolean;rows:number}[];
+    if(!found.length)return removed;
+    after=found.at(-1)!.run_id;
+    const idle=found.filter(run=>run.idle);
+    while(idle.length) {
+      const runs=[idle[0]!.run_id];
+      for(let rows=idle.shift()!.rows;idle.length&&rows+idle[0]!.rows<=batch;)rows+=idle[0]!.rows,runs.push(idle.shift()!.run_id);
+      removed+=(await client.query(`DELETE FROM ${table} WHERE run_id=ANY($2) AND ${old}`,[cutoff,runs])).rowCount??0;
+      await delay(pause);
+    }
+  }
+}
+/** Remove everything past the cutoff. */
+export async function expireWorkflowHistory(client:pg.ClientBase,cutoff:Date,pause=200):Promise<Pruned&{spans:number;history:number}> {
+  const spans=await expireRuns(client,'spans',cutoff,pause),history=await expireRuns(client,'history',cutoff,pause);
+  return {spans,history,...await drain(()=>pruneWorkflowHistory(client,cutoff),pause)};
+}
 
 export type PrunedRecords={workflow_outbox:number;workflow_runs:number};
 /**
@@ -178,7 +207,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href) {
     try {
       for(const [role,database,password] of stores)clients.push(await connectWhenReady(()=>connect(role,database,password)));
       console.log(JSON.stringify({event,state:'pruned',days,...await expire(clients)}));
-    } catch {console.error(JSON.stringify({event,state:'unavailable'}));}
+    } catch(error) {console.error(JSON.stringify({event,state:'unavailable',code:failureSummary(error).code}));}
     finally {for(const client of clients)await client.end().catch(()=>{});}
   };
   for(;;) {
