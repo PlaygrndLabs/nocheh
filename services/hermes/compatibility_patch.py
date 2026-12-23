@@ -51,6 +51,15 @@ def install():
         return attempt
     originals.append((calls,'_SUMMARY_ATTEMPT_BUILDERS',calls._SUMMARY_ATTEMPT_BUILDERS))
     calls._SUMMARY_ATTEMPT_BUILDERS={**calls._SUMMARY_ATTEMPT_BUILDERS,'anthropic_messages':anthropic_summary}
+    # Hermes reads only the text of a closing answer. The turn's tools go with the request, so the model can still ask for
+    # one, and the words beside it announce a step that never comes; and one the provider refused part-way is no answer.
+    original_text=calls._summary_text
+    @wraps(original_text)
+    def summary_text(agent,response,**kwargs):
+        text=original_text(agent,response,**kwargs)
+        answer=agent._get_transport().normalize_response(response,**kwargs) if text else None
+        return '' if answer and (answer.tool_calls or answer.finish_reason=='content_filter') else text
+    originals.append((calls,'_summary_text',original_text));calls._summary_text=summary_text
     def restore():
         for target,name,original in reversed(originals):setattr(target,name,original)
     return restore

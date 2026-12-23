@@ -32,6 +32,7 @@ class ProfileHistoryTests(unittest.TestCase):
 
     def converse(self,profile,session='nocheh-chat',thread='a'*64):
         """An earlier private conversation with a tool call, a hidden fact and a compaction summary."""
+        from session_rules.turns import MAX_ITERATIONS_SUMMARY_REQUEST
         from .native_store import writer
         from .store_fixture import add_message, add_session
         with writer(profile) as db:
@@ -42,6 +43,8 @@ class ProfileHistoryTests(unittest.TestCase):
             add_message(db,session,role='tool',content='Saved '+FACT,tool_call_id='call-memory',tool_name='memory')
             add_message(db,session,role='assistant',content='Noted.',reasoning='Remember '+FACT)
             add_message(db,session,role='user',content='Plan a picnic for Saturday.'+marker(UNRELATED))
+            # Hermes's own request at its step limit is nobody's message (ADR-0481).
+            add_message(db,session,role='user',content=MAX_ITERATIONS_SUMMARY_REQUEST)
             add_message(db,session,role='assistant',content='Saturday picnic at the lake, noon.')
         (profile/('active-'+thread+'.json')).write_text(json.dumps({'session_id':session}))
 

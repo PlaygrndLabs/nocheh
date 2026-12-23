@@ -7,7 +7,7 @@ from pathlib import Path
 import unittest.mock
 from unittest.mock import AsyncMock, patch
 
-from .retired_history import NOTE_DELIMITER, SUMMARY_WITHHELD, withheld_ids, withhold_retired
+from .retired_history import NOTE_DELIMITER, SUMMARY_WITHHELD, plan, withheld_ids, withhold_retired
 
 FACT='Synthetic Kite Juniper'
 PRIVATE,QUESTION,UNRELATED='a'*64,'b'*64,'c'*64
@@ -129,6 +129,36 @@ class RetiredHistoryTests(unittest.TestCase):
             # Placeholders keep naming their turn and source, so a later retirement rewrites nothing twice.
             self.assertEqual(withhold_retired(database,Lookup(revision='2:later')),0)
             self.assertEqual({row['id']:row['content'] for row in self.rows(database)},{key:row['content'] for key,row in after.items()})
+
+    def test_a_closing_answer_at_the_step_limit_leaves_with_the_reply_it_was(self):
+        """Hermes asks itself for a closing answer in a user row of its own (ADR-0481), which starts no turn."""
+        from .native_store import closing_request
+        from session_rules.turns import MAX_ITERATIONS_SUMMARY_REQUEST
+        rows=[{'id':index+1,'session_id':'private','role':role,'content':content,'timestamp':float(index),'tool_calls':None,'reasoning':'Thinking'} for index,(role,content) in enumerate((
+            ('user','What is my kite called?'+marker(QUESTION)),('tool','A page of the archive'),('user',MAX_ITERATIONS_SUMMARY_REQUEST),
+            ('assistant','It is '+FACT+', as far as I got.'),('user','Will it rain?'+marker(UNRELATED)),('assistant','On Friday.')))]
+        self.assertEqual([closing_request(row) for row in rows],[False,False,True,False,False,False])
+        # The reply is retired: all of it goes. Only the message is retired: the delivered answer stays, without its reasoning.
+        withheld=plan(rows,Lookup(retired=(),answered=((QUESTION,ANSWERED),)))[1]
+        self.assertEqual({key:value['content'] for key,value in withheld.items()},{2:'[Tool result withheld; its source was retired: '+source(ANSWERED)+']',4:'[Retired reply: '+source(ANSWERED)+']'})
+        withheld=plan(rows,Lookup(retired=(QUESTION,),answered=()))[1]
+        self.assertEqual((sorted(withheld),withheld[4]),([1,2,4],{'reasoning':None}))
+
+    def test_a_closing_answer_hidden_under_the_older_rules_leaves_at_the_same_revision(self):
+        from session_rules.turns import MAX_ITERATIONS_SUMMARY_REQUEST
+        from .native_store import writer
+        from .store_fixture import add_message, add_session
+        with tempfile.TemporaryDirectory() as folder:
+            with writer(Path(folder)) as db:
+                add_session(db,'s')
+                for role,content in (('user','What is my kite called?'+marker(QUESTION)),('user',MAX_ITERATIONS_SUMMARY_REQUEST),('assistant','It is '+FACT)):add_message(db,'s',role=role,content=content)
+            from .native_store import database_path
+            database=database_path(Path(folder));lookup=Lookup(retired=(QUESTION,),answered=((QUESTION,ANSWERED),))
+            with unittest.mock.patch('services.hermes.retired_history.PLAN_VERSION','quoted2'),unittest.mock.patch('services.hermes.native_store.closing_request',return_value=False):
+                withhold_retired(database,lookup)
+            self.assertIn(FACT,str([row['content'] for row in self.rows(database)]),'the older rules left it')
+            self.assertEqual(withhold_retired(database,lookup),1)
+            self.assertNotIn(FACT,str([row['content'] for row in self.rows(database)]))
 
     def test_retiring_only_the_message_keeps_its_delivered_answer_without_reasoning(self):
         with tempfile.TemporaryDirectory() as folder:

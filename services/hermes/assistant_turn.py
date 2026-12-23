@@ -270,18 +270,35 @@ SEND=None
 FINISHED=False
 
 
+# How a Hermes run ends that used up its steps: what it wrote last is the closing answer Hermes then asks for.
+STEPS_USED=('max_iterations_reached','budget_exhausted')
+# How a run ends whose model wrote nothing, also when asked again. Hermes counts it as completed and answers with a notice.
+WROTE_NOTHING='empty_response_exhausted'
+
+
+def closing_answer(result):
+    """The text a run ended with: the agent's answer, or its closing answer when its steps ran out (ADR-0481). None for a
+    run that failed, was interrupted or stopped in any other way. Hermes's own words are for someone who runs Hermes
+    ("raise `max_iterations`", "switch models"), so they are never an answer: the notice it adds to a short closing answer,
+    the silence marker included, the line it writes when the closing answer failed or came back empty, and its notice for
+    a model that wrote nothing at all, a run it counts as completed."""
+    if not isinstance(result,dict) or result.get('failed') or result.get('interrupted'):return None
+    text,reason=result.get('final_response'),str(result.get('turn_exit_reason') or '')
+    if not isinstance(text,str) or not text.strip() or reason==WROTE_NOTHING:return None
+    if result.get('completed') is True:return text
+    if not reason.startswith(STEPS_USED):return None
+    from agent.turn_explainers import TurnExplainersMixin
+    from .native_store import no_closing_answer
+    text=text.strip().removesuffix(TurnExplainersMixin._format_turn_completion_explanation(reason)).strip()
+    return None if not text or no_closing_answer(text) else text
+
+
 def conversation_result(result, session_id):
-    """Only explicit native completion with an answer or silence marker succeeds.
+    """A reply is the agent's answer, its closing answer at the step limit, or silence where it wrote the silence marker.
     The reply is the agent's own text: memory status reaches the agent as context, never as added reply text (ADR-0221)."""
-    if (not isinstance(result,dict) or result.get('completed') is not True
-            or result.get('failed') or result.get('interrupted')):
-        return {'state':'failed','error_code':'model_unavailable'}
-    text=result.get('final_response')
-    if not isinstance(text,str) or not text.strip():
-        return {'state':'failed','error_code':'model_unavailable'}
-    if text.strip()=='[NO_REPLY]':
-        text=''
-    return {'state':'done','text':text,'session_id':session_id}
+    text=closing_answer(result)
+    if text is None:return {'state':'failed','error_code':'model_unavailable'}
+    return {'state':'done','text':'' if text.strip()=='[NO_REPLY]' else text,'session_id':session_id}
 
 
 def reasoning(credentials,prefs):
@@ -331,16 +348,10 @@ def machine_step(body):
 
 
 def job_result(result, session_id):
-    """A background job's run: its final answer is the report. The summary Hermes asks for when the run's
-    iterations run out is a report too; a run that failed or was interrupted wrote none."""
-    if not isinstance(result,dict) or result.get('failed') or result.get('interrupted'):
-        return {'state':'failed','error_code':'model_unavailable'}
-    reason=str(result.get('turn_exit_reason') or '')
-    text=result.get('final_response')
-    text=text if isinstance(text,str) else ''
-    if text.strip()=='[NO_REPLY]':text=''
-    if not text.strip() or not (result.get('completed') is True or reason.startswith('max_iterations_reached') or reason=='budget_exhausted'):
-        return {'state':'failed','error_code':'model_unavailable'}
+    """A background job's run: its final answer is the report, and so is the closing answer it writes when its steps run
+    out. A run that failed, was interrupted or answered with the silence marker wrote none."""
+    text=closing_answer(result)
+    if text is None or text.strip()=='[NO_REPLY]':return {'state':'failed','error_code':'model_unavailable'}
     return {'state':'done','text':text,'session_id':session_id}
 
 

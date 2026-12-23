@@ -253,6 +253,10 @@ Checks and follow-ups:
 - A search ranks only the chats it may read ([ADR-0480](docs/adr/0480-a-search-ranks-only-the-chats-it-may-read.md)):
   after the update, one check in a group: ask about something from months ago that other groups talk about too; the
   agent finds it.
+- The closing answer at the step limit is sent
+  ([ADR-0481](docs/adr/0481-the-closing-answer-at-the-step-limit-is-sent.md)): after the update, read only: Usage shows no
+  reply that failed as too long because its steps ran out, except where the closing answer itself failed or came back
+  empty, and no message Nocheh sent names `max_iterations`.
 - A message stays in memory when its earlier text leaves
   ([ADR-0474](docs/adr/0474-a-message-stays-in-memory-when-its-earlier-text-leaves.md)): after the update, read only: each
   write that a sweep takes out as an earlier text (`removed` false) is followed by a new write of the same message.

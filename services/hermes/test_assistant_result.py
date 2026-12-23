@@ -22,6 +22,27 @@ class AssistantResultTests(unittest.TestCase):
                 self.assertEqual(conversation_result(result,'session'),
                                  {'state':'failed','error_code':'model_unavailable'})
 
+    def test_only_the_step_limit_leaves_an_answer_that_did_not_complete(self):
+        stopped={'completed':False,'final_response':'What I found so far.'}
+        for reason in ('max_iterations_reached(8/8)','budget_exhausted'):
+            with self.subTest(reason=reason):
+                self.assertEqual(conversation_result({**stopped,'turn_exit_reason':reason},'session'),{'state':'done','text':'What I found so far.','session_id':'session'})
+        for changes in ({'turn_exit_reason':'interrupted_during_api_call'},{'turn_exit_reason':'review_input_budget_exhausted'},{'turn_exit_reason':None},
+                        {'turn_exit_reason':'max_iterations_reached(8/8)','failed':True},{'turn_exit_reason':'max_iterations_reached(8/8)','interrupted':True},
+                        {'turn_exit_reason':'max_iterations_reached(8/8)','final_response':' '}):
+            with self.subTest(changes=changes):
+                self.assertEqual(conversation_result({**stopped,**changes},'session'),{'state':'failed','error_code':'model_unavailable'})
+
+    def test_hermess_own_words_are_no_answer_with_a_list_of_failed_changes_after_them_either(self):
+        from agent.chat_completion_helpers import _EMPTY_SUMMARY_RESPONSE
+        from agent.turn_failure_copy import site_copy
+        for line in (_EMPTY_SUMMARY_RESPONSE,site_copy('max_iterations_no_summary',limit=300)):
+            for text in (line,line+'\n\n⚠️ File-mutation verifier: 1 file edit(s) FAILED this turn'):
+                result={'completed':False,'final_response':text,'turn_exit_reason':'max_iterations_reached(300/300)'}
+                with self.subTest(text=text):self.assertEqual([conversation_result(result,'s')['state'],job_result(result,'s')['state']],['failed','failed'])
+        # Hermes counts a run whose model wrote nothing as completed, and names other models to switch to.
+        self.assertEqual(conversation_result({'completed':True,'final_response':'No reply. Switch models with /model.','turn_exit_reason':'empty_response_exhausted'},'s')['state'],'failed')
+
     def test_explicit_silence_stays_silent(self):
         self.assertEqual(conversation_result({'completed':True,'final_response':' \n[NO_REPLY]\t'},'session'),
                          {'state':'done','text':'','session_id':'session'})

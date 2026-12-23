@@ -74,6 +74,7 @@ Nocheh is a personal AI brain. It owns the original archive, the rules, the secr
 - A group message from the owner carries a `[the owner]` tag on its speaker line, so replies speak to the owner directly ([0222](0222-a-group-turn-knows-when-the-owner-speaks.md)).
 - A new guard epoch's profile starts with the recent conversation, and old profiles are removed after 15 idle minutes, whether the chat was last opened from Telegram or the dashboard ([0163](0163-chat-conversation-carries-into-new-guard-epochs.md), [0168](0168-superseded-epoch-profiles-are-removed.md), [0227](0227-hermes-lists-chats-by-their-names.md)). Hermes's own notes in the owner's private chat and groups carry too, minus notes resting on a hidden message; a change that takes something away from a chat starts them fresh ([0292](0292-chat-notes-carry-into-new-guard-epochs.md)).
 - Every chat starts a new agent session on its first message after 04:00 in its time zone, carrying the last messages of the day before ([0288](0288-one-agent-session-per-chat-per-day.md)).
+- A turn that used up its steps ends with the closing answer the agent then writes, and that is the reply, as it is a job's report; Hermes's own notices are never sent ([0481](0481-the-closing-answer-at-the-step-limit-is-sent.md)).
 
 ### Honcho memory
 

@@ -82,6 +82,9 @@ class UsageTests(unittest.TestCase):
             ([{'completed': False, 'turn_exit_reason': 'max_iterations_reached(90/90)'}], 'too_long'),
             ([{'completed': False, 'interrupted': True}], 'interrupted'),
             ([{'completed': True, 'final_response': ' '}], 'empty_answer'),
+            # Hermes's own notice stands where the answer would; its empty tries can use up the steps too.
+            ([{'completed': True, 'turn_exit_reason': 'empty_response_exhausted', 'final_response': 'switch models'}], 'empty_answer'),
+            ([{'completed': False, 'turn_exit_reason': 'empty_response_exhausted', 'final_response': 'switch models'}], 'empty_answer'),
             ([{'completed': True, 'final_response': 'fine'}, {'failed': True}], 'unknown'),
             # The broker's refusal of a job's call past its byte backstop is Nocheh's own stop, not a rejected key.
             ([{'failed': True, 'failure_reason': 'format_error', 'error': 'HTTP 409: {"error":"job_cost_limit"}'}], 'job_cost_limit'),

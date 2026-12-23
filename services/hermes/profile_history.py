@@ -107,9 +107,11 @@ def newest_copy(parent,chat):
 
 
 def _conversation(messages):
+    from .native_store import limit_words
     kept=[]
     for message in messages:
         content=message.get('content')
+        if limit_words(message):continue
         if message.get('_compressed_summary') or not isinstance(content,str) or not content.strip():continue
         if content.lstrip().startswith(COMPACTION):continue
         if message.get('role')=='user' or message.get('role')=='assistant' and not message.get('tool_calls'):

@@ -5,6 +5,7 @@ folders, so Nocheh keeps that file in ``<profile>/native-state/`` (``isolated_pr
 ``install_store_paths`` maps every store Hermes opens in this process to that file; ``writer`` and ``reader`` open
 it for Nocheh's own code."""
 import contextlib
+import re
 from pathlib import Path
 
 from .isolated_profile import database_path, native_path
@@ -55,10 +56,36 @@ def session_row(store, session_id):
     return None if record is None else record.as_session_row()
 
 
+def closing_request(message):
+    """Whether a stored row is Hermes's own request for a closing answer at its step limit. Hermes saves it as a user
+    message, but nobody sent it: a later turn would read "without calling any more tools" as said to it, and the answer
+    after it belongs to the message before it (ADR-0481)."""
+    if message.get('role') != 'user': return False
+    from session_rules.turns import MAX_ITERATIONS_SUMMARY_REQUEST
+    return message.get('content') == MAX_ITERATIONS_SUMMARY_REQUEST
+
+
+def no_closing_answer(text):
+    """Whether a text is one of the two lines Hermes writes itself where the closing answer failed or came back empty, on
+    its own or before the list of failed file changes that Hermes may add."""
+    from agent.chat_completion_helpers import _EMPTY_SUMMARY_RESPONSE
+    from agent.turn_failure_copy import site_copy
+    failed = r'\d+'.join(re.escape(part) for part in site_copy('max_iterations_no_summary', limit='\0').split('\0'))
+    return re.match(rf'\s*(?:{re.escape(_EMPTY_SUMMARY_RESPONSE)}|{failed})(?:\s*\Z|\n\n)', text) is not None
+
+
+def limit_words(message):
+    """Whether a stored row holds Hermes's own words at its step limit: its request, or its line for want of an answer.
+    A later turn would read them as said by the person and by the agent (ADR-0481)."""
+    content = message.get('content')
+    return closing_request(message) or message.get('role') == 'assistant' and isinstance(content, str) and no_closing_answer(content)
+
+
 def conversation(store, session_id):
-    """The session's active messages as the model reads them."""
+    """The session's active messages as the model reads them, without Hermes's own words at its step limit."""
     from persistence.conversation.messages import ConversationRequest
-    return [message.as_openai_message() for message in store.messages.read_conversation(session_id, ConversationRequest())]
+    rows = [message.as_openai_message() for message in store.messages.read_conversation(session_id, ConversationRequest())]
+    return [row for row in rows if not limit_words(row)]
 
 
 def messages(store, session_id, limit=None, offset=0, latest=False):

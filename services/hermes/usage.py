@@ -280,6 +280,10 @@ def failure(results, refusals=()):
             if code in ('', 'unknown'):
                 return (_status_reason(status), cause(None, status)) if status else ('unknown', None)
             return 'provider_error', cause(code, status)
+        # Hermes puts a notice of its own in place of an answer the model never wrote, and counts the run as completed
+        # unless its steps ran out too.
+        if exit_reason == 'empty_response_exhausted':
+            return 'empty_answer', None
         if result.get('completed') is not True:
             return 'interrupted', None
         if not str(result.get('final_response') or '').strip():

@@ -59,9 +59,9 @@ DERIVED=('api_content','reasoning','reasoning_content','reasoning_details','code
 # revision a profile was brought current at, after the version of the rules that did it: a profile checked by older
 # rules is planned again once, at the same revision, so a change in what the rules withhold reaches what is already
 # stored (ADR-0261: quoted messages retired before that change; quoted2, notes a later turn of the session copied from
-# a retired message).
+# a retired message; ADR-0481: closing, the closing answers at the step limit, which had counted as a turn of their own).
 CHECKED_KEY='nocheh_retired_history_revision'
-PLAN_VERSION='quoted2'
+PLAN_VERSION='closing'
 # A patched span shorter than this would mark unrelated note entries.
 SPAN_MINIMUM=4
 LOOKUP_BATCH=200
@@ -113,9 +113,12 @@ def _summary(row):
 
 
 def _turns(rows):
-    """Group each session's rows into [event ID, user row, following rows]."""
+    """Group each session's rows into [event ID, user row, following rows]. Hermes's own request for a closing answer
+    starts no turn, so that answer stays with the message it answers."""
+    from .native_store import closing_request
     turns=[];session=object()
     for row in rows:
+        if closing_request(row):continue
         if row['session_id']!=session:
             session=row['session_id'];turns.append([None,None,[]])
         if row['role']=='user' and not _summary(row):
