@@ -65,8 +65,7 @@ included. Extends [ADR-0156](0156-desktop-exports-share-proven-telegram-identiti
   may stand on the next photo of the same album.
 - A message that Nocheh knows only by an edit is not found by its second in a basic group, and is stored beside it.
 - In a basic group, a newly stored message that answers one that is held under another number does not show which it answers.
-- A reaction Nocheh receives on a message that only an import brought is read with that message
-  ([ADR-0460](0460-a-read-sees-the-reactions-on-a-groups-messages.md)).
+- A reaction Nocheh received on a message that only an import brought still starts no read.
 - A message removed for good as off the record leaves nothing to know it by. In a basic group it comes back with an export in
   which its mark is gone.
 - A backup holds `exported_reactions`; a portable export does not. Importing the chat's export again brings them back.

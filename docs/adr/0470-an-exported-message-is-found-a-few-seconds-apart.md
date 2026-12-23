@@ -39,6 +39,8 @@ Accepted once the owner merges it.
 - A message Nocheh lacks is taken for another one only when its sender sent another within 3 seconds that Nocheh has and that is
   gone from Telegram since.
 - Where one side lacks a photo of an album, the photos after it may still be taken for their neighbours (ADR-0464).
+- ADR-0464 says that a reaction Nocheh receives on a message only an import brought starts no read. That no longer holds: it is
+  read with that message, as any other ([ADR-0460](0460-a-read-sees-the-reactions-on-a-groups-messages.md)).
 - Removing a listed message for good still looks for its copies in the exact second
   ([ADR-0469](0469-a-list-of-messages-is-removed-and-stays-out.md)). A copy dated a second or more apart stays, unless it is
   listed too. That command deletes, so a wider search there is a decision of its own.
