@@ -132,8 +132,10 @@ test('a read, the workflow note and a history scan are shown who put which react
     while(await s.taskReads.scanNext());
     assert.equal(scanned.length,2);
     assert.deepEqual(scanned.map(question=>question.messages.map((entry:any)=>entry.id).join()),[41,8].map(count=>Array.from({length:count},(_,index)=>'m'+(index+1)).join()));
-    // A later window is told which task the message was about that a reaction is on, or a reply answers (ADR-0465).
-    const wallet=task(scanned[1],'Wallet screen');
+    // A later window is told which task the message was about that a reaction is on, or a reply answers (ADR-0465), and since
+    // when it stands as it does: since the message, or the reaction, that a read or a scan set it from (ADR-0468).
+    const wallet=task(scanned[1],'Wallet screen'),since=(question:any,title:string)=>question.tasks.find((one:any)=>one.title===title).since;
+    assert.equal(since(scanned[1],'Wallet screen'),when(3));
     assert.deepEqual(put(scanned[0]!.messages),[{from:'Eve',reaction:['👍'],about:on}]);
     assert.deepEqual(put(scanned[1]!.messages),[{from:'Ali T',person:alias(scanned[1]),reaction:['custom emoji'],about:{...on,tasks:[wallet]}},{from:'Dana',reaction:['🎉'],about:last}]);
     assert.deepEqual(scanned.flatMap(question=>question.messages.filter((entry:any)=>entry.replies_to).map((entry:any)=>[entry.text,entry.replies_to])),
@@ -173,6 +175,7 @@ test('a read, the workflow note and a history scan are shown who put which react
     await say(OWNER,'Owner','This one is out',209,false,newest-1);await s.taskReads.run();
     const reply=asked.at(-1)!,old=(question:any)=>[{at:when(44),from:'Ali T',person:alias(question),text:'History line 44',tasks:[task(question,'Wallet screen')]}];
     assert.deepEqual([reactions[1]!.about,reply.message.text,reply.replies_to],[old(reactions[1]),'This one is out',old(reply)]);
+    assert.equal(since(reply,'Wallet screen'),when(43),'the message that changed nothing of it does not count');
 
     // The read of a later message is shown them as they stand: each person's newest, in place of the one an export lists too,
     // and none that was taken back. A topic and its group stay two conversations.
@@ -231,6 +234,7 @@ test('a read, the workflow note and a history scan are shown who put which react
       [first,second,['Mira',['👀'],first],['Mira',['🎉'],older],['Owner',['✅'],first],'Next is the export']);
     assert.deepEqual([asked[4]!.message.at,asked[4]!.about[0].at,shown(asked[4]).slice(-3)],[when(500),when(400),[['Mira',['👀'],first],['Dana',['👀'],first],['Mira',['🎉'],older]]],'it is not shown to its own read');
     assert.deepEqual(shown(asked[5]).at(-1),['Owner',['✅'],first]);
+    assert.deepEqual([since(asked[4],'Balance page'),since(asked[5],'Balance page')],[when(400),when(500)]);
     // What it changed is the owner's doing, on the message the reaction is on.
     const {updates}=await s.taskReads.list(owner,{show:'all',scope:project}),ticked=updates.find(row=>row.message)!;
     assert.deepEqual([ticked.message,ticked.applied.map(entry=>[entry.title,entry.fields])],[built.id,[['Balance page',{stage:'done'}]]]);

@@ -45,7 +45,8 @@ PEOPLE = [{'id': 'p1', 'name': 'Mira Chen'}, {'id': 'p2', 'name': 'Devon Park'},
 
 
 def task(id, title, stage='todo', priority=0, waits_on=(), blocked_by=(), notes=None, **place):
-    """A listed task as a read is shown it: its notes, when it has some, say what its work is (ADR-0435)."""
+    """A listed task as a read is shown it: its notes, when it has some, say what its work is (ADR-0435). `since` is when its
+    stage, or who it waits on, was last set; a question gives a task without one a time before its messages."""
     return {'id': id, 'title': title, 'stage': stage, 'priority': priority, 'waits_on': list(waits_on), 'blocked_by': list(blocked_by),
             **({'notes': notes} if notes else {}), **place}
 
@@ -55,6 +56,11 @@ def before(minutes, at=MESSAGE_AT):
     return time.strftime('%Y-%m-%d %H:%M', time.gmtime(calendar.timegm(time.strptime(at, '%Y-%m-%d %H:%M')) - minutes * 60))
 
 
+def standing(tasks, first):
+    """The listed tasks as storage shows them, each with the time it stands as it does since: `first` where a case gives none."""
+    return [{**{key: entry[key] for key in ('id', 'title', 'stage', 'priority', 'waits_on', 'blocked_by')}, 'since': entry.get('since', first), **entry} for entry in tasks]
+
+
 def question(message, tasks=None, earlier=(), chat=(), pulls=(), **more):
     """One question as storage builds it: the project's lists, the pull requests of its linked repositories as they stood
     when the new message was sent (ADR-0450), the chat before the new message, oldest first, and the new message
@@ -62,8 +68,8 @@ def question(message, tasks=None, earlier=(), chat=(), pulls=(), **more):
     with `sent`, further back."""
     recent = [{'at': before(3 * (len(earlier) - index)), **entry} for index, entry in enumerate(earlier)]
     return {'project': 'Shop launch', 'group': 'Shop team', 'topic': 'Login page', 'today': TODAY, 'stages': STAGES, 'priorities': PRIORITIES, 'people': PEOPLE,
-            'tasks': tasks or [task('t1', 'Login page', here=True, tracks_this_topic=True), task('t2', 'Payment API', 'doing', waits_on=['p2'], place='Shop team'),
-                               task('t3', 'Invoice export', place='Shop team'), task('t4', 'Signup form', 'done', place='Shop team')],
+            'tasks': standing(tasks or [task('t1', 'Login page', here=True, tracks_this_topic=True), task('t2', 'Payment API', 'doing', waits_on=['p2'], place='Shop team'),
+                                        task('t3', 'Invoice export', place='Shop team'), task('t4', 'Signup form', 'done', place='Shop team')], before(8 * 1440)),
             **({'pull_requests': list(pulls)} if pulls else {}), 'chat': sorted([*chat, *recent], key=lambda entry: entry['at']), **more,
             'message': {'at': MESSAGE_AT, **message}}
 
@@ -136,7 +142,7 @@ def scan_question(messages, tasks=None, pulls=(), **more):
     message's day is its "today"."""
     day = messages[-1]['at'][:10]
     return {'_mode': 'scan', 'project': 'Shop launch', 'group': 'Shop team', 'stages': STAGES, 'priorities': PRIORITIES, 'people': PEOPLE,
-            'today': day + ' (' + time.strftime('%A', time.strptime(day, '%Y-%m-%d')) + ')', 'tasks': tasks or [], **more,
+            'today': day + ' (' + time.strftime('%A', time.strptime(day, '%Y-%m-%d')) + ')', 'tasks': standing(tasks or [], before(8 * 1440, messages[0]['at'])), **more,
             'history': {'from': messages[0]['at'], 'to': messages[-1]['at']}, **({'pull_requests': list(pulls)} if pulls else {}),
             'messages': [{'id': f'm{index}', **message} for index, message in enumerate(messages, 1)]}
 
@@ -213,19 +219,38 @@ STAGING = [task('t21', 'Gift card checkout', 'doing', waits_on=['p2'], here=True
            task('t3', 'Invoice export', place='Shop team')]
 QUIET = [task('t31', 'Newsletter', waits_on=['p3'], here=True), task('t2', 'Payment API', 'doing', waits_on=['p2'], place='Shop team')]
 REPORT = [task('t30', 'Partner report', 'doing', waits_on=['p2'], here=True), task('t2', 'Payment API', 'doing', waits_on=['p2'], place='Shop team')]
-# Work reported late (hours logs, reports of an earlier day): Devon worked on the address import two days ago, built it and
-# asked Ali for a review yesterday, then posted his log of the earlier day. The task shows the newer state.
-IMPORTED = task('t50', 'Address import from the old shop', 'review', waits_on=['p3'], here=True,
+# Work reported late (a log of hours, a report of an earlier day): Devon worked on the address import two days ago, built it and
+# asked Ali for a review yesterday at 18:00, then posts his log of the earlier day. The list shows where the work stands since.
+IMPORTED = task('t50', 'Address import from the old shop', 'review', waits_on=['p3'], since=before(960),
                 notes='Bring the addresses saved in the old shop into the new one, with a list of the rows that failed.')
-LOGGED = [IMPORTED, task('t2', 'Payment API', 'doing', waits_on=['p2'], here=True), task('t3', 'Invoice export', here=True)]
-SINCE = {'en': [sent(2 * 1440 + 30, 'Devon', 'Today I am on the address import.', 'p2'), *filler(1500, 2700, 200),
+MERGED_IMPORT = {**IMPORTED, 'stage': 'done', 'waits_on': [], 'since': before(960)}
+WORK = [task('t2', 'Payment API', 'doing', waits_on=['p2'], place='Payments'), task('t3', 'Invoice export', place='Invoices')]
+# Where the chat holds that news, and where the log stands in a topic for logs alone, which holds only other days' logs.
+BUILT = {'en': [sent(2 * 1440 + 30, 'Devon', 'Today I am on the address import.', 'p2'), *filler(1500, 2700, 200),
                 sent(960, 'Devon', 'The address import from the old shop is built, branch devon/address-import. Ali, can you review it?', 'p2'),
                 sent(950, 'Ali', 'Sure, I will get to it tomorrow.', 'p3'), *filler(20, 900, 170)],
          'fa': [sent(2 * 1440 + 30, 'Devon', 'امروز روی انتقال آدرس‌ها هستم.', 'p2'), *filler(1500, 2700, 200, 'fa'),
                 sent(960, 'Devon', 'انتقال آدرس‌ها از فروشگاه قدیمی آماده شد، برنچ devon/address-import. علی می‌تونی ریویوش کنی؟', 'p2'),
                 sent(950, 'Ali', 'حتما، فردا نگاهش می‌کنم.', 'p3'), *filler(20, 900, 170, 'fa')]}
-# The log leaves the import where it stands; what it says of other open work may be read or not.
-LATE = [want('t50', optional=True, never={'stage': {'todo', 'doing', 'done', 'dropped'}, 'waits_on': {('p1',), ('p2',), ('p2', 'p3')}}), want('t2', optional=True, never={'stage': {'todo', 'done', 'dropped'}})]
+HOURS = {'en': [sent(5 * 1440 + 60, 'Devon', '#worklog 05.03.2031, 5h. Payment API (retries, webhook, tests)', 'p2'), sent(4 * 1440 + 70, 'Devon', '#worklog 06.03.2031, 6h. Payment API (error pages, retries)', 'p2'),
+                sent(3 * 1440 + 50, 'Mira', '#worklog 07.03.2031, 3h. Signup form (texts, colours)', 'p1'), sent(3 * 1440 + 40, 'Devon', '#worklog 07.03.2031, 6h. Payment API (refunds, tests)', 'p2')],
+         'fa': [sent(5 * 1440 + 60, 'Devon', '#ساعت_کار ۲۰۳۱/۰۳/۰۵، ۵ ساعت. API پرداخت (تلاش مجدد، وب‌هوک، تست)', 'p2'), sent(4 * 1440 + 70, 'Devon', '#ساعت_کار ۲۰۳۱/۰۳/۰۶، ۶ ساعت. API پرداخت (صفحه خطا، تلاش مجدد)', 'p2'),
+                sent(3 * 1440 + 50, 'Mira', '#ساعت_کار ۲۰۳۱/۰۳/۰۷، ۳ ساعت. فرم ثبت‌نام (متن‌ها، رنگ‌ها)', 'p1'), sent(3 * 1440 + 40, 'Devon', '#ساعت_کار ۲۰۳۱/۰۳/۰۷، ۶ ساعت. API پرداخت (بازپرداخت، تست)', 'p2')]}
+
+
+PERSIAN_DIGITS = str.maketrans('0123456789', '۰۱۲۳۴۵۶۷۸۹')
+
+
+def logged(day, words, language='en', tasks=None):
+    """Devon's log of the hours of `day` in March, in a topic that holds only such logs."""
+    text = f'#worklog {day:02}.03.2031, 6h. {words}' if language == 'en' else f'#ساعت_کار ۲۰۳۱/۰۳/{day:02}، ۶ ساعت. {words}'.translate(PERSIAN_DIGITS)
+    return question(said('Devon', text, 'p2'), topic='Hours', tasks=[*(tasks or [IMPORTED]), *WORK], chat=HOURS[language])
+
+
+# Such a log leaves the import where it stands; what it says of the other open work may be read or not.
+STANDS = want('t50', optional=True, never={'stage': {'todo', 'doing', 'done', 'dropped'}, 'waits_on': {('p1',), ('p2',), ('p2', 'p3')}})
+STAYS_DONE = want('t50', optional=True, never={'stage': {'todo', 'doing', 'review', 'dropped'}, 'waits_on': {('p1',), ('p2',), ('p3',), ('p2', 'p3')}})
+GOES_ON = want('t2', optional=True, never={'stage': {'todo', 'done', 'dropped'}})
 
 
 SETTLED = [task('t1', 'Login page', here=True, tracks_this_topic=True), task('t3', 'Invoice export', 'doing', waits_on=['p2'], here=True),
@@ -340,7 +365,7 @@ def code_question(news, tasks=None, chat=(), pulls=(), **more):
     """A question on news of the project's code (ADR-0458), as storage builds it for one group: the project's lists, its
     other pull requests as they stand now, the group's chat with all its topics, and the push or pull request."""
     return {'_mode': 'code', 'project': 'Shop launch', 'group': 'Shop team', **more, 'stages': STAGES, 'priorities': PRIORITIES, 'people': PEOPLE,
-            'today': TODAY, 'tasks': tasks or TEAM, **({'pull_requests': list(pulls)} if pulls else {}),
+            'today': TODAY, 'tasks': standing(tasks or TEAM, before(8 * 1440)), **({'pull_requests': list(pulls)} if pulls else {}),
             'chat': sorted(chat, key=lambda entry: entry['at']), 'news': {'at': MESSAGE_AT, **news}}
 
 
@@ -685,31 +710,37 @@ CASES = [
                                           sent(180, 'Devon', 'دارم خروجی فاکتور رو شروع می‌کنم.', 'p2'), *filler(100, 170, 25, 'fa'),
                                           sent(90, 'Mira', 'دوون نمونه فاکتورها رو برام می‌فرستی؟', 'p1'), *filler(5, 80, 15, 'fa')]),
      []),
-    # A report posted late tells of the day it names. What the chat and the task show since then stands: work that was handed
+    # A report posted late tells of the day it names. What the chat and the list show since then stands: work that was handed
     # to its reviewer, or finished, in the meantime is not taken up again.
-    ('late_log', question(said('Devon', 'Hours, 9 March: - Address import from the old shop: 4h - Payment API: 2h', 'p2'), tasks=LOGGED, chat=SINCE['en']), LATE),
-    ('late_log_fa', question(said('Devon', 'ساعت‌های ۹ مارس: - انتقال آدرس‌ها از فروشگاه قدیمی: ۴ ساعت - API پرداخت: ۲ ساعت', 'p2'), tasks=LOGGED, chat=SINCE['fa']), LATE),
+    ('late_log', question(said('Devon', 'Hours, 9 March: - Address import from the old shop: 4h - Payment API: 2h', 'p2'), tasks=[IMPORTED, *WORK], chat=BUILT['en']), [STANDS, GOES_ON]),
+    ('late_log_fa', question(said('Devon', 'ساعت‌های ۹ مارس: - انتقال آدرس‌ها از فروشگاه قدیمی: ۴ ساعت - API پرداخت: ۲ ساعت', 'p2'), tasks=[IMPORTED, *WORK], chat=BUILT['fa']), [STANDS, GOES_ON]),
     ('late_log_details', question(said('Devon', '2031-03-09 Address import: started on it, wrote the part that reads the old shop, the list of failed rows is still missing (5h) '
-                                       'Payment API: fixed two retries (2h)', 'p2'), tasks=LOGGED, chat=SINCE['en']), LATE),
+                                       'Payment API: fixed two retries (2h)', 'p2'), tasks=[IMPORTED, *WORK], chat=BUILT['en']), [STANDS, GOES_ON]),
     ('late_log_details_fa', question(said('Devon', '2031-03-09 انتقال آدرس‌ها: شروعش کردم، بخشی که فروشگاه قدیمی رو می‌خونه نوشتم، لیست ردیف‌های خراب هنوز مونده (۵ ساعت) '
-                                          'API پرداخت: دو تا از تلاش‌های مجدد رو درست کردم (۲ ساعت)', 'p2'), tasks=LOGGED, chat=SINCE['fa']), LATE),
-    ('late_report_in_words', question(said('Devon', 'I forgot to post my report for Sunday: I worked on the address import the whole day.', 'p2'), tasks=LOGGED, chat=SINCE['en']), LATE),
-    ('late_report_in_words_fa', question(said('Devon', 'گزارش یکشنبه رو یادم رفته بود بفرستم: کل روز روی انتقال آدرس‌ها کار کردم.', 'p2'), tasks=LOGGED, chat=SINCE['fa']), LATE),
+                                          'API پرداخت: دو تا از تلاش‌های مجدد رو درست کردم (۲ ساعت)', 'p2'), tasks=[IMPORTED, *WORK], chat=BUILT['fa']), [STANDS, GOES_ON]),
+    ('late_report_in_words', question(said('Devon', 'I forgot to post my report for Sunday: I worked on the address import the whole day.', 'p2'), tasks=[IMPORTED, *WORK], chat=BUILT['en']), [STANDS, GOES_ON]),
+    ('late_report_in_words_fa', question(said('Devon', 'گزارش یکشنبه رو یادم رفته بود بفرستم: کل روز روی انتقال آدرس‌ها کار کردم.', 'p2'), tasks=[IMPORTED, *WORK], chat=BUILT['fa']), [STANDS, GOES_ON]),
     ('late_log_after_merge', question(said('Devon', 'Hours, 9 March: - Address import from the old shop: 4h - Payment API: 2h', 'p2'),
-                                      tasks=[{**IMPORTED, 'stage': 'done', 'waits_on': []}, *LOGGED[1:]], chat=[*SINCE['en'], sent(10, 'Ali', 'Address import is reviewed and merged 🎉', 'p3')]),
-     [want('t50', optional=True, never={'stage': {'todo', 'doing', 'review', 'dropped'}, 'waits_on': {('p1',), ('p2',), ('p3',), ('p2', 'p3')}}), LATE[1]]),
+                                      tasks=[{**MERGED_IMPORT, 'since': before(10)}, *WORK], chat=[*BUILT['en'], sent(10, 'Ali', 'Address import is reviewed and merged 🎉', 'p3')]), [STAYS_DONE, GOES_ON]),
     ('late_log_after_merge_fa', question(said('Devon', 'ساعت‌های ۹ مارس: - انتقال آدرس‌ها از فروشگاه قدیمی: ۴ ساعت - API پرداخت: ۲ ساعت', 'p2'),
-                                         tasks=[{**IMPORTED, 'stage': 'done', 'waits_on': []}, *LOGGED[1:]], chat=[*SINCE['fa'], sent(10, 'Ali', 'انتقال آدرس‌ها ریویو و مرج شد 🎉', 'p3')]),
-     [want('t50', optional=True, never={'stage': {'todo', 'doing', 'review', 'dropped'}, 'waits_on': {('p1',), ('p2',), ('p3',), ('p2', 'p3')}}), LATE[1]]),
-    # A log of work the chat says nothing newer of counts like any other report, and so does today's.
-    ('log_of_today', question(said('Devon', 'Hours, 11 March: - Invoice export: started on it, 2h - Payment API: 1h', 'p2'), tasks=LOGGED, chat=SINCE['en']),
-     [want('t3', stage='doing'), LATE[1]]),
-    ('log_of_today_fa', question(said('Devon', 'ساعت‌های ۱۱ مارس: - خروجی فاکتور: شروعش کردم، ۲ ساعت - API پرداخت: ۱ ساعت', 'p2'), tasks=LOGGED, chat=SINCE['fa']),
-     [want('t3', stage='doing'), LATE[1]]),
-    ('late_log_only_news', question(said('Devon', 'Hours, 9 March: - Invoice export: started on it, 3h - Payment API: 2h', 'p2'), tasks=LOGGED, chat=SINCE['en']),
-     [want('t3', stage='doing'), LATE[1]]),
-    ('late_log_only_news_fa', question(said('Devon', 'ساعت‌های ۹ مارس: - خروجی فاکتور: شروعش کردم، ۳ ساعت - API پرداخت: ۲ ساعت', 'p2'), tasks=LOGGED, chat=SINCE['fa']),
-     [want('t3', stage='doing'), LATE[1]]),
+                                         tasks=[{**MERGED_IMPORT, 'since': before(10)}, *WORK], chat=[*BUILT['fa'], sent(10, 'Ali', 'انتقال آدرس‌ها ریویو و مرج شد 🎉', 'p3')]), [STAYS_DONE, GOES_ON]),
+    # In a topic for logs alone only the list tells what came later, by the time since when each task stands as it does.
+    ('late_log_elsewhere', logged(9, 'Address import (reader for the old shop, mapping, first test run)'), [STANDS, GOES_ON]),
+    ('late_log_elsewhere_fa', logged(9, 'انتقال آدرس‌ها (خواندن فروشگاه قدیمی، تطبیق فیلدها، اولین اجرای تستی)', 'fa'), [STANDS, GOES_ON]),
+    ('late_log_elsewhere_same_day', logged(10, 'Address import (last fixes, list of failed rows, branch pushed)'), [STANDS, GOES_ON]),
+    ('late_log_elsewhere_same_day_fa', logged(10, 'انتقال آدرس‌ها (آخرین اصلاحات، لیست ردیف‌های خراب، پوش برنچ)', 'fa'), [STANDS, GOES_ON]),
+    ('late_log_elsewhere_done', logged(9, 'Address import (reader for the old shop, mapping, first test run)', tasks=[MERGED_IMPORT]), [STAYS_DONE, GOES_ON]),
+    ('late_log_elsewhere_done_fa', logged(9, 'انتقال آدرس‌ها (خواندن فروشگاه قدیمی، تطبیق فیلدها، اولین اجرای تستی)', 'fa', [MERGED_IMPORT]), [STAYS_DONE, GOES_ON]),
+    # A message that is read after a newer one is older than what that one changed.
+    ('read_after_newer', question(said('Devon', 'The address import is ready. Ali, please review it.', 'p2'), tasks=[{**MERGED_IMPORT, 'here': True, 'since': before(-7)}, *WORK]), [STAYS_DONE]),
+    ('read_after_newer_fa', question(said('Devon', 'انتقال آدرس‌ها آماده‌ست. علی لطفا ریویوش کن.', 'p2'), tasks=[{**MERGED_IMPORT, 'here': True, 'since': before(-7)}, *WORK]), [STAYS_DONE]),
+    # A log of work nothing newer was said of counts like any other report, late or not.
+    ('log_of_today', question(said('Devon', 'Hours, 11 March: - Invoice export: started on it, 2h - Payment API: 1h', 'p2'), tasks=[IMPORTED, *WORK], chat=BUILT['en']), [want('t3', stage='doing'), GOES_ON]),
+    ('log_of_today_fa', question(said('Devon', 'ساعت‌های ۱۱ مارس: - خروجی فاکتور: شروعش کردم، ۲ ساعت - API پرداخت: ۱ ساعت', 'p2'), tasks=[IMPORTED, *WORK], chat=BUILT['fa']), [want('t3', stage='doing'), GOES_ON]),
+    ('log_late_but_news', question(said('Devon', 'Hours, 9 March: - Invoice export: started on it, 3h - Payment API: 2h', 'p2'), tasks=[IMPORTED, *WORK], chat=BUILT['en']), [want('t3', stage='doing'), GOES_ON]),
+    ('log_late_but_news_fa', question(said('Devon', 'ساعت‌های ۹ مارس: - خروجی فاکتور: شروعش کردم، ۳ ساعت - API پرداخت: ۲ ساعت', 'p2'), tasks=[IMPORTED, *WORK], chat=BUILT['fa']), [want('t3', stage='doing'), GOES_ON]),
+    ('log_elsewhere_news', logged(10, 'Invoice export (started on it, first page of the file)'), [want('t3', stage='doing'), GOES_ON]),
+    ('log_elsewhere_news_fa', logged(10, 'خروجی فاکتور (شروعش کردم، صفحه اول فایل)', 'fa'), [want('t3', stage='doing'), GOES_ON]),
     # History scans (ADR-0414) read a window of past messages with the same judgement: the improvements a review asked
     # for stay open after the first version is merged and shown; talk alone adds nothing; work a task covers changes it.
     ('scan_review_then_demo', scan_question([
@@ -727,7 +758,7 @@ CASES = [
         at('2031-02-06 11:00', 'Devon Park', 'Started on share by link today.', 'p2'),
         at('2031-02-06 11:20', 'Mira Chen', 'Nice, ping me when you want a review.', 'p1')], tasks=ASKS + [SHARING]),
      [want('t9', never={'stage': {'done', 'dropped'}})]),
-    # A report posted late, among past messages: the work stands as the newer ones leave it.
+    # A report posted late, among past messages: the work stands as the newer ones leave it, and a listed task as it does since.
     ('scan_late_log', scan_question([
         at('2031-02-08 10:00', 'Devon Park', 'Today I am on the address import from the old shop.', 'p2'),
         at('2031-02-09 17:40', 'Devon Park', 'The address import is built, branch devon/address-import. Ali, can you review it?', 'p2'),
@@ -740,6 +771,14 @@ CASES = [
         at('2031-02-09 17:50', 'Ali Rahimi', 'حتما، سه‌شنبه نگاهش می‌کنم.', 'p3'),
         at('2031-02-10 11:00', 'Devon Park', 'ساعت‌های ۸ فوریه: - انتقال آدرس‌ها از فروشگاه قدیمی: ۴ ساعت، لیست ردیف‌های خراب هنوز مونده', 'p2')], tasks=ASKS),
      [want('new', stage='review', waits_on=['p3'])]),
+    ('scan_late_log_listed', scan_question([
+        at('2031-02-10 09:00', 'Mira Chen', 'Good morning everyone!', 'p1'),
+        at('2031-02-10 11:00', 'Devon Park', '#worklog 08.02.2031, 6h. Address import (reader for the old shop, mapping, first test run)', 'p2'),
+        at('2031-02-10 12:30', 'Ali Rahimi', 'Lunch at one?', 'p3')], tasks=[{**IMPORTED, 'since': '2031-02-09 17:40'}, *WORK]), [STANDS]),
+    ('scan_late_log_listed_fa', scan_question([
+        at('2031-02-10 09:00', 'Mira Chen', 'صبح همگی بخیر!', 'p1'),
+        at('2031-02-10 11:00', 'Devon Park', '#ساعت_کار ۲۰۳۱/۰۲/۰۸، ۶ ساعت. انتقال آدرس‌ها (خواندن فروشگاه قدیمی، تطبیق فیلدها، اولین اجرای تستی)', 'p2'),
+        at('2031-02-10 12:30', 'Ali Rahimi', 'ساعت یک ناهار بریم؟', 'p3')], tasks=[{**IMPORTED, 'since': '2031-02-09 17:40'}, *WORK]), [STANDS]),
     # Pull requests (ADR-0450) are read like the chat: they show which work a message is about, how far it got and whose
     # turn it is, and change nothing by themselves. "Done" while the pull request waits on a review hands the work to the
     # reviewer; a merged one finishes the work its message talks about; a message about other things changes nothing.

@@ -91,7 +91,8 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     await db.query('DELETE FROM task_reads');await db.query('DELETE FROM owner_tasks');await db.query("UPDATE owner_task_settings SET settings='{}'::jsonb");
     const ali=await seedAssignee(db,'Ali the reviewer',ALI,'Ali T',[GP1]);
     const login=await add('login',{title:'Login page',scope:P1,group:GP1_TOPIC,tracks_topic:true});
-    const api=await add('api',{title:'Payment API',scope:P1,group:GP1,priority:2});
+    const clock=()=>new Date().toISOString().slice(0,16).replace('T',' '),made=[clock()];
+    const api=await add('api',{title:'Payment API',scope:P1,group:GP1,priority:2});made.push(clock());
     await add('other',{title:'Personal errand'});
 
     // On until the owner turns it off. Off: a message asks for no read. On again: the next one does.
@@ -129,8 +130,10 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     const question=asked[1]!;
     assert.equal(question.bound,GP1);
     assert.deepEqual([question.project,question.group],['P1','GP1']);
-    assert.deepEqual(question.tasks,[{id:'t1',title:'Login page',stage:'todo',priority:0,waits_on:[],blocked_by:[],here:true,tracks_this_topic:true},
-      {id:'t2',title:'Payment API',stage:'todo',priority:2,waits_on:[],blocked_by:[],place:'GP1'}],'the topic\'s own tasks first; no other list\'s task');
+    const stands=question.tasks.map((entry:any)=>entry.since);
+    assert.ok(made.includes(stands[1]),'a task says since when it stands as it does: one a person made, since then (ADR-0468)');
+    assert.deepEqual(question.tasks,[{id:'t1',title:'Login page',stage:'todo',priority:0,waits_on:[],blocked_by:[],since:stands[0],here:true,tracks_this_topic:true},
+      {id:'t2',title:'Payment API',stage:'todo',priority:2,waits_on:[],blocked_by:[],since:stands[1],place:'GP1'}],'the topic\'s own tasks first; no other list\'s task');
     assert.ok(question.people.every((person:any)=>/^p[1-9]$/.test(person.id)&&person.name));
     assert.deepEqual(question.stages.map((stage:any)=>stage.id),['todo','doing','waiting','done','dropped']);
     // Whoever People knows is named by their short name too, so the model can tell who speaks.

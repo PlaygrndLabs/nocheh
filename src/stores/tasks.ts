@@ -388,13 +388,15 @@ type Approved={project:string;group:string|null;chats:string[];family:string|nul
 /** `within`: in a project's chat, the members' app or a member's private chat, the project whose whole list it reads
  * and changes (ADR-0276). */
 /** `why`: auto update's one-line reason for its change (ADR-0433), kept with the history entry beside the message it read.
- * `code`: the push or pull request it read when it read no message (ADR-0458). */
-type Context={origin:Origin;actor:TaskActor;source:string|null;within:string|null;chat:boolean;card?:boolean;approved?:Approved;setter:Setter;why?:string;code?:CodeSource};
+ * `code`: the push or pull request it read when it read no message (ADR-0458). `at`: when what it read happened, in epoch
+ * seconds, which may be long before it was read (ADR-0468). */
+type Context={origin:Origin;actor:TaskActor;source:string|null;within:string|null;chat:boolean;card?:boolean;approved?:Approved;setter:Setter;why?:string;code?:CodeSource;at?:number};
 /** The message a change of auto update comes from, and its reason, as its history entry keeps them (ADR-0433): the
- *  message's event and who wrote it; where it was sent is its read's (task_reads.group_id). A change from news of the
- *  code keeps that news, and who it is by, in the message's place. Null for any other change. */
+ *  message's event, who wrote it and when; where it was sent is its read's (task_reads.group_id). A change from news of
+ *  the code keeps that news, and who it is by, in the message's place. Null for any other change. */
 const readSource=(context:Context)=>context.actor.kind==='nocheh'&&context.origin==='chat'&&context.source?{event:context.source,
-  by:context.setter.by,account:context.setter.account,name:context.setter.name,...(context.why?{why:context.why}:{}),...(context.code?{code:context.code}:{})}:null;
+  by:context.setter.by,account:context.setter.account,name:context.setter.name,...(context.at!==undefined?{at:context.at}:{}),
+  ...(context.why?{why:context.why}:{}),...(context.code?{code:context.code}:{})}:null;
 /** Who reads a task: the owner (null), or a project's chat, which sees that project's whole list with the columns the
  * owner shares, and a task's group only when it is one of `groups`, the groups assigned to the project now (ADR-0276). */
 type View={project:string;shared:Set<string>;groups:ReadonlySet<string>}|null;
@@ -764,6 +766,9 @@ export type AutoTask={id:string;revision:number;title:string;status:string;state
   due:string|null;brief?:true;
   /** What its work is, as its notes say (ADR-0435); `notes_kept` when a person wrote them, so a read never rewrites them. */
   notes:string;notes_kept:boolean;
+  /** When its stage or who it waits on was last set, in epoch seconds (ADR-0468): the time of the message, reaction or news of the
+   *  code that a read set it from, or of the change itself when a person made it. */
+  since:number;
   /** When anything last happened to it, as epoch milliseconds: a history scan (ADR-0414) changes no task touched after the messages it reads. */
   touched?:number};
 /** `today` is the owner's day as YYYY-MM-DD, for a read to work a spoken day out from. */
@@ -2257,12 +2262,14 @@ export class TaskRepository {
           ORDER BY a.id DESC LIMIT 1),'')<>'nocheh' AS notes_kept,
         coalesce((SELECT array_agg(p.entity_id ORDER BY p.entity_id) FROM owner_task_people p WHERE p.task_id=t.id AND p.role='assignee'),'{}') AS assignees,
         coalesce((SELECT array_agg(l.other_id ORDER BY l.other_id) FROM owner_task_links l JOIN owner_tasks o ON o.id=l.other_id AND o.project_id=t.project_id AND o.deleted_at IS NULL
-          WHERE l.task_id=t.id AND l.kind='blocked_by'),'{}') AS blocked_by
+          WHERE l.task_id=t.id AND l.kind='blocked_by'),'{}') AS blocked_by,
+        coalesce((SELECT max(coalesce((a.source->>'at')::bigint,extract(epoch FROM a.at)::bigint)) FROM owner_task_activity a
+          WHERE a.task_id=t.id AND a.changes ?| ARRAY['created','repeated_from','status_id','assignees']),extract(epoch FROM t.created_at)::bigint) AS since
       FROM owner_tasks t WHERE t.project_id=$1 AND t.archived_at IS NULL AND t.deleted_at IS NULL AND (t.state='open' OR t.done_at>now()-interval '2 days')
       ORDER BY t.group_id IS NOT DISTINCT FROM $2 DESC,t.state='open' DESC,t.updated_at DESC,t.id LIMIT $3`,[project,group,AUTO_TASKS+AUTO_TITLES])).rows
       .map((row,index):AutoTask=>({id:row.id as string,revision:Number(row.revision),title:row.title as string,status:row.status_id as string,state:row.state as TaskState,priority:Number(row.priority),
         group:row.group_id as string|null,tracks_topic:row.tracks_topic===true,assignees:row.assignees as string[],blocked_by:row.blocked_by as string[],due:row.due as string|null,
-        notes:row.notes as string,notes_kept:row.notes_kept===true,...(index>=AUTO_TASKS?{brief:true as const}:{}),touched:new Date(row.updated_at).getTime()}));
+        notes:row.notes as string,notes_kept:row.notes_kept===true,since:Number(row.since),...(index>=AUTO_TASKS?{brief:true as const}:{}),touched:new Date(row.updated_at).getTime()}));
     const people=await this.projectPeople(project,AUTO_PEOPLE);
     return {stages:statusesOf(settings,project),priorities:settings.priorities,tasks,people:people.map(({id,name,accounts})=>({id,name,accounts})),today:await this.today(this.control,settings.time_zone,at),
       zone:settings.time_zone,...(settings.title_language?{title_language:settings.title_language}:{})};
@@ -2319,15 +2326,17 @@ export class TaskRepository {
    * may can undo it. `writer` is who wrote the message: the words a new task or a closing rests on are theirs, as a
    * reminder names them (ADR-0255). `key` names the change within its message, so the same change again changes
    * nothing more. A new task (`task` null) is labelled with `group`. `why`, the reader's one-line reason, is kept with
-   * the history entry beside the message (ADR-0433), or beside the news of the code (`code`) it read (ADR-0458). A history
-   * scan reads many messages at once: `source` is the one the change comes from (ADR-0465), and `event` keys the window.
+   * the history entry beside the message (ADR-0433), or beside the news of the code (`code`) it read (ADR-0458), and so is
+   * `at`, when that happened, in epoch seconds (ADR-0468). A history scan reads many messages at once: `source` is the one
+   * the change comes from (ADR-0465), and `event` keys the window.
    */
-  async autoApply(read:{event:string;project:string;group:string;writer:{owner:true}|{account:string|null;name:string|null};source?:string;round?:string;code?:CodeSource},
+  async autoApply(read:{event:string;project:string;group:string;writer:{owner:true}|{account:string|null;name:string|null};source?:string;at?:number;round?:string;code?:CodeSource},
     change:{key:string;task:string|null;revision?:number;body:Record<string,unknown>;why?:string}):Promise<{id:string;revision:number}> {
     const chat=read.group,group=directory().groupOf(chat)??chat;
     const setter:Setter='owner' in read.writer?{by:'owner',account:null,name:null,chat,group}:{by:'person',account:read.writer.account,name:read.writer.name,chat,group};
     const why=change.why?.trim().slice(0,200);
-    const context:Context={origin:'chat',actor:{kind:'nocheh'},source:read.source??read.event,within:read.project,chat:true,setter,...(why?{why}:{}),...(read.code?{code:read.code}:{})};
+    const context:Context={origin:'chat',actor:{kind:'nocheh'},source:read.source??read.event,within:read.project,chat:true,setter,...(why?{why}:{}),...(read.code?{code:read.code}:{}),
+      ...(read.at===undefined?{}:{at:read.at})};
     // A message read again in a rebuild (ADR-0437), and a scan's window, name their round: its changes are new ones.
     const operation='auto:'+digest(canonical(read.round?['task-auto-update-v1',read.event,change.key,read.round]:['task-auto-update-v1',read.event,change.key]));
     const result=change.task===null?await this.insert(operation,{...change.body,scope:read.project,group:chat},context)

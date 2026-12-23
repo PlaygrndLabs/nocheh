@@ -237,6 +237,10 @@ new reactions only to a bot that is an admin of the group
 that, export the chat again, with stickers, and import it to the same chat: messages Nocheh already has
 are not kept twice ([ADR-0464](adr/0464-a-message-is-kept-once-however-often-its-chat-is-exported.md)).
 
+A report can come late, such as the hours of Monday posted on Wednesday. Nocheh knows since when each
+task stands as it does, so a report of an earlier day does not move back a task that has gone on since
+([ADR-0468](adr/0468-a-task-says-since-when-it-stands-as-it-does.md)).
+
 When the project's code is connected, on [GitLab](gitlab.md) or GitHub, each push and pull request is
 read the same way with the group's chat, so a task moves also when nobody writes about it
 ([ADR-0458](adr/0458-a-push-or-a-pull-request-is-read-with-each-groups-chat.md)).

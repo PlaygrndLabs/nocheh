@@ -154,12 +154,15 @@ test('news of a project\'s code is read by each of its groups with its own chat,
     const listed=(await s.taskReads.list(owner,{show:'all',scope:project})).updates;
     assert.deepEqual(listed.map(row=>[row.group_id,row.code,row.applied.map(item=>[item.title,item.created,item.fields.stage])]),[[A,
       {kind:'push',repo:'site',branch:'feature/login',what:'pushed',url:'https://gitlab.example/shop/site/-/commit/1'},[['Login page',false,'doing'],['Label the other forms',true,'todo']]]]);
+    const clock=()=>new Date().toISOString().slice(0,16).replace('T',' '),undone=[clock()];
     await s.tasks.revert(owner,login.id,{operation_id:key+':undo',expected_revision:task.revision,activity:entry.id,mode:'undo'});
+    undone.push(clock());
     task=await s.tasks.get(owner,login.id);
     assert.deepEqual([task.status,task.priority,task.assignees],['todo',0,[]]);
 
     // A push whose words say little comes with the tasks that earlier news of its branch was about, and those that name
     // the branch. One that is plainly about a task but changes nothing of it is kept as such.
+    await db.query("UPDATE owner_task_activity SET at='2026-07-02T09:15:40Z' WHERE task_id=$1",[pay.id]);
     await s.tasks.update(owner,pay.id,{operation_id:key+':branch',expected_revision:pay.revision,branches:['fix/cards']});
     answer=question=>[change(named(question,'Login page'),[])];
     await call(push('feature/login',5,['Fix tests']),push('fix/cards',5,['wip']),push('main',5,['Merge branch \'feature/login\' into \'main\''],{main:true}));
@@ -167,6 +170,11 @@ test('news of a project\'s code is read by each of its groups with its own chat,
     const seen=(branch:string)=>last(question=>question.news.push?.branch===branch);
     assert.deepEqual([titled(seen('feature/login'),seen('feature/login').news.same_branch),titled(seen('fix/cards'),seen('fix/cards').news.same_branch)],[['Label the other forms','Login page'],['Payment API']]);
     assert.deepEqual([seen('main').news.push.main_branch,seen('main').news.same_branch],[true,undefined]);
+    // Each task says since when it stands as it does (ADR-0468): since the push a read set it from, or a person's change of its
+    // stage or turn, and no other change.
+    const stood=(title:string)=>seen('fix/cards').tasks.find((one:any)=>one.title===title).since;
+    assert.deepEqual([stood('Label the other forms'),stood('Payment API')],[first.news.at,'2026-07-02 09:15']);
+    assert.ok(undone.includes(stood('Login page')));
     assert.deepEqual((await rows()).slice(-3).map(row=>[row.state,row.applied,row.tasks]),Array.from({length:3},()=>['done',[],[login.id]]));
     assert.equal((await s.tasks.get(owner,login.id)).revision,task.revision,'nothing of it changed');
     // The main branch is every task's: what its last push was about says nothing of the next. A branch made with no
