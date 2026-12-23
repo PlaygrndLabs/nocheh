@@ -142,7 +142,7 @@ test('Nocheh\'s own cards, notices and reminders close every learning step unlea
     reviews:{queue:async()=>{calls.push('queue');return [];},withdraw:async(source:{id:string})=>{calls.push('withdraw:'+source.id);},
       unwanted:async()=>skip,inspect:async()=>waitingReview,run:async()=>{calls.push('run');}},
     learning:{renew:async()=>{calls.push('renew');},request:async()=>{calls.push('request');}},
-    memory:{ingested:async()=>false,queueSource:async()=>{calls.push('honcho');return [];}}};
+    memory:{latest:async(id:string)=>id,ingested:async()=>false,queueSource:async()=>{calls.push('honcho');return [];}}};
   const operations=storageWorkflowOperations(services,async()=>{throw Error('no runtime calls');});
   const authority={owner:'inngest' as const,epoch:1};
   // The source step, Honcho's write and an ingest requeue (as a sweep or a rebuild asks) all close the same way.

@@ -321,7 +321,8 @@ export function storageWorkflowOperations(s:StorageServices,call:RuntimeCall):Pa
       const match=/^(source|ingest|projection|receipt|reconcile|generation|context|delete|unwrite|retire|relearn):([a-f0-9]{64})$/.exec(job);if(!match)return observation('failed','admission');
       const kind=match[1],id=match[2]!;
       if(kind==='source'||kind==='ingest')return fenced('honcho',authority,async()=>{
-        const ready=await sourceReady(id);if('state' in ready)return ready;
+        // A message asked for again is learned as it is now: the write that left may hold an earlier revision (ADR-0474).
+        const ready=await sourceReady(kind==='ingest'?await s.memory.latest(id):id);if('state' in ready)return ready;
         // An edit waits until its message has had no newer edit for a while, so a burst of edits is learned once (ADR-0357).
         const settling=await s.memory.editSettling(ready.source.reference);if(settling>0)return waiting('sync','prerequisite',settling);
         const queued=await s.memory.queueSource(ready.source.reference);if(!queued.length)return observation('skipped','sync',0,Date.now(),'consent_required');

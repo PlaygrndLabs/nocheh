@@ -362,6 +362,32 @@ test('workflow engine prepares originals, learns silently, reconciles effects an
     assert.equal((await advance('honcho','source:'+stranger.id)).state,'completed');
     assert.equal((await stores.control.query("SELECT count(*)::int AS count FROM memory_ingestion_receipts WHERE source_reference->>'id'=$1 AND state='done'",[stranger.id])).rows[0].count,1,
       'group memory learns it');
+    // An edit that changed nothing, learned before such edits were passed over (ADR-0365), is the only write of its message.
+    // It leaves as an earlier text, and the message as it now stands is learned again rather than lost (ADR-0474).
+    const text='Captured while native notes are still running',said={message_id:4,date:1700000031,chat:{id:Number(group),type:'supergroup',is_forum:false},from:{id:9},text};
+    const repeat=(await services.capture.capture({...event('repeat',{message:said}),payload:{edited_message:{...said,edit_date:1700000032}}})).source.reference;
+    assert.equal((await advance('preparation',repeat.id)).state,'completed');
+    const retirements=services.access.retirements!,revisionsOf=retirements.revisions.bind(retirements);
+    assert.deepEqual(await revisionsOf(repeat.id),[duringReview.id]);
+    const holds=async()=>(await stores.control.query("SELECT source_reference->>'id' AS id FROM memory_ingestion_receipts WHERE source_reference->>'id'=ANY($1::text[]) AND retired_at IS NULL",
+      [[duringReview.id,repeat.id]])).rows.map(row=>row.id);
+    const asOnceLearned=async()=>{
+      retirements.revisions=async()=>[duringReview.id,repeat.id];
+      try{await services.memory.queueSource(repeat);}finally{retirements.revisions=revisionsOf;}
+      await ingest();assert.deepEqual(await holds(),[repeat.id]);
+    };
+    const learnedAgain=async()=>{
+      assert.deepEqual(await holds(),[]);
+      const job=(await stores.control.query("SELECT generation FROM workflow_registry WHERE family='honcho' AND job_id=$1 ORDER BY generation DESC LIMIT 1",['ingest:'+repeat.id])).rows[0];
+      assert.ok(job,'the message is asked for again');
+      assert.equal((await advance('honcho','ingest:'+repeat.id,Number(job.generation))).state,'waiting');await ingest();
+      assert.equal((await advance('honcho','ingest:'+repeat.id,Number(job.generation))).state,'completed');
+      assert.deepEqual(await holds(),[duringReview.id],'as it now stands, once');
+    };
+    await asOnceLearned();
+    let page=await services.memory.sweep('',await services.guards.state());while(!page.done)page=await services.memory.sweep(page.after,await services.guards.state());
+    await learnedAgain();
+    await asOnceLearned();await services.memory.rebuild(workspace.id,nextLive[0].session_key);await learnedAgain();
   }finally {people();await stores.control.query('UPDATE memory_engine_connection SET attached=false,verified=false WHERE singleton');await stores.close();await rm(root,{recursive:true,force:true});}
 });
 
