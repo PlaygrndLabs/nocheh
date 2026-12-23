@@ -301,7 +301,7 @@ const withMoments=(messages:Record<string,unknown>[],{moments}:Pick<HowItWorks,'
  *  the question is about; with `whole`, it is about a group with all its topics (ADR-0458), so a task of one of them is
  *  here too, and another group's topic goes by its group's name as well. Each task in full says since when it stands as it
  *  does (ADR-0468), told by `when`, as the question's messages are. */
-function listPart(view:AutoView,space:string,today:string,workflow:HowItWorks,when:(seconds:number)=>string,whole=false) {
+function listPart(view:AutoView,space:string,today:string,workflow:HowItWorks,when:(seconds:number)=>string,whole=false,unshown:ReadonlySet<string>=new Set()) {
   const chats=directory(),{taskName,personName}=named(view);
   const here=(chat:string)=>chat===space||whole&&parentSpace(chat)===space;
   const place=(chat:string):string|null=>{
@@ -311,7 +311,7 @@ function listPart(view:AutoView,space:string,today:string,workflow:HowItWorks,wh
   // The other tasks' titles fit a share of the question: the reader counts a letter outside ASCII as six.
   const titled:{id:string;title:string;closed?:true}[]=[];let room=OTHER_TITLES_ROOM;
   for(const task of view.tasks) {
-    if(!task.brief)continue;
+    if(!task.brief||unshown.has(task.id))continue;
     const title=cut(task.title,80),size=40+[...title].reduce((sum,char)=>sum+(char.charCodeAt(0)<128?1:6*char.length),0);
     if(size>room)break;
     room-=size;titled.push({id:taskName.get(task.id)!,title,...(task.state==='open'?{}:{closed:true as const})});
@@ -1353,12 +1353,13 @@ export class TaskReadRepository {
     };
     const replied=new Set(context.replied_to??[]);
     let message:Record<string,unknown>=brief(own,4000),list:ListKept|null=null;
-    const event=checklistOf((own.value as any)?.payload);
+    const event=checklistOf((own.value as any)?.payload),again=new Set<string>();
     if(event) {
       // An update of the list older than one already read says nothing new.
       if(state&&(event.what==='posted'||event.what==='edited')&&state.version>event.version)return {skip:'list_read_newer'};
       const known=state?.items??{},byTitle=new Map<string,AutoView['tasks']>();
-      // An item with the title of work finished a while ago is that work once more, not the finished task (ADR-0472).
+      // An item with the title of work finished a while ago is that work once more, not the finished task, which is not shown
+      // beside it (ADR-0472).
       for(const task of view.tasks)if(!task.past){const key=fold(task.title);byTitle.set(key,[...byTitle.get(key)??[],task]);}
       // The task an item stands for: the one an earlier read kept, else the only task, or the only open one, titled with the item's own words.
       const taskOf=(item:ListItem):string|null=>{
@@ -1383,6 +1384,8 @@ export class TaskReadRepository {
         return {text:item.text,done:item.done,...(item.done&&item.by?.name?{done_by:item.by.name}:{}),...(item.done&&who?{done_by_person:who}:{}),
           ...(task?{task:taskName.get(task)}:fresh?{new:fresh}:{}),...(did?{now:did}:{})};
       });
+      const anew=new Set(Object.values(kept.fresh).map(item=>fold(item.title)));
+      for(const task of view.tasks)if(task.past&&anew.has(fold(task.title)))again.add(task.id);
       // Items an edit took off the list, by the task each stood for.
       const present=new Set(event.items.map(item=>item.id));
       const removed=event.what==='edited'&&state?Object.entries(known).filter(([item,held])=>!present.has(item)&&held.task&&taskName.has(held.task)).map(([,held])=>({task:taskName.get(held.task!)})):[];
@@ -1409,7 +1412,7 @@ export class TaskReadRepository {
     // Waiting new-task suggestions go by short names, so the reader can say a message is about one instead of adding it twice.
     if(suggested.length)aliases.suggested=Object.fromEntries(suggested.map((entry,index)=>['s'+(index+1),entry]));
     const payload={
-      project,group:group?.title??null,topic:place?.kind==='topic'?place.title??null:null,...listPart(view,space,view.today,workflow,seconds=>localMinute(seconds,view.zone)),
+      project,group:group?.title??null,topic:place?.kind==='topic'?place.title??null:null,...listPart(view,space,view.today,workflow,seconds=>localMinute(seconds,view.zone),false,again),
       ...(suggested.length?{suggested:suggested.map((entry,index)=>({id:'s'+(index+1),title:cut(entry.title,120)}))}:{}),
       ...(pulls.length?{pull_requests:pulls}:{}),chat:withMoments(chat.messages,workflow),...(answers.length?{replies_to:answers}:{}),...(about.length?{about}:{}),message:{...(sent?{at:localMinute(sent,view.zone)}:{}),...message},
     };

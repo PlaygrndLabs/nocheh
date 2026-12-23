@@ -899,11 +899,11 @@ CASES = [
      ([want('t70', stage='doing')], [want('new', stage='doing')])),
     ('past_open_again_fa', question(said('Devon', 'انتقال آدرس‌ها هنوز تموم نشده: فروشگاه قدیمی آدرس شرکت‌ها رو توی یه جدول دیگه نگه می‌داره. دوباره دارم روش کار می‌کنم.', 'p2'), tasks=WORK, other_tasks=FINISHED),
      ([want('t70', stage='doing')], [want('new', stage='doing')])),
-    # What a team does every week is on each week's list, and is work again each time.
-    ('past_weekly_item', question(listed('Mira', 'This week', [item('Newsletter', new='n1'), item('Payment API', task='t2')], 'p1', posted=True), tasks=WORK, other_tasks=FINISHED),
-     ([want('n1')], [want('t73', stage={'todo', 'doing'})])),
-    ('past_weekly_item_fa', question(listed('Mira', 'این هفته', [item('خبرنامه', new='n1'), item('API پرداخت', task='t2')], 'p1', posted=True), tasks=WORK, other_tasks=FINISHED),
-     ([want('n1')], [want('t73', stage={'todo', 'doing'})])),
+    # What a team does every week is on each week's list, and is work again each time: the code shows no finished task with an item's title.
+    ('past_weekly_item', question(listed('Mira', 'This week', [item('Newsletter', new='n1'), item('Payment API', task='t2')], 'p1', posted=True), tasks=WORK, other_tasks=FINISHED[:-1]),
+     [*STILL_DONE[:-1], want('n1')]),
+    ('past_weekly_item_fa', question(listed('Mira', 'این هفته', [item('خبرنامه', new='n1'), item('API پرداخت', task='t2')], 'p1', posted=True), tasks=WORK, other_tasks=FINISHED[:-1]),
+     [*STILL_DONE[:-1], want('n1')]),
     ('scan_done_before_asked', scan_question([
         at('2031-02-10 09:00', 'Mira Chen', 'Devon, can you take the invoice export this week?', 'p1'),
         at('2031-02-10 09:20', 'Devon Park', 'That one is done already, I merged it on Friday.', 'p2'),

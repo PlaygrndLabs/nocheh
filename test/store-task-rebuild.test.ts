@@ -123,10 +123,11 @@ test('a rebuild scans what is older than a week and dates work by its messages, 
     assert.deepEqual([page[0].stage,page[1].stage,page[3]],['done','done',{id:page[3].id,title:'Gift card page',closed:true}]);
     assert.equal(asked[0]!.message.checklist.items[0].task,page[0].id);
 
-    // An item of a new list that has the title of work finished two weeks ago is that work once more, and gets its own task; one
-    // with the title of work finished yesterday stands for that.
+    // An item of a new list that has the title of work finished two weeks ago is that work once more: it gets its own task, and the
+    // finished one is not shown beside it. One with the title of work finished yesterday stands for that.
     await post(['Gift card page','Footer links'],now);await s.taskReads.run();
     assert.deepEqual(asked.at(-1)!.message.checklist.items.map((item:any)=>[item.new,item.task]),[['n1',undefined],[undefined,task(asked.at(-1),'Footer links').id]]);
+    assert.equal(task(asked.at(-1),'Gift card page'),undefined);
     // After a month the title goes too.
     await db.query("UPDATE owner_tasks SET done_at=now()-interval '31 days' WHERE project_id=$1 AND title='Gift card page'",[project]);
     await say(OWNER,'Owner','What is left?',now);await s.taskReads.run();

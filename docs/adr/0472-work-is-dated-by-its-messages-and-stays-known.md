@@ -26,8 +26,8 @@ merges it.
 - **A read sees the list as of its message, and a scan as of where its window begins.** Work closed in the two days before is shown
   as open work is, with its stage and notes. Work closed in the thirty days before is shown by its title alone, marked `closed`,
   after all other tasks, so on a very long list it is the first to be left out.
-- **An item of a to-do list with the title of work finished longer ago than two days is work with no task yet** to the code, and the
-  reader sees both. What a team does every week is on each week's list, and is work again each time.
+- **An item of a to-do list with the title of work finished longer ago than two days is work with no task yet**, and the read is not
+  shown the finished task beside it. What a team does every week is on each week's list, and is work again each time.
 - No instruction changes. Both already say that a task marked `closed` is finished, and changes only when a message says that its
   work is open again.
 </decision>
