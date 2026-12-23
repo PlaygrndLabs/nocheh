@@ -1,10 +1,14 @@
 """A change to the task list counts when most answers to the same question make it (ADR-0467)."""
 import re
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 
 # How many answers a history scan asks for, all at the same time (ADR-0476).
 AT_ONCE = 5
+# One that failed within SOON seconds, as when the provider is busy, is asked for once more after PAUSE seconds. Both leave a
+# whole call its time within the read's own.
+SOON, PAUSE = 20, 5
 FIELDS = ('title', 'stage', 'priority', 'waits_on', 'blocked_by', 'due', 'notes')
 # Free words: two answers never put them alike, so they agree once both write the field.
 WORDS = ('title', 'notes')
@@ -29,11 +33,23 @@ def together(ask):
     """AT_ONCE answers, asked for at the same time. One that fails has no say; the question fails when most of them do."""
     with ThreadPoolExecutor(AT_ONCE) as pool:
         # Each is asked in the caller's own context, which holds the pass of its run.
-        asked = [pool.submit(copy_context().run, ask) for _ in range(AT_ONCE)]
+        asked = [pool.submit(copy_context().run, again, ask) for _ in range(AT_ONCE)]
     failed = [one.exception() for one in asked if one.exception()]
     if len(failed) > AT_ONCE // 2:
         raise failed[0]
     return [one.result() for one in asked if not one.exception()]
+
+
+def again(ask):
+    """One answer, asked for a second time when the first try failed soon."""
+    began = time.monotonic()
+    try:
+        return ask()
+    except Exception:
+        if time.monotonic() - began > SOON:
+            raise
+    time.sleep(PAUSE)
+    return ask()
 
 
 def listed(change):

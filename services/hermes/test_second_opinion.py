@@ -1,6 +1,7 @@
 import unittest
 from contextvars import ContextVar
 from threading import Barrier
+from unittest.mock import patch
 from .second_opinion import agreed, settle
 
 
@@ -49,29 +50,39 @@ class SecondOpinionTests(unittest.TestCase):
     def test_asked_at_once_what_three_of_five_answers_make_counts_each_under_the_callers_pass(self):
         done, slip, given = change('t1', stage='done'), change('t2', 'A slip.', stage='done'), ContextVar('pass', default='none')
 
-        def together(*answers):
-            waiting, here = list(answers), Barrier(5, timeout=20)
+        def together(*answers, later=()):
+            waiting, here = iter(enumerate([*answers, *later])), Barrier(5, timeout=20)
 
             def ask():
-                # Each waits for the other four: one after the other, no answer would come.
-                here.wait()
+                turn, answer = next(waiting)
+                if turn < 5:
+                    # Each waits for the other four: one after the other, no answer would come.
+                    here.wait()
                 self.assertEqual(given.get(), 'of this run')
-                answer = waiting.pop()
                 if isinstance(answer, Exception):
                     raise answer
                 return answer
-            return settle(ask, at_once=True)
+            try:
+                return settle(ask, at_once=True)
+            finally:
+                self.assertEqual(list(waiting), [])
         held = given.set('of this run')
         try:
             # What fewer of them make is a guess, whichever came first.
             answer = together([done, slip], [done], [slip], [done], [])
             self.assertEqual((made(answer), [entry['task'] for entry in answer if not entry['sure']]), ([('t1', {'stage': 'done'})], ['t2']))
             self.assertEqual(together([], [], [], [], []), [])
-            # One that fails has no say: most of the others decide, while more than two are left.
+            # One that fails soon, as a busy provider refuses it, is asked for once more a little later.
             down = RuntimeError('provider down')
-            self.assertEqual(made(together(down, [done, slip], [done], [done], [slip])), [('t1', {'stage': 'done'})])
-            self.assertEqual(made(together(down, down, [done, slip], [done], [])), [('t1', {'stage': 'done'})])
-            with self.assertRaisesRegex(RuntimeError, 'provider down'):
+            with patch('services.hermes.second_opinion.PAUSE', 0):
+                self.assertEqual(made(together(down, down, down, [done], [], later=([done], [done], []))), [('t1', {'stage': 'done'})])
+                # One that fails again has no say: most of the others decide, while more than two are left.
+                self.assertEqual(made(together(down, [done, slip], [done], [done], [slip], later=(down,))), [('t1', {'stage': 'done'})])
+                self.assertEqual(made(together(down, down, [done, slip], [done], [], later=(down, down))), [('t1', {'stage': 'done'})])
+                with self.assertRaisesRegex(RuntimeError, 'provider down'):
+                    together(down, down, down, [done], [done], later=(down, down, down))
+            # One that took long to fail is not: no time would be left for it.
+            with patch('services.hermes.second_opinion.SOON', -1), self.assertRaisesRegex(RuntimeError, 'provider down'):
                 together(down, down, down, [done], [done])
         finally:
             given.reset(held)

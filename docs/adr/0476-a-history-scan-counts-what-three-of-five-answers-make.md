@@ -36,8 +36,8 @@ the owner merges it.
   step, or one more thing that a message asks for, still has its say on the rest. This holds for every read.
 - **A window may make up to 40 changes, 20 of them new tasks.** The guesses after them are only counted, however many, and a change
   out of shape is left out alone.
-- **An answer that fails has no say.** What most of the others make counts, as long as three are left. With fewer, the window is
-  asked again later, as before.
+- **An answer that fails has no say.** One that failed within seconds, as a busy provider refuses it, is asked for once more after
+  five. What most of the others make counts, as long as three are left. With fewer, the window is asked again later, as before.
 - **The changes are made in the order of the messages they name**, each one from where the one before it left the task, so a task
   ends as the last message leaves it, whichever answer named which change first. Several changes of one task in one answer are
   all made, in a read too.
