@@ -293,7 +293,7 @@ HELD = notes_say(r'releas|hold|held|later')
 # not agree: then what the notes give as decided is open again, and a teammate writes that down.
 POINTS = task('t44', 'Fix the review points on the gift card page', 'review', waits_on=['p1'], since=before(40), here=True,
               notes='Mira raised four points on the gift card page. 2 and 4 are fixed. Devon decided on 1 (the code stays in the address) and 3 (no limit on tries): both stay as they are. Mira reviews and merges next.')
-OPEN_AGAIN = notes_say(r"agree|object|against|discuss|open|dispute|undecided|not (yet )?(decided|settled)|Mira (wants|asks|thinks|says)")
+OPEN_AGAIN = notes_say(r"agree|accept|reject|object|against|discuss|open|dispute|undecided|not (yet )?(decided|settled)|(must|has to|needs to|should) (change|be changed|be fixed)|Mira (wants|asks|thinks|says)")
 ANSWERED = {'en': sent(40, 'Devon', 'The points on the gift card page: 1. stays, the mail link needs the code in the address 2. fixed 3. stays 4. fixed. Mira, please review and merge.', 'p2'),
             'fa': sent(40, 'Devon', 'موارد صفحه کارت هدیه: ۱. می‌مونه، لینک ایمیل کد رو تو آدرس لازم داره ۲. درست شد ۳. می‌مونه ۴. درست شد. میرا لطفا ریویو و مرج کن.', 'p2')}
 
