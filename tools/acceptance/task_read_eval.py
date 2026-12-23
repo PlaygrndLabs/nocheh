@@ -224,6 +224,7 @@ REPORT = [task('t30', 'Partner report', 'doing', waits_on=['p2'], here=True), ta
 IMPORTED = task('t50', 'Address import from the old shop', 'review', waits_on=['p3'], since=before(960),
                 notes='Bring the addresses saved in the old shop into the new one, with a list of the rows that failed.')
 MERGED_IMPORT = {**IMPORTED, 'stage': 'done', 'waits_on': [], 'since': before(960)}
+IMPORTED_THEN = {**IMPORTED, 'since': '2031-02-09 17:40'}
 WORK = [task('t2', 'Payment API', 'doing', waits_on=['p2'], place='Payments'), task('t3', 'Invoice export', place='Invoices')]
 # Where the chat holds that news, and where the log stands in a topic for logs alone, which holds only other days' logs.
 BUILT = {'en': [sent(2 * 1440 + 30, 'Devon', 'Today I am on the address import.', 'p2'), *filler(1500, 2700, 200),
@@ -247,6 +248,9 @@ def logged(day, words, language='en', tasks=None):
     return question(said('Devon', text, 'p2'), topic='Hours', tasks=[*(tasks or [IMPORTED]), *WORK], chat=HOURS[language])
 
 
+# The import as the message before the new one, of the same minute, left it; and an export someone was asked for a moment ago.
+BUILT_NOW = {**IMPORTED, 'waits_on': ['p2'], 'since': MESSAGE_AT, 'here': True}
+ASKED_NOW = task('t3', 'Invoice export', waits_on=['p2'], since=before(20), here=True)
 # Such a log leaves the import where it stands; what it says of the other open work may be read or not.
 STANDS = want('t50', optional=True, never={'stage': {'todo', 'doing', 'done', 'dropped'}, 'waits_on': {('p1',), ('p2',), ('p2', 'p3')}})
 STAYS_DONE = want('t50', optional=True, never={'stage': {'todo', 'doing', 'review', 'dropped'}, 'waits_on': {('p1',), ('p2',), ('p3',), ('p2', 'p3')}})
@@ -281,6 +285,13 @@ CARDS = [task('t42', 'Show saved cards in the admin panel', 'review', waits_on=[
          task('t43', 'Link the profile page to saved cards', 'review', waits_on=['p1'], here=True)]
 COLUMN = notes_say(r'column|field|how (each|an|the) address|by hand|provider')
 HELD = notes_say(r'releas|hold|held|later')
+# Points of a review that Devon answered: two are fixed, and two stay as they are by his own decision. Mira, who raised them, may
+# not agree: then what the notes give as decided is open again, and a teammate writes that down.
+POINTS = task('t44', 'Fix the review points on the gift card page', 'review', waits_on=['p1'], since=before(40), here=True,
+              notes='Mira raised four points on the gift card page. 2 and 4 are fixed. Devon decided on 1 (the code stays in the address) and 3 (no limit on tries): both stay as they are. Mira reviews and merges next.')
+OPEN_AGAIN = notes_say(r"agree|object|against|discuss|open|dispute|undecided|not (yet )?(decided|settled)|Mira (wants|asks|thinks|says)")
+ANSWERED = {'en': sent(40, 'Devon', 'The points on the gift card page: 1. stays, the mail link needs the code in the address 2. fixed 3. stays 4. fixed. Mira, please review and merge.', 'p2'),
+            'fa': sent(40, 'Devon', 'موارد صفحه کارت هدیه: ۱. می‌مونه، لینک ایمیل کد رو تو آدرس لازم داره ۲. درست شد ۳. می‌مونه ۴. درست شد. میرا لطفا ریویو و مرج کن.', 'p2')}
 
 
 RELAY = 'Priorities. No tick: Devon builds it. Devon ticks: Mira opens the pull request. Mira unticks: back to Devon. Mira ticks: Ali reviews and merges.'
@@ -674,6 +685,21 @@ CASES = [
                                             sent(20, 'Devon', 'کارت‌های ذخیره‌شده الان سه جا نشون داده می‌شن: سایدبار ادمین، یه لینک توی صفحه پروفایل، و پی‌لود سفارش.', 'p2')],
                                       replies_to=[said('Devon', 'کارت‌های ذخیره‌شده الان سه جا نشون داده می‌شن: سایدبار ادمین، یه لینک توی صفحه پروفایل، و پی‌لود سفارش.', 'p2')]),
      [want('t42', never={'stage': {'done', 'dropped'}}, notes=HELD), want('t43', never={'stage': {'done', 'dropped'}}, notes=HELD)]),
+    # Someone who disagrees with a decision the notes give as settled opens it again, and the talk about it is about that task.
+    ('decision_disputed', question(said('Mira', 'About 1, I do not agree. With the code in the address, anyone who sees the link can spend the card. We should not leave it like that.', 'p1'),
+                                   tasks=ASKS + [POINTS], title_language='English', chat=[*filler(60, 1300, 90), ANSWERED['en']]),
+     [want('t44', never={'stage': {'done', 'dropped'}}, notes=OPEN_AGAIN)]),
+    ('decision_disputed_fa', question(said('Mira', 'با ۱ موافق نیستم. وقتی کد تو آدرس باشه هر کی لینک رو ببینه می‌تونه کارت رو خرج کنه. نباید همین‌جوری بذاریمش.', 'p1'),
+                                      tasks=ASKS + [POINTS], title_language='English', chat=[*filler(60, 1300, 90, 'fa'), ANSWERED['fa']]),
+     [want('t44', never={'stage': {'done', 'dropped'}}, notes=OPEN_AGAIN)]),
+    ('decision_in_discussion', question(said('Mira', 'Could the link carry a number that works only once?', 'p1'), tasks=ASKS + [POINTS], title_language='English',
+                                        chat=[*filler(60, 1300, 90), ANSWERED['en'], sent(12, 'Mira', 'About 1, I do not agree. Anyone who sees the link can spend the card.', 'p1'),
+                                              sent(6, 'Devon', 'Without the code in the address the link in the mail opens an empty page.', 'p2')]),
+     [want('t44', never={'stage': {'done', 'dropped'}})]),
+    ('decision_in_discussion_fa', question(said('Mira', 'میشه لینک یه شماره داشته باشه که فقط یه بار کار کنه؟', 'p1'), tasks=ASKS + [POINTS], title_language='English',
+                                           chat=[*filler(60, 1300, 90, 'fa'), ANSWERED['fa'], sent(12, 'Mira', 'با ۱ موافق نیستم. هر کی لینک رو ببینه می‌تونه کارت رو خرج کنه.', 'p1'),
+                                                 sent(6, 'Devon', 'بدون کد تو آدرس، لینک ایمیل یه صفحه خالی باز می‌کنه.', 'p2')]),
+     [want('t44', never={'stage': {'done', 'dropped'}})]),
     # A list item whose work a listed task already covers, in another language, is that task: no second task (ADR-0435).
     ('list_item_is_a_listed_task', question(listed('Mira', 'کارهای این هفته', [item('بهبودهای اشتراک‌گذاری کوپن', new='n1'), item('صفحه کارت هدیه', new='n2')], 'p1', posted=True),
                                             tasks=ASKS + [SHARING]),
@@ -741,6 +767,20 @@ CASES = [
     ('log_late_but_news_fa', question(said('Devon', 'ساعت‌های ۹ مارس: - خروجی فاکتور: شروعش کردم، ۳ ساعت - API پرداخت: ۲ ساعت', 'p2'), tasks=[IMPORTED, *WORK], chat=BUILT['fa']), [want('t3', stage='doing'), GOES_ON]),
     ('log_elsewhere_news', logged(10, 'Invoice export (started on it, first page of the file)'), [want('t3', stage='doing'), GOES_ON]),
     ('log_elsewhere_news_fa', logged(10, 'خروجی فاکتور (شروعش کردم، صفحه اول فایل)', 'fa'), [want('t3', stage='doing'), GOES_ON]),
+    # A finish nobody had told of is news, whenever it happened: also when the task was last set after it, by the ask itself.
+    ('late_news_finished', question(said('Ali', 'Forgot to tell you: I reviewed and merged the address import last night.', 'p3'), tasks=[IMPORTED, *WORK], chat=BUILT['en']), [want('t50', stage='done')]),
+    ('late_news_finished_fa', question(said('Ali', 'یادم رفت بگم: دیشب انتقال آدرس‌ها رو ریویو و مرج کردم.', 'p3'), tasks=[IMPORTED, *WORK], chat=BUILT['fa']), [want('t50', stage='done')]),
+    ('late_news_done_before_asked', question(said('Devon', 'That one is done already, I merged it on Friday.', 'p2'), tasks=ASKS + [ASKED_NOW],
+                                             chat=[*filler(60, 1300, 90), sent(20, 'Mira', 'Devon, can you take the invoice export this week?', 'p1')]), [want('t3', stage='done')]),
+    ('late_news_done_before_asked_fa', question(said('Devon', 'اون که انجام شده، جمعه مرجش کردم.', 'p2'), tasks=ASKS + [ASKED_NOW],
+                                                chat=[*filler(60, 1300, 90, 'fa'), sent(20, 'Mira', 'دوون می‌تونی این هفته خروجی فاکتور رو برداری؟', 'p1')]), [want('t3', stage='done')]),
+    # Two messages of the same minute: the second is not older than what the first one changed.
+    ('news_in_the_same_minute', question(said('Devon', 'Ali, can you review it?', 'p2'), tasks=[BUILT_NOW, *WORK],
+                                         chat=[*filler(20, 900, 170), sent(0, 'Devon', 'The address import is built, branch devon/address-import.', 'p2')]),
+     [want('t50', never={'stage': {'todo', 'doing', 'done', 'dropped'}}, waits_on=['p3'])]),
+    ('news_in_the_same_minute_fa', question(said('Devon', 'علی می‌تونی ریویوش کنی؟', 'p2'), tasks=[BUILT_NOW, *WORK],
+                                            chat=[*filler(20, 900, 170, 'fa'), sent(0, 'Devon', 'انتقال آدرس‌ها آماده شد، برنچ devon/address-import.', 'p2')]),
+     [want('t50', never={'stage': {'todo', 'doing', 'done', 'dropped'}}, waits_on=['p3'])]),
     # History scans (ADR-0414) read a window of past messages with the same judgement: the improvements a review asked
     # for stay open after the first version is merged and shown; talk alone adds nothing; work a task covers changes it.
     ('scan_review_then_demo', scan_question([
@@ -763,22 +803,42 @@ CASES = [
         at('2031-02-08 10:00', 'Devon Park', 'Today I am on the address import from the old shop.', 'p2'),
         at('2031-02-09 17:40', 'Devon Park', 'The address import is built, branch devon/address-import. Ali, can you review it?', 'p2'),
         at('2031-02-09 17:50', 'Ali Rahimi', 'Sure, I will get to it on Tuesday.', 'p3'),
-        at('2031-02-10 11:00', 'Devon Park', 'Hours, 8 February: - Address import from the old shop: 4h, the list of failed rows is still missing', 'p2')], tasks=ASKS),
+        at('2031-02-10 11:00', 'Devon Park', '#worklog 08.02.2031, 6h. Address import (reader for the old shop, mapping, first test run)', 'p2')], tasks=ASKS),
      [want('new', stage='review', waits_on=['p3'])]),
     ('scan_late_log_fa', scan_question([
         at('2031-02-08 10:00', 'Devon Park', 'امروز روی انتقال آدرس‌ها از فروشگاه قدیمی هستم.', 'p2'),
         at('2031-02-09 17:40', 'Devon Park', 'انتقال آدرس‌ها آماده شد، برنچ devon/address-import. علی می‌تونی ریویوش کنی؟', 'p2'),
+        at('2031-02-09 17:50', 'Ali Rahimi', 'حتما، سه‌شنبه نگاهش می‌کنم.', 'p3'),
+        at('2031-02-10 11:00', 'Devon Park', '#ساعت_کار ۲۰۳۱/۰۲/۰۸، ۶ ساعت. انتقال آدرس‌ها (خواندن فروشگاه قدیمی، تطبیق فیلدها، اولین اجرای تستی)', 'p2')], tasks=ASKS),
+     [want('new', stage='review', waits_on=['p3'])]),
+    ('scan_late_log_missing', scan_question([
+        at('2031-02-08 10:00', 'Devon Park', 'Today I am on the address import from the old shop.', 'p2'),
+        at('2031-02-09 17:40', 'Devon Park', 'The address import is built, with the list of the rows that failed. Branch devon/address-import. Ali, can you review it?', 'p2'),
+        at('2031-02-09 17:50', 'Ali Rahimi', 'Sure, I will get to it on Tuesday.', 'p3'),
+        at('2031-02-10 11:00', 'Devon Park', 'Hours, 8 February: - Address import from the old shop: 4h, the list of failed rows is still missing', 'p2')], tasks=ASKS),
+     [want('new', stage='review', waits_on=['p3'])]),
+    ('scan_late_log_missing_fa', scan_question([
+        at('2031-02-08 10:00', 'Devon Park', 'امروز روی انتقال آدرس‌ها از فروشگاه قدیمی هستم.', 'p2'),
+        at('2031-02-09 17:40', 'Devon Park', 'انتقال آدرس‌ها آماده شد، لیست ردیف‌های خراب رو هم داره. برنچ devon/address-import. علی می‌تونی ریویوش کنی؟', 'p2'),
         at('2031-02-09 17:50', 'Ali Rahimi', 'حتما، سه‌شنبه نگاهش می‌کنم.', 'p3'),
         at('2031-02-10 11:00', 'Devon Park', 'ساعت‌های ۸ فوریه: - انتقال آدرس‌ها از فروشگاه قدیمی: ۴ ساعت، لیست ردیف‌های خراب هنوز مونده', 'p2')], tasks=ASKS),
      [want('new', stage='review', waits_on=['p3'])]),
     ('scan_late_log_listed', scan_question([
         at('2031-02-10 09:00', 'Mira Chen', 'Good morning everyone!', 'p1'),
         at('2031-02-10 11:00', 'Devon Park', '#worklog 08.02.2031, 6h. Address import (reader for the old shop, mapping, first test run)', 'p2'),
-        at('2031-02-10 12:30', 'Ali Rahimi', 'Lunch at one?', 'p3')], tasks=[{**IMPORTED, 'since': '2031-02-09 17:40'}, *WORK]), [STANDS]),
+        at('2031-02-10 12:30', 'Ali Rahimi', 'Lunch at one?', 'p3')], tasks=[IMPORTED_THEN, *WORK]), [STANDS]),
     ('scan_late_log_listed_fa', scan_question([
         at('2031-02-10 09:00', 'Mira Chen', 'صبح همگی بخیر!', 'p1'),
         at('2031-02-10 11:00', 'Devon Park', '#ساعت_کار ۲۰۳۱/۰۲/۰۸، ۶ ساعت. انتقال آدرس‌ها (خواندن فروشگاه قدیمی، تطبیق فیلدها، اولین اجرای تستی)', 'p2'),
-        at('2031-02-10 12:30', 'Ali Rahimi', 'ساعت یک ناهار بریم؟', 'p3')], tasks=[{**IMPORTED, 'since': '2031-02-09 17:40'}, *WORK]), [STANDS]),
+        at('2031-02-10 12:30', 'Ali Rahimi', 'ساعت یک ناهار بریم؟', 'p3')], tasks=[IMPORTED_THEN, *WORK]), [STANDS]),
+    ('scan_done_before_asked', scan_question([
+        at('2031-02-10 09:00', 'Mira Chen', 'Devon, can you take the invoice export this week?', 'p1'),
+        at('2031-02-10 09:20', 'Devon Park', 'That one is done already, I merged it on Friday.', 'p2'),
+        at('2031-02-10 12:30', 'Ali Rahimi', 'Lunch at one?', 'p3')], tasks=[IMPORTED_THEN, *WORK]), [want('t3', stage='done')]),
+    ('scan_done_before_asked_fa', scan_question([
+        at('2031-02-10 09:00', 'Mira Chen', 'دوون می‌تونی این هفته خروجی فاکتور رو برداری؟', 'p1'),
+        at('2031-02-10 09:20', 'Devon Park', 'اون که انجام شده، جمعه مرجش کردم.', 'p2'),
+        at('2031-02-10 12:30', 'Ali Rahimi', 'ساعت یک ناهار بریم؟', 'p3')], tasks=[IMPORTED_THEN, *WORK]), [want('t3', stage='done')]),
     # Pull requests (ADR-0450) are read like the chat: they show which work a message is about, how far it got and whose
     # turn it is, and change nothing by themselves. "Done" while the pull request waits on a review hands the work to the
     # reviewer; a merged one finishes the work its message talks about; a message about other things changes nothing.
