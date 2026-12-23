@@ -902,7 +902,7 @@ export class TaskReadRepository {
     const listed=!reads.size?[]:await this.exportedPuts('p.scope=ANY($1::text[])',[archiveScopes(groups)],new Set(await nochehTelegramAccounts(s.control)));
     const puts=listed.filter(put=>put.at>=from&&put.user);
     const counts={...(one===null?{}:{group:one}),groups:groups.length,tasks,reads:again.length+code+puts.length,scan:{messages:scanned,windows:Math.ceil(scanned/SCAN_WINDOW)}};
-    if(!body.apply)return {apply:false,...counts,model_calls:modelCalls(counts.reads+counts.scan.windows)};
+    if(!body.apply)return {apply:false,...counts,model_calls:modelCalls(counts.reads,counts.scan.windows)};
     const id=digest(canonical(['task-rebuild-v1',project,body.operation_id]));
     // The scan is written first, held back until the rest is done: from now on no read runs. It reads up to the newest
     // message, also one dated a little ahead of this machine's clock.

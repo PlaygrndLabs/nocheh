@@ -26,8 +26,9 @@ Proposed on 2026-12-23, after the owner found five hours too long for one group'
   ticked on it, since a read keeps which item stands for which task; a reaction Nocheh received, since a scan shows the ones an
   export lists alone; and a message of someone who may not move tasks, which its read leaves out and a scan would not.
 - **A reaction that only an export lists** is read on its own when it was put in the last seven days, and shown by the scan otherwise.
-- **A history scan asks for its answers at the same time**, three of them, and two settle it as before. Every other read asks one
-  after another: most messages change nothing, and there one answer is enough.
+- **A history scan asks for its answers at the same time**; how many, and what counts of them, is
+  [ADR-0476](0476-a-history-scan-counts-what-three-of-five-answers-make.md)'s. Every other read asks one after another: most messages
+  change nothing, and there one answer is enough.
 </decision>
 
 <consequences>
@@ -35,7 +36,7 @@ Proposed on 2026-12-23, after the owner found five hours too long for one group'
 - A window shows the first 500 characters of a message, where a read shows 4,000.
 - A to-do list older than a week is read after the scan has read newer messages. Each task says since when it stands as it does
   (ADR-0468), so an old list takes none of them back.
-- A window whose first two answers agree costs a third one that was not needed.
+- A window costs all its answers, also when the first two agree.
 - A read that went is not made again, for a message asks for its read only when it comes in. What the scan makes of the message is
   in its task's history like any change.
 - Checks: `test/store-task-rebuild.test.ts`, `services/hermes/test_second_opinion.py`, `services/hermes/test_task_reads.py`.

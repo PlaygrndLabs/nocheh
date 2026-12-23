@@ -775,9 +775,9 @@ export type AutoTask={id:string;revision:number;title:string;status:string;state
 /** `today` is the owner's day as YYYY-MM-DD, for a read to work a spoken day out from. */
 /** What a history scan would read (ADR-0414): the project's groups, about how many messages, and in how many windows, each one question. */
 export type ScanPlan={groups:string[];messages:number;windows:number};
-/** The model calls that many questions about the task list take: a change counts when two answers make it, so a question is asked
- *  once, or up to three times (ADR-0467). */
-export const modelCalls=(questions:number):string=>questions?`${questions} to ${questions*3}`:'0';
+/** The model calls that so many reads and windows of a history scan take. A read is asked once, or up to three times, since a change
+ *  counts when two answers make it (ADR-0467), and a window five times (ADR-0476). */
+export const modelCalls=(reads:number,windows:number):string|number=>reads?`${reads+windows*5} to ${reads*3+windows*5}`:windows*5;
 export type AutoView={stages:TaskStatus[];priorities:TaskSettings['priorities'];tasks:AutoTask[];people:{id:string;name:string;accounts:string[]}[];today:string;
   /** The owner's task time zone, that `today` and a read's message times are told in (ADR-0438). */
   zone:string;
@@ -1221,7 +1221,7 @@ export class TaskRepository {
       VALUES($1,'scan',NULL,$2,$3,$4,NULL,false,$5,'{}'::jsonb,$6,$7) ON CONFLICT(id) DO NOTHING`,
       [id,operation,JSON.stringify(value),project,counted.groups,JSON.stringify(turn.source.reference),fingerprint]);
     const row=(await this.control.query('SELECT state FROM owner_task_requests WHERE id=$1',[id])).rows[0];
-    const base={request_id:id,action:'scan',project_id:project,messages:counted.messages,model_calls:modelCalls(counted.windows)};
+    const base={request_id:id,action:'scan',project_id:project,messages:counted.messages,model_calls:modelCalls(0,counted.windows)};
     if(row.state==='proposed')return {state:'proposed',...base,note:'Nothing is read yet: the owner approves the scan on a card first. Once approved it runs by itself; what it finds goes to the project\'s backlog.'};
     if(row.state==='done')return {state:'done',...base,note:'The owner approved this scan; it runs by itself and writes what it finds to the project\'s backlog.'};
     return {state:row.state==='rejected'?'rejected':'changed',...base,note:'Nothing was read: the owner did not approve this scan.'};
@@ -1349,7 +1349,7 @@ export class TaskRepository {
       const read=[];for(const chat of row.chats as string[])read.push(await space(chat));
       return {id:row.id,state:row.state as string,fingerprint:row.fingerprint as string,source_reference:row.source_reference,chats:row.chats as string[],
         change:'scan' as const,project:row.project_name as string|null,group:null,audience:'project' as const,subtasks:0,private:'scan' as const,
-        fields:{Reads:read,...(body.since?{Since:body.since}:{}),Messages:Number(body.messages),'Model calls':modelCalls(Number(body.windows))} as Record<string,unknown>};
+        fields:{Reads:read,...(body.since?{Since:body.since}:{}),Messages:Number(body.messages),'Model calls':modelCalls(0,Number(body.windows))} as Record<string,unknown>};
     }
     const names=(items:{name?:string;title?:string}[]|undefined)=>items?.length?items.map(item=>item.name??item.title??''):null;
     const at=(on:string|null,time:string|null)=>on?on+(time?' '+time:''):null;

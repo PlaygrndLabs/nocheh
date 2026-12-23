@@ -45,9 +45,9 @@ def read_tasks(credentials, model, body):
     this only asks, and counts each call under its own usage part. An answer that changes something is asked for again: a
     change is sure when two answers make it (ADR-0467). With "mode": "workflow" it asks instead for a short note on how
     the group works, from its own messages (ADR-0413); Nocheh keeps the note and gives it to each read.
-    With "mode": "scan" it asks what a window of a group's past messages, together, shows of the task list (ADR-0414),
-    its answers all at the same time (ADR-0473), and with "mode": "code" what a push or a change to a pull request does
-    (ADR-0458), in the same answer as a read."""
+    With "mode": "scan" it asks what a window of a group's past messages, together, shows of the task list (ADR-0414), for
+    five answers at the same time, and a change is sure when most of them make it (ADR-0476). With "mode": "code" it asks
+    what a push or a change to a pull request does (ADR-0458), in the same answer as a read."""
     from .request_boundary import install
     from .compatibility_patch import install as native_gate
     import httpx

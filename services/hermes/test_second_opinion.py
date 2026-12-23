@@ -22,7 +22,7 @@ def made(answer):
 
 
 class SecondOpinionTests(unittest.TestCase):
-    """A change counts when two answers to the same question make it (ADR-0467)."""
+    """A change counts when most answers to the same question make it (ADR-0467)."""
 
     def test_an_answer_that_changes_nothing_stands_alone(self):
         for answer in ([], [change('t1', sure=False, stage='done')], [change('t1')]):
@@ -46,14 +46,14 @@ class SecondOpinionTests(unittest.TestCase):
         # An answer that is unsure has no say.
         self.assertEqual(made(settled([change('t1', stage='done')], [change('t1', sure=False, stage='done')], [])[0]), [])
 
-    def test_asked_at_once_three_answers_settle_it_alike_each_under_the_callers_pass(self):
+    def test_asked_at_once_what_three_of_five_answers_make_counts_each_under_the_callers_pass(self):
         done, slip, given = change('t1', stage='done'), change('t2', 'A slip.', stage='done'), ContextVar('pass', default='none')
 
         def together(*answers):
-            waiting, here = list(answers), Barrier(3, timeout=20)
+            waiting, here = list(answers), Barrier(5, timeout=20)
 
             def ask():
-                # Each waits for the other two: one after the other, no answer would come.
+                # Each waits for the other four: one after the other, no answer would come.
                 here.wait()
                 self.assertEqual(given.get(), 'of this run')
                 answer = waiting.pop()
@@ -63,12 +63,16 @@ class SecondOpinionTests(unittest.TestCase):
             return settle(ask, at_once=True)
         held = given.set('of this run')
         try:
-            self.assertEqual(made(together([done], [done, slip], [done])), [('t1', {'stage': 'done'})])
-            self.assertEqual(together([], [], []), [])
-            # What only one of them makes changes nothing, whichever came first.
-            self.assertEqual(made(together([slip], [], [])), [])
+            # What fewer of them make is a guess, whichever came first.
+            answer = together([done, slip], [done], [slip], [done], [])
+            self.assertEqual((made(answer), [entry['task'] for entry in answer if not entry['sure']]), ([('t1', {'stage': 'done'})], ['t2']))
+            self.assertEqual(together([], [], [], [], []), [])
+            # One that fails has no say: most of the others decide, while more than two are left.
+            down = RuntimeError('provider down')
+            self.assertEqual(made(together(down, [done, slip], [done], [done], [slip])), [('t1', {'stage': 'done'})])
+            self.assertEqual(made(together(down, down, [done, slip], [done], [])), [('t1', {'stage': 'done'})])
             with self.assertRaisesRegex(RuntimeError, 'provider down'):
-                together(*[RuntimeError('provider down')] * 3)
+                together(down, down, down, [done], [done])
         finally:
             given.reset(held)
 
@@ -78,6 +82,16 @@ class SecondOpinionTests(unittest.TestCase):
         self.assertEqual(made(answer), [('t1', {'stage': 'review', 'waits_on': ['p1']})])
         # The words come from an answer that says what counts, and what one answer alone set is gone.
         self.assertEqual((answer[0]['why'], answer[0]['due'], answer[0]['priority'], answer[0]['notes']), ('two', '', 0, ''))
+
+    def test_most_of_five_answers_change_a_listed_task_and_most_of_those_that_make_new_work_settle_it(self):
+        review, done = change('t1', stage='review', waits_on=['p1']), change('t1', stage='review', waits_on=['p2'])
+        self.assertEqual(made(agreed([[review], [review], [done], [], []])), [('t1', {'stage': 'review'})])
+        self.assertEqual(made(agreed([[review], [review], [], [], []])), [])
+        # Three make the new work, and two of them know who does it.
+        named, unnamed = change('new', item='m2', title='Order the lens', stage='todo', waits_on=['p1']), change('new', item='m2', title='Lens', stage='todo')
+        self.assertEqual(made(agreed([[named], [], [unnamed], [named], []])), [('new', {'title': 'Order the lens', 'stage': 'todo', 'waits_on': ['p1']})])
+        self.assertEqual(made(agreed([[named], [unnamed], [unnamed], [named], []])), [('new', {'title': 'Order the lens', 'stage': 'todo'})])
+        self.assertEqual(made(agreed([[named], [], [], [named], []])), [])
 
     def test_new_work_is_the_same_by_its_message_or_its_title(self):
         # One message asks for one thing, whatever each answer calls it. A field of new work counts though "set" leaves it out.
@@ -94,6 +108,9 @@ class SecondOpinionTests(unittest.TestCase):
         moved, done = change('t1', item='m3', stage='review'), change('t1', item='m8', stage='done')
         answer, _ = settled([moved, done], [done], [change('t1', item='m4', stage='review'), done])
         self.assertEqual([(entry['item'], entry['stage']) for entry in answer if entry['sure']], [('m3', 'review'), ('m8', 'done')])
+        # They stay in the order of their messages, also when the first answer names only the later one: the last one is how the task stands.
+        moved, done = change('t1', item='m9', stage='review'), change('t1', item='m10', stage='done')
+        self.assertEqual([(entry['item'], entry['stage']) for entry in agreed([[done], [moved, done], [moved, done]])], [('m9', 'review'), ('m10', 'done')])
 
     def test_a_list_item_is_its_own_task_until_two_answers_name_a_listed_one(self):
         # "new" with an item's id is that item's task, and a listed task that covers an item is another claim.

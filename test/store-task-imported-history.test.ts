@@ -114,7 +114,7 @@ test('the task tracker reads a group\'s imported history but not Nocheh\'s own e
     assert.deepEqual([whole.groups,whole.tasks.total,whole.reads,whole.scan.messages],[2,4,1,34]);
     const plan=await s.taskReads.rebuild(owner,{project,group:A,apply:false}) as any;
     assert.deepEqual(plan,{apply:false,group:A,groups:1,tasks:{total:2,open:2,closed:0,archived:0,by_hand:2,topics:1},reads:1,
-      scan:{messages:33,windows:1},model_calls:'2 to 6'});
+      scan:{messages:33,windows:1},model_calls:'6 to 8'});
     for(const bad of [{project,group:7,apply:false},{project,group:'',apply:false}])
       await assert.rejects(s.taskReads.rebuild(owner,bad),{code:'invalid_task_rebuild'},JSON.stringify(bad));
     await assert.rejects(s.taskReads.rebuild(owner,{project,group:GP1,apply:false}),{status:404,code:'task_group_not_found'},'another project\'s group');

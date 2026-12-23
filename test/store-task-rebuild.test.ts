@@ -102,7 +102,7 @@ test('a rebuild scans what is older than a week and dates work by its messages, 
     // reaction Nocheh received and the message of someone who may not move tasks. The scan reads the rest, whether read before or not.
     const kept=[stranger,list,liked,planned,recent,edit,shipped],before=await reads();
     const plan=await s.taskReads.rebuild(owner,{project,apply:false}) as any;
-    assert.deepEqual([plan.reads,plan.scan,plan.model_calls],[kept.length+1,{messages:4,windows:1},'9 to 27']);
+    assert.deepEqual([plan.reads,plan.scan,plan.model_calls],[kept.length+1,{messages:4,windows:1},'13 to 29']);
     assert.deepEqual([await reads(),before.length],[before,kept.length+3],'a count changes nothing');
     scanAnswer=question=>[change('new',['title','stage'],{title:'Gift card page',stage:'done',item:question.messages.find((entry:any)=>entry.text===card).id}),
       change('new',['title','stage'],{title:'Footer links',stage:'doing',item:question.messages.find((entry:any)=>entry.text===footer).id})];

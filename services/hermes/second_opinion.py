@@ -1,8 +1,10 @@
-"""A change to the task list counts when two answers to the same question make it (ADR-0467)."""
+"""A change to the task list counts when most answers to the same question make it (ADR-0467)."""
 import re
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 
+# How many answers a history scan asks for, all at the same time (ADR-0476).
+AT_ONCE = 5
 FIELDS = ('title', 'stage', 'priority', 'waits_on', 'blocked_by', 'due', 'notes')
 # Free words: two answers never put them alike, so they agree once both write the field.
 WORDS = ('title', 'notes')
@@ -12,13 +14,10 @@ EMPTY = {'title': '', 'stage': '', 'priority': 0, 'waits_on': [], 'blocked_by': 
 def settle(ask, at_once=False):
     """Each call of `ask` gives one answer, a list of changes. The first stands when it changes nothing, as most do. One that
     changes something is asked for again, and a third time when the two differ: what two answers make is sure, and the rest is
-    a guess, which changes nothing. `at_once` asks for all three at the same time, for a question whose answer nearly always
-    changes something: they settle it as they would one after the other, only sooner (ADR-0473)."""
+    a guess, which changes nothing. With `at_once`, for a question whose answer nearly always changes something, AT_ONCE
+    answers are asked for at the same time, and what most of them make is sure (ADR-0476)."""
     if at_once:
-        with ThreadPoolExecutor(3) as pool:
-            # Each is asked in the caller's own context, which holds the pass of its run. A failed one fails the question when it is needed.
-            answers = iter([pool.submit(copy_context().run, ask) for _ in range(3)])
-            return settle(lambda: next(answers).result())
+        return agreed(together(ask))
     first = ask()
     if not makes(first):
         return first
@@ -26,10 +25,27 @@ def settle(ask, at_once=False):
     return first if makes(first) == makes(second) else agreed([first, second, ask()])
 
 
+def together(ask):
+    """AT_ONCE answers, asked for at the same time. One that fails has no say; the question fails when most of them do."""
+    with ThreadPoolExecutor(AT_ONCE) as pool:
+        # Each is asked in the caller's own context, which holds the pass of its run.
+        asked = [pool.submit(copy_context().run, ask) for _ in range(AT_ONCE)]
+    failed = [one.exception() for one in asked if one.exception()]
+    if len(failed) > AT_ONCE // 2:
+        raise failed[0]
+    return [one.result() for one in asked if not one.exception()]
+
+
 def listed(change):
     """The item of a to-do list a change names, or ''. A message a scan names is none."""
     item = change.get('item') or ''
     return item if re.fullmatch(r'n\d+', item) else ''
+
+
+def message(change):
+    """The place in its window of the message a scan's change names, and 0 for any other change."""
+    named = re.fullmatch(r'm(\d+)', change.get('item') or '')
+    return int(named[1]) if named else 0
 
 
 def work(change):
@@ -66,13 +82,13 @@ def alike(one, other):
 
 
 def agreed(answers):
-    """The changes two of the answers make, each field with the value two of them give it; then the others, as guesses."""
-    groups = []
+    """The changes most of the answers make, each field with the value most of them give it; then the others, as guesses."""
+    most, groups = len(answers) // 2 + 1, []
     for answer in answers:
         # An answer has one say on each change.
         free = list(groups)
         for change in answer:
-            if change['sure'] is not True:
+            if change.get('sure') is not True:
                 continue
             group = max(free, key=lambda other: alike(other[0], change), default=None)
             if group is not None and alike(group[0], change):
@@ -82,15 +98,18 @@ def agreed(answers):
                 groups.append([change])
     sure, guesses = [], []
     for group in groups:
-        said = [fields(change) for change in group]
-        both = [{field for field, value in mine.items() if sum(theirs.get(field) == value for theirs in said) > 1} for mine in said]
-        # The change that holds most of what two say gives the words: its title, its notes, its reason and its message.
+        said, own = [fields(change) for change in group], group[0]['task'].startswith('t')
+        # What a listed task is changed to is what most answers say. Once most of them make new work, the ones that do settle its fields.
+        needed = most if own else len(group) // 2 + 1
+        both = [{field for field, value in mine.items() if sum(theirs.get(field) == value for theirs in said) >= needed} for mine in said]
+        # The change that holds most of what they agree on gives the words: its title, its notes, its reason and its message.
         best = max(range(len(group)), key=lambda index: len(both[index]))
         held = {**{field: change[field] for change, names in zip(reversed(group), reversed(both)) for field in names},
                 **{field: group[best][field] for field in both[best]}}
-        # Two answers that change a listed task and agree on no field of it leave it as it is.
-        if len(group) > 1 and (held or not all(said) or not group[0]['task'].startswith('t')):
+        # Answers that change a listed task and agree on no field of it leave it as it is.
+        if len(group) >= most and (held or not all(said) or not own):
             sure.append({**group[best], **EMPTY, **({'item': ''} if 'item' in said[best] else {}), **held, 'set': [field for field in FIELDS if field in held]})
         else:
             guesses.append({**group[0], 'sure': False})
-    return sure + guesses + [change for change in answers[0] if change['sure'] is not True]
+    # As the messages came: storage makes the changes in this order, and a task ends as the last one leaves it.
+    return sorted(sure, key=message) + guesses + [change for change in answers[0] if change.get('sure') is not True]
