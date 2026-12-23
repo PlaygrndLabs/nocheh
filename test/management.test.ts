@@ -48,6 +48,7 @@ test('owner HTTP: denied origins, durable upload/preview, cancelled import resum
     }
     if(req.url==='/v1/workflows/imports/cancel'){const job=imports.get(body.id);job.state='cancelled';result={owned:true,job};}
     if(req.method==='GET'&&req.url?.startsWith('/v1/workflows/imports/'))result={owned:true,owner:'inngest',job:imports.get(req.url.split('/').at(-1)!)};
+    if(req.url==='/v1/off-record/remove')result={gone:[]};
     if(req.url==='/v1/import') {const duplicate=records.has(body.event.key);records.set(body.event.key,body);result={duplicate};}
     else if(req.url?.endsWith('/retirement'))result={retired:body.retired??false,revision:body.expected_revision??0};
     else if(req.url==='/v1/memory/reviews') reviews.push(body);

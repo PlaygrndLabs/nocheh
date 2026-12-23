@@ -159,6 +159,34 @@ def desktop_key(chat_type,chat_id,message):
     return f"telegram-desktop:{chat_type}:{chat_id}:{message['id']}:{digest(canonical(message))}"
 
 
+# The types of an export's chat whose messages Telegram numbers once for everyone (src/chats-telegram.ts).
+SHARED_NUMBERS={'private_supergroup','public_supergroup','private_channel','public_channel'}
+
+
+def desktop_objects(chat_type,chat_id,message):
+    """The ids the archive knows an exported message by, whatever it says (src/observed-source.ts): as its export numbers it
+    and, where Telegram numbers a chat's messages once for everyone, as the live message."""
+    spaces=[['desktop',chat_type,chat_id]]+[['bot-api','chat','-100'+chat_id]]*(chat_type in SHARED_NUMBERS)
+    return {digest(canonical(['telegram',canonical(space),'message',str(message['id'])])) for space in spaces}
+
+
+def gone_messages(chat,gone):
+    """The positions of an exported chat's messages that `gone` names, by an archived copy's id or by the message's own."""
+    if not gone: return set()
+    place=str(chat.get('type','unknown')),str(chat.get('id'))
+    return {index for index,message in enumerate(chat['messages']) if isinstance(message,dict) and 'id' in message
+            and (digest(desktop_key(*place,message)) in gone or not desktop_objects(*place,message).isdisjoint(gone))}
+
+
+def removed_messages(api):
+    """The ids of the messages removed for good, or about to be: an import leaves them out (ADR-0469)."""
+    return frozenset(api.call('/v1/off-record/remove',{'apply':False,'events':[],'places':[]},timeout=600)['gone'])
+
+
+def plain_words(text):
+    return ' '.join(unicodedata.normalize('NFC',text or '').split())
+
+
 def desktop_places(messages):
     """Where each message of an exported chat stands among those it could be taken for (ADR-0464), for the archive to find one
     Nocheh received itself, which a basic group numbers otherwise: how many with the same sender, second and words come
@@ -166,7 +194,7 @@ def desktop_places(messages):
     def sent(message): return message.get('from_id') or message.get('actor_id'),str(message.get('date_unixtime'))
     moments=Counter(map(sent,messages));seen=Counter();places=[]
     for message in messages:
-        alike=sent(message),' '.join(unicodedata.normalize('NFC',desktop_text(message) or '').split())
+        alike=sent(message),plain_words(desktop_text(message))
         places.append({'place':seen[alike],'alone':moments[sent(message)]==1});seen[alike]+=1
     return places
 
@@ -204,7 +232,7 @@ def custom_emojis(chats,root):
     return named
 
 
-def desktop_records(document,root,scope=None,scope_map=None,tags=DEFAULT_TAGS):
+def desktop_records(document,root,scope=None,scope_map=None,tags=DEFAULT_TAGS,gone=frozenset()):
     chats=document.get('chats',{}).get('list') if isinstance(document.get('chats'),dict) else None
     if chats is None: chats=[document]
     if scope is not None and len(chats)!=1: raise ValueError('use_scope_map_for_multiple_chats')
@@ -215,8 +243,8 @@ def desktop_records(document,root,scope=None,scope_map=None,tags=DEFAULT_TAGS):
         mapped=scope or (scope_map or {}).get(chat_id) or f'desktop:{chat_type}:{chat_id}'
         metadata={k:v for k,v in chat.items() if k!='messages'}
         topics=desktop_topics(chat['messages'])
-        # A message off the record is never imported, as it is never captured live (ADR-0404).
-        off_record=off_record_messages(chat['messages'],tags);messages=[message for index,message in enumerate(chat['messages']) if index not in off_record]
+        # A message off the record is never imported, as it is never captured live (ADR-0404), nor is one that was removed.
+        off_record=off_record_messages(chat['messages'],tags)|gone_messages(chat,gone);messages=[message for index,message in enumerate(chat['messages']) if index not in off_record]
         for message,place in zip(messages,desktop_places(messages)):
             key=desktop_key(chat_type,chat_id,message);revision=key.rpartition(':')[2]
             event_id=digest(key)
@@ -355,6 +383,7 @@ def main(argv=None):
         if name=='import':command.add_argument('--restore-guarded',action='store_true',help='Trust and restore guarded revision history from your own export; no re-detection.')
     sub.add_parser('replay').add_argument('event_ids',nargs='+')
     marked=sub.add_parser('remove-off-record',help='Count the saved messages that hold an off-the-record hashtag; with --commit, remove them for good.')
+    marked.add_argument('--messages',type=Path,metavar='FILE',help='Take the messages this file names instead, one archived id on each line, with or without a hashtag.')
     marked.add_argument('--commit',metavar='CODE',help='The code the count printed: remove exactly what it counted. This cannot be undone.')
     args=parser.parse_args(argv);api=API()
     if args.command=='export': result=export_archive(api,args.directory,args.sources_only)
@@ -363,12 +392,13 @@ def main(argv=None):
     elif args.command=='remove-off-record':
         from tools.operations.archive.off_record_cleanup import clean_up
         state=Path(os.environ.get('NOCHEH_STATE_DIR',ROOT/'data/local'))
-        result=clean_up(api,state,off_record_tags(state),args.commit)
+        chosen=None if args.messages is None else args.messages.read_text().split()
+        result=clean_up(api,state,off_record_tags(state),args.commit,chosen)
     else:
         document=json.loads(args.file.read_text());count=missing=0;review_ids=[]
         mapping=json.loads(args.scope_map.read_text()) if args.scope_map else None
         tags=off_record_tags(Path(os.environ.get('NOCHEH_STATE_DIR',ROOT/'data/local')))
-        for record,uploads in desktop_records(document,args.file.parent,args.scope,mapping,tags):
+        for record,uploads in desktop_records(document,args.file.parent,args.scope,mapping,tags,removed_messages(api)):
             result=api.call('/v1/import',record)
             # What the archive holds already is not stored again (ADR-0464), and Nocheh learns what it received by itself.
             if result.get('held'): uploads=[]

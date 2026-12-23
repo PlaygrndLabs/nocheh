@@ -3,7 +3,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from tools.operations.archive.archive import canonical, desktop_records, digest
+from tools.operations.archive.archive import canonical, desktop_objects, desktop_records, digest
 from tools.operations.archive.off_record_cleanup import clean_up, scan
 
 TAGS = ('OTR', 'OFR', 'credential')
@@ -157,6 +157,107 @@ class CleanUpTests(unittest.TestCase):
         api.records.append(update(2, 'b #OTR'))
         with self.assertRaises(SystemExit): clean_up(api, self.state, TAGS, code)
         self.assertFalse(any(body['apply'] for body in api.asked))
+
+    def test_a_list_of_ids_takes_those_messages_alone_with_every_copy(self):
+        # A basic group: the bot's numbers are others than the export's, and only the sender, second and words tell a copy.
+        group = {'id': -9, 'type': 'group'}; sent = {'date_unixtime': '1700000001', 'from_id': 'user7'}
+        document = {'id': 9, 'type': 'private_group', 'messages': [
+            {'id': 501, 'type': 'message', 'text': ['the key ', {'type': 'code', 'text': 'k-1'}], **sent}, {'id': 502, 'type': 'message', 'text': 'lunch', **sent},
+            {'id': 503, 'type': 'message', 'text': 'old #OTR', **sent}, {'id': 504, 'type': 'message', 'text': 'the key k-1', **sent, 'from_id': 'user8'}]}
+        api, items, manifest = imported(document, {'9': '-9'})
+        same = {'message_id': 31, 'date': 1700000001, 'chat': group, 'from': {'id': 7}, 'text': 'the key  k-1'}
+        live = record('telegram_update', {'update_id': 1, 'message': same})
+        answer = record('telegram_update', {'update_id': 2, 'message': {'message_id': 32, 'date': 1700000500, 'chat': group, 'from': {'id': 8}, 'text': 'ok', 'reply_to_message': same}})
+        api.records += [live, answer]; before = json.dumps(api.records)
+        counted = clean_up(api, self.state, TAGS, chosen=[items[0]['id'], items[0]['id']])
+        self.assertEqual((counted['listed'], 'hashtags' in counted, counted['removed'], json.dumps(api.records)), (1, False, False, before))
+        self.assertEqual(sorted(api.asked[-1]['events']), sorted([items[0]['id'], live['id'], manifest['id']]))
+        self.assertEqual(api.asked[-1]['places'], [{'chat': '-9', 'id': '31'}], 'the answer that carries it names it by its place')
+        # The code is the list's own: another list has another.
+        with self.assertRaisesRegex(SystemExit, 'changed since'): clean_up(api, self.state, TAGS, counted['code'], chosen=[items[1]['id']])
+        # An upload may hold them whatever hashtags it was checked with.
+        folder = self.job('new', preview={'off_record_tags': list(TAGS)})
+        with self.assertRaisesRegex(SystemExit, 'changed since'): clean_up(api, self.state, TAGS, counted['code'], chosen=[items[0]['id']])
+        code = clean_up(api, self.state, TAGS, chosen=[items[0]['id']])['code']
+        self.assertTrue(clean_up(api, self.state, TAGS, code, chosen=[items[0]['id']])['removed'])
+        self.assertFalse((folder / 'upload').exists())
+        kept = json.loads(api.files[api.records[-1]['artifacts'][0]['id']])
+        self.assertEqual([message['id'] for message in kept['messages']], [502, 503, 504])
+
+    def test_a_list_takes_nothing_that_only_looks_the_same(self):
+        said = {'type': 'message', 'text': 'the key k-1', 'from_id': 'user7', 'date_unixtime': '1700000001'}
+        # One text sent to two chats at once, in chats with numbers of their own and in chats that share them.
+        for kind, scope in (('private_group', '-{}'), ('private_supergroup', '-100{}')):
+            chats = [{'id': chat, 'type': kind, 'messages': [{'id': chat * 100, **said}]} for chat in (5, 6)]
+            api, items, _ = imported({'chats': {'list': chats}}, {str(chat): scope.format(chat) for chat in (5, 6)})
+            clean_up(api, self.state, TAGS, chosen=[items[0]['id']])
+            self.assertEqual([item['id'] in api.asked[-1]['events'] for item in items], [True, False])
+            self.assertEqual(clean_up(api, self.state, TAGS, chosen=[item['id'] for item in items])['listed'], 2)
+        # The same with both chats imported into one, as several private chats are into the owner's.
+        for kind in ('private_group', 'personal_chat'):
+            api, items, _ = imported({'chats': {'list': [{'id': chat, 'type': kind, 'messages': [{'id': chat * 100, **said}]} for chat in (5, 6)]}}, {'5': '7', '6': '7'})
+            clean_up(api, self.state, TAGS, chosen=[items[0]['id']])
+            self.assertEqual([item['id'] in api.asked[-1]['events'] for item in items], [True, False])
+        # Another account's export has another message under the number: its copy is kept as the message it is (ADR-0464).
+        _, items, _ = imported({'id': 9, 'type': 'private_group', 'messages': [{'id': 501, **said}, {'id': 620, **said, 'text': 'lunch', 'date_unixtime': '1700000900'}]}, {'9': '-9'})
+        _, (other,), _ = imported({'id': 9, 'type': 'private_group', 'messages': [{'id': 501, **said, 'text': 'lunch', 'date_unixtime': '1700000900', 'file': 'a.txt'}]}, {'9': '-9'})
+        other['event'] = {**other['event'], 'source': {'object': {'platform': 'telegram', 'namespace': canonical(['desktop', 'private_group', '9']), 'kind': 'message', 'external_id': '620'}}}
+        for listed, taken in ((items[0], [True, False, False]), (items[1], [False, True, True])):
+            api = FakeArchive(*items, other); clean_up(api, self.state, TAGS, chosen=[listed['id']])
+            self.assertEqual([item['id'] in api.asked[-1]['events'] for item in (*items, other)], taken)
+        # An old export gives only a local time, which tells nothing apart.
+        api, items, _ = imported({'id': 9, 'type': 'private_group', 'messages': [
+            {'id': number, 'type': 'message', 'text': '1234', 'from_id': 'user7', 'date': f'2021-0{number}-01T10:00:00'} for number in (1, 3)]}, {'9': '-9'})
+        clean_up(api, self.state, TAGS, chosen=[items[0]['id']])
+        self.assertEqual([item['id'] in api.asked[-1]['events'] for item in items], [True, False])
+
+    def test_a_listed_message_that_came_live_goes_with_every_other_form_of_it(self):
+        group = {'id': -9, 'type': 'group'}; sent = {'date_unixtime': '1700000031', 'from_id': 'user7'}
+        def exported(*messages): return {'id': 9, 'type': 'private_group', 'messages': [{'type': 'message', **sent, **message} for message in messages]}
+        # The import that brought its export kept no copy beside the live one, only the export itself.
+        api, items, manifest = imported(exported({'id': 501, 'text': 'the key k-1'}, {'id': 502, 'text': 'lunch'}), {'9': '-9'})
+        live = update(31, 'the key k-1', chat=group); api.records = [live, *items[1:], manifest]
+        code = clean_up(api, self.state, TAGS, chosen=[live['id']])['code']
+        self.assertEqual(sorted(api.asked[-1]['events']), sorted([live['id'], manifest['id']]))
+        clean_up(api, self.state, TAGS, code, chosen=[live['id']])
+        self.assertEqual([message['id'] for message in json.loads(api.files[api.records[-1]['artifacts'][0]['id']])['messages']], [502])
+        # Edited before it was exported again: the listed first version leads to the second, and that one's words to the live edit.
+        first, second = (imported(exported({'id': 501, 'text': text}), {'9': '-9'}) for text in ('the key k-1', 'the key k-12'))
+        edit = update(31, 'the key k-12', 'edited_message', group); api = FakeArchive(*first[1], *second[1], edit)
+        clean_up(api, self.state, TAGS, chosen=[first[1][0]['id']])
+        self.assertEqual(sorted(api.asked[-1]['events']), sorted(item['id'] for item in api.records))
+        # The first version is left only in an answer to it.
+        answer = update(32, 'ok', chat=group, reply_to_message={'message_id': 31, 'date': 1700000031, 'chat': group, 'from': {'id': 7}, 'text': 'the key k-1'})
+        api = FakeArchive(*first[1], edit, answer); clean_up(api, self.state, TAGS, chosen=[first[1][0]['id']])
+        self.assertEqual(sorted(api.asked[-1]['events']), sorted([first[1][0]['id'], edit['id']]))
+        # A to-do list, which the two write differently, in a chat the export gives no place to.
+        listed = {'title': 'Codes', 'tasks': [{'id': 1, 'text': 'door 7788'}]}; live = update(31, chat=group, checklist=listed)
+        for mapping in ({'9': '-9'}, {}, {'9': '-1005'}):
+            api, items, _ = imported(exported({'id': 501, 'text': '', 'todo_list': {'title': 'Codes', 'answers': [{'id': 1, 'text': 'door 7788'}]}}), mapping)
+            api.records.append(live); clean_up(api, self.state, TAGS, chosen=[items[0]['id']])
+            self.assertIn(live['id'], api.asked[-1]['events'])
+        # A picture without words, whose file came with an export and is kept as the live message's own (ADR-0464).
+        _, (picture,), _ = imported(exported({'id': 501, 'text': '', 'photo': '(File not included)'}), {'9': '-9'}); live = update(31, chat=group, photo=[{'file_id': 'a'}])
+        picture['event'] = {**picture['event'], 'source': {'object': {'platform': 'telegram', 'namespace': canonical(['bot-api', 'chat', '-9']), 'kind': 'message', 'external_id': '31'}}}
+        api = FakeArchive(live, picture); clean_up(api, self.state, TAGS, chosen=[picture['id']])
+        self.assertEqual(sorted(api.asked[-1]['events']), sorted([live['id'], picture['id']]))
+
+    def test_a_list_that_names_no_saved_message_stops(self):
+        api, items, manifest = imported({'id': 9, 'type': 'private_group', 'messages': [{'id': 1, 'type': 'message', 'text': 'key'}]}, {})
+        for chosen in ([], ['x' * 64], ['key']):
+            with self.assertRaisesRegex(SystemExit, 'one archived id'): clean_up(api, self.state, TAGS, chosen=chosen)
+        for chosen in ([digest('nothing')], [items[0]['id'], manifest['id']]):
+            with self.assertRaisesRegex(SystemExit, '1 of the listed ids'): clean_up(api, self.state, TAGS, chosen=chosen)
+        api.purged = [digest('nothing')]
+        self.assertEqual(clean_up(api, self.state, TAGS, chosen=[digest('nothing')])['messages'], 0, 'one that an earlier try took is no mistake')
+
+    def test_an_export_that_says_a_removed_message_otherwise_is_cut_too(self):
+        # Exported again with one more reaction, so its copy has another id; the message is known by its number.
+        self.assertEqual(desktop_objects('private_supergroup', '5', {'id': 2}), {
+            'eb6dad2919e3391a8bf61b23fe594c175c3028c4294ae993b88a4561cc143f51', 'e1aa0d826a68f4c1dde364f2a53b26d2e5438a6f7e0159228cb12851ddbe7f51'})
+        api, _, _ = imported(self.document, {'5': '-1005'})
+        for gone in desktop_objects('private_supergroup', '5', {'id': 3}):
+            api.purged = [gone]; self.assertEqual(clean_up(api, self.state, ())['code'] is None, False)
 
 
 if __name__ == '__main__': unittest.main()

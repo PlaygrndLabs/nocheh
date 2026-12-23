@@ -377,6 +377,19 @@ The first command changes nothing and shows no message text. The second removes 
 counted, for good, and can't be undone
 ([ADR-0457](adr/0457-older-messages-with-a-hashtag-are-removed-once.md)).
 
+To remove chosen messages that have no hashtag, name them in a file, one archived id on each line, and
+pass the same file to both commands:
+
+```sh
+./bin/nocheh archive remove-off-record --messages /absolute/list.txt
+./bin/nocheh archive remove-off-record --messages /absolute/list.txt --commit CODE
+```
+
+Every saved copy of each listed message goes with it. A message that was removed for good, by a list or
+by a hashtag, is left out when its chat is exported and imported again. In a basic group or a private
+chat that holds only for one that an import had brought, since an export numbers those that Nocheh
+received itself otherwise ([ADR-0469](adr/0469-a-list-of-messages-is-removed-and-stays-out.md)).
+
 ## Send records
 
 Every request `nocheh-telegram` sends to Telegram, reactions included, leaves one record with no

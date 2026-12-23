@@ -248,7 +248,7 @@ export function problemText(error: unknown): string {
     empty_export: 'The export has no chats in it.',
     attachment_exceeds_50_mib: 'A file in the export is bigger than 50 MB.',
     off_record_tags_differ:
-      'Your off-the-record hashtags changed after this export was read. Start a new import, so it leaves out the right messages.',
+      'Your off-the-record hashtags changed, or messages were removed, after this export was read. Start a new import, so it leaves out the right messages.',
     import_other_account:
       'This export comes from another Telegram account than an earlier one. A basic group numbers its messages for each member, so export it from the same account as before.',
     import_mapped_elsewhere:

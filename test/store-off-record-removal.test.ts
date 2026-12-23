@@ -4,7 +4,7 @@ import {mkdtemp,mkdir,readdir,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
-import {digest,type Envelope} from '../src/archive.js';
+import {canonical,digest,type Envelope} from '../src/archive.js';
 import {connectAdminStores,connectStores,initializeStoreDatabases} from '../src/stores/connections.js';
 import {honchoEngine} from '../src/memory/honcho.js';
 import {telegramMessageObject} from '../src/observed-source.js';
@@ -124,5 +124,20 @@ test('the one-time removal counts the marked messages, removes exactly those wit
     assert.equal((await stores.control.query('SELECT count(*)::int AS n FROM owner_tasks WHERE source_event=$1',[marked])).rows[0].n,1,'a task made from it stays');
     const last=await remove({events:[back]});
     assert.deepEqual([last.code,last.waiting,last.brought_back,[marked,old,kept].every(id=>last.gone.includes(id))],[null,0,1,true],'what was removed is still known, for the exports kept');
+
+    // A basic group's message that only an export brought, chosen by its id (ADR-0469). Exported again it says more, but its
+    // number tells: it is hidden from the start and goes again.
+    const group='-'+(bare+1),again=async(message:Record<string,unknown>)=>(await s.imports.record(owner,{event:{version:1,key:`telegram-desktop:private_group:${bare+1}:5:${digest(JSON.stringify(message))}`,
+      origin:'import',bot_id:'desktop-export',kind:'telegram_desktop_message',scope:group,source_id:'5',revision:digest(JSON.stringify(message)),occurred_at:null,text:'Synthetic key',
+      payload:{chat:{id:bare+1,type:'private_group'},message:{id:5,type:'message',from_id:'user7',text:'Synthetic key',...message}}},artifacts:[],derived:[]}) as any).reference.id as string;
+    const chosen=await again({}),list=await remove({events:[chosen]}),object=digest(canonical(['telegram',canonical(['desktop','private_group',String(bare+1)]),'message','5']));
+    assert.deepEqual([list.messages,list.replies,list.gone.includes(object)],[1,0,true]);
+    await remove({events:[chosen],apply:true,code:list.code});
+    const round=async()=>{await stores.control.query("UPDATE source_retirements SET updated_at=now()-interval '1 hour'");while(await purge.run());};
+    await round();assert.equal((await saved([chosen])).size,0);
+    assert.ok((await remove({events:[]})).gone.includes(object),'a later import can know it, to leave it out');
+    const back_again=await again({reactions:[]});
+    assert.notEqual(back_again,chosen);assert.deepEqual([...await s.retirements.retiredEvents([back_again])],[back_again]);
+    await round();assert.equal((await saved([back_again])).size,0);
   }finally{await admin.close();await stores.close();await rm(root,{recursive:true,force:true});}
 });
