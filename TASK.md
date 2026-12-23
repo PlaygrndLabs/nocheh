@@ -215,6 +215,10 @@ Checks and follow-ups:
   goes into a task's notes ([ADR-0471](docs/adr/0471-a-no-to-a-decision-changes-a-tasks-notes.md)): once live on the company
   install, read only: reports posted days late leave alone the stage of a task that went on since, and a disputed decision shows
   in its task's notes.
+- A rebuild dates work by its messages ([ADR-0472](docs/adr/0472-work-is-dated-by-its-messages-and-stays-known.md)) and reads only
+  the last week one by one ([ADR-0473](docs/adr/0473-a-rebuild-reads-only-the-last-week-one-by-one.md)): with the first rebuild on
+  the company install, which the owner approved, note how long it takes and how many model calls, then check the new list against
+  the chat: what stands as finished this week, open tasks whose message has a tick, and tasks for the same work.
 - Files of every type ([ADR-0420](docs/adr/0420-files-of-every-type-are-read-and-long-ones-in-parts.md)): after the
   update, read only: an import's estimate counts audio and video sent as files.
 - Facts learning can be turned off ([ADR-0422](docs/adr/0422-facts-learning-can-be-turned-off.md)): on by default. The

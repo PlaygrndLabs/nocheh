@@ -1,5 +1,7 @@
 """A change to the task list counts when two answers to the same question make it (ADR-0467)."""
 import re
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 
 FIELDS = ('title', 'stage', 'priority', 'waits_on', 'blocked_by', 'due', 'notes')
 # Free words: two answers never put them alike, so they agree once both write the field.
@@ -7,10 +9,16 @@ WORDS = ('title', 'notes')
 EMPTY = {'title': '', 'stage': '', 'priority': 0, 'waits_on': [], 'blocked_by': [], 'due': '', 'notes': ''}
 
 
-def settle(ask):
+def settle(ask, at_once=False):
     """Each call of `ask` gives one answer, a list of changes. The first stands when it changes nothing, as most do. One that
     changes something is asked for again, and a third time when the two differ: what two answers make is sure, and the rest is
-    a guess, which changes nothing."""
+    a guess, which changes nothing. `at_once` asks for all three at the same time, for a question whose answer nearly always
+    changes something: they settle it as they would one after the other, only sooner (ADR-0473)."""
+    if at_once:
+        with ThreadPoolExecutor(3) as pool:
+            # Each is asked in the caller's own context, which holds the pass of its run. A failed one fails the question when it is needed.
+            answers = iter([pool.submit(copy_context().run, ask) for _ in range(3)])
+            return settle(lambda: next(answers).result())
     first = ask()
     if not makes(first):
         return first

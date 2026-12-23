@@ -1,4 +1,6 @@
 import unittest
+from contextvars import ContextVar
+from threading import Barrier
 from .second_opinion import agreed, settle
 
 
@@ -43,6 +45,32 @@ class SecondOpinionTests(unittest.TestCase):
         self.assertEqual(made(settled([change('t1', stage='done')], [change('t1', stage='doing')], [])[0]), [])
         # An answer that is unsure has no say.
         self.assertEqual(made(settled([change('t1', stage='done')], [change('t1', sure=False, stage='done')], [])[0]), [])
+
+    def test_asked_at_once_three_answers_settle_it_alike_each_under_the_callers_pass(self):
+        done, slip, given = change('t1', stage='done'), change('t2', 'A slip.', stage='done'), ContextVar('pass', default='none')
+
+        def together(*answers):
+            waiting, here = list(answers), Barrier(3, timeout=20)
+
+            def ask():
+                # Each waits for the other two: one after the other, no answer would come.
+                here.wait()
+                self.assertEqual(given.get(), 'of this run')
+                answer = waiting.pop()
+                if isinstance(answer, Exception):
+                    raise answer
+                return answer
+            return settle(ask, at_once=True)
+        held = given.set('of this run')
+        try:
+            self.assertEqual(made(together([done], [done, slip], [done])), [('t1', {'stage': 'done'})])
+            self.assertEqual(together([], [], []), [])
+            # What only one of them makes changes nothing, whichever came first.
+            self.assertEqual(made(together([slip], [], [])), [])
+            with self.assertRaisesRegex(RuntimeError, 'provider down'):
+                together(*[RuntimeError('provider down')] * 3)
+        finally:
+            given.reset(held)
 
     def test_each_field_takes_the_value_two_answers_give_it(self):
         answer, _ = settled([change('t1', 'one', stage='done', due='2031-03-20')], [change('t1', 'two', stage='review', waits_on=['p1'], notes='Ana checks it.')],

@@ -116,6 +116,9 @@ export const WORKFLOW_MESSAGES=400,WORKFLOW_TEXT=300,WORKFLOW_ROOM=45000,WORKFLO
  *  SCAN_ROOM characters; one answer may make up to SCAN_CHANGES changes, of which SCAN_NEW new tasks. A window the
  *  model does not answer is asked again up to SCAN_TRIES times before the scan stops as failed. */
 export const SCAN_WINDOW=40,SCAN_TEXT=500,SCAN_ROOM=24000,SCAN_CHANGES=20,SCAN_NEW=10,SCAN_TRIES=5;
+/** A rebuild (ADR-0437) reads the messages of this many last days one by one, and older ones in its scan's windows, which
+ *  takes a small part of the time (ADR-0473). */
+export const REBUILD_DAYS=7;
 /** A message waits this long for its conversation, its files and its secret check before it is left unread. */
 export const READ_WAIT_MINUTES=60;
 /** A read the model did not answer is asked again this many times, a little later each time. */
@@ -846,11 +849,12 @@ export class TaskReadRepository {
   /**
    * The owner rebuilds a project's list from its groups' messages (POST /v1/tasks/rebuild, ADR-0437). With `apply`
    * false it changes nothing and counts: the project's tasks that would go to the trash, the reads that would be read
-   * again, and the messages no read holds that a scan would read, with its windows, and the model calls it all takes. With `apply` true, once per
-   * `operation_id`: a scan of those messages starts and holds every read until it ends; every task of the project goes
+   * again, and the messages a scan would read, with its windows, and the model calls it all takes. With `apply` true, once per
+   * `operation_id`: a scan starts and holds every read until it ends; every task of the project goes
    * to the trash, each with Undo, but a task that stands for a topic;
-   * what reads kept of the groups' to-do lists is forgotten; and every read of the groups' messages waits to be read
-   * again, oldest first, as new changes. Asked again, the same rebuild does nothing twice and says how it stands.
+   * what reads kept of the groups' to-do lists is forgotten; and the reads of the groups' messages wait to be read
+   * again, oldest first, as new changes. The scan reads the messages no read holds, and in place of their reads, which go,
+   * the ones older than REBUILD_DAYS (ADR-0473). Asked again, the same rebuild does nothing twice and says how it stands.
    * With `group`, one of the project's groups, all of it holds for that group and its topics alone (ADR-0448): the
    * project's other groups, and a task in no group, keep their tasks, lists and reads. A group's reads of the project's
    * code (ADR-0458) count with the ones of its messages.
@@ -869,23 +873,32 @@ export class TaskReadRepository {
     if(one!==null&&!all.includes(one))throw new HttpError(404,'task_group_not_found');
     const groups=one===null?all:[one];
     // Every update of the groups and their topics, with the message it belongs to, and the ones a read holds.
-    const events=(await s.archive.pool.query(`SELECT e.id,r.object_id,e.occurred_at::bigint AS at,convert_from(e.payload,'UTF8')::jsonb ?| $2::text[] AS message
-        FROM events e JOIN source_observations o ON o.event_id=e.id JOIN source_revisions r ON r.id=o.revision_id
-        WHERE e.scope=ANY($1::text[]) AND ${chatHistorySql('e')} AND e.origin<>'generated' AND e.occurred_at ~ '^[0-9]{1,12}$'`,[archiveScopes(groups),['message','edited_message']])).rows;
-    const reads=new Set((await s.control.query(`SELECT event_id FROM task_reads WHERE event_id=ANY($1::text[])`,[events.map(row=>row.id)])).rows.map(row=>row.event_id as string));
-    const heldObjects=new Set(events.filter(row=>reads.has(row.id)).map(row=>row.object_id as string));
-    const scanned=new Set(events.filter(row=>row.message===true&&!heldObjects.has(row.object_id)).map(row=>row.object_id as string)).size;
+    const events=(await s.archive.pool.query(`SELECT e.id,r.object_id,e.occurred_at::bigint AS at,p.payload ?| $2::text[] AS message,
+          coalesce(p.payload->'message' ?| $3::text[],false) OR coalesce(p.payload->'edited_message' ? 'checklist',false) AS list
+        FROM events e JOIN source_observations o ON o.event_id=e.id JOIN source_revisions r ON r.id=o.revision_id CROSS JOIN LATERAL (SELECT convert_from(e.payload,'UTF8')::jsonb AS payload) p
+        WHERE e.scope=ANY($1::text[]) AND ${chatHistorySql('e')} AND e.origin<>'generated' AND e.occurred_at ~ '^[0-9]{1,12}$'`,
+      [archiveScopes(groups),['message','edited_message'],['checklist','checklist_tasks_done','checklist_tasks_added']])).rows;
+    const reads=new Map((await s.control.query(`SELECT event_id,reason FROM task_reads WHERE event_id=ANY($1::text[])`,[events.map(row=>row.id)])).rows.map(row=>[row.event_id as string,row.reason as string|null]));
+    const versions=new Map<string,typeof events>(),week=Math.floor(Date.now()/1000)-REBUILD_DAYS*86400;
+    for(const row of events)if(reads.has(row.id))versions.set(row.object_id,[...versions.get(row.object_id)??[],row]);
+    // An older message goes to the scan and its reads go. A to-do list and a reaction keep theirs, which know more of them than
+    // a window shows, and so does a message of someone who may not move tasks, which its read leaves out.
+    const old=(rows:typeof events)=>rows.every(row=>row.message===true&&row.list!==true&&Number(row.at)<week&&reads.get(row.id)!=='sender_not_allowed');
+    const gone=new Set([...versions.values()].filter(old).flat().map(row=>row.id as string)),again=events.filter(row=>reads.has(row.id)&&!gone.has(row.id));
+    const held=new Set(again.map(row=>row.object_id as string));
+    const scanned=new Set(events.filter(row=>row.message===true&&!held.has(row.object_id)).map(row=>row.object_id as string)).size;
     // The tasks it counts: the project's, or with `group` those of that group and its topics.
     const rows=(await s.control.query(`SELECT state,archived_at IS NOT NULL AS archived,created_by->>'kind' AS made_by,tracks_topic,group_id
       FROM owner_tasks WHERE project_id=$1 AND deleted_at IS NULL`,[project])).rows.filter(row=>one===null||row.group_id!==null&&(parentSpace(row.group_id)??row.group_id)===one);
     const tasks={total:rows.length,open:rows.filter(row=>row.state==='open'&&!row.archived).length,closed:rows.filter(row=>row.state!=='open'&&!row.archived).length,
       archived:rows.filter(row=>row.archived).length,by_hand:rows.filter(row=>row.made_by!==null&&row.made_by!=='nocheh').length,topics:rows.filter(row=>row.tracks_topic).length};
     const code=Number((await s.control.query('SELECT count(*) FROM task_reads WHERE project_id=$1 AND group_id=ANY($2::text[]) AND code IS NOT NULL',[project,groups])).rows[0].count);
-    // From the oldest message that a read holds on, each reaction that only an export lists is read in its turn among the reads
-    // (ADR-0464); the scan shows its windows the ones put before.
-    const again=events.filter(row=>reads.has(row.id)),puts=!again.length?[]:(await this.exportedPuts('p.scope=ANY($1::text[]) AND p.put_at>=$2',
-      [archiveScopes(groups),again.reduce((first,row)=>Math.min(first,Number(row.at)),Infinity)],new Set(await nochehTelegramAccounts(s.control)))).filter(put=>put.user);
-    const counts={...(one===null?{}:{group:one}),groups:groups.length,tasks,reads:reads.size+code+puts.length,scan:{messages:scanned,windows:Math.ceil(scanned/SCAN_WINDOW)}};
+    // From the oldest message that a read holds on, but in the last REBUILD_DAYS alone, each reaction that only an export lists is
+    // read in its turn among the reads (ADR-0464); the scan shows its windows the ones put before.
+    const oldest=events.reduce((first,row)=>reads.has(row.id)?Math.min(first,Number(row.at)):first,Infinity),from=Math.max(oldest,week);
+    const listed=!reads.size?[]:await this.exportedPuts('p.scope=ANY($1::text[])',[archiveScopes(groups)],new Set(await nochehTelegramAccounts(s.control)));
+    const puts=listed.filter(put=>put.at>=from&&put.user);
+    const counts={...(one===null?{}:{group:one}),groups:groups.length,tasks,reads:again.length+code+puts.length,scan:{messages:scanned,windows:Math.ceil(scanned/SCAN_WINDOW)}};
     if(!body.apply)return {apply:false,...counts,model_calls:modelCalls(counts.reads+counts.scan.windows)};
     const id=digest(canonical(['task-rebuild-v1',project,body.operation_id]));
     // The scan is written first, held back until the rest is done: from now on no read runs. It reads up to the newest
@@ -901,7 +914,9 @@ export class TaskReadRepository {
     // What reads kept of the groups' to-do lists, so a list is read whole again and its items find the new tasks.
     const lists=(await s.control.query(`SELECT DISTINCT group_id FROM task_checklists`)).rows.map(row=>row.group_id as string).filter(space=>groups.includes(parentSpace(space)??space));
     if(lists.length)await s.control.query(`DELETE FROM task_checklists WHERE group_id=ANY($1::text[])`,[lists]);
-    // Each read waits again, dated by its message so the oldest is read first; its next round's changes are new ones.
+    // The scan reads what no read holds, so the reads of what it reads in their place go.
+    await s.control.query('DELETE FROM task_reads WHERE event_id=ANY($1::text[])',[[...gone,...listed.filter(put=>put.at<from).map(put=>put.read)]]);
+    // Each other read waits again, dated by its message so the oldest is read first; its next round's changes are new ones.
     if(again.length)await s.control.query(`UPDATE task_reads r SET state='pending',reason=NULL,answer=NULL,applied='[]'::jsonb,unsure='[]'::jsonb,tries=0,next_at=now(),
         round=r.round+1,created_at=to_timestamp(v.at),updated_at=now() FROM unnest($1::text[],$2::bigint[]) v(id,at) WHERE r.event_id=v.id`,
       [again.map(row=>row.id),again.map(row=>Number(row.at))]);

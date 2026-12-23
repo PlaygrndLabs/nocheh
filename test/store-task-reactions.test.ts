@@ -56,8 +56,9 @@ test('a read, the workflow note and a history scan are shown who put which react
       (input.mode==='scan'?scanned:asked).push(question);
       return {changes:(input.mode==='scan'?scanAnswer:answer)(question)};
     },memoryEngine:honchoEngine(async()=>{throw Error('no memory provider');})});
-  // Months ago, on the minute: a rebuild's scan reads up to now, so also a reaction put after the last message.
-  const start=1_740_000_000,bot=9499,dana=9301,eve=9302;
+  // Two days ago, on the minute: a rebuild's scan reads up to now, so also a reaction put after the last message, and what the
+  // last week brought is read one by one (ADR-0473).
+  const start=Math.floor(Date.now()/60000)*60-2*86400,bot=9499,dana=9301,eve=9302;
   let serial=9000;
   const live=async(at:number,fields:(update:number)=>Record<string,unknown>,text:string|null,id=0)=>{
     const update=++serial,chat={id:Number(A_TG),type:'supergroup',title:'Shop team'};
@@ -145,10 +146,10 @@ test('a read, the workflow note and a history scan are shown who put which react
       return (await s.tasks.get(owner,id)).activity.map((item:any)=>[item.why,item.message.from,textOf.get(item.message.event)]);};
     assert.deepEqual(await made('Wallet screen'),[['Ali ticked it.','Ali the reviewer',branch],['Dana posted the branch.','Dana',branch]]);
     assert.deepEqual((await made('Check the card')).map((item:string[])=>item[2]),['History line 45']);
-    scanAnswer=()=>[];
     // And it was added when Dana posted the branch, and finished when Ali ticked it (ADR-0472).
     const dated=(await db.query("SELECT created_at,done_at FROM owner_tasks WHERE project_id=$1 AND title='Wallet screen' AND deleted_at IS NULL",[project])).rows[0];
     assert.deepEqual([dated.created_at,dated.done_at].map(at=>(at.getTime()/1000-start)/60),[3,43]);
+    scanAnswer=()=>[];
     assert.deepEqual([minutes(scanned[0]!.messages),minutes(scanned[1]!.messages)],[[4],[43,90]]);
     assert.equal(scanned[1]!.messages.findIndex((entry:any)=>entry.reaction)-1,scanned[1]!.messages.findIndex((entry:any)=>entry.text==='History line 43'),'in the order it all happened');
     assert.deepEqual([scanned[1]!.history.to,scanned[1]!.messages.length],[scanned[1]!.messages.at(-1).at,8]);

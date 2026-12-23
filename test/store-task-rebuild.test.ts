@@ -1,0 +1,154 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import pg from 'pg';
+import {digest,type Envelope} from '../src/archive.js';
+import type {Reader} from '../src/access.js';
+import {chatDirectory,chatIdFor,installChatsForTest} from '../src/chats.js';
+import {installMembersForTest} from '../src/members.js';
+import {honchoEngine} from '../src/memory/honcho.js';
+import {ensureConnection} from '../src/stores/chats.js';
+import {connectStores,initializeStoreDatabases} from '../src/stores/connections.js';
+import {fixtureServices} from './fixture-agent.js';
+import {GP_GROUP_IDS,MEMBER_GP,NG_GROUP_IDS,OWNER,fixtureChats,memberAppMembers,seedChats,seedMembers,type FixtureChats} from './fixture-groups.js';
+
+const owner:Reader={admin:true,scope:null};
+const change=(task:string,set:string[],values:Record<string,unknown>={})=>({task,set,title:'',stage:'',priority:0,waits_on:[],blocked_by:[],due:'',sure:true,why:'The message says so.',...values});
+
+// ADR-0473: a rebuild reads the last week's messages one by one, and the older ones in its scan. ADR-0472: what both write is
+// dated by the messages it comes from, and a read still knows work that was finished in the month before its message.
+test('a rebuild scans what is older than a week and dates work by its messages, and finished work stays known for a month',
+ {skip:process.env.NOCHEH_STORES_FIXTURE!=='1',timeout:300000},async()=>{
+  const config:pg.PoolConfig={host:process.env.PGHOST!,user:'nocheh',database:'nocheh',password:process.env.PGPASSWORD!};
+  const check=new pg.Client(config);await check.connect();try{assert.equal((await check.query("SELECT current_setting('cluster_name') AS name")).rows[0].name,'nocheh-stores-fixture');}finally{await check.end();}
+  const passwords={archive:digest('archive-fixture'),derived:digest('derived-fixture'),control:digest('control-fixture')};await initializeStoreDatabases(config,passwords);
+  const stores=connectStores(config,passwords),db=stores.control,root=await mkdtemp(join(tmpdir(),'nocheh-task-rebuild-')),key='task-rebuild:'+Date.now();
+  // A group of its own, in a project of its own: the archive keeps every message a test writes.
+  const A_TG='-100'+Number(String(Date.now()).slice(-9)),A=chatIdFor('telegram',A_TG),project=digest(key+':project');
+  const served=[...GP_GROUP_IDS,...NG_GROUP_IDS,A_TG],base=fixtureChats(served);
+  const fixture:FixtureChats={...base,chats:[...base.chats,{id:A,app:'telegram',kind:'group',parent_id:null,topic_key:null,state:'active',title:'Shop team',is_forum:false,account_id:null,app_type:'supergroup'}],
+    ids:[...base.ids,{app:'telegram',external_id:A_TG,chat_id:A,state:'current'}]};
+  const restoreChats=installChatsForTest(chatDirectory(fixture)),restoreMembers=installMembersForTest(memberAppMembers());
+  const asked:Record<string,any>[]=[],scanned:Record<string,any>[]=[];
+  let answer:(question:any)=>unknown[]=()=>[],scanAnswer:(question:any)=>unknown[]=()=>[];
+  const s=fixtureServices(stores,{dataDir:root,detectorVersion:'fixture',serviceToken:digest('task-rebuild-token'),policy:()=>({enabled:true,owner_id:OWNER,owner_chat:OWNER,group_ids:served}),
+    runtime:async(operation,input:any)=>{
+      if(operation==='guard.detect')return {literals:[]};
+      if(operation==='telegram.notice'||operation==='telegram.approval')return {state:'done'};
+      assert.equal(operation,'tasks.read');
+      const question=JSON.parse(JSON.stringify(input.question));
+      (input.mode==='scan'?scanned:asked).push(question);
+      return {changes:(input.mode==='scan'?scanAnswer:answer)(question)};
+    },memoryEngine:honchoEngine(async()=>{throw Error('no memory provider');})});
+  const now=Math.floor(Date.now()/60000)*60,ago=(days:number)=>now-days*86400,bot=9599,dana=9301,chat={id:Number(A_TG),type:'supergroup',title:'Shop team'};
+  let serial=7000;
+  const person=(id:string|number,first_name:string)=>({id:Number(id),is_bot:false,first_name});
+  // An update of the group, as Nocheh's bot took it in at `at`: a message, a to-do list, an edit of `message`, or a reaction to it.
+  const live=async(at:number,kind:string,fields:Record<string,unknown>,text:string|null,message=0)=>{
+    const update=++serial,id=message||update;
+    const envelope:Envelope={version:1,key:key+':'+update,origin:'live',bot_id:String(bot),kind:'telegram_update',scope:A_TG,source_id:String(kind==='message_reaction'?update:id),revision:String(update),
+      occurred_at:String(at),text,payload:{update_id:update,[kind]:{date:at,chat,message_id:id,...fields}}};
+    const reference=(await s.capture.capture(envelope)).source.reference;await s.guards.prepare(reference,'fixture',s.detect);return {...reference,message:id};
+  };
+  const say=(from:string|number,name:string,text:string,at:number)=>live(at,'message',{from:person(from,name),text},text);
+  const post=(items:string[],at:number)=>live(at,'message',{from:person(MEMBER_GP,'Mira'),checklist:{title:'Shop work',tasks:items.map((text,index)=>({id:index+1,text,completion_date:0})),
+    others_can_add_tasks:true,others_can_mark_tasks_as_done:true}},['Shop work',...items.map(item=>'☐ '+item)].join('\n'));
+  // A message of a Telegram Desktop export, with the reaction it lists on it: one of its own, or one Nocheh has as `message`.
+  const exported=async(from:string|number,name:string,text:string,at:number,message=0,by:{emoji:string;from:string;name:string;at:number}|null=null)=>{
+    const id=message||++serial,local=(moment:number)=>new Date(moment*1000).toISOString().slice(0,19),group={id:Number(A_TG.replace(/^-100/,'')),type:'private_supergroup',name:'Shop team'};
+    const entry={type:'message',id,date:local(at),date_unixtime:String(at),from:name,from_id:'user'+from,text,
+      ...(by?{reactions:[{type:'emoji',emoji:by.emoji,count:1,recent:[{from:by.name,from_id:'user'+by.from,date:local(by.at)}]}]}:{})};
+    const event:Envelope={version:1,key:`telegram-desktop:${group.type}:${group.id}:${id}:${digest(JSON.stringify(entry))}`,origin:'import',bot_id:'desktop-export',kind:'telegram_desktop_message',
+      scope:A_TG,source_id:String(id),revision:digest(JSON.stringify(entry)),occurred_at:String(at),text,payload:{chat:group,message:entry}};
+    const result=await s.imports.record(owner,{event,artifacts:[],derived:[]}) as any;
+    await s.guards.prepare((await s.access.archive.captured(result.id)).reference,'fixture',s.detect);
+  };
+  const reads=async()=>(await db.query('SELECT event_id,state FROM task_reads WHERE put IS NULL ORDER BY created_at,event_id')).rows.map(row=>[row.event_id as string,row.state as string]);
+  const words=(question:any)=>question.messages.map((entry:any)=>entry.text??[entry.from,entry.reaction,entry.about.text]);
+  const task=(question:any,title:string)=>[...question.tasks,...question.other_tasks??[]].find((one:any)=>one.title===title);
+  const dated=async(title:string)=>{const row=(await db.query('SELECT created_at,project_since,done_at FROM owner_tasks WHERE project_id=$1 AND title=$2 AND deleted_at IS NULL',[project,title])).rows[0];
+    return [row.created_at,row.project_since,row.done_at].map(at=>at&&at.getTime()/1000);};
+  const drain=async()=>{while(await s.taskReads.scanNext());while(await s.taskReads.run(50));};
+  try {
+    await seedChats(db,fixture);await seedMembers(db,memberAppMembers());
+    await s.guards.reconcile();await s.guards.setMode('on');
+    // No read or scan another test left waits before this test's own.
+    for(const table of ['task_reads','task_scans'])await db.query(`DELETE FROM ${table}`);
+    await db.query("UPDATE owner_task_settings SET settings='{}'::jsonb");
+    await db.query(`INSERT INTO projects(id,name,description,state,revision,share_chats) VALUES($1,'Shop','','active',1,false)`,[project]);
+    await db.query(`INSERT INTO project_assignments(space_id,project_id,mode,revision) VALUES($1,$2,'assigned',1)`,[A,project]);
+    await db.query("UPDATE chat_connections SET bot_user_id=NULL,account=NULL WHERE app='telegram'");
+    await ensureConnection(db as any,'telegram',String(bot));
+
+    // Six weeks of the group. The first message is in an export alone; each of the others asks for its own read as it comes in.
+    await exported(dana,'Dana','Where do we start?',ago(40));
+    const [first,start,card,footer]=['Where do we start?','I start on the gift card page','The gift card page is live','I start on the footer links'];
+    const begun=await say(OWNER,'Owner',start!,ago(20)),stranger=await say(dana,'Dana','Please add a wish list',ago(19)),list=await post(['Gift card page','Search page'],ago(18));
+    const done=await say(OWNER,'Owner',card!,ago(17)),off=await say(OWNER,'Owner',footer!,ago(16));
+    const liked=await live(ago(15.5),'message_reaction',{user:person(MEMBER_GP,'Mira'),old_reaction:[],new_reaction:[{type:'emoji',emoji:'👍'}]},null,done.message);
+    const planned=await say(OWNER,'Owner','The search page is planned',ago(12)),recent=await say(OWNER,'Owner','The search page is next',ago(3));
+    const edit=await live(ago(2),'edited_message',{date:ago(12),edit_date:ago(2),from:person(OWNER,'Owner'),text:'The search page is planned for May'},'The search page is planned for May',planned.message);
+    const shipped=await say(OWNER,'Owner','The footer links are live',ago(1));
+    while(await s.taskReads.run(50));
+    assert.deepEqual((await db.query("SELECT event_id,reason FROM task_reads WHERE state='skipped'")).rows,[{event_id:stranger.id,reason:'sender_not_allowed'}]);
+    // One of them came while auto update was off. And an export lists two reactions Nocheh never received.
+    await db.query("UPDATE task_reads SET state='skipped',reason='turned_off' WHERE event_id=$1",[off.id]);
+    await exported(OWNER,'Owner',card!,ago(17),done.message,{emoji:'🏆',from:OWNER,name:'Owner',at:ago(9)});
+    await exported(OWNER,'Owner',footer!,ago(16),off.message,{emoji:'👀',from:MEMBER_GP,name:'Mira',at:ago(1)+60});
+
+    // The last week is read one by one, an older message with an edit of that week too; of what is older, the to-do list, the
+    // reaction Nocheh received and the message of someone who may not move tasks. The scan reads the rest, whether read before or not.
+    const kept=[stranger,list,liked,planned,recent,edit,shipped],before=await reads();
+    const plan=await s.taskReads.rebuild(owner,{project,apply:false}) as any;
+    assert.deepEqual([plan.reads,plan.scan,plan.model_calls],[kept.length+1,{messages:4,windows:1},'9 to 27']);
+    assert.deepEqual([await reads(),before.length],[before,kept.length+3],'a count changes nothing');
+    scanAnswer=question=>[change('new',['title','stage'],{title:'Gift card page',stage:'done',item:question.messages.find((entry:any)=>entry.text===card).id}),
+      change('new',['title','stage'],{title:'Footer links',stage:'doing',item:question.messages.find((entry:any)=>entry.text===footer).id})];
+    answer=question=>question.message.text==='The footer links are live'?[change(task(question,'Footer links').id,['stage'],{stage:'done'})]:[];
+    asked.length=0;
+    await s.taskReads.rebuild(owner,{project,apply:true,operation_id:key+':1'});
+    assert.deepEqual(await reads(),kept.map(read=>[read.id,'pending']),'the reads of what the scan reads are gone');
+    await drain();
+    assert.deepEqual(scanned.map(words),[[first,start,card,footer,['Owner',['🏆'],card]]]);
+    assert.deepEqual(asked.map(question=>question.message.text??question.message.reaction??question.message.checklist.title),
+      ['Shop work',['👍'],'The search page is planned','The search page is next','The search page is planned for May','The footer links are live',['👀']]);
+
+    // Work is as old as what tells of it, not as the rebuild: so the group's list shows only what was finished in the last week.
+    assert.deepEqual([await dated('Gift card page'),await dated('Footer links')],[[ago(17),ago(17),ago(17)],[ago(16),ago(16),ago(1)]]);
+    assert.deepEqual((await s.tasks.seenIn(project,A)).done.map(item=>item.title),['Footer links']);
+    // A read is shown finished work as of its message: in full while it is open or fresh, then by its title alone.
+    const page=asked.map(question=>task(question,'Gift card page'));
+    assert.deepEqual([page[0].stage,page[1].stage,page[3]],['done','done',{id:page[3].id,title:'Gift card page',closed:true}]);
+    assert.equal(asked[0]!.message.checklist.items[0].task,page[0].id);
+
+    // An item of a new list that has the title of work finished two weeks ago is that work once more, and gets its own task; one
+    // with the title of work finished yesterday stands for that.
+    await post(['Gift card page','Footer links'],now);await s.taskReads.run();
+    assert.deepEqual(asked.at(-1)!.message.checklist.items.map((item:any)=>[item.new,item.task]),[['n1',undefined],[undefined,task(asked.at(-1),'Footer links').id]]);
+    // After a month the title goes too.
+    await db.query("UPDATE owner_tasks SET done_at=now()-interval '31 days' WHERE project_id=$1 AND title='Gift card page'",[project]);
+    await say(OWNER,'Owner','What is left?',now);await s.taskReads.run();
+    assert.deepEqual([task(asked.at(-1),'Gift card page'),!!task(asked.at(-1),'Footer links')],[undefined,true]);
+
+    // Another rebuild, a week later for that reaction: the scan shows it, and its own read goes.
+    await db.query('UPDATE exported_reactions SET put_at=$1 WHERE put_at=$2',[ago(8),ago(1)+60]);
+    assert.equal((await s.taskReads.rebuild(owner,{project,apply:false}) as any).reads,kept.length+2,'with the two new messages');
+    scanned.length=0;scanAnswer=()=>[];
+    await s.taskReads.rebuild(owner,{project,apply:true,operation_id:key+':2'});
+    assert.equal((await db.query('SELECT 1 FROM task_reads WHERE put IS NOT NULL')).rowCount,0);
+    await drain();
+    assert.deepEqual(scanned.map(words),[[first,start,card,footer,['Owner',['🏆'],card],['Mira',['👀'],footer]]]);
+  } finally {
+    // What this test wrote outside the archive goes, so a later test finds no project or read of it.
+    await db.query('DELETE FROM task_reads WHERE project_id=$1 OR group_id=$2',[project,A]);
+    await db.query('DELETE FROM owner_tasks WHERE project_id=$1',[project]);
+    await db.query('DELETE FROM task_scans WHERE project_id=$1',[project]);
+    await db.query('DELETE FROM task_checklists WHERE group_id=$1',[A]);
+    await db.query('DELETE FROM project_assignments WHERE project_id=$1',[project]);
+    await db.query(`UPDATE projects SET state='archived' WHERE id=$1`,[project]);
+    await db.query("UPDATE chat_connections SET bot_user_id=NULL,account=NULL WHERE app='telegram'");
+    restoreMembers();restoreChats();await s.prepared.settled();await stores.close();await rm(root,{recursive:true,force:true});
+  }
+});

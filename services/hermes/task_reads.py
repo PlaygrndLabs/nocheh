@@ -46,7 +46,8 @@ def read_tasks(credentials, model, body):
     change is sure when two answers make it (ADR-0467). With "mode": "workflow" it asks instead for a short note on how
     the group works, from its own messages (ADR-0413); Nocheh keeps the note and gives it to each read.
     With "mode": "scan" it asks what a window of a group's past messages, together, shows of the task list (ADR-0414),
-    and with "mode": "code" what a push or a change to a pull request does (ADR-0458), in the same answer as a read."""
+    its answers all at the same time (ADR-0473), and with "mode": "code" what a push or a change to a pull request does
+    (ADR-0458), in the same answer as a read."""
     from .request_boundary import install
     from .compatibility_patch import install as native_gate
     import httpx
@@ -64,14 +65,17 @@ def read_tasks(credentials, model, body):
     try:
         if mode == 'workflow':
             return answered(credentials, model, messages, NOTE_FORMAT, note_of)[0]
-        spent = Counter()
+        used = []
 
         def ask():
             changes, usage = answered(credentials, model, messages, ANSWER_FORMAT, changes_of)
-            spent.update(usage)
+            used.append(usage)
             return changes
+        changes, spent = settle(ask, at_once=mode == 'scan'), Counter()
+        for usage in used:
+            spent.update(usage)
         # The tokens it took go back with the answer, for a trial read to report (ADR-0438).
-        return {'changes': settle(ask), 'usage': dict(spent)}
+        return {'changes': changes, 'usage': dict(spent)}
     finally:
         ARCHIVE_CREDENTIAL.reset(binding)
 

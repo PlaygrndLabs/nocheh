@@ -1477,24 +1477,27 @@ class Unanswered(Exception):
 
 
 def ask(url, key, model, effort, body, timeout):
-    """One question as the product asks it: a note once, and changes until two answers agree on them (ADR-0467)."""
+    """One question as the product asks it: a note once, and changes until two answers agree on them (ADR-0467), a history
+    scan's all at the same time (ADR-0473)."""
     if body.get('_mode') == 'workflow':
         return answer(url, key, model, effort, body, timeout)
-    answers = []
+    answers, start = [], time.monotonic()
 
     def once():
-        answers.append(answer(url, key, model, effort, body, timeout))
-        if 'error' in answers[-1]:
-            raise Unanswered
-        return answers[-1]['changes']
+        given = {}
+        answers.append(given)
+        given.update(answer(url, key, model, effort, body, timeout))
+        if 'error' in given:
+            raise Unanswered(given['error'])
+        return given['changes']
     try:
-        result = {'changes': settle(once), 'answers': [given['changes'] for given in answers]}
-    except Unanswered:
-        result = {'error': answers[-1]['error']}
+        result = {'changes': settle(once, at_once=body.get('_mode') == 'scan'), 'answers': [given['changes'] for given in answers if 'changes' in given]}
+    except Unanswered as error:
+        result = {'error': str(error)}
     usage = Counter()
     for given in answers:
         usage.update({name: count for name, count in given.get('usage', {}).items() if isinstance(count, (int, float))})
-    return {'seconds': round(sum(given['seconds'] for given in answers), 3), 'usage': dict(usage), **result}
+    return {'seconds': round(time.monotonic() - start, 3), 'usage': dict(usage), **result}
 
 
 def answer(url, key, model, effort, body, timeout):

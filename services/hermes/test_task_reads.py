@@ -1,5 +1,6 @@
 import json
 import unittest
+from threading import Barrier
 from types import SimpleNamespace
 from unittest.mock import patch
 from .archive_tools import ARCHIVE_CREDENTIAL
@@ -89,8 +90,11 @@ class TaskReadTests(unittest.TestCase):
             with patch('services.hermes.task_reads._call_subscription', side_effect=answers) as call, patch('services.hermes.usage.record') as record:
                 result = read_tasks(self.credentials, 'fixture-model', {'mode': mode, 'question': self.question})
             # The same question three times, for the first two answers differ: what only one of them says is a guess (ADR-0467).
+            # A scan's three are asked at the same time, so any may come first (ADR-0473).
             self.assertEqual([one.args[2] for one in call.call_args_list], [call.call_args_list[0].args[2]] * 3)
-            self.assertEqual([(change['task'], change['sure']) for change in result['changes']], [('t1', True), ('t2', False)])
+            self.assertEqual([change['task'] for change in result['changes'] if change['sure']], ['t1'])
+            if mode != 'scan':
+                self.assertEqual([change['task'] for change in result['changes'] if not change['sure']], ['t2'])
             self.assertEqual({name: result['usage'][name] for name in ('calls', 'input_tokens', 'output_tokens')}, {'calls': 3, 'input_tokens': 2700, 'output_tokens': 120})
             self.assertEqual([(one.args[0], one.args[1]['input_tokens'], one.args[3]) for one in record.call_args_list], [('task_updates', 900, False)] * 3)
         # With no second answer the read has none: Nocheh asks it all again later.
@@ -130,14 +134,18 @@ class TaskReadTests(unittest.TestCase):
 
 
     def test_a_scan_question_asks_by_its_own_instruction_for_changes_in_the_reads_shape(self):
-        seen = {}
+        seen, passes, together = {}, [], Barrier(3, timeout=20)
 
         def call(credentials, model, messages, response_format=None):
+            # Its three answers are asked for at the same time, each under the pass Nocheh sent (ADR-0473).
+            together.wait()
+            passes.append(ARCHIVE_CREDENTIAL.get())
             seen.update(system=messages[0]['content'], format=response_format)
             return reply({'changes': [{'task': 'new', 'set': ['title'], 'title': 'Order the lens'}]})
         question = {'project': 'Observatory', 'messages': [{'from': 'Ana', 'text': 'لنز رو سفارش بدیم'}] * 600}
         with patch('services.hermes.task_reads._call_subscription', side_effect=call), patch('services.hermes.usage.record'):
-            result = read_tasks(self.credentials, 'fixture-model', {'mode': 'scan', 'question': question})
+            result = read_tasks(self.credentials, 'fixture-model', {'mode': 'scan', 'question': question, 'archive_credential': 'fixture-key'})
+        self.assertEqual((passes, result['usage']['calls']), (['fixture-key'] * 3, 3))
         self.assertEqual(result['changes'], [{'task': 'new', 'set': ['title'], 'title': 'Order the lens'}])
         self.assertIn('past group chat', seen['system'])
         self.assertEqual(seen['format'], ANSWER_FORMAT)
