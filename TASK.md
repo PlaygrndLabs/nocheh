@@ -114,7 +114,9 @@ Nocheh is in development mode and not yet released. Everything below is built an
 - Operations: daily backups, export and import, an encrypted off-site copy (off until the owner
   turns it on), problem notices in the owner's private chat, and a Usage page. Failed and uncertain
   background tasks can be marked as seen on Health and Background work, so they stop counting
-  ([ADR-0388](docs/adr/0388-the-owner-marks-a-failed-task-as-seen.md)).
+  ([ADR-0388](docs/adr/0388-the-owner-marks-a-failed-task-as-seen.md)). Old work history is removed in small steps, so a
+  heavy import day no longer stops the daily clean-up; command-line backups are kept to the same number as automatic
+  ones; Health › Storage shows the free disk and what uses it ([ADR-0478](docs/adr/0478-old-work-history-goes-by-rows-and-command-line-backups-are-kept-to-a-number.md)).
 - Tasks: a change can be undone and an earlier version restored from a task's history, in the dashboard and the
   members' app ([ADR-0390](docs/adr/0390-a-task-change-can-be-undone.md)). It is the first step of a status tracker for a
   workspace's groups. A project can have its own stages ([ADR-0392](docs/adr/0392-a-project-can-have-its-own-stages.md)).
@@ -137,6 +139,7 @@ Owner steps:
 - Machine jobs: the owner's own Stop test on the connected VM.
 
 Checks and follow-ups:
+- Daily clean-up of old work history ([ADR-0478](docs/adr/0478-old-work-history-goes-by-rows-and-command-line-backups-are-kept-to-a-number.md)): untried on an install's own data. After the first pass that removes something, check that the database's log says `workflow_history_retention` with `pruned` and its counts, not `unavailable` with a code.
 - Off the record ([ADR-0404](docs/adr/0404-a-message-marked-otr-is-never-kept.md), [ADR-0405](docs/adr/0405-an-old-message-marked-otr-is-removed-for-good.md), [ADR-0455](docs/adr/0455-the-owner-chooses-the-off-the-record-hashtags.md), [ADR-0456](docs/adr/0456-a-removal-reaches-every-copy-of-a-message.md), [ADR-0457](docs/adr/0457-older-messages-with-a-hashtag-are-removed-once.md)): new messages with `#OTR`, `#OFR`, `#credential` or another hashtag of the owner's list are never kept; an old one marked by an edit or a reply of only the hashtag is hidden, then removed for good two minutes later, with every copy. Next: after the update, count older marked messages with `./bin/nocheh archive remove-off-record` and remove them once the owner confirms the number, and the same for messages a list names (`--messages FILE`, [ADR-0469](docs/adr/0469-a-list-of-messages-is-removed-and-stays-out.md)); the WhatsApp door. A reply of nothing but the hashtag marks the message it answers when it comes from the owner, an active member (owner, 12-17) or that message's sender. Backups taken before the removal keep it until they expire.
 - WhatsApp ([ADR-0331](docs/adr/0331-a-private-chat-has-a-door-in-each-chat-app.md), [ADR-0333](docs/adr/0333-the-whatsapp-front-door-is-a-linked-device.md)): step 1 (the core accepts any chat app) and step 2 (the WhatsApp front door, a linked device on a spare number, and the owner's WhatsApp door) are built. Next: step 3, linking accounts by code; step 4, approval cards as numbered replies; step 5, a fake WhatsApp tester, then a live test with the spare phone. Still open: one install per linked number is not checked across workspaces.
 - Retire old facts ([ADR-0298](docs/adr/0298-retire-old-facts.md)): untried live. Once the owner turns it on, check the first dreams' cost on Usage, that the learning queue keeps up, and that a retired fact shows under Hidden facts and comes back.

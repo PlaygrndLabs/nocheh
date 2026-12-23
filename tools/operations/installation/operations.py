@@ -19,7 +19,7 @@ from datetime import datetime,timezone
 from contextlib import ExitStack
 from pathlib import Path,PurePosixPath
 
-from tools.operations.installation.configuration import compose_environment, docker_group, env_path, initialize, load, write_env, INSTALLATION_ROOT, compose_command, archive_url, runtime_folders, cut_over, generate, ROTATED
+from tools.operations.installation.configuration import compose_environment, docker_group, env_path, initialize, load, write_env, INSTALLATION_ROOT, compose_command, archive_url, runtime_folders, cut_over, generate, ROTATED, DEFAULT_STATE
 ROOT=INSTALLATION_ROOT
 SERVICES=['nocheh-telegram','nocheh-whatsapp','hermes','nocheh-app','honcho-api','honcho-deriver','honcho-provider-gateway','honcho-redis','inngest-server','hermes-agent-sb','nocheh-security']
 TABLES={'events':'id','artifacts':'id','derived_artifacts':'id','dispatches':'event_id',
@@ -226,9 +226,10 @@ def source_revision():
     except (OSError,subprocess.CalledProcessError):return None
 
 
-def backup(state,output,leave_stopped=False):
+def backup(state,output,leave_stopped=False,rotates=False):
+    """`rotates` marks a backup that newer ones may replace (`backup_schedule.prune_command_line`)."""
     from tools.operations.installation.backup_schedule import record_backup
-    outcome={'unreadable':[]}
+    outcome={'unreadable':[],'rotates':rotates}
     try:
         command=compose(state);env=environment(state)
         if output.exists(): raise ValueError('Backup destination already exists')
@@ -292,7 +293,7 @@ def _make(state,output,leave_stopped,command,env,recovery,outcome):
             if service not in ingress:subprocess.run(command+['stop',service],env=env,check=True)
         # Backups made before links were kept have no 'links', 'skipped_special_files' or 'unreadable'; they stay valid.
         manifest={'version':3,'created_at':datetime.now(timezone.utc).isoformat(),
-                  'git_revision':source_revision(),
+                  'git_revision':source_revision(),'rotates':outcome['rotates'],
                   'files':{},'links':{},'recreated_plugin_links':[],'excluded_rebuildable_caches':[],
                   'skipped_special_files':[],'unreadable':outcome['unreadable']}
         if three_stores:
@@ -626,10 +627,14 @@ def main(command,state,rest):
         # The WhatsApp door runs the app's image, which has Node and no Python.
         result['whatsapp']=node_health(state,'nocheh-whatsapp',8791)
     elif command=='backup':
-        parser.add_argument('--output',type=Path,default=ROOT/'data/backups'/time.strftime('%Y%m%d-%H%M%S'))
+        from tools.operations.installation.backup_schedule import COMMAND_LINE_BACKUPS,prune_command_line
+        parser.add_argument('--output',type=Path,help='Where to put it; it is then never removed. Default: data/backups/<time>, and only the newest of those are kept')
         parser.add_argument('--leave-stopped',action='store_true',help='Keep writers stopped for a planned cutover')
         args=parser.parse_args(rest)
-        try:result=backup(state,args.output.resolve(),args.leave_stopped)
+        output=(args.output or COMMAND_LINE_BACKUPS/time.strftime('%Y%m%d-%H%M%S')).resolve()
+        # A rehearsal with a state folder of its own never counts as one of this installation's backups or removes one.
+        rotates=args.output is None and Path(state).resolve()==DEFAULT_STATE.resolve()
+        try:result=backup(state,output,args.leave_stopped,rotates)
         except BackupError as error:
             # Only the fixed code on stdout: the dashboard names it, and System › Backups shows the entry from the
             # backup's record. The entry and the cause go to the terminal, escaped like that page shows them, since a
@@ -639,6 +644,10 @@ def main(command,state,rest):
             if error.__cause__ is not None:
                 for line in ''.join(traceback.format_exception(error.__cause__)).splitlines():print(shown(line,2000),file=sys.stderr)
             print(json.dumps({'error':error.code}),flush=True);return 1
+        if rotates:
+            # The new backup is whole either way.
+            result['removed'],left=prune_command_line(output,int(load(state)['NOCHEH_BACKUP_KEEP']))
+            for path in left:print('An older backup could not be removed: '+path,file=sys.stderr)
     else:
         parser.add_argument('snapshot',type=Path);parser.add_argument('--state',type=Path,required=True)
         parser.add_argument('--project',required=True);parser.add_argument('--port',type=int,help='Default: the first free ports')

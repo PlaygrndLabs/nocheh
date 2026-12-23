@@ -121,7 +121,7 @@ Home shows a **Get started** checklist of what is still missing. Details: [Teleg
 ```bash
 ./bin/nocheh status      # each service and its state
 ./bin/nocheh diagnose    # health, the Telegram connection and stuck replies
-./bin/nocheh backup      # back up now (it also runs every day)
+./bin/nocheh backup      # back up now (it also runs every day); keeps the newest 7
 ./bin/nocheh down        # stop; your data stays
 ```
 

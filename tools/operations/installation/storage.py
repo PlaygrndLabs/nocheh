@@ -2,9 +2,12 @@
 import argparse
 import json
 import os
+import shutil
 import subprocess
+from datetime import datetime, timezone
 from pathlib import Path
 
+from tools.operations.installation import backup_schedule
 from tools.operations.installation.configuration import compose_command, compose_environment, load
 
 # Owned originals are retained by design; every other entry must stay bounded.
@@ -35,12 +38,13 @@ def database(command, env, service, user, name, role, limit):
             'largest_tables': [{'table': table, 'bytes': int(size), 'estimated_rows': int(rows)} for table, size, rows in tables]}
 
 
-def measure(path):
+def measure(path, without=None):
     """Bytes under a directory without following symlinks out of it, and
-    whether every entry could be read (another user's folder may not be)."""
+    whether every entry could be read (another user's folder may not be).
+    ``without`` is a folder inside that is measured on its own."""
     total, unreadable = 0, []
     for folder, folders, files in os.walk(path, onerror=unreadable.append):
-        folders[:] = [name for name in folders if not os.path.islink(os.path.join(folder, name))]
+        folders[:] = [name for name in folders if not os.path.islink(os.path.join(folder, name)) and os.path.join(folder, name) != str(without)]
         for name in files:
             try:
                 status = os.lstat(os.path.join(folder, name))
@@ -56,8 +60,26 @@ def directory_size(path):
 
 
 def folder(child):
-    size, complete = measure(child)
+    # Backups are told on their own: they are most of the admin folder.
+    size, complete = measure(child, child / 'backups' if child.name == 'admin' else None)
     return {'path': child.name, 'bytes': size, 'complete': complete}
+
+
+def saved_backups(state):
+    """The backups on this machine by who made them: the schedule, the owner with Back up now, and `./bin/nocheh backup`,
+    such as before an update. Each kind's bytes hold what is unfinished too, which has another name and is not counted."""
+    automatic = {entry['id'] for entry in (backup_schedule._read(state) or {'automatic': []})['automatic']}
+    kinds = {name: {'kind': name, 'count': 0, 'bytes': 0, 'complete': True} for name in ('automatic', 'dashboard', 'command_line')}
+    for root, kind in ((state / 'admin/backups', None), (backup_schedule.COMMAND_LINE_BACKUPS, 'command_line')):
+        try: found = list(os.scandir(root))
+        except FileNotFoundError: continue
+        except OSError: kinds[kind or 'automatic']['complete'] = False; continue
+        for path in found:
+            if not path.is_dir(follow_symlinks=False): continue
+            size, complete = measure(path.path)
+            row = kinds[kind or ('automatic' if path.name in automatic or path.name.startswith('.backup-') else 'dashboard')]
+            row['bytes'] += size; row['complete'] &= complete; row['count'] += not path.name.startswith('.backup-')
+    return list(kinds.values())
 
 
 def report(state, limit=8, command=None, env=None):
@@ -69,8 +91,10 @@ def report(state, limit=8, command=None, env=None):
     if config.get('NOCHEH_HONCHO_ENABLED') == 'true':
         databases.append(database(command, env, 'honcho-postgres', 'experiment', 'honcho_experiment', 'Honcho memory', limit))
     folders = [folder(child) for child in sorted(state.iterdir()) if child.is_dir() and not child.is_symlink()] if state.is_dir() else []
+    disk = shutil.disk_usage(state)
     size, files = config.get('NOCHEH_LOG_MAX_SIZE', '10m'), int(config.get('NOCHEH_LOG_MAX_FILES', '3'))
-    return {'databases': databases, 'state_folders': sorted(folders, key=lambda row: -row['bytes']),
+    return {'measured_at': datetime.now(timezone.utc).isoformat(), 'disk': {'total': disk.total, 'free': disk.free},
+            'backups': saved_backups(state), 'databases': databases, 'state_folders': sorted(folders, key=lambda row: -row['bytes']),
             'docker_logs': {'max_size_per_file': size, 'max_files_per_container': files},
             'retention_days': int(config.get('NOCHEH_WORKFLOW_HISTORY_RETENTION_DAYS', '0'))}
 
@@ -91,6 +115,7 @@ def main(state, argv):
     if args.json:
         print(json.dumps(result, indent=2))
         return 0
+    print(f"Disk: {human(result['disk']['free'])} free of {human(result['disk']['total'])}")
     for row in result['databases']:
         if row['state'] != 'measured':
             print(f"{row['database']} ({row['role']}): not running")
@@ -98,7 +123,11 @@ def main(state, argv):
         print(f"{row['database']} ({row['role']}): {human(row['bytes'])}")
         for table in row['largest_tables']:
             print(f"  {table['table']}: {human(table['bytes'])}, about {table['estimated_rows']} rows")
-    print('Local state:')
+    print('Backups on this machine:')
+    for row in result['backups']:
+        name = {'automatic': 'automatic', 'dashboard': 'from Back up now', 'command_line': 'from ./bin/nocheh backup, such as before an update'}[row['kind']]
+        print(f"  {row['count']} {name}: {'at least ' if not row['complete'] else ''}{human(row['bytes'])}")
+    print('Other local state:')
     for row in result['state_folders']:
         print(f"  {row['path']}: {'at least ' if not row['complete'] else ''}{human(row['bytes'])}")
     logs = result['docker_logs']

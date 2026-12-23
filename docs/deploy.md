@@ -388,11 +388,18 @@ The dashboard also backs up automatically once a day, by default at 04:00 in the
 owner's time zone (Settings › General; UTC until set), through the same path as
 System › Backups › Back up now. Settings › Privacy & data turns this off or sets
 the time and number of automatic backups kept (default 7). While Nocheh cannot
-answer, the schedule uses the time zone it last read. Older automatic backups are deleted; backups started by hand
-are never deleted. A machine that was off at the set time backs up at the
-dashboard's next five-minute check, and a backup is skipped while free disk
+answer, the schedule uses the time zone it last read. Older automatic backups are deleted;
+backups from Back up now are never deleted. A machine that was off at the set time backs up
+at the dashboard's next five-minute check, and a backup is skipped while free disk
 space is under twice the newest automatic backup (at least 1 GiB). Copies stay
 on the same disk. See [ADR-0187](adr/0187-daily-automatic-backups.md).
+
+`./bin/nocheh backup` without `--output` keeps the same number of its own backups in
+`data/backups/`: after each new one it deletes older ones. One you give a name with `--output`
+is never deleted
+([ADR-0478](adr/0478-old-work-history-goes-by-rows-and-command-line-backups-are-kept-to-a-number.md)).
+System › Health › Storage and `./bin/nocheh storage` show the free disk space and what each kind of
+backup takes.
 
 To survive losing the machine, turn on Off-site copies in the same settings.
 Each new automatic backup is then sent to storage you choose. The passphrase

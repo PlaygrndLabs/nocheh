@@ -121,7 +121,7 @@ class SnapshotTests(unittest.TestCase):
             self.assertIn(['fixture','start','--wait','--wait-timeout','300','nocheh-app'],commands)
             self.assertFalse(any('up' in command for command in commands))
             manifest=validate_snapshot(root/'backup')
-            self.assertEqual(manifest['version'],3)
+            self.assertEqual((manifest['version'],manifest['rotates']),(3,False))
             self.assertIn('admin/dashboard/home/config.yaml',manifest['files'])
             self.assertEqual(manifest['files']['admin/jobs/fixture/job.json']['sha256'],sha(job))
             self.assertEqual(manifest['files']['hermes/review-receipt']['sha256'],sha(receipt))
@@ -283,9 +283,10 @@ class WorkspaceLinkTests(unittest.TestCase):
         os.mkfifo(state/'spool/stray-pipe')
         # The backup's own job, still running inside the snapshot it makes.
         (state/'admin/jobs/fixture').mkdir(parents=True);(state/'admin/jobs/fixture/job.json').write_text('{"kind":"operations.backup","state":"running"}')
-        with two_stores([]):result=backup(state,self.root/'backup')
+        with two_stores([]):result=backup(state,self.root/'backup',rotates=True)
         self.assertEqual(result['status'],'backed_up')
         manifest=validate_snapshot(self.root/'backup')
+        self.assertIs(manifest['rotates'],True)
         self.assertEqual(manifest['links'],{WORKSPACE+'/current':'project',WORKSPACE+'/venv/bin/python':'/opt/example/bin/python',
                                             WORKSPACE+'/tool/plugins/nocheh':'../..',RETIRED+'/data':str(outside)})
         self.assertEqual(manifest['recreated_plugin_links'],['hermes/profiles/owner/plugins/nocheh'])
@@ -463,6 +464,30 @@ class WorkspaceLinkTests(unittest.TestCase):
         self.assertFalse(missing.exists(),'no state folder is made for the record')
         with two_stores([]):backup(state,self.root/'backup')
         self.assertEqual(health(state,NOTHING_SCHEDULED)['failed'],0)
+
+    def test_only_a_backup_the_command_line_names_itself_removes_older_ones(self):
+        """`./bin/nocheh backup` keeps its newest backups (ADR-0478); --output and a state folder of its own remove none."""
+        backups=self.root/'backups';state=self.root/'state';state.mkdir();(state/'.env').write_text("NOCHEH_CONFIG_VERSION='1'\nNOCHEH_BACKUP_KEEP='2'\n")
+        def made(_,output,_stopped=False,rotates=False):
+            output.mkdir(parents=True);(output/'manifest.json').write_text(json.dumps({'created_at':'2026-10-28T12:00:00+00:00','rotates':rotates}));return {'path':str(output)}
+        for day in (20,21,22):made(None,backups/f'202610{day}-040000',rotates=True)
+        def run(default,*arguments):
+            output=io.StringIO()
+            with patch.object(operations,'backup',side_effect=made),patch.object(operations,'DEFAULT_STATE',default),\
+                 patch('tools.operations.installation.backup_schedule.COMMAND_LINE_BACKUPS',backups),contextlib.redirect_stdout(output):
+                self.assertEqual(operations.main('backup',state,list(arguments)),0)
+            return json.loads(output.getvalue())
+        self.assertNotIn('removed',run(state,'--output',str(backups/'20261023-040000')))
+        with patch.object(operations.time,'strftime',return_value='20261024-040000'):self.assertNotIn('removed',run(self.root/'installation'))
+        self.assertEqual(len(list(backups.iterdir())),5)
+        with patch.object(operations.time,'strftime',return_value='20261025-040000'):self.assertEqual(run(state)['removed'],['20261021-040000','20261020-040000'])
+        self.assertEqual(len(list(backups.iterdir())),4);self.assertTrue((backups/'20261024-040000').is_dir(),'a rehearsal is not counted');self.assertTrue((backups/'20261025-040000').is_dir());self.assertTrue((backups/'20261023-040000').is_dir(),'its --output name looks like a time')
+        # The new backup is whole, so a removal that fails is told and does not fail the command.
+        errors=io.StringIO()
+        with patch.object(operations.time,'strftime',return_value='20261026-040000'),contextlib.redirect_stderr(errors),\
+             patch('tools.operations.installation.backup_schedule.shutil.rmtree',side_effect=PermissionError('fixture')):
+            self.assertEqual(run(state)['removed'],[])
+        self.assertIn('An older backup could not be removed: '+str(backups/'.backup-20261022-040000'),errors.getvalue());self.assertTrue((backups/'20261026-040000').is_dir())
 
     def test_the_command_line_prints_only_the_failure_code_and_tells_the_terminal_why(self):
         output,errors=io.StringIO(),io.StringIO()

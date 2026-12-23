@@ -1,7 +1,9 @@
 """Daily automatic backups: when the next one is due, and which old automatic ones to remove.
 
 The dashboard asks `due` every few minutes and starts a due backup through the same path as
-Back up now. Only backups this schedule started are ever removed; Back up now copies stay.
+Back up now. The schedule removes only backups it started; Back up now copies stay. The backups
+`./bin/nocheh backup` names itself, such as those before an update, are kept to the same number
+by the next one (`prune_command_line`, ADR-0478).
 Folders of backups that never finished are swept once no backup can still be writing them.
 
 Every backup, from the dashboard or the command line, records how it ended in HEALTH; `health`
@@ -11,6 +13,7 @@ owner's Telegram notice (ADR-0251).
 The set time is in the owner's time zone (Settings › General), the one every part of Nocheh follows (owner_zone.py)."""
 import json
 import os
+import re
 import shutil
 import stat
 import tempfile
@@ -19,7 +22,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from tools.operations.installation.admin_operations import identifier
-from tools.operations.installation.configuration import load
+from tools.operations.installation.configuration import INSTALLATION_ROOT, load
 from tools.operations.installation.owner_zone import owner_zone
 
 RECORD = 'admin/backup-schedule.json'
@@ -28,6 +31,9 @@ HEALTH = 'admin/backup-health.json'
 # An unfinished backup younger than this may still be running; older ones failed.
 UNFINISHED_GRACE = timedelta(hours=12)
 MINIMUM_FREE = 1024 ** 3
+# Where `./bin/nocheh backup` puts a backup when it is not told, and the name it gives it.
+COMMAND_LINE_BACKUPS = INSTALLATION_ROOT / 'data/backups'
+COMMAND_LINE_NAME = re.compile(r'\d{8}-\d{6}')
 
 
 def settings(values, zone='UTC'):
@@ -110,6 +116,28 @@ def prune(state, record, keep, now):
     if changed:
         record['automatic'] = sorted(kept, key=lambda entry: entry['at']); _write(state, record)
     return record
+
+
+def prune_command_line(made, keep, now=None):
+    """Called once the backup `made`, which `./bin/nocheh backup` named itself, is finished: of those beside it, only the
+    newest stay, `keep` in all. Only a finished backup that says it `rotates` and still has the name it was given is ever
+    removed: not one made with --output or before backups said so, one renamed, a link, or one still being written, which
+    has another name until it is whole. Returns the names it removed, and the folders left of those it could not."""
+    made = Path(made); root = made.parent; others = []; removed = []; left = []
+    _sweep(root, _now(now))
+    for path in root.iterdir():
+        if path == made or not COMMAND_LINE_NAME.fullmatch(path.name) or path.is_symlink(): continue
+        try:
+            manifest = json.loads((path / 'manifest.json').read_text())
+            if manifest['rotates'] is True: others.append((datetime.fromisoformat(manifest['created_at']).astimezone(timezone.utc), path))
+        except (OSError, ValueError, KeyError, TypeError): continue
+    # `made` counts first whatever its time says, since the machine's clock can run behind.
+    for _, path in sorted(others, reverse=True)[max(0, keep - 1):]:
+        # Renamed first, so a removal cut short never leaves half a backup that looks whole; the sweep finishes it.
+        stage = path.with_name('.backup-' + path.name)
+        try: path.rename(stage); shutil.rmtree(stage); removed.append(path.name)
+        except OSError: left.append(str(stage if stage.exists() else path))
+    return removed, left
 
 
 def _needed(root, record):

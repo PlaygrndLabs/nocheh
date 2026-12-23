@@ -520,6 +520,11 @@ function Models({m}: {m: any}) {
 }
 
 const TABLES = 10;
+const backupKinds: Record<string, {name: string; such?: string}> = {
+  automatic: {name: 'Automatic backups'},
+  command_line: {name: 'Command-line backups', such: ', such as before an update'},
+  dashboard: {name: 'Backups you started'},
+};
 
 function Storage() {
   const {data, error} = useResource<any>('/storage');
@@ -530,6 +535,28 @@ function Storage() {
   const folders: any[] = data?.state_folders ?? [];
   const folderTotal = folders.reduce((n, f) => n + (f.bytes ?? 0), 0);
   const partial = folders.some(f => f.complete === false);
+  // Backups you started are listed only once there is one; the other two make themselves.
+  const backups: any[] = (data?.backups ?? []).filter((b: any) => b.bytes || b.kind !== 'dashboard');
+  const used: {name: string; hint?: string; bytes: number; complete?: boolean}[] = [
+    {name: 'Databases', bytes: total, complete: measured.length === databases.length},
+    ...backups.map(b => ({
+      name: backupKinds[b.kind]!.name,
+      hint: `${count(b.count)} saved${backupKinds[b.kind]!.such ?? ''}`,
+      bytes: b.bytes,
+      complete: b.complete,
+    })),
+    {name: 'Other local files', bytes: folderTotal, complete: !partial},
+  ];
+  const disk = data?.disk ?? {total: 0, free: 0};
+  const rest = disk.total - disk.free - used.reduce((n, row) => n + row.bytes, 0);
+  if (rest > 0)
+    used.push({
+      name: 'Everything else',
+      hint: used.some(row => row.complete === false)
+        ? 'The system, Docker images, build files and what could not be measured'
+        : 'The system, Docker images and build files',
+      bytes: rest,
+    });
   const max = Math.max(1, ...measured.map(d => d.bytes));
   const largest: {database: string; table: string; bytes: number; estimated_rows: number}[] = measured
     .flatMap(row => (row.largest_tables ?? []).map((table: any) => ({...table, database: storeName(row)})))
@@ -544,6 +571,34 @@ function Storage() {
   return (
     <div className="grid gap-5 lg:grid-cols-2 lg:items-start">
       <div className="space-y-5">
+        <Section>
+          <SectionHeader
+            title="Disk"
+            description={`${bytes(disk.total)} in all. Measured ${dateTime(data.measured_at)}.`}
+            action={<span className="tabular text-xl font-semibold">{bytes(disk.free)} free</span>}
+          />
+          <div className="border-t">
+            <Table aria-label="Disk">
+              <TableBody>
+                {used.map(row => (
+                  <TableRow key={row.name}>
+                    <TableHead scope="row" className="font-normal">
+                      {row.name}
+                      {row.hint && <span className="block text-xs text-muted-foreground">{row.hint}</span>}
+                    </TableHead>
+                    <TableCell className="w-1/4 max-sm:hidden">
+                      <Meter value={row.bytes} max={disk.total} />
+                    </TableCell>
+                    <TableCell className="tabular text-right whitespace-nowrap text-muted-foreground">
+                      {row.complete === false ? 'at least ' : ''}
+                      {bytes(row.bytes)}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        </Section>
         <Section>
           <SectionHeader
             title="Databases"
@@ -572,8 +627,8 @@ function Storage() {
         </Section>
         <Section>
           <SectionHeader
-            title="Local files"
-            description={`Logs keep at most ${data.docker_logs?.max_files_per_container ?? '—'} files of ${
+            title="Other local files"
+            description={`Without backups. Logs keep at most ${data.docker_logs?.max_files_per_container ?? '—'} files of ${
               data.docker_logs?.max_size_per_file ?? '—'
             } per service. Background work history is kept for ${
               data.retention_days ? `${data.retention_days} days` : 'ever'

@@ -631,7 +631,7 @@ function BackupSettings() {
       label="Automatic backups"
       badge={<Unsaved show={changed('NOCHEH_BACKUP_SCHEDULE')} />}
       description="A full backup on this machine every day. Saving new messages pauses for a moment while it runs."
-      offText="Off: backups run only when you start them in System › Backups."
+      offText={`Off: backups run only when you start them. The newest ${keep} made from the command line are kept.`}
       checked={on}
       disabled={s.busy}
       onChange={next => s.set('NOCHEH_BACKUP_SCHEDULE', next ? 'daily' : 'off')}
@@ -673,7 +673,7 @@ function BackupSettings() {
             <Unsaved show={changed('NOCHEH_BACKUP_KEEP')} />
           </>
         }
-        description="Older automatic backups are deleted. Backups you start yourself are never deleted."
+        description="Older automatic backups are deleted, and so are older command-line ones, such as those before an update. Backups from Back up now are never deleted."
       >
         <div className="flex gap-2 sm:justify-end">
           <NativeSelect

@@ -131,6 +131,50 @@ class BackupScheduleTests(unittest.TestCase):
         self.assertFalse(old.exists()); self.assertTrue(young.is_dir())
         self.assertTrue((root / '.backup-linked').is_symlink()); self.assertTrue((elsewhere / 'kept').is_file())
 
+    def command_line(self, name, created_at='2026-10-28T12:00:00+00:00', finished=True, **manifest):
+        path = self.state / 'data/backups' / name; path.mkdir(parents=True); (path / 'archive.dump').write_bytes(b'saved')
+        if finished: (path / 'manifest.json').write_text(json.dumps({'created_at': created_at, 'files': {}, 'rotates': True, **manifest}))
+        return path
+
+    def test_a_command_line_backup_leaves_only_the_newest_ones_it_named_itself(self):
+        now = at('2026-10-28T12:00:00')
+        for day in range(20, 26): self.command_line(f'202610{day}-040000', f'2026-10-{day}T04:00:00+00:00')
+        # Not its to remove: one renamed, one made with --output, one made before backups said that they rotate, one without
+        # a manifest, one still being written and a link.
+        self.command_line('my-snapshot', '2026-01-01T00:00:00+00:00')
+        self.command_line('20260103-000000', '2026-01-03T00:00:00+00:00', rotates=False)
+        old = self.command_line('20260104-000000'); (old / 'manifest.json').write_text(json.dumps({'created_at': '2026-01-04T00:00:00+00:00'}))
+        self.command_line('20260101-000000', finished=False)
+        running = self.command_line('.backup-20261028-115900-1a2b', finished=False); moment = now.timestamp(); os.utime(running, (moment, moment))
+        elsewhere = self.state / 'elsewhere'; elsewhere.mkdir()
+        (elsewhere / 'manifest.json').write_text(json.dumps({'created_at': '2026-01-01T00:00:00+00:00', 'rotates': True}))
+        (self.state / 'data/backups/20260102-000000').symlink_to(elsewhere)
+        # Made on a clock that ran behind: the new one stays all the same.
+        made = self.command_line('20261001-040000', '2026-10-01T04:00:00+00:00')
+        removed, left = backup_schedule.prune_command_line(made, 3, now)
+        self.assertEqual((sorted(removed), left), ([f'202610{day}-040000' for day in range(20, 24)], []))
+        self.assertEqual(sorted(path.name for path in made.parent.iterdir()), sorted([
+            '20261001-040000', '20261024-040000', '20261025-040000', 'my-snapshot', '20260101-000000', '20260102-000000', '20260103-000000', '20260104-000000', running.name]))
+        self.assertTrue((elsewhere / 'manifest.json').is_file())
+        self.assertEqual(backup_schedule.prune_command_line(made, 3, now), ([], []), 'nothing more goes until another is made')
+        self.assertEqual(len(backup_schedule.prune_command_line(made, 1, now)[0]), 2, 'keeping one keeps the new one')
+
+    def test_a_removal_cut_short_leaves_nothing_that_looks_like_a_backup(self):
+        now = at('2026-10-28T12:00:00')
+        old, other = (self.command_line(f'202610{day}-040000', f'2026-10-{day}T04:00:00+00:00') for day in (20, 21))
+        made = self.command_line('20261028-040000'); left = made.parent / '.backup-20261020-040000'; remove = backup_schedule.shutil.rmtree
+
+        def refuse(path, **rest):
+            if Path(path) == left: raise PermissionError('fixture')
+            remove(path, **rest)
+
+        with patch('tools.operations.installation.backup_schedule.shutil.rmtree', side_effect=refuse):
+            self.assertEqual(backup_schedule.prune_command_line(made, 1, now), ([other.name], [str(left)]), 'the others still go')
+        self.assertFalse(old.exists()); self.assertTrue(left.is_dir())
+        moment = (now - timedelta(hours=13)).timestamp(); os.utime(left, (moment, moment))
+        backup_schedule.prune_command_line(made, 1, now)
+        self.assertEqual([path.name for path in made.parent.iterdir()], ['20261028-040000'])
+
     def test_backups_that_did_not_finish_are_counted_until_one_does(self):
         values = {'NOCHEH_BACKUP_SCHEDULE': 'daily', 'NOCHEH_BACKUP_TIME': '04:00', 'NOCHEH_BACKUP_KEEP': '7'}
         start = at('2026-10-28T04:00:00')

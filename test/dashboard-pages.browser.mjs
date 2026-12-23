@@ -3728,6 +3728,27 @@ test('System pages are sub-tabs of tables: failed tasks open filtered, and a bac
   await page.close();
 });
 
+test('Health › Storage says how much of the disk is free and what uses the rest, backups by who made them', async () => {
+  const {page, problems} = await open('system');
+  await page.getByRole('tab', {name: 'Storage'}).click();
+  await page.getByText('43.0 GB free').waitFor();
+  await page.getByText(/^80\.0 GB in all\. Measured .+\.$/).waitFor();
+  const rows = await page.getByRole('table', {name: 'Disk'}).getByRole('row').allInnerTexts();
+  assert.deepEqual(
+    rows.map(row => row.replace(/\s+/g, ' ').trim()),
+    [
+      'Databases 88.5 MB',
+      'Automatic backups 3 saved 4.6 GB',
+      'Command-line backups 3 saved, such as before an update 6.7 GB',
+      'Other local files at least 120.8 MB',
+      'Everything else The system, Docker images, build files and what could not be measured 25.5 GB',
+    ],
+    'the preview has no backup from Back up now, so no row for one',
+  );
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
 test('an uncertain task marked as seen stops counting on Health and shows Seen in the list', async () => {
   const {page, problems} = await open('system');
   const line = page
