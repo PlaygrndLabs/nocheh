@@ -86,7 +86,7 @@ even when mapped to an existing Telegram audience; a message of theirs that the
 archive holds under another number is found by its sender, its time and its words
 beside what its sender sent around it, and not stored again
 ([ADR-0464](adr/0464-a-message-is-kept-once-however-often-its-chat-is-exported.md),
-[ADR-0469](adr/0469-an-exported-message-is-found-a-few-seconds-apart.md)). A Desktop export records a reply to another chat as that
+[ADR-0470](adr/0470-an-exported-message-is-found-a-few-seconds-apart.md)). A Desktop export records a reply to another chat as that
 chat's message id beside `reply_to_peer_id`, so the Desktop adapter (version 4)
 makes no reply relation for it: this chat's message with that id is another
 message. Projections are made once, at capture, so an export archived earlier

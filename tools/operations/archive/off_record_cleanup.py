@@ -1,19 +1,20 @@
-"""Removes, once, what was saved before a hashtag kept it off the record (ADR-0457).
+"""Removes, once, what was saved before a hashtag kept it off the record (ADR-0457), or the messages a list names (ADR-0469).
 
 The live door and the importer leave out what holds one of the owner's hashtags (ADR-0404, ADR-0455). Messages saved
 before a hashtag was on the list are found here by the same rules, counted, and removed for good only with the code that
-the count printed. Nothing printed holds a message's words.
+the count printed. A list of archived ids takes the place of the hashtags. Nothing printed holds a message's words.
 """
 import json
+import re
 import shutil
 import tempfile
 import urllib.parse
 from pathlib import Path
 
 from services.off_record import tag_key
-from services.telegram.capture import EDIT_KINDS, MESSAGE_KINDS, asks_to_remove, is_carried, left_out
-from tools.operations.archive.archive import digest, off_record_messages
-from tools.operations.archive.import_job import file_digest, keep_export, split_off_record
+from services.telegram.capture import EDIT_KINDS, MESSAGE_KINDS, asks_to_remove, is_carried, left_out, message_text
+from tools.operations.archive.archive import SHARED_NUMBERS, canonical, desktop_objects, desktop_text, digest, off_record_messages, plain_words, removed_messages
+from tools.operations.archive.import_job import exported_chats, file_digest, keep_export, split_off_record
 
 # What an import job's folder holds of its export (src/management.ts releaseUpload).
 UPLOADED = ('upload', 'unpacked', 'export.json', 'records.jsonl', 'records.jsonl.partial')
@@ -98,12 +99,70 @@ def scan(api, tags):
             'places': [dict(zip(('chat', 'id', 'by', 'from'), place)) for place in sorted(places)]}
 
 
-def cut_export(api, record, tags, gone, directory):
-    """An import's kept export without what is marked or removed, saved in `directory`; None when it holds none of it."""
+def known_as(message, chat, scope=None):
+    """What tells a saved message: the archive's ids of it, and in a basic group or private chat, which number their messages for
+    each member, its chat, who sent it, when and in which words, for only those find its other copies. `scope` is the chat that
+    an exported message was imported into; without it, the message came live."""
+    kind, place = str(chat.get('type')), str(chat.get('id'))
+    if scope is None:
+        shared, sent, text = kind in ('supergroup', 'channel'), message.get('date'), message_text(message)
+        ids = {digest(canonical(['telegram', canonical(['bot-api', 'chat', place]), 'message', str(message.get('message_id'))]))}
+        sender = str((message.get('sender_chat') or message.get('from') or {}).get('id'))
+    else:
+        shared, sent, text = kind in SHARED_NUMBERS, message.get('date_unixtime'), desktop_text(message)
+        ids = desktop_objects(kind, place, message)
+        # An export from another account gives the same number to another message.
+        if not shared: ids = {(one, str(sent)) for one in ids}
+        sender = str(message.get('from_id')).removeprefix('user')
+        # The chat as Telegram's updates name it. Several exported chats may be imported into one.
+        place = '-' + place if kind == 'private_group' else scope if kind == 'bot_chat' else f'{kind}:{place}'
+    # A to-do list marks its items otherwise in each form.
+    words = plain_words(re.sub('(?m)^[☑☐-] ', '', text or ''))
+    return ids | ({(place, sender, str(sent), words)} if words and sent and not shared else set())
+
+
+def pick(api, chosen):
+    """What `scan` returns, for the messages that hold these archived ids: every copy and version of each, and by its place one that
+    another saved message carries; `known`, what tells them in an export."""
+    wanted, seen, imports, tells = set(chosen), [], [], set()
+    for record in archived(api):
+        event, payload = record['event'], record['event']['payload'] if isinstance(record['event']['payload'], dict) else {}
+        if event['kind'] == 'import_manifest': imports.append(record)
+        elif event['kind'].startswith('telegram_desktop_') and isinstance(payload.get('message'), dict):
+            known, stored = known_as(payload['message'], payload.get('chat') or {}, event['scope']), (event.get('source') or {}).get('object')
+            # A copy that brought the file of a message received live is kept as that one's (ADR-0464).
+            if stored:
+                own = digest(canonical([stored[name] for name in ('platform', 'namespace', 'kind', 'external_id')]))
+                known |= {own, (own, str(payload['message'].get('date_unixtime')))}
+            seen.append((record['id'], known, []))
+        elif event['kind'] in ('telegram_update', 'telegram_delivered_message'):
+            message = next((payload[name] for name in MESSAGE_KINDS if isinstance(payload.get(name), dict)), None)
+            inside = [((item.get('chat') or {}).get('id'), item.get('message_id'), known_as(item, item.get('chat') or {})) for item in carried(payload, lambda item: True)]
+            seen.append((record['id'], known_as(message, message.get('chat') or {}) if message else set(), inside))
+    for event, known, _ in seen:
+        if event in wanted and known: wanted.discard(event); tells |= known
+    # A try that was made before took some of them for good; those are no mistake in the list.
+    if missing := wanted - removed_messages(api): raise SystemExit(f'{len(missing)} of the listed ids name no saved message. Nothing was counted or removed.')
+    # A version with other words may be the one that came live, or the one an answer carries.
+    forms = [known for _, own, inside in seen for known in (own, *(item[2] for item in inside))]
+    while more := set().union(*(known for known in forms if not known.isdisjoint(tells))) - tells: tells |= more
+    places = {(str(chat), str(message)) for _, _, inside in seen for chat, message, known in inside
+              if type(chat) is int and type(message) is int and not known.isdisjoint(tells)}
+    return {'events': sorted(event for event, known, _ in seen if not known.isdisjoint(tells)), 'imports': imports, 'unnamed': 0, 'known': tells,
+            'places': [{'chat': chat, 'id': message} for chat, message in sorted(places)]}
+
+
+def cut_export(api, record, tags, gone, directory, known=None):
+    """An import's kept export without what is marked, removed or `known`, saved in `directory`; None when it holds none of it."""
     parts = sorted((part for part in record['artifacts'] if part['kind'] == 'telegram_export'), key=lambda part: part['metadata'].get('part', 1))
     if not parts or any(part['state'] != 'ready' for part in parts): return None
     document = json.loads(b''.join(api.call(f"/v1/original-files/{part['id']}/bytes", binary=True) for part in parts))
-    if not split_off_record(document, tags, gone): return None
+    cut = split_off_record(document, tags, gone)
+    for chat in exported_chats(document) if known else ():
+        place = str(chat.get('type')), str(chat.get('id')); scope = (record['event']['payload']['scope_map'] or {}).get(place[1]) or ':'.join(('desktop', *place))
+        kept = [message for message in chat['messages'] if not (isinstance(message, dict) and 'id' in message) or known_as(message, chat, scope).isdisjoint(known)]
+        cut += len(chat['messages']) - len(kept); chat['messages'] = kept
+    if not cut: return None
     file = directory / f"{record['id']}.json"; file.touch(mode=0o600)
     # As an import writes its own (import_job.prepared_records), so the same export imported again is the same import.
     file.write_text(json.dumps(document, ensure_ascii=False, indent=1))
@@ -112,28 +171,33 @@ def cut_export(api, record, tags, gone, directory):
 
 
 def old_uploads(state, tags):
-    """The import jobs that still hold an upload which was not checked with these hashtags: it may hold what they leave out."""
+    """The import jobs that still hold an upload which was not checked with these hashtags, or any upload when there are none to
+    check with: it may hold what is removed."""
     found = []
     for path in sorted((state / 'admin/jobs').glob('*/job.json')):
         try: job = json.loads(path.read_text())
         except (OSError, ValueError): continue
         checked = (job.get('preview') or {}).get('off_record_tags')
         if job.get('kind') != 'import' or not any((path.parent / name).exists() for name in UPLOADED): continue
-        if checked is None or {tag_key(tag) for tag in checked} != {tag_key(tag) for tag in tags}: found.append((path, job))
+        if tags is None or checked is None or {tag_key(tag) for tag in checked} != {tag_key(tag) for tag in tags}: found.append((path, job))
     return found
 
 
-def clean_up(api, state, tags, code=None):
-    """Counts what is saved with one of the hashtags; with the `code` of that count, removes exactly that."""
-    found = scan(api, tags)
+def clean_up(api, state, tags, code=None, chosen=None):
+    """Counts what is saved with one of the hashtags, or the `chosen` messages alone; with the `code` of that count, removes
+    exactly that."""
+    if chosen is not None:
+        tags = ()
+        if not chosen or any(not re.fullmatch('[a-f0-9]{64}', item) for item in chosen): raise SystemExit('The file must hold one archived id on each line.')
+    found = scan(api, tags) if chosen is None else pick(api, chosen)
     ask = lambda events, **more: api.call('/v1/off-record/remove', {'apply': False, 'events': events, 'places': found['places'], **more}, timeout=600)
     gone = set(ask(found['events'])['gone'])
     with tempfile.TemporaryDirectory(prefix='nocheh-off-record-') as folder:
-        exports = [(record, *cut) for record in found['imports'] if (cut := cut_export(api, record, tags, gone, Path(folder)))]
+        exports = [(record, *cut) for record in found['imports'] if (cut := cut_export(api, record, tags, gone, Path(folder), found.get('known')))]
         events = found['events'] + [record['id'] for record, _, _ in exports]
         # One whose upload stopped partway cannot be read, so it is only named.
         stored = [{part['state'] == 'ready' for part in record['artifacts'] if part['kind'] == 'telegram_export'} for record in found['imports']]
-        uploads = old_uploads(state, tags)
+        uploads = old_uploads(state, None if chosen else tags)
         answer = ask(events)
         # The code names the uploads too, so nothing is deleted that was not counted.
         listed = digest(json.dumps([answer['code'], [str(path) for path, _ in uploads]]))[:12] if answer['code'] or uploads else None
@@ -151,5 +215,5 @@ def clean_up(api, state, tags, code=None):
                     shutil.rmtree(target) if target.is_dir() else target.unlink(missing_ok=True)
                 # The dashboard then says that the hashtags changed and to upload the export again (ADR-0455).
                 if job.get('state') != 'complete': path.write_text(json.dumps({**job, 'state': 'failed', 'error': 'off_record_tags_differ'}))
-    return {'hashtags': list(tags), **{key: answer[key] for key in ('messages', 'only_inside_others', 'replies', 'exports', 'tasks', 'brought_back', 'waiting')},
+    return {**({'hashtags': list(tags)} if chosen is None else {'listed': len(set(chosen))}), **{key: answer[key] for key in ('messages', 'only_inside_others', 'replies', 'exports', 'tasks', 'brought_back', 'waiting')},
             'uploads': len(uploads), 'unnamed': found['unnamed'], 'exports_unread': stored.count({True, False}), 'removed': code is not None, 'code': None if code else listed}

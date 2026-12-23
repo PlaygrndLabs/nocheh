@@ -42,6 +42,7 @@ const allowlist:readonly (readonly [string,Owner,number,string])[]=[
   ['src/stores/runtime-configuration.ts','adapter',1,'the policy document holds the raw Telegram owner id'],
   ['src/telegram-launch.ts','adapter',1,'the Telegram user id in Mini App launch data (moved from src/mini-app.ts)'],
   ['tools/cli/main.py','adapter',1,'configure-telegram owner id'],
+  ['tools/operations/archive/archive.py','adapter',1,'the live number of a Desktop export\'s message, as src/observed-source.ts keeps it'],
   ['tools/operations/archive/telegram_directory.py','adapter',2,'Telegram group and user ids Telegram and the identities list give'],
   ['tools/operations/installation/configuration.py','adapter',1,'installer check of TELEGRAM_OWNER_ID'],
   ['tools/operations/installation/mini_app.py','adapter',1,'the bot id in the bot token'],

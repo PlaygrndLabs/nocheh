@@ -68,7 +68,8 @@ async function getJob(id: string): Promise<Job> {
         job.completed=Number(current.completed);job.duplicates=Number(current.duplicates);
         job.prepared=current.progress?object(current.progress):null;job.prepared_at=current.ready_at?String(current.ready_at):null;
         if(typeof current.failure_code==='string')job.error=current.failure_code;
-        if(job.state==='complete')job.result={completed:job.completed,duplicates:job.duplicates,telegram_replies:0,review_approved:job.review_approved};
+        // One that has finished did not fail, also when a removal deleted its upload since (off_record_cleanup.py).
+        if(job.state==='complete'){delete job.error;job.result={completed:job.completed,duplicates:job.duplicates,telegram_replies:0,review_approved:job.review_approved};}
       }
     }
     if(job.kind==='import'&&(job.state==='complete'||tagsDiffer(job)))await releaseUpload(id);

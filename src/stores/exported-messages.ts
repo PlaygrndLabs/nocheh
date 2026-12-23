@@ -56,7 +56,7 @@ const senderOf=(message:Record<string,any>):string|null=>{
 /** The words of a message, however they are written, as the importer names them in a row. */
 const wordsDigest=(text:string|null|undefined):string=>digest((text??'').normalize('NFC').replace(/\s+/g,' ').trim()).slice(0,16);
 
-/** How many seconds apart Telegram may date one message of a basic group for two of its members (ADR-0469). */
+/** How many seconds apart Telegram may date one message of a basic group for two of its members (ADR-0470). */
 const APART=3;
 /**
  * The message of `held` that the one at `place` of an exported row is. The two rows are laid side by side: what goes together

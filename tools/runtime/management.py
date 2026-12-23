@@ -266,8 +266,8 @@ def dispatch(body):
         if not re.fullmatch(r'[a-f0-9-]{36}', job): raise ValueError('invalid_job')
         directory = state / 'admin/jobs' / job
         if operation == 'import.inspect':
-            from tools.operations.archive.archive import off_record_tags
-            preview = inspect(directory, tags=off_record_tags(state))
+            from tools.operations.archive.archive import API, off_record_tags, removed_messages
+            preview = inspect(directory, tags=off_record_tags(state), gone=removed_messages(API()))
             # A rough cost of the secret check, voice notes and videos, images, file summaries and learning, so the owner can decide before
             # Start; the import works without it.
             try:

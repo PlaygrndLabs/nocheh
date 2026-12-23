@@ -194,6 +194,25 @@ class ImportJobTests(unittest.TestCase):
             self.assertNotEqual(second['event']['key'],manifest['event']['key'])
             self.assertIn(raw,[base64.b64decode(v['bytes_base64']) for v in again.files.values()],'with nothing marked, the export is kept as it is')
 
+    def test_a_message_that_was_removed_is_in_nothing_a_later_import_keeps(self):
+        import base64
+        from tools.operations.archive.archive import desktop_objects
+        with tempfile.TemporaryDirectory() as folder,contextlib.redirect_stdout(io.StringIO()):
+            root=Path(folder);upload=root/'upload';upload.mkdir()
+            message=lambda n,text,**more:{'id':n,'type':'message','date':'2026-10-09T09:00:00','date_unixtime':str(1791536400+n),'text':text,**more}
+            (upload/'result.json').write_text(json.dumps({'id':42,'type':'private_group','name':'Fixture','messages':[
+                message(1,'First'),message(2,'key 7788',file='key.txt'),message(3,'Last')]}))
+            (upload/'key.txt').write_bytes(b'key notes')
+            gone=desktop_objects('private_group','42',{'id':2})
+            preview=inspect(root,gone=gone|{'e'*64})
+            self.assertEqual((preview['messages'],preview['off_record_messages'],preview['export_cut'],preview['supplied_files'],len(preview['removed'])),(2,1,True,0,1))
+            self.assertNotIn('removed',inspect(root,gone={'e'*64}),'an import names only what its own export holds')
+            (root/'job.json').write_text(json.dumps({'preview':preview}))
+            api=FakeArchive();self.assertEqual(run(root,{},api=api)['completed'],2)
+            stored=b''.join(base64.b64decode(v['bytes_base64']) for v in api.files.values())
+            for words in (b'7788',b'key notes'): self.assertNotIn(words,stored+json.dumps(api.records).encode())
+            self.assertEqual([m['id'] for m in json.loads(stored)['messages']],[1,3])
+
     def test_an_import_begun_before_the_tags_were_a_setting_goes_on_as_it_began(self):
         with tempfile.TemporaryDirectory() as folder,contextlib.redirect_stdout(io.StringIO()):
             root=Path(folder);upload=root/'upload';upload.mkdir()

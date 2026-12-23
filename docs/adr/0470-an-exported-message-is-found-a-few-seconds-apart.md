@@ -1,4 +1,4 @@
-# ADR-0469: An exported message is found a few seconds apart
+# ADR-0470: An exported message is found a few seconds apart
 
 <status>
 Proposed on 2026-12-23, after an import of a basic group stored nine messages a second time that Nocheh had received itself.

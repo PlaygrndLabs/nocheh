@@ -54,7 +54,7 @@ import takes over only the reactions on it, and a photo or file Nocheh lacks
 Map the export to the same chat as before, and export a basic group from the same
 Telegram account as before: Telegram numbers its messages for each member, and
 dates them a second or two apart, which the import allows for
-([ADR-0469](adr/0469-an-exported-message-is-found-a-few-seconds-apart.md)). An
+([ADR-0470](adr/0470-an-exported-message-is-found-a-few-seconds-apart.md)). An
 import of another account's export, or into another chat, stops and says so. To
 have custom emoji reactions read as the emoji they stand for, export with stickers.
 

@@ -526,8 +526,8 @@ export class SourceRetirementRepository {
    * `by`, one that a reply of nothing but a hashtag, sent by that account, asks to remove, and with `from`, its writer, also
    * when it is saved only inside another; without `by`, one that is marked and saved only inside another. What was captured live decides over an export's copy. Nocheh's direct replies go too, and a message the
    * owner or Telegram's answer hid before; one the owner brought back stays. With `apply` false nothing changes. `code`
-   * names the exact list as it was decided then, and `apply` needs it, so what is removed is what was counted. `gone` is every event of these
-   * messages and of those removed before, for the copies an export keeps; `events` those of these.
+   * names the exact list as it was decided then, and `apply` needs it, so what is removed is what was counted. `gone` names these
+   * messages and those removed before, each by its own id and by its events', for the copies an export keeps or brings again (ADR-0469); `events` those of these.
    */
   async removeMarked(principal:Reader,input:unknown) {
     admin(principal);const body=object(input),places=markedPlaces(body.places);
@@ -570,11 +570,12 @@ export class SourceRetirementRepository {
     }
     const counted=(objects:ReadonlyMap<string,unknown>)=>targets.filter(target=>objects.has(target.object)).length,exports=events.filter(event=>event.kind==='import_manifest').length;
     const waiting=[...found.keys()].filter(object=>decided.get(object)==='off_record');
-    const purged=(await this.stores.control.query('SELECT event_id FROM off_record_purged_events')).rows.map(row=>row.event_id as string);
+    const purged=(await this.stores.control.query(`SELECT event_id AS id FROM off_record_purged_events
+      UNION SELECT object_id FROM source_retirements WHERE retired AND decision_authority='off_record'`)).rows.map(row=>row.id as string);
     return {applied:body.apply,code,importing,messages:counted(found)-counted(inside)-exports,only_inside_others:counted(inside),replies:counted(replies),exports,
       waiting:waiting.length,brought_back:[...found.keys()].filter(object=>decided.get(object)==='brought_back').length,
       tasks:Number((await this.stores.control.query('SELECT count(*) AS n FROM owner_tasks WHERE deleted_at IS NULL AND source_event=ANY($1::text[])',[ids])).rows[0].n),
-      events:ids,gone:[...ids,...waiting.flatMap(object=>(saved.get(object)??[]).map(event=>event.id)),...purged]};
+      events:ids,gone:[...ids,...targets.map(target=>target.object),...waiting.flatMap(object=>(saved.get(object)??[]).map(event=>event.id)),...purged]};
   }
   /** Every archived event of these messages, or of an import's own record, live ones named as such. */
   private async savedEvents(objects:readonly string[]):Promise<Map<string,SavedEvent[]>> {
