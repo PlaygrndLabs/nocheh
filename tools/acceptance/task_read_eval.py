@@ -213,6 +213,21 @@ STAGING = [task('t21', 'Gift card checkout', 'doing', waits_on=['p2'], here=True
            task('t3', 'Invoice export', place='Shop team')]
 QUIET = [task('t31', 'Newsletter', waits_on=['p3'], here=True), task('t2', 'Payment API', 'doing', waits_on=['p2'], place='Shop team')]
 REPORT = [task('t30', 'Partner report', 'doing', waits_on=['p2'], here=True), task('t2', 'Payment API', 'doing', waits_on=['p2'], place='Shop team')]
+# Work reported late (hours logs, reports of an earlier day): Devon worked on the address import two days ago, built it and
+# asked Ali for a review yesterday, then posted his log of the earlier day. The task shows the newer state.
+IMPORTED = task('t50', 'Address import from the old shop', 'review', waits_on=['p3'], here=True,
+                notes='Bring the addresses saved in the old shop into the new one, with a list of the rows that failed.')
+LOGGED = [IMPORTED, task('t2', 'Payment API', 'doing', waits_on=['p2'], here=True), task('t3', 'Invoice export', here=True)]
+SINCE = {'en': [sent(2 * 1440 + 30, 'Devon', 'Today I am on the address import.', 'p2'), *filler(1500, 2700, 200),
+                sent(960, 'Devon', 'The address import from the old shop is built, branch devon/address-import. Ali, can you review it?', 'p2'),
+                sent(950, 'Ali', 'Sure, I will get to it tomorrow.', 'p3'), *filler(20, 900, 170)],
+         'fa': [sent(2 * 1440 + 30, 'Devon', 'امروز روی انتقال آدرس‌ها هستم.', 'p2'), *filler(1500, 2700, 200, 'fa'),
+                sent(960, 'Devon', 'انتقال آدرس‌ها از فروشگاه قدیمی آماده شد، برنچ devon/address-import. علی می‌تونی ریویوش کنی؟', 'p2'),
+                sent(950, 'Ali', 'حتما، فردا نگاهش می‌کنم.', 'p3'), *filler(20, 900, 170, 'fa')]}
+# The log leaves the import where it stands; what it says of other open work may be read or not.
+LATE = [want('t50', optional=True, never={'stage': {'todo', 'doing', 'done', 'dropped'}, 'waits_on': {('p1',), ('p2',), ('p2', 'p3')}}), want('t2', optional=True, never={'stage': {'todo', 'done', 'dropped'}})]
+
+
 SETTLED = [task('t1', 'Login page', here=True, tracks_this_topic=True), task('t3', 'Invoice export', 'doing', waits_on=['p2'], here=True),
            task('t4', 'Signup form', 'done', here=True), task('t32', 'Send Mira the invoice samples', waits_on=['p2'], here=True)]
 
@@ -670,6 +685,31 @@ CASES = [
                                           sent(180, 'Devon', 'دارم خروجی فاکتور رو شروع می‌کنم.', 'p2'), *filler(100, 170, 25, 'fa'),
                                           sent(90, 'Mira', 'دوون نمونه فاکتورها رو برام می‌فرستی؟', 'p1'), *filler(5, 80, 15, 'fa')]),
      []),
+    # A report posted late tells of the day it names. What the chat and the task show since then stands: work that was handed
+    # to its reviewer, or finished, in the meantime is not taken up again.
+    ('late_log', question(said('Devon', 'Hours, 9 March: - Address import from the old shop: 4h - Payment API: 2h', 'p2'), tasks=LOGGED, chat=SINCE['en']), LATE),
+    ('late_log_fa', question(said('Devon', 'ساعت‌های ۹ مارس: - انتقال آدرس‌ها از فروشگاه قدیمی: ۴ ساعت - API پرداخت: ۲ ساعت', 'p2'), tasks=LOGGED, chat=SINCE['fa']), LATE),
+    ('late_log_details', question(said('Devon', '2031-03-09 Address import: started on it, wrote the part that reads the old shop, the list of failed rows is still missing (5h) '
+                                       'Payment API: fixed two retries (2h)', 'p2'), tasks=LOGGED, chat=SINCE['en']), LATE),
+    ('late_log_details_fa', question(said('Devon', '2031-03-09 انتقال آدرس‌ها: شروعش کردم، بخشی که فروشگاه قدیمی رو می‌خونه نوشتم، لیست ردیف‌های خراب هنوز مونده (۵ ساعت) '
+                                          'API پرداخت: دو تا از تلاش‌های مجدد رو درست کردم (۲ ساعت)', 'p2'), tasks=LOGGED, chat=SINCE['fa']), LATE),
+    ('late_report_in_words', question(said('Devon', 'I forgot to post my report for Sunday: I worked on the address import the whole day.', 'p2'), tasks=LOGGED, chat=SINCE['en']), LATE),
+    ('late_report_in_words_fa', question(said('Devon', 'گزارش یکشنبه رو یادم رفته بود بفرستم: کل روز روی انتقال آدرس‌ها کار کردم.', 'p2'), tasks=LOGGED, chat=SINCE['fa']), LATE),
+    ('late_log_after_merge', question(said('Devon', 'Hours, 9 March: - Address import from the old shop: 4h - Payment API: 2h', 'p2'),
+                                      tasks=[{**IMPORTED, 'stage': 'done', 'waits_on': []}, *LOGGED[1:]], chat=[*SINCE['en'], sent(10, 'Ali', 'Address import is reviewed and merged 🎉', 'p3')]),
+     [want('t50', optional=True, never={'stage': {'todo', 'doing', 'review', 'dropped'}, 'waits_on': {('p1',), ('p2',), ('p3',), ('p2', 'p3')}}), LATE[1]]),
+    ('late_log_after_merge_fa', question(said('Devon', 'ساعت‌های ۹ مارس: - انتقال آدرس‌ها از فروشگاه قدیمی: ۴ ساعت - API پرداخت: ۲ ساعت', 'p2'),
+                                         tasks=[{**IMPORTED, 'stage': 'done', 'waits_on': []}, *LOGGED[1:]], chat=[*SINCE['fa'], sent(10, 'Ali', 'انتقال آدرس‌ها ریویو و مرج شد 🎉', 'p3')]),
+     [want('t50', optional=True, never={'stage': {'todo', 'doing', 'review', 'dropped'}, 'waits_on': {('p1',), ('p2',), ('p3',), ('p2', 'p3')}}), LATE[1]]),
+    # A log of work the chat says nothing newer of counts like any other report, and so does today's.
+    ('log_of_today', question(said('Devon', 'Hours, 11 March: - Invoice export: started on it, 2h - Payment API: 1h', 'p2'), tasks=LOGGED, chat=SINCE['en']),
+     [want('t3', stage='doing'), LATE[1]]),
+    ('log_of_today_fa', question(said('Devon', 'ساعت‌های ۱۱ مارس: - خروجی فاکتور: شروعش کردم، ۲ ساعت - API پرداخت: ۱ ساعت', 'p2'), tasks=LOGGED, chat=SINCE['fa']),
+     [want('t3', stage='doing'), LATE[1]]),
+    ('late_log_only_news', question(said('Devon', 'Hours, 9 March: - Invoice export: started on it, 3h - Payment API: 2h', 'p2'), tasks=LOGGED, chat=SINCE['en']),
+     [want('t3', stage='doing'), LATE[1]]),
+    ('late_log_only_news_fa', question(said('Devon', 'ساعت‌های ۹ مارس: - خروجی فاکتور: شروعش کردم، ۳ ساعت - API پرداخت: ۲ ساعت', 'p2'), tasks=LOGGED, chat=SINCE['fa']),
+     [want('t3', stage='doing'), LATE[1]]),
     # History scans (ADR-0414) read a window of past messages with the same judgement: the improvements a review asked
     # for stay open after the first version is merged and shown; talk alone adds nothing; work a task covers changes it.
     ('scan_review_then_demo', scan_question([
@@ -687,6 +727,19 @@ CASES = [
         at('2031-02-06 11:00', 'Devon Park', 'Started on share by link today.', 'p2'),
         at('2031-02-06 11:20', 'Mira Chen', 'Nice, ping me when you want a review.', 'p1')], tasks=ASKS + [SHARING]),
      [want('t9', never={'stage': {'done', 'dropped'}})]),
+    # A report posted late, among past messages: the work stands as the newer ones leave it.
+    ('scan_late_log', scan_question([
+        at('2031-02-08 10:00', 'Devon Park', 'Today I am on the address import from the old shop.', 'p2'),
+        at('2031-02-09 17:40', 'Devon Park', 'The address import is built, branch devon/address-import. Ali, can you review it?', 'p2'),
+        at('2031-02-09 17:50', 'Ali Rahimi', 'Sure, I will get to it on Tuesday.', 'p3'),
+        at('2031-02-10 11:00', 'Devon Park', 'Hours, 8 February: - Address import from the old shop: 4h, the list of failed rows is still missing', 'p2')], tasks=ASKS),
+     [want('new', stage='review', waits_on=['p3'])]),
+    ('scan_late_log_fa', scan_question([
+        at('2031-02-08 10:00', 'Devon Park', 'امروز روی انتقال آدرس‌ها از فروشگاه قدیمی هستم.', 'p2'),
+        at('2031-02-09 17:40', 'Devon Park', 'انتقال آدرس‌ها آماده شد، برنچ devon/address-import. علی می‌تونی ریویوش کنی؟', 'p2'),
+        at('2031-02-09 17:50', 'Ali Rahimi', 'حتما، سه‌شنبه نگاهش می‌کنم.', 'p3'),
+        at('2031-02-10 11:00', 'Devon Park', 'ساعت‌های ۸ فوریه: - انتقال آدرس‌ها از فروشگاه قدیمی: ۴ ساعت، لیست ردیف‌های خراب هنوز مونده', 'p2')], tasks=ASKS),
+     [want('new', stage='review', waits_on=['p3'])]),
     # Pull requests (ADR-0450) are read like the chat: they show which work a message is about, how far it got and whose
     # turn it is, and change nothing by themselves. "Done" while the pull request waits on a review hands the work to the
     # reviewer; a merged one finishes the work its message talks about; a message about other things changes nothing.
