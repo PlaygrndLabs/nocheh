@@ -107,10 +107,10 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     assert.equal(await s.taskReads.run(),0);
     settings=await s.tasks.saveSettings(owner,{revision:settings.revision,auto_update:true});
     assert.equal(settings.auto_update,true);
-    // Turning it on reads no earlier message: every original is handed off again by later sweeps, as after a restart,
-    // and a message that came in while it was off, or before a read was ever asked, still asks for none.
+    // Turning it on reads no earlier message: after a start every original is handed off again until a full
+    // sweep is done (ADR-0482), and a message that came in while it was off, or before a read was ever asked, still asks for none.
     await db.query('UPDATE capture_reconciliation SET after_sequence=0 WHERE singleton');
-    while(await s.capture.reconcile(100)===100);
+    for(let round=0;round<2;round++)while(await s.capture.reconcile());
     assert.equal(await row(quiet.id),undefined);
     assert.equal(Number((await db.query('SELECT count(*) FROM task_reads')).rows[0].count),0,'no earlier message of the fixture is read either');
     assert.equal(await s.taskReads.run(),0);

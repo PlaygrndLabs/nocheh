@@ -70,13 +70,14 @@ CREATE UNIQUE INDEX IF NOT EXISTS workflow_effect_exclusion ON workflow_receipts
   WHERE state IN ('started','done','ambiguous');
 `;
 
-/** Call on the SAME transaction client as the domain mutation. No publication here. */
+/** Call on the SAME transaction client as the domain mutation. No publication here. A repeated request changes nothing: it
+ * never brings back the publication record that the clean-up removed once the workflow had closed (workflows/retention.ts). */
 export async function requestWorkflow(client:pg.PoolClient,family:WorkflowFamily,jobId:string,generation=1,version=1):Promise<string> {
   if(!families.includes(family)||!jobId||jobId.length>200||!Number.isSafeInteger(generation)||generation<1||!Number.isSafeInteger(version)||version<1)
     throw new HttpError(400,'invalid_workflow_request');
   const id=hash(JSON.stringify([family,jobId,version,generation]));
-  await client.query(`INSERT INTO workflow_registry(id,family,job_id,version,generation) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`,[id,family,jobId,version,generation]);
-  await client.query(`INSERT INTO workflow_outbox(id,workflow_id,dispatch) VALUES($1,$2,1) ON CONFLICT DO NOTHING`,[hash(id+':1'),id]);
+  const added=await client.query(`INSERT INTO workflow_registry(id,family,job_id,version,generation) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`,[id,family,jobId,version,generation]);
+  if(added.rowCount)await client.query(`INSERT INTO workflow_outbox(id,workflow_id,dispatch) VALUES($1,$2,1) ON CONFLICT DO NOTHING`,[hash(id+':1'),id]);
   return id;
 }
 

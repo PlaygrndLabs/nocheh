@@ -63,7 +63,7 @@ CREATE TABLE IF NOT EXISTS chat_recorded_events (
 type Db=Pick<pg.PoolClient,'query'>;
 const appId=/^[A-Za-z0-9._:-]{1,128}$/;
 /** The chat app originals that name a chat: updates (messages, member changes, reactions) and Nocheh's own replies. */
-const recorded=(source:{channel:string;kind:string;scope:string}):source is {channel:ChatApp;kind:string;scope:string}=>
+export const keepsChatRecord=(source:{channel:string;kind:string;scope:string}):source is {channel:ChatApp;kind:string;scope:string}=>
   isChatMessage(source,true)&&appIds[source.channel as ChatApp].isChat(source.scope);
 
 /** Adds a chat or chat id, or changes a chat's state: the directory snapshot is stale until reloaded. */
@@ -242,7 +242,8 @@ export class ChatRepository {
 
   /**
    * Records what a captured chat app original says, in the capture's own control transaction (next to the reaction
-   * state), once, Nocheh being added or removed included (see adopt): the capture reconciliation hands every original off again on each sweep, and a replay that wrote the
+   * state), once, Nocheh being added or removed included (see adopt): the capture reconciliation can hand an original off
+   * again, and after a start it does so with every one until a full sweep is done (ADR-0482), and a replay that wrote the
    * rows again would lock them for the sweep's whole batch, clashing with live captures and the membership backfill,
    * and write an older update's names over newer ones. A failure here never fails the capture: it is rolled back alone,
    * with its mark, so a later sweep records it, and the seeder finds the chat meanwhile. Returns whether a chat or chat
@@ -250,7 +251,7 @@ export class ChatRepository {
    * (step 3), so the caller can reload the directories once the capture commits (reloadChats).
    */
   async capture(db:pg.PoolClient,source:CapturedSource,transport:'capture'|'import'='capture'):Promise<boolean> {
-    if(!recorded(source))return false;
+    if(!keepsChatRecord(source))return false;
     await db.query('SAVEPOINT chat_records');
     try {
       const first=(await db.query('INSERT INTO chat_recorded_events(event_id) VALUES($1) ON CONFLICT DO NOTHING RETURNING event_id',[source.reference.id])).rowCount;

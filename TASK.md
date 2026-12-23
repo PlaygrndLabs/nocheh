@@ -261,6 +261,10 @@ Checks and follow-ups:
   ([ADR-0481](docs/adr/0481-the-closing-answer-at-the-step-limit-is-sent.md)): after the update, read only: Usage shows no
   reply that failed as too long because its steps ran out, except where the closing answer itself failed or came back
   empty, and no message Nocheh sent names `max_iterations`.
+- Finished originals are not handed off again
+  ([ADR-0482](docs/adr/0482-finished-originals-are-not-handed-off-again.md)): after the update, read only: about 40
+  minutes after the start the control database does about 15 statements a second when nobody writes, not over a thousand,
+  and `workflow_outbox` stays at the size the daily clean-up left.
 - A message stays in memory when its earlier text leaves
   ([ADR-0474](docs/adr/0474-a-message-stays-in-memory-when-its-earlier-text-leaves.md)): after the update, read only: each
   write that a sweep takes out as an earlier text (`removed` false) is followed by a new write of the same message.

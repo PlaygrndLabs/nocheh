@@ -10,11 +10,13 @@ import type {Envelope} from '../archive.js';
 import {chatFamily,requestWorkflow} from '../workflows/store.js';
 import {isChatMessage} from '../chats.js';
 import {ReactionStateRepository} from './reaction-state.js';
-import {reloadChats,type ChatRepository} from './chats.js';
+import {keepsChatRecord,reloadChats,type ChatRepository} from './chats.js';
 import {requestTaskRead} from './task-reads.js';
 
 export class CaptureCoordinator {
   readonly reactions:ReactionStateRepository;
+  /** How often this process has come to the end of the archive (reconcile). */
+  private sweeps=0;
   constructor(readonly archive:ArchiveRepository,readonly control:pg.Pool,readonly generated?:GeneratedCaptureRepository,readonly chats?:ChatRepository){
     this.reactions=new ReactionStateRepository(archive,control);
   }
@@ -29,7 +31,7 @@ export class CaptureCoordinator {
     // manifests commit with it in the same archive transaction. Import transport
     // stays recorded, so recovery cannot dispatch an old Telegram update.
     if(intake.state!=='ready')await client.query("UPDATE source_intakes SET state='ready' WHERE event_id=$1",[source.reference.id]);
-    // Every original is handed off again by later sweeps (reconcile); only its first hand-off finds no row here.
+    // An original can be handed off again (a repeated capture, reconcile); only its first hand-off finds no row here.
     const first=(await client.query(`INSERT INTO capture_handoffs(event_id,source_revision,payload_hash) VALUES($1,$2,$3)
       ON CONFLICT DO NOTHING`,[source.reference.id,source.reference.revision,source.reference.input_hash])).rowCount===1;
     const previous=(await client.query('SELECT source_revision,payload_hash FROM capture_handoffs WHERE event_id=$1',[source.reference.id])).rows[0];
@@ -73,16 +75,38 @@ export class CaptureCoordinator {
     await this.handoff(captured.source);return captured;
   }
 
-  /** Repeated full sweeps handle sequence allocation/commit reordering too. */
+  /** The originals among these whose hand-off is whole, so that another one would change nothing: the intake is ready, the
+   * handoff names this original, the chat records are written (ChatRepository.capture can fail alone) and each file is
+   * listed. The rest of a hand-off commits with its row. */
+  private async settled(client:pg.PoolClient,sources:readonly CapturedSource[]):Promise<Set<string>> {
+    const files=sources.flatMap(source=>source.artifact_ids.map(id=>[source.reference.id,id] as const));
+    return new Set((await client.query(`SELECT s.id FROM unnest($1::text[],$2::text[],$3::text[],$4::boolean[]) AS s(id,revision,hash,chat)
+      JOIN source_intakes i ON i.event_id=s.id AND i.source_revision=s.revision AND i.input_hash=s.hash AND i.state='ready'
+      JOIN capture_handoffs h ON h.event_id=s.id AND h.source_revision=s.revision AND h.payload_hash=s.hash
+      WHERE (NOT s.chat OR EXISTS (SELECT 1 FROM chat_recorded_events c WHERE c.event_id=s.id))
+        AND NOT EXISTS (SELECT 1 FROM unnest($5::text[],$6::text[]) AS f(event_id,artifact_id) WHERE f.event_id=s.id
+          AND NOT EXISTS (SELECT 1 FROM attachment_retrievals a WHERE a.artifact_id=f.artifact_id))`,
+    [sources.map(source=>source.reference.id),sources.map(source=>source.reference.revision),sources.map(source=>source.reference.input_hash),
+      sources.map(source=>!!this.chats&&keepsChatRecord(source)),files.map(file=>file[0]),files.map(file=>file[1])])).rows.map(row=>row.id as string));
+  }
+
+  /**
+   * Walks the archive one page at a time and hands off the originals whose hand-off was lost. Repeated full sweeps handle
+   * sequence allocation/commit reordering too. An original whose hand-off is whole is skipped (ADR-0482), but only
+   * once a start has been followed by a full sweep: an update can bring work that older originals have not had. The rest
+   * of the sweep under way skips none either, so restarts in a row still get through the archive.
+   */
   async reconcile(limit=100):Promise<number> {
     const client=await this.control.connect();let recorded=false,count=0;
     try {
       await client.query('BEGIN');
       const cursor=(await client.query('SELECT after_sequence FROM capture_reconciliation WHERE singleton FOR UPDATE')).rows[0];
       const sources=await this.archive.page(String(cursor.after_sequence),limit);
-      for(const source of sources)recorded=await this.request(client,source)||recorded;
+      const settled=sources.length&&this.sweeps>1?await this.settled(client,sources):new Set<string>();
+      for(const source of sources)if(!settled.has(source.reference.id))recorded=await this.request(client,source)||recorded;
       await client.query('UPDATE capture_reconciliation SET after_sequence=$1 WHERE singleton',[sources.at(-1)?.sequence??'0']);
       await client.query('COMMIT');count=sources.length;
+      if(!count)this.sweeps++;
     } catch(error) {await client.query('ROLLBACK');throw error;}
     finally {client.release();}
     if(recorded)await reloadChats();

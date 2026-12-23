@@ -17,6 +17,10 @@ export interface CapturedSource {
   reference:SourceReference;sequence:string;origin:'live'|'import';channel:string;kind:string;scope:string;
   artifact_ids:string[];
 }
+const capturedSql=`SELECT id,revision,payload_hash,capture_sequence,origin,channel,kind,scope,
+  ARRAY(SELECT id FROM artifacts WHERE event_id=e.id ORDER BY id) AS artifact_ids FROM events e`;
+const capturedSource=(row:pg.QueryResultRow):CapturedSource=>({reference:{store:'archive',kind:'event',id:row.id,revision:row.revision,input_hash:row.payload_hash},
+  sequence:String(row.capture_sequence),origin:row.origin,channel:row.channel,kind:row.kind,scope:row.scope,artifact_ids:row.artifact_ids});
 export interface OriginalManifest {id:string;source_ref:string;kind:string;metadata:Record<string,unknown>;file_hash?:string|null;byte_size?:number|null}
 export function sourceIdentity(input:unknown) {
   const value=originalEnvelope(input),{channel,...identity}=value;
@@ -97,22 +101,16 @@ export class ArchiveRepository {
   }
 
   async captured(id:string,db:Pick<pg.Pool,'query'>=this.pool):Promise<CapturedSource> {
-    const row=(await db.query(`SELECT id,revision,payload_hash,capture_sequence,origin,channel,kind,scope,
-      ARRAY(SELECT id FROM artifacts WHERE event_id=e.id ORDER BY id) AS artifact_ids FROM events e WHERE id=$1`,[id])).rows[0];
+    const row=(await db.query(`${capturedSql} WHERE id=$1`,[id])).rows[0];
     if(!row)throw new HttpError(404,'source_not_found');
-    return {reference:{store:'archive',kind:'event',id:row.id,revision:row.revision,input_hash:row.payload_hash},
-      sequence:String(row.capture_sequence),origin:row.origin,channel:row.channel,kind:row.kind,scope:row.scope,artifact_ids:row.artifact_ids};
+    return capturedSource(row);
   }
 
   /** captured() for many events in one read; an id the archive does not hold is left out. */
   async capturedMany(ids:readonly string[]):Promise<Map<string,CapturedSource>> {
-    const found=new Map<string,CapturedSource>(),wanted=[...new Set(ids)];
-    if(!wanted.length)return found;
-    for(const row of (await this.pool.query(`SELECT id,revision,payload_hash,capture_sequence,origin,channel,kind,scope,
-      ARRAY(SELECT id FROM artifacts WHERE event_id=e.id ORDER BY id) AS artifact_ids FROM events e WHERE id=ANY($1::text[])`,[wanted])).rows)
-      found.set(row.id,{reference:{store:'archive',kind:'event',id:row.id,revision:row.revision,input_hash:row.payload_hash},
-        sequence:String(row.capture_sequence),origin:row.origin,channel:row.channel,kind:row.kind,scope:row.scope,artifact_ids:row.artifact_ids});
-    return found;
+    const wanted=[...new Set(ids)];
+    if(!wanted.length)return new Map();
+    return new Map((await this.pool.query(`${capturedSql} WHERE id=ANY($1::text[])`,[wanted])).rows.map(row=>[row.id as string,capturedSource(row)]));
   }
 
   async verify(reference:SourceReference):Promise<CapturedSource> {
@@ -125,8 +123,7 @@ export class ArchiveRepository {
 
   async page(afterSequence:string,limit=100):Promise<CapturedSource[]> {
     if(!/^\d+$/.test(afterSequence)||!Number.isInteger(limit)||limit<1||limit>200)throw new HttpError(400,'invalid_capture_page');
-    const rows=await this.pool.query('SELECT id FROM events WHERE capture_sequence>$1 ORDER BY capture_sequence LIMIT $2',[afterSequence,limit]);
-    return Promise.all(rows.rows.map(row=>this.captured(row.id)));
+    return (await this.pool.query(`${capturedSql} WHERE capture_sequence>$1 ORDER BY capture_sequence LIMIT $2`,[afterSequence,limit])).rows.map(capturedSource);
   }
 
   async attach(id:string,hash:string,byteSize:number):Promise<FileReference> {
