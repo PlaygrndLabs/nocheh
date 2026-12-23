@@ -241,6 +241,10 @@ A report can come late, such as the hours of Monday posted on Wednesday. Nocheh 
 task stands as it does, so a report of an earlier day does not move back a task that has gone on since
 ([ADR-0468](adr/0468-a-task-says-since-when-it-stands-as-it-does.md)).
 
+Each task's notes say what its work is and what was decided about it. When someone says no to such a
+decision, the notes say that too, so the point does not look settled while people still talk about it
+([ADR-0471](adr/0471-a-no-to-a-decision-changes-a-tasks-notes.md)).
+
 When the project's code is connected, on [GitLab](gitlab.md) or GitHub, each push and pull request is
 read the same way with the group's chat, so a task moves also when nobody writes about it
 ([ADR-0458](adr/0458-a-push-or-a-pull-request-is-read-with-each-groups-chat.md)).

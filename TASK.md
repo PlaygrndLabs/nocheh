@@ -211,6 +211,10 @@ Checks and follow-ups:
   for two members ([ADR-0470](docs/adr/0470-an-exported-message-is-found-a-few-seconds-apart.md); on both exports the new
   matching finds them all). Next, read only: the next export of that group stores none twice, and a rebuild's count names the
   reactions it reads.
+- Old news moves no task back ([ADR-0468](docs/adr/0468-a-task-says-since-when-it-stands-as-it-does.md)), and a no to a decision
+  goes into a task's notes ([ADR-0471](docs/adr/0471-a-no-to-a-decision-changes-a-tasks-notes.md)): once live on the company
+  install, read only: reports posted days late leave alone the stage of a task that went on since, and a disputed decision shows
+  in its task's notes.
 - Files of every type ([ADR-0420](docs/adr/0420-files-of-every-type-are-read-and-long-ones-in-parts.md)): after the
   update, read only: an import's estimate counts audio and video sent as files.
 - Facts learning can be turned off ([ADR-0422](docs/adr/0422-facts-learning-can-be-turned-off.md)): on by default. The
