@@ -134,7 +134,7 @@ test('an export of a basic group brings each message once, found by who sent it,
   }finally{await close();}
 });
 
-// ADR-0470. Telegram dates a basic group's message for each member anew, a second or two apart.
+// ADR-0470. Telegram dates a basic group's message for each member anew, sometimes a second or more apart.
 test('a message is found when Telegram dated it a few seconds apart for its sender and for Nocheh',fixture,async()=>{
   const {basic,tail,live,bring,count,close}=await open('exported-apart'),chat={id:tail,type:'private_group'},second=1/60;
   try{

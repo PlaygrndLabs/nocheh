@@ -389,10 +389,13 @@ pass the same file to both commands:
 ./bin/nocheh archive remove-off-record --messages /absolute/list.txt --commit CODE
 ```
 
-Every saved copy of each listed message goes with it. A message that was removed for good, by a list or
-by a hashtag, is left out when its chat is exported and imported again. In a basic group or a private
-chat that holds only for one that an import had brought, since an export numbers those that Nocheh
-received itself otherwise ([ADR-0469](adr/0469-a-list-of-messages-is-removed-and-stays-out.md)).
+Every saved copy of each listed message goes with it. In a basic group or a private chat Telegram can
+date the copy that Nocheh received a second or so apart from the one in an export: list both then
+([ADR-0470](adr/0470-an-exported-message-is-found-a-few-seconds-apart.md)). A message that was removed
+for good, by a list or by a hashtag, is left out when its chat is exported and imported again. In a
+basic group or a private chat that holds only for one that an import had brought, since an export
+numbers those that Nocheh received itself otherwise
+([ADR-0469](adr/0469-a-list-of-messages-is-removed-and-stays-out.md)).
 
 ## Send records
 

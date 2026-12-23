@@ -207,9 +207,10 @@ Checks and follow-ups:
   during the next big import on the company install, read only: the engine's spans a minute and the database's growth
   fall against the 2026-12-20 import, about 100 of its messages wait to be prepared, and preparation keeps its speed.
 - A message is kept once ([ADR-0464](docs/adr/0464-a-message-is-kept-once-however-often-its-chat-is-exported.md)): on the company
-  install's two imports of 2026-12-23 all messages it had counted as already kept but nine, which Telegram dates a second or
-  two apart for two members ([ADR-0470](docs/adr/0470-an-exported-message-is-found-a-few-seconds-apart.md)). Next, read only: the
-  next export of that group stores none twice, and a rebuild's count names the reactions it reads.
+  install's two imports of 2026-12-23 all messages it had counted as already kept but nine, which Telegram dates a second apart
+  for two members ([ADR-0470](docs/adr/0470-an-exported-message-is-found-a-few-seconds-apart.md); on both exports the new
+  matching finds them all). Next, read only: the next export of that group stores none twice, and a rebuild's count names the
+  reactions it reads.
 - Files of every type ([ADR-0420](docs/adr/0420-files-of-every-type-are-read-and-long-ones-in-parts.md)): after the
   update, read only: an import's estimate counts audio and video sent as files.
 - Facts learning can be turned off ([ADR-0422](docs/adr/0422-facts-learning-can-be-turned-off.md)): on by default. The

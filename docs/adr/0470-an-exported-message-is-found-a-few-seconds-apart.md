@@ -10,8 +10,8 @@ Accepted once the owner merges it.
 - Telegram numbers a basic group's messages for each member, so the archive finds one that Nocheh received by who sent it, the
   second it was sent and its words (ADR-0464).
 - Telegram also dates such a message for each member. Most copies have the same second. In that import nine had not: Nocheh's
-  copy was one or two seconds later than the one in the export. Each was stored again, and the reactions an export lists went
-  to the second copy.
+  copy was a second later than the one in the export. Each was stored again, and the reactions an export lists went to the
+  second copy.
 - Looking in more seconds does not do by itself. People send several photos without words, or say the same twice, within the same
   seconds. A message taken for its neighbour is lost when Nocheh lacks it, and puts a reaction on the wrong photo when it does
   not.
@@ -32,10 +32,16 @@ Accepted once the owner merges it.
 </decision>
 
 <consequences>
+- Checked on both exports of that chat beside the 330 messages Nocheh had received there itself, counts only: all nine are found,
+  each a second apart, and no message is taken for two. What is not found is another bot's, which Telegram passes to no bot,
+  and one service notice.
 - What an earlier import stored twice stays there twice until the owner hides one of the two.
 - A message Nocheh lacks is taken for another one only when its sender sent another within 3 seconds that Nocheh has and that is
   gone from Telegram since.
 - Where one side lacks a photo of an album, the photos after it may still be taken for their neighbours (ADR-0464).
+- Removing a listed message for good still looks for its copies in the exact second
+  ([ADR-0469](0469-a-list-of-messages-is-removed-and-stays-out.md)). A copy dated a second or more apart stays, unless it is
+  listed too. That command deletes, so a wider search there is a decision of its own.
 - Checks: `test/store-exported-messages.test.ts` (an album that Nocheh received in two seconds, photos a second apart that are all
   dated later, an edited message right after another, one that Nocheh missed between two alike, one gone from Telegram since)
   and `services/hermes/test_archive.py` (the rows).
