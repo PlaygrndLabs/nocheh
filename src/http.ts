@@ -1,4 +1,5 @@
 import { timingSafeEqual } from 'node:crypto';
+import { once } from 'node:events';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
 export class HttpError extends Error {
@@ -69,6 +70,18 @@ export function isBase64(value: string): boolean {
   const end = value.length - (value.endsWith('==') ? 2 : value.endsWith('=') ? 1 : 0);
   for (let i = 0; i < end; i++) if (!base64Chars[value.charCodeAt(i)]) return false;
   return true;
+}
+/**
+ * Writes a part of an answer and waits until the next one may follow. False when whoever asked has left: a response tells
+ * that it closed only once, so waiting for it afterwards would never end. The wait goes with its listeners, so a long
+ * stream leaves none behind.
+ */
+export async function writePart(res: ServerResponse, part: Uint8Array): Promise<boolean> {
+  if (!res.destroyed && !res.write(part) && !res.destroyed) {
+    const waited = new AbortController();
+    await Promise.race([once(res, 'drain', {signal: waited.signal}), once(res, 'close', {signal: waited.signal})]).finally(() => waited.abort());
+  }
+  return !res.destroyed;
 }
 export function json(res: ServerResponse, status: number, value: unknown): void {
   res.writeHead(status, {'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store'});

@@ -1,10 +1,9 @@
 import {createHash,randomBytes} from 'node:crypto';
-import {once} from 'node:events';
 import {request as httpRequest,type IncomingMessage,type ServerResponse} from 'node:http';
 import {request as httpsRequest} from 'node:https';
 import type pg from 'pg';
 import {admin,type Reader} from '../access.js';
-import {HttpError,object} from '../http.js';
+import {HttpError,object,writePart} from '../http.js';
 import type {TurnBinding} from '../security/broker.js';
 import type {SourceAccessRepository} from './access.js';
 import {jobDeadlines,type BackgroundJobRepository} from './background-jobs.js';
@@ -459,9 +458,7 @@ export class MachineRepository {
       // Asked again every 2 seconds: a job stopped or past its time, its run ended, a switch or machine turned off, or a
       // machine changed ends the command. Whole frames only are written, so a keepalive never splits one.
       let checking=false,written=Date.now();
-      // The wait that did not end goes with its listeners, so a long stream leaves none behind.
-      const write=async(chunk:Buffer)=>{written=Date.now();if(res.destroyed||res.write(chunk)||res.destroyed)return;const waited=new AbortController();
-        await Promise.race([once(res,'drain',{signal:waited.signal}),once(res,'close',{signal:waited.signal})]).finally(()=>waited.abort());};
+      const write=async(chunk:Buffer)=>{written=Date.now();await writePart(res,chunk);};
       timer=setInterval(()=>{
         if(!ending&&Date.now()-written>=KEEPALIVE_MS)void write(frame('O',Buffer.alloc(0)));
         if(checking||ending)return;checking=true;

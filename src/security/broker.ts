@@ -1,10 +1,9 @@
 import {createServer,type IncomingMessage,type ServerResponse} from 'node:http';
-import {once} from 'node:events';
 import {randomUUID} from 'node:crypto';
 import type pg from 'pg';
 import {agentLogin,boundReader,currentReader,assertAudience,type AgentLogin,type Reader} from '../access.js';
 import {digest} from '../archive.js';
-import {HttpError,json,readJson,object} from '../http.js';
+import {HttpError,json,readJson,object,writePart} from '../http.js';
 import {manifest,fingerprint,type Effect,type Decision} from './contract.js';
 import {evaluate,recordEffect} from './store.js';
 import {ownerSecurityRoute} from './owner-api.js';
@@ -375,7 +374,7 @@ export function brokerServer(options:BrokerOptions) {
       try {
         size+=part.length;if(size>max)throw new HttpError(413,'security_response_limit');
         await assertCurrent(principal);
-        if(!res.write(part))await Promise.race([once(res,'drain'),once(res,'close').then(()=>{throw new Error('closed');})]);
+        if(!await writePart(res,part))throw new Error('closed');
       }finally{if(timings)timings.downstream_ms!+=elapsed(localStarted);}
     }
     res.end();

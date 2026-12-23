@@ -125,6 +125,26 @@ test('a long-term recall reaches a slow archive without Node fetch, which gives 
   }
 });
 
+test('a reader who leaves between two parts of an answer ends the call, and nothing waits for them',{timeout:20000},async()=>{
+  const secret='synthetic-test-secret',source='a'.repeat(64);let checks=0,ended!:()=>void,left!:()=>void,leave!:()=>void;
+  const pool={query:async(sql:string)=>({rows:sql.includes('SELECT p.revision')?[{revision:1,document:{version:1,rules:[]}}]:[],rowCount:1})} as unknown as pg.Pool;
+  const binding=async(principal:Reader):Promise<TurnBinding>=>({event_id:principal.turnEvent!,scope:principal.scope??'42',profile:'synthetic',logical_profile:'synthetic',owner:principal.scope===null,guard_epoch:1});
+  const over=new Promise<void>(resolve=>{ended=resolve;}),gone=new Promise<void>(resolve=>{left=resolve;}),reading=new Promise<void>(resolve=>{leave=resolve;}),reader=new AbortController();
+  // Storage goes on with its answer whatever the reader does; the broker drops it when its call ends.
+  const answer=new ReadableStream<Uint8Array>({pull(controller){controller.enqueue(Buffer.from('part'));},cancel(){ended();}},{highWaterMark:0});
+  const broker=brokerServer({pool,token:secret,archive:'http://archive',hermes:'http://hermes',model:'synthetic',prepare:async()=>({}),fetch:async()=>new Response(answer),
+    // The first check of the reader comes before the answer's head, the next before each part: the reader leaves during the second part's.
+    storage:{binding,turnFile:async()=>{throw Error();},assertAudience:async()=>{if(++checks===3){await reading;reader.abort();await gone;}}}});
+  broker.on('request',(_request,response)=>response.on('close',left));
+  broker.listen(0,'127.0.0.1');await once(broker,'listening');
+  try {
+    const address=broker.address();assert.ok(address&&typeof address!=='string');
+    const credential=keyPass(secret,'-10',Date.now()+600000,source,{space:'-10',revision:1,guard_epoch:1,purpose:'assistant'});
+    const response=await fetch('http://127.0.0.1:'+address.port+'/v1/memory/longterm/recall',{method:'POST',signal:reader.signal,
+      headers:{authorization:'Bearer '+credential,'content-type':'application/json'},body:JSON.stringify({query:'Synthetic question'})});
+    const read=assert.rejects(response.text());leave();await read;await over;assert.equal(checks,3);
+  }finally{broker.closeAllConnections();broker.close();await once(broker,'close');}
+});
 test('the agent login reaches only the system guard, the master key never does, and Hermes gets only the agent login',async()=>{
   const token='synthetic-service-token-only-for-tests',agentKey='synthetic-agent-login-only-for-tests-0001',source='b'.repeat(64);
   const pool={query:async()=>({rows:[],rowCount:0})} as unknown as pg.Pool,prepared:unknown[]=[],sent:string[]=[];
