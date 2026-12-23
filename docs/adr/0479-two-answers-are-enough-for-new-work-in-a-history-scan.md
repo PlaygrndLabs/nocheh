@@ -2,8 +2,8 @@
 
 <status>
 Proposed on 2026-12-23, after made-up chats of two weeks were built into whole lists. Refines
-[ADR-0476](0476-a-history-scan-counts-what-three-of-five-answers-make.md) (what three of five answers make counts) and
-[ADR-0414](0414-a-history-scan-fills-the-backlog.md) (what a history scan adds). Accepted once the owner merges it.
+[ADR-0476](0476-a-history-scan-counts-what-three-of-five-answers-make.md) (what three of five answers make counts). Accepted once
+the owner merges it.
 </status>
 
 <context>
@@ -16,10 +16,6 @@ Proposed on 2026-12-23, after made-up chats of two weeks were built into whole l
   and taken off with one press. Work that is missing is seen by nobody.
 - Where the answers that added a piece of work gave it different stages, it got none and stood at the first one. A small thing that
   was fixed within the window, built to one answer and finished to another, was left to do.
-- The same work was then spread among three times as much talk. The lists now also held a dinner, an evening at the cinema and a
-  football match: one such plan in about 400 messages, and still one in about 670 where three answers had to agree. The instruction
-  said that plans nobody decided are no task, and these were decided. New messages, each read with the chat before it, made no task
-  of such a plan in 80 questions.
 - Tried, and the lists were no better: answers that first say what each message tells, answers that think less, and windows of 20
   messages.
 </context>
@@ -32,22 +28,23 @@ Proposed on 2026-12-23, after made-up chats of two weeks were built into whole l
   made one task of what these two took apart.
 - **New work whose answers differ on its stage is as far as more than half of them say it is at the least**, in the order of the
   project's stages: built to one and finished to another is built.
-- **What people plan for their own time, alone or together, is no task.** The instruction of a scan says so in these few words,
-  beside plans nobody decided, and names no kind of plan.
-- Reads of new messages and of code keep their rule (ADR-0467) and their instructions.
+- The instruction of a scan stays as it is, and so do reads of new messages and of code (ADR-0467).
 </decision>
 
 <consequences>
 - In the first eight lists 4 pieces of work are missing instead of 10, and 342 of 360 stand right, for the same calls and time.
-- In the eight lists among much talk no such plan is left. Two answers bring 16 tasks that three would not have, all of them real
-  work, and none is on the list twice.
-- There 330 of 360 pieces stood right with the new words in the instruction and 331 without them, and single answers saw 87.9% of
-  the ends of work instead of 89.1%, both within chance. What goes wrong most is a short "done" some messages after its ask that
-  fewer than three answers link to its task: finished work then stays open.
-- Of the 15 new tasks in the lists among much talk whose stage was not agreed, 12 now stand at work or at review, and none further
-  than its work had come.
-- A project of friends or a family is about their own time, and there such a plan is the project's work. The check holds a window
-  for it.
-- Checks: `services/hermes/test_second_opinion.py`, and the windows `scan_own_plans`, `scan_work_lunch` and `scan_private_project`
-  in `tools/acceptance/task_read_eval.py`.
+- With three times as much talk between the same work, 331 of 360 stand right. Two answers bring 12 tasks there that three would
+  not have, all of them real work, and none is on the list twice.
+- They also bring 5 private plans more, such as a dinner or a football match: one such plan in about 400 messages stands on the
+  list, instead of one in about 670. New messages, each read with the chat before it, made no task of such a plan in 80 questions.
+- Words in the instruction that what people plan for their own time is no task kept those plans off the list, and were left out
+  again. In the check of whole windows they tipped one that has nothing to do with them, in 5 of 6 rounds: work told in Persian as
+  half there, its state shown now and its total to come, went on to review.
+- That window is a known limit without those words too. A third of its single answers say the same, so three of five may agree on
+  it now and then. The work then stands one stage too far until a later message moves it.
+- What goes wrong most among much talk is a short "done" some messages after its ask that fewer than three answers link to its
+  task: finished work then stays open.
+- Of 15 new tasks among much talk whose stage was not agreed, 12 now stand at work or at review, and none further than its work had
+  come.
+- Checks: `services/hermes/test_second_opinion.py`, and the windows of `tools/acceptance/task_read_eval.py`.
 </consequences>
