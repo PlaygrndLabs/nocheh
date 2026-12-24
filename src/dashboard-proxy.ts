@@ -24,12 +24,14 @@ const SESSION_TOKEN=/window\.__HERMES_SESSION_TOKEN__\s*=\s*[^;]+;/g;
  * Hermes gets neither value and no added script, and the browser runs no script in it.
  */
 export function proxyNative(req:IncomingMessage,res:ServerResponse,port:number,token:string,csrf:string,host='127.0.0.1',page=false) {
+  if(res.destroyed)return;
   const headers:IncomingHttpHeaders={...req.headers,host:`127.0.0.1:${port}`,'x-forwarded-prefix':'/hermes','x-hermes-session-token':token};
   headers['accept-encoding']='identity';
   delete headers.cookie;delete headers.authorization;delete headers['x-nocheh-csrf'];
   // Origin has already been verified at the owner boundary. Native sees its own authority.
   if(headers.origin)headers.origin=`http://127.0.0.1:${port}`;
   const proxy=request({hostname:host,port,path:nativePath(req.url??'/hermes/'),method:req.method,headers},response=>{
+    if(res.destroyed){response.destroy();return;}
     const outgoing:IncomingHttpHeaders={...response.headers,...responseHeaders};delete outgoing['set-cookie'];
     if(outgoing.location?.startsWith('/')&&!outgoing.location.startsWith('/hermes/'))outgoing.location='/hermes'+outgoing.location;
     if(String(response.headers['content-type']).includes('text/html')) {
@@ -60,5 +62,10 @@ export function proxyNative(req:IncomingMessage,res:ServerResponse,port:number,t
     res.writeHead(503,{...responseHeaders,'content-type':'text/html; charset=utf-8'});
     res.end('<!doctype html><html lang="en"><title>Hermes unavailable</title><body><h1>Hermes is unavailable</h1><p>Your archive and management tools are still available in Nocheh.</p><a href="/">Back to Nocheh</a></body></html>');
   });
+  // When the browser leaves, Hermes stops too: reading for it, waiting for the rest of its upload or sending the rest of an
+  // answer. Only a change that was handed to Hermes whole and is not answered yet goes on. The browser's connection tells it,
+  // as the answer can be over while the upload still runs.
+  const browser=req.socket,left=()=>{if(req.method==='GET'||!proxy.writableEnded||res.headersSent)proxy.destroy();};
+  browser.once('close',left);proxy.once('close',()=>browser.off('close',left));
   req.pipe(proxy);
 }
