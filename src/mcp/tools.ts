@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto';
 import {boundReader,type Reader} from '../access.js';
+import {failureSummary,safeRoute} from '../http.js';
 import {reactionObservation} from '../reaction-observation.js';
 import {sourceTagUsage} from '../source-tags.js';
 
@@ -76,9 +77,18 @@ export function timeoutFor(path:string,deadline?:number,now=Date.now()):number {
   }
   return ['/v1/context/prepare',memoryRoutes.search,'/v1/tools/propose'].includes(path)||path.startsWith('/v1/jobs/')||path.startsWith('/v1/tools/actions/')?60000:15000;
 }
+/** A tool tells the agent only an opaque "…_unavailable", so each refused or broken route call leaves a log line with its
+ *  reason: the route's words, the status and the route's own code, never what was asked or answered. */
 async function request(context:ToolContext,path:string,body?:unknown,timeoutMs?:number):Promise<unknown> {
-  const answer=await context.call(body===undefined?'GET':'POST',path,body,timeoutMs??timeoutFor(path,context.deadline));
-  if(answer.status<200||answer.status>299)throw new Refused(answer.status,answer.body);
+  let answer:{status:number;body:unknown};
+  try {answer=await context.call(body===undefined?'GET':'POST',path,body,timeoutMs??timeoutFor(path,context.deadline));}
+  catch(error){console.warn(JSON.stringify({event:'tool_request_failed',route:safeRoute(path),...failureSummary(error)}));throw error;}
+  if(answer.status<200||answer.status>299) {
+    const refused=answer.body&&typeof answer.body==='object'?(answer.body as Value).error:undefined;
+    console.warn(JSON.stringify({event:'tool_request_refused',route:safeRoute(path),status:answer.status,
+      ...(typeof refused==='string'&&/^[a-z][a-z0-9_]{0,80}$/.test(refused)?{code:refused}:{})}));
+    throw new Refused(answer.status,answer.body);
+  }
   return answer.body;
 }
 

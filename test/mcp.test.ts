@@ -269,6 +269,22 @@ test('a chat is read page by page and found by meaning through the bound scope',
   assert.deepEqual(await run('memory_search',{query:' '},idle.context),{error:'memory_search_unavailable'});assert.equal(idle.calls.length,0);
 });
 
+test('a tool that answers only unavailable leaves the reason in the log, and none of the words asked',async(t)=>{
+  const lines:string[]=[];t.mock.method(console,'warn',(line:string)=>{lines.push(line);});
+  assert.deepEqual(await run('memory_search',{query:'which day does Kaveh sign off'},fake(()=>new Status(503,{error:'memory_wall_copy_failed'})).context),
+    {error:'memory_search_unavailable'});
+  assert.deepEqual(await run('memory_search',{query:'which day does Kaveh sign off'},fake(()=>{throw new DOMException('slow','TimeoutError');}).context),
+    {error:'memory_search_unavailable'});
+  assert.deepEqual(await run('archive_page',{chat:'-1002'},fake(call=>call.path.includes('pending')?{imports:[]}:new Status(403,{error:'Kaveh said no'})).context),
+    {error:'conversation_not_permitted'});
+  const logged=lines.map(line=>JSON.parse(line));
+  assert.deepEqual(logged[0],{event:'tool_request_refused',route:memoryRoutes.search,status:503,code:'memory_wall_copy_failed'});
+  assert.equal(logged[1].event,'tool_request_failed');assert.equal(logged[1].route,memoryRoutes.search);assert.equal(logged[1].kind,'TimeoutError');
+  // A route's path keeps only its words, and a code that is not a plain code is left out.
+  assert.deepEqual(logged.at(-1),{event:'tool_request_refused',route:'/v1/archive/page',status:403});
+  assert.doesNotMatch(lines.join('\n'),/Kaveh|-1002/);
+});
+
 test('an archived source keeps reaction removal and bounded current source links',async()=>{
   const record:any={source:'nocheh:event:'+ID,event:{scope:'-1',origin:'live',kind:'telegram_update',text:'',
     payload:{message_reaction:{date:1,user:{id:7},old_reaction:[{type:'emoji',emoji:'✅'}],new_reaction:[],chat:{title:'omitted metadata'},unrelated:'not evidence'}}},
