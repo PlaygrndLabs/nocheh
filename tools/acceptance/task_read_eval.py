@@ -1635,7 +1635,7 @@ def answer(url, key, model, effort, body, timeout):
     for wait in (2, 8, None):
         start = time.monotonic()
         try:
-            payload = held_to(NOTE_FORMAT if mode == 'workflow' else ANSWER_FORMAT, url, call)
+            payload = held_to(NOTE_FORMAT if mode == 'workflow' else ANSWER_FORMAT, call)
             break
         except urllib.error.HTTPError as error:
             if wait is None or error.code not in (429, 500, 502, 503, 529):

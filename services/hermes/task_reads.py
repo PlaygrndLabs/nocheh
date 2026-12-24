@@ -1,6 +1,5 @@
 """Auto update's question about one message (ADR-0395), through the native subscription client, with no tools."""
 import json
-import time
 from collections import Counter
 from .second_opinion import EMPTY, settle
 from .subscription import _call_subscription, embedded
@@ -33,8 +32,6 @@ NOTE_FORMAT = {"type": "json_schema", "json_schema": {"name": "task_workflow", "
 NOTE_LIMIT = 2000
 # The instruction each kind of question is asked by.
 INSTRUCTIONS = {'read': 'tasks.auto_update', 'workflow': 'tasks.workflow', 'scan': 'tasks.scan', 'code': 'tasks.code'}
-# When a provider last refused a schema, by its address: for WITHOUT seconds from then it is asked without one.
-REFUSED, WITHOUT = {}, 3600
 
 
 def answer_of(content, name):
@@ -45,20 +42,15 @@ def answer_of(content, name):
         return embedded(content, name)
 
 
-def held_to(schema, base_url, call):
-    """What `call` brings back when it asks a provider with the schema (ADR-0487). A bad request is made once more without one: when
-    that goes through, this provider takes no schema, and its model has the instruction alone to tell it the answer's shape."""
-    refused = REFUSED.get(base_url)
-    if refused is not None and time.monotonic() - refused < WITHOUT:
-        return call(None)
+def held_to(schema, call):
+    """What `call` brings back when it asks a provider with the schema (ADR-0487). One that refuses that as a bad request is asked
+    once more without it: its model has the instruction alone to tell it the answer's shape."""
     try:
         return call(schema)
     except Exception as error:
         if getattr(error, 'status_code', None) not in (400, 422):
             raise
-    answer = call(None)
-    REFUSED[base_url] = time.monotonic()
-    return answer
+    return call(None)
 
 
 def read_tasks(credentials, model, body):
@@ -107,7 +99,7 @@ def answered(credentials, model, messages, schema, name, take):
     base_url = getattr(credentials, 'base_url', '')
     response, failed, usage = None, True, None
     try:
-        response = held_to(schema, base_url, lambda form: _call_subscription(credentials, model, messages, form))
+        response = held_to(schema, lambda form: _call_subscription(credentials, model, messages, form))
         usage = response_usage(response, model, base_url)
         found = take(answer_of(response.choices[0].message.content, name))
         failed = False

@@ -62,8 +62,8 @@ class TaskReadTests(unittest.TestCase):
             with patch('services.hermes.task_reads._call_subscription', return_value=reply(answer % json.dumps({'changes': [change]}))), patch('services.hermes.usage.record'):
                 self.assertEqual(read_tasks(credentials, 'fixture-model', {'question': self.question})['changes'], [{**WHOLE, **change}])
 
-    def test_a_provider_that_refuses_the_schema_is_asked_without_it_for_an_hour(self):
-        def read(address, refuses, status=400):
+    def test_a_provider_that_refuses_the_schema_is_asked_again_without_it(self):
+        def read(refuses, status=400):
             """The formats one read asks a provider for, which refuses those `refuses` holds for, and the code of a read that fails."""
             asked = []
 
@@ -74,24 +74,18 @@ class TaskReadTests(unittest.TestCase):
                     error.status_code = status
                     raise error
                 return reply({'changes': []})
-            credentials = SimpleNamespace(provider='openai', api_mode='chat_completions', base_url=address)
             with patch('services.hermes.task_reads._call_subscription', side_effect=call), patch('services.hermes.usage.record'):
                 try:
-                    read_tasks(credentials, 'fixture-model', {'question': self.question})
+                    read_tasks(self.credentials, 'fixture-model', {'question': self.question})
                 except RuntimeError as error:
                     asked.append(error.status_code)
             return asked
-        plain, other, schemas, everything = 'https://plain.example/v1', 'https://models.example/v1', lambda form: form is not None, lambda form: True
-        with patch('services.hermes.task_reads.time') as time, patch.dict('services.hermes.task_reads.REFUSED', clear=True):
-            time.monotonic.return_value = 50
-            self.assertEqual(read(plain, schemas), [ANSWER_FORMAT, None])
-            time.monotonic.return_value = 3649
-            self.assertEqual(read(plain, schemas), [None])
-            # Refused without it too, or in any other way, a call says nothing of the schema: the next read offers it again.
-            self.assertEqual([read(other, everything) for _ in range(2)], [[ANSWER_FORMAT, None, 400]] * 2)
-            self.assertEqual([read(other, everything, status) for status in (401, 429, 503)], [[ANSWER_FORMAT, status] for status in (401, 429, 503)])
-            time.monotonic.return_value = 3650
-            self.assertEqual(read(plain, schemas, 422), [ANSWER_FORMAT, None])
+        for status in (400, 422):
+            self.assertEqual(read(lambda form: form is not None, status), [ANSWER_FORMAT, None])
+            self.assertEqual(read(lambda form: True, status), [ANSWER_FORMAT, None, status])
+        # A refusal that no other question can cure fails the read as before.
+        for status in (401, 429, 503):
+            self.assertEqual(read(lambda form: True, status), [ANSWER_FORMAT, status])
 
     def test_a_change_gets_the_fields_it_leaves_out_and_loses_a_name_that_no_field_stands_behind(self):
         credentials = SimpleNamespace(provider='openai', api_mode='chat_completions', base_url='https://models.example/v1')

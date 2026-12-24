@@ -21,16 +21,17 @@ granted: that only Anthropic's own address holds a model to the shape of an answ
 <decision>
 - **Auto update offers every provider the schema of its answer**: for a message, a history scan, news of the code and a group's
   note.
-- **One that refuses the call as a bad request is asked again at once without it.** When that goes through, the provider takes no
-  schema: it is asked without one for an hour and then offered it again. When that is refused too, the refusal had another
-  reason, such as used-up credit, and counts as before.
+- **One that refuses the call as a bad request is asked again at once without it.** When that is refused too, the refusal had
+  another reason, such as used-up credit, and counts as before.
+- Nocheh does not remember who refused. A gateway may stand for several accounts, and one of them that is out of credit refuses
+  a call as a bad request too: remembered, that would take the schema from all the others.
 - **A field that a change leaves out is empty**, as the schema has it, and a name in `set` with no field behind it goes. A model
   held to no schema writes only what it has to say. A change that does not say it is sure stays a guess.
 - The secret check keeps its own rule. What it finds is checked apart from this.
 </decision>
 
 <consequences>
-- A provider that takes no schema refuses one call an hour, which costs nothing. The owner sets nothing.
+- A provider that takes no schema refuses one call for each question, which costs a moment and no money. The owner sets nothing.
 - The check with a real model, `tools/acceptance/task_read_eval.py`, asks by the same function and takes the same answers, so it
   shows how auto update does with a provider.
 - Checks: `services/hermes/test_task_reads.py`.
