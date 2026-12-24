@@ -9,10 +9,11 @@ granted: that only Anthropic's own address holds a model to the shape of an answ
 <context>
 - Auto update sent the schema of its answer to Anthropic's own address alone. With every other provider the instruction was all
   that told the model the shape of an answer.
-- The same model was asked about made-up chats over another provider, without the schema. In a history scan 11 of 65 answers
-  could not be used, and 4 of the other 54 left out fields of their changes. Storage takes no change with a field missing: it
-  drops it from a scan, and refuses the whole answer of a read for one.
-- That provider takes the schema. With it, 12 of 12 answers to one scan question had the right shape, and the model spent a
+- The same model was asked about made-up chats over another provider, without the schema. Of 100 answers to windows of a history
+  scan, 17 failed the check. In the 6 that were kept for a look, 15 of 75 changes did not say whether they are sure, and such a
+  change counts for nothing. Others left out a title, a priority or who a task waits on. Storage takes no change with one of
+  these missing: it drops it from a scan, and refuses the whole answer of a read for one.
+- That provider takes the schema. With it, 12 of 12 answers to four such questions had the right shape, and the model spent a
   quarter fewer tokens on them.
 - Which providers take a schema changes, and one address can stand for many of them. A list of them would soon be wrong.
 </context>
@@ -24,7 +25,7 @@ granted: that only Anthropic's own address holds a model to the shape of an answ
   schema: it is asked without one for an hour and then offered it again. When that is refused too, the refusal had another
   reason, such as used-up credit, and counts as before.
 - **A field that a change leaves out is empty**, as the schema has it, and a name in `set` with no field behind it goes. A model
-  held to no schema writes only what it has to say.
+  held to no schema writes only what it has to say. A change that does not say it is sure stays a guess.
 - The secret check keeps its own rule. What it finds is checked apart from this.
 </decision>
 
