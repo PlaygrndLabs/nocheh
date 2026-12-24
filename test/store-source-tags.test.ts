@@ -176,6 +176,13 @@ test('source tags: readable() is canRead, members read only their groups in UTC 
     const counted=await today();
     await stores.control.query('UPDATE guard_state SET epoch=epoch+1 WHERE singleton');
     await assert.rejects(unchecked.tags(admin,binding,[t77]),{code:'guard_context_changed'});
+    // So is a turn's own credential that the move left behind: the secret check refuses it, and the read's next check would.
+    const moved=await s.guards.state();
+    assert.deepEqual(await failedSteps(async()=>{
+      await assert.rejects(s.tags.tags(topic,moved,[t77]),{code:'audience_context_changed'});
+      await assert.rejects(s.tags.checked(topic,moved,[t77]),{code:'audience_context_changed'});
+      await assert.rejects(s.tags.corrections(topic,[{chat:A,made:null}]),{code:'audience_context_changed'});
+    }),[]);
     assert.equal((await today()).failed,counted.failed);
 
     // Members' place names: only names Telegram showed (recallNames shownOnly).
