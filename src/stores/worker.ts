@@ -1,21 +1,28 @@
 import {existsSync} from 'node:fs';
 import {join} from 'node:path';
 import type {Settings} from '../config.js';
-import {startLoops} from '../worker-loops.js';
+import {startLoops,type Wake} from '../worker-loops.js';
 import {workflowClient} from '../workflows/client.js';
 import {publishOutbox,rearmWaiting,retireSupersededSourceWorkflows} from '../workflows/store.js';
 import {reviveSchedules} from '../workflows/schedules.js';
-import {drainSourceSpool} from './capture.js';
+import {drainSourceSpool,spoolNews} from './capture.js';
 import {requestStrandedSources} from './native-review.js';
 import {expireStageTimings} from './stage-timings.js';
 import {restoredInactive,storageHeartbeat} from './lifecycle.js';
 import type {StorageServices} from './services.js';
 
+/** How many events one look at the outbox publishes. */
+const publishBatch=25;
+
 export function startStorageCapture(s:StorageServices,config:Settings,interval=1000) {
-  const status:Record<string,string>={capture:'starting',sends:'starting',reconciliation:'starting',guards:'starting',outbox:'starting',heartbeat:'starting',timings:'starting',reminders:'starting',topics:'starting',pinned:'starting',notices:'starting',reads:'starting',workflows:'starting',scans:'starting',cards:'starting',imports:'starting',voices:'starting',machines:'starting',answers:'starting',members:'starting',adds:'starting',failures:'starting',reviews:'starting'};
+  const status:Record<string,string>={arrivals:'starting',capture:'starting',sends:'starting',reconciliation:'starting',guards:'starting',outbox:'starting',heartbeat:'starting',timings:'starting',reminders:'starting',topics:'starting',pinned:'starting',notices:'starting',reads:'starting',workflows:'starting',scans:'starting',cards:'starting',imports:'starting',voices:'starting',machines:'starting',answers:'starting',members:'starting',adds:'starting',failures:'starting',reviews:'starting'};
   let publisher:ReturnType<typeof workflowClient>|undefined,configured=false,staleSourcesReconciled=false,strandedRequested=false,schedulesArmed=false,schedulesRevived=false,reviveLogged=false,lostChecked=0,started=new Date(),timingsExpired=0,sendsExpired=0,remindersChecked=0,topicsChecked=0,statusChecked=0,noticesChecked=0,readsChecked=0,workflowsChecked=0,scansChecked=0,cardsChecked=0,importsChecked=0,voicesChecked=0,machinesChecked=0,answersExpired=0,membersChecked=0,addsChecked=0,failuresChecked=0,reviewsSettled=false,settleTries=0,settleChecked=0;
-  const jobs:Record<string,()=>Promise<unknown>>={
-    capture:()=>drainSourceSpool(s.capture,config.dataDir),
+  const arrived=spoolNews(config.dataDir);
+  const jobs:Record<string,(wake:Wake)=>Promise<unknown>>={
+    // A new message is taken in, and the work for it published, as soon as it is seen (ADR-0484): this look is four times
+    // as frequent as the other stages and reads one folder. Their own intervals stay as the way a missed one is found.
+    arrivals:async wake=>{if(await arrived())wake('capture');},
+    capture:async wake=>{if(await drainSourceSpool(s.capture,config.dataDir))wake('outbox');},
     // The front doors' send records, in their own stage so an outage here never holds up source capture.
     // The owner's "Keep delivery logs" days expire them, checked hourly.
     sends:async()=>{
@@ -31,7 +38,7 @@ export function startStorageCapture(s:StorageServices,config:Settings,interval=1
       await s.guards.reconcile();await s.selections.reconcile();await s.learned.reconcile();
       if(!configured){await s.configuration.configure(config.assistant,config.guardMode);configured=true;}
     },
-    outbox:async()=>{
+    outbox:async wake=>{
       if(existsSync(join(config.dataDir,'workflows/inactive'))){status.outbox='inactive';return;}
       if(!staleSourcesReconciled)staleSourcesReconciled=(await retireSupersededSourceWorkflows(s.stores.control))<100;
       if(staleSourcesReconciled&&!strandedRequested)strandedRequested=(await requestStrandedSources(s.stores.control,started))<100;
@@ -43,7 +50,12 @@ export function startStorageCapture(s:StorageServices,config:Settings,interval=1
       catch(error){if(!reviveLogged)console.error(JSON.stringify({event:'schedule_revive_failed',code:(error as {code?:unknown})?.code}));reviveLogged=true;}
       if(!schedulesArmed)schedulesArmed=(await rearmWaiting(s.stores.control,['schedules'],null))<100;
       if(Date.now()-lostChecked>=60000){lostChecked=Date.now();await rearmWaiting(s.stores.control,['schedules'],'2 minutes');}
-      publisher??=workflowClient('pipeline');await publishOutbox(s.stores.control,event=>publisher!.send(event));
+      publisher??=workflowClient('pipeline');
+      // A full batch that ends with new work leaves more: the next one follows at once. New work always goes first, so one
+      // that ends with a repeat found no more. An event the engine accepted but has not received yet is sent again every
+      // 30 s, at the stage's own pace, or a long queue in the engine would keep it full.
+      let fresh=false;const published=await publishOutbox(s.stores.control,async(event,first)=>{await publisher!.send(event);fresh=first;},publishBatch);
+      if(published===publishBatch&&fresh)wake('outbox');
     },
     heartbeat:()=>storageHeartbeat(s.stores,config.service),
     // Stage timings are diagnostics with the same bounded retention as workflow history.
@@ -90,9 +102,9 @@ export function startStorageCapture(s:StorageServices,config:Settings,interval=1
       settleChecked=Date.now();settleTries++;reviewsSettled=await s.reviews.settleClosed();
     },
   };
-  const stop=startLoops(Object.fromEntries(Object.entries(jobs).map(([stage,run])=>[stage,async()=>{
+  const stop=startLoops(Object.fromEntries(Object.entries(jobs).map(([stage,run])=>[stage,async(wake:Wake)=>{
     if(restoredInactive(config.dataDir)){status[stage]='inactive';return;}
-    status[stage]='working';await run();if(status[stage]==='working')status[stage]='ready';
-  }])),interval,stage=>{status[stage]='unavailable';console.error(JSON.stringify({event:'worker_stage_failed',stage}));});
+    status[stage]='working';await run(wake);if(status[stage]==='working')status[stage]='ready';
+  }])),interval,stage=>{status[stage]='unavailable';console.error(JSON.stringify({event:'worker_stage_failed',stage}));},{arrivals:interval/4});
   return {stop,status:()=>({...status})};
 }

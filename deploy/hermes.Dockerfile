@@ -84,7 +84,10 @@ COPY --from=tui-assets /opt/products/tui /opt/hermes/ui-tui
 # the pinned libraries during the image build instead of recompiling them on
 # every request (runtime bytecode writes remain disabled).
 USER root
-# The whole Hermes tree: a package left out (such as persistence) is compiled again by every turn.
-RUN python -m compileall -q /opt/venv/lib/python3.14/site-packages /workspace/services /workspace/tools /opt/hermes
+# Python's own library is not compiled in its image, and with the whole Hermes tree a package left out (such as
+# persistence) is compiled again by every turn. compileall passes over a folder it cannot find, so the check fails the
+# build when a new Python moves the library.
+RUN python -m compileall -q /usr/local/lib/python3.14 /opt/venv/lib/python3.14/site-packages /workspace/services /workspace/tools /opt/hermes
+RUN python -c "import json, os, yaml; assert all(os.path.exists(module.__spec__.cached) for module in (json, yaml))"
 USER nocheh
 CMD ["python", "-m", "services.hermes.runtime"]

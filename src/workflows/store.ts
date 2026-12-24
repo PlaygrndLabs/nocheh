@@ -180,7 +180,8 @@ export async function registerWorker(pool:pg.Pool,app:'pipeline'|'host',register
 // An HTTP acceptance can precede the self-hosted engine's event consumer.
 // Keep retrying the same event ID until the fenced workflow records receipt.
 // Once received, Inngest alone owns execution retries and waits.
-export async function publishOutbox(pool:pg.Pool,send:(event:WorkflowEvent)=>Promise<unknown>,limit=25):Promise<number> {
+// `send` also learns whether this is the event's first publication.
+export async function publishOutbox(pool:pg.Pool,send:(event:WorkflowEvent,first:boolean)=>Promise<unknown>,limit=25):Promise<number> {
   let published=0;
   for(let i=0;i<limit;i++) {
     const token=randomUUID();
@@ -194,10 +195,10 @@ export async function publishOutbox(pool:pg.Pool,send:(event:WorkflowEvent)=>Pro
         AND EXISTS(SELECT 1 FROM workflow_worker_registrations r WHERE r.family=w.family AND r.version=w.version AND r.seen_at>now()-interval '30 seconds')
         AND w.state IN ('queued','waiting','retryable_failed','running')
         ORDER BY candidate.published_at NULLS FIRST,candidate.next_attempt,candidate.created_at,candidate.id FOR UPDATE OF candidate SKIP LOCKED LIMIT 1)
-      RETURNING o.id,o.workflow_id,o.dispatch,(SELECT family FROM workflow_registry WHERE id=o.workflow_id) AS family`,[token]);
+      RETURNING o.id,o.workflow_id,o.dispatch,o.published_at IS NULL AS first,(SELECT family FROM workflow_registry WHERE id=o.workflow_id) AS family`,[token]);
     const row=result.rows[0];if(!row)break;
     try {
-      await send({name:'nocheh/workflow.requested',id:row.id,data:{workflow_id:row.workflow_id,dispatch:row.dispatch,family:row.family}});
+      await send({name:'nocheh/workflow.requested',id:row.id,data:{workflow_id:row.workflow_id,dispatch:row.dispatch,family:row.family}},row.first);
       await pool.query(`UPDATE workflow_outbox SET published_at=now(),first_published_at=coalesce(first_published_at,now()),lease_token=NULL,lease_until=NULL,error_code=NULL,failures=0,next_attempt=now() WHERE id=$1 AND lease_token=$2`,[row.id,token]);
       published++;
     }catch(error) {

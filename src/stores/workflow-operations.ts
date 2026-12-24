@@ -27,7 +27,7 @@ export const backgroundFamilies=(families:Iterable<WorkflowFamily>)=>new Set([..
 
 /** How long after the last live operation imported history keeps to the background slot (ADR-0440). */
 export const historyQuietMs=300000;
-/** How long a live operation waits in the process for a slot imported history holds before it asks the engine again. */
+/** How long a live operation waits in the process for a slot to come free before it asks the engine again. */
 const liveWaitMs=30000;
 /** Imported history refused a slot asks again after 20-30 s (ADR-0444): spread, so the messages an import brought together
  *  do not keep asking together and one of them is nearly always there to take a freed slot, and seldom, as the engine
@@ -38,20 +38,21 @@ const historyRetry=()=>Math.round(historyRetryMs*(1+Math.random()/2));
 /** Bound admission before borrowing any pool connection, including nested publication work. `later` names the work of a
  *  foreground family that no reply waits for, such as preparing a message an import brought (ADR-0440): while live work
  *  ran in the last `quietMs` it is admitted as background work, so live work keeps a slot; when all is quiet it may take
- *  both, and a live operation that then finds both taken waits here for the first one free. */
+ *  both. A live operation that finds both slots taken, by whatever work, waits here for the first one free (ADR-0484). Once the app is `closing`, an operation that waits is refused
+ *  and not started. */
 export function boundStorageOperations(operations:Partial<Record<WorkflowFamily,WorkflowOperation>>,maximum=2,
-  later:((family:WorkflowFamily,job:string)=>Promise<boolean>)|null=null,quietMs=historyQuietMs) {
+  later:((family:WorkflowFamily,job:string)=>Promise<boolean>)|null=null,quietMs=historyQuietMs,closing:()=>boolean=()=>false) {
   if(!Number.isSafeInteger(maximum)||maximum<1||maximum>2)throw Error('invalid_storage_workflow_concurrency');
-  let active=0,history=0,liveAt=-Infinity;
+  let active=0,liveAt=-Infinity;
   // At most one live callback waits for the background slot. A historical
   // retry hint cannot reserve an idle slot while its Inngest step is asleep.
   let backgroundWaiter:{start:()=>void;old:boolean}|null=null;
-  // At most one live operation waits for a slot imported history holds; it takes the next free one before anything else.
+  // At most one live operation waits for a slot; it takes the next free one before anything else.
   let liveWaiter:{start:()=>void}|null=null;
   const quiet=()=>Date.now()-liveAt>=quietMs;
   const handoff=(waiter:'live'|'background',timeoutMs:number,start:()=>Promise<Observation>,refused:()=>Observation,old=false)=>
     new Promise<Observation>((resolve,reject)=>{
-      const entry={start:()=>{clearTimeout(timeout);void start().then(resolve,reject);},old};
+      const entry={start:()=>{clearTimeout(timeout);if(closing())resolve(refused());else void start().then(resolve,reject);},old};
       const timeout=setTimeout(()=>{
         if(waiter==='live'&&liveWaiter===entry)liveWaiter=null;
         if(waiter==='background'&&backgroundWaiter===entry)backgroundWaiter=null;
@@ -66,9 +67,9 @@ export function boundStorageOperations(operations:Partial<Record<WorkflowFamily,
     const old=foreground&&!!later&&await later(family as WorkflowFamily,args[0]),immediate=foreground&&!old;
     const limit=immediate?maximum:Math.max(1,maximum-1);
     const run=async()=>{
-      active++;if(old)history++;
+      active++;
       try{return await operation(...args);}finally{
-        active--;if(old)history--;
+        active--;
         if(active<maximum&&liveWaiter){const next=liveWaiter;liveWaiter=null;next.start();}
         else if(backgroundWaiter&&(active<Math.max(1,maximum-1)||backgroundWaiter.old&&active<maximum&&quiet())) {
           const next=backgroundWaiter;backgroundWaiter=null;next.start();
@@ -79,8 +80,9 @@ export function boundStorageOperations(operations:Partial<Record<WorkflowFamily,
       liveAt=Date.now();
       if(active<limit)return run();
       const refused=()=>waiting('admission','receipt_pending',2000);
-      // Asking the engine again would queue behind every waiting import run, so the slot an import frees comes here.
-      return history&&!liveWaiter?handoff('live',liveWaitMs,run,refused):refused();
+      // Asking the engine again costs the 2 s pause, and behind an import every waiting import run too, so the freed slot
+      // comes here.
+      return liveWaiter?refused():handoff('live',liveWaitMs,run,refused);
     }
     if(old&&!liveWaiter&&active<maximum&&quiet())return run();
     if(active<limit&&!backgroundWaiter&&!liveWaiter)return run();
@@ -94,7 +96,7 @@ export function boundStorageOperations(operations:Partial<Record<WorkflowFamily,
   }])) as Partial<Record<WorkflowFamily,WorkflowOperation>>;
 }
 
-export function storageWorkflowOperations(s:StorageServices,call:RuntimeCall):Partial<Record<WorkflowFamily,WorkflowOperation>> {
+export function storageWorkflowOperations(s:StorageServices,call:RuntimeCall,closing?:()=>boolean):Partial<Record<WorkflowFamily,WorkflowOperation>> {
   const control=s.stores.control;
   const submit=async(family:WorkflowFamily,job:string,generation:number)=>{
     const db=await control.connect();try{await db.query('BEGIN');await requestWorkflow(db,family,job,generation);await db.query('COMMIT');}
@@ -415,5 +417,5 @@ export function storageWorkflowOperations(s:StorageServices,call:RuntimeCall):Pa
       }
       throw error;
     }
-  }])),2,later);
+  }])),2,later,historyQuietMs,closing);
 }

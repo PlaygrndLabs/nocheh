@@ -114,15 +114,26 @@ export class CaptureCoordinator {
   }
 }
 
+const originalFile=/^[a-f0-9]{64}\.json$/;
+/** Tells whether the front doors put an original in the spool since its last look. One that failed is not news: the drain's
+ *  own interval tries it again. */
+export function spoolNews(root:string):()=>Promise<boolean> {
+  const directory=join(root,'spool','pending');let seen=new Set<string>();
+  return async()=>{
+    const names=(await readdir(directory).catch(()=>[])).filter(name=>originalFile.test(name)),news=names.some(name=>!seen.has(name));
+    seen=new Set(names);return news;
+  };
+}
+
 const cursors=new Map<string,string>();
-/** Retire originals only after both commits; failed control writes do not stop capture. */
-export async function drainSourceSpool(coordinator:CaptureCoordinator,root:string,only?:string):Promise<void> {
+/** Retire originals only after both commits; failed control writes do not stop capture. Returns how many files it took in. */
+export async function drainSourceSpool(coordinator:CaptureCoordinator,root:string,only?:string):Promise<number> {
   if(only!==undefined&&!/^[a-f0-9]{64}$/.test(only))throw new HttpError(400,'invalid_source_id');
   const directory=join(root,'spool','pending');await mkdir(directory,{recursive:true,mode:0o700});
-  const names=(await readdir(directory)).filter(n=>/^[a-f0-9]{64}\.json$/.test(n)&&(only===undefined||n===only+'.json')).sort();
+  const names=(await readdir(directory)).filter(n=>originalFile.test(n)&&(only===undefined||n===only+'.json')).sort();
   const start=Math.max(0,names.findIndex(n=>n>(cursors.get(root)??'')));
   const captured:{name:string;value:Envelope;sources:CapturedSource[];generated:boolean}[]=[];
-  const failures:{name:string;code:string}[]=[];
+  const failures:{name:string;code:string}[]=[];let taken=0;
   for(const name of [...names.slice(start),...names.slice(0,start)].slice(0,100)) {
     cursors.set(root,name);
     try {
@@ -155,6 +166,7 @@ export async function drainSourceSpool(coordinator:CaptureCoordinator,root:strin
         if(!coordinator.generated)throw new HttpError(503,'generated_repository_required');
         await coordinator.generated.commit(value,sources);
       }
+      taken++;
       await unlink(join(directory,name));await syncDirectory(directory);
       await coordinator.control.query('DELETE FROM spool_failures WHERE file_name=$1',[name]);
     } catch(error) {
@@ -169,4 +181,5 @@ export async function drainSourceSpool(coordinator:CaptureCoordinator,root:strin
       ON CONFLICT(file_name) DO UPDATE SET attempts=spool_failures.attempts+1,error_code=$2,seen_at=now()`,[name,code]);}
     catch {break;}
   }
+  return taken;
 }

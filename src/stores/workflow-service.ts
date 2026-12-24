@@ -34,7 +34,7 @@ export function startStorageWorkflows(s:StorageServices,config:Settings,call:Run
   let stopping=false;
   const agentWait=agentStart(()=>s.agent.status());
   const operations:Partial<Record<WorkflowFamily,WorkflowOperation>>={};
-  for(const [family,operation] of Object.entries(storageWorkflowOperations(s,call)))operations[family as WorkflowFamily]=async(...args)=>{
+  for(const [family,operation] of Object.entries(storageWorkflowOperations(s,call,()=>stopping)))operations[family as WorkflowFamily]=async(...args)=>{
     if(stopping||inactive())return observation('waiting','admission',0,Date.now()+30000,'owner_paused');
     const wait=agentWait();if(wait)return wait;
     await assertGuardConfiguration(s.guards,config.guardMode);await s.configuration.assert(config.assistant);return operation(...args);

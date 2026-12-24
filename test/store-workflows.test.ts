@@ -21,8 +21,39 @@ test('storage workflow admission leaves pool capacity for nested publications',a
   let release!:()=>void;const held=new Promise<void>(resolve=>{release=resolve;});let calls=0;
   const operations=boundStorageOperations({preparation:async()=>{calls++;await held;return observation('completed','preparation');}});
   const authority={owner:'inngest' as const,epoch:1},first=operations.preparation!('first',authority),second=operations.preparation!('second',authority);
-  const third=await operations.preparation!('third',authority);assert.equal(third.state,'waiting');assert.equal(calls,2);
-  release();await Promise.all([first,second]);assert.equal((await operations.preparation!('third',authority)).state,'completed');assert.equal(calls,3);
+  const third=operations.preparation!('third',authority);await new Promise(resolve=>setImmediate(resolve));assert.equal(calls,2,'the third waits for a slot');
+  release();await Promise.all([first,second]);assert.equal((await third).state,'completed');assert.equal(calls,3);
+});
+
+test('a live operation that finds both slots taken by live work waits in place for the first one free',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:1000000});
+  const calls:string[]=[],gates=new Map<string,()=>void>(),settled=()=>new Promise(resolve=>setImmediate(resolve));
+  const operation=async(job:string)=>{calls.push(job);await new Promise<void>(resolve=>gates.set(job,resolve));return observation('completed','preparation');};
+  const operations=boundStorageOperations({preparation:operation,telegram:operation,honcho:operation}),authority={owner:'inngest' as const,epoch:1};
+  const one=operations.preparation!('one',authority),two=operations.telegram!('two',authority);
+  const waits=operations.telegram!('three',authority),memory=operations.honcho!('memory',authority);
+  const refused=await operations.preparation!('four',authority);
+  assert.deepEqual([refused.state,refused.next_attempt],['waiting',Date.now()+2000],'one waits at a time; the next asks the engine again in 2 s, as before');
+  await settled();assert.deepEqual(calls,['one','two']);
+  gates.get('one')!();await one;await settled();
+  assert.deepEqual(calls,['one','two','three'],'the freed slot goes to it at once, before memory work that waits too');
+  const late=operations.preparation!('five',authority);await settled();t.mock.timers.tick(30000);
+  assert.equal((await late).state,'waiting','after 30 s it asks the engine again');assert.equal((await memory).state,'waiting');
+  gates.get('two')!();gates.get('three')!();await Promise.all([two,waits]);await settled();
+  assert.deepEqual(calls,['one','two','three'],'one that gave up has no effect and holds no slot');
+  const last=operations.preparation!('six',authority),beside=operations.preparation!('seven',authority);await settled();
+  assert.deepEqual(calls.slice(3),['six','seven']);
+  gates.get('six')!();gates.get('seven')!();await Promise.all([last,beside]);
+});
+
+test('an operation that waits for a slot when the app stops is refused, not started',{timeout:10000},async()=>{
+  const calls:string[]=[],gates=new Map<string,()=>void>();let closing=false;
+  const operation=async(job:string)=>{calls.push(job);await new Promise<void>(resolve=>gates.set(job,resolve));return observation('completed','preparation');};
+  const operations=boundStorageOperations({preparation:operation,honcho:operation},2,null,undefined,()=>closing),authority={owner:'inngest' as const,epoch:1};
+  const one=operations.preparation!('one',authority),two=operations.preparation!('two',authority);
+  const live=operations.preparation!('three',authority),memory=operations.honcho!('memory',authority);
+  await new Promise(resolve=>setImmediate(resolve));closing=true;gates.get('one')!();gates.get('two')!();await Promise.all([one,two]);
+  assert.deepEqual([(await live).state,(await memory).state],['waiting','waiting']);assert.deepEqual(calls,['one','two']);
 });
 
 test('memory work leaves admission capacity for incoming replies',async()=>{
@@ -36,9 +67,9 @@ test('memory work leaves admission capacity for incoming replies',async()=>{
   assert.equal((await operations.memory_review!('native:fixture',authority)).state,'waiting');
   const reply=operations.telegram!('fixture',authority);
   assert.deepEqual(calls,['honcho','telegram']);
-  assert.equal((await operations.preparation!('fixture',authority)).state,'waiting');
+  const preparation=operations.preparation!('fixture',authority);assert.deepEqual(calls,['honcho','telegram']);
   release();await Promise.all([memory,reply]);
-  assert.equal((await operations.preparation!('fixture',authority)).state,'completed');
+  assert.equal((await preparation).state,'completed');
 });
 
 test('imported history takes both slots only while no live work ran, and a live operation takes the first one it frees',async t=>{

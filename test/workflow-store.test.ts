@@ -102,10 +102,12 @@ test('acknowledged events retry unchanged until the workflow records receipt', {
     const client=await pool.connect();let id:string;
     try{id=await requestWorkflow(client,'telegram',hash('unreceived-source'));}finally{client.release();}
     const sent:WorkflowEvent[]=[];
-    assert.equal(await publishOutbox(pool,async event=>{sent.push(event);}),1);
+    const firsts:boolean[]=[],send=async(event:WorkflowEvent,first:boolean)=>{sent.push(event);firsts.push(first);};
+    assert.equal(await publishOutbox(pool,send),1);
     assert.equal(await publishOutbox(pool,async event=>{sent.push(event);}),0,'do not immediately flood an accepted event');
     await pool.query("UPDATE workflow_outbox SET published_at=now()-interval '31 seconds'");
-    assert.equal(await publishOutbox(pool,async event=>{sent.push(event);}),1,'recover an accepted event missing from the engine');
+    assert.equal(await publishOutbox(pool,send),1,'recover an accepted event missing from the engine');
+    assert.deepEqual(firsts,[true,false],'the sender knows which is a repeat');
     assert.deepEqual(sent[0],sent[1],'permanent identity and engine deduplication survive delivery retries');
     const receiver=await pool.connect();try{assert.ok(await claimWorkflow(receiver,id,1,'received-run',1));}finally{receiver.release();}
     await pool.query("UPDATE workflow_outbox SET published_at=now()-interval '31 seconds'");

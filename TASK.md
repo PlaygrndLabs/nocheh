@@ -265,6 +265,9 @@ Checks and follow-ups:
   ([ADR-0482](docs/adr/0482-finished-originals-are-not-handed-off-again.md)): after the update, read only: about 40
   minutes after the start the control database does about 15 statements a second when nobody writes, not over a thousand,
   and `workflow_outbox` stays at the size the daily clean-up left.
+- A new message is picked up at once ([ADR-0484](docs/adr/0484-a-new-message-is-picked-up-at-once.md)): after the update,
+  read only: a reply's stage timings show about 2.5 s less before the agent's first word than the week before; a wait for
+  a free place now counts in the step that waited.
 - A message stays in memory when its earlier text leaves
   ([ADR-0474](docs/adr/0474-a-message-stays-in-memory-when-its-earlier-text-leaves.md)): after the update, read only: each
   write that a sweep takes out as an earlier text (`removed` false) is followed by a new write of the same message.

@@ -34,3 +34,23 @@ test('failed stage retries while other stages continue; diagnostics expose only 
     assert.deepEqual(new Set(failures),new Set(['assistant']));
   } finally {await stop();}
 });
+
+test('a stage wakes another at once, once more after a run already under way, and never after shutdown',async()=>{
+  const runs:string[]=[];let release!:()=>void,held=new Promise<void>(resolve=>{release=resolve;}),news=0;
+  // The slow interval never comes round in this test: only the look has its own, and every other run is a wake.
+  const stop=startLoops({
+    look:async wake=>{if(news){news--;wake('capture');}},
+    capture:async wake=>{runs.push('capture');if(runs.length>2)wake('outbox');},
+    outbox:async()=>{runs.push('outbox');await held;},
+  },600000,undefined,{look:2});
+  const until=async(count:number)=>{for(let i=0;i<200&&runs.length<count;i++)await delay(5);};
+  try {
+    await until(2);assert.deepEqual(runs,['capture','outbox'],'each stage runs at the start');
+    news=1;await until(3);news=1;await until(4);await delay(20);
+    assert.deepEqual(runs,['capture','outbox','capture','capture'],'the outbox is still in its first run, and is not run beside it');
+    release();await until(5);await delay(20);
+    assert.deepEqual(runs.slice(4),['outbox'],'however many woke it meanwhile, it runs once more');
+    held=new Promise<void>(resolve=>{release=resolve;});news=1;await until(7);news=1;await until(8);
+    const closing=stop();release();await closing;await delay(10);assert.deepEqual(runs.slice(5),['capture','outbox','capture']);
+  }finally{release();await stop();}
+});
