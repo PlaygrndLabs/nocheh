@@ -1,7 +1,8 @@
 """Auto update's question about one message (ADR-0395), through the native subscription client, with no tools."""
 import json
+import time
 from collections import Counter
-from .second_opinion import settle
+from .second_opinion import EMPTY, settle
 from .subscription import _call_subscription, embedded
 from .prompts import text
 
@@ -32,6 +33,8 @@ NOTE_FORMAT = {"type": "json_schema", "json_schema": {"name": "task_workflow", "
 NOTE_LIMIT = 2000
 # The instruction each kind of question is asked by.
 INSTRUCTIONS = {'read': 'tasks.auto_update', 'workflow': 'tasks.workflow', 'scan': 'tasks.scan', 'code': 'tasks.code'}
+# When a provider last refused a schema, by its address: for WITHOUT seconds from then it is asked without one.
+REFUSED, WITHOUT = {}, 3600
 
 
 def answer_of(content, name):
@@ -42,10 +45,20 @@ def answer_of(content, name):
         return embedded(content, name)
 
 
-def answer_format(base_url, schema=ANSWER_FORMAT):
-    """The schema on Anthropic, as the secret check asks for its own; other providers keep the prompt's contract alone."""
-    from urllib.parse import urlsplit
-    return schema if urlsplit(base_url or '').hostname == 'api.anthropic.com' else None
+def held_to(schema, base_url, call):
+    """What `call` brings back when it asks a provider with the schema (ADR-0487). A bad request is made once more without one: when
+    that goes through, this provider takes no schema, and its model has the instruction alone to tell it the answer's shape."""
+    refused = REFUSED.get(base_url)
+    if refused is not None and time.monotonic() - refused < WITHOUT:
+        return call(None)
+    try:
+        return call(schema)
+    except Exception as error:
+        if getattr(error, 'status_code', None) not in (400, 422):
+            raise
+    answer = call(None)
+    REFUSED[base_url] = time.monotonic()
+    return answer
 
 
 def read_tasks(credentials, model, body):
@@ -94,7 +107,7 @@ def answered(credentials, model, messages, schema, name, take):
     base_url = getattr(credentials, 'base_url', '')
     response, failed, usage = None, True, None
     try:
-        response = _call_subscription(credentials, model, messages, answer_format(base_url, schema))
+        response = held_to(schema, base_url, lambda form: _call_subscription(credentials, model, messages, form))
         usage = response_usage(response, model, base_url)
         found = take(answer_of(response.choices[0].message.content, name))
         failed = False
@@ -118,8 +131,15 @@ def note_of(result):
 
 
 def changes_of(result):
-    """The changes an answer holds. Nocheh checks each in full; here only what comparing two answers needs."""
+    """The changes an answer holds, each with all its fields. Nocheh checks each in full; here only what comparing two answers needs."""
     if not isinstance(result, dict) or set(result) != {'changes'} or not isinstance(result['changes'], list) or not all(
             isinstance(change, dict) and isinstance(change.get('task'), str) and isinstance(change.get('set'), list) for change in result['changes']):
         raise ValueError('task_read_contract_rejected')
-    return result['changes']
+    return [whole(change) for change in result['changes']]
+
+
+def whole(change):
+    """A change with each field it leaves out, or gives as null, empty, as the answer's schema has it: a model held to no schema
+    writes only what it has to say (ADR-0487). A name in "set" that no field stands behind goes."""
+    given = {name: value for name, value in change.items() if value is not None}
+    return {**EMPTY, 'item': '', 'sure': False, 'why': '', **given, 'set': [field for field in EMPTY if field in change['set'] and field in given]}

@@ -229,8 +229,9 @@ Checks and follow-ups:
   same work.
 - Messages wait while no model answers ([ADR-0483](docs/adr/0483-a-message-waits-while-no-model-answers.md)): after the next
   time a provider refuses its calls, read only: no read of those hours is `failed` or `not_ready`, and all of them end within a
-  few hours after a model answers again. With a provider that is not Anthropic's own address, run
-  `tools/acceptance/task_read_eval.py` against it once before a rebuild.
+  few hours after a model answers again. Every provider is offered the schema of an answer
+  ([ADR-0487](docs/adr/0487-every-provider-is-offered-the-answers-schema.md)): before a rebuild over one that was not tried yet,
+  run `tools/acceptance/task_read_eval.py` against it once.
 - Files of every type ([ADR-0420](docs/adr/0420-files-of-every-type-are-read-and-long-ones-in-parts.md)): after the
   update, read only: an import's estimate counts audio and video sent as files.
 - Facts learning can be turned off ([ADR-0422](docs/adr/0422-facts-learning-can-be-turned-off.md)): on by default. The

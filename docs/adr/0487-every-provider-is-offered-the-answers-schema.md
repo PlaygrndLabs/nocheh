@@ -1,0 +1,36 @@
+# ADR-0487: Every provider is offered the answer's schema
+
+<status>
+Proposed on 2026-12-24, after a check of auto update over a provider other than Anthropic. Changes what
+[ADR-0395](0395-tasks-follow-what-the-groups-say.md) and [ADR-0483](0483-a-message-waits-while-no-model-answers.md) take for
+granted: that only Anthropic's own address holds a model to the shape of an answer. Accepted once the owner merges it.
+</status>
+
+<context>
+- Auto update sent the schema of its answer to Anthropic's own address alone. With every other provider the instruction was all
+  that told the model the shape of an answer.
+- The same model was asked about made-up chats over another provider, without the schema. In a history scan 11 of 65 answers
+  could not be used, and 4 of the other 54 left out fields of their changes. Storage takes no change with a field missing: it
+  drops it from a scan, and refuses the whole answer of a read for one.
+- That provider takes the schema. With it, 12 of 12 answers to one scan question had the right shape, and the model spent a
+  quarter fewer tokens on them.
+- Which providers take a schema changes, and one address can stand for many of them. A list of them would soon be wrong.
+</context>
+
+<decision>
+- **Auto update offers every provider the schema of its answer**: for a message, a history scan, news of the code and a group's
+  note.
+- **One that refuses the call as a bad request is asked again at once without it.** When that goes through, the provider takes no
+  schema: it is asked without one for an hour and then offered it again. When that is refused too, the refusal had another
+  reason, such as used-up credit, and counts as before.
+- **A field that a change leaves out is empty**, as the schema has it, and a name in `set` with no field behind it goes. A model
+  held to no schema writes only what it has to say.
+- The secret check keeps its own rule. What it finds is checked apart from this.
+</decision>
+
+<consequences>
+- A provider that takes no schema refuses one call an hour, which costs nothing. The owner sets nothing.
+- The check with a real model, `tools/acceptance/task_read_eval.py`, asks by the same function and takes the same answers, so it
+  shows how auto update does with a provider.
+- Checks: `services/hermes/test_task_reads.py`.
+</consequences>

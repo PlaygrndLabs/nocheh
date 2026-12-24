@@ -27,7 +27,7 @@ from tools.acceptance.model_rehearsal import read_upstream
 from tools.paths import ROOT
 from services.hermes.prompts import DEFAULTS
 from services.hermes.second_opinion import settle
-from services.hermes.task_reads import answer_format, answer_of, note_of, NOTE_FORMAT
+from services.hermes.task_reads import ANSWER_FORMAT, NOTE_FORMAT, answer_of, changes_of, held_to, note_of
 
 # A read's instruction, a history scan's for a question marked with '_mode': 'scan' (ADR-0414), a workflow note's for one
 # marked 'workflow' (ADR-0413), and the one for news of the code for one marked 'code' (ADR-0458).
@@ -1588,13 +1588,27 @@ def ask(url, key, model, effort, body, timeout):
             raise Unanswered(given['error'])
         return given['changes']
     try:
-        result = {'changes': settle(once, at_once=body.get('_mode') == 'scan', stages=[stage['id'] for stage in body['stages']]), 'answers': [given['changes'] for given in answers if 'changes' in given]}
+        scan = body.get('_mode') == 'scan'
+        changes = taken(settle(once, at_once=scan, stages=[stage['id'] for stage in body['stages']]), scan)
+        result = {'changes': changes, 'answers': [given['changes'] for given in answers if 'changes' in given]}
     except Unanswered as error:
         result = {'error': str(error)}
     usage = Counter()
     for given in answers:
         usage.update({name: count for name, count in given.get('usage', {}).items() if isinstance(count, (int, float))})
     return {'seconds': round(time.monotonic() - start, 3), 'usage': dict(usage), **result}
+
+
+def taken(changes, scan):
+    """What storage takes of an answer (readAnswer in src/stores/task-reads.ts): it leaves a change in another shape out of a
+    scan's answer, and refuses a read's whole answer for one."""
+    words = lambda value: isinstance(value, list) and all(isinstance(one, str) for one in value)
+    fine = [change for change in changes if re.fullmatch(r'new|t[1-9]\d{0,3}|[ns][1-9]\d?', change['task']) and words(change['waits_on']) and words(change['blocked_by'])
+            and all(isinstance(change[field], str) for field in ('title', 'stage', 'due', 'notes', 'item', 'why')) and len(change['due']) <= 40
+            and type(change['priority']) is int and isinstance(change['sure'], bool)]
+    if len(fine) < len(changes) and not scan:
+        raise Unanswered('answer_rejected')
+    return fine
 
 
 def answer(url, key, model, effort, body, timeout):
@@ -1604,18 +1618,24 @@ def answer(url, key, model, effort, body, timeout):
                                                  {'role': 'user', 'content': json.dumps(question, ensure_ascii=False)}]}
     if effort != 'omit':
         request_body['reasoning_effort'] = effort
-    if schema := (answer_format(url, NOTE_FORMAT) if mode == 'workflow' else answer_format(url)):
-        request_body['response_format'] = schema
-    request = urllib.request.Request(url.rstrip('/') + '/chat/completions', data=json.dumps(request_body, ensure_ascii=False).encode(),
-                                     headers={'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json',
-                                              'User-Agent': 'nocheh-task-read-eval/1'})
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    def call(schema):
+        data = {**request_body, 'response_format': schema} if schema else request_body
+        request = urllib.request.Request(url.rstrip('/') + '/chat/completions', data=json.dumps(data, ensure_ascii=False).encode(),
+                                         headers={'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json',
+                                                  'User-Agent': 'nocheh-task-read-eval/1'})
+        try:
+            with opener.open(request, timeout=timeout) as response:
+                return json.loads(response.read())
+        except urllib.error.HTTPError as error:
+            error.status_code = error.code  # As the product's client names it.
+            raise
     # A dropped connection or a busy provider says nothing of a read: storage asks again a little later, and so does this.
     for wait in (2, 8, None):
         start = time.monotonic()
         try:
-            with opener.open(request, timeout=timeout) as response:
-                payload = json.loads(response.read())
+            payload = held_to(NOTE_FORMAT if mode == 'workflow' else ANSWER_FORMAT, url, call)
             break
         except urllib.error.HTTPError as error:
             if wait is None or error.code not in (429, 500, 502, 503, 529):
@@ -1634,13 +1654,7 @@ def answer(url, key, model, effort, body, timeout):
             if not note['note'] and 'project_text' not in body:
                 raise ValueError
             return {'seconds': seconds, **note, 'sentences': answer['note'], 'usage': usage}
-        changes = answer['changes']
-        # Storage refuses the whole answer when one change is not in the exact shape.
-        if set(answer) != {'changes'} or not isinstance(changes, list) or any(
-                not isinstance(change, dict) or not isinstance(change.get('task'), str) or not isinstance(change.get('sure'), bool)
-                or not isinstance(change.get('set'), list) or any(field not in FIELDS for field in change['set'])
-                or not isinstance(change.get('due', ''), str) for change in changes):
-            raise ValueError
+        changes = changes_of(answer)
     except (KeyError, IndexError, TypeError, ValueError):
         return {'seconds': seconds, 'error': 'contract_rejected', 'usage': usage}
     return {'seconds': seconds, 'changes': changes, 'usage': usage}
