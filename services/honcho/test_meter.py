@@ -11,6 +11,10 @@ from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 from types import SimpleNamespace
+from services.hermes import usage
+from tools.operations.provider.problems import why
+from tools.operations.provider.usage import honcho_rows
+from . import meter, outage
 from .meter import REASONING_MODEL, ArchivePreparation, CoolingDown, Egress, Ledger, PreparationUnavailable, Rejected, handler, validate
 
 
@@ -341,6 +345,43 @@ class BudgetTests(unittest.TestCase):
             self.assertNotIn('private words',log.getvalue())
             self.assertEqual(json.loads(body)['error']['message'],'honcho_upstream_rejected')
 
+    def test_a_refusal_in_any_shape_leaves_the_start_of_its_words_in_the_log(self):
+        for body,told in (({'message':'Plan expired'},'Plan expired'),({'detail':'Your trial has ended'},'Your trial has ended'),
+                          ('Plan expired','Plan expired'),([{'error':{'message':'x'*400}}],'x'*300),
+                          ({'error':'Plan expired'},'Plan expired'),({'detail':[{'input':'private words'}]},''),([],''),(None,''),(7,'')):
+            with self.subTest(body=body),patch('sys.stderr',new=io.StringIO()) as log:
+                sent=body if isinstance(body,str) else json.dumps(body)
+                self.assertFalse(meter.reason('/v1/embeddings',400,io.BytesIO(sent.encode())))
+                self.assertEqual(json.loads(log.getvalue())['message'],told)
+
+    def test_an_account_out_of_credit_is_told_to_learning_and_counted_apart(self):
+        self.assertEqual((meter.OUT_OF_CREDIT.pattern,meter.SHORT_QUOTA.pattern,meter.REFUSAL_PARTS,meter.NO_CREDIT,meter.NO_CREDIT),
+                         (usage.OUT_OF_CREDIT.pattern,usage.SHORT_QUOTA.pattern,usage.REFUSAL_PARTS,usage.NO_CREDIT,outage.NO_CREDIT))
+        cases=json.loads((Path(__file__).parents[2]/'test/fixtures/out-of-credit.json').read_text())
+        # An answer too long to be a plain refusal may repeat the request, so its status alone says it.
+        cases+=[{'credit':status==402,'status':status,'body':'Your credit balance is too low. '+'x'*meter.REFUSAL} for status in (400,402)]
+        class Refusing:
+            def open(self,request,timeout):
+                body=self.case['body']
+                raise urllib.error.HTTPError(request.full_url,self.case['status'],'',{},io.BytesIO((body if isinstance(body,str) else json.dumps(body)).encode()))
+        provider=Refusing()
+        with tempfile.TemporaryDirectory() as root:
+            path=Path(root)/'honcho/ledger/budget.sqlite';path.parent.mkdir(parents=True);ledger=Ledger(path)
+            egress=Egress(ledger,'internal','temporary',provider,reasoning_key='key',reasoning_url=GATEWAY)
+            payload={'model':REASONING_MODEL,'messages':[{'role':'user','content':'synthetic'}]}
+            for provider.case in cases:
+                with self.subTest(case=provider.case),patch('sys.stderr',new=io.StringIO()):
+                    status,_,body=egress.send('/v1/chat/completions',payload)
+                    self.assertEqual((status,json.loads(body)['error']),
+                                     (402,{'message':'provider_out_of_credit','code':provider.case['status']}) if provider.case['credit'] else
+                                     (provider.case['status'],{'message':'honcho_upstream_rejected','code':provider.case['status']}))
+            credit=sum(case['credit'] for case in cases)
+            row=ledger.usage('2000-01-01')[0]
+            self.assertEqual((row['failed'],row['out_of_credit']),(len(cases),credit))
+            # Health says it in words, like the parts Hermes counts.
+            shown=honcho_rows(root,'2000-01-01')[0]
+            self.assertIn(f'{credit} the provider account is out of credit or over its limit',why(shown))
+
     def test_monthly_cutover_is_durable_and_does_not_erase_pilot(self):
         with tempfile.TemporaryDirectory() as root:
             path=Path(root)/'budget.sqlite';ledger=Ledger(path)
@@ -413,6 +454,7 @@ class BudgetTests(unittest.TestCase):
                       # next try prepares it in the new epoch, so Honcho must not drop the batch.
                       http(409,'guard_context_changed'),http(409,'guard_transition_pending')]:
             with self.assertRaises(PreparationUnavailable): failing(error)('current','/v1/embeddings',{'input':'fixture'})
+        with self.assertRaises(meter.OutOfCredit): failing(http(503,'provider_out_of_credit'))('current','/v1/embeddings',{'input':'fixture'})
         for error in [http(403,'bound_guard_context_required'),http(409,'memory_context_retired'),http(422,'guard_candidate_rejected')]:
             with self.assertRaises(Rejected) as refused: failing(error)('current','/v1/embeddings',{'input':'fixture'})
             self.assertNotIsInstance(refused.exception,PreparationUnavailable)
@@ -428,6 +470,7 @@ class BudgetTests(unittest.TestCase):
             {'event':'memory_preparation_refused','route':'/v1/embeddings','status':403,'reason':None}])
 
     def test_preparation_outage_answers_503_and_refusal_answers_403_without_spending(self):
+        def unpaid(workspace,route,payload,background): raise meter.OutOfCredit()
         def unavailable(workspace,route,payload,background): raise PreparationUnavailable()
         def refused(workspace,route,payload,background): raise Rejected('memory_preparation_refused')
         with tempfile.TemporaryDirectory() as root:
@@ -446,6 +489,7 @@ class BudgetTests(unittest.TestCase):
                 return result['status'],result['headers'].get('Retry-After'),json.loads(request.wfile.getvalue())['error']['message']
             self.assertEqual(post(unavailable),(503,'15','memory_preparation_unavailable'))
             self.assertEqual(post(refused),(403,None,'memory_preparation_refused'))
+            self.assertEqual(post(unpaid),(402,None,'provider_out_of_credit'),'learning waits as for its own model (ADR-0485)')
             self.assertEqual(transport.calls,[]);self.assertEqual(ledger.report()['reserved_usd'],0)
 
     def test_concurrent_budget_restart_and_zero_egress(self):

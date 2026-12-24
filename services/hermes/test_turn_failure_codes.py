@@ -62,8 +62,8 @@ def broker(script, guard):
     Model calls are answered as scripted: 'drop' streams the start of an answer and then cuts the connection, as the
     broker does when the safety epoch moves on mid-answer; 'ok' streams a whole answer, the text after it if there is one,
     and ends for the reason after that;
-    'look_up' asks for a tool, after the text beside it if there is one, 'empty' ends without a word and 'refused' is the provider's own refusal. Secret checks are
-    answered as scripted too: 'pass' returns the payload guarded; ('json', status, body) is the secret check's refusal."""
+    'look_up' asks for a tool, after the text beside it if there is one, 'empty' ends without a word, 'refused' is the provider's own refusal and 'unpaid' the broker's
+    answer when the provider account is out of credit. Secret checks are answered as scripted too: 'pass' returns the payload guarded; ('json', status, body) is the secret check's refusal."""
     calls = []
     checks = []
 
@@ -96,9 +96,11 @@ def broker(script, guard):
                 return
             action = script[min(len(calls), len(script) - 1)]
             calls.append(action)
-            if action[0] == 'refused':
-                body = json.dumps({'type': 'error', 'error': {'type': 'invalid_request_error', 'message': 'synthetic'}}).encode()
-                self.send_response(400)
+            if action[0] in ('refused', 'unpaid'):
+                body = json.dumps({'type': 'error', 'error': {'type': 'invalid_request_error', 'message': 'synthetic'}}
+                                  if action[0] == 'refused' else {'error': 'provider_out_of_credit', 'provider_status': 400},
+                                  separators=(',', ':')).encode()
+                self.send_response(400 if action[0] == 'refused' else 402)
                 self.send_header('content-type', 'application/json')
                 self.send_header('content-length', str(len(body)))
                 self.end_headers()
@@ -230,6 +232,18 @@ class TurnFailureCodeTests(unittest.TestCase):
         result, calls, checks = self.turn([('ok',)], [('json', 409, {'error': 'detector_contract_rejected'})])
         self.assertEqual((result['state'], calls), ('failed', []))
         self.assertEqual((result['failure_reason'], result.get('failure_cause')), ('nocheh_error', 'detector_contract_rejected'))
+
+    def test_an_account_out_of_credit_ends_the_turn_at_once_and_says_so(self):
+        # The model call or the secret check before it meets the empty account (ADR-0485). Asking again for minutes, as
+        # Hermes does after a 503, would outlast a notes review.
+        unpaid = ('json', 402, {'error': 'provider_out_of_credit', 'provider_status': 400})
+        for script, guard, cause, model_calls in (([('unpaid',)], [('pass',)], 'billing:400', 1), ([('ok',)], [unpaid], 'billing', 0)):
+            with self.subTest(cause=cause):
+                started = time.monotonic()
+                result, calls, checks = self.turn(script, guard)
+                self.assertEqual((result['state'], result['failure_reason'], result.get('failure_cause')), ('failed', 'rate_limited', cause))
+                self.assertEqual(len(calls), model_calls)
+                self.assertLess(time.monotonic() - started, 60)
 
     def test_a_turn_without_nochehs_data_tools_stops_before_the_model(self):
         # Nocheh's endpoint is down, or it lists fewer tools than the turn expects: the turn names the cause and no model call runs.

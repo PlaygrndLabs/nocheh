@@ -4,6 +4,7 @@ import {canonical,digest} from '../archive.js';
 import {HttpError,object} from '../http.js';
 import type pg from 'pg';
 import {agentOperation,type Agent} from '../agent/agent.js';
+import {NO_CREDIT} from '../security/out-of-credit.js';
 import {enterFamily,leaveFamily,releaseOperation,requestWorkflow,type ExecutionAuthority} from '../workflows/store.js';
 import type {SourceReference} from './archive.js';
 import {emptied,type DerivedRepository} from './derived.js';
@@ -592,6 +593,13 @@ export class NativeReviewRepository {
         const output=await this.derived.record({operation_id:operationId,source:job.source_reference,parents:[job.input_reference],kind:'runtime_result',content:Buffer.from(canonical({state:'done'})),
           producer:this.agent.id,producer_version:protocol,configuration:{review_id:id},provenance:{binding:job.binding,native_receipt:id}});
         return await complete(output.id);
+      }
+      // The provider account is out of credit, which is no fault of the review: it waits, and the try does not count. So do the
+      // other waiting reviews, so that one of them finds out for all (ADR-0485).
+      if(result.state==='failed'&&result.error_code===NO_CREDIT) {
+        await db.query(`UPDATE native_review_jobs SET state='pending',attempts=greatest(0,attempts-1),reconciliations=0,updated_at=now() WHERE id=$1`,[id]);
+        await db.query(`UPDATE native_review_jobs SET error_code=$1,next_attempt=greatest(next_attempt,now()+interval '15 minutes') WHERE state='pending'`,[NO_CREDIT]);
+        console.warn(JSON.stringify({event:'native_review_waits',code:NO_CREDIT}));return 'pending';
       }
       if(result.state==='failed') {
         // Hermes reports failed only when the review left the notes unchanged, so it may run again at growing gaps. With no

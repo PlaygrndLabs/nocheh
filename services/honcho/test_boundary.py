@@ -99,7 +99,7 @@ class BoundaryTests(unittest.IsolatedAsyncioTestCase):
         try:
             async with httpx.AsyncClient(transport=httpx.MockTransport(lambda req:requests.append(req) or httpx.Response(200,json={}))) as client:
                 class Reconciler:
-                    calls=[]
+                    calls=[];MAX_SYNC_ATTEMPTS=20
                     # Like Honcho's own batch sync: an embedding call that fails leaves its rows pending, counted as failed.
                     @staticmethod
                     async def _sync_message_embeddings(db,rows,store):
@@ -112,6 +112,7 @@ class BoundaryTests(unittest.IsolatedAsyncioTestCase):
                         if rows[0].id=='broken': raise ValueError('broken')
                         return len(rows),0
                 bind_reconciler(Reconciler)
+                self.assertGreaterEqual(Reconciler.MAX_SYNC_ATTEMPTS*10/60/24,6,'tried for most of a week, 10 minutes apart')
                 row=lambda id,workspace:SimpleNamespace(id=id,workspace_name=workspace)
                 rows=[row('a1','alpha'),row('b1','beta'),row('n1',None),row('a2','alpha'),row('e1','')]
                 self.assertEqual(await Reconciler._sync_message_embeddings('db',rows,None),(3,2))

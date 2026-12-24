@@ -8,6 +8,7 @@ import {prepareArchiveFiles} from '../preparation.js';
 import {guardState,prepareGuarded} from '../guarded.js';
 import {preparationStatus,waitForPreparation} from './preparation-status.js';
 import {dispatchCommitted} from '../assistant.js';
+import {NO_CREDIT} from '../security/out-of-credit.js';
 import type {ExecutionAuthority,WorkflowFamily,WorkflowState} from './store.js';
 
 export type Observation={state:WorkflowState;stage:string;attempts:number;next_attempt:number;waiting_reason:string|null};
@@ -47,5 +48,6 @@ export function pipelineOperations(pool:pg.Pool,config:Settings,call:RuntimeCall
 
 export function executionFailure(error:unknown,attempts:number):Observation {
   if(error instanceof HttpError&&['archive_integrity_failed','scope_denied','space_policy_changed'].includes(error.code))return observation('failed','admission',attempts,Date.now());
-  return observation('retryable_failed','admission',attempts+1,Date.now()+Math.min(3600000,30000*2**Math.min(attempts,7)),'workflow_execution_failed');
+  return observation('retryable_failed','admission',attempts+1,Date.now()+Math.min(3600000,30000*2**Math.min(attempts,7)),
+    error instanceof HttpError&&error.code===NO_CREDIT?NO_CREDIT:'workflow_execution_failed');
 }

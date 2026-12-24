@@ -5,6 +5,7 @@ import {executionFailure,type Observation,type WorkflowOperation} from './pipeli
 import {workflowIdentity} from './client.js';
 import {safeMetadata} from './boundary.js';
 import {failureSummary} from '../http.js';
+import {NO_CREDIT} from '../security/out-of-credit.js';
 import {recordStages} from '../stores/stage-timings.js';
 
 const waiting=(reason='owner_paused'):Observation=>({state:'waiting',stage:'admission',attempts:0,next_attempt:Date.now()+30000,waiting_reason:reason});
@@ -81,6 +82,10 @@ export async function advanceWorkflow(pool:pg.Pool,id:string,dispatch:number,fam
       console.warn(JSON.stringify({event:'workflow_observation_invalid',family,state:typeof result.state==='string'&&/^[a-z_]{1,40}$/.test(result.state)?result.state:'unknown'}));
       result={state:'failed',stage:'admission',attempts:Number.isSafeInteger(result.attempts)?result.attempts:0,next_attempt:Date.now(),waiting_reason:'workflow_execution_failed'};
     }
+    // A try that found no free place, or its family held for a moment, did nothing: the preparation still stands where its
+    // last try failed, with that try's reason and the tries counted, so the gaps between them go on growing (ADR-0485).
+    if(family==='preparation'&&(row.state==='retryable_failed'||row.waiting_reason===NO_CREDIT)&&result.state==='waiting'&&['receipt_pending','owner_paused'].includes(result.waiting_reason!))
+      result={...result,state:row.state,attempts:row.attempts,waiting_reason:row.waiting_reason};
     if(background.has(family))result=pacedWait(result,await waitingBackground(pool,background));
     // The domain receipt remains authoritative even if the last step output or
     // run acknowledgment was lost. Reconciliation observes it before any effect.

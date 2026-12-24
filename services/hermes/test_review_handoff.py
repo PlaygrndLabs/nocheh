@@ -181,6 +181,34 @@ class ReviewHandoffTests(unittest.TestCase):
         self.assertEqual([(c.kwargs['reason'],c.kwargs.get('cause')) for c in record.call_args_list],
                          [('provider_error','overloaded:529'),('timed_out',None)])
 
+    def test_a_review_the_provider_refused_for_credit_says_so_until_it_runs_again(self):
+        # The account is out of credit: that says nothing about the review, so Nocheh is told and tries it again later,
+        # also after a newer epoch's profile replaced this one with its receipt (ADR-0485).
+        import json,shutil
+        credentials=SimpleNamespace(runtime=lambda:{'api_mode':'chat_completions'})
+        receipts=self.profile/'reviews';receipts.mkdir();marker=self.root/'nocheh-review-runs'/(self.body['id']+'.failed')
+        def ended(cause):
+            def run(*args,**kwargs):
+                (receipts/self.body['id']).write_text('failed')
+                return SimpleNamespace(returncode=0,stdout=json.dumps({'state':'failed','error_code':'assistant_runtime_unavailable',
+                    'failure_reason':'rate_limited','failure_cause':cause,'usage':{'calls':1}}).encode())
+            return run
+        unpaid={'state':'failed','error_code':'provider_out_of_credit'}
+        with patch('services.hermes.security_transport.isolated_enabled',return_value=False),patch('services.hermes.usage.record'):
+            with patch('services.hermes.review_worker.subprocess.run',side_effect=ended('billing:400')):
+                self.assertEqual(start(self.root,self.policy,'model',credentials,self.body),{'state':'running'})
+                self.assertEqual(self.wait_state(self.body,'failed'),unpaid)
+            # Any other failure of the next run is an ordinary one again.
+            with patch('services.hermes.review_worker.subprocess.run',side_effect=ended('rate_limit:429')):
+                self.assertEqual(start(self.root,self.policy,'model',credentials,self.body),{'state':'running'})
+                self.assertEqual(self.wait_state(self.body,'failed'),{'state':'failed'})
+            with patch('services.hermes.review_worker.subprocess.run',side_effect=ended('billing')):
+                self.assertEqual(start(self.root,self.policy,'model',credentials,self.body),{'state':'running'})
+                self.wait_state(self.body,'failed')
+        self.assertNotIn(b'synthetic',marker.read_bytes())
+        shutil.rmtree(self.profile)
+        self.assertEqual(observe(self.root,self.policy,self.body),unpaid)
+
     def test_a_review_a_safety_change_stopped_logs_which_change_by_code(self):
         # A review the broker refused after it began, such as for a newer safety epoch, says in the agent's log which
         # change stopped it, by code only (ADR-0387); a finished review logs nothing.

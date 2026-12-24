@@ -11,6 +11,11 @@ from pathlib import Path
 from . import agent_log
 from .scopes import Scopes, Scope,check_claims
 from .assistant_gateway import prepare_profile
+from .usage import NO_CREDIT,credit_code
+
+
+# What a failed review's marker says when the provider account was out of credit; any other failed one says b'{}'.
+NO_CREDIT_MARK=json.dumps({'error_code':NO_CREDIT}).encode()
 
 
 def observe(root,policy,body):
@@ -47,6 +52,9 @@ def observe(root,policy,body):
             with lease.open('rb') as file:
                 try:fcntl.flock(file,fcntl.LOCK_EX|fcntl.LOCK_NB)
                 except BlockingIOError:return {'state':'running'}
+        # Failed for want of credit, not for anything in the review (ADR-0485).
+        if native in ('failed','not_found') and failed.is_file() and failed.read_bytes()==NO_CREDIT_MARK:
+            return {'state':'failed','error_code':NO_CREDIT}
         if native in ('running','failed'):return {'state':native}
         # A failed receipt goes with its epoch's profile once a newer epoch's profile
         # replaces it; the supervisor's own failed marker still says it had no effect.
@@ -129,10 +137,11 @@ def start(root,policy,model,credentials,body):
         owned=locks.pop_all()
         def execute():
             with owned:
-                before=notes_snapshot(profile);refused=False
+                before=notes_snapshot(profile);refused=False;mark=b'{}'
                 try:
                     result=_review(profile,policy,model,credentials,body)
                     if result.get('state')=='done':immutable_file(directory,body['id']+'.done',b'{}')
+                    if result.get('error_code')==NO_CREDIT:mark=NO_CREDIT_MARK
                 except LaunchRefused:refused=True
                 except Exception:
                     # The start marker survives. Observation reports ambiguity
@@ -144,7 +153,7 @@ def start(root,policy,model,credentials,body):
                 # So does one the launcher refused before any turn ran: it changed nothing and may run again.
                 try:
                     if failed_receipt(profile,body['id']) or refused and not_begun(profile,body['id'],before):
-                        immutable_file(directory,body['id']+'.failed',b'{}')
+                        immutable_file(directory,body['id']+'.failed',mark)
                 except Exception:pass
         try:threading.Thread(target=execute,daemon=True,name='nocheh-memory-review').start()
         except BaseException:owned.close();raise
@@ -250,6 +259,7 @@ def _review(profile,policy,model,credentials,body):
             record('memory_review',used,model,value.get('state')!='done',reason='interrupted' if given_up else reason,
                    cause=None if given_up else cause,again=reason=='input_limit' and body.get('final_attempt') is False)
             if value.get('state')!='done':unfinished(value.get('state'),reason,cause,used,counts)
+            if value.get('state')=='failed':value.update(credit_code(cause))
             # The memory operations the review asked for, so a note it rewrote keeps that note's sources.
             found=value.pop('memory_ops',None);ops=found if isinstance(found,list) else None
         return value

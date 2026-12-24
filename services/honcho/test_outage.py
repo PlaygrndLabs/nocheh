@@ -36,6 +36,7 @@ class OutageTests(unittest.TestCase):
         self.assertEqual(outage(ConnectionError(),lost),(None,True))
         self.assertEqual(outage(Answer(503,'embedding_route_cooling_down',Retry_After='41'),lost),(41,True),'the thinking before it was paid')
         self.assertEqual(outage(Answer(403,'monthly_thinking_limit_reached'),lost),(LONGEST,False),'a limit is no fault of the task')
+        self.assertEqual(outage(wrapped(Answer(402,'provider_out_of_credit')),lost),(None,False),'nor is an account out of credit')
         self.assertEqual(outage(Answer(503,'memory_preparation_unavailable',Retry_After='15'),lost),(15,True))
         for error in (Answer(403,'memory_preparation_refused'),Answer(400),Answer(502,'honcho_unoffered_tool_refused',X_Should_Retry='false'),
                       Wrapped(),ValueError('a reply that is no JSON')):
@@ -103,6 +104,14 @@ class BindingTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(await self.fail(Answer(403,'monthly_budget_exhausted')))
             self.now[0]=self.pause.until
         self.assertEqual((self.attempts,self.log),({},[]))
+
+    async def test_an_account_out_of_credit_fails_no_task_and_is_asked_again_within_the_hour(self):
+        waits=[]
+        for _ in range(3*TRIES):
+            self.assertTrue(await self.fail(Answer(402,'provider_out_of_credit')))
+            waits.append(self.pause.until-self.now[0]);self.now[0]=self.pause.until
+        self.assertEqual((waits[:3],max(waits)),([60,120,240],LONGEST))
+        self.assertEqual((self.attempts,self.log),({},[]),'none is lost, and none waits for a Retry')
 
     async def test_learning_pays_for_no_thinking_while_embeddings_still_fail(self):
         met=[None];asked=[]
