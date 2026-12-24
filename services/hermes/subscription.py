@@ -48,9 +48,8 @@ def reply_shape(content, finish_reason=None):
             'prose_after': 0 <= end < len(stripped) - 1, 'finish_reason': finish_reason}
 
 
-def embedded_literals(content):
-    """The literals list of the single distinct {"literals": [...]} object inside prose or a fence.
-    No object, or two different ones, is not an answer."""
+def embedded(content, name):
+    """The single distinct {name: ...} object inside prose or a fence. No object, or two different ones, is not an answer."""
     import json
     decoder, found = json.JSONDecoder(), []
     for index, char in enumerate(content):
@@ -60,7 +59,7 @@ def embedded_literals(content):
             value, _ = decoder.raw_decode(content, index)
         except ValueError:
             continue
-        if isinstance(value, dict) and set(value) == {"literals"} and value not in found:
+        if isinstance(value, dict) and set(value) == {name} and value not in found:
             found.append(value)
     return found[0] if len(found) == 1 else None
 
@@ -75,7 +74,7 @@ def detector_reply(content, text, finish_reason=None):
     try:
         parsed = json.loads(content)
     except (ValueError, TypeError):
-        parsed = embedded_literals(content) if isinstance(content, str) else None
+        parsed = embedded(content, 'literals') if isinstance(content, str) else None
         if parsed is None:
             raise DetectorContractError('detector_json_rejected', reply_shape(content, finish_reason)) from None
     if not isinstance(parsed, dict) or set(parsed) != {"literals"}:

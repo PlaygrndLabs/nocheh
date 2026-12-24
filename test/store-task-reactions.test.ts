@@ -168,7 +168,7 @@ test('a read, the workflow note and a history scan are shown who put which react
     await react(OWNER,'Owner',newest-1,208,emoji('👌'));
     const known=telegram;telegram=null;
     await s.taskReads.run(50);
-    assert.deepEqual((await db.query(`SELECT state,tries,reason FROM task_reads WHERE state<>'done' AND state<>'skipped'`)).rows,[{state:'pending',tries:1,reason:'telegram_unavailable'}]);
+    assert.deepEqual((await db.query(`SELECT state,tries,waits_since IS NULL AS free FROM task_reads WHERE state<>'done' AND state<>'skipped'`)).rows,[{state:'pending',tries:0,free:false}]);
     telegram=known;await db.query('UPDATE task_reads SET next_at=now()');await s.taskReads.run(50);
     const reactions=asked.filter(question=>question.message.reaction);
     assert.deepEqual(reactions.map(question=>[question.topic,question.message.from,question.message.reaction,question.about[0].at,question.about[0].text.slice(0,18)]),

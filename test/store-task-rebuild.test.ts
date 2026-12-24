@@ -7,6 +7,7 @@ import pg from 'pg';
 import {digest,type Envelope} from '../src/archive.js';
 import type {Reader} from '../src/access.js';
 import {chatDirectory,chatIdFor,installChatsForTest} from '../src/chats.js';
+import {HttpError} from '../src/http.js';
 import {installMembersForTest} from '../src/members.js';
 import {honchoEngine} from '../src/memory/honcho.js';
 import {ensureConnection} from '../src/stores/chats.js';
@@ -166,6 +167,23 @@ test('a rebuild scans what is older than a week and dates work by its messages, 
     await drain();
     assert.deepEqual(scanned.map(question=>[question.before?.map((entry:any)=>[entry.id,entry.text,entry.tasks]),question.messages[0].text]),
       [[undefined,'Old message 1'],[Array.from({length:15},(_,index)=>[undefined,`Old message ${index+26}`,index===14?[task(scanned[1],'Old work').id]:undefined]),'Old message 41']]);
+
+    // While no model answers, a scan waits for up to a day and then goes on where it was (ADR-0483); a window whose answers
+    // cannot be used is tried five times.
+    const refuse=(status:number)=>()=>{throw new HttpError(status,'runtime_unavailable');};
+    const again=async(scan:string,waited='0 hours')=>{await db.query('UPDATE task_scans SET next_at=now(),waits_since=waits_since-$2::interval WHERE id=$1',[digest(key+scan),waited]);await s.taskReads.scanNext();
+      const row=(await db.query('SELECT state,windows,waits_since IS NOT NULL AS waits,round(extract(epoch FROM next_at-now())/60) AS due FROM task_scans WHERE id=$1',[digest(key+scan)])).rows[0];
+      return [row.state,row.windows,row.waits,Number(row.due)];};
+    for(const scan of [':scan-4',':scan-5'])await db.query('INSERT INTO task_scans(id,project_id,groups,until,next_at) VALUES($1,$2,$3,now(),$4)',[digest(key+scan),project,[A],'infinity']);
+    scanAnswer=refuse(503);
+    for(let tries=0;tries<8;tries++)assert.deepEqual(await again(':scan-4'),['running',0,true,5]);
+    assert.deepEqual(await again(':scan-4','10 hours'),['running',0,true,30]);
+    scanAnswer=()=>[];assert.deepEqual(await again(':scan-4'),['running',1,false,0]);
+    scanAnswer=refuse(503);assert.deepEqual(await again(':scan-4'),['running',1,true,5]);
+    assert.deepEqual((await again(':scan-4','25 hours')).slice(0,2),['failed',1]);
+    scanAnswer=refuse(400);const tried:unknown[]=[];
+    for(let tries=1;tries<=5;tries++)tried.push((await again(':scan-5'))[0]);
+    assert.deepEqual(tried,['running','running','running','running','failed']);
   } finally {
     // What this test wrote outside the archive goes, so a later test finds no project or read of it.
     await db.query('DELETE FROM task_reads WHERE project_id=$1 OR group_id=$2',[project,A]);

@@ -77,14 +77,14 @@ test('auto update reads each group message once and keeps the project\'s tasks c
   let serial=1000;const start=1_800_000_000;
   // One Telegram update of GP1's topic 7 (or of another chat), `at` minutes after the start. An edit keeps the minute its
   // message was `sent`, as Telegram does.
-  const say=async(from:string,text:string,at:number,{chat=GP1,topic=GP1_TOPIC_KEY as string|null,name='Person',edit=0,reaction=0,reply=0,sent=at}:{chat?:string;topic?:string|null;name?:string;edit?:number;reaction?:number;reply?:number;sent?:number}={})=>{
+  const say=async(from:string,text:string,at:number,{chat=GP1,topic=GP1_TOPIC_KEY as string|null,name='Person',edit=0,reaction=0,reply=0,sent=at,checked=true}:{chat?:string;topic?:string|null;name?:string;edit?:number;reaction?:number;reply?:number;sent?:number;checked?:boolean}={})=>{
     const update=++serial,id=edit||update,group=chat.startsWith('-');
     const base={date:start+sent*60,chat:{id:Number(chat),type:group?'supergroup':'private',...(group?{title:'Fixture group'}:{})}};
     const payload=reaction?{update_id:update,message_reaction:{...base,message_id:reaction,user:{id:Number(from),is_bot:false,first_name:name},old_reaction:[],new_reaction:[{type:'emoji',emoji:text}]}}
       :{update_id:update,[edit?'edited_message':'message']:{...base,message_id:id,...(edit?{edit_date:start+at*60}:{}),...(topic?{message_thread_id:Number(topic),is_topic_message:true}:{}),from:{id:Number(from),is_bot:false,first_name:name},text,...(reply?{reply_to_message:{...base,message_id:reply}}:{})}};
     const envelope:Envelope={version:1,key:key+':'+update,origin:'live',bot_id:key,kind:'telegram_update',scope:chat,source_id:String(reaction?update:id),revision:String(update),
       occurred_at:String(start+at*60),text:reaction?null:text,payload};
-    const reference=(await s.capture.capture(envelope)).source.reference;await s.guards.prepare(reference,'fixture',s.detect);return {...reference,message:id};
+    const reference=(await s.capture.capture(envelope)).source.reference;if(checked)await s.guards.prepare(reference,'fixture',s.detect);return {...reference,message:id};
   };
   const row=async(id:string)=>(await db.query('SELECT state,reason,tries,project_id,applied,unsure FROM task_reads WHERE event_id=$1',[id])).rows[0];
   const add=(name:string,body:Record<string,unknown>)=>s.tasks.create(owner,{operation_id:key+':'+name,...body});
@@ -757,21 +757,40 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     assert.deepEqual([shipped.length,shipped[0].id!==trackedTask.id],[1,true],'a /track whose task went to the trash is read again, and its task comes back');
     assert.equal((await s.taskReads.scans(owner,P1)).scans[0]!.rebuild,true,'the owner sees the rebuild among the scans');
 
-    // The model does not answer: asked again later, a little later each time, then given up on. An odd answer counts the same.
+    // No model answers, such as with no credit left at its provider (ADR-0483): one read finds out for all of them, and they
+    // wait as long as that lasts, up to a week. An odd answer is asked for again a few times, a little later each time.
+    const waits=async(event:string)=>{const {state,tries,due}=(await db.query('SELECT state,tries,round(extract(epoch FROM next_at-now())/30)*30 AS due FROM task_reads WHERE event_id=$1',[event])).rows[0];
+      return [state,tries,Number(due)];};
+    const later=async(waited:string)=>{await db.query(`UPDATE task_reads SET next_at=now()+(waits_since IS NULL)::int*interval '1 day',waits_since=now()-$1::interval WHERE state='pending'`,[waited]);
+      const from=asked.length;await s.taskReads.run();return asked.slice(from).map(question=>question.message.text);};
     answer=Error('runtime_unavailable');
-    const lost=await say(OWNER,'Payment API is blocked by the login page',11,{name:'Owner'});
+    const lost=await say(OWNER,'Payment API is blocked by the login page',11,{name:'Owner'}),next=await say(OWNER,'The invoice comes next',12,{name:'Owner'}),calls=asked.length;
     assert.equal(await s.taskReads.run(),0);
-    assert.deepEqual([(await row(lost.id)).state,(await row(lost.id)).tries],['pending',1]);
+    assert.deepEqual([asked.length-calls,await waits(lost.id),await waits(next.id)],[1,['pending',0,60],['pending',0,30]]);
     assert.equal(await s.taskReads.run(),0,'not asked again at once');
+    assert.deepEqual([await later('10 hours'),await waits(lost.id),await waits(next.id)],[['Payment API is blocked by the login page'],['pending',0,3600],['pending',0,1800]]);
+    assert.deepEqual([await later('8 days'),(await row(lost.id)).state,(await row(lost.id)).reason,(await row(next.id)).state],[['Payment API is blocked by the login page','The invoice comes next'],'failed','runtime_unavailable','failed']);
     answer={changes:[{task:'t1'}]};
-    for(let tries=2;tries<=READ_TRIES;tries++){await db.query('UPDATE task_reads SET next_at=now() WHERE event_id=$1',[lost.id]);await s.taskReads.run();}
-    assert.deepEqual([(await row(lost.id)).state,(await row(lost.id)).reason],['failed','task_read_answer_rejected']);
+    const odd=await say(OWNER,'Payment API is blocked again',13,{name:'Owner'});await s.taskReads.run();
+    assert.deepEqual(await waits(odd.id),['pending',1,30]);
+    for(let tries=2;tries<=READ_TRIES;tries++){await db.query('UPDATE task_reads SET next_at=now() WHERE event_id=$1',[odd.id]);await s.taskReads.run();}
+    assert.deepEqual([(await row(odd.id)).state,(await row(odd.id)).reason],['failed','task_read_answer_rejected']);
+
+    // A message whose secret check is still open waits too, looked at less and less often, and is read once it is checked.
+    answer={changes:[]};
+    const open=await say(OWNER,'The invoice is on its way',14,{name:'Owner',checked:false}),never=await say(OWNER,'Nobody ever checks this',15,{name:'Owner',checked:false});
+    await s.taskReads.run();
+    assert.deepEqual([(await row(open.id)).state,(await waits(open.id))[2]],['pending',0]);
+    assert.deepEqual([await later('10 hours'),await waits(open.id)],[[],['pending',0,1800]]);
+    await s.guards.prepare(open,'fixture',s.detect);
+    assert.deepEqual([await later('6 days'),(await row(open.id)).state,(await row(never.id)).state],[['The invoice is on its way'],'done','pending']);
+    assert.deepEqual([await later('8 days'),(await row(never.id)).state,(await row(never.id)).reason],[[],'skipped','not_ready']);
 
     // Turned off again: a message asks for no read, and one that still waits is left unread.
-    const waiting=await say(OWNER,'Payment API is done',12,{name:'Owner'});
+    const waiting=await say(OWNER,'Payment API is done',16,{name:'Owner'});
     settings=await s.tasks.settings(owner);
     await s.tasks.saveSettings(owner,{revision:settings.revision,auto_update:false});
-    assert.equal(await row((await say(OWNER,'Not read',13)).id),undefined);
+    assert.equal(await row((await say(OWNER,'Not read',17)).id),undefined);
     assert.equal(await s.taskReads.run(),1);
     assert.equal((await row(waiting.id)).reason,'turned_off');
   } finally {restore();await s.prepared.settled();await stores.close();await rm(root,{recursive:true,force:true});}

@@ -58,6 +58,8 @@ CREATE INDEX IF NOT EXISTS task_reads_code ON task_reads(project_id,created_at) 
 ALTER TABLE task_reads ADD COLUMN IF NOT EXISTS tasks text[] NOT NULL DEFAULT '{}';
 -- A read of a reaction that only an export lists (ADR-0464; ExportedPut) holds it in put and has no message of its own.
 ALTER TABLE task_reads ADD COLUMN IF NOT EXISTS put jsonb CHECK(put IS NULL OR jsonb_typeof(put)='object');
+-- Since when a read waits for its message to be ready, or for a model that answers (ADR-0483).
+ALTER TABLE task_reads ADD COLUMN IF NOT EXISTS waits_since timestamptz;
 -- A to-do list of a group that auto update has read (ADR-0406): per item, the task it stands for and a digest of its
 -- words, so an edit of the list shows what was added, renamed or taken off. It keeps no words of the list.
 -- How a group works, as a short note (ADR-0413): learned by Nocheh from the group's own messages, or written by the
@@ -88,6 +90,8 @@ CREATE TABLE IF NOT EXISTS task_scans (
 -- A rebuild's scan (ADR-0437) reads only the messages no read holds, dates what it writes by them without keeping it off
 -- the current list, and holds every read until it ends.
 ALTER TABLE task_scans ADD COLUMN IF NOT EXISTS fresh boolean NOT NULL DEFAULT false;
+-- Since when a scan's next window waits for a model that answers (ADR-0483).
+ALTER TABLE task_scans ADD COLUMN IF NOT EXISTS waits_since timestamptz;
 -- The task a scan found a message to be about while it changed nothing (ADR-0465), by the message's event. What it changed
 -- from a message, the task's history knows.
 CREATE TABLE IF NOT EXISTS task_scan_links (
@@ -114,15 +118,17 @@ export async function requestTaskRead(client:Pick<pg.PoolClient,'query'>,source:
 export const WORKFLOW_MESSAGES=400,WORKFLOW_TEXT=300,WORKFLOW_ROOM=45000,WORKFLOW_FEWEST=30,WORKFLOW_DAYS=7,WORKFLOW_NOTE=2000;
 /** A history scan (ADR-0414) asks about up to SCAN_WINDOW messages at once, each cut to SCAN_TEXT characters, within
  *  SCAN_ROOM characters, and shows the SCAN_BEFORE messages right before them (ADR-0477); it may make up to SCAN_CHANGES
- *  changes, of which SCAN_NEW new tasks (ADR-0476). A window the model does not answer is asked again up to SCAN_TRIES times
- *  before the scan stops as failed. */
-export const SCAN_WINDOW=40,SCAN_BEFORE=15,SCAN_TEXT=500,SCAN_ROOM=24000,SCAN_CHANGES=40,SCAN_NEW=20,SCAN_TRIES=5;
+ *  changes, of which SCAN_NEW new tasks (ADR-0476). The scan stops as failed after SCAN_TRIES tries of a window, or once it
+ *  has waited SCAN_WAIT_HOURS for a model that answers (ADR-0483). */
+export const SCAN_WINDOW=40,SCAN_BEFORE=15,SCAN_TEXT=500,SCAN_ROOM=24000,SCAN_CHANGES=40,SCAN_NEW=20,SCAN_TRIES=5,SCAN_WAIT_HOURS=24;
 /** A rebuild (ADR-0437) reads the messages of this many last days one by one, and older ones in its scan's windows, which
  *  takes a small part of the time (ADR-0473). */
 export const REBUILD_DAYS=7;
-/** A message waits this long for its conversation, its files and its secret check before it is left unread. */
-export const READ_WAIT_MINUTES=60;
-/** A read the model did not answer is asked again this many times, a little later each time. */
+/** A message waits this long for its conversation, its files, its secret check and a model that answers before it is left
+ *  unread: as long as the chat before it that a read is shown (ADR-0483). */
+export const READ_WAIT_DAYS=7;
+/** A read that fails in any other way, such as one whose answer cannot be used, is tried this many times, a little later each
+ *  time. */
 export const READ_TRIES=5;
 /** At most this many changes, and this many new tasks among them, are taken from one message. */
 export const READ_CHANGES=5,READ_NEW=2;
@@ -391,6 +397,15 @@ const shownRow=(row:any,gone?:ReadonlySet<string>):ReadRow=>({event:row.event_id
   ...(row.code?{code:codeSource(row.code as CodeItem)}:{}),...(row.put?.event?{message:row.put.event}:{})});
 /** A waiting change of a read `r`, as SQL over its entry `u`: not answered yet, and its task, when it names one, is still on a list. */
 const WAITS=`NOT u ? 'resolved' AND (u->>'task' IS NULL OR EXISTS (SELECT 1 FROM owner_tasks t WHERE t.id=u->>'task' AND t.deleted_at IS NULL))`;
+
+/** What a model answers. When its provider refuses the call, such as with no credit left, or it is out of reach, that is a 503;
+ *  an answer that cannot be used stays its question's own failure. */
+const answered=async<T>(asked:Promise<T>):Promise<T>=>asked.catch(error=>{
+  const code=error instanceof HttpError?error.code:'runtime_unavailable';
+  throw new HttpError(code==='detector_contract_rejected'||error instanceof HttpError&&error.status===400?502:503,code);
+});
+/** Whether nothing answered, which says nothing of what was asked. */
+const unanswered=(error:unknown)=>error instanceof HttpError&&error.status===503;
 
 type Deps={control:pg.Pool;archive:ArchiveRepository;access:SourceAccessRepository;guards:GuardRepository;contexts:LearningContextRepository;
   prepared:PreparedContextRepository;preparation:PreparationRepository;projects:ProjectRepository;tasks:TaskRepository;call:RuntimeCall;
@@ -697,7 +712,7 @@ export class TaskReadRepository {
       const window=await this.scanWindow(scan,group,view);
       if(!window.rows) {
         // Every message of this group is read: on to the next group, or done.
-        await s.control.query(`UPDATE task_scans SET spot=spot+1,after_at=0,after_id='',tries=0,problem=NULL,updated_at=now() WHERE id=$1 AND state='running'`,[scan.id]);
+        await s.control.query(`UPDATE task_scans SET spot=spot+1,after_at=0,after_id='',tries=0,waits_since=NULL,problem=NULL,updated_at=now() WHERE id=$1 AND state='running'`,[scan.id]);
         return true;
       }
       let outcome:Outcome={state:'done',applied:[],unsure:[]};
@@ -712,13 +727,16 @@ export class TaskReadRepository {
       }
       const applied=outcome.state==='done'?outcome.applied:[],unsure=outcome.state==='done'?outcome.unsure:[];
       await s.control.query(`UPDATE task_scans SET after_at=$2,after_id=$3,messages=messages+$4,windows=windows+$5,added=added+$6,changed=changed+$7,left_out=left_out+$8,
-        tries=0,problem=NULL,updated_at=now() WHERE id=$1 AND state='running'`,
+        tries=0,waits_since=NULL,problem=NULL,updated_at=now() WHERE id=$1 AND state='running'`,
         [scan.id,window.cursor.at,window.cursor.id,window.messages,window.question?1:0,applied.filter(entry=>entry.created).length,applied.filter(entry=>!entry.created).length,unsure.length]);
       return true;
     } catch(error) {
       const code=error instanceof HttpError&&/^[a-z][a-z0-9_]{0,59}$/.test(error.code)?error.code:'task_scan_failed';
-      if(Number(scan.tries)+1>=SCAN_TRIES)return finish('failed',code);
-      await s.control.query(`UPDATE task_scans SET tries=tries+1,problem=$2,next_at=now()+make_interval(mins=>5*power(2,tries)::int),updated_at=now() WHERE id=$1`,[scan.id,code]);
+      const waits=unanswered(error),given=waits?scan.waits_since&&Date.now()-new Date(scan.waits_since).getTime()>SCAN_WAIT_HOURS*3600000:Number(scan.tries)+1>=SCAN_TRIES;
+      if(given)return finish('failed',code);
+      if(waits)await s.control.query(`UPDATE task_scans SET waits_since=coalesce(waits_since,now()),problem=$2,next_at=now()+greatest(interval '5 minutes',(now()-waits_since)/20),updated_at=now()
+        WHERE id=$1`,[scan.id,code]);
+      else await s.control.query(`UPDATE task_scans SET tries=tries+1,problem=$2,next_at=now()+make_interval(mins=>5*power(2,tries)::int),updated_at=now() WHERE id=$1`,[scan.id,code]);
       return true;
     }
   }
@@ -930,15 +948,15 @@ export class TaskReadRepository {
     // The scan reads what no read holds, so the reads of what it reads in their place go.
     await s.control.query('DELETE FROM task_reads WHERE event_id=ANY($1::text[])',[[...gone,...listed.filter(put=>put.at<from).map(put=>put.read)]]);
     // Each other read waits again, dated by its message so the oldest is read first; its next round's changes are new ones.
-    if(again.length)await s.control.query(`UPDATE task_reads r SET state='pending',reason=NULL,answer=NULL,applied='[]'::jsonb,unsure='[]'::jsonb,tries=0,next_at=now(),
+    if(again.length)await s.control.query(`UPDATE task_reads r SET state='pending',reason=NULL,answer=NULL,applied='[]'::jsonb,unsure='[]'::jsonb,tries=0,waits_since=NULL,next_at=now(),
         round=r.round+1,created_at=to_timestamp(v.at),updated_at=now() FROM unnest($1::text[],$2::bigint[]) v(id,at) WHERE r.event_id=v.id`,
       [again.map(row=>row.id),again.map(row=>Number(row.at))]);
     // The news of the code too, dated by its newest piece; news that still gathers is read anyway.
-    if(code)await s.control.query(`UPDATE task_reads SET state='pending',reason=NULL,answer=NULL,applied='[]'::jsonb,unsure='[]'::jsonb,tries=0,next_at=now(),
+    if(code)await s.control.query(`UPDATE task_reads SET state='pending',reason=NULL,answer=NULL,applied='[]'::jsonb,unsure='[]'::jsonb,tries=0,waits_since=NULL,next_at=now(),
         round=round+1,created_at=(code->'news'->-1->>'at')::timestamptz,updated_at=now() WHERE project_id=$1 AND group_id=ANY($2::text[]) AND code IS NOT NULL AND gathers IS NULL`,[project,groups]);
     // And each of those reactions, dated by when it was put.
     if(puts.length)await s.control.query(`INSERT INTO task_reads(event_id,put,created_at) SELECT v.id,v.put,to_timestamp((v.put->>'at')::bigint) FROM unnest($1::text[],$2::jsonb[]) v(id,put)
-      ON CONFLICT(event_id) DO UPDATE SET put=excluded.put,state='pending',reason=NULL,answer=NULL,applied='[]'::jsonb,unsure='[]'::jsonb,tries=0,next_at=now(),
+      ON CONFLICT(event_id) DO UPDATE SET put=excluded.put,state='pending',reason=NULL,answer=NULL,applied='[]'::jsonb,unsure='[]'::jsonb,tries=0,waits_since=NULL,next_at=now(),
         round=task_reads.round+1,created_at=excluded.created_at,updated_at=now()`,
       [puts.map(put=>put.read),puts.map(({object,user,name,at,reaction})=>JSON.stringify({object,user,name,at,reaction}))]);
     await s.control.query(`UPDATE task_scans SET next_at=now(),updated_at=now() WHERE id=$1 AND next_at='infinity'`,[id]);
@@ -956,7 +974,7 @@ export class TaskReadRepository {
       // from now on starts a read of its own.
       const row=(await this.s.control.query(`UPDATE task_reads SET next_at=now()+interval '3 minutes',gathers=NULL,updated_at=now() WHERE event_id=(SELECT event_id FROM task_reads
         WHERE state='pending' AND next_at<=now() ORDER BY created_at,event_id LIMIT 1 FOR UPDATE SKIP LOCKED)
-        RETURNING event_id,tries,answer,round,project_id,group_id,code,put,created_at<now()-make_interval(mins=>$1) AS late`,[READ_WAIT_MINUTES])).rows[0];
+        RETURNING event_id,tries,answer,round,project_id,group_id,code,put,coalesce(waits_since<now()-make_interval(days=>$1),false) AS late`,[READ_WAIT_DAYS])).rows[0];
       if(!row)break;
       // A rebuild that sends the message to be read again while this read runs starts a new round (ADR-0437): what this
       // read finds is then written nowhere, and the new round reads it again.
@@ -966,7 +984,9 @@ export class TaskReadRepository {
           :await this.read(id,row.answer,round);
         if(outcome.state==='waiting') {
           if(row.late===true)await this.settle(id,'skipped','not_ready',round);
-          else await this.s.control.query(`UPDATE task_reads SET next_at=now()+interval '5 seconds' WHERE event_id=$1 AND state='pending'`,[id]);
+          // Looked at again after a twentieth of the time it has waited: soon at first, and seldom once it waits for days.
+          else await this.s.control.query(`UPDATE task_reads SET waits_since=coalesce(waits_since,now()),next_at=now()+greatest(interval '5 seconds',(now()-waits_since)/20)
+            WHERE event_id=$1 AND state='pending'`,[id]);
           continue;
         }
         if(outcome.state==='skipped')await this.settle(id,'skipped',outcome.reason,round);
@@ -975,13 +995,22 @@ export class TaskReadRepository {
           await this.supersede(id,[...outcome.applied,...outcome.unsure].map(entry=>entry.task).filter((task):task is string=>!!task));
         settled++;
       } catch(error) {
-        // The model, its provider or a store did not answer: asked again later, a little later each time, then given up on.
         const code=error instanceof HttpError&&/^[a-z][a-z0-9_]{0,59}$/.test(error.code)?error.code:'task_read_failed',tries=Number(row.tries)+1;
-        if(tries>=READ_TRIES){await this.settle(id,'failed',code,round);settled++;}
+        if(unanswered(error)&&row.late!==true){await this.hold(id,code);break;}
+        // Tried again later, a little later each time, then given up on.
+        if(unanswered(error)||tries>=READ_TRIES){await this.settle(id,'failed',code,round);settled++;}
         else await this.s.control.query(`UPDATE task_reads SET tries=$2,reason=$3,next_at=now()+make_interval(secs=>30*power(2,$2-1)),updated_at=now() WHERE event_id=$1 AND round=$4`,[id,tries,code,round]);
       }
     }
     return settled;
+  }
+  /** No model answered, which says nothing of the message (ADR-0483): every read waits, a twentieth of the time it has waited
+   *  so far and at least half a minute, so the oldest still goes first. The one that met it waits twice as long: should the
+   *  provider refuse that message alone, the others go on. */
+  private async hold(id:string,code:string):Promise<void> {
+    await this.s.control.query(`UPDATE task_reads SET waits_since=coalesce(waits_since,now()),reason=CASE WHEN event_id=$1 THEN $2 ELSE reason END,updated_at=now(),
+        next_at=CASE WHEN event_id=$1 THEN now()+2*pause ELSE greatest(next_at,now()+pause) END
+      FROM (SELECT event_id AS held,greatest(interval '30 seconds',(now()-waits_since)/20) AS pause FROM task_reads WHERE state='pending') w WHERE event_id=held`,[id,code]);
   }
   /**
    * A later message about a task says where it stands now (ADR-0415): a change that still waits for the owner from an
@@ -1076,8 +1105,9 @@ export class TaskReadRepository {
       const chat=await this.chat({event:id},space,view,binding,trial??{hours:CHAT_HOURS,least:CHAT_LEAST});
       // The pull requests of the project's linked repositories, as they stood when the message was sent (ADR-0450).
       const pulls=s.pulls?await s.pulls.pullsAt(project.id,(at??Math.floor(Date.now()/1000))*1000,seconds=>localMinute(seconds,view.zone)):[];
-      // A read of a custom emoji that Telegram cannot be asked about now is tried again: which one it is, is what it says.
-      const names=await this.emojiNames(reactions);
+      // A read of a custom emoji that Telegram cannot be asked about now waits: which one it is, is what it says.
+      const names=await this.emojiNames(reactions).catch(error=>{if(unanswered(error))return null;throw error;});
+      if(!names)return {state:'waiting'};
       // The message it answers or is put on, and the tasks that one was about when it was read: the words of a branch's post need
       // not be the task's. It is shown as the chat shows it, for memory learns from none that only an export brought. What a chat
       // leaves out, such as Nocheh's own message, comes from what memory reads with this one.
@@ -1444,10 +1474,10 @@ export class TaskReadRepository {
     const actor:Reader={admin:false,scope:null,space,turnEvent:id,purpose:'filter',generation:binding.generation,guard_epoch:binding.epoch};
     // The messages' words were read through the secret check already; everything else in the question is checked here.
     await s.prepared.allow(actor,seen);
-    const checked=await s.prepared.prepare(actor,payload,s.detect) as Record<string,unknown>,subject=(extra.mode==='workflow'?'task-workflow:':'task-read:')+own;
+    const checked=await s.prepared.prepare(actor,payload,(text,background)=>answered(s.detect(text,background))) as Record<string,unknown>,subject=(extra.mode==='workflow'?'task-workflow:':'task-read:')+own;
     const credential=await s.prepared.audience.turn(s.serviceToken,actor,id,Date.now()+180000,{kind:'filter',subject,attempt:randomBytes(8).toString('hex'),person:'owner'});
     let response:Record<string,unknown>;
-    try{response=await s.call('tasks.read',{...extra,question:checked,archive_credential:credential},120000);}
+    try{response=await answered(s.call('tasks.read',{...extra,question:checked,archive_credential:credential},120000));}
     finally{await closeSubject(s.control,'filter',subject,'filter_finished');}
     return response;
   }

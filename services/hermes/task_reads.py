@@ -2,7 +2,7 @@
 import json
 from collections import Counter
 from .second_opinion import settle
-from .subscription import _call_subscription
+from .subscription import _call_subscription, embedded
 from .prompts import text
 
 # The answer as a schema, for providers that hold a model to one. Every field is always present and plain, and `set`
@@ -32,6 +32,14 @@ NOTE_FORMAT = {"type": "json_schema", "json_schema": {"name": "task_workflow", "
 NOTE_LIMIT = 2000
 # The instruction each kind of question is asked by.
 INSTRUCTIONS = {'read': 'tasks.auto_update', 'workflow': 'tasks.workflow', 'scan': 'tasks.scan', 'code': 'tasks.code'}
+
+
+def answer_of(content, name):
+    """The {name: ...} a model answered. One held to no schema may put it in a Markdown code fence or a sentence."""
+    try:
+        return json.loads(content)
+    except ValueError:
+        return embedded(content, name)
 
 
 def answer_format(base_url, schema=ANSWER_FORMAT):
@@ -64,11 +72,11 @@ def read_tasks(credentials, model, body):
     binding = ARCHIVE_CREDENTIAL.set(body.get('archive_credential'))
     try:
         if mode == 'workflow':
-            return answered(credentials, model, messages, NOTE_FORMAT, note_of)[0]
+            return answered(credentials, model, messages, NOTE_FORMAT, 'note', note_of)[0]
         used = []
 
         def ask():
-            changes, usage = answered(credentials, model, messages, ANSWER_FORMAT, changes_of)
+            changes, usage = answered(credentials, model, messages, ANSWER_FORMAT, 'changes', changes_of)
             used.append(usage)
             return changes
         changes, spent = settle(ask, at_once=mode == 'scan', stages=[stage['id'] for stage in question.get('stages') or []]), Counter()
@@ -80,15 +88,15 @@ def read_tasks(credentials, model, body):
         ARCHIVE_CREDENTIAL.reset(binding)
 
 
-def answered(credentials, model, messages, schema, take):
-    """One call: what `take` finds in its answer, and the numbers of its usage."""
+def answered(credentials, model, messages, schema, name, take):
+    """One call: what `take` finds in its answer, a {name: ...}, and the numbers of its usage."""
     from .usage import record, response_usage
     base_url = getattr(credentials, 'base_url', '')
     response, failed, usage = None, True, None
     try:
         response = _call_subscription(credentials, model, messages, answer_format(base_url, schema))
         usage = response_usage(response, model, base_url)
-        found = take(json.loads(response.choices[0].message.content))
+        found = take(answer_of(response.choices[0].message.content, name))
         failed = False
         return found, {name: value for name, value in usage.items() if isinstance(value, (int, float))}
     finally:

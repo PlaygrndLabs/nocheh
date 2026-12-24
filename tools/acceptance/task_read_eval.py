@@ -27,7 +27,7 @@ from tools.acceptance.model_rehearsal import read_upstream
 from tools.paths import ROOT
 from services.hermes.prompts import DEFAULTS
 from services.hermes.second_opinion import settle
-from services.hermes.task_reads import answer_format, note_of, NOTE_FORMAT
+from services.hermes.task_reads import answer_format, answer_of, note_of, NOTE_FORMAT
 
 # A read's instruction, a history scan's for a question marked with '_mode': 'scan' (ADR-0414), a workflow note's for one
 # marked 'workflow' (ADR-0413), and the one for news of the code for one marked 'code' (ADR-0458).
@@ -1627,7 +1627,7 @@ def answer(url, key, model, effort, body, timeout):
     seconds = round(time.monotonic() - start, 3)
     usage = payload.get('usage') or {}
     try:
-        answer = json.loads(payload['choices'][0]['message']['content'])
+        answer = answer_of(payload['choices'][0]['message']['content'], 'note' if mode == 'workflow' else 'changes')
         if mode == 'workflow':
             note = note_of(answer)
             # Beside the owner's text a note may have nothing to add; without one, storage refuses it.
