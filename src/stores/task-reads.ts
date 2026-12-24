@@ -140,8 +140,9 @@ export const READ_CHANGES=5,READ_NEW=2;
 const ANSWERED_CHANGES=250;
 /** A read is shown the chat before its message (ADR-0438): what people sent in the message's own chat or topic in the
  *  CHAT_HOURS before it, and at least the last CHAT_LEAST messages of the CHAT_LEAST_DAYS before it whatever their age,
- *  oldest first, each cut to CHAT_TEXT characters; the newest that fit in CHAT_ROOM characters are kept. */
-export const CHAT_HOURS=168,CHAT_LEAST=30,CHAT_LEAST_DAYS=30,CHAT_TEXT=500,CHAT_ROOM=100000;
+ *  oldest first, each cut to CHAT_TEXT characters; the newest that fit in CHAT_ROOM characters are kept, which leaves room for
+ *  the rest of a question, 200,000 in all. */
+export const CHAT_HOURS=168,CHAT_LEAST=30,CHAT_LEAST_DAYS=30,CHAT_TEXT=500,CHAT_ROOM=90000;
 /** With a chat, a scan's window or a workflow note's messages go at most this many of the reactions on them, the newest
  *  (ADR-0460). A reaction comes with this much of the words of the message it is on, and a reply with as much of the one it
  *  answers (ADR-0465). */
@@ -157,8 +158,6 @@ const newestOf=(which:string)=>`SELECT DISTINCT ON (r.object_id) e.id,r.object_i
   ORDER BY r.object_id,e.received_at DESC,e.id DESC`;
 /** Each message in the archive scopes $1. */
 const LATEST=newestOf('e.scope=ANY($1::text[])');
-/** The room the titles of a project's other tasks may take in one question, which holds 200,000 in all. */
-const OTHER_TITLES_ROOM=20000;
 /** A to-do list is read up to this many items, and may change one task per item (Telegram lets a list hold 30). */
 export const LIST_ITEMS=30;
 const FIELDS=['title','stage','priority','waits_on','blocked_by','due','notes'] as const;
@@ -324,14 +323,7 @@ function listPart(view:AutoView,space:string,today:string,workflow:HowItWorks,wh
     const title=chats.get(chat)?.title??null,above=whole&&!here(chat)?parentSpace(chat):null;
     return above?[chats.get(above)?.title,title].filter(Boolean).join(' › ')||null:title;
   };
-  // The other tasks' titles fit a share of the question: the reader counts a letter outside ASCII as six.
-  const titled:{id:string;title:string;closed?:true}[]=[];let room=OTHER_TITLES_ROOM;
-  for(const task of view.tasks) {
-    if(!task.brief||unshown.has(task.id))continue;
-    const title=cut(task.title,80),size=40+[...title].reduce((sum,char)=>sum+(char.charCodeAt(0)<128?1:6*char.length),0);
-    if(size>room)break;
-    room-=size;titled.push({id:taskName.get(task.id)!,title,...(task.state==='open'?{}:{closed:true as const})});
-  }
+  const titled=view.tasks.filter(task=>task.brief&&!unshown.has(task.id)).map(task=>({id:taskName.get(task.id),title:cut(task.title,80),...(task.state==='open'?{}:{closed:true})}));
   return {
     stages:view.stages.map(stage=>({id:stage.id,name:stage.name,kind:stage.category})),
     priorities:view.priorities.map(priority=>({level:priority.level,name:priority.name})),
@@ -709,10 +701,10 @@ export class TaskReadRepository {
     if(spot>=groups.length)return finish('done');
     const group=groups[spot]!;
     // The list as of where this window begins, so work finished shortly before it is still there to be found (ADR-0472).
-    const view=await s.tasks.autoView(scan.project_id,group,new Date(Number(scan.after_at)*1000));
-    if(!view)return finish('stopped','turned_off');
+    const listWith=(tied:string[]=[])=>s.tasks.autoView(scan.project_id,group,new Date(Number(scan.after_at)*1000),tied),now=await listWith();
+    if(!now)return finish('stopped','turned_off');
     try {
-      const window=await this.scanWindow(scan,group,view);
+      const {view,...window}=await this.scanWindow(scan,group,now,listWith);
       if(!window.rows) {
         // Every message of this group is read: on to the next group, or done.
         await s.control.query(`UPDATE task_scans SET spot=spot+1,after_at=0,after_id='',tries=0,waits_since=NULL,halved=0,problem=NULL,updated_at=now() WHERE id=$1 AND state='running'`,[scan.id]);
@@ -744,8 +736,9 @@ export class TaskReadRepository {
     }
   }
   /** The next messages of one group for a scan, after its last one and up to its end, with the reactions put meanwhile, and
-   *  the question about them. */
-  private async scanWindow(scan:Record<string,any>,group:string,view:AutoView) {
+   *  the question about them. It is asked with the list as `now`, or `listWith` the tasks that these messages are tied to
+   *  (ADR-0491). */
+  private async scanWindow(scan:Record<string,any>,group:string,now:AutoView,listWith:(tied:string[])=>Promise<AutoView|null>) {
     const s=this.s,binding=await s.guards.state(),chats=directory();
     const to:Audience={space:group,whole:true,principal:s.access.principal(group),binding:binding as GuardBinding,bots:new Set(await nochehTelegramAccounts(s.control))};
     const since=scan.since?Math.floor(new Date(scan.since).getTime()/1000):0,until=Math.floor(new Date(scan.until).getTime()/1000);
@@ -756,7 +749,7 @@ export class TaskReadRepository {
     // holds in any of its versions: that read is read again once the scan ends (ADR-0437).
     const read=scan.fresh?await this.held(rows.map(row=>row.object_id as string)).then(objects=>new Set(rows.filter(row=>objects.has(row.object_id)).map(row=>row.id as string)))
       :new Set((await s.control.query(`SELECT event_id FROM task_reads WHERE event_id=ANY($1::text[]) AND state='done'`,[rows.map(row=>row.id)])).rows.map(row=>row.event_id as string));
-    const {aliases,taskName,byAccount}=named(view),minute=(at:number)=>new Date(at*1000).toISOString().slice(0,16).replace('T',' ');
+    const {byAccount}=named(now),minute=(at:number)=>new Date(at*1000).toISOString().slice(0,16).replace('T',' ');
     const listed:{at:number;entry:Record<string,unknown>;said:Said}[]=[],seen:string[]=[],earlier:{object:string;says:Record<string,unknown>}[]=[];
     const answers=await this.answered(rows,to,minute,byAccount);
     const most=SCAN_WINDOW>>Number(scan.halved);
@@ -783,10 +776,10 @@ export class TaskReadRepository {
       if(!last||put.at>last.at)last={id:last?.id??row,space:last?.space??space,at:put.at};
     }
     // A run of messages that are all passed over still moves the scan on.
-    if(!last)return {rows:rows.length,messages,cursor,question:null,said:new Map<string,Said>(),last:{id:'',space:group,at:0},binding};
+    if(!last)return {view:now,rows:rows.length,messages,cursor,question:null,said:new Map<string,Said>(),last:{id:'',space:group,at:0},binding};
     listed.sort((a,b)=>a.at-b.at);
     // What an earlier window, or a read, found the message to be about that one of these answers or is put on (ADR-0465).
-    const tasks=await this.tasksNamed(earlier.map(item=>item.object),taskName);
+    const on=earlier.map(item=>item.object),tied=await this.tasksOn(on),view=tied.length?await listWith(tied)??now:now,{aliases,taskName}=named(view),tasks=await this.tasksNamed(on,taskName);
     for(const {object,says} of earlier)if(tasks.has(object))says.tasks=tasks.get(object);
     // The talk goes on from the messages right before the window, so a short "done" at its start is read by what it answers.
     const before=await this.chat({at:listed[0]!.at-1},group,view,binding,{hours:CHAT_HOURS,least:SCAN_BEFORE,most:SCAN_BEFORE},{when:minute,taskName});
@@ -799,7 +792,7 @@ export class TaskReadRepository {
     const payload={project:scan.project_name??(await s.control.query('SELECT name FROM projects WHERE id=$1',[scan.project_id])).rows[0]?.name,group:place?.title??null,
       ...listPart(view,group,day,workflow,minute),history:{from:listed[0]!.entry.at,to:listed.at(-1)!.entry.at},...(pulls.length?{pull_requests:pulls}:{}),
       ...(before.messages.length?{before:before.messages}:{}),messages:withMoments(listed.map((item,index)=>({id:'m'+(index+1),...item.entry})),workflow)};
-    return {rows:rows.length,messages,cursor,question:{payload,aliases,seen},said:new Map(listed.map((item,index)=>['m'+(index+1),item.said])),last:{...last,at:last.at*1000},binding};
+    return {view,rows:rows.length,messages,cursor,question:{payload,aliases,seen},said:new Map(listed.map((item,index)=>['m'+(index+1),item.said])),last:{...last,at:last.at*1000},binding};
   }
 
   /** The reactions exports list (ADR-0464), as `where` picks them, oldest first: none of Nocheh's own (`bots`), nor of a person
@@ -868,6 +861,16 @@ export class TaskReadRepository {
       if(name&&!known.includes(name)&&known.length<10)found.set(object_id,[...known,name]);
     }
     return found;
+  }
+  /** The tasks that any of these messages was about, in any of its versions. */
+  private async tasksOn(objects:readonly string[]):Promise<string[]> {
+    return [...new Set([...(await this.tasksOf((await this.versions(objects)).map(item=>item.event_id))).values()].flat())];
+  }
+  /** The tasks that the message of `event` is tied to before it is read (ADR-0491): what its earlier versions, the message it answers
+   *  and the one it is put on were about. */
+  private async tied(event:string):Promise<string[]> {
+    return this.tasksOn((await this.s.archive.pool.query(`SELECT r.object_id AS id FROM source_observations o JOIN source_revisions r ON r.id=o.revision_id WHERE o.event_id=$1
+      UNION SELECT target_id FROM source_relations WHERE event_id=$1 AND kind IN ('reply_to','reaction_to')`,[event])).rows.map(row=>row.id as string));
   }
   /** Every version of these messages. */
   private async versions(objects:readonly string[]):Promise<{object_id:string;event_id:string}[]> {
@@ -1060,21 +1063,23 @@ export class TaskReadRepository {
     if(!groupSpace(space))return {state:'skipped',reason:'not_a_group'};
     const project=(await s.projects.effective(space)).project;
     if(!project||project.state!=='active')return {state:'skipped',reason:'no_project'};
+    const row=(await s.archive.pool.query('SELECT payload,occurred_at FROM events WHERE id=$1',[id])).rows[0];
+    let words:unknown,raw:ListEvent|null=null,edited:unknown=null,reactions:unknown=null;
+    try{const payload=JSON.parse(row.payload.toString());words=payload?.message?.text;raw=checklistOf(payload);edited=payload?.edited_message;reactions=payload?.message_reaction?.new_reaction;}catch{}
+    // What an earlier read kept of this to-do list, when the message is one or reports on one.
+    const found=raw?(await s.control.query('SELECT version,items FROM task_checklists WHERE group_id=$1 AND message_id=$2',[space,raw.message])).rows[0]:null;
+    const tied=[...await this.tied(id),...Object.values((found?.items??{}) as ListState['items']).flatMap(item=>item.task??[])];
     // A day the message names ("tomorrow") counts from when it was sent, also when it is read later (ADR-0421).
-    const sent=(await s.access.stores.archive.query('SELECT occurred_at FROM events WHERE id=$1',[id])).rows[0]?.occurred_at;
-    const at=typeof sent==='string'&&/^[0-9]{1,12}$/.test(sent)?Number(sent):null,view=await s.tasks.autoView(project.id,space,at===null?undefined:new Date(at*1000));
+    const at=/^[0-9]{1,12}$/.test(row?.occurred_at??'')?Number(row.occurred_at):null,view=await s.tasks.autoView(project.id,space,at===null?undefined:new Date(at*1000),tied);
     if(!view)return {state:'skipped',reason:'turned_off'};
     await s.control.query('UPDATE task_reads SET project_id=$2,group_id=$3 WHERE event_id=$1',[id,project.id,space]);
     // What Nocheh may not learn from it does not read here either: a hidden message, a superseded reaction, Nocheh's own
     // cards and notices, a bare bot command.
     if(!await s.access.canLearn(source.reference,binding)||await s.access.notLearned(source.reference))return {state:'skipped',reason:'not_read'};
-    // A /status or /track message already did what it asks (ADR-0399): read here too, a /track would add its task twice.
-    const row=(await s.archive.pool.query('SELECT payload FROM events WHERE id=$1',[id])).rows[0];
-    let words:unknown,raw:ListEvent|null=null,edited:unknown=null,reactions:unknown=null;
-    try{const payload=JSON.parse(row.payload.toString());words=payload?.message?.text;raw=checklistOf(payload);edited=payload?.edited_message;reactions=payload?.message_reaction?.new_reaction;}catch{}
     // Telegram can send an edit of an old message that changes nothing in it (ADR-0436): read again, it would pass for
     // a new message.
     if(edited&&typeof edited==='object'&&await this.unchangedEdit(id,edited as Record<string,unknown>))return {state:'skipped',reason:'edit_unchanged'};
+    // A /status or /track message already did what it asks (ADR-0399): read here too, a /track would add its task twice.
     // A rebuild put the task a /track added in the trash (ADR-0437): its next round reads the message like any other, so
     // the task comes back with the rest of the list.
     if(isTaskCommand(words)&&!(round>0&&(await s.control.query(`SELECT 1 FROM owner_tasks WHERE source_event=$1 AND deleted_at IS NOT NULL AND NOT tracks_topic`,[id])).rowCount))
@@ -1097,8 +1102,6 @@ export class TaskReadRepository {
         if(error instanceof HttpError&&error.status===403)return {state:'skipped',reason:'not_read'};
         throw error;
       }
-      // What an earlier read kept of this to-do list, when the message is one or reports on one.
-      const found=raw?(await s.control.query('SELECT version,items FROM task_checklists WHERE group_id=$1 AND message_id=$2',[space,raw.message])).rows[0]:null;
       // How this group works (ADR-0413): a topic reads its group's note.
       const workflow=await this.howItWorks(parentSpace(space)??space,project.id,seconds=>localMinute(seconds,view.zone));
       // New tasks earlier reads suggested that still wait for the owner (ADR-0428): this message may be about one of them.
@@ -1145,7 +1148,11 @@ export class TaskReadRepository {
     const s=this.s,own=groupSpace(group)?(await s.projects.effective(group)).project:null;
     if(own?.id!==project||own.state!=='active')return {state:'skipped',reason:'no_project'};
     // The chat and the code as they stand now; read again by a rebuild, as they stood at the news (ADR-0437).
-    const last=item.news.at(-1)!,at=round?Date.parse(last.at):Date.now(),view=await s.tasks.autoView(project,group,new Date(at));
+    const last=item.news.at(-1)!,at=round?Date.parse(last.at):Date.now();
+    // The tasks that name the branch, and those earlier news of it was about: a push may say no more than "fix tests".
+    const tied=item.main||!item.branch?[]:(await s.control.query(`SELECT id FROM owner_tasks t WHERE t.project_id=$1 AND t.deleted_at IS NULL AND ($2=ANY(t.branches)
+      OR t.id IN (SELECT unnest(r.tasks) FROM task_reads r WHERE r.project_id=$1 AND r.code->>'branch'=$2 AND r.state='done')) ORDER BY t.updated_at DESC,t.id`,[project,item.branch])).rows.map(task=>task.id as string);
+    const view=await s.tasks.autoView(project,group,new Date(at),tied);
     if(!view)return {state:'skipped',reason:'turned_off'};
     const shown=(seconds:number)=>localMinute(seconds,view.zone),pulls=s.pulls?await s.pulls.newsAt(project,at,shown,item):{news:null,others:[]};
     // Its repository was unlinked meanwhile.
@@ -1157,10 +1164,7 @@ export class TaskReadRepository {
       // The model is asked under a one-time key of a message Nocheh may read, the chat's newest: a group where nobody
       // wrote lately has none, and no chat to judge by.
       if(!chat.newest)return {state:'skipped',reason:'no_chat'};
-      // The tasks that name the branch, and those earlier news of it was about: a push may say no more than "fix tests".
-      const same=item.main||!item.branch?[]:(await s.control.query(`SELECT id FROM owner_tasks t WHERE t.project_id=$1 AND t.deleted_at IS NULL AND ($2=ANY(t.branches)
-        OR t.id IN (SELECT unnest(r.tasks) FROM task_reads r WHERE r.project_id=$1 AND r.code->>'branch'=$2 AND r.state='done')) ORDER BY t.updated_at DESC,t.id`,
-        [project,item.branch])).rows.map(task=>taskName.get(task.id)).filter((task):task is string=>!!task);
+      const same=tied.map(task=>taskName.get(task)).filter((task):task is string=>!!task);
       const titles=[...new Set(item.news.flatMap(news=>news.titles??[]))].slice(-CODE_TITLES),by=[...new Set(item.news.map(news=>news.by).filter((who):who is string=>!!who))];
       const commits=item.news.reduce((sum,news)=>sum+Math.max(news.commits??0,news.titles?.length??0),0),when=(iso:string)=>shown(Math.floor(Date.parse(iso)/1000));
       const news={at:when(last.at),...(item.kind==='push'
@@ -1185,7 +1189,7 @@ export class TaskReadRepository {
     const space=row?await s.access.space({store:'archive',kind:'event',id:row.id,revision:row.revision,input_hash:row.payload_hash}):null;
     const project=space&&groupSpace(space)?(await s.projects.effective(space)).project:null;
     if(!space||!project||project.state!=='active')return {state:'skipped',reason:'no_project'};
-    const view=await s.tasks.autoView(project.id,space,new Date(at*1000));
+    const view=await s.tasks.autoView(project.id,space,new Date(at*1000),await this.tasksOn([target]));
     if(!view)return {state:'skipped',reason:'turned_off'};
     await s.control.query(`UPDATE task_reads SET project_id=$2,group_id=$3,put=put||jsonb_build_object('event',$4::text) WHERE event_id=$1`,[id,project.id,space,row!.id]);
     const on=await this.look(row!,{space,whole:false,principal:s.access.principal(space),binding,bots:new Set(await nochehTelegramAccounts(s.control))});

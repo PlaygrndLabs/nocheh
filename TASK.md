@@ -227,7 +227,8 @@ Checks and follow-ups:
   mean that some were asked again in halves ([ADR-0486](docs/adr/0486-a-window-that-fails-is-asked-again-in-halves.md)). The
   group's pinned list stays as it is until the scan is over
   ([ADR-0489](docs/adr/0489-a-groups-pinned-list-stays-while-a-rebuild-scans.md)). Then check the new list against the chat: what
-  stands as finished this week, open tasks whose message has a tick, and tasks for the same work.
+  stands as finished this week, open tasks whose message has a tick, and tasks for the same work, above all where the list held
+  more than 300 tasks before [ADR-0491](docs/adr/0491-a-long-list-shows-the-work-touched-last.md) was live.
 - Messages wait while no model answers ([ADR-0483](docs/adr/0483-a-message-waits-while-no-model-answers.md)): after the next
   time a provider refuses its calls, read only: no read of those hours is `failed` or `not_ready`, and all of them end within a
   few hours after a model answers again. Every provider is offered the schema of an answer

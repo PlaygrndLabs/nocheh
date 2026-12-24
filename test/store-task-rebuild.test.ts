@@ -12,6 +12,7 @@ import {installMembersForTest} from '../src/members.js';
 import {honchoEngine} from '../src/memory/honcho.js';
 import {ensureConnection} from '../src/stores/chats.js';
 import {connectStores,initializeStoreDatabases} from '../src/stores/connections.js';
+import {AUTO_TASKS,AUTO_TITLES} from '../src/stores/tasks.js';
 import {fixtureServices} from './fixture-agent.js';
 import {GP_GROUP_IDS,MEMBER_GP,NG_GROUP_IDS,OWNER,fixtureChats,memberAppMembers,seedChats,seedMembers,type FixtureChats} from './fixture-groups.js';
 
@@ -65,6 +66,7 @@ test('a rebuild scans what is older than a week and dates work by its messages, 
       scope:A_TG,source_id:String(id),revision:digest(JSON.stringify(entry)),occurred_at:String(at),text,payload:{chat:group,message:entry}};
     const result=await s.imports.record(owner,{event,artifacts:[],derived:[]}) as any;
     await s.guards.prepare((await s.access.archive.captured(result.id)).reference,'fixture',s.detect);
+    return id;
   };
   const reads=async()=>(await db.query('SELECT event_id,state FROM task_reads WHERE put IS NULL ORDER BY created_at,event_id')).rows.map(row=>[row.event_id as string,row.state as string]);
   const words=(question:any)=>question.messages.map((entry:any)=>entry.text??[entry.from,entry.reaction,entry.about.text]);
@@ -160,7 +162,8 @@ test('a rebuild scans what is older than a week and dates work by its messages, 
     assert.deepEqual((await db.query('SELECT state,windows,added,left_out FROM task_scans WHERE id=$1',[digest(key+':scan-2')])).rows,[{state:'done',windows:1,added:15,left_out:15}]);
 
     // A window is shown the messages right before it too (ADR-0477), each with the tasks the scan found it to be about.
-    for(let index=1;index<=42;index++)await exported(dana,'Dana',`Old message ${index}`,ago(60)+index*60);
+    const old:number[]=[];
+    for(let index=1;index<=42;index++)old.push(await exported(dana,'Dana',`Old message ${index}`,ago(60)+index*60));
     scanned.length=0;
     scanAnswer=question=>question.messages.filter((entry:any)=>entry.text==='Old message 40').map((entry:any)=>change('new',['title','stage'],{title:'Old work',stage:'doing',item:entry.id}));
     await db.query('INSERT INTO task_scans(id,project_id,groups,until) VALUES($1,$2,$3,now())',[digest(key+':scan-3'),project,[A]]);
@@ -179,6 +182,20 @@ test('a rebuild scans what is older than a week and dates work by its messages, 
     assert.deepEqual([texts[3]!.length>20,texts[3]![0],texts[4]!.length,texts[5]!.length],[true,'Old message 11',20,10]);
     assert.deepEqual(texts.filter(said=>said.length<=12).flat().filter(text=>all.includes(text)),all);
     assert.deepEqual((await db.query('SELECT state,halved,problem FROM task_scans WHERE id=$1',[digest(key+':scan-6')])).rows,[{state:'done',halved:0,problem:null}]);
+
+    // In a list too long for one question, the task that a message of the window answers, or is put on, keeps its place (ADR-0491).
+    await db.query(`INSERT INTO owner_tasks SELECT (jsonb_populate_record(t,jsonb_build_object('id',md5('a'||n)||md5('b'||n),'title','Filler work '||n,'updated_at',now()-interval '20 days'))).*
+      FROM owner_tasks t,generate_series(1,$2::int) n WHERE t.project_id=$1 AND t.title='Old work' AND t.deleted_at IS NULL`,[project,AUTO_TASKS+AUTO_TITLES]);
+    await db.query(`UPDATE owner_tasks SET updated_at=now()-interval '300 days' WHERE project_id=$1 AND title='Old work'`,[project]);
+    scanAnswer=()=>[];
+    const last=async(scan:string)=>{scanned.length=0;await db.query('INSERT INTO task_scans(id,project_id,groups,until) VALUES($1,$2,$3,now())',[digest(key+scan),project,[A]]);await drain();return scanned.at(-1)!;};
+    const without=await last(':scan-7');
+    await exported(dana,'Dana','Old message 40',ago(60)+40*60,old[39],{emoji:'✅',from:OWNER,name:'Owner',at:ago(9)+60});
+    const ticked=await last(':scan-8');
+    assert.deepEqual([without,ticked].map(question=>question.tasks.length+question.other_tasks.length),[AUTO_TASKS+AUTO_TITLES,AUTO_TASKS+AUTO_TITLES]);
+    assert.equal(task(without,'Old work'),undefined);
+    assert.deepEqual(ticked.messages.filter((entry:any)=>entry.about?.text==='Old message 40').map((entry:any)=>[entry.reaction,entry.about.tasks]),[[['✅'],[task(ticked,'Old work').id]]]);
+    await db.query("DELETE FROM owner_tasks WHERE project_id=$1 AND title LIKE 'Filler work %'",[project]);
 
     // While no model answers at all, a scan then waits for up to a day and goes on where it was (ADR-0483); a window whose
     // answers cannot be used is tried five times.
