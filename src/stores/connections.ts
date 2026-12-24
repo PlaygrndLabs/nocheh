@@ -21,7 +21,7 @@ export function connectStores(connection:pg.PoolConfig,passwords:StorePasswords)
     // No query is compiled (JIT): PostgreSQL decides on that by an estimate, and spent seconds on queries that end in
     // milliseconds (ADR-0490).
     const pool=new pg.Pool({...connection,user:databaseName(name),database:databaseName(name),password:passwords[name],
-      options:'-c jit=off',max:8,connectionTimeoutMillis:5000,statement_timeout:15000,idleTimeoutMillis:30000});
+      options:`-c jit=off ${connection.options??''}`,max:8,connectionTimeoutMillis:5000,statement_timeout:15000,idleTimeoutMillis:30000});
     const lost=()=>console.error(JSON.stringify({event:'database_connection_lost',store:name}));
     pool.on('connect',client=>client.on('error',lost));pool.on('error',lost);return pool;
   };
