@@ -2,7 +2,7 @@
 import json
 from collections import Counter
 from .second_opinion import EMPTY, settle
-from .subscription import _call_subscription, embedded
+from .subscription import _call_subscription, embedded, held_to
 from .prompts import text
 
 # The answer as a schema, for providers that hold a model to one. Every field is always present and plain, and `set`
@@ -42,17 +42,6 @@ def answer_of(content, name):
         return json.loads(content)
     except ValueError:
         return embedded(content, name)
-
-
-def held_to(schema, call):
-    """What `call` brings back when it asks a provider with the schema (ADR-0487). One that refuses that as a bad request is asked
-    once more without it: its model has the instruction alone to tell it the answer's shape."""
-    try:
-        return call(schema)
-    except Exception as error:
-        if getattr(error, 'status_code', None) not in (400, 422):
-            raise
-    return call(None)
 
 
 def read_tasks(credentials, model, body):

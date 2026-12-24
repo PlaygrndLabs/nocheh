@@ -113,23 +113,30 @@ class PromptTests(unittest.TestCase):
             _call_subscription(SubscriptionCredentials('synthetic-token'), 'model', [{'role': 'user', 'content': 'hello'}], LITERALS_FORMAT)
         self.assertEqual(sent['response_format'], LITERALS_FORMAT)
 
-    def test_secret_check_asks_anthropic_for_the_literals_schema_only(self):
-        import os
-        from .subscription import LITERALS_FORMAT, detector_format
+    def test_every_provider_is_offered_the_literals_schema(self):
+        from .subscription import LITERALS_FORMAT
         # Anthropic's OpenAI-compatible endpoint takes only a strict json_schema; it holds the answer to the contract.
         self.assertEqual(LITERALS_FORMAT['type'], 'json_schema')
         self.assertIs(LITERALS_FORMAT['json_schema']['strict'], True)
         self.assertEqual(LITERALS_FORMAT['json_schema']['schema']['required'], ['literals'])
         self.assertIs(LITERALS_FORMAT['json_schema']['schema']['additionalProperties'], False)
-        self.assertEqual(detector_format('https://api.anthropic.com/v1'), LITERALS_FORMAT)
-        for other in ('https://api.openai.com/v1', 'https://api.anthropic.com.example/v1', 'http://nocheh-security:8786/v1'):
-            self.assertIsNone(detector_format(other), other)
-        with patch.dict(os.environ, {'NOCHEH_GUARD_ROUTE_URL': 'https://api.anthropic.com/v1'}):
-            credentials = SubscriptionCredentials('synthetic-token', 'https://api.anthropic.com/v1')
-            with patch('services.hermes.subscription._call_subscription', return_value=reply({'literals': []})) as call, \
-                    patch('services.hermes.usage.record'):
-                self.assertEqual(detect_literals('Password: kite', credentials, 'model'), [])
-        self.assertEqual(call.call_args.args[3], LITERALS_FORMAT)
+        credentials = SubscriptionCredentials('synthetic-token')
+        class Refused(Exception):
+            def __init__(self, status):
+                self.status_code = status
+        def check(*answers):
+            with patch('services.hermes.subscription._call_subscription', side_effect=answers) as call, patch('services.hermes.usage.record') as record:
+                try:
+                    found = detect_literals('Password: kite', credentials, 'model')
+                except Refused as error:
+                    found = error.status_code
+            return found, [one.args[3] for one in call.call_args_list], [one.args[3] for one in record.call_args_list]
+        self.assertEqual(check(reply({'literals': ['kite']})), (['kite'], [LITERALS_FORMAT], [False]))
+        for status in (400, 422):
+            self.assertEqual(check(Refused(status), reply({'literals': ['kite']})), (['kite'], [LITERALS_FORMAT, None], [False]),
+                             'a provider that takes no schema is asked without it, and that is one check')
+            self.assertEqual(check(Refused(status), Refused(status)), (status, [LITERALS_FORMAT, None], [True]), 'refused for another reason')
+        self.assertEqual(check(Refused(401)), (401, [LITERALS_FORMAT], [True]))
 
     def test_secret_check_uses_the_owner_text_and_keeps_its_contract(self):
         credentials, mine = SubscriptionCredentials('synthetic-token'), {'guard.secret_check': 'Find only passwords. Return {"literals":[]}.'}
@@ -160,10 +167,13 @@ class PromptTests(unittest.TestCase):
                 with self.assertRaises(Refused):
                     detect_literals('Password: kite', credentials, 'model')
             self.assertEqual(call.call_count, 1, 'a refused key is not retried')
-            with patch('services.hermes.subscription._call_subscription', side_effect=[reply({'literals': ['absent']}), reply({'literals': []})]) as call:
+            with patch('services.hermes.subscription._call_subscription', side_effect=[reply({'literals': ['absent']}), reply({'literals': ['kite']})]) as call:
+                self.assertEqual(detect_literals('Password: kite', credentials, 'model'), ['kite'])
+            self.assertEqual(call.call_count, 2, 'an answer of no use is asked for once more')
+            with patch('services.hermes.subscription._call_subscription', side_effect=[reply({'literals': ['absent']})] * 2 + [reply({'literals': []})]) as call:
                 with self.assertRaises(DetectorContractError):
                     detect_literals('Password: kite', credentials, 'model')
-            self.assertEqual(call.call_count, 1, 'a bad answer is not retried')
+            self.assertEqual(call.call_count, 2, 'and then goes back to the workflow')
 
     def test_group_filter_uses_the_owner_text_and_still_adds_privacy_rules(self):
         restore = install(Boundary('on', transform=lambda url, payload: payload))

@@ -71,6 +71,40 @@ class DetectorTests(unittest.TestCase):
                 detect_literals(text,credentials,'model')
         self.assertEqual(raised.exception.shape,{'type':'NoneType','finish_reason':'stop','input_length':len(text),'parts':1})
 
+    def test_a_value_copied_in_another_spelling_hides_the_texts_own_piece(self):
+        credentials=SubscriptionCredentials('synthetic-token')
+        text='رمز وای‌فای «باغ‌های آبی ۴۴۷۱» است، نه باغ. دوباره: باغهاي آبي 4471'
+        both=['باغ‌های آبی ۴۴۷۱','باغهاي آبي 4471']
+        for value,pieces in ((both[0],both[:1]),('باغ های آبی 4471',both),('باغهایآبی۴۴۷۱',both),('باغ‌های',['باغ‌های'])):
+            with self.subTest(value=value),patch('services.hermes.subscription._call_subscription',return_value=response({'literals':[value]})):
+                self.assertEqual(detect_literals(text,credentials,'model'),pieces)
+        # Other words, other digits or nothing but invisible marks are no spelling of a piece of the text.
+        for value in ('باغ‌های سبز ۴۴۷۱','باغ‌های آبی ۴۴۷۲','\u200d'):
+            with self.subTest(value=value),patch('services.hermes.subscription._call_subscription',return_value=response({'literals':['باغ‌های',value]})):
+                with self.assertRaises(DetectorContractError) as raised:
+                    detect_literals(text,credentials,'model')
+                self.assertEqual(str(raised.exception),'detector_literal_rejected')
+
+    def test_an_answer_of_no_use_is_asked_for_once_more_and_leaves_its_kind_in_the_log(self):
+        text='Password: juniper-ONLY-7642';credentials=SubscriptionCredentials('synthetic-token')
+        said=lambda content,finish='stop':SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=content),finish_reason=finish)])
+        prose,absent,declined=said('The password is juniper-ONLY-7642'),said('{"literals":["juniper"," only"]}'),said('','content_filter')
+        good=said('{"literals":["juniper-ONLY-7642"]}')
+        def check(*answers):
+            with patch('services.hermes.subscription._call_subscription',side_effect=answers) as call,patch('services.hermes.usage.record'), \
+                    patch('services.hermes.agent_log._LOG',new_callable=io.StringIO) as log:
+                try:found=detect_literals(text,credentials,'model')
+                except DetectorContractError as error:found=str(error)
+            self.assertNotIn('juniper',log.getvalue())
+            lines=[json.loads(line) for line in log.getvalue().splitlines()]
+            return found,call.call_count,[(line['kind'],line['again']) for line in lines if line['event']=='secret_check_unusable']
+        self.assertEqual(check(prose,good),(['juniper-ONLY-7642'],2,[('detector_json_rejected',True)]))
+        self.assertEqual(check(prose,absent),('detector_literal_rejected',2,[('detector_json_rejected',True),('detector_literal_rejected',False)]))
+        # A text is hidden whole only when it was declined both times.
+        self.assertEqual(check(declined,prose),('detector_json_rejected',2,[('detector_json_rejected',False)]))
+        self.assertEqual(check(prose,declined),('detector_json_rejected',2,[('detector_json_rejected',True)]))
+        self.assertEqual(check(declined,declined),([text],2,[]))
+
     def test_a_safety_filter_decline_is_reported_as_a_refusal(self):
         text='Password: juniper-ONLY-7642'
         for content in ('',None,json.dumps({'literals':[]})):

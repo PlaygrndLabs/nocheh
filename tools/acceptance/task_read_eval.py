@@ -27,7 +27,8 @@ from tools.acceptance.model_rehearsal import read_upstream
 from tools.paths import ROOT
 from services.hermes.prompts import DEFAULTS
 from services.hermes.second_opinion import settle
-from services.hermes.task_reads import ANSWER_FORMAT, NOTE_FORMAT, SECONDS, answer_of, changes_of, held_to, note_of
+from services.hermes.subscription import held_to
+from services.hermes.task_reads import ANSWER_FORMAT, NOTE_FORMAT, SECONDS, answer_of, changes_of, note_of
 
 # A read's instruction, a history scan's for a question marked with '_mode': 'scan' (ADR-0414), a workflow note's for one
 # marked 'workflow' (ADR-0413), and the one for news of the code for one marked 'code' (ADR-0458).
