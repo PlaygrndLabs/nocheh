@@ -274,6 +274,13 @@ test('a read, the workflow note and a history scan are shown who put which react
     assert.deepEqual(asked.map(question=>[question.message.text??question.message.reaction,...under(question)]),[[['✅'],[when(700),'Owner',...refund]],[['✅'],[when(700),'Owner','The refund page is up',['Refund page']]],
       [['✅'],[when(721),'Owner','Invoice list',undefined]],[['✅'],[when(741),'Owner','Totals by month',['Totals table']]],['Works for me',[when(700),'Owner',...refund]]]);
     assert.deepEqual((await db.query("SELECT reason,count(*)::int FROM task_reads WHERE state='skipped' GROUP BY reason")).rows,[{reason:'no_words',count:3}],'the two with nothing to read, and the tick on the one that has no words beside it alone');
+    // The text of a page is long, and what its picture shows stands under it in a paragraph of its own. A later read is shown how a
+    // text starts, so that comes first (ADR-0495); the picture's own read is shown all of it.
+    const menus=Array.from({length:80},(_,index)=>'Menu '+index).join('\n'),shows='The settings page with the new export button.';
+    asked.length=0;const settings=await picture(OWNER,'Owner',765,menus+'\n\n'+shows);
+    await react(MEMBER_GP,'Mira',settings,766,emoji('✅'));await s.taskReads.run(50);
+    assert.deepEqual(asked.map(question=>question.message.text??question.message.reaction),[menus.replaceAll('\n',' ')+' '+shows,['✅']]);
+    for(const {text} of [asked[1]!.about[0],asked[1]!.chat.find((message:any)=>message.at===when(765))]){assert.ok(text.startsWith(shows+' Menu 0 Menu 1 '));assert.equal(text.length,500);}
     // So is one that only an export lists.
     await db.query('DELETE FROM task_reads WHERE event_id IN (SELECT event_id FROM reaction_states)');await db.query('DELETE FROM reaction_states');
     await imported(ownerNumber,'Owner','',701,[{emoji:'🎉',by:[{user:miraNumber,name:'Mira',at:755}]}],{id:shot});asked.length=0;

@@ -258,6 +258,14 @@ function captioned(words:Spoken,picture:Spoken|null):Spoken {
 }
 /** Whether a message carries a picture or another file: a received one, or one an export brought. */
 const carriesFile=(payload:any):boolean=>attachmentRefs(payload).length>0||['photo','file'].some(name=>typeof payload?.message?.[name]==='string');
+/** Whether what a message carries is a picture: a photo, or an image sent as a file. */
+const carriesPicture=(message:any):boolean=>!!message?.photo||/^image\//i.test(message?.document?.mime_type??message?.mime_type??'');
+/** What Nocheh reads in a picture, for a read, which is shown how a text starts (ADR-0495): `images.read` ends with what the picture
+ *  shows, in a paragraph of its own, so that comes first here, and the text in the picture after it. */
+function pictured(read:string):string {
+  const parts=read.trim().split(/\n\s*\n/);
+  return [parts.pop(),...parts].join('\n');
+}
 /** What the same person sent in a row with the message `own` of `row`, in answer to the same message or to none: before it and
  *  after it, the nearest first. */
 function inARow(row:readonly Part[],own:string):Part[][] {
@@ -1426,12 +1434,15 @@ export class TaskReadRepository {
       // An export names its sender by name and account id alone, and brings Nocheh's own messages too, which are left out (ADR-0447).
       const {name,account,own}=sender(message,bots);
       const list=own?null:checklistOf(payload),words=[typeof value?.text==='string'?value.text:''];let worded=!!list||!!words[0]!.trim();
-      // A voice note is read by what it says, and a file by its text, which starts with its summary (ADR-0425).
+      // A voice note is read by what it says, a file by its text, which starts with its summary (ADR-0425), and a picture by what it
+      // shows and the text in it.
       const selected=own||list?[]:(await s.access.stores.derived.query(`SELECT artifact_id,kind FROM derivative_selections WHERE event_id=$1
         AND kind IN ('transcript','extracted_text') AND active_revision IS NOT NULL ORDER BY id LIMIT 3`,[row.id])).rows;
       for(const selection of selected) {
         const current=await s.contexts.selections.current(row.id,selection.artifact_id,selection.kind,binding).catch(error=>{if(error instanceof HttpError)return null;throw error;});
-        if(typeof (current?.value as any)?.text==='string'){words.push((current!.value as any).text);worded||=selection.kind==='transcript'&&!!words.at(-1)!.trim();}
+        const read=(current?.value as any)?.text;
+        if(typeof read!=='string')continue;
+        words.push(selection.kind==='extracted_text'&&carriesPicture(message)?pictured(read):read);worded||=selection.kind==='transcript'&&!!read.trim();
       }
       const text=list?'':cut(words.filter(word=>word.trim()).join('\n'),CHAT_TEXT);
       // A message with no words yet, such as a voice note still being heard, is looked at again by the next read.
