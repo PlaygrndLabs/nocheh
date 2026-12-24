@@ -92,6 +92,8 @@ CREATE TABLE IF NOT EXISTS task_scans (
 ALTER TABLE task_scans ADD COLUMN IF NOT EXISTS fresh boolean NOT NULL DEFAULT false;
 -- Since when a scan's next window waits for a model that answers (ADR-0483).
 ALTER TABLE task_scans ADD COLUMN IF NOT EXISTS waits_since timestamptz;
+-- How often in a row a scan's next window failed, each time asked again with half as much (ADR-0486), at most SCAN_HALVES.
+ALTER TABLE task_scans ADD COLUMN IF NOT EXISTS halved integer NOT NULL DEFAULT 0;
 -- The task a scan found a message to be about while it changed nothing (ADR-0465), by the message's event. What it changed
 -- from a message, the task's history knows.
 CREATE TABLE IF NOT EXISTS task_scan_links (
@@ -118,9 +120,10 @@ export async function requestTaskRead(client:Pick<pg.PoolClient,'query'>,source:
 export const WORKFLOW_MESSAGES=400,WORKFLOW_TEXT=300,WORKFLOW_ROOM=45000,WORKFLOW_FEWEST=30,WORKFLOW_DAYS=7,WORKFLOW_NOTE=2000;
 /** A history scan (ADR-0414) asks about up to SCAN_WINDOW messages at once, each cut to SCAN_TEXT characters, within
  *  SCAN_ROOM characters, and shows the SCAN_BEFORE messages right before them (ADR-0477); it may make up to SCAN_CHANGES
- *  changes, of which SCAN_NEW new tasks (ADR-0476). The scan stops as failed after SCAN_TRIES tries of a window, or once it
- *  has waited SCAN_WAIT_HOURS for a model that answers (ADR-0483). */
-export const SCAN_WINDOW=40,SCAN_BEFORE=15,SCAN_TEXT=500,SCAN_ROOM=24000,SCAN_CHANGES=40,SCAN_NEW=20,SCAN_TRIES=5,SCAN_WAIT_HOURS=24;
+ *  changes, of which SCAN_NEW new tasks (ADR-0476). A window that fails is asked again at once with half as many messages and
+ *  characters, up to SCAN_HALVES times in a row, and after that with a pause (ADR-0486). The scan stops as failed after
+ *  SCAN_TRIES tries of a window, or once it has waited SCAN_WAIT_HOURS for a model that answers (ADR-0483). */
+export const SCAN_WINDOW=40,SCAN_BEFORE=15,SCAN_TEXT=500,SCAN_ROOM=24000,SCAN_CHANGES=40,SCAN_NEW=20,SCAN_HALVES=3,SCAN_TRIES=5,SCAN_WAIT_HOURS=24;
 /** A rebuild (ADR-0437) reads the messages of this many last days one by one, and older ones in its scan's windows, which
  *  takes a small part of the time (ADR-0473). */
 export const REBUILD_DAYS=7;
@@ -712,7 +715,7 @@ export class TaskReadRepository {
       const window=await this.scanWindow(scan,group,view);
       if(!window.rows) {
         // Every message of this group is read: on to the next group, or done.
-        await s.control.query(`UPDATE task_scans SET spot=spot+1,after_at=0,after_id='',tries=0,waits_since=NULL,problem=NULL,updated_at=now() WHERE id=$1 AND state='running'`,[scan.id]);
+        await s.control.query(`UPDATE task_scans SET spot=spot+1,after_at=0,after_id='',tries=0,waits_since=NULL,halved=0,problem=NULL,updated_at=now() WHERE id=$1 AND state='running'`,[scan.id]);
         return true;
       }
       let outcome:Outcome={state:'done',applied:[],unsure:[]};
@@ -727,16 +730,16 @@ export class TaskReadRepository {
       }
       const applied=outcome.state==='done'?outcome.applied:[],unsure=outcome.state==='done'?outcome.unsure:[];
       await s.control.query(`UPDATE task_scans SET after_at=$2,after_id=$3,messages=messages+$4,windows=windows+$5,added=added+$6,changed=changed+$7,left_out=left_out+$8,
-        tries=0,waits_since=NULL,problem=NULL,updated_at=now() WHERE id=$1 AND state='running'`,
+        tries=0,waits_since=NULL,halved=0,problem=NULL,updated_at=now() WHERE id=$1 AND state='running'`,
         [scan.id,window.cursor.at,window.cursor.id,window.messages,window.question?1:0,applied.filter(entry=>entry.created).length,applied.filter(entry=>!entry.created).length,unsure.length]);
       return true;
     } catch(error) {
       const code=error instanceof HttpError&&/^[a-z][a-z0-9_]{0,59}$/.test(error.code)?error.code:'task_scan_failed';
       const waits=unanswered(error),given=waits?scan.waits_since&&Date.now()-new Date(scan.waits_since).getTime()>SCAN_WAIT_HOURS*3600000:Number(scan.tries)+1>=SCAN_TRIES;
       if(given)return finish('failed',code);
-      if(waits)await s.control.query(`UPDATE task_scans SET waits_since=coalesce(waits_since,now()),problem=$2,next_at=now()+greatest(interval '5 minutes',(now()-waits_since)/20),updated_at=now()
-        WHERE id=$1`,[scan.id,code]);
-      else await s.control.query(`UPDATE task_scans SET tries=tries+1,problem=$2,next_at=now()+make_interval(mins=>5*power(2,tries)::int),updated_at=now() WHERE id=$1`,[scan.id,code]);
+      const pause=Number(scan.halved)<SCAN_HALVES?`interval '0'`:waits?`greatest(interval '5 minutes',(now()-waits_since)/20)`:'make_interval(mins=>5*power(2,tries)::int)';
+      await s.control.query(`UPDATE task_scans SET ${waits?'waits_since=coalesce(waits_since,now())':'tries=tries+1'},halved=least(halved+1,$3),problem=$2,next_at=now()+${pause},updated_at=now()
+        WHERE id=$1`,[scan.id,code,SCAN_HALVES]);
       return true;
     }
   }
@@ -756,10 +759,11 @@ export class TaskReadRepository {
     const {aliases,taskName,byAccount}=named(view),minute=(at:number)=>new Date(at*1000).toISOString().slice(0,16).replace('T',' ');
     const listed:{at:number;entry:Record<string,unknown>;said:Said}[]=[],seen:string[]=[],earlier:{object:string;says:Record<string,unknown>}[]=[];
     const answers=await this.answered(rows,to,minute,byAccount);
-    let room=SCAN_ROOM,ended=rows.length<SCAN_WINDOW*3,cursor={at:Number(scan.after_at),id:scan.after_id as string},last:{id:string;space:string;at:number}|null=null;
+    const most=SCAN_WINDOW>>Number(scan.halved);
+    let room=SCAN_ROOM>>Number(scan.halved),ended=rows.length<SCAN_WINDOW*3,cursor={at:Number(scan.after_at),id:scan.after_id as string},last:{id:string;space:string;at:number}|null=null;
     for(const row of rows) {
-      const at=Number(row.at),found=listed.length<SCAN_WINDOW&&!read.has(row.id)?await this.look(row,to):null;
-      if(listed.length>=SCAN_WINDOW){ended=false;break;}
+      const at=Number(row.at),found=listed.length<most&&!read.has(row.id)?await this.look(row,to):null;
+      if(listed.length>=most){ended=false;break;}
       if(found) {
         const {message,space}=found,topic=topicName(space,group),answer=await answers(row.id);
         const entry=entryOf(minute(at),topic,message,byAccount,{...(answer?{replies_to:answer.says}:{}),...wordsOf(message)}),size=JSON.stringify(entry).length;

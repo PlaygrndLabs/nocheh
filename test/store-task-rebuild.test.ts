@@ -168,22 +168,34 @@ test('a rebuild scans what is older than a week and dates work by its messages, 
     assert.deepEqual(scanned.map(question=>[question.before?.map((entry:any)=>[entry.id,entry.text,entry.tasks]),question.messages[0].text]),
       [[undefined,'Old message 1'],[Array.from({length:15},(_,index)=>[undefined,`Old message ${index+26}`,index===14?[task(scanned[1],'Old work').id]:undefined]),'Old message 41']]);
 
-    // While no model answers, a scan waits for up to a day and then goes on where it was (ADR-0483); a window whose answers
-    // cannot be used is tried five times.
+    // A window that fails is asked again at once with half as many messages, down to five; after one that works the next has all
+    // it may have again (ADR-0486). So one whose answers never come in time holds up nothing, and no message is passed over.
+    const all=[...Array.from({length:42},(_,index)=>`Old message ${index+1}`),first,start,card,footer];
+    scanned.length=0;scanAnswer=question=>{if(question.messages.length>12)throw new HttpError(503,'runtime_unavailable');return [];};
+    await db.query('INSERT INTO task_scans(id,project_id,groups,until) VALUES($1,$2,$3,now())',[digest(key+':scan-6'),project,[A]]);
+    await drain();
+    const texts=scanned.map(question=>question.messages.map((entry:any)=>entry.text).filter(Boolean) as string[]);
+    assert.deepEqual(texts.slice(0,3).map(said=>[said.length,said[0]]),[[40,'Old message 1'],[20,'Old message 1'],[10,'Old message 1']]);
+    assert.deepEqual([texts[3]!.length>20,texts[3]![0],texts[4]!.length,texts[5]!.length],[true,'Old message 11',20,10]);
+    assert.deepEqual(texts.filter(said=>said.length<=12).flat().filter(text=>all.includes(text)),all);
+    assert.deepEqual((await db.query('SELECT state,halved,problem FROM task_scans WHERE id=$1',[digest(key+':scan-6')])).rows,[{state:'done',halved:0,problem:null}]);
+
+    // While no model answers at all, a scan then waits for up to a day and goes on where it was (ADR-0483); a window whose
+    // answers cannot be used is tried five times.
     const refuse=(status:number)=>()=>{throw new HttpError(status,'runtime_unavailable');};
     const again=async(scan:string,waited='0 hours')=>{await db.query('UPDATE task_scans SET next_at=now(),waits_since=waits_since-$2::interval WHERE id=$1',[digest(key+scan),waited]);await s.taskReads.scanNext();
       const row=(await db.query('SELECT state,windows,waits_since IS NOT NULL AS waits,round(extract(epoch FROM next_at-now())/60) AS due FROM task_scans WHERE id=$1',[digest(key+scan)])).rows[0];
       return [row.state,row.windows,row.waits,Number(row.due)];};
     for(const scan of [':scan-4',':scan-5'])await db.query('INSERT INTO task_scans(id,project_id,groups,until,next_at) VALUES($1,$2,$3,now(),$4)',[digest(key+scan),project,[A],'infinity']);
     scanAnswer=refuse(503);
-    for(let tries=0;tries<8;tries++)assert.deepEqual(await again(':scan-4'),['running',0,true,5]);
+    for(let tries=0;tries<8;tries++)assert.deepEqual(await again(':scan-4'),['running',0,true,tries<3?0:5]);
     assert.deepEqual(await again(':scan-4','10 hours'),['running',0,true,30]);
     scanAnswer=()=>[];assert.deepEqual(await again(':scan-4'),['running',1,false,0]);
-    scanAnswer=refuse(503);assert.deepEqual(await again(':scan-4'),['running',1,true,5]);
+    scanAnswer=refuse(503);assert.deepEqual(await again(':scan-4'),['running',1,true,0]);
     assert.deepEqual((await again(':scan-4','25 hours')).slice(0,2),['failed',1]);
     scanAnswer=refuse(400);const tried:unknown[]=[];
-    for(let tries=1;tries<=5;tries++)tried.push((await again(':scan-5'))[0]);
-    assert.deepEqual(tried,['running','running','running','running','failed']);
+    for(let tries=1;tries<=5;tries++){const [state,,,due]=await again(':scan-5');tried.push(state==='running'?due:state);}
+    assert.deepEqual(tried,[0,0,0,40,'failed']);
   } finally {
     // What this test wrote outside the archive goes, so a later test finds no project or read of it.
     await db.query('DELETE FROM task_reads WHERE project_id=$1 OR group_id=$2',[project,A]);

@@ -223,8 +223,10 @@ Checks and follow-ups:
   of five answers make ([ADR-0476](docs/adr/0476-a-history-scan-counts-what-three-of-five-answers-make.md)), new work also when two
   add it ([ADR-0479](docs/adr/0479-two-answers-are-enough-for-new-work-in-a-history-scan.md)), and shows each window the talk
   before it ([ADR-0477](docs/adr/0477-a-window-of-past-messages-shows-the-talk-before-it.md)). With the first rebuild on
-  the company install, which the owner approved, note how long it takes and how many model calls, then check the new list against
-  the chat: what stands as finished this week, open tasks whose message has a tick, and tasks for the same work.
+  the company install, which the owner approved, note how long it takes and how many model calls: more than five for each window
+  mean that some were asked again in halves ([ADR-0486](docs/adr/0486-a-window-that-fails-is-asked-again-in-halves.md)). Then
+  check the new list against the chat: what stands as finished this week, open tasks whose message has a tick, and tasks for the
+  same work.
 - Messages wait while no model answers ([ADR-0483](docs/adr/0483-a-message-waits-while-no-model-answers.md)): after the next
   time a provider refuses its calls, read only: no read of those hours is `failed` or `not_ready`, and all of them end within a
   few hours after a model answers again. With a provider that is not Anthropic's own address, run
