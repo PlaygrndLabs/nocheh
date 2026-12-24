@@ -6,6 +6,8 @@ export class DashboardLiveUpdates {
   private readonly clients=new Set<ServerResponse>();
   constructor(private readonly intervalMs=4000,private readonly limit=64) {}
   open(res:ServerResponse){
+    // A browser that left while its sign-in was checked tells of it no second time, and would keep its place for good.
+    if(res.destroyed)return;
     if(this.clients.size>=this.limit)throw new HttpError(429,'live_stream_limit');
     res.writeHead(200,{'content-type':'text/event-stream; charset=utf-8','cache-control':'no-store','connection':'keep-alive','x-accel-buffering':'no','x-content-type-options':'nosniff'});
     res.write('retry: 2000\n: connected\n\n');

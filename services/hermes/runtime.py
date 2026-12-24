@@ -17,6 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from .subscription import resolve_credentials, detect_literals, DetectorContractError, ProviderNotConfigured, part_model
+from .usage import NO_CREDIT, error_out_of_credit
 
 MODEL = os.environ.get("NOCHEH_MODEL", "claude-sonnet-5-5")
 ROOT = Path(__file__).resolve().parents[2]
@@ -178,6 +179,8 @@ class Handler(BaseHTTPRequestHandler):
             status = getattr(error, "status_code", 503)
             status = status if isinstance(status, int) and status in (401, 403, 429, 503) else 503
             ERRORS.append({'route':self.path if self.path in ('/internal/chat','/internal/detect') else 'unknown','kind':type(error).__name__,'status':status})
+            if error_out_of_credit(error):
+                return self.reply(503, {'error': NO_CREDIT})
             self.reply(status, {"error": "quota_paused" if status == 429 else "subscription_unavailable",
                                 "error_type": type(error).__name__})
 

@@ -1,9 +1,8 @@
 import {createServer,request,type IncomingMessage,type ServerResponse} from 'node:http';
-import {createReadStream} from 'node:fs';
 import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {HttpError,json} from './http.js';
+import {HttpError,json,sendFile} from './http.js';
 import {gitlabEvents} from './gitlab-hook.js';
 import {launchKey,MEMBER_LAUNCH_MAX_AGE,verifyLaunch,verifyLaunchUser,type LaunchCheck} from './telegram-launch.js';
 import {MEMBER_APP_BODY_MAX,MEMBER_APP_CORE_PREFIX,MEMBER_APP_PAGE,MEMBER_APP_PUBLIC_PREFIX,MEMBER_APP_QUERY_MAX,MEMBER_LAUNCH_HEADER,memberAppErrors,
@@ -199,7 +198,7 @@ async function handle(options:MiniAppOptions,sessions:MiniAppSessions,req:Incomi
   if(!asset?.[1])throw new HttpError(404,'not_found');
   res.writeHead(200,{'content-type':asset[1].endsWith('.css')?'text/css':'text/javascript','cache-control':'no-cache',
     ...(asset[1]==='member.js'?{'content-security-policy':MEMBER_CSP}:{})});
-  createReadStream(join(options.assets,asset[1])).on('error',()=>res.destroy()).pipe(res);
+  await sendFile(res,join(options.assets,asset[1]));
 }
 
 /**

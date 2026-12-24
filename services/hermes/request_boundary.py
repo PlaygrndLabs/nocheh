@@ -136,7 +136,7 @@ def guard_rpc(destination,payload):
             code=None
         # The safety epoch moved on: the broker answers guard_transition_pending while a publication is pending, then
         # audience_context_changed or runtime_turn_changed for a run of the old epoch (ADR-0220).
-        allowed={'guard_context_changed','guard_transition_pending','audience_context_changed','runtime_turn_changed','detector_contract_rejected','uninspectable_model_context','detector_input_too_large','guard_request_too_large','guarded_key_collision','service_unavailable','hermes_unavailable','quota_paused'}
+        allowed={'guard_context_changed','guard_transition_pending','audience_context_changed','runtime_turn_changed','detector_contract_rejected','uninspectable_model_context','detector_input_too_large','guard_request_too_large','guarded_key_collision','service_unavailable','hermes_unavailable','quota_paused','provider_out_of_credit'}
         raise GuardUnavailable(code if code in allowed else 'required_guard_unavailable') from None
     except Exception:
         # Do not include an upstream body, URL credentials, or original request.

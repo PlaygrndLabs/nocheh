@@ -5,6 +5,7 @@ import {HttpError,string} from '../http.js';
 import type {RuntimeCall} from '../runtime.js';
 import {observation,type Observation,type WorkflowOperation} from '../workflows/pipeline.js';
 import {enterFamily,leaveFamily,releaseOperation,requestWorkflow,type ExecutionAuthority,type WorkflowFamily} from '../workflows/store.js';
+import {NO_CREDIT} from '../security/out-of-credit.js';
 import type {StorageServices} from './services.js';
 import type {GuardBinding} from './guards.js';
 import {sweepRow} from './memory-sweeps.js';
@@ -314,7 +315,8 @@ export function storageWorkflowOperations(s:StorageServices,call:RuntimeCall,clo
       if(row.state==='failed')return ended(row);
       if(row.state==='ambiguous'&&row.reconciliations>=nativeReconcileLimit)return observation('ambiguous','reconcile',row.attempts,Date.now(),'native_review_unconfirmed');
       return observation(row.state==='done'?'completed':row.state==='running'?'running':'waiting',
-        row.state==='ambiguous'?'reconcile':'review',row.attempts,Math.max(Date.now()+1000,row.next_attempt.getTime()),row.state==='done'?null:'receipt_pending');
+        row.state==='ambiguous'?'reconcile':'review',row.attempts,Math.max(Date.now()+1000,row.next_attempt.getTime()),row.state==='done'?null:
+          row.state==='pending'&&row.error_code===NO_CREDIT?NO_CREDIT:'receipt_pending');
     },
     honcho:async(job,authority)=>{
       const connection=(await control.query('SELECT attached FROM memory_engine_connection WHERE singleton')).rows[0];

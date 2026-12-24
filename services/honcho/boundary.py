@@ -100,6 +100,9 @@ def bind_reconciler(module):
             return synced,failed
         return run
     for name in ('_sync_message_embeddings','_sync_documents'): setattr(module,name,per_workspace(getattr(module,name)))
+    # Honcho gives a row up after 20 failed tries, at least 10 minutes apart, and nothing takes it up again: a night without
+    # a provider would leave its messages out of memory's search for good. A week of tries instead (ADR-0485).
+    module.MAX_SYNC_ATTEMPTS=max(module.MAX_SYNC_ATTEMPTS,1000)
 
 def install_transport(httpx,background=False):
     # Hook each physical attempt, including SDK retries and redirects. The SDK

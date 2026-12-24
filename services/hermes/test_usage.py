@@ -1,4 +1,5 @@
 import errno
+import json
 import sqlite3
 import sys
 import tempfile
@@ -97,6 +98,28 @@ class UsageTests(unittest.TestCase):
         self.assertEqual([usage.error_reason(error) for error in (Status(429), Status(401), Status(503), TimeoutError(), ValueError())],
                          ['rate_limited', 'key_rejected', 'provider_error', 'timed_out', 'unknown'])
 
+    def test_an_account_out_of_credit_is_told_from_any_other_refusal_by_its_words(self):
+        for case in json.loads((Path(__file__).parents[2] / 'test/fixtures/out-of-credit.json').read_text()):
+            # A direct call's error, as the OpenAI client makes it: its body is the answer's `error`, or the whole answer.
+            error, body = Exception('synthetic'), case['body']
+            error.status_code, error.body = case['status'], body.get('error', body) if isinstance(body, dict) else body
+            with self.subTest(case=case):
+                self.assertEqual(usage.out_of_credit(case['status'], usage.refusal_words(body)), case['credit'])
+                self.assertEqual(usage.error_out_of_credit(error), case['credit'])
+                self.assertEqual(usage.error_cause(error) == f"billing:{case['status']}", case['credit'])
+                self.assertTrue(not case['credit'] or usage.error_reason(error) == 'rate_limited')
+                # A Hermes tool passes on only that client's text, which has no status for an answer that is no JSON.
+                plain = isinstance(body, str) and body
+                self.assertEqual(usage.told_refusal(plain or f"Error code: {case['status']}" + (f' - {body}' if body else '')),
+                                 (None if plain else case['status'], case['credit']))
+        self.assertFalse(usage.error_out_of_credit(ConnectionError('insufficient balance')), 'nothing answered')
+        self.assertEqual(usage.told_refusal("Error code: 400 - {{'error': 'odd'}}"), (400, False), 'text that is no Python value is read as words')
+        # A turn whose secret check met the empty account waits like one whose model call did.
+        lost = [{'failed': True, 'failure_reason': 'format_error', 'error': 'HTTP 409: Connection error.'}]
+        self.assertEqual(usage.failure(lost, ['provider_out_of_credit']), ('rate_limited', 'billing'))
+        self.assertEqual([usage.credit_code(cause) for cause in ('billing', 'billing:403', 'rate_limit:429', None)],
+                         [{'error_code': 'provider_out_of_credit'}] * 2 + [{}] * 2)
+
     def test_a_failure_keeps_the_providers_exact_error_as_codes_only(self):
         # The exit reason as Hermes builds it (agent/turn_loop_errors.py): the API error's first 80 characters,
         # with the error as the OpenAI client prints it.
@@ -124,6 +147,9 @@ class UsageTests(unittest.TestCase):
             ([{'failed': True, 'failure_reason': 'rate_limit', 'error': 'HTTP 429: {"error":"provider_request_failed","provider_status":429}'}],
              ('rate_limited', 'rate_limit:429')),
             ([{'failed': True, 'failure_reason': 'overloaded', 'error': 'HTTP 503: {"error":"provider_request_failed"}'}], ('provider_error', None)),
+            # An account out of credit has a code of the broker's own, with whatever status the provider chose for it.
+            ([{'failed': True, 'failure_reason': 'overloaded', 'error': 'HTTP 503: {"error":"provider_out_of_credit","provider_status":400}'}],
+             ('rate_limited', 'billing:400')),
             # The broker's own refusals, such as an unavailable secret check or a changed policy, are Nocheh's errors, named by their code.
             ([{'failed': True, 'failure_reason': 'overloaded', 'error': 'HTTP 503: {"error":"required_guard_unavailable"}'}],
              ('nocheh_error', 'required_guard_unavailable')),
@@ -154,6 +180,7 @@ class UsageTests(unittest.TestCase):
                   (outer(3, 429, "{'error': 'provider_request_failed', 'provider_status': 429}"), ('rate_limited', 'rate_limit:429')),
                   (outer(3, 401, "{'error': 'provider_request_failed', 'provider_status': 401}"), ('key_rejected', 'auth:401')),
                   (outer(2, 503, "{'error': 'provider_request_failed', 'provider_status': 529}"), ('provider_error', 'repeated_outer_errors')),
+                  (outer(3, 503, "{'error': 'provider_out_of_credit', 'provider_status': 400}"), ('rate_limited', 'billing')),
                   (outer(1000, 503, "{'error': 'provider_request_failed', 'provider_status': 500}"), ('provider_error', 'repeated_outer_errors')),
                   ("repeated_outer_errors(Error during API call #3: KeyError: 'connection_id' private words)", ('unknown', 'repeated_outer_errors')),
                   ('error_near_max_iterations(Error during API call #9: private words)', ('unknown', 'error_near_max_iterations')),

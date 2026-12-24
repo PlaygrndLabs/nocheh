@@ -8,6 +8,7 @@ import {manifest,fingerprint,type Effect,type Decision} from './contract.js';
 import {evaluate,recordEffect} from './store.js';
 import {ownerSecurityRoute} from './owner-api.js';
 import {anthropicPayload,providerPayload} from './provider-request.js';
+import {NO_CREDIT,refusedForCredit} from './out-of-credit.js';
 import type {SourceReference} from '../stores/archive.js';
 import type {OperationReference} from '../stores/operations.js';
 import {JobBoxRepository,boxTokenSet,boxTokenValid} from '../stores/job-box.js';
@@ -97,9 +98,11 @@ export async function turnBinding(pool:pg.Pool,principal:Reader):Promise<TurnBin
     ...(event.managed&&event.channel==='scheduler'&&typeof payload.job_id==='string'?{job:payload.job_id}:{})};
 }
 /** A provider refused a model call. The broker answers with its own status, and passes on only the provider's HTTP status,
- * never its message, so the owner's notice can say what went wrong, such as overloaded (529). */
+ * never its message, so the owner's notice can say what went wrong, such as overloaded (529). An account out of credit has
+ * a code of its own, since a provider may say it with any status (ADR-0485). */
 export class ProviderFailure extends HttpError {
-  constructor(readonly providerStatus:number){super([401,403,429].includes(providerStatus)?providerStatus:503,'provider_request_failed');}
+  constructor(readonly providerStatus:number,noCredit=false){
+    super([401,403,429].includes(providerStatus)?providerStatus:503,noCredit?NO_CREDIT:'provider_request_failed');}
 }
 export {jobErrors};
 /** What a proposal may be told: the owner turned this tool off for the chat, the member who asked may not use web pages
@@ -164,7 +167,9 @@ export function brokerServer(options:BrokerOptions) {
   const assertCurrent=(principal:Reader)=>afterPending(waits(principal),async()=>options.storage?options.storage.assertAudience(principal):assertAudience(options.pool,principal));
   return createServer((req,res)=>{void handle(req,res).catch(error=>{
     if(res.headersSent){res.destroy();return;}
-    json(res,error instanceof HttpError?error.status:503,{error:error instanceof HttpError?error.code:'security_service_unavailable',
+    // An account out of credit, met by the call itself or by its secret check, is always a 402: Hermes then stops at once or
+    // takes the backup model, where after a 503 it asks for minutes, longer than a notes review may run (ADR-0485).
+    json(res,error instanceof HttpError?error.code===NO_CREDIT?402:error.status:503,{error:error instanceof HttpError?error.code:'security_service_unavailable',
       ...(error instanceof DetailedRefusal?error.details:{}),
       ...(error instanceof ProviderFailure&&Number.isInteger(error.providerStatus)&&error.providerStatus>=100&&error.providerStatus<=599?{provider_status:error.providerStatus}:{})});
   });});
@@ -358,7 +363,7 @@ export function brokerServer(options:BrokerOptions) {
       const providerStarted=performance.now();let response:Response;
       try{response=await call(destination,{method:'POST',headers,body:sent,redirect:'error',signal:controller.signal});}
       finally{timings.provider_headers_ms=elapsed(providerStarted);}
-      if(!response.ok){await response.body?.cancel();await recordEffect(options.pool,attempt.effect,'failed',attempt.decision,binding.reference??binding.event_id,undefined,timings);attempt.closed=true;throw new ProviderFailure(response.status);}
+      if(!response.ok){const noCredit=await refusedForCredit(response);await recordEffect(options.pool,attempt.effect,'failed',attempt.decision,binding.reference??binding.event_id,undefined,timings);attempt.closed=true;throw new ProviderFailure(response.status,noCredit);}
       await stream(response,principal,res,8*1024*1024,timings);
       await recordEffect(options.pool,attempt.effect,'completed',attempt.decision,binding.reference??binding.event_id,undefined,timings);attempt.closed=true;
     }catch(error){if(trace&&!trace.closed)await recordEffect(options.pool,trace.effect,trace.started?'ambiguous':'failed',trace.decision,binding.reference??binding.event_id,undefined,timings);throw error;}

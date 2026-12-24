@@ -7,6 +7,7 @@ import {freshMembers,members,type Member} from '../members.js';
 import {appBindingOf,chatScopes,telegramTarget} from '../frontdoor/telegram.js';
 import {isProxyAccount} from '../chats-telegram-updates.js';
 import {HttpError} from '../http.js';
+import {NO_CREDIT} from '../security/out-of-credit.js';
 import type {RuntimeCall} from '../runtime.js';
 import type {Agent,TurnReceipt} from '../agent/agent.js';
 import {groupReplies as replySettings,groupTurn,identityCache,type GroupReplies} from '../telegram-addressing.js';
@@ -531,19 +532,21 @@ export class TelegramDispatchRepository {
     if(members[0]!.id!==id)return {state:'member'};
     return {state:'leader',others:members.slice(1).map(member=>member.id)};
   }
-  /** Album parts that can join the turn: ready, not retired, and in the same conversation. */
-  private async albumParts(source:SourceReference,space:string,others:string[]):Promise<string[]|null> {
-    const retired=await this.access.retirements?.retiredEvents(others),parts:string[]=[];
+  /** Album parts that can join the turn: ready, not retired, and in the same conversation. `next` is when to look again
+   *  while a part holds the album's reply. */
+  private async albumParts(source:SourceReference,space:string,others:string[]):Promise<{parts:string[];next:number|null}> {
+    const retired=await this.access.retirements?.retiredEvents(others),parts:string[]=[];let next:number|null=null;
     const created=(await this.control.query('SELECT created_at FROM dispatches WHERE event_id=$1',[source.id])).rows[0]?.created_at;
     const patient=!!created&&Date.now()-created.getTime()<conversationOrderWaitMs;
     for(const id of others) {
       if(retired?.has(id)||await this.access.space((await this.archive.captured(id)).reference)!==space)continue;
       const status=await this.preparation.status(id);
       if(status.state==='completed')parts.push(id);
-      // A slow part holds the album's reply for a bounded time, then the reply goes without it.
-      else if(patient&&status.state!=='failed')return null;
+      // A slow part holds the album's reply for a bounded time, then the reply goes without it. One that waits for the
+      // provider account's credit holds it for as long as that takes (ADR-0485).
+      else if(status.state!=='failed'&&(patient||status.waiting_reason===NO_CREDIT))next=Math.max(next??0,Date.now()+1000,patient?0:status.next_attempt);
     }
-    return parts;
+    return {parts,next};
   }
   /** Someone who may not use Nocheh in an active group, a stranger or a member who is
    * paused or switched off there, gets the owner's fixed reply, without a model, when
@@ -707,7 +710,7 @@ export class TelegramDispatchRepository {
     const asked=(await this.archive.captured(row.question_event)).reference,members=await albumMembers(this.archive.pool,row.question_event);
     const others=members.length>1&&members[0]!.id===row.question_event?members.slice(1).map(member=>member.id):[];
     const album:[string,typeof selected][]=[[row.question_event,question]];
-    for(const part of others.length?await this.albumParts(asked,row.from_chat_id,others)??[]:[])album.push([part,await this.sources.read(principal,part)]);
+    for(const part of others.length?(await this.albumParts(asked,row.from_chat_id,others)).parts:[])album.push([part,await this.sources.read(principal,part)]);
     const {transcripts,files,parents,tooLarge,text}=await this.contents(album,binding,false);
     const questionPayload=JSON.parse((await this.archive.pool.query('SELECT payload FROM events WHERE id=$1',[row.question_event])).rows[0].payload.toString());
     // The asker and anyone the question forwards read by their People names (ADR-0341).
@@ -754,8 +757,8 @@ export class TelegramDispatchRepository {
     const ready=await this.preparation.status(source.id);if(ready.state!=='completed')return ['retryable_failed','failed'].includes(ready.state)?ready:
       observation('waiting',ready.stage,0,ready.next_attempt,ready.waiting_reason);
     if(await this.heldByEarlier(source,space))return observation('waiting','admission',0,Date.now()+2000,'prerequisite');
-    const parts=others.length?await this.albumParts(source,space,others):[];
-    if(!parts)return observation('waiting','admission',0,Date.now()+1000,'prerequisite');
+    const {parts,next}=others.length?await this.albumParts(source,space,others):{parts:[],next:null};
+    if(next)return observation('waiting','admission',0,next,'prerequisite');
     // A /start <id> in the owner's private chat opens a private answer: its whole turn is built under that answer's own
     // pass, never as the owner (ADR-0249). One that cannot be answered gets a fixed reply in the owner's own turn.
     const start=scope.owner&&app==='telegram'?privateStart(payload):null;let refusal:string|null=null;

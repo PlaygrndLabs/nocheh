@@ -9,6 +9,7 @@ import {GuardRepository} from './guards.js';
 import type {StorePools} from './connections.js';
 import {timed} from './stage-timings.js';
 import type {RuntimeCall} from '../runtime.js';
+import {NO_CREDIT} from '../security/out-of-credit.js';
 import {characters,firstCharacters} from '../file-text.js';
 
 export interface DerivationEngine {
@@ -73,15 +74,20 @@ export function summaryParts(text:string):{from:number,text:string}[] {
 // Talk recorded in a chat is no file: a voice note and a round video get no summary.
 const TALK=['voice','voice_message','video_note','video_message'];
 /** A file's read text with a short summary of it on top, written once on the secret check's model (ADR-0425). Short text
- *  needs none, and a summary never holds a file back: on any failure the text is kept without one. */
-async function summarized(runtime:RuntimeCall,text:string,name:string):Promise<string> {
+ *  needs none, and a summary never holds a file back: on any failure the text is kept without one. Only a provider account
+ *  out of credit makes a `waits` file wait for its summary: the text's secret check, on that same account, waits then
+ *  anyway (ADR-0485). A recording never waits, since asking again would pay for its transcription again. */
+async function summarized(runtime:RuntimeCall,text:string,name:string,waits=false):Promise<string> {
   const length=characters(text);
   if(length<=SUMMARIZED)return text;
   try {
     const result=await runtime('file.summarize',{parts:summaryParts(text),name:firstCharacters(name,1000),characters:length},20000);
     const summary=typeof result.summary==='string'?firstCharacters(result.summary.replace(/\s+/g,' ').replaceAll('[','(').replaceAll(']',')').trim(),SUMMARY_KEPT):'';
     return summary?`${SUMMARY_OPENING}${summary}]\n\n${text}`:text;
-  }catch{return text;}
+  }catch(error) {
+    if(waits&&error instanceof HttpError&&error.code===NO_CREDIT)throw error;
+    return text;
+  }
 }
 /** A file's read text without the summary on top of it: learning reads the file's own words only (ADR-0425). */
 export function withoutSummary(text:string):string {
@@ -101,17 +107,16 @@ export function documentExtraction(runtime:RuntimeCall):DerivationEngine {
     if(['photo','image'].includes(kind)||/^image\//i.test(mime)) {
       const result=await runtime('image.read',{bytes_base64:bytes.toString('base64'),name,mime_type:mime},360000);
       if(result.state==='done'&&typeof result.text==='string'&&result.text)return result.text;
-      if(result.state==='failed'&&['provider_error','rate_limited','timed_out'].includes(String(result.reason)))
-        throw new HttpError(503,'image_reading_unavailable');
+      if(result.state==='failed'&&RETRY.has(String(result.reason)))throw new HttpError(503,result.error_code===NO_CREDIT?NO_CREDIT:'image_reading_unavailable');
       return {kind:'extraction_status',text:SIGHTS[String(result.state)]??SIGHTS.failed!};
     }
     if(bytes.length<=200000&&!bytes.includes(0)&&!isPdf(bytes)) {
       let text:string|null=null;
       try{text=new TextDecoder('utf-8',{fatal:true}).decode(bytes);}catch{/* a binary document goes to the reader */}
-      if(text!==null)return summarized(runtime,text,name);
+      if(text!==null)return summarized(runtime,text,name,true);
     }
     const result=await runtime('file.extract',{bytes_base64:bytes.toString('base64'),name,mime_type:mime},180000);
-    if(result.state==='done'&&typeof result.text==='string'&&result.text)return summarized(runtime,result.text,name);
+    if(result.state==='done'&&typeof result.text==='string'&&result.text)return summarized(runtime,result.text,name,true);
     return {kind:'extraction_status',text:READINGS[String(result.state)]??READINGS.unreadable!};
   }};
 }
@@ -161,7 +166,7 @@ export function voiceTranscription(runtime:RuntimeCall):DerivationEngine {
       mime_type:text('mime_type'),kind,...(typeof duration==='number'&&duration>=0?{duration}:{})},840000);
     if(result.state==='done'&&typeof result.text==='string'&&result.text)
       return TALK.includes(kind)?result.text:summarized(runtime,result.text,text('file_name')||text('relative_path'));
-    if(result.state==='failed'&&RETRY.has(String(result.reason)))throw new HttpError(503,'transcription_unavailable');
+    if(result.state==='failed'&&RETRY.has(String(result.reason)))throw new HttpError(503,result.error_code===NO_CREDIT?NO_CREDIT:'transcription_unavailable');
     const statuses=VIDEOS.includes(kind)?SCREENINGS:HEARINGS;
     return {kind:'extraction_status',text:statuses[String(result.state)]??statuses.failed!};
   }};

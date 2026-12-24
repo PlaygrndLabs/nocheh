@@ -108,6 +108,8 @@ def honcho_rows(state, since):
         complete = priced == row['calls'] - row['failed']
         if not embedding and not (priced and complete):
             priced = 0
+        # The only reason the meter keeps: the provider account was out of credit or over its limit (ADR-0485).
+        no_credit = row.get('out_of_credit') or 0
         result.append({
             'day': row['day'], 'part': 'embedding' if embedding else 'memory', 'provider': row['provider'],
             'model': row['model'], 'runs': row['calls'], 'failed': row['failed'], 'calls': row['calls'],
@@ -118,6 +120,7 @@ def honcho_rows(state, since):
             'reasoning_tokens': 0,
             'cost_usd': row['cost_microdollars'] / 1e6 if priced else None,
             'cost_complete': complete if embedding else bool(priced),
+            **({'reasons': {'rate_limited': no_credit}, 'causes': {'rate_limited:billing': no_credit}} if no_credit else {}),
         })
     return result
 

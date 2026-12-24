@@ -139,15 +139,16 @@ test('native review runs once per source across authorization epochs and stops o
   const stores=connectStores(config,passwords),root=await mkdtemp(join(tmpdir(),'nocheh-store-review-once-')),key='review-once:'+Date.now(),group='-'+Date.now();
   const token='synthetic-review-service-credential-only',owner:Reader={admin:true,scope:null};
   // missing: the start never reaches the agent; cut: the agent launches the review and its answer is lost.
-  let mode:'done'|'missing'|'cut'|'running'|'failed'='done',starts=0,observations=0,unreachable=false;const launched=new Set<string>(),last:unknown[]=[];
+  let mode:'done'|'missing'|'cut'|'running'|'failed'|'unpaid'='done',starts=0,observations=0,unreachable=false;const launched=new Set<string>(),last:unknown[]=[];
   const services=fixtureServices(stores,{dataDir:root,detectorVersion:'fixture',serviceToken:token,policy:()=>({enabled:true,owner_id:'123',group_ids:[group]}),
     runtime:async(operation,input)=>{
       if(operation==='guard.detect')return {literals:[]};
       assert.equal(operation,'memory.review');
-      if(input.observe_only){if(unreachable)throw Error('synthetic_agent_unreachable');observations++;return {state:!launched.has(String(input.id))?'not_found':mode==='running'?'running':mode==='failed'?'failed':'ambiguous'};}
+      if(input.observe_only){if(unreachable)throw Error('synthetic_agent_unreachable');observations++;return {state:!launched.has(String(input.id))?'not_found':mode==='running'?'running':['failed','unpaid'].includes(mode)?'failed':'ambiguous',
+        ...(mode==='unpaid'?{error_code:'provider_out_of_credit'}:{})};}
       starts++;last.push(input.final_attempt);if(mode==='missing')throw Error('synthetic_connection_lost_before_launch');
       launched.add(String(input.id));if(mode==='cut')throw Error('synthetic_connection_lost_after_launch');
-      return {state:['running','failed'].includes(mode)?'running':'done'};
+      return {state:['running','failed','unpaid'].includes(mode)?'running':'done'};
     },memoryEngine:honchoEngine(async()=>{throw Error('no provider calls');})});
   const makeSource=async(index:number,text='Synthetic note '+index,reply?:number)=>{
     const event:Envelope={version:1,key:key+':'+index,origin:'live',kind:'telegram_update',bot_id:key,scope:group,source_id:String(index),revision:'1',occurred_at:null,
@@ -257,8 +258,31 @@ test('native review runs once per source across authorization epochs and stops o
     assert.deepEqual(await operations.memory_review!('native:'+failed,authority).then(result=>[result.state,result.waiting_reason]),['skipped','native_review_failed']);
     assert.equal(starts,9);
 
-    // A failed review whose retry waits past a later epoch is rebound where it waits and runs again, instead of closing as superseded.
     await stores.control.query("UPDATE native_review_jobs SET state='done' WHERE id=$1",[running]);
+    // One that failed because the provider account is out of credit waits as long as that takes and loses no attempt, and
+    // the other waiting reviews wait with it, so one review finds out for all (ADR-0485).
+    {
+      const before=starts;mode='unpaid';
+      const [unpaid]=(await services.reviews.queue(await makeSource(120))).ids,[other]=(await services.reviews.queue(await makeSource(121))).ids;
+      const due=async(id:string)=>Number((await stores.control.query('SELECT extract(epoch FROM next_attempt-now())/60 AS minutes FROM native_review_jobs WHERE id=$1',[id])).rows[0].minutes);
+      for(let index=0;index<2*nativeAttemptLimit;index++) {
+        await stores.control.query('UPDATE native_review_jobs SET next_attempt=now() WHERE id=ANY($1::text[])',[[unpaid,other]]);
+        assert.equal(await services.reviews.run(unpaid!,authority),'running');assert.equal(await services.reviews.run(unpaid!,authority),'pending');
+        for(const id of [unpaid!,other!]){const minutes=await due(id);assert.ok(minutes>14&&minutes<=15,'both wait 15 minutes');}
+      }
+      for(const id of [unpaid!,other!]) {
+        const held=await services.reviews.inspect(id);
+        assert.deepEqual([held.state,held.error_code,held.attempts],['pending','provider_out_of_credit',0]);
+      }
+      const seen=await operations.memory_review!('native:'+unpaid,authority);
+      assert.deepEqual([seen.state,seen.waiting_reason,seen.next_attempt>Date.now()+14*60000],['waiting','provider_out_of_credit',true]);
+      assert.equal(starts,before+2*nativeAttemptLimit,'a waiting review starts nothing');assert.ok(!last.slice(before).includes(true),'no try is the last');
+      mode='done';await stores.control.query('UPDATE native_review_jobs SET next_attempt=now() WHERE id=ANY($1::text[])',[[unpaid,other]]);
+      for(const id of [unpaid!,other!])assert.equal(await services.reviews.run(id,authority),'done','it runs by itself once there is credit again');
+      starts=before;last.length=before;mode='failed';
+    }
+
+    // A failed review whose retry waits past a later epoch is rebound where it waits and runs again, instead of closing as superseded.
     const retrySource=await makeSource(10),[retry]=(await services.reviews.queue(retrySource)).ids;
     assert.equal(await services.reviews.run(retry!,authority),'running');assert.equal(starts,10);
     await stores.control.query('UPDATE native_review_jobs SET next_attempt=now() WHERE id=$1',[retry]);

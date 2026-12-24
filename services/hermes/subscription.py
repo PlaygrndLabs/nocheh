@@ -181,11 +181,11 @@ def _client(credentials):
         return client
 
 
-def _call_subscription(credentials: SubscriptionCredentials, model: str, messages: list, response_format=None):
+def _call_subscription(credentials: SubscriptionCredentials, model: str, messages: list, response_format=None, timeout=90):
     """Call the part's configured provider with retries disabled. No tools field: Anthropic's
     OpenAI-compatible endpoint rejects an empty tools list."""
     return _client(credentials).chat.completions.create(
-        model=model, messages=messages, timeout=90,
+        model=model, messages=messages, timeout=timeout,
         extra_body={"reasoning_effort": "low"},
         **({"response_format": response_format} if response_format else {}),
     )

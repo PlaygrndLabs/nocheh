@@ -11,6 +11,8 @@ import {fixtureServices,fixtureTelegram,type FakeCall} from './fixture-agent.js'
 import {groupAddressing,speakerLine} from '../src/stores/telegram-dispatch.js';
 import {dispatchPayload} from '../src/stores/telegram-turn.js';
 import {storageWorkflowOperations} from '../src/stores/workflow-operations.js';
+import {observation} from '../src/workflows/pipeline.js';
+import {controlStorageWorkflow} from '../src/stores/workflow-owner.js';
 import {advanceWorkflow} from '../src/workflows/engine.js';
 import {safeMetadata} from '../src/workflows/boundary.js';
 import {requestWorkflow} from '../src/workflows/store.js';
@@ -496,6 +498,28 @@ test('an album gets one turn with every part, answered on its first part',
     const principal={admin:false,scope:group,space:group,turnEvent:first,generation:binding.generation,guard_epoch:binding.epoch,revision:binding.epoch};
     const sibling=(await stores.archive.query('SELECT file_hash FROM artifacts WHERE event_id=$1',[second])).rows[0].file_hash;
     assert.ok(await services.turns.turnFile(principal,sibling),'the album turn may show another part\'s file');
+    // A part that waits for the provider account's credit holds the reply however old the album is; any other slow part no longer does (ADR-0485).
+    const own={media_group_id:'late-'+base},lead=await part('lead',{...own,caption:'Nocheh, and these?'}),late=await part('late',own);
+    assert.equal((await prepare(lead)).state,'completed');
+    await archiveAdmin.query("UPDATE events SET received_at=received_at-interval '1 hour' WHERE id=ANY($1::text[])",[[lead,late]]);
+    for(const row of (await stores.archive.query('SELECT id FROM artifacts WHERE event_id=$1',[late])).rows)await services.attachments.commit(row.id,Buffer.from('Late text'));
+    const fails=(reason:string)=>stores.control.query("UPDATE workflow_registry SET state='retryable_failed',next_attempt=now()+interval '1 hour',waiting_reason=$2 WHERE family='preparation' AND job_id=$1",[late,reason]);
+    await fails('provider_out_of_credit');assert.equal((await run(lead)).state,'waiting');
+    await stores.control.query("UPDATE dispatches SET created_at=created_at-interval '1 hour' WHERE event_id=$1",[lead]);
+    const held=await run(lead);assert.equal(held.state,'waiting');assert.equal(started.length,1);
+    assert.ok(held.next_attempt>Date.now()+25000,'it looks again every half a minute');
+    // Nor does an owner's change, which asks for a newer preparation of every message.
+    const db=await stores.control.connect();let newer='';try{newer=await requestWorkflow(db,'preparation',late,99);}finally{db.release();}
+    assert.equal((await run(lead)).state,'waiting');assert.equal(started.length,1);
+    await stores.control.query('DELETE FROM workflow_outbox WHERE workflow_id=$1',[newer]);await stores.control.query('DELETE FROM workflow_registry WHERE id=$1',[newer]);
+    // The owner's Retry, which reads the part now, does not send the reply off without it.
+    const row=async()=>(await stores.control.query("SELECT id,dispatch,revision FROM workflow_registry WHERE family='preparation' AND job_id=$1",[late])).rows[0],waits=await row();
+    await controlStorageWorkflow(stores.control,{admin:true,scope:null},waits.id,'retry',{revision:waits.revision});
+    await advanceWorkflow(stores.control,waits.id,(await row()).dispatch,'preparation','fixture-retry',async()=>observation('waiting','admission',0,Date.now()+2000,'receipt_pending'));
+    const paused=await advanceWorkflow(stores.control,waits.id,(await row()).dispatch,'preparation','fixture-held',async()=>observation('waiting','admission',0,Date.now()+30000,'owner_paused'));
+    assert.deepEqual([paused.state,paused.waiting_reason],['queued','provider_out_of_credit']);
+    const soon=await run(lead);assert.equal(soon.state,'waiting');assert.ok(soon.next_attempt<=Date.now()+2000);assert.equal(started.length,1);
+    await fails('workflow_execution_failed');assert.equal((await run(lead)).state,'completed');assert.equal(started.at(-1).files.length,1);
     const lone=await capture({text:'Not an album'});await prepare(lone);
     await archiveAdmin.query("UPDATE events SET received_at=received_at-interval '5 seconds' WHERE id=$1",[lone]);
     assert.equal((await run(lone)).state,'completed');assert.equal(started.at(-1).files.length,0);assert.equal(started.at(-1).album_events,undefined);
@@ -688,6 +712,23 @@ test('a later message is told about an earlier voice note still waiting for tran
     assert.equal((await run(after)).state,'completed');
     assert.equal(started.at(-1).event_id,after);assert.equal(started.at(-1).untranscribed_voice,1,'only this conversation\'s untranscribed voice note counts');
     assert.ok(!JSON.stringify(started.at(-1)).includes(otherTopic));
+    // Neither the voice note's own turn nor its learning step asks all the time while a transcription that failed waits for
+    // its next try, and the turn names an account out of credit (ADR-0485).
+    const operations=storageWorkflowOperations(services,async()=>{throw Error('no source files in this fixture');});
+    const looks=async(wait:number,reason:string)=>{
+      await stores.control.query(`UPDATE workflow_registry SET state='retryable_failed',attempts=5,next_attempt=now()+$2*interval '1 second',waiting_reason=$3
+        WHERE family='preparation' AND job_id=$1`,[waiting,wait,reason]);
+      const turn=await run(waiting),learning=await operations.memory_review!('source:'+waiting,await authority('memory_review'));
+      assert.deepEqual([turn.state,turn.waiting_reason,learning.state],['waiting',reason==='provider_out_of_credit'?reason:'prerequisite','waiting']);
+      return [turn,learning].map(seen=>(seen.next_attempt-Date.now())/1000);
+    };
+    assert.ok((await looks(3600,'provider_out_of_credit')).every(wait=>wait>25&&wait<=30),'at most half a minute');
+    assert.ok((await looks(10,'workflow_execution_failed')).every(wait=>wait>5&&wait<=10),'or at the next try');
+    assert.ok((await looks(-5,'provider_out_of_credit')).every(wait=>wait<=1),'soon while it runs');
+    // A try that found no free place did nothing: the note still waits for credit, and the gaps go on growing from where they were.
+    const job=(await stores.control.query("SELECT id,dispatch FROM workflow_registry WHERE family='preparation' AND job_id=$1",[waiting])).rows[0];
+    const kept=await advanceWorkflow(stores.control,job.id,job.dispatch,'preparation','fixture-no-place',async()=>observation('waiting','admission',0,Date.now()+10000,'receipt_pending'));
+    assert.deepEqual([kept.state,kept.attempts,kept.waiting_reason,kept.next_attempt>Date.now()+5000],['retryable_failed',5,'provider_out_of_credit',true]);
     speech=true;await prepare(waiting);assert.equal((await run(waiting)).state,'completed');
     const next=await capture('A text after the transcript',7);await prepare(next);assert.equal((await run(next)).state,'completed');
     assert.equal(started.at(-1).event_id,next);assert.equal(started.at(-1).untranscribed_voice,undefined,'an answered voice note is no longer reported');

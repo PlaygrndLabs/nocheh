@@ -1,11 +1,10 @@
-import { createReadStream } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { mkdir, readFile, readdir, rename, open, rm, stat, statfs, unlink, chmod } from 'node:fs/promises';
 import { resolve, join, dirname } from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { HttpError, json, object, readJson, string } from './http.js';
+import { HttpError, json, object, readJson, sendFile, string } from './http.js';
 import {DOWNLOAD_COOKIE,OwnerSessions,SESSION_COOKIE,SESSION_COOKIE_AGE,csrfFor} from './dashboard-auth.js';
 import {CSP_REPORT_PATH,proxyNative} from './dashboard-proxy.js';
 import {importConfiguration} from './workflows/imports.js';
@@ -441,13 +440,13 @@ export async function startManagement() {
       if(req.method==='GET' && artifact?.[1]) {
         await python({operation:'archive.cache',id:artifact[1]});
         res.writeHead(200,{'content-type':'application/octet-stream','content-disposition':"attachment; filename*=UTF-8''"+encodeURIComponent((url.searchParams.get('name')??artifact[1]).split(/[\\/]/).at(-1)!.slice(0,200)),'cache-control':'no-store'});
-        createReadStream(join(STATE,'admin/downloads',artifact[1])).on('error',()=>res.destroy()).pipe(res);return;
+        await sendFile(res,join(STATE,'admin/downloads',artifact[1]));return;
       }
       const exported=route.match(/^\/exports\/([a-f0-9-]{36})\/download$/);
       if(req.method==='GET' && exported?.[1]) {
         const job=await getJob(exported[1]);if(!['operations.export','operations.portable-export'].includes(job.kind)||job.state!=='complete')throw new HttpError(409,'export_not_ready');
         res.writeHead(200,{'content-type':'application/zip','content-disposition':'attachment; filename="'+(job.kind==='operations.portable-export'?'nocheh-archive-memory.zip':'nocheh-archive.zip')+'"','cache-control':'no-store'});
-        createReadStream(join(STATE,'admin/exports',job.id,'export.zip')).on('error',()=>res.destroy()).pipe(res);return;
+        await sendFile(res,join(STATE,'admin/exports',job.id,'export.zip'));return;
       }
       if(req.method==='GET' && route==='/operations')return json(res,200,await python({operation:'operations.list'}));
       if(req.method==='POST' && route==='/operations') return exclusive('writer-start', async () => {
@@ -657,7 +656,7 @@ export async function startManagement() {
     const asset=path.match(/^\/assets\/(app\.js|style\.css|chunks\/[a-zA-Z0-9_-]+\.js)$/);
     if(req.method==='GET'&&asset?.[1]) {
       res.writeHead(200,{'content-type':asset[1].endsWith('.css')?'text/css':'text/javascript','cache-control':'no-cache'});
-      createReadStream(join(ROOT,'dashboard/dist',asset[1])).on('error',()=>res.destroy()).pipe(res);return;
+      await sendFile(res,join(ROOT,'dashboard/dist',asset[1]));return;
     }
     if(path.startsWith('/inngest/')){
       const session=await sessions.authorize(req,req.method!=='GET');

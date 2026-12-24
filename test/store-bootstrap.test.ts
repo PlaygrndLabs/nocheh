@@ -6,6 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {digest} from '../src/archive.js';
 import {bootstrapStores} from '../src/stores/bootstrap.js';
+import {connectStores,initializeStoreDatabases,storeNames} from '../src/stores/connections.js';
 import {runtimeStores} from '../src/stores/runtime-pools.js';
 import {devBuild,schemaReady} from '../src/stores/dev-schema.js';
 
@@ -55,4 +56,18 @@ test('installation bootstrap provisions separate domains and workflow storage wi
     for(const name of Object.keys(process.env))delete process.env[name];Object.assign(process.env,saved);
     await rm(root,{recursive:true,force:true});
   }
+});
+
+test('no store has a query compiled, however high its estimate',{skip:process.env.NOCHEH_STORES_FIXTURE!=='1',timeout:60000},async()=>{
+  const config:pg.PoolConfig={host:process.env.PGHOST!,user:'nocheh',database:'nocheh',password:process.env.PGPASSWORD!};
+  const passwords={archive:digest('archive-fixture'),derived:digest('derived-fixture'),control:digest('control-fixture')};await initializeStoreDatabases(config,passwords);
+  const stores=connectStores(config,passwords);
+  try {
+    for(const name of storeNames) {
+      const limit=Number((await stores[name].query("SELECT current_setting('jit_above_cost') AS cost")).rows[0].cost);
+      const explained=(await stores[name].query('EXPLAIN (FORMAT JSON) SELECT count(*) FROM generate_series(1,10000) a,generate_series(1,10000) b WHERE a<>b')).rows[0]['QUERY PLAN'][0];
+      assert.ok(explained.Plan['Total Cost']>limit,'an estimate from which PostgreSQL compiles by itself');
+      assert.equal(explained.JIT,undefined,name);
+    }
+  }finally{await stores.close();}
 });

@@ -15,6 +15,9 @@ import time
 FAILED,SEEN='_nocheh_failed','_nocheh_seen'
 # The gateway's words for a spending limit (meter.py): not the task's fault, so it waits as long as it takes.
 SPENT=('monthly_spend_limit_reached','monthly_thinking_limit_reached','monthly_budget_exhausted','pilot_budget_exhausted')
+# Its word for a provider account out of credit or at its limit (ADR-0485). No fault of the task's either, but credit can be
+# back at any minute, so the waits start short and grow as in any outage.
+NO_CREDIT='provider_out_of_credit'
 LONGEST=3600
 # How often a task may meet an outage before it counts as failed: with the waits between them, about half an hour.
 TRIES=6
@@ -36,6 +39,7 @@ def outage(error,unreachable):
     for cause in filter(answered,chain(error)):
         status,response,said=cause.status_code,cause.response,str(cause)
         if any(word in said for word in SPENT): return LONGEST,False
+        if NO_CREDIT in said: return None,False
         if response.headers.get('X-Should-Retry')=='false' or not (status>=500 or status in (408,429)): return None
         try: seconds=max(1,int(response.headers.get('Retry-After')))
         except (TypeError,ValueError): seconds=None

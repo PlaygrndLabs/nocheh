@@ -130,6 +130,36 @@ class RuntimeConcurrencyTests(unittest.TestCase):
                     self.assertEqual((raised.exception.code,json.load(raised.exception)),(503,{'error':'provider_not_configured'}))
             finally:server.shutdown();server.server_close();thread.join()
 
+    def test_an_account_out_of_credit_answers_with_a_code_of_its_own(self):
+        import httpx
+        from openai import OpenAI
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ,{'HERMES_HOME':folder,'AGENT_KEY':'synthetic-agent-key-0123456789abcdef'}):
+            from . import runtime,subscription
+            refusal={}
+            provider=OpenAI(api_key='synthetic-key',base_url='https://provider.invalid/v1',max_retries=0,http_client=httpx.Client(
+                transport=httpx.MockTransport(lambda request:httpx.Response(refusal['status'],json={'error':{'message':refusal['message']}}))))
+            server=ThreadingHTTPServer(('127.0.0.1',0),runtime.Handler)
+            thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+            def ask(route,body):
+                req=urllib.request.Request(f'http://127.0.0.1:{server.server_port}'+route,data=json.dumps(body).encode(),
+                                           headers={'Authorization':'Bearer '+runtime.TOKEN})
+                with self.assertRaises(urllib.error.HTTPError) as raised:urllib.request.urlopen(req,timeout=5)
+                return raised.exception.code,json.load(raised.exception)
+            credentials=subscription.SubscriptionCredentials('synthetic-key')
+            routes=[('/internal/detect',{'text':'synthetic'}),
+                    ('/internal/file/summarize',{'parts':[{'from':0,'text':'synthetic'}],'name':'note.txt','characters':9})]
+            try:
+                with patch.object(runtime,'resolve_credentials',return_value=credentials), \
+                        patch.object(subscription,'_client',return_value=provider),patch('services.hermes.usage.record'):
+                    for route,body in routes:
+                        with self.subTest(route=route):
+                            for status,message in ((400,'Your credit balance is too low'),(402,'Payment needed'),(403,'Usage limit reached')):
+                                refusal.update(status=status,message=message)
+                                self.assertEqual(ask(route,body),(503,{'error':'provider_out_of_credit'}))
+                            refusal.update(status=400,message='Unknown parameter')
+                            self.assertNotEqual(ask(route,body)[1],{'error':'provider_out_of_credit'},'an ordinary bad request stays one')
+            finally:server.shutdown();server.server_close();thread.join();provider.close()
+
     def test_chat_route_reaches_the_chat_function(self):
         # A local named chat elsewhere in dispatch() once shadowed the function.
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ,{'HERMES_HOME':folder,'AGENT_KEY':'synthetic-agent-key-0123456789abcdef'}):

@@ -1,5 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {HttpError} from '../src/http.js';
 import pg from 'pg';
 import {initialize} from '../src/database.js';
 import {ingest} from '../src/archive.js';
@@ -220,7 +221,7 @@ test('PostgreSQL broker: scoped credential, exact preparation, route denial and 
   const token='synthetic-service-token-only-for-tests',agentKey='synthetic-agent-login-only-for-tests-0001',calls:{url:string;body:unknown;auth:string;agent:string}[]=[];
   const secret='synthetic-provider-credential-never-returned',gateway='https://gateway.example.test/v1';
   const previousRoute=process.env.NOCHEH_REPLY_ROUTE_URL;process.env.NOCHEH_REPLY_ROUTE_URL=gateway;
-  let guardDown=false,streamRevocation=false,slowMemory=false,providerStatus=0;const preparedPrincipals:any[]=[];
+  let guardDown=false,guardUnpaid=false,streamRevocation=false,slowMemory=false,providerStatus=0,providerWords='';const preparedPrincipals:any[]=[];
   const mock:typeof fetch=async(url,init)=>{
     const body=init?.body?JSON.parse(String(init.body)):null;
     calls.push({url:String(url),body,auth:new Headers(init?.headers).get('authorization')??'',agent:new Headers(init?.headers).get('user-agent')??''});
@@ -234,14 +235,14 @@ test('PostgreSQL broker: scoped credential, exact preparation, route denial and 
     }
     if(String(url).endsWith('/internal/security/transport'))return Response.json({base_url:gateway,api_mode:'chat_completions',api_key:secret});
     if(String(url).endsWith('/v1/guard'))return guardDown?new Response('unavailable',{status:503}):Response.json({guarded:true,payload:body.payload});
-    if(providerStatus)return Response.json({type:'error',error:{type:'overloaded_error',message:'private provider words'}},{status:providerStatus});
+    if(providerStatus)return Response.json({type:'error',error:{type:'overloaded_error',message:'private provider words '+providerWords}},{status:providerStatus});
     if(streamRevocation)return new Response(new ReadableStream({start(controller){
       controller.enqueue(new TextEncoder().encode('data: first\n\n'));
       setTimeout(()=>{void pool.query('UPDATE guard_state SET epoch=epoch+1').then(()=>{controller.enqueue(new TextEncoder().encode('data: stale\n\n'));controller.close();});},30);
     }}),{headers:{'content-type':'text/event-stream'}});
     return Response.json({ok:true});
   };
-  const server=brokerServer({pool,token,agentKey,archive:'http://archive',prepare:async(principal,input)=>{preparedPrincipals.push(principal);if(guardDown)throw Error('detector unavailable');return {guarded:true,payload:(input as any).payload};},hermes:'http://hermes',model:'same-model',backupModel:'backup-model',fetch:mock});
+  const server=brokerServer({pool,token,agentKey,archive:'http://archive',prepare:async(principal,input)=>{preparedPrincipals.push(principal);if(guardUnpaid)throw new HttpError(503,'provider_out_of_credit');if(guardDown)throw Error('detector unavailable');return {guarded:true,payload:(input as any).payload};},hermes:'http://hermes',model:'same-model',backupModel:'backup-model',fetch:mock});
   try {
     await initialize(pool);
     const event=await ingest(pool,{version:1,key:'security-turn',origin:'live',kind:'message',channel:'browser',bot_id:'fixture',scope:'1',source_id:'1',revision:'0',occurred_at:null,text:'exact source',payload:{profile:'owner'}},false);
@@ -300,9 +301,22 @@ test('PostgreSQL broker: scoped credential, exact preparation, route denial and 
     providerStatus=429;
     const limited=await request('/v1/chat/completions',payload);
     assert.equal(limited.status,429);assert.deepEqual(await limited.json(),{error:'provider_request_failed',provider_status:429});
+    // An account out of credit has a code of its own, whatever status the provider chose for it, and never its words (ADR-0485).
+    for(const [status,words] of [[400,'Your credit balance is too low to access the API.'],[403,'Insufficient account balance'],[429,'Daily usage limit exceeded']] as const) {
+      providerStatus=status;providerWords=words;
+      const unpaid=await request('/v1/chat/completions',payload);
+      assert.equal(unpaid.status,402,'Hermes stops at once');assert.deepEqual(await unpaid.json(),{error:'provider_out_of_credit',provider_status:status});
+    }
+    providerStatus=400;providerWords='Unknown parameter';
+    assert.deepEqual(await (await request('/v1/chat/completions',payload)).json(),{error:'provider_request_failed',provider_status:400});providerWords='';
     providerStatus=0;
     const provided=calls.filter(x=>x.url===gateway+'/chat/completions').length;
-    guardDown=true;
+    guardUnpaid=true;
+    for(const [path,body] of [['/v1/chat/completions',payload],['/v1/guard',{destination:'https://gateway.example.test/v1',payload}]] as const) {
+      const unpaid=await request(path,body);
+      assert.deepEqual([unpaid.status,await unpaid.json()],[402,{error:'provider_out_of_credit'}],'its secret check meets the same empty account');
+    }
+    guardUnpaid=false;guardDown=true;
     assert.equal((await request('/v1/chat/completions',payload)).status,503);
     assert.equal(calls.filter(x=>x.url===gateway+'/chat/completions').length,provided,'guard outage never falls back to a direct provider call');
     const afterOutage=calls.length;

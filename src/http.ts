@@ -1,6 +1,8 @@
 import { timingSafeEqual } from 'node:crypto';
 import { once } from 'node:events';
+import { createReadStream } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { pipeline } from 'node:stream/promises';
 
 export class HttpError extends Error {
   constructor(readonly status: number, readonly code: string) { super(code); }
@@ -82,6 +84,12 @@ export async function writePart(res: ServerResponse, part: Uint8Array): Promise<
     await Promise.race([once(res, 'drain', {signal: waited.signal}), once(res, 'close', {signal: waited.signal})]).finally(() => waited.abort());
   }
   return !res.destroyed;
+}
+/** Sends a file as the answer's body, and closes it when the reader leaves half-way too: a plain pipe keeps it open then.
+ *  For one who left before, no file is opened: a pipeline to a closed answer throws and leaves the file open. */
+export async function sendFile(res: ServerResponse, path: string): Promise<void> {
+  if (res.destroyed) return;
+  await pipeline(createReadStream(path), res).catch(() => {res.destroy();});
 }
 export function json(res: ServerResponse, status: number, value: unknown): void {
   res.writeHead(status, {'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store'});
