@@ -422,7 +422,7 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     assert.ok(asked.at(-1)!.other_tasks.some((entry:any)=>entry.title==='Payment API'&&Object.keys(entry).join()==='id,title'),'an older task goes by title alone');
     assert.deepEqual((await row(found.id)).applied.map((entry:any)=>[entry.title,entry.fields]),[['Payment API',{priority:3}]]);
     // One with more tasks than fit gives those touched last, finished work too, so that is not added once more; and always the
-    // task that the message it answers was about (ADR-0491).
+    // task that the message it answers was about (ADR-0491), and that one in full (ADR-0492).
     const live=await add('live-page',{title:'Live page',scope:P1,group:GP1});
     await s.tasks.update(owner,live.id,{operation_id:key+':live-page-done',expected_revision:1,status:'done'});
     await db.query(`INSERT INTO owner_tasks SELECT (jsonb_populate_record(t,jsonb_build_object('id',md5('a'||n)||md5('b'||n),'title','Filler work late '||n))).* FROM owner_tasks t,generate_series(1,$1::int) n
@@ -431,10 +431,10 @@ test('auto update reads each group message once and keeps the project\'s tasks c
       await db.query(`UPDATE owner_tasks SET updated_at=to_timestamp($2)-make_interval(days=>$3),done_at=CASE WHEN state='done' THEN to_timestamp($2)-make_interval(days=>$3) END WHERE title LIKE $1`,[title,start,days]);
     answerFor(()=>[]);
     const held=async(reply:number)=>{await say(OWNER,'Is it on its way?',17,{name:'Owner',reply});assert.equal(await s.taskReads.run(),1);
-      const {tasks,other_tasks:others,replies_to:answers}=asked.at(-1)!;return [tasks.length+others.length,...['Live page','Payment API'].map(title=>others.find((entry:any)=>entry.title===title)),answers?.[0].tasks];};
+      const {tasks,other_tasks:others,replies_to:answers}=asked.at(-1)!;return [tasks.length+others.length,...['Live page','Payment API'].map(title=>[...tasks,...others].find((entry:any)=>entry.title===title)),answers?.[0].tasks];};
     const plain=await held(0),answering=await held(found.message);
     assert.deepEqual([plain[0],plain[1]?.closed,plain[2],plain[3]],[AUTO_TASKS+AUTO_TITLES,true,undefined,undefined]);
-    assert.deepEqual([answering[0],answering[1]?.closed,answering[3]],[AUTO_TASKS+AUTO_TITLES,true,[answering[2]?.id]]);
+    assert.deepEqual([answering[0],answering[1]?.closed,!!answering[2]?.stage,answering[3]],[AUTO_TASKS+AUTO_TITLES,true,true,[answering[2]?.id]]);
     await db.query(`DELETE FROM owner_tasks WHERE title LIKE 'Filler work %' OR title='Live page'`);
 
     // How the group works (ADR-0413): a note learned from its own messages, once it has enough, and read with each message.

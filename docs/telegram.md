@@ -253,13 +253,16 @@ read the same way with the group's chat, so a task moves also when nobody writes
 
 To build a project's full list from what its groups said before, ask Nocheh in your private chat,
 such as "read the Launch groups' history and fill its task list". Nocheh posts one card that says
-which groups it reads, how many messages and how many model calls it can take. Nothing is read until
+which groups it reads, how many messages and how many model calls that takes. Nothing is read until
 you approve. Then it reads the messages a few dozen at a time, each group of them with the talk right
 before it, and adds the work they show, finished work too, each dated by its messages. What it finds
 waits in the backlog, so the pinned list stays short; a task comes back to it once someone talks
 about it. It never changes a task that changed after those messages, and each change is in its task's
 history with Undo and a link to the message that shows it
-([ADR-0465](adr/0465-a-reply-shows-what-it-answers-and-a-change-its-message.md)).
+([ADR-0465](adr/0465-a-reply-shows-what-it-answers-and-a-change-its-message.md)). At the end it reads
+one by one what it had passed over: later answers, and reactions from an export, on work that is still
+open. Each takes one to three model calls on top of the card's count
+([ADR-0492](adr/0492-the-last-words-on-open-work-are-read-alone.md)).
 Tasks › Updates shows how far it got, with **Stop**
 ([ADR-0414](adr/0414-a-history-scan-fills-the-backlog.md)).
 

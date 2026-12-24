@@ -57,10 +57,11 @@ test('a rebuild scans what is older than a week and dates work by its messages, 
   const say=(from:string|number,name:string,text:string,at:number)=>live(at,'message',{from:person(from,name),text},text);
   const post=(items:string[],at:number)=>live(at,'message',{from:person(MEMBER_GP,'Mira'),checklist:{title:'Shop work',tasks:items.map((text,index)=>({id:index+1,text,completion_date:0})),
     others_can_add_tasks:true,others_can_mark_tasks_as_done:true}},['Shop work',...items.map(item=>'☐ '+item)].join('\n'));
-  // A message of a Telegram Desktop export, with the reaction it lists on it: one of its own, or one Nocheh has as `message`.
-  const exported=async(from:string|number,name:string,text:string,at:number,message=0,by:{emoji:string;from:string;name:string;at:number}|null=null)=>{
+  // A message of a Telegram Desktop export, with the reaction it lists on it: one of its own, or one Nocheh has as `message`. It may
+  // answer another one, `reply`.
+  const exported=async(from:string|number,name:string,text:string,at:number,message=0,by:{emoji:string;from:string;name:string;at:number}|null=null,reply=0)=>{
     const id=message||++serial,local=(moment:number)=>new Date(moment*1000).toISOString().slice(0,19),group={id:Number(A_TG.replace(/^-100/,'')),type:'private_supergroup',name:'Shop team'};
-    const entry={type:'message',id,date:local(at),date_unixtime:String(at),from:name,from_id:'user'+from,text,
+    const entry={type:'message',id,date:local(at),date_unixtime:String(at),from:name,from_id:'user'+from,text,...(reply?{reply_to_message_id:reply}:{}),
       ...(by?{reactions:[{type:'emoji',emoji:by.emoji,count:1,recent:[{from:by.name,from_id:'user'+by.from,date:local(by.at)}]}]}:{})};
     const event:Envelope={version:1,key:`telegram-desktop:${group.type}:${group.id}:${id}:${digest(JSON.stringify(entry))}`,origin:'import',bot_id:'desktop-export',kind:'telegram_desktop_message',
       scope:A_TG,source_id:String(id),revision:digest(JSON.stringify(entry)),occurred_at:String(at),text,payload:{chat:group,message:entry}};
@@ -197,6 +198,44 @@ test('a rebuild scans what is older than a week and dates work by its messages, 
     assert.deepEqual(ticked.messages.filter((entry:any)=>entry.about?.text==='Old message 40').map((entry:any)=>[entry.reaction,entry.about.tasks]),[[['✅'],[task(ticked,'Old work').id]]]);
     await db.query("DELETE FROM owner_tasks WHERE project_id=$1 AND title LIKE 'Filler work %'",[project]);
 
+    // A scan passes over some of what its windows hold. Once it is over, each last word on the work it left open, a reaction or an
+    // answer that it tied to nothing, gets a read of its own, after every other read (ADR-0492).
+    const day=(days:number,minutes=0)=>ago(days)+minutes*60;
+    const tell=(text:string,at:number,ticked=0,reply=0)=>exported(dana,'Dana',text,at,0,ticked?{emoji:'✅',from:MEMBER_GP,name:'Mira',at:day(ticked)}:null,reply);
+    await tell('Please paint the door',day(56),55);
+    // One is ticked on its picture, which has no words, one on a question sent right after it. A picture between two asks is neither's.
+    await tell('Please fix the lamp',day(54));await tell('',day(54,1),53);
+    await tell('Please order paper',day(52));await tell('Who has the keys?',day(52,1),51);
+    await tell('Please print the labels',day(50));await tell('',day(50,1),49);await tell('Please pack the boxes',day(50,2));
+    // One is answered, and that answer too; one is answered with other talk, which is ticked; and one has later news once it is its turn.
+    const page1=await tell('Please write the returns page',day(48)),soon=await tell('I am on it',day(47),0,page1);await tell('It is online now',day(46),0,soon);
+    const table=await tell('Please build the size table',day(45));await tell('Lunch at one?',day(44),43,table);
+    await tell('Please clean the desk',day(42),41);await say(OWNER,'Owner','I clean the desk now',now);
+    const work=['paint the door','fix the lamp','order paper','print the labels','pack the boxes','write the returns page','build the size table','clean the desk'];
+    scanAnswer=question=>question.messages.filter((entry:any)=>work.includes(entry.text?.slice(7))).map((entry:any)=>change('new',['title','stage'],{title:entry.text.slice(7),stage:'todo',item:entry.id}));
+    const left=async(scan:string,since:number|null=null)=>{await db.query('INSERT INTO task_scans(id,project_id,groups,since,until) VALUES($1,$2,$3,to_timestamp($4),now())',[digest(key+scan),project,[A],since]);
+      while(await s.taskReads.scanNext());
+      return (await db.query("DELETE FROM task_reads WHERE state='pending' AND put ? 'tasks'")).rowCount;};
+    assert.equal(await left(':scan-9'),8);
+    scanAnswer=()=>[];assert.equal(await left(':scan-10',day(46.5)),4,'a scan since some day has the words since then read');
+    // The owner may have the same done to a list that a scan built before that: counted first, and each asked once.
+    const ask=(apply:boolean)=>s.taskReads.readLastWords(owner,{project,group:A,apply});
+    assert.deepEqual([await ask(false),await ask(true),await ask(true)],[{apply:false,groups:1,reads:8,model_calls:'8 to 24'},{apply:true,groups:1,reads:8,model_calls:'8 to 24'},{apply:true,groups:1,reads:0,model_calls:0}]);
+    // A read changes only the work its word may be about, whatever else the reader names.
+    const move=(question:any,title:string,stage:string)=>change(task(question,title).id,['stage'],{stage}),stages:Record<string,[string,string]>={'I clean the desk now':['clean the desk','doing'],'I am on it':['write the returns page','doing'],
+      'It is online now':['write the returns page','done']};
+    answer=question=>{const {message,about}=question,told=stages[message.text];
+      return told?[move(question,...told)]:about?[move(question,about[0].text==='Who has the keys?'?'order paper':about[0].text.slice(7),'done'),move(question,'pack the boxes','done')]:[];};
+    asked.length=0;await drain();
+    assert.deepEqual(asked.map(question=>{const [under]=question.about??question.replies_to??[{}];return [question.message.text??question.message.reaction,under.text,under.tasks?.map((name:string)=>question.tasks.find((one:any)=>one.id===name).title)];}),
+      [['I clean the desk now',undefined,undefined],[['✅'],'Please paint the door',['paint the door']],[['✅'],'Please fix the lamp',['fix the lamp']],[['✅'],'Who has the keys?',undefined],
+        ['I am on it','Please write the returns page',['write the returns page']],['It is online now','I am on it',['write the returns page']],['Lunch at one?','Please build the size table',['build the size table']]]);
+    assert.deepEqual((await db.query("SELECT put->'reaction' AS reaction,reason FROM task_reads WHERE put ? 'tasks' AND state='skipped' ORDER BY created_at")).rows,[{reaction:['✅'],reason:'moved_on'},{reaction:['✅'],reason:'moved_on'}]);
+    // What it changes is as old as the word.
+    const finished=(await db.query(`SELECT title,extract(epoch FROM done_at)::int AS at,extract(epoch FROM updated_at)::int AS touched FROM owner_tasks WHERE project_id=$1 AND title=ANY($2::text[]) AND deleted_at IS NULL
+      AND status_id='done' ORDER BY done_at`,[project,work])).rows;
+    assert.deepEqual(finished,([['paint the door',55],['fix the lamp',53],['order paper',51],['write the returns page',46]] as const).map(([title,days])=>({title,at:day(days),touched:day(days)})));
+
     // While no model answers at all, a scan then waits for up to a day and goes on where it was (ADR-0483); a window whose
     // answers cannot be used is tried five times.
     const refuse=(status:number)=>()=>{throw new HttpError(status,'runtime_unavailable');};
@@ -213,6 +252,10 @@ test('a rebuild scans what is older than a week and dates work by its messages, 
     scanAnswer=refuse(400);const tried:unknown[]=[];
     for(let tries=1;tries<=5;tries++){const [state,,,due]=await again(':scan-5');tried.push(state==='running'?due:state);}
     assert.deepEqual(tried,[0,0,0,40,'failed']);
+    // A new rebuild's scan reads the answers among those last words again, so their reads go and are not counted.
+    assert.equal((await s.taskReads.rebuild(owner,{project,apply:false}) as any).reads,kept.length+3);
+    await s.taskReads.rebuild(owner,{project,apply:true,operation_id:key+':3'});
+    assert.equal((await db.query('SELECT 1 FROM task_reads WHERE put IS NOT NULL')).rowCount,0);
     // The answer to a window may take longer than the one about a new message (ADR-0488).
     assert.deepEqual([...limits].sort(),['read 120000','scan 180000']);
   } finally {

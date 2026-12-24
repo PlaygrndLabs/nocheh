@@ -56,7 +56,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS task_reads_gathers ON task_reads(gathers) WHER
 CREATE INDEX IF NOT EXISTS task_reads_code ON task_reads(project_id,created_at) WHERE code IS NOT NULL;
 -- The tasks a read was about: those it changed, and those it was plainly about with nothing of them to change.
 ALTER TABLE task_reads ADD COLUMN IF NOT EXISTS tasks text[] NOT NULL DEFAULT '{}';
--- A read of a reaction that only an export lists (ADR-0464; ExportedPut) holds it in put and has no message of its own.
+-- A read of a reaction that only an export lists (ADR-0464; ExportedPut) holds it in put and has no message of its own. A read
+-- of a last word on open work (ADR-0492) holds there what it is on, with the tasks that may be about.
 ALTER TABLE task_reads ADD COLUMN IF NOT EXISTS put jsonb CHECK(put IS NULL OR jsonb_typeof(put)='object');
 -- Since when a read waits for its message to be ready, or for a model that answers (ADR-0483).
 ALTER TABLE task_reads ADD COLUMN IF NOT EXISTS waits_since timestamptz;
@@ -127,6 +128,9 @@ export const SCAN_WINDOW=40,SCAN_BEFORE=15,SCAN_TEXT=500,SCAN_ROOM=24000,SCAN_CH
 /** A rebuild (ADR-0437) reads the messages of this many last days one by one, and older ones in its scan's windows, which
  *  takes a small part of the time (ADR-0473). */
 export const REBUILD_DAYS=7;
+/** What was last said on open work, and tied to nothing, gets a read of its own (ADR-0492): in one group at most this many, the
+ *  newest. What one person sent in a row within POST_SECONDS is one post. */
+export const LAST_WORDS=500,POST_SECONDS=180;
 /** A message waits this long for its conversation, its files, its secret check and a model that answers before it is left
  *  unread: as long as the chat before it that a read is shown (ADR-0483). */
 export const READ_WAIT_DAYS=7;
@@ -214,8 +218,10 @@ type Put={at:number;account:string|null;name:string;reaction:string[]};
 /** One that only an export lists (ADR-0464): the archive's `object` it is on, the number of the `user` who put it, and the
  *  `read` it has of its own once a rebuild asked for one. */
 type ExportedPut=Put&{object:string;user:string|null;read:string};
-/** What the row of such a read keeps of it. */
-type StoredPut=Pick<ExportedPut,'object'|'name'|'at'|'reaction'>&{user:string};
+/** What the row of such a read keeps of it. A last word on open work (ADR-0492) is one too, or it is the message `answer`, which
+ *  answers `object`; its `tasks` are the ones it may be about. `post` is the message that `object` was sent with, when that one
+ *  and not `object` is known to be about them. */
+type StoredPut={object:string;at:number;name?:string;user?:string|null;reaction?:string[];answer?:string;post?:string;tasks?:string[]};
 /** One message of a chat as a read may be shown it (ADR-0438): its sender, words and send time. */
 type ShownMessage={at:number;account:string|null;name:string;text:string;list:ListEvent|null;edited:boolean};
 /** A message as a read of one conversation looked at it: the message's own conversation; no `message` when only a read of
@@ -447,7 +453,7 @@ export class TaskReadRepository {
     const since=time(input.since),until=time(input.until),limit=input.limit??100;
     if(typeof input.scope!=='string'||!/^[a-f0-9]{64}$/.test(input.scope)||!since||!until||!Number.isSafeInteger(limit)||limit<1||limit>500)throw new HttpError(400,'invalid_task_read_trial');
     const rows=(await this.s.control.query(`SELECT event_id,group_id,created_at,jsonb_array_length(applied) AS applied,jsonb_array_length(unsure) AS unsure FROM task_reads
-      WHERE project_id=$1 AND state='done' AND code IS NULL AND created_at>=$2 AND created_at<$3 ORDER BY created_at,event_id LIMIT $4`,[input.scope,since,until,limit])).rows;
+      WHERE project_id=$1 AND state='done' AND code IS NULL AND put IS NULL AND created_at>=$2 AND created_at<$3 ORDER BY created_at,event_id LIMIT $4`,[input.scope,since,until,limit])).rows;
     return {events:rows.map(row=>({event:row.event_id as string,at:new Date(row.created_at).toISOString(),group:row.group_id as string|null,applied:Number(row.applied),unsure:Number(row.unsure)}))};
   }
   /** A trial read of one message (POST /v1/tasks/reads/trial, ADR-0438): its question with `hours` of chat, at least
@@ -706,7 +712,9 @@ export class TaskReadRepository {
     try {
       const {view,...window}=await this.scanWindow(scan,group,now,listWith);
       if(!window.rows) {
-        // Every message of this group is read: on to the next group, or done.
+        // Every message of this group is read: on to the next group, or done. The last words on open work that it passed over are read
+        // alone (ADR-0492).
+        await this.askLastWords(scan.project_id,group,scan.since?Math.floor(new Date(scan.since).getTime()/1000):0);
         await s.control.query(`UPDATE task_scans SET spot=spot+1,after_at=0,after_id='',tries=0,waits_since=NULL,halved=0,problem=NULL,updated_at=now() WHERE id=$1 AND state='running'`,[scan.id]);
         return true;
       }
@@ -853,18 +861,20 @@ export class TaskReadRepository {
       UNION SELECT event_id,task_id FROM task_scan_links WHERE event_id=ANY($1::text[]) ORDER BY 1,2`,[events])).rows:[])found.set(row.event,[...found.get(row.event)??[],row.task]);
     return found;
   }
-  /** The same by message, in any of its versions, and by the names (`taskName`) that a question gives the listed tasks. */
-  private async tasksNamed(objects:readonly string[],taskName:ReadonlyMap<string,string>):Promise<Map<string,string[]>> {
+  /** The same by message, in any of its versions. */
+  private async tasksBy(objects:readonly string[]):Promise<Map<string,string[]>> {
     const versions=await this.versions(objects),told=await this.tasksOf(versions.map(item=>item.event_id)),found=new Map<string,string[]>();
-    for(const {object_id,event_id} of versions)for(const task of told.get(event_id)??[]) {
-      const name=taskName.get(task),known=found.get(object_id)??[];
-      if(name&&!known.includes(name)&&known.length<10)found.set(object_id,[...known,name]);
-    }
+    for(const {object_id,event_id} of versions)if(told.has(event_id))found.set(object_id,[...new Set([...found.get(object_id)??[],...told.get(event_id)!])]);
     return found;
+  }
+  /** The same by the names (`taskName`) that a question gives the listed tasks, at most ten for a message. */
+  private async tasksNamed(objects:readonly string[],taskName:ReadonlyMap<string,string>):Promise<Map<string,string[]>> {
+    const names=[...await this.tasksBy(objects)].map(([object,tasks])=>[object,tasks.flatMap(task=>taskName.get(task)??[]).slice(0,10)] as const);
+    return new Map(names.filter(([,tasks])=>tasks.length));
   }
   /** The tasks that any of these messages was about, in any of its versions. */
   private async tasksOn(objects:readonly string[]):Promise<string[]> {
-    return [...new Set([...(await this.tasksOf((await this.versions(objects)).map(item=>item.event_id))).values()].flat())];
+    return [...new Set([...(await this.tasksBy(objects)).values()].flat())];
   }
   /** The tasks that the message of `event` is tied to before it is read (ADR-0491): what its earlier versions, the message it answers
    *  and the one it is put on were about. */
@@ -916,7 +926,9 @@ export class TaskReadRepository {
         FROM events e JOIN source_observations o ON o.event_id=e.id JOIN source_revisions r ON r.id=o.revision_id CROSS JOIN LATERAL (SELECT convert_from(e.payload,'UTF8')::jsonb AS payload) p
         WHERE e.scope=ANY($1::text[]) AND ${chatHistorySql('e')} AND e.origin<>'generated' AND e.occurred_at ~ '^[0-9]{1,12}$'`,
       [archiveScopes(groups),['message','edited_message'],['checklist','checklist_tasks_done','checklist_tasks_added']])).rows;
-    const reads=new Map((await s.control.query(`SELECT event_id,reason FROM task_reads WHERE event_id=ANY($1::text[])`,[events.map(row=>row.id)])).rows.map(row=>[row.event_id as string,row.reason as string|null]));
+    const rowsOf=(await s.control.query(`SELECT event_id,reason,put IS NOT NULL AS word FROM task_reads WHERE event_id=ANY($1::text[])`,[events.map(row=>row.id)])).rows;
+    // A last word on open work (ADR-0492) was read alone for the list as it was: the scan reads that answer again, and its read goes.
+    const words=rowsOf.filter(row=>row.word).map(row=>row.event_id as string),reads=new Map(rowsOf.filter(row=>!row.word).map(row=>[row.event_id as string,row.reason as string|null]));
     const versions=new Map<string,typeof events>(),week=Math.floor(Date.now()/1000)-REBUILD_DAYS*86400;
     for(const row of events)if(reads.has(row.id))versions.set(row.object_id,[...versions.get(row.object_id)??[],row]);
     // An older message goes to the scan and its reads go. A to-do list and a reaction keep theirs, which know more of them than
@@ -953,7 +965,7 @@ export class TaskReadRepository {
     const lists=(await s.control.query(`SELECT DISTINCT group_id FROM task_checklists`)).rows.map(row=>row.group_id as string).filter(space=>groups.includes(parentSpace(space)??space));
     if(lists.length)await s.control.query(`DELETE FROM task_checklists WHERE group_id=ANY($1::text[])`,[lists]);
     // The scan reads what no read holds, so the reads of what it reads in their place go.
-    await s.control.query('DELETE FROM task_reads WHERE event_id=ANY($1::text[])',[[...gone,...listed.filter(put=>put.at<from).map(put=>put.read)]]);
+    await s.control.query('DELETE FROM task_reads WHERE event_id=ANY($1::text[])',[[...gone,...words,...listed.filter(put=>put.at<from).map(put=>put.read)]]);
     // Each other read waits again, dated by its message so the oldest is read first; its next round's changes are new ones.
     if(again.length)await s.control.query(`UPDATE task_reads r SET state='pending',reason=NULL,answer=NULL,applied='[]'::jsonb,unsure='[]'::jsonb,tries=0,waits_since=NULL,next_at=now(),
         round=r.round+1,created_at=to_timestamp(v.at),updated_at=now() FROM unnest($1::text[],$2::bigint[]) v(id,at) WHERE r.event_id=v.id`,
@@ -970,8 +982,8 @@ export class TaskReadRepository {
     return {apply:true,scan_id:id,state:'started',...counts,trashed};
   }
 
-  /** Reads the messages, and the news of the code, that wait, oldest first, at most `limit` in one pass; returns how many
-   *  it settled. */
+  /** Reads the messages, and the news of the code, that wait, oldest first, at most `limit` in one pass, and the last words on
+   *  old open work (ADR-0492) when nothing else waits; returns how many it settled. */
   async run(limit=5):Promise<number> {
     let settled=0;
     // While a rebuild's scan runs, every read waits for it, so each reads the list the scan wrote (ADR-0437).
@@ -980,7 +992,7 @@ export class TaskReadRepository {
       // The claim is a three-minute lease: a pass that dies leaves the message to the next one. News of the code that comes
       // from now on starts a read of its own.
       const row=(await this.s.control.query(`UPDATE task_reads SET next_at=now()+interval '3 minutes',gathers=NULL,updated_at=now() WHERE event_id=(SELECT event_id FROM task_reads
-        WHERE state='pending' AND next_at<=now() ORDER BY created_at,event_id LIMIT 1 FOR UPDATE SKIP LOCKED)
+        WHERE state='pending' AND next_at<=now() ORDER BY coalesce(put ? 'tasks',false),created_at,event_id LIMIT 1 FOR UPDATE SKIP LOCKED)
         RETURNING event_id,tries,answer,round,project_id,group_id,code,put,coalesce(waits_since<now()-make_interval(days=>$1),false) AS late`,[READ_WAIT_DAYS])).rows[0];
       if(!row)break;
       // A rebuild that sends the message to be read again while this read runs starts a new round (ADR-0437): what this
@@ -1182,37 +1194,141 @@ export class TaskReadRepository {
   }
   /**
    * Reads one reaction that only an export lists, in a rebuild (ADR-0464): as of the second it was put, with the message it is
-   * on, whether Nocheh received that or an export brought it, and with the chat before it, as a received reaction is read.
+   * on, whether Nocheh received that or an export brought it, and with the chat before it, as a received reaction is read. So it
+   * reads a last word on open work (ADR-0492) too, such a reaction or an `answer`. That one changes only the `tasks` it may be
+   * about and, like all a history scan finds, counts whoever said it and is dated by when it was said.
    */
-  private async readPut(id:string,{object:target,user,name,at,reaction}:StoredPut,saved:unknown,round:number):Promise<Outcome> {
-    const s=this.s,row=(await this.newest([target]))[0],binding=await s.guards.state();
+  private async readPut(id:string,{object:target,user=null,name='',at,reaction,answer,post,tasks:open}:StoredPut,saved:unknown,round:number):Promise<Outcome> {
+    const s=this.s,rows=new Map((await this.newest([target,answer,post].filter(object=>object!==undefined))).map(row=>[row.object_id as string,row]));
+    const row=rows.get(answer??target),binding=await s.guards.state();
     const space=row?await s.access.space({store:'archive',kind:'event',id:row.id,revision:row.revision,input_hash:row.payload_hash}):null;
     const project=space&&groupSpace(space)?(await s.projects.effective(space)).project:null;
     if(!space||!project||project.state!=='active')return {state:'skipped',reason:'no_project'};
-    const view=await s.tasks.autoView(project.id,space,new Date(at*1000),await this.tasksOn([target]));
+    // What its message was found to be about since counts; and work that has later news by now is left as that news has it.
+    const told=await this.tasksOn([target]),{news}=await this.newsOn(open??[]),read=!!told.length||!!open&&(await this.held([target])).size>0;
+    const may=open&&new Set(open.filter(task=>(!read||told.includes(task))&&news.get(task)!<at));
+    if(may&&!may.size)return {state:'skipped',reason:'moved_on'};
+    const view=await s.tasks.autoView(project.id,space,new Date(at*1000),[...told,...may??[]]);
     if(!view)return {state:'skipped',reason:'turned_off'};
     await s.control.query(`UPDATE task_reads SET project_id=$2,group_id=$3,put=put||jsonb_build_object('event',$4::text) WHERE event_id=$1`,[id,project.id,space,row!.id]);
-    const on=await this.look(row!,{space,whole:false,principal:s.access.principal(space),binding,bots:new Set(await nochehTelegramAccounts(s.control))});
-    if(!on)return {state:'skipped',reason:'not_read'};
-    let sender:Sender;
-    try{sender=await s.reactor(user,name,space);}
+    const to:Audience={space,whole:false,principal:s.access.principal(space),binding,bots:new Set(await nochehTelegramAccounts(s.control))};
+    const look=async(object?:string)=>object&&rows.has(object)?await this.look(rows.get(object)!,to):null;
+    // A part of a post with no words of its own, such as a picture, is read by the words it was sent with.
+    const own=await look(target),on=own??await look(post),said=await look(answer);
+    if(!on||answer&&!said)return {state:'skipped',reason:'not_read'};
+    const who=said?.message??{name,account:user?appAccount('telegram',user):null};
+    let sender:Sender={actor:{kind:'member',...(who.name?{name:who.name}:{})},account:who.account};
+    if(!may)try{sender=await s.reactor(user!,name,space);}
     catch(error){if(error instanceof HttpError&&error.status===403)return {state:'skipped',reason:'sender_not_allowed'};throw error;}
     const kept=saved&&typeof saved==='object'?saved as {changes?:unknown;aliases?:Aliases}:null;let {aliases,taskName,byAccount}=named(view),asked:Asked[];
     if(kept?.aliases){asked=readAnswer({changes:kept.changes});aliases=kept.aliases;}
     else {
-      const when=(seconds:number)=>localMinute(seconds,view.zone),chat=await this.chat({at,put:id},space,view,binding,{hours:CHAT_HOURS,least:CHAT_LEAST});
+      const when=(seconds:number)=>localMinute(seconds,view.zone),chat=await this.chat(answer?{event:row!.id}:{at,put:id},space,view,binding,{hours:CHAT_HOURS,least:CHAT_LEAST});
       const place=directory().get(space),group=parentSpace(space)??space,pulls=s.pulls?await s.pulls.pullsAt(project.id,at*1000,when):[];
-      // The tasks its message was about when that was read, as a received reaction is told them.
-      const tasks=(await this.tasksNamed([target],taskName)).get(target);
-      const workflow=await this.howItWorks(group,project.id,when);
+      // The tasks its message was about when that was read, as a received reaction is told them. An answer that nothing tied to a
+      // task is about what it answers; a part of a post that has words of its own may be about something else.
+      const shown=own?target:post!,tasks=(await this.tasksNamed([shown],taskName)).get(shown)??(post?undefined:[...may??[]].map(task=>taskName.get(task)!).slice(0,10));
+      const under=[wholeOne(on.message,when,byAccount,tasks)],workflow=await this.howItWorks(group,project.id,when);
       const payload={project:project.name,group:directory().get(group)?.title??null,topic:place?.kind==='topic'?place.title??null:null,
         ...listPart(view,space,view.today,workflow,when),...(pulls.length?{pull_requests:pulls}:{}),chat:withMoments(chat.messages,workflow),
-        about:[wholeOne(on.message,when,byAccount,tasks)],
-        message:entryOf(when(at),null,{name,account:appAccount('telegram',user)},byAccount,{reaction})};
-      asked=readAnswer(await this.call(row!.id,space,binding,payload,[...chat.seen,...on.seen],{},id));
+        ...(said?{replies_to:under}:{about:under}),message:entryOf(when(at),null,who,byAccount,said?{...wordsOf(said.message),...(said.message.edited?{edited:true}:{})}:{reaction})};
+      asked=readAnswer(await this.call(row!.id,space,binding,payload,[...chat.seen,...on.seen,...said?.seen??[]],{},id));
       await s.control.query('UPDATE task_reads SET answer=$2 WHERE event_id=$1 AND round=$3',[id,JSON.stringify({changes:asked,aliases}),round]);
     }
-    return this.apply(id,project.id,space,sender,view,aliases,asked,at,null,null,'put:'+id+':'+round,null,row!.id);
+    const key='put:'+id+':'+round;
+    if(!may)return this.apply(id,project.id,space,sender,view,aliases,asked,at,null,null,key,null,row!.id);
+    // A scan dates what it writes by its window, so here work counts as touched when it last had news.
+    for(const task of view.tasks)if(may.has(task.id))task.touched=news.get(task.id)!*1000;
+    const about=asked.filter(change=>may.has(aliases.tasks[change.task]??'')),outcome=await this.apply(id,project.id,space,sender,view,aliases,about,at,null,{before:at*1000,said:new Map()},key,null,row!.id);
+    if(outcome.state==='done')await s.tasks.scanned(project.id,[],outcome.applied.map(entry=>({id:entry.task!,before:news.get(entry.task!)!*1000})),new Date(at*1000),false);
+    return outcome;
+  }
+
+  /** The messages these tasks came from, each with its tasks, and the second each task last had news: by its history (ADR-0468), and
+   *  by the newest of those messages, which may have changed nothing. */
+  private async newsOn(tasks:readonly string[]):Promise<{news:Map<string,number>;from:{object:string;scope:string;at:number;tasks:string[]}[]}> {
+    if(!tasks.length)return {news:new Map(),from:[]};
+    const s=this.s,news=new Map((await s.control.query(`SELECT task_id AS task,max(coalesce((source->>'at')::bigint,floor(extract(epoch FROM at))::bigint)) AS at FROM owner_task_activity
+      WHERE task_id=ANY($1::text[]) GROUP BY 1`,[tasks])).rows.map(row=>[row.task as string,Number(row.at)]));
+    const links=(await s.control.query(`SELECT task_id AS task,source->>'event' AS event FROM owner_task_activity WHERE task_id=ANY($1::text[]) AND source ? 'event'
+      UNION SELECT task_id,event_id FROM task_scan_links WHERE task_id=ANY($1::text[])
+      UNION SELECT task,event_id FROM (SELECT unnest(tasks) AS task,event_id FROM task_reads WHERE state='done' AND tasks&&$1::text[]) r WHERE task=ANY($1::text[])`,[tasks])).rows;
+    const sent=new Map((await s.archive.pool.query(`SELECT o.event_id AS event,r.object_id AS object,e.scope,e.occurred_at::bigint AS at FROM source_observations o JOIN source_revisions r ON r.id=o.revision_id
+      JOIN events e ON e.id=o.event_id WHERE o.event_id=ANY($1::text[]) AND e.occurred_at ~ '^[0-9]{1,12}$'`,[[...new Set(links.map(row=>row.event as string))]])).rows.map(row=>[row.event as string,row]));
+    const from=new Map<string,{object:string;scope:string;at:number;tasks:string[]}>();
+    for(const {task,event} of links) {
+      const row=sent.get(event);
+      if(!row)continue;
+      const at=Number(row.at),known=from.get(row.object);
+      news.set(task,Math.max(news.get(task)??0,at));
+      from.set(row.object,{object:row.object,scope:row.scope,at:Math.min(known?.at??at,at),tasks:[...new Set([...known?.tasks??[],task])]});
+    }
+    return {news,from:[...from.values()]};
+  }
+  /**
+   * What was last said on the open work of `project` in `group` and tied to nothing (ADR-0492), from the second `since` on, oldest
+   * first, by the read each gets: the reactions that only an export lists, and the answers, that came after the last news of the
+   * work, on a message it came from, on the rest of that one's post, or on such an answer. A window of a history scan holds
+   * much at once, and its reader passes over some of it.
+   */
+  private async lastWords(project:string,group:string,since=0):Promise<{id:string;put:StoredPut}[]> {
+    const s=this.s,scopes=archiveScopes([group]),words:{id:string;put:StoredPut}[]=[];
+    const open=(await s.control.query(`SELECT id FROM owner_tasks WHERE project_id=$1 AND state='open' AND deleted_at IS NULL AND archived_at IS NULL AND NOT tracks_topic`,[project])).rows.map(row=>row.id as string);
+    const {news,from}=await this.newsOn(open),here=from.filter(({scope})=>scopes.includes(scope)),on=new Map(here.map(({object,tasks})=>[object,tasks])),posts=new Map<string,string>();
+    // The messages of these that a read holds, or that anything ties to a task.
+    const known=async(objects:readonly string[])=>new Set([...await this.held(objects),...(await this.tasksBy(objects)).keys()]);
+    // The answers to these messages, and to those answers in turn.
+    const answered=async(objects:readonly string[]):Promise<void>=>{
+      const answers=(await s.archive.pool.query(`SELECT DISTINCT ON (r.object_id) n.target_id AS target,r.object_id AS object,e.id,e.occurred_at::bigint AS at FROM source_relations n JOIN events e ON e.id=n.event_id
+          JOIN source_observations o ON o.event_id=e.id JOIN source_revisions r ON r.id=o.revision_id
+        WHERE n.kind='reply_to' AND n.target_id=ANY($1::text[]) AND e.scope=ANY($2::text[]) AND e.occurred_at ~ '^[0-9]{1,12}$' ORDER BY r.object_id,e.received_at DESC,e.id DESC`,
+        [objects,scopes])).rows.filter(row=>!on.has(row.object)),read=await known(answers.map(row=>row.object as string)),next=answers.filter(row=>!read.has(row.object));
+      for(const {target,object,id,at} of next){on.set(object,on.get(target)!);words.push({id,put:{object:target,answer:object,at:Number(at)}});}
+      if(next.length)await answered(next.map(row=>row.object as string));
+    };
+    await answered([...on.keys()]);
+    // The rest of a post: what the same person sent in a row with it, in answer to the same message or to none. What stands between two
+    // posts about other work is part of neither.
+    const near=new Map<string,Record<string,any>[]>(),parts=new Map<string,string[]>();
+    for(const row of (await s.archive.pool.query(`SELECT DISTINCT ON (m.object,r.object_id) m.object AS post,r.object_id AS object,e.occurred_at::bigint AS at,
+          (SELECT array_agg(a.kind||' '||a.target_id ORDER BY a.kind,a.target_id) FROM source_relations a WHERE a.event_id=e.id AND a.kind IN ('authored_by','reply_to')) AS by
+        FROM unnest($1::text[],$2::text[],$3::bigint[]) m(object,scope,at) JOIN events e ON e.scope=m.scope AND e.occurred_at ~ '^[0-9]{10}$' AND e.occurred_at BETWEEN (m.at-$4)::text AND (m.at+$4)::text
+          JOIN source_observations o ON o.event_id=e.id JOIN source_revisions r ON r.id=o.revision_id
+        WHERE ${chatHistorySql('e')} AND convert_from(e.payload,'UTF8')::jsonb ?| ARRAY['message','edited_message'] ORDER BY m.object,r.object_id,e.received_at DESC,e.id DESC`,
+      [here.map(row=>row.object),here.map(row=>row.scope),here.map(row=>row.at),POST_SECONDS])).rows)near.set(row.post,[...near.get(row.post)??[],row]);
+    const read=await known([...near.values()].flat().map(row=>row.object as string));
+    for(const [post,row] of near) {
+      row.sort((a,b)=>Number(a.at)-Number(b.at)||(a.object<b.object?-1:1));
+      const own=row.findIndex(one=>one.object===post),same=(one?:Record<string,any>)=>!!one?.by?.[0].startsWith('authored_by ')&&one.by.join()===row[own]?.by?.join()&&!on.has(one.object)&&!read.has(one.object);
+      for(const step of [-1,1])for(let place=own+step;same(row[place]);place+=step)parts.set(row[place]!.object,[...parts.get(row[place]!.object)??[],post]);
+    }
+    for(const [part,[post,...others]] of parts)if(others.every(other=>[...on.get(other)!].sort().join()===[...on.get(post!)!].sort().join())){on.set(part,on.get(post!)!);posts.set(part,post!);}
+    await answered([...posts.keys()]);
+    const puts=await this.exportedPuts('p.target_id=ANY($1::text[])',[[...on.keys()]],new Set(await nochehTelegramAccounts(s.control)));
+    const asked=new Set((await s.control.query('SELECT event_id FROM task_reads WHERE event_id=ANY($1::text[])',[puts.map(put=>put.read)])).rows.map(row=>row.event_id as string));
+    for(const {read:id,object,user,name,at,reaction} of puts)if(!asked.has(id))words.push({id,put:{object,user,name,at,reaction}});
+    return words.map(({id,put})=>({id,put:{...put,...(posts.has(put.object)?{post:posts.get(put.object)!}:{}),tasks:on.get(put.object)!.filter(task=>news.get(task)!<put.at)}}))
+      .filter(({put})=>put.tasks.length&&put.at>=since).sort((a,b)=>a.put.at-b.put.at).slice(-LAST_WORDS);
+  }
+  /** Each of them waits for a read of its own, once, after every other read; returns how many there are. */
+  private async askLastWords(project:string,group:string,since=0):Promise<number> {
+    const words=await this.lastWords(project,group,since);
+    if(words.length)await this.s.control.query(`INSERT INTO task_reads(event_id,project_id,group_id,put,created_at) SELECT v.id,$1,$2,v.put,to_timestamp((v.put->>'at')::bigint) FROM unnest($3::text[],$4::jsonb[]) v(id,put)
+      ON CONFLICT(event_id) DO NOTHING`,[project,group,words.map(word=>word.id),words.map(word=>JSON.stringify(word.put))]);
+    return words.length;
+  }
+  /** The owner has the last words on open work read that earlier scans passed over (POST /v1/tasks/last-words, ADR-0492), of all the
+   *  groups of a project or of one, `group`. With `apply` false it changes nothing and counts. */
+  async readLastWords(principal:Reader,input:unknown) {
+    admin(principal);
+    const {project,group,apply,...rest}=object(input);
+    if(Object.keys(rest).length||typeof project!=='string'||!/^[a-f0-9]{64}$/.test(project)||group!==undefined&&typeof group!=='string'||typeof apply!=='boolean')throw new HttpError(400,'invalid_task_last_words');
+    if((await this.s.control.query(`SELECT state FROM projects WHERE id=$1`,[project])).rows[0]?.state!=='active')throw new HttpError(404,'task_scope_not_found');
+    const groups=(await this.scanPlan(project,null)).groups.filter(one=>group===undefined||one===group);
+    if(!groups.length)throw new HttpError(404,'task_group_not_found');
+    let reads=0;
+    for(const one of groups)reads+=apply?await this.askLastWords(project,one):(await this.lastWords(project,one)).length;
+    return {apply,groups:groups.length,reads,model_calls:modelCalls(reads,0)};
   }
   /** How work moves in `group`, as a read is told it: what the owner wrote for its project (ADR-0459), and the group's own
    *  note (ADR-0413). What the owner wrote for the group wins over what they wrote for the project, so it comes last and says

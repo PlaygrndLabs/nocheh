@@ -2259,9 +2259,9 @@ export class TaskRepository {
    * What auto update reads of one project before it asks about a message of `group`, a group or topic of it (ADR-0395);
    * null while the owner has it off. The project's stages and the priority names; its tasks that are open, or were
    * closed in the last AUTO_DONE_DAYS, those labelled with `group` first, each with who it waits on and what blocks it, the
-   * ones past AUTO_TASKS marked `brief`; after them those closed in the last AUTO_PAST_DAYS, marked `past`; and the people
-   * of the project's groups that People knows, by the names its chats see. When there are more than AUTO_TITLES to mark, those
-   * the message is `tied` to stay, and then the ones last touched, open or closed (ADR-0491).
+   * ones past AUTO_TASKS marked `brief` but for those the message is `tied` to (ADR-0492); after them those closed in the last
+   * AUTO_PAST_DAYS, marked `past`; and the people of the project's groups that People knows, by the names its chats see. When
+   * there are more than AUTO_TITLES to mark, the `tied` ones stay, and then the ones last touched, open or closed (ADR-0491).
    */
   /** `at`, when given, is when the message was sent: its "today", so a day it names counts from then (ADR-0421), as do the
    *  days since a task was closed (ADR-0472). */
@@ -2286,7 +2286,7 @@ export class TaskRepository {
       FROM shown s JOIN owner_tasks t ON t.id=s.id ORDER BY s.place`,[project,group,AUTO_TASKS,at??null,AUTO_TASKS+AUTO_TITLES,tied])).rows
       .map((row,index):AutoTask=>({id:row.id as string,revision:Number(row.revision),title:row.title as string,status:row.status_id as string,state:row.state as TaskState,priority:Number(row.priority),
         group:row.group_id as string|null,tracks_topic:row.tracks_topic===true,assignees:row.assignees as string[],blocked_by:row.blocked_by as string[],due:row.due as string|null,
-        notes:row.notes as string,notes_kept:row.notes_kept===true,since:Number(row.since),...(row.past||index>=AUTO_TASKS?{brief:true as const}:{}),...(row.past?{past:true as const}:{}),touched:new Date(row.updated_at).getTime()}));
+        notes:row.notes as string,notes_kept:row.notes_kept===true,since:Number(row.since),...(row.past||index>=AUTO_TASKS&&!tied.includes(row.id)?{brief:true as const}:{}),...(row.past?{past:true as const}:{}),touched:new Date(row.updated_at).getTime()}));
     const people=await this.projectPeople(project,AUTO_PEOPLE);
     return {stages:statusesOf(settings,project),priorities:settings.priorities,tasks,people:people.map(({id,name,accounts})=>({id,name,accounts})),today:await this.today(this.control,settings.time_zone,at),
       zone:settings.time_zone,...(settings.title_language?{title_language:settings.title_language}:{})};
