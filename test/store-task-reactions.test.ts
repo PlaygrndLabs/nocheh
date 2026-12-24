@@ -13,6 +13,7 @@ import {honchoEngine} from '../src/memory/honcho.js';
 import {ensureConnection} from '../src/stores/chats.js';
 import {connectStores,initializeStoreDatabases} from '../src/stores/connections.js';
 import {fixtureServices} from './fixture-agent.js';
+import {readFileForTest} from './fixture-files.js';
 import {ALI,GP_GROUP_IDS,MEMBER_GP,NG_GROUP_IDS,OWNER,fixtureChats,memberAppMembers,seedAssignee,seedChats,seedMembers,type FixtureChats} from './fixture-groups.js';
 
 const owner:Reader={admin:true,scope:null};
@@ -73,6 +74,11 @@ test('a read, the workflow note and a history scan are shown who put which react
   const say=(from:string|number,name:string,text:string,at:number,topic=false,replies=0)=>live(at,update=>({message:{message_id:update,from:person(from,name),text,...(topic?{message_thread_id:7,is_topic_message:true}:{}),
     ...(replies?{reply_to_message:{message_id:replies,date:start,chat:{id:Number(A_TG),type:'supergroup'}}}:{})}}),text);
   const react=(from:string|number,name:string,message:number,at:number,now:object[],before:object[]=[])=>live(at,()=>({message_reaction:{message_id:message,user:person(from,name),old_reaction:before,new_reaction:now}}),null);
+  // A picture without a word, and what Nocheh reads in it; null for one with nothing to read.
+  const picture=async(from:string|number,name:string,at:number,shows:string|null)=>{
+    const {message,...source}=await live(at,update=>({message:{message_id:update,from:person(from,name),photo:[{file_id:key+update,file_unique_id:'p'+update,width:90,height:90}]}}),null);
+    await readFileForTest(s,source,shows===null?'extraction_status':'extracted_text',shows??'Nothing to read');return message;
+  };
   const emoji=(...list:string[])=>list.map(one=>({type:'emoji',emoji:one})),custom=(...ids:string[])=>ids.map(id=>({type:'custom_emoji',custom_emoji_id:id}));
   // One message of a Telegram Desktop export, which writes the local time where it was made, here 4 hours ahead.
   const local=(at:number)=>new Date((start+at*60+4*3600)*1000).toISOString().slice(0,19);
@@ -249,6 +255,31 @@ test('a read, the workflow note and a history scan are shown who put which react
     // Another rebuild reads them once more; what a later export no longer lists is not read again.
     await imported(dana,'Dana','History line 45',45,[],{id:newest});
     assert.equal((await s.taskReads.rebuild(owner,{project,apply:false}) as any).reads,3+3);
+
+    // What is put on a picture that was sent without a word, or answers it, is read with the words its sender sent right with it, as
+    // if they were its caption, and with the tasks those were about (ADR-0494).
+    await db.query('DELETE FROM task_reads');asked.length=0;
+    const adds:Record<string,string>={'The refund page is up':'Refund page','Totals by month':'Totals table'};
+    answer=({message})=>adds[message.text]?[change(['title','stage'],{title:adds[message.text],stage:'doing'})]:[];
+    await say(OWNER,'Owner','The refund page is up',700);const shot=await picture(OWNER,'Owner',701,'Refund amount'),plain=await picture(OWNER,'Owner',702,null);
+    await say(MEMBER_GP,'Mira','I look at it tonight',703);
+    // Between two messages of the same person it is nobody's caption that is missing, and a read of its own knows better what it shows.
+    await say(OWNER,'Owner','Invoices are next',720);const among=await picture(OWNER,'Owner',721,'Invoice list'),lost=await picture(OWNER,'Owner',721,null);await say(OWNER,'Owner','Reports come after',722);
+    await say(OWNER,'Owner','Two more things',740);const totals=await picture(OWNER,'Owner',741,'Totals by month');
+    await s.taskReads.run(50);asked.length=0;
+    for(const [index,message] of [shot,plain,among,lost,totals].entries())await react(MEMBER_GP,'Mira',message,750+index,emoji('✅'));
+    await say(MEMBER_GP,'Mira','Works for me',760,false,shot);await s.taskReads.run(50);
+    const under=(question:any)=>(question.about??question.replies_to).map(({at,from,text,tasks}:any)=>[at,from,text,tasks?.map((name:string)=>question.tasks.find((one:any)=>one.id===name).title)]);
+    const refund=['The refund page is up Refund amount',['Refund page']];
+    assert.deepEqual(asked.map(question=>[question.message.text??question.message.reaction,...under(question)]),[[['✅'],[when(700),'Owner',...refund]],[['✅'],[when(700),'Owner','The refund page is up',['Refund page']]],
+      [['✅'],[when(721),'Owner','Invoice list',undefined]],[['✅'],[when(741),'Owner','Totals by month',['Totals table']]],['Works for me',[when(700),'Owner',...refund]]]);
+    assert.deepEqual((await db.query("SELECT reason,count(*)::int FROM task_reads WHERE state='skipped' GROUP BY reason")).rows,[{reason:'no_words',count:3}],'the two with nothing to read, and the tick on the one that has no words beside it alone');
+    // So is one that only an export lists.
+    await db.query('DELETE FROM task_reads WHERE event_id IN (SELECT event_id FROM reaction_states)');await db.query('DELETE FROM reaction_states');
+    await imported(ownerNumber,'Owner','',701,[{emoji:'🎉',by:[{user:miraNumber,name:'Mira',at:755}]}],{id:shot});asked.length=0;
+    await s.taskReads.rebuild(owner,{project,apply:true,operation_id:key+':pictures'});
+    while(await s.taskReads.scanNext());while(await s.taskReads.run(50));
+    assert.deepEqual(asked.filter(question=>question.message.reaction?.includes('🎉')&&question.message.at===when(755)).map(under),[[[when(700),'Owner',...refund]]]);
   } finally {
     await db.query('DELETE FROM task_reads WHERE project_id=$1 OR group_id=ANY($2::text[])',[project,[A,A_TOPIC]]);
     await db.query('DELETE FROM owner_tasks WHERE project_id=$1',[project]);

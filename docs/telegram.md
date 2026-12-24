@@ -229,7 +229,9 @@ it in the chat, and keeps it with the day at the end of its own note
 ([ADR-0459](adr/0459-the-owner-says-how-a-project-works.md)).
 
 Nocheh reads a group's messages with the reactions on them: who put which one, and when, also in
-the history you imported. A tick put days later on an old message counts from that day. Say in the
+the history you imported. A tick put days later on an old message counts from that day. A tick on a
+picture without a caption is read with the words its sender wrote right before or right after the
+picture ([ADR-0494](adr/0494-a-picture-is-read-with-the-words-it-was-sent-with.md)). Say in the
 group's note what a reaction means for your team, such as "Mira's ✅ on a branch message means that it
 is merged". A custom emoji from Telegram Premium reads as the plain emoji it stands for. Telegram sends
 new reactions only to a bot that is an admin of the group
