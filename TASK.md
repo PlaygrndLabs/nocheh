@@ -229,9 +229,9 @@ Checks and follow-ups:
   update, read only: an import's estimate counts audio and video sent as files.
 - Facts learning can be turned off ([ADR-0422](docs/adr/0422-facts-learning-can-be-turned-off.md)): on by default. The
   real-model reply batches pass with it off as with it on (off: memory 14/14, chats 50/51 once a copied note kept what its
-  source rested on, ADR-0424; on: 14/14, 49/51). Next: a four-day trial with it off on the company install, after a backup,
-  compared with the four days before: reply quality, notes reviews, and learning cost. The owner decides after the trial;
-  nothing of the layer is removed before that.
+  source rested on, ADR-0424; on: 14/14, 49/51). A four-day trial with it off on the company install cost about 5 cents
+  less per live message, with no failed work from it; reply quality could not be read there (one reply in four days). The
+  owner kept it off there on 2026-12-24. Nothing of the layer is removed until the owner says so.
 - Hide and Correct on long-term facts ([ADR-0423](docs/adr/0423-the-owner-hides-or-corrects-a-long-term-fact.md)): the
   plugin's correction runs Honcho's own way of adding facts. Checked against the pinned Honcho with its own database
   and a wall copy made by Honcho's backfill: the person's fact and the wall's copy carry the new words with an

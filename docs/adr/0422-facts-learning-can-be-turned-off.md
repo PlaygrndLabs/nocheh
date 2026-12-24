@@ -4,7 +4,7 @@
 Extends [ADR-0380](0380-learning-gets-memory-notes-then-makes-one-cached-call.md) and
 [ADR-0418](0418-learning-checks-what-it-took-before-saving.md); changes no default. Proposed on 2026-12-18, after an
 assessment of what still reads Nocheh's own learned layer, so that a trial can show whether long-term memory alone is
-enough before anything is removed.
+enough before anything is removed. Accepted on 2026-12-24 after a four-day trial with it off on the company install.
 </status>
 
 ## Context
