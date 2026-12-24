@@ -57,7 +57,7 @@ test('auto update reads each group message once and keeps the project\'s tasks c
   // Mira (MEMBER_GP) is a member who talks in GP1 and may change tasks.
   const restoreChats=installChatsForTest(fixtureDirectory(served)),restoreMembers=installMembersForTest(memberAppMembers());
   const restore=()=>{restoreMembers();restoreChats();};
-  const asked:Record<string,any>[]=[],learned:Record<string,any>[]=[],scanned:Record<string,any>[]=[],notices:Record<string,any>[]=[],pressed:string[]=[],deleted=new Set<string>();let scanAnswer:(question:any)=>unknown[]=()=>[];let answer:unknown={changes:[]},note:unknown='Work moves from build to review; a like on a plan means yes.',changed='';
+  const asked:Record<string,any>[]=[],learned:Record<string,any>[]=[],scanned:Record<string,any>[]=[],looked:Record<string,any>[]=[],notices:Record<string,any>[]=[],pressed:string[]=[],deleted=new Set<string>();let scanAnswer:(question:any)=>unknown[]=()=>[];let answer:unknown={changes:[]},note:unknown='Work moves from build to review; a like on a plan means yes.',changed='';
   const s=fixtureServices(stores,{dataDir:root,detectorVersion:'fixture',serviceToken:token,policy:()=>policy,
     runtime:async(operation,input)=>{
       if(operation==='guard.detect')return {literals:String(input.text).includes('saffronpass')?['saffronpass']:[]};
@@ -70,6 +70,7 @@ test('auto update reads each group message once and keeps the project\'s tasks c
       assert.deepEqual([actor.purpose,actor.scope],['filter',null]);
       if(input.mode==='workflow'){learned.push(JSON.parse(JSON.stringify(input.question)));if(note instanceof Error)throw note;return {note,changed};}
       if(input.mode==='scan'){scanned.push(JSON.parse(JSON.stringify(input.question)));return {changes:scanAnswer(scanned.at(-1)!)};}
+      if(input.mode==='look'){looked.push(JSON.parse(JSON.stringify(input.question)));return {changes:[]};}
       asked.push({...JSON.parse(JSON.stringify(input.question)),bound:(await s.turns.binding(actor)).scope});
       if(answer instanceof Error)throw answer;
       return {changes:(answer as {changes:unknown}).changes};
@@ -656,7 +657,10 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     assert.deepEqual([window.workflow,window.today.slice(0,4),window.history.from<window.history.to],[undefined,'2027',true],'read on the day of its last message');
     assert.ok(!JSON.stringify(window).includes('saffronpass')&&!/[a-f0-9]{64}/.test(JSON.stringify(window)),'secret-checked, and no ids');
     const done=(await db.query('SELECT state,messages,windows,added,changed,left_out FROM task_scans WHERE id=$1',[scanId])).rows[0];
-    assert.deepEqual([done.state,done.windows,done.added,done.changed,done.left_out],['done',1,1,0,1],'a task changed after the messages stays as it is; a guess is left out');
+    assert.deepEqual([done.state,done.windows,done.added,done.changed,done.left_out],['done',1+looked.length,1,0,1],'a task changed after the messages stays as it is; a guess is left out');
+    // Then it looks once more at each open task (ADR-0498), checked in the same way.
+    assert.ok(looked.some(question=>question.look_at.some((task:any)=>task.title==='Review every step')&&question.messages.some((entry:any)=>entry.text==='Step 1 goes to review'&&entry.topic)));
+    assert.ok(!JSON.stringify(looked).includes('saffronpass')&&!/[a-f0-9]{64}/.test(JSON.stringify(looked)));
     assert.ok(done.messages>=30);
     const review=(await db.query(`SELECT id,status_id,group_id,extract(epoch FROM now()-updated_at)/86400 AS age FROM owner_tasks WHERE title='Review every step'`)).rows[0];
     assert.deepEqual([review.status_id,review.group_id],['doing',GP1_TOPIC],'on the list under the topic its message was sent in (ADR-0465)');

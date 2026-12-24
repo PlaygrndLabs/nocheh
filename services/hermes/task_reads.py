@@ -18,6 +18,17 @@ ANSWER_FORMAT = {"type": "json_schema", "json_schema": {"name": "task_changes", 
         "required": ["task", "set", "title", "stage", "priority", "waits_on", "blocked_by", "due", "notes", "item", "sure", "why"],
         "additionalProperties": False}}},
     "required": ["changes"], "additionalProperties": False}}}
+# The answer to a look at open tasks (ADR-0498): for each of them first what the messages tell of its work, then the change that
+# follows from it, which sets its stage and who it waits on and nothing else.
+LOOK_FORMAT = {"type": "json_schema", "json_schema": {"name": "task_looks", "strict": True, "schema": {
+    "type": "object", "properties": {"changes": {"type": "array", "items": {
+        "type": "object", "properties": {
+            "task": {"type": "string"}, "told": {"type": "string"}, "set": {"type": "array", "items": {"type": "string"}},
+            "stage": {"type": "string"}, "waits_on": {"type": "array", "items": {"type": "string"}},
+            "item": {"type": "string"}, "sure": {"type": "boolean"}, "why": {"type": "string"}},
+        "required": ["task", "told", "set", "stage", "waits_on", "item", "sure", "why"],
+        "additionalProperties": False}}},
+    "required": ["changes"], "additionalProperties": False}}}
 # A read's question holds the chat before its message (ADR-0438): at most this many characters, as JSON with its words
 # unescaped, which keeps the request well under the provider gateway's size limit.
 LIMIT = 200000
@@ -31,9 +42,10 @@ NOTE_FORMAT = {"type": "json_schema", "json_schema": {"name": "task_workflow", "
     "required": ["note"], "additionalProperties": False}}}
 NOTE_LIMIT = 2000
 # The instruction each kind of question is asked by.
-INSTRUCTIONS = {'read': 'tasks.auto_update', 'workflow': 'tasks.workflow', 'scan': 'tasks.scan', 'code': 'tasks.code'}
-# How many seconds one answer may take. A window of a history scan holds up to 40 messages, and nobody waits for it (ADR-0488).
-SECONDS = {'read': 90, 'workflow': 90, 'scan': 150, 'code': 90}
+INSTRUCTIONS = {'read': 'tasks.auto_update', 'workflow': 'tasks.workflow', 'scan': 'tasks.scan', 'look': 'tasks.look', 'code': 'tasks.code'}
+# How many seconds one answer may take. A window of a history scan holds up to 40 messages, and nobody waits for it (ADR-0488), nor
+# for a look at the tasks it leaves open.
+SECONDS = {'read': 90, 'workflow': 90, 'scan': 150, 'look': 150, 'code': 90}
 
 
 def answer_of(content, name):
@@ -50,8 +62,9 @@ def read_tasks(credentials, model, body):
     change is sure when two answers make it (ADR-0467). With "mode": "workflow" it asks instead for a short note on how
     the group works, from its own messages (ADR-0413); Nocheh keeps the note and gives it to each read.
     With "mode": "scan" it asks what a window of a group's past messages, together, shows of the task list (ADR-0414), for
-    five answers at the same time, and a change is sure when most of them make it (ADR-0476). With "mode": "code" it asks
-    what a push or a change to a pull request does (ADR-0458), in the same answer as a read."""
+    five answers at the same time, and a change is sure when most of them make it (ADR-0476). With "mode": "look" it asks in
+    the same way what became of some open tasks, by the talk around and after their last news (ADR-0498). With "mode": "code"
+    it asks what a push or a change to a pull request does (ADR-0458), in the same answer as a read."""
     from .request_boundary import install
     from .compatibility_patch import install as native_gate
     import httpx
@@ -69,13 +82,13 @@ def read_tasks(credentials, model, body):
     try:
         if mode == 'workflow':
             return answered(credentials, model, messages, SECONDS[mode], NOTE_FORMAT, 'note', note_of)[0]
-        used = []
+        used, (schema, take) = [], (LOOK_FORMAT, looks_of) if mode == 'look' else (ANSWER_FORMAT, changes_of)
 
         def ask():
-            changes, usage = answered(credentials, model, messages, SECONDS[mode], ANSWER_FORMAT, 'changes', changes_of)
+            changes, usage = answered(credentials, model, messages, SECONDS[mode], schema, 'changes', take)
             used.append(usage)
             return changes
-        changes, spent = settle(ask, at_once=mode == 'scan', stages=[stage['id'] for stage in question.get('stages') or []]), Counter()
+        changes, spent = settle(ask, at_once=mode in ('scan', 'look'), stages=[stage['id'] for stage in question.get('stages') or []]), Counter()
         for usage in used:
             spent.update(usage)
         # The tokens it took go back with the answer, for a trial read to report (ADR-0438).
@@ -119,6 +132,12 @@ def changes_of(result):
             isinstance(change, dict) and isinstance(change.get('task'), str) and isinstance(change.get('set'), list) for change in result['changes']):
         raise ValueError('task_read_contract_rejected')
     return [whole(change) for change in result['changes']]
+
+
+def looks_of(result):
+    """The changes an answer to a look holds. It names each task it was asked about, so one that stands right is there with
+    nothing to set, which is no say on it."""
+    return [change for change in changes_of(result) if change['set']]
 
 
 def whole(change):

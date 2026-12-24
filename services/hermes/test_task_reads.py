@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from .archive_tools import ARCHIVE_CREDENTIAL
 from .request_boundary import Boundary, install
-from .task_reads import ANSWER_FORMAT, NOTE_FORMAT, read_tasks
+from .task_reads import ANSWER_FORMAT, LOOK_FORMAT, NOTE_FORMAT, read_tasks
 
 # A change as an answer held to the schema gives one that sets nothing.
 WHOLE = {'task': '', 'set': [], 'title': '', 'stage': '', 'priority': 0, 'waits_on': [], 'blocked_by': [], 'due': '', 'notes': '', 'item': '', 'sure': False, 'why': ''}
@@ -133,12 +133,12 @@ class TaskReadTests(unittest.TestCase):
         done = {'task': 't1', 'set': ['stage'], 'stage': 'done', 'sure': True, 'why': 'The lens came.'}
         slip = {**done, 'task': 't2', 'why': 'A slip.'}
         usage = SimpleNamespace(prompt_tokens=900, completion_tokens=40)
-        for mode, asked in (('read', 3), ('code', 3), ('scan', 5)):
+        for mode, asked in (('read', 3), ('code', 3), ('scan', 5), ('look', 5)):
             answers = [SimpleNamespace(choices=reply({'changes': changes}).choices, usage=usage) for changes in ([done, slip], *[[done]] * (asked - 1))]
             with patch('services.hermes.task_reads._call_subscription', side_effect=answers) as call, patch('services.hermes.usage.record') as record:
                 result = read_tasks(self.credentials, 'fixture-model', {'mode': mode, 'question': self.question})
             # The same question three times, for the first two answers differ: what only one of them says is a guess (ADR-0467).
-            # A scan asks it five times whatever they say (ADR-0476).
+            # A scan, and a look at what it leaves open, ask it five times whatever they say (ADR-0476).
             self.assertEqual([one.args[2] for one in call.call_args_list], [call.call_args_list[0].args[2]] * asked)
             self.assertEqual([(change['task'], change['sure']) for change in result['changes']], [('t1', True), ('t2', False)])
             self.assertEqual({name: result['usage'][name] for name in ('calls', 'input_tokens', 'output_tokens')}, {'calls': asked, 'input_tokens': 900 * asked, 'output_tokens': 40 * asked})
@@ -151,7 +151,7 @@ class TaskReadTests(unittest.TestCase):
         self.assertEqual([one.args[3] for one in record.call_args_list], [False, True])
 
     def test_an_answer_about_many_old_messages_may_take_longer(self):
-        for mode, seconds in (('read', 90), ('code', 90), ('scan', 150)):
+        for mode, seconds in (('read', 90), ('code', 90), ('scan', 150), ('look', 150)):
             with patch('services.hermes.task_reads._call_subscription', return_value=reply({'changes': []})) as call, patch('services.hermes.usage.record'):
                 read_tasks(self.credentials, 'fixture-model', {'mode': mode, 'question': self.question})
             self.assertEqual({one.args[4] for one in call.call_args_list}, {seconds})
@@ -201,6 +201,18 @@ class TaskReadTests(unittest.TestCase):
         self.assertEqual(result['changes'], [{**WHOLE, 'task': 'new', 'set': ['title'], 'title': 'Order the lens'}])
         self.assertIn('past group chat', seen['system'])
         self.assertEqual(seen['format'], ANSWER_FORMAT)
+
+    def test_a_look_asks_what_became_of_each_task_and_one_that_stands_right_is_no_say_on_it(self):
+        came = {'task': 't1', 'told': 'm2: the lens came.', 'set': ['stage'], 'stage': 'done', 'waits_on': [], 'item': 'm2', 'sure': True, 'why': 'The lens came.'}
+        gone = {**came, 'task': 't2', 'told': 'm3: no dome this year.', 'stage': 'dropped', 'item': 'm3', 'why': 'No dome this year.'}
+        stands = {'told': '', 'set': [], 'stage': '', 'item': '', 'why': ''}
+        # Every answer names both tasks (ADR-0498). Three finish the first one; only two give up the other, which so stays as it is.
+        answers = [reply({'changes': [{**came, **first}, {**gone, **second}]}) for first, second in [({}, stands)] * 3 + [(stands, {})] * 2]
+        with patch('services.hermes.task_reads._call_subscription', side_effect=answers) as call, patch('services.hermes.usage.record'):
+            changes = read_tasks(self.credentials, 'fixture-model', {'mode': 'look', 'question': self.question})['changes']
+        self.assertEqual(changes, [{**WHOLE, **came}, {**WHOLE, **gone, 'sure': False}])
+        self.assertEqual([one.args[3] for one in call.call_args_list], [LOOK_FORMAT] * 5)
+        self.assertIn('look once more at some open tasks', call.call_args.args[2][0]['content'])
 
     def test_news_of_the_code_is_asked_by_its_own_instruction_for_changes_in_the_reads_shape(self):
         seen = {}

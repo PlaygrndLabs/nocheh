@@ -37,7 +37,7 @@ test('a read, the workflow note and a history scan are shown who put which react
       {id:A_TOPIC,app:'telegram',kind:'topic',parent_id:A,topic_key:'7',state:'active',title:'Website',is_forum:false,account_id:null,app_type:null}],
     ids:[...base.ids,{app:'telegram',external_id:A_TG,chat_id:A,state:'current'}]};
   const restoreChats=installChatsForTest(chatDirectory(fixture)),restoreMembers=installMembersForTest(memberAppMembers());
-  const asked:Record<string,any>[]=[],learned:Record<string,any>[]=[],scanned:Record<string,any>[]=[],named:string[][]=[];
+  const asked:Record<string,any>[]=[],learned:Record<string,any>[]=[],scanned:Record<string,any>[]=[],looked:Record<string,any>[]=[],named:string[][]=[];
   let answer:(question:any)=>unknown[]=()=>[],scanAnswer:(question:any)=>unknown[]=()=>[];
   const change=(set:string[],values:Record<string,unknown>)=>({task:'new',set,title:'',stage:'',priority:0,waits_on:[],blocked_by:[],due:'',sure:true,why:'',...values});
   // What Telegram says the custom emojis it knows stand for; null while it cannot be asked.
@@ -54,8 +54,8 @@ test('a read, the workflow note and a history scan are shown who put which react
       assert.equal(operation,'tasks.read');
       const question=JSON.parse(JSON.stringify(input.question));
       if(input.mode==='workflow'){learned.push(question);return {note:'A tick means the work is done.'};}
-      (input.mode==='scan'?scanned:asked).push(question);
-      return {changes:(input.mode==='scan'?scanAnswer:answer)(question)};
+      (input.mode==='look'?looked:input.mode==='scan'?scanned:asked).push(question);
+      return {changes:input.mode==='look'?[]:(input.mode==='scan'?scanAnswer:answer)(question)};
     },memoryEngine:honchoEngine(async()=>{throw Error('no memory provider');})});
   // Two days ago, on the minute: a rebuild's scan reads up to now, so also a reaction put after the last message, and what the
   // last week brought is read one by one (ADR-0473).
@@ -147,6 +147,9 @@ test('a read, the workflow note and a history scan are shown who put which react
     assert.deepEqual(put(scanned[1]!.messages),[{from:'Ali T',person:alias(scanned[1]),reaction:['custom emoji'],about:{...on,tasks:[wallet]}},{from:'Dana',reaction:['🎉'],about:last}]);
     assert.deepEqual(scanned.flatMap(question=>question.messages.filter((entry:any)=>entry.replies_to).map((entry:any)=>[entry.text,entry.replies_to])),
       [['History line 5',on],['History line 42',{...on,tasks:[wallet]}]]);
+    // A look at what is open then (ADR-0498) sees the reactions on the messages it shows, each at its own time, with the task it was about.
+    assert.deepEqual(looked.map(question=>[question.look_at.map((one:any)=>one.title),put(question.messages),minutes(question.messages)]),
+      [[['Check the card'],[{from:'Dana',reaction:['🎉'],about:{...last,tasks:[looked[0]!.look_at[0].id]}}],[90]]]);
     // The history says which message each change comes from, or who put the reaction on it; the last of the window when it names none.
     const made=async(title:string)=>{const id=(await db.query('SELECT id FROM owner_tasks WHERE project_id=$1 AND title=$2 AND deleted_at IS NULL',[project,title])).rows[0].id;
       return (await s.tasks.get(owner,id)).activity.map((item:any)=>[item.why,item.message.from,textOf.get(item.message.event)]);};

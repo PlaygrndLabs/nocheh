@@ -128,7 +128,7 @@ test('the owner keeps task lists from the dashboard and their private chat; an u
     await assert.rejects(s.tasks.chatScan(fromGroup,{scope:house},plan),{status:403},'only the owner\'s private chat asks for one');
     await assert.rejects(s.tasks.chatScan(chat,{scope:house},async()=>({groups:[],messages:0,windows:0})),{code:'task_scan_no_groups'});
     const scanCard=await s.tasks.request(owner,scan.request_id,async place=>'Group '+place);
-    assert.deepEqual([scanCard.change,scanCard.private,scanCard.fields.Messages,scanCard.fields['Model calls'],scanCard.fields.Since,scanCard.chats],['scan','scan',120,15,'2030-01-01',[group]]);
+    assert.deepEqual([scanCard.change,scanCard.private,scanCard.fields.Messages,scanCard.fields['Model calls'],scanCard.fields.Since,scanCard.chats],['scan','scan',120,'15, then up to 5 for each task still open','2030-01-01',[group]]);
     assert.equal((await stores.control.query('SELECT count(*)::int AS count FROM task_scans WHERE id=$1',[scan.request_id])).rows[0].count,0,'nothing runs before the owner approves');
     const scanPrint=(await stores.control.query('SELECT fingerprint FROM owner_task_requests WHERE id=$1',[scan.request_id])).rows[0].fingerprint;
     assert.deepEqual(await s.tasks.decide(owner,{id:scan.request_id,fingerprint:scanPrint,decision:'approve'}),{id:scan.request_id,state:'done',scan:true});
@@ -1070,7 +1070,7 @@ test('from the owner\'s private chat, a change a project\'s chats would see wait
     const scanAsk=await s.tasks.chatScan(chat,{scope:launch},async()=>({groups:[group],messages:80,windows:2}));
     await s.actionCommands.offer('task',scanAsk);const scanCard=last('card');
     assert.equal(scanCard.text,'📋 Read the past messages of “Launch” and add the work they show to its list\n👥 Seen in “Launch team”. Chats you add to this project later will see it too.\n'+
-      '🔒 What it finds waits in the backlog, not on the pinned lists, and each change is in its task’s history with Undo. Nothing is posted in the groups.\n\nReads: Launch team\nMessages: 80\nModel calls: 10');
+      '🔒 What it finds waits in the backlog, not on the pinned lists, and each change is in its task’s history with Undo. Nothing is posted in the groups.\n\nReads: Launch team\nMessages: 80\nModel calls: 10, then up to 5 for each task still open');
     const [[,scanYes]]=scanCard.buttons;
     assert.equal(await s.actionCommands.callback(await press(scanYes)),true);
     const begun='✅ Approved. Nocheh reads the messages now; what it finds goes to the backlog.';

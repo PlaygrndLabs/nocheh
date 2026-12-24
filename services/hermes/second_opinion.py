@@ -4,8 +4,9 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 
-# How many answers a history scan asks for, all at the same time (ADR-0476), and how many of them are enough for new work: a
-# window holds much at once, and an answer that finds some of it passes over some more (ADR-0479).
+# How many answers a history scan asks for, all at the same time (ADR-0476), also in its looks at open tasks (ADR-0498), and how
+# many of them are enough for new work: a window holds much at once, and an answer that finds some of it passes over some more
+# (ADR-0479).
 AT_ONCE, FOUND = 5, 2
 # One that failed within SOON seconds, as when the provider is busy, is asked for once more after PAUSE seconds. Both leave a
 # whole call its time within the read's own.

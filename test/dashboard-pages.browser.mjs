@@ -1604,7 +1604,7 @@ test('a history scan the owner approved shows on the Updates tab with how far it
     left_out: 1,
     problem: null,
     rebuild: false,
-    reactions: false,
+    looks: false,
     created_at: '2030-01-01T00:00:00Z',
     finished_at: null,
   };
@@ -1621,18 +1621,21 @@ test('a history scan the owner approved shows on the Updates tab with how far it
   await card
     .getByText('Reading group 1 of 2: 120 messages read, 7 tasks added, 2 changed, 1 guess left out.')
     .waitFor();
-  // After the messages it reads the reactions that no task got from them; the owner may also ask for those alone.
-  Object.assign(scan, {reactions: true});
+  // After the messages it looks once more at each open task; the owner may also ask for those looks alone.
+  Object.assign(scan, {looks: true});
   await page.reload();
   await card
     .getByText(
-      'Reading the reactions that belong to no task yet, group 1 of 2: 120 messages read, 7 tasks added, 2 changed, 1 guess left out.',
+      'Looking once more at each open task, group 1 of 2: 120 messages read, 7 tasks added, 2 changed, 1 guess left out.',
     )
     .waitFor();
-  Object.assign(scan, {groups: 1, messages: 0});
+  Object.assign(scan, {groups: 1, messages: 0, added: 0, rebuild: true});
   await page.reload();
+  await card.getByText('Aurora field guide (open tasks looked at again)').waitFor();
   await card
-    .getByText('Reading the reactions that belong to no task yet: 7 tasks added, 2 changed, 1 guess left out.')
+    .getByText(
+      'Looking once more at each open task: 2 changed, 1 guess left out. Updates from messages wait until it ends.',
+    )
     .waitFor();
   await card.getByRole('button', {name: 'Stop'}).click();
   await page.getByText('Stopped. What it wrote stays.').waitFor();

@@ -1307,7 +1307,7 @@ export class TaskRepository {
       [id,operation,JSON.stringify(value),project,counted.groups,JSON.stringify(turn.source.reference),fingerprint]);
     const row=(await this.control.query('SELECT state FROM owner_task_requests WHERE id=$1',[id])).rows[0];
     const base={request_id:id,action:'scan',project_id:project,messages:counted.messages,model_calls:modelCalls(0,counted.windows)};
-    if(row.state==='proposed')return {state:'proposed',...base,note:'Nothing is read yet: the owner approves the scan on a card first. Once approved it runs by itself; what it finds goes to the project\'s backlog.'};
+    if(row.state==='proposed')return {state:'proposed',...base,note:'Nothing is read yet: the owner approves the scan on a card first. Once approved it runs by itself; what it finds goes to the project\'s backlog. Then it looks once more at each task still open, which takes up to 5 more model calls for each.'};
     if(row.state==='done')return {state:'done',...base,note:'The owner approved this scan; it runs by itself and writes what it finds to the project\'s backlog.'};
     return {state:row.state==='rejected'?'rejected':'changed',...base,note:'Nothing was read: the owner did not approve this scan.'};
   }
@@ -1429,12 +1429,13 @@ export class TaskRepository {
     const row=(await this.control.query('SELECT r.*,p.name AS project_name FROM owner_task_requests r LEFT JOIN projects p ON p.id=r.project_id WHERE r.id=$1',[id])).rows[0];
     if(!row)throw new HttpError(404,'action_not_found');
     const {settings}=await this.current(this.control),preview=row.preview,body=row.body as Record<string,unknown>;
-    // A history scan's card names what it reads and what it costs, and that what it finds waits in the backlog (ADR-0414).
+    // A history scan's card names what it reads and what it costs, and that what it finds waits in the backlog (ADR-0414). Nobody knows
+    // before how many tasks it will leave open, each of which it then looks at once more (ADR-0498).
     if(row.action==='scan') {
       const read=[];for(const chat of row.chats as string[])read.push(await space(chat));
       return {id:row.id,state:row.state as string,fingerprint:row.fingerprint as string,source_reference:row.source_reference,chats:row.chats as string[],
         change:'scan' as const,project:row.project_name as string|null,group:null,audience:'project' as const,subtasks:0,private:'scan' as const,
-        fields:{Reads:read,...(body.since?{Since:body.since}:{}),Messages:Number(body.messages),'Model calls':modelCalls(0,Number(body.windows))} as Record<string,unknown>};
+        fields:{Reads:read,...(body.since?{Since:body.since}:{}),Messages:Number(body.messages),'Model calls':`${modelCalls(0,Number(body.windows))}, then up to 5 for each task still open`} as Record<string,unknown>};
     }
     const names=(items:{name?:string;title?:string}[]|undefined)=>items?.length?items.map(item=>item.name??item.title??''):null;
     const at=(on:string|null,time:string|null)=>on?on+(time?' '+time:''):null;

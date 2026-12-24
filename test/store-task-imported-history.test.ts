@@ -46,6 +46,7 @@ test('the task tracker reads a group\'s imported history but not Nocheh\'s own e
       assert.equal(operation,'tasks.read');
       if(input.mode==='workflow'){learned.push(JSON.parse(JSON.stringify(input.question)));return {note:'Work moves from build to review.'};}
       if(input.mode==='scan'){scanned.push(JSON.parse(JSON.stringify(input.question)));return {changes:scanAnswer(scanned.at(-1)!)};}
+      if(input.mode==='look')return {changes:[]};
       asked.push(JSON.parse(JSON.stringify(input.question)));
       return {changes:[]};
     },memoryEngine:honchoEngine(async()=>{throw Error('no memory provider');})});

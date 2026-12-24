@@ -13,7 +13,7 @@ import type {groupToolsTextLabels,memberReminderTextLabels} from './member-wire.
  */
 export const promptKeys=['reply.common','reply.owner','reply.group','reply.private','reply.member','memory.limited','memory.evidence','memory.notes_review','memory.source_texts',
   'guard.secret_check','sharing.group_filter','learning.interpret','learning.check','telegram.not_allowed','telegram.not_allowed_private','telegram.approval_card','telegram.approval_action',
-  'telegram.approval_task','telegram.approval_texts','telegram.action_continued','telegram.private_answer','telegram.private_answer_texts','tasks.reminder','tasks.reminder_texts','tasks.auto_update','tasks.workflow','tasks.scan','tasks.code','tasks.group_texts','imports.ready','system.problems','system.problem_buttons','images.read','files.summarize',
+  'telegram.approval_task','telegram.approval_texts','telegram.action_continued','telegram.private_answer','telegram.private_answer_texts','tasks.reminder','tasks.reminder_texts','tasks.auto_update','tasks.workflow','tasks.scan','tasks.look','tasks.code','tasks.group_texts','imports.ready','system.problems','system.problem_buttons','images.read','files.summarize',
   'background.job','background.resume','background.restart','background.limit','background.card','background.texts','background.box','background.repo','background.machine',
   'background.member_spend','background.member_paused','background.member_texts','telegram.chat_adds','telegram.member_daily_limit','telegram.group_tools_texts',
   'telegram.member_private_daily_limit','members.local_laws','reply.member_read','telegram.member_read','telegram.member_read_texts',
