@@ -343,13 +343,17 @@ export class TaskStatusRepository {
    * The message has its button while the bot has a main Mini App: the link opens the Board of the group's project.
    * The message is edited when the button appears, changes or goes. While Telegram has not said which bot this is, a
    * group waits: its button is never taken away on a guess.
+   *
+   * While a rebuild scans a group's chat (ADR-0489) its message stays as it is: the group's tasks are in the trash and come
+   * back from its oldest chat on. It is edited again once the scan is over, however it ended.
    */
   async show():Promise<number> {
     if(!this.call)return 0;
     const rows=(await this.control.query(`SELECT m.group_id,m.wanted,m.message_id,m.shown,m.rich,m.seq,a.project_id,p.name AS project,
         NOT m.pinned AND m.asked_at<now()-interval '${REPIN_MINUTES} minutes' AS repin FROM task_status_messages m
       LEFT JOIN project_assignments a ON a.space_id=m.group_id AND a.mode='assigned' LEFT JOIN projects p ON p.id=a.project_id AND p.state='active'
-      WHERE m.problem IS NULL OR m.problem<>'unconfirmed' AND m.asked_at<now()-least(interval '10 minutes'*power(2,greatest(m.failed,1)-1),interval '6 hours')
+      WHERE (m.problem IS NULL OR m.problem<>'unconfirmed' AND m.asked_at<now()-least(interval '10 minutes'*power(2,greatest(m.failed,1)-1),interval '6 hours'))
+        AND NOT (m.wanted AND EXISTS (SELECT 1 FROM task_scans s WHERE s.state='running' AND s.fresh AND m.group_id=ANY(s.groups)))
       ORDER BY m.group_id LIMIT 200`)).rows;
     if(!rows.length)return 0;
     const chats=await currentChats();

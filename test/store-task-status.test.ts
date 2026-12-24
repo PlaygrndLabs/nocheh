@@ -327,13 +327,34 @@ test('a group\'s status message is sent once it is turned on, edited when its ta
     await db.query(`UPDATE task_status_messages SET asked_at=now()-interval '11 minutes' WHERE group_id=$1`,[GP1]);
     assert.equal(await s.taskStatus.show(),0,'a pinned message is left alone');
 
-    // Off: the message is removed, and the group's row with it.
+    // ADR-0489: while a rebuild scans a group's chat, the group's message stays as it is, and another group's goes on. It is
+    // edited again once the scan is over, however it ended. A scan that only adds old work holds nothing.
+    await s.taskStatus.set(owner,{group:GP2,on:true});
+    assert.equal(await s.taskStatus.show(),1);
+    const scan=digest(key+':scan'),extra:string[]=[];
+    await db.query(`INSERT INTO task_scans(id,project_id,groups,until,next_at) VALUES($1,$2,$3,now(),'infinity')`,[scan,P1,[GP1]]);
+    const edited=async(scanning:string,fresh=true)=>{
+      const from=calls.length;
+      await db.query('UPDATE task_scans SET state=$2,fresh=$3 WHERE id=$1',[scan,scanning,fresh]);
+      for(const group of [GP1,GP2])extra.push((await add('extra-'+extra.length,{title:'More work',scope:P1,group})).id);
+      await s.taskStatus.show();
+      return calls.slice(from).map(call=>[GP1,GP2].indexOf(call.chat_id)+1).sort();
+    };
+    for(const over of ['done','stopped','failed'])assert.deepEqual([await edited('running'),await edited(over)],[[2],[1,2]],over);
+    assert.deepEqual(await edited('running',false),[1,2]);
+    await db.query('DELETE FROM owner_tasks WHERE id=ANY($1::text[])',[extra]);
+    await s.taskStatus.set(owner,{group:GP2,on:false});
+    assert.equal(await s.taskStatus.show(),2);
+    await db.query('UPDATE task_scans SET fresh=true WHERE id=$1',[scan]);
+
+    // Off: the message is removed, and the group's row with it, also while a rebuild scans.
     assert.equal((await s.taskStatus.set(owner,{group:GP1,on:false})).groups.find(item=>item.id===GP1)?.state,'off');
     answer={state:'done'};
     assert.equal(await s.taskStatus.show(),1);
     assert.deepEqual({...calls.at(-1),id:null},{id:null,chat_id:GP1,message_id:777,remove:true});
     assert.equal(await row(GP1),undefined);
     assert.equal(await s.taskStatus.show(),0);
+    await db.query('DELETE FROM task_scans WHERE id=$1',[scan]);
 
     // ADR-0398, ADR-0402: the "Open board" button comes with the message, with no switch of its own. While Telegram has
     // not said which bot this is, the group waits: nothing is sent on a guess.
