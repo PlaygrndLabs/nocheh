@@ -25,6 +25,8 @@
  {"path": "/v1/tasks/settings", "owner_storage": true, "allowed_path": true},
  {"path": "/v1/tasks/time-zone", "owner_storage": true, "allowed_path": true},
  {"path": "/v1/tasks/archive-finished", "owner_storage": true, "allowed_path": true},
+ {"path": "/v1/tasks/close-old", "owner_storage": true, "allowed_path": true},
+ {"path": "/v1/tasks/close-old/undo", "owner_storage": true, "allowed_path": true},
  {"path": "/v1/tasks/updates", "owner_storage": true, "allowed_path": true},
  {"path": "/v1/tasks/updates/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "owner_storage": true, "allowed_path": true},
  {"path": "/v1/tasks/update-cards/remove", "owner_storage": true, "allowed_path": true},

@@ -217,6 +217,41 @@ test('a group\'s status message is sent once it is turned on, edited when its ta
     for(const id of [old.id,dated.id,parent.id])await db.query('DELETE FROM owner_tasks WHERE id=$1 OR parent_id=$1',[id]);
     await db.query('UPDATE owner_tasks SET updated_at=now()');
 
+    // ADR-0497: the owner closes the work that nobody mentioned for a long time at once, and takes it back at once.
+    const wishes=await Promise.all([['Old wish',{status:'doing'}],['Old wish of a topic',{group:GP1_TOPIC}],['Urgent wish',{priority:4}],['Newer wish',{}],['Wish elsewhere',{group:GP2}],
+      ['Wish with a day ahead',{due_on:new Date(Date.now()+200*86400000).toISOString().slice(0,10)}],['Wish that repeats',{due_on:'2020-01-01',repeat:{every:1,unit:'week',from:'due'}}],
+      ['Wish with a reminder',{reminders:[new Date(Date.now()+86400000).toISOString()]}],['Wish with parts',{}],['Wish that holds up work',{}]]
+      .map(async([title,body])=>[title as string,await add('wish '+title,{title,scope:P1,group:GP1,...body as object})] as const)),wish=new Map(wishes);
+    await add('wish old part',{title:'Old part',scope:P1,group:GP1,parent:wish.get('Wish with parts')!.id});await add('wish fresh part',{title:'Fresh part',scope:P1,group:GP1,parent:wish.get('Wish with parts')!.id});
+    await add('wish fresh work',{title:'Fresh work',scope:P1,group:GP1,blocked_by:[wish.get('Wish that holds up work')!.id]});
+    await quiet('Newer wish',59);for(const title of [...wish.keys(),'Old part','Login page','Personal errand'])if(title!=='Newer wish')await quiet(title,61);
+    await db.query(`UPDATE owner_tasks SET created_at=now()-interval '100 days',project_since=now()-interval '100 days' WHERE title=ANY($1)`,[[...wish.keys()]]);
+    const touched=async()=>(await db.query(`SELECT title,updated_at::text FROM owner_tasks ORDER BY title`)).rows,were=await touched();
+    const inGroup={scope:P1,group:GP1,days:'60'},closed=()=>db.query(`SELECT title,status_id,abs(extract(epoch FROM done_at-updated_at))<1 AS dated FROM owner_tasks WHERE state<>'open' ORDER BY title`);
+    const oldWork=await s.tasks.oldWork(owner,inGroup);
+    assert.deepEqual([oldWork.tasks,oldWork.last],[3,null]);assert.equal(oldWork.left,(await db.query(`SELECT count(*)::int AS n FROM owner_tasks WHERE group_id=ANY($1)`,[[GP1,GP1_TOPIC]])).rows[0].n-3);
+    assert.equal((await s.tasks.oldWork(owner,{scope:P1,days:'60'})).tasks,4,'a whole project');assert.equal((await s.tasks.oldWork(owner,{days:'60'})).tasks,4,'every project, and never a personal task');
+    const close={operation_id:key+':close',scope:P1,group:GP1,days:60};
+    assert.deepEqual(await s.tasks.closeOld(owner,close),{closed:3});assert.deepEqual(await s.tasks.closeOld(owner,close),{closed:3},'the same request closes them once');
+    // Each is closed as of when it was last mentioned, so it is no news to the group's list or to auto update, and its history says why.
+    assert.deepEqual((await closed()).rows,['Old wish','Old wish of a topic','Urgent wish'].map(title=>({title,status_id:'dropped',dated:true})));assert.deepEqual(await touched(),were);
+    assert.ok(!(await s.tasks.autoView(P1,GP1))!.tasks.some(task=>task.title==='Old wish'));
+    const story=async()=>(await s.tasks.get(owner,wish.get('Old wish')!.id)).activity.map((entry:any)=>[entry.actor.kind,entry.changes.state?.to,entry.why]);
+    assert.deepEqual((await story())[0],['owner','dropped','Nobody mentioned it for 60 days.']);
+    const done=await s.tasks.get(owner,wish.get('Urgent wish')!.id);await s.tasks.update(owner,done.id,{operation_id:key+':was done',expected_revision:done.revision,state:'done'});
+    const {last}=await s.tasks.oldWork(owner,{scope:P1,days:'60'});assert.deepEqual([last?.closing,last?.tasks],[close.operation_id,2]);
+    assert.equal((await s.tasks.oldWork(owner,{scope:P1,group:GP2,days:'60'})).last,null);
+    const back={operation_id:key+':back',closing:close.operation_id};
+    assert.deepEqual(await s.tasks.reopenOld(owner,back),{reopened:2,changed:1},'what the owner closed otherwise since stays');assert.deepEqual(await s.tasks.reopenOld(owner,back),{reopened:0,changed:1});
+    assert.deepEqual((await closed()).rows.map(row=>[row.title,row.status_id]),[['Urgent wish','done']]);
+    assert.deepEqual((await touched()).filter(row=>row.title!=='Urgent wish'),were.filter(row=>row.title!=='Urgent wish'));
+    assert.equal((await s.tasks.get(owner,wish.get('Old wish')!.id)).status,'doing');assert.deepEqual((await story())[0],['owner','open','The closing of old work was undone.']);
+    assert.deepEqual(await s.tasks.closeOld(owner,{...close,operation_id:key+':close again'}),{closed:2});
+    for(const [query,code] of [[{scope:'personal'},'invalid_task_scope'],[{scope:P1,days:'0'},'invalid_task_days'],[{scope:P1,days:'soon'},'invalid_task_days']] as const)await assert.rejects(s.tasks.oldWork(owner,{days:'60',...query}),{code});
+    await assert.rejects(s.tasks.reopenOld(owner,{...back,closing:'none'}),{code:'task_closing_not_found'});await assert.rejects(s.tasks.closeOld({admin:false,scope:GP1} as any,close),{status:403});
+    await db.query(`DELETE FROM owner_tasks WHERE title=ANY($1)`,[[...wish.keys(),'Old part','Fresh part','Fresh work']]);
+    await db.query('UPDATE owner_tasks SET updated_at=now()');
+
     // Nothing is sent until the owner turns it on for a group: the list names the project's groups, all off.
     assert.equal(await s.taskStatus.show(),0);
     const listed=(await s.taskStatus.list(owner,{scope:P1})).groups;

@@ -233,7 +233,9 @@ Checks and follow-ups:
   and the last words on its open work read ([ADR-0492](docs/adr/0492-the-last-words-on-open-work-are-read-alone.md)): one route,
   count first, with [ADR-0494](docs/adr/0494-a-picture-is-read-with-the-words-it-was-sent-with.md) and
   [ADR-0495](docs/adr/0495-a-picture-is-shown-by-what-it-shows-first.md) live, since many ticks stand on a picture. Check the
-  tasks that they finish.
+  tasks that they finish. Last, close the open tasks that nobody mentioned for 60 days
+  ([ADR-0497](docs/adr/0497-the-owner-closes-old-open-work-at-once.md)): count first, and only now, since a closed task is not
+  looked at again.
 - Messages wait while no model answers ([ADR-0483](docs/adr/0483-a-message-waits-while-no-model-answers.md)): after the next
   time a provider refuses its calls, read only: no read of those hours is `failed` or `not_ready`, and all of them end within a
   few hours after a model answers again. Every provider is offered the schema of an answer

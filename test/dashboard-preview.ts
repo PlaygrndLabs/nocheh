@@ -284,6 +284,10 @@ await pool.query(`INSERT INTO owner_task_reminders(id,task_id,remind_at,state,se
 // there for herself: the owner sees where each came from.
 const seedTrays=await tasks.create(taskOwner,{operation_id:'preview-9',title:'Label the seed trays',scope:studio,group:'-10042',tags:['Garden']});
 await pool.query(`UPDATE owner_tasks SET origin='app',created_by='{"kind":"member","name":"Mira Chen"}'::jsonb WHERE id=$1`,[seedTrays.id]);
+// Two that nobody mentioned for 95 and 70 days, for the backlog and for closing old work at once (ADR-0497).
+for(const [n,title,days] of [[10,'Compare the old fence quotes',95],[11,'Sketch a winter planting plan',70]] as const)
+  await pool.query(`UPDATE owner_tasks SET created_at=now()-make_interval(days=>$2::int+5),project_since=now()-make_interval(days=>$2::int+5),updated_at=now()-make_interval(days=>$2::int) WHERE id=$1`,
+    [(await tasks.create(taskOwner,{operation_id:'preview-'+n,title,scope:garden,status:n===10?'doing':'todo'})).id,days]);
 // What auto update read in the studio's group (ADR-0395): one change it made, and two it was unsure of. The list and the
 // owner's answers run on the real store; nothing here reads a message or calls a model.
 const taskReads=new TaskReadRepository({control:pool,tasks} as unknown as ConstructorParameters<typeof TaskReadRepository>[0]);
@@ -1104,6 +1108,7 @@ const server=createServer((req,res)=>{void(async()=>{
   if(route==='/github-projects')return json(res,200,githubLinked());
   if(route==='/tasks')return json(res,200,await tasks.list(taskOwner,taskQuery(url.searchParams)));
   if(route==='/tasks/settings')return json(res,200,await tasks.settings(taskOwner));
+  if(route==='/tasks/close-old')return json(res,200,await tasks.oldWork(taskOwner,Object.fromEntries(url.searchParams)));
   if(route==='/tasks/updates')return json(res,200,await taskReads.list(taskOwner,{show:url.searchParams.get('show'),scope:url.searchParams.get('scope')}));
   if(route==='/tasks/status-messages')return json(res,200,await taskStatus.list(taskOwner,{scope:url.searchParams.get('scope'),group:url.searchParams.get('group')}));
   if(route==='/tasks/workflows')return json(res,200,url.searchParams.get('project')===null?await taskReads.workflow(taskOwner,url.searchParams.get('group')):await taskReads.projectWorkflow(taskOwner,url.searchParams.get('project')));
@@ -1270,6 +1275,8 @@ const server=createServer((req,res)=>{void(async()=>{
   if(jobStop){const job=backgroundJobs.find(row=>row.id===jobStop[1]);if(!job)throw new HttpError(404,'job_not_found');
    if(job.machine&&['running','reporting'].includes(job.state))job.machine_cleanup='pending';job.state='stopping';return json(res,200,{id:job.id,state:'stopping'});}
   if(route==='/tasks/archive-finished')return json(res,200,await tasks.archiveFinished(taskOwner,body));
+  if(route==='/tasks/close-old')return json(res,200,await tasks.closeOld(taskOwner,body));
+  if(route==='/tasks/close-old/undo')return json(res,200,await tasks.reopenOld(taskOwner,body));
   if(route==='/tasks/status-messages') {
     await taskStatus.set(taskOwner,body);
     await pool.query('UPDATE task_status_messages SET message_id=501,pinned=true WHERE wanted');await pool.query('DELETE FROM task_status_messages WHERE NOT wanted');

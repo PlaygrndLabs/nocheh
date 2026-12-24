@@ -272,6 +272,9 @@ export. Each of these takes one to three model calls on top of the card's count
 ([ADR-0492](adr/0492-the-last-words-on-open-work-are-read-alone.md)).
 Tasks › Updates shows how far it got, with **Stop**
 ([ADR-0414](adr/0414-a-history-scan-fills-the-backlog.md)).
+Old work whose end nobody told stays open there. To clear it, press **Close old tasks** on the Backlog
+tab: tasks that nobody mentioned for a while move to Dropped, and you can open them all again
+([ADR-0497](adr/0497-the-owner-closes-old-open-work-at-once.md)).
 
 A Telegram to-do list in the group is read too. Each item becomes a task with the item's words as
 its title, unless a task with that title is already there. Ticking an item finishes its task and
