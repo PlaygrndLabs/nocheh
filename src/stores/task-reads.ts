@@ -888,14 +888,17 @@ export class TaskReadRepository {
     const {taskName,byAccount}=named(view),tasks=(await this.tasksNamed([on.object],taskName)).get(on.object);
     return {entry:wholeOne(on.message,seconds=>localMinute(seconds,view.zone),byAccount,tasks),seen:on.seen};
   }
-  /** What stood around each of these messages in its chat, within POST_SECONDS, itself among it, in the order it was sent. */
+  /** What stood around each of these messages in its chat, within POST_SECONDS, itself among it, in the order it was sent. Each is
+   *  looked up on its own, by the index (OFFSET 0 keeps the lookup whole): joined at once, PostgreSQL compared every one of
+   *  thousands of messages with the whole chat, which took seconds. */
   private async around(messages:readonly {object:string;scope:string;at:number}[]):Promise<Map<string,Part[]>> {
     const near=new Map<string,Part[]>();
     for(const row of (await this.s.archive.pool.query(`SELECT DISTINCT ON (m.object,r.object_id) m.object AS post,r.object_id AS object,e.occurred_at::bigint AS at,
           (SELECT array_agg(a.kind||' '||a.target_id ORDER BY a.kind,a.target_id) FROM source_relations a WHERE a.event_id=e.id AND a.kind IN ('authored_by','reply_to')) AS by
-        FROM unnest($1::text[],$2::text[],$3::bigint[]) m(object,scope,at) JOIN events e ON e.scope=m.scope AND e.occurred_at ~ '^[0-9]{10}$' AND e.occurred_at BETWEEN (m.at-$4)::text AND (m.at+$4)::text
+        FROM unnest($1::text[],$2::text[],$3::bigint[]) m(object,scope,at)
+          CROSS JOIN LATERAL (SELECT * FROM events WHERE scope=m.scope AND occurred_at BETWEEN (m.at-$4)::text AND (m.at+$4)::text OFFSET 0) e
           JOIN source_observations o ON o.event_id=e.id JOIN source_revisions r ON r.id=o.revision_id
-        WHERE ${chatHistorySql('e')} AND convert_from(e.payload,'UTF8')::jsonb ?| ARRAY['message','edited_message'] ORDER BY m.object,r.object_id,e.received_at DESC,e.id DESC`,
+        WHERE e.occurred_at ~ '^[0-9]{10}$' AND ${chatHistorySql('e')} AND convert_from(e.payload,'UTF8')::jsonb ?| ARRAY['message','edited_message'] ORDER BY m.object,r.object_id,e.received_at DESC,e.id DESC`,
       [messages.map(row=>row.object),messages.map(row=>row.scope),messages.map(row=>row.at),POST_SECONDS])).rows)
       near.set(row.post,[...near.get(row.post)??[],{object:row.object,at:Number(row.at),by:row.by}]);
     for(const row of near.values())row.sort((a,b)=>a.at-b.at||(a.object<b.object?-1:1));
