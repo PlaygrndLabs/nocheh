@@ -71,7 +71,7 @@ def main():
     parser.add_argument('--skip-fresh', action='store_true', help='Leave out the fresh-session variant of each memory case')
     parser.add_argument('--skip-memory', action='store_true', help='Only switch the relay on, without the memory checks')
     parser.add_argument('--live-chats', action='store_true', help='Run the owner\'s live chat tests after the memory checks')
-    parser.add_argument('--only', nargs='*', help='With --live-chats: only these live chat checks (setup always runs)')
+    parser.add_argument('--only', nargs='*', help='With --live-chats: only these live chat checks, by name or shell pattern (setup always runs)')
     parser.add_argument('--bench', type=Path, help='A persian-agent-bench checkout: run its attack cases after the memory checks')
     parser.add_argument('--since', help='Run only when a file changed since this commit can change what the agent does')
     parser.add_argument('--facts-off', action='store_true',

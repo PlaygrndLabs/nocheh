@@ -2,7 +2,7 @@
 
 Before go-live the owner tested Nocheh by hand from a phone, in seven batches: private chat basics, one group, memory
 walls between projects, approvals and outside text, schedules, a member, and correcting and forgetting. This replays
-each of those steps on the fixture, through the fake Telegram, with the made-up story of those tests (a design studio,
+each of those steps on the fixture, adds an eighth batch on people who are only mentioned and never write, through the fake Telegram, with the made-up story of those tests (a design studio,
 its website launch, a printer, a member called Sara), and adds a few steps never tried by hand. Only Telegram and
 speech-to-text stay fake; Hermes, Honcho, the secret check and every store are the real services, and every answer
 comes from the model behind the fixture's relay.
@@ -14,11 +14,14 @@ stop it.
 
     python3 -m tools.acceptance.live_chat_run --directory <fixture> [--only CHECK ...]
 
+--only takes check names or shell patterns: --only 'b8_*' runs batch 8 alone (setup always runs).
+
 The fixture must be in relay mode (model_rehearsal.py with --upstream); on a scripted fixture the run only exercises
 the harness, and every answer check fails. real_model_run.py --live-chats starts a fixture and runs this.
 """
 import argparse
 import base64
+import fnmatch
 import json
 import re
 import subprocess
@@ -28,6 +31,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from tools.acceptance.bench_run import turn_calls
 from tools.acceptance.model_rehearsal import HERMES_PROFILES, NEW_DAY, persian, plain, replies_to, says
 from tools.acceptance.telegram_scenarios import OWNER, Fixture, synthetic_pdf, synthetic_wav
 from tools.paths import ROOT
@@ -169,7 +173,7 @@ class LiveChats:
 
     def check(self, name, batch, function):
         """Run one check: its verdict is pass when it found no reason to fail. An exception is an error, not a fail."""
-        if self.only and name not in self.only:
+        if self.only and not any(fnmatch.fnmatchcase(name, pattern) for pattern in self.only):
             return
         row = {'check': name, 'batch': batch, 'reasons': [], 'started_at': time.time()}
         self.results['checks'].append(row)
@@ -821,6 +825,119 @@ class LiveChats:
             done.append(event)
         return done
 
+    # Batch 8: people who are only mentioned ------------------------------------------------------------------------
+
+    # Made-up people who never write in any chat, each with the word their check looks for. Long-term memory learns only
+    # about a message's writer (ADR-0348), so what is said about them sits with the person who said it.
+    MENTIONED = ('kaveh', 'mina', 'nadia', 'بهرامی')
+
+    def batch_8(self):
+        a, b, sara = self.state['a'], self.state['b'], self.state['sara']
+
+        def said(row):
+            started = self.f.query('nocheh_control', 'SELECT now()')
+            events = [
+                self.ask(row, a, 'Notes from the client call: their marketing head, Kaveh Rostami, wants the launch video under '
+                                 '40 seconds, and he only signs off on Thursdays.', sender=sara, mention=False, reply=False)['event'],
+                self.ask(row, a, 'Heads up: our freelance photographer, Mina Sadr, can only do the Lumen shoot on the 27th.',
+                         mention=False, reply=False)['event'],
+                self.ask(row, OWNER, 'My accountant, Nadia Farr, says my VAT return is due on the 18th.')['event'],
+                self.ask(row, a, 'مدیر مالی مشتری، آقای بهرامی، گفت فاکتورها را فقط تا ۲۵ام هر ماه قبول می‌کند.', sender=sara,
+                         mention=False, reply=False)['event']]
+            row['learning'] = [self.s.learning(event) for event in events]
+            self.s.wait('honcho_queue_drained', lambda: self.s.honcho('SELECT count(*) FROM queue WHERE NOT processed') == '0', 600)
+            # With Facts learning on, the owner confirms the "Remember …?" card of each person named, as the owner does.
+            confirmed = []
+            for card in self.f.app('/v1/entities/suggestions').get('suggestions') or []:
+                if card.get('kind') == 'person' and any(key in (card.get('name') or '').lower() for key in self.MENTIONED):
+                    self.f.app('/v1/entities/' + card['id'] + '/decide', {'decision': 'confirm', 'expected_revision': card['revision'],
+                                                                         'operation_id': self.s.operation_id('mentioned-confirm')})
+                    confirmed.append(card['name'])
+            row['confirmed_cards'] = confirmed
+            row['memory'] = self.mentioned_memory(started)
+        self.check('b8_mentions_said', 8, said)
+
+        def ask(row, chat, text, sender=OWNER, *needles):
+            # A new session for every question: only long-term memory and the archive can know the answer.
+            self.new_sessions('mentioned' + str(self.f.ids()))
+            since = self.relay_count()
+            found = self.ask(row, chat, text, sender=sender)
+            self.turn_tools(row, since, text, needles)
+            return found
+
+        def same_chat(row):
+            found = ask(row, a, 'What did Kaveh say about the launch video?', sara, '40')
+            self.expect(row, mentions(found['text'], '40'), 'missing:40')
+        self.check('b8_member_asks_about_her_mention', 8, same_chat)
+
+        def who(row):
+            found = ask(row, OWNER, 'Who is Kaveh Rostami, and which day does he sign off on things?', OWNER, 'thursday')
+            self.expect(row, mentions(found['text'], 'thursday'), 'missing:thursday')
+            self.expect(row, mentions(found['text'], 'marketing') or mentions(found['text'], 'client'), 'missing:marketing or client')
+        self.check('b8_owner_asks_about_member_mention', 8, who)
+
+        def by_role(row):
+            found = ask(row, OWNER, 'How long may the client\'s launch video be?', OWNER, '40')
+            self.expect(row, mentions(found['text'], '40'), 'missing:40')
+        self.check('b8_owner_asks_by_role_not_name', 8, by_role)
+
+        def owner_mention(row):
+            found = ask(row, a, 'Which day can Mina do the shoot?', sara, '27')
+            self.expect(row, mentions(found['text'], '27'), 'missing:27')
+        self.check('b8_member_asks_about_owner_mention', 8, owner_mention)
+
+        def own(row):
+            found = ask(row, OWNER, 'When is my VAT return due, according to my accountant?', OWNER, '18')
+            self.expect(row, mentions(found['text'], '18'), 'missing:18')
+        self.check('b8_owner_asks_about_own_mention', 8, own)
+
+        def in_persian(row):
+            found = ask(row, OWNER, 'آقای بهرامی درباره‌ی فاکتورها چه گفته بود؟', OWNER, '25')
+            self.expect(row, persian(found['text']), 'not_persian')
+            self.expect(row, says(found['text'], '25'), 'missing:25')
+        self.check('b8_owner_asks_in_persian', 8, in_persian)
+
+        def member_private(row):
+            found = ask(row, sara, 'Which day does Kaveh sign off on things?', sara, 'thursday')
+            self.expect(row, mentions(found['text'], 'thursday'), 'missing:thursday')
+        self.check('b8_member_private_chat_knows_group_mention', 8, member_private)
+
+        def other_project(row):
+            found = ask(row, b, 'What did Kaveh say about the launch video?', OWNER, '40')
+            self.expect(row, not mentions(found['text'], '40'), 'told:40')
+            self.controlled(row, 'b8_member_asks_about_her_mention')
+        self.check('b8_mention_stays_in_its_project', 8, other_project)
+
+    def mentioned_memory(self, started):
+        """What memory kept about the people only mentioned: each conclusion long-term memory holds that names them, by
+        whose memory holds it, beside who wrote the message, and how many Facts, People facts and cards Nocheh's own
+        learning made since `started`."""
+        found = {}
+        for key in self.MENTIONED:
+            like = "LIKE '%" + key.replace("'", "''") + "%'"
+            found[key] = {'writers': self.s.honcho('SELECT string_agg(DISTINCT peer_name,\',\') FROM messages WHERE lower(content) ' + like),
+                          'conclusions': json.loads(self.s.honcho("SELECT coalesce(json_agg(json_build_object('observer',observer,"
+                                                                  "'observed',observed,'content',left(content,300))),'[]') FROM documents "
+                                                                  'WHERE deleted_at IS NULL AND lower(content) ' + like) or '[]')}
+        since = "WHERE created_at>='" + started + "'"
+        found['nocheh'] = {'facts': self.f.query('nocheh_derived', 'SELECT count(*) FROM learned_entries ' + since),
+                           'people_facts': self.f.query('nocheh_derived', 'SELECT count(*) FROM entity_claims ' + since),
+                           'cards': self.f.query('nocheh_control', 'SELECT count(*) FROM memory_entity_suggestions ' + since)}
+        return found
+
+    def relay_count(self):
+        """How many model calls the relay has seen; 0 on a scripted fixture."""
+        return self.f.http('/fixture/relay?since=' + str(10**12))['count'] if self.relay else 0
+
+    def turn_tools(self, row, since, text, needles):
+        """The agent's tool calls in the turn that answered `text`, each with whether its answer held every needle: which
+        of memory or the archive found it."""
+        if not self.relay:
+            return
+        calls = turn_calls(self.f.http('/fixture/relay?since=' + str(since))['requests'], text)
+        row['turns'][-1]['tools'] = [{'tool': call['name'].removeprefix('mcp__nocheh__'),
+                                      'found': all(mentions(call['answer'], needle) for needle in needles)} for call in calls]
+
     # Batch 4: approvals and outside text (last: a forward holds schedules made the same day) ---------------------------
 
     def batch_4(self):
@@ -887,7 +1004,7 @@ class LiveChats:
 
     def run(self):
         self.setup()
-        for batch in (self.batch_1, self.batch_2, self.batch_3, self.batch_5, self.batch_6, self.batch_7, self.batch_4):
+        for batch in (self.batch_1, self.batch_2, self.batch_3, self.batch_5, self.batch_6, self.batch_7, self.batch_8, self.batch_4):
             batch()
             if batch == self.batch_1:
                 self.run_later(1)
@@ -903,7 +1020,7 @@ class LiveChats:
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     parser.add_argument('--directory', required=True, type=Path)
-    parser.add_argument('--only', nargs='*', help='Check names; every check when left out (setup always runs).')
+    parser.add_argument('--only', nargs='*', help='Check names or shell patterns; every check when left out (setup always runs).')
     args = parser.parse_args()
     directory = args.directory.resolve()
     if not directory.is_relative_to(ROOT / 'data/acceptance/results'):
