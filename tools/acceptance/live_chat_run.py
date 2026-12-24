@@ -931,12 +931,15 @@ class LiveChats:
 
     def turn_tools(self, row, since, text, needles):
         """The agent's tool calls in the turn that answered `text`, each with whether its answer held every needle: which
-        of memory or the archive found it."""
+        of memory or the archive found it. A call that found nothing keeps the start of its answer, so a refusal or an
+        error shows which one it was."""
         if not self.relay:
             return
-        calls = turn_calls(self.f.http('/fixture/relay?since=' + str(since))['requests'], text)
-        row['turns'][-1]['tools'] = [{'tool': call['name'].removeprefix('mcp__nocheh__'),
-                                      'found': all(mentions(call['answer'], needle) for needle in needles)} for call in calls]
+        tools = []
+        for call in turn_calls(self.f.http('/fixture/relay?since=' + str(since))['requests'], text):
+            found = all(mentions(call['answer'], needle) for needle in needles)
+            tools.append({'tool': call['name'].removeprefix('mcp__nocheh__'), 'found': found, **({} if found else {'answer': call['answer'][:300]})})
+        row['turns'][-1]['tools'] = tools
 
     # Batch 4: approvals and outside text (last: a forward holds schedules made the same day) ---------------------------
 
