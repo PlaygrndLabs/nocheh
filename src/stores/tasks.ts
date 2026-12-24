@@ -2258,23 +2258,23 @@ export class TaskRepository {
   /**
    * What auto update reads of one project before it asks about a message of `group`, a group or topic of it (ADR-0395);
    * null while the owner has it off. The project's stages and the priority names; its tasks that are open, or were
-   * closed in the last AUTO_DONE_DAYS, those labelled with `group` first, each with who it waits on and what blocks it, the
-   * ones past AUTO_TASKS marked `brief` but for those the message is `tied` to (ADR-0492); after them those closed in the last
-   * AUTO_PAST_DAYS, marked `past`; and the people of the project's groups that People knows, by the names its chats see. When
-   * there are more than AUTO_TITLES to mark, the `tied` ones stay, and then the ones last touched, open or closed (ADR-0491).
+   * closed in the last AUTO_DONE_DAYS, those labelled with `group` first and of those the ones touched nearest to the message, each
+   * with who it waits on and what blocks it, the ones past AUTO_TASKS marked `brief` but for those the message is `tied` to
+   * (ADR-0492); after them those closed in the last AUTO_PAST_DAYS, marked `past`; and the people of the project's groups that
+   * People knows, by the names its chats see. When there are more than AUTO_TITLES to mark, the `tied` ones stay, and then the ones
+   * touched nearest to the message, open or closed (ADR-0491).
    */
   /** `at`, when given, is when the message was sent: its "today", so a day it names counts from then (ADR-0421), as do the
-   *  days since a task was closed (ADR-0472). */
+   *  days since a task was closed (ADR-0472) or touched. */
   async autoView(project:string,group:string,at?:Date,tied:readonly string[]=[]):Promise<AutoView|null> {
     const {settings}=await this.current(this.control);
     if(!settings.auto_update)return null;
     const closed=(side:'<='|'>',days:number)=>`t.state<>'open' AND coalesce(t.done_at,t.updated_at)${side}coalesce($4::timestamptz,now())-interval '${days} days'`;
     // Notes a person wrote, or last rewrote, are theirs: the newest entry that made or rewrote them was not Nocheh's.
-    const tasks=(await this.control.query(`WITH every AS (SELECT t.id,t.updated_at,p.past,row_number() OVER (ORDER BY p.past,t.group_id IS NOT DISTINCT FROM $2 DESC,t.state='open' DESC,t.updated_at DESC,t.id) AS place
-        FROM owner_tasks t CROSS JOIN LATERAL (SELECT ${closed('<=',AUTO_DONE_DAYS)} AS past) p
+    const tasks=(await this.control.query(`WITH every AS (SELECT t.id,p.past,p.away,row_number() OVER (ORDER BY p.past,t.group_id IS NOT DISTINCT FROM $2 DESC,t.state='open' DESC,p.away,t.id) AS place
+        FROM owner_tasks t CROSS JOIN LATERAL (SELECT ${closed('<=',AUTO_DONE_DAYS)} AS past,abs(extract(epoch FROM t.updated_at-coalesce($4::timestamptz,now()))) AS away) p
         WHERE t.project_id=$1 AND t.archived_at IS NULL AND t.deleted_at IS NULL AND (t.state='open' OR ${closed('>',AUTO_PAST_DAYS)})),
-      shown AS (SELECT id,past,place FROM every ORDER BY (place<=$3 AND NOT past) DESC,id=ANY($6::text[]) DESC,
-        abs(extract(epoch FROM updated_at-coalesce($4::timestamptz,now()))),id LIMIT $5)
+      shown AS (SELECT id,past,place FROM every ORDER BY (place<=$3 AND NOT past) DESC,id=ANY($6::text[]) DESC,away,id LIMIT $5)
       SELECT t.id,t.revision,t.title,t.status_id,t.state,t.priority,t.group_id,t.tracks_topic,to_char(t.due_on,'YYYY-MM-DD') AS due,t.updated_at,t.notes,
         t.notes<>'' AND coalesce((SELECT a.actor->>'kind' FROM owner_task_activity a WHERE a.task_id=t.id AND (a.changes ? 'notes' OR a.changes ? 'created')
           ORDER BY a.id DESC LIMIT 1),'')<>'nocheh' AS notes_kept,
@@ -2319,23 +2319,24 @@ export class TaskRepository {
   }
   /** A read found these tasks of `project` talked about with nothing to change (ADR-0411): each counts as touched now, so
    *  it stays on, or comes back to, the current part of its list (ADR-0410). Nothing else of a task changes, and its
-   *  history gets no entry. */
-  async autoTouch(project:string,tasks:readonly string[],at:Date|null=null):Promise<void> {
-    // A history scan's touch (ADR-0414) is as old as its messages, and never makes a task look older than it is.
-    if(tasks.length)await this.control.query(`UPDATE owner_tasks SET updated_at=greatest(updated_at,coalesce($3,now())) WHERE id=ANY($2::text[]) AND project_id=$1 AND deleted_at IS NULL AND archived_at IS NULL`,
-      [project,[...tasks],at]);
+   *  history gets no entry. A history scan's touch (ADR-0414) is as old as what it read, `at` in epoch milliseconds, and never
+   *  makes a task look older than it is. */
+  async autoTouch(project:string,tasks:readonly {id:string;at:number|null}[]):Promise<void> {
+    if(tasks.length)await this.control.query(`UPDATE owner_tasks t SET updated_at=greatest(t.updated_at,coalesce(to_timestamp(v.at/1000),now())) FROM unnest($2::text[],$3::float8[]) v(id,at)
+      WHERE t.id=v.id AND t.project_id=$1 AND t.deleted_at IS NULL AND t.archived_at IS NULL`,[project,tasks.map(task=>task.id),tasks.map(task=>task.at)]);
   }
   /**
-   * Every task a history scan (ADR-0414) wrote or touched counts as touched at `at`, when the last message it read was
-   * sent, never later than now and never earlier than it was. A scan is asked to keep what it finds off the current part
-   * of the list, so `at` is at most `current_days` ago when that is on.
+   * Every task a history scan (ADR-0414) wrote counts as touched when what the scan has it from was said, `at`, never later than
+   * now and never earlier than it was `before` (null for a new one), both in epoch milliseconds. A scan is asked to keep what it
+   * finds off the current part of the list, so that is at most `current_days` ago when that is on.
    */
-  async scanned(project:string,added:readonly string[],changed:readonly {id:string;before:number}[],at:Date,backlog=true):Promise<void> {
+  async scanned(project:string,written:readonly {id:string;at:number;before:number|null}[],backlog=true):Promise<void> {
     const {settings}=await this.current(this.control),days=settings.current_days??30;
     // A rebuild's scan (ADR-0437, `backlog` false) dates what it writes by its messages alone: recent work stays current.
-    const cap=backlog&&days>0?new Date(Date.now()-(days+1)*86400000):new Date(),when=at<cap?at:cap;
-    if(added.length)await this.control.query(`UPDATE owner_tasks SET updated_at=$3 WHERE id=ANY($2::text[]) AND project_id=$1`,[project,[...added],when]);
-    for(const task of changed)await this.control.query(`UPDATE owner_tasks SET updated_at=greatest($3::timestamptz,$4::timestamptz) WHERE id=$2 AND project_id=$1`,[project,task.id,new Date(task.before),when]);
+    const cap=Date.now()-(backlog&&days>0?(days+1)*86400000:0);
+    // What the scan has a task from twice is as old as the later of the two.
+    for(const {id,at,before} of [...written].sort((a,b)=>a.at-b.at))await this.control.query(`UPDATE owner_tasks SET updated_at=greatest($3::timestamptz,$4::timestamptz) WHERE id=$2 AND project_id=$1`,
+      [project,id,before===null?null:new Date(before),new Date(Math.min(at,cap))]);
   }
   /**
    * One change auto update makes (ADR-0395): Nocheh's own, from one message (`event`) of `group`, a group or topic of

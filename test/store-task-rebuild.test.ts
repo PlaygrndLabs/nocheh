@@ -34,16 +34,17 @@ test('a rebuild scans what is older than a week and dates work by its messages, 
   const fixture:FixtureChats={...base,chats:[...base.chats,{id:A,app:'telegram',kind:'group',parent_id:null,topic_key:null,state:'active',title:'Shop team',is_forum:false,account_id:null,app_type:'supergroup'}],
     ids:[...base.ids,{app:'telegram',external_id:A_TG,chat_id:A,state:'current'}]};
   const restoreChats=installChatsForTest(chatDirectory(fixture)),restoreMembers=installMembersForTest(memberAppMembers());
-  const asked:Record<string,any>[]=[],scanned:Record<string,any>[]=[],limits=new Set<string>();
-  let answer:(question:any)=>unknown[]=()=>[],scanAnswer:(question:any)=>unknown[]=()=>[];
+  // The questions about one message, about a window of messages, and about the reactions that no task got from those (ADR-0496).
+  const asked:Record<string,any>[]=[],scanned:Record<string,any>[]=[],looked:Record<string,any>[]=[],turns:string[]=[],limits=new Set<string>();
+  let answer:(question:any)=>unknown[]=()=>[],scanAnswer:(question:any)=>unknown[]=()=>[],lookAnswer:(question:any)=>unknown[]=()=>[];
   const s=fixtureServices(stores,{dataDir:root,detectorVersion:'fixture',serviceToken:digest('task-rebuild-token'),policy:()=>({enabled:true,owner_id:OWNER,owner_chat:OWNER,group_ids:served}),
     runtime:async(operation,input:any,limit)=>{
       if(operation==='guard.detect')return {literals:[]};
       if(operation==='telegram.notice'||operation==='telegram.approval')return {state:'done'};
       assert.equal(operation,'tasks.read');limits.add((input.mode??'read')+' '+limit);
-      const question=JSON.parse(JSON.stringify(input.question));
-      (input.mode==='scan'?scanned:asked).push(question);
-      return {changes:(input.mode==='scan'?scanAnswer:answer)(question)};
+      const question=JSON.parse(JSON.stringify(input.question)),[list,answers]=input.mode!=='scan'?[asked,answer]:question.messages.every((entry:any)=>entry.reaction)?[looked,lookAnswer]:[scanned,scanAnswer];
+      list.push(question);turns.push(list===looked?'reactions':list===scanned?'messages':'one message');
+      return {changes:answers(question)};
     },memoryEngine:honchoEngine(async()=>{throw Error('no memory provider');})});
   const now=Math.floor(Date.now()/60000)*60,ago=(days:number)=>now-days*86400,bot=9599,dana=9301,chat={id:Number(A_TG),type:'supergroup',title:'Shop team'};
   let serial=7000;
@@ -104,10 +105,11 @@ test('a rebuild scans what is older than a week and dates work by its messages, 
     await exported(OWNER,'Owner',footer!,ago(16),off.message,{emoji:'👀',from:MEMBER_GP,name:'Mira',at:ago(1)+60});
 
     // The last week is read one by one, an older message with an edit of that week too; of what is older, the to-do list, the
-    // reaction Nocheh received and the message of someone who may not move tasks. The scan reads the rest, whether read before or not.
+    // reaction Nocheh received and the message of someone who may not move tasks. The scan reads the rest, whether read before or not,
+    // and once more the older reaction that only the export lists, should no task get it (ADR-0496).
     const kept=[stranger,list,liked,planned,recent,edit,shipped],before=await reads();
     const plan=await s.taskReads.rebuild(owner,{project,apply:false}) as any;
-    assert.deepEqual([plan.reads,plan.scan,plan.model_calls],[kept.length+1,{messages:4,windows:1},'13 to 29']);
+    assert.deepEqual([plan.reads,plan.scan,plan.model_calls],[kept.length+1,{messages:4,windows:2},'18 to 34']);
     assert.deepEqual([await reads(),before.length],[before,kept.length+3],'a count changes nothing');
     scanAnswer=question=>[change('new',['title','stage'],{title:'Gift card page',stage:'done',item:question.messages.find((entry:any)=>entry.text===card).id}),
       change('new',['title','stage'],{title:'Footer links',stage:'doing',item:question.messages.find((entry:any)=>entry.text===footer).id})];
@@ -161,7 +163,7 @@ test('a rebuild scans what is older than a week and dates work by its messages, 
     scanAnswer=()=>[...busy.map(title=>change('new',['title'],{title,item:'m1'})),change('page',['title'],{title:'No task of the list'}),...busy.map(title=>change('new',['title'],{title:title+', maybe',sure:false}))];
     await db.query('INSERT INTO task_scans(id,project_id,groups,until) VALUES($1,$2,$3,now())',[digest(key+':scan-2'),project,[A]]);
     await drain();
-    assert.deepEqual((await db.query('SELECT state,windows,added,left_out FROM task_scans WHERE id=$1',[digest(key+':scan-2')])).rows,[{state:'done',windows:1,added:15,left_out:15}]);
+    assert.deepEqual((await db.query('SELECT state,windows,added,left_out FROM task_scans WHERE id=$1',[digest(key+':scan-2')])).rows,[{state:'done',windows:2,added:15,left_out:15}]);
 
     // A window is shown the messages right before it too (ADR-0477), each with the tasks the scan found it to be about.
     const old:number[]=[];
@@ -186,9 +188,9 @@ test('a rebuild scans what is older than a week and dates work by its messages, 
     assert.deepEqual((await db.query('SELECT state,halved,problem FROM task_scans WHERE id=$1',[digest(key+':scan-6')])).rows,[{state:'done',halved:0,problem:null}]);
 
     // In a list too long for one question, the task that a message of the window answers, or is put on, keeps its place (ADR-0491).
-    await db.query(`INSERT INTO owner_tasks SELECT (jsonb_populate_record(t,jsonb_build_object('id',md5('a'||n)||md5('b'||n),'title','Filler work '||n,'updated_at',now()-interval '20 days'))).*
+    await db.query(`INSERT INTO owner_tasks SELECT (jsonb_populate_record(t,jsonb_build_object('id',md5('a'||n)||md5('b'||n),'title','Filler work '||n,'updated_at',now()-make_interval(days=>n)))).*
       FROM owner_tasks t,generate_series(1,$2::int) n WHERE t.project_id=$1 AND t.title='Old work' AND t.deleted_at IS NULL`,[project,AUTO_TASKS+AUTO_TITLES]);
-    await db.query(`UPDATE owner_tasks SET updated_at=now()-interval '300 days' WHERE project_id=$1 AND title='Old work'`,[project]);
+    await db.query(`UPDATE owner_tasks SET updated_at=now()-interval '400 days' WHERE project_id=$1 AND title='Old work'`,[project]);
     scanAnswer=()=>[];
     const last=async(scan:string)=>{scanned.length=0;await db.query('INSERT INTO task_scans(id,project_id,groups,until) VALUES($1,$2,$3,now())',[digest(key+scan),project,[A]]);await drain();return scanned.at(-1)!;};
     const without=await last(':scan-7');
@@ -196,6 +198,9 @@ test('a rebuild scans what is older than a week and dates work by its messages, 
     const ticked=await last(':scan-8');
     assert.deepEqual([without,ticked].map(question=>question.tasks.length+question.other_tasks.length),[AUTO_TASKS+AUTO_TITLES,AUTO_TASKS+AUTO_TITLES]);
     assert.equal(task(without,'Old work'),undefined);
+    // In full are the ones that last had news around the time of the window, here 60 days ago, whatever came since (ADR-0496).
+    const full=without.tasks.flatMap((entry:any)=>/^Filler work (\d+)$/.exec(entry.title)?.[1]??[]).map(Number);
+    assert.deepEqual([full.length>40,Math.min(...full)>25,Math.max(...full)<95],[true,true,true]);
     assert.deepEqual(ticked.messages.filter((entry:any)=>entry.about?.text==='Old message 40').map((entry:any)=>[entry.reaction,entry.about.tasks]),[[['✅'],[task(ticked,'Old work').id]]]);
     await db.query("DELETE FROM owner_tasks WHERE project_id=$1 AND title LIKE 'Filler work %'",[project]);
 
@@ -219,13 +224,17 @@ test('a rebuild scans what is older than a week and dates work by its messages, 
     const left=async(scan:string,since:number|null=null)=>{await db.query('INSERT INTO task_scans(id,project_id,groups,since,until) VALUES($1,$2,$3,to_timestamp($4),now())',[digest(key+scan),project,[A],since]);
       while(await s.taskReads.scanNext());
       return (await db.query("DELETE FROM task_reads WHERE state='pending' AND put ? 'tasks'")).rowCount;};
-    assert.equal(await left(':scan-9'),9);
+    looked.length=0;assert.equal(await left(':scan-9'),9);
+    // First it asks again about the reactions that no task got, or only one that a rebuild put in the trash (ADR-0496), each on its
+    // message, a picture with the words beside it.
+    assert.deepEqual(looked.map(words),[[['Mira',['✅'],'Please hang the sign A sign on the floor'],['Mira',['✅'],'Who has the keys?'],['Mira',['✅'],'Lunch at one?'],['Mira',['👀'],footer]]]);
     scanAnswer=()=>[];assert.equal(await left(':scan-10',day(46.5)),4,'a scan since some day has the words since then read');
     // The owner may have the same done to a list that a scan built before that: counted first, and each asked once.
-    const ask=(apply:boolean)=>s.taskReads.readLastWords(owner,{project,group:A,apply});
-    assert.deepEqual([await ask(false),await ask(true),await ask(true)],[{apply:false,groups:1,reads:9,model_calls:'9 to 27'},{apply:true,groups:1,reads:9,model_calls:'9 to 27'},{apply:true,groups:1,reads:0,model_calls:0}]);
+    const ask=async(apply:boolean)=>{const said=await s.taskReads.readLastWords(owner,{project,group:A,apply});if(apply){await assert.rejects(s.taskReads.readLastWords(owner,{project,group:A,apply}),{code:'task_scan_running'});while(await s.taskReads.scanNext());}return said;};
+    const counted={groups:1,windows:1,reads:9,model_calls:'14 to 32'};
+    assert.deepEqual([await ask(false),await ask(true),await ask(true)],[{apply:false,...counted},{apply:true,...counted},{apply:true,groups:1,windows:1,reads:0,model_calls:5}]);
     // A read changes only the work its word may be about, whatever else the reader names.
-    const move=(question:any,title:string,stage:string)=>change(task(question,title).id,['stage'],{stage}),stages:Record<string,[string,string]>={'I clean the desk now':['clean the desk','doing'],'I am on it':['write the returns page','doing'],
+    const move=(question:any,title:string,stage:string,item='')=>change(task(question,title).id,['stage'],{stage,item}),stages:Record<string,[string,string]>={'I clean the desk now':['clean the desk','doing'],'I am on it':['write the returns page','doing'],
       'It is online now':['write the returns page','done']};
     answer=question=>{const {message,about}=question,told=stages[message.text];
       return told?[move(question,...told)]:about?[move(question,work.find(title=>about[0].text.includes(title))??'order paper','done'),move(question,'pack the boxes','done')]:[];};
@@ -238,6 +247,35 @@ test('a rebuild scans what is older than a week and dates work by its messages, 
     const finished=(await db.query(`SELECT title,extract(epoch FROM done_at)::int AS at,extract(epoch FROM updated_at)::int AS touched FROM owner_tasks WHERE project_id=$1 AND title=ANY($2::text[]) AND deleted_at IS NULL
       AND status_id='done' ORDER BY done_at`,[project,work])).rows;
     assert.deepEqual(finished,([['hang the sign',56.5],['paint the door',55],['fix the lamp',53],['order paper',51],['write the returns page',46]] as const).map(([title,days])=>({title,at:day(days),touched:day(days)})));
+
+    // The reactions that no task got are asked about ten at a time as they were put (ADR-0496), with the talk around their messages,
+    // which names the tasks it was about, and with the other reactions there. One that a task got, or that has a read of its own, is
+    // not asked about.
+    for(let index=1;index<=12;index++)await exported(dana,'Dana',`Old message ${index*3}`,ago(60)+index*180,old[index*3-1],{emoji:'✅',from:OWNER,name:'Owner',at:day(59,index)});
+    const at=async(title:string)=>(await db.query(`SELECT status_id AS stage,extract(epoch FROM created_at)::int AS made,extract(epoch FROM done_at)::int AS done,extract(epoch FROM updated_at)::int AS touched
+      FROM owner_tasks WHERE project_id=$1 AND title=$2 AND deleted_at IS NULL`,[project,title])).rows[0];
+    const returns=await at('write the returns page');
+    lookAnswer=question=>question.messages.length<10?[change(task(question,'Count the chairs').id,['stage'],{stage:'done',item:'m1'})]:[change('new',['title','stage'],{title:'Count the chairs',stage:'done',item:'m1'}),
+      move(question,'Old work','done','m2'),move(question,'write the returns page','todo','m3'),move(question,'print the labels','done','m99')];
+    looked.length=0;assert.deepEqual(await ask(true),{apply:true,groups:1,windows:2,reads:0,model_calls:10});
+    const olds=(numbers:number[])=>numbers.map(index=>`Old message ${index}`),range=(from:number,to:number)=>Array.from({length:to-from+1},(_,index)=>from+index);
+    assert.deepEqual(looked.map(question=>question.messages.map((entry:any)=>entry.about.text)),[olds(range(1,10).map(index=>index*3)),[...olds([33,36]),footer]]);
+    const shown=(question:any)=>question.before.map((entry:any)=>entry.text??`${entry.reaction} ${entry.about.text}`);
+    assert.deepEqual(looked.map(shown),[olds(range(1,35)),[...olds(range(28,41)),'✅ Old message 30',card,footer,`👍 ${card}`,`🏆 ${card}`,'✅ Old message 40']]);
+    assert.deepEqual(looked[1]!.before.filter((entry:any)=>entry.tasks).map((entry:any)=>[entry.text,entry.tasks]),[['Old message 40',[task(looked[1],'Old work').id]],[card,[task(looked[1],'Help page').id]]]);
+    // What one of them tells is as old as that one, and work with later news stays as that has it.
+    assert.deepEqual([await at('Count the chairs'),(await at('Old work')).stage,(await at('Old work')).done,(await at('Old work')).touched],[{stage:'done',made:day(59,1),done:day(59,1),touched:day(59,11)},'done',day(59,2),day(59,2)]);
+    assert.deepEqual([await at('write the returns page'),(await at('print the labels')).stage],[returns,'todo']);
+    // A window that fails is asked again with half as many. What a task got meanwhile, also without a change, is not asked again.
+    lookAnswer=question=>{if(question.messages.length>2)throw new HttpError(503,'runtime_unavailable');return [];};
+    looked.length=0;await ask(true);
+    assert.deepEqual([looked.slice(0,3).map(question=>question.messages.length),looked.filter(question=>question.messages.length<=2).flatMap(question=>question.messages.map((entry:any)=>entry.about.text))],
+      [[9,5,2],[...olds([...range(3,10).map(index=>index*3),36]),footer]]);
+    lookAnswer=()=>[];
+    // A scan of several groups, here the same one twice, reads the messages of all of them first.
+    turns.length=0;await db.query('INSERT INTO task_scans(id,project_id,groups,until) VALUES($1,$2,$3,now())',[digest(key+':scan-11'),project,[A,A]]);while(await s.taskReads.scanNext());
+    assert.deepEqual(turns.filter((turn,index)=>turn!==turns[index-1]),['messages','reactions']);
+    assert.deepEqual((await db.query('SELECT state,spot,puts FROM task_scans WHERE id=$1',[digest(key+':scan-11')])).rows,[{state:'done',spot:2,puts:true}]);
 
     // While no model answers at all, a scan then waits for up to a day and goes on where it was (ADR-0483); a window whose
     // answers cannot be used is tried five times.
@@ -259,6 +297,8 @@ test('a rebuild scans what is older than a week and dates work by its messages, 
     assert.equal((await s.taskReads.rebuild(owner,{project,apply:false}) as any).reads,kept.length+3);
     await s.taskReads.rebuild(owner,{project,apply:true,operation_id:key+':3'});
     assert.equal((await db.query('SELECT 1 FROM task_reads WHERE put IS NOT NULL')).rowCount,0);
+    // And its list starts empty, so it asks again about each older reaction, whatever task it was on before: here 22.
+    assert.equal((await s.taskReads.readLastWords(owner,{project,group:A,apply:false})).windows,3);
     // The answer to a window may take longer than the one about a new message (ADR-0488).
     assert.deepEqual([...limits].sort(),['read 120000','scan 180000']);
   } finally {

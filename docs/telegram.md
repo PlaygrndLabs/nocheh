@@ -263,9 +263,12 @@ before it, and adds the work they show, finished work too, each dated by its mes
 waits in the backlog, so the pinned list stays short; a task comes back to it once someone talks
 about it. It never changes a task that changed after those messages, and each change is in its task's
 history with Undo and a link to the message that shows it
-([ADR-0465](adr/0465-a-reply-shows-what-it-answers-and-a-change-its-message.md)). At the end it reads
-one by one what it had passed over: later answers, and reactions from an export, on work that is still
-open. Each takes one to three model calls on top of the card's count
+([ADR-0465](adr/0465-a-reply-shows-what-it-answers-and-a-change-its-message.md)). Reactions are easy to
+pass over among so many messages. So it asks once more about those from an export that belong to no task
+yet, a few at a time, with the talk around them
+([ADR-0496](adr/0496-the-reactions-that-no-task-got-are-asked-about-once-more.md)). At the end it reads
+one by one what it had passed over on work that is still open: later answers, and reactions from an
+export. Each of these takes one to three model calls on top of the card's count
 ([ADR-0492](adr/0492-the-last-words-on-open-work-are-read-alone.md)).
 Tasks › Updates shows how far it got, with **Stop**
 ([ADR-0414](adr/0414-a-history-scan-fills-the-backlog.md)).

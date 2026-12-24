@@ -1560,6 +1560,8 @@ test('a history scan the owner approved shows on the Updates tab with how far it
     changed: 2,
     left_out: 1,
     problem: null,
+    rebuild: false,
+    reactions: false,
     created_at: '2030-01-01T00:00:00Z',
     finished_at: null,
   };
@@ -1575,6 +1577,19 @@ test('a history scan the owner approved shows on the Updates tab with how far it
   const card = page.getByRole('region', {name: 'History scans'});
   await card
     .getByText('Reading group 1 of 2: 120 messages read, 7 tasks added, 2 changed, 1 guess left out.')
+    .waitFor();
+  // After the messages it reads the reactions that no task got from them; the owner may also ask for those alone.
+  Object.assign(scan, {reactions: true});
+  await page.reload();
+  await card
+    .getByText(
+      'Reading the reactions that belong to no task yet, group 1 of 2: 120 messages read, 7 tasks added, 2 changed, 1 guess left out.',
+    )
+    .waitFor();
+  Object.assign(scan, {groups: 1, messages: 0});
+  await page.reload();
+  await card
+    .getByText('Reading the reactions that belong to no task yet: 7 tasks added, 2 changed, 1 guess left out.')
     .waitFor();
   await card.getByRole('button', {name: 'Stop'}).click();
   await page.getByText('Stopped. What it wrote stays.').waitFor();
