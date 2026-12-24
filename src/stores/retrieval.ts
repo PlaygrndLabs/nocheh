@@ -39,6 +39,13 @@ import {characters,firstCharacters} from '../file-text.js';
 import {peopleQueries,refreshed,shownNames,type NamePair} from './shown-names.js';
 /** How much of a file's text a search hit found through it shows: enough for its summary and first lines (ADR-0425). */
 const FILE_SHOWN=600;
+/** How many of the newest matches of every chat a search looks through for the ones in the chats asked, where only the
+ *  checked copies or the files' texts hold the words (ADR-0480). */
+const LOOKED_THROUGH=20000;
+/** How many of those copies are read at once. */
+const READ_AT_ONCE=1000;
+/** The words a reader finds a message by besides its file: its text and its own sender's name, as their copy shows them. */
+const messageWords=(kind:string,copy:{text?:unknown;payload?:unknown})=>{const sender=messageSender(kind,copy.payload);return [String(copy.text??''),sender?.name,sender?.username].filter(Boolean).join('\n');};
 
 const pending=(error:unknown)=>error instanceof HttpError&&error.code==='guard_preparation_pending';
 // One chat's records in time order, under every id the chat has had ($1, archiveScopes: ADR-0252). Telegram gives a
@@ -111,16 +118,18 @@ export class SourceRepository {
     for(const reference of references){const tag=tags.get(reference.id);found.set(reference.id,tag?{tag:tag.tag,by:tag.by,at:tag.at}:{...unavailableTag('here'),at:null});}
     return found;
   }
-  /** The archive scopes a member's private chat, or the owner's ask about a member, searches (step 4): the groups of its
-   *  reads and its bound chat, under every id each has had; null for any other reader (an answer included, whose own
-   *  /start is in the owner's chat), which searches everything and is narrowed by canRead alone. A group reader whose
-   *  project shares its group chats searches the project's groups (ADR-0267). */
+  /** The archive scopes a reader tied to a chat searches, under every id each has had: a machine job's run its card's chat;
+   *  a private answer the groups frozen in its record (ADR-0249); a member's private chat, or the owner's ask about a
+   *  member, the groups of its reads and that chat (step 4); a group whose project shares its group chats the project's
+   *  groups (ADR-0267), and any other group itself (ADR-0480). Null for the owner's own turns and the dashboard, which
+   *  search everything. canRead still decides every hit. */
   private boundScopes(principal:Reader):string[]|null {
     // A machine job's run searches only its card's chat (machine jobs' reads).
     if(principal.machineReads)return archiveScopes([principal.machineReads.chat]);
-    const chat=boundChat(principal);
-    if(chat===null){const shared=sharedReads(principal);return shared?archiveScopes(readSetGroups(shared)):null;}
-    return archiveScopes([...readSetGroups(this.access.reads(principal)!),chat]);
+    if(principal.admin||principal.scope===null)return null;
+    // The read set is what bindReads gave this request; a bound reader without one reads nothing (canRead).
+    const reads=principal.reads,chat=!reads&&boundReader(principal)===null?principal.scope:boundChat(principal);
+    return archiveScopes([...reads?readSetGroups(reads):[],...chat===null?[]:[chat]]);
   }
   /** Relations are shown within the conversations the principal recalls. */
   private relationAudience(principal:Reader):RelationshipAudience {
@@ -508,28 +517,16 @@ export class SourceRepository {
   private async searchOnce(principal:Reader,query:string,count:number,filters:ArchiveFilters) {
     string(query,2000);limit(count);if(!query.trim())throw new HttpError(400,'empty_query');
     const binding=principal.admin?null:await this.audience.assert(principal);
-    // A member's private chat and the owner's ask about a member search only the chats they may read (the bound groups and
-    // that member's chat, step 4), so other chats' hits never crowd theirs out of the first 200; canRead still decides each.
-    const narrowed=binding?this.boundScopes(principal):null;
-    // The private-chat split (step 4) is applied in the query too, so other chats' hits never crowd the asked ones out of
-    // the first 200; matchesArchiveFilters still checks each hit. This first pass has the message text only, so any one
-    // word is enough here: a sender's name in the query is checked against the sender below, with every other word.
-    const split=privateChatsParams(filters);
-    const among=(narrowed||split[0])&&binding?.mode==='on'?(await this.stores.archive.query(`SELECT id FROM events WHERE ($2::text[] IS NULL OR scope=ANY($2::text[]))
-      AND ($3::text[] IS NULL OR (scope=ANY($3::text[]))=$4) AND ${lexical('search_text')} @@ ${lexicalAnyQuery('$1')}
-      ORDER BY ts_rank(${lexical('search_text')},${lexicalAnyQuery('$1')}) DESC,id LIMIT 5000`,
-      [query,narrowed,...split])).rows.map(row=>row.id as string):null;
-    const messages=await (binding?.mode==='on'?this.stores.derived.query(`SELECT s.event_id AS id,r.content FROM guard_sources s
-      JOIN guard_revisions r ON r.source_id=s.id AND r.revision=s.active_revision
-      WHERE s.kind='events' AND s.state='ready' AND ${lexical('r.search_text')} @@ ${lexicalQuery('$1')}
-        AND ($2::text[] IS NULL OR s.event_id=ANY($2::text[]))
-      ORDER BY ts_rank(${lexical('r.search_text')},${lexicalQuery('$1')}) DESC,s.id LIMIT 200`,[query,among]):
-      this.stores.archive.query(`SELECT id FROM events WHERE ${lexical('search_text')} @@ ${lexicalQuery('$1')}
+    // A reader tied to a chat searches only the chats it may read, and the private-chat split (step 4) only the side asked,
+    // so other chats' hits never crowd theirs out of the first 200; canRead and matchesArchiveFilters still decide each.
+    const narrowed=binding?this.boundScopes(principal):null,split=privateChatsParams(filters);
+    const messages=binding?.mode==='on'?await this.checkedMatches(query,narrowed,split):
+      (await this.stores.archive.query(`SELECT id FROM events WHERE ${lexical('search_text')} @@ ${lexicalQuery('$1')}
         AND ($2::text[] IS NULL OR scope=ANY($2::text[])) AND ($3::text[] IS NULL OR (scope=ANY($3::text[]))=$4)
-        ORDER BY ts_rank(${lexical('search_text')},${lexicalQuery('$1')}) DESC,id LIMIT 200`,[query,narrowed,...split]));
+        ORDER BY ts_rank(${lexical('search_text')},${lexicalQuery('$1')}) DESC,id LIMIT 200`,[query,narrowed,...split])).rows.map(row=>row.id as string);
     // Messages whose files' read text has the words come after those whose own text does, newest first (ADR-0425).
-    const fileHits=new Set(await this.fileMatches(query,binding,narrowed,split)),found=new Set(messages.rows.map(row=>row.id as string));
-    const rows={rows:[...messages.rows,...[...fileHits].filter(id=>!found.has(id)).map(id=>({id}))]};
+    const fileHits=new Set(await this.fileMatches(query,binding,narrowed,split)),found=new Set(messages);
+    const rows={rows:[...messages,...[...fileHits].filter(id=>!found.has(id))].map(id=>({id}))};
     const stateRows=principal.admin&&rows.rows.length?(await this.stores.control.query('SELECT event_id,state FROM dispatches WHERE event_id=ANY($1::text[])',[rows.rows.map(row=>row.id)])).rows:[];
     const states=new Map(stateRows.map(row=>[row.event_id,row.state]));
     const reviews=principal.admin?await actionReviews(this.stores.control,rows.rows.map(row=>row.id),'separated'):new Map();
@@ -550,8 +547,7 @@ export class SourceRepository {
         return scopedObservation(guarded,await this.hiddenQuote(reference.id,guarded?.payload));})():{text:original.original_text?.toString()??''};
       // The lexical index includes payload metadata, but a scoped hit must also match the independent message text and
       // its own sender's name, as this reader's copy shows them, never a stripped reply snapshot or other metadata.
-      const text=String(value.text??''),sender=binding?.mode==='on'?messageSender(original.kind,(value as {payload?:unknown}).payload):null;
-      const words=[text,sender?.name,sender?.username].filter(Boolean).join('\n');
+      const text=String(value.text??''),words=binding?.mode==='on'?messageWords(original.kind,value):text;
       // A message is found by its file too (ADR-0425): its name and the text read from it, as this reader's copy shows them.
       // The words may fall on both: a sender's name, and a word of the file's text.
       let file:{name?:string;text?:string;characters?:number}|undefined;
@@ -590,6 +586,48 @@ export class SourceRepository {
   private async matchesWords(words:string,query:string):Promise<boolean> {
     return (await this.stores.derived.query(`SELECT ${lexical('$1')} @@ ${lexicalQuery('$2')} AS matches`,[searchText(words),query])).rows[0].matches;
   }
+  /** Messages whose checked copy has every query word, best first: its text, its sender and its files' names. The copies are
+   *  in another database than the chats, so a search of some chats takes two steps (ADR-0480). First their messages whose
+   *  own text has any of the words: a copy also holds the app's field names, such as "file" and "date", which would put
+   *  each photo before a message that says them. Then the newest matching copies, read for what they say themselves. */
+  private async checkedMatches(query:string,narrowed:string[]|null,split:unknown[]):Promise<string[]> {
+    const ready=`FROM guard_sources s JOIN guard_revisions r ON r.source_id=s.id AND r.revision=s.active_revision
+      WHERE s.kind='events' AND s.state='ready' AND ${lexical('r.search_text')} @@ ${lexicalQuery('$1')}`;
+    const best=async (among:string[]|null)=>(await this.stores.derived.query(`SELECT s.event_id AS id ${ready} AND ($2::text[] IS NULL OR s.event_id=ANY($2::text[]))
+      ORDER BY ts_rank(${lexical('r.search_text')},${lexicalQuery('$1')}) DESC,s.id LIMIT 200`,[query,among])).rows.map(row=>row.id as string);
+    if(!narrowed&&!split[0])return best(null);
+    const worded=await best((await this.stores.archive.query(`SELECT id FROM events WHERE ($2::text[] IS NULL OR scope=ANY($2::text[]))
+      AND ($3::text[] IS NULL OR (scope=ANY($3::text[]))=$4) AND ${lexical('search_text')} @@ ${lexicalAnyQuery('$1')}
+      ORDER BY ts_rank(${lexical('search_text')},${lexicalAnyQuery('$1')}) DESC,id LIMIT 5000`,[query,narrowed,...split])).rows.map(row=>row.id as string));
+    const named=(await this.stores.derived.query(`SELECT s.event_id AS id ${ready} ORDER BY r.created_at DESC,s.id LIMIT $2`,[query,LOOKED_THROUGH])).rows.map(row=>row.id as string);
+    return [...new Set([...worded,...await this.saying(query,await this.inChats(named,narrowed,split))])];
+  }
+  /** Of these messages, the first 200 whose own text has every query word, and then the first 200 that need their sender's
+   *  or their file's name for it. A copy holds more than a search may match, such as the group's title and the message it
+   *  answers, and with those words enough others match to fill a search. Its text can be the owner's correction, which the
+   *  archive does not have. */
+  private async saying(query:string,messages:readonly {id:string;kind:string}[]):Promise<string[]> {
+    const texts:string[]=[],names:string[]=[];
+    for(let at=0;at<messages.length&&(texts.length<200||names.length<200);at+=READ_AT_ONCE) {
+      const asked=messages.slice(at,at+READ_AT_ONCE);
+      const copies=new Map((await this.stores.derived.query(`SELECT s.event_id AS id,r.content FROM guard_sources s JOIN guard_revisions r ON r.source_id=s.id AND r.revision=s.active_revision
+        WHERE s.kind='events' AND s.state='ready' AND s.event_id=ANY($1::text[])`,[asked.map(message=>message.id)])).rows.map(row=>[row.id as string,JSON.parse(row.content.toString()) as {text?:unknown;payload?:unknown}]));
+      const read=asked.flatMap(({id,kind})=>{const copy=copies.get(id);return copy?[{id,text:searchText(String(copy.text??'')),
+        words:searchText([messageWords(kind,copy),shownFileName(kind,copy.payload)].filter(Boolean).join('\n'))}]:[];});
+      const found=(await this.stores.derived.query(`SELECT id,${lexical('text')} @@ ${lexicalQuery('$1')} AS by_text
+        FROM unnest($2::text[],$3::text[],$4::text[]) WITH ORDINALITY AS read(id,text,words,place) WHERE ${lexical('words')} @@ ${lexicalQuery('$1')} ORDER BY place`,
+        [query,read.map(message=>message.id),read.map(message=>message.text),read.map(message=>message.words)])).rows;
+      for(const {id,by_text} of found)(by_text?texts:names).push(id);
+    }
+    return [...texts.slice(0,200),...names.slice(0,200)];
+  }
+  /** Of these messages, the ones in the chats asked, in the order given, each with its kind. */
+  private async inChats(ids:readonly string[],narrowed:string[]|null,split:unknown[]):Promise<{id:string;kind:string}[]> {
+    if(!ids.length)return [];
+    const kinds=new Map((await this.stores.archive.query(`SELECT id,kind FROM events WHERE id=ANY($1::text[])
+      AND ($2::text[] IS NULL OR scope=ANY($2::text[])) AND ($3::text[] IS NULL OR (scope=ANY($3::text[]))=$4)`,[ids,narrowed,...split])).rows.map(row=>[row.id as string,row.kind as string]));
+    return ids.flatMap(id=>kinds.has(id)?[{id,kind:kinds.get(id)!}]:[]);
+  }
   /** Messages whose files' read text (a document's text, a recording's transcript) has every query word, newest first, in
    *  the chats asked (ADR-0425). A scoped reader's search reads the checked copies, the owner's the texts as read. Rank is
    *  not computed: it would make each long text's search words again. */
@@ -599,15 +637,12 @@ export class SourceRepository {
       JOIN guard_sources g ON g.kind='derived_artifacts' AND g.source_id=v.derived_id AND g.state='ready'
       JOIN guard_revisions r ON r.source_id=g.id AND r.revision=g.active_revision
       WHERE s.kind IN ('transcript','extracted_text') AND ${lexical('r.search_text')} @@ ${lexicalQuery('$1')}
-      GROUP BY s.event_id ORDER BY max(r.created_at) DESC,s.event_id LIMIT 500`,[query]):
+      GROUP BY s.event_id ORDER BY max(r.created_at) DESC,s.event_id LIMIT $2`,[query,LOOKED_THROUGH]):
       this.stores.derived.query(`SELECT s.event_id AS id FROM derivative_selections s
       JOIN derivative_selection_revisions v ON v.selection_id=s.id AND v.revision=s.active_revision JOIN derived_artifacts d ON d.id=v.derived_id
       WHERE s.kind IN ('transcript','extracted_text') AND ${lexical('d.search_text')} @@ ${lexicalQuery('$1')}
-      GROUP BY s.event_id ORDER BY max(d.created_at) DESC,s.event_id LIMIT 500`,[query]))).rows.map(row=>row.id as string);
-    if(!ids.length)return [];
-    const kept=new Set((await this.stores.archive.query(`SELECT id FROM events WHERE id=ANY($1::text[])
-      AND ($2::text[] IS NULL OR scope=ANY($2::text[])) AND ($3::text[] IS NULL OR (scope=ANY($3::text[]))=$4)`,[ids,narrowed,...split])).rows.map(row=>row.id as string));
-    return ids.filter(id=>kept.has(id)).slice(0,100);
+      GROUP BY s.event_id ORDER BY max(d.created_at) DESC,s.event_id LIMIT $2`,[query,LOOKED_THROUGH]))).rows.map(row=>row.id as string);
+    return (await this.inChats(ids,narrowed,split)).slice(0,100).map(message=>message.id);
   }
   /** Messages another index found, such as memory search by meaning, read back through the reader's own access. Those in
    *  `tagged` name their source (ADR-0261); the rest keep today's fields alone. */

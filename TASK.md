@@ -250,6 +250,9 @@ Checks and follow-ups:
 - A reworded Fact starts no memory sweep ([ADR-0361](docs/adr/0361-a-reworded-fact-starts-no-memory-sweep.md)): on the
   development install, after the update, "Replace long-term memory" reaches Ready, the epoch moves only on rewordings and
   owner changes, and open background work drains; no `invalid_learning_batch` job keeps retrying.
+- A search ranks only the chats it may read ([ADR-0480](docs/adr/0480-a-search-ranks-only-the-chats-it-may-read.md)):
+  after the update, one check in a group: ask about something from months ago that other groups talk about too; the
+  agent finds it.
 - A message stays in memory when its earlier text leaves
   ([ADR-0474](docs/adr/0474-a-message-stays-in-memory-when-its-earlier-text-leaves.md)): after the update, read only: each
   write that a sweep takes out as an earlier text (`removed` false) is followed by a new write of the same message.
