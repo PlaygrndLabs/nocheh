@@ -30,7 +30,7 @@ class TaskReadTests(unittest.TestCase):
     def test_the_question_goes_as_data_with_the_owners_instruction_and_the_answer_schema(self):
         before, seen = ARCHIVE_CREDENTIAL.get(), {}
 
-        def call(credentials, model, messages, response_format=None):
+        def call(credentials, model, messages, response_format=None, timeout=90):
             seen.update(credential=ARCHIVE_CREDENTIAL.get(), model=model, messages=messages, format=response_format)
             return reply({'changes': [{'task': 't1', 'set': ['stage'], 'stage': 'done'}]})
         with patch('services.hermes.task_reads._call_subscription', side_effect=call), patch('services.hermes.usage.record') as record:
@@ -47,7 +47,7 @@ class TaskReadTests(unittest.TestCase):
     def test_the_default_instruction_treats_the_messages_as_data_and_an_answer_in_a_fence_or_a_sentence_is_read(self):
         seen = {}
 
-        def call(credentials, model, messages, response_format=None):
+        def call(credentials, model, messages, response_format=None, timeout=90):
             seen.update(system=messages[0]['content'], format=response_format)
             return reply({'changes': []})
         credentials = SimpleNamespace(provider='openai', api_mode='chat_completions', base_url='https://models.example/v1')
@@ -67,7 +67,7 @@ class TaskReadTests(unittest.TestCase):
             """The formats one read asks a provider for, which refuses those `refuses` holds for, and the code of a read that fails."""
             asked = []
 
-            def call(credentials, model, messages, response_format=None):
+            def call(credentials, model, messages, response_format=None, timeout=90):
                 asked.append(response_format)
                 if refuses(response_format):
                     error = RuntimeError('refused')
@@ -150,12 +150,18 @@ class TaskReadTests(unittest.TestCase):
                 read_tasks(self.credentials, 'fixture-model', {'question': self.question})
         self.assertEqual([one.args[3] for one in record.call_args_list], [False, True])
 
+    def test_an_answer_about_many_old_messages_may_take_longer(self):
+        for mode, seconds in (('read', 90), ('code', 90), ('scan', 150)):
+            with patch('services.hermes.task_reads._call_subscription', return_value=reply({'changes': []})) as call, patch('services.hermes.usage.record'):
+                read_tasks(self.credentials, 'fixture-model', {'mode': mode, 'question': self.question})
+            self.assertEqual({one.args[4] for one in call.call_args_list}, {seconds})
+
     def test_a_workflow_question_asks_for_one_note_by_its_own_instruction_and_refuses_any_other_answer(self):
         seen = {}
         # Measured in characters: escaped, these Persian words alone would be past the limit.
         question = {'project': 'Observatory', 'messages': [{'from': 'Ana', 'text': 'لنز رسید، بفرستم برای بررسی؟'}] * 800}
 
-        def call(credentials, model, messages, response_format=None):
+        def call(credentials, model, messages, response_format=None, timeout=90):
             seen.update(system=messages[0]['content'], format=response_format)
             return reply({'note': [{'says': said, 'stands': stands} for said, stands in answer]})
         # Only what adds to the owner's text on the project is kept, and, apart from it, what the team changed since.
@@ -182,7 +188,7 @@ class TaskReadTests(unittest.TestCase):
     def test_a_scan_question_asks_by_its_own_instruction_for_changes_in_the_reads_shape(self):
         seen, passes, together = {}, [], Barrier(5, timeout=20)
 
-        def call(credentials, model, messages, response_format=None):
+        def call(credentials, model, messages, response_format=None, timeout=90):
             # Its five answers are asked for at the same time, each under the pass Nocheh sent (ADR-0476).
             together.wait()
             passes.append(ARCHIVE_CREDENTIAL.get())
@@ -199,7 +205,7 @@ class TaskReadTests(unittest.TestCase):
     def test_news_of_the_code_is_asked_by_its_own_instruction_for_changes_in_the_reads_shape(self):
         seen = {}
 
-        def call(credentials, model, messages, response_format=None):
+        def call(credentials, model, messages, response_format=None, timeout=90):
             seen.update(system=messages[0]['content'], question=json.loads(messages[1]['content']), format=response_format)
             return reply({'changes': [{'task': 't1', 'set': ['stage'], 'stage': 'doing'}]})
         question = {'project': 'Observatory', 'news': {'push': {'repo': 'dome', 'branch': 'feature/lens', 'by': 'Ana', 'commits': 1, 'messages': ['Start the lens']}}}

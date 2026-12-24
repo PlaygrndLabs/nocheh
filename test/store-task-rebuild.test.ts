@@ -32,13 +32,13 @@ test('a rebuild scans what is older than a week and dates work by its messages, 
   const fixture:FixtureChats={...base,chats:[...base.chats,{id:A,app:'telegram',kind:'group',parent_id:null,topic_key:null,state:'active',title:'Shop team',is_forum:false,account_id:null,app_type:'supergroup'}],
     ids:[...base.ids,{app:'telegram',external_id:A_TG,chat_id:A,state:'current'}]};
   const restoreChats=installChatsForTest(chatDirectory(fixture)),restoreMembers=installMembersForTest(memberAppMembers());
-  const asked:Record<string,any>[]=[],scanned:Record<string,any>[]=[];
+  const asked:Record<string,any>[]=[],scanned:Record<string,any>[]=[],limits=new Set<string>();
   let answer:(question:any)=>unknown[]=()=>[],scanAnswer:(question:any)=>unknown[]=()=>[];
   const s=fixtureServices(stores,{dataDir:root,detectorVersion:'fixture',serviceToken:digest('task-rebuild-token'),policy:()=>({enabled:true,owner_id:OWNER,owner_chat:OWNER,group_ids:served}),
-    runtime:async(operation,input:any)=>{
+    runtime:async(operation,input:any,limit)=>{
       if(operation==='guard.detect')return {literals:[]};
       if(operation==='telegram.notice'||operation==='telegram.approval')return {state:'done'};
-      assert.equal(operation,'tasks.read');
+      assert.equal(operation,'tasks.read');limits.add((input.mode??'read')+' '+limit);
       const question=JSON.parse(JSON.stringify(input.question));
       (input.mode==='scan'?scanned:asked).push(question);
       return {changes:(input.mode==='scan'?scanAnswer:answer)(question)};
@@ -196,6 +196,8 @@ test('a rebuild scans what is older than a week and dates work by its messages, 
     scanAnswer=refuse(400);const tried:unknown[]=[];
     for(let tries=1;tries<=5;tries++){const [state,,,due]=await again(':scan-5');tried.push(state==='running'?due:state);}
     assert.deepEqual(tried,[0,0,0,40,'failed']);
+    // The answer to a window may take longer than the one about a new message (ADR-0488).
+    assert.deepEqual([...limits].sort(),['read 120000','scan 180000']);
   } finally {
     // What this test wrote outside the archive goes, so a later test finds no project or read of it.
     await db.query('DELETE FROM task_reads WHERE project_id=$1 OR group_id=$2',[project,A]);

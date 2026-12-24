@@ -32,6 +32,8 @@ NOTE_FORMAT = {"type": "json_schema", "json_schema": {"name": "task_workflow", "
 NOTE_LIMIT = 2000
 # The instruction each kind of question is asked by.
 INSTRUCTIONS = {'read': 'tasks.auto_update', 'workflow': 'tasks.workflow', 'scan': 'tasks.scan', 'code': 'tasks.code'}
+# How many seconds one answer may take. A window of a history scan holds up to 40 messages, and nobody waits for it (ADR-0488).
+SECONDS = {'read': 90, 'workflow': 90, 'scan': 150, 'code': 90}
 
 
 def answer_of(content, name):
@@ -77,11 +79,11 @@ def read_tasks(credentials, model, body):
     binding = ARCHIVE_CREDENTIAL.set(body.get('archive_credential'))
     try:
         if mode == 'workflow':
-            return answered(credentials, model, messages, NOTE_FORMAT, 'note', note_of)[0]
+            return answered(credentials, model, messages, SECONDS[mode], NOTE_FORMAT, 'note', note_of)[0]
         used = []
 
         def ask():
-            changes, usage = answered(credentials, model, messages, ANSWER_FORMAT, 'changes', changes_of)
+            changes, usage = answered(credentials, model, messages, SECONDS[mode], ANSWER_FORMAT, 'changes', changes_of)
             used.append(usage)
             return changes
         changes, spent = settle(ask, at_once=mode == 'scan', stages=[stage['id'] for stage in question.get('stages') or []]), Counter()
@@ -93,13 +95,13 @@ def read_tasks(credentials, model, body):
         ARCHIVE_CREDENTIAL.reset(binding)
 
 
-def answered(credentials, model, messages, schema, name, take):
+def answered(credentials, model, messages, seconds, schema, name, take):
     """One call: what `take` finds in its answer, a {name: ...}, and the numbers of its usage."""
     from .usage import record, response_usage
     base_url = getattr(credentials, 'base_url', '')
     response, failed, usage = None, True, None
     try:
-        response = held_to(schema, lambda form: _call_subscription(credentials, model, messages, form))
+        response = held_to(schema, lambda form: _call_subscription(credentials, model, messages, form, seconds))
         usage = response_usage(response, model, base_url)
         found = take(answer_of(response.choices[0].message.content, name))
         failed = False

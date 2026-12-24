@@ -27,7 +27,7 @@ from tools.acceptance.model_rehearsal import read_upstream
 from tools.paths import ROOT
 from services.hermes.prompts import DEFAULTS
 from services.hermes.second_opinion import settle
-from services.hermes.task_reads import ANSWER_FORMAT, NOTE_FORMAT, answer_of, changes_of, held_to, note_of
+from services.hermes.task_reads import ANSWER_FORMAT, NOTE_FORMAT, SECONDS, answer_of, changes_of, held_to, note_of
 
 # A read's instruction, a history scan's for a question marked with '_mode': 'scan' (ADR-0414), a workflow note's for one
 # marked 'workflow' (ADR-0413), and the one for news of the code for one marked 'code' (ADR-0458).
@@ -1626,7 +1626,7 @@ def answer(url, key, model, effort, body, timeout):
                                          headers={'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json',
                                                   'User-Agent': 'nocheh-task-read-eval/1'})
         try:
-            with opener.open(request, timeout=timeout) as response:
+            with opener.open(request, timeout=timeout or SECONDS[mode]) as response:
                 return json.loads(response.read())
         except urllib.error.HTTPError as error:
             error.status_code = error.code  # As the product's client names it.
@@ -1809,7 +1809,7 @@ def main():
     parser.add_argument('--model', action='append', required=True, help='A model to check; repeat for each.')
     parser.add_argument('--reasoning-effort', default='low', help="The production request sends 'low'; 'omit' leaves it out.")
     parser.add_argument('--repeat', type=int, default=3)
-    parser.add_argument('--timeout', type=int, default=120)
+    parser.add_argument('--timeout', type=int, help='seconds for one answer, instead of what the product gives it')
     parser.add_argument('--jobs', type=int, default=1, help='How many questions are asked at the same time.')
     parser.add_argument('--output', type=Path, default=ROOT / 'data/acceptance/results/task-read-eval')
     # How much chat each read question holds (ADR-0438): HOURS[:LEAST[:MOST]]; repeat to compare several on the same cases.

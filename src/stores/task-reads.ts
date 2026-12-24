@@ -1479,9 +1479,11 @@ export class TaskReadRepository {
     // The messages' words were read through the secret check already; everything else in the question is checked here.
     await s.prepared.allow(actor,seen);
     const checked=await s.prepared.prepare(actor,payload,(text,background)=>answered(s.detect(text,background))) as Record<string,unknown>,subject=(extra.mode==='workflow'?'task-workflow:':'task-read:')+own;
-    const credential=await s.prepared.audience.turn(s.serviceToken,actor,id,Date.now()+180000,{kind:'filter',subject,attempt:randomBytes(8).toString('hex'),person:'owner'});
+    // Nobody waits for the answer to a scan's window, and it holds many messages, so it has more time (ADR-0488).
+    const limit=extra.mode==='scan'?180000:120000;
+    const credential=await s.prepared.audience.turn(s.serviceToken,actor,id,Date.now()+limit+60000,{kind:'filter',subject,attempt:randomBytes(8).toString('hex'),person:'owner'});
     let response:Record<string,unknown>;
-    try{response=await answered(s.call('tasks.read',{...extra,question:checked,archive_credential:credential},120000));}
+    try{response=await answered(s.call('tasks.read',{...extra,question:checked,archive_credential:credential},limit));}
     finally{await closeSubject(s.control,'filter',subject,'filter_finished');}
     return response;
   }
