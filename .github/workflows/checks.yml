@@ -62,7 +62,7 @@ jobs:
               -c cluster_name=nocheh-stores-fixture -c max_connections=200 -c shared_buffers=64MB
           done
 
-      - name: Install Node, uv and ffmpeg
+      - name: Install Node and uv
         run: |
           curl -fsSLO "https://nodejs.org/dist/v$NODE_VERSION/node-v$NODE_VERSION-linux-x64.tar.xz"
           curl -fsSL "https://nodejs.org/dist/v$NODE_VERSION/SHASUMS256.txt" | grep " node-v$NODE_VERSION-linux-x64.tar.xz\$" | sha256sum -c -
@@ -70,12 +70,21 @@ jobs:
           rm "node-v$NODE_VERSION-linux-x64.tar.xz"
           echo "$RUNNER_TEMP/node/bin" >> "$GITHUB_PATH"
           pipx install --quiet uv==0.13.7
-          sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg
 
-      - name: Install packages and Chromium
-        run: |
-          npm ci --no-audit --no-fund
-          npx playwright-core install --with-deps chromium
+      - name: Install packages
+        run: npm ci --no-audit --no-fund
+
+      # The two big downloads, each only where it is used. They take under a minute; a package server that has become slow
+      # ends the step instead of holding the run up.
+      - name: Install ffmpeg for the reader tests
+        if: startsWith(matrix.name, 'python')
+        timeout-minutes: 5
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg
+
+      - name: Install Chromium
+        if: startsWith(matrix.name, 'browser')
+        timeout-minutes: 5
+        run: npx playwright-core install --with-deps chromium
 
       - name: Wait for Postgres
         run: |
