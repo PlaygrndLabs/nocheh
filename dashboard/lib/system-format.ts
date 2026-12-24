@@ -156,6 +156,7 @@ const reasons: Record<string, string> = {
   receipt_pending: 'Checking whether it already ran',
   provider_unavailable: 'The model provider isn’t answering',
   provider_not_configured: 'No model is set up',
+  provider_out_of_credit: 'The provider account is out of credit or over its limit',
   runtime_unavailable: 'The assistant isn’t answering',
   agent_unavailable: 'The assistant isn’t answering',
   agent_rejected: 'The assistant refused the request',

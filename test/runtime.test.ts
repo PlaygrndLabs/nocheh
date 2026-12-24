@@ -45,7 +45,8 @@ test('the Hermes services answer only helper operations, at their own routes',as
 });
 
 test('adapter preserves public error codes without exposing a provider response',async()=>{
-  for(const [status,payload,code] of [[429,{secret:'private'},'quota_paused'],[503,{error:'detector_contract_rejected'},'detector_contract_rejected'],[502,{secret:'private'},'runtime_unavailable']] as const){
+  for(const [status,payload,code] of [[429,{secret:'private'},'quota_paused'],[503,{error:'detector_contract_rejected'},'detector_contract_rejected'],
+    [503,{error:'provider_out_of_credit'},'provider_out_of_credit'],[502,{secret:'private'},'runtime_unavailable']] as const){
     const call=runtimeCall(hermesAdapter({url:'http://fixture.invalid',token:'fixture',fetch:async()=>Response.json(payload,{status})}));
     await assert.rejects(call('guard.detect',{text:'fixture'}),{code});
   }

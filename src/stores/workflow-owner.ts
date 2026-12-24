@@ -1,6 +1,7 @@
 import type pg from 'pg';
 import {admin,type Reader} from '../access.js';
 import {HttpError,object} from '../http.js';
+import {NO_CREDIT} from '../security/out-of-credit.js';
 import {closeEvent} from './one-time-keys.js';
 import {workflowIdentity} from '../workflows/client.js';
 import {hash} from '../workflows/store.js';
@@ -114,7 +115,9 @@ export async function controlStorageWorkflow(pool:pg.Pool,principal:Reader,id:st
         if(row.family==='preparation'&&!job.startsWith('reprocess:'))await db.query("UPDATE attachment_retrievals SET next_attempt=now() WHERE event_id=$1 AND state='failed' AND error_code IS DISTINCT FROM 'import_bytes_pending'",[job]);
         if(row.family==='honcho'&&job.startsWith('receipt:'))await db.query("UPDATE memory_ingestion_receipts SET next_attempt=now() WHERE id=$1 AND state='pending'",[job.slice(8)]);
         if(row.family==='memory_review'&&job.startsWith('native:'))await db.query("UPDATE native_review_jobs SET next_attempt=now() WHERE id=$1 AND state='pending' AND NOT paused",[job.slice(7)]);
-        await db.query("UPDATE workflow_registry SET state='queued',dispatch=dispatch+1,next_attempt=now(),waiting_reason=NULL,lease_token=NULL,lease_until=NULL,revision=revision+1,updated_at=now() WHERE id=$1",[id]);
+        // A file that waited for the provider account's credit says so until it is read, as an album's reply waits for it (ADR-0485).
+        await db.query(`UPDATE workflow_registry SET state='queued',dispatch=dispatch+1,next_attempt=now(),waiting_reason=CASE WHEN family='preparation' AND waiting_reason=$2 THEN waiting_reason END,
+          lease_token=NULL,lease_until=NULL,revision=revision+1,updated_at=now() WHERE id=$1`,[id,NO_CREDIT]);
         await db.query('INSERT INTO workflow_outbox(id,workflow_id,dispatch) VALUES($1,$2,$3)',[hash(id+':'+(row.dispatch+1)),id,row.dispatch+1]);
       } else {
         let changed=0;

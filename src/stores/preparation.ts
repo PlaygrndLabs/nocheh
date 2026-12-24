@@ -3,6 +3,7 @@ import type {ChatApp} from '../chat-wire.js';
 import {digest} from '../archive.js';
 import {guardChecks} from '../config.js';
 import {HttpError} from '../http.js';
+import {NO_CREDIT} from '../security/out-of-credit.js';
 import {observation,type Observation} from '../workflows/pipeline.js';
 import {enterFamily,leaveFamily,releaseOperation,type ExecutionAuthority} from '../workflows/store.js';
 import {AttachmentRepository} from './attachments.js';
@@ -43,13 +44,23 @@ export class PreparationRepository {
       const job=(await this.stores.control.query('SELECT attempts,error_code FROM reprocess_jobs WHERE id=$1',[id])).rows[0];
       if(job?.error_code==='invalid_transcription_response')return observation('failed','transcription',job.attempts);
     }
-    if(pending.length)return observation('waiting','transcription',0,Date.now(),'prerequisite');
+    if(pending.length)return this.unready(eventId,'transcription','prerequisite');
     const ids=['events:'+source.reference.id,...manifests.map(m=>'artifacts:'+m.id),...selected.map(s=>'derived_artifacts:'+s.derived_id)];
     const binding=await this.guards.state();
     const sources=(await this.stores.derived.query('SELECT id,state FROM guard_sources WHERE id=ANY($1::text[])',[ids])).rows;
     if(ids.some(id=>!sources.some(s=>s.id===id&&(binding.mode==='off'||s.state==='ready'))))
-      return observation('waiting','preparation',0,Date.now(),'guard_pending');
+      return this.unready(eventId,'preparation','guard_pending');
     return observation('completed','preparation');
+  }
+
+  /** Work that waits for a message whose preparation failed looks again at the preparation's own next try, at most half a
+   *  minute from now, not all the time, and says so when the provider account was out of credit at its last try, also when
+   *  an owner's change asked for a newer preparation that has not run yet (ADR-0485). */
+  private async unready(eventId:string,stage:'transcription'|'preparation',reason:string):Promise<Observation> {
+    const rows=(await this.stores.control.query(`SELECT state,next_attempt,waiting_reason FROM workflow_registry WHERE family='preparation' AND job_id=$1
+      AND state IN ('queued','waiting','running','retryable_failed') ORDER BY version DESC,generation DESC`,[eventId])).rows,row=rows[0];
+    const next=row?.state==='retryable_failed'?Math.min(Date.now()+30000,Number(row.next_attempt)):Date.now();
+    return observation('waiting',stage,0,next,rows.some(open=>open.waiting_reason===NO_CREDIT)?NO_CREDIT:reason);
   }
 
   /** One existing workflow step; no timer or competing retry owner is added. */

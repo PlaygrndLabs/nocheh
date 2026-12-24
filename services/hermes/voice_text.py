@@ -19,7 +19,6 @@ import base64
 import json
 import math
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -48,7 +47,7 @@ KINDS = {'voice': '.ogg', 'voice_message': '.ogg', 'audio': '.mp3', 'audio_file'
 VIDEOS = {'video', 'video_file'}
 VIDEO_SECONDS = 60 * 60
 # Hermes reports a provider failure as text; its HTTP status says whether a retry can help.
-STATUS = re.compile(r'\AAPI error: Error code: (\d{3})')
+TOLD = 'API error: '
 
 
 def route():
@@ -132,7 +131,7 @@ def transcribe(body):
                      provider=selected['provider'], reason=result.get('reason'), cause=result.get('cause'))
     if result['state'] in ('done', 'silent'):
         usage.reader_done('voice')
-    return {key: value for key, value in result.items() if key in ('state', 'text', 'reason')}
+    return {**{key: value for key, value in result.items() if key in ('state', 'text', 'reason')}, **usage.credit_code(result.get('cause'))}
 
 
 def suffix(hint):
@@ -148,8 +147,10 @@ def reason(error):
     """Why Hermes's transcriber failed, as one of the usage tracker's reasons."""
     if error.startswith(('Connection error', 'Request timeout')):
         return 'timed_out' if 'timed out' in error.lower() or error.startswith('Request timeout') else 'provider_error'
-    status = STATUS.match(error)
-    code = int(status.group(1)) if status else 0
+    status, credit = usage.told_refusal(error.removeprefix(TOLD))
+    if credit:
+        return 'rate_limited'
+    code = status or 0
     return {429: 'rate_limited', 401: 'key_rejected', 403: 'key_rejected', 404: 'model_not_found', 413: 'too_long'}.get(
         code, 'provider_error' if code >= 500 else 'bad_answer' if code else 'unknown')
 
@@ -160,8 +161,8 @@ def cause(error):
         return 'timeout'
     if error.startswith('Connection error'):
         return 'connection'
-    status = STATUS.match(error)
-    return usage.cause(None, int(status.group(1))) if status else None
+    status, credit = usage.told_refusal(error.removeprefix(TOLD))
+    return usage.cause('billing' if credit else None, status)
 
 
 def read(data, hint):

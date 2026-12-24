@@ -9,7 +9,9 @@ Nocheh calls every provider through the OpenAI-compatible API, so Hermes's
 table, keyed by provider, never prices a Claude model. Nocheh prices Claude
 on the Anthropic provider itself, only where Hermes has no price.
 """
+import ast
 import errno
+import json
 import os
 import re
 import sqlite3
@@ -96,6 +98,22 @@ CAUSE_KEY = re.compile(r'[a-z_]{1,24}:[a-z][a-z0-9_]{0,47}(?::[1-5][0-9]{2})?')
 STATUS_CAUSES = {400: 'format_error', 401: 'auth', 402: 'billing', 403: 'auth', 404: 'model_not_found', 408: 'timeout',
                  413: 'payload_too_large', 422: 'format_error', 429: 'rate_limit', 500: 'server_error', 502: 'server_error',
                  503: 'overloaded', 504: 'server_error', 529: 'overloaded'}
+# How providers say that the account is out of credit or at a spending, usage or budget limit (ADR-0485). Each picks its
+# own HTTP status for it, a 400 among them, so the words decide; a 402 says it alone. services/honcho/meter.py and
+# src/security/out-of-credit.ts, which cannot import this, keep the same three values: one list of answers tests all three.
+OUT_OF_CREDIT = re.compile(
+    r'(?:insufficient|not[ _]enough|out[ _]of|\b(?:no|any))[ _](?:[a-z]+[ _]){0,2}(?:credit|balance|funds|quota)'
+    r'|(?:credit|balance|quota|budget)s?[ _](?:[a-z]+[ _]){0,2}(?:too[ _]low|insufficient|exhausted|depleted|used[ _]up|exceeded|reached|failed)'
+    r'|current[ _]quota|spend(?:ing)?[ _](?:limit|cap)|(?:usage|budget|billing|billing[ _]hard|daily|weekly|monthly|key)[ _]limit'
+    r'|out[ _]of[ _](?:[a-z]+[ _])?usage|billing[ _](?:error|not[ _]active)|arrearage|payment[ _]required', re.I)
+# A quota for a minute is a rate limit, which passes by itself.
+SHORT_QUOTA = re.compile(r'per[ _]?(?:minute|second)|retry in \d|throttling|(?:concurrency|usage) allocated quota|increase your quota limit', re.I)
+# The parts of a refusal that say what it is. The rest may repeat the request, whose text can be about money too.
+REFUSAL_PARTS = ('error', 'type', 'code', 'error_code', 'message', 'detail', 'details', 'metadata', 'raw', 'limit_source')
+# The code Nocheh's own services pass on for it, never the provider's words.
+NO_CREDIT = 'provider_out_of_credit'
+# The provider client's error text: the HTTP status, and the provider's answer as Python writes it.
+CLIENT_ERROR = re.compile(r'Error code: ([1-5][0-9]{2})(?: - (.*))?', re.S)
 # Hermes starts a failed run's error summary with the provider's HTTP status, such as "HTTP 529: ...".
 HTTP_STATUS = re.compile(r'HTTP ([1-5][0-9]{2})\b')
 # Nocheh's security broker answers a sealed turn's model call with its own status and code
@@ -180,6 +198,56 @@ def cause(code=None, status=None):
     return None if code is None else f'{code}:{status}' if status else code
 
 
+def refusal_words(body):
+    """What a provider's refusal says of itself, from its parsed body or its plain text. Some providers wrap it in a list,
+    and a gateway may pass on another provider's whole answer as text."""
+    words, parts = [], list(body) if isinstance(body, list) else [body]
+    for part in parts:
+        if isinstance(part, str):
+            try:
+                inner = json.loads(part) if part.lstrip().startswith(('{', '[')) else None
+            except (ValueError, RecursionError):
+                inner = None
+            if isinstance(inner, (dict, list)):
+                parts.extend(inner if isinstance(inner, list) else [inner])
+            else:
+                words.append(part[:2000])
+        elif isinstance(part, dict):
+            parts.extend(part[name] for name in REFUSAL_PARTS if name in part)
+    return ' '.join(words)
+
+
+def out_of_credit(status, words):
+    """Whether a refusal with this HTTP status, None when unknown, and these words says that the provider account is out of
+    credit or at a limit."""
+    return status == 402 or (status is None or status >= 400) and OUT_OF_CREDIT.search(words) is not None \
+        and not SHORT_QUOTA.search(words)
+
+
+def error_out_of_credit(error):
+    """The same for one direct model call, from its exception."""
+    status = getattr(error, 'status_code', None)
+    return out_of_credit(status if type(status) is int else None, refusal_words(getattr(error, 'body', None)))
+
+
+def told_refusal(text):
+    """A refusal known only by the provider client's error text, as a Hermes tool reports it: its HTTP status, and whether
+    the account is out of credit. The client gives an answer that is no JSON as it came, without its status."""
+    found = CLIENT_ERROR.match(text)
+    status, body = (int(found.group(1)), found.group(2) or '') if found else (None, text)
+    if found:
+        try:
+            body = ast.literal_eval(body)
+        except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
+            pass
+    return status, out_of_credit(status, refusal_words(body))
+
+
+def credit_code(cause):
+    """The code Nocheh's app waits on, for a failure with this cause: only an account out of credit has one."""
+    return {'error_code': NO_CREDIT} if str(cause).startswith('billing') else {}
+
+
 def loop_failure(exit_reason):
     """Why Hermes stopped a turn's loop itself, as (reason, cause), from its exit reason."""
     found = LOOP_STOP.match(exit_reason)
@@ -196,6 +264,8 @@ def loop_failure(exit_reason):
                 # Hermes cuts the exit reason to 80 characters, so from call #10 the code may lose its closing quote.
                 # Which change it was is kept as the cause, for the log of a review that stopped (ADR-0387).
                 return 'context_changed', code
+            if code == NO_CREDIT:
+                return 'rate_limited', 'billing'
             if not (code == PROVIDER_FAILED if whole else PROVIDER_FAILED.startswith(code)):
                 # A whole code is the broker's own refusal; one cut short says only which stop it was.
                 return 'nocheh_error', code if whole else stop
@@ -210,7 +280,7 @@ def loop_failure(exit_reason):
 
 
 def _status_reason(status):
-    return {429: 'rate_limited', 401: 'key_rejected', 403: 'key_rejected', 404: 'model_not_found', 413: 'too_long'}.get(
+    return {429: 'rate_limited', 402: 'rate_limited', 401: 'key_rejected', 403: 'key_rejected', 404: 'model_not_found', 413: 'too_long'}.get(
         status, 'provider_error')
 
 
@@ -223,6 +293,8 @@ def _refused(result, error, refusals):
     changed = [code for code in refusals if code in CONTEXT_CHANGES]
     if changed:
         return 'context_changed', changed[-1]
+    if refusals[-1] == NO_CREDIT:
+        return 'rate_limited', 'billing'
     found = LOOP_STOP.match(str(result.get('turn_exit_reason') or ''))
     detail = (found.group(2) or '') if found else ''
     if error.strip() == LOST_CONNECTION or detail.startswith('Error during API call #') and LOOP_CONNECTION.match(detail):
@@ -256,9 +328,11 @@ def failure(results, refusals=()):
         broker = BROKER_ERROR.match(error)
         if broker and result.get('failed'):
             # Hermes named the broker's status, not the provider's, so only the provider's own status says what happened.
-            if broker.group(1) != 'provider_request_failed':
-                return ('context_changed', broker.group(1)) if broker.group(1) in CONTEXT_CHANGES else ('nocheh_error', broker.group(1))
             status = int(broker.group(2)) if broker.group(2) else None
+            if broker.group(1) == NO_CREDIT:
+                return 'rate_limited', cause('billing', status)
+            if broker.group(1) != PROVIDER_FAILED:
+                return ('context_changed', broker.group(1)) if broker.group(1) in CONTEXT_CHANGES else ('nocheh_error', broker.group(1))
             return (_status_reason(status), cause(None, status)) if status else ('provider_error', None)
         code = str(result.get('failure_reason') or '')
         exit_reason = str(result.get('turn_exit_reason') or '')
@@ -298,6 +372,8 @@ def failure_reason(results):
 
 def error_reason(error):
     """Why one direct model call failed, from its exception, as one of REASONS."""
+    if error_out_of_credit(error):
+        return 'rate_limited'
     status = getattr(error, 'status_code', None)
     if isinstance(status, int):
         return _status_reason(status)
@@ -310,7 +386,7 @@ def error_cause(error):
     """The exact error of one direct model call, from its exception, as a cause, or None."""
     status = getattr(error, 'status_code', None)
     if type(status) is int and 100 <= status <= 599:
-        return cause(None, status)
+        return cause('billing' if error_out_of_credit(error) else None, status)
     if isinstance(error, TimeoutError) or 'Timeout' in type(error).__name__:
         return 'timeout'
     if isinstance(error, ConnectionError) or type(error).__name__ in CONNECTION_ERRORS:
@@ -412,7 +488,6 @@ def reply_rates(model, provider, base_url):
     two cards per bucket, since a job's prompts can pass the long-prompt mark, and has no per-call price; any other
     model takes Hermes's pricing, asked with one-million-token rows and one row of a single call."""
     if os.environ.get('NOCHEH_INSTALLATION_FIXTURE') == '1' and os.environ.get(FIXTURE_RATES):
-        import json
         try:
             given = json.loads(os.environ[FIXTURE_RATES])
         except ValueError:
@@ -633,7 +708,6 @@ def _add(part, model, provider, path, now, reason, cause=None, **amounts):
 
 def causes(value):
     """A row's failed runs by reason and cause, keeping only well-formed keys and counts."""
-    import json
     try:
         found = json.loads(value or '{}')
     except ValueError:
@@ -644,7 +718,6 @@ def causes(value):
 
 def reasons(value):
     """A row's failed runs by reason, keeping only known reasons and counts."""
-    import json
     try:
         found = json.loads(value or '{}')
     except ValueError:

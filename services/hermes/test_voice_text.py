@@ -67,12 +67,22 @@ class VoiceTextTests(unittest.TestCase):
                  'API error: Error code: 503 - busy': ('provider_error', 'overloaded:503'),
                  'API error: Error code: 401 - bad key': ('key_rejected', 'auth:401'),
                  'API error: Error code: 400 - corrupted': ('bad_answer', 'format_error:400'),
+                 "API error: Error code: 400 - {'error': {'message': 'Your credit balance is too low'}}": ('rate_limited', 'billing:400'),
+                 "API error: Error code: 403 - {'error': {'message': 'Insufficient account balance'}}": ('rate_limited', 'billing:403'),
+                 'API error: Error code: 402 - refused': ('rate_limited', 'billing:402'),
+                 'API error: Insufficient balance': ('rate_limited', 'billing'),
                  'Transcription failed: odd': ('unknown', None)}
         for error, (reason, cause) in cases.items():
             self.assertEqual(self.read({'success': False, 'transcript': '', 'error': error}, kind='voice')[0],
                              {'state': 'failed', 'reason': reason, 'cause': cause, 'seconds': 61.2}, error)
         self.assertEqual(self.read({'success': False, 'error': 'Unsupported format: .xyz'}, kind='voice')[0], {'state': 'unsupported'})
         self.assertEqual(self.read({'success': True, 'transcript': '  '}, kind='voice')[0], {'state': 'silent', 'seconds': 61.2})
+
+    def test_the_app_is_told_when_the_account_is_out_of_credit(self):
+        for cause, code in (('billing:400', {'error_code': 'provider_out_of_credit'}), ('rate_limit:429', {})):
+            failed = subprocess.CompletedProcess([], 0, json.dumps({'state': 'failed', 'reason': 'rate_limited', 'cause': cause}).encode(), b'')
+            with patch.dict('os.environ', ROUTE), patch.object(voice_text.subprocess, 'run', return_value=failed), patch.object(usage, 'record'):
+                self.assertEqual(voice_text.transcribe({'bytes_base64': ''}), {'state': 'failed', 'reason': 'rate_limited', **code})
 
     def test_without_a_key_voice_notes_are_archived_only(self):
         with patch.dict('os.environ', {**ROUTE, 'NOCHEH_TRANSCRIPTION_ROUTE_KEY': ''}), patch.object(voice_text.subprocess, 'run') as run:

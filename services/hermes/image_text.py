@@ -14,7 +14,6 @@ import asyncio
 import base64
 import json
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -32,7 +31,7 @@ KEY = 'NOCHEH_IMAGE_KEY'
 # A provider that is busy or unreachable may answer a moment later.
 TRANSIENT = ('429', 'rate limit', 'overloaded', '500', '502', '503', '504', 'timed out', 'timeout', 'connection')
 # Hermes's vision tool reports the SDK's error after its own words, such as "Error analyzing image: Error code: 529 - ...".
-STATUS = re.compile(r'Error analyzing image: Error code: ([1-5][0-9]{2})\b')
+TOLD = 'Error analyzing image: '
 
 
 def route():
@@ -107,7 +106,7 @@ def read_image(body):
                      provider=selected['provider'], reason=result.get('reason'), cause=result.get('cause'))
     if result['state'] == 'done':
         usage.reader_done('image')
-    return {key: value for key, value in result.items() if key in ('state', 'text', 'reason')}
+    return {**{key: value for key, value in result.items() if key in ('state', 'text', 'reason')}, **usage.credit_code(result.get('cause'))}
 
 
 class Accounting:
@@ -124,7 +123,15 @@ class Accounting:
             self.usage['cost_usd'] = self.usage.get('cost_usd', 0.0) + float(estimated_cost_usd)
 
 
+def refusal(error):
+    """The provider's HTTP status in the vision tool's error, or None, and whether its account is out of credit."""
+    return usage.told_refusal(error.removeprefix(TOLD))
+
+
 def reason(error):
+    # An account out of credit may answer again later, with any status (ADR-0485).
+    if refusal(error)[1]:
+        return 'rate_limited'
     lowered = error.lower()
     if any(hint in lowered for hint in ('content_policy', 'refus', 'safety')):
         return 'refused'
@@ -133,9 +140,9 @@ def reason(error):
 
 def cause(error):
     """The provider's exact error as one of the usage tracker's causes, such as `overloaded:529`, or None."""
-    found = STATUS.match(error)
-    if found:
-        return usage.cause(None, int(found.group(1)))
+    status, credit = refusal(error)
+    if status or credit:
+        return usage.cause('billing' if credit else None, status)
     lowered = error.lower()
     if 'timed out' in lowered or 'timeout' in lowered:
         return 'timeout'
@@ -156,9 +163,10 @@ def read(data, hint):
     if isinstance(result, dict) and result.get('success') and isinstance(analysis, str) and analysis.strip():
         return {'state': 'done', 'text': analysis[:TEXT_LIMIT], 'usage': spent}
     error = str(result.get('error') or '') if isinstance(result, dict) else ''
-    if not spent and 'analyzing image' in error.lower() and not any(hint in error.lower() for hint in TRANSIENT):
+    why = reason(error)
+    if not spent and why != 'rate_limited' and 'analyzing image' in error.lower() and not any(hint in error.lower() for hint in TRANSIENT):
         return {'state': 'unreadable'}
-    return {'state': 'failed', 'reason': reason(error), 'cause': cause(error), 'usage': spent}
+    return {'state': 'failed', 'reason': why, 'cause': cause(error), 'usage': spent}
 
 
 def answer(data, hint):

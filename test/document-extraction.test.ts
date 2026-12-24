@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {SUMMARY_OPENING,documentExtraction,isRecording,readingKind,summaryParts,voiceTranscription,withoutSummary} from '../src/stores/reprocessing.js';
 import {characters} from '../src/file-text.js';
+import {HttpError} from '../src/http.js';
 
 test('documents go to the runtime reader with their name and type, and plain text stays local', async () => {
   const calls:Record<string,unknown>[]=[];let answer:Record<string,unknown>={state:'done',text:'Synthetic slide text'};
@@ -87,6 +88,27 @@ test('a file over 2,000 characters gets a short summary on top of its text, and 
     summary=failure;
     assert.equal(await engine.run(Buffer.from(text),{kind:'document',metadata:{file_name:'invoice.txt'}},{}),text,'the text is kept without a summary');
   }
+});
+
+test('a file waits for its summary only while the provider account is out of credit, and a paid transcript never does (ADR-0485)', async () => {
+  const text='Lantern invoice line\n'.repeat(120);let code='provider_out_of_credit';
+  const runtime=async(operation:string)=>{if(operation==='file.summarize')throw new HttpError(503,code);return {state:'done',text};};
+  const read=(bytes:string,name:string)=>documentExtraction(runtime).run(Buffer.from(bytes),{kind:'document',metadata:{file_name:name}},{});
+  await assert.rejects(read(text,'invoice.txt'),{status:503,code});
+  await assert.rejects(read('%PDF-1.4 synthetic','ledger.pdf'),{status:503,code});
+  assert.equal(await voiceTranscription(runtime).run(Buffer.from('ID3'),{kind:'audio',metadata:{}},{}),text,'asking again would pay for the transcription again');
+  code='runtime_unavailable';
+  assert.equal(await read(text,'invoice.txt'),text,'any other failure still leaves the text without one');
+});
+
+test('a picture and a recording wait by the account\'s own reason while it is out of credit (ADR-0485)', async () => {
+  let error_code:string|undefined='provider_out_of_credit';
+  const runtime=async()=>({state:'failed',reason:'rate_limited',...(error_code?{error_code}:{})});
+  const picture=()=>documentExtraction(runtime).run(Buffer.from([137,80,78,71]),{kind:'photo',metadata:{}},{});
+  const recording=()=>voiceTranscription(runtime).run(Buffer.from('OggS'),{kind:'voice',metadata:{}},{});
+  for(const read of [picture,recording])await assert.rejects(read(),{status:503,code:error_code});
+  error_code=undefined;
+  await assert.rejects(picture(),{status:503,code:'image_reading_unavailable'});await assert.rejects(recording(),{status:503,code:'transcription_unavailable'});
 });
 
 test('a long file\'s summary parts are its start, middle and end, counted in characters and never overlapping (ADR-0425)', () => {

@@ -67,6 +67,15 @@ class ImageTextTests(unittest.TestCase):
         self.assertEqual((dropped['reason'], dropped['cause']), ('provider_error', 'connection'))
         refused = self.read({'success': False, 'error': 'Error analyzing image: content_policy violation'}, {'input_tokens': 10})[0]
         self.assertEqual(refused['reason'], 'refused')
+        # An account out of credit is no fault of the picture, whatever status the provider chose for it (ADR-0485).
+        for status, words in ((400, 'Your credit balance is too low'), (402, 'refused'), (403, 'Insufficient account balance')):
+            unpaid = self.read({'success': False, 'error': f"Error analyzing image: Error code: {status} - {{'error': {{'message': '{words}'}}}}"})[0]
+            self.assertEqual((unpaid['state'], unpaid['reason'], unpaid['cause']), ('failed', 'rate_limited', f'billing:{status}'))
+        plain = self.read({'success': False, 'error': 'Error analyzing image: Insufficient balance'})[0]
+        self.assertEqual((plain['state'], plain['reason'], plain['cause']), ('failed', 'rate_limited', 'billing'), 'an answer that is no JSON has no status')
+        for refused in ("{'error': {'message': 'Invalid image data'}}", "{'error': {'message': 'Invalid value', 'param': 'Your credit balance is too low'}}"):
+            self.assertEqual(self.read({'success': False, 'error': 'Error analyzing image: Error code: 400 - ' + refused})[0],
+                             {'state': 'unreadable'}, 'any other bad request is about the picture')
         self.assertEqual(self.read({'success': False, 'error': 'Error analyzing image: cannot identify image file'})[0], {'state': 'unreadable'})
 
     def test_without_a_provider_images_are_kept_only(self):
@@ -101,6 +110,12 @@ class ImageTextTests(unittest.TestCase):
         with patch.dict('os.environ', ROUTE), patch.object(image_text.subprocess, 'run', side_effect=run):
             image_text.read_image({'bytes_base64': body['bytes_base64']})
         self.assertEqual(seen['hint'], {'prompt': prompts.DEFAULTS['images.read']})
+
+    def test_the_app_is_told_when_the_account_is_out_of_credit(self):
+        for cause, code in (('billing:400', {'error_code': 'provider_out_of_credit'}), ('rate_limit:429', {})):
+            failed = subprocess.CompletedProcess([], 0, json.dumps({'state': 'failed', 'reason': 'rate_limited', 'cause': cause}).encode(), b'')
+            with patch.dict('os.environ', ROUTE), patch.object(image_text.subprocess, 'run', return_value=failed), patch.object(usage, 'record'):
+                self.assertEqual(image_text.read_image({'bytes_base64': ''}), {'state': 'failed', 'reason': 'rate_limited', **code})
 
     def test_a_write_that_found_no_room_is_counted_for_the_notice_never_as_a_model_call(self):
         full = OSError(errno.ENOSPC, 'No space left on device')

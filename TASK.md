@@ -232,6 +232,11 @@ Checks and follow-ups:
   few hours after a model answers again. Every provider is offered the schema of an answer
   ([ADR-0487](docs/adr/0487-every-provider-is-offered-the-answers-schema.md)): before a rebuild over one that was not tried yet,
   run `tools/acceptance/task_read_eval.py` against it once.
+- Work waits while the provider account is out of credit
+  ([ADR-0485](docs/adr/0485-work-waits-while-the-provider-account-is-out-of-credit.md)): after the next time the account runs
+  out, read only: Health says so in those words, and no learning task, notes review, image or voice note of those hours is
+  failed. A provider that shows as "HTTP 400" instead says it in words the rule lacks: the memory gateway's log holds
+  their start (`honcho_upstream_rejected`); add a made-up answer like it to `test/fixtures/out-of-credit.json`.
 - Files of every type ([ADR-0420](docs/adr/0420-files-of-every-type-are-read-and-long-ones-in-parts.md)): after the
   update, read only: an import's estimate counts audio and video sent as files.
 - Facts learning can be turned off ([ADR-0422](docs/adr/0422-facts-learning-can-be-turned-off.md)): on by default. The

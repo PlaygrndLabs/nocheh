@@ -1,4 +1,5 @@
 import { HttpError, object } from './http.js';
+import { NO_CREDIT } from './security/out-of-credit.js';
 import { runtimeOperations, type RuntimeAdapter, type RuntimeOperation } from './runtime.js';
 
 type Options = {url: string; token: string; fetch?: typeof fetch};
@@ -33,7 +34,8 @@ export function hermesAdapter(options: Options): RuntimeAdapter {
         let code = response.status === 429 ? 'quota_paused' : 'runtime_unavailable';
         const error = await response.json().catch(() => null) as {error?: string} | null;
         // No provider chosen in Settings › Models is a waiting condition, not a runtime fault.
-        if (error?.error === 'provider_not_configured') code = error.error;
+        // Nor is a provider account out of credit (ADR-0485).
+        if (error?.error === 'provider_not_configured' || error?.error === NO_CREDIT) code = error.error;
         else if (operation === 'guard.detect' && error?.error === 'detector_contract_rejected') code = error.error;
         throw new HttpError(response.status, code);
       }

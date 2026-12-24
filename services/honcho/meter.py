@@ -55,6 +55,22 @@ THINKING_ROUTES = ('/v1/chat/completions', '/v1/messages')
 THINKING_SQL = "route IN ('/v1/chat/completions','/v1/messages')"
 
 
+# How providers say that the account is out of credit or at a limit (ADR-0485): the same values as in
+# services/hermes/usage.py, which this container cannot import; tests keep them equal.
+OUT_OF_CREDIT = re.compile(
+    r'(?:insufficient|not[ _]enough|out[ _]of|\b(?:no|any))[ _](?:[a-z]+[ _]){0,2}(?:credit|balance|funds|quota)'
+    r'|(?:credit|balance|quota|budget)s?[ _](?:[a-z]+[ _]){0,2}(?:too[ _]low|insufficient|exhausted|depleted|used[ _]up|exceeded|reached|failed)'
+    r'|current[ _]quota|spend(?:ing)?[ _](?:limit|cap)|(?:usage|budget|billing|billing[ _]hard|daily|weekly|monthly|key)[ _]limit'
+    r'|out[ _]of[ _](?:[a-z]+[ _])?usage|billing[ _](?:error|not[ _]active)|arrearage|payment[ _]required', re.I)
+# A quota for a minute is a rate limit, which passes by itself.
+SHORT_QUOTA = re.compile(r'per[ _]?(?:minute|second)|retry in \d|throttling|(?:concurrency|usage) allocated quota|increase your quota limit', re.I)
+REFUSAL_PARTS = ('error', 'type', 'code', 'error_code', 'message', 'detail', 'details', 'metadata', 'raw', 'limit_source')
+# The word Honcho's learning waits on (services/honcho/outage.py).
+NO_CREDIT = 'provider_out_of_credit'
+# How much of a refusal is read.
+REFUSAL = 16*1024
+
+
 def claude_name(model):
     """A Claude model's name as CLAUDE_PRICES keys it: no provider prefix, dashes for dots."""
     return re.sub(r'(\d)\.(\d)', r'\1-\2', str(model or '').strip().lower().removeprefix('anthropic/'))
@@ -106,6 +122,12 @@ class PreparationUnavailable(Rejected):
         super().__init__('memory_preparation_unavailable')
 
 
+class OutOfCredit(Rejected):
+    """The secret check of this request met a provider account that is out of credit."""
+    def __init__(self):
+        super().__init__(NO_CREDIT)
+
+
 class Ledger:
     def __init__(self, path):
         self.path = str(path)
@@ -152,7 +174,8 @@ class Ledger:
                        'PRIMARY KEY(day,route,provider,model))')
             # Prompt cache reads and writes, reported apart from input by the Messages API (ADR-0380).
             present={row[1] for row in db.execute('PRAGMA table_info(usage_daily)')}
-            for name in ('cache_read_tokens','cache_write_tokens'):
+            # And the failed calls the provider refused for want of credit (ADR-0485).
+            for name in ('cache_read_tokens','cache_write_tokens','out_of_credit'):
                 if name not in present: db.execute(f'ALTER TABLE usage_daily ADD COLUMN {name} INTEGER NOT NULL DEFAULT 0')
             # Thinking recorded before the meter priced it, or a day's calls without a usage report, is priced from
             # the day's token totals, as the Usage page does, so this month's spend counts every call (ADR-0279).
@@ -345,7 +368,7 @@ class Ledger:
             return db.execute('INSERT INTO calls(route,digest,reserved,started,audit) VALUES(?,?,?,?,?)',
                 (route, hashlib.sha256(body).hexdigest(), amount, time.time(),json.dumps(audit))).lastrowid
 
-    def _count_usage(self,db,route,status,usage,provider,model,now=None):
+    def _count_usage(self,db,route,status,usage,provider,model,now=None,no_credit=False):
         moment=datetime.fromtimestamp(now or time.time(),timezone.utc)
         value=usage if isinstance(usage,dict) else {}
         def count(name):
@@ -364,10 +387,10 @@ class Ledger:
             cost=thinking_cost(model,value)
         key=(moment.strftime('%Y-%m-%d'),route,(provider or 'unknown')[:40],(model or 'unknown')[:120])
         db.execute('INSERT INTO usage_daily(day,route,provider,model) VALUES(?,?,?,?) ON CONFLICT DO NOTHING',key)
-        db.execute('UPDATE usage_daily SET calls=calls+1,failed=failed+?,input_tokens=input_tokens+?,output_tokens=output_tokens+?,'
+        db.execute('UPDATE usage_daily SET calls=calls+1,failed=failed+?,out_of_credit=out_of_credit+?,input_tokens=input_tokens+?,output_tokens=output_tokens+?,'
                    'cache_read_tokens=cache_read_tokens+?,cache_write_tokens=cache_write_tokens+?,'
                    'cost_microdollars=cost_microdollars+?,priced_calls=priced_calls+? WHERE day=? AND route=? AND provider=? AND model=?',
-                   (int(not ok),inputs,outputs,read,write,cost or 0,int(cost is not None),*key))
+                   (int(not ok),int(no_credit),inputs,outputs,read,write,cost or 0,int(cost is not None),*key))
         db.execute('DELETE FROM usage_daily WHERE day<?',((moment-timedelta(days=400)).strftime('%Y-%m-%d'),))
 
     def usage(self, since_day):
@@ -375,7 +398,7 @@ class Ledger:
             db.row_factory=sqlite3.Row
             return [dict(row) for row in db.execute('SELECT * FROM usage_daily WHERE day>=? ORDER BY day,route,provider,model',(since_day,))]
 
-    def finish(self, call, status, duration, usage, outcome=None, provider='', model=''):
+    def finish(self, call, status, duration, usage, outcome=None, provider='', model='', no_credit=False):
         self.roll_up()
         with self.connect() as db:
             row=db.execute('SELECT route,started FROM calls WHERE id=?',(call,)).fetchone()
@@ -386,7 +409,7 @@ class Ledger:
             db.execute('UPDATE calls SET status=?,duration_ms=?,usage=?,outcome=? WHERE id=?',
                 (status, round(duration*1000), json.dumps(usage), outcome, call))
             self._settle_call(db,call)
-            if row:self._count_usage(db,row[0],status,usage,provider,model)
+            if row:self._count_usage(db,row[0],status,usage,provider,model,no_credit=no_credit)
             if row and row[0]=='/v1/embeddings':
                 previous=db.execute('SELECT until,streak,failed_at FROM egress_cooldown WHERE route=?',(row[0],)).fetchone()
                 # A call already under way when the last failure was counted belongs to that failure: calls of one burst that fail
@@ -562,14 +585,49 @@ def unoffered_tools(payload, content):
     return sorted(called) or None
 
 
+def refusal_words(body):
+    """What a provider's refusal says of itself, from its parsed body or its plain text. Some providers wrap it in a list,
+    and a gateway may pass on another provider's whole answer as text."""
+    words, parts = [], list(body) if isinstance(body, list) else [body]
+    for part in parts:
+        if isinstance(part, str):
+            try:
+                inner = json.loads(part) if part.lstrip().startswith(('{', '[')) else None
+            except (ValueError, RecursionError):
+                inner = None
+            if isinstance(inner, (dict, list)):
+                parts.extend(inner if isinstance(inner, list) else [inner])
+            else:
+                words.append(part[:2000])
+        elif isinstance(part, dict):
+            parts.extend(part[name] for name in REFUSAL_PARTS if name in part)
+    return ' '.join(words)
+
+
+def out_of_credit(status, words):
+    """Whether a refusal with this HTTP status, None when unknown, and these words says that the provider account is out of
+    credit or at a limit."""
+    return status == 402 or (status is None or status >= 400) and OUT_OF_CREDIT.search(words) is not None \
+        and not SHORT_QUOTA.search(words)
+
+
 def reason(route, status, error):
-    """Log why the provider refused a request: its error type and message, never the request."""
-    try: detail=json.loads(error.read(16*1024)).get('error') or {}
-    except Exception: detail={}
+    """Log why the provider refused a request: its error type and message, never the request. Answers whether the
+    provider account is out of credit."""
+    try: body=error.read(REFUSAL+1)
+    except Exception: body=b''
+    # A longer answer is no plain refusal: cut, it is not JSON any more, and may repeat the request.
+    body=body.decode('utf-8','replace') if len(body)<=REFUSAL else ''
+    try: body=json.loads(body)
+    except (ValueError,RecursionError): pass
+    said=body[0] if isinstance(body,list) and body else body
+    detail=said.get('error') or said if isinstance(said,dict) else said
     if not isinstance(detail,dict): detail={'message':detail}
+    told=detail.get('message') or detail.get('detail')
     print(json.dumps({'event':'honcho_upstream_rejected','route':route,'status':status,
                       'type':str(detail.get('type') or detail.get('code') or '')[:80],
-                      'message':str(detail.get('message') or '')[:300]}),file=sys.stderr,flush=True)
+                      'message':told[:300] if isinstance(told,str) else ''}),file=sys.stderr,flush=True)
+    return out_of_credit(status,refusal_words(body))
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -617,7 +675,7 @@ class Egress:
         # Each reasoning call is held and priced at its own model, the memory model or the lookup model (ADR-0431).
         model=None if paid else payload.get('model') or REASONING_MODEL
         call=self.ledger.reserve(route,data,self.embedding,model)  # fsync transaction BEFORE any egress
-        start=time.monotonic();status=502;usage=None;outcome='transport_error'
+        start=time.monotonic();status=502;usage=None;outcome='transport_error';no_credit=False
         url=self.embedding.url if paid else (self.reasoning_url+route.removeprefix('/v1'))
         try:
             key={'x-api-key':self.reasoning_key,'anthropic-version':'2023-06-01'} if messages else \
@@ -650,15 +708,17 @@ class Egress:
             raise
         except urllib.error.HTTPError as error:
             status=error.code;outcome='http_error'
-            reason(route,status,error)
+            no_credit=reason(route,status,error)
             error.close()
+            # A 402 whatever the provider's own status, so no client asks again at once: learning waits (outage.py).
+            if no_credit: return 402,'application/json',json.dumps({'error':{'message':NO_CREDIT,'code':status}}).encode()
             return status,'application/json',json.dumps({'error':{'message':'honcho_upstream_rejected','code':status}}).encode()
         except Exception:
             status=502
             return 502,'application/json',b'{"error":{"message":"honcho_upstream_unavailable"}}'
         finally:
             self.ledger.finish(call,status,time.monotonic()-start,usage,outcome,provider=self.providers.get(route,''),
-                               model=self.embedding.model if paid else model)
+                               model=self.embedding.model if paid else model,no_credit=no_credit)
 
 
 def handler(egress):
@@ -687,6 +747,8 @@ def handler(egress):
                 return self.respond(502,'application/json',b'{"error":{"message":"honcho_unoffered_tool_refused"}}',retry=False)
             except (CoolingDown,PreparationUnavailable) as error:
                 return self.respond(503,'application/json',json.dumps({'error':{'message':str(error)}}).encode(),error.seconds)
+            except OutOfCredit as error:
+                return self.respond(402,'application/json',json.dumps({'error':{'message':str(error)}}).encode())
             except (Rejected,ValueError) as error:
                 status,kind,body=403,'application/json',json.dumps({'error':{'message':str(error) if isinstance(error,Rejected) else 'invalid_json'}}).encode()
             self.respond(status,kind,body)
@@ -724,6 +786,7 @@ class ArchivePreparation:
             print(json.dumps({'event':'memory_preparation_'+('unavailable' if retry else 'refused'),'route':route,'status':code,
                               'reason':reason if isinstance(reason,str) and re.fullmatch(r'[a-z][a-z0-9_]{0,63}',reason) else None}),
                   file=sys.stderr,flush=True)
+            if reason==NO_CREDIT: raise OutOfCredit() from None
             if retry: raise PreparationUnavailable() from None
             raise Rejected('memory_preparation_refused') from None
         except Exception: raise PreparationUnavailable() from None
