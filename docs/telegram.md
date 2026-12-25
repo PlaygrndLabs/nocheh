@@ -209,9 +209,13 @@ message. Only what you and your members write moves a task, and a member's messa
 when their talk with Nocheh in the group is off. Each change is in the task's history
 as made by Nocheh, and you can undo it there. Before it changes a task it asks its model the same
 question a second time, and a third time when the two answers differ: only what two answers say is
-done ([ADR-0467](adr/0467-a-change-counts-when-two-answers-make-it.md)). A change it is not sure of
-waits for you on the Tasks page's **Updates** tab. Turn this off with **Update tasks from group
-messages** in **Settings › Tasks** ([ADR-0395](adr/0395-tasks-follow-what-the-groups-say.md)).
+done ([ADR-0467](adr/0467-a-change-counts-when-two-answers-make-it.md)). A change it is not sure of is
+left out. It stands on the Tasks page's **Updates** tab, where you may still apply it. When someone
+later answers the message, edits it or reacts to it, Nocheh reads that as news of the work it left out,
+and adds its task once it is sure
+([ADR-0502](adr/0502-work-that-was-left-out-is-found-by-its-message.md)). Turn all this off with
+**Update tasks from group messages** in **Settings › Tasks**
+([ADR-0395](adr/0395-tasks-follow-what-the-groups-say.md)).
 
 Nocheh also learns how each group works from its own messages: who hands work to whom, what a
 tick or a word means for the team, how it sets priority. Once a group has 30 messages it writes a
