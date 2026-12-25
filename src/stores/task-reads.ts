@@ -144,8 +144,8 @@ export const READ_WAIT_DAYS=7;
 /** A read that fails in any other way, such as one whose answer cannot be used, is tried this many times, a little later each
  *  time. */
 export const READ_TRIES=5;
-/** At most this many changes, and this many new tasks among them, are taken from one message. */
-export const READ_CHANGES=5,READ_NEW=2;
+/** At most this many changes are taken from one message, whether they are new work or not (ADR-0503). */
+export const READ_CHANGES=5;
 /** What comes back for a question holds the changes of up to five answers to it (ADR-0476), the ones most of them make first and
  *  then the guesses: at most this many in all. */
 const ANSWERED_CHANGES=250;
@@ -1814,7 +1814,7 @@ export class TaskReadRepository {
       if(from)replaced.push(from);
       // Someone who may only read tasks changes none: what their message says is left out.
       if(!change.sure||late||sender.readOnly){unsure.push(sender.readOnly&&change.sure?{...entry,problem:'sender_reads_only'}:entry);continue;}
-      if(!task&&!fresh&&++added>(scan?SCAN_NEW:READ_NEW)){unsure.push({...entry,problem:'too_many_new_tasks'});continue;}
+      if(scan&&!task&&++added>SCAN_NEW){unsure.push({...entry,problem:'too_many_new_tasks'});continue;}
       try {
         const written=await this.s.tasks.autoApply({event,project,group:said?.space??space,writer:said?{account:said.account,name:said.name||null}:writer,
           ...(said?{source:said.event,at:said.at}:at===null?{}:{at}),...(round?{round}:{}),...(code?{code}:{})},{key:task?task.id+(nth?':'+nth:''):fresh?'item:'+fresh.item:'new:'+index,task:task?.id??null,...(task?{revision:task.revision}:{}),body,why:change.why});

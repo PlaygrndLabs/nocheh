@@ -658,6 +658,9 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     await reads(()=>[],MEMBER_GP,'Good ones',72,{name:'Mira',reply:ideas.message});assert.deepEqual(names('replies_to'),['Idea 0','Idea 1','Idea 2','Idea 3','Idea 4'],'the one the owner added too');
     await reads(()=>[],OWNER,'Some more ideas',73,{name:'Owner',edit:ideas.message,sent:67});
     assert.deepEqual(asked.at(-1)!.suggested.map((entry:any)=>entry.title),['Idea 1','Idea 2','Idea 3','Idea 4','Plan 0','Plan 1','Plan 2','Plan 3','Plan 4']);
+    // A message adds as many tasks as it may make changes (ADR-0503).
+    const pages=await reads(()=>[0,1,2,3,4,5].map(n=>change('new',['title'],{title:'Page '+n})),OWNER,'Mira, please build these pages',74,{name:'Owner'});
+    assert.deepEqual([(await row(pages.id)).applied.map((entry:any)=>entry.title),(await row(pages.id)).unsure],[['Page 0','Page 1','Page 2','Page 3','Page 4'],[]]);
 
     // A history scan the owner approved (ADR-0414) reads the group's messages that auto update did not read, a window at
     // a time, and writes what it is sure of, dated by those messages so it waits in the backlog.
