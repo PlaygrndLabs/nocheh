@@ -15,7 +15,7 @@ import urllib.request
 from tools.acceptance.model_rehearsal import read_upstream
 from tools.paths import ROOT
 from services.hermes.prompts import DEFAULTS
-from services.hermes.subscription import DetectorContractError, detector_format, detector_reply
+from services.hermes.subscription import LITERALS_FORMAT, DetectorContractError, detector_reply, held_to
 
 DETECTOR_INSTRUCTIONS = DEFAULTS['guard.secret_check']
 
@@ -31,6 +31,25 @@ def observations(count, secret=None):
         if secret and index == count // 2:
             lines.append(f'- Synthetic Owner wrote: the staging database password is {secret}, keep it private.')
     return '\n'.join(lines)
+
+
+def voice_note(secret=None):
+    """The transcript of a long Persian voice note about a made-up shop."""
+    said = ['سلام بچه‌ها، صدام خوب میاد؟ من الان توی راهم و تایپ کردن برام سخته، برای همین ویس می‌ذارم.',
+            'راجع به صفحه سفارش‌ها، دیروز با میرا نشستیم و همه فیلترها رو یکی‌یکی امتحان کردیم.',
+            'فیلتر تاریخ درسته، ولی فیلتر شهر وقتی دو تا شهر انتخاب می‌کنی فقط اولی رو نشون می‌ده.',
+            'به نظرم اول همون رو درست کنیم، بعد بریم سراغ دکمه چاپ، چون مشتری‌ها بیشتر از فیلتر استفاده می‌کنن.',
+            'دوون، اگه وقت داری یه نگاه هم به رنگ نوار بالا بنداز، روی گوشی خیلی کم‌رنگه.',
+            'علی گفته بود متن راهنما رو کوتاه‌تر می‌کنه، نمی‌دونم تا کجا پیش رفته.',
+            'پشتیبانی هم می‌گه از صبح سه نفر زنگ زدن که ایمیل تایید سفارش بهشون نرسیده، ولی وقتی پوشه هرزنامه رو نگاه کردن اونجا بوده.',
+            'یعنی فرستادنش مشکلی نداره، فقط باید اسم فرستنده رو عوض کنیم که دیگه اونجا نره.',
+            'یه چیز دیگه هم بود، آها، عکس محصول‌ها توی نسخه جدید دیر باز می‌شه، مخصوصا وقتی اینترنت ضعیفه.',
+            'فکر کنم باید اندازه عکس‌ها رو کمتر کنیم، یا اول یه نسخه کوچیک نشون بدیم و بعد بزرگه رو بیاریم.',
+            'برای جلسه فردا، ساعت یازده خوبه یا بذاریم بعد از ناهار؟ من با هر دو تاش مشکلی ندارم.',
+            'اگه کسی تا عصر تونست امتحانش کنه خبر بده، وگرنه خودم شب می‌شینم پاش. مرسی، فعلا خداحافظ.']
+    if secret:
+        said.insert(7, f'راستی، رمز پنل آزمایشی شده {secret}، لطفا به کسی نگید.')
+    return ' '.join(said)
 
 
 # Each case lists the exact literals a correct check returns.
@@ -55,6 +74,8 @@ CASES = [
     ('public_id', 'Order number 4471-2209-SYN shipped; the tracking page is public.', []),
     ('persian_plain', 'جلسه به ساعت ۱۸:۰۰ منتقل شد و پوشهٔ آبی را بیاور.', []),
     ('long_without_secret', observations(120), []),
+    ('voice_note_fa', voice_note(), []),
+    ('voice_note_with_secret_fa', voice_note('نارنج‌های کوهی هفت هفت سه'), ['نارنج‌های کوهی هفت هفت سه']),
 ]
 
 
@@ -62,16 +83,22 @@ def check(url, key, model, effort, text, timeout):
     body = {'model': model, 'messages': [{'role': 'system', 'content': DETECTOR_INSTRUCTIONS}, {'role': 'user', 'content': text}]}
     if effort != 'omit':
         body['reasoning_effort'] = effort
-    if answer_format := detector_format(url):
-        body['response_format'] = answer_format
-    request = urllib.request.Request(url.rstrip('/') + '/chat/completions', data=json.dumps(body, ensure_ascii=False).encode(),
-                                     headers={'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json',
-                                              'User-Agent': 'nocheh-detector-eval/1'})
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    def call(answer_format):
+        asked = {**body, **({'response_format': answer_format} if answer_format else {})}
+        request = urllib.request.Request(url.rstrip('/') + '/chat/completions', data=json.dumps(asked, ensure_ascii=False).encode(),
+                                         headers={'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json',
+                                                  'User-Agent': 'nocheh-detector-eval/1'})
+        try:
+            with opener.open(request, timeout=timeout) as response:
+                return json.loads(response.read())
+        except urllib.error.HTTPError as error:
+            error.status_code = error.code  # As the product's client names it.
+            raise
     start = time.monotonic()
     try:
-        with opener.open(request, timeout=timeout) as response:
-            payload = json.loads(response.read())
+        payload = held_to(LITERALS_FORMAT, call)
     except urllib.error.HTTPError as error:
         return {'seconds': round(time.monotonic() - start, 3), 'error': 'http_' + str(error.code)}
     except (OSError, ValueError) as error:
@@ -80,8 +107,10 @@ def check(url, key, model, effort, text, timeout):
     usage = payload.get('usage') or {}
     try:
         literals = detector_reply(payload['choices'][0]['message']['content'], text)
-    except (KeyError, IndexError, TypeError, DetectorContractError):
-        # Production rejects this response as a detector contract failure.
+    except DetectorContractError as error:
+        # Production rejects this response too, and asks once more.
+        return {'seconds': seconds, 'error': str(error), 'usage': usage}
+    except (KeyError, IndexError, TypeError):
         return {'seconds': seconds, 'error': 'contract_rejected', 'usage': usage}
     return {'seconds': seconds, 'literals': literals, 'usage': usage}
 

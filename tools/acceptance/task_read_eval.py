@@ -27,7 +27,8 @@ from tools.acceptance.model_rehearsal import read_upstream
 from tools.paths import ROOT
 from services.hermes.prompts import DEFAULTS
 from services.hermes.second_opinion import settle
-from services.hermes.task_reads import ANSWER_FORMAT, NOTE_FORMAT, SECONDS, answer_of, changes_of, held_to, note_of
+from services.hermes.subscription import held_to
+from services.hermes.task_reads import ANSWER_FORMAT, NOTE_FORMAT, SECONDS, answer_of, changes_of, note_of
 
 # A read's instruction, a history scan's for a question marked with '_mode': 'scan' (ADR-0414), a workflow note's for one
 # marked 'workflow' (ADR-0413), and the one for news of the code for one marked 'code' (ADR-0458).
@@ -385,6 +386,11 @@ BUSY = [{**MOVED, 'notes': 'A page that shows how much is left on a gift card, a
         task('t25', 'Order list on phones', 'doing', waits_on=['p2'], here=True, notes='The order list fits a phone: one card per order, with its state and total.'),
         task('t26', 'Address book', waits_on=['p2'], here=True, notes='A customer keeps several addresses and picks one at checkout.'),
         task('t27', 'Stock alerts', 'done', here=True, notes='The shop gets a message when an item is almost sold out.')]
+# Pictures without a word of their own, as storage shows one (ADR-0495): what it shows, and then the words in it.
+MENUS = 'Home Sale Mugs Plates Bowls Teapots Gifts New in My account Basket (2) Search the shop Free delivery from 40.00 Returns within 30 days'
+PICTURES = {'balance': f'The account page of a shop. It lists one gift card with 24.00 of 50.00 left on it, and below that the last five things that were paid with it. {MENUS} My gift cards Card ending 4417 Left 24.00',
+            'use': f'The same account page after a click on the gift card. A row is open that names an order, its day and the 6.50 the card paid for it. {MENUS} My gift cards Card ending 4417 Order 10233 -6.50',
+            'stars': f'The page of a blue mug. Customers gave it stars and wrote a few lines about it, and the newest of them stands on top. {MENUS} Blue mug 12.00 Add to basket Sam: my new favourite'}
 # Two works of one builder, posted one after the other: only what a reply answers says which of them it is about.
 HALF_EXPORT, COUPON_FIX = {**EXPORT, 'stage': 'doing', 'waits_on': ['p2']}, task('t16', 'Coupons keep the old price', 'review', waits_on=['p3'], here=True)
 TWO_WORKS = {'en': [sent(400, 'Devon', 'Gift card balance page: the amount and the last five uses are there, I am still testing it.', 'p2'),
@@ -524,6 +530,24 @@ WEEK = {'en': {'standup': 'Stand-up: one line each, please.',
                               'نرخ‌های ارسال.', 'نرخ‌های ارسال، حالت‌های خاص.'],
                'order': 'ترتیب این هفته: ۱. صفحه گیفت کارت ۲. باگ کوپن ۳. دارک مود',
                'releases': ['نسخه ۲.۳: پرداخت سریع‌تر، فرم آدرس جدید.', 'نسخه ۲.۴: گیفت کارت و رفع باگ کوپن.']}}
+
+
+def left_ticks(language):
+    """The reactions that no task got, asked about once more when a scan has read its messages (ADR-0496): each with the message it
+    is on, and before them the talk around those messages. Ticks on two pictures of one page and on a line that names no
+    work finish listed work; the ones on a question and on talk finish nothing."""
+    card, ask, mails, colour, call, bye = {
+        'en': ('The gift card page is there: what is left on a card, and where it went.', 'Nice! Can I see it?', 'Customers hear from us twice now: when the money leaves, and when it is there.',
+               'Which colour for the button on the order page, green or blue?', 'I moved the supplier call to Thursday.', 'Heading out, see you tomorrow'),
+        'fa': ('صفحه کارت هدیه بالا اومد: چقدر مونده و کجا خرج شده.', 'چه خوب! می‌تونم ببینمش؟', 'مشتری الان دو بار از ما خبر می‌گیره: وقتی پول راه می‌افته و وقتی می‌رسه.',
+               'دکمه صفحه سفارش چه رنگی باشه، سبز یا آبی؟', 'تماس با تامین‌کننده رو انداختم پنج‌شنبه.', 'من دارم میرم، فردا می‌بینمتون')}[language]
+    first, second = (at(f'2031-02-10 15:{minute}', 'Devon Park', PICTURES[which], 'p2') for minute, which in ((41, 'balance'), (43, 'use')))
+    mail, button, moved = at('2031-02-11 11:15', 'Devon Park', mails, 'p2'), at('2031-02-11 11:32', 'Devon Park', colour, 'p2'), at('2031-02-11 14:05', 'Ali Rahimi', call, 'p3')
+    talk = [{**at('2031-02-10 15:10', 'Devon Park', card, 'p2'), 'tasks': ['t12']}, at('2031-02-10 15:30', 'Ali Rahimi', ask, 'p3'), first, second,
+            at('2031-02-10 18:20', 'Ali Rahimi', bye, 'p3'), mail, button, moved]
+    return scan_question([reacted('2031-02-13 09:40', 'Mira Chen', '✅', first, 'p1'), reacted('2031-02-13 09:40', 'Mira Chen', '✅', second, 'p1'), reacted('2031-02-13 09:41', 'Mira Chen', '✅', mail, 'p1'),
+                          reacted('2031-02-13 09:44', 'Ali Rahimi', '👀', button, 'p3'), reacted('2031-02-13 09:52', 'Devon Park', '👍', moved, 'p2')],
+                         tasks=ASKS + BUSY, before=talk, workflow=owners(IN_SHORT))
 
 
 def work_week(language='en', weeks=1):
@@ -1498,6 +1522,21 @@ CASES = [
                                                      ('opened', DEVON_GH), ('review requested', DEVON_GH, MIRA_GH)), tasks=TEAM + [BALANCE, HALF_EXPORT],
         chat=[TWO_WORKS['en'][0], TWO_WORKS['en'][1], ASKED_ALI, sent(190, 'Ali', 'Sure', 'p3', replies_to=named(ASKED_ALI)), *filler(30, 180, 30)]),
      [want('t13', never={'stage': {'todo', 'done', 'dropped'}}, waits_on=['p3'])]),
+    # A picture without a word says what its work is by what it shows (ADR-0495), whether a tick is put on it or someone answers it.
+    ('picture_tick', question({'from': 'Mira', 'person': 'p1', 'reaction': ['✅']}, about=[sent(2 * 1440, 'Devon', PICTURES['balance'], 'p2')], tasks=ASKS + BUSY, chat=filler(30, 300, 30), workflow=owners(IN_SHORT)),
+     [want('t12', stage='done')]),
+    ('picture_tick_fa', question({'from': 'Mira', 'person': 'p1', 'reaction': ['✅']}, about=[sent(2 * 1440, 'Devon', PICTURES['balance'], 'p2')], tasks=ASKS + BUSY, chat=filler(30, 300, 30, 'fa'), workflow=owners(IN_SHORT)),
+     [want('t12', stage='done')]),
+    ('picture_answer', question(said('Ali', 'Merged, and it is live 🎉', 'p3'), replies_to=[sent(200, 'Devon', PICTURES['balance'], 'p2')], tasks=ASKS + BUSY, chat=filler(30, 190, 30), workflow=owners(IN_SHORT)),
+     [want('t12', stage='done')]),
+    ('picture_answer_fa', question(said('Ali', 'مرج شد، الان لایوه 🎉', 'p3'), replies_to=[sent(200, 'Devon', PICTURES['balance'], 'p2')], tasks=ASKS + BUSY, chat=filler(30, 190, 30, 'fa'), workflow=owners(IN_SHORT)),
+     [want('t12', stage='done')]),
+    # One of work that no task covers finishes none that is on the same menus.
+    ('picture_tick_unlisted', question({'from': 'Mira', 'person': 'p1', 'reaction': ['✅']}, about=[sent(2 * 1440, 'Devon', PICTURES['stars'], 'p2')], tasks=ASKS + BUSY, chat=filler(30, 300, 30), workflow=owners(IN_SHORT)),
+     [want('new', optional=True, stage='done')]),
+    # The reactions that no task got when the messages were read are asked about once more (ADR-0496).
+    ('left_ticks', left_ticks('en'), [want('t12', stage='done', by=('m1', 'm2')), want('t23', stage='done', by=('m3',)), want('t21', optional=True, never={'stage': {'todo', 'doing', 'done', 'dropped'}})]),
+    ('left_ticks_fa', left_ticks('fa'), [want('t12', stage='done', by=('m1', 'm2')), want('t23', stage='done', by=('m3',)), want('t21', optional=True, never={'stage': {'todo', 'doing', 'done', 'dropped'}})]),
     # A workflow note (ADR-0413) is learned again from the newest messages and the earlier note. What the team was told
     # elsewhere stays while the messages do not say otherwise; what the messages change wins; nothing is made up, and
     # nothing the messages do not show is listed.

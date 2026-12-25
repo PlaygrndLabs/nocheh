@@ -8,6 +8,7 @@ import {canonical,digest,type Envelope} from '../src/archive.js';
 import type {Reader} from '../src/access.js';
 import {connectStores,initializeStoreDatabases,type StorePasswords} from '../src/stores/connections.js';
 import {fixtureServices} from './fixture-agent.js';
+import {readFileForTest,type FileReading} from './fixture-files.js';
 import {storageGuardService} from '../src/stores/guard-service.js';
 import {NativeMemoryRepository,assistantPeer,editSettleMs,materialPeer,materialSessionKey,recallFinishMs,searchTagged} from '../src/stores/native-memory.js';
 import type {SourceReference} from '../src/stores/archive.js';
@@ -1015,14 +1016,7 @@ test('forwards and files the owner sent are kept apart from the owner\'s own wor
       payload:{intent_key:key+':intent:'+id,method:'sendMessage',state:'delivered',status:200,...send,wire_base64:Buffer.from(JSON.stringify({ok:true,result:reply})).toString('base64')}};
     const source=(await services.capture.capture(captureEvidence(delivered).originals[0]!)).source.reference;await services.guards.prepare(source,'fixture',services.detect);return source;
   };
-  // Stands in for the file download and preparation: the file is kept, then its text read or its sound transcribed, and selected.
-  const read=async(source:SourceReference,kind:'extracted_text'|'transcript'|'extraction_status',text:string)=>{
-    const artifact=String((await stores.archive.query('SELECT id FROM artifacts WHERE event_id=$1',[source.id])).rows[0].id),bytes=Buffer.from('file '+source.id);
-    await stores.archive.query('UPDATE artifacts SET file_hash=$2,byte_size=$3 WHERE id=$1',[artifact,digest(bytes),bytes.length]);
-    const output=await services.derived.record({operation_id:key+':'+kind+':'+source.id,source,file:{store:'archive',kind:'file',id:artifact,event:source,input_hash:digest(bytes),
-      byte_size:bytes.length},kind,content:Buffer.from(text),producer:'fixture',producer_version:'1',configuration:{}});
-    await services.guards.prepare(output,'fixture',services.detect);await services.selections.activate(output,null,key+':select:'+source.id);
-  };
+  const read=(source:SourceReference,kind:FileReading,text:string)=>readFileForTest(services,source,kind,text);
   // Each live write of a source: who wrote it, its record kind, the kind and key of its session, and what it says.
   const written=async(source:{id:string})=>{
     const rows=(await stores.control.query(`SELECT r.id,r.peer_id,r.record_kind,r.session_key,r.prepared_id,s.kind FROM memory_ingestion_receipts r

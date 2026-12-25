@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 import os
 import threading
 import time
+import unicodedata
 
 # The security broker relays every isolated model call to the configured reply provider.
 BROKER_URL = "http://nocheh-security:8786/v1"
@@ -22,8 +23,8 @@ CLIENTS_LOCK = threading.Lock()
 # Nocheh joins the texts of one secret check with one of these separators.
 FRAGMENT = '\n<NOCHEH_FRAGMENT>\n'
 FIELD = '\n⟪NOCHEH_FIELD_BOUNDARY⟫\n'
-# The secret check's answer as a schema. Anthropic's OpenAI-compatible endpoint accepts only a
-# strict json_schema, and holds the model to it; other providers keep the prompt's contract alone.
+# The secret check's answer as a schema, offered to every provider (ADR-0493). Anthropic's OpenAI-compatible
+# endpoint accepts only a strict json_schema, and holds the model to it.
 LITERALS_FORMAT = {"type": "json_schema", "json_schema": {"name": "literals", "strict": True, "schema": {
     "type": "object", "properties": {"literals": {"type": "array", "items": {"type": "string"}}},
     "required": ["literals"], "additionalProperties": False}}}
@@ -64,6 +65,44 @@ def embedded(content, name):
     return found[0] if len(found) == 1 else None
 
 
+# Persian letters that text also has in an Arabic form, and the line that stretches a word, as the archive's search folds them.
+ALIKE = str.maketrans('يىك', 'ییک', 'ـ')
+
+
+def letters(text):
+    """The text without what a model may lose when it copies it: each letter, digit and sign in one form, with no spaces,
+    invisible marks or accents, and where in the text each of them stands."""
+    shown, places = [], []
+    for place, char in enumerate(text):
+        for letter in unicodedata.normalize('NFKD', char).translate(ALIKE):
+            if letter.isspace() or unicodedata.category(letter) in ('Cf', 'Mn'):
+                continue
+            digit = unicodedata.digit(letter, None)
+            shown.append(letter if digit is None else str(digit))
+            places.append(place)
+    return ''.join(shown), places
+
+
+def pieces(text, values):
+    """What stands in the text for the values a model returned: each value itself, else every piece of the text with the same
+    letters, or None when one has none. A Persian phrase often comes back without its half-spaces, and it is the text's own
+    piece that must be hidden."""
+    found, own = [], None
+    for value in values:
+        if value in text:
+            found.append(value)
+            continue
+        own = own or letters(text)
+        (shown, places), wanted = own, letters(value)[0]
+        start = shown.find(wanted) if wanted else -1
+        if start < 0:
+            return None
+        while start >= 0:
+            found.append(text[places[start]:places[start + len(wanted) - 1] + 1])
+            start = shown.find(wanted, start + 1)
+    return list(dict.fromkeys(found))
+
+
 def detector_reply(content, text, finish_reason=None):
     """The literals of a detector reply, or a contract error. Some models wrap the JSON
     in a Markdown code fence or a sentence; the one {"literals": [...]} object inside is used.
@@ -80,11 +119,10 @@ def detector_reply(content, text, finish_reason=None):
     if not isinstance(parsed, dict) or set(parsed) != {"literals"}:
         raise DetectorContractError('detector_shape_rejected', reply_shape(content, finish_reason))
     candidates = parsed["literals"]
-    if not isinstance(candidates, list) or any(
-        not isinstance(value, str) or not value or value not in text for value in candidates
-    ):
+    found = pieces(text, candidates) if isinstance(candidates, list) and all(isinstance(value, str) and value for value in candidates) else None
+    if found is None:
         raise DetectorContractError('detector_literal_rejected', reply_shape(content, finish_reason))
-    return candidates
+    return found
 
 
 class ProviderNotConfigured(RuntimeError):
@@ -153,12 +191,6 @@ def resolve_credentials(part: str = "reply") -> SubscriptionCredentials:
     return SubscriptionCredentials(key, url, "openai", "chat_completions")
 
 
-def detector_format(base_url: str):
-    """The answer format a secret check asks for: the literals schema on Anthropic, else none."""
-    from urllib.parse import urlsplit
-    return LITERALS_FORMAT if urlsplit(base_url).hostname == "api.anthropic.com" else None
-
-
 def _client(credentials):
     """The provider client for one address and key, kept for the life of the process. Checks reuse
     its open connections: a new HTTPS connection for every check costs a handshake each time, and on
@@ -191,26 +223,39 @@ def _call_subscription(credentials: SubscriptionCredentials, model: str, message
     )
 
 
+def held_to(schema, call):
+    """What `call` brings back when it asks a provider with the schema (ADR-0487). One that refuses that as a bad request is asked
+    once more without it: its model has the instruction alone to tell it the answer's shape."""
+    try:
+        return call(schema)
+    except Exception as error:
+        if getattr(error, 'status_code', None) not in (400, 422):
+            raise
+    return call(None)
+
+
 def detect_literals(text: str, credentials: SubscriptionCredentials, model: str, prompts=None):
     """Return validated literal candidates, never rewritten text. A provider safety filter can
-    decline a check at random and pass the same text a moment later, so a declined check is
-    asked once more; a batch still declined is checked again in halves. A single text declined
-    twice on its own is returned whole as a secret, so it is hidden rather than sent unchecked."""
+    decline a check at random and pass the same text a moment later, and a model can give an
+    answer that is of no use, so such a check is asked once more at once (ADR-0493). A batch
+    declined both times is checked again in halves. A single text declined twice on its own is
+    returned whole as a secret, so it is hidden rather than sent unchecked."""
+    from services.hermes import agent_log
     separator = FRAGMENT if FRAGMENT in text else FIELD
-    parts = text.split(separator)
-    try:
+    parts, unusable = text.split(separator), None
+    for again in (True, False):
         try:
             return _detect_once(text, credentials, model, prompts)
         except DetectorContractError as error:
-            if str(error) != 'detector_refused':
-                raise
-        return _detect_once(text, credentials, model, prompts)
-    except DetectorContractError as error:
-        if str(error) != 'detector_refused':
-            error.shape.update(input_length=len(text), parts=len(parts))
-            raise
+            if str(error) == 'detector_refused':
+                continue
+            unusable = error
+            # Lengths and flags, never the text: they tell whether the answer had another shape or named what is not there.
+            agent_log.line('secret_check_unusable', kind=str(error), characters=len(text), parts=len(parts), again=again, answer=dict(error.shape))
+    if unusable:
+        unusable.shape.update(input_length=len(text), parts=len(parts))
+        raise unusable
     if len(parts) < 2:
-        from services.hermes import agent_log
         from services.hermes.usage import note_hidden
         # Declined twice, so it is hidden whole.
         agent_log.line('secret_check_declined', characters=len(text))
@@ -237,10 +282,10 @@ def _detect_once(text, credentials, model, prompts):
         response, failed, refused, reason, cause = None, True, False, None, None
         try:
             with trusted_detector(credentials.base_url):
-                response = _call_subscription(credentials, model, [
+                response = held_to(LITERALS_FORMAT, lambda form: _call_subscription(credentials, model, [
                     {"role": "system", "content": prompt(prompts, "guard.secret_check")},
                     {"role": "user", "content": text},
-                ], detector_format(credentials.base_url))
+                ], form))
             choice = response.choices[0]
             candidates = detector_reply(choice.message.content, text, getattr(choice, 'finish_reason', None))
             failed = False

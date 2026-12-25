@@ -1544,6 +1544,49 @@ test('a project’s page holds the owner’s own words on how the project works,
   await page.close();
 });
 
+test('old work in the backlog is counted, closed at once and opened again', async () => {
+  // ADR-0497: the preview's garden has two open tasks nobody mentioned for 95 and 70 days.
+  const {page, problems} = await open('tasks?view=backlog');
+  const table = page.getByRole('table', {name: 'Tasks'});
+  await table.getByText('Compare the old fence quotes').waitFor();
+  const closing = page.getByRole('button', {name: 'Close old tasks'});
+  await closing.click();
+  const dialog = page.getByRole('dialog', {name: 'Close old tasks'});
+  await dialog.getByText(/^2 of \d+ tasks would close\. \d+ would stay open\.$/).waitFor();
+  const days = dialog.getByLabel('Days without a mention');
+  await days.fill('80');
+  await dialog.getByText(/^1 of \d+ tasks would close\./).waitFor();
+  await dialog.getByRole('button', {name: 'Close 1 task', exact: true}).waitFor();
+  await days.fill('300');
+  await dialog.getByText('No open task is that old.').waitFor();
+  assert.equal(await dialog.getByRole('button', {name: 'Close', exact: true}).last().isDisabled(), true);
+  await days.fill('0');
+  await dialog.getByText('Enter a number of days from 1 to 3650.').waitFor();
+  await days.fill('60');
+  if (process.env.NOCHEH_SHOT) await page.screenshot({path: process.env.NOCHEH_SHOT});
+  await dialog.getByRole('button', {name: 'Close 2 tasks'}).click();
+  await page.getByText('2 tasks closed. “Close old tasks” can open them again.').waitFor();
+  await table.getByText('Compare the old fence quotes').waitFor({state: 'detached'});
+  // They are in Dropped with the reason, and the same window takes the closing back.
+  await page.getByRole('tab', {name: /^Dropped/}).click();
+  await table.getByRole('button', {name: 'Compare the old fence quotes'}).click();
+  await page.getByText('Reason: Nobody mentioned it for 60 days.').waitFor();
+  await page.keyboard.press('Escape');
+  await page.getByRole('tab', {name: /^Backlog/}).click();
+  await closing.click();
+  await dialog.getByText('No open task is that old.').waitFor();
+  await dialog.getByText(/^You closed 2 tasks this way on /).waitFor();
+  if (process.env.NOCHEH_SHOT) await page.screenshot({path: process.env.NOCHEH_SHOT.replace(/(\.\w+)$/, '-undo$1')});
+  await dialog.getByRole('button', {name: 'Open them again'}).click();
+  await page.getByText('2 tasks open again.').waitFor();
+  await table.getByText('Compare the old fence quotes').waitFor();
+  // Nobody mentions a personal task in a chat.
+  await page.getByRole('radio', {name: /^Personal/}).click();
+  await closing.waitFor({state: 'detached'});
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
 test('a history scan the owner approved shows on the Updates tab with how far it got, and Stop while it runs', async () => {
   const {page, problems} = await open('tasks?view=updates');
   const id = 'a'.repeat(64);
@@ -1560,6 +1603,8 @@ test('a history scan the owner approved shows on the Updates tab with how far it
     changed: 2,
     left_out: 1,
     problem: null,
+    rebuild: false,
+    reactions: false,
     created_at: '2030-01-01T00:00:00Z',
     finished_at: null,
   };
@@ -1575,6 +1620,19 @@ test('a history scan the owner approved shows on the Updates tab with how far it
   const card = page.getByRole('region', {name: 'History scans'});
   await card
     .getByText('Reading group 1 of 2: 120 messages read, 7 tasks added, 2 changed, 1 guess left out.')
+    .waitFor();
+  // After the messages it reads the reactions that no task got from them; the owner may also ask for those alone.
+  Object.assign(scan, {reactions: true});
+  await page.reload();
+  await card
+    .getByText(
+      'Reading the reactions that belong to no task yet, group 1 of 2: 120 messages read, 7 tasks added, 2 changed, 1 guess left out.',
+    )
+    .waitFor();
+  Object.assign(scan, {groups: 1, messages: 0});
+  await page.reload();
+  await card
+    .getByText('Reading the reactions that belong to no task yet: 7 tasks added, 2 changed, 1 guess left out.')
     .waitFor();
   await card.getByRole('button', {name: 'Stop'}).click();
   await page.getByText('Stopped. What it wrote stays.').waitFor();

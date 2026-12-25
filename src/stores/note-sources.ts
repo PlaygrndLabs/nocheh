@@ -103,8 +103,9 @@ export async function memoryStepFailed(control:Pick<pg.Pool,'query'>,kind:Memory
         causes=today.causes||jsonb_build_object($2::text,coalesce((today.causes->>$2)::integer,0)+1)`,[kind,`${step}:${why.code??why.kind}`]);
   }catch{}
 }
-/** A guard binding that moved on is the caller's to retry, never a memory step that failed (source-tags.ts re-exports it). */
-export const bindingMoved=(error:unknown)=>error instanceof HttpError&&['guard_context_changed','guard_transition_pending'].includes(error.code);
+/** A guard binding that moved on, or a turn's credential it left behind (AudienceRepository.assert), is the caller's to
+ *  retry, never a memory step that failed (source-tags.ts re-exports it). */
+export const bindingMoved=(error:unknown)=>error instanceof HttpError&&['guard_context_changed','audience_context_changed','guard_transition_pending'].includes(error.code);
 /** Today's counts, in the shape the provider monitor reads Hermes's own (usage.note_rows). */
 export async function memoryProblems(control:Pick<pg.Pool,'query'>):Promise<{day:string;kind:MemoryProblemKind;done:number;failed:number}[]> {
   return (await control.query(`SELECT to_char(day,'YYYY-MM-DD') AS day,kind,done,failed FROM memory_problem_days

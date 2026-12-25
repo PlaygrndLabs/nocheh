@@ -29,6 +29,7 @@ import {useFeedback} from '../ui/overlay';
 import {Page, Tabs} from '../ui/page';
 import {useCommand} from './memory/shared';
 import {Board} from './tasks/board';
+import {CloseOld} from './tasks/close-old';
 import {TaskDrawer} from './tasks/drawer';
 import {Topics} from './tasks/topics';
 import {Updates, type UpdateShow} from './tasks/updates';
@@ -298,7 +299,11 @@ export default function Tasks() {
     <Page
       title="Tasks"
       description="Your personal tasks and each project's own list. Add tasks here, or just tell Nocheh in chat."
-      actions={(view === 'done' || view === 'dropped') && !!listed.length && <ArchiveFinished scope={scope} />}
+      actions={
+        view === 'backlog'
+          ? scope !== 'personal' && <CloseOld scope={scope} />
+          : (view === 'done' || view === 'dropped') && !!listed.length && <ArchiveFinished scope={scope} />
+      }
       tabs={
         <Tabs
           label="Tasks"

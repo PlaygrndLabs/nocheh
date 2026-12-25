@@ -229,10 +229,14 @@ it in the chat, and keeps it with the day at the end of its own note
 ([ADR-0459](adr/0459-the-owner-says-how-a-project-works.md)).
 
 Nocheh reads a group's messages with the reactions on them: who put which one, and when, also in
-the history you imported. A tick put days later on an old message counts from that day. Say in the
-group's note what a reaction means for your team, such as "Mira's ✅ on a branch message means that it
-is merged". A custom emoji from Telegram Premium reads as the plain emoji it stands for. Telegram sends
-new reactions only to a bot that is an admin of the group
+the history you imported. A tick put days later on an old message counts from that day. A tick on a
+picture without a caption is read with the words its sender wrote right before or right after the
+picture ([ADR-0494](adr/0494-a-picture-is-read-with-the-words-it-was-sent-with.md)). Of a picture it
+sees first what the picture shows, then the text in it
+([ADR-0495](adr/0495-a-picture-is-shown-by-what-it-shows-first.md)). Say in the group's note what a
+reaction means for your team, such as "Mira's ✅ on a branch message means that it is merged". A custom
+emoji from Telegram Premium reads as the plain emoji it stands for. Telegram sends new reactions only to
+a bot that is an admin of the group
 ([ADR-0460](adr/0460-a-read-sees-the-reactions-on-a-groups-messages.md)). To bring the ones put before
 that, export the chat again, with stickers, and import it to the same chat: messages Nocheh already has
 are not kept twice ([ADR-0464](adr/0464-a-message-is-kept-once-however-often-its-chat-is-exported.md)).
@@ -253,15 +257,24 @@ read the same way with the group's chat, so a task moves also when nobody writes
 
 To build a project's full list from what its groups said before, ask Nocheh in your private chat,
 such as "read the Launch groups' history and fill its task list". Nocheh posts one card that says
-which groups it reads, how many messages and how many model calls it can take. Nothing is read until
+which groups it reads, how many messages and how many model calls that takes. Nothing is read until
 you approve. Then it reads the messages a few dozen at a time, each group of them with the talk right
 before it, and adds the work they show, finished work too, each dated by its messages. What it finds
 waits in the backlog, so the pinned list stays short; a task comes back to it once someone talks
 about it. It never changes a task that changed after those messages, and each change is in its task's
 history with Undo and a link to the message that shows it
-([ADR-0465](adr/0465-a-reply-shows-what-it-answers-and-a-change-its-message.md)).
+([ADR-0465](adr/0465-a-reply-shows-what-it-answers-and-a-change-its-message.md)). Reactions are easy to
+pass over among so many messages. So it asks once more about those from an export that belong to no task
+yet, a few at a time, with the talk around them
+([ADR-0496](adr/0496-the-reactions-that-no-task-got-are-asked-about-once-more.md)). At the end it reads
+one by one what it had passed over on work that is still open: later answers, and reactions from an
+export. Each of these takes one to three model calls on top of the card's count
+([ADR-0492](adr/0492-the-last-words-on-open-work-are-read-alone.md)).
 Tasks › Updates shows how far it got, with **Stop**
 ([ADR-0414](adr/0414-a-history-scan-fills-the-backlog.md)).
+Old work whose end nobody told stays open there. To clear it, press **Close old tasks** on the Backlog
+tab: tasks that nobody mentioned for a while move to Dropped, and you can open them all again
+([ADR-0497](adr/0497-the-owner-closes-old-open-work-at-once.md)).
 
 A Telegram to-do list in the group is read too. Each item becomes a task with the item's words as
 its title, unless a task with that title is already there. Ticking an item finishes its task and

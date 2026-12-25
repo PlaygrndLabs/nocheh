@@ -219,10 +219,13 @@ CREATE TABLE IF NOT EXISTS owner_task_activity (
 CREATE INDEX IF NOT EXISTS owner_task_activity_task ON owner_task_activity(task_id,id DESC);
 -- What a change replaced, as the request that puts it back (ADR-0390); null for a change that cannot be put back.
 ALTER TABLE owner_task_activity ADD COLUMN IF NOT EXISTS before jsonb CHECK(before IS NULL OR jsonb_typeof(before)='object');
--- The message an auto update change comes from, who wrote it and where, and its reason (ADR-0433); null for any other change.
+-- The message an auto update change comes from, who wrote it and where, and its reason (ADR-0433), or the closing of old work it is
+-- part of (ADR-0497); null for any other change.
 ALTER TABLE owner_task_activity ADD COLUMN IF NOT EXISTS source jsonb CHECK(source IS NULL OR jsonb_typeof(source)='object');
 -- Which tasks a message changed, for a later read of what answers it or is put on it (ADR-0465).
 CREATE INDEX IF NOT EXISTS owner_task_activity_event ON owner_task_activity((source->>'event'));
+-- Which entries one closing of old work made (ADR-0497), to take them back at once.
+CREATE INDEX IF NOT EXISTS owner_task_activity_batch ON owner_task_activity((source->>'batch')) WHERE source->>'batch' IS NOT NULL;
 -- Step 5 (ADR-0265 D7): the members' app writes with origin 'app'. A store made before it has the three origin checks
 -- without it, under the names Postgres gave them: each check on origin that lacks 'app' is dropped and made again.
 DO $$DECLARE item record;BEGIN
@@ -389,12 +392,16 @@ type Approved={project:string;group:string|null;chats:string[];family:string|nul
  * and changes (ADR-0276). */
 /** `why`: auto update's one-line reason for its change (ADR-0433), kept with the history entry beside the message it read.
  * `code`: the push or pull request it read when it read no message (ADR-0458). `at`: when what it read happened, in epoch
- * seconds, which may be long before it was read (ADR-0468). */
-type Context={origin:Origin;actor:TaskActor;source:string|null;within:string|null;chat:boolean;card?:boolean;approved?:Approved;setter:Setter;why?:string;code?:CodeSource;at?:number};
+ * seconds, which may be long before it was read (ADR-0468). `batch`: the closing of old work it is one change of, or '' when it
+ * takes one back (ADR-0497). */
+type Context={origin:Origin;actor:TaskActor;source:string|null;within:string|null;chat:boolean;card?:boolean;approved?:Approved;setter:Setter;why?:string;code?:CodeSource;at?:number;
+  batch?:string};
 /** The message a change of auto update comes from, and its reason, as its history entry keeps them (ADR-0433): the
  *  message's event, who wrote it and when; where it was sent is its read's (task_reads.group_id). A change from news of
- *  the code keeps that news, and who it is by, in the message's place. Null for any other change. */
-const readSource=(context:Context)=>context.actor.kind==='nocheh'&&context.origin==='chat'&&context.source?{event:context.source,
+ *  the code keeps that news, and who it is by, in the message's place. A closing of old work keeps its reason too, and the time
+ *  its task was last mentioned (ADR-0497). Null for any other change. */
+const readSource=(context:Context)=>context.batch!==undefined?{why:context.why,at:context.at,...(context.batch?{batch:context.batch}:{})}
+  :context.actor.kind==='nocheh'&&context.origin==='chat'&&context.source?{event:context.source,
   by:context.setter.by,account:context.setter.account,name:context.setter.name,...(context.at!==undefined?{at:context.at}:{}),
   ...(context.why?{why:context.why}:{}),...(context.code?{code:context.code}:{})}:null;
 /** Who reads a task: the owner (null), or a project's chat, which sees that project's whole list with the columns the
@@ -406,6 +413,11 @@ type View={project:string;shared:Set<string>;groups:ReadonlySet<string>}|null;
 type Held={held:{project:string;group:string|null;chats:string[];joining:boolean;preview:Record<string,unknown>;family:string|null;revision:number|null}};
 const states=['open','done','dropped'];
 const hex=/^[a-f0-9]{64}$/;
+/** What a closing of old work is asked for (ADR-0497): a project, or null for every one; its groups, or null for all of it; and how
+ *  long nobody mentioned a task. A task it finds, with when that was. */
+type OldAsked={project:string|null;groups:string[]|null;days:number};
+type OldTask={id:string;revision:number;touched:string;at:number};
+const oldScopeSql=`($1::text IS NULL OR t.project_id=$1) AND ($2::text[] IS NULL OR t.group_id=ANY($2::text[]))`;
 /** The chats that see a project's list: the groups and topics assigned to it. `groups` is the placeholder of a `text[]`
  * holding groupSpaces(), so anything the chat directory does not hold as a group or a topic of one counts as private
  * and is left out, by the same test as groupSpace, and the chats a card names are the chats that read the list
@@ -498,6 +510,14 @@ const ids=(value:unknown,code:string,max=20):string[]=>{
 const scope=(value:unknown):string|null=>{
   if(value===undefined||value===null||value===''||value==='personal')return null;
   const text=string(value,64);if(!hex.test(text))throw new HttpError(400,'invalid_task_scope');return text;
+};
+/** Nobody mentions a personal task in a chat, so old work is a project's, or every project's. */
+const oldAsked=({scope:list,group:space,days}:Record<string,unknown>):OldAsked=>{
+  const every=list===undefined||list===null||list==='all',project=every?null:scope(list);
+  if(!every&&!project)throw new HttpError(400,'invalid_task_scope');
+  if(!Number.isSafeInteger(days)||Number(days)<1||Number(days)>3650)throw new HttpError(400,'invalid_task_days');
+  const group=space===undefined||space===null?null:validateSpace(space);
+  return {project,groups:group===null?null:[...new Set([group,...directory().expand([group])])],days:Number(days)};
 };
 /** A web address: http or https only. */
 const url=(value:unknown):string=>{
@@ -1083,6 +1103,71 @@ export class TaskRepository {
     // The owner closed them from the dashboard: their own reminders on them stop (ADR-0255).
     if(archived.length)await this.control.query("DELETE FROM owner_task_writers WHERE field='closed' AND task_id=ANY($1::text[])",[archived.map(task=>task.id)]);
     return {archived:archived.length};
+  }
+  /**
+   * What closing old work would close (GET /v1/tasks/close-old, ADR-0497): how many open tasks of a project, or of every one, or of one
+   * `group` and its topics, nobody mentioned for `days` days, and how many stay open. `last` is the newest closing there that can be
+   * taken back, with how many tasks still stand as it left them.
+   */
+  async oldWork(principal:Reader,query:{scope?:string|null;group?:string|null;days?:string|null}) {
+    admin(principal);const asked=oldAsked({...query,days:Number(query.days)}),{old,left}=await this.oldOpen(asked);
+    const last=(await this.control.query(`SELECT a.source->>'batch' AS closing,min(a.at) AS at,count(*)::int AS tasks FROM owner_task_activity a JOIN owner_tasks t ON t.id=a.task_id
+      WHERE a.source->>'batch' IS NOT NULL AND ${oldScopeSql} AND t.state='dropped' AND t.deleted_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM owner_task_activity later WHERE later.task_id=a.task_id AND later.id>a.id) GROUP BY 1 ORDER BY 2 DESC LIMIT 1`,[asked.project,asked.groups])).rows[0]??null;
+    return {tasks:old.length,left,last};
+  }
+  /** The owner closes them at once (POST /v1/tasks/close-old, ADR-0497), each as dropped by the owner. Asked again with the same
+   *  `operation_id`, it closes what a stopped first run left. */
+  async closeOld(principal:Reader,input:unknown) {
+    admin(principal);const {operation_id,...query}=exact(input,['operation_id','scope','group','days']),batch=string(operation_id,200),asked=oldAsked(query),{old}=await this.oldOpen(asked);
+    for(const task of old)await this.inBatch(task,{batch,why:`Nobody mentioned it for ${asked.days} days.`},(operation,context)=>
+      this.change(operation,task.id,{expected_revision:task.revision,state:'dropped'},context));
+    return (await this.control.query(`SELECT count(*)::int AS closed FROM owner_task_activity WHERE source->>'batch'=$1`,[batch])).rows[0] as {closed:number};
+  }
+  /** The owner takes one closing of old work back (POST /v1/tasks/close-old/undo, ADR-0497): each task that is still closed gets the
+   *  stage it had. One that got another end since keeps that one, `changed`. */
+  async reopenOld(principal:Reader,input:unknown) {
+    admin(principal);const body=exact(input,['operation_id','closing']),undo=string(body.operation_id,200);
+    const rows=(await this.control.query(`SELECT a.id::text AS entry,a.task_id AS id,t.revision,t.updated_at::text AS touched,(a.source->>'at')::bigint AS at,t.state FROM owner_task_activity a
+      JOIN owner_tasks t ON t.id=a.task_id WHERE a.source->>'batch'=$1 ORDER BY a.id`,[string(body.closing,200)])).rows;
+    if(!rows.length)throw new HttpError(404,'task_closing_not_found');
+    let reopened=0;const closed=rows.filter(row=>row.state!=='open');
+    for(const {entry,id,touched,...row} of closed) {
+      const task={id,touched,revision:Number(row.revision),at:Number(row.at)};
+      if(await this.inBatch(task,{batch:'',why:'The closing of old work was undone.'},(operation,context)=>
+        this.putBack(operation,id,{mode:'undo',activity:entry,expected_revision:task.revision},context),undo))reopened++;
+    }
+    return {reopened,changed:closed.length-reopened};
+  }
+  /** One task of such a closing, or of its undo: a change of its own, dated by when the task was last mentioned, which stays as it was.
+   *  False when the task changed at the same moment, or is gone. */
+  private async inBatch(task:OldTask,{batch,why}:{batch:string;why:string},write:(operation:string,context:Context)=>Promise<unknown>,round=batch):Promise<boolean> {
+    try {
+      await write('old:'+digest(canonical(['task-close-old-v1',round,task.id])),{origin:'dashboard',actor:{kind:'owner'},source:null,within:null,chat:false,setter:OWNER_HERE,batch,why,at:task.at});
+    }catch(error) {
+      if(error instanceof HttpError&&(error.status===404||error.status===409))return false;
+      throw error;
+    }
+    await this.control.query('UPDATE owner_tasks SET updated_at=$2::timestamptz WHERE id=$1 AND revision=$3',[task.id,task.touched,task.revision+1]);
+    return true;
+  }
+  /**
+   * The open work of active projects that nobody mentioned for so long, oldest first, and how much more there is. Work with a day from
+   * then on, a repeat or a reminder to come is not old, nor is an item of a group's newest to-do list or the task of a topic. A task
+   * stays with the one it is part of, its own parts, and what it waits for, while one of them is not old either.
+   */
+  private async oldOpen({project,groups,days}:OldAsked):Promise<{old:OldTask[];left:number}> {
+    const {settings}=await this.current(this.control),today=await this.today(this.control,settings.time_zone);
+    const rows=(await this.control.query(`WITH RECURSIVE open AS (SELECT t.* FROM owner_tasks t JOIN projects p ON p.id=t.project_id AND p.state='active' WHERE t.state='open' AND t.archived_at IS NULL AND t.deleted_at IS NULL),
+      tied(one,other) AS (SELECT id,parent_id FROM open WHERE parent_id IS NOT NULL UNION SELECT parent_id,id FROM open WHERE parent_id IS NOT NULL
+        UNION SELECT l.task_id,l.other_id FROM owner_task_links l JOIN open t ON t.id=l.task_id WHERE l.kind='blocked_by'),
+      stays(id) AS (SELECT t.id FROM open t WHERE t.updated_at>now()-make_interval(days=>$3::int) OR greatest(t.start_on,t.due_on)>=$4::date-$3::int OR t.repeat IS NOT NULL OR t.tracks_topic OR ${listSpotSql('t.')} IS NOT NULL
+          OR EXISTS (SELECT 1 FROM owner_task_reminders r WHERE r.task_id=t.id AND r.state IN ('pending','sending'))
+        UNION SELECT tied.other FROM stays JOIN tied ON tied.one=stays.id)
+      SELECT t.id,t.revision,t.updated_at::text AS touched,floor(extract(epoch FROM t.updated_at))::bigint AS at,t.id IN (SELECT id FROM stays) AS stays FROM open t
+      WHERE ${oldScopeSql} ORDER BY t.updated_at,t.id`,[project,groups,days,today])).rows;
+    const old=rows.filter(row=>!row.stays).map(({id,revision,touched,at})=>({id,revision:Number(revision),touched,at:Number(at)}));
+    return {old,left:rows.length-old.length};
   }
   async settings(principal:Reader) {
     admin(principal);const value=await this.current(this.control);
@@ -2258,31 +2343,35 @@ export class TaskRepository {
   /**
    * What auto update reads of one project before it asks about a message of `group`, a group or topic of it (ADR-0395);
    * null while the owner has it off. The project's stages and the priority names; its tasks that are open, or were
-   * closed in the last AUTO_DONE_DAYS, those labelled with `group` first, each with who it waits on and what blocks it, the
-   * ones past AUTO_TASKS marked `brief`; after them those closed in the last AUTO_PAST_DAYS, marked `past`; and the people
-   * of the project's groups that People knows, by the names its chats see.
+   * closed in the last AUTO_DONE_DAYS, those labelled with `group` first and of those the ones touched nearest to the message, each
+   * with who it waits on and what blocks it, the ones past AUTO_TASKS marked `brief` but for those the message is `tied` to
+   * (ADR-0492); after them those closed in the last AUTO_PAST_DAYS, marked `past`; and the people of the project's groups that
+   * People knows, by the names its chats see. When there are more than AUTO_TITLES to mark, the `tied` ones stay, and then the ones
+   * touched nearest to the message, open or closed (ADR-0491).
    */
   /** `at`, when given, is when the message was sent: its "today", so a day it names counts from then (ADR-0421), as do the
-   *  days since a task was closed (ADR-0472). */
-  async autoView(project:string,group:string,at?:Date):Promise<AutoView|null> {
+   *  days since a task was closed (ADR-0472) or touched. */
+  async autoView(project:string,group:string,at?:Date,tied:readonly string[]=[]):Promise<AutoView|null> {
     const {settings}=await this.current(this.control);
     if(!settings.auto_update)return null;
     const closed=(side:'<='|'>',days:number)=>`t.state<>'open' AND coalesce(t.done_at,t.updated_at)${side}coalesce($4::timestamptz,now())-interval '${days} days'`;
     // Notes a person wrote, or last rewrote, are theirs: the newest entry that made or rewrote them was not Nocheh's.
-    const tasks=(await this.control.query(`SELECT t.id,t.revision,t.title,t.status_id,t.state,t.priority,t.group_id,t.tracks_topic,to_char(t.due_on,'YYYY-MM-DD') AS due,t.updated_at,t.notes,
+    const tasks=(await this.control.query(`WITH every AS (SELECT t.id,p.past,p.away,row_number() OVER (ORDER BY p.past,t.group_id IS NOT DISTINCT FROM $2 DESC,t.state='open' DESC,p.away,t.id) AS place
+        FROM owner_tasks t CROSS JOIN LATERAL (SELECT ${closed('<=',AUTO_DONE_DAYS)} AS past,abs(extract(epoch FROM t.updated_at-coalesce($4::timestamptz,now()))) AS away) p
+        WHERE t.project_id=$1 AND t.archived_at IS NULL AND t.deleted_at IS NULL AND (t.state='open' OR ${closed('>',AUTO_PAST_DAYS)})),
+      shown AS (SELECT id,past,place FROM every ORDER BY (place<=$3 AND NOT past) DESC,id=ANY($6::text[]) DESC,away,id LIMIT $5)
+      SELECT t.id,t.revision,t.title,t.status_id,t.state,t.priority,t.group_id,t.tracks_topic,to_char(t.due_on,'YYYY-MM-DD') AS due,t.updated_at,t.notes,
         t.notes<>'' AND coalesce((SELECT a.actor->>'kind' FROM owner_task_activity a WHERE a.task_id=t.id AND (a.changes ? 'notes' OR a.changes ? 'created')
           ORDER BY a.id DESC LIMIT 1),'')<>'nocheh' AS notes_kept,
         coalesce((SELECT array_agg(p.entity_id ORDER BY p.entity_id) FROM owner_task_people p WHERE p.task_id=t.id AND p.role='assignee'),'{}') AS assignees,
         coalesce((SELECT array_agg(l.other_id ORDER BY l.other_id) FROM owner_task_links l JOIN owner_tasks o ON o.id=l.other_id AND o.project_id=t.project_id AND o.deleted_at IS NULL
           WHERE l.task_id=t.id AND l.kind='blocked_by'),'{}') AS blocked_by,
         coalesce((SELECT max(coalesce((a.source->>'at')::bigint,floor(extract(epoch FROM a.at))::bigint)) FROM owner_task_activity a
-          WHERE a.task_id=t.id AND a.changes ?| ARRAY['created','repeated_from','status_id','assignees']),floor(extract(epoch FROM t.created_at))::bigint) AS since,
-        ${closed('<=',AUTO_DONE_DAYS)} AS past
-      FROM owner_tasks t WHERE t.project_id=$1 AND t.archived_at IS NULL AND t.deleted_at IS NULL AND (t.state='open' OR ${closed('>',AUTO_PAST_DAYS)})
-      ORDER BY past,t.group_id IS NOT DISTINCT FROM $2 DESC,t.state='open' DESC,t.updated_at DESC,t.id LIMIT $3`,[project,group,AUTO_TASKS+AUTO_TITLES,at??null])).rows
+          WHERE a.task_id=t.id AND a.changes ?| ARRAY['created','repeated_from','status_id','assignees']),floor(extract(epoch FROM t.created_at))::bigint) AS since,s.past
+      FROM shown s JOIN owner_tasks t ON t.id=s.id ORDER BY s.place`,[project,group,AUTO_TASKS,at??null,AUTO_TASKS+AUTO_TITLES,tied])).rows
       .map((row,index):AutoTask=>({id:row.id as string,revision:Number(row.revision),title:row.title as string,status:row.status_id as string,state:row.state as TaskState,priority:Number(row.priority),
         group:row.group_id as string|null,tracks_topic:row.tracks_topic===true,assignees:row.assignees as string[],blocked_by:row.blocked_by as string[],due:row.due as string|null,
-        notes:row.notes as string,notes_kept:row.notes_kept===true,since:Number(row.since),...(row.past||index>=AUTO_TASKS?{brief:true as const}:{}),...(row.past?{past:true as const}:{}),touched:new Date(row.updated_at).getTime()}));
+        notes:row.notes as string,notes_kept:row.notes_kept===true,since:Number(row.since),...(row.past||index>=AUTO_TASKS&&!tied.includes(row.id)?{brief:true as const}:{}),...(row.past?{past:true as const}:{}),touched:new Date(row.updated_at).getTime()}));
     const people=await this.projectPeople(project,AUTO_PEOPLE);
     return {stages:statusesOf(settings,project),priorities:settings.priorities,tasks,people:people.map(({id,name,accounts})=>({id,name,accounts})),today:await this.today(this.control,settings.time_zone,at),
       zone:settings.time_zone,...(settings.title_language?{title_language:settings.title_language}:{})};
@@ -2315,23 +2404,24 @@ export class TaskRepository {
   }
   /** A read found these tasks of `project` talked about with nothing to change (ADR-0411): each counts as touched now, so
    *  it stays on, or comes back to, the current part of its list (ADR-0410). Nothing else of a task changes, and its
-   *  history gets no entry. */
-  async autoTouch(project:string,tasks:readonly string[],at:Date|null=null):Promise<void> {
-    // A history scan's touch (ADR-0414) is as old as its messages, and never makes a task look older than it is.
-    if(tasks.length)await this.control.query(`UPDATE owner_tasks SET updated_at=greatest(updated_at,coalesce($3,now())) WHERE id=ANY($2::text[]) AND project_id=$1 AND deleted_at IS NULL AND archived_at IS NULL`,
-      [project,[...tasks],at]);
+   *  history gets no entry. A history scan's touch (ADR-0414) is as old as what it read, `at` in epoch milliseconds, and never
+   *  makes a task look older than it is. */
+  async autoTouch(project:string,tasks:readonly {id:string;at:number|null}[]):Promise<void> {
+    if(tasks.length)await this.control.query(`UPDATE owner_tasks t SET updated_at=greatest(t.updated_at,coalesce(to_timestamp(v.at/1000),now())) FROM unnest($2::text[],$3::float8[]) v(id,at)
+      WHERE t.id=v.id AND t.project_id=$1 AND t.deleted_at IS NULL AND t.archived_at IS NULL`,[project,tasks.map(task=>task.id),tasks.map(task=>task.at)]);
   }
   /**
-   * Every task a history scan (ADR-0414) wrote or touched counts as touched at `at`, when the last message it read was
-   * sent, never later than now and never earlier than it was. A scan is asked to keep what it finds off the current part
-   * of the list, so `at` is at most `current_days` ago when that is on.
+   * Every task a history scan (ADR-0414) wrote counts as touched when what the scan has it from was said, `at`, never later than
+   * now and never earlier than it was `before` (null for a new one), both in epoch milliseconds. A scan is asked to keep what it
+   * finds off the current part of the list, so that is at most `current_days` ago when that is on.
    */
-  async scanned(project:string,added:readonly string[],changed:readonly {id:string;before:number}[],at:Date,backlog=true):Promise<void> {
+  async scanned(project:string,written:readonly {id:string;at:number;before:number|null}[],backlog=true):Promise<void> {
     const {settings}=await this.current(this.control),days=settings.current_days??30;
     // A rebuild's scan (ADR-0437, `backlog` false) dates what it writes by its messages alone: recent work stays current.
-    const cap=backlog&&days>0?new Date(Date.now()-(days+1)*86400000):new Date(),when=at<cap?at:cap;
-    if(added.length)await this.control.query(`UPDATE owner_tasks SET updated_at=$3 WHERE id=ANY($2::text[]) AND project_id=$1`,[project,[...added],when]);
-    for(const task of changed)await this.control.query(`UPDATE owner_tasks SET updated_at=greatest($3::timestamptz,$4::timestamptz) WHERE id=$2 AND project_id=$1`,[project,task.id,new Date(task.before),when]);
+    const cap=Date.now()-(backlog&&days>0?(days+1)*86400000:0);
+    // What the scan has a task from twice is as old as the later of the two.
+    for(const {id,at,before} of [...written].sort((a,b)=>a.at-b.at))await this.control.query(`UPDATE owner_tasks SET updated_at=greatest($3::timestamptz,$4::timestamptz) WHERE id=$2 AND project_id=$1`,
+      [project,id,before===null?null:new Date(before),new Date(Math.min(at,cap))]);
   }
   /**
    * One change auto update makes (ADR-0395): Nocheh's own, from one message (`event`) of `group`, a group or topic of

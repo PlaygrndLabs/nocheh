@@ -226,6 +226,8 @@ type Scan = {
   problem: string | null;
   /** A rebuild of the project's list (ADR-0437): updates from messages wait until it ends. */
   rebuild: boolean;
+  /** It has read the messages, and now asks about the reactions that no task got from them (ADR-0496). */
+  reactions: boolean;
   created_at: string;
   finished_at: string | null;
 };
@@ -233,9 +235,17 @@ type Scan = {
 /** How far a scan got, in words. */
 function scanWords(scan: Scan): string {
   const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-  const found = `${count(scan.messages, 'message', 'messages')} read, ${count(scan.added, 'task', 'tasks')} added, ${scan.changed} changed${scan.left_out ? `, ${count(scan.left_out, 'guess', 'guesses')} left out` : ''}.`;
-  if (scan.state === 'running')
-    return `Reading${scan.groups > 1 ? ` group ${scan.group_at} of ${scan.groups}` : ''}: ${found}${scan.problem ? ' A try failed; it tries again by itself.' : ''}${scan.rebuild ? ' Updates from messages wait until it ends.' : ''}`;
+  // One that reads the reactions alone reads no messages.
+  const read =
+    scan.messages || !(scan.reactions || scan.windows) ? `${count(scan.messages, 'message', 'messages')} read, ` : '';
+  const found = `${read}${count(scan.added, 'task', 'tasks')} added, ${scan.changed} changed${scan.left_out ? `, ${count(scan.left_out, 'guess', 'guesses')} left out` : ''}.`;
+  if (scan.state === 'running') {
+    const what = [
+      scan.reactions && 'the reactions that belong to no task yet',
+      scan.groups > 1 && `group ${scan.group_at} of ${scan.groups}`,
+    ].filter(Boolean);
+    return `Reading${what.length ? ` ${what.join(', ')}` : ''}: ${found}${scan.problem ? ' A try failed; it tries again by itself.' : ''}${scan.rebuild ? ' Updates from messages wait until it ends.' : ''}`;
+  }
   if (scan.state === 'done') return `Done: ${found}`;
   if (scan.state === 'failed') return `Stopped after failing several times: ${found}`;
   return `Stopped: ${found}`;
