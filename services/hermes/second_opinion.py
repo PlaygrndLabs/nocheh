@@ -18,15 +18,15 @@ EMPTY = {'title': '', 'stage': '', 'priority': 0, 'waits_on': [], 'blocked_by': 
 
 
 def settle(ask, at_once=False, stages=()):
-    """Each call of `ask` gives one answer, a list of changes. The first stands when it changes nothing, as most do. One that
-    changes something is asked for again, and a third time when the two differ: what two answers make is sure, and the rest is
-    a guess, which changes nothing. With `at_once`, for a question whose answer nearly always changes something, AT_ONCE
-    answers are asked for at the same time, and what most of them make is sure (ADR-0476), as is new work that FOUND of them add.
-    `stages` are the ids of the project's stages, from the first to the last."""
+    """Each call of `ask` gives one answer, a list of changes. The first stands when it sees nothing to change, as most do. One that
+    sees something, though it may only guess (ADR-0504), is asked for again, and a third time when the two are not sure of the
+    same: what two answers make is sure, and the rest is a guess, which changes nothing. With `at_once`, for a question whose
+    answer nearly always changes something, AT_ONCE answers are asked for at the same time, and what most of them make is sure
+    (ADR-0476), as is new work that FOUND of them add. `stages` are the ids of the project's stages, from the first to the last."""
     if at_once:
         return agreed(together(ask), FOUND, stages)
     first = ask()
-    if not makes(first):
+    if not seen(first):
         return first
     second = ask()
     return first if makes(first) == makes(second) else agreed([first, second, ask()])
@@ -81,10 +81,14 @@ def fields(change):
             **({'item': listed(change)} if own and listed(change) else {})}
 
 
+def seen(answer):
+    """The changes in an answer, sure or not, without those that only say a listed task is talked about."""
+    return [change for change in answer if fields(change) or not change['task'].startswith('t')]
+
+
 def makes(answer):
-    """What an answer changes, to compare: its sure changes, without those that only say a listed task is talked about."""
-    return sorted(((work(change), sorted((field, repr(value)) for field, value in fields(change).items()))
-                   for change in answer if change.get('sure') is True and (fields(change) or not change['task'].startswith('t'))), key=repr)
+    """What an answer changes, to compare: those it is sure of."""
+    return sorted(((work(change), sorted((field, repr(value)) for field, value in fields(change).items())) for change in seen(answer) if change.get('sure') is True), key=repr)
 
 
 def alike(one, other):
@@ -100,6 +104,17 @@ def alike(one, other):
     return 1 + place + shared + sum(theirs.get(field) == value for field, value in fields(one).items())
 
 
+def joined(changes, groups):
+    """Puts each change of one answer with those of `groups` that it is most alike, the closest first, so one more step of a task, or
+    one more ask of a message, takes no other's place; and gives back the ones that are like none."""
+    rest, free = dict(enumerate(changes)), dict(enumerate(groups))
+    pairs = [(alike(group[0], change), index, place) for index, change in rest.items() for place, group in free.items()]
+    for near, index, place in sorted(pairs, key=lambda pair: -pair[0]):
+        if near and index in rest and place in free:
+            free.pop(place).append(rest.pop(index))
+    return list(rest.values())
+
+
 def agreed(answers, found=None, stages=()):
     """The changes most of the answers make, each field with the value most of them give it; then the others, as guesses. New work
     stands already when `found` answers add it, with two exceptions (ADR-0479). An answer that changes nothing at all says no to
@@ -107,14 +122,8 @@ def agreed(answers, found=None, stages=()):
     With `stages`, new work whose answers give it different ones is as far as more than half of them say it is at the least."""
     most, groups = len(answers) // 2 + 1, []
     for answer in answers:
-        # An answer has one say on each change. Its changes join the ones they are most alike, the closest first, so one
-        # more step of a task, or one more ask of a message, takes no other's place.
-        rest, free = dict(enumerate(change for change in answer if change.get('sure') is True)), dict(enumerate(groups))
-        pairs = [(alike(group[0], change), index, place) for index, change in rest.items() for place, group in free.items()]
-        for near, index, place in sorted(pairs, key=lambda pair: -pair[0]):
-            if near and index in rest and place in free:
-                free.pop(place).append(rest.pop(index))
-        groups += [[change] for change in rest.values()]
+        # An answer has one say on each change.
+        groups += [[change] for change in joined([change for change in answer if change.get('sure') is True], groups)]
     few = bool(found) and all(makes(answer) for answer in answers)
     told = {change.get('item') for group in groups if len(group) >= most for change in group} - {None, ''}
     sure, guesses = [], []
@@ -137,5 +146,8 @@ def agreed(answers, found=None, stages=()):
             sure.append({**group[best], **EMPTY, **({'item': ''} if 'item' in said[best] else {}), **held, 'set': [field for field in FIELDS if field in held]})
         else:
             guesses.append({**group[0], 'sure': False})
+    # What the first answer guesses stays a guess, unless it is what another answer is sure of. Its own sure changes are the first groups.
+    own = sum(change.get('sure') is True for change in answers[0])
+    left = joined([change for change in answers[0] if change.get('sure') is not True], [group[:1] for group in groups[own:]])
     # As the messages came: storage makes the changes in this order, and a task ends as the last one leaves it.
-    return sorted(sure, key=message) + guesses + [change for change in answers[0] if change.get('sure') is not True]
+    return sorted(sure, key=message) + guesses + left

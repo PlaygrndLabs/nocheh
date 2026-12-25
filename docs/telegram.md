@@ -207,9 +207,11 @@ Nocheh reads each message, edit and reaction in a project's groups, and keeps th
 tasks current: the stage, the priority, who a task waits on and what blocks it. It sends no
 message. Only what you and your members write moves a task, and a member's message counts also
 when their talk with Nocheh in the group is off. Each change is in the task's history
-as made by Nocheh, and you can undo it there. Before it changes a task it asks its model the same
-question a second time, and a third time when the two answers differ: only what two answers say is
-done ([ADR-0467](adr/0467-a-change-counts-when-two-answers-make-it.md)). A change it is not sure of is
+as made by Nocheh, and you can undo it there. Before it changes a task, or when it only guesses at a
+change, it asks its model the same question a second time, and a third time when the two answers
+differ: only what two answers are sure of is done
+([ADR-0467](adr/0467-a-change-counts-when-two-answers-make-it.md),
+[ADR-0504](adr/0504-an-answer-that-only-guesses-is-asked-for-again.md)). A change it is not sure of is
 left out. It stands on the Tasks page's **Updates** tab, where you may still apply it. When someone
 later answers the message, edits it or reacts to it, Nocheh reads that as news of the work it left out,
 and adds its task once it is sure

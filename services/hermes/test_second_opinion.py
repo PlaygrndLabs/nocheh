@@ -26,8 +26,23 @@ class SecondOpinionTests(unittest.TestCase):
     """A change counts when most answers to the same question make it (ADR-0467)."""
 
     def test_an_answer_that_changes_nothing_stands_alone(self):
-        for answer in ([], [change('t1', sure=False, stage='done')], [change('t1')]):
+        for answer in ([], [change('t1')], [change('t1', sure=False)]):
             self.assertEqual(settled(answer), (answer, 1))
+
+    def test_a_guess_is_asked_about_again_and_made_when_two_answers_are_sure_of_it(self):
+        guess, sure = change('new', sure=False, title='Order the lens'), change('new', 'Mira asks for it.', title='Order a lens')
+        # A second answer that is not sure either ends it, and what the first one guessed is kept.
+        for second in ([], [guess], [change('t1', sure=False, stage='done')]):
+            self.assertEqual(settled([guess], second), ([guess], 2))
+        answer, asked = settled([guess], [sure], [sure])
+        self.assertEqual((answer, asked), ([sure], 3))
+        # One sure answer of three is a guess too, and the work is held once.
+        answer, _ = settled([guess], [sure], [])
+        self.assertEqual([(entry['title'], entry['sure']) for entry in answer], [('Order a lens', False)])
+        # What the first one guesses beside that stays, also of a listed task.
+        dome, moved = change('new', sure=False, title='Paint the dome'), change('t1', sure=False, stage='done')
+        answer, _ = settled([guess, dome, moved], [sure], [sure])
+        self.assertEqual([(entry['task'], entry['title'], entry['sure']) for entry in answer], [('new', 'Order a lens', True), ('new', 'Paint the dome', False), ('t1', '', False)])
 
     def test_two_answers_alike_need_no_third_and_the_first_ones_words_stand(self):
         first = [change('t1', 'The lens came.', stage='done', waits_on=['p2', 'p1'], notes='A lens for the dome.'), change('t2')]

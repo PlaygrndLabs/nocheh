@@ -32,12 +32,12 @@ class TaskReadTests(unittest.TestCase):
 
         def call(credentials, model, messages, response_format=None, timeout=90):
             seen.update(credential=ARCHIVE_CREDENTIAL.get(), model=model, messages=messages, format=response_format)
-            return reply({'changes': [{'task': 't1', 'set': ['stage'], 'stage': 'done'}]})
+            return reply({'changes': [{'task': 't1', 'set': [], 'sure': True}]})
         with patch('services.hermes.task_reads._call_subscription', side_effect=call), patch('services.hermes.usage.record') as record:
             result = read_tasks(self.credentials, 'fixture-model', {'question': self.question, 'archive_credential': 'fixture-key',
                                                                    'prompts': {'tasks.auto_update': 'Only move tasks. Return JSON.'}})
         # The tokens it took come back with the answer (ADR-0438); this fake reply reports none.
-        self.assertEqual(result, {'changes': [{**WHOLE, 'task': 't1', 'set': ['stage'], 'stage': 'done'}], 'usage': {'calls': 1}})
+        self.assertEqual(result, {'changes': [{**WHOLE, 'task': 't1', 'sure': True}], 'usage': {'calls': 1}})
         self.assertEqual((seen['credential'], seen['model'], seen['format']), ('fixture-key', 'fixture-model', ANSWER_FORMAT))
         self.assertEqual(seen['messages'][0], {'role': 'system', 'content': 'Only move tasks. Return JSON.'})
         self.assertEqual(json.loads(seen['messages'][1]['content']), self.question)
