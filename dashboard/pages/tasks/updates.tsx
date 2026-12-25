@@ -67,6 +67,7 @@ export type UpdateShow = 'needs' | 'all';
 /** Why a change Nocheh was sure of was left out. */
 const problems: Record<string, string> = {
   sender_reads_only: 'Its sender may only read tasks.',
+  task_moved_on: 'The task moved on after this was sent.',
   too_many_new_tasks: 'One message adds at most two tasks on its own.',
   task_revision_conflict: 'The task changed at the same moment.',
 };

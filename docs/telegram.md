@@ -243,7 +243,9 @@ are not kept twice ([ADR-0464](adr/0464-a-message-is-kept-once-however-often-its
 
 A report can come late, such as the hours of Monday posted on Wednesday. Nocheh knows since when each
 task stands as it does, so a report of an earlier day does not move back a task that has gone on since
-([ADR-0468](adr/0468-a-task-says-since-when-it-stands-as-it-does.md)). It knows finished work for a month, so a
+([ADR-0468](adr/0468-a-task-says-since-when-it-stands-as-it-does.md)). A message can also be read after a newer
+one, when its file takes longer to read. Then the stage and the turn stay as the newer one left them
+([ADR-0501](adr/0501-an-older-message-moves-no-task-that-went-on-since.md)). It knows finished work for a month, so a
 summary of the week or a release note does not add it once more
 ([ADR-0472](adr/0472-work-is-dated-by-its-messages-and-stays-known.md)).
 

@@ -1886,8 +1886,12 @@ def as_stored(body, changes):
     named like an item ("n1") is a new task (ADR-0419). A new task has nothing to keep, so each field a change filled
     describes it, whether "set" lists it or not (ADR-0435). A scan's changes to one task end as the last one leaves it, and
     it changes none that something happened to after its messages (ADR-0414). A look changes only the tasks it was asked about, each
-    by a message no older than the task's stage and who it waits on (ADR-0500)."""
+    by a message no older than the task's stage and who it waits on (ADR-0500). A message or a reaction from before that moves
+    neither of the two, and the rest of what it says of the task counts (ADR-0501)."""
     items = (body.get('message') or {}).get('checklist', {}).get('items')
+    if '_mode' not in body and 'message' in body:
+        later = {entry['id'] for entry in body['tasks'] if entry['since'] > body['message']['at']}
+        changes = [{**change, 'set': [field for field in change['set'] if field not in ('stage', 'waits_on')]} if change['task'] in later else change for change in changes]
     if body.get('_mode') == 'scan':
         later = {entry['id'] for entry in body['tasks'] if entry['since'] > body['history']['to']}
         changes = folded([change for change in changes if change['task'] not in later])

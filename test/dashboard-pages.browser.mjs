@@ -1681,6 +1681,11 @@ test('auto update is a switch in Settings, on until it is turned off; its Update
   const added = table.getByRole('row', {name: /Order more seed trays/});
   await added.getByText('New task', {exact: true}).waitFor();
   assert.equal(await table.getByText('Label the seed trays').count(), 0, 'a change Nocheh made needs no look');
+  // One from a message that was read after a newer one says why it was left out (ADR-0501).
+  const older = table.getByRole('row', {name: /Pick the photos/});
+  await older.getByText('The task moved on after this was sent.').waitFor();
+  await older.getByRole('button', {name: 'Dismiss the change to Pick the photos'}).click();
+  await older.waitFor({state: 'detached'});
   // Dismiss leaves the task list as it is; Apply makes the change as the owner's own.
   await added.getByRole('button', {name: 'Dismiss the change to Order more seed trays'}).click();
   await page.getByText('Dismissed. The task stays as it is.').waitFor();

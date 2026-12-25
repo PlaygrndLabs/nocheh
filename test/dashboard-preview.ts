@@ -268,7 +268,7 @@ await tasks.create(taskOwner,{operation_id:'preview-2',title:'Send the garden su
 await tasks.create(taskOwner,{operation_id:'preview-3',title:'Book a dentist checkup',tags:['Health','Family']});
 const announcement=await tasks.create(taskOwner,{operation_id:'preview-4',title:'Draft the launch announcement',scope:studio,tags:['Marketing'],group:'-10042',people:['1'.repeat(64),'d1'.repeat(32)],
   status:'doing',priority:3,assignees:['d1'.repeat(32)],notes:'**Tone:** warm and short.\n\n- Mention the new studio\n- Link the booking page',due_on:new Date(Date.now()+864e5).toISOString().slice(0,10),due_time:'10:00'});
-await tasks.create(taskOwner,{operation_id:'preview-5',title:'Pick the photos',parent:announcement.id});
+const photos=await tasks.create(taskOwner,{operation_id:'preview-5',title:'Pick the photos',parent:announcement.id});
 const booking=await tasks.create(taskOwner,{operation_id:'preview-6',title:'Check the booking page works',scope:studio,status:'waiting',blocked_by:[announcement.id]});
 await tasks.create(taskOwner,{operation_id:'preview-7',title:'Pay the rent',tags:['Money'],priority:2,repeat:{every:1,unit:'month'},due_on:new Date().toISOString().slice(0,10)});
 await tasks.comment(taskOwner,announcement.id,{operation_id:'preview-comment',text:'Devon sends the photos on Friday.'});
@@ -288,8 +288,8 @@ await pool.query(`UPDATE owner_tasks SET origin='app',created_by='{"kind":"membe
 for(const [n,title,days] of [[10,'Compare the old fence quotes',95],[11,'Sketch a winter planting plan',70]] as const)
   await pool.query(`UPDATE owner_tasks SET created_at=now()-make_interval(days=>$2::int+5),project_since=now()-make_interval(days=>$2::int+5),updated_at=now()-make_interval(days=>$2::int) WHERE id=$1`,
     [(await tasks.create(taskOwner,{operation_id:'preview-'+n,title,scope:garden,status:n===10?'doing':'todo'})).id,days]);
-// What auto update read in the studio's group (ADR-0395): one change it made, and two it was unsure of. The list and the
-// owner's answers run on the real store; nothing here reads a message or calls a model.
+// What auto update read in the studio's group (ADR-0395): one change it made, two it was unsure of, and one from a message that
+// was read too late. The list and the owner's answers run on the real store; nothing here reads a message or calls a model.
 const taskReads=new TaskReadRepository({control:pool,tasks} as unknown as ConstructorParameters<typeof TaskReadRepository>[0]);
 // A group's status message (ADR-0396): the real switches; no Telegram here, so a message turned on counts as pinned at once.
 // The preview's bot has no main Mini App yet, so an "Open board" button waits for the owner's BotFather step (ADR-0398).
@@ -301,7 +301,8 @@ await pool.query(`INSERT INTO task_reads(event_id,state,project_id,group_id,appl
   ['e1'.repeat(32),'e2'.repeat(32),studio,
     JSON.stringify([{task:seedTrays.id,title:'Label the seed trays',created:false,fields:{stage:'doing'},shown:{stage:'In progress'},why:'Mira says she started labelling the trays.'}]),
     JSON.stringify([{task:announcement.id,title:'Draft the launch announcement',created:false,fields:{priority:4},why:'The launch may have moved to this week.'},
-      {task:null,title:'Order more seed trays',created:true,fields:{title:'Order more seed trays'},why:'Devon may be asking for more trays.'}])]);
+      {task:null,title:'Order more seed trays',created:true,fields:{title:'Order more seed trays'},why:'Devon may be asking for more trays.'},
+      {task:photos.id,title:'Pick the photos',created:false,fields:{stage:'done'},shown:{stage:'Done'},why:'Devon says the photos are picked.',problem:'task_moved_on'}])]);
 await pool.query(`INSERT INTO owner_task_comments(id,task_id,body,author,origin) VALUES($2,$1,'Trays are in the shed.','{"kind":"member","name":"Mira Chen"}'::jsonb,'app')`,[seedTrays.id,'e3'.repeat(32)]);
 await pool.query(`INSERT INTO owner_task_activity(task_id,actor,origin,changes) VALUES($1,'{"kind":"member","name":"Mira Chen"}'::jsonb,'app','{"tags":{"from":[],"to":["Garden"]}}'::jsonb)`,[seedTrays.id]);
 // Auto update's change keeps the message it read and its reason (ADR-0433).

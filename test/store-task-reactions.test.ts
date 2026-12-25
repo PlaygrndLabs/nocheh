@@ -290,6 +290,37 @@ test('a read, the workflow note and a history scan are shown who put which react
     await s.taskReads.rebuild(owner,{project,apply:true,operation_id:key+':pictures'});
     while(await s.taskReads.scanNext());while(await s.taskReads.run(50));
     assert.deepEqual(asked.filter(question=>question.message.reaction?.includes('🎉')&&question.message.at===when(755)).map(under),[[[when(700),'Owner',...refund]]]);
+
+    // A message can be read after a newer one: its picture waited for its words, or Telegram could not say what a reaction is. What was
+    // sent before the task came to stand as it does moves neither its stage nor who it waits on (ADR-0501). The rest of what it says
+    // counts, and the owner's list of updates holds what was left out, with the reason.
+    await db.query('DELETE FROM task_reads');asked.length=0;telegram=null;
+    const review='Ali, please review the gift export',gift=(question:any)=>task(question,'Gift export');
+    const tells:Record<string,(question:any)=>unknown>={'The gift export is built':()=>change(['title','stage'],{title:'Gift export',stage:'doing'}),
+      [review]:question=>change(['stage','waits_on','notes'],{task:gift(question),stage:'waiting',waits_on:[alias(question)],notes:'One line for each card.',why:'Ali is asked for a review.'}),
+      'It is merged':question=>change(['stage'],{task:gift(question),stage:'done'}),'A line is missing':question=>change(['stage'],{task:gift(question),stage:'doing'})};
+    answer=question=>question.message.reaction?[change(['stage'],{task:question.about[0].tasks[0],stage:'waiting'})]
+      :Object.entries(tells).filter(([words])=>question.message.text.startsWith(words)).map(([,told])=>told(question));
+    const again=async()=>{await db.query('UPDATE task_reads SET next_at=now()');await s.taskReads.run(50);};
+    const read=async(event:string)=>(await db.query('SELECT state,applied,unsure,tasks FROM task_reads WHERE event_id=$1',[event])).rows[0];
+    const stands=async()=>{const {id}=(await db.query("SELECT id FROM owner_tasks WHERE project_id=$1 AND title='Gift export' AND deleted_at IS NULL",[project])).rows[0],one=await s.tasks.get(owner,id);
+      return [one.status,one.assignees.map((who:any)=>who.name),one.notes];};
+    const thanks=await say(MEMBER_GP,'Mira','Thanks',790),news=await say(MEMBER_GP,'Mira','The gift export is built',800);
+    const waits=await live(801,update=>({message:{message_id:update,from:person(OWNER,'Owner'),caption:review,photo:[{file_id:key+update,file_unique_id:'p'+update,width:90,height:90}]}}),review);
+    const eyes=await react(OWNER,'Owner',news.message,802,custom('5400000000000000004'));
+    await say(OWNER,'Owner','It is merged',803.5);await again();
+    assert.deepEqual([(await read(waits.id)).state,(await read(eyes.id)).state,await stands()],['pending','pending',['done',[],'']]);
+    await readFileForTest(s,waits,'extracted_text','A table with the cards');telegram=known;await again();
+    assert.deepEqual(await stands(),['done',[],'One line for each card.']);
+    const {applied,unsure}=await read(waits.id),left=await read(eyes.id);
+    assert.deepEqual([applied.map((entry:any)=>entry.fields),unsure.map(({shown,was,problem,why}:any)=>[shown,was,problem,why])],[[{notes:'One line for each card.'}],
+      [[{stage:'Waiting',waits_on:['Ali the reviewer']},{stage:'Done',waits_on:[]},'task_moved_on','Ali is asked for a review.']]]);
+    assert.deepEqual([left.applied,left.unsure.map((entry:any)=>[entry.fields,entry.problem]),left.tasks],[[],[[{stage:'waiting'},'task_moved_on']],[unsure[0].task]],'it is still about the task');
+    assert.deepEqual((await s.taskReads.list(owner,{scope:project})).updates.map(row=>[row.event,row.unsure.map(entry=>entry.problem)]),[[eyes.id,['task_moved_on']]],'the last one read is offered');
+    // A question tells times by the minute, so what is of the same minute counts, and an edit counts from when it was made.
+    await say(MEMBER_GP,'Mira','A line is missing',803);await again();assert.equal((await stands())[0],'doing');
+    await live(805,()=>({edited_message:{message_id:thanks.message,date:start+790*60,edit_date:start+805*60,from:person(MEMBER_GP,'Mira'),text:'It is merged'}}),'It is merged',thanks.message);
+    await again();assert.equal((await stands())[0],'done');
   } finally {
     await db.query('DELETE FROM task_reads WHERE project_id=$1 OR group_id=ANY($2::text[])',[project,[A,A_TOPIC]]);
     await db.query('DELETE FROM owner_tasks WHERE project_id=$1',[project]);

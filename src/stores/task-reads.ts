@@ -1725,6 +1725,10 @@ export class TaskReadRepository {
       // times (ADR-0500).
       const late=told!==null&&!!task&&(scan!.before===null?(task.since-task.since%60)*1000:task.touched??0)>told;
       if(late&&scan!.before!==null)continue;
+      // A message or a reaction can be read after a newer one, as when it waited for its file. One from before the task came to stand as it
+      // does, by the minute too, moves neither its stage nor who it waits on (ADR-0501). News of the code is not timed so: it is read with
+      // the chat and the pull requests as they stand now.
+      const older=!scan&&!code&&at!==null&&!!task&&task.since-task.since%60>at;
       if(fresh)made.add(fresh.item);
       // An answer may change one task more than once, as a window that shows it built and then finished does: each is a change of its own.
       const nth=task?asked.slice(0,index).filter(other=>aliases.tasks[other.task]===task.id).length:0;
@@ -1753,6 +1757,16 @@ export class TaskReadRepository {
         if(spot>=change.set.length)wrong=before;
       }
       if(wrong||!task&&!fields.title)continue;
+      const entryOf=(fields:ReadChange['fields']):ReadChange=>{
+        const shown:NonNullable<ReadChange['shown']>={...(fields.stage?{stage:view.stages.find(stage=>stage.id===fields.stage)?.name??fields.stage}:{}),
+          ...(fields.waits_on?{waits_on:fields.waits_on.map(person=>people.get(person)??'Someone')}:{}),...(fields.blocked_by?{blocked_by:fields.blocked_by.map(other=>titles.get(other)??'A task')}:{})};
+        const was:NonNullable<ReadChange['was']>=!task?{}:{...(fields.title!==undefined?{title:task.title}:{}),
+          ...(fields.stage!==undefined?{stage:view.stages.find(stage=>stage.id===task.status)?.name??task.status}:{}),
+          ...(fields.priority!==undefined?{priority:task.priority}:{}),...(fields.due!==undefined?{due:task.due??''}:{}),
+          ...(fields.waits_on?{waits_on:task.assignees.map(person=>people.get(person)??'Someone')}:{}),
+          ...(fields.blocked_by?{blocked_by:task.blocked_by.map(other=>titles.get(other)??'A task')}:{})};
+        return {task:target??null,title:task?.title??fields.title!,created:!task,fields,why:change.why,...(Object.keys(shown).length?{shown}:{}),...(Object.keys(was).length?{was}:{})};
+      };
       // What the task already says is no change.
       if(task) {
         if(fields.title===task.title){delete fields.title;delete body.title;}
@@ -1762,17 +1776,16 @@ export class TaskReadRepository {
         if(fields.blocked_by&&[...fields.blocked_by].sort().join()===[...task.blocked_by].sort().join()){delete fields.blocked_by;delete body.blocked_by;}
         if(fields.due===task.due){delete fields.due;delete body.due_on;}
         if(fields.notes!==undefined&&fields.notes===cut(task.notes,NOTES_WRITTEN)){delete fields.notes;delete body.notes;}
+        // The rest of what such a message says of the task is made.
+        if(older&&change.sure&&!sender.readOnly&&(fields.stage!==undefined||fields.waits_on)) {
+          const {stage,waits_on}=fields;
+          unsure.push({...entryOf({...(stage!==undefined?{stage}:{}),...(waits_on?{waits_on}:{})}),problem:'task_moved_on'});
+          delete fields.stage;delete body.status;delete fields.waits_on;delete body.assignees;
+        }
         // A message the reader is sure is about a task, with nothing of it to change, still shows the task is alive (ADR-0411).
         if(!Object.keys(body).length){if(change.sure&&!late&&!sender.readOnly){touched.set(task.id,told&&Math.max(told,touched.get(task.id)??0));if(said)about.push({event:said.event,task:task.id});}continue;}
       }
-      const shown:NonNullable<ReadChange['shown']>={...(fields.stage?{stage:view.stages.find(stage=>stage.id===fields.stage)?.name??fields.stage}:{}),
-        ...(fields.waits_on?{waits_on:fields.waits_on.map(person=>people.get(person)??'Someone')}:{}),...(fields.blocked_by?{blocked_by:fields.blocked_by.map(other=>titles.get(other)??'A task')}:{})};
-      const was:NonNullable<ReadChange['was']>=!task?{}:{...(fields.title!==undefined?{title:task.title}:{}),
-        ...(fields.stage!==undefined?{stage:view.stages.find(stage=>stage.id===task.status)?.name??task.status}:{}),
-        ...(fields.priority!==undefined?{priority:task.priority}:{}),...(fields.due!==undefined?{due:task.due??''}:{}),
-        ...(fields.waits_on?{waits_on:task.assignees.map(person=>people.get(person)??'Someone')}:{}),
-        ...(fields.blocked_by?{blocked_by:task.blocked_by.map(other=>titles.get(other)??'A task')}:{})};
-      const entry:ReadChange={task:target??null,title:task?.title??fields.title!,created:!task,fields,why:change.why,...(Object.keys(shown).length?{shown}:{}),...(Object.keys(was).length?{was}:{})};
+      const entry=entryOf(fields);
       if(from)replaced.push(from);
       // Someone who may only read tasks changes none: what their message says is left out.
       if(!change.sure||late||sender.readOnly){unsure.push(sender.readOnly&&change.sure?{...entry,problem:'sender_reads_only'}:entry);continue;}

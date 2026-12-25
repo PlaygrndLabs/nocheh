@@ -75,7 +75,9 @@ test('auto update reads each group message once and keeps the project\'s tasks c
       if(answer instanceof Error)throw answer;
       return {changes:(answer as {changes:unknown}).changes};
     },memoryEngine:honchoEngine(async()=>{throw Error('no memory provider');})});
-  let serial=1000;const start=1_800_000_000;
+  // Three weeks ahead: what the owner does in this test is older than its messages, and a read still knows the work that was finished.
+  let serial=1000;const start=(Math.floor(Date.now()/86400000)+21)*86400+8*3600;
+  const when=(minute:number)=>new Date((start+minute*60)*1000).toISOString().slice(0,16).replace('T',' '),day=when(0).slice(0,10);
   // One Telegram update of GP1's topic 7 (or of another chat), `at` minutes after the start. An edit keeps the minute its
   // message was `sent`, as Telegram does.
   const say=async(from:string,text:string,at:number,{chat=GP1,topic=GP1_TOPIC_KEY as string|null,name='Person',edit=0,reaction=0,reply=0,sent=at,checked=true}:{chat?:string;topic?:string|null;name?:string;edit?:number;reaction?:number;reply?:number;sent?:number;checked?:boolean}={})=>{
@@ -142,11 +144,11 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     assert.deepEqual(question.stages.map((stage:any)=>stage.id),['todo','doing','waiting','done','dropped']);
     // Whoever People knows is named by their short name too, so the model can tell who speaks.
     const {person:speaker,...said}=question.message;
-    assert.deepEqual(said,{at:'2027-01-15 08:02',from:'Owner',text:'Login page is merged, Ali please review it'},'with when it was sent, in the owner\'s time zone');
+    assert.deepEqual(said,{at:when(2),from:'Owner',text:'Login page is merged, Ali please review it'},'with when it was sent, in the owner\'s time zone');
     assert.ok(question.people.some((person:any)=>person.id===speaker));
     // The chat before the message, oldest first, with who sent each and when, through the secret check (ADR-0438).
-    assert.deepEqual(question.chat.map((entry:any)=>[entry.at,entry.from,entry.text]),[['2027-01-15 08:00','Person','Nothing reads this'],
-      ['2027-01-15 08:01','Mira','I pushed the login fix, *** is the test password']]);
+    assert.deepEqual(question.chat.map((entry:any)=>[entry.at,entry.from,entry.text]),[[when(0),'Person','Nothing reads this'],
+      [when(1),'Mira','I pushed the login fix, *** is the test password']]);
     assert.ok(!JSON.stringify(question).includes('saffronpass'));
     assert.ok(!/[a-f0-9]{64}/.test(JSON.stringify(question)),'tasks and people go under short names, never their ids');
     let read=await row(merged.id);
@@ -240,7 +242,7 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     assert.deepEqual([asked.at(-1)!.message.from,asked.at(-1)!.message.reaction,asked.at(-1)!.message.text],['Owner',['👍'],undefined]);
     // That message comes with when it was sent and the task its own read was about, whichever of its versions said so; one
     // the new message answers does too.
-    const earlierMessage={at:'2027-01-15 08:05',from:'Mira',person:asked.at(-1)!.about[0].person,text:'I am starting on the invoice export tomorrow',edited:true,tasks:[asked.at(-1)!.tasks.find((entry:any)=>entry.title==='Invoice export').id]};
+    const earlierMessage={at:when(5),from:'Mira',person:asked.at(-1)!.about[0].person,text:'I am starting on the invoice export tomorrow',edited:true,tasks:[asked.at(-1)!.tasks.find((entry:any)=>entry.title==='Invoice export').id]};
     assert.deepEqual(asked.at(-1)!.about,[earlierMessage]);
     assert.equal((await row(liked.id)).state,'done');
     await say(OWNER,'Good, start with the totals',8,{name:'Owner',reply:started.message});
@@ -388,7 +390,7 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     const dated=await say(OWNER,'The payment API must be ready by the sixth of May',14,{name:'Owner'});
     assert.equal(await s.taskReads.run(),1);
     assert.match(asked.at(-1)!.today,/^\d{4}-\d{2}-\d{2} \((Sun|Mon|Tues|Wednes|Thurs|Fri|Satur)day\)$/);
-    assert.equal(asked.at(-1)!.today,'2027-01-15 (Friday)','the day the message was sent, also when it is read later (ADR-0421)');
+    assert.equal(asked.at(-1)!.today,`${day} (${new Date(start*1000).toLocaleDateString('en-US',{weekday:'long',timeZone:'UTC'})})`,'the day the message was sent, also when it is read later (ADR-0421)');
     assert.deepEqual((await row(dated.id)).applied.map((entry:any)=>[entry.title,entry.fields]),[['Payment API',{due:'2031-05-06'}]]);
     assert.equal(((await s.tasks.get(owner,api.id)) as any).due_on,'2031-05-06');
     // ADR-0435: an item whose work a listed task covers, in another language, is that task: the read names the task and
@@ -486,9 +488,9 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     assert.deepEqual(marks(asked.at(-1)!.chat).map(([index,entry])=>[index,entry.at,/^The owner wrote the words for (.+) in "workflow" at this moment\./.exec(entry.workflow_written)![1]]),
       [[0,'2026-07-01 08:30','this group'],[1,(await works()).written_at!.slice(0,16).replace('T',' '),'every group of this project']]);
     const since=(await works()).written_at;
-    await db.query(`UPDATE task_project_workflows SET written_at='2027-01-15T08:30:20Z' WHERE project_id=$1`,[P1]);await told('Liked it more');
+    await db.query(`UPDATE task_project_workflows SET written_at='${when(30)}:20Z' WHERE project_id=$1`,[P1]);await told('Liked it more');
     const [,[spot,moment]]=marks(asked.at(-1)!.chat) as any,around=asked.at(-1)!.chat;
-    assert.deepEqual([moment.at,around[spot-1].at<=moment.at,around[spot+1].at>moment.at,spot>1],['2027-01-15 08:30',true,true,true]);
+    assert.deepEqual([moment.at,around[spot-1].at<=moment.at,around[spot+1].at>moment.at,spot>1],[when(30),true,true,true]);
     await db.query(`UPDATE task_project_workflows SET written_at=$2 WHERE project_id=$1`,[P1,since]);
     await db.query(`UPDATE task_workflows SET next_at=now()-interval '1 day',written_at=now()-interval '30 days' WHERE group_id=$1`,[GP1]);
     assert.equal(await s.taskReads.learnWorkflows(10),0);
@@ -510,7 +512,7 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     const relearned=async()=>{await s.taskReads.saveWorkflow(owner,{group:GP1,expected_revision:(await flow()).revision,learn:true});assert.equal(await s.taskReads.learnWorkflows(10),1);return beside().slice(1);},both=(await flow()).note;
     assert.deepEqual(await relearned(),['Reviews go to the reviewer.','Since 2027-01-15 work is done once it is live.']);
     // With no message newer than the owner's words, nothing has changed since, whatever the answer says.
-    await db.query(`UPDATE task_project_workflows SET written_at='2027-02-01T08:00:00Z' WHERE project_id=$1`,[P1]);await relearned();
+    await db.query(`UPDATE task_project_workflows SET written_at='${when(17*1440)}Z' WHERE project_id=$1`,[P1]);await relearned();
     assert.equal((await flow()).note,'Reviews go to the reviewer.');
     await db.query(`UPDATE task_project_workflows SET written_at=$2 WHERE project_id=$1`,[P1,since]);await relearned();
     assert.equal((await flow()).note,both);
@@ -654,7 +656,7 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     const window=scanned[0]!;
     assert.ok(window.messages.some((entry:any)=>entry.text==='Step 0 goes to review')&&window.messages.some((entry:any)=>entry.text==='Step 29 goes to review'));
     assert.ok(!window.messages.some((entry:any)=>entry.text==='Liked the plan'),'what auto update read is not read again');
-    assert.deepEqual([window.workflow,window.today.slice(0,4),window.history.from<window.history.to],[undefined,'2027',true],'read on the day of its last message');
+    assert.deepEqual([window.workflow,window.today.slice(0,10),window.history.from<window.history.to],[undefined,day,true],'read on the day of its last message');
     assert.ok(!JSON.stringify(window).includes('saffronpass')&&!/[a-f0-9]{64}/.test(JSON.stringify(window)),'secret-checked, and no ids');
     const done=(await db.query('SELECT state,messages,windows,added,changed,left_out FROM task_scans WHERE id=$1',[scanId])).rows[0];
     assert.deepEqual([done.state,done.windows,done.added,done.changed,done.left_out],['done',1+looked.length,1,0,1],'a task changed after the messages stays as it is; a guess is left out');
@@ -689,7 +691,7 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     assert.ok(chat.every((entry:any,index:number)=>index===0||entry.at>=chat[index-1].at),'oldest first');
     assert.ok(!chat.some((entry:any)=>entry.text==='Login page is done'),'another chat\'s messages are not shown');
     const reworded2=chat.filter((entry:any)=>/^I am starting on the invoice export/.test(entry.text));
-    assert.deepEqual(reworded2,[{at:'2027-01-15 08:05',from:'Mira',person:reworded2[0]?.person,text:'I am starting on the invoice export on Monday',edited:true}],
+    assert.deepEqual(reworded2,[{at:when(5),from:'Mira',person:reworded2[0]?.person,text:'I am starting on the invoice export on Monday',edited:true}],
       'an edited message once, at its newest words, when it was sent');
     assert.ok(!JSON.stringify(trial.question).includes('saffronpass'));
     // At most `most`, the newest; a quiet hour still shows the last `least`.
