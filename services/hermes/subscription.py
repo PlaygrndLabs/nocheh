@@ -271,6 +271,7 @@ def detect_literals(text: str, credentials: SubscriptionCredentials, model: str,
 
 
 def _detect_once(text, credentials, model, prompts):
+    from services.hermes import agent_log
     from services.hermes.prompts import text as prompt
     from services.hermes.request_boundary import trusted_detector
     from services.hermes.usage import error_cause, error_reason, record, response_usage
@@ -295,7 +296,11 @@ def _detect_once(text, credentials, model, prompts):
             cause = None if isinstance(error, DetectorContractError) else error_cause(error)
             status = getattr(error, "status_code", None)
             dropped = type(error).__name__ == "APIConnectionError"
-            if attempt == 2 or not (dropped or isinstance(status, int) and status >= 500):
+            again = attempt == 1 and (dropped or isinstance(status, int) and status >= 500)
+            # Usage keeps only the day's count, so each failed call also leaves a line: when (the log's own time) and
+            # why, never the text.
+            agent_log.line('secret_check_failed', attempt=attempt, reason=reason, cause=cause, refused=refused, again=again)
+            if not again:
                 raise
         finally:
             # Nocheh's usage tracker: the provider's reported tokens, priced by Hermes.

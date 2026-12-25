@@ -146,7 +146,8 @@ class DetectorTests(unittest.TestCase):
                 patch('services.hermes.usage.record') as record,patch('services.hermes.usage.note_hidden') as hidden, \
                 patch('services.hermes.agent_log._LOG',new_callable=io.StringIO) as log:
             self.assertEqual(detect_literals('Password: juniper-ONLY-7642',credentials,'model'),['Password: juniper-ONLY-7642'])
-        self.assertEqual(log.getvalue(),'{"event": "secret_check_declined", "characters": 27}\n','its length, never the text (ADR-0184)')
+        declined='{"event": "secret_check_failed", "attempt": 1, "reason": "bad_answer", "cause": null, "refused": true, "again": false}\n'
+        self.assertEqual(log.getvalue(),declined*2+'{"event": "secret_check_declined", "characters": 27}\n','its length, never the text (ADR-0184)')
         self.assertEqual(call.call_count,2)
         # Usage counts both declined calls as refused failures and the text as hidden, for the owner's notice.
         self.assertEqual([(c.args[3],c.kwargs['refused']) for c in record.call_args_list],[(True,True),(True,True)])
@@ -156,9 +157,15 @@ class DetectorTests(unittest.TestCase):
         class Busy(Exception):status_code=503
         credentials=SubscriptionCredentials('synthetic-token')
         with patch('services.hermes.subscription._call_subscription',side_effect=Busy()), \
-                patch('services.hermes.subscription.RETRY_SECONDS',0),patch('services.hermes.usage.record') as record:
+                patch('services.hermes.subscription.RETRY_SECONDS',0),patch('services.hermes.usage.record') as record, \
+                patch('services.hermes.agent_log._LOG',new_callable=io.StringIO) as log:
             with self.assertRaises(Exception):detect_literals('Password: juniper-ONLY-7642',credentials,'model')
         self.assertEqual({(c.kwargs['reason'],c.kwargs['cause']) for c in record.call_args_list},{('provider_error','overloaded:503')})
+        # Each failed call leaves a line with why and whether it is asked again, never the text.
+        self.assertEqual([json.loads(line) for line in log.getvalue().splitlines()],
+                         [{'event':'secret_check_failed','attempt':attempt,'reason':'provider_error','cause':'overloaded:503','refused':False,
+                           'again':attempt==1} for attempt in (1,2)])
+        self.assertNotIn('juniper',log.getvalue())
 
     def test_a_dropped_connection_is_asked_again_and_a_timeout_is_not(self):
         class APIConnectionError(Exception):pass
