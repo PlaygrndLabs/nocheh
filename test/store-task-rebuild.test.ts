@@ -209,56 +209,66 @@ test('a rebuild scans what is older than a week and dates work by its messages, 
     await db.query("DELETE FROM owner_tasks WHERE project_id=$1 AND title LIKE 'Filler work %'",[project]);
 
     // Once a scan has read the messages it looks once more at each task that is open (ADR-0498), the one with the oldest last news
-    // first, in the talk around that news: five messages before it and thirty after it, the later answers to the messages that
-    // brought it, and the reactions on all of these and on those. Five at a time, and none whose news is not in the talk of the others.
+    // first, in the talk since its stage was set (ADR-0500): five messages before that and thirty after it, the same around its last
+    // news, and eight after each message since that is about it or answers one that is; with the reactions on all of these and on
+    // those that brought it. Five at a time, and none whose news is not in the talk of the others.
     await db.query('DELETE FROM owner_tasks WHERE project_id=$1',[project]);
     const day=(days:number,minutes=0)=>ago(days)+minutes*60,range=(from:number,to:number,name='Old message')=>Array.from({length:to-from+1},(_,index)=>`${name} ${from+index}`);
     const tell=(text:string,at:number,reply=0)=>exported(dana,'Dana',text,at,0,null,reply);
     const tick=(index:number,at:number)=>exported(dana,'Dana',`Old message ${index}`,day(60,index),old[index-1],{emoji:'✅',from:MEMBER_GP,name:'Mira',at});
-    await tell('Please order paper',day(60,20)+30);for(const [index,text] of range(1,31,'Later message').entries())await tell(text,day(30,index+1));
+    // Two of the later ones are about the lamp: one answers the message that brought it, and the other one answers that.
+    const later:number[]=[];
+    await tell('Please order paper',day(60,20)+30);for(const [index,text] of range(1,31,'Later message').entries())later.push(await tell(text,day(30,index+1),index===4?old[9]:index===23?later[4]:0));
     await tell('I clean the desk',day(29));await tell('It is done now',day(28),old[9]);await tick(10,day(27));await tick(2,day(26));await tick(42,day(59));
     await s.tasks.create(owner,{operation_id:key+':by-hand',title:'Call the landlord',scope:project,group:A});
     const brings:Record<string,string>={'Old message 2':'Clean the desk','Old message 10':'Fix the lamp','Please order paper':'Order paper','Old message 22':'Paint the door','Old message 24':'Hang the sign',
-      'Old message 26':'Print the labels','Old message 28':'Pack the boxes','Old message 30':'Sweep the floor','Old message 32':'Water the plants'};
-    // One message starts work on the desk, and one before it is about the desk and changes nothing.
-    const desk:Record<string,string>={'Old message 42':'todo','I clean the desk':'doing'};
+      'Old message 26':'Print the labels','Old message 28':'Pack the boxes','Old message 30':'Sweep the floor','Old message 32':'Water the plants','Old message 34':'Wash the windows'};
+    // One message starts work on the desk, and one before it is about the desk and changes nothing. So does a late one about the windows.
+    const goes:Record<string,[string,string]>={'Old message 42':['Clean the desk','todo'],'Later message 18':['Wash the windows','todo'],'I clean the desk':['Clean the desk','doing']};
     scanAnswer=question=>question.messages.flatMap((entry:any)=>brings[entry.text]?[change('new',['title','stage'],{title:brings[entry.text]!,stage:'todo',item:entry.id})]
-      :desk[entry.text]?[change(task(question,'Clean the desk').id,['stage'],{stage:desk[entry.text]!,item:entry.id})]:[]);
+      :goes[entry.text]?[change(task(question,goes[entry.text]![0]).id,['stage'],{stage:goes[entry.text]![1],item:entry.id})]:[]);
     const moved=(title:string,stage:string,words:string)=>(question:any)=>change(task(question,title).id,['stage'],{stage,item:question.messages[talk(question).indexOf(words)].id});
     const told:((question:any)=>unknown)[][]=[
       // A tick long after the message, and an end said just before the task's last news, in the same minute.
       [moved('Fix the lamp','done','✅ Old message 10'),moved('Order paper','done','Old message 20'),
-        // An end that is older than the task's last news is none, and one that stays open has its news later from now on.
+        // An end that is older than the task's stage is none, and one that stays open has its news later from now on.
         moved('Paint the door','done','Old message 21'),moved('Hang the sign','doing','Old message 40'),
         // A look is about its own tasks alone.
         moved('Pack the boxes','done','Old message 40'),question=>change('new',['title','stage'],{title:'Count the chairs',stage:'todo',item:question.messages[0].id})],
-      [],[moved('Clean the desk','done','✅ Old message 2')]];
+      // An end that was told before the task's last news, which changed nothing (ADR-0500).
+      [moved('Wash the windows','done','Old message 36')],[moved('Clean the desk','done','✅ Old message 2')]];
     lookAnswer=question=>told[looked.length-1]!.map(one=>one(question));
     const scan=async(name:string,groups:string[]=[A],since:number|null=null)=>{looked.length=turns.length=0;
       await db.query('INSERT INTO task_scans(id,project_id,groups,since,until,fresh) VALUES($1,$2,$3,to_timestamp($4),now(),true)',[digest(key+name),project,groups,since]);while(await s.taskReads.scanNext());
-      return (await db.query('SELECT state,spot,looks,windows FROM task_scans WHERE id=$1',[digest(key+name)])).rows[0];};
+      return (await db.query('SELECT state,spot,looks,windows,left_out FROM task_scans WHERE id=$1',[digest(key+name)])).rows[0];};
     const about=()=>looked.map(question=>question.look_at.map((one:any)=>one.title));
     const row=await scan(':scan-9');
-    assert.deepEqual(about(),[['Fix the lamp','Order paper','Paint the door','Hang the sign','Print the labels'],['Pack the boxes','Sweep the floor','Water the plants','Hang the sign'],['Clean the desk']]);
-    assert.deepEqual([row,turns.filter(turn=>turn==='scan').length],[{state:'done',spot:1,looks:true,windows:3+3},3]);
-    assert.deepEqual(looked.slice(0,2).map(talk),[
-      [...range(5,20),'Please order paper',...range(21,42),'✅ Old message 42',first,...range(1,13,'Later message'),'It is done now','✅ Old message 10','✅ Old message 40'],
-      [...range(23,42),'✅ Old message 42',first,...range(1,27,'Later message'),'✅ Old message 40']]);
+    assert.deepEqual(about(),[['Fix the lamp','Order paper','Paint the door','Hang the sign','Print the labels'],['Pack the boxes','Sweep the floor','Water the plants','Hang the sign','Wash the windows'],['Clean the desk']]);
+    assert.deepEqual([row,turns.filter(turn=>turn==='scan').length],[{state:'done',spot:1,looks:true,windows:3+3,left_out:1},3]);
+    const shop=[start,'Please add a wish list','Shop work',card,footer,`👍 ${card}`,`🏆 ${card}`],news=['The search page is next','The search page is planned for May','The footer links are live'];
+    // The last two came in the same second, so they stand in either order.
+    const [lamp,windows]=looked.map(talk);
+    assert.deepEqual([lamp,windows!.slice(0,-2),windows!.slice(-2).sort()],[
+      [...range(5,20),'Please order paper',...range(21,42),'✅ Old message 42',first,...range(1,13,'Later message'),...range(19,31,'Later message'),'I clean the desk','It is done now','✅ Old message 10',
+        ...shop,'✅ Old message 40',`👀 ${footer}`,...news],
+      [...range(23,42),'✅ Old message 42',first,...range(1,31,'Later message'),'I clean the desk','It is done now',...shop,'✅ Old message 40',`👀 ${footer}`,...news],['Shop work','What is left?']]);
     // On a message that brought the task, but not in the talk, only what was put since its last news.
     assert.deepEqual(talk(looked[2]).slice(0,8),[...range(27,31,'Later message'),'I clean the desk','It is done now','✅ Old message 2']);
     assert.ok(!talk(looked[2]).includes('✅ Old message 42'));
     // The tasks it asks about stand apart from the others, right before the messages, which name the tasks they were about.
     assert.deepEqual(Object.keys(looked[0]!).slice(-2),['look_at','messages']);
-    assert.deepEqual([looked[0]!.look_at[0].stage,looked[0]!.tasks.map((one:any)=>one.title).sort()],['todo',['Call the landlord','Clean the desk','Pack the boxes','Sweep the floor','Water the plants']]);
+    assert.deepEqual([looked[0]!.look_at[0].stage,looked[0]!.tasks.map((one:any)=>one.title).sort()],['todo',['Call the landlord','Clean the desk','Pack the boxes','Sweep the floor','Wash the windows','Water the plants']]);
     const names=new Map([...looked[0]!.look_at,...looked[0]!.tasks].map((one:any)=>[one.id,one.title]));
     assert.deepEqual(looked[0]!.messages.filter((entry:any)=>entry.tasks).map((entry:any)=>[entry.text,entry.tasks.map((id:string)=>names.get(id))]),
-      [...Object.entries(brings).slice(1),['Old message 42','Clean the desk']].map(([text,title])=>[text,[title]]));
-    // Each end is as old as what tells of it, but no older than its task. What no look changed is as old as the window that brought it.
+      [...Object.entries(brings).slice(1),...['Old message 42','I clean the desk'].map(text=>[text,'Clean the desk'])].map(([text,title])=>[text,[title]]));
+    // Each end is as old as what tells of it, but no older than its task. A look sets no task back: it stays as old as the window that
+    // told of it last, unless the look has later news.
     const stands=async()=>Object.fromEntries((await db.query(`SELECT title,status_id AS stage,extract(epoch FROM done_at)::int AS done,extract(epoch FROM updated_at)::int AS touched
       FROM owner_tasks WHERE project_id=$1 AND deleted_at IS NULL AND created_by->>'kind'='nocheh'`,[project])).rows.map(({title,...is})=>[title,is]));
     const same={stage:'todo',done:null,touched:day(60,39)},left={'Paint the door':same,'Hang the sign':{stage:'doing',done:null,touched:day(60,40)},'Print the labels':same,'Pack the boxes':same,
       'Sweep the floor':same,'Water the plants':same};
-    assert.deepEqual(await stands(),{'Fix the lamp':{stage:'done',done:day(27),touched:day(27)},'Order paper':{stage:'done',done:day(60,20)+30,touched:day(60,20)},'Clean the desk':{stage:'done',done:day(26),touched:day(26)},...left});
+    assert.deepEqual(await stands(),{'Fix the lamp':{stage:'done',done:day(27),touched:day(27)},'Order paper':{stage:'done',done:day(60,20)+30,touched:day(60,39)},'Clean the desk':{stage:'done',done:day(26),touched:ago(16)},
+      'Wash the windows':{stage:'done',done:day(60,36),touched:ago(16)},...left});
 
     // A scan since some day looks at what had news since then, and one of several groups, here the same one twice, first reads the
     // messages of all of them.
@@ -269,6 +279,8 @@ test('a rebuild scans what is older than a week and dates work by its messages, 
     // fails is asked again about fewer tasks.
     const lookAgain=(input:Record<string,unknown>)=>s.taskReads.lookAgain(owner,{project,group:A,...input});
     assert.deepEqual(await lookAgain({apply:false}),{apply:false,groups:1,tasks:6,model_calls:'10 to 30'});
+    // Or only to the tasks that had news in the last days.
+    assert.deepEqual([await lookAgain({apply:false,days:61}),await lookAgain({apply:false,days:59})].map(({tasks,model_calls})=>[tasks,model_calls]),[[6,'10 to 30'],[0,0]]);
     looked.length=turns.length=0;lookAnswer=question=>{if(question.look_at.length>1)throw new HttpError(503,'runtime_unavailable');return [];};
     assert.equal(((await lookAgain({apply:true})) as any).apply,true);
     await say(OWNER,'Owner','Is the door dry?',now);assert.equal(await s.taskReads.run(50),0);
@@ -277,7 +289,7 @@ test('a rebuild scans what is older than a week and dates work by its messages, 
     assert.deepEqual(about().map(titles=>titles.length),[5,2,1,5,2,1,4,2,1,3,2,1,2,2,1,1]);
     assert.deepEqual([about().filter(titles=>titles.length===1).flat(),new Set(turns)],[['Paint the door','Print the labels','Pack the boxes','Sweep the floor','Water the plants','Hang the sign'],new Set(['look'])]);
     assert.deepEqual([await stands().then(all=>all['Hang the sign']),await s.taskReads.run(50)],[left['Hang the sign'],1]);
-    for(const [input,code] of [[{apply:'yes'},'invalid_task_look'],[{apply:false,days:60},'invalid_task_look'],[{apply:false,project:digest('none')},'task_scope_not_found'],[{apply:false,group:GP_GROUP_IDS[0]},'task_group_not_found']] as const)
+    for(const [input,code] of [[{apply:'yes'},'invalid_task_look'],[{apply:false,days:0},'invalid_task_look'],[{apply:false,weeks:8},'invalid_task_look'],[{apply:false,project:digest('none')},'task_scope_not_found'],[{apply:false,group:GP_GROUP_IDS[0]},'task_group_not_found']] as const)
       await assert.rejects(lookAgain(input),{code});
     // The task that stands for a topic is not looked at.
     await db.query("UPDATE owner_tasks SET tracks_topic=true WHERE project_id=$1 AND title='Hang the sign'",[project]);

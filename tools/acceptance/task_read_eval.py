@@ -535,14 +535,14 @@ WEEK = {'en': {'standup': 'Stand-up: one line each, please.',
 
 
 def look_question(language, looked, lines, signs=()):
-    """A look's question (ADR-0498): the open tasks with the ids `looked`, the other tasks of a busy list, and the group's talk around and after the last news
-    of those tasks. A line is when it was sent, by whom, its words in English and in Persian, and the tasks the list ties it to; a
-    sign is when it was put, by whom, the reaction, and which line it is on, counted from 0. A task stands as it does since the last
-    line tied to it."""
+    """A look's question (ADR-0498): the open tasks with the ids `looked`, the other tasks of a busy list, and the group's talk since
+    their stages were last set (ADR-0500). A line is when it was sent, by whom, its words in English and in Persian, and the tasks the
+    list ties it to; a sign is when it was put, by whom, the reaction, and which line it is on, counted from 0. A task stands as it does
+    since the last line tied to it, but for one that only spoke of it, which has "~" before its id."""
     people, listed = {person['name']: person['id'] for person in PEOPLE}, {entry['id']: entry for entry in ASKS + BUSY}
-    talk = [{**at(when, name, words[language == 'fa'], people[name]), **({'tasks': tasks} if tasks else {})} for when, name, words, *tasks in lines]
+    talk = [{**at(when, name, words[language == 'fa'], people[name]), **({'tasks': [id.lstrip('~') for id in tasks]} if tasks else {})} for when, name, words, *tasks in lines]
     put = [reacted(when, name, sign, talk[line], people[name], talk[line].get('tasks', ())) for when, name, sign, line in signs]
-    since = {id: entry['at'] for entry in talk for id in entry.get('tasks', ())}
+    since = {id: when for when, _, _, *tasks in lines for id in tasks if not id.startswith('~')}
     return {**scan_question(sorted([*talk, *put], key=lambda entry: entry['at']), [entry for id, entry in listed.items() if id not in looked], workflow=owners(IN_SHORT)),
             '_mode': 'look', 'look_at': standing([{**listed[id], **({'since': since[id]} if id in since else {})} for id in looked], talk[0]['at'])}
 
@@ -627,6 +627,25 @@ LOOKS = {
         ('2031-02-11 16:20', 'Devon Park', ('right, corrected', 'راست می‌گی، درستش کردم'))],
         [('2031-02-11 14:10', 'Devon Park', '👀', 2)],
         [want('t5', stage='done', by=('m10',)), want('t6', stage='done', by=('m9',)), want('t12', stage='done', by=('m6',))]),
+    # People talk on about finished work, days after its end was told: with a question, and with an answer to one. That takes nothing back.
+    # News that the work broke does, and a question about work that goes on tells nothing of it.
+    'look_talk_goes_on': (('t21', 't22', 't23', 't25'), [
+        *CARDS_ASKED,
+        ('2031-02-10 11:30', 'Devon Park', GIFT_POST, 't21'), ('2031-02-10 14:02', 'Devon Park', COUPON_POST, 't22'),
+        ('2031-02-10 14:05', 'Devon Park', REFUND_POST, 't23'),
+        ('2031-02-11 09:40', 'Mira Chen', ('Ali, did the printer call back?', 'علی، چاپخونه زنگ زد؟')),
+        ('2031-02-11 10:20', 'Ali Rahimi', ('not yet. The coupon field and the page to buy a gift card are merged, by the way', 'هنوز نه. راستی فیلد کوپن و صفحه خرید کارت هدیه مرج شدن')),
+        ('2031-02-11 16:30', 'Ali Rahimi', ('refund-mails is merged', 'refund-mails مرج شد'), '~t23'),
+        ('2031-02-11 16:41', 'Mira Chen', ('Thanks!', 'مرسی!')),
+        ('2031-02-17 09:15', 'Mira Chen', ('Can a customer put two coupons in that field?', 'مشتری می‌تونه دو تا کوپن توی اون فیلد بزنه؟'), '~t22'),
+        ('2031-02-17 09:22', 'Devon Park', ('no, one for each order', 'نه، هر سفارش یکی'), '~t22'),
+        ('2031-02-17 11:40', 'Ali Rahimi', ('since this morning nobody can buy a gift card, the page stays empty. Devon, can you look?', 'از امروز صبح کسی نمی‌تونه کارت هدیه بخره، صفحه‌اش خالی می‌مونه. دوون می‌تونی نگاه کنی؟'), '~t21'),
+        ('2031-02-18 10:02', 'Mira Chen', ('In which language are the refund mails? A customer asks', 'ایمیل‌های برگشت پول به چه زبانیه؟ یه مشتری پرسیده'), '~t23'),
+        ('2031-02-18 10:05', 'Devon Park', ('in the one she uses in the shop', 'همون زبانی که توی فروشگاه داره'), '~t23'),
+        ('2031-02-18 14:20', 'Mira Chen', ('Will the order list show the name of the customer too?', 'لیست سفارش‌ها اسم مشتری رو هم نشون می‌ده؟'), '~t25'),
+        ('2031-02-18 14:26', 'Devon Park', ('yes, above the total', 'آره، بالای جمع'), '~t25')], [],
+        [want('t22', stage='done', by=('m7',)), want('t23', stage='done', by=('m8',)), want('t21', optional=True, never={'stage': {'done', 'dropped'}}),
+         want('t25', optional=True, never={'stage': {'todo', 'review', 'done', 'dropped'}})]),
     # Nothing became of any of them: other work on the same subject, a question, a promise, half of a work, and a tick on a goodbye.
     'look_stands_right': (('t12', 't21', 't22', 't25', 't26'), [
         ('2031-02-10 15:10', 'Mira Chen', tuple(CARD_POST.values()), 't12'), ('2031-02-10 15:40', 'Devon Park', COUPON_POST, 't22'), ('2031-02-10 16:00', 'Devon Park', GIFT_POST, 't21'),
@@ -1846,7 +1865,7 @@ def as_stored(body, changes):
     named like an item ("n1") is a new task (ADR-0419). A new task has nothing to keep, so each field a change filled
     describes it, whether "set" lists it or not (ADR-0435). A scan's changes to one task end as the last one leaves it, and
     it changes none that something happened to after its messages (ADR-0414). A look changes only the tasks it was asked about, each
-    by a message no older than what the task stands on (ADR-0498)."""
+    by a message no older than the task's stage and who it waits on (ADR-0500)."""
     items = (body.get('message') or {}).get('checklist', {}).get('items')
     if body.get('_mode') == 'scan':
         later = {entry['id'] for entry in body['tasks'] if entry['since'] > body['history']['to']}

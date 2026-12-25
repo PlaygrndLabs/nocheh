@@ -128,8 +128,10 @@ export const WORKFLOW_MESSAGES=400,WORKFLOW_TEXT=300,WORKFLOW_ROOM=45000,WORKFLO
  *  SCAN_TRIES tries of a window, or once it has waited SCAN_WAIT_HOURS for a model that answers (ADR-0483). */
 export const SCAN_WINDOW=40,SCAN_BEFORE=15,SCAN_TEXT=500,SCAN_ROOM=24000,SCAN_CHANGES=40,SCAN_NEW=20,SCAN_HALVES=3,SCAN_TRIES=5,SCAN_WAIT_HOURS=24;
 /** Once a scan has read the messages it looks once more at each task that is still open (ADR-0498): at up to LOOK_TASKS at once, each
- *  with the talk from LOOK_BEFORE messages before its last news to LOOK_AFTER messages after it. */
-export const LOOK_TASKS=5,LOOK_BEFORE=5,LOOK_AFTER=30;
+ *  with the talk from LOOK_BEFORE messages before its stage was last set to LOOK_AFTER messages after that, the same around its last
+ *  news, and up to LOOK_BESIDE messages after each message about it in between (ADR-0500), while the question holds less than
+ *  LOOK_ROOM messages, and with at most as many reactions. */
+export const LOOK_TASKS=5,LOOK_BEFORE=5,LOOK_AFTER=30,LOOK_BESIDE=8,LOOK_ROOM=150;
 /** A rebuild (ADR-0437) reads the messages of this many last days one by one, and older ones in its scan's windows, which
  *  takes a small part of the time (ADR-0473). */
 export const REBUILD_DAYS=7;
@@ -227,8 +229,9 @@ type ExportedPut=Put&{object:string;user:string|null;read:string};
 type StoredPut=Pick<ExportedPut,'object'|'at'|'name'|'reaction'>&{user:string};
 /** A reaction with the message it is on, `object`, whose event is `row`. */
 type ReactedOn={row:string;space:string;object:string;message:ShownMessage;put:Put};
-/** An open task that messages of a group brought (ADR-0498): the second of its last news, and those messages. */
-type OpenWork={id:string;at:number;from:ReadonlySet<string>};
+/** An open task that messages of a group brought (ADR-0498): the second of its last news, the one at which its stage or who it waits on
+ *  was last set, and those messages. */
+type OpenWork={id:string;at:number;set:number;from:ReadonlySet<string>};
 /** One message of a chat as a read may be shown it (ADR-0438): its sender, words and send time. `worded` when some of the words
  *  are the sender's, typed or spoken, and not only what Nocheh reads in a picture or a file. */
 type ShownMessage={at:number;account:string|null;name:string;text:string;worded:boolean;list:ListEvent|null;edited:boolean};
@@ -785,7 +788,7 @@ export class TaskReadRepository {
     const s=this.s,binding=await s.guards.state(),chats=directory();
     const to:Audience={space:group,whole:true,principal:s.access.principal(group),binding:binding as GuardBinding,bots:new Set(await nochehTelegramAccounts(s.control))};
     const since=scan.since?Math.floor(new Date(scan.since).getTime()/1000):0,until=Math.floor(new Date(scan.until).getTime()/1000);
-    const work=scan.looks?await this.nextWork(scan.project_id,{at:Number(scan.after_at),id:scan.after_id},since,until,LOOK_TASKS>>Number(scan.halved)||1,to):null;
+    const work=scan.looks?await this.nextWork(scan.project_id,{at:Number(scan.after_at),id:scan.after_id},since,until,LOOK_TASKS>>Number(scan.halved)||1,LOOK_ROOM>>Number(scan.halved),to):null;
     const rows=work?.rows??(await s.archive.pool.query(`SELECT id,object_id,revision,payload_hash,at FROM (${LATEST}) latest
       WHERE convert_from(payload,'UTF8')::jsonb ?| $2::text[] AND at>=$3 AND at<=$4 AND (at>$5 OR at=$5 AND id>$6) ORDER BY at,id LIMIT $7`,
       [archiveScopes([group]),['message','edited_message'],since,until,Number(scan.after_at),scan.after_id,SCAN_WINDOW*3])).rows;
@@ -838,20 +841,19 @@ export class TaskReadRepository {
     const pulls=s.pulls?await s.pulls.pullsAt(scan.project_id,last.at*1000,minute):[];
     // A look gives no task a title. The tasks it is about stand apart from the others, right before the messages.
     const list=listPart(work?{...view,title_language:''}:view,group,day,workflow,minute),looked=work?.tasks.flatMap(({id})=>list.tasks.find(task=>task.id===taskName.get(id))??[]);
-    // Work with later news than what a change of a look comes from is left as that news has it, by the minute, as the question tells times.
-    for(const {id,at} of work?.tasks??[]){const task=view.tasks.find(one=>one.id===id);if(task)task.touched=(at-at%60)*1000;}
     const payload={project:scan.project_name??(await s.control.query('SELECT name FROM projects WHERE id=$1',[scan.project_id])).rows[0]?.name,group:place?.title??null,
       ...list,...(looked?{tasks:list.tasks.filter(task=>!looked.includes(task))}:{}),history:{from:listed[0]!.entry.at,to:listed.at(-1)!.entry.at},...(pulls.length?{pull_requests:pulls}:{}),
       ...(before?.messages.length?{before:before.messages}:{}),...(looked?{look_at:looked}:{}),messages:withMoments(listed.map((item,index)=>({id:'m'+(index+1),...item.entry})),workflow)};
     return {view,rows:count,messages,cursor,question:{payload,aliases,seen,about:looked?.map(task=>task.id)},said:new Map(listed.map((item,index)=>['m'+(index+1),item.said])),last:{...last,at:last.at*1000},binding};
   }
   /** The open work of `project` that messages of `group` brought, the one with the oldest last news first: news is what its history has
-   *  (ADR-0468), and each message a read or a scan found to be about it, also where that changed nothing. The task that stands for a
-   *  topic is not among it. */
+   *  (ADR-0468), and each message a read or a scan found to be about it, also where that changed nothing. Its stage may have been set
+   *  long before that. The task that stands for a topic is not among it. */
   private async openWork(project:string,group:string):Promise<OpenWork[]> {
-    const s=this.s,scopes=archiveScopes([group]),work=new Map((await s.control.query(`SELECT t.id,max(coalesce((a.source->>'at')::bigint,floor(extract(epoch FROM a.at))::bigint)) AS at
-        FROM owner_tasks t JOIN owner_task_activity a ON a.task_id=t.id WHERE t.project_id=$1 AND t.state='open' AND t.deleted_at IS NULL AND t.archived_at IS NULL AND NOT t.tracks_topic GROUP BY 1`,[project])).rows
-      .map(row=>[row.id as string,{id:row.id as string,at:Number(row.at),from:new Set<string>()}]));
+    const s=this.s,scopes=archiveScopes([group]),work=new Map((await s.control.query(`SELECT id,max(at) AS at,coalesce(max(at) FILTER (WHERE changes ?| ARRAY['created','repeated_from','status_id','assignees']),max(at)) AS set
+        FROM (SELECT t.id,a.changes,coalesce((a.source->>'at')::bigint,floor(extract(epoch FROM a.at))::bigint) AS at FROM owner_tasks t JOIN owner_task_activity a ON a.task_id=t.id
+          WHERE t.project_id=$1 AND t.state='open' AND t.deleted_at IS NULL AND t.archived_at IS NULL AND NOT t.tracks_topic) told GROUP BY 1`,[project])).rows
+      .map(row=>[row.id as string,{id:row.id as string,at:Number(row.at),set:Number(row.set),from:new Set<string>()}]));
     const links=(await s.control.query(`SELECT task_id AS task,source->>'event' AS event FROM owner_task_activity WHERE task_id=ANY($1::text[]) AND source ? 'event'
       UNION SELECT task_id,event_id FROM task_scan_links WHERE task_id=ANY($1::text[])
       UNION SELECT task,event_id FROM (SELECT unnest(tasks) AS task,event_id FROM task_reads WHERE state='done' AND tasks&&$1::text[]) r WHERE task=ANY($1::text[])`,[[...work.keys()]])).rows;
@@ -866,32 +868,54 @@ export class TaskReadRepository {
     return [...work.values()].filter(({from})=>from.size).sort((a,b)=>a.at-b.at||(a.id<b.id?-1:1));
   }
   /** The next tasks of that work for a scan to look at (ADR-0498), at most `most`, after the one that `after` names, whose last news came
-   *  from the second `since` up to `until`, and how many are `left`; and the talk to look at them in: the messages of the group around
-   *  the last news of each, the later answers to the messages that brought it, and the reactions on them, also a late one on a message
-   *  that brought it. All of it is one stretch of talk, so a task that moves on in it was looked at with the talk after that too. */
-  private async nextWork(project:string,after:{at:number;id:string},since:number,until:number,most:number,to:Audience):
+   *  from the second `since` up to `until`, and how many are `left`; and the talk to look at them in, which is what was said of each since
+   *  its stage was last set (ADR-0500): the messages of the group around that moment and around its last news, and, while there are less
+   *  than `room`, around each one since that is about it or answers one that is, the newest first; with the reactions on all of these,
+   *  also a late one on a message that brought it. Another task joins while its last news lies in the talk after that of the one before. */
+  private async nextWork(project:string,after:{at:number;id:string},since:number,until:number,most:number,room:number,to:Audience):
     Promise<{left:number;tasks:OpenWork[];rows:Record<string,any>[];puts:ReactedOn[];cursor:{at:number;id:string}}> {
-    const s=this.s,left=(await this.openWork(project,to.space)).filter(({id,at})=>at>=since&&at<=until&&(at>after.at||at===after.at&&id>after.id)),tasks:OpenWork[]=[],near=new Set<string>();
+    const s=this.s,left=(await this.openWork(project,to.space)).filter(({id,at})=>at>=since&&at<=until&&(at>after.at||at===after.at&&id>after.id)),tasks:OpenWork[]=[],near=new Set<string>(),own=new Set<string>();
     if(!left.length)return {left:0,tasks,rows:[],puts:[],cursor:after};
     const sent=(await s.archive.pool.query(`SELECT id,object_id,revision,payload_hash,at FROM (${LATEST}) latest WHERE convert_from(payload,'UTF8')::jsonb ?| $2::text[] AND at<=$3 ORDER BY at,id`,
       [archiveScopes([to.space]),['message','edited_message'],until])).rows;
+    const replies=new Map<string,string[]>(),object=new Map(sent.map(row=>[row.id as string,row.object_id as string]));
+    for(const row of (await s.archive.pool.query(`SELECT event_id,target_id FROM source_relations WHERE kind='reply_to' AND event_id=ANY($1::text[])`,[[...object.keys()]])).rows)
+      replies.set(row.target_id,[...replies.get(row.target_id)??[],object.get(row.event_id)!]);
     // Takes the first `count` of these messages that say something, and tells when the last of them was sent. It goes past at most ten
-    // times as many, so a long run of messages that nobody can read yet costs no more than that.
-    const take=async(rows:typeof sent,count:number)=>{let at=0;for(const row of rows.slice(0,count*10)){if(!count)break;if(await this.look(row,to)){near.add(row.object_id);at=Number(row.at);count--;}}return at;};
+    // times as many, so a long run of messages that nobody can read yet costs no more than that, and costs it once.
+    const says=new Map<string,boolean>();
+    const take=async(rows:typeof sent,count:number)=>{
+      let at=0;
+      for(const row of rows.slice(0,count*10)) {
+        if(!count)break;
+        if(!says.has(row.id))says.set(row.id,!!await this.look(row,to));
+        if(says.get(row.id)){near.add(row.object_id);at=Number(row.at);count--;}
+      }
+      return at;
+    };
+    const around=async(at:number,later:number)=>{
+      const next=sent.findIndex(row=>Number(row.at)>at),spot=next<0?sent.length:next;
+      await take(sent.slice(0,spot).reverse(),LOOK_BEFORE+1);
+      return await take(sent.slice(spot),later)||at;
+    };
     let end=0;
     for(const task of left.slice(0,most)) {
-      if(tasks.length&&task.at>end)break;
-      const later=sent.findIndex(row=>Number(row.at)>task.at),spot=later<0?sent.length:later;
-      await take(sent.slice(0,spot).reverse(),LOOK_BEFORE+1);end=await take(sent.slice(spot),LOOK_AFTER)||task.at;tasks.push(task);
+      if(tasks.length&&(task.at>end||near.size>=room))break;
+      const about=new Set(task.from);
+      // An answer to a message about it is about it too, and so is an answer to that one.
+      for(const one of about)for(const answer of replies.get(one)??[])about.add(answer);
+      if(task.set<task.at)await around(task.set,LOOK_AFTER);
+      end=await around(task.at,LOOK_AFTER);
+      for(const row of sent.filter(row=>about.has(row.object_id)&&Number(row.at)>task.set).reverse())if(near.size<room)await around(Number(row.at),LOOK_BESIDE);
+      for(const one of about)own.add(one);
+      tasks.push(task);
     }
-    const {at:first}=tasks[0]!,{at,id}=tasks.at(-1)!,own=new Set(tasks.flatMap(({from})=>[...from])),on=new Map<string,Omit<ReactedOn,'put'>>();
-    const answers=new Set((await s.archive.pool.query(`SELECT event_id FROM source_relations WHERE kind='reply_to' AND target_id=ANY($1::text[])`,[[...own]])).rows.map(row=>row.event_id as string));
-    await take(sent.filter(row=>Number(row.at)>=first&&answers.has(row.id)).reverse(),LOOK_AFTER);
+    const first=Math.min(...tasks.map(task=>task.set)),{at,id}=tasks.at(-1)!,on=new Map<string,Omit<ReactedOn,'put'>>();
     for(const row of sent.filter(row=>near.has(row.object_id)||own.has(row.object_id))) {
       const shown=await this.look(row,to);
       if(shown)on.set(row.object_id,{row:row.id,space:shown.space,object:row.object_id,message:shown.message});
     }
-    const puts=(await this.reactionsOn([...on.keys()],to)).filter(({object,put})=>put.at<=until&&(near.has(object)||put.at>=first)).slice(-REACTIONS);
+    const puts=(await this.reactionsOn([...on.keys()],to)).filter(({object,put})=>put.at<=until&&(near.has(object)||put.at>=first)).slice(-LOOK_ROOM);
     return {left:left.length,tasks,rows:sent.filter(row=>near.has(row.object_id)),puts:puts.map(({object,put})=>({...on.get(object)!,put})),cursor:{at,id}};
   }
 
@@ -1348,22 +1372,25 @@ export class TaskReadRepository {
   }
 
   /** The owner has each open task of a project, or of one of its groups, `group`, looked at once more (POST /v1/tasks/look-again,
-   *  ADR-0498), for a list that a scan built before. With `apply` false it changes nothing and counts them as the list is now, and the
-   *  model calls that takes: the fewest when each question holds LOOK_TASKS tasks, the most when their news lie so far apart that each
-   *  needs its own. A task whose newer news a look finds while it stays open is looked at again, which comes on top. Like a rebuild's
-   *  scan it holds every read until it ends, so none is refused for a task that a look just changed, and it dates what it writes by the
-   *  messages. */
+   *  ADR-0498), for a list that a scan built before; with `days`, only those that had news in that many last days (ADR-0500). With
+   *  `apply` false it changes nothing and counts them as the list is now, and the model calls that takes: the fewest when each question
+   *  holds LOOK_TASKS tasks, the most when their news lie so far apart, or hold so much talk, that each needs its own. A task whose
+   *  newer news a look finds while it stays open is looked at again, which comes on top. Like a rebuild's scan it holds every read
+   *  until it ends, so none is refused for a task that a look just changed, and it dates what it writes by the messages. */
   async lookAgain(principal:Reader,input:unknown) {
     admin(principal);
-    const s=this.s,{project,group,apply,...rest}=object(input);
-    if(Object.keys(rest).length||typeof project!=='string'||!/^[a-f0-9]{64}$/.test(project)||group!==undefined&&typeof group!=='string'||typeof apply!=='boolean')throw new HttpError(400,'invalid_task_look');
+    const s=this.s,{project,group,days,apply,...rest}=object(input);
+    if(Object.keys(rest).length||typeof project!=='string'||!/^[a-f0-9]{64}$/.test(project)||group!==undefined&&typeof group!=='string'||typeof apply!=='boolean'
+      ||days!==undefined&&(typeof days!=='number'||!Number.isInteger(days)||days<1||days>3650))throw new HttpError(400,'invalid_task_look');
     if((await s.control.query(`SELECT state FROM projects WHERE id=$1`,[project])).rows[0]?.state!=='active')throw new HttpError(404,'task_scope_not_found');
     const groups=(await this.scanPlan(project,null)).groups.filter(one=>group===undefined||one===group);
     if(!groups.length)throw new HttpError(404,'task_group_not_found');
     if(apply&&(await s.control.query(`SELECT 1 FROM task_scans WHERE project_id=$1 AND state='running'`,[project])).rowCount)throw new HttpError(409,'task_scan_running');
-    const open=await Promise.all(groups.map(async one=>(await this.openWork(project,one)).length)),tasks=open.reduce((all,count)=>all+count,0);
+    const since=days===undefined?0:Math.floor(Date.now()/1000)-days*86400;
+    const open=await Promise.all(groups.map(async one=>(await this.openWork(project,one)).filter(({at})=>at>=since).length)),tasks=open.reduce((all,count)=>all+count,0);
     const least=modelCalls(0,open.reduce((all,count)=>all+Math.ceil(count/LOOK_TASKS),0)),most=modelCalls(0,tasks);
-    if(apply)await s.control.query(`INSERT INTO task_scans(id,project_id,groups,until,fresh,looks) VALUES($1,$2,$3,now(),true,true)`,[digest(canonical(['task-look-v1',project,randomBytes(16).toString('hex')])),project,groups]);
+    if(apply)await s.control.query(`INSERT INTO task_scans(id,project_id,groups,since,until,fresh,looks) VALUES($1,$2,$3,to_timestamp($4),now(),true,true)`,
+      [digest(canonical(['task-look-v1',project,randomBytes(16).toString('hex')])),project,groups,since||null]);
     return {apply,groups:groups.length,tasks,model_calls:least===most?least:`${least} to ${most}`};
   }
   /** How work moves in `group`, as a read is told it: what the owner wrote for its project (ADR-0459), and the group's own
@@ -1676,8 +1703,11 @@ export class TaskReadRepository {
       // So is a task of the model's own in a list read: a list brings no new work but its items.
       if(change.task!=='new'&&!fresh&&!task||fresh&&made.has(fresh.item)||list&&change.task==='new'&&!fresh)continue;
       const said=scan?.said.get(change.item),told=scan&&(scan.before??(said?.at??0)*1000);
-      // A history scan never changes a task that something happened to after what it read (ADR-0414).
-      if(told!==null&&task&&(task.touched??0)>told)continue;
+      // A history scan never changes a task that something happened to after what it read (ADR-0414). A look is shown all that was said
+      // since, so it is `late` only with what is older than the task's stage and who it waits on, by the minute, as a question tells
+      // times (ADR-0500).
+      const late=told!==null&&!!task&&(scan!.before===null?(task.since-task.since%60)*1000:task.touched??0)>told;
+      if(late&&scan!.before!==null)continue;
       if(fresh)made.add(fresh.item);
       // An answer may change one task more than once, as a window that shows it built and then finished does: each is a change of its own.
       const nth=task?asked.slice(0,index).filter(other=>aliases.tasks[other.task]===task.id).length:0;
@@ -1716,7 +1746,7 @@ export class TaskReadRepository {
         if(fields.due===task.due){delete fields.due;delete body.due_on;}
         if(fields.notes!==undefined&&fields.notes===cut(task.notes,NOTES_WRITTEN)){delete fields.notes;delete body.notes;}
         // A message the reader is sure is about a task, with nothing of it to change, still shows the task is alive (ADR-0411).
-        if(!Object.keys(body).length){if(change.sure&&!sender.readOnly){touched.set(task.id,told&&Math.max(told,touched.get(task.id)??0));if(said)about.push({event:said.event,task:task.id});}continue;}
+        if(!Object.keys(body).length){if(change.sure&&!late&&!sender.readOnly){touched.set(task.id,told&&Math.max(told,touched.get(task.id)??0));if(said)about.push({event:said.event,task:task.id});}continue;}
       }
       const shown:NonNullable<ReadChange['shown']>={...(fields.stage?{stage:view.stages.find(stage=>stage.id===fields.stage)?.name??fields.stage}:{}),
         ...(fields.waits_on?{waits_on:fields.waits_on.map(person=>people.get(person)??'Someone')}:{}),...(fields.blocked_by?{blocked_by:fields.blocked_by.map(other=>titles.get(other)??'A task')}:{})};
@@ -1728,7 +1758,7 @@ export class TaskReadRepository {
       const entry:ReadChange={task:target??null,title:task?.title??fields.title!,created:!task,fields,why:change.why,...(Object.keys(shown).length?{shown}:{}),...(Object.keys(was).length?{was}:{})};
       if(from)replaced.push(from);
       // Someone who may only read tasks changes none: what their message says is left out.
-      if(!change.sure||sender.readOnly){unsure.push(sender.readOnly&&change.sure?{...entry,problem:'sender_reads_only'}:entry);continue;}
+      if(!change.sure||late||sender.readOnly){unsure.push(sender.readOnly&&change.sure?{...entry,problem:'sender_reads_only'}:entry);continue;}
       if(!task&&!fresh&&++added>(scan?SCAN_NEW:READ_NEW)){unsure.push({...entry,problem:'too_many_new_tasks'});continue;}
       try {
         const written=await this.s.tasks.autoApply({event,project,group:said?.space??space,writer:said?{account:said.account,name:said.name||null}:writer,

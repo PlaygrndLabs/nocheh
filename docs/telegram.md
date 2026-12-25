@@ -266,8 +266,9 @@ history with Undo and a link to the message that shows it
 ([ADR-0465](adr/0465-a-reply-shows-what-it-answers-and-a-change-its-message.md)). Among so many messages
 it passes over some of what became of the work, such as an end told in passing or by a reaction. So once
 it has read them all it looks once more at each task that is still open, up to five at a time, with the
-talk after its last news, and moves the ones whose end or next step it finds. That takes up to five more
-model calls for each of them ([ADR-0498](adr/0498-a-scan-looks-once-more-at-each-open-task.md)).
+talk since its stage was last set, and moves the ones whose end or next step it finds. That takes up to
+five more model calls for each of them ([ADR-0498](adr/0498-a-scan-looks-once-more-at-each-open-task.md),
+[ADR-0500](adr/0500-a-look-shows-what-was-said-since-a-tasks-stage-was-set.md)).
 Tasks › Updates shows how far it got, with **Stop**
 ([ADR-0414](adr/0414-a-history-scan-fills-the-backlog.md)).
 Old work whose end nobody told stays open there. To clear it, press **Close old tasks** on the Backlog
