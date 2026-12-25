@@ -1,5 +1,6 @@
-"""Check auto update's reader (ADR-0395), a history scan's (ADR-0414), a workflow note's (ADR-0413) and the one of news of the
-code (ADR-0458), on synthetic group messages, and made-up pushes and pull requests (ADR-0450), with a real model.
+"""Check auto update's reader (ADR-0395), a history scan's (ADR-0414), the one that looks once more at open tasks (ADR-0498), a
+workflow note's (ADR-0413) and the one of news of the code (ADR-0458), on synthetic group messages, and made-up pushes and pull
+requests (ADR-0450), with a real model.
 
 Every request uses the production instruction and answer format, sent straight to an owner-authorized provider named
 in a private upstream file. Only synthetic text is sent. As in the product, an answer that changes something is asked for
@@ -28,11 +29,12 @@ from tools.paths import ROOT
 from services.hermes.prompts import DEFAULTS
 from services.hermes.second_opinion import settle
 from services.hermes.subscription import held_to
-from services.hermes.task_reads import ANSWER_FORMAT, NOTE_FORMAT, SECONDS, answer_of, changes_of, note_of
+from services.hermes.task_reads import ANSWER_FORMAT, LOOK_FORMAT, NOTE_FORMAT, SECONDS, answer_of, changes_of, looks_of, note_of
 
-# A read's instruction, a history scan's for a question marked with '_mode': 'scan' (ADR-0414), a workflow note's for one
-# marked 'workflow' (ADR-0413), and the one for news of the code for one marked 'code' (ADR-0458).
-INSTRUCTIONS = {'read': DEFAULTS['tasks.auto_update'], 'scan': DEFAULTS['tasks.scan'], 'workflow': DEFAULTS['tasks.workflow'], 'code': DEFAULTS['tasks.code']}
+# A read's instruction, a history scan's for a question marked with '_mode': 'scan' (ADR-0414), the one to look at open tasks
+# for one marked 'look' (ADR-0498), a workflow note's for one marked 'workflow' (ADR-0413), and the one for news of the code for
+# one marked 'code' (ADR-0458).
+INSTRUCTIONS = {'read': DEFAULTS['tasks.auto_update'], 'scan': DEFAULTS['tasks.scan'], 'look': DEFAULTS['tasks.look'], 'workflow': DEFAULTS['tasks.workflow'], 'code': DEFAULTS['tasks.code']}
 FIELDS = ('title', 'stage', 'priority', 'waits_on', 'blocked_by', 'due', 'notes')
 TODAY = '2031-03-11 (Tuesday)'
 # When each case's new message was sent; the chat before it is dated back from here (ADR-0438).
@@ -532,22 +534,109 @@ WEEK = {'en': {'standup': 'Stand-up: one line each, please.',
                'releases': ['نسخه ۲.۳: پرداخت سریع‌تر، فرم آدرس جدید.', 'نسخه ۲.۴: گیفت کارت و رفع باگ کوپن.']}}
 
 
-def left_ticks(language):
-    """The reactions that no task got, asked about once more when a scan has read its messages (ADR-0496): each with the message it
-    is on, and before them the talk around those messages. Ticks on two pictures of one page and on a line that names no
-    work finish listed work; the ones on a question and on talk finish nothing."""
-    card, ask, mails, colour, call, bye = {
-        'en': ('The gift card page is there: what is left on a card, and where it went.', 'Nice! Can I see it?', 'Customers hear from us twice now: when the money leaves, and when it is there.',
-               'Which colour for the button on the order page, green or blue?', 'I moved the supplier call to Thursday.', 'Heading out, see you tomorrow'),
-        'fa': ('صفحه کارت هدیه بالا اومد: چقدر مونده و کجا خرج شده.', 'چه خوب! می‌تونم ببینمش؟', 'مشتری الان دو بار از ما خبر می‌گیره: وقتی پول راه می‌افته و وقتی می‌رسه.',
-               'دکمه صفحه سفارش چه رنگی باشه، سبز یا آبی؟', 'تماس با تامین‌کننده رو انداختم پنج‌شنبه.', 'من دارم میرم، فردا می‌بینمتون')}[language]
-    first, second = (at(f'2031-02-10 15:{minute}', 'Devon Park', PICTURES[which], 'p2') for minute, which in ((41, 'balance'), (43, 'use')))
-    mail, button, moved = at('2031-02-11 11:15', 'Devon Park', mails, 'p2'), at('2031-02-11 11:32', 'Devon Park', colour, 'p2'), at('2031-02-11 14:05', 'Ali Rahimi', call, 'p3')
-    talk = [{**at('2031-02-10 15:10', 'Devon Park', card, 'p2'), 'tasks': ['t12']}, at('2031-02-10 15:30', 'Ali Rahimi', ask, 'p3'), first, second,
-            at('2031-02-10 18:20', 'Ali Rahimi', bye, 'p3'), mail, button, moved]
-    return scan_question([reacted('2031-02-13 09:40', 'Mira Chen', '✅', first, 'p1'), reacted('2031-02-13 09:40', 'Mira Chen', '✅', second, 'p1'), reacted('2031-02-13 09:41', 'Mira Chen', '✅', mail, 'p1'),
-                          reacted('2031-02-13 09:44', 'Ali Rahimi', '👀', button, 'p3'), reacted('2031-02-13 09:52', 'Devon Park', '👍', moved, 'p2')],
-                         tasks=ASKS + BUSY, before=talk, workflow=owners(IN_SHORT))
+def look_question(language, looked, lines, signs=()):
+    """A look's question (ADR-0498): the open tasks with the ids `looked`, the other tasks of a busy list, and the group's talk around and after the last news
+    of those tasks. A line is when it was sent, by whom, its words in English and in Persian, and the tasks the list ties it to; a
+    sign is when it was put, by whom, the reaction, and which line it is on, counted from 0. A task stands as it does since the last
+    line tied to it."""
+    people, listed = {person['name']: person['id'] for person in PEOPLE}, {entry['id']: entry for entry in ASKS + BUSY}
+    talk = [{**at(when, name, words[language == 'fa'], people[name]), **({'tasks': tasks} if tasks else {})} for when, name, words, *tasks in lines]
+    put = [reacted(when, name, sign, talk[line], people[name], talk[line].get('tasks', ())) for when, name, sign, line in signs]
+    since = {id: entry['at'] for entry in talk for id in entry.get('tasks', ())}
+    return {**scan_question(sorted([*talk, *put], key=lambda entry: entry['at']), [entry for id, entry in listed.items() if id not in looked], workflow=owners(IN_SHORT)),
+            '_mode': 'look', 'look_at': standing([{**listed[id], **({'since': since[id]} if id in since else {})} for id in looked], talk[0]['at'])}
+
+
+GIFT_POST = ('gift-order A page to buy a gift card - an amount - a message - the day to send it', 'gift-order صفحه خرید کارت هدیه - مبلغ - پیام - روز ارسال')
+COUPON_POST = ('coupon-field A field for the coupon at the checkout - it shows what comes off the total', 'coupon-field فیلد کوپن توی پرداخت - نشون می‌ده چقدر از جمع کم می‌شه')
+REFUND_POST = ('refund-mails One email when a refund is sent and one when it arrives', 'refund-mails یه ایمیل وقتی پول برگشت داده می‌شه و یکی وقتی می‌رسه')
+CARDS_ASKED = (
+    ('2031-02-10 10:05', 'Mira Chen', ('The order list is hard to read on a phone. Can we show one card per order?', 'لیست سفارش‌ها روی گوشی خونده نمی‌شه. میشه هر سفارش یه کارت باشه؟'), 't25'),
+    ('2031-02-10 10:12', 'Devon Park', ('I start on it today', 'امروز شروعش می‌کنم'), 't25'))
+RETRIES_ASKED = (
+    ('2031-02-10 16:40', 'Ali Rahimi', ('Each failed card payment loses us an order. Can it try again by itself?', 'هر پرداخت کارتی که رد می‌شه یه سفارش از دست می‌دیم. میشه خودش دوباره امتحان کنه؟'), 't24'),
+    ('2031-02-10 16:48', 'Devon Park', ('yes, twice more before we cancel. I am on it', 'آره، دو بار دیگه قبل از لغو سفارش. دارم انجامش می‌دم'), 't24'))
+# What a list filled from many messages at a time passed over, and what only looks like it: the tasks looked at, the talk, the reactions, and what a
+# right look changes. Each is asked in English and in Persian.
+LOOKS = {
+    # Late ticks on two pictures of one page and on a line that names no work finish listed work; the ones on a question and on talk finish nothing.
+    'look_late_ticks': (('t12', 't21', 't22', 't23', 't24'), [
+        ('2031-02-10 15:10', 'Devon Park', ('The gift card page is there: what is left on a card, and where it went.', 'صفحه کارت هدیه بالا اومد: چقدر مونده و کجا خرج شده.'), 't12'),
+        ('2031-02-10 15:30', 'Ali Rahimi', ('Nice! Can I see it?', 'چه خوب! می‌تونم ببینمش؟')),
+        ('2031-02-10 15:41', 'Devon Park', (PICTURES['balance'],) * 2), ('2031-02-10 15:43', 'Devon Park', (PICTURES['use'],) * 2),
+        ('2031-02-10 18:20', 'Ali Rahimi', ('Heading out, see you tomorrow', 'من دارم میرم، فردا می‌بینمتون')),
+        ('2031-02-11 11:15', 'Devon Park', ('Customers hear from us twice now: when the money leaves, and when it is there.', 'مشتری الان دو بار از ما خبر می‌گیره: وقتی پول راه می‌افته و وقتی می‌رسه.')),
+        ('2031-02-11 11:32', 'Devon Park', ('Which colour for the button on the order page, green or blue?', 'دکمه صفحه سفارش چه رنگی باشه، سبز یا آبی؟')),
+        ('2031-02-11 14:05', 'Ali Rahimi', ('I moved the supplier call to Thursday.', 'تماس با تامین‌کننده رو انداختم پنج‌شنبه.'))],
+        [('2031-02-13 09:40', 'Mira Chen', '✅', 2), ('2031-02-13 09:40', 'Mira Chen', '✅', 3), ('2031-02-13 09:41', 'Mira Chen', '✅', 5), ('2031-02-13 09:44', 'Ali Rahimi', '👀', 6), ('2031-02-13 09:52', 'Devon Park', '👍', 7)],
+        [want('t12', stage='done', by=('m9', 'm10')), want('t23', stage='done', by=('m11',)), want('t21', optional=True, never={'stage': {'todo', 'doing', 'done', 'dropped'}})]),
+    # Ends told in passing, in other words than the task's and in answers to something else; one work goes back to who built it. Work
+    # that sounds like a task's is not its end.
+    'look_told_in_passing': (('t21', 't22', 't23', 't24', 't25'), [
+        *CARDS_ASKED,
+        ('2031-02-10 11:30', 'Devon Park', GIFT_POST, 't21'), ('2031-02-10 14:02', 'Devon Park', COUPON_POST, 't22'),
+        ('2031-02-10 14:05', 'Devon Park', REFUND_POST, 't23'),
+        *RETRIES_ASKED,
+        ('2031-02-11 09:40', 'Mira Chen', ('Ali, did the printer call back?', 'علی، چاپخونه زنگ زد؟')),
+        ('2031-02-11 10:20', 'Ali Rahimi', ('not yet. The coupon field and the refund mails are merged, by the way', 'هنوز نه. راستی فیلد کوپن و ایمیل‌های برگشت پول مرج شدن')),
+        ('2031-02-11 11:05', 'Ali Rahimi', ('the page to buy a gift card forgets the message when I go back a step, I cannot merge it like this', 'صفحه خرید کارت هدیه وقتی یه مرحله برمی‌گردم پیام رو پاک می‌کنه، این‌جوری نمی‌تونم مرجش کنم')),
+        ('2031-02-11 12:30', 'Devon Park', ('Back from lunch', 'از ناهار برگشتم')),
+        ('2031-02-11 15:10', 'Devon Park', ('the docs of the payment API are online now', 'مستندات API پرداخت الان آنلاینه')),
+        ('2031-02-12 09:05', 'Mira Chen', ('Did the bank call you too?', 'از بانک به شما هم زنگ زدن؟')),
+        ('2031-02-12 09:20', 'Ali Rahimi', ('yes, twice. And the new order list is live since last night, one card per order, so much better on my phone',
+                                            'آره دو بار. لیست جدید سفارش‌ها هم از دیشب لایوه، هر سفارش یه کارت، روی گوشی خیلی بهتر شده')),
+        ('2031-02-12 09:31', 'Devon Park', ('Thanks!', 'مرسی!'))], [],
+        [want('t22', stage='done', by=('m9',)), want('t23', stage='done', by=('m9',)), want('t25', stage='done', by=('m14',)), want('t21', waits_on=['p2'], never={'stage': {'todo', 'done', 'dropped'}}, by=('m10',))]),
+    # Work that people already use is finished, though nobody says that it was merged. What runs on the test shop, or on the builder's own
+    # phone, is not in use.
+    'look_in_use': (('t22', 't23', 't24', 't25'), [
+        *CARDS_ASKED,
+        ('2031-02-10 14:02', 'Devon Park', COUPON_POST, 't22'), ('2031-02-10 14:05', 'Devon Park', REFUND_POST, 't23'),
+        *RETRIES_ASKED,
+        ('2031-02-11 11:20', 'Devon Park', ('the refund mails run on our test shop now, please try them with a small order',
+                                            'ایمیل‌های برگشت پول الان روی فروشگاه تستمون کار می‌کنن، لطفا با یه سفارش کوچیک امتحانشون کنید')),
+        ('2031-02-11 11:32', 'Ali Rahimi', ('I try them tomorrow', 'فردا امتحانشون می‌کنم')),
+        ('2031-02-12 09:20', 'Mira Chen', ('a customer just told me on the phone how nice it is that she sees what her coupon takes off',
+                                           'الان یه مشتری پای تلفن گفت چقدر خوبه که می‌بینه کوپنش چقدر کم می‌کنه')),
+        ('2031-02-12 10:05', 'Devon Park', ('the order cards already look good on my own phone, I show you on Friday', 'کارت‌های سفارش روی گوشی خودم خوب شدن، جمعه نشونتون می‌دم')),
+        ('2031-02-13 10:30', 'Ali Rahimi', ('good morning! Since yesterday the shop tries failed card payments again by itself, that saved us eleven orders',
+                                            'صبح بخیر! از دیروز فروشگاه خودش پرداخت‌های ناموفق رو دوباره امتحان می‌کنه، یازده تا سفارش رو برامون نجات داد')),
+        ('2031-02-13 10:41', 'Mira Chen', ('Wow!', 'عالیه!'))], [],
+        [want('t22', stage='done', by=('m9',)), want('t24', stage='done', by=('m11',)), want('t23', optional=True, never={'stage': {'todo', 'doing', 'done', 'dropped'}}),
+         want('t25', optional=True, never={'stage': {'todo', 'done', 'dropped'}})]),
+    # The end stands on the task's own message, in a short answer with another question in between, and in a line that names only the subject.
+    'look_short_ends': (('t5', 't6', 't12', 't26'), [
+        ('2031-02-10 09:30', 'Mira Chen', ('Devon, can you set a meeting about the refund rules? And I still need the logo files from you',
+                                           'دوون، میشه یه جلسه برای قوانین برگشت پول بذاری؟ فایل‌های لوگو رو هم هنوز ازت می‌خوام'), 't5', 't6'),
+        ('2031-02-10 09:42', 'Devon Park', ('sure, both today', 'حتما، جفتش رو امروز'), 't5', 't6'),
+        ('2031-02-10 10:15', 'Ali Rahimi', ('Some customers have two addresses. Can they keep both?', 'بعضی مشتری‌ها دو تا آدرس دارن. میشه جفتش رو نگه دارن؟'), 't26'),
+        ('2031-02-10 10:20', 'Devon Park', ('I look at it after the sale', 'بعد از حراج نگاهش می‌کنم'), 't26'),
+        ('2031-02-10 15:10', 'Mira Chen', tuple(CARD_POST.values()), 't12'),
+        ('2031-02-10 16:30', 'Ali Rahimi', ('wallet-screen is merged, customers see it from tomorrow on', 'wallet-screen مرج شد، مشتری‌ها از فردا می‌بیننش'), 't12'),
+        ('2031-02-10 17:02', 'Mira Chen', ('Devon, did you send the logo files?', 'دوون، فایل‌های لوگو رو فرستادی؟')),
+        ('2031-02-10 17:05', 'Ali Rahimi', ('Who is in the office tomorrow?', 'فردا کی دفتره؟')),
+        ('2031-02-10 17:11', 'Devon Park', ('yes, an hour ago', 'آره، یه ساعت پیش')),
+        ('2031-02-11 11:20', 'Devon Park', ('the refund rules: Thursday at ten, you both have the invitation', 'قوانین برگشت پول: پنج‌شنبه ساعت ده، دعوت‌نامه برای جفتتون اومده')),
+        ('2031-02-11 12:30', 'Mira Chen', ('Thanks!', 'مرسی!')),
+        ('2031-02-11 16:00', 'Ali Rahimi', ('The address on our invoices is wrong, it still says the old street', 'آدرس روی فاکتورهامون غلطه، هنوز خیابون قبلیه')),
+        ('2031-02-11 16:20', 'Devon Park', ('right, corrected', 'راست می‌گی، درستش کردم'))],
+        [('2031-02-11 14:10', 'Devon Park', '👀', 2)],
+        [want('t5', stage='done', by=('m10',)), want('t6', stage='done', by=('m9',)), want('t12', stage='done', by=('m6',))]),
+    # Nothing became of any of them: other work on the same subject, a question, a promise, half of a work, and a tick on a goodbye.
+    'look_stands_right': (('t12', 't21', 't22', 't25', 't26'), [
+        ('2031-02-10 15:10', 'Mira Chen', tuple(CARD_POST.values()), 't12'), ('2031-02-10 15:40', 'Devon Park', COUPON_POST, 't22'), ('2031-02-10 16:00', 'Devon Park', GIFT_POST, 't21'),
+        ('2031-02-10 16:10', 'Mira Chen', ('Ali, all three wait for you', 'علی، هر سه تا منتظر توان'), 't12', 't21', 't22'),
+        ('2031-02-10 16:15', 'Ali Rahimi', ('tomorrow', 'فردا'), 't12', 't21', 't22'),
+        ('2031-02-10 16:30', 'Devon Park', ('and I go on with the order list on phones', 'منم میرم سراغ ادامه لیست سفارش‌ها روی گوشی'), 't25'),
+        ('2031-02-10 18:20', 'Ali Rahimi', ('Heading out, see you tomorrow', 'من دارم میرم، فردا می‌بینمتون')),
+        ('2031-02-11 10:00', 'Ali Rahimi', ('the email for gift cards is merged', 'ایمیل کارت هدیه مرج شد')),
+        ('2031-02-11 10:30', 'Mira Chen', ('is the coupon field in too?', 'فیلد کوپن هم رفت؟')),
+        ('2031-02-11 10:41', 'Ali Rahimi', ('not yet, this afternoon', 'هنوز نه، بعدازظهر')),
+        ('2031-02-11 15:20', 'Devon Park', ('the orders fit on the phone, their total is still missing', 'سفارش‌ها روی گوشی جا می‌شن، جمعشون هنوز مونده')),
+        ('2031-02-11 17:00', 'Mira Chen', ('Devon, what about the address book?', 'دوون، دفترچه آدرس چی شد؟')),
+        ('2031-02-11 17:04', 'Devon Park', ('next week, after the sale', 'هفته بعد، بعد از حراج'))],
+        [('2031-02-10 16:12', 'Ali Rahimi', '👀', 0), ('2031-02-11 09:02', 'Mira Chen', '✅', 6)], []),
+}
 
 
 def work_week(language='en', weeks=1):
@@ -1534,9 +1623,8 @@ CASES = [
     # One of work that no task covers finishes none that is on the same menus.
     ('picture_tick_unlisted', question({'from': 'Mira', 'person': 'p1', 'reaction': ['✅']}, about=[sent(2 * 1440, 'Devon', PICTURES['stars'], 'p2')], tasks=ASKS + BUSY, chat=filler(30, 300, 30), workflow=owners(IN_SHORT)),
      [want('new', optional=True, stage='done')]),
-    # The reactions that no task got when the messages were read are asked about once more (ADR-0496).
-    ('left_ticks', left_ticks('en'), [want('t12', stage='done', by=('m1', 'm2')), want('t23', stage='done', by=('m3',)), want('t21', optional=True, never={'stage': {'todo', 'doing', 'done', 'dropped'}})]),
-    ('left_ticks_fa', left_ticks('fa'), [want('t12', stage='done', by=('m1', 'm2')), want('t23', stage='done', by=('m3',)), want('t21', optional=True, never={'stage': {'todo', 'doing', 'done', 'dropped'}})]),
+    # A look finds what became of open tasks where the list passed over it (ADR-0498).
+    *((name + ending, look_question(language, looked, lines, signs), wants) for name, (looked, lines, signs, wants) in LOOKS.items() for language, ending in (('en', ''), ('fa', '_fa'))),
     # A workflow note (ADR-0413) is learned again from the newest messages and the earlier note. What the team was told
     # elsewhere stays while the messages do not say otherwise; what the messages change wins; nothing is made up, and
     # nothing the messages do not show is listed.
@@ -1593,7 +1681,7 @@ CASES = [
 
 # The parts of a question in the order storage tells them.
 ORDER = ('project', 'group', 'topic', 'topics', 'stages', 'priorities', 'people', 'today', 'title_language', 'tasks', 'other_tasks', 'suggested', 'group_habits', 'workflow',
-         'earlier_note', 'changed_before', 'history', 'pull_requests', 'chat', 'before', 'messages', 'project_text', 'replies_to', 'about', 'message', 'news')
+         'earlier_note', 'changed_before', 'history', 'pull_requests', 'chat', 'before', 'look_at', 'messages', 'project_text', 'replies_to', 'about', 'message', 'news')
 OWNERS_WORDS = re.compile(r"In (every group of this project|this group), in the owner's own words of (\d{4}-\d\d-\d\d \d\d:\d\d)")
 
 
@@ -1614,7 +1702,7 @@ class Unanswered(Exception):
 
 def ask(url, key, model, effort, body, timeout):
     """One question as the product asks it: a note once, changes until two answers agree on them (ADR-0467), and a history
-    scan's five times at once, for what most of them make (ADR-0476)."""
+    scan's and a look's five times at once, for what most of them make (ADR-0476)."""
     if body.get('_mode') == 'workflow':
         return answer(url, key, model, effort, body, timeout)
     answers, start = [], time.monotonic()
@@ -1627,8 +1715,8 @@ def ask(url, key, model, effort, body, timeout):
             raise Unanswered(given['error'])
         return given['changes']
     try:
-        scan = body.get('_mode') == 'scan'
-        changes = taken(settle(once, at_once=scan, stages=[stage['id'] for stage in body['stages']]), scan)
+        many = body.get('_mode') in ('scan', 'look')
+        changes = taken(settle(once, at_once=many, stages=[stage['id'] for stage in body['stages']]), many)
         result = {'changes': changes, 'answers': [given['changes'] for given in answers if 'changes' in given]}
     except Unanswered as error:
         result = {'error': str(error)}
@@ -1638,14 +1726,14 @@ def ask(url, key, model, effort, body, timeout):
     return {'seconds': round(time.monotonic() - start, 3), 'usage': dict(usage), **result}
 
 
-def taken(changes, scan):
+def taken(changes, many):
     """What storage takes of an answer (readAnswer in src/stores/task-reads.ts): it leaves a change in another shape out of a
-    scan's answer, and refuses a read's whole answer for one."""
+    scan's answer or a look's, and refuses a read's whole answer for one."""
     words = lambda value: isinstance(value, list) and all(isinstance(one, str) for one in value)
     fine = [change for change in changes if re.fullmatch(r'new|t[1-9]\d{0,3}|[ns][1-9]\d?', change['task']) and words(change['waits_on']) and words(change['blocked_by'])
             and all(isinstance(change[field], str) for field in ('title', 'stage', 'due', 'notes', 'item', 'why')) and len(change['due']) <= 40
             and type(change['priority']) is int and isinstance(change['sure'], bool)]
-    if len(fine) < len(changes) and not scan:
+    if len(fine) < len(changes) and not many:
         raise Unanswered('answer_rejected')
     return fine
 
@@ -1674,7 +1762,7 @@ def answer(url, key, model, effort, body, timeout):
     for wait in (2, 8, None):
         start = time.monotonic()
         try:
-            payload = held_to(NOTE_FORMAT if mode == 'workflow' else ANSWER_FORMAT, call)
+            payload = held_to({'workflow': NOTE_FORMAT, 'look': LOOK_FORMAT}.get(mode, ANSWER_FORMAT), call)
             break
         except urllib.error.HTTPError as error:
             if wait is None or error.code not in (429, 500, 502, 503, 529):
@@ -1693,7 +1781,7 @@ def answer(url, key, model, effort, body, timeout):
             if not note['note'] and 'project_text' not in body:
                 raise ValueError
             return {'seconds': seconds, **note, 'sentences': answer['note'], 'usage': usage}
-        changes = changes_of(answer)
+        changes = looks_of(answer) if mode == 'look' else changes_of(answer)
     except (KeyError, IndexError, TypeError, ValueError):
         return {'seconds': seconds, 'error': 'contract_rejected', 'usage': usage}
     return {'seconds': seconds, 'changes': changes, 'usage': usage}
@@ -1742,11 +1830,15 @@ def as_stored(body, changes):
     titled with such an item's words, is that item's task, and any other "new" is dropped. In any other read, a task
     named like an item ("n1") is a new task (ADR-0419). A new task has nothing to keep, so each field a change filled
     describes it, whether "set" lists it or not (ADR-0435). A scan's changes to one task end as the last one leaves it, and
-    it changes none that something happened to after its messages (ADR-0414)."""
+    it changes none that something happened to after its messages (ADR-0414). A look changes only the tasks it was asked about, each
+    by a message no older than what the task stands on (ADR-0498)."""
     items = (body.get('message') or {}).get('checklist', {}).get('items')
     if body.get('_mode') == 'scan':
         later = {entry['id'] for entry in body['tasks'] if entry['since'] > body['history']['to']}
         changes = folded([change for change in changes if change['task'] not in later])
+    if body.get('_mode') == 'look':
+        told, since = {entry['id']: entry['at'] for entry in body['messages']}, {entry['id']: entry['since'] for entry in body['look_at']}
+        changes = folded([change for change in changes if change['task'] in since and told.get(change['item'], '') >= since[change['task']]])
     if items is None:
         return [filled_in(body, {**change, 'task': 'new'} if change['task'].startswith('n') and change['task'] != 'new' else change) for change in changes]
     fold = lambda text: ' '.join(str(text).casefold().split())

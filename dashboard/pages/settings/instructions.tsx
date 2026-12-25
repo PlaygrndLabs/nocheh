@@ -207,6 +207,11 @@ export const instructions: {key: string; title: string; hint: string}[] = [
     hint: 'Used when you ask Nocheh in your private chat to read a project’s past messages for tasks and approve its card. It tells the model how to read a few dozen past messages at once and say what work they show. What it finds waits in the backlog. Keep the JSON answer it asks for: Nocheh checks that answer and drops anything else.',
   },
   {
+    key: 'tasks.look',
+    title: 'Looking once more at open tasks',
+    hint: 'Used once Nocheh has read a project’s past messages for tasks, or built its list again. It tells the model how to find out, from the messages around and after a task’s last news, what became of each task that is still open. Keep the JSON answer it asks for: Nocheh checks that answer and drops anything else.',
+  },
+  {
     key: 'tasks.code',
     title: 'Updating tasks from the code',
     hint: 'Used when “Update tasks from group messages” is on in Settings › Tasks and a project has its GitLab or its GitHub repositories connected. It tells the model how to read a push, or what just happened to a pull request, together with the group’s chat, and decide what it changes in the task list. Write how your team works in “How this project works” on the project’s page, or in the group’s own note, not here. Keep the JSON answer it asks for: Nocheh checks that answer and drops anything else.',

@@ -263,13 +263,11 @@ before it, and adds the work they show, finished work too, each dated by its mes
 waits in the backlog, so the pinned list stays short; a task comes back to it once someone talks
 about it. It never changes a task that changed after those messages, and each change is in its task's
 history with Undo and a link to the message that shows it
-([ADR-0465](adr/0465-a-reply-shows-what-it-answers-and-a-change-its-message.md)). Reactions are easy to
-pass over among so many messages. So it asks once more about those from an export that belong to no task
-yet, a few at a time, with the talk around them
-([ADR-0496](adr/0496-the-reactions-that-no-task-got-are-asked-about-once-more.md)). At the end it reads
-one by one what it had passed over on work that is still open: later answers, and reactions from an
-export. Each of these takes one to three model calls on top of the card's count
-([ADR-0492](adr/0492-the-last-words-on-open-work-are-read-alone.md)).
+([ADR-0465](adr/0465-a-reply-shows-what-it-answers-and-a-change-its-message.md)). Among so many messages
+it passes over some of what became of the work, such as an end told in passing or by a reaction. So once
+it has read them all it looks once more at each task that is still open, up to five at a time, with the
+talk after its last news, and moves the ones whose end or next step it finds. That takes up to five more
+model calls for each of them ([ADR-0498](adr/0498-a-scan-looks-once-more-at-each-open-task.md)).
 Tasks › Updates shows how far it got, with **Stop**
 ([ADR-0414](adr/0414-a-history-scan-fills-the-backlog.md)).
 Old work whose end nobody told stays open there. To clear it, press **Close old tasks** on the Backlog

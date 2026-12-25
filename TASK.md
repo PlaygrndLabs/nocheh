@@ -228,12 +228,11 @@ Checks and follow-ups:
   group's pinned list stays as it is until the scan is over
   ([ADR-0489](docs/adr/0489-a-groups-pinned-list-stays-while-a-rebuild-scans.md)). Then check the new list against the chat: what
   stands as finished this week, open tasks whose message has a tick, and tasks for the same work, above all where the list held
-  more than 300 tasks before [ADR-0491](docs/adr/0491-a-long-list-shows-the-work-touched-last.md) was live. Then have the reactions
-  that no task got asked about once more ([ADR-0496](docs/adr/0496-the-reactions-that-no-task-got-are-asked-about-once-more.md))
-  and the last words on its open work read ([ADR-0492](docs/adr/0492-the-last-words-on-open-work-are-read-alone.md)): one route,
-  count first, with [ADR-0494](docs/adr/0494-a-picture-is-read-with-the-words-it-was-sent-with.md) and
+  more than 300 tasks before [ADR-0491](docs/adr/0491-a-long-list-shows-the-work-touched-last.md) was live. Then have each open
+  task looked at once more ([ADR-0498](docs/adr/0498-a-scan-looks-once-more-at-each-open-task.md)): count first, with
+  [ADR-0494](docs/adr/0494-a-picture-is-read-with-the-words-it-was-sent-with.md) and
   [ADR-0495](docs/adr/0495-a-picture-is-shown-by-what-it-shows-first.md) live, since many ticks stand on a picture. Check the
-  tasks that they finish. Last, close the open tasks that nobody mentioned for 60 days
+  tasks that it finishes. Last, close the open tasks that nobody mentioned for 60 days
   ([ADR-0497](docs/adr/0497-the-owner-closes-old-open-work-at-once.md)): count first, and only now, since a closed task is not
   looked at again.
 - Messages wait while no model answers ([ADR-0483](docs/adr/0483-a-message-waits-while-no-model-answers.md)): after the next
