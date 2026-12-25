@@ -29,7 +29,7 @@ from tools.paths import ROOT
 from services.hermes.prompts import DEFAULTS
 from services.hermes.second_opinion import settle
 from services.hermes.subscription import held_to
-from services.hermes.task_reads import ANSWER_FORMAT, LOOK_FORMAT, NOTE_FORMAT, SECONDS, answer_of, changes_of, looks_of, note_of
+from services.hermes.task_reads import ANSWER_FORMAT, LOOK_FORMAT, NOTE_FORMAT, SECONDS, answer_of, changes_of, note_of
 
 # A read's instruction, a history scan's for a question marked with '_mode': 'scan' (ADR-0414), the one to look at open tasks
 # for one marked 'look' (ADR-0498), a workflow note's for one marked 'workflow' (ADR-0413), and the one for news of the code for
@@ -40,9 +40,11 @@ TODAY = '2031-03-11 (Tuesday)'
 # When each case's new message was sent; the chat before it is dated back from here (ADR-0438).
 MESSAGE_AT = '2031-03-11 10:00'
 
-STAGES = [{'id': 'todo', 'name': 'To do', 'kind': 'open'}, {'id': 'doing', 'name': 'In progress', 'kind': 'open'},
-          {'id': 'review', 'name': 'Review', 'kind': 'open'}, {'id': 'done', 'name': 'Done', 'kind': 'done'},
-          {'id': 'dropped', 'name': 'Dropped', 'kind': 'dropped'}]
+STAGES = [{'id': 'todo', 'name': 'To do', 'kind': 'not_started'}, {'id': 'doing', 'name': 'In progress', 'kind': 'active'},
+          {'id': 'review', 'name': 'Review', 'kind': 'active'}, {'id': 'done', 'name': 'Done', 'kind': 'done'},
+          {'id': 'dropped', 'name': 'Dropped', 'kind': 'cancelled'}]
+# The stages of a project whose owner set none (src/stores/task-settings.ts) have no review: there built work waits.
+FIRST_STAGES = [*STAGES[:2], {'id': 'waiting', 'name': 'Waiting', 'kind': 'active'}, *STAGES[3:]]
 PRIORITIES = [{'level': level, 'name': name} for level, name in enumerate(('None', 'Low', 'Medium', 'High', 'Urgent'))]
 PEOPLE = [{'id': 'p1', 'name': 'Mira Chen'}, {'id': 'p2', 'name': 'Devon Park'}, {'id': 'p3', 'name': 'Ali Rahimi'}]
 
@@ -1730,6 +1732,20 @@ def as_asked(body):
     return {part: body[part] for part in ORDER if part in body}
 
 
+def staged(value, was, now):
+    """A question or its answer with one stage in the place of another."""
+    if isinstance(value, dict):
+        return {name: now if name == 'stage' and one == was else staged(one, was, now) for name, one in value.items()}
+    return [staged(one, was, now) for one in value] if isinstance(value, list) else value
+
+
+def ask_in(stages, url, key, model, effort, body, timeout):
+    """One question, asked of a project with STAGES or, for 'first', with FIRST_STAGES, where what these cases know as review is waiting."""
+    if stages != 'first' or body.get('_mode') == 'workflow':
+        return ask(url, key, model, effort, body, timeout)
+    return staged(ask(url, key, model, effort, {**staged(body, 'review', 'waiting'), 'stages': FIRST_STAGES}, timeout), 'waiting', 'review')
+
+
 class Unanswered(Exception):
     """A question with no answer storage would take: the read is asked again later."""
 
@@ -1747,7 +1763,7 @@ def ask(url, key, model, effort, body, timeout):
         given.update(answer(url, key, model, effort, body, timeout))
         if 'error' in given:
             raise Unanswered(given['error'])
-        return given['changes']
+        return says(given['changes'], body)
     try:
         many = body.get('_mode') in ('scan', 'look')
         changes = taken(settle(once, at_once=many, stages=[stage['id'] for stage in body['stages']]), many)
@@ -1758,6 +1774,11 @@ def ask(url, key, model, effort, body, timeout):
     for given in answers:
         usage.update({name: count for name, count in given.get('usage', {}).items() if isinstance(count, (int, float))})
     return {'seconds': round(time.monotonic() - start, 3), 'usage': dict(usage), **result}
+
+
+def says(changes, body):
+    """What an answer has a say on. One to a look names each task it was asked about, so an entry with nothing to set is no say."""
+    return [change for change in changes if change['set'] or body.get('_mode') != 'look']
 
 
 def taken(changes, many):
@@ -1815,7 +1836,7 @@ def answer(url, key, model, effort, body, timeout):
             if not note['note'] and 'project_text' not in body:
                 raise ValueError
             return {'seconds': seconds, **note, 'sentences': answer['note'], 'usage': usage}
-        changes = looks_of(answer) if mode == 'look' else changes_of(answer)
+        changes = changes_of(answer)
     except (KeyError, IndexError, TypeError, ValueError):
         return {'seconds': seconds, 'error': 'contract_rejected', 'usage': usage}
     return {'seconds': seconds, 'changes': changes, 'usage': usage}
@@ -1981,6 +2002,8 @@ def main():
     # 1:0:6 is the few messages reads had before; production reads with 168:30.
     parser.add_argument('--window', action='append', help='Chat window HOURS[:LEAST[:MOST]]; default 168:30.')
     parser.add_argument('--talk', type=int, default=0, metavar='CHARACTERS', help="Made-up talk around each read's chat, as in a busy group, and right before a scan's window; production shows a read up to 100,000 characters.")
+    parser.add_argument('--stages', choices=('review', 'first'), default='review',
+                        help="The project's stages: with a review, or 'first', the ones a new project has, with waiting in its place.")
     parser.add_argument('--case', action='append', help="Only this case, or the ones a pattern such as 'code_*' names; repeat for each.")
     args = parser.parse_args()
     if args.repeat < 1 or args.jobs < 1:
@@ -1999,16 +2022,16 @@ def main():
     except (OSError, ValueError) as error:
         parser.error(str(error) if isinstance(error, ValueError) else 'upstream_file_unreadable')
     args.output.mkdir(parents=True, exist_ok=True, mode=0o700)
-    results = {'synthetic_only': True, 'reasoning_effort': args.reasoning_effort, 'models': {}}
+    results = {'synthetic_only': True, 'reasoning_effort': args.reasoning_effort, 'stages': args.stages, 'models': {}}
     for model, (window, hours, least, most) in [(model, window) for model in args.model for window in windows]:
         label = model if len(windows) == 1 else f'{model} chat {window}'
         rows = []
         asked = [(round_, name, talked(windowed(body, hours, least, most), args.talk, 'fa' if name.endswith('_fa') else 'en'), expected)
                  for round_ in range(args.repeat) for name, body, expected in cases]
         with ThreadPoolExecutor(args.jobs) as pool:
-            for (round_, name, body, expected), result in zip(asked, pool.map(lambda one: ask(spec['url'], spec['key'], model, args.reasoning_effort, one[2], args.timeout), asked)):
+            for (round_, name, body, expected), result in zip(asked, pool.map(lambda one: ask_in(args.stages, spec['url'], spec['key'], model, args.reasoning_effort, one[2], args.timeout), asked)):
                 # The first answer, scored as if it had stood alone, shows what the second opinion is worth.
-                alone = score(expected, {'changes': result['answers'][0]}, body) if result.get('answers') else {}
+                alone = score(expected, {'changes': says(result['answers'][0], body)}, body) if result.get('answers') else {}
                 rows.append({'case': name, 'round': round_, **score(expected, result, body), 'seconds': result['seconds'], 'chat': len(body.get('chat', ())),
                              'usage': result.get('usage', {}), 'changes': result.get('changes', []), **{part: result[part] for part in ('note', 'changed', 'sentences') if part in result},
                              'first': {field: alone[field] for field in ('wrong', 'missed') if alone}, 'answers': result.get('answers', [])})

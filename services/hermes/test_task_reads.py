@@ -209,8 +209,12 @@ class TaskReadTests(unittest.TestCase):
         # Every answer names both tasks (ADR-0498). Three finish the first one; only two give up the other, which so stays as it is.
         answers = [reply({'changes': [{**came, **first}, {**gone, **second}]}) for first, second in [({}, stands)] * 3 + [(stands, {})] * 2]
         with patch('services.hermes.task_reads._call_subscription', side_effect=answers) as call, patch('services.hermes.usage.record'):
-            changes = read_tasks(self.credentials, 'fixture-model', {'mode': 'look', 'question': self.question})['changes']
-        self.assertEqual(changes, [{**WHOLE, **came}, {**WHOLE, **gone, 'sure': False}])
+            result = read_tasks(self.credentials, 'fixture-model', {'mode': 'look', 'question': self.question})
+        self.assertEqual(result['changes'], [{**WHOLE, **came}, {**WHOLE, **gone, 'sure': False}])
+        # What each of them said goes back too, without its words (ADR-0500).
+        nothing = {'sure': True, 'item': '', 'told': []}
+        self.assertEqual(result['heard'], [{'t1': {'stage': 'done', 'sure': True, 'item': 'm2', 'told': ['m2']}, 't2': nothing}] * 3
+                         + [{'t1': nothing, 't2': {'stage': 'dropped', 'sure': True, 'item': 'm3', 'told': ['m3']}}] * 2)
         self.assertEqual([one.args[3] for one in call.call_args_list], [LOOK_FORMAT] * 5)
         self.assertIn('look once more at some open tasks', call.call_args.args[2][0]['content'])
 

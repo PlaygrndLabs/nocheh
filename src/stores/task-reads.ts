@@ -429,6 +429,21 @@ export function readAnswer(value:unknown,scan=false):Asked[] {
   });
 }
 
+/** The first part of an id, enough to find it by in a log. */
+const short=(id:string)=>id.slice(0,12);
+/** What each answer to a look (ADR-0498) said of one of its tasks, for the log, so that a task which stays as it is can be explained
+ *  without a word of the chat (ADR-0500): the stage it sets, whether it changes who the task waits on, whether it is sure, the message
+ *  it goes by, and the ones it names as what was told of the work. */
+export function heard(response:unknown,task:string,said:ReadonlyMap<string,{event:string}>):unknown[] {
+  const answers=object(response).heard,named=(id:unknown)=>typeof id==='string'&&said.has(id)?[short(said.get(id)!.event)]:[];
+  return (Array.isArray(answers)?answers:[]).map(answer=>{
+    const one=answer?.[task];
+    if(!one||typeof one!=='object')return null;
+    return {...(typeof one.stage==='string'?{stage:cut(one.stage,40)}:{}),...(one.waits===true?{waits:true}:{}),sure:one.sure===true,by:named(one.item)[0]??null,
+      told:(Array.isArray(one.told)?one.told:[]).slice(0,40).flatMap(named)};
+  });
+}
+
 /** `gone` holds the tasks that are in the trash or deleted: a change that waits for one of them is left out (ADR-0412). */
 const shownRow=(row:any,gone?:ReadonlySet<string>):ReadRow=>({event:row.event_id,at:new Date(row.updated_at).toISOString(),project_id:row.project_id??null,group_id:row.group_id??null,
   applied:row.applied as ReadChange[],unsure:(row.unsure as ReadChange[]).map((entry,index)=>({...entry,index})).filter(entry=>entry.resolved||!entry.task||!gone?.has(entry.task)),
@@ -760,7 +775,9 @@ export class TaskReadRepository {
       let outcome:Outcome={state:'done',applied:[],unsure:[]};
       if(window.question) {
         const {payload,aliases,seen,about}=window.question,sender:Sender={actor:{kind:'nocheh'},account:null};
-        const asked=readAnswer(await this.call(window.last.id,window.last.space,window.binding,payload,seen,{mode:scan.looks?'look':'scan'}),true).filter(change=>!about||about.includes(change.task));
+        const response=await this.call(window.last.id,window.last.space,window.binding,payload,seen,{mode:scan.looks?'look':'scan'});
+        const asked=readAnswer(response,true).filter(change=>!about||about.includes(change.task));
+        for(const task of about??[])if(task)console.log(JSON.stringify({event:'task_look',scan:short(scan.id),task:short(aliases.tasks[task]!),answers:heard(response,task,window.said)}));
         outcome=await this.apply(window.last.id,scan.project_id,group,sender,view,aliases,asked,window.last.at/1000,null,{before:scan.looks?null:window.last.at,said:window.said},
           'scan:'+scan.id+(scan.looks?`:${window.cursor.at}:${window.cursor.id}`:''));
         if(outcome.state==='done')await s.tasks.scanned(scan.project_id,outcome.applied.map(entry=>({id:entry.task!,at:entry.at??window.last.at,

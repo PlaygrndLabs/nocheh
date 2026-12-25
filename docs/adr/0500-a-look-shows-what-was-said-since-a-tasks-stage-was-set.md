@@ -35,6 +35,9 @@ owner merges it.
   ([ADR-0460](0460-a-read-sees-the-reactions-on-a-groups-messages.md)).
 - A look never sets back when a task was last mentioned, by which old work is closed
   ([ADR-0497](0497-the-owner-closes-old-open-work-at-once.md)).
+- The log gets a line for each task of a look, `task_look`: for each of the five answers the stage it sets, whether it changes
+  who the task waits on, whether it is sure, the message it goes by and the ones it names as what was told, all by their ids.
+  No word of the chat or of an answer is in it. So an end that no answer saw can be told from one that too few of them took.
 - `POST /v1/tasks/look-again` takes `days`: then it looks only at the open tasks that had news in that many last days, so a second
   look at a long list costs no more than the part that still matters.
 </decision>

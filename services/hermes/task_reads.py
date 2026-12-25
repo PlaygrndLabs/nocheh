@@ -1,5 +1,6 @@
 """Auto update's question about one message (ADR-0395), through the native subscription client, with no tools."""
 import json
+import re
 from collections import Counter
 from .second_opinion import EMPTY, settle
 from .subscription import _call_subscription, embedded, held_to
@@ -82,17 +83,20 @@ def read_tasks(credentials, model, body):
     try:
         if mode == 'workflow':
             return answered(credentials, model, messages, SECONDS[mode], NOTE_FORMAT, 'note', note_of)[0]
-        used, (schema, take) = [], (LOOK_FORMAT, looks_of) if mode == 'look' else (ANSWER_FORMAT, changes_of)
+        used, given, look = [], [], mode == 'look'
 
         def ask():
-            changes, usage = answered(credentials, model, messages, SECONDS[mode], schema, 'changes', take)
+            changes, usage = answered(credentials, model, messages, SECONDS[mode], LOOK_FORMAT if look else ANSWER_FORMAT, 'changes', changes_of)
             used.append(usage)
-            return changes
+            given.append(changes)
+            # An answer to a look names each task it was asked about, so one that stands right is there with nothing to set, which is no
+            # say on it.
+            return [change for change in changes if change['set']] if look else changes
         changes, spent = settle(ask, at_once=mode in ('scan', 'look'), stages=[stage['id'] for stage in question.get('stages') or []]), Counter()
         for usage in used:
             spent.update(usage)
         # The tokens it took go back with the answer, for a trial read to report (ADR-0438).
-        return {'changes': changes, 'usage': dict(spent)}
+        return {'changes': changes, 'usage': dict(spent), **({'heard': heard(given)} if look else {})}
     finally:
         ARCHIVE_CREDENTIAL.reset(binding)
 
@@ -134,10 +138,12 @@ def changes_of(result):
     return [whole(change) for change in result['changes']]
 
 
-def looks_of(result):
-    """The changes an answer to a look holds. It names each task it was asked about, so one that stands right is there with
-    nothing to set, which is no say on it."""
-    return [change for change in changes_of(result) if change['set']]
+def heard(answers):
+    """What each answer to a look says of each task, without its words, for Nocheh's log (ADR-0500): the stage it sets, whether it
+    changes who the task waits on, whether it is sure, the message it goes by, and the messages it names as what was told."""
+    return [{change['task']: {**({'stage': change['stage']} if 'stage' in change['set'] else {}), **({'waits': True} if 'waits_on' in change['set'] else {}),
+                              'sure': change['sure'] is True, 'item': change['item'], 'told': re.findall(r'\bm[1-9]\d{0,2}\b', str(change.get('told') or ''))}
+             for change in answer} for answer in answers]
 
 
 def whole(change):

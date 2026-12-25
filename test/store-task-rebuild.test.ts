@@ -43,7 +43,9 @@ test('a rebuild scans what is older than a week and dates work by its messages, 
       assert.equal(operation,'tasks.read');limits.add((input.mode??'read')+' '+limit);
       const question=JSON.parse(JSON.stringify(input.question)),[list,answers]=input.mode==='look'?[looked,lookAnswer]:input.mode==='scan'?[scanned,scanAnswer]:[asked,answer];
       list.push(question);turns.push(input.mode??'read');
-      return {changes:answers(question)};
+      const changes=answers(question);
+      // An answer to a look comes with what each of the five said of its tasks: here one that says it all and one that says nothing.
+      return {changes,...(input.mode==='look'?{heard:[Object.fromEntries(changes.map((one:any)=>[one.task,{stage:one.stage,sure:one.sure,item:one.item,told:['m1',one.item,'m999']}])),{}]}:{})};
     },memoryEngine:honchoEngine(async()=>{throw Error('no memory provider');})});
   const now=Math.floor(Date.now()/60000)*60,ago=(days:number)=>now-days*86400,bot=9599,dana=9301,chat={id:Number(A_TG),type:'supergroup',title:'Shop team'};
   let serial=7000;
@@ -242,9 +244,17 @@ test('a rebuild scans what is older than a week and dates work by its messages, 
       await db.query('INSERT INTO task_scans(id,project_id,groups,since,until,fresh) VALUES($1,$2,$3,to_timestamp($4),now(),true)',[digest(key+name),project,groups,since]);while(await s.taskReads.scanNext());
       return (await db.query('SELECT state,spot,looks,windows,left_out FROM task_scans WHERE id=$1',[digest(key+name)])).rows[0];};
     const about=()=>looked.map(question=>question.look_at.map((one:any)=>one.title));
-    const row=await scan(':scan-9');
+    const lines:Record<string,any>[]=[],log=console.log;console.log=(line:string)=>{lines.push(JSON.parse(line));};
+    const row=await scan(':scan-9').finally(()=>{console.log=log;});
     assert.deepEqual(about(),[['Fix the lamp','Order paper','Paint the door','Hang the sign','Print the labels'],['Pack the boxes','Sweep the floor','Water the plants','Hang the sign','Wash the windows'],['Clean the desk']]);
     assert.deepEqual([row,turns.filter(turn=>turn==='scan').length],[{state:'done',spot:1,looks:true,windows:3+3,left_out:1},3]);
+    // The log has what each answer said of each of these tasks, by ids alone (ADR-0500).
+    const by=async(title:string)=>(await db.query(`SELECT t.id,a.source->>'event' AS event FROM owner_tasks t JOIN owner_task_activity a ON a.task_id=t.id
+      WHERE t.project_id=$1 AND t.title=$2 AND t.deleted_at IS NULL ORDER BY a.id DESC LIMIT 1`,[project,title])).rows[0],washed=await by('Wash the windows'),started=lines[0]!.answers[0].told[0];
+    assert.deepEqual([lines.length,new Set(lines.map(line=>line.event)),lines.filter(line=>line.answers[0]).length],[11,new Set(['task_look']),6]);
+    assert.deepEqual(lines[9],{event:'task_look',scan:digest(key+':scan-9').slice(0,12),task:washed.id.slice(0,12),
+      answers:[{stage:'done',sure:true,by:washed.event.slice(0,12),told:[lines[9]!.answers[0].told[0],washed.event.slice(0,12)]},null]});
+    assert.match(started,/^[a-f0-9]{12}$/);
     const shop=[start,'Please add a wish list','Shop work',card,footer,`👍 ${card}`,`🏆 ${card}`],news=['The search page is next','The search page is planned for May','The footer links are live'];
     // The last two came in the same second, so they stand in either order.
     const [lamp,windows]=looked.map(talk);
