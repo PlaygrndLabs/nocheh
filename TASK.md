@@ -222,12 +222,9 @@ Checks and follow-ups:
 - Work that people already use is finished ([ADR-0499](docs/adr/0499-work-that-people-already-use-is-finished.md)): once live on
   the company install, read only: news that work is live or went out finishes its task, and work that is posted, or put up to be
   tested, still goes to its review.
-- Less new work is left out ([ADR-0502](docs/adr/0502-work-that-was-left-out-is-found-by-its-message.md),
-  [ADR-0503](docs/adr/0503-one-message-may-add-up-to-five-tasks.md),
-  [ADR-0504](docs/adr/0504-an-answer-that-only-guesses-is-asked-for-again.md)): once live on the company install, read only: a tick or
-  an answer on a message whose work was left out puts that work on the list, a message with several requests gives a task for each,
-  and at most a quarter of the reads take one or two model calls more than before. Its made-up cases `left_out_*` are not yet asked
-  of a real model.
+- Less new work is left out ([ADR-0503](docs/adr/0503-one-message-may-add-up-to-five-tasks.md),
+  [ADR-0504](docs/adr/0504-an-answer-that-only-guesses-is-asked-for-again.md)): once live on the company install, read only: a message
+  with several requests gives a task for each, and at most a quarter of the reads take one or two model calls more than before.
 - A rebuild dates work by its messages ([ADR-0472](docs/adr/0472-work-is-dated-by-its-messages-and-stays-known.md)) and reads only
   the last week one by one ([ADR-0473](docs/adr/0473-a-rebuild-reads-only-the-last-week-one-by-one.md)). Its scan counts what three
   of five answers make ([ADR-0476](docs/adr/0476-a-history-scan-counts-what-three-of-five-answers-make.md)), new work also when two

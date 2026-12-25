@@ -186,11 +186,6 @@ def reacted(when, name, emoji, message, person=None, tasks=()):
     return {'at': when, 'from': name, **({'person': person} if person else {}), 'reaction': [emoji], 'about': named(message, *tasks)}
 
 
-def reacts(name, person, emoji):
-    """A new reaction, the same in every language."""
-    return dict.fromkeys(('en', 'fa'), {'from': name, 'person': person, 'reaction': [emoji]})
-
-
 def item(text, ticked=False, **more):
     """One item of a to-do list, as storage shows it: its tick when it has one (ADR-0475), its task or the id to add one by, and
     what was just done to it."""
@@ -395,21 +390,6 @@ BUSY = [{**MOVED, 'notes': 'A page that shows how much is left on a gift card, a
         task('t25', 'Order list on phones', 'doing', waits_on=['p2'], here=True, notes='The order list fits a phone: one card per order, with its state and total.'),
         task('t26', 'Address book', waits_on=['p2'], here=True, notes='A customer keeps several addresses and picks one at checkout.'),
         task('t27', 'Stock alerts', 'done', here=True, notes='The shop gets a message when an item is almost sold out.')]
-# A wish that names nobody, which its read was not sure of, so the work is not on the list: the message names it as it names a task (ADR-0502).
-# What came of it later, by the message put on it or answering it, the tasks that came onto the list since, and what a read makes of it.
-WISHED = {'en': 'It would be good to see the phone number of the customer in the order list.', 'fa': 'خوب میشه شماره تلفن مشتری رو هم توی لیست سفارش‌ها ببینیم.'}
-LEFT_OUT = [{'id': 's1', 'title': 'Phone number of the customer in the order list'}, {'id': 's2', 'title': 'Opening hours on the contact page'}]
-CALLS = task('t33', 'Call the buyer from an order', 'doing', waits_on=['p2'], here=True, notes='Support sees the phone number of the customer beside each order.')
-LATER = {
-    'left_out_ticked': (reacts('Mira', 'p1', '✅'), (), [want('s1', stage='done')]),
-    'left_out_taken': ({'en': said('Devon', 'I take this one, starting now.', 'p2'), 'fa': said('Devon', 'این با من، الان شروعش می‌کنم.', 'p2')}, (), [want('s1', stage='doing', waits_on=['p2'])]),
-    'left_out_liked': (reacts('Ali', 'p3', '👍'), (), []),
-    'left_out_dropped': ({'en': said('Mira', 'Never mind, support can see it in the old system.', 'p1'), 'fa': said('Mira', 'بی‌خیالش، پشتیبانی توی سیستم قدیمی می‌بینتش.', 'p1')}, (), [want('s1', optional=True, stage='dropped')]),
-    'left_out_other_talk': ({'en': said('Ali', 'By the way, who has the key to the office?', 'p3'), 'fa': said('Ali', 'راستی کلید دفتر دست کیه؟', 'p3')}, (), []),
-    # The list has the work by another name by now: that task moves, and none is added beside it.
-    'left_out_listed_since': (reacts('Mira', 'p1', '✅'), (CALLS,), [want('t33', stage='done')]),
-    'left_out_listed_since_built': ({'en': said('Devon', 'Built it, it is on the test shop now.', 'p2'), 'fa': said('Devon', 'ساختمش، الان روی فروشگاه تسته.', 'p2')}, (CALLS,), [want('t33', stage='review')]),
-}
 # Pictures without a word of their own, as storage shows one (ADR-0495): what it shows, and then the words in it.
 MENUS = 'Home Sale Mugs Plates Bowls Teapots Gifts New in My account Basket (2) Search the shop Free delivery from 40.00 Returns within 30 days'
 PICTURES = {'balance': f'The account page of a shop. It lists one gift card with 24.00 of 50.00 left on it, and below that the last five things that were paid with it. {MENUS} My gift cards Card ending 4417 Left 24.00',
@@ -1679,10 +1659,6 @@ CASES = [
     # One of work that no task covers finishes none that is on the same menus.
     ('picture_tick_unlisted', question({'from': 'Mira', 'person': 'p1', 'reaction': ['✅']}, about=[sent(2 * 1440, 'Devon', PICTURES['stars'], 'p2')], tasks=ASKS + BUSY, chat=filler(30, 300, 30), workflow=owners(IN_SHORT)),
      [want('new', optional=True, stage='done')]),
-    # New work that a read was not sure of is found again by the message it was said in (ADR-0502).
-    *((name + ending, question(message[language], tasks=ASKS + BUSY + list(tasks), chat=filler(20, 300, 40, language), suggested=LEFT_OUT, workflow=owners(IN_SHORT),
-                               **{'about' if 'reaction' in message[language] else 'replies_to': [sent(2 * 1440, 'Mira', WISHED[language], 'p1', tasks=['s1'])]}), wants)
-      for name, (message, tasks, wants) in LATER.items() for language, ending in (('en', ''), ('fa', '_fa'))),
     # A look finds what became of open tasks where the list passed over it (ADR-0498).
     *((name + ending, look_question(language, looked, lines, signs), wants) for name, (looked, lines, signs, wants) in LOOKS.items() for language, ending in (('en', ''), ('fa', '_fa'))),
     # A workflow note (ADR-0413) is learned again from the newest messages and the earlier note. What the team was told

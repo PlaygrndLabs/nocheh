@@ -159,9 +159,7 @@ test('a removal finds copies the secret check masked, an earlier installation\'s
     await kept('entity_claim_versions','claim',{operation_id:'claim',content:'not base64: ~~'});
 
     // Beside its id in the control database.
-    const own={task:null,title:'Its own',created:true,fields:{title:'Its own'},why:'Nobody is named.'},again={...own,title:WORDS,fields:{title:WORDS},said:[marked.id]};
-    await stores.control.query('INSERT INTO task_reads(event_id,state,answer,unsure) VALUES($1,\'done\',$2,$3) ON CONFLICT(event_id) DO UPDATE SET state=EXCLUDED.state,answer=EXCLUDED.answer,unsure=EXCLUDED.unsure',
-      [other.id,JSON.stringify({changes:[],aliases:{tasks:{},suggested:{s1:{event:marked.id,index:0,title:WORDS},s2:{event:other.id,index:1,title:'Its own',said:[other.id]},s3:{event:other.id,index:0,title:WORDS,said:[marked.id,other.id]}}}}),JSON.stringify([again,own])]);
+    await stores.control.query('INSERT INTO task_reads(event_id,state,answer) VALUES($1,\'done\',$2) ON CONFLICT(event_id) DO UPDATE SET state=EXCLUDED.state,answer=EXCLUDED.answer',[other.id,JSON.stringify({changes:[],aliases:{tasks:{},suggested:{s1:{event:marked.id,index:0,title:WORDS},s2:{event:other.id,index:0,title:'Its own'}}}})]);
     const card=async(name:string,source:SourceReference,into:string|null=null,status='pending')=>{const id=digest(key+name);await stores.control.query(`INSERT INTO memory_entity_suggestions(id,kind,name,source_reference,reason,merged_into,status) VALUES($1,'person',$2,$3,$4,$5,$6)`,
       [id,name,JSON.stringify(source),WORDS,into,status]);return id;};
     const waiting=await card('Waiting',marked),folded=await card('Folded',other,waiting),answered=await card('Answered',marked,null,'confirmed');
@@ -183,9 +181,7 @@ test('a removal finds copies the secret check masked, an earlier installation\'s
     assert.ok(await size(schedule)>0&&await size(file)>0,'a schedule and another message\'s file keep their words');
     assert.equal((await stores.derived.query('SELECT 1 FROM runtime_prepared_values WHERE id=$1',[digest(key+':value')])).rowCount,0);
     assert.deepEqual((await stores.derived.query('SELECT record_key FROM portable_records ORDER BY record_key')).rows.map(row=>row.record_key).sort(),[digest('unrelated'),'claim'].sort());
-    const {answer,unsure}=(await stores.control.query('SELECT answer,unsure FROM task_reads WHERE event_id=$1',[other.id])).rows[0];
-    assert.deepEqual([answer.aliases.suggested,unsure],[{s2:{event:other.id,index:1,title:'Its own',said:[other.id]}},[{...own,title:'',fields:{},why:'',resolved:'superseded'},own]]);
-    assert.deepEqual((await s.taskReads.list(f.owner,{show:'all'})).updates.filter(row=>row.event===other.id).map(row=>row.unsure.map(entry=>[entry.index,entry.title])),[[[1,'Its own']]]);
+    assert.deepEqual((await stores.control.query('SELECT answer FROM task_reads WHERE event_id=$1',[other.id])).rows[0].answer.aliases.suggested,{s2:{event:other.id,index:0,title:'Its own'}});
     const cards=new Map((await stores.control.query('SELECT id,reason,merged_into FROM memory_entity_suggestions WHERE id=ANY($1::text[])',[[waiting,folded,answered]])).rows.map(row=>[row.id,row]));
     assert.deepEqual([cards.has(waiting),cards.get(folded)!.merged_into,cards.get(folded)!.reason,cards.get(answered)!.reason],[false,null,WORDS,'']);
     assert.deepEqual((await stores.control.query('SELECT id FROM owner_task_requests WHERE id=ANY($1::text[])',[[rejected,done]])).rows.map(row=>row.id),[done]);

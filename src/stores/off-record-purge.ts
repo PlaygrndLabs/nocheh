@@ -422,10 +422,10 @@ export class OffRecordPurge {
 
   /**
    * What the control database keeps of the message's words beside its id: what auto update read in it, and suggested in
-   * it to later reads, also where one of them left the same work out again; a change to a task still waiting for the
-   * owner, or refused; a question about a member; and a People card's reason. A card still waiting goes whole, so a later
-   * message may ask again. A task made from it, and an answered card's person or project, stay the owner's. A request that
-   * lost its words with the message is closed: nobody can read it to decide. Memory's space no longer starts at it.
+   * it to later reads; a change to a task still waiting for the owner, or refused; a question about a member; and a
+   * People card's reason. A card still waiting goes whole, so a later message may ask again. A task made from it, and an
+   * answered card's person or project, stay the owner's. A request that lost its words with the message is closed: nobody
+   * can read it to decide. Memory's space no longer starts at it.
    */
   private async forgetControl(object:string,events:string[]):Promise<void> {
     await this.within(this.stores.control,async client=>{
@@ -433,12 +433,9 @@ export class OffRecordPurge {
       await client.query('DELETE FROM exported_reactions WHERE target_id=$1',[object]);
       await client.query("DELETE FROM task_reads WHERE put->>'object'=$1",[object]);
       await client.query("UPDATE task_reads SET answer=NULL,applied='[]'::jsonb,unsure='[]'::jsonb WHERE event_id=ANY($1::text[])",[events]);
-      await client.query(`UPDATE task_reads SET unsure=(SELECT jsonb_agg(CASE WHEN u->'said' ?| $1::text[] THEN '{"task":null,"title":"","created":true,"fields":{},"why":"","resolved":"superseded"}'::jsonb ELSE u END ORDER BY n)
-        FROM jsonb_array_elements(unsure) WITH ORDINALITY x(u,n)) WHERE EXISTS (SELECT 1 FROM jsonb_array_elements(unsure) u WHERE u->'said' ?| $1::text[])`,[events]);
       const suggested=`jsonb_each(CASE WHEN jsonb_typeof(answer#>'{aliases,suggested}')='object' THEN answer#>'{aliases,suggested}' ELSE '{}' END) x(name,item)`;
-      const its="(item->>'event'=ANY($1::text[]) OR coalesce(item->'said' ?| $1::text[],false))";
-      await client.query(`UPDATE task_reads SET answer=jsonb_set(answer,'{aliases,suggested}',(SELECT coalesce(jsonb_object_agg(name,item),'{}') FROM ${suggested} WHERE NOT ${its}))
-        WHERE EXISTS (SELECT 1 FROM ${suggested} WHERE ${its})`,[events]);
+      await client.query(`UPDATE task_reads SET answer=jsonb_set(answer,'{aliases,suggested}',(SELECT coalesce(jsonb_object_agg(name,item),'{}') FROM ${suggested} WHERE NOT (item->>'event'=ANY($1::text[]))))
+        WHERE EXISTS (SELECT 1 FROM ${suggested} WHERE item->>'event'=ANY($1::text[]))`,[events]);
       await client.query("DELETE FROM owner_task_requests WHERE state<>'done' AND source_reference->>'id'=ANY($1::text[])",[events]);
       await client.query("UPDATE owner_member_asks SET question='[removed]' WHERE owner_event=ANY($1::text[])",[events]);
       const waiting="SELECT id FROM memory_entity_suggestions WHERE status='pending' AND source_reference->>'id'=ANY($1::text[])";

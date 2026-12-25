@@ -212,11 +212,8 @@ change, it asks its model the same question a second time, and a third time when
 differ: only what two answers are sure of is done
 ([ADR-0467](adr/0467-a-change-counts-when-two-answers-make-it.md),
 [ADR-0504](adr/0504-an-answer-that-only-guesses-is-asked-for-again.md)). A change it is not sure of is
-left out. It stands on the Tasks page's **Updates** tab, where you may still apply it. When someone
-later answers the message, edits it or reacts to it, Nocheh reads that as news of the work it left out,
-and adds its task once it is sure
-([ADR-0502](adr/0502-work-that-was-left-out-is-found-by-its-message.md)). Turn all this off with
-**Update tasks from group messages** in **Settings › Tasks**
+left out. It stands on the Tasks page's **Updates** tab, where you may still apply it. Turn all this
+off with **Update tasks from group messages** in **Settings › Tasks**
 ([ADR-0395](adr/0395-tasks-follow-what-the-groups-say.md)).
 
 Nocheh also learns how each group works from its own messages: who hands work to whom, what a

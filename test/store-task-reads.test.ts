@@ -639,27 +639,9 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     answerFor(()=>[]);await say(OWNER,'Thanks',64,{name:'Owner'});
     assert.equal(await s.taskReads.run(),1);
     assert.equal(asked.at(-1)!.suggested,undefined,'a replaced suggestion is shown no more');
-    // It stays with its message (ADR-0502): what is put on that message, answers it or edits it is shown it first, however much newer
-    // work is left out by then, and once it is on the list every message it was said in names its task.
-    const wished=(title:string,more:Record<string,unknown>={})=>change('new',['title'],{title,sure:false,why:'It asks nobody.',...more});
-    const reads=async(build:()=>unknown[],...message:Parameters<typeof say>)=>{answerFor(build);const said=await say(...message);assert.equal(await s.taskReads.run(),1);return said;};
-    const names=(part:'about'|'replies_to')=>{const question=asked.at(-1)!;return question[part][0].tasks.map((id:string)=>[...question.tasks,...question.other_tasks??[],...question.suggested??[]].find((one:any)=>one.id===id).title);};
-    const phone='Phone number in the order list',wish=await reads(()=>[wished(phone,{notes:'Support calls people back.'})],MEMBER_GP,'Support could use the phone number in the order list',65,{name:'Mira'});
-    const guess=await reads(()=>[change('s1',['stage'],{stage:'todo',sure:false,why:'It may be wanted.'})],OWNER,'Might be nice',66,{name:'Owner',reply:wish.message});
-    assert.deepEqual([(await row(wish.id)).unsure[0].resolved,(await row(guess.id)).unsure.map((entry:any)=>[entry.title,entry.fields.notes,entry.said])],['superseded',[[phone,'Support calls people back.',[wish.id]]]]);
-    const ideas=await reads(()=>[0,1,2,3,4].map(n=>wished('Idea '+n)),OWNER,'Some ideas',67,{name:'Owner'});
-    await reads(()=>[0,1,2,3,4].map(n=>wished('Plan '+n)),OWNER,'Some plans',68,{name:'Owner'});
-    const signed=await reads(()=>[change('s1',['stage'],{stage:'done',why:'The owner ticked it.'})],OWNER,'✅',69,{name:'Owner',reaction:wish.message});
-    assert.deepEqual([asked.at(-1)!.suggested.length,asked.at(-1)!.suggested[0],names('about')],[10,{id:'s1',title:phone},[phone]]);
-    assert.deepEqual((await row(signed.id)).applied.map((entry:any)=>[entry.created,entry.fields]),[[true,{title:phone,stage:'done',notes:'Support calls people back.'}]]);
-    assert.equal((await row(guess.id)).unsure[0].resolved,'superseded');
-    for(const [index,said] of [wish,guess].entries()){await reads(()=>[],MEMBER_GP,'Thank you',70+index,{name:'Mira',reply:said.message});assert.deepEqual(names('replies_to'),[phone]);}
-    await s.taskReads.resolve(owner,ideas.id,{index:0,action:'apply'});
-    await reads(()=>[],MEMBER_GP,'Good ones',72,{name:'Mira',reply:ideas.message});assert.deepEqual(names('replies_to'),['Idea 0','Idea 1','Idea 2','Idea 3','Idea 4'],'the one the owner added too');
-    await reads(()=>[],OWNER,'Some more ideas',73,{name:'Owner',edit:ideas.message,sent:67});
-    assert.deepEqual(asked.at(-1)!.suggested.map((entry:any)=>entry.title),['Idea 1','Idea 2','Idea 3','Idea 4','Plan 0','Plan 1','Plan 2','Plan 3','Plan 4']);
     // A message adds as many tasks as it may make changes (ADR-0503).
-    const pages=await reads(()=>[0,1,2,3,4,5].map(n=>change('new',['title'],{title:'Page '+n})),OWNER,'Mira, please build these pages',74,{name:'Owner'});
+    answerFor(()=>[0,1,2,3,4,5].map(n=>change('new',['title'],{title:'Page '+n})));const pages=await say(OWNER,'Mira, please build these pages',65,{name:'Owner'});
+    assert.equal(await s.taskReads.run(),1);
     assert.deepEqual([(await row(pages.id)).applied.map((entry:any)=>entry.title),(await row(pages.id)).unsure],[['Page 0','Page 1','Page 2','Page 3','Page 4'],[]]);
 
     // A history scan the owner approved (ADR-0414) reads the group's messages that auto update did not read, a window at

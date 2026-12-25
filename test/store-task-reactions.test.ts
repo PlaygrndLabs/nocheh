@@ -267,7 +267,7 @@ test('a read, the workflow note and a history scan are shown who put which react
     await say(OWNER,'Owner','The refund page is up',700);const shot=await picture(OWNER,'Owner',701,'Refund amount'),plain=await picture(OWNER,'Owner',702,null);
     await say(MEMBER_GP,'Mira','I look at it tonight',703);
     // Between two messages of the same person it is nobody's caption that is missing, and a read of its own knows better what it shows.
-    const coming=await say(OWNER,'Owner','Invoices are next',720);const among=await picture(OWNER,'Owner',721,'Invoice list'),lost=await picture(OWNER,'Owner',721,null);await say(OWNER,'Owner','Reports come after',722);
+    await say(OWNER,'Owner','Invoices are next',720);const among=await picture(OWNER,'Owner',721,'Invoice list'),lost=await picture(OWNER,'Owner',721,null);await say(OWNER,'Owner','Reports come after',722);
     await say(OWNER,'Owner','Two more things',740);const totals=await picture(OWNER,'Owner',741,'Totals by month');
     await s.taskReads.run(50);asked.length=0;
     for(const [index,message] of [shot,plain,among,lost,totals].entries())await react(MEMBER_GP,'Mira',message,750+index,emoji('✅'));
@@ -284,17 +284,12 @@ test('a read, the workflow note and a history scan are shown who put which react
     await react(MEMBER_GP,'Mira',settings,766,emoji('✅'));await s.taskReads.run(50);
     assert.deepEqual(asked.map(question=>question.message.text??question.message.reaction),[menus.replaceAll('\n',' ')+' '+shows,['✅']]);
     for(const {text} of [asked[1]!.about[0],asked[1]!.chat.find((message:any)=>message.at===when(765))]){assert.ok(text.startsWith(shows+' Menu 0 Menu 1 '));assert.equal(text.length,500);}
-    // So is one that only an export lists, which finds the new work that the read of its message was not sure of too (ADR-0502).
+    // So is one that only an export lists.
     await db.query('DELETE FROM task_reads WHERE event_id IN (SELECT event_id FROM reaction_states)');await db.query('DELETE FROM reaction_states');
-    const sure=answer;answer=question=>question.message.text==='Invoices are next'?[change(['title'],{title:'Invoice page',sure:false})]
-      :question.message.at===when(756)?[change(['stage'],{task:question.about[0].tasks[0],stage:'done'})]:sure(question);
-    await imported(ownerNumber,'Owner','',701,[{emoji:'🎉',by:[{user:miraNumber,name:'Mira',at:755}]}],{id:shot});
-    await imported(ownerNumber,'Owner','Invoices are next',720,[{emoji:'🎉',by:[{user:miraNumber,name:'Mira',at:756}]}],{id:coming.message});asked.length=0;
+    await imported(ownerNumber,'Owner','',701,[{emoji:'🎉',by:[{user:miraNumber,name:'Mira',at:755}]}],{id:shot});asked.length=0;
     await s.taskReads.rebuild(owner,{project,apply:true,operation_id:key+':pictures'});
     while(await s.taskReads.scanNext());while(await s.taskReads.run(50));
     assert.deepEqual(asked.filter(question=>question.message.reaction?.includes('🎉')&&question.message.at===when(755)).map(under),[[[when(700),'Owner',...refund]]]);
-    const invoice=asked.find(question=>question.message.at===when(756))!;assert.deepEqual([invoice.suggested,invoice.about[0].tasks],[[{id:'s1',title:'Invoice page'}],['s1']]);
-    assert.equal((await db.query("SELECT state FROM owner_tasks WHERE project_id=$1 AND title='Invoice page' AND deleted_at IS NULL",[project])).rows[0].state,'done');
 
     // A message can be read after a newer one: its picture waited for its words, or Telegram could not say what a reaction is. What was
     // sent before the task came to stand as it does moves neither its stage nor who it waits on (ADR-0501). The rest of what it says
