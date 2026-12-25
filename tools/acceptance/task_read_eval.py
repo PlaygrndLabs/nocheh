@@ -556,6 +556,11 @@ CARDS_ASKED = (
 RETRIES_ASKED = (
     ('2031-02-10 16:40', 'Ali Rahimi', ('Each failed card payment loses us an order. Can it try again by itself?', 'هر پرداخت کارتی که رد می‌شه یه سفارش از دست می‌دیم. میشه خودش دوباره امتحان کنه؟'), 't24'),
     ('2031-02-10 16:48', 'Devon Park', ('yes, twice more before we cancel. I am on it', 'آره، دو بار دیگه قبل از لغو سفارش. دارم انجامش می‌دم'), 't24'))
+# News of work that people already use, and of work that a colleague has to read or to test first, beside a text that says a merge ends work.
+IN_USE = {'en': 'Good morning! By the way, the new order list is live since last night, one card per order. So much better on my phone', 'fa': 'صبح بخیر! راستی لیست جدید سفارش‌ها از دیشب لایوه، هر سفارش یه کارت. روی گوشی خیلی بهتر شده'}
+WENT_OUT = {'en': 'The newsletter went out this morning', 'fa': 'خبرنامه امروز صبح رفت'}
+WITH_ALI = {'en': 'Ali has the text of the newsletter now, he reads it before we send it out', 'fa': 'متن خبرنامه الان دست علیه، قبل از اینکه بفرستیمش می‌خونتش'}
+TEST_SHOP = {'en': 'The refund mails run on our test shop now, please try them with a small order', 'fa': 'ایمیل‌های برگشت پول الان روی فروشگاه تستمون کار می‌کنن، لطفا با یه سفارش کوچیک امتحانشون کنید'}
 # What a list filled from many messages at a time passed over, and what only looks like it: the tasks looked at, the talk, the reactions, and what a
 # right look changes. Each is asked in English and in Persian.
 LOOKS = {
@@ -1347,6 +1352,16 @@ CASES = [
         workflow=owners(IN_SHORT)), [want('t12', stage='review')]),
     ('short_text_tick', question({'from': 'Ali', 'person': 'p3', 'reaction': ['✅']}, about=[sent(2 * 1440, 'Mira', CARD_POST['en'], 'p1')], tasks=ASKS + [MOVED], workflow=owners(IN_SHORT)),
      [want('t12', stage='done')]),
+    # Work that people already use is finished, though nobody says that it was merged; what a colleague reads first or tries on the test shop is not.
+    *((f'work_in_use{ending}', question(said('Ali', IN_USE[language], 'p3'), tasks=ASKS + BUSY[3:6], chat=[*filler(20, 300, 40, language)], workflow=owners(IN_SHORT)), [want('t25', stage='done')])
+      for language, ending in (('en', ''), ('fa', '_fa'))),
+    *((f'work_went_out{ending}', question(said('Mira', WENT_OUT[language], 'p1'), tasks=ASKS + BUSY[3:6] + [task('t31', 'Newsletter', waits_on=['p3'], here=True)], chat=[*filler(20, 300, 40, language)],
+                                          workflow=owners(IN_SHORT)), [want('t31', stage='done')]) for language, ending in (('en', ''), ('fa', '_fa'))),
+    *((f'work_with_ali{ending}', question(said('Mira', WITH_ALI[language], 'p1'), tasks=ASKS + BUSY[3:6] + [task('t31', 'Newsletter', 'doing', waits_on=['p1'], here=True)],
+                                          chat=[*filler(20, 300, 40, language)], workflow=owners(IN_SHORT)), [want('t31', optional=True, never={'stage': {'todo', 'done', 'dropped'}})])
+      for language, ending in (('en', ''), ('fa', '_fa'))),
+    *((f'work_on_test_shop{ending}', question(said('Devon', TEST_SHOP[language], 'p2'), tasks=ASKS + BUSY[3:6], chat=[*filler(20, 300, 40, language)], workflow=owners(IN_SHORT)),
+       [want('t23', optional=True, never={'stage': {'todo', 'doing', 'done', 'dropped'}})]) for language, ending in (('en', ''), ('fa', '_fa'))),
     ('short_text_eyes', question({'from': 'Ali', 'person': 'p3', 'reaction': ['👀']}, about=[sent(40, 'Mira', CARD_POST['en'], 'p1')], tasks=ASKS + [MOVED], workflow=owners(IN_SHORT)), []),
     ('short_text_like', question({'from': 'Ali', 'person': 'p3', 'reaction': ['👍']}, about=[sent(40, 'Mira', CARD_POST['en'], 'p1')], tasks=ASKS + [MOVED], workflow=owners(IN_SHORT)), []),
     ('short_text_part', question({'from': 'Devon', 'person': 'p2', 'reaction': ['✅']}, about=[sent(300, 'Mira', 'Invoice export: Devon builds it, and Ali writes the help page for it.', 'p1')],

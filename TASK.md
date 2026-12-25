@@ -218,6 +218,9 @@ Checks and follow-ups:
   goes into a task's notes ([ADR-0471](docs/adr/0471-a-no-to-a-decision-changes-a-tasks-notes.md)): once live on the company
   install, read only: reports posted days late leave alone the stage of a task that went on since, and a disputed decision shows
   in its task's notes.
+- Work that people already use is finished ([ADR-0499](docs/adr/0499-work-that-people-already-use-is-finished.md)): once live on
+  the company install, read only: news that work is live or went out finishes its task, and work that is posted, or put up to be
+  tested, still goes to its review.
 - A rebuild dates work by its messages ([ADR-0472](docs/adr/0472-work-is-dated-by-its-messages-and-stays-known.md)) and reads only
   the last week one by one ([ADR-0473](docs/adr/0473-a-rebuild-reads-only-the-last-week-one-by-one.md)). Its scan counts what three
   of five answers make ([ADR-0476](docs/adr/0476-a-history-scan-counts-what-three-of-five-answers-make.md)), new work also when two
