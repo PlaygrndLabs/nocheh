@@ -51,6 +51,9 @@ owner merges it.
   ready in 0.3 to 1.4 seconds.
 - Rejected: all messages since the stage was set, which are hundreds for an old task, and a look with up to 300 of them found few
   ends (ADR-0492); only the talk around that moment, since an end is often told in answer to a later question about the work.
+- Rejected: to take work that was told built as finished once nobody came back to it for months. Nobody said that it ended, and
+  built work that was given up looks the same. The owner closes such work at once, as Dropped and with one undo (ADR-0497).
 - Checks: `test/store-task-rebuild.test.ts`, where work ends before the last message about it, and `look_talk_goes_on` in
-  `tools/acceptance/task_read_eval.py`, where one work that people talk on about is finished and another one broke again.
+  `tools/acceptance/task_read_eval.py`, where one work that people talk on about is finished and another one broke again. Its
+  `--stages first` asks the same with the stages that every project has until its owner sets others, which have no review.
 </consequences>
