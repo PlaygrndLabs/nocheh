@@ -33,8 +33,8 @@ Proposed on 2026-12-24, after a list rebuilt from a long history was checked aga
   adds no task, and changes no title and no notes. A task that stands right is named with nothing to change, which is no say on
   it. This has an instruction of its own, `tasks.look`, which the owner can edit like the others.
 - **Work that the people it is for can use by now is finished**, also when nobody wrote of the steps before that, such as its merge.
-  Where a team says that work is done once it is merged, the answers else left such work at its review. Work that is only put up to
-  be tested is not finished by that.
+  Before the instruction said so, some answers left such work at its review, because the team had written that a merge ends it. Work
+  that is only put up to be tested is not in use.
 - It is asked as a window of messages is: five times at once, and a change counts when three answers make it
   ([ADR-0476](0476-a-history-scan-counts-what-three-of-five-answers-make.md)). A question that fails is asked again with half as
   many tasks ([ADR-0486](0486-a-window-that-fails-is-asked-again-in-halves.md)).
