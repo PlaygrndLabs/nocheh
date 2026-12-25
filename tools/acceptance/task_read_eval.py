@@ -549,6 +549,13 @@ def look_question(language, looked, lines, signs=()):
 
 GIFT_POST = ('gift-order A page to buy a gift card - an amount - a message - the day to send it', 'gift-order صفحه خرید کارت هدیه - مبلغ - پیام - روز ارسال')
 COUPON_POST = ('coupon-field A field for the coupon at the checkout - it shows what comes off the total', 'coupon-field فیلد کوپن توی پرداخت - نشون می‌ده چقدر از جمع کم می‌شه')
+REFUND_POST = ('refund-mails One email when a refund is sent and one when it arrives', 'refund-mails یه ایمیل وقتی پول برگشت داده می‌شه و یکی وقتی می‌رسه')
+CARDS_ASKED = (
+    ('2031-02-10 10:05', 'Mira Chen', ('The order list is hard to read on a phone. Can we show one card per order?', 'لیست سفارش‌ها روی گوشی خونده نمی‌شه. میشه هر سفارش یه کارت باشه؟'), 't25'),
+    ('2031-02-10 10:12', 'Devon Park', ('I start on it today', 'امروز شروعش می‌کنم'), 't25'))
+RETRIES_ASKED = (
+    ('2031-02-10 16:40', 'Ali Rahimi', ('Each failed card payment loses us an order. Can it try again by itself?', 'هر پرداخت کارتی که رد می‌شه یه سفارش از دست می‌دیم. میشه خودش دوباره امتحان کنه؟'), 't24'),
+    ('2031-02-10 16:48', 'Devon Park', ('yes, twice more before we cancel. I am on it', 'آره، دو بار دیگه قبل از لغو سفارش. دارم انجامش می‌دم'), 't24'))
 # What a list filled from many messages at a time passed over, and what only looks like it: the tasks looked at, the talk, the reactions, and what a
 # right look changes. Each is asked in English and in Persian.
 LOOKS = {
@@ -566,12 +573,10 @@ LOOKS = {
     # Ends told in passing, in other words than the task's and in answers to something else; one work goes back to who built it. Work
     # that sounds like a task's is not its end.
     'look_told_in_passing': (('t21', 't22', 't23', 't24', 't25'), [
-        ('2031-02-10 10:05', 'Mira Chen', ('The order list is hard to read on a phone. Can we show one card per order?', 'لیست سفارش‌ها روی گوشی خونده نمی‌شه. میشه هر سفارش یه کارت باشه؟'), 't25'),
-        ('2031-02-10 10:12', 'Devon Park', ('I start on it today', 'امروز شروعش می‌کنم'), 't25'),
+        *CARDS_ASKED,
         ('2031-02-10 11:30', 'Devon Park', GIFT_POST, 't21'), ('2031-02-10 14:02', 'Devon Park', COUPON_POST, 't22'),
-        ('2031-02-10 14:05', 'Devon Park', ('refund-mails One email when a refund is sent and one when it arrives', 'refund-mails یه ایمیل وقتی پول برگشت داده می‌شه و یکی وقتی می‌رسه'), 't23'),
-        ('2031-02-10 16:40', 'Ali Rahimi', ('Each failed card payment loses us an order. Can it try again by itself?', 'هر پرداخت کارتی که رد می‌شه یه سفارش از دست می‌دیم. میشه خودش دوباره امتحان کنه؟'), 't24'),
-        ('2031-02-10 16:48', 'Devon Park', ('yes, twice more before we cancel. I am on it', 'آره، دو بار دیگه قبل از لغو سفارش. دارم انجامش می‌دم'), 't24'),
+        ('2031-02-10 14:05', 'Devon Park', REFUND_POST, 't23'),
+        *RETRIES_ASKED,
         ('2031-02-11 09:40', 'Mira Chen', ('Ali, did the printer call back?', 'علی، چاپخونه زنگ زد؟')),
         ('2031-02-11 10:20', 'Ali Rahimi', ('not yet. The coupon field and the refund mails are merged, by the way', 'هنوز نه. راستی فیلد کوپن و ایمیل‌های برگشت پول مرج شدن')),
         ('2031-02-11 11:05', 'Ali Rahimi', ('the page to buy a gift card forgets the message when I go back a step, I cannot merge it like this', 'صفحه خرید کارت هدیه وقتی یه مرحله برمی‌گردم پیام رو پاک می‌کنه، این‌جوری نمی‌تونم مرجش کنم')),
@@ -582,6 +587,23 @@ LOOKS = {
                                             'آره دو بار. لیست جدید سفارش‌ها هم از دیشب لایوه، هر سفارش یه کارت، روی گوشی خیلی بهتر شده')),
         ('2031-02-12 09:31', 'Devon Park', ('Thanks!', 'مرسی!'))], [],
         [want('t22', stage='done', by=('m9',)), want('t23', stage='done', by=('m9',)), want('t25', stage='done', by=('m14',)), want('t21', waits_on=['p2'], never={'stage': {'todo', 'done', 'dropped'}}, by=('m10',))]),
+    # Work that people already use is finished, though nobody says that it was merged. What runs on the test shop, or on the builder's own
+    # phone, is not in use.
+    'look_in_use': (('t22', 't23', 't24', 't25'), [
+        *CARDS_ASKED,
+        ('2031-02-10 14:02', 'Devon Park', COUPON_POST, 't22'), ('2031-02-10 14:05', 'Devon Park', REFUND_POST, 't23'),
+        *RETRIES_ASKED,
+        ('2031-02-11 11:20', 'Devon Park', ('the refund mails run on our test shop now, please try them with a small order',
+                                            'ایمیل‌های برگشت پول الان روی فروشگاه تستمون کار می‌کنن، لطفا با یه سفارش کوچیک امتحانشون کنید')),
+        ('2031-02-11 11:32', 'Ali Rahimi', ('I try them tomorrow', 'فردا امتحانشون می‌کنم')),
+        ('2031-02-12 09:20', 'Mira Chen', ('a customer just told me on the phone how nice it is that she sees what her coupon takes off',
+                                           'الان یه مشتری پای تلفن گفت چقدر خوبه که می‌بینه کوپنش چقدر کم می‌کنه')),
+        ('2031-02-12 10:05', 'Devon Park', ('the order cards already look good on my own phone, I show you on Friday', 'کارت‌های سفارش روی گوشی خودم خوب شدن، جمعه نشونتون می‌دم')),
+        ('2031-02-13 10:30', 'Ali Rahimi', ('good morning! Since yesterday the shop tries failed card payments again by itself, that saved us eleven orders',
+                                            'صبح بخیر! از دیروز فروشگاه خودش پرداخت‌های ناموفق رو دوباره امتحان می‌کنه، یازده تا سفارش رو برامون نجات داد')),
+        ('2031-02-13 10:41', 'Mira Chen', ('Wow!', 'عالیه!'))], [],
+        [want('t22', stage='done', by=('m9',)), want('t24', stage='done', by=('m11',)), want('t23', optional=True, never={'stage': {'todo', 'doing', 'done', 'dropped'}}),
+         want('t25', optional=True, never={'stage': {'todo', 'done', 'dropped'}})]),
     # The end stands on the task's own message, in a short answer with another question in between, and in a line that names only the subject.
     'look_short_ends': (('t5', 't6', 't12', 't26'), [
         ('2031-02-10 09:30', 'Mira Chen', ('Devon, can you set a meeting about the refund rules? And I still need the logo files from you',
