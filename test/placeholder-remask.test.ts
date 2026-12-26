@@ -50,11 +50,16 @@ test('the count reads every current copy a page at a time, skips the owner\'s ed
     {id:'f',input:{text:'gone'},content:null,author:'automatic'},
     {id:'g',input:{text:'a b c'},content:{text:'*** ***'},author:'automatic'},
     {id:'h',input:{text:'pin 4821 then x y z'},content:{text:'pin *** then *** ***'},author:'automatic'},
-  ].map(row=>({...row,input:Buffer.from(JSON.stringify(row.input)),content:row.content?Buffer.from(JSON.stringify(row.content)):Buffer.alloc(0)}));
+    // Off-the-record removals leave an empty original (ADR-0456): such a copy counts only if it hides something.
+    {id:'i',input:null,content:null,author:'automatic'},
+    {id:'j',input:null,content:{text:'pin ***'},author:'automatic'},
+    {id:'k',input:null,content:{text:'hello'},author:'automatic'},
+    {id:'l',input:{text:'a'},content:{text:'a',more:'b'},author:'automatic'},
+  ].map(row=>({...row,input:row.input?Buffer.from(JSON.stringify(row.input)):Buffer.alloc(0),content:row.content?Buffer.from(JSON.stringify(row.content)):Buffer.alloc(0)}));
   const asked:unknown[][]=[];
   const db={query:async(_sql:string,params:unknown[])=>{asked.push(params);const [after,page]=params as [string,number];return {rows:rows.filter(row=>row.id>after).slice(0,page)};}};
   const counted=await countRemask(db as any,4);
-  assert.deepEqual(counted,{copies:8,owner_edits:1,with_secrets:5,ready:3,not_lined_up:1,unsure_only:1,unsure:4,secrets:1,code:counted.code});
+  assert.deepEqual(counted,{copies:12,owner_edits:1,with_secrets:6,ready:3,not_lined_up:2,unsure_only:1,unsure:4,secrets:1,code:counted.code});
   assert.match(counted.code!,/^[a-f0-9]{12}$/);
-  assert.deepEqual(asked.map(params=>params[0]),['','d','h']);
+  assert.deepEqual(asked.map(params=>params[0]),['','d','h','l']);
 });

@@ -47,8 +47,20 @@ test('the vault keeps each placeholder named in this process, sealed, and gives 
     await copy('s2',{text:'pin 4821',payload:{caption:'key Mq7-Lantern-90 ok'}},{text:'pin ***',payload:{caption:'key *** ok'}});
     await copy('s3',{text:'pin 4821'},{text:'my own words'},'owner');
     await copy('s4',{text:'a *** b 77',payload:{}},{text:'a *** b ***',payload:{}});
+    // An install that removed messages off the record (ADR-0456): emptied originals and copies, and the owner's edit of one.
+    const emptied=async(id:string,content:unknown,author='automatic')=>{
+      await stores.derived.query(`INSERT INTO guard_sources(id,kind,source_id,reference,input_hash,input,active_revision,state) VALUES($1,'events',$1,'{}','h',''::bytea,1,'ready')`,[id]);
+      await stores.derived.query(`INSERT INTO guard_revisions(id,source_id,revision,content,search_text,input_hash,author,preparation_version,operation_id) VALUES($1,$1,1,$2,'','h',$3,'fixture',$1)`,
+        [id,content===null?Buffer.alloc(0):Buffer.from(JSON.stringify(content)),author]);
+    };
+    await emptied('s5',null);
+    await emptied('s6',{text:'pin ***',payload:{}});
+    await emptied('s7',null,'owner');
+    // A source still waiting for its first copy has no current one.
+    await stores.derived.query(`INSERT INTO guard_sources(id,kind,source_id,reference,input_hash,input,active_revision,state) VALUES('s8','events','s8','{}','h',$1,NULL,'pending')`,
+      [Buffer.from(JSON.stringify({text:'pin 4821',payload:{}}))]);
     const counted=await countRemask(stores.derived);
-    assert.deepEqual(counted,{copies:4,owner_edits:1,with_secrets:3,ready:2,not_lined_up:1,unsure_only:0,unsure:0,secrets:2,code:counted.code});
+    assert.deepEqual(counted,{copies:7,owner_edits:2,with_secrets:4,ready:2,not_lined_up:2,unsure_only:0,unsure:0,secrets:2,code:counted.code});
     assert.match(counted.code!,/^[a-f0-9]{12}$/);
 
     // The rebuild (ADR-0527): only with the count's code, in one batch with one epoch move, no memory refresh and every
@@ -62,13 +74,13 @@ test('the vault keeps each placeholder named in this process, sealed, and gives 
     await assert.rejects(remask(stores.derived,guards,'0'.repeat(12)),{code:'placeholders_changed'});
     await assert.rejects(remask(stores.derived,guards,'nope'),{code:'invalid_placeholders_code'});
     const done=await remask(stores.derived,guards,counted.code);
-    assert.deepEqual([done.published,done.changed,done.secrets,done.vault_before,done.vault_after,done.left.ready,done.left.not_lined_up],[2,0,2,2,3,0,1]);
+    assert.deepEqual([done.published,done.changed,done.secrets,done.vault_before,done.vault_after,done.left.ready,done.left.not_lined_up],[2,0,2,2,3,0,2]);
     assert.deepEqual(await state(),{epoch:start.epoch+1,refresh:start.refresh});
     assert.equal((await stores.control.query('SELECT keeps FROM guard_notes_epochs WHERE epoch=$1',[start.epoch+1])).rows[0].keeps,'all');
     assert.equal((await stores.control.query("SELECT count(*)::int AS n FROM guard_publications WHERE state<>'done'")).rows[0].n,0);
     assert.deepEqual(await active('s1'),{text:`pin ${placeholder('4821')}`,payload:{}});
     assert.deepEqual(await active('s2'),{text:`pin ${placeholder('4821')}`,payload:{caption:`key ${placeholder('Mq7-Lantern-90')} ok`}});
-    assert.deepEqual([await active('s3'),await active('s4')],[{text:'my own words'},{text:'a *** b ***',payload:{}}]);
+    assert.deepEqual([await active('s3'),await active('s4'),await active('s6')],[{text:'my own words'},{text:'a *** b ***',payload:{}},{text:'pin ***',payload:{}}]);
     assert.deepEqual(await inputs(),originals);
     assert.equal(await vaultValue(stores.derived,placeholder('Mq7-Lantern-90')),'Mq7-Lantern-90');
     // Run again, it finds nothing left to do.
