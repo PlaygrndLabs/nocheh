@@ -1,5 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
 import {mkdir,mkdtemp,readdir,rm,writeFile} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
 import {tmpdir} from 'node:os';
@@ -10,6 +11,7 @@ import type {Interpretation} from '../src/interpretations.js';
 import type {SourceReference} from '../src/stores/archive.js';
 import {connectAdminStores,connectStores,initializeStoreDatabases} from '../src/stores/connections.js';
 import {OffRecordPurge} from '../src/stores/off-record-purge.js';
+import {advanceReactionEpoch} from '../src/stores/reaction-state.js';
 import {storageWorkflowOperations} from '../src/stores/workflow-operations.js';
 import {honchoEngine} from '../src/memory/honcho.js';
 import {fixtureServices} from './fixture-agent.js';
@@ -24,8 +26,9 @@ async function installation(name:string,engine:(path:string)=>unknown=()=>({})) 
   await initializeStoreDatabases(config,passwords);
   const root=await mkdtemp(join(tmpdir(),'nocheh-off-record-learning-')),stores=connectStores(config,passwords),admin=connectAdminStores(config);
   const key=name+':'+Date.now(),chat='-100'+Date.now(),where={id:Number(chat),type:'supergroup'},owner:Reader={admin:true,scope:null};
+  const checking={wait:async()=>{}}; // What a test lets happen while the secret check reads.
   const s=fixtureServices(stores,{dataDir:root,detectorVersion:'fixture',policy:()=>({enabled:true,owner_id:'123',group_ids:[chat]}),
-    runtime:async()=>({literals:[]}),memoryEngine:honchoEngine(async path=>engine(path))});
+    runtime:async()=>{await checking.wait();return {literals:[]};},memoryEngine:honchoEngine(async path=>engine(path))});
   const detect=async(text:string)=>text.includes(SECRET)?[SECRET]:[];
   let update=Date.now()%1000000000;const saved=new Map<string,Envelope>();
   const save=async(value:Envelope)=>{const source=(await s.capture.capture(value)).source.reference;saved.set(source.id,value);return source;};
@@ -46,7 +49,7 @@ async function installation(name:string,engine:(path:string)=>unknown=()=>({})) 
     return {admin:false,scope:chat,space:chat,turnEvent:source.id,generation:binding.generation,guard_epoch:binding.epoch,revision:binding.epoch};};
   const close=async()=>{await s.prepared.settled();await admin.close();await stores.close();await rm(root,{recursive:true,force:true});};
   await s.guards.reconcile();await s.guards.setMode('off');await s.guards.setMode('on');
-  return {s,stores,admin,root,chat,where,key,owner,detect,say,mark,again,reader,close,purge:new OffRecordPurge(admin,root)};
+  return {s,stores,admin,root,chat,where,key,owner,detect,checking,say,mark,again,reader,close,purge:new OffRecordPurge(admin,root)};
 }
 
 test('a removal takes what was learned from the message, and leaves what was learned beside it readable and the chat still learning (ADR-0456)',fixture,async()=>{
@@ -302,5 +305,76 @@ test('an edited reply whose edit says nothing new once the message it answers is
     const work=storageWorkflowOperations(s,async()=>{throw Error('no_runtime_call_expected');}),authority={owner:'inngest' as const,epoch:1};
     await work.honcho!(asked[0].job_id,authority);
     assert.deepEqual(await held(),[reply.id],'and written as it now stands, once');
+  }finally{await f.close();}
+});
+
+test('a removal finds what was saved of the learning prompts that showed the message before a later one, however short it was or changed there (ADR-0528)',fixture,async()=>{
+  const f=await installation('shown'),{s,stores,say,detect}=f;
+  const prepared=async(prompt:string)=>{
+    const sent=(await s.memory.prepareRequest({workspace,route:'/v1/messages',background:true,payload:{model:'fixture',max_tokens:100,messages:[{role:'user',content:prompt}]}})).payload;
+    await s.prepared.settled();return JSON.stringify(sent);
+  };
+  // Honcho's learning prompt for `later`, built by Nocheh's Honcho service from the records memory wrote, and sent on to be prepared.
+  const learned=async(earlier:SourceReference[],later:SourceReference)=>{
+    const record=async(source:SourceReference)=>(await stores.derived.query("SELECT content FROM derived_artifacts WHERE event_id=$1 AND kind='memory_input'",[source.id])).rows[0].content.toString() as string;
+    const built=spawnSync('python3',['-c',`import datetime,json,sys
+from types import SimpleNamespace
+from services.honcho.boundary import MESSAGES_MARK,earlier_lines,with_earlier
+earlier,later=json.load(sys.stdin)
+rows=[SimpleNamespace(peer_name='p1',content=content,created_at=datetime.datetime(2026,1,5,10)) for content in reversed(earlier)]
+# Honcho itself puts the message before a batch in it, when someone else wrote that one.
+batch=[f'<message idx="{index}" peer="p{index}" target="{target}" time="2026-01-05 10:00:00">{content}</message>' for index,(target,content) in enumerate([('false',earlier[0]),('true',later)])]
+print(json.dumps(with_earlier('Rules.\\n\\n'+MESSAGES_MARK+'\\n'+'\\n'.join(batch)+'\\n</messages>',earlier_lines(rows))))`],
+      {input:JSON.stringify([await Promise.all(earlier.map(record)),await record(later)]),encoding:'utf8'});
+    assert.equal(built.status,0,built.stderr);
+    const prompt=JSON.parse(built.stdout) as string;return {prompt,sent:await prepared(prompt)};
+  };
+  // Every saved copy that holds the mark. A message's text alone, as the secret check keeps each value it read, is no prompt's copy.
+  const holding=async(mark:string)=>{
+    const counts:Record<string,number>={};
+    for(const [table,column] of [['derived_artifacts','content'],['guard_sources','input'],['guard_revisions','content'],['guard_fragments','content'],['runtime_prepared_values','content'],['portable_records','content']] as const)
+      counts[table]=Number((await stores.derived.query(`SELECT count(*) AS n FROM ${table} WHERE position(convert_to($1,'UTF8') IN ${column})>0 AND ${column}<>ALL($2::bytea[])`,
+        [mark,texts.flatMap(text=>[text,JSON.stringify(text).slice(1,-1)]).map(text=>Buffer.from(text))])).rows[0].n);
+    return counts;
+  };
+  // Short, over two lines, with a mark the prompt writes otherwise, with double spaces, and too long to be shown whole.
+  const texts=['the code is zq71','the code\nis zq72','zq73 <b>opens</b> the back entrance since Monday','zq74 opens  the back  entrance  since  Monday','zq75 '+'and then the back entrance '.repeat(20)];
+  let workspace='';
+  try {
+    assert.equal((await s.memory.attachByDefault()).connection.attached,true);
+    const marked:SourceReference[]=[];for(const [index,text] of texts.entries())marked.push(await say(index+1,text,index));
+    const kept=await say(20,'lunch is\nat noon zq99',10),later=await say(21,'and dinner?',12);
+    // An owner's change starts a new epoch. Memory's requests name `kept` as their turn from then on.
+    const change=async(id:number)=>s.retirements.set(f.owner,(await say(id,'noted',id)).id,{retired:true,expected_revision:0,operation_id:f.key+':'+id});
+    workspace=(await s.memory.queueSource(kept))[0]!.workspace;await change(30);
+    for(const source of [...marked,kept,later])await s.memory.queueSource(source);
+    const first=await learned([...marked,kept],later);
+    // A new epoch knows none of the texts, so the same prompt is prepared anew.
+    await change(31);
+    const second=await learned([...marked,kept],later);
+    for(const {prompt,sent} of [first,second])for(const mark of ['zq71','zq72','zq73','zq74','zq75','zq99'])assert.ok(prompt.includes(mark)&&sent.includes(mark),mark+' is shown to learning');
+    for(const source of marked)await f.mark(source);
+    assert.equal(await f.purge.run(),marked.length);
+    for(const mark of ['zq71','zq72','zq73','zq74','zq75'])assert.deepEqual(Object.values(await holding(mark)),[0,0,0,0,0,0],mark+' is left nowhere');
+    // Honcho holds them for some minutes more. A prompt that still shows them goes on without them, and saves nothing of them.
+    const late=await prepared(second.prompt);assert.ok(late.includes('lunch is at noon zq99')&&late.includes('and dinner?')&&!/zq7/.test(late));
+    assert.match(late,/target=\\"false\\" time=\\"[^"]*\\">\[nocheh:event:[a-f0-9]{64}\]\\n\{\}<\/message>/);
+    for(const mark of ['zq71','zq72','zq73','zq74','zq75'])assert.deepEqual(Object.values(await holding(mark)),[0,0,0,0,0,0],mark+' is not saved again');
+    // Learning goes on without them, from what the other message says.
+    const next=await learned([kept],later);assert.ok(next.sent.includes('lunch is at noon zq99')&&!/zq7/.test(next.sent));
+    // One removed while the secret check still reads such a request: the request is refused, and saves nothing after the removal.
+    texts.push('the code is zq76');const slow=await say(40,texts.at(-1)!,11);await s.memory.queueSource(slow);await change(41);
+    let removed=0;f.checking.wait=async()=>{f.checking.wait=async()=>{};await f.mark(slow);removed=await f.purge.run();};
+    await assert.rejects(learned([slow,kept],later),{status:409});await s.prepared.settled();
+    assert.equal(removed,1);assert.deepEqual(Object.values(await holding('zq76')),[0,0,0,0,0,0],'zq76 is left nowhere');
+    // A reaction during the check refuses the request too, but hides nothing, so what was found is kept. The second time asks
+    // about other parts, as the new epoch knows other texts; after that the request needs no check, however often people react.
+    const other=await say(42,'see you there at four zq98',13);await s.memory.queueSource(other);
+    let checks=0;f.checking.wait=async()=>{
+      checks++;const db=await stores.control.connect();
+      try{await db.query('BEGIN');await advanceReactionEpoch(db);await db.query('COMMIT');}finally{db.release();}
+    };
+    for(let time=0;time<2;time++){await assert.rejects(learned([other,kept],later),{status:409});await s.prepared.settled();}
+    assert.ok((await learned([other,kept],later)).sent.includes('zq98'));assert.equal(checks,2);
   }finally{await f.close();}
 });

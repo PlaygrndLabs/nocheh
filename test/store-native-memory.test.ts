@@ -1,5 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
 import pg from 'pg';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -1008,7 +1009,7 @@ test('forwards and files the owner sent are kept apart from the owner\'s own wor
     // Each update came to Nocheh's own bot, as the archive stores it (events.bot_id).
     const event:Envelope={version:1,key:key+':'+id,origin:'live',kind:'telegram_update',bot_id:String(bot),scope:chat,source_id:String(id),revision:'1',occurred_at:null,text,
       payload:{update_id:id,message:{message_id:id,date:1700000000+id,chat:chatOf(chat),from:{id:from,is_bot:false,first_name:names[from]},...fields}}};
-    const source=(await services.capture.capture(event)).source.reference;await services.guards.prepare(source,'fixture',services.detect);return source;
+    const source=(await services.capture.capture(captureEvidence(event).originals[0]!)).source.reference;await services.guards.prepare(source,'fixture',services.detect);return source;
   };
   const nocheh=async(chat:string,text:string,send:Record<string,unknown>)=>{
     const id=++serial,reply={message_id:id,date:1700000000+id,chat:chatOf(chat),from:{id:bot,is_bot:true,first_name:'Nocheh'},text};
@@ -1116,7 +1117,7 @@ test('forwards and files the owner sent are kept apart from the owner\'s own wor
     // Memory learns the file's own words, never the summary on top of them (ADR-0425).
     await read(book,'extracted_text',SUMMARY_OPENING+'SUMMARYMARK a made-up book.]\n\nBOOKMARK '+'b'.repeat(60000)+' BOOKEND');queued.push(...await services.memory.queueSource(book));
     const writes=(await stores.control.query("SELECT prepared_id FROM memory_ingestion_receipts WHERE source_reference->>'id'=$1 AND retired_at IS NULL",[book.id])).rows;
-    const learnedBook=(await stores.derived.query('SELECT content FROM derived_artifacts WHERE id=ANY($1::text[])',[writes.map(row=>row.prepared_id)])).rows.map(row=>row.content.toString()).join('');
+    const bookPieces=(await stores.derived.query('SELECT content FROM derived_artifacts WHERE id=ANY($1::text[])',[writes.map(row=>row.prepared_id)])).rows.map(row=>row.content.toString() as string),learnedBook=bookPieces.join('');
     assert.ok(writes.length>=5,'a long record is written in parts');
     assert.ok(learnedBook.includes('BOOKMARK')&&!learnedBook.includes('BOOKEND')&&!learnedBook.includes('SUMMARYMARK'));
     assert.ok(learnedBook.includes("[Only the first 50,000 of this file's 60,017 characters are here.]"));
@@ -1139,6 +1140,24 @@ test('forwards and files the owner sent are kept apart from the owner\'s own wor
     for(const source of [unread,archived])
       await assert.rejects(services.memory.queueSource(source),{code:'derivative_selection_pending'},'a transcript may still come');
     assert.deepEqual(await services.memory.queueSource(forward),queued.filter(item=>item.receipts.includes(kept!.id)),'queued again, the same writes');
+    // Learning a later message, Honcho's service shows the words of these very writes, each with its id and whose words they
+    // are (ADR-0369, ADR-0528): what is written here and what is read there are one form. A list's words are the archive's
+    // text (ADR-0514), a caption shows once beside its file, a quote is left to the message it repeats, and a long file's
+    // pieces show nothing. In a group, a member's caption and file are one record, whose two parts stay apart.
+    const trip=await say('123',123,{rich_message:{blocks:[{type:'paragraph',text:'LISTMARK trip'},{type:'paragraph',text:'tickets'}]}});queued.push(...await services.memory.queueSource(trip));
+    const plan=await say(group,456,{caption:'the plan',document:{file_id:key+':plan',file_unique_id:'p',file_name:'plan.pdf'}});await read(plan,'extracted_text','PLANMARK draft');
+    const agreed=await say(group,456,{text:'agreed',quote:{text:'QUOTEMARK May works',position:0},external_reply:{origin:sara}});
+    for(const source of [plan,agreed])queued.push(...await services.memory.queueSource(source));
+    const recorded=(await Promise.all([typed,voice,forward,document,quote,clip,trip,plan,agreed].map(written))).flat();
+    const shown=spawnSync('python3',['-c','import json,sys; from services.honcho.boundary import earlier_words; print(json.dumps([earlier_words(content) for content in json.load(sys.stdin)]))'],
+      {input:JSON.stringify([...recorded.map(row=>row.content),...bookPieces]),encoding:'utf8'});
+    assert.equal(shown.status,0,shown.stderr);
+    const said=honchoSource({part:'own'}),filePart=(name:string)=>honchoSource({part:'file',name});
+    const lines:([string,string|null,string|null]|null)[]=[[said,'OWNMARK I prefer the window seat.',null],[honchoSource({part:'recording'}),'VOICEMARK call the hotel',null],
+      [honchoSource({part:'forward',forward:{from:'person',name:'Sara'}}),'FORWARDMARK the trip is in May',null],[honchoPointer('person').source,honchoPointer('person').text,null],
+      [filePart('cv.pdf'),null,'FILEMARK resume text'],[said,'my CV',null],null,[said,'Sounds good',null],[honchoSource({part:'audio'}),null,'VIDEOMARK welcome to the demo'],
+      [said,'CLIPCAPTION the demo',null],[said,'LISTMARK trip\ntickets',null],[said+'; '+filePart('plan.pdf'),'the plan','PLANMARK draft'],[said,'agreed',null]];
+    assert.deepEqual(JSON.parse(shown.stdout),[...lines.map((line,index)=>line&&[/^\[(.+)\]\n/.exec(recorded[index]!.content)![1],recorded[index]!.value.sender_name??null,...line]),...bookPieces.map(()=>null)]);
     // A pin carries the message it pinned: the owner's pin of their own forward of someone else's message is kept as that
     // forward is, and a pin of their own message stays theirs. The owner's quote of Nocheh's own learned reply is the
     // owner's words alone: Nocheh's message is learned as Nocheh's where it was sent.

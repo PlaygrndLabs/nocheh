@@ -212,6 +212,10 @@ Checks and follow-ups:
 - Learning sees saved guesses ([ADR-0366](docs/adr/0366-learning-sees-saved-guesses-and-never-writes-over-an-unseen-claim.md)):
   one check on the development install with a real model: two related messages in a row give one guessed Fact, revised;
   learning backlog in a busy group drains.
+- Learning reads the words of the messages before a message
+  ([ADR-0528](docs/adr/0528-an-earlier-message-shows-its-id-and-whose-words-it-holds.md)): after the update, check on the
+  company install that short replies in a busy group are learned in the sense that the messages before them give, and that
+  nothing said by someone else, such as a forward or a file, is learned as the sender's own.
 - Learning makes one cached call ([ADR-0380](docs/adr/0380-learning-gets-memory-notes-then-makes-one-cached-call.md)):
   before merge, compare about 40 real messages' saved learning results with the new call's results on the owner's
   machine (ship only if at least as good). After the update, check on the company install that learning results show

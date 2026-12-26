@@ -398,9 +398,10 @@ export class OffRecordPurge {
       const revisions=(await client.query(`UPDATE guard_revisions r SET content=$2,search_text='' FROM guard_sources g WHERE g.id=r.source_id AND length(r.content)>0
         AND ${copy('r.content')}`,[bytes,empty,events,records])).rowCount??0;
       const sources=(await client.query(`UPDATE guard_sources g SET input=$2 WHERE length(g.input)>0 AND ${copy('g.input')}`,[bytes,empty,events,records])).rowCount??0;
-      // Parts of a check in progress and prepared values are caches, made again when needed. What an earlier installation's
-      // export brought is kept as history only, its bytes encoded.
-      const parts=(await client.query(`DELETE FROM guard_fragments WHERE source_id IN (SELECT id FROM guard_sources WHERE event_id=ANY($2::text[])) OR ${holds('content')}`,[bytes,events])).rowCount??0;
+      // Parts of a check in progress and prepared values are caches, made again when needed; the parts of a record's check go
+      // with it. What an earlier installation's export brought is kept as history only, its bytes encoded.
+      const parts=(await client.query(`DELETE FROM guard_fragments WHERE source_id IN (SELECT id FROM guard_sources WHERE event_id=ANY($2::text[])
+        OR kind='derived_artifacts' AND source_id=ANY($3::text[])) OR ${holds('content')}`,[bytes,events,records])).rowCount??0;
       const values=(await client.query(`DELETE FROM runtime_prepared_values WHERE ${holds('content')}`,[bytes])).rowCount??0;
       const history=(await client.query(`DELETE FROM portable_records WHERE ${holds('content')} OR record_key=ANY($2::text[])
         OR ${holds(`CASE WHEN record_type=ANY($3::text[]) THEN decode(convert_from(content,'UTF8')::json->'value'->>CASE record_type WHEN 'guard_sources' THEN 'input' ELSE 'content' END,'base64') END`)}`,

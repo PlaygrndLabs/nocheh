@@ -121,8 +121,8 @@ def install_transport(httpx,background=False):
 # Learning reads a message with the few messages before it in the same chat (ADR-0369). Honcho adds at most the one
 # message before a batch, and only when someone else wrote it, so a short reply ("it was fine, it only showed broken")
 # was read alone and could be read the wrong way round. The earlier messages are read fresh from Honcho's own store,
-# never copied into a record, so a hidden message (gone from that store) never shows up. They sit in their own block,
-# marked as context only: the prompt's rules still learn only from the batch's own messages.
+# never copied into a record, and Nocheh takes out one hidden a moment ago that is still there (prepareRequest). They sit in
+# their own block, marked as context only: the prompt's rules still learn only from the batch's own messages.
 EARLIER_LIMIT,EARLIER_MINUTES,EARLIER_CHARACTERS=6,60,300
 EARLIER=contextvars.ContextVar('nocheh_honcho_earlier',default=())
 EARLIER_SQL=("SELECT id,peer_name,content,created_at FROM messages WHERE tenant_id=:tenant AND workspace_name=:workspace AND session_name=:session "
@@ -131,40 +131,64 @@ EARLIER_HEADING=('Earlier messages in this chat, oldest first, for understanding
                  'They were learned already: never write an observation from them on their own.')
 MESSAGES_MARK='Messages to analyze:\n<messages>'
 MESSAGE_KINDS=('message','edited_message','channel_post','edited_channel_post')
+# ownVoice (src/source-facts.ts): Telegram names a live one by its field, and an export by its `media_type`.
+OWN_VOICE=('voice','video_note','voice_message','video_message')
 
-def _cut(text):
+def _cut(text,limit=EARLIER_CHARACTERS):
     flat=' '.join(str(text).split());chars=list(flat)
-    return flat if len(chars)<=EARLIER_CHARACTERS else ''.join(chars[:EARLIER_CHARACTERS-1]).rstrip()+'…'
+    return flat if len(chars)<=limit else ''.join(chars[:limit-1]).rstrip()+'…'
+
+def _escaped(text): return text.replace('<','&lt;').replace('"','&quot;')
+
+# The line Nocheh writes above every record, with its source's id (queueDocument, src/stores/native-memory.ts).
+SOURCE_LINE=re.compile(r'\A\[(nocheh:event:[0-9a-f]{64})\]\n')
+# How a record's `source` names what is not the sender's own words (honchoSource, src/source-labels.ts). One that begins so
+# names nothing else, yet its payload still has the text or caption, which the sender's own record shows.
+FILE=('text of a file','a transcript of an audio file')
+QUOTE="a quote of another person's message inside the sender's reply"
+
+def _said(*texts): return [text for text in texts if isinstance(text,str) and text.strip()]
 
 def earlier_words(content):
-    # The words of one Nocheh record: the sender's name and each part's text, caption or transcript. A record that
-    # isn't Nocheh's JSON is read as plain text.
-    try: record=json.loads(content)
-    except (TypeError,ValueError): return None,(str(content).strip() or None)
-    if not isinstance(record,dict): return None,None
-    words=[]
+    # What one Nocheh record shows as an earlier message: its id, the sender's name, whose words they are, the words, and the
+    # text of a file it brought. None for a record with neither, and for a piece of one over 12,000 characters, which alone is
+    # raw JSON. A quote is left out: it is another message's words, which this one's id does not find.
+    line=SOURCE_LINE.match(content or '')
+    try: record=json.loads(content[line.end():]) if line and content.startswith('{',line.end()) else None
+    # A file's text can nest deeper than Python reads, and one such record must not stop the learning of the next messages.
+    except (ValueError,RecursionError): record=None
+    if not isinstance(record,dict): return None
+    name,source=(next(iter(_said(record.get(field))),None) for field in ('sender_name','source'))
+    source=(source or '').removesuffix(QUOTE).removesuffix('; ')
+    # Nocheh's note that something was forwarded or pinned is one text.
+    words,read=_said(record.get('text')),[]
     for item in record.get('observations') or []:
-        value=item.get('value') if isinstance(item,dict) else None
-        payload=value.get('payload') if isinstance(value,dict) else None
-        message=next((payload[kind] for kind in MESSAGE_KINDS if isinstance(payload,dict) and isinstance(payload.get(kind),dict)),None)
-        for field in ('text','caption'):
-            if message and isinstance(message.get(field),str) and message[field].strip(): words.append(message[field])
-        if not message and isinstance(value,dict) and isinstance(value.get('text'),str) and value['text'].strip(): words.append(value['text'])
-        for derivative in (item.get('derivatives') or []) if isinstance(item,dict) else []:
-            text=(derivative.get('value') or {}).get('text') if isinstance(derivative,dict) and isinstance(derivative.get('value'),dict) else None
-            if isinstance(text,str) and text.strip(): words.append(text)
-    name=record.get('sender_name') if isinstance(record.get('sender_name'),str) else None
-    return name,(' '.join(words).strip() or None)
+        value=item.get('value') if isinstance(item.get('value'),dict) else {}
+        payload=value.get('payload') if isinstance(value.get('payload'),dict) else {}
+        message=next((payload[kind] for kind in MESSAGE_KINDS if isinstance(payload.get(kind),dict)),{})
+        # A to-do list, or a message with headings or lists, holds its words in the archive's text only (ADR-0514).
+        if record.get('source')!=QUOTE and not source.startswith(FILE):
+            words+=_said(message.get('text'),message.get('caption')) or _said(value.get('text'))
+        # What a voice or video note says is its sender's own words, as typed ones are.
+        (words if any(kind in message for kind in OWN_VOICE) or message.get('media_type') in OWN_VOICE else read).extend(
+            _said(*(derivative['value'].get('text') for derivative in item.get('derivatives') or [] if isinstance(derivative.get('value'),dict))))
+    return (line[1],name,source or None,' '.join(words) or None,' '.join(read) or None) if words or read else None
 
 def earlier_lines(rows):
-    # Oldest first; a message with no words is left out.
+    # Oldest first; a message with no words is left out. Its `source` keeps other people's words from passing for the
+    # sender's, as in the messages below, and a file's text has a mark of its own. Its id is what a removal finds a saved copy
+    # of the prompt by, and what Nocheh leaves out a hidden message by (ADR-0528).
     lines=[]
     for row in reversed(list(rows)):
-        name,words=earlier_words(row.content)
-        if not words: continue
-        who=f' name="{_cut(name)}"' if name else ''
+        shown=earlier_words(row.content)
+        if not shown: continue
+        identifier,name,source,words,read=shown
+        named=''.join(f' {field}="{_escaped(_cut(value))}"' for field,value in (('name',name),('source',source)) if value)
+        words=_cut(words or '');left=EARLIER_CHARACTERS-len(words)
+        texts=[words.replace('<','&lt;')] if words else []
+        if read and left>1: texts.append('<file>'+_cut(read,left).replace('<','&lt;')+'</file>')
         at=row.created_at.strftime('%Y-%m-%d %H:%M:%S')
-        lines.append(f'<earlier peer="{row.peer_name}"{who} time="{at}">{_cut(words).replace("<","&lt;")}</earlier>')
+        lines.append(f'<earlier id="{identifier}" peer="{row.peer_name}" time="{at}"{named}>{" ".join(texts)}</earlier>')
     return tuple(lines)
 
 def with_earlier(prompt,lines):
