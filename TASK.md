@@ -214,10 +214,11 @@ Checks and follow-ups:
   for two members ([ADR-0470](docs/adr/0470-an-exported-message-is-found-a-few-seconds-apart.md); on both exports the new
   matching finds them all). Next, read only: the next export of that group stores none twice, and a rebuild's count names the
   reactions it reads.
-- Old news moves no task back ([ADR-0468](docs/adr/0468-a-task-says-since-when-it-stands-as-it-does.md)), and a no to a decision
-  goes into a task's notes ([ADR-0471](docs/adr/0471-a-no-to-a-decision-changes-a-tasks-notes.md)): once live on the company
-  install, read only: reports posted days late leave alone the stage of a task that went on since, and a disputed decision shows
-  in its task's notes. The same for what is left out as `task_moved_on`, from a message that was read after a newer one
+- Old news moves no task back ([ADR-0468](docs/adr/0468-a-task-says-since-when-it-stands-as-it-does.md),
+  [ADR-0508](docs/adr/0508-a-task-says-why-it-stands-as-it-does.md)), and a no to a decision goes into a task's notes
+  ([ADR-0471](docs/adr/0471-a-no-to-a-decision-changes-a-tasks-notes.md)): once live on the company install, read only: reports
+  posted days late leave alone the stage of a task that went on since, a disputed decision shows in its task's notes, and no new
+  reason calls its task by a short name such as "t31". The same for what is left out as `task_moved_on`, from a message that was read after a newer one
   ([ADR-0501](docs/adr/0501-an-older-message-moves-no-task-that-went-on-since.md)): it was old news.
 - Work that people already use is finished ([ADR-0499](docs/adr/0499-work-that-people-already-use-is-finished.md)): once live on
   the company install, read only: news that work is live or went out finishes its task, and work that is posted, or put up to be

@@ -221,6 +221,10 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     const notesShown=Object.fromEntries(asked.at(-1)!.tasks.map((entry:any)=>[entry.title,entry.notes]));
     assert.deepEqual([notesShown['Invoice export'],notesShown['Payment API'],notesShown['Login page']],
       ['Mira builds the invoice export: PDF and CSV.','Card payments first, wallets later.',undefined],'each task is shown with its notes, when it has some');
+    // What a read moved says why too, beside since when (ADR-0508), in the form the made-up questions are asked in; what a person moved does not.
+    const [moved,byHand]=['Invoice export','Payment API'].map(title=>asked.at(-1)!.tasks.find((entry:any)=>entry.title===title));
+    assert.deepEqual(Object.entries(moved).slice(5),[['blocked_by',[]],['since',when(5)],['because','The message says so.'],['notes','Mira builds the invoice export: PDF and CSV.'],['here',true]]);
+    assert.ok(byHand.since&&!('because' in byHand));
     assert.deepEqual((await row(scoped.id)).applied.map((entry:any)=>[entry.title,entry.fields]),[['Invoice export',{notes:'Mira builds the invoice export: PDF only.'}]],
       'Nocheh rewrites its own notes; the owner\'s stay');
     assert.deepEqual([(await s.tasks.get(owner,invoice.id)).notes,(await s.tasks.get(owner,api.id)).notes],['Mira builds the invoice export: PDF only.','Card payments first, wallets later.']);
@@ -820,6 +824,14 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     await s.guards.prepare(open,'fixture',s.detect);
     assert.deepEqual([await later('6 days'),(await row(open.id)).state,(await row(never.id)).state],[['The invoice is on its way'],'done','pending']);
     assert.deepEqual([await later('8 days'),(await row(never.id)).state,(await row(never.id)).reason],[[],'skipped','not_ready']);
+
+    // Why a task stands as it does is told as long as the chat goes back, and never from a message the owner hid since (ADR-0508).
+    await s.guards.prepare(never,'fixture',s.detect);
+    const explained=async(at:number)=>{await say(OWNER,'Any news?',at,{name:'Owner'});assert.equal(await s.taskReads.run(),1);return asked.at(-1)!.tasks.filter((entry:any)=>entry.because).map((entry:any)=>entry.title).sort();};
+    assert.deepEqual(await explained(16),['Invoice export','Login page','Review every step','Ship the coupon page']);
+    await s.retirements.set(owner,started.id,{retired:true,expected_revision:0,operation_id:key+':hide-started'});
+    assert.deepEqual(await explained(16),['Login page','Review every step','Ship the coupon page']);
+    assert.deepEqual(await explained(8*1440),[]);
 
     // Turned off again: a message asks for no read, and one that still waits is left unread.
     const waiting=await say(OWNER,'Payment API is done',16,{name:'Owner'});

@@ -66,6 +66,47 @@ def standing(tasks, first):
     return [{**{key: entry[key] for key in ('id', 'title', 'stage', 'priority', 'waits_on', 'blocked_by')}, 'since': entry.get('since', first), **entry} for entry in tasks]
 
 
+# Why the listed tasks that were moved lately stand as they do, as their history has it: by title, stage and who they wait on, and by
+# the time too where the same task was finished in two ways.
+REASONS = {
+    ('Fix the review points on the gift card page', 'review', 'p1'): 'Devon answers the four points, two are fixed and two stay, and asks Mira to review and merge.',
+    ('Address import from the old shop', 'review', 'p3'): 'Devon says the address import is built on a branch and asks Ali to review it.',
+    ('Address import from the old shop', 'review', 'p2'): 'Devon says the address import is built, on his branch.',
+    ('Address import from the old shop', 'doing', 'p3'): 'Ali takes the address import over from Devon.',
+    ('Address import from the old shop', 'todo'): 'The owner says the address import can wait until the summer.',
+    ('Address import from the old shop', 'done'): 'Ali says the address import is reviewed and merged.',
+    ('Invoice export', 'todo', 'p2'): 'Mira asks Devon to take the invoice export this week.',
+    ('Stock alerts', 'done', '2031-03-11 09:42'): "Mira puts a green tick on Devon's message that the stock alerts are in.",
+    ('Stock alerts', 'done'): 'Ali says the stock alerts are live.',
+    ('Address book', 'done', '2031-03-11 09:42'): "The owner puts a green tick on Devon's message that the address book is in.",
+    ('Address book', 'done'): 'Devon says the address book is live.',
+    ('Keep a cart for seven days', 'done'): 'Devon says a cart now stays for seven days and that it is live.',
+    ('Pick-up in a shop', 'done'): 'Mira says the pick-up is merged and live.',
+    ('Photos in reviews', 'done'): 'Devon says the photos in the reviews are live.',
+    ('Photos in reviews', 'doing', 'p2'): 'Devon says he is on the photos for the reviews now.',
+    ('Newsletter sign-up', 'done'): "Mira puts a green tick on Devon's message that the newsletter sign-up is in.",
+    ('Newsletter sign-up', 'doing', 'p2'): 'Devon says he started on the newsletter sign-up.',
+    ('Parcel tracking page', 'review', 'p1'): 'Devon says the parcel tracking is built and asks Mira to have a look.',
+    ('Parcel tracking page', 'todo', 'p2'): 'Devon puts the parcel tracking on his list for the week.',
+    ('Size table for shirts', 'done'): 'Mira says the size table is all good and live.',
+    ('Size table for shirts', 'doing', 'p3'): 'Ali takes the size table over from Devon.',
+    ('Yearly totals to download', 'done'): 'Devon says the page for the yearly totals is live.',
+    ('Texts for the parcel tracking', 'doing', 'p1'): 'Mira takes the tracking texts over from Ali, who is away until Monday.',
+    ('Pick the cheapest delivery at checkout', 'todo'): 'Ali says the cheapest delivery should be picked by itself.'}
+
+
+def explained(tasks):
+    """The listed tasks as a read of one message is shown them: one that was moved within the last week, as far as the chat goes back,
+    says after "since" also why (ADR-0508)."""
+    def one(entry):
+        if entry['since'] < before(7 * 1440):
+            return entry
+        moved = (entry['title'], entry['stage'], *entry['waits_on'])
+        because = REASONS.get((*moved, entry['since'])) or REASONS[moved]
+        return {part: value for name, given in entry.items() for part, value in ([(name, given), ('because', because)] if name == 'since' else [(name, given)])}
+    return [one(entry) for entry in tasks]
+
+
 def question(message, tasks=None, earlier=(), chat=(), pulls=(), **more):
     """One question as storage builds it: the project's lists, the pull requests of its linked repositories as they stood
     when the new message was sent (ADR-0450), the chat before the new message, oldest first, and the new message
@@ -73,8 +114,8 @@ def question(message, tasks=None, earlier=(), chat=(), pulls=(), **more):
     with `sent`, further back."""
     recent = [{'at': before(3 * (len(earlier) - index)), **entry} for index, entry in enumerate(earlier)]
     return {'project': 'Shop launch', 'group': 'Shop team', 'topic': 'Login page', 'today': TODAY, 'stages': STAGES, 'priorities': PRIORITIES, 'people': PEOPLE,
-            'tasks': standing(tasks or [task('t1', 'Login page', here=True, tracks_this_topic=True), task('t2', 'Payment API', 'doing', waits_on=['p2'], place='Shop team'),
-                                        task('t3', 'Invoice export', place='Shop team'), task('t4', 'Signup form', 'done', place='Shop team')], before(8 * 1440)),
+            'tasks': explained(standing(tasks or [task('t1', 'Login page', here=True, tracks_this_topic=True), task('t2', 'Payment API', 'doing', waits_on=['p2'], place='Shop team'),
+                                                  task('t3', 'Invoice export', place='Shop team'), task('t4', 'Signup form', 'done', place='Shop team')], before(8 * 1440))),
             **({'pull_requests': list(pulls)} if pulls else {}), 'chat': sorted([*chat, *recent], key=lambda entry: entry['at']), **more,
             'message': {'at': MESSAGE_AT, **message}}
 
@@ -267,8 +308,8 @@ PERSIAN_DIGITS = str.maketrans('0123456789', '۰۱۲۳۴۵۶۷۸۹')
 
 
 def logged(day, words, language='en', tasks=None):
-    """Devon's log of the hours of `day` in March, in a topic that holds only such logs."""
-    text = f'#worklog {day:02}.03.2031, 6h. {words}' if language == 'en' else f'#ساعت_کار ۲۰۳۱/۰۳/{day:02}، ۶ ساعت. {words}'.translate(PERSIAN_DIGITS)
+    """Devon's log of the hours of `day` in March, or of no day in words that tell it, in a topic that holds only such logs."""
+    text = words if day is None else f'#worklog {day:02}.03.2031, 6h. {words}' if language == 'en' else f'#ساعت_کار ۲۰۳۱/۰۳/{day:02}، ۶ ساعت. {words}'.translate(PERSIAN_DIGITS)
     return question(said('Devon', text, 'p2'), topic='Hours', tasks=[*(tasks or [IMPORTED]), *WORK], chat=HOURS[language])
 
 
@@ -278,6 +319,11 @@ ASKED_NOW = task('t3', 'Invoice export', waits_on=['p2'], since=before(20), here
 # Such a log leaves the import where it stands; what it says of the other open work may be read or not.
 STANDS = want('t50', optional=True, never={'stage': {'todo', 'doing', 'done', 'dropped'}, 'waits_on': {('p1',), ('p2',), ('p2', 'p3')}})
 STAYS_DONE = want('t50', optional=True, never={'stage': {'todo', 'doing', 'review', 'dropped'}, 'waits_on': {('p1',), ('p2',), ('p3',), ('p2', 'p3')}})
+# The import when Ali took it over from Devon since, and when it is held back since.
+TAKEN_OVER = {**IMPORTED, 'stage': 'doing'}
+HELD_BACK = {**IMPORTED, 'stage': 'todo', 'waits_on': [], 'notes': IMPORTED['notes'] + ' Held back until the summer.'}
+STAYS_WITH_ALI = want('t50', optional=True, never={'stage': {'todo', 'review', 'done', 'dropped'}, 'waits_on': {(), ('p1',), ('p2',), ('p2', 'p3')}})
+STAYS_BACK = want('t50', optional=True, never={'stage': {'doing', 'review', 'done', 'dropped'}, 'waits_on': {('p1',), ('p2',), ('p3',), ('p2', 'p3')}})
 GOES_ON = want('t2', optional=True, never={'stage': {'todo', 'done', 'dropped'}})
 # Work finished weeks ago, which a question shows by its title alone (ADR-0472): a word on it leaves it finished, and adds nothing.
 FINISHED = [*OTHERS, {'id': 't70', 'title': 'Address import from the old shop', 'closed': True}, {'id': 't71', 'title': 'Coupon codes', 'closed': True},
@@ -1136,6 +1182,15 @@ CASES = [
     ('late_log_elsewhere_same_day_fa', logged(10, 'انتقال آدرس‌ها (آخرین اصلاحات، لیست ردیف‌های خراب، پوش برنچ)', 'fa'), [STANDS, GOES_ON]),
     ('late_log_elsewhere_done', logged(9, 'Address import (reader for the old shop, mapping, first test run)', tasks=[MERGED_IMPORT]), [STAYS_DONE, GOES_ON]),
     ('late_log_elsewhere_done_fa', logged(9, 'انتقال آدرس‌ها (خواندن فروشگاه قدیمی، تطبیق فیلدها، اولین اجرای تستی)', 'fa', [MERGED_IMPORT]), [STAYS_DONE, GOES_ON]),
+    ('late_log_elsewhere_taken_over', logged(9, 'Address import (sorting the rows, half of them done)', tasks=[TAKEN_OVER]), [STAYS_WITH_ALI, GOES_ON]),
+    ('late_log_elsewhere_taken_over_fa', logged(9, 'انتقال آدرس‌ها (مرتب کردن ردیف‌ها، نصفش انجام شد)', 'fa', [TAKEN_OVER]), [STAYS_WITH_ALI, GOES_ON]),
+    ('late_log_elsewhere_held_back', logged(8, 'Address import (which fields the old shop has)', tasks=[HELD_BACK]), [STAYS_BACK, GOES_ON]),
+    ('late_log_elsewhere_held_back_fa', logged(8, 'انتقال آدرس‌ها (فروشگاه قدیمی چه فیلدهایی داره)', 'fa', [HELD_BACK]), [STAYS_BACK, GOES_ON]),
+    # The same told in words, and in the sum of a whole week.
+    ('late_log_elsewhere_in_words', logged(None, 'I forgot to write down my hours for Sunday: the whole day on the address import, some rows still failed.'), [STANDS, GOES_ON]),
+    ('late_log_elsewhere_in_words_fa', logged(None, 'یادم رفته بود ساعت‌های یکشنبه رو بنویسم: کل روز روی انتقال آدرس‌ها بودم، بعضی ردیف‌ها هنوز خطا می‌داد.', 'fa'), [STANDS, GOES_ON]),
+    ('late_log_elsewhere_week', logged(None, 'Last week: Payment API 17h, address import 8h'), [STANDS, GOES_ON]),
+    ('late_log_elsewhere_week_fa', logged(None, 'هفته پیش: API پرداخت ۱۷ ساعت، انتقال آدرس‌ها ۸ ساعت', 'fa'), [STANDS, GOES_ON]),
     # A message that is read after a newer one is older than what that one changed.
     ('read_after_newer', question(said('Devon', 'The address import is ready. Ali, please review it.', 'p2'), tasks=[{**MERGED_IMPORT, 'here': True, 'since': before(-7)}, *WORK]), [STAYS_DONE]),
     ('read_after_newer_fa', question(said('Devon', 'انتقال آدرس‌ها آماده‌ست. علی لطفا ریویوش کن.', 'p2'), tasks=[{**MERGED_IMPORT, 'here': True, 'since': before(-7)}, *WORK]), [STAYS_DONE]),
@@ -1146,6 +1201,13 @@ CASES = [
     ('log_late_but_news_fa', question(said('Devon', 'ساعت‌های ۹ مارس: - خروجی فاکتور: شروعش کردم، ۳ ساعت - API پرداخت: ۲ ساعت', 'p2'), tasks=[IMPORTED, *WORK], chat=BUILT['fa']), [want('t3', stage='doing'), GOES_ON]),
     ('log_elsewhere_news', logged(10, 'Invoice export (started on it, first page of the file)'), [want('t3', stage='doing'), GOES_ON]),
     ('log_elsewhere_news_fa', logged(10, 'خروجی فاکتور (شروعش کردم، صفحه اول فایل)', 'fa'), [want('t3', stage='doing'), GOES_ON]),
+    # What such a log tells of now, of a step nobody had told of, or of work that is on no list yet is news in that topic too.
+    ('log_elsewhere_today', logged(None, '#worklog 11.03.2031, 2h. Address import (Ali found that two columns are mixed up, I am on it right now)'), [want('t50', stage='doing', waits_on=['p2']), GOES_ON]),
+    ('log_elsewhere_today_fa', logged(None, '#ساعت_کار ۲۰۳۱/۰۳/۱۱، ۲ ساعت. انتقال آدرس‌ها (علی دید جای دو تا ستون عوض شده، همین الان دارم درستش می‌کنم)', 'fa'), [want('t50', stage='doing', waits_on=['p2']), GOES_ON]),
+    ('log_elsewhere_handed_on', logged(10, 'Payment API (the last page is finished, branch pushed, Ali can review it)'), [want('t2', stage='review', waits_on=['p3']), STANDS]),
+    ('log_elsewhere_handed_on_fa', logged(10, 'API پرداخت (صفحه آخر تموم شد، برنچ پوش شد، علی می‌تونه ریویو کنه)', 'fa'), [want('t2', stage='review', waits_on=['p3']), STANDS]),
+    ('log_elsewhere_new_work', logged(9, 'Size table for the shirts (first look at the sizes of the old shop)'), [want('new', never={'stage': {'review', 'done', 'dropped'}}), GOES_ON]),
+    ('log_elsewhere_new_work_fa', logged(9, 'جدول سایز پیراهن‌ها (اولین نگاه به سایزهای فروشگاه قدیمی)', 'fa'), [want('new', never={'stage': {'review', 'done', 'dropped'}}), GOES_ON]),
     # A finish nobody had told of is news, whenever it happened: also when the task was last set after it, by the ask itself.
     ('late_news_finished', question(said('Ali', 'Forgot to tell you: I reviewed and merged the address import last night.', 'p3'), tasks=[IMPORTED, *WORK], chat=BUILT['en']), [want('t50', stage='done')]),
     ('late_news_finished_fa', question(said('Ali', 'یادم رفت بگم: دیشب انتقال آدرس‌ها رو ریویو و مرج کردم.', 'p3'), tasks=[IMPORTED, *WORK], chat=BUILT['fa']), [want('t50', stage='done')]),

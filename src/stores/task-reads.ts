@@ -359,8 +359,10 @@ const withMoments=(messages:Record<string,unknown>[],{moments}:Pick<HowItWorks,'
  *  other tasks by title; and how the team works, last, right before the messages it is for. `space` is the group or topic
  *  the question is about; with `whole`, it is about a group with all its topics (ADR-0458), so a task of one of them is
  *  here too, and another group's topic goes by its group's name as well. Each task in full says since when it stands as it
- *  does (ADR-0468), told by `when`, as the question's messages are. */
-function listPart(view:AutoView,space:string,today:string,workflow:HowItWorks,when:(seconds:number)=>string,whole=false,unshown:ReadonlySet<string>=new Set()) {
+ *  does (ADR-0468), told by `when`, as the question's messages are, and why when `reasons` has it (ADR-0508). The titles
+ *  leave out the `unshown`. */
+function listPart(view:AutoView,space:string,today:string,workflow:HowItWorks,when:(seconds:number)=>string,
+  {whole=false,unshown=new Set(),reasons=new Map()}:{whole?:boolean;unshown?:ReadonlySet<string>;reasons?:ReadonlyMap<string,string>}={}) {
   const chats=directory(),{taskName,personName}=named(view);
   const here=(chat:string)=>chat===space||whole&&parentSpace(chat)===space;
   const place=(chat:string):string|null=>{
@@ -377,7 +379,7 @@ function listPart(view:AutoView,space:string,today:string,workflow:HowItWorks,wh
     // The language the owner wants titles in, when they chose one (ADR-0427).
     ...(view.title_language?{title_language:view.title_language}:{}),
     tasks:view.tasks.filter(task=>!task.brief).map(task=>({id:taskName.get(task.id),title:task.title,stage:task.status,priority:task.priority,
-      waits_on:task.assignees.map(person=>personName.get(person)).filter(Boolean),blocked_by:task.blocked_by.map(other=>taskName.get(other)).filter(Boolean),since:when(task.since),
+      waits_on:task.assignees.map(person=>personName.get(person)).filter(Boolean),blocked_by:task.blocked_by.map(other=>taskName.get(other)).filter(Boolean),since:when(task.since),...(reasons.has(task.id)?{because:reasons.get(task.id)}:{}),
       ...(task.due?{due:task.due}:{}),...(task.notes.trim()?{notes:cut(task.notes,NOTES_SHOWN)}:{}),
       ...(task.group&&here(task.group)?{here:true}:{}),...(task.group&&task.group!==space?{place:place(task.group)}:{}),...(task.group&&task.tracks_topic&&task.group===space?{tracks_this_topic:true}:{})})),
     // The project's other tasks, by title alone: enough to find one a message is about before a new one is added.
@@ -1300,7 +1302,7 @@ export class TaskReadRepository {
       // The message it answers or is put on comes with the tasks that one was about when it was read: the words of a branch's post
       // need not be the task's. What a chat leaves out, such as Nocheh's own message, comes from what memory reads with this one.
       const told=await this.tasksOf(context.observations.map(item=>item.source.id));
-      const built=this.question(source,space,project.name,view,context,found?{version:Number(found.version),items:found.items}:null,workflow,suggested,chat,at,pulls,names,told,on&&await this.under(on,view),before&&!await this.unread(before.id)?before.message:null);
+      const built=this.question(source,space,project.name,view,context,found?{version:Number(found.version),items:found.items}:null,workflow,suggested,chat,at,pulls,names,told,await this.reasons(view,at??Math.floor(Date.now()/1000)),on&&await this.under(on,view),before&&!await this.unread(before.id)?before.message:null);
       if('skip' in built)return {state:'skipped',reason:built.skip};
       aliases=built.aliases;list=built.list;
       const started=Date.now(),response=await this.call(id,space,binding,built.payload,built.seen);
@@ -1352,7 +1354,7 @@ export class TaskReadRepository {
         :{pull_request:pulls.news??{repo:repoName(item.repo),number:item.number,...(item.title?{title:item.title}:{}),branch:item.branch,state:item.state,
           new:item.news.map(({what,by,at})=>({what:newsWords(what),...(by?{by}:{}),at:when(at)}))}}),...(same.length?{same_branch:same.slice(0,10)}:{})};
       const workflow=await this.howItWorks(group,project,shown);
-      const payload={project:own.name,group:directory().get(group)?.title??null,...listPart(view,group,view.today,workflow,shown,true),
+      const payload={project:own.name,group:directory().get(group)?.title??null,...listPart(view,group,view.today,workflow,shown,{whole:true}),
         ...(pulls.others.length?{pull_requests:pulls.others}:{}),chat:withMoments(chat.messages,workflow),news};
       asked=readAnswer(await this.call(chat.newest.id,chat.newest.space,binding,payload,chat.seen,{mode:'code'},id));
       await s.control.query('UPDATE task_reads SET answer=$2 WHERE event_id=$1 AND round=$3',[id,JSON.stringify({changes:asked,aliases}),round]);
@@ -1384,7 +1386,7 @@ export class TaskReadRepository {
       const place=directory().get(space),group=parentSpace(space)??space,pulls=s.pulls?await s.pulls.pullsAt(project.id,at*1000,when):[];
       const {entry,seen}=await this.under(on,view),workflow=await this.howItWorks(group,project.id,when);
       const payload={project:project.name,group:directory().get(group)?.title??null,topic:place?.kind==='topic'?place.title??null:null,
-        ...listPart(view,space,view.today,workflow,when),...(pulls.length?{pull_requests:pulls}:{}),chat:withMoments(chat.messages,workflow),
+        ...listPart(view,space,view.today,workflow,when,{reasons:await this.reasons(view,at)}),...(pulls.length?{pull_requests:pulls}:{}),chat:withMoments(chat.messages,workflow),
         about:[entry],message:entryOf(when(at),null,{name,account:appAccount('telegram',user)},byAccount,{reaction})};
       asked=readAnswer(await this.call(row!.id,space,binding,payload,[...chat.seen,...seen],{},id));
       await s.control.query('UPDATE task_reads SET answer=$2 WHERE event_id=$1 AND round=$3',[id,JSON.stringify({changes:asked,aliases}),round]);
@@ -1581,7 +1583,7 @@ export class TaskReadRepository {
    */
   private question(source:CapturedSource,space:string,project:string,view:AutoView,context:PreparedLearningContext,state:ListState|null,workflow:HowItWorks,
     suggested:readonly {event:string;index:number;title:string}[],chat:{messages:Record<string,unknown>[];seen:string[]},sent:number|null,pulls:readonly Record<string,unknown>[],names:EmojiNames,
-    told:ReadonlyMap<string,string[]>,under:{entry:Record<string,unknown>;seen:string[]}|null,before:Record<string,unknown>|null=null):{payload:Record<string,unknown>;aliases:Aliases;seen:string[];list:ListKept|null}|{skip:string} {
+    told:ReadonlyMap<string,string[]>,reasons:ReadonlyMap<string,string>,under:{entry:Record<string,unknown>;seen:string[]}|null,before:Record<string,unknown>|null=null):{payload:Record<string,unknown>;aliases:Aliases;seen:string[];list:ListKept|null}|{skip:string} {
     const app=isChatApp(source.channel)?source.channel:'telegram',chats=directory();
     const {aliases,taskName,byAccount}=named(view);
     const seen:string[]=[...chat.seen,...under?.seen??[]];
@@ -1674,11 +1676,20 @@ export class TaskReadRepository {
     // Waiting new-task suggestions go by short names, so the reader can say a message is about one instead of adding it twice.
     if(suggested.length)aliases.suggested=Object.fromEntries(suggested.map((entry,index)=>['s'+(index+1),entry]));
     const payload={
-      project,group:group?.title??null,topic:place?.kind==='topic'?place.title??null:null,...listPart(view,space,view.today,workflow,seconds=>localMinute(seconds,view.zone),false,again),
+      project,group:group?.title??null,topic:place?.kind==='topic'?place.title??null:null,...listPart(view,space,view.today,workflow,seconds=>localMinute(seconds,view.zone),{unshown:again,reasons}),
       ...(suggested.length?{suggested:suggested.map((entry,index)=>({id:'s'+(index+1),title:cut(entry.title,120)}))}:{}),
       ...(pulls.length?{pull_requests:pulls}:{}),chat:withMoments(chat.messages,workflow),...(answers.length?{replies_to:answers}:{}),...(about.length?{about}:{}),message:{...(sent?{at:localMinute(sent,view.zone)}:{}),...(first?{first_sent:localMinute(first,view.zone)}:{}),...message},
     };
     return {payload,aliases,seen,list};
+  }
+
+  /** Why the tasks a read at the second `at` is shown in full stand as they do, by task (ADR-0508): the reason a read gave for the
+   *  change that `since` tells of, when that was no longer ago than the chat it is shown goes back. Not one from a message that was
+   *  hidden or removed since. */
+  private async reasons(view:AutoView,at:number):Promise<Map<string,string>> {
+    const moved=view.tasks.flatMap(({id,brief,since,because})=>because&&!brief&&since>=at-CHAT_HOURS*3600?[{id,...because}]:[]);
+    const gone=await this.s.access.retirements?.retiredAmong(moved.flatMap(({event})=>event??[]))??new Set<string>();
+    return new Map(moved.filter(({event})=>event===null||!gone.has(event)).map(({id,why})=>[id,why]));
   }
 
   /** One question to the model, with no tools, under the filter's kind of one-time key, the owner's (ADR-0305), closed when

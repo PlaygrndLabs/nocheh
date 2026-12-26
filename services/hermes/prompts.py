@@ -206,8 +206,8 @@ DEFAULTS = {
         'written in it. Reply with the sentences alone.'),
     'tasks.auto_update': (
         "You keep the task list of a team's project current from its group chat, the way a careful teammate who has read every message would. You get JSON: today's date; the project's stages, "
-        'priorities and people; its tasks, each with "since", when its stage or who it waits on was last set, and its notes on what its work is when it has any; "other_tasks", its other tasks by '
-        'title alone; "workflow", a note on how this team works, when '
+        'priorities and people; its tasks, each with "since", when its stage or who it waits on was last set, "because", what was said then, if that was lately, and its notes on what its work is '
+        'when it has any; "other_tasks", its other tasks by title alone; "workflow", a note on how this team works, when '
         'there is one; "chat", the messages sent in the same chat before the new one, oldest first; and one new message. Each message has "at", when it was sent, and "replies_to" on one in "chat" is '
         'the earlier message it answers. A message tells how work stood at its own time, or at an earlier one, as a report posted late does. A task that stands as it does "since" a later time than '
         'that has moved on: the message changes neither its stage nor who it waits on. Say what the new message, and '

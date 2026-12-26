@@ -788,8 +788,9 @@ export type AutoTask={id:string;revision:number;title:string;status:string;state
   /** What its work is, as its notes say (ADR-0435); `notes_kept` when a person wrote them, so a read never rewrites them. */
   notes:string;notes_kept:boolean;
   /** When its stage or who it waits on was last set, in epoch seconds (ADR-0468): the time of the message, reaction or news of the
-   *  code that a read set it from, or of the change itself when a person made it. */
-  since:number;
+   *  code that a read set it from, or of the change itself when a person made it. `because`: the reason a read gave for that
+   *  change, and what it read (ADR-0508). */
+  since:number;because?:{why:string;event:string|null};
   /** When anything last happened to it, as epoch milliseconds: a history scan (ADR-0414) changes no task touched after the messages it reads. */
   touched?:number};
 /** `today` is the owner's day as YYYY-MM-DD, for a read to work a spoken day out from. */
@@ -2367,12 +2368,12 @@ export class TaskRepository {
         coalesce((SELECT array_agg(p.entity_id ORDER BY p.entity_id) FROM owner_task_people p WHERE p.task_id=t.id AND p.role='assignee'),'{}') AS assignees,
         coalesce((SELECT array_agg(l.other_id ORDER BY l.other_id) FROM owner_task_links l JOIN owner_tasks o ON o.id=l.other_id AND o.project_id=t.project_id AND o.deleted_at IS NULL
           WHERE l.task_id=t.id AND l.kind='blocked_by'),'{}') AS blocked_by,
-        coalesce((SELECT max(coalesce((a.source->>'at')::bigint,floor(extract(epoch FROM a.at))::bigint)) FROM owner_task_activity a
-          WHERE a.task_id=t.id AND a.changes ?| ARRAY['created','repeated_from','status_id','assignees']),floor(extract(epoch FROM t.created_at))::bigint) AS since,s.past
-      FROM shown s JOIN owner_tasks t ON t.id=s.id ORDER BY s.place`,[project,group,AUTO_TASKS,at??null,AUTO_TASKS+AUTO_TITLES,tied])).rows
+        coalesce(m.at,floor(extract(epoch FROM t.created_at))::bigint) AS since,m.source,s.past
+      FROM shown s JOIN owner_tasks t ON t.id=s.id LEFT JOIN LATERAL (SELECT coalesce((a.source->>'at')::bigint,floor(extract(epoch FROM a.at))::bigint) AS at,a.source
+          FROM owner_task_activity a WHERE a.task_id=t.id AND a.changes ?| ARRAY['created','repeated_from','status_id','assignees'] ORDER BY 1 DESC,a.id DESC LIMIT 1) m ON true ORDER BY s.place`,[project,group,AUTO_TASKS,at??null,AUTO_TASKS+AUTO_TITLES,tied])).rows
       .map((row,index):AutoTask=>({id:row.id as string,revision:Number(row.revision),title:row.title as string,status:row.status_id as string,state:row.state as TaskState,priority:Number(row.priority),
         group:row.group_id as string|null,tracks_topic:row.tracks_topic===true,assignees:row.assignees as string[],blocked_by:row.blocked_by as string[],due:row.due as string|null,
-        notes:row.notes as string,notes_kept:row.notes_kept===true,since:Number(row.since),...(row.past||index>=AUTO_TASKS&&!tied.includes(row.id)?{brief:true as const}:{}),...(row.past?{past:true as const}:{}),touched:new Date(row.updated_at).getTime()}));
+        notes:row.notes as string,notes_kept:row.notes_kept===true,since:Number(row.since),...(row.source?.why?{because:{why:row.source.why as string,event:(row.source.event??null) as string|null}}:{}),...(row.past||index>=AUTO_TASKS&&!tied.includes(row.id)?{brief:true as const}:{}),...(row.past?{past:true as const}:{}),touched:new Date(row.updated_at).getTime()}));
     const people=await this.projectPeople(project,AUTO_PEOPLE);
     return {stages:statusesOf(settings,project),priorities:settings.priorities,tasks,people:people.map(({id,name,accounts})=>({id,name,accounts})),today:await this.today(this.control,settings.time_zone,at),
       zone:settings.time_zone,...(settings.title_language?{title_language:settings.title_language}:{})};
