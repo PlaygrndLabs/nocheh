@@ -256,7 +256,9 @@ Checks and follow-ups:
   [ADR-0500](docs/adr/0500-a-look-shows-what-was-said-since-a-tasks-stage-was-set.md) was live needs a second look at the tasks
   that still matter (`days`): work that people talked on about after its end stayed open. Last, close the open tasks that nobody
   mentioned for 60 days ([ADR-0497](docs/adr/0497-the-owner-closes-old-open-work-at-once.md)): count first, and only now, since a
-  closed task is not looked at again.
+  closed task is not looked at again. After a rebuild of one group, look also at the tasks of the project's other groups that its
+  messages changed. What the owner closed there for silence it never sees
+  ([ADR-0512](docs/adr/0512-a-scan-leaves-out-what-another-group-fell-silent-about.md)).
 - Messages wait while no model answers ([ADR-0483](docs/adr/0483-a-message-waits-while-no-model-answers.md)): after the next
   time a provider refuses its calls, read only: no read of those hours is `failed` or `not_ready`, and all of them end within a
   few hours after a model answers again. Every provider is offered the schema of an answer

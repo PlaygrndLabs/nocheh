@@ -8,7 +8,7 @@ import {approvalLines,fillTemplate,memberReminder,memberReminderLines,ownerPromp
 import {noticeDigest} from '../notice-authorize.js';
 import {limit} from '../retrieval.js';
 import type {RuntimeCall} from '../runtime.js';
-import {groupChatId,groupSpace,groupSpaces,readSetParam,readSetSql,validateSpace,type ReadSet} from '../spaces.js';
+import {groupChatId,groupSpace,groupSpaces,groupWithTopics,readSetParam,readSetSql,validateSpace,type ReadSet} from '../spaces.js';
 import {telegramTarget} from '../frontdoor/telegram.js';
 import {chatIdSql,chats as directory,type ChatDirectory} from '../chats.js';
 import {telegramUsername} from '../chats-telegram.js';
@@ -2352,15 +2352,18 @@ export class TaskRepository {
    * touched nearest to the message, open or closed (ADR-0491).
    */
   /** `at`, when given, is when the message was sent: its "today", so a day it names counts from then (ADR-0421), as do the
-   *  days since a task was closed (ADR-0472) or touched. */
-  async autoView(project:string,group:string,at?:Date,tied:readonly string[]=[]):Promise<AutoView|null> {
+   *  days since a task was closed (ADR-0472) or touched. For a history `scan` of `group`, the work of the project's other groups
+   *  that the owner closed for silence alone (ADR-0497) is left out: this group may have gone on with it (ADR-0512). */
+  async autoView(project:string,group:string,at?:Date,tied:readonly string[]=[],scan=false):Promise<AutoView|null> {
     const {settings}=await this.current(this.control);
     if(!settings.auto_update)return null;
     const closed=(side:'<='|'>',days:number)=>`t.state<>'open' AND coalesce(t.done_at,t.updated_at)${side}coalesce($4::timestamptz,now())-interval '${days} days'`;
     // Notes a person wrote, or last rewrote, are theirs: the newest entry that made or rewrote them was not Nocheh's.
     const tasks=(await this.control.query(`WITH every AS (SELECT t.id,p.past,p.away,row_number() OVER (ORDER BY p.past,t.group_id IS NOT DISTINCT FROM $2 DESC,t.state='open' DESC,p.away,t.id) AS place
         FROM owner_tasks t CROSS JOIN LATERAL (SELECT ${closed('<=',AUTO_DONE_DAYS)} AS past,abs(extract(epoch FROM t.updated_at-coalesce($4::timestamptz,now()))) AS away) p
-        WHERE t.project_id=$1 AND t.archived_at IS NULL AND t.deleted_at IS NULL AND (t.state='open' OR ${closed('>',AUTO_PAST_DAYS)})),
+        WHERE t.project_id=$1 AND t.archived_at IS NULL AND t.deleted_at IS NULL AND (t.state='open' OR ${closed('>',AUTO_PAST_DAYS)})
+          AND NOT (t.state='dropped' AND coalesce(t.group_id<>ALL($7::text[]) AND (SELECT a.source ? 'batch' FROM owner_task_activity a
+            WHERE a.task_id=t.id AND a.changes ? 'status_id' ORDER BY a.id DESC LIMIT 1),false))),
       shown AS (SELECT id,past,place FROM every ORDER BY (place<=$3 AND NOT past) DESC,id=ANY($6::text[]) DESC,away,id LIMIT $5)
       SELECT t.id,t.revision,t.title,t.status_id,t.state,t.priority,t.group_id,t.tracks_topic,to_char(t.due_on,'YYYY-MM-DD') AS due,t.updated_at,t.notes,
         t.notes<>'' AND coalesce((SELECT a.actor->>'kind' FROM owner_task_activity a WHERE a.task_id=t.id AND (a.changes ? 'notes' OR a.changes ? 'created')
@@ -2370,7 +2373,7 @@ export class TaskRepository {
           WHERE l.task_id=t.id AND l.kind='blocked_by'),'{}') AS blocked_by,
         coalesce(m.at,floor(extract(epoch FROM t.created_at))::bigint) AS since,m.source,s.past
       FROM shown s JOIN owner_tasks t ON t.id=s.id LEFT JOIN LATERAL (SELECT coalesce((a.source->>'at')::bigint,floor(extract(epoch FROM a.at))::bigint) AS at,a.source
-          FROM owner_task_activity a WHERE a.task_id=t.id AND a.changes ?| ARRAY['created','repeated_from','status_id','assignees'] ORDER BY 1 DESC,a.id DESC LIMIT 1) m ON true ORDER BY s.place`,[project,group,AUTO_TASKS,at??null,AUTO_TASKS+AUTO_TITLES,tied])).rows
+          FROM owner_task_activity a WHERE a.task_id=t.id AND a.changes ?| ARRAY['created','repeated_from','status_id','assignees'] ORDER BY 1 DESC,a.id DESC LIMIT 1) m ON true ORDER BY s.place`,[project,group,AUTO_TASKS,at??null,AUTO_TASKS+AUTO_TITLES,tied,scan?groupWithTopics(group):null])).rows
       .map((row,index):AutoTask=>({id:row.id as string,revision:Number(row.revision),title:row.title as string,status:row.status_id as string,state:row.state as TaskState,priority:Number(row.priority),
         group:row.group_id as string|null,tracks_topic:row.tracks_topic===true,assignees:row.assignees as string[],blocked_by:row.blocked_by as string[],due:row.due as string|null,
         notes:row.notes as string,notes_kept:row.notes_kept===true,since:Number(row.since),...(row.source?.why?{because:{why:row.source.why as string,event:(row.source.event??null) as string|null}}:{}),...(row.past||index>=AUTO_TASKS&&!tied.includes(row.id)?{brief:true as const}:{}),...(row.past?{past:true as const}:{}),touched:new Date(row.updated_at).getTime()}));

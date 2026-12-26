@@ -764,7 +764,7 @@ export class TaskReadRepository {
     if(spot>=groups.length)return finish('done');
     const group=groups[spot]!;
     // The list as of where this window begins, so work finished shortly before it is still there to be found (ADR-0472).
-    const listWith=(tied:string[]=[],at=Number(scan.after_at))=>s.tasks.autoView(scan.project_id,group,new Date(at*1000),tied),now=await listWith();
+    const listWith=(tied:string[]=[],at=Number(scan.after_at))=>s.tasks.autoView(scan.project_id,group,new Date(at*1000),tied,true),now=await listWith();
     if(!now)return finish('stopped','turned_off');
     try {
       const {view,...window}=await this.scanWindow(scan,group,now,listWith);

@@ -146,21 +146,28 @@ test('the task tracker reads a group\'s imported history but not Nocheh\'s own e
     assert.equal(asked.at(-1)!.message.text,'The export page is done','read again');
     assert.deepEqual(await live(),['Releases','Work in B','Work in no group','Work from the history']);
 
-    // ADR-0472: a scan's first window is shown the list as of its first message: of finished work, what ended in the month before that.
+    // ADR-0512: that one group fell silent about work says nothing of another, where the talk may have gone on. So a scan is not shown what
+    // the owner closed for silence alone in the project's other groups, and what its own group says of that work makes a task there. Of the
+    // work that somebody ended it is shown what ended in the month before its first message, in every group (ADR-0472).
     const ago=(days:number)=>start-days*86400;
-    for(const [title,space,state,days] of [['Print the banner',B,'done',100],['Paint the fence',B,'done',130]] as const) {
+    for(const [title,space,state,days] of [['Order the tent',B,null,100],['Sweep the hall',A_TOPIC,null,100],['Print the banner',B,'done',100],['Rent a van',B,'dropped',100],['Paint the fence',B,'done',130]] as const) {
       const {id,revision}=await add('was '+title,{title,scope:project,group:space});
       if(state)await s.tasks.update(owner,id,{operation_id:key+':ends '+title,expected_revision:revision,state});
       await db.query(`UPDATE owner_tasks SET updated_at=to_timestamp($2),created_at=to_timestamp($2),project_since=to_timestamp($2),done_at=CASE WHEN state<>'open' THEN to_timestamp($2) END WHERE id=$1`,[id,ago(days)]);
     }
-    await imported(dana,'Dana','The tent is not ordered yet',(ago(90)-start)/60);
+    assert.deepEqual(await s.tasks.closeOld(owner,{operation_id:key+':silent',scope:project,days:60}),{closed:2});
+    for(const chat of [A_TG,B_TG])await imported(dana,'Dana','The tent is not ordered yet',(ago(90)-start)/60,chat);
     const shownTo=async(space:string)=>{
       scanned.length=0;await db.query('INSERT INTO task_scans(id,project_id,groups,since,until) VALUES($1,$2,$3,to_timestamp($4),to_timestamp($5))',[digest(key+':scan:'+space),project,[space],ago(91),ago(89)]);
       while(await s.taskReads.scanNext());
       assert.equal(scanned.length,1);return [...scanned[0]!.tasks,...scanned[0]!.other_tasks].map((task:any)=>task.title as string).sort();
     };
-    const all=['Print the banner','Releases','Work from the history','Work in B','Work in no group'];
-    assert.deepEqual(await shownTo(A),all);
+    const all=['Print the banner','Releases','Rent a van','Work from the history','Work in B','Work in no group'];
+    scanAnswer=()=>[change('new',['title','stage'],{title:'Order the tent',stage:'todo',item:'m1'})];
+    assert.deepEqual(await shownTo(A),[...all,'Sweep the hall'].sort());
+    assert.deepEqual((await db.query(`SELECT group_id,state FROM owner_tasks WHERE project_id=$1 AND title='Order the tent' ORDER BY created_at`,[project])).rows,[{group_id:B,state:'dropped'},{group_id:A,state:'open'}]);
+    scanAnswer=()=>[];
+    assert.deepEqual(await shownTo(B),['Order the tent','Order the tent',...all],'its own closed one too');
   } finally {
     // What this test wrote outside the archive goes, so a later test finds no project, note or read of it.
     await db.query('DELETE FROM task_reads WHERE project_id=$1 OR group_id=ANY($2::text[])',[project,[A,A_TOPIC,B]]);
