@@ -71,8 +71,9 @@ function inTime<T>(answer:Promise<T>,by:number):Promise<T|typeof late> {
 /** Said while an owner change pauses long-term memory. It names no change: one turn's pause says nothing about any fact,
  *  and an agent told of a correction doubted earlier answers that had nothing to do with it (ADR-0339). */
 const correcting={...limited,syncing:true,note:'Long-term memory is paused for a few minutes of routine upkeep; it does not mean any fact changed. Current context, native notes and archive search remain available.'};
-/** The line that shows Honcho's learning one earlier message, beside its id (earlier_lines, services/honcho/boundary.py). */
-const earlierLine=/<earlier id="nocheh:event:([a-f0-9]{64})"[^\n]*\n?/g;
+/** The line that shows Honcho's learning one earlier message, beside its id (earlier_lines, services/honcho/boundary.py), and a
+ *  record or a piece of one as Honcho puts it into a prompt: the line with its id, then one line of JSON (queueDocument). */
+const earlierLine=/<earlier id="nocheh:event:([a-f0-9]{64})"[^\n]*\n?/g,heldRecord=/\[nocheh:event:([a-f0-9]{64})\]\n[^\n]*?(<\/message>)?(?=\n|$)/g;
 const sessionName=(protocol:string,workspace:string,key:string,revision:number)=>digest(canonical([protocol,'session',workspace,key,revision]));
 /** Validation failures that mean a written receipt no longer belongs in the memory engine. */
 const invalidCodes=new Set(['learning_consent_required','memory_refresh_required','learned_memory_not_found']);
@@ -1249,25 +1250,29 @@ export class NativeMemoryRepository {
       inspectRequest(payload);
       if(body.route==='/v1/embeddings'&&!(typeof payload.input==='string'||Array.isArray(payload.input)&&payload.input.every(v=>typeof v==='string')))
         throw new HttpError(409,'opaque_embedding_input');
-      await this.allowWritten(current,payload);
     }
     if(body.background!==undefined&&typeof body.background!=='boolean')throw new HttpError(400,'invalid_memory_priority');
     // Priority follows the Honcho process, not the memory-review principal: the deriver
     // learns in the background, while the API answers recall during a reply.
     const detect=(text:string)=>this.detect(text,body.background===true);
-    // Learning is shown the words of a few earlier messages. The engine still holds one that was hidden or removed a moment
-    // ago, so its line is left out here: the model never reads it, and nothing is saved of it again (ADR-0528).
-    const texts=textValues(payload),earlier=texts.flatMap(text=>[...text.matchAll(earlierLine)].map(match=>match[1]!));
-    const gone=await this.contexts.access.retirements?.retiredAmong(earlier)??new Set<string>();
-    const left=gone.size?replaceValues(payload,new Map(texts.map(text=>[text,text.replace(earlierLine,(line,id)=>gone.has(id)?'':line)]))):payload;
+    // Learning is shown the words of a few earlier messages, and reads whole records. The engine still holds a message that
+    // was hidden or removed a moment ago, so that one's words are left out here: the model never reads them, and nothing is
+    // saved of them again (ADR-0528).
+    const texts=textValues(payload),ids=(form:RegExp)=>texts.flatMap(text=>[...text.matchAll(form)].map(match=>match[1]!));
+    const learning=body.background===true&&body.route!=='/v1/embeddings';
+    const shown=[...ids(earlierLine),...learning?ids(heldRecord):[]],gone=await this.contexts.access.retirements?.retiredAmong(shown)??new Set<string>();
+    const without=(text:string)=>text.replace(earlierLine,(line,id)=>gone.has(id)?'':line)
+      .replace(heldRecord,(record,id,end='')=>learning&&gone.has(id)?`[nocheh:event:${id}]\n{}${end}`:record);
+    const left=gone.size?replaceValues(payload,new Map(texts.map(text=>[text,without(text)]))):payload;
+    if(current.binding.mode==='on')await this.allowWritten(current,payload,gone);
     // A model or embeddings request: its roles, names, model and tool ids stay as they are (ADR-0251).
-    const prepared=await this.prepared.prepare(current.principal,left,detect,{request:true,sources:earlier.filter(id=>!gone.has(id))});await this.current(current.row.id);return {payload:prepared};
+    const prepared=await this.prepared.prepare(current.principal,left,detect,{request:true,sources:shown.filter(id=>!gone.has(id))});await this.current(current.row.id);return {payload:prepared};
   }
   /** The engine's learning requests quote messages Nocheh already guarded. Mark those exact
-   * writes as prepared in the current epoch so an unrelated epoch does not re-detect them. */
-  private async allowWritten(current:Current,payload:Record<string,unknown>) {
+   * writes as prepared in the current epoch so an unrelated epoch does not re-detect them, but none of a `gone` message. */
+  private async allowWritten(current:Current,payload:Record<string,unknown>,gone:ReadonlySet<string>) {
     const sources=new Set<string>();
-    for(const match of JSON.stringify(payload).matchAll(/\[nocheh:event:([a-f0-9]{64})\]/g)){sources.add(match[1]!);if(sources.size>=64)break;}
+    for(const match of JSON.stringify(payload).matchAll(/\[nocheh:event:([a-f0-9]{64})\]/g)){if(!gone.has(match[1]!))sources.add(match[1]!);if(sources.size>=64)break;}
     if(!sources.size)return;
     const rows=(await this.control.query(`SELECT prepared_id,content_hash FROM memory_ingestion_receipts WHERE generation=$1 AND retired_at IS NULL
       AND guard_mode=$2 AND source_reference->>'id'=ANY($3::text[]) LIMIT 256`,[current.row.id,current.binding.mode,[...sources]])).rows;

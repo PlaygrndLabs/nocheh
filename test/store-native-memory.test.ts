@@ -1153,9 +1153,9 @@ test('forwards and files the owner sent are kept apart from the owner\'s own wor
       {input:JSON.stringify([...recorded.map(row=>row.content),...bookPieces]),encoding:'utf8'});
     assert.equal(shown.status,0,shown.stderr);
     const said=honchoSource({part:'own'}),filePart=(name:string)=>honchoSource({part:'file',name});
-    const lines:([string,string,string|null]|null)[]=[[said,'OWNMARK I prefer the window seat.',null],[honchoSource({part:'recording'}),'VOICEMARK call the hotel',null],
+    const lines:([string,string|null,string|null]|null)[]=[[said,'OWNMARK I prefer the window seat.',null],[honchoSource({part:'recording'}),'VOICEMARK call the hotel',null],
       [honchoSource({part:'forward',forward:{from:'person',name:'Sara'}}),'FORWARDMARK the trip is in May',null],[honchoPointer('person').source,honchoPointer('person').text,null],
-      [filePart('cv.pdf'),'FILEMARK resume text',null],[said,'my CV',null],null,[said,'Sounds good',null],[honchoSource({part:'audio'}),'VIDEOMARK welcome to the demo',null],
+      [filePart('cv.pdf'),null,'FILEMARK resume text'],[said,'my CV',null],null,[said,'Sounds good',null],[honchoSource({part:'audio'}),null,'VIDEOMARK welcome to the demo'],
       [said,'CLIPCAPTION the demo',null],[said,'LISTMARK trip\ntickets',null],[said+'; '+filePart('plan.pdf'),'the plan','PLANMARK draft'],[said,'agreed',null]];
     assert.deepEqual(JSON.parse(shown.stdout),[...lines.map((line,index)=>line&&[/^\[(.+)\]\n/.exec(recorded[index]!.content)![1],recorded[index]!.value.sender_name??null,...line]),...bookPieces.map(()=>null)]);
     // A pin carries the message it pinned: the owner's pin of their own forward of someone else's message is kept as that

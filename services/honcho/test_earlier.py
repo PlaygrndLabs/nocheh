@@ -41,7 +41,8 @@ class EarlierMessagesTests(unittest.IsolatedAsyncioTestCase):
             (f'<earlier id="{ID}" peer="p1" time="2026-01-05 10:00:00" name="Sara" source="{forward}">I quit</earlier>',))
         for apart in ('text of a file the sender sent (“plan.pdf”): not the sender\'s own words','a transcript of an audio file the sender sent: not the sender\'s own words'):
             # What the owner sends with a file is two records with one id: the caption shows once, in the owner's own.
-            self.assertEqual(earlier_words(record('my plan',source=apart,read=['Chapter 1'])),(ID,'Sara',apart,'Chapter 1',None))
+            self.assertEqual(earlier_words(record('my plan',source=apart,read=['Chapter 1'])),(ID,'Sara',apart,None,'Chapter 1'))
+            self.assertIn('words"><file>Chapter 1</file></earlier>',earlier_lines([row(record('my plan',source=apart,read=['Chapter 1']))])[0])
             # Anyone else's is one record, where the file's text stays apart from the caption, and gets what room is left.
             both=f'{OWN}; {apart}'
             self.assertEqual(earlier_words(record('my plan','Reza',source=both,read=['Chapter 1'])),(ID,'Reza',both,'my plan','Chapter 1'))
@@ -49,14 +50,19 @@ class EarlierMessagesTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn('>my &lt;plan> <file>&lt;b>Chapter&lt;/b> one ',shown)
             self.assertTrue(shown.endswith('one…</file></earlier>'));self.assertLess(len(shown),650)
             self.assertNotIn('<file>',earlier_lines([row(record('word '*200,source=both,read=['Chapter 1']))])[0])
+        # A forwarded file too, whose `source` names only who it was forwarded from.
+        self.assertEqual(earlier_words(record('please check',source=forward,read=['Chapter 1'])),(ID,'Sara',forward,'please check','Chapter 1'))
         voice="the sender's own words; the sender's voice or video note, transcribed"
-        self.assertEqual(earlier_words(record('listen',source=voice,read=['call me'])),(ID,'Sara',voice,'listen call me',None))
+        self.assertEqual(earlier_words(record('listen',source=voice,read=['call me'],voice={})),(ID,'Sara',voice,'listen call me',None))
+        # A Telegram Desktop export names the kind of recording in a field of its own.
+        for kind,shown in (('voice_message',('listen call me',None)),('video_message',('listen call me',None)),('audio_file',('listen','call me'))):
+            self.assertEqual(earlier_words(record('listen',source=voice,read=['call me'],media_type=kind,file='files/a.ogg'))[3:],shown)
 
     def test_a_quote_is_left_to_the_message_it_repeats(self):
         # Its words are another message's, so removing that one would not find what was saved of this one's line by an id.
         quote="a quote of another person's message inside the sender's reply";file='text of a file the sender sent: not the sender\'s own words'
         self.assertEqual(earlier_words(record('sounds good','Reza',source=f'{OWN}; {quote}',quote={'text':'May works'})),(ID,'Reza',OWN,'sounds good',None))
-        self.assertEqual(earlier_words(record('sounds good',source=f'{file}; {quote}',read=['Chapter 1'],quote={'text':'May works'})),(ID,'Sara',file,'Chapter 1',None))
+        self.assertEqual(earlier_words(record('sounds good',source=f'{file}; {quote}',read=['Chapter 1'],quote={'text':'May works'})),(ID,'Sara',file,None,'Chapter 1'))
         # The owner's quote is a record of its own, beside the one with the reply.
         self.assertIsNone(earlier_words(record('sounds good',source=quote,quote={'text':'May works'})))
 
@@ -69,7 +75,8 @@ class EarlierMessagesTests(unittest.IsolatedAsyncioTestCase):
         line,body=record('word '*4000).split('\n',1)
         pieces=[line+'\n'+body[at:at+12000] for at in range(0,len(body),12000)]
         # Without its id, a removal could not find what was saved of a prompt that shows it.
-        for content in (*pieces,'plain words',body,'',None,line+'\n7'): self.assertIsNone(earlier_words(content))
+        # One piece of a file with nothing but brackets, or a record of them, is more than Python can read.
+        for content in (*pieces,line+'\n'+'['*12000,line+'\n{"a":'+'['*12000,'plain words',body,'',None,line+'\n7'): self.assertIsNone(earlier_words(content))
         lines=earlier_lines([row(content) for content in (record('and this?'),*reversed(pieces))])
         self.assertEqual(lines,(f'<earlier id="{ID}" peer="p1" time="2026-01-05 10:00:00" name="Sara" source="{OWN}">and this?</earlier>',))
 

@@ -222,7 +222,10 @@ export class PreparedContextRepository {
     const later:(()=>Promise<void>)[]=[];
     const context=(input:Input)=>({operation_id:'guard-context:'+input.key,source:root,kind:'runtime_context',content:Buffer.from(input.text),
       producer:'nocheh-context',producer_version:this.detectorVersion,configuration:{audience:scope,binding},provenance:{purpose:principal.purpose??'assistant',...(sources.length?{sources}:{})}});
-    const record=async(input:Input)=>{if(!input.recorded){await this.derived.record(context(input));input.recorded=true;}};
+    // A long check can outlast the removal of a message this request shows, which has looked for copies by then. Hiding it
+    // moved the epoch first, as a reaction or automatic learning does not, so nothing more is saved of the request (ADR-0528).
+    const kept=async()=>{if(sources.length)await this.guards.assertCarried(binding);};
+    const record=async(input:Input)=>{if(!input.recorded){await kept();await this.derived.record(context(input));input.recorded=true;}};
     // A batch that fails after an earlier batch of this request was checked still leaves the earlier one to be saved.
     let failure:{error:unknown}|undefined;
     try{while(pending.length) {
@@ -353,7 +356,7 @@ export class PreparedContextRepository {
     if(!later.length){if(failure)throw failure.error;return {};}
     // Saved in the order a request that waited would have saved them. A failure only leaves a later request to check and
     // save the text again; the guarded copy already sent was made from the same findings.
-    const saving=(async()=>{for(const step of later)await step();})().catch(error=>{
+    const saving=(async()=>{for(const step of later){await kept();await step();}})().catch(error=>{
       console.warn(JSON.stringify({event:'secret_check_save_failed',code:error instanceof HttpError?error.code:'unexpected'}));
     });
     this.saving.add(saving);void saving.finally(()=>this.saving.delete(saving));
