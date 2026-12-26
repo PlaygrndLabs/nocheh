@@ -132,8 +132,9 @@ export const SCAN_WINDOW=40,SCAN_BEFORE=15,SCAN_TEXT=500,SCAN_ROOM=24000,SCAN_CH
 /** Once a scan has read the messages it looks once more at each task that is still open (ADR-0498): at up to LOOK_TASKS at once, each
  *  with the talk from LOOK_BEFORE messages before its stage was last set to LOOK_AFTER messages after that, the same around its last
  *  news, and up to LOOK_BESIDE messages after each message about it in between (ADR-0500), while the question holds less than
- *  LOOK_ROOM messages, and with at most as many reactions. */
-export const LOOK_TASKS=5,LOOK_BEFORE=5,LOOK_AFTER=30,LOOK_BESIDE=8,LOOK_ROOM=150;
+ *  LOOK_ROOM messages, and with at most as many reactions. In a group with topics, where that talk is one topic's, it goes on for
+ *  LOOK_TOPIC messages in place of LOOK_AFTER (ADR-0516). */
+export const LOOK_TASKS=5,LOOK_BEFORE=5,LOOK_AFTER=30,LOOK_TOPIC=60,LOOK_BESIDE=8,LOOK_ROOM=150;
 /** A rebuild (ADR-0437) reads the messages of this many last days one by one, unless it is asked for another number (ADR-0510),
  *  and older ones in its scan's windows, which takes a small part of the time (ADR-0473). */
 export const REBUILD_DAYS=7;
@@ -930,15 +931,15 @@ export class TaskReadRepository {
       return await take(talk.slice(spot),later)||at;
     };
     // How far the talk is shown after the last news in each topic.
-    const ends=new Map<string|null|undefined,number>();
+    const ends=new Map<string|null|undefined,number>(),later=sent.some(row=>row.topic)?LOOK_TOPIC:LOOK_AFTER;
     for(const task of left.slice(0,most)) {
       if(tasks.length&&(task.at>Math.min(...ends.values())||near.size>=room))break;
       const about=new Set(task.from);
       // An answer to a message about it is about it too, and so is an answer to that one.
       for(const one of about)for(const answer of replies.get(one)??[])about.add(answer);
       const told=sent.filter(row=>about.has(row.object_id)),by=(at:number)=>told.filter(row=>Number(row.at)<=at).at(-1)??told[0],last=by(task.at);
-      if(task.set<task.at)await around(task.set,by(task.set),LOOK_AFTER);
-      ends.set(last?.topic,await around(task.at,last,LOOK_AFTER));
+      if(task.set<task.at)await around(task.set,by(task.set),later);
+      ends.set(last?.topic,await around(task.at,last,later));
       for(const row of told.filter(row=>Number(row.at)>task.set).reverse())if(near.size<room)await around(Number(row.at),row,LOOK_BESIDE);
       for(const one of about)own.add(one);
       tasks.push(task);
