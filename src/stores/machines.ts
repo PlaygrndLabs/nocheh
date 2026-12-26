@@ -7,6 +7,7 @@ import {HttpError,object,writePart} from '../http.js';
 import type {TurnBinding} from '../security/broker.js';
 import type {SourceAccessRepository} from './access.js';
 import {jobDeadlines,type BackgroundJobRepository} from './background-jobs.js';
+import {OutputHider,vaultValues} from '../vault.js';
 
 export const machineSchema=`
 CREATE TABLE IF NOT EXISTS machine_settings (
@@ -66,7 +67,7 @@ ALTER TABLE background_jobs ADD CONSTRAINT background_jobs_machine_box CHECK(mac
  *  machine_cleanup_failed when the cleanup ran there but did not end the programs (no ps, say). */
 export const machineErrors=new Set(['invalid_machine_request','machine_not_allowed','machine_off','machine_changed','machine_time_up','machine_unavailable',
   'machine_unreachable','machine_auth_failed','machine_host_key_changed','machine_host_key_unknown','machine_script_too_long','machine_timeout',
-  'machine_key_missing','machine_cleanup_failed','machine_files_unavailable','machine_admin_changed']);
+  'machine_key_missing','machine_cleanup_failed','machine_files_unavailable','machine_admin_changed','unknown_secret']);
 const NAME=/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$/,ADDRESS=/^[A-Za-z0-9][A-Za-z0-9.:-]{0,252}$/,LOGIN=/^[a-z_][a-z0-9_-]{0,31}$/,ID=/^[a-f0-9]{32}$/,HOST_KEY=/^SHA256:[A-Za-z0-9+/]{43}$/;
 // A command's script goes as one remote argument; what it reads comes on its stdin. Frames as tools/runtime/box_server.py writes them.
 const SCRIPT_MAX=96*1024,STDIN_MAX=4*1024*1024,FRAME_MAX=1024*1024,COMMAND_MAX=4000,CLEANUP_TRIES=3;
@@ -435,6 +436,12 @@ export class MachineRepository {
     const left=Math.floor((jobDeadlines(job).hard-Date.now())/1000)-30;
     if(left<=0)throw new HttpError(409,'machine_time_up');
     const pin=job.machine as MachinePin,timeout=Math.min(body.timeout,left,COMMAND_SECONDS);
+    // Saved secrets (ADR-0519): the owner approved the job on its card, so a placeholder its commands name gets its value as
+    // the command goes to the machine. The log keeps the command as the agent wrote it, and what it prints comes back hidden.
+    const found=await vaultValues(this.access.stores.derived,[body.script,body.stdin]);
+    if('unknown' in found)throw new HttpError(409,'unknown_secret');
+    const secrets=found.values,hider=Object.keys(secrets).length?new OutputHider(secrets):null;
+    const putIn=(text:string)=>Object.entries(secrets).reduce((value,[name,secret])=>value.split(name).join(secret),text);
     // Before its first command: the login still acts as admin as its card said, and its start-up files are read.
     await this.begin(job.id,pin,source.id);
     if(controller.signal.aborted)return;
@@ -447,7 +454,7 @@ export class MachineRepository {
       const again=await machineRun(this.control,owner,source,turn);
       if(!again.job){await this.close(log,'cancelled',{error_code:again.refusal});throw new HttpError(409,again.refusal);}
       let response:IncomingMessage;
-      try{response=await machinesStream('/exec',{...target(pin),job:job.id,script:body.script,stdin:body.stdin,timeout,login_shell:body.login},AbortSignal.any([controller.signal,late]));}
+      try{response=await machinesStream('/exec',{...target(pin),job:job.id,script:putIn(body.script),stdin:body.stdin===null?null:putIn(body.stdin),timeout,login_shell:body.login},AbortSignal.any([controller.signal,late]));}
       catch(error) {
         const code=error instanceof HttpError?error.code:'machine_unavailable';
         await this.close(log,ending?'cancelled':'failed',{error_code:ending?null:code});
@@ -459,6 +466,17 @@ export class MachineRepository {
       // machine changed ends the command. Whole frames only are written, so a keepalive never splits one.
       let checking=false,written=Date.now();
       const write=async(chunk:Buffer)=>{written=Date.now();await writePart(res,chunk);};
+      // Output as the caller gets it: with secrets, its hidden form, which is also what is hashed and counted.
+      const pass=async(data:Buffer,whole:Buffer)=>{
+        if(!hider){hash.update(data);bytes+=data.length;return write(whole);}
+        await shownPart(hider.push(data));
+      };
+      // A placeholder can be longer than the value it hides, so a part is cut to whole frames again.
+      const shownPart=async(shown:Buffer)=>{
+        hash.update(shown);bytes+=shown.length;
+        for(let at=0;at<shown.length;at+=FRAME_MAX)await write(frame('O',shown.subarray(at,at+FRAME_MAX)));
+      };
+      const rest=async()=>{if(hider)await shownPart(hider.end());};
       timer=setInterval(()=>{
         if(!ending&&Date.now()-written>=KEEPALIVE_MS)void write(frame('O',Buffer.alloc(0)));
         if(checking||ending)return;checking=true;
@@ -474,10 +492,10 @@ export class MachineRepository {
             const type=pending[0],size=pending.readUInt32BE(1);
             if(type===0x4f&&size<=FRAME_MAX) {
               if(pending.length<5+size)break;
-              hash.update(pending.subarray(5,5+size));bytes+=size;await write(pending.subarray(0,5+size));pending=pending.subarray(5+size);
+              await pass(pending.subarray(5,5+size),pending.subarray(0,5+size));pending=pending.subarray(5+size);
             } else if(type===0x58&&size===4) {
               if(pending.length<9)break;
-              exit=pending.readInt32BE(5);await write(pending.subarray(0,9));break reading;
+              exit=pending.readInt32BE(5);await rest();await write(pending.subarray(0,9));break reading;
             } else {invalid=true;break reading;}
           }
           if(ending)break;
@@ -485,6 +503,8 @@ export class MachineRepository {
       // A stream that broke or ended without its exit code is a service that failed; one cut at its time limit, a timeout.
       }catch(error){if(!ending&&!late.aborted)invalid=true;}
       finally{clearInterval(timer);controller.abort();response.destroy();}
+      // Cut short: what waited is still the command's output.
+      if(exit===null&&ending!=='gone')await rest().catch(()=>{});
       const output=hash.digest('hex');
       if(exit!==null)await this.close(log,'done',{exit_code:exit,output_sha256:output,output_bytes:bytes});
       else if(ending==='stopped') {

@@ -30,6 +30,7 @@ import {chatAddButton,type ChatAddChoice,type ChatAdds} from './chat-adds.js';
 import {scheduleButton,type ScheduleChoice,type ScheduleNotices} from './schedule-notices.js';
 import {updateButton,type TaskUpdateCards} from './task-update-cards.js';
 import type {ActionBecause} from './action-because.js';
+import {placeholdersIn} from '../vault.js';
 
 type ActionKind='telegram'|'controlled'|'background'|'list'|'task';
 /** One card of a job's waiting changes, as frozen when it was sent. */
@@ -71,7 +72,8 @@ const reasons:Record<string,ApprovalText>={notion_not_connected:'reason_sign_in'
   tool_sandbox_missing:'reason_sandbox',
   remote_unauthorized:'reason_refused',remote_response_rejected:'reason_refused',
   destination_not_served:'reason_not_served',action_context_changed:'reason_changed',action_delivery_denied:'reason_changed',
-  member_changed:'reason_member_changed',destination_app_unavailable:'reason_app_unavailable'};
+  member_changed:'reason_member_changed',destination_app_unavailable:'reason_app_unavailable',
+  unknown_secret:'reason_unknown_secret',secret_needs_owner_approval:'reason_secret_approval'};
 /** A fixed code's reason in the owner's words; an unknown code shows no text of its own. */
 const why=(line:Record<ApprovalText,string>,code:string|null|undefined)=>line[code&&Object.hasOwn(reasons,code)?reasons[code]!:'reason_other'];
 /** An approval that fails because what the operation used changed since it was asked. */
@@ -420,6 +422,9 @@ export class ActionCommandRepository {
     // a rule's note (ADR-0293).
     const outside=Array.isArray(row?.outside_reads)&&row.outside_reads.length?'\n\n'+(sheet?line.sheet_outside_note:line.outside_note):'';
     if(outside&&card.text.length+outside.length<=room)card={...card,text:card.text+outside};
+    // One that names a saved secret says so (ADR-0519); its input shows only the placeholder.
+    const secret=placeholdersIn(action.arguments).length?'\n\n'+line.secret_note:'';
+    if(secret&&card.text.length+secret.length<=room)card={...card,text:card.text+secret};
     const code=action.error_code??(typeof action.result?.result?.error==='string'?action.result.result.error:null);
     // The executor runs only after its start is recorded, so an operation never started did not run.
     const started=!!(await this.tools.row(id)).started_at;

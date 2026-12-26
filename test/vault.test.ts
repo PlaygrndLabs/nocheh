@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {literalSpans,mask,patternSpans} from '../src/guard.js';
-import {placeholder,resetVaultKey,secretKind,seal,unseal,PLACEHOLDER} from '../src/vault.js';
+import {OutputHider,placeholder,resetVaultKey,secretKind,seal,spellings,unseal,PLACEHOLDER} from '../src/vault.js';
 import {wordsToFind} from '../src/stores/off-record-purge.js';
 
 function withKey<T>(key:string|undefined,run:()=>T):T {
@@ -56,3 +56,17 @@ test('a placeholder ends a run of words to look for, as *** does',()=>withKey(KE
   const name=placeholder('Tulip-Harbor-58');
   assert.equal(wordsToFind(`the staging box password is ${name} and the user is the usual one`),'and the user is the usual one');
 }));
+
+test('a command\'s output hides each value in its common spellings, also when it is cut between parts',()=>{
+  // As tools/operations/security/secret_values.py spells them.
+  assert.deepEqual(new Set(spellings('a b/c+d')),new Set(['a b/c+d','YSBiL2MrZA==','YSBiL2MrZA','a%20b%2Fc%2Bd','a+b%2Fc%2Bd','6120622f632b64','6120622F632B64']));
+  assert.deepEqual(spellings('4821'),['4821'],'a short code only as written');
+  const name='<pass_k3f9qa>',value='Tulip-Harbor-58',text=`token=${value} b64=${Buffer.from(value).toString('base64')} hex=${Buffer.from(value).toString('hex')} done`;
+  for(const size of [1,3,7,16,1000]) {
+    const hider=new OutputHider({[name]:value}),parts:Buffer[]=[],raw=Buffer.from(text);
+    for(let at=0;at<raw.length;at+=size)parts.push(hider.push(raw.subarray(at,at+size)));
+    parts.push(hider.end());
+    assert.equal(Buffer.concat(parts).toString(),`token=${name} b64=${name} hex=${name} done`,`parts of ${size}`);
+  }
+  assert.equal(new OutputHider({}).push(Buffer.from('plain')).toString(),'plain');
+});

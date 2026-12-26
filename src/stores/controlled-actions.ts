@@ -33,6 +33,7 @@ import {assertActingReader,messageSender,ownerChat,ownerIds} from '../assistant-
 import {isChatApp,type ChatApp} from '../chats.js';
 import {members} from '../members.js';
 import {groupToolsLines,ownerPrompts} from '../prompts.js';
+import {placeholdersIn} from '../vault.js';
 
 const protocol='controlled-action-v2';
 const identity=(value:unknown)=>{const id=string(value,64);if(!/^[a-f0-9]{64}$/.test(id))throw new HttpError(400,'invalid_action_id');return id;};
@@ -265,7 +266,10 @@ export class ControlledActionRepository {
       if(outside.length)await db.query("UPDATE controlled_actions SET outside_reads=$2 WHERE id=$1 AND state='proposed'",[id,outside]);
       const own=outside.length?null:freedom;
       const free=own&&outward&&left&&left.all>0?await this.freeRead(body.kind as string,args,source.id,left.pages>0):null;
-      const autonomy=row.state==='proposed'&&decision.outcome==='ask'?connected?notion:own&&(!outward||free)?own:null:null;
+      // An action that names a saved secret runs only on the owner's own approval, never by a setting or permission that
+      // lets it run without a card (ADR-0519).
+      const secret=placeholdersIn(args).length>0;
+      const autonomy=!secret&&row.state==='proposed'&&decision.outcome==='ask'?connected?notion:own&&(!outward||free)?own:null:null;
       if(autonomy)decision=await evaluate(db,this.effect(row),autonomy);
       // A member's lookup never makes a card: what would ask is refused, and nothing of it is kept, so a row already there
       // is the same lookup asked again in this turn (ADR-0278).
@@ -276,7 +280,7 @@ export class ControlledActionRepository {
       // only one that sends no data a model chose, within the message's reads without a card: a link no model built, as
       // under "Do what I ask", or an address and input that carry no data. Anything else asks (ADR-0291). Deny rules
       // come first, and the row keeps why, which its claim evaluates with.
-      const permitted=!autonomy&&live&&row.state==='proposed'&&decision.outcome==='ask'?groupToolsGrant(asker,row.kind,args,principal.space!):null;
+      const permitted=!secret&&!autonomy&&live&&row.state==='proposed'&&decision.outcome==='ask'?groupToolsGrant(asker,row.kind,args,principal.space!):null;
       const linked=permitted&&left&&left.all>0?await this.freeRead(body.kind as string,args,source.id,left.pages>0):null;
       const tools=permitted&&left&&left.all>0&&(linked||sendsNoData(args))?permitted:null;
       if(tools)decision=await evaluate(db,this.effect(row),tools);
@@ -432,7 +436,7 @@ export class ControlledActionRepository {
       if(body.decision==='approve'){await this.fence(db,row.binding);await this.arguments(row);}
       const state=body.decision==='approve'?'approved':'rejected';
       // The owner's own decision is why it runs from now on, not a group's tools permission it was approved under before.
-      await db.query('UPDATE controlled_actions SET state=$2,permission_id=NULL,authority=NULL,decision_reference=$3,revision=revision+1,updated_at=now() WHERE id=$1',[id,state,source??null]);
+      await db.query('UPDATE controlled_actions SET state=$2,permission_id=NULL,authority=NULL,decision_reference=$3,owner_decided=$4,revision=revision+1,updated_at=now() WHERE id=$1',[id,state,source??null,state==='approved']);
       await requestWorkflow(db,'tools',id);
       if(!minutes)return {id,state,revision:row.revision+1};
       const rule=digest(canonical(['rule',id,body.allow,body.operation_id??null]));

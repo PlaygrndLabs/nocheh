@@ -55,6 +55,8 @@ ALTER TABLE controlled_actions ADD COLUMN IF NOT EXISTS outside_reads text[];
 -- Who asked through which agent, from the asking turn's one-time key (ADR-0305); null on a row Nocheh made without one.
 ALTER TABLE controlled_actions ADD COLUMN IF NOT EXISTS person text CHECK(person IS NULL OR person='owner' OR person ~ '^[a-f0-9]{64}$');
 ALTER TABLE controlled_actions ADD COLUMN IF NOT EXISTS agent text CHECK(agent IS NULL OR agent ~ '^[a-z][a-z0-9-]{0,31}$');
+-- Approved by the owner's own press, which alone lets a saved secret's value into it (ADR-0519).
+ALTER TABLE controlled_actions ADD COLUMN IF NOT EXISTS owner_decided boolean NOT NULL DEFAULT false;
 -- Page reads that ended unclear before reads closed themselves.
 UPDATE controlled_actions SET resolution='read_closed',resolved_at=updated_at WHERE state='ambiguous' AND kind='browser' AND resolution IS NULL;
 CREATE TABLE IF NOT EXISTS action_owner_commands (

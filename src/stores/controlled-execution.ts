@@ -14,6 +14,7 @@ import {sheetsRunRefusal} from './sheets.js';
 import {chatToolAllowed} from './chat-tools.js';
 import {ownerChat,ownerIds} from '../assistant-policy.js';
 import {freshMembers} from '../members.js';
+import {vaultValues} from '../vault.js';
 import {currentChats} from './chats.js';
 
 const protocol='controlled-execution-v2';
@@ -163,8 +164,8 @@ export class ControlledExecutionRepository {
       if(!row||row.actor!==b.actor||row.state!=='running')throw new HttpError(403,'action_actor_denied');
       if(row.execution_owner!==authority.owner||row.owner_epoch!==authority.epoch)throw new HttpError(409,'workflow_owner_changed');
       if(row.started_at){await db.query('COMMIT');return {started:false,reason:'execution_already_started'};}
-      let blocked:string|undefined;
-      try {await this.actions.fence(db,row.binding);await this.actions.arguments(row);}
+      let blocked:string|undefined,args:unknown;
+      try {await this.actions.fence(db,row.binding);args=await this.actions.arguments(row);}
       catch(error){if(!(error instanceof HttpError)||![403,409].includes(error.status))throw error;blocked=error.code;}
       if(row.lease_until<=new Date())blocked='execution_lease_expired';
       if(row.permission_id) {
@@ -172,13 +173,20 @@ export class ControlledExecutionRepository {
         if(!grant||grant.revoked_at||grant.expires_at<=new Date()||!covers(grant,row))blocked='permission_no_longer_valid';
       }
       const decision=await evaluate(db,this.actions.effect(row),row.permission_id??row.authority??'exact_owner_approval',true);
+      // A saved secret it names is let in only by the owner: their press on its card, or a rule they set from one, and
+      // only one the vault holds (ADR-0519). The executor puts the values in as it runs and hides them in what comes back.
+      const secrets=blocked||decision.outcome!=='allow'?{values:{}}:await vaultValues(this.actions.access.stores.derived,args);
+      if('unknown' in secrets)blocked='unknown_secret';
+      else if(Object.keys(secrets.values).length&&!row.owner_decided&&!row.permission_id)blocked='secret_needs_owner_approval';
       if(blocked||decision.outcome!=='allow') {
         await recordEffect(db,this.actions.effect(row),'blocked',blocked?{...decision,outcome:'deny',origin:'mandatory',rule:blocked}:decision,row.source_reference,row.permission_id??undefined);
         await db.query('COMMIT');return {started:false,reason:blocked??decision.rule};
       }
       await db.query('UPDATE controlled_actions SET started_at=now(),security_decision=$2,revision=revision+1,updated_at=now() WHERE id=$1',[row.id,decision]);
       await recordEffect(db,this.actions.effect(row),'started',decision,row.source_reference,row.permission_id??undefined);
-      await db.query('COMMIT');return {started:true};
+      await db.query('COMMIT');
+      const values='values' in secrets?secrets.values:{};
+      return Object.keys(values).length?{started:true,secrets:values}:{started:true};
     }catch(error){await db.query('ROLLBACK');throw error;}finally{await releaseOperation(db,async()=>{if(held)await leaveFamily(db,'tools');});}
   }
   async finish(value:unknown) {

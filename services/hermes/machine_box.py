@@ -53,7 +53,8 @@ REFUSALS={
     'machine_timeout':'The command ran out of time on the machine.',
     'machine_key_missing':'Nocheh has no key for this machine. The owner must remove it and add it again in Settings › Machines.'+STOP,
     'machine_admin_changed':"The login's admin rights on the machine are not what the owner approved, so nothing ran and the job stops."+STOP,
-    'machine_files_unavailable':"Nocheh could not read the machine's start-up files."
+    'machine_files_unavailable':"Nocheh could not read the machine's start-up files.",
+    'unknown_secret':'This command names a secret placeholder Nocheh does not keep, so nothing ran. Use only placeholders as they appear in the chat.'
 }
 REFUSED='Nocheh could not run this command on the machine.'
 UNREACHABLE='Nocheh could not be reached, so nothing ran on the machine.'

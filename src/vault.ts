@@ -107,3 +107,75 @@ export async function vaultValue(database:pg.Pool|pg.PoolClient,name:string):Pro
   const row=(await database.query('SELECT sealed FROM secret_vault WHERE placeholder=$1',[name])).rows[0];
   return row?unseal(row.sealed):null;
 }
+
+/** Every placeholder named in the strings of value, keys included, once each. */
+export function placeholdersIn(value:unknown,found=new Set<string>(),depth=0):string[] {
+  if(depth>60)return [...found];
+  if(typeof value==='string')for(const name of value.match(PLACEHOLDER)??[])found.add(name);
+  else if(Array.isArray(value))for(const item of value)placeholdersIn(item,found,depth+1);
+  else if(value&&typeof value==='object')for(const [key,item] of Object.entries(value)){placeholdersIn(key,found,depth+1);placeholdersIn(item,found,depth+1);}
+  return [...found];
+}
+
+/** The value of each placeholder value names, or the first one the vault does not hold. */
+export async function vaultValues(database:pg.Pool|pg.PoolClient,value:unknown):Promise<{values:Record<string,string>}|{unknown:string}> {
+  const names=placeholdersIn(value);if(!names.length)return {values:{}};
+  const rows=(await database.query('SELECT placeholder,sealed FROM secret_vault WHERE placeholder=ANY($1::text[])',[names])).rows;
+  const values:Record<string,string>={};
+  for(const row of rows)values[row.placeholder]=unseal(row.sealed);
+  const missing=names.find(name=>!(name in values));
+  return missing?{unknown:missing}:{values};
+}
+
+// Shorter values are hidden only as written: their encodings are too short to be told from ordinary text.
+export const ENCODED_MIN=6;
+const quoted=(value:string,plus:boolean)=>[...Buffer.from(value)].map(byte=>{
+  const char=String.fromCharCode(byte);
+  return /[A-Za-z0-9_.~-]/.test(char)?char:plus&&char===' '?'+':'%'+byte.toString(16).toUpperCase().padStart(2,'0');
+}).join('');
+
+/** The ways a value is often written in a command's output, longest first, the value itself included: as
+ *  tools/operations/security/secret_values.py writes them. */
+export function spellings(secret:string):string[] {
+  const found=new Set([secret]);
+  if(secret.length>=ENCODED_MIN) {
+    const raw=Buffer.from(secret);
+    for(const encoded of [raw.toString('base64'),raw.toString('base64').replace(/\+/g,'-').replace(/\//g,'_')])found.add(encoded).add(encoded.replace(/=+$/,''));
+    found.add(quoted(secret,false)).add(quoted(secret,true)).add(raw.toString('hex')).add(raw.toString('hex').toUpperCase());
+  }
+  return [...found].sort((a,b)=>b.length-a.length);
+}
+
+/**
+ * A command's output as it streams, with each secret it was given, in any of its spellings, replaced by its placeholder.
+ * The last bytes, as many as the longest spelling less one, wait for the next part, so a value cut between two parts is
+ * still found; `end` gives them.
+ */
+export class OutputHider {
+  private readonly pairs:[Buffer,Buffer][];
+  private readonly hold:number;
+  private carry=Buffer.alloc(0);
+  constructor(secrets:Record<string,string>) {
+    this.pairs=Object.entries(secrets).filter(([,secret])=>secret).flatMap(([name,secret])=>spellings(secret).map(spelling=>[Buffer.from(spelling),Buffer.from(name)] as [Buffer,Buffer]))
+      .sort((a,b)=>b[0].length-a[0].length);
+    this.hold=Math.max(0,...this.pairs.map(([spelling])=>spelling.length-1));
+  }
+  push(part:Buffer):Buffer {return this.take(Buffer.concat([this.carry,part]),false);}
+  end():Buffer {return this.take(this.carry,true);}
+  private take(text:Buffer,last:boolean):Buffer {
+    const cut=last?text.length:Math.max(0,text.length-this.hold),out:Buffer[]=[];
+    let at=0;
+    while(at<cut) {
+      // The first spelling that starts before the cut; the longest at one place. One that starts there ends in text.
+      let best:[number,Buffer,Buffer]|null=null;
+      for(const [spelling,name] of this.pairs) {
+        const found=text.indexOf(spelling,at);
+        if(found>=0&&found<cut&&(!best||found<best[0]))best=[found,spelling,name];
+      }
+      if(!best){out.push(text.subarray(at,cut));at=cut;break;}
+      out.push(text.subarray(at,best[0]),best[2]);at=best[0]+best[1].length;
+    }
+    this.carry=Buffer.from(text.subarray(at));
+    return Buffer.concat(out);
+  }
+}

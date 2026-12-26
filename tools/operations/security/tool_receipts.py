@@ -4,6 +4,7 @@ import json
 import os
 from contextlib import contextmanager
 from pathlib import Path
+from tools.operations.security.secret_values import hide,put_in
 from tools.operations.security.tool_execution import FAILURES,READ_ANSWERED,UNSENT,bounded_execute,sandbox_ready
 
 
@@ -58,7 +59,9 @@ def tick(state,api,actor,executor=permitted_execute,action_id=None,workflow=None
     body={'id':action['id'],'actor':actor}
     try:
         ready=api.call('/v1/tools/start',{**body,**(workflow or {})})
-        result=executor(state,action) if ready.get('started') else {'exit_code':1,'error':'security_start_denied'}
+        # A saved secret's value goes in only now, and comes out of the result before it is kept (ADR-0519).
+        secrets=ready.get('secrets') or {}
+        result=hide(executor(state,put_in(action,secrets)),secrets) if ready.get('started') else {'exit_code':1,'error':'security_start_denied'}
         body.update(state='failed' if result.get('exit_code',0)!=0 or result.get('limit') else 'done',result=result)
     except Exception as error:
         # A timeout or response failure may follow an already-sent remote request.

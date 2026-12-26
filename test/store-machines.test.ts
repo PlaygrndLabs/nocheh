@@ -17,6 +17,7 @@ import {storageServer} from '../src/stores/server.js';
 import {fixtureServices} from './fixture-agent.js';
 import {honchoEngine} from '../src/memory/honcho.js';
 import {grantMembers} from './fixture-member-grants.js';
+import {attachVault,detachVault,flushVault,placeholder,resetVaultKey} from '../src/vault.js';
 
 const sha=(value:string|Buffer)=>createHash('sha256').update(value).digest('hex');
 const frame=(type:string,payload:Buffer)=>{const head=Buffer.alloc(5);head.write(type,0,'latin1');head.writeUInt32BE(payload.length,1);return Buffer.concat([head,payload]);};
@@ -38,7 +39,7 @@ test('only the owner\'s own request in their private chat or an active project\'
   const previous={token:process.env.NOCHEH_MACHINE_TOKEN,url:process.env.NOCHEH_MACHINES_URL};
   // A made-up nocheh-machines: it checks the machine token, makes no keys and reaches no machine; it answers as told.
   const calls:{path:string;body:any}[]=[],waiting:{aborted:boolean}[]=[],lastCall=()=>calls[calls.length-1]!,events:string[]=[];
-  let testMode:'ok'|'other'|'refused'|'nokey'='ok',execMode:'echo'|'wait'|'refuse'|'nokey'|'odd'|'noexit'|'bad'|'flood'='echo',cleanupMode:'ok'|'fail'|'script'|'nokey'|'hold'='ok';
+  let testMode:'ok'|'other'|'refused'|'nokey'='ok',execMode:'echo'|'wait'|'refuse'|'nokey'|'odd'|'noexit'|'bad'|'flood'|'script'='echo',cleanupMode:'ok'|'fail'|'script'|'nokey'|'hold'='ok';
   let release=()=>{},flood:Buffer|null=null;
   // What nocheh-machines sends at its cap: 8 MiB of small frames, their headers counted, then its note and the exit code.
   const floodBytes=()=>{
@@ -73,6 +74,8 @@ test('only the owner\'s own request in their private chat or an active project\'
     res.writeHead(200,{'content-type':'application/octet-stream'});
     if(execMode==='echo')return res.end(Buffer.concat([frame('O',Buffer.from('hello\n')),exitFrame(0)]));
     if(execMode==='flood')return res.end(floodBytes());
+    // What it was asked to run, printed again cut in two, and its last word in base64.
+    if(execMode==='script'){const said=Buffer.from(body.script+' '+Buffer.from(body.script.split(' ').at(-1)).toString('base64'));return res.end(Buffer.concat([frame('O',said.subarray(0,25)),frame('O',said.subarray(25)),exitFrame(0)]));}
     if(execMode==='noexit')return res.end(frame('O',Buffer.from('partial')));
     if(execMode==='bad')return res.end(Buffer.concat([frame('O',Buffer.from('ok')),frame('Z',Buffer.from('?'))]));
     // A long command: one line, then nothing until whoever asked goes away.
@@ -405,6 +408,23 @@ test('only the owner\'s own request in their private chat or an active project\'
     const flooded=await exec(brokerBase,a.credential,execBody());
     assert.deepEqual([flooded.status,flooded.bytes.equals(floodBytes()),frames(flooded.bytes).at(-1)!.data.readInt32BE(0)],[200,true,0]);
     assert.deepEqual((await rows('job_id=$1',[asked.id])).slice(-1).map(row=>[row.state,row.exit_code]),[['done',0]]);
+    // A saved secret (ADR-0519): its value goes to the machine, the log keeps its placeholder, and the output hides it again,
+    // also where it was cut between two frames or written in base64. A placeholder the vault does not hold runs nothing.
+    const vaultBefore=process.env.NOCHEH_VAULT_KEY;
+    process.env.NOCHEH_VAULT_KEY='synthetic-vault-key-'.padEnd(64,'x');resetVaultKey();attachVault(stores.derived);
+    try {
+      const name=placeholder('Tulip-Harbor-58');await flushVault();
+      execMode='script';calls.length=0;
+      const login=await exec(brokerBase,a.credential,execBody({script:`login --password ${name}`,command:`login --password ${name}`}));
+      assert.equal((calls[0]?.body as any).script,'login --password Tulip-Harbor-58');
+      const printed=Buffer.concat(frames(login.bytes).filter(item=>item.type==='O').map(item=>item.data)).toString();
+      assert.equal(printed,`login --password ${name} ${name}`);
+      const kept=(await rows('job_id=$1',[asked.id])).at(-1);
+      assert.deepEqual([kept.command,kept.script_sha256,kept.output_sha256,Number(kept.output_bytes)],[`login --password ${name}`,sha(`login --password ${name}`),sha(printed),Buffer.byteLength(printed)]);
+      calls.length=0;
+      assert.deepEqual(await exec(brokerBase,a.credential,execBody({script:'login --password <pass_zzzzzz>'})).then(answer=>[answer.status,answer.body]),[409,{error:'unknown_secret'}]);
+      assert.equal(calls.length,0,'nothing went to the machine');
+    } finally {detachVault();if(vaultBefore===undefined)delete process.env.NOCHEH_VAULT_KEY;else process.env.NOCHEH_VAULT_KEY=vaultBefore;resetVaultKey();}
     execMode='echo';
     // A command's time stops 30 seconds before the job's hard deadline; past that nothing more runs.
     const deadline=(seconds:number)=>stores.control.query(`UPDATE background_jobs SET started_at=now()-(minutes_limit*60+180-$2::integer)*interval '1 second' WHERE id=$1`,[asked.id,seconds]);
