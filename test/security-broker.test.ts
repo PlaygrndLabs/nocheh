@@ -53,7 +53,7 @@ test('broker supports only explicit scoped routes and the configured reply provi
   for(const code of ['job_machine_not_allowed','job_machine_not_found','job_card_too_long'])assert.ok(jobErrors.has(code),code);
   assert.deepEqual([...machineErrors].sort(),['invalid_machine_request','machine_admin_changed','machine_auth_failed','machine_changed','machine_cleanup_failed',
     'machine_files_unavailable','machine_host_key_changed','machine_host_key_unknown','machine_key_missing','machine_not_allowed','machine_off','machine_script_too_long','machine_time_up','machine_timeout','machine_unavailable',
-    'machine_unreachable','unknown_secret']);
+    'machine_unreachable','secret_other_chat','unknown_secret']);
   // Settings › Models may name one HTTPS reply provider; any other address stays denied.
   const gateway='https://gateway.example.test/v1';
   assert.throws(()=>providerTarget({base_url:'https://attacker.example',api_mode:'codex_responses'},'/v1/chat/completions',gateway),{code:'provider_route_denied'});

@@ -12,7 +12,9 @@ import type pg from 'pg';
 export const VAULT_TABLE=`
 CREATE TABLE IF NOT EXISTS secret_vault (
  placeholder text PRIMARY KEY,sealed bytea NOT NULL,kind text NOT NULL,created_at timestamptz NOT NULL DEFAULT now()
-);`;
+);
+-- The chats a #credential message saved it from (ADR-0520); empty for a secret the check found in any text.
+ALTER TABLE secret_vault ADD COLUMN IF NOT EXISTS chats text[] NOT NULL DEFAULT '{}';`;
 const ALPHABET='abcdefghijkmnpqrstuvwxyz23456789';
 export const PLACEHOLDER=/<(?:pass|key|phrase)_[a-km-np-z2-9]{6}>/g;
 const PROVIDER=/^(?:sk-|gh[pousr]_|github_pat_|xox[abprs]-|[sr]k_(?:live|test)_|AIza|hf_|AKIA|eyJ|-----BEGIN|\d{8,10}:AA)/;
@@ -117,12 +119,18 @@ export function placeholdersIn(value:unknown,found=new Set<string>(),depth=0):st
   return [...found];
 }
 
-/** The value of each placeholder value names, or the first one the vault does not hold. */
-export async function vaultValues(database:pg.Pool|pg.PoolClient,value:unknown):Promise<{values:Record<string,string>}|{unknown:string}> {
+/** The value of each placeholder value names, or the first one the vault does not hold. A secret saved from chats
+ *  (ADR-0520) is given only to an action of one of them or of the owner's private chat: `place` names the action's chat
+ *  and the owner's, and a secret of another chat is `elsewhere`. */
+export async function vaultValues(database:pg.Pool|pg.PoolClient,value:unknown,place?:{chat:string;owner:string|null}):
+  Promise<{values:Record<string,string>}|{unknown:string}|{elsewhere:string}> {
   const names=placeholdersIn(value);if(!names.length)return {values:{}};
-  const rows=(await database.query('SELECT placeholder,sealed FROM secret_vault WHERE placeholder=ANY($1::text[])',[names])).rows;
+  const rows=(await database.query('SELECT placeholder,sealed,chats FROM secret_vault WHERE placeholder=ANY($1::text[])',[names])).rows;
   const values:Record<string,string>={};
-  for(const row of rows)values[row.placeholder]=unseal(row.sealed);
+  for(const row of rows) {
+    if(row.chats.length&&!(place&&(row.chats.includes(place.chat)||place.chat===place.owner)))return {elsewhere:row.placeholder};
+    values[row.placeholder]=unseal(row.sealed);
+  }
   const missing=names.find(name=>!(name in values));
   return missing?{unknown:missing}:{values};
 }

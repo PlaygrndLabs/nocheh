@@ -14,7 +14,8 @@ import {storageWorkflowOperations} from '../src/stores/workflow-operations.js';
 import {policySnapshot,savePolicy} from '../src/security/store.js';
 import {honchoEngine} from '../src/memory/honcho.js';
 import {setOwnerGroupToolsForTest} from '../src/stores/controlled-actions.js';
-import {attachVault,detachVault,flushVault,placeholder,resetVaultKey} from '../src/vault.js';
+import {attachVault,detachVault,flushVault,placeholder,resetVaultKey,vaultValues} from '../src/vault.js';
+import {saveCredential} from '../src/stores/credentials.js';
 
 test('a saved secret goes into an action only on the owner\'s approval, and an unknown one stops it (ADR-0519)',
  {skip:process.env.NOCHEH_STORES_FIXTURE!=='1',timeout:180000},async()=>{
@@ -96,6 +97,27 @@ test('a saved secret goes into an action only on the owner\'s approval, and an u
     await stores.control.query('UPDATE controlled_actions SET owner_decided=false WHERE id=$1',[other.id]);
     const refused=await run(other.id);
     assert.deepEqual([(refused.start as any)?.started,(refused.start as any)?.reason],[false,'secret_needs_owner_approval']);
+
+    // #credential (ADR-0520): the owner or a member saves a secret in a served group or the owner's private chat, and
+    // gets its placeholder; anyone else gets no reply, and words that tell no secret get a reply that says how.
+    const save=(chat:string,user:string,values:string[],label:string|null=null)=>saveCredential(stores.control,stores.derived,s.access.policy(),{chat_id:chat,user_id:user,values,label});
+    const saved=await save(group,'123',['Quartz-Lantern-77'],'shop login');
+    assert.match(saved.reply!,/^🔑 Saved as <pass_[a-km-np-z2-9]{6}>: shop login\. The AI sees only this name/);
+    const shop=saved.reply!.match(/<pass_\w{6}>/)![0];
+    assert.equal(shop,placeholder('Quartz-Lantern-77'));
+    assert.deepEqual([(await save(group,'999',['Other-Value-12'])).reply,(await save('-100999','123',['Other-Value-12'])).reply,(await save('999','999',['Other-Value-12'])).reply],[null,null,null]);
+    assert.match((await save('123','123',[])).reply!,/Nothing was saved: I could not tell which words are the secret/);
+    assert.match((await save('123','123',['Night-Owl-31'])).reply!,/^🔑 Saved as <pass_\w{6}>\. /);
+    await assert.rejects(save(group,'123',['x'.repeat(4097)]),{code:'invalid_credential'});
+    // Its value goes only to that chat's actions and the owner's own; the secret the check found anywhere has no chat.
+    const place=(chat:string)=>vaultValues(stores.derived,{command:shop},{chat,owner:'123'});
+    assert.deepEqual([await place(group),await place('123'),await place('-100999'),await vaultValues(stores.derived,{command:shop})],
+      [{values:{[shop]:'Quartz-Lantern-77'}},{values:{[shop]:'Quartz-Lantern-77'}},{elsewhere:shop},{elsewhere:shop}]);
+    assert.deepEqual(await vaultValues(stores.derived,{command:name},{chat:'-100999',owner:'123'}),{values:{[name]:'Tulip-Harbor-58'}});
+    const night=placeholder('Night-Owl-31');
+    const elsewhere=await ask(await message('elsewhere'),'shell',{command:`login --password ${night}`});await tap(elsewhere,'na');
+    const kept=await run(elsewhere.id);
+    assert.deepEqual([(kept.start as any)?.started,(kept.start as any)?.reason],[false,'secret_other_chat'],'saved in the owner\'s chat, it is not the group\'s');
   } finally {
     detachVault();if(before===undefined)delete process.env.NOCHEH_VAULT_KEY;else process.env.NOCHEH_VAULT_KEY=before;resetVaultKey();
     ownerTools();await stores.close();await rm(root,{recursive:true,force:true});

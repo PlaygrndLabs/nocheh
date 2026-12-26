@@ -80,6 +80,8 @@ export async function initializeStoreDatabases(connection:pg.PoolConfig,password
           await client.query(`GRANT UPDATE(active_revision,imported) ON derivative_selections TO ${db}`);
           await client.query(`GRANT UPDATE(active_revision,imported,subject) ON learned_entries TO ${db}`);
           await client.query(`GRANT UPDATE(active_revision,predicate) ON entity_claims TO ${db}`);
+          // A #credential message adds its chat to a secret it saves (ADR-0520); nothing else in the vault changes.
+          await client.query(`GRANT UPDATE(chats) ON secret_vault TO ${db}`);
         }
         else if(name==='control')await client.query(`GRANT UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO ${db}`);
         await client.query('COMMIT');

@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 
 from services.durable import canonical, digest, immutable_file
 from services.off_record import marked, off_record, only_off_record, strings
+from services.telegram.credentials import credential_of
 from . import settings
 from .sends import Sends, class_of
 
@@ -137,6 +138,7 @@ class Capture:
         self.polling = {'last_poll_at': None, 'last_update_at': None, 'error_code': None}
         self.albums, self.kept_albums = OrderedDict(), OrderedDict()
         self.tags = settings.off_record_tags()
+        self.on_credential = None
         self.sends = Sends(root, bot_id)
         # Only the service that sends recovers; discovery sends nothing and must not stamp the
         # service's in-flight sends as ambiguous.
@@ -195,6 +197,10 @@ class Capture:
             # A poll that was stopped comes alone, with its words and no message.
             message = update.get(kind) if kind else {'poll': update['poll']} if isinstance(update.get('poll'), dict) else None
             if message is not None and self.left_out(message):
+                # A new #credential message: its secret goes to the vault, from these words in memory (ADR-0520).
+                if kind in ('message',) and self.on_credential and (credential := credential_of(message, self.tags)):
+                    chat, user, topic, words = credential
+                    if type(message.get('message_id')) is int: self.on_credential((chat, user, topic, message['message_id'], words))
                 kept.append({'update_id': update['update_id']})
                 skipped.add(update['update_id'])
                 self.polling['off_record_skipped'] = self.polling.get('off_record_skipped', 0) + 1

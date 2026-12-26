@@ -22,6 +22,7 @@ from time import perf_counter
 
 from services.durable import canonical, digest, immutable_file
 from . import settings
+from .credentials import found, save
 from .capture import Capture, DISPATCH_KEY, OUTBOUND_CHECK, SEND_ANSWERS, SEND_CLASS, held
 from .checks import (EYES, NOT_TRANSMITTED, THUMBS_DOWN, THUMBS_UP, approval_links, check_action_policy, check_delivery_policy, check_leave_policy, check_notice_policy,
                      SCHEDULE_CALLBACK, delivery_failure, group_notice_check, leave_check, no_preview, notice_buttons, outbound_check, reaction_check, status_button, status_check, status_rich, topic_check, render_reply_citations, reply_button, verify_turn_credential)
@@ -182,6 +183,7 @@ class TelegramService:
     def start(self):
         if self.status != 'starting': return
         self.capture = Capture(self.spool, self.bot_id)
+        self.capture.on_credential = self.credential
         ready = threading.Event()
         self.thread = threading.Thread(target=self._serve, args=(ready,), name='nocheh-telegram', daemon=True)
         self.thread.start()
@@ -726,6 +728,44 @@ class TelegramService:
             # before that keeps the intent, and the reply counts as sent.
             if result['state'] in ('done','ambiguous'):await asyncio.to_thread(immutable_file,self.receipts,name+'.result',canonical(result))
             else:await asyncio.to_thread((self.receipts/(name+'.intent')).unlink)
+            return result
+
+    def credential(self, item):
+        """A #credential message (ADR-0520), seen as it was dropped: its values are saved and its reply sent apart from
+        polling, which never waits for the app."""
+        threading.Thread(target=self.save_credential, args=(item,), name='nocheh-credential', daemon=True).start()
+
+    def save_credential(self, item):
+        chat, user, topic, message, words = item
+        try:
+            values, name = found(words)
+            reply = save(chat, user, values, name)
+        # Nothing about it is logged: the error could carry the words.
+        except Exception:
+            self.capture.polling['credential_failed'] = self.capture.polling.get('credential_failed', 0) + 1
+            return
+        finally: words = values = None
+        if reply is None: return
+        try: self.call(self.send_credential(chat, topic, message, reply))
+        except Exception: self.capture.polling['credential_failed'] = self.capture.polling.get('credential_failed', 0) + 1
+
+    async def send_credential(self, chat, topic, message, reply):
+        """The app's reply to a #credential message, sent once in its chat and topic. It answers no message: Telegram's
+        answer would carry the words it answers, the secret among them."""
+        if not self.connected(): return {'state': 'not_started', 'error_code': 'telegram_not_connected'}
+        name = 'credential-' + chat + '-' + str(message)
+        async with self.action_lock:
+            if (self.receipts / (name + '.result')).exists() or (self.receipts / (name + '.intent')).exists(): return {'state': 'skipped'}
+            await asyncio.to_thread(immutable_file, self.receipts, name + '.intent', canonical({'chat': chat, 'message': message}))
+            requests = []
+            token, kind = DISPATCH_KEY.set('notice:' + name), SEND_CLASS.set('notice')
+            check = OUTBOUND_CHECK.set(outbound_check(chat, topic, lambda: True, requests=requests))
+            try:
+                await self.bot.send_message(int(chat), reply, message_thread_id=topic, link_preview_options=no_preview())
+                result = {'state': 'done'}
+            except Exception: result = delivery_failure(requests) or {'state': 'ambiguous'}
+            finally: OUTBOUND_CHECK.reset(check); SEND_CLASS.reset(kind); DISPATCH_KEY.reset(token)
+            await asyncio.to_thread(immutable_file, self.receipts, name + '.result', canonical(result))
             return result
 
     def member_status(self, body):

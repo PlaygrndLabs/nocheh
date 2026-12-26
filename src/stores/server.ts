@@ -62,6 +62,7 @@ import {MEMBER_APP_CORE_PREFIX} from '../member-app-wire.js';
 import {backgroundOperation,internalChats,noteSources,notesCarryAnswer,retiredSources,runtimeProfiles,schedulerOperation,serveAgent} from './agent-routes.js';
 import {conversationReads,isTurnRead,recordTurnReads} from './turn-reads.js';
 import {chatKindsSql,isChatKind} from '../chats.js';
+import {saveCredential} from './credentials.js';
 
 /** No legacy pool, schema initialization, cross-store SQL or fallback route. */
 export function storageServer(s:StorageServices,config:Settings,call:RuntimeCall,status:()=>unknown=()=>({}),transport?:ReturnType<typeof hostTransport>,capabilities:Readonly<Record<string,boolean>>={}) {
@@ -127,6 +128,12 @@ export function storageServer(s:StorageServices,config:Settings,call:RuntimeCall
       // again when it is old or misses a chat, and storage checks every member pass again anyway.
       // A member's chat whose member has Personal assistant on is marked member_assistant too: their schedules run there.
       authorize(req,config.token);return json(res,200,await internalChats(s));
+    }
+    if(req.method==='POST'&&path==='/internal/secrets/save') {
+      // nocheh-telegram read a #credential message, which it never keeps: its values go to the vault, for its chat, and
+      // the answer is the reply it sends there (ADR-0520).
+      authorize(req,config.token);
+      return json(res,200,await saveCredential(s.stores.control,s.stores.derived,s.access.policy(),await readJson(req,32*1024)));
     }
     if(req.method==='POST'&&path==='/internal/chats/leave') {
       // The bot asks right before Nocheh leaves a group (ADR-0253): is it still pending from this add?
