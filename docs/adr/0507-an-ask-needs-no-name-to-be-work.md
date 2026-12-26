@@ -31,7 +31,8 @@ Proposed on 2026-12-25, after a check of the new work that a group's reads had l
   nothing, and 52 messages about work that is listed or finished already change nothing wrongly.
 - All of this together with ADR-0505 and ADR-0506 on 160 made-up questions: no wrong change where there were 9, and 2 missed where
   there were 17. On the 211 older ones: 5 wrong and 3 missed, where there were 3 and 3. The 2 more are of a kind that was wrong
-  before too: the log of an earlier day's hours, posted in a topic of its own, takes work back from its reviewer.
+  before too: the log of an earlier day's hours, posted in a topic of its own, takes work back from its reviewer. On 16 new logs of
+  that kind it is 3 wrong with these words and 3 without.
 - More of what a team says becomes a task. One that nobody wants is taken off with a green tick or a word in the group, or on the
   board.
 - Rejected: to make the reader surer in general. More than half of what the group's reads left out was rightly left out.
@@ -40,5 +41,8 @@ Proposed on 2026-12-25, after a check of the new work that a group's reads had l
 - Rejected: to show the reader, beside a message that is answered or reacted to, the work that was left out of it. Four ways to do
   that were tried on made-up chats, and each had wrong changes: an answer in words, such as "built it", moved the task of the whole
   topic instead. A request that is taken at once needs no such help.
+- Rejected: to cure those logs by telling the rule on earlier times
+  ([ADR-0468](0468-a-task-says-since-when-it-stands-as-it-does.md)) more firmly, where the instruction speaks of reports. None of
+  the 16 took work back then, but work that was finished before somebody asked for it stayed open.
 - Checks: the made-up cases `open_*` of `tools/acceptance/task_read_eval.py`.
 </consequences>
