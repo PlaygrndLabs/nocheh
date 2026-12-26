@@ -9,6 +9,7 @@ import {isTelegramChat} from '../chats-telegram.js';
 import {telegramMessageObject} from '../observed-source.js';
 import {emptied} from './derived.js';
 import {textValues} from '../guarded.js';
+import {messageText} from '../rich-message.js';
 import {connectAdminStores,type StorePools} from './connections.js';
 import {searchText} from './search-words.js';
 import {removeReplacedWrites,requestIngest,retireWrites} from './memory-writes.js';
@@ -47,11 +48,11 @@ export function wordsToFind(text:string|null):string|null {
   const runs=text.split(/[\n\r\t"\\☐☑]+|\*{3}/).map(run=>run.trim()).filter(run=>run.length>=24).sort((a,b)=>b.length-a.length);
   return runs[0]?Array.from(runs[0]).slice(0,80).join(''):null;
 }
-/** The words of a Telegram message: its text or caption, and those of its to-do list or poll. */
+/** The words of a Telegram message: its text or caption, and those of its rich message, to-do list or poll. */
 function wordsOf(message:Json|null|undefined):string[] {
   if(!message||typeof message!=='object')return [];
   const list=(value:unknown)=>Array.isArray(value)?value.map(item=>item?.text):[];
-  return [message.text,message.caption,message.checklist?.title,...list(message.checklist?.tasks),message.poll?.question,...list(message.poll?.options)]
+  return [message.text,message.caption,messageText(null,{message}),message.checklist?.title,...list(message.checklist?.tasks),message.poll?.question,...list(message.poll?.options)]
     .filter((text):text is string=>typeof text==='string');
 }
 /**

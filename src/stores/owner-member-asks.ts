@@ -7,6 +7,7 @@ import {chats,isChatMessage,type ChatApp} from '../chats.js';
 import {telegramUsername} from '../chats-telegram.js';
 import {HttpError,object,string} from '../http.js';
 import {freshMembers,type Member} from '../members.js';
+import {messageWords} from '../rich-message.js';
 import {memberPrivate} from '../spaces.js';
 import {requestWorkflow} from '../workflows/store.js';
 import type {CapturedSource} from './archive.js';
@@ -115,7 +116,7 @@ const sameName=(asked:string,name:string)=>{
  * owner's private chat (conversationScope says so), not forwarded, and its own text names that very member by a name
  * Telegram shows for them now. The member is the one `asked` names (the tool's argument); a name two members share is
  * refused rather than guessed. A name only in the tool's arguments, a quote, a forward or a tool's output records
- * nothing: only the message's own text and caption are read.
+ * nothing: only the message's own words are read.
  */
 export function askGuard(policy:AssistantPolicy,payload:unknown,scope:string,people:readonly AskableMember[],asked:string,app:ChatApp='telegram'):{member:AskableMember}|{refused:AskRefusal} {
   let selected:ReturnType<typeof conversationScope>=null;
@@ -127,7 +128,7 @@ export function askGuard(policy:AssistantPolicy,payload:unknown,scope:string,peo
   const found=people.filter(person=>person.names.some(name=>sameName(asked,name)));
   if(!found.length)return {refused:'member_not_found'};
   if(found.length>1)return {refused:'member_name_ambiguous'};
-  const own=[(message as {text?:unknown}).text,(message as {caption?:unknown}).caption].filter((part):part is string=>typeof part==='string').join('\n');
+  const own=messageWords(message)??'';
   return found[0]!.names.some(name=>namesIn(own,name))?{member:found[0]!}:{refused:'member_ask_not_named'};
 }
 

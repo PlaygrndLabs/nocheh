@@ -15,6 +15,11 @@ test('a link the owner typed or pasted opens exactly as given, and nothing added
   assert.equal(freeRead('https://example.org/a',marked,[]),'typed');
   assert.equal(freeRead('https://hidden.example/x',marked,[]),'typed');
   assert.equal(freeRead('https://quoted.example/',marked,[]),null);
+  // In a rich message, what can be seen counts, and an address behind a word asks (ADR-0515).
+  const rich=messageLinks({message:{message_id:1,date:1,chat:{id:1,type:'private'},from:{id:1},rich_message:{blocks:[{type:'heading',text:'Compare'},
+    {type:'list',items:[{label:'•',blocks:[{type:'paragraph',text:[{type:'url',text:'https://news.example.com/story',url:'https://news.example.com/story'},' with ',{type:'url',text:'this',url:'https://hidden.example/x'}]}]}]}]}}});
+  assert.equal(freeRead('https://news.example.com/story',rich,[]),'typed');
+  assert.equal(freeRead('https://hidden.example/x',rich,[]),null);
 });
 
 test('a forward\'s links open without a card only when it has at most two, and its words name no site', ()=>{

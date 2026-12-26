@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {canonical,type Envelope} from '../src/archive.js';
-import {messageText} from '../src/rich-message.js';
+import {messageText,messageWords} from '../src/rich-message.js';
 import {captureEvidence} from '../src/stores/generated-capture.js';
 
 // The same message twice: as a bot receives it, and as an export of Telegram Desktop writes it.
@@ -43,6 +43,11 @@ test('any other message keeps the words it came with',()=>{
   assert.equal(messageText(null,{message:{photo:[{file_id:'a',width:1,height:1}]}}),null);
   for(const payload of [{},{message:null},{message:'x'},{message:{rich_message:null}},{message:{rich_message:{blocks:'x'}}},{message:{rich_message:{blocks:[null,7,'x',{type:'list',items:{}},{type:'list',items:[{}]},{type:'table',cells:[null,[null]],rows:[{}]}]}}},null])
     assert.deepEqual([messageText(null,payload),messageText('',payload),messageText(undefined,payload)],[null,'',null],JSON.stringify(payload));
+});
+
+test('a message\'s own words are its text, its caption or what its rich message says, never those of the message it answers',()=>{
+  const rich={message_id:7,rich_message:received};
+  assert.deepEqual([{text:'Hello'},{caption:'The gate'},rich,{message_id:9,reply_to_message:rich},{text:'',photo:[]},null,'x'].map(messageWords),['Hello','The gate',said,null,'',null,null]);
 });
 
 test('a received rich message is archived with its words, and what Nocheh sent itself without',()=>{

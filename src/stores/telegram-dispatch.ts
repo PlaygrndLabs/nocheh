@@ -38,6 +38,7 @@ import type {Tag,TagBy} from '../source-tags.js';
 import {closeSubject} from './one-time-keys.js';
 import {botState,cancelReply,turnApp,deliveredReceipt,finishPresence,replyOutcome,replyTarget,sendReply,showPresence,stepStatus,unansweredFinish,withdrawReply,type ReplyButton} from './telegram-reply.js';
 import {shareFileText} from '../file-text.js';
+import {messageWords} from '../rich-message.js';
 
 export const telegramDispatchSchema=`
 CREATE TABLE IF NOT EXISTS dispatches (
@@ -111,6 +112,8 @@ export function replyBlock(target:(Pick<Tag,'source'|'tag'|'by'>&{text?:string})
 /** A recent group message's reply part (ADR-0261): who · where · when of the message it replies to, without its text. */
 export const replyPart=(target:Pick<Tag,'source'|'tag'|'by'>|undefined):string|null=>target?replyLine('In reply to',target):null;
 
+/** A @username in plain words, alone or behind a command, where Telegram would mark one: not in an address of any kind. */
+const NAMED=/(?:(?<![\w@/.-])|(?<!\S)\/\w{1,64})@(\w{4,32})(?!\w)/g;
 /**
  * What in a captured group message can address the bot: a reply to one of its
  * messages or a tap on its name, and the @usernames the message names. The
@@ -134,6 +137,8 @@ export function groupAddressing(original:any,botId:string):{direct:boolean;handl
       if(at>=0&&at<span.length-1)handles.add(span.slice(at+1).toLowerCase());
     }
   }
+  // A rich message brings no entities, so the @usernames are read from its words (ADR-0515).
+  if(message.rich_message)for(const [,name] of (messageWords(message)??'').matchAll(NAMED))handles.add(name!.toLowerCase());
   return {direct,handles:[...handles].sort().slice(0,20)};
 }
 
@@ -569,7 +574,7 @@ export class TelegramDispatchRepository {
     }
     // Only a message that addresses Nocheh gets the reply, whatever the group's reply setting. The bot is the one that
     // took the message in, as build() reads it: in every app its envelope names it, so a reply to it counts there too.
-    const botId=typeof bot==='string'||typeof bot==='number'?String(bot):'',text=typeof message.text==='string'?message.text:typeof message.caption==='string'?message.caption:null;
+    const botId=typeof bot==='string'||typeof bot==='number'?String(bot):'',text=messageWords(message);
     try {
       // A reply to the group's pinned task list is about the list, not a word to Nocheh: by itself it gets no fixed
       // reply (ADR-0403). One that also names Nocheh still does.

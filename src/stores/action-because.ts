@@ -1,4 +1,5 @@
 import type pg from 'pg';
+import {messageWords} from '../rich-message.js';
 import {accountPeopleNames} from './entities.js';
 
 /*
@@ -29,10 +30,10 @@ export interface BecauseRow {id:string;event_id:string;source_store?:string|null
   authority?:string|null;send_class?:string|null}
 
 const WORDS=160;
-/** A message's own words: its text or caption, on one line, cut. */
+/** A message's own words on one line, cut. */
 function words(payload:any):string|null {
-  const message=payload?.message??payload?.edited_message,text=message?.text??message?.caption;
-  if(typeof text!=='string')return null;
+  const text=messageWords(payload?.message??payload?.edited_message);
+  if(text===null)return null;
   const line=text.replace(/\s+/g,' ').trim();if(!line)return null;
   const points=Array.from(line);
   return points.length<=WORDS?line:points.slice(0,WORDS-1).join('').trimEnd()+'…';

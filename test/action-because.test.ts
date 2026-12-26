@@ -43,6 +43,9 @@ test('an action says why it ran from the grant Nocheh first allowed it under (AD
   // A long message is cut on one line.
   const long=stores({rule:'owner_autonomy:1'},{messages:{[EVENT]:{message:{text:'x'.repeat(400)}}}});
   assert.equal(((await long.because(row())) as any).words,'x'.repeat(159)+'…');
+  // One with a list, which has no text of its own (ADR-0515).
+  const rich=stores({rule:'owner_autonomy:1'},{messages:{[EVENT]:{message:{rich_message:{blocks:[{type:'heading',text:'Compare'},{type:'list',items:[{label:'•',blocks:[{type:'paragraph',text:'example.com/prices'}]}]}]}}}}});
+  assert.equal(((await rich.because(row())) as any).words,'Compare - example.com/prices');
 });
 
 test('who asked: a member by name, a schedule, a job, or nobody for a message Nocheh never kept',async()=>{

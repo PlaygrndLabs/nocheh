@@ -43,3 +43,9 @@ export function messageText(text:unknown,payload:unknown):string|null {
   const {message,edited_message,channel_post,edited_channel_post}=record(payload);
   return lines(record(message??edited_message??channel_post??edited_channel_post).rich_message).join('\n')||(typeof text==='string'?text:null);
 }
+/** The own words of a Telegram message as it stands in an update or inside another message: its text, its caption, or what its
+ *  rich message says (ADR-0515). Null when it has none. */
+export function messageWords(message:unknown):string|null {
+  const {text,caption}=record(message);
+  return messageText(typeof text==='string'?text:caption,{message});
+}

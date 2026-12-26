@@ -23,7 +23,8 @@ Nocheh is in development mode and not yet released. Everything below is built an
   speech in normal videos (up to an hour) are transcribed, live and imported
   ([ADR-0350](docs/adr/0350-the-speech-in-a-video-is-transcribed.md)). A Telegram to-do list's title and items are its
   text, ticked when done in a live list ([ADR-0354](docs/adr/0354-a-to-do-list-holds-its-title-and-items-as-text.md)), and so is
-  what a message with headings, lists or tables says ([ADR-0514](docs/adr/0514-a-rich-message-holds-the-words-in-its-blocks-as-text.md)).
+  what a message with headings, lists or tables says ([ADR-0514](docs/adr/0514-a-rich-message-holds-the-words-in-its-blocks-as-text.md)),
+  also for who it addresses, a command or a link in it ([ADR-0515](docs/adr/0515-a-rich-messages-words-count-as-any-messages-own-words.md)).
 - Members: owner-added members use their joined groups and their own private chat; in a group
   Nocheh answers from that group only; the mini app is English only (members steps 1 to 5,
   [ADR-0242](docs/adr/0242-private-chats-stay-out-of-group-sharing.md) to [ADR-0265](docs/adr/0265-member-mini-app.md)).
@@ -186,8 +187,8 @@ Checks and follow-ups:
   development install with a real group list: the list, and its edit after a tick, show their items in Messages and
   search finds an item; a real Telegram Desktop export with a list imports its title and items.
 - Messages with headings, lists or tables ([ADR-0514](docs/adr/0514-a-rich-message-holds-the-words-in-its-blocks-as-text.md)): one check
-  on the development install with a real one: Messages shows its words, with a tick set later by an edit, and an export of the
-  chat brings the same words.
+  on the development install with a real one: Messages shows its words, with a tick set later by an edit, an export of the
+  chat brings the same words, and in a group one that names Nocheh by its @username gets an answer.
 - An edit replaces only its own message ([ADR-0357](docs/adr/0357-an-edit-replaces-only-its-own-message-in-memory.md)): on the
   development install with real Honcho, edit an old group message twice within a minute and tick a to-do list item:
   one forget per earlier text, no session deleted, no memory pause, and the chat's other facts stay.

@@ -1264,8 +1264,8 @@ export class TaskReadRepository {
     const project=(await s.projects.effective(space)).project;
     if(!project||project.state!=='active')return {state:'skipped',reason:'no_project'};
     const row=(await s.archive.pool.query('SELECT payload,occurred_at FROM events WHERE id=$1',[id])).rows[0];
-    let words:unknown,raw:ListEvent|null=null,edited:unknown=null,reactions:unknown=null;
-    try{const payload=JSON.parse(row.payload.toString());words=payload?.message?.text;raw=checklistOf(payload);edited=payload?.edited_message;reactions=payload?.message_reaction?.new_reaction;}catch{}
+    let words:string|null=null,raw:ListEvent|null=null,edited:unknown=null,reactions:unknown=null;
+    try{const payload=JSON.parse(row.payload.toString());words=messageText(payload?.message?.text,{message:payload?.message});raw=checklistOf(payload);edited=payload?.edited_message;reactions=payload?.message_reaction?.new_reaction;}catch{}
     // What an earlier read kept of this to-do list, when the message is one or reports on one.
     const found=raw?(await s.control.query('SELECT version,items FROM task_checklists WHERE group_id=$1 AND message_id=$2',[space,raw.message])).rows[0]:null;
     // The message it answers or is put on. It is shown as the chat shows it, for memory learns from none that only an export brought.

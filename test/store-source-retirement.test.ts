@@ -506,6 +506,7 @@ test('a removed message is cut out of whatever carries it, at any depth, and out
   const chat={id:-1005,type:'supergroup'},marked={message_id:4,date:1,chat,from:{id:7},text:'Synthetic secret'},stub={message_id:4,date:1,chat};
   const cut=(value:unknown)=>{const {payload,changed}=withoutMessage(value,'-1005','4');return {changed,payload};};
   assert.deepEqual(withoutMessage({message:{pinned_message:{...marked,caption:'and caption'}}},'-1005','4').words,['Synthetic secret','and caption'],'what is cut is known, to find it elsewhere');
+  assert.deepEqual(withoutMessage({message:{reply_to_message:{...stub,rich_message:{blocks:[{type:'heading',text:'Synthetic'},{type:'paragraph',text:'secret'}]}}}},'-1005','4').words,['Synthetic\nsecret'],'also one with headings (ADR-0515)');
   assert.deepEqual(cut({update_id:1,message:{message_id:5,chat,text:'yes',reply_to_message:marked,quote:{text:'secret'}}}),
     {changed:true,payload:{update_id:1,message:{message_id:5,chat,text:'yes',reply_to_message:stub}}});
   // A reply from another chat, whose chat and first sender would say whose words they were.

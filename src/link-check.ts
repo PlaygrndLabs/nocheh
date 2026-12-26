@@ -1,5 +1,6 @@
 import {canonical,digest} from './archive.js';
 import {forwardOrigin} from './forwarded.js';
+import {messageWords} from './rich-message.js';
 
 /**
  * Which web addresses may open without a card (ADR-0263). One place decides it for "Do what I ask", chat rules and
@@ -154,8 +155,7 @@ function hostsOf(text:string):string[] {
 export function messageLinks(payload:any):MessageLinks {
   const result=noLinks();
   const message=payload?.message;
-  const text=typeof message?.text==='string'?message.text:typeof message?.caption==='string'?message.caption:
-    typeof payload?.display==='string'?payload.display:'';
+  const text=messageWords(message)??(typeof payload?.display==='string'?payload.display:'');
   const entities=typeof message?.text==='string'?message.entities:message?.caption_entities;
   const links=linksOf(text,entities).map(link=>sameAddress(link)).filter((link):link is string=>!!link);
   const forward=message?forwardOrigin(message):null;

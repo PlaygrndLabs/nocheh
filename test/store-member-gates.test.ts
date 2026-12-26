@@ -281,6 +281,8 @@ test('members are checked before every effect in their groups, the owner first, 
     assert.equal(refusals.length,told+1,'a reply to another message of Nocheh\'s still gets it');
     await dispatch(GP1,MEMBER_GP,'Nocheh, close the second one',replyTo(501));
     assert.equal(refusals.length,told+2,'and so does one that names Nocheh');
+    await dispatch(GP1,MEMBER_GP,'',{rich_message:{blocks:[{type:'heading',text:'Nocheh, two questions'},{type:'list',items:[{label:'•',blocks:[{type:'paragraph',text:'Is it ready?'}]}]}]}});
+    assert.equal(refusals.length,told+3,'also in a message with a list, which has no text of its own (ADR-0515)');
     use(fixtureMemberDirectory());
     await stores.control.query('DELETE FROM task_status_messages WHERE group_id=$1',[GP1]);
     // Once the owner gives themselves a People name, the fixed reply names them by it (ADR-0318).

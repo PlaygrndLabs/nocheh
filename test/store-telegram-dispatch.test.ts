@@ -64,6 +64,11 @@ test('group addressing facts come from the captured reply target and mention ent
     {type:'bot_command',offset:at('/help@'),length:16},{type:'bold',offset:0,length:2}]}),'777'),{direct:false,handles:['ali_k','nocheh_bot']});
   assert.deepEqual(groupAddressing(group({caption:'look',caption_entities:[{type:'text_mention',offset:0,length:4,user:{id:777,is_bot:true}}]}),'777'),
     {direct:true,handles:[]},'a tap on the bot name in a caption addresses it');
+  // A rich message brings no entities: a @username in its words counts, one inside an address does not (ADR-0515).
+  const rich=(...blocks:unknown[])=>groupAddressing(group({rich_message:{blocks}}),'777'),paragraph=(text:unknown)=>({type:'paragraph',text});
+  assert.deepEqual(rich({type:'heading',size:2,text:'Open day'},{type:'list',items:[{label:'•',blocks:[paragraph(['When does it start, ',{type:'mention',text:'@Nocheh_Bot',username:'Nocheh_Bot'},'?'])]}]},
+    paragraph('/help@Other_Bot'),paragraph('سلام @ali_k')),{direct:false,handles:['ali_k','nocheh_bot','other_bot']});
+  assert.deepEqual(rich(paragraph('dana@example.com'),paragraph('https://example.com/@Nocheh_Bot'),paragraph('@me')),{direct:false,handles:[]});
 });
 
 test('Telegram workflow dispatch uses current prepared derivatives and durable same-identity recovery across stores',

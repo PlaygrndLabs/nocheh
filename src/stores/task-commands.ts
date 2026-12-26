@@ -20,6 +20,7 @@ import {forwardOrigin} from '../forwarded.js';
 import {HttpError} from '../http.js';
 import {boardLink} from '../board-link.js';
 import {labeledLines,ownerPrompts,taskGroupTexts} from '../prompts.js';
+import {messageText,messageWords} from '../rich-message.js';
 import {todoLines} from '../todo-lines.js';
 import type {ProjectRepository} from './projects.js';
 import {statusText,statusWords} from './task-status.js';
@@ -49,8 +50,7 @@ export const isTaskCommand=(text:unknown):boolean=>typeof text==='string'&&COMMA
  * name is not known yet: the answer waits, since skipping it on a guess would lose it.
  */
 export function taskCommand(message:unknown,username:string|null|undefined):TaskCommand|'unknown_bot'|null {
-  const body=message&&typeof message==='object'?message as {text?:unknown}:null,text=body?.text;
-  const match=typeof text==='string'?COMMAND.exec(text.trim()):null;
+  const text=messageText((message as {text?:unknown}|null|undefined)?.text,{message}),match=text===null?null:COMMAND.exec(text.trim());
   if(!match||forwardOrigin(message))return null;
   if(match[2]) {
     if(!username)return 'unknown_bot';
@@ -60,8 +60,8 @@ export function taskCommand(message:unknown,username:string|null|undefined):Task
   return {name:match[1]!.toLowerCase() as TaskCommand['name'],title:words.replace(/\s+/g,' ').trim(),text:words};
 }
 
-const firstLine=(text:unknown):string=>{
-  const line=typeof text==='string'?text.split('\n').map(part=>part.replace(/\s+/g,' ').trim()).find(Boolean)??'':'';
+const firstLine=(text:string):string=>{
+  const line=text.split('\n').map(part=>part.replace(/\s+/g,' ').trim()).find(Boolean)??'';
   const chars=[...line];
   return chars.length>TITLE_FROM_MESSAGE?chars.slice(0,TITLE_FROM_MESSAGE-1).join('')+'…':line;
 };
@@ -106,10 +106,12 @@ export class TaskCommands {
     // A reply is a new message: it names people in plain words, so it calls nobody (ADR-0409).
     if(command.name==='status'||command.name==='list')return statusText(project.name,await this.tasks.seenIn(project.id,group),statusWords(texts));
     if(from.readOnly)return texts.read_only!;
-    const replied=(input.message as {reply_to_message?:{text?:unknown;caption?:unknown}}|null)?.reply_to_message;
+    const target=(input.message as {reply_to_message?:{rich_message?:unknown;from?:{is_bot?:unknown}}}|null)?.reply_to_message;
+    // A bot's rich message is Nocheh's own pinned list, whose lines are tasks already (ADR-0449).
+    const replied=(target?.rich_message&&target.from?.is_bot===true?null:messageWords(target))??'';
     if(command.name==='todo') {
       // What follows the command, else the message it replies to: one to-do per line, without its marks.
-      const said=todoLines(command.text),lines=said.length?said:todoLines(typeof replied?.text==='string'?replied.text:typeof replied?.caption==='string'?replied.caption:'');
+      const said=todoLines(command.text),lines=said.length?said:todoLines(replied);
       if(!lines.length)return texts.todo_usage!;
       const titles:string[]=[];
       // Each line its own task, at most once for its message and place, so a turn built again adds none twice.
@@ -118,7 +120,7 @@ export class TaskCommands {
       return [texts.todo_added!,...titles.map(title=>'• '+title)].join('\n');
     }
     // In a topic, Telegram names the topic's first service message as what every message replies to: it has no words.
-    const title=command.title||firstLine(replied?.text??replied?.caption);
+    const title=command.title||firstLine(replied);
     // A topic is tracked by its name; one whose name Nocheh has not seen yet needs a title like any task.
     const named=title||space===group?'':[...(directory().get(space)?.title??'').trim()].slice(0,300).join('');
     if(!title&&!named)return texts.track_usage!;

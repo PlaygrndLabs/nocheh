@@ -17,6 +17,9 @@ import {GP1,GP1_TOPIC,GP1_TOPIC_KEY,GP4,GP_GROUP_IDS,MEMBER_GP,MEMBER_GP_ACCOUNT
   seedMembers} from './fixture-groups.js';
 
 const served=[...GP_GROUP_IDS,...NG_GROUP_IDS],owner:Reader={admin:true,scope:null};
+/** A line and a list under it, as Telegram sends a message with a list: without a text. */
+const listed=(first:string,...items:string[])=>({rich_message:{blocks:[{type:'paragraph',text:first},
+  {type:'list',items:items.map(text=>({label:'•',has_checkbox:true,blocks:[{type:'paragraph',text}]}))}]}});
 
 test('/status, /track, /list and /todo are read as commands only when they are this bot\'s own, and never from a forward',()=>{
   assert.deepEqual(taskCommand({text:'/status'},'Nocheh_Bot'),{name:'status',title:'',text:''});
@@ -26,6 +29,9 @@ test('/status, /track, /list and /todo are read as commands only when they are t
   assert.deepEqual(taskCommand({text:'/list'},'Nocheh_Bot'),{name:'list',title:'',text:''});
   // /todo keeps its lines (ADR-0453).
   assert.deepEqual(taskCommand({text:'/todo@Nocheh_Bot\n- Book the hall\n2. Send invites'},'Nocheh_Bot'),{name:'todo',title:'- Book the hall 2. Send invites',text:'- Book the hall\n2. Send invites'});
+  // Written with a list, it comes as a rich message, without a text (ADR-0515).
+  assert.deepEqual(taskCommand(listed('/todo@Nocheh_Bot','Book the hall','Send invites'),'Nocheh_Bot'),{name:'todo',title:'☐ Book the hall ☐ Send invites',text:'☐ Book the hall\n☐ Send invites'});
+  assert.equal(taskCommand(listed('Before Friday','/todo'),'Nocheh_Bot'),null);
   // A command that names a bot waits until this bot knows its own name, and is left alone when it names another.
   assert.equal(taskCommand({text:'/status@Nocheh_Bot'},null),'unknown_bot');
   assert.equal(taskCommand({text:'/status@Another_Bot'},'Nocheh_Bot'),null);
@@ -62,9 +68,9 @@ test('/status answers with the group\'s tasks and /track adds one, with no agent
   const authority=(family:string)=>db.query('SELECT epoch FROM workflow_owners WHERE family=$1',[family]).then(r=>({owner:'inngest' as const,epoch:Number(r.rows[0].epoch)}));
   let update=base;
   /** One group message through capture, preparation and its turn; returns the turn's state and the reply it sent. */
-  const say=async(text:string,more:Record<string,unknown>={},from:string=OWNER,chat:string=GP1)=>{
+  const say=async(text:string|null,more:Record<string,unknown>={},from:string=OWNER,chat:string=GP1)=>{
     update++;
-    const message={message_id:update,date:1700000000,chat:{id:Number(chat),type:'supergroup'},from:{id:Number(from),is_bot:false,first_name:from===OWNER?'Owner':'Mira'},text,...more};
+    const message={message_id:update,date:1700000000,chat:{id:Number(chat),type:'supergroup'},from:{id:Number(from),is_bot:false,first_name:from===OWNER?'Owner':'Mira'},...(text===null?{}:{text}),...more};
     const id=(await s.capture.capture({version:1,key:`telegram:123456:update:${update}`,origin:'live',kind:'telegram_update',bot_id:'123456',scope:chat,
       source_id:String(update),revision:'1',occurred_at:null,text,payload:{update_id:update,message}})).source.reference.id;
     assert.equal((await s.preparation.run(id,async()=>{throw Error('unexpected download');},'fixture',s.detect,await authority('preparation'))).state,'completed');
@@ -81,9 +87,9 @@ test('/status answers with the group\'s tasks and /track adds one, with no agent
     const answer=(said:Awaited<ReturnType<typeof say>>)=>[said.state,said.reply.map(item=>[item.chat_id,item.text,item.send_class,item.presence])];
 
     // /status: the group's open tasks by stage, as its status message shows them, to the owner and to a member.
-    const listed=await say('/status');
-    assert.deepEqual(answer(listed),['completed',[[GP1,'P1\n\nTo do\n• Payment API\n   Urgent','card',false]]]);
-    assert.equal(listed.reply[0]?.button,undefined);
+    const status=await say('/status');
+    assert.deepEqual(answer(status),['completed',[[GP1,'P1\n\nTo do\n• Payment API\n   Urgent','card',false]]]);
+    assert.equal(status.reply[0]?.button,undefined);
     // /list: the same list, with a button that opens the members' app on the project's list (ADR-0453).
     const open={text:'Open list',url:boardLink('Nocheh_Bot',{tab:'tasks',project:P1})};
     const list=await say('/list',{},MEMBER_GP);
@@ -137,6 +143,14 @@ test('/status answers with the group\'s tasks and /track adds one, with no agent
       from:{id:Number(MEMBER_GP),is_bot:false,first_name:'Mira'},text:'1. Write the release note\n2. Tag the build'}});
     assert.equal(pasted.reply[0]?.text,'Added to the list:\n• Write the release note\n• Tag the build');
     assert.deepEqual((await fromTodo(pasted.id)).map(row=>[row.title,row.group_id]),[['Write the release note',GP1_TOPIC],['Tag the build',GP1_TOPIC]]);
+    // Written with a list under it, and as a reply to such a message: both come without a text (ADR-0515).
+    const rich=await say(null,listed('/todo','Hang the posters','Fold the chairs'),MEMBER_GP);
+    assert.equal(rich.reply[0]?.text,'Added to the list:\n• Hang the posters\n• Fold the chairs');
+    const others=(more:Record<string,unknown>,is_bot=false)=>({reply_to_message:{message_id:9,date:1700000000,chat:{id:Number(GP1),type:'supergroup'},from:{id:Number(MEMBER_GP),is_bot,first_name:'Mira'},...more}});
+    assert.equal((await say('/todo',others(listed('Sweep the yard','Water the plants')))).reply[0]?.text,'Added to the list:\n• Sweep the yard\n• Water the plants');
+    assert.equal((await say('/track',others(listed('Paint the fence','Buy paint')))).reply[0]?.text,'📌 Paint the fence · To do');
+    // Nocheh's own pinned list holds tasks already: none is added twice.
+    assert.match((await say('/todo',others(listed('Open tasks','Payment API'),true))).reply[0]?.text,/^Send \/todo with one to-do per line/);
     // Nothing to add, and a topic's own first message has no lines.
     assert.match((await say('/todo')).reply[0]?.text,/^Send \/todo with one to-do per line/);
     assert.match((await say('/todo',inTopic)).reply[0]?.text,/^Send \/todo with one to-do per line/);
@@ -170,9 +184,9 @@ test('/status answers with the group\'s tasks and /track adds one, with no agent
     // Auto update leaves a command's message alone: read too, a /track would add its task twice (ADR-0395).
     for(let pass=0;pass<6;pass++)await s.taskReads.run();
     const read=async(id:string)=>{const row=(await db.query('SELECT state,reason FROM task_reads WHERE event_id=$1',[id])).rows[0];return [row.state,row.reason];};
-    assert.deepEqual([await read(fix.id),await read(call.id),await read(todo.id)],[['skipped','task_command'],['skipped','task_command'],['skipped','task_command']]);
+    assert.deepEqual([await read(fix.id),await read(call.id),await read(todo.id),await read(rich.id)],Array(4).fill(['skipped','task_command']));
     // A command with no other words is never read at all (ADR-0346).
-    assert.deepEqual([await read(listed.id),await read(posters.id)],[['skipped','not_read'],['skipped','not_read']]);
+    assert.deepEqual([await read(status.id),await read(posters.id)],[['skipped','not_read'],['skipped','not_read']]);
     // No agent ran for any of it.
     assert.equal(started.length,0);
   } finally {restoreMembers();restoreChats();await s.prepared.settled();await stores.close();await rm(root,{recursive:true,force:true});}

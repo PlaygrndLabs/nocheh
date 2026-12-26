@@ -25,6 +25,7 @@ test('an ask is recorded only from the owner\'s own words in the owner\'s privat
   assert.deepEqual(guard(update({text:'what did sam rivers say?'}),'@samr'),{member:sam},'by their @username, the message naming them by name');
   assert.deepEqual(guard(update({text:'What did @samr ask?'}),'samr'),{member:sam},'an @username without its @');
   assert.deepEqual(guard(update({caption:'Did Kim send this?'}),'Kim'),{member:kim},'a caption is the owner\'s own words too');
+  assert.deepEqual(guard(update({rich_message:{blocks:[{type:'heading',text:'Two things'},{type:'paragraph',text:'What did Kim say about the trip?'}]}}),'Kim'),{member:kim},'and so are those of a message with headings (ADR-0515)');
   // A name only in the tool's arguments, a quoted message or a forward records nothing.
   assert.deepEqual(guard(update({text:'What did they say about the trip?'}),'Sam Rivers'),{refused:'member_ask_not_named'});
   assert.deepEqual(guard(update({text:'And what about this?',reply_to_message:{message_id:2,text:'Sam Rivers said hi'}}),'Sam Rivers'),
