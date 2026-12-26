@@ -241,6 +241,8 @@ type ShownMessage={at:number;account:string|null;name:string;text:string;worded:
 type Shown={space:string|null;message?:ShownMessage|null;seen:string[]};
 /** Whose chat a read is shown: the conversation `space`, with all its topics when `whole`, as that chat itself may read it. */
 type Audience={space:string;whole:boolean;principal:Reader;binding:GuardBinding;bots:ReadonlySet<string>};
+/** Whether what was said in the conversation `where` is of the one that a read is shown. */
+const saidIn=(where:string|null,{space,whole}:Audience):where is string=>where===space||whole&&where!==null&&parentSpace(where)===space;
 /** The message that a reaction is put on, or that another answers, as the read of that one is shown it. */
 type Spoken={object:string;space:string;message:ShownMessage;seen:string[]};
 /** One message of a chat: who sent it and what it answers are `by`. */
@@ -818,7 +820,7 @@ export class TaskReadRepository {
       :new Set((await s.control.query(`SELECT event_id FROM task_reads WHERE event_id=ANY($1::text[]) AND state='done'`,[rows.map(row=>row.id)])).rows.map(row=>row.event_id as string));
     const {byAccount}=named(now),minute=(at:number)=>new Date(at*1000).toISOString().slice(0,16).replace('T',' ');
     const listed:{at:number;entry:Record<string,unknown>;said:Said}[]=[],seen:string[]=[],earlier:{object:string;says:Record<string,unknown>}[]=[];
-    const answers=await this.answered(rows,to,minute,byAccount);
+    const answers=await this.answered(rows,to,minute,byAccount,true);
     const most=work?rows.length:SCAN_WINDOW>>Number(scan.halved);
     let room=work?Infinity:SCAN_ROOM>>Number(scan.halved),ended=rows.length<SCAN_WINDOW*3,cursor={at:Number(scan.after_at),id:scan.after_id as string},last:{id:string;space:string;at:number}|null=null;
     for(const row of rows) {
@@ -905,14 +907,16 @@ export class TaskReadRepository {
     for(const row of (await s.archive.pool.query(`SELECT event_id,target_id FROM source_relations WHERE kind='reply_to' AND event_id=ANY($1::text[])`,[[...object.keys()]])).rows)
       replies.set(row.target_id,[...replies.get(row.target_id)??[],object.get(row.event_id)!]);
     // Takes the first `count` of these messages that say something, and tells when the last of them was sent. It goes past at most ten
-    // times as many, so a long run of messages that nobody can read yet costs no more than that, and costs it once.
-    const says=new Map<string,boolean>();
+    // times as many, so a long run of messages that nobody can read yet costs no more than that, and costs it once. What is put on a picture
+    // among those is shown with the words it was sent with (ADR-0513).
+    const says=new Map<string,boolean>(),bare=new Set<string>();
     const take=async(rows:typeof sent,count:number)=>{
       let at=0;
       for(const row of rows.slice(0,count*10)) {
         if(!count)break;
         if(!says.has(row.id))says.set(row.id,!!await this.look(row,to));
         if(says.get(row.id)){near.add(row.object_id);at=Number(row.at);count--;}
+        else bare.add(row.object_id);
       }
       return at;
     };
@@ -937,11 +941,11 @@ export class TaskReadRepository {
       tasks.push(task);
     }
     const first=Math.min(...tasks.map(task=>task.set)),{at,id}=tasks.at(-1)!,on=new Map<string,Omit<ReactedOn,'put'>>();
-    for(const row of sent.filter(row=>near.has(row.object_id)||own.has(row.object_id))) {
-      const shown=await this.look(row,to);
-      if(shown)on.set(row.object_id,{row:row.id,space:shown.space,object:row.object_id,message:shown.message});
+    for(const row of await this.newest(sent.map(row=>row.object_id as string).filter(id=>near.has(id)||own.has(id)||bare.has(id)))) {
+      const shown=await this.spoken(row,to);
+      if(shown)on.set(row.object_id,{row:row.id,space:shown.space,object:shown.object,message:shown.message});
     }
-    const puts=(await this.reactionsOn([...on.keys()],to)).filter(({object,put})=>put.at<=until&&(near.has(object)||put.at>=first)).slice(-LOOK_ROOM);
+    const puts=(await this.reactionsOn([...on.keys()],to)).filter(({object,put})=>put.at<=until&&(near.has(object)||bare.has(object)||put.at>=first)).slice(-LOOK_ROOM);
     return {left:left.length,tasks,rows:sent.filter(row=>near.has(row.object_id)),puts:puts.map(({object,put})=>({...on.get(object)!,put})),cursor:{at,id}};
   }
 
@@ -964,8 +968,8 @@ export class TaskReadRepository {
     const read=new Set((await this.s.control.query('SELECT event_id FROM task_reads WHERE event_id=ANY($1::text[])',[puts.map(put=>put.read)])).rows.map(row=>row.event_id as string));
     const own=puts.filter(put=>!read.has(put.read)),on=new Map<string,Omit<ReactedOn,'put'>>();
     for(const row of await this.newest(own.map(put=>put.object))) {
-      const shown=await this.look(row,to);
-      if(shown)on.set(row.object_id,{row:row.id,space:shown.space,object:row.object_id,message:shown.message});
+      const shown=await this.spoken(row,to);
+      if(shown)on.set(row.object_id,{row:row.id,space:shown.space,object:shown.object,message:shown.message});
     }
     return own.flatMap(put=>on.has(put.object)?[{...on.get(put.object)!,put}]:[]).slice(-REACTIONS);
   }
@@ -975,25 +979,26 @@ export class TaskReadRepository {
   }
 
   /** The message that each of these answers, by the answering one's own event, as a read of `to` may be shown it (ADR-0465): its
-   *  newest version. A topic's opening, which every message in a topic answers, has no words and is none. */
-  private async answered(rows:readonly {id?:string}[],to:Audience,when:(seconds:number)=>string,byAccount:ReadonlyMap<string,string>):
+   *  newest version. A topic's opening, which every message in a topic answers, has no words and is none. A `scan` shows a picture without
+   *  a word with the words it was sent with (ADR-0513). */
+  private async answered(rows:readonly {id?:string}[],to:Audience,when:(seconds:number)=>string,byAccount:ReadonlyMap<string,string>,scan:boolean):
     Promise<(event:string)=>Promise<{object:string;says:Record<string,unknown>;seen:string[]}|null>> {
     const links=rows.length?(await this.s.archive.pool.query(`SELECT event_id,target_id FROM source_relations WHERE kind='reply_to' AND event_id=ANY($1::text[])`,[rows.map(row=>row.id)])).rows:[];
     const on=new Map(links.map(link=>[link.event_id as string,link.target_id as string])),newest=new Map((await this.newest([...on.values()])).map(row=>[row.object_id as string,row]));
     return async event=>{
-      const object=on.get(event),row=object&&newest.get(object),shown=row?await this.look(row,to):null;
-      return shown?{object:object!,...earlierOne(shown.message,when,byAccount)}:null;
+      const row=newest.get(on.get(event)??''),own=row&&!scan?await this.look(row,to):null,shown=scan?await this.spoken(row,to):own&&{object:row!.object_id as string,...own};
+      return shown?{object:shown.object,...earlierOne(shown.message,when,byAccount)}:null;
     };
   }
-  /** A message as the read of what answers it, or is put on it, is shown it. A picture or another file that was sent without a word,
-   *  and that nothing ties to a task, is shown with the words that the same person sent right with it, when those stand on one side of
-   *  it alone (ADR-0494): `object` is then the message of those words. Null for one with nothing to read, and for one the chat may not
-   *  show. */
-  private async spoken(object:string,to:Audience):Promise<Spoken|null> {
-    const [row]=await this.newest([object]),shown=row?await this.look(row,to):null,own=shown&&{object,...shown};
-    if(!row||own?.message.worded||(await this.tasksOn([object])).length||!own&&!await this.wordless(row,to))return own;
+  /** The newest version `row` of a message as the read of what answers it, or is put on it, is shown it. A picture or another file that was
+   *  sent without a word is shown with the words that the same person sent right with it, when those stand on one side of it alone
+   *  (ADR-0494): `object` is then the message of those words. One that Nocheh read something in and that is tied to a task stands for
+   *  itself. Null for one with nothing to read, and for one the chat may not show. */
+  private async spoken(row:Record<string,any>|undefined,to:Audience):Promise<Spoken|null> {
+    const shown=row?await this.look(row,to):null,own=shown&&{object:row!.object_id as string,...shown};
+    if(!row||(own?own.message.worded||(await this.tasksOn([row.object_id])).length:!await this.wordless(row,to)))return own;
     const beside:Spoken[]=[];
-    for(const side of inARow(await this.around(row.scope,Number(row.at)),object))for(const part of side) {
+    for(const side of inARow(await this.around(row),row.object_id))for(const part of side) {
       const [next]=await this.newest([part.object]),words=next?await this.look(next,to):null;
       if(words?.message.worded){beside.push({object:part.object,...words});break;}
     }
@@ -1001,9 +1006,9 @@ export class TaskReadRepository {
   }
   /** Whether a message that shows a read nothing is a picture or a file in which there is nothing to read: not one that the chat may
    *  not show, and not one that is still being read or heard. */
-  private async wordless(row:Record<string,any>,{space,principal,binding}:Audience):Promise<boolean> {
-    const s=this.s,reference={store:'archive' as const,kind:'event' as const,id:row.id as string,revision:row.revision,input_hash:row.payload_hash};
-    return carriesFile(JSON.parse(row.payload.toString()))&&await s.access.space(reference)===space&&await s.access.canRead(principal,reference,binding)
+  private async wordless(row:Record<string,any>,to:Audience):Promise<boolean> {
+    const s=this.s,{principal,binding}=to,reference={store:'archive' as const,kind:'event' as const,id:row.id as string,revision:row.revision,input_hash:row.payload_hash};
+    return carriesFile(JSON.parse(row.payload.toString()))&&saidIn(await s.access.space(reference),to)&&await s.access.canRead(principal,reference,binding)
       &&!await s.access.notLearned(reference)&&(await s.preparation.status(row.id)).state==='completed';
   }
   /** The same as its entry in a question, with the listed tasks it was about when it was read (ADR-0460). */
@@ -1011,14 +1016,15 @@ export class TaskReadRepository {
     const {taskName,byAccount}=named(view),tasks=(await this.tasksNamed([on.object],taskName)).get(on.object);
     return {entry:wholeOne(on.message,seconds=>localMinute(seconds,view.zone),byAccount,tasks),seen:on.seen};
   }
-  /** What stood around a message in its chat, within POST_SECONDS, itself among it, in the order it was sent. */
-  private async around(scope:string,at:number):Promise<Part[]> {
+  /** What stood around the message of `row` in its chat, or in its topic (ADR-0513), within POST_SECONDS, itself among it, in the order it
+   *  was sent. */
+  private async around(row:Record<string,any>):Promise<Part[]> {
     return (await this.s.archive.pool.query(`SELECT * FROM (SELECT DISTINCT ON (r.object_id) r.object_id AS object,e.occurred_at::bigint AS at,
           (SELECT array_agg(a.kind||' '||a.target_id ORDER BY a.kind,a.target_id) FROM source_relations a WHERE a.event_id=e.id AND a.kind IN ('authored_by','reply_to')) AS by
         FROM events e JOIN source_observations o ON o.event_id=e.id JOIN source_revisions r ON r.id=o.revision_id
         WHERE e.scope=$1 AND e.occurred_at BETWEEN ($2::bigint-$3::bigint)::text AND ($2::bigint+$3::bigint)::text AND e.occurred_at ~ '^[0-9]{10}$' AND ${chatHistorySql('e')}
-          AND convert_from(e.payload,'UTF8')::jsonb ?| ARRAY['message','edited_message'] ORDER BY r.object_id,e.received_at DESC,e.id DESC) part ORDER BY at,object`,
-      [scope,at,POST_SECONDS])).rows.map(row=>({object:row.object,at:Number(row.at),by:row.by}));
+          AND o.metadata->'audience'->>'topic_id' IS NOT DISTINCT FROM $4::text AND convert_from(e.payload,'UTF8')::jsonb ?| ARRAY['message','edited_message'] ORDER BY r.object_id,e.received_at DESC,e.id DESC) part ORDER BY at,object`,
+      [row.scope,row.at,POST_SECONDS,row.topic])).rows.map(row=>({object:row.object,at:Number(row.at),by:row.by}));
   }
   /** The tasks each of these messages was about when it was read, by its event: the ones its own read changed or was plainly
    *  about (ADR-0460), and the ones a history scan changed from it or found it to be about (ADR-0465). Not one that a rebuild put in
@@ -1259,7 +1265,7 @@ export class TaskReadRepository {
     // What an earlier read kept of this to-do list, when the message is one or reports on one.
     const found=raw?(await s.control.query('SELECT version,items FROM task_checklists WHERE group_id=$1 AND message_id=$2',[space,raw.message])).rows[0]:null;
     // The message it answers or is put on. It is shown as the chat shows it, for memory learns from none that only an export brought.
-    const to:Audience={space,whole:false,principal:s.access.principal(space),binding,bots:new Set(await nochehTelegramAccounts(s.control))},target=await this.target(id),on=target?await this.spoken(target,to):null;
+    const to:Audience={space,whole:false,principal:s.access.principal(space),binding,bots:new Set(await nochehTelegramAccounts(s.control))},target=await this.target(id),on=target?await this.spoken((await this.newest([target]))[0],to):null;
     const tied=[...await this.tied(id,target,on),...Object.values((found?.items??{}) as ListState['items']).flatMap(item=>item.task??[])];
     // A day the message names ("tomorrow") counts from when it was sent, also when it is read later (ADR-0421).
     const at=/^[0-9]{1,12}$/.test(row?.occurred_at??'')?Number(row.occurred_at):null,view=await s.tasks.autoView(project.id,space,at===null?undefined:new Date(at*1000),tied);
@@ -1380,7 +1386,7 @@ export class TaskReadRepository {
     const space=row?await s.access.space({store:'archive',kind:'event',id:row.id,revision:row.revision,input_hash:row.payload_hash}):null;
     const project=space&&groupSpace(space)?(await s.projects.effective(space)).project:null;
     if(!space||!project||project.state!=='active')return {state:'skipped',reason:'no_project'};
-    const on=await this.spoken(target,{space,whole:false,principal:s.access.principal(space),binding,bots:new Set(await nochehTelegramAccounts(s.control))});
+    const on=await this.spoken(row,{space,whole:false,principal:s.access.principal(space),binding,bots:new Set(await nochehTelegramAccounts(s.control))});
     const view=await s.tasks.autoView(project.id,space,new Date(at*1000),await this.tasksOn([target,...(on?[on.object]:[])]));
     if(!view)return {state:'skipped',reason:'turned_off'};
     await s.control.query(`UPDATE task_reads SET project_id=$2,group_id=$3,put=put||jsonb_build_object('event',$4::text) WHERE event_id=$1`,[id,project.id,space,row!.id]);
@@ -1451,16 +1457,16 @@ export class TaskReadRepository {
   /** One archived message as a read of a chat is shown it (ADR-0438). Null for one of another conversation, one the chat
    *  may not read, and one with no words. */
   private async look(row:Record<string,any>,to:Audience):Promise<{space:string;message:ShownMessage;seen:string[]}|null> {
-    const s=this.s,{principal,binding,bots}=to,here=(where:string|null)=>where===to.space||to.whole&&where!==null&&parentSpace(where)===to.space;
-    const answer=({space,message,seen}:Shown)=>message&&here(space)?{space:space!,message,seen}:null;
+    const s=this.s,{principal,binding,bots}=to;
+    const answer=({space,message,seen}:Shown)=>message&&saidIn(space,to)?{space,message,seen}:null;
     // What the whole group may read of a topic is not what the topic itself may, so the two are kept apart.
     const key=(to.whole?'whole:':'')+row.id+':'+binding.generation+':'+binding.epoch,held=this.shown.get(key);
     // What a read of another conversation of the group kept of it says only where it is.
-    if(held&&(!here(held.space)||held.message!==undefined)){this.shown.delete(key);this.shown.set(key,held);return answer(held);}
+    if(held&&(!saidIn(held.space,to)||held.message!==undefined)){this.shown.delete(key);this.shown.set(key,held);return answer(held);}
     const reference={store:'archive' as const,kind:'event' as const,id:row.id as string,revision:row.revision,input_hash:row.payload_hash};
     const where=await s.access.space(reference);
     let found:Shown;
-    if(!here(where))found={space:where,seen:[]};
+    if(!saidIn(where,to))found={space:where,seen:[]};
     // What the group may read, as a history scan reads it (ADR-0441): its imported history (ADR-0447) and a message kept
     // out of memory are chat too; a hidden message, and one memory never learns as Nocheh's own or a bare command, are not.
     else if(!await s.access.canRead(principal,reference,binding)||await s.access.notLearned(reference))found={space:where,message:null,seen:[]};
@@ -1554,7 +1560,7 @@ export class TaskReadRepository {
     const kept:{at:number;entry:Record<string,unknown>;object?:string}[]=[],on=new Map<string,ShownMessage&{topic:string|null}>(),seen:string[]=[],looked=new Set<string>();
     let room=CHAT_ROOM,full=false,limit=0,newest:{id:string;space:string}|null=null;
     const take=async(list:Record<string,any>[],enough:()=>boolean)=>{
-      const answers=await this.answered(list,to,when,byAccount);
+      const answers=await this.answered(list,to,when,byAccount,!!told);
       for(const row of list) {
         if(full||enough())return;
         if(looked.has(row.id))continue;

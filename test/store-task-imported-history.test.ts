@@ -13,6 +13,7 @@ import {ChatSeeder} from '../src/stores/chat-seed.js';
 import {ensureConnection,startChatDirectory} from '../src/stores/chats.js';
 import {connectStores,initializeStoreDatabases} from '../src/stores/connections.js';
 import {fixtureServices} from './fixture-agent.js';
+import {readFileForTest} from './fixture-files.js';
 import {ALI,GP1,GP_GROUP_IDS,NG_GROUP_IDS,OWNER,fixtureChats,memberAppMembers,seedAssignee,seedChats,seedMembers,type FixtureChats} from './fixture-groups.js';
 
 const owner:Reader={admin:true,scope:null};
@@ -200,8 +201,9 @@ test('a rebuild is shown all it counts of an export: topics Nocheh never saw, by
       const question=JSON.parse(JSON.stringify(input.question));
       if(input.mode!=='scan'){if(input.mode==='look')looked.push(question);return {changes:[]};}
       scanned.push(question);
-      // A message is about the work it names here: it starts it, or changes nothing of it when it is on the list.
+      // A message is about the work it names here: it starts it, or changes nothing of it when it is on the list. A tick moves it on.
       return {changes:question.messages.flatMap((entry:any)=>{
+        if(entry.reaction?.[0]==='✅'&&entry.about.tasks)return [change(entry.about.tasks[0],['stage'],{stage:'doing',item:entry.id})];
         const title=work[entry.text],known=question.tasks.find((task:any)=>task.title===title)?.id;
         return title?[known?change(known,[],{item:entry.id}):change('new',['title','stage'],{title,stage:'todo',item:entry.id})]:[];
       })};
@@ -219,13 +221,14 @@ test('a rebuild is shown all it counts of an export: topics Nocheh never saw, by
       await db.query(`INSERT INTO project_assignments(space_id,project_id,mode,revision) VALUES($1,$2,'assigned',1)`,[space,project]);
       const dana={from:'Dana',from_id:'user9301'},opener={actor:'Dana',actor_id:'user9301',text:''};
       // An export numbers what was said before the group became a supergroup below zero.
-      const history:[Parameters<typeof desktop>[1],number?][]=[[{id:-999_000_900,...dana,text:'The stall needs a roof'}],[{id:-999_000_899,...dana,text:'It is up now',reply_to_message_id:-999_000_900}],
+      const history:[Parameters<typeof desktop>[1],number?,string?][]=[[{id:-999_000_900,...dana,text:'The stall needs a roof'}],[{id:-999_000_899,...dana,text:'It is up now',reply_to_message_id:-999_000_900}],
         [{id:3,type:'service',action:'topic_created',title:'Seeds',...opener},3],[{id:4,...dana,text:'Order the beans',reply_to_message_id:3},3],
         [{id:5,type:'service',action:'topic_edit',new_title:'Seed orders',reply_to_message_id:3,...opener},3],[{id:6,...dana,text:'Who has the keys?'}]];
       const bring=async(entries:typeof history,from=0)=>{
-        for(const [index,[message,topic]] of entries.entries()) {
-          const result=await s.imports.record(owner,{event:desktop(group,message,start+(from+index)*60,topic),artifacts:[],derived:[]}) as any;
-          await s.guards.prepare((await s.access.archive.captured(result.id)).reference,'fixture',s.detect);
+        for(const [index,[message,topic,shows]] of entries.entries()) {
+          const event=desktop(group,message,start+(from+index)*60,topic),artifacts=shows?[{kind:'photo',source_ref:'desktop:photo:'+message.photo,metadata:{}}]:[];
+          const result=await s.imports.record(owner,{event,artifacts,derived:[]}) as any,source=(await s.access.archive.captured(result.id)).reference;
+          await s.guards.prepare(source,'fixture',s.detect);if(shows)await readFileForTest(s,source,'extracted_text',shows);
         }
       };
       await bring(history);
@@ -251,6 +254,20 @@ test('a rebuild is shown all it counts of an export: topics Nocheh never saw, by
         [['Broom'],chatter.slice(29)],
         // The rake was asked for in the group's General chat and spoken of last in the topic.
         [['Rake'],['Order the beans','Sow the peas',...chatter.slice(14),'The rake is with the seeds','The peas are in the ground']]]);
+
+      // ADR-0513: a scan shows what is put on a picture without a word, or answers it, with the words it was sent with, as the read of a new
+      // message does. What others write in another topic meanwhile does not stand between the two.
+      const mira={from:'Mira',from_id:'user9302'},put=(emoji:string,at:number)=>({reactions:[{type:'emoji',emoji,count:1,recent:[{...mira,date:new Date((start+at*60)*1000).toISOString().slice(0,19)}]}]});
+      work['The gate is built']='Gate';scanned.length=looked.length=0;
+      await bring([[{id:60,...dana,text:'The gate is built',reply_to_message_id:3},3],[{id:61,...mira,text:'Lunch is here'}],
+        [{id:62,...dana,text:'',photo:'(File not included)',reply_to_message_id:3,...put('✅',180)},3],[{id:63,...dana,text:'',photo:'photos/63.jpg',reply_to_message_id:3,...put('🎉',181)},3,'A green gate'],
+        [{id:64,...mira,text:'It sticks a little',reply_to_message_id:62},3],...chatter.map((text,index):typeof history[number]=>[{id:65+index,...mira,text:'Later: '+text}])],100);
+      await db.query('INSERT INTO task_scans(id,project_id,groups,since,until) VALUES($1,$2,$3,to_timestamp($4),to_timestamp($5))',[digest(key+':pictures'),project,[space],start+100*60,start+200*60]);
+      while(await s.taskReads.scanNext());
+      const on=(question:any)=>question.messages.flatMap((entry:any)=>{const about=entry.about??entry.replies_to;return about?.text?[[entry.reaction?.[0]??entry.text,about.from,about.text,about.tasks?.map((name:string)=>[...question.tasks,...question.look_at??[]].find((task:any)=>task.id===name).title)]]:[];});
+      const ticks=[['✅','Dana','The gate is built',['Gate']],['🎉','Dana','The gate is built A green gate',['Gate']]];
+      assert.deepEqual(scanned.map(on),[[['It sticks a little','Dana','The gate is built',undefined]],ticks]);
+      assert.deepEqual(looked.map(on),[[['It sticks a little','Dana','The gate is built',['Gate']],...ticks]]);
     } finally {loader.stop();}
   } finally {
     await db.query('DELETE FROM owner_tasks WHERE project_id=$1',[project]);

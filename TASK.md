@@ -250,7 +250,8 @@ Checks and follow-ups:
   more than 300 tasks before [ADR-0491](docs/adr/0491-a-long-list-shows-the-work-touched-last.md) was live. Then have each open
   task looked at once more ([ADR-0498](docs/adr/0498-a-scan-looks-once-more-at-each-open-task.md)): count first, with
   [ADR-0494](docs/adr/0494-a-picture-is-read-with-the-words-it-was-sent-with.md) and
-  [ADR-0495](docs/adr/0495-a-picture-is-shown-by-what-it-shows-first.md) live, since many ticks stand on a picture. Check the
+  [ADR-0495](docs/adr/0495-a-picture-is-shown-by-what-it-shows-first.md) live, since many ticks stand on a picture (the scan
+  itself shows them with the words beside them since [ADR-0513](docs/adr/0513-a-scan-reads-a-picture-with-the-words-it-was-sent-with.md)). Check the
   tasks that it finishes, in a group with topics also that their ends stand in the topic of the work
   ([ADR-0511](docs/adr/0511-a-look-shows-the-talk-of-a-tasks-own-topic.md)). A list that was looked at before
   [ADR-0500](docs/adr/0500-a-look-shows-what-was-said-since-a-tasks-stage-was-set.md) was live needs a second look at the tasks
