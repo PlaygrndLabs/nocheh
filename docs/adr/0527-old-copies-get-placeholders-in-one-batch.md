@@ -40,7 +40,9 @@ owner merges it.
   them twice, beside the count before it. The command waits up to an hour for a commit and 30 minutes for a count;
   the app sets no limit on how long an answer takes.
 - Copies that do not line up keep their `***` until a fresh check.
+- An original emptied by a removal for good ([ADR-0456](0456-a-removal-reaches-every-copy-of-a-message.md)) has nothing
+  to rebuild from: its copy counts as not lined up only when it still shows `***`, and is otherwise passed over.
 - The vault key lies in `.env`, which backups hold, so a backup holds the sealed values and their key together.
 - Checks: `test/store-secret-vault.test.ts` (code, batch, one epoch, notes kept, no refresh, originals unchanged,
-  undo), `test/placeholder-remask.test.ts`.
+  undo, an install with emptied originals), `test/placeholder-remask.test.ts`.
 </consequences>

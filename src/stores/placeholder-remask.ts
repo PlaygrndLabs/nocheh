@@ -64,6 +64,13 @@ export function pairedTexts(original:unknown,masked:unknown,pairs:[string,string
   return original===masked?pairs:null;
 }
 
+/** Whether any text in value holds `***`. */
+function holdsStars(value:unknown,depth=0):boolean {
+  if(typeof value==='string')return value.includes(STARS);
+  if(depth>60||!value||typeof value!=='object')return false;
+  return Object.values(value).some(item=>holdsStars(item,depth+1));
+}
+
 /** `unsure`: hidden spots that stay `***` because their ends could lie in more than one place; `unsure_only`: copies with
  *  no other spot, left as they are. */
 export type RemaskCount={copies:number;owner_edits:number;with_secrets:number;ready:number;not_lined_up:number;unsure_only:number;unsure:number;secrets:number};
@@ -77,7 +84,7 @@ async function* currentCopies(derived:pg.Pool|pg.PoolClient,page:number):AsyncGe
       JOIN guard_revisions r ON r.source_id=s.id AND r.revision=s.active_revision WHERE s.id>$1 ORDER BY s.id LIMIT $2`,[after,page])).rows;
     if(!rows.length)return;
     for(const row of rows)yield {id:row.id,revision:row.revision,author:row.author,version:row.preparation_version,expected:row.expected_revision,
-      input:row.input?JSON.parse(row.input.toString()):null,content:row.content?.length?JSON.parse(row.content.toString()):null};
+      input:row.input?.length?JSON.parse(row.input.toString()):null,content:row.content?.length?JSON.parse(row.content.toString()):null};
     after=rows.at(-1)!.id;
   }
 }
@@ -101,11 +108,12 @@ async function planRemask(derived:pg.Pool|pg.PoolClient,page=200) {
   for await(const copy of currentCopies(derived,page)) {
     count.copies++;
     if(copy.author==='owner'){count.owner_edits++;continue;}
-    // An emptied copy is one removed as off the record (ADR-0405).
+    // An emptied copy is one removed as off the record (ADR-0405), and so is an emptied original (ADR-0456).
     if(copy.content===null)continue;
-    const pairs=pairedTexts(copy.input,copy.content);
+    const pairs=copy.input===null?null:pairedTexts(copy.input,copy.content);
     const hiding=pairs?pairs.filter(([,masked])=>masked.includes(STARS)):null;
-    if(hiding&&!hiding.length)continue;
+    // A copy counts only when one of its texts hides something, whether or not it lines up with its original.
+    if(hiding?!hiding.length:!holdsStars(copy.content))continue;
     count.with_secrets++;
     const values=hiding?hiding.map(([original,masked])=>hiddenValues(original,masked)):null;
     if(!values||values.some(found=>found===null)){count.not_lined_up++;continue;}
