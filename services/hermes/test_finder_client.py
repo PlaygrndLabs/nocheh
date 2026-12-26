@@ -89,5 +89,31 @@ class SideBySideTests(unittest.TestCase):
             finder_client.find(['abcd'])
 
 
+class FinderAsTheCheckTests(unittest.TestCase):
+    """NOCHEH_FINDER=on: the finder is the secret check, and no outside model reads a text to check it."""
+
+    def test_its_literals_are_each_value_once_and_an_odd_mode_is_shadow(self):
+        found = ([[[9, 24]], [], [[4, 19], [0, 3]]], 5)
+        with patch.object(finder_client, 'find', return_value=found) as asked:
+            self.assertEqual(finder_client.literals('password Tulip-Harbor-58\x1fhello\x1fkey Tulip-Harbor-58', '\x1f'), ['Tulip-Harbor-58', 'key'])
+        self.assertEqual(asked.call_args.args[0], ['password Tulip-Harbor-58', 'hello', 'key Tulip-Harbor-58'])
+        for value, expected in (('on', 'on'), ('off', 'off'), ('shadow', 'shadow'), ('ON', 'shadow'), ('', 'shadow')):
+            with patch.dict(os.environ, {'NOCHEH_FINDER': value}): self.assertEqual(finder_client.mode(), expected)
+
+    def test_the_check_route_never_calls_the_model_and_fails_closed(self):
+        from . import runtime
+        handler = runtime.Handler.__new__(runtime.Handler)
+        handler.path = '/internal/detect'
+        with patch.dict(os.environ, {'NOCHEH_FINDER': 'on'}), patch.object(runtime, 'detect_literals') as model, \
+                patch.object(runtime, 'finder_literals', return_value=['Tulip-Harbor-58']), patch.object(runtime.SIDE_BY_SIDE, 'submit') as side:
+            self.assertEqual(handler.dispatch({'text': 'password Tulip-Harbor-58'}), {'literals': ['Tulip-Harbor-58']})
+        model.assert_not_called()
+        side.assert_not_called()
+        with patch.dict(os.environ, {'NOCHEH_FINDER': 'on'}), patch.object(runtime, 'detect_literals') as model, \
+                patch.object(runtime, 'finder_literals', side_effect=finder_client.FinderUnavailable('OSError')):
+            with self.assertRaises(finder_client.FinderUnavailable): handler.dispatch({'text': 'password Tulip-Harbor-58'})
+        model.assert_not_called()
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -71,6 +71,25 @@ def compared(model_values, local_values):
             'model_only_shapes': [shape(value) for value in model_only], 'local_only_shapes': [shape(value) for value in local_only]}
 
 
+def mode():
+    """off: the finder reads nothing; shadow: it reads beside the outside model's secret check and only counts; on: it is
+    the secret check, and no outside model reads a text to check it."""
+    value = os.environ.get('NOCHEH_FINDER', 'shadow')
+    return value if value in ('off', 'shadow', 'on') else 'shadow'
+
+
+def literals(text, separator):
+    """The secret check's answer from the local finder: each secret it finds in the parts of text, once, in order."""
+    parts = text.split(separator)
+    spans, _ = find(parts)
+    found = []
+    for part, places in zip(parts, spans):
+        for start, end in places:
+            value = part[start:end]
+            if value and value not in found: found.append(value)
+    return found
+
+
 class SideBySide:
     def __init__(self, state=STATE, finder=find, today=None):
         self.state, self.finder = state, finder
@@ -79,7 +98,7 @@ class SideBySide:
 
     def submit(self, parts, model_values):
         """Compare in the background; a full queue is counted, never waited for."""
-        if os.environ.get('NOCHEH_FINDER', 'shadow') == 'off':
+        if mode() != 'shadow':
             return None
         if not self.waiting.acquire(blocking=False):
             return self.record({'skipped': 1})

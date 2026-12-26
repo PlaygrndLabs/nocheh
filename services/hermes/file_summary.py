@@ -3,7 +3,11 @@
 It is asked of the secret check's own provider and model, which already reads every file's text to check it, so like
 that check it sends the text as it is. Nocheh puts the summary at the top of the file's text, where the secret check
 checks it before any other model or person reads it, archive search finds it, and the agent reads it first. Nocheh keeps
-the file without a summary when this fails."""
+the file without a summary when this fails.
+
+Once the local finder takes the secret check's place (NOCHEH_FINDER=on, ADR-0517), no outside model reads a secret to
+check it, so neither does this one: the finder reads the parts first and each secret it finds goes as ***. A finder that
+cannot answer means no summary."""
 import json
 
 from .prompts import text as prompt_text
@@ -27,6 +31,7 @@ def summarize(credentials, model, body):
         raise ValueError('invalid_file_summary_input')
     response, failed, reason, cause = None, True, None, None
     try:
+        parts = hidden(parts)
         with trusted_detector(credentials.base_url):
             response = _call_subscription(credentials, model, [
                 {'role': 'system', 'content': prompt_text(body.get('prompts'), 'files.summarize')},
@@ -61,3 +66,23 @@ def _parts(parts):
         kept.append({'from': start, 'text': text})
         after = start + len(text)
     return kept if sum(len(part['text']) for part in kept) <= SHOWN else None
+
+
+def hidden(parts):
+    """The parts with each secret the local finder finds written as ***, once the finder is the secret check; as they are
+    before that, when the secret check's model reads them whole anyway."""
+    from .finder_client import find, mode
+    if mode() != 'on':
+        return parts
+    found, _ = find([part['text'] for part in parts])
+    return [{'from': part['from'], 'text': masked(part['text'], spans)} for part, spans in zip(parts, found)]
+
+
+def masked(text, spans):
+    """text with every span, merged where they meet, written as ***."""
+    merged = []
+    for start, end in sorted((int(start), int(end)) for start, end in spans):
+        if merged and start <= merged[-1][1]: merged[-1][1] = max(merged[-1][1], end)
+        else: merged.append([start, end])
+    for start, end in reversed(merged): text = text[:start] + '***' + text[end:]
+    return text

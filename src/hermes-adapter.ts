@@ -36,7 +36,8 @@ export function hermesAdapter(options: Options): RuntimeAdapter {
         // No provider chosen in Settings › Models is a waiting condition, not a runtime fault.
         // Nor is a provider account out of credit (ADR-0485).
         if (error?.error === 'provider_not_configured' || error?.error === NO_CREDIT) code = error.error;
-        else if (operation === 'guard.detect' && error?.error === 'detector_contract_rejected') code = error.error;
+        // The local finder, once it is the secret check (ADR-0517), says so when it cannot answer.
+        else if (operation === 'guard.detect' && (error?.error === 'detector_contract_rejected' || error?.error === 'finder_unavailable')) code = error.error;
         throw new HttpError(response.status, code);
       }
       return object(await response.json());

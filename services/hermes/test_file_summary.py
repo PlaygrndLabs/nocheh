@@ -87,6 +87,24 @@ class FileSummaryTests(unittest.TestCase):
             call.assert_not_called()
             record.assert_not_called()
 
+    def test_once_the_finder_is_the_check_each_secret_it_finds_goes_as_stars(self):
+        from .finder_client import FinderUnavailable
+        seen = {}
+
+        def call(credentials, model, messages, response_format=None):
+            seen.update(messages=messages)
+            return reply('A note with a sign-in.')
+        body = {'parts': [{'from': 0, 'text': 'shop login password Tulip-Harbor-58 and pin 4821'}], 'name': 'note.txt', 'characters': 48}
+        with patch.dict('os.environ', {'NOCHEH_FINDER': 'on'}), patch('services.hermes.finder_client.find', return_value=([[[20, 35], [44, 48], [46, 48]]], 3)), \
+                patch('services.hermes.file_summary._call_subscription', side_effect=call), patch('services.hermes.usage.record'):
+            summarize(self.credentials, 'fixture-model', body)
+        self.assertEqual(json.loads(seen['messages'][1]['content'])['parts'], [{'from': 0, 'text': 'shop login password *** and pin ***'}])
+        # A finder that cannot answer means no summary: nothing goes out.
+        with patch.dict('os.environ', {'NOCHEH_FINDER': 'on'}), patch('services.hermes.finder_client.find', side_effect=FinderUnavailable('OSError')), \
+                patch('services.hermes.file_summary._call_subscription') as called, patch('services.hermes.usage.record'):
+            with self.assertRaises(FinderUnavailable): summarize(self.credentials, 'fixture-model', body)
+        called.assert_not_called()
+
 
 if __name__ == '__main__':
     unittest.main()

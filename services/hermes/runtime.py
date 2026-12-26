@@ -16,7 +16,7 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from .finder_client import SIDE_BY_SIDE
+from .finder_client import SIDE_BY_SIDE, FinderUnavailable, literals as finder_literals, mode as finder_mode
 from .subscription import FIELD, FRAGMENT, resolve_credentials, detect_literals, DetectorContractError, ProviderNotConfigured, part_model
 from .usage import NO_CREDIT, error_out_of_credit
 
@@ -165,6 +165,10 @@ class Handler(BaseHTTPRequestHandler):
         except DetectorContractError as error:
             ERRORS.append({'route':'/internal/detect','kind':str(error),'shape':error.shape})
             self.reply(503, {'error':'detector_contract_rejected'})
+        except FinderUnavailable as error:
+            # The local finder, as the secret check, could not answer: nothing is checked, so nothing goes on.
+            ERRORS.append({'route':self.path,'kind':'finder_unavailable','cause':str(error)})
+            self.reply(503, {'error':'finder_unavailable'})
         except ValueError as error:
             if self.path == '/internal/manage':
                 code = str(error) if str(error) in ('configuration_conflict', 'unsupported_preference',
@@ -265,9 +269,14 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("invalid_text")
             if self.path.endswith("chat"):
                 return chat(text)
+            separator = FRAGMENT if FRAGMENT in text else FIELD
+            # Once it is the secret check, only the local finder reads the text (ADR-0517); one that cannot answer fails
+            # the check, as the outside model's does.
+            if finder_mode() == "on":
+                return {"literals": finder_literals(text, separator)}
             literals = detect_literals(text, resolve_credentials("guard"), part_model("guard"), body.get("prompts"))
             # The local finder reads the same text beside it, after the answer is ready (ADR-0517).
-            SIDE_BY_SIDE.submit(text.split(FRAGMENT if FRAGMENT in text else FIELD), literals)
+            SIDE_BY_SIDE.submit(text.split(separator), literals)
             return {"literals": literals}
         raise ValueError("unknown_route")
 

@@ -555,6 +555,12 @@ Hermes keeps daily counts of how the two compare in `data/local/hermes/finder/si
 never a text or a value. `NOCHEH_FINDER=off` stops those reads. Hermes starts
 without it, and a finder that is down is only counted.
 
+`NOCHEH_FINDER=on` makes the finder the secret check
+([ADR-0521](adr/0521-the-local-finder-becomes-the-secret-check.md)): no outside model reads a text to check
+it, file summaries get each secret as `***`, and a finder that is down stops what it checks, as the outside
+check does. Read the daily counts and the time per text on the install before you turn it on, then run
+`./bin/nocheh apply`.
+
 ## Pauses, backlogs and release checks
 
 `diagnose` shows container health, model provider configuration, Telegram state,
