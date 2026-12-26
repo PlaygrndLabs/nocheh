@@ -18,12 +18,13 @@ import type {IncomingMessage,ServerResponse} from 'node:http';
 import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {HttpError,json,object,readJson} from '../src/http.js';
+import {previewChatFiles,previewTalk} from './dashboard-preview-chat.js';
 import {MEMBER_APP_PUBLIC_PREFIX,MEMBER_LAUNCH_HEADER,MEMBER_TASK_CREATE_FIELDS,MEMBER_TASK_PATCH_FIELDS,MEMBER_TASK_REFUSED_FIELDS,
   memberAppErrors,memberAppRoute,memberTaskQuery,type MemberActor,type MemberCodeBranch,type MemberTaskCode,type MemberComment,type MemberDetail,type MemberMe,type MemberMeGroup,
   type MemberReminder,type MemberRemindersState,type MemberSchedule,type MemberTask,type MemberTaskColumn,type MemberTaskStatus} from '../src/member-app-wire.js';
 
 /** The member page's policy, as nocheh-miniapp sends it: the owner page's, with Trusted Types required. */
-export const MEMBER_PAGE_CSP="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; "+
+export const MEMBER_PAGE_CSP="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; "+
   "frame-ancestors 'self' https://web.telegram.org https://webk.telegram.org https://webz.telegram.org; require-trusted-types-for 'script'";
 const LAUNCH_MAX_AGE=3600,OWNER='42',PAGE=20;
 /** The owner's statuses and the columns shared with project chats, by id, as GET /tasks names them. */
@@ -305,6 +306,18 @@ export async function memberAppPreview(req:IncomingMessage,res:ServerResponse,ur
     if(body.expected_version!==version(item))throw new HttpError(409,memberAppErrors.conflict);
     apply(who,item,object(body.patch));return detail(member,item);
    })),true;
+  }
+  // The posters come from a talk in Aurora planning, and so do the seed trays; the other tasks were typed in (ADR-0524).
+  case 'messages':case 'messages_around':{
+   const {title,group}=find(member,route.task!),talk=title==='Print the launch posters'?'poster':title.endsWith('Label the seed trays')?'long':null;
+   if(!talk||!member.groups.includes(group??''))return json(res,200,{messages:[],more:0}),true;
+   return json(res,200,previewTalk(talk,{me:member.name,group:'Aurora planning',around:route.name==='messages_around'})),true;
+  }
+  case 'file':{
+   find(member,route.task!);
+   const file=previewChatFiles.get(route.file!);
+   if(!file)throw new HttpError(404,'task_file_not_found');
+   res.writeHead(200,{'content-type':file.type,'cache-control':'no-store'});res.end(file.bytes);return true;
   }
   case 'comment':{
    writer(who);

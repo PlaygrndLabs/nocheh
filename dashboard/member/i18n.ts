@@ -1,6 +1,7 @@
 /**
  * The members' app's own words (ADR-0265 D12), kept in this one place. The page is in English only, with no language
- * choice (owner answer Q2); the bot's messages (reminders) stay the owner's editable texts.
+ * choice (owner answer Q2); the bot's messages (reminders) stay the owner's editable texts. What a task's chat says in
+ * itself is the same in every app and stands in dashboard/ui/chat.tsx and chat-files.tsx.
  */
 export const memberWords = {
   tab_board: 'Board',
@@ -172,6 +173,8 @@ export const memberWords = {
   merge_opened: 'Open',
   merge_merged: 'Merged',
   merge_closed: 'Closed',
+  chat: 'Chat',
+  chat_failed: 'Couldn’t load the chat.',
   undo: 'Undo',
   restore_version: 'Restore this version',
   history_why: 'Reason: {why}',

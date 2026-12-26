@@ -1,8 +1,9 @@
 import { timingSafeEqual } from 'node:crypto';
 import { once } from 'node:events';
 import { createReadStream } from 'node:fs';
-import type { IncomingMessage, ServerResponse } from 'node:http';
+import { request, type IncomingMessage, type RequestOptions, type ServerResponse } from 'node:http';
 import { pipeline } from 'node:stream/promises';
+import { pageType } from './source-content.js';
 
 export class HttpError extends Error {
   constructor(readonly status: number, readonly code: string) { super(code); }
@@ -90,6 +91,23 @@ export async function writePart(res: ServerResponse, part: Uint8Array): Promise<
 export async function sendFile(res: ServerResponse, path: string): Promise<void> {
   if (res.destroyed) return;
   await pipeline(createReadStream(path), res).catch(() => {res.destroy();});
+}
+/** Asks another of Nocheh's own services, and answers as soon as its answer starts to come in. */
+export function ask(options: RequestOptions, body?: Buffer): Promise<IncomingMessage> {
+  return new Promise((resolve, reject) => {
+    const req = request(options, resolve);
+    req.on('timeout', () => req.destroy(Error('service_timeout')));
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+/** Passes a file of a task's messages (ADR-0524) on while it comes in from another of Nocheh's services: as a type that a page may show, never
+ *  stored, and with no other header of that service. A refusal goes on as the JSON it is. */
+export async function passFile(res: ServerResponse, from: IncomingMessage): Promise<void> {
+  const status = from.statusCode ?? 502, length = from.headers['content-length'];
+  res.writeHead(status, {'content-type': status === 200 ? pageType(from.headers['content-type']) : 'application/json; charset=utf-8', 'cache-control': 'no-store',
+    ...(length ? {'content-length': length} : {})});
+  await pipeline(from, res).catch(() => {res.destroy();});
 }
 export function json(res: ServerResponse, status: number, value: unknown): void {
   res.writeHead(status, {'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store'});

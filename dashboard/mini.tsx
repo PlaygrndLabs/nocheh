@@ -29,6 +29,7 @@ import {issues, workCounts} from './lib/system-health';
 import {setParams} from './lib/routes';
 import {decisionLabels, type DecisionKind} from './lib/supervision';
 import {applyLook, lookNames, looks, toLook, type Look} from './lib/look';
+import {telegramEvent} from './lib/telegram';
 import {cn} from './lib/utils';
 import {readBoardStart} from '../src/board-link';
 import {Action} from './ui/action';
@@ -105,19 +106,6 @@ function launchData(): string {
   } catch {
     return fresh || '';
   }
-}
-
-const telegramWeb = ['https://web.telegram.org', 'https://webk.telegram.org', 'https://webz.telegram.org'];
-/** Tells Telegram something: that the page is ready, to take the full height, or which colours to draw around it. */
-function telegramEvent(type: string, data: Record<string, string> = {}) {
-  try {
-    const proxy = (window as any).TelegramWebviewProxy;
-    if (proxy?.postEvent) proxy.postEvent(type, JSON.stringify(data));
-    else if (window.parent !== window) {
-      const web = telegramWeb.find(origin => document.referrer.startsWith(origin + '/')) ?? 'https://web.telegram.org';
-      window.parent.postMessage(JSON.stringify({eventType: type, eventData: data}), web);
-    }
-  } catch {}
 }
 
 const LOOK_KEY = 'nocheh.mini-look';

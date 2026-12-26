@@ -96,6 +96,15 @@ export class SelectionRepository {
     return {id:row.id,revision:row.revision,guard_revision:guarded.revision,value:guarded.value};
   }
 
+  /** The words of one kind that current() gives for each of these files, by the file, in one read. A file that has none, or whose
+   *  checked copy is not ready, is left out. */
+  async currentWords(files:readonly {id:string;event:string}[],kind:string,binding:GuardBinding):Promise<Map<string,string>> {
+    const rows=files.length?(await this.stores.derived.query(`SELECT s.artifact_id AS file,'derived_artifacts:'||r.derived_id AS copy FROM derivative_selections s
+      JOIN derivative_selection_revisions r ON r.selection_id=s.id AND r.revision=s.active_revision WHERE s.id=ANY($1::text[]) AND NOT s.imported`,
+      [files.map(file=>selectionId(file.event,file.id,kind))])).rows:[],copies=await this.guards.readMany(rows.map(row=>row.copy as string),binding);
+    return new Map(rows.flatMap(({file,copy})=>{const words=(copies.get(copy) as {text?:unknown}|null|undefined)?.text;return typeof words==='string'&&words.trim()?[[file as string,words.trim()] as const]:[];}));
+  }
+
   async versions(eventId:string,after='',limit=50,view='all') {
     if(!Number.isInteger(limit)||limit<1||limit>100||after.length>64||!['all','readings'].includes(view))throw new HttpError(400,'invalid_derivative_page');
     const rows=(await this.stores.derived.query(`SELECT d.id,d.artifact_id,d.kind,d.created_at,d.source_revision,d.input_hash,

@@ -21,6 +21,7 @@ import {reloadMembers} from './members.js';
 import {issueScheduleGrant,memberTimeZoneValue,setMemberTimeZone} from './schedules.js';
 import type {MemberAppPrincipal,TaskRepository} from './tasks.js';
 import type {TaskCodeRepository} from './task-code.js';
+import type {TaskMessageRepository} from './task-messages.js';
 
 /*
  * The members' app's own listener in nocheh-app (step 5, ADR-0265 D2-D4, D13). nocheh-miniapp forwards the member page's
@@ -52,7 +53,9 @@ import type {TaskCodeRepository} from './task-code.js';
  * inactive). */
 export interface MemberAppServices {
   control:pg.Pool;
-  tasks:Pick<TaskRepository,'memberList'|'memberGet'|'memberCreate'|'memberUpdate'|'memberComment'|'memberRevert'|'memberOrder'|'memberReminders'>;
+  tasks:Pick<TaskRepository,'memberList'|'memberGet'|'memberCreate'|'memberUpdate'|'memberComment'|'memberRevert'|'memberOrder'|'memberReminders'|'memberSeen'>;
+  /** What a task shows of the chat it comes from (ADR-0524). */
+  messages:Pick<TaskMessageRepository,'list'|'file'>;
   policy:()=>Pick<AssistantPolicy,'owner_id'|'owner_chat'>;
   call:RuntimeCall;
   /** The agent's schedule list and actions, as the owner's Schedules page calls them (members' schedules). */
@@ -336,6 +339,14 @@ async function handle(services:MemberAppServices,options:MemberAppOptions,req:In
     case 'revert':return json(res,200,await services.tasks.memberRevert(principal,route.task!,body));
     case 'order':return json(res,200,await services.tasks.memberOrder(principal,body));
     case 'reminders':return json(res,200,await services.tasks.memberReminders(principal));
+  }
+  // The messages of a task the member sees, and their files, from the groups they are in now (ADR-0524).
+  if(route.name==='messages'||route.name==='messages_around'||route.name==='file') {
+    await services.tasks.memberSeen(principal,route.task!);
+    const viewer={accounts:principal.accounts,groups};
+    if(route.name!=='file')return json(res,200,await services.messages.list(route.task!,viewer,route.name==='messages_around'));
+    const {type,bytes}=await services.messages.file(route.task!,route.file!,viewer);
+    res.writeHead(200,{'content-type':type,'cache-control':'no-store','content-length':bytes.length});res.end(bytes);return;
   }
   throw new HttpError(404,'not_found');
 }

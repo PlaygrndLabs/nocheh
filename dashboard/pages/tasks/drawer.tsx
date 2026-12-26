@@ -1,7 +1,7 @@
 /**
- * One task in a side panel: where it is, what is changed most often, its subtasks and comments, then every other field
- * folded under a line that says what is set in it, and its history. The fields are saved together from the top of the
- * panel; subtasks, comments and history change at once.
+ * One task in a side panel: where it is, what is changed most often, the chat it comes from, its subtasks and comments,
+ * then every other field folded under a line that says what is set in it, and its history. The fields are saved
+ * together from the top of the panel; subtasks, comments and history change at once.
  */
 import * as React from 'react';
 import {useEffect, useState} from 'react';
@@ -23,7 +23,8 @@ import {Input} from '@/components/ui/input';
 import {NativeSelect, NativeSelectOption} from '@/components/ui/native-select';
 import {Switch} from '@/components/ui/switch';
 import {Textarea} from '@/components/ui/textarea';
-import {apiGet} from '../../lib/api';
+import {apiGet, download} from '../../lib/api';
+import {fileWord} from '../../lib/chat';
 import {href} from '../../lib/routes';
 import {Markdown} from '../../lib/markdown';
 import {useResource} from '../../lib/resource';
@@ -38,6 +39,7 @@ import {useLeaveQuestion} from '../../ui/leave';
 import {Drawer, useFeedback} from '../../ui/overlay';
 import {ChatPicker} from '../chats/chat-picker';
 import {errorWords, useCommand, when} from '../memory/shared';
+import {TaskChat} from './chat';
 import {TaskBranches} from './code';
 import {ListField, PeopleField, TagsField, withPending} from './fields';
 import {placeOf, TaskPath} from './path';
@@ -668,6 +670,17 @@ function TaskForm({
           )}
         </FormField>
       </fieldset>
+      {/* The phone app shows it on the task's own page, which its "All fields" opens this form from. */}
+      {!everyField && (
+        <TaskChat
+          key={task.id}
+          task={task}
+          frame={chat => <Part title="Chat">{chat}</Part>}
+          className="rounded-xl border"
+          original={({event}) => event && href('messages', {source: event})}
+          save={file => download(`/artifacts/${file.id}/download`, file.name ?? fileWord(file))}
+        />
+      )}
       {!readOnly && <Subtasks task={task} settings={settings} onOpen={onOpen} />}
       <Comments task={task} readOnly={readOnly} />
       <Details

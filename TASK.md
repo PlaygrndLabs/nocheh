@@ -106,6 +106,9 @@ Nocheh is in development mode and not yet released. Everything below is built an
   a tree in the menu and on every page that lists them, a name opens the thing itself, and each page was put in order
   again ([ADR-0523](docs/adr/0523-things-inside-each-other-show-as-a-tree.md)); checked in the preview, not yet on a
   live install or in a real Telegram app.
+- An opened task shows the messages it comes from as a chat, on the dashboard, in the mini app and in the members' app
+  ([ADR-0524](docs/adr/0524-an-opened-task-shows-its-messages-as-a-chat.md)); checked in the preview, not yet on a live
+  install or in a real Telegram app.
 - Mini app: light by default with a Look choice; opens on a Tasks page made for a phone (one list picker, a
   List / Board switch, number tiles, short rows with a tick, an add sheet that needs only a title, a full-page task); Health, archive and trash and signing out are
   under More ([ADR-0391](docs/adr/0391-the-mini-apps-tasks-page-is-made-for-a-phone.md)). The members' app opens on
@@ -243,6 +246,10 @@ Checks and follow-ups:
   [ADR-0506](docs/adr/0506-an-edited-message-shows-what-the-edit-brought.md)): once live on the company install, read only: a
   question about finished work, a word of praise for it, or a corrected word in its old request leaves it finished, and work in
   which something is wrong or missing is open again.
+- A task shows its chat ([ADR-0524](docs/adr/0524-an-opened-task-shows-its-messages-as-a-chat.md)): once live on the company
+  install, in Telegram on a phone: open a task from a group with topics, one from a group without, and one that comes from an
+  import; its pictures open, a voice message plays on the first tap, and "Open in Telegram" leads to the message. A member who is
+  in one of the project's groups only sees no message of the others.
 - A rebuild dates work by its messages ([ADR-0472](docs/adr/0472-work-is-dated-by-its-messages-and-stays-known.md)) and reads only
   the last week one by one ([ADR-0473](docs/adr/0473-a-rebuild-reads-only-the-last-week-one-by-one.md)). Its scan counts what three
   of five answers make ([ADR-0476](docs/adr/0476-a-history-scan-counts-what-three-of-five-answers-make.md)), new work also when two

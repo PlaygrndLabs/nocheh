@@ -648,6 +648,9 @@ export function storageServer(s:StorageServices,config:Settings,call:RuntimeCall
       const file=path.match(/^\/v1\/artifacts\/([a-f0-9]{64})\/bytes$/);
       if(file){const bytes=await s.sources.bytes(principal,file[1]!);res.writeHead(200,{'content-type':'application/octet-stream','cache-control':'no-store','content-length':bytes.length});return res.end(bytes);}
       admin(principal);
+      // A file of a task's messages (ADR-0524), as a type that a page may show.
+      const shown=path.match(/^\/v1\/tasks\/([a-f0-9]{64})\/files\/([a-f0-9]{64})$/);
+      if(shown){const {type,bytes}=await s.taskMessages.file(shown[1]!,shown[2]!,'owner');res.writeHead(200,{'content-type':type,'cache-control':'no-store','content-length':bytes.length});return res.end(bytes);}
       // One schedule's runs for the owner's Schedules page (ADR-0266).
       if(path==='/v1/schedules/runs')return json(res,200,await s.scheduled.runLog(url.searchParams.get('scope')??'',url.searchParams.get('job_id')??''));
       if(path==='/v1/scopes') {

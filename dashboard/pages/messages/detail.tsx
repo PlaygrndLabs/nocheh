@@ -24,13 +24,12 @@ import {
   reactionText,
   replyStatus,
   senderName,
-  structuredSummary,
   telegramMessage,
   when,
   type MessageRow,
   type ReplyPreview,
 } from '../../lib/messages-format';
-import {sourceContentLabel} from '../../../src/source-content';
+import {fileMedia, sourceContentLabel, structuredSummary} from '../../../src/source-content';
 import {Action} from '../../ui/action';
 import {Details, Technical} from '../../ui/details';
 import {LoadError, Notice} from '../../ui/states';
@@ -123,7 +122,7 @@ function MessageDetail({id, record, onOpen}: {id: string; record: any; onOpen: (
   const types = originalTypes(record);
   const text: string | null = typeof event.text === 'string' && event.text.trim() ? event.text : null;
   const sender = senderName(event.payload, event.kind);
-  const structured = structuredSummary(event.payload);
+  const structured = structuredSummary(telegramMessage(event.payload));
   // The message's own record carries its reply state, so a deep link shows it too.
   const current: MessageRow = {
     ...row,
@@ -352,36 +351,12 @@ function MessageDetail({id, record, onOpen}: {id: string; record: any; onOpen: (
   );
 }
 
-type Media = 'audio' | 'video' | 'image';
-const mediaKind = (kind: string): Media | null =>
-  ['voice', 'audio'].includes(kind)
-    ? 'audio'
-    : ['video', 'video_note', 'animation'].includes(kind)
-      ? 'video'
-      : ['photo', 'image', 'sticker'].includes(kind)
-        ? 'image'
-        : null;
-const safeTypes: Record<Media, string[]> = {
-  audio: ['audio/ogg', 'audio/mpeg', 'audio/mp4', 'audio/wav', 'audio/webm'],
-  video: ['video/mp4', 'video/webm', 'video/ogg'],
-  image: ['image/jpeg', 'image/png', 'image/webp', 'image/gif'],
-};
-const fallbackType: Record<string, string> = {
-  voice: 'audio/ogg',
-  audio: 'audio/mpeg',
-  video: 'video/mp4',
-  video_note: 'video/mp4',
-  animation: 'video/mp4',
-  photo: 'image/jpeg',
-  image: 'image/jpeg',
-  sticker: 'image/webp',
-};
-
 function FileRow({file}: {file: any}) {
   const name: string | undefined = file.metadata?.relative_path?.split('/').pop() || file.metadata?.file_name;
   const length = duration(file.metadata?.duration);
   const ready = file.state === 'ready';
-  const media = mediaKind(file.kind);
+  const shown = fileMedia(file.kind, file.metadata?.mime_type);
+  const media = shown?.media;
   const [url, setUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [problem, setProblem] = useState('');
@@ -390,7 +365,7 @@ function FileRow({file}: {file: any}) {
   useEffect(() => () => void (url && URL.revokeObjectURL(url)), [url]);
 
   async function preview() {
-    if (!media) return;
+    if (!shown) return;
     const controller = new AbortController();
     pending.current = controller;
     setLoading(true);
@@ -401,10 +376,8 @@ function FileRow({file}: {file: any}) {
         signal: controller.signal,
       });
       if (!response.ok) throw new Error('preview_unavailable');
-      const supplied = file.metadata?.mime_type;
-      const type = safeTypes[media].includes(supplied) ? supplied : fallbackType[file.kind];
       const bytes = await response.arrayBuffer();
-      if (!controller.signal.aborted) setUrl(URL.createObjectURL(new Blob([bytes], {type})));
+      if (!controller.signal.aborted) setUrl(URL.createObjectURL(new Blob([bytes], {type: shown.type})));
     } catch {
       if (!controller.signal.aborted) setProblem('Preview isn’t available. Download the file instead.');
     } finally {

@@ -81,7 +81,7 @@ test('the fixture launch key is honoured only in the installation fixture with t
 
 test('the members\' app answers only its own routes, and lists take only its own filters',()=>{
   const id='a'.repeat(64);
-  assert.equal(MEMBER_APP_ROUTES.length,13);
+  assert.equal(MEMBER_APP_ROUTES.length,16);
   // A board's list in an order (ADR-0452): one route, a task write.
   assert.deepEqual(memberAppRoute('POST','/tasks/order'),{name:'order'});assert.equal(memberAppRoute('GET','/tasks/order'),null);
   assert.ok(MEMBER_APP_TASK_WRITES.includes('order'));
@@ -93,9 +93,12 @@ test('the members\' app answers only its own routes, and lists take only its own
   for(const path of ['/schedules/','/schedules/a b','/schedules/'+'a'.repeat(129),'/schedules/x/run'])assert.equal(memberAppRoute('POST',path),null,path);
   assert.equal(memberAppRoute('GET','/schedules/a1b2c3d4e5f6'),null);
   for(const [method,path,name,task] of [['GET','/me','me'],['GET','/tasks','tasks'],['GET','/tasks/'+id,'task',id],['POST','/tasks','create'],['POST','/tasks/'+id,'update',id],
-    ['POST','/tasks/'+id+'/comments','comment',id],['POST','/tasks/'+id+'/revert','revert',id],['GET','/reminders','reminders'],['POST','/sign-out','sign_out']] as const)
+    ['POST','/tasks/'+id+'/comments','comment',id],['POST','/tasks/'+id+'/revert','revert',id],
+    ['GET','/tasks/'+id+'/messages','messages',id],['GET','/tasks/'+id+'/messages/around','messages_around',id],['GET','/reminders','reminders'],['POST','/sign-out','sign_out']] as const)
     assert.deepEqual(memberAppRoute(method,path),task?{name,task}:{name},method+' '+path);
-  for(const [method,path] of [['POST','/prefs'],['POST','/me'],['GET','/sign-out'],['GET','/tasks/settings'],['POST','/tasks/'+id+'/delete'],['GET','/tasks/'+id+'/audience'],['GET','/tasks/'+id+'/revert'],['POST','/tasks/archive-finished'],
+  // A file of a task's messages (ADR-0524) by both ids.
+  assert.deepEqual(memberAppRoute('GET','/tasks/'+id+'/files/'+'b'.repeat(64)),{name:'file',task:id,file:'b'.repeat(64)});
+  for(const [method,path] of [['POST','/prefs'],['POST','/tasks/'+id+'/messages'],['GET','/tasks/'+id+'/files'],['GET','/tasks/'+id+'/files/x'],['POST','/me'],['GET','/sign-out'],['GET','/tasks/settings'],['POST','/tasks/'+id+'/delete'],['GET','/tasks/'+id+'/audience'],['GET','/tasks/'+id+'/revert'],['POST','/tasks/archive-finished'],
     ['GET','/status'],['GET','/decisions'],['GET','/me/'],['GET','me'],['GET','/tasks/'+id.toUpperCase()],['DELETE','/tasks/'+id],['GET','/../me']] as const)
     assert.equal(memberAppRoute(method,path),null,method+' '+path);
   const project='b'.repeat(64);

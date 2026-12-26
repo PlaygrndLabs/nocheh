@@ -3201,6 +3201,133 @@ test('a task’s panel says where it is, and asks before unsaved edits are left 
   await page.close();
 });
 
+/** Opens a task of the preview by its title, on the page that is open; its panel, and the chat in it. */
+async function openTask(page, title) {
+  const id = await page.evaluate(async title => {
+    const {tasks} = await (await fetch('/api/nocheh/tasks?limit=100')).json();
+    return tasks.find(task => task.title === title).id;
+  }, title);
+  await page.evaluate(id => (location.hash = '#tasks?task=' + id), id);
+  const panel = page.getByRole('dialog', {name: 'Task', exact: true});
+  await panel.waitFor();
+  return {panel, chat: panel.getByRole('list', {name: 'Messages'}), id};
+}
+/** Waits until every photo in sight of a chat is drawn. */
+const photosDrawn = (page, count) =>
+  page.waitForFunction(
+    count => {
+      const photos = [...document.querySelectorAll('ol[aria-label="Messages"] button[aria-label="Open the photo"]')];
+      return photos.length === count && photos.every(photo => photo.querySelector('img')?.naturalWidth > 0);
+    },
+    count,
+    {timeout: 10000},
+  );
+
+test('an opened task shows the chat it comes from: who said what, answers tied to what they answer, and every file', async () => {
+  const {page, problems} = await open('tasks');
+  const {panel, chat} = await openTask(page, 'Draft the launch announcement');
+  await panel.getByRole('heading', {name: 'Chat'}).waitFor();
+  const messages = chat.locator(':scope > li');
+  // Three photos sent in one go are one message; the owner's own are "You", and an answer says that it is one.
+  await settles(messages, 9);
+  assert.deepEqual(
+    (await messages.locator('.text-xs.font-semibold > bdi').allInnerTexts()).map(name => name.trim()),
+    ['You', 'Ravi', 'Ravi', 'Sana', 'You', 'Ravi', 'You', 'Ravi', 'Sana'],
+  );
+  assert.equal(await messages.getByText(', in the thread above').count(), 3);
+  await messages.first().getByText('Aurora planning › Launch posters').waitFor();
+  await messages.nth(5).getByText('In answer to').waitFor({state: 'attached'});
+  assert.equal(
+    await messages.first().getByRole('link', {name: 'https://example.com/launch/poster'}).getAttribute('href'),
+    'https://example.com/launch/poster',
+  );
+  await messages.nth(3).getByText('Forwarded from Print shop').waitFor();
+  assert.equal(await messages.nth(6).getByRole('img', {name: 'Done'}).count(), 1);
+  assert.equal(await messages.nth(6).getByRole('img', {name: 'Open'}).count(), 2);
+  await messages.nth(7).getByText('Ticked: Send the file').waitFor();
+  // The time leads to the message itself.
+  assert.match(
+    await messages
+      .first()
+      .getByRole('link', {name: /\d:\d\d/})
+      .getAttribute('href'),
+    /^#messages\?source=(?:e1){32}$/,
+  );
+
+  // A photo opens over the page, the others are a key or a button away, and closing it goes back to where it was.
+  await messages.nth(5).scrollIntoViewIfNeeded();
+  await photosDrawn(page, 4);
+  const photo = messages.nth(5).getByRole('button', {name: 'Open the photo'}).first();
+  await photo.click();
+  const viewer = page.getByRole('dialog', {name: 'Photo'});
+  await viewer.getByText('2 of 4').waitFor();
+  await page.keyboard.press('ArrowRight');
+  await viewer.getByText('3 of 4').waitFor();
+  await viewer.getByRole('button', {name: 'Next photo'}).click();
+  await viewer.getByText('4 of 4').waitFor();
+  assert.equal(await viewer.getByRole('button', {name: 'Next photo'}).isDisabled(), true);
+  await page.keyboard.press('Escape');
+  await viewer.waitFor({state: 'detached'});
+  assert.equal(await panel.isVisible(), true, 'the task stays open');
+  assert.equal(await photo.evaluate(node => node === document.activeElement), true);
+
+  // A voice message plays and stops, a file is saved, and one that Nocheh does not have says so.
+  await messages.nth(2).getByRole('button', {name: 'Play voice message'}).click();
+  await messages
+    .nth(2)
+    .getByText(/^0:0\d of 0:03$/)
+    .waitFor();
+  await messages.nth(2).getByRole('button', {name: 'Pause voice message'}).click();
+  await messages.nth(2).getByRole('button', {name: 'Play voice message'}).waitFor();
+  const [saved] = await Promise.all([
+    page.waitForEvent('download'),
+    messages.nth(3).getByRole('button', {name: 'Download print-guide.pdf'}).click(),
+  ]);
+  assert.equal(saved.suggestedFilename(), 'print-guide.pdf');
+  await messages.nth(8).getByText('not saved in Nocheh').waitFor();
+  assert.equal(await messages.nth(8).getByRole('button').count(), 0);
+
+  // What was said around them is one tap away, and set apart.
+  await panel.getByRole('button', {name: 'Show the chat around these messages'}).click();
+  await settles(messages, 11);
+  assert.deepEqual(await chat.locator('[data-near=true] p[dir=auto]').allInnerTexts(), [
+    'Good morning all',
+    'Is anybody still at the office?',
+  ]);
+  await panel.getByRole('button', {name: 'Show only this task’s messages'}).click();
+  await settles(messages, 9);
+
+  // A task somebody typed in comes from no message.
+  await openTask(page, 'Send the garden supplier the measurements');
+  await panel.getByRole('heading', {name: 'Comments'}).waitFor();
+  await panel.getByRole('heading', {name: 'Chat'}).waitFor({state: 'detached'});
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
+test('a chat or a photo that did not load is asked for again', async () => {
+  const {page, problems} = await open('tasks');
+  const refused = {messages: true, files: true};
+  for (const [kind, address] of [
+    ['messages', /\/api\/nocheh\/tasks\/[a-f0-9]{64}\/messages$/],
+    ['files', /\/api\/nocheh\/tasks\/[a-f0-9]{64}\/files\/[a-f0-9]{64}$/],
+  ])
+    await page.route(address, route =>
+      refused[kind] ? route.fulfill({status: 503, json: {error: 'service_unavailable'}}) : route.continue(),
+    );
+  const {panel, chat} = await openTask(page, 'Draft the launch announcement');
+  await panel.getByText('Couldn’t load the chat').waitFor();
+  refused.messages = false;
+  await panel.getByRole('button', {name: 'Try again'}).click();
+  const again = chat.getByRole('button', {name: 'Load the photo again'}).first();
+  await again.waitFor();
+  refused.files = false;
+  await again.click();
+  await chat.getByRole('button', {name: 'Open the photo'}).first().locator('img').waitFor();
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
 test('moving a task into a project’s list names the chats that will see it first', async () => {
   const {page, problems} = await open('tasks');
   const title = 'Ask for the studio keys ' + Date.now();
@@ -7065,6 +7192,36 @@ test('the members’ app shows assignees by Telegram name with the rest counted,
   await resetMembers();
 });
 
+test('a to-do in the members’ app shows the chat it comes from', async () => {
+  await resetMembers();
+  const {page, problems, answers} = await openMember(201);
+  const list = page.getByRole('list', {name: 'To-do list'});
+  await list.getByText('Print the launch posters', {exact: true}).click();
+  const sheet = page.getByRole('dialog', {name: 'Print the launch posters'});
+  const messages = sheet.getByRole('list', {name: 'Messages'}).locator(':scope > li');
+  await settles(messages, 9);
+  await messages.first().getByRole('button', {name: 'Open the photo'}).locator('img').waitFor();
+  await messages.first().getByRole('button', {name: 'Open the photo'}).click();
+  const viewer = page.getByRole('dialog', {name: 'Photo'});
+  await viewer.getByText('1 of 4').waitFor();
+  await viewer.getByRole('button', {name: 'Close the photo'}).click();
+  await viewer.waitFor({state: 'detached'});
+  await sheet.getByRole('button', {name: 'Show the chat around these messages'}).click();
+  await settles(messages, 11);
+  // All details shows it too.
+  await sheet.getByRole('button', {name: 'All details'}).click();
+  await sheet.locator('[data-task]').waitFor();
+  await settles(messages, 9);
+  // The chat and its files come from the members' own API, with the launch.
+  const asked = answers.filter(({path}) => /\/(?:messages|files)\b/.test(path));
+  assert.ok(
+    asked.some(({path}) => path.endsWith('/messages/around')) && asked.some(({path}) => /\/files\//.test(path)),
+  );
+  for (const {headers} of asked) assert.ok(headers['x-telegram-init-data']?.includes('auth_date='));
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
 test('the members’ app says when there is no board yet and no group', async () => {
   await resetMembers();
   const {page, problems} = await openMember(205);
@@ -7847,6 +8004,43 @@ test('the mini app opens on Tasks: one list picker, short rows, a tick to finish
   await group.getByRole('listitem').filter({hasText: sign}).waitFor();
   await group.getByRole('link', {name: 'Aurora planning'}).click();
   await page.getByRole('button', {name: 'List: Aurora planning. Change list'}).waitFor();
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
+test('a task in the mini app shows its chat, a long one from how it began, and opens a message in Telegram', async () => {
+  const {page, problems} = await openMini();
+  await page
+    .getByRole('listitem')
+    .filter({hasText: 'Label the seed trays'})
+    .getByRole('button', {name: 'Label the seed trays'})
+    .click();
+  const task = page.getByRole('dialog', {name: 'Label the seed trays'});
+  const messages = task.getByRole('list', {name: 'Messages'}).locator(':scope > li');
+  // The message it began with, the line that says what is left out, and the last six.
+  await settles(messages, 8);
+  await messages.first().getByText('The seed trays have no labels, who can write them?').waitFor();
+  await messages.nth(1).getByText('4 messages are left out here').waitFor();
+  await messages.nth(1).getByRole('button', {name: 'Show 17 more messages'}).click();
+  await settles(messages, 25);
+  await messages.nth(1).getByText('4 messages are left out here').waitFor();
+  // The app stays open under the chat that Telegram opens.
+  await messages.first().getByRole('link', {name: 'Open in Telegram'}).click();
+  assert.deepEqual(
+    await page.evaluate(() => window.__telegram.filter(event => event.startsWith('web_app_open_tg_link '))),
+    [
+      'web_app_open_tg_link ' +
+        JSON.stringify({
+          path_full: await messages
+            .first()
+            .getByRole('link', {name: 'Open in Telegram'})
+            .evaluate(link => new URL(link.href).pathname),
+        }),
+    ],
+  );
+  await task.waitFor();
+  // A phone can't save a file from inside Telegram, so none is offered.
+  assert.equal(await task.getByRole('button', {name: /^Download/}).count(), 0);
   assert.deepEqual(problems, []);
   await page.close();
 });

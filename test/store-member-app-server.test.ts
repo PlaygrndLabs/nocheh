@@ -10,6 +10,7 @@ import {connectStores,initializeStoreDatabases} from '../src/stores/connections.
 import {memberAppServer,type MemberAppServices} from '../src/stores/member-app.js';
 import {MEMBER_RECHECK_HOURS,forgetMemberAppRechecks} from '../src/stores/member-reads.js';
 import {Members} from '../src/stores/members.js';
+import type {TaskViewer} from '../src/stores/task-messages.js';
 import {TaskRepository,type MemberAppPrincipal} from '../src/stores/tasks.js';
 import type {RuntimeCall} from '../src/runtime.js';
 import {MEMBER_APP_WRITES_PER_10_MIN,MEMBER_APP_WRITES_PER_DAY} from '../src/member-app-wire.js';
@@ -63,9 +64,10 @@ test('the members\' app listener: who is a member now, their groups confirmed la
   const principals:{name:string;principal:MemberAppPrincipal;args:unknown[]}[]=[];
   const tasks=Object.fromEntries(['memberList','memberGet','memberCreate','memberUpdate','memberComment','memberReminders'].map(name=>
     [name,async(principal:MemberAppPrincipal,...args:unknown[])=>{principals.push({name,principal,args});return {done:name};}])) as unknown as MemberAppServices['tasks'];
+  const viewers:TaskViewer[]=[],messages={list:async(_task:string,viewer:TaskViewer)=>{viewers.push(viewer);return {messages:[],more:0};}} as unknown as MemberAppServices['messages'];
   const servers:Server[]=[];
   const serve=async(repository:MemberAppServices['tasks']=tasks,schedules?:MemberAppServices['schedules'])=>{
-    const server=memberAppServer({control:db,tasks:repository,policy:()=>policy,call,...(schedules?{schedules}:{})},{botId,key:publicKey});servers.push(server);
+    const server=memberAppServer({control:db,tasks:repository,messages,policy:()=>policy,call,...(schedules?{schedules}:{})},{botId,key:publicKey});servers.push(server);
     await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
     return 'http://127.0.0.1:'+(server.address() as {port:number}).port+'/v1/member-app';
   };
@@ -103,6 +105,7 @@ test('the members\' app listener: who is a member now, their groups confirmed la
       VALUES($1,$2,'todo','dashboard',$3,$4${extra?','+extra.split('=')[1]:''})`,[digest('app-server:'+name),name,P1,group]);
     await task('one',GP1);await task('topic',GP1_TOPIC);await task('gp2',GP2);await task('project',null);await task('trashed',GP1,'deleted_at=now()');
     await task('archived',GP1,'archived_at=now()');await task('done',GP3,"state='done'");
+    await db.query("INSERT INTO owner_tasks(id,title,status_id,origin) VALUES($1,'personal','todo','dashboard')",[digest('app-server:personal')]);
     const counted=(await ask('/me',mira)).body.groups.map((group:{id:string;open_count?:number})=>[group.id,group.open_count]);
     assert.deepEqual(counted,[[GP1,2],[GP3,0],[GP4,undefined]]);
     assert.equal(asked.length,3,'asked again at most once every ten minutes');
@@ -126,6 +129,10 @@ test('the members\' app listener: who is a member now, their groups confirmed la
       const opened=await fetch(real+'/tasks/'+digest('app-server:gp2'),{headers:{'x-telegram-init-data':mira}});
       const task=await opened.json() as {title:string;version:string};
       assert.deepEqual([opened.status,task.title,'read_only' in task],[200,'gp2',false]);
+      // That task's messages (ADR-0524) she sees from the groups she is in now, which GP2 is not among; a task on none of her boards is not there.
+      assert.deepEqual(await (await fetch(real+'/tasks/'+digest('app-server:gp2')+'/messages',{headers:{'x-telegram-init-data':mira}})).json(),{messages:[],more:0});
+      assert.deepEqual([viewers.at(-1),viewers.length],[{accounts:[MEMBER_GP_ACCOUNT],groups:[GP1,GP3,GP4]},share?2:1]);
+      assert.equal((await fetch(real+'/tasks/'+digest('app-server:personal')+'/messages',{headers:{'x-telegram-init-data':mira}})).status,404);
       const realMe=await fetch(real+'/me',{headers:{'x-telegram-init-data':mira}});
       assert.deepEqual((await realMe.json() as {projects:unknown}).projects,[{id:P1,name:'P1',groups:p1Groups}]);
     }

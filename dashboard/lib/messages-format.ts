@@ -91,21 +91,6 @@ export function telegramMessage(payload: any): any {
   return payload?.message || payload?.edited_message || payload?.channel_post || payload?.edited_channel_post || null;
 }
 
-/** A one-line summary of structured content (contact, place, poll…) that has no text. */
-export function structuredSummary(payload: any): string | null {
-  const message = telegramMessage(payload) || {};
-  if (message.contact)
-    return [message.contact.first_name, message.contact.last_name, message.contact.phone_number]
-      .filter(Boolean)
-      .join(' · ');
-  if (message.venue) return [message.venue.title, message.venue.address].filter(Boolean).join(' · ');
-  if (message.location)
-    return [message.location.latitude, message.location.longitude].filter(value => value !== undefined).join(', ');
-  if (message.poll) return message.poll.question ?? null;
-  if (message.dice) return [message.dice.emoji, message.dice.value].join(' · ');
-  return message.game?.title ?? null;
-}
-
 export function originalTypes(record: any): string[] {
   return sourceContentTypes(
     record?.event?.kind ?? '',

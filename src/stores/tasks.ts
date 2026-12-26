@@ -989,7 +989,7 @@ export class TaskRepository {
   }
   /** The board through which the member sees task `id` (the board of its project), and its revision now; 404
    * task_not_found when none of theirs holds it. */
-  private async memberSeen(principal:MemberAppPrincipal,id:string):Promise<{view:TaskView;revision:number}> {
+  async memberSeen(principal:MemberAppPrincipal,id:string):Promise<{view:TaskView;revision:number}> {
     this.memberAccounts(principal);
     if(typeof id!=='string'||!hex.test(id))throw new HttpError(400,'invalid_identity');
     const task=(await this.control.query('SELECT project_id,revision FROM owner_tasks WHERE id=$1',[id])).rows[0];

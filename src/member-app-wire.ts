@@ -26,7 +26,7 @@ const TASK='[a-f0-9]{64}';
 /** A schedule's id in the agent's schedule store. */
 const SCHEDULE='[a-zA-Z0-9_-]{1,128}';
 /** Each route's name, as memberAppRoute answers it. */
-export type MemberAppRouteName='me'|'tasks'|'task'|'create'|'update'|'comment'|'revert'|'order'|'reminders'|'schedules'|'schedule'|'time_zone'|'sign_out';
+export type MemberAppRouteName='me'|'tasks'|'task'|'create'|'update'|'comment'|'revert'|'messages'|'messages_around'|'file'|'order'|'reminders'|'schedules'|'schedule'|'time_zone'|'sign_out';
 /**
  * Every route of the members' app, as [method, path after the prefix, name]. Nothing else is forwarded by the edge or
  * answered by the member listener (404). Only `GET /tasks` takes a query.
@@ -38,6 +38,9 @@ export type MemberAppRouteName='me'|'tasks'|'task'|'create'|'update'|'comment'|'
  *   own reminders {reminders:[...ISO times with an offset]})
  * - POST /tasks/:id/comments MemberTaskCommentRequest: MemberDetail
  * - POST /tasks/:id/revert MemberTaskRevertRequest: MemberDetail (undo one history entry, or restore the task to it)
+ * - GET /tasks/:id/messages: TaskMessages (src/task-messages-wire.ts), the messages a task comes from that were sent in a group
+ *   the member is in (ADR-0524); GET /tasks/:id/messages/around: the same with the chat around them
+ * - GET /tasks/:id/files/:id: the bytes of a file of one of those messages, the one answer that is not JSON
  * - POST /tasks/order MemberTaskOrderRequest: {} (puts a board's list in an order, ADR-0452)
  * - GET /reminders: MemberReminder[]
  * - GET /schedules: MemberSchedules (members' schedules: only with Personal assistant on)
@@ -53,6 +56,9 @@ export const MEMBER_APP_ROUTES:readonly (readonly ['GET'|'POST',RegExp,MemberApp
   ['POST',new RegExp(`^/tasks/(${TASK})$`),'update'],
   ['POST',new RegExp(`^/tasks/(${TASK})/comments$`),'comment'],
   ['POST',new RegExp(`^/tasks/(${TASK})/revert$`),'revert'],
+  ['GET',new RegExp(`^/tasks/(${TASK})/messages$`),'messages'],
+  ['GET',new RegExp(`^/tasks/(${TASK})/messages/around$`),'messages_around'],
+  ['GET',new RegExp(`^/tasks/(${TASK})/files/(${TASK})$`),'file'],
   ['POST',/^\/tasks\/order$/,'order'],
   ['GET',/^\/reminders$/,'reminders'],
   ['GET',/^\/schedules$/,'schedules'],
@@ -63,13 +69,13 @@ export const MEMBER_APP_ROUTES:readonly (readonly ['GET'|'POST',RegExp,MemberApp
 /** The routes that write tasks: each needs write access and counts against the write limit (sign-out, which every member
  * has, does neither). */
 export const MEMBER_APP_TASK_WRITES:readonly MemberAppRouteName[]=['create','update','comment','revert','order'];
-export interface MemberAppRouteMatch {name:MemberAppRouteName;task?:string;schedule?:string}
+export interface MemberAppRouteMatch {name:MemberAppRouteName;task?:string;file?:string;schedule?:string}
 /** The route `method path` names (path after the prefix, starting with '/', without the query), or null. */
 export function memberAppRoute(method:string,path:string):MemberAppRouteMatch|null {
   for(const [m,re,name] of MEMBER_APP_ROUTES) {
     if(m!==method)continue;
     const found=re.exec(path);
-    if(found)return !found[1]?{name}:name==='schedule'?{name,schedule:found[1]}:{name,task:found[1]};
+    if(found)return !found[1]?{name}:name==='schedule'?{name,schedule:found[1]}:{name,task:found[1],...(found[2]?{file:found[2]}:{})};
   }
   return null;
 }

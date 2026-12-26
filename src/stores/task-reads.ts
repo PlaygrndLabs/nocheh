@@ -224,7 +224,7 @@ type Said={event:string;space:string;account:string|null;name:string;at:number};
  *  from was said, `at`, in epoch milliseconds. */
 type Outcome={state:'done';applied:(ReadChange&{at?:number})[];unsure:ReadChange[];touched?:string[]}|{state:'skipped';reason:string}|{state:'waiting'};
 /** A reaction on a message, as a read is shown it (ADR-0460): when it was put, by whom, and its emoji. */
-type Put={at:number;account:string|null;name:string;reaction:string[]};
+export type Put={at:number;account:string|null;name:string;reaction:string[]};
 /** One that only an export lists (ADR-0464): the archive's `object` it is on, the number of the `user` who put it, and the
  *  `read` it has of its own once a rebuild asked for one. */
 type ExportedPut=Put&{object:string;user:string|null;read:string};
@@ -247,8 +247,10 @@ type Audience={space:string;whole:boolean;principal:Reader;binding:GuardBinding;
 const saidIn=(where:string|null,{space,whole}:Audience):where is string=>where===space||whole&&where!==null&&parentSpace(where)===space;
 /** The message that a reaction is put on, or that another answers, as the read of that one is shown it. */
 type Spoken={object:string;space:string;message:ShownMessage;seen:string[]};
+/** Where a message stands: the archive scope of its chat, the second it was sent, and its topic when it has one. */
+export type Placed={object:string;scope:string;at:number;topic:string|null};
 /** One message of a chat: who sent it and what it answers are `by`. */
-type Part={object:string;at:number;by:string[]|null};
+export type Part={object:string;at:number;by:string[]|null};
 /** The version of an edited message before the edit: as its app sent it, and its words. */
 type Earlier={message:Record<string,unknown>;words:string};
 /** What a trial read answered, with the question it was asked, applying nothing (ADR-0438). */
@@ -258,7 +260,7 @@ const cut=(text:unknown,limit:number):string=>{const chars=Array.from(typeof tex
 /** Who sent a group message, as its app or an export names them (ADR-0447): a received update's `from`, or an export's
  *  name and `from_id`, whose user number is the account the app sees. `own` marks an export's message of Nocheh's own bot
  *  account (`bots`), which is left out as Nocheh's live messages are. */
-function sender(message:any,bots:ReadonlySet<string>):{name:string;account:string|null;own:boolean} {
+export function sender(message:any,bots:ReadonlySet<string>):{name:string;account:string|null;own:boolean} {
   if(typeof message?.from_id==='string') {
     const user=/^user([1-9][0-9]{0,15})$/.exec(message.from_id)?.[1]??null;
     return {name:cut(message.from,100),account:user?appAccount('telegram',user):null,own:!!user&&bots.has(user)};
@@ -274,7 +276,7 @@ function captioned(words:Spoken,picture:Spoken|null):Spoken {
   return {...words,message:{...words.message,text},seen:[...words.seen,text]};
 }
 /** Whether a message carries a picture or another file: a received one, or one an export brought. */
-const carriesFile=(payload:any):boolean=>attachmentRefs(payload).length>0||['photo','file'].some(name=>typeof payload?.message?.[name]==='string');
+export const carriesFile=(payload:any):boolean=>attachmentRefs(payload).length>0||['photo','file'].some(name=>typeof payload?.message?.[name]==='string');
 /** Whether what a message carries is a picture: a photo, or an image sent as a file. */
 const carriesPicture=(message:any):boolean=>!!message?.photo||/^image\//i.test(message?.document?.mime_type??message?.mime_type??'');
 /** What Nocheh reads in a picture, for a read, which is shown how a text starts (ADR-0495): `images.read` ends with what the picture
@@ -285,7 +287,7 @@ function pictured(read:string):string {
 }
 /** What the same person sent in a row with the message `own` of `row`, in answer to the same message or to none: before it and
  *  after it, the nearest first. */
-function inARow(row:readonly Part[],own:string):Part[][] {
+export function inARow(row:readonly Part[],own:string):Part[][] {
   const place=row.findIndex(part=>part.object===own),by=row[place]?.by,same=(part:Part)=>!!by?.[0]?.startsWith('authored_by ')&&part.by?.join()===by.join();
   return [row.slice(0,Math.max(place,0)).reverse(),row.slice(place+1)].map(side=>{const end=side.findIndex(part=>!same(part));return end<0?side:side.slice(0,end);});
 }
@@ -882,11 +884,9 @@ export class TaskReadRepository {
         FROM (SELECT t.id,a.changes,coalesce((a.source->>'at')::bigint,floor(extract(epoch FROM a.at))::bigint) AS at FROM owner_tasks t JOIN owner_task_activity a ON a.task_id=t.id
           WHERE t.project_id=$1 AND t.state='open' AND t.deleted_at IS NULL AND t.archived_at IS NULL AND NOT t.tracks_topic) told GROUP BY 1`,[project])).rows
       .map(row=>[row.id as string,{id:row.id as string,at:Number(row.at),set:Number(row.set),from:new Set<string>()}]));
-    const links=(await s.control.query(`SELECT task_id AS task,source->>'event' AS event FROM owner_task_activity WHERE task_id=ANY($1::text[]) AND source ? 'event'
-      UNION SELECT task_id,event_id FROM task_scan_links WHERE task_id=ANY($1::text[])
-      UNION SELECT task,event_id FROM (SELECT unnest(tasks) AS task,event_id FROM task_reads WHERE state='done' AND tasks&&$1::text[]) r WHERE task=ANY($1::text[])`,[[...work.keys()]])).rows;
+    const links=await this.links([...work.keys()]);
     const sent=new Map((await s.archive.pool.query(`SELECT o.event_id AS event,r.object_id AS object,e.scope,e.occurred_at::bigint AS at FROM source_observations o JOIN source_revisions r ON r.id=o.revision_id
-      JOIN events e ON e.id=o.event_id WHERE o.event_id=ANY($1::text[]) AND e.occurred_at ~ '^[0-9]{1,12}$'`,[[...new Set(links.map(row=>row.event as string))]])).rows.map(row=>[row.event as string,row]));
+      JOIN events e ON e.id=o.event_id WHERE o.event_id=ANY($1::text[]) AND e.occurred_at ~ '^[0-9]{1,12}$'`,[[...new Set(links.map(link=>link.event))]])).rows.map(row=>[row.event as string,row]));
     for(const {task,event} of links) {
       const one=work.get(task)!,row=sent.get(event);
       if(!row)continue;
@@ -894,6 +894,16 @@ export class TaskReadRepository {
       if(scopes.includes(row.scope))one.from.add(row.object);
     }
     return [...work.values()].filter(({from})=>from.size).sort((a,b)=>a.at-b.at||(a.id<b.id?-1:1));
+  }
+  /** The messages, and the reactions to them, that each of these tasks comes from, by their events: the ones it was added or changed from,
+   *  and the ones a read or a scan found to be about it. A reaction that only an export lists has no event of its own in the archive:
+   *  `on` is the message it is on (ADR-0464). */
+  async links(tasks:readonly string[]):Promise<{task:string;event:string;on:string|null}[]> {
+    return (await this.s.control.query(`SELECT link.task,link.event,p.put->>'object' AS on FROM (
+        SELECT task_id AS task,source->>'event' AS event FROM owner_task_activity WHERE task_id=ANY($1::text[]) AND source ? 'event'
+        UNION SELECT task_id,event_id FROM task_scan_links WHERE task_id=ANY($1::text[])
+        UNION SELECT task,event_id FROM (SELECT unnest(tasks) AS task,event_id FROM task_reads WHERE state='done' AND tasks&&$1::text[]) r WHERE task=ANY($1::text[])) link
+      LEFT JOIN task_reads p ON p.event_id=link.event AND p.put IS NOT NULL`,[tasks])).rows;
   }
   /** The next tasks of that work for a scan to look at (ADR-0498), at most `most`, after the one that `after` names, whose last news came
    *  from the second `since` up to `until`, and how many are `left`; and the talk to look at them in, which is what was said of each since
@@ -978,7 +988,7 @@ export class TaskReadRepository {
     return own.flatMap(put=>on.has(put.object)?[{...on.get(put.object)!,put}]:[]).slice(-REACTIONS);
   }
   /** The newest version of each of these messages. */
-  private async newest(objects:readonly string[]):Promise<Record<string,any>[]> {
+  async newest(objects:readonly string[]):Promise<Record<string,any>[]> {
     return objects.length?(await this.s.archive.pool.query(newestOf('r.object_id=ANY($1::text[])'),[[...new Set(objects)]])).rows:[];
   }
 
@@ -1002,7 +1012,7 @@ export class TaskReadRepository {
     const shown=row?await this.look(row,to):null,own=shown&&{object:row!.object_id as string,...shown};
     if(!row||(own?own.message.worded||(await this.tasksOn([row.object_id])).length:!await this.wordless(row,to)))return own;
     const beside:Spoken[]=[];
-    for(const side of inARow(await this.around(row),row.object_id))for(const part of side) {
+    for(const side of inARow((await this.around([{object:row.object_id,scope:row.scope,at:Number(row.at),topic:row.topic}])).get(row.object_id)??[],row.object_id))for(const part of side) {
       const [next]=await this.newest([part.object]),words=next?await this.look(next,to):null;
       if(words?.message.worded){beside.push({object:part.object,...words});break;}
     }
@@ -1020,15 +1030,20 @@ export class TaskReadRepository {
     const {taskName,byAccount}=named(view),tasks=(await this.tasksNamed([on.object],taskName)).get(on.object);
     return {entry:wholeOne(on.message,seconds=>localMinute(seconds,view.zone),byAccount,tasks),seen:on.seen};
   }
-  /** What stood around the message of `row` in its chat, or in its topic (ADR-0513), within POST_SECONDS, itself among it, in the order it
-   *  was sent. */
-  private async around(row:Record<string,any>):Promise<Part[]> {
-    return (await this.s.archive.pool.query(`SELECT * FROM (SELECT DISTINCT ON (r.object_id) r.object_id AS object,e.occurred_at::bigint AS at,
+  /** What stood around each of these messages in its chat, or in its topic (ADR-0513), within POST_SECONDS, itself among it, in the order
+   *  it was sent. */
+  async around(messages:readonly Placed[]):Promise<Map<string,Part[]>> {
+    const found=new Map<string,Part[]>();
+    for(const row of messages.length?(await this.s.archive.pool.query(`SELECT near.own,part.* FROM unnest($1::text[],$2::text[],$3::bigint[],$4::text[]) AS near(own,scope,at,topic)
+      CROSS JOIN LATERAL (SELECT DISTINCT ON (r.object_id) r.object_id AS object,e.occurred_at::bigint AS at,
           (SELECT array_agg(a.kind||' '||a.target_id ORDER BY a.kind,a.target_id) FROM source_relations a WHERE a.event_id=e.id AND a.kind IN ('authored_by','reply_to')) AS by
         FROM events e JOIN source_observations o ON o.event_id=e.id JOIN source_revisions r ON r.id=o.revision_id
-        WHERE e.scope=$1 AND e.occurred_at BETWEEN ($2::bigint-$3::bigint)::text AND ($2::bigint+$3::bigint)::text AND e.occurred_at ~ '^[0-9]{10}$' AND ${chatHistorySql('e')}
-          AND o.metadata->'audience'->>'topic_id' IS NOT DISTINCT FROM $4::text AND convert_from(e.payload,'UTF8')::jsonb ?| ARRAY['message','edited_message'] ORDER BY r.object_id,e.received_at DESC,e.id DESC) part ORDER BY at,object`,
-      [row.scope,row.at,POST_SECONDS,row.topic])).rows.map(row=>({object:row.object,at:Number(row.at),by:row.by}));
+        WHERE e.scope=near.scope AND e.occurred_at BETWEEN (near.at-$5::bigint)::text AND (near.at+$5::bigint)::text AND e.occurred_at ~ '^[0-9]{10}$' AND ${chatHistorySql('e')}
+          AND o.metadata->'audience'->>'topic_id' IS NOT DISTINCT FROM near.topic AND convert_from(e.payload,'UTF8')::jsonb ?| ARRAY['message','edited_message']
+        ORDER BY r.object_id,e.received_at DESC,e.id DESC) part ORDER BY near.own,part.at,part.object`,
+      [messages.map(one=>one.object),messages.map(one=>one.scope),messages.map(one=>one.at),messages.map(one=>one.topic),POST_SECONDS])).rows:[])
+      found.set(row.own,[...found.get(row.own)??[],{object:row.object,at:Number(row.at),by:row.by}]);
+    return found;
   }
   /** The tasks each of these messages was about when it was read, by its event: the ones its own read changed or was plainly
    *  about (ADR-0460), and the ones a history scan changed from it or found it to be about (ADR-0465). Not one that a rebuild put in
@@ -1042,7 +1057,7 @@ export class TaskReadRepository {
     return found;
   }
   /** The same by message, in any of its versions. */
-  private async tasksBy(objects:readonly string[]):Promise<Map<string,string[]>> {
+  async tasksBy(objects:readonly string[]):Promise<Map<string,string[]>> {
     const versions=await this.versions(objects),told=await this.tasksOf(versions.map(item=>item.event_id)),found=new Map<string,string[]>();
     for(const {object_id,event_id} of versions)if(told.has(event_id))found.set(object_id,[...new Set([...found.get(object_id)??[],...told.get(event_id)!])]);
     return found;
@@ -1521,16 +1536,15 @@ export class TaskReadRepository {
 
   /** The reactions on messages a read is shown (ADR-0460), as they stand, oldest first: those received, and those only an
    *  export lists (ADR-0464). A read of a reaction is not shown that one, `but`, again. */
-  private async reactionsOn(objects:readonly string[],to:Omit<Audience,'space'|'whole'>,but=''):Promise<{object:string;put:Put}[]> {
+  async reactionsOn(objects:readonly string[],to:Omit<Audience,'space'|'whole'>,but=''):Promise<{object:string;put:Put}[]> {
     const s=this.s,puts:{object:string;put:Put}[]=(await this.exportedPuts('p.target_id=ANY($1::text[])',[objects],to.bots)).filter(put=>put.read!==but).map(put=>({object:put.object,put}));
     const live=(await s.control.query(`SELECT target_id,event_id FROM reaction_states WHERE mode='individual' AND target_id=ANY($1::text[]) ORDER BY updated_at DESC,event_id LIMIT $2`,
       [objects,REACTIONS*5])).rows.filter(row=>row.event_id!==but);
-    const captured=await s.archive.capturedMany(live.map(row=>row.event_id as string)),changes:{object:string;change:any}[]=[];
+    const captured=[...(await s.archive.capturedMany(live.map(row=>row.event_id as string))).values()].map(source=>source.reference);
+    const open=await s.access.readable(to.principal,captured,to.binding),copies=await s.guards.readMany(captured.filter(({id})=>open.get(id)).map(({id})=>'events:'+id),to.binding);
+    const changes:{object:string;change:any}[]=[];
     for(const row of live) {
-      const reference=captured.get(row.event_id)?.reference;
-      if(!reference||!await s.access.canRead(to.principal,reference,to.binding))continue;
-      const guarded=await s.guards.read('events:'+row.event_id,to.binding).catch(error=>{if(error instanceof HttpError)return null;throw error;});
-      const change=(guarded?.value as any)?.payload?.message_reaction;
+      const change=(copies.get('events:'+row.event_id) as any)?.payload?.message_reaction;
       if(change&&Number.isSafeInteger(change.date))changes.push({object:row.target_id,change});
     }
     // Without an answer from Telegram the chat is still read, with a custom emoji it never told of as just that.
