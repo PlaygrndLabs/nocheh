@@ -2022,7 +2022,7 @@ test('old work in the backlog is counted, closed at once and opened again', asyn
   await page.getByRole('radio', {name: /^Dropped/}).click();
   await table.getByRole('button', {name: 'Compare the old fence quotes'}).click();
   await page.getByText('Reason: Nobody mentioned it for 60 days.').waitFor();
-  await page.keyboard.press('Escape');
+  await escape(page);
   await page.getByRole('tab', {name: /^Open/}).click();
   await page.getByRole('radio', {name: /^Backlog/}).click();
   await closing.click();
@@ -2379,7 +2379,7 @@ test('Connections is a tree: you and each live project, with their services unde
   await setup.getByRole('link', {name: 'Google Sheets API'}).waitFor();
   await setup.getByRole('status').filter({hasText: 'Waiting for your Google keys…'}).waitFor();
   assert.equal(await setup.getByRole('link', {name: 'Gmail API'}).count(), 0);
-  await page.keyboard.press('Escape');
+  await escape(page);
   await setup.waitFor({state: 'detached'});
   await card.waitFor();
   assert.deepEqual(problems, []);
@@ -2698,7 +2698,7 @@ test('a repository is linked to a project from Connections or from the project, 
   await ofProject.getByRole('link', {name: 'Manage GitHub for Aurora field guide'}).click();
   await github.waitFor();
   assert.equal(new URL(page.url()).hash, '#connections?service=github&project=' + 'ab'.repeat(32));
-  await page.keyboard.press('Escape');
+  await escape(page);
   await github.waitFor({state: 'detached'});
   assert.equal(new URL(page.url()).hash, '#connections');
   // Another project can take it over, but only after a question that says who loses it.
@@ -3279,7 +3279,7 @@ test('an opened task shows the chat it comes from: who said what, answers tied t
   await viewer.getByRole('button', {name: 'Next photo'}).click();
   await viewer.getByText('4 of 4').waitFor();
   assert.equal(await viewer.getByRole('button', {name: 'Next photo'}).isDisabled(), true);
-  await page.keyboard.press('Escape');
+  await escape(page);
   await viewer.waitFor({state: 'detached'});
   assert.equal(await panel.isVisible(), true, 'the task stays open');
   assert.equal(await photo.evaluate(node => node === document.activeElement), true);
@@ -3477,7 +3477,7 @@ test('Projects is a tree: each project holds its groups, each group its topics, 
   const garden = tree.getByRole('row').filter({hasText: 'No groups yet.'});
   await garden.getByRole('button', {name: 'Add a group'}).click();
   await page.getByRole('menuitem', {name: /Aurora planning.*Aurora field guide/}).waitFor();
-  await page.keyboard.press('Escape');
+  await escape(page);
   await tree.getByRole('button', {name: 'Add to a project: Garden swap'}).click();
   await page.getByRole('menuitem', {name: 'Garden redesign'}).click();
   const ask = page.getByRole('alertdialog', {name: 'Add Garden swap to Garden redesign?'});
@@ -4822,7 +4822,7 @@ test('Usage, Messages and Inbox › History are tables of ten rows a page', asyn
   await replies.getByRole('button', {name: 'Aurora planning › Iceland planning'}).first().click();
   const timing = page.getByRole('dialog', {name: 'Reply timing'});
   await timing.getByText('Aurora planning › Iceland planning').waitFor();
-  await page.keyboard.press('Escape');
+  await escape(page);
   await timing.waitFor({state: 'detached'});
   await page.getByRole('button', {name: 'Older'}).click();
   await settles(replies.locator('tbody tr'), 2);
@@ -5046,7 +5046,7 @@ test('an uncertain task marked as seen stops counting on Health and shows Seen i
   const drawer = page.getByRole('dialog');
   await drawer.getByRole('button', {name: 'Mark as seen'}).click();
   await drawer.getByText(/ by you$/).waitFor();
-  await page.keyboard.press('Escape');
+  await escape(page);
   await tasks.getByText('Seen', {exact: true}).first().waitFor();
   await page.goto(origin + '/#system?view=health');
   const after = page
@@ -6132,6 +6132,14 @@ async function openMember(id, options = {}) {
   await page.waitForLoadState('networkidle');
   return {page, problems, answers};
 }
+/**
+ * Presses Escape once the page has nothing left to do. A window that just opened is drawn a moment before it listens for
+ * the key, and until then the key closes the window under it.
+ */
+async function escape(page) {
+  await page.evaluate(() => new Promise(done => requestIdleCallback(() => done())));
+  await page.keyboard.press('Escape');
+}
 /** Waits for a list to settle on a count, after a filter reloads it. */
 async function settles(locator, expected) {
   for (let tries = 0; tries < 50 && (await locator.count()) !== expected; tries++)
@@ -7144,7 +7152,7 @@ test('Saved secrets lists each secret without its value, and keeps one to the si
   await drawer.getByText('Not saved yet. Save at the top of the page.').waitFor();
   assert.deepEqual(posts, []);
   // Closing the secret keeps its edit for the Save bar.
-  await page.keyboard.press('Escape');
+  await escape(page);
   await drawer.waitFor({state: 'hidden'});
   await table.getByText('Not saved').waitFor();
   await page.getByRole('button', {name: 'Save', exact: true}).click();
@@ -7462,7 +7470,7 @@ test('People says a name the owner set is shown to everyone, and keeps a private
   // Their panel says others hear the name Telegram gave (ADR-0328).
   await devon.click();
   await drawer.getByText('Others hear this name.', {exact: false}).waitFor();
-  await page.keyboard.press('Escape');
+  await escape(page);
   await drawer.waitFor({state: 'detached'});
   await mira.click();
   await drawer.getByText('Everyone sees this name', {exact: false}).waitFor();
@@ -7546,7 +7554,7 @@ test('Facts’ filters: the chosen person stays chosen while searching, and othe
     'true',
     'the chosen one is marked',
   );
-  await page.keyboard.press('Escape');
+  await escape(page);
   await people.waitFor({state: 'detached'});
   assert.equal(await page.getByRole('searchbox', {name: 'About person'}).inputValue(), '');
   // Taking the person out again shows everyone's facts.
@@ -7698,10 +7706,10 @@ test('Cmd+K search finds pages, settings, chats, members, people, projects, task
   // Before anything is typed it lists every page; Escape closes it, and the sidebar button opens it too.
   await page.keyboard.press('Control+k');
   assert.equal(await page.getByRole('option').count(), pages.length);
-  await page.keyboard.press('Escape');
+  await escape(page);
   await page.getByRole('dialog').waitFor({state: 'detached'});
   await page.getByRole('button', {name: /^Search/}).click();
-  await page.keyboard.press('Escape');
+  await escape(page);
   const cases = [
     ['mira', 'Chats', 'Mira Chen', /#chats\?chat=73$/],
     ['mira', 'Members', 'Mira Chen', new RegExp('#members\\?member=' + MIRA + '$')],
@@ -7731,12 +7739,12 @@ test('Cmd+K search finds pages, settings, chats, members, people, projects, task
   await chats.first().waitFor();
   assert.match(await chats.first().textContent(), /^Aurora planning\s*Group in Aurora field guide/);
   assert.equal(await chats.filter({hasText: 'Topic in Aurora planning'}).count(), 0);
-  await page.keyboard.press('Escape');
+  await escape(page);
   await search(page, 'old apartment');
   await results(page, 'Projects')
     .getByRole('option', {name: /Old apartment move\s*Archived project/})
     .waitFor();
-  await page.keyboard.press('Escape');
+  await escape(page);
   // The arrow keys and Enter pick a result.
   const box = await search(page, 'speed');
   await results(page, 'Settings').getByRole('option').first().waitFor();
@@ -8104,7 +8112,7 @@ test('the mini app opens on Tasks: one list picker, short rows, a tick to finish
   await add.getByRole('button', {name: 'Add', exact: true}).click();
   await page.getByText('Added to Personal.').waitFor();
   assert.equal(await add.getByRole('textbox', {name: 'Task', exact: true}).inputValue(), '');
-  await page.keyboard.press('Escape');
+  await escape(page);
   const row = page.getByRole('listitem').filter({hasText: title});
   await row.waitFor();
 
@@ -8118,7 +8126,7 @@ test('the mini app opens on Tasks: one list picker, short rows, a tick to finish
   // Every other field is one tap away, in the dashboard's own form.
   await task.getByRole('button', {name: 'All fields'}).click();
   await page.getByRole('dialog', {name: 'Task', exact: true}).getByLabel('Repeat').waitFor();
-  await page.keyboard.press('Escape');
+  await escape(page);
   await task.getByRole('button', {name: 'Back'}).click();
   await row.getByText('In progress').waitFor();
 
@@ -8145,7 +8153,7 @@ test('the mini app opens on Tasks: one list picker, short rows, a tick to finish
   await add.getByRole('textbox', {name: 'Task', exact: true}).fill(sign);
   await add.getByRole('button', {name: 'Add', exact: true}).click();
   await page.getByText('Added to Aurora planning.').waitFor();
-  await page.keyboard.press('Escape');
+  await escape(page);
   await page
     .getByRole('listitem')
     .filter({hasText: sign})
@@ -8290,7 +8298,7 @@ test('the mini app shows the same open tasks as a list by place or as a board by
     .click();
   await stage.getByRole('radio', {name: 'In progress', checked: true}).waitFor();
   assert.equal(await stage.getByRole('button', {name: /^Stop tracking/}).count(), 0);
-  await page.keyboard.press('Escape');
+  await escape(page);
   await view.getByRole('radio', {name: 'List'}).click();
   assert.match(page.url(), /#tasks\?list=8{64}&group=-10042$/);
   // Tasks tapped while it shows goes back to every list.
@@ -8647,7 +8655,7 @@ test('the mini app keeps Health, the archive and trash, the look and signing out
   await page.getByRole('dialog', {name: 'New task'}).getByRole('textbox', {name: 'Task', exact: true}).fill(title);
   await page.keyboard.press('Enter');
   await page.getByText(/^(Added to .+|Task added)\.$/).waitFor();
-  await page.keyboard.press('Escape');
+  await escape(page);
   const row = page.getByRole('listitem').filter({hasText: title});
   await row.getByRole('button', {name: new RegExp('^' + title)}).click();
   await page.getByRole('dialog', {name: title}).getByRole('button', {name: 'More actions'}).click();
@@ -8917,7 +8925,7 @@ test('Facts learning turns off and on at once from Long-term memory, and Facts s
   );
   await cabin.getByRole('button', {name: /The cabin/}).click();
   await page.getByRole('dialog').getByRole('button', {name: 'Retire'}).waitFor();
-  await page.keyboard.press('Escape');
+  await escape(page);
   await page.getByRole('dialog').waitFor({state: 'detached'});
   await page.getByRole('radio', {name: 'Saved by Nocheh itself', checked: true}).waitFor();
   await page.getByRole('link', {name: 'Turn it on'}).click();
