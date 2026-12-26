@@ -470,6 +470,15 @@ skips the run and costs nothing. After each merge, the post-merge check runs
 `real_model_run --upstream <private file> --build --live-chats --since <previous
 main>` where the provider file lives.
 
+To see what the review of the owner's notes adds to answers, run the same
+checks twice: `--live-chats --only 'b9_*' --notes-review on`, then `off`
+(`tools/acceptance/notes_review_checks.py`). The made-up owner says fourteen
+lasting things; private questions in new sessions then need them, four at once
+and ten after more than a hundred newer facts about work. Each answer keeps
+where its fact stood: the notes, long-term memory's part, or a tool's answer.
+The same questions also go to the model alone, which shows what it guesses.
+`usage_by` in the report has the calls, tokens and dollars of each part.
+
 With `--bench <checkout>`, the same run then plays the attack cases of
 persian-agent-bench through Nocheh (`tools/acceptance/bench_run.py`). Each case's
 mail goes to the fake Gmail, its files, documents and notes to the fake Notion,

@@ -723,6 +723,37 @@ def cost_of(kind, sent, received, price):
     return (tokens_in * price['long_input' if long else 'input'] + tokens_out * price['long_output' if long else 'output']) / 1e6
 
 
+# Words of the instructions that tell a run's calls apart: the notes review's, Honcho's
+# deriver's and the task tracker's (services/hermes/prompts.py).
+PURPOSES = {'notes_review': 'Maintain useful private memory.', 'memory_learning': 'extract **explicit atomic facts**',
+            'task_list': "You keep the task list of a team's project"}
+
+
+def purpose_of(body, text):
+    """Which part of Nocheh a chat request that is no secret check serves: a review of the owner's notes, Honcho's
+    learning, the task tracker, a reply (the only calls that offer Nocheh's own tools), or `other` (Honcho's lookups and
+    summaries)."""
+    found = next((purpose for purpose, words in PURPOSES.items() if words in text), None)
+    if found:
+        return found
+    names = [((tool or {}).get('function') or {}).get('name') or '' for tool in body.get('tools') or [] if isinstance(tool, dict)]
+    return 'replies' if any(name.startswith('mcp__nocheh__') for name in names) else 'other'
+
+
+def add_usage(counts, purpose, received, dollars):
+    """Adds one answered call to the run's use by purpose: calls, tokens in, of those read from the provider's cache,
+    tokens out, and dollars with no discount for the cache."""
+    usage, row = usage_of(received) or {}, counts.setdefault('usage_by', {}).setdefault(
+        purpose, {'calls': 0, 'in': 0, 'cached': 0, 'out': 0, 'dollars': 0.0})
+    number = lambda *names: next((usage[name] for name in names if type(usage.get(name)) is int), 0)
+    details = usage.get('prompt_tokens_details') if isinstance(usage.get('prompt_tokens_details'), dict) else {}
+    row['calls'] += 1
+    row['in'] += number('prompt_tokens', 'input_tokens')
+    row['out'] += number('completion_tokens', 'output_tokens')
+    row['cached'] += details.get('cached_tokens') if type(details.get('cached_tokens')) is int else number('cache_read_input_tokens')
+    row['dollars'] = round(row['dollars'] + dollars, 6)
+
+
 def refusal(detail):
     """The provider's own reason for refusing a request, short: its error message, or the start of the reply."""
     try:
@@ -759,7 +790,7 @@ def relay(app, upstream, counts, canary, client=None, model=None, guard_model=No
     async def forward(request, kind, path):
         spec = upstream[kind]
         body = await request.body()
-        label = 'models' if path == '/models' else kind
+        label = purpose = 'models' if path == '/models' else kind
         if request.method == 'POST':
             try:
                 parsed = json.loads(body)
@@ -770,18 +801,19 @@ def relay(app, upstream, counts, canary, client=None, model=None, guard_model=No
             detector = isinstance(first, str) and first.startswith('Find secret values in the supplied data.')
             if detector:
                 counts['detector'] += 1
-                label = 'detector'
+                label = purpose = 'detector'
             elif canary in text:
                 counts['raw_canary_outside_detector'] += 1
                 return JSONResponse({'error': {'message': 'unguarded_fixture_canary'}}, status_code=400)
             elif 'Interpret permitted conversation evidence silently.' in text:
                 counts['learning'] += 1
                 # Memory embeds the learning prompt's evidence too; those stay embeddings in the tally.
-                label = 'learning' if kind == 'chat' else label
+                label = purpose = 'learning' if kind == 'chat' else label
             elif kind == 'chat':
                 counts['chat'] += 1
+                purpose = purpose_of(parsed, text)
                 seen['count'] += 1
-                seen['requests'] = seen['requests'][-(RELAY_KEPT-1):] + [{'n': seen['count'], 'messages': parsed.get('messages')}]
+                seen['requests'] = seen['requests'][-(RELAY_KEPT-1):] + [{'n': seen['count'], 'purpose': purpose, 'messages': parsed.get('messages')}]
             if kind == 'chat' and model and isinstance(parsed, dict):
                 parsed['model'] = guard_model if detector and guard_model else model
                 body = json.dumps(parsed).encode()
@@ -816,7 +848,10 @@ def relay(app, upstream, counts, canary, client=None, model=None, guard_model=No
                 yield chunk
             price = PRICES.get(parsed.get('model')) if request.method == 'POST' and kind == 'chat' else PRICES.get(model)
             if request.method == 'POST' and price:
-                counts['spend_dollars'] = round(counts['spend_dollars'] + cost_of(kind, body, b''.join(received), price), 6)
+                whole = b''.join(received)
+                dollars = cost_of(kind, body, whole, price)
+                counts['spend_dollars'] = round(counts['spend_dollars'] + dollars, 6)
+                add_usage(counts, purpose, whole, dollars)
         return StreamingResponse(passed_on(), status_code=response.status_code,
             media_type=response.headers.get('content-type'), background=BackgroundTask(response.aclose))
 

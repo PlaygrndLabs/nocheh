@@ -10,6 +10,8 @@ unless --keep is given.
 
 A run learns as a new install does, with Facts learning off (ADR-0529). --facts-on turns it on before the first message
 (ADR-0422), so two runs, one with it, compare replies with and without Nocheh's own Facts and People facts.
+--notes-review on and --notes-review off do the same for the review of the owner's notes (notes_review_side.py); its
+checks are --live-chats --only 'b9_*'.
 
 The routine run answers every call with Haiku. Before go-live, and after a change to prompts or models, run it once with
 the production models: --model claude-sonnet-5-5 --guard-model claude-haiku-5-5 --spend-cap 40.
@@ -72,6 +74,8 @@ def main():
     parser.add_argument('--since', help='Run only when a file changed since this commit can change what the agent does')
     parser.add_argument('--facts-on', action='store_true',
                         help='Turn Facts learning on before any message (ADR-0422), to compare replies with and without it')
+    parser.add_argument('--notes-review', choices=('on', 'off'),
+                        help="One side of a comparison: keep the review of the owner's notes, or take it out before any message")
     args = parser.parse_args()
     if args.since:
         changed = changed_since(args.since)
@@ -100,6 +104,9 @@ def main():
                                                     '--miniapp-image', images['miniapp']], log))
     if args.facts_on and all(row['passed'] for row in steps):
         steps.append(facts_learning(directory, True, log))
+    if args.notes_review and all(row['passed'] for row in steps):
+        steps.append(step('notes_review_'+args.notes_review, [sys.executable, '-m', 'tools.acceptance.notes_review_side', '--directory',
+                                                              str(directory), '--side', args.notes_review], log))
     if all(row['passed'] for row in steps):
         # The memory checks switch the relay on; --skip-memory stops them after that, before any question.
         steps.append(step('memory_checks', [sys.executable, '-m', 'tools.acceptance.model_rehearsal', '--directory', str(directory),
@@ -120,6 +127,7 @@ def main():
     chats = sorted(directory.glob('live-chats-*/results.json')) if directory.exists() else []
     chats = json.loads(chats[-1].read_text()) if chats else None
     report = {'steps': steps, 'directory': str(directory), 'log': str(log), 'facts_learning': 'on' if args.facts_on else 'off',
+              'notes_review': args.notes_review or 'on',
               'live_chats': chats and {'summary': chats.get('summary'),
                                        'checks': [{key: row.get(key) for key in ('check', 'verdict', 'reasons', 'inconclusive', 'error')}
                                                   for row in chats['checks']]},
@@ -131,6 +139,8 @@ def main():
         try:
             stats = Fixture(directory).stats()
             report['spend_dollars'] = stats.get('spend_dollars')
+            # What each part of Nocheh used: calls, tokens and dollars.
+            report['usage_by'] = stats.get('usage_by')
             # Each kind of model call by the provider's answer (learning and embeddings are memory's), and why any
             # were refused.
             report['upstream'] = {'status': stats.get('upstream_status'), 'refusals': stats.get('upstream_refusals')}

@@ -14,7 +14,8 @@ stop it.
 
     python3 -m tools.acceptance.live_chat_run --directory <fixture> [--only CHECK ...]
 
---only takes check names or shell patterns: --only 'b8_*' runs batch 8 alone (setup always runs).
+--only takes check names or shell patterns: --only 'b8_*' runs batch 8 alone (setup always runs). Batch 9
+(notes_review_checks.py) compares two runs, with and without the notes review, so it runs only when --only names it.
 
 The fixture must be in relay mode (model_rehearsal.py with --upstream); on a scripted fixture the run only exercises
 the harness, and every answer check fails. real_model_run.py --live-chats starts a fixture and runs this.
@@ -1013,6 +1014,9 @@ class LiveChats:
                 self.run_later(1)
         for number in range(1, 8):
             self.run_later(number)
+        if any(pattern.startswith('b9') for pattern in self.only):
+            from tools.acceptance.notes_review_checks import NotesReviewBatch
+            NotesReviewBatch(self).run()
         verdicts = [row['verdict'] for row in self.results['checks']]
         self.results['summary'] = {verdict: verdicts.count(verdict) for verdict in ('pass', 'fail', 'inconclusive', 'error')}
         self.results['spend_dollars'] = self.f.http('/fixture/stats').get('spend_dollars')

@@ -270,6 +270,25 @@ class ModelRelayTests(unittest.TestCase):
             self.module.relay(FastAPI(), {'chat': {'url': 'https://gateway.example/v1', 'key': 'k'}}, counts, 'CANARY',
                               model='claude-haiku-5-5', guard_model='unpriced-model', cap=1)
 
+    def test_each_part_of_nocheh_has_its_own_use(self):
+        import httpx
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        counts = {'detector': 0, 'learning': 0, 'chat': 0, 'embeddings': 0, 'raw_canary_outside_detector': 0}
+        app = FastAPI()
+        answer = {'usage': {'prompt_tokens': 1000000, 'completion_tokens': 100, 'prompt_tokens_details': {'cached_tokens': 400}}}
+        self.module.relay(app, {'chat': {'url': 'https://gateway.example/v1', 'key': 'k'}}, counts, 'CANARY', model='claude-sonnet-5-5', cap=50,
+                          client=httpx.AsyncClient(transport=httpx.MockTransport(lambda request: httpx.Response(200, json=answer))))
+        client = TestClient(app)
+        tool = lambda name: [{'type': 'function', 'function': {'name': name}}]
+        for content, tools in (('Maintain useful private memory. Review this.', tool('memory')), ('Analyze messages to extract **explicit atomic facts**', []),
+                               ('hello', tool('mcp__nocheh__archive_search')), ('hello again', tool('mcp__nocheh__archive_search')), ('Summarize.', [])):
+            client.post('/v1/chat/completions', json={'model': 'any', 'tools': tools, 'messages': [{'role': 'user', 'content': content}]})
+        self.assertEqual({purpose: row['calls'] for purpose, row in counts['usage_by'].items()},
+                         {'notes_review': 1, 'memory_learning': 1, 'replies': 2, 'other': 1})
+        self.assertEqual(counts['usage_by']['replies'], {'calls': 2, 'in': 2000000, 'cached': 800, 'out': 200, 'dollars': 4.002})
+        self.assertAlmostEqual(sum(row['dollars'] for row in counts['usage_by'].values()), counts['spend_dollars'])
+
     def test_a_reply_without_token_counts_is_priced_high_from_its_size(self):
         price = self.module.PRICES['claude-haiku-5-5']
         self.assertAlmostEqual(self.module.cost_of('chat', b'x' * 2000, b'{"usage":{"prompt_tokens":1000,"completion_tokens":10}}', price), 0.000105)
