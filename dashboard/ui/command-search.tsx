@@ -129,6 +129,8 @@ const unmark = (element: HTMLElement) => {
 /** Once the page has drawn it, scrolls to a setting or row, puts the cursor in it if it takes one, and marks it briefly. */
 export function reveal(target: SearchTarget, timeout = 4000) {
   const started = Date.now();
+  // The last result's mark goes at once: until this one is found, nothing on the page reads as found.
+  for (const old of document.querySelectorAll<HTMLElement>('[data-search-found]')) unmark(old);
   const attempt = () => {
     const element = findTarget(target);
     if (!element) {
