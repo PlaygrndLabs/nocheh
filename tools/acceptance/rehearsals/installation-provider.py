@@ -726,13 +726,13 @@ def cost_of(kind, sent, received, price):
 # Words of the instructions that tell a run's calls apart: the notes review's, Honcho's
 # deriver's and the task tracker's (services/hermes/prompts.py).
 PURPOSES = {'notes_review': 'Maintain useful private memory.', 'memory_learning': 'extract **explicit atomic facts**',
-            'task_list': "You keep the task list of a team's project"}
+            'memory_lookup': "You are Honcho's dialectic", 'task_list': "You keep the task list of a team's project"}
 
 
 def purpose_of(body, text):
     """Which part of Nocheh a chat request that is no secret check serves: a review of the owner's notes, Honcho's
-    learning, the task tracker, a reply (the only calls that offer Nocheh's own tools), or `other` (Honcho's lookups and
-    summaries)."""
+    learning, a lookup in Honcho, the task tracker, a reply (the only calls that offer Nocheh's own tools), or `other`
+    (Honcho's summaries)."""
     found = next((purpose for purpose, words in PURPOSES.items() if words in text), None)
     if found:
         return found

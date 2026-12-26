@@ -128,7 +128,7 @@ def main():
     chats = json.loads(chats[-1].read_text()) if chats else None
     report = {'steps': steps, 'directory': str(directory), 'log': str(log), 'facts_learning': 'on' if args.facts_on else 'off',
               'notes_review': args.notes_review or 'on',
-              'live_chats': chats and {'summary': chats.get('summary'),
+              'live_chats': chats and {'summary': chats.get('summary'), 'stopped': chats.get('stopped'),
                                        'checks': [{key: row.get(key) for key in ('check', 'verdict', 'reasons', 'inconclusive', 'error')}
                                                   for row in chats['checks']]},
               'memory': observed and {'summary': observed.get('summary'),
@@ -141,6 +141,8 @@ def main():
             report['spend_dollars'] = stats.get('spend_dollars')
             # What each part of Nocheh used: calls, tokens and dollars.
             report['usage_by'] = stats.get('usage_by')
+            # Calls refused because the run had reached its spend cap.
+            report['spend_refused'] = stats.get('spend_refused', 0)
             # Each kind of model call by the provider's answer (learning and embeddings are memory's), and why any
             # were refused.
             report['upstream'] = {'status': stats.get('upstream_status'), 'refusals': stats.get('upstream_refusals')}
