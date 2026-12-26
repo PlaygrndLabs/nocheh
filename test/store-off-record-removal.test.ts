@@ -44,7 +44,16 @@ test('the one-time removal counts the marked messages, removes exactly those wit
       await stores.control.query(`INSERT INTO capture_effect_receipts(operation_id,derived_id,state,sources) VALUES($1,$1,'delivered',$2)`,[operation,JSON.stringify(replies.map(id=>({id})))]);
     };
     await answers([answer,...parts],1);
-    await stores.control.query(`INSERT INTO owner_tasks(id,title,status_id,origin,source_event) VALUES($1,'Synthetic task','open','chat',$2)`,[digest(prefix+':task'),marked]);
+    const task=digest(prefix+':task');
+    await stores.control.query(`INSERT INTO owner_tasks(id,title,status_id,origin,source_event) VALUES($1,'Synthetic task','open','chat',$2)`,[task,marked]);
+    // The words that tell its work stand in both messages (ADR-0530), as its history and a read of the other one keep too.
+    const quotes=(...ids:string[])=>JSON.stringify(ids.map(event=>({event,from:0,to:9,hash:'0'.repeat(16)}))),both=quotes(marked,lunch);
+    await stores.control.query('UPDATE owner_tasks SET said=$2 WHERE id=$1',[task,both]);
+    await stores.control.query(`INSERT INTO owner_task_activity(task_id,actor,origin,changes,before) VALUES($1,'{"kind":"nocheh"}','chat','{"said":true}',$2)`,[task,`{"title":"Synthetic","said":${both}}`]);
+    await stores.control.query(`INSERT INTO task_reads(event_id,state,answer,applied,unsure) VALUES($1,'done',$2,$3,$3)
+      ON CONFLICT(event_id) DO UPDATE SET state='done',answer=$2,applied=$3,unsure=$3`,[lunch,`{"changes":[{"task":"t1","words":${both}}]}`,`[{"why":"Synthetic","fields":{"said":${both}}}]`]);
+    const held=async()=>(await stores.control.query(`SELECT t.said,a.before->'said' AS before,a.before->>'title' AS title,r.answer#>'{changes,0,words}' AS answer,r.applied#>'{0,fields,said}' AS applied,r.unsure#>'{0,fields,said}' AS unsure
+      FROM owner_tasks t JOIN owner_task_activity a ON a.task_id=t.id JOIN task_reads r ON r.event_id=$2 WHERE t.id=$1`,[task,lunch])).rows[0];
     // Only an import brought this one. The live copy of the next lost its hashtag, so its exported copy, kept for its photo, is
     // not judged.
     const old=await exported(10,'Synthetic code two #OFR'),edited=await live(11,'Synthetic plan'),before=await exported(11,'Synthetic plan #OFR',[{source_ref:'desktop:photo:photos/a.jpg',kind:'photo',state:'pending',metadata:{}}]);
@@ -122,6 +131,8 @@ test('the one-time removal counts the marked messages, removes exactly those wit
     assert.equal((await s.imports.approveLearning(owner,{batch:prefix,approved:true,event_ids:[old,before]})).accepted,1);
     await assert.rejects(s.imports.approveLearning(owner,{batch:prefix,approved:true,event_ids:[digest('never saved')]}),{code:'source_not_found'});
     assert.equal((await stores.control.query('SELECT count(*)::int AS n FROM owner_tasks WHERE source_event=$1',[marked])).rows[0].n,1,'a task made from it stays');
+    const {title,...left}=await held();
+    assert.deepEqual([title,...Object.values(left)],['Synthetic',...Array(5).fill(JSON.parse(quotes(lunch)))],'with the places of the words of the other message alone');
     const last=await remove({events:[back]});
     assert.deepEqual([last.code,last.waiting,last.brought_back,[marked,old,kept].every(id=>last.gone.includes(id))],[null,0,1,true],'what was removed is still known, for the exports kept');
 

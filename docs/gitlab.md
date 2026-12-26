@@ -30,8 +30,8 @@ a GitLab you host yourself, as long as it can reach the mini app's address.
 
 With **Update tasks from group messages** on in **Settings › Tasks**, Nocheh reads each push, and each merge request that
 is opened, made a draft or ready, approved, merged or closed, with the chat of the project's groups. It decides what the
-news changes in the task list, if anything: a stage, who a task waits on, its notes, or a new task. It makes only the
-changes it is sure of and sends no message.
+news changes in the task list, if anything: a stage, who a task waits on, what its work is, or a new task. It makes only
+the changes it is sure of and sends no message.
 
 - It sees the repository's name, the branch, who did it and the first line of each commit message; never code, file
   names, descriptions or comments. Write commit messages and branch names that say what the work is.

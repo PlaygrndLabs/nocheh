@@ -224,6 +224,7 @@ export const memberWords = {
   h_unarchived: 'Took it out of the archive',
   h_reminded: 'Sent a reminder',
   h_changed: 'Changed {fields}',
+  f_words: 'the words from the chat',
   f_notes: 'notes',
   f_due: 'due date',
   f_start: 'start date',

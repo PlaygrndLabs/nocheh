@@ -18,7 +18,7 @@ import {fixtureServices} from './fixture-agent.js';
 import {ALI,GP_GROUP_IDS,MEMBER_GP_ACCOUNT,MEMBER_GP_CHAT,MEMBER_GP_ID,NG_GROUP_IDS,OWNER,fixtureChats,memberAppMembers,seedAssignee,seedChats,seedMembers,type FixtureChats} from './fixture-groups.js';
 
 const owner:Reader={admin:true,scope:null};
-const change=(task:string,set:string[],values:Record<string,unknown>={})=>({task,set,title:'',stage:'',priority:0,waits_on:[],blocked_by:[],due:'',notes:'',item:'',sure:true,why:'The news shows it.',...values});
+const change=(task:string,set:string[],values:Record<string,unknown>={})=>({task,set,title:'',stage:'',priority:0,waits_on:[],blocked_by:[],due:'',words:[],item:'',sure:true,why:'The news shows it.',...values});
 
 // ADR-0458: a push, and what happens to a merge or pull request, start a read of the project's task list of their own, one
 // for each group of the project, with that group's chat.
@@ -102,7 +102,7 @@ test('news of a project\'s code is read by each of its groups with its own chat,
     const pay=await add('pay',{title:'Payment API',scope:project,group:B,status:'doing'});
     const said=await say('The login page is next, Ali reviews it. The test login is saffronpass',28);
     await react(said.message,'👀',27.5);
-    await say('Anything else for this week?',27,A_TG,null);
+    const week=await say('Anything else for this week?',27,A_TG,null);
     assert.equal(asked.length,0);
 
     // Pushes to one branch in a row are one read of each group, which waits a little for the next; another branch has its own.
@@ -123,7 +123,7 @@ test('news of a project\'s code is read by each of its groups with its own chat,
     // The question holds the project's list, the group's chat with its topics, and the push, through the secret check. What
     // the model is sure of is made, whatever it changes: here a stage, whose turn it is, a priority and a new task.
     answer=question=>[change(named(question,'Login page'),['stage','waits_on','priority'],{stage:'doing',waits_on:[who(question,'Ali the reviewer')],priority:3}),
-      change('new',['title','stage'],{title:'Label the other forms',stage:'todo',notes:'The labels of the remaining forms.'})];
+      change('new',['title','stage'],{title:'Label the other forms',stage:'todo',words:[{in:'news',says:'Label the fields'},{in:'chat.2',says:'Anything else for this week?'}]})];
     assert.equal(await read(),2);
     assert.deepEqual([(await rows(B))[0].reason,asked.length],['no_chat',1],'the other group has said nothing yet');
     const first=asked[0]!;
@@ -141,8 +141,9 @@ test('news of a project\'s code is read by each of its groups with its own chat,
     assert.ok(!/[a-f0-9]{64}/.test(JSON.stringify({...first,bound:''})),'tasks and people go under short names');
     let task=await s.tasks.get(owner,login.id) as any;
     assert.deepEqual([task.title,task.status,task.priority,task.assignees.map((person:any)=>person.id)],['Login page','doing',3,[ali]]);
-    const labels=(await db.query(`SELECT id,group_id,notes,created_by->>'kind' AS made_by FROM owner_tasks WHERE project_id=$1 AND title='Label the other forms'`,[project])).rows;
-    assert.deepEqual(labels.map(row=>[row.group_id,row.notes,row.made_by]),[[A,'The labels of the remaining forms.','nocheh']],'a new task is the group\'s');
+    const labels=(await db.query(`SELECT id,group_id,said,created_by->>'kind' AS made_by FROM owner_tasks WHERE project_id=$1 AND title='Label the other forms'`,[project])).rows;
+    assert.deepEqual(labels.map(row=>[row.group_id,row.said.map((quote:any)=>[quote.event,quote.from,quote.to]),row.made_by]),[[A,[[week.id,0,28]],'nocheh']],
+      'a new task is the group\'s, with the words of its chat; the news has no message to point at (ADR-0530)');
     // Its history names the push and who it is by, with the reason, in the message's place; a member sees the reason.
     const entry=task.activity[0];
     assert.deepEqual([entry.actor,entry.undo,entry.why,entry.message,entry.code],[{kind:'nocheh'},true,'The news shows it.',undefined,

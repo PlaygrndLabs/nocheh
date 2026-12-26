@@ -43,6 +43,7 @@ import {
 } from './shared';
 
 const fieldWords: Record<string, WordKey> = {
+  said: 'f_words',
   notes: 'f_notes',
   due_on: 'f_due',
   due_time: 'f_due',

@@ -33,6 +33,8 @@
  {"path": "/v1/tasks/update-cards", "owner_storage": false, "allowed_path": false},
  {"path": "/v1/tasks/rebuild", "owner_storage": true, "allowed_path": true},
  {"path": "/v1/tasks/look-again", "owner_storage": true, "allowed_path": true},
+ {"path": "/v1/tasks/words", "owner_storage": true, "allowed_path": true},
+ {"path": "/v1/tasks/words/undo", "owner_storage": true, "allowed_path": true},
  {"path": "/v1/tasks/reads/trial", "owner_storage": true, "allowed_path": true},
  {"path": "/v1/tasks/reads", "owner_storage": false, "allowed_path": false},
  {"path": "/v1/tasks/status-messages", "owner_storage": true, "allowed_path": true},

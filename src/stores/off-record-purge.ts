@@ -13,6 +13,7 @@ import {messageText} from '../rich-message.js';
 import {connectAdminStores,type StorePools} from './connections.js';
 import {searchText} from './search-words.js';
 import {removeReplacedWrites,requestIngest,retireWrites} from './memory-writes.js';
+import {withoutQuotes} from './task-words.js';
 
 /** How long after its hide a message is removed: a reply that was running for it has stopped by then. */
 const PURGE_AFTER='2 minutes';
@@ -423,10 +424,11 @@ export class OffRecordPurge {
 
   /**
    * What the control database keeps of the message's words beside its id: what auto update read in it, and suggested in
-   * it to later reads; a change to a task still waiting for the owner, or refused; a question about a member; and a
-   * People card's reason. A card still waiting goes whole, so a later message may ask again. A task made from it, and an
-   * answered card's person or project, stay the owner's. A request that lost its words with the message is closed: nobody
-   * can read it to decide. Memory's space no longer starts at it.
+   * it to later reads; where words of it stand that tell a task's work (ADR-0530); a change to a task still waiting for
+   * the owner, or refused; a question about a member; and a People card's reason. A card still waiting goes whole, so a
+   * later message may ask again. A task made from it, and an answered card's person or project, stay the owner's. A
+   * request that lost its words with the message is closed: nobody can read it to decide. Memory's space no longer
+   * starts at it.
    */
   private async forgetControl(object:string,events:string[]):Promise<void> {
     await this.within(this.stores.control,async client=>{
@@ -437,6 +439,9 @@ export class OffRecordPurge {
       const suggested=`jsonb_each(CASE WHEN jsonb_typeof(answer#>'{aliases,suggested}')='object' THEN answer#>'{aliases,suggested}' ELSE '{}' END) x(name,item)`;
       await client.query(`UPDATE task_reads SET answer=jsonb_set(answer,'{aliases,suggested}',(SELECT coalesce(jsonb_object_agg(name,item),'{}') FROM ${suggested} WHERE NOT (item->>'event'=ANY($1::text[]))))
         WHERE EXISTS (SELECT 1 FROM ${suggested} WHERE item->>'event'=ANY($1::text[]))`,[events]);
+      for(const [table,key,column] of [['owner_tasks','id','said'],['owner_task_activity','id','before'],['task_reads','event_id','answer'],['task_reads','event_id','applied'],['task_reads','event_id','unsure']])
+        for(const row of (await client.query(`SELECT ${key} AS key,${column} AS held FROM ${table} WHERE ${column}::text LIKE ANY($1::text[]) FOR UPDATE`,[events.map(event=>`%"event": "${event}"%`)])).rows)
+          await client.query(`UPDATE ${table} SET ${column}=$2 WHERE ${key}=$1`,[row.key,JSON.stringify(withoutQuotes(row.held,events))]);
       await client.query("DELETE FROM owner_task_requests WHERE state<>'done' AND source_reference->>'id'=ANY($1::text[])",[events]);
       await client.query("UPDATE owner_member_asks SET question='[removed]' WHERE owner_event=ANY($1::text[])",[events]);
       const waiting="SELECT id FROM memory_entity_suggestions WHERE status='pending' AND source_reference->>'id'=ANY($1::text[])";

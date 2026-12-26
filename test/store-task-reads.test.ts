@@ -29,16 +29,19 @@ test('the answer of a task read is taken only in its exact shape',()=>{
   assert.equal(readAnswer({changes:[change('t1',['due'],{due:'2031-05-06'})]})[0]!.due,'2031-05-06');
   const {due:_due,...older}=change('t1',['stage'],{stage:'done'});assert.equal(readAnswer({changes:[older]})[0]!.due,'');
   assert.throws(()=>readAnswer({changes:[change('t1',['due'],{due:20310506})]}),{code:'task_read_answer_rejected'});
-  // ADR-0435: a change may set a task's notes, and in a list read name the item a listed task stands for; an answer kept
-  // from before the fields existed reads them as ''.
-  const noted=readAnswer({changes:[change('t1',['notes'],{notes:'What the work is.',item:'n2'})]})[0]!;
-  assert.deepEqual([noted.notes,noted.item],['What the work is.','n2']);
-  assert.deepEqual([readAnswer({changes:[older]})[0]!.notes,readAnswer({changes:[older]})[0]!.item],['','']);
+  // ADR-0530: a change holds the words that tell its work, each with the entry of the question it stands in, and once these were looked up
+  // the place where it stands in its message; in a list read it may name the item a listed task stands for. A look gives no words and no
+  // title, and an answer kept from before a field existed reads without it.
+  const copy={in:'chat.3',says:'Only the PDF'},place={event:'a'.repeat(64),from:4,to:9,hash:'b'.repeat(16)},whole={event:'a'.repeat(64)};
+  const told=readAnswer({changes:[change('t1',['words'],{words:[copy,place,whole],item:'n2'})]})[0]!;
+  assert.deepEqual([told.words,told.item],[[copy,place,whole],'n2']);
+  const {title:_title,...look}=older,looked=readAnswer({changes:[look]})[0]!;assert.deepEqual([looked.title,looked.words,looked.item],['',[],'']);
   // ADR-0465: in a history scan it names the message that shows the change, the last one when it names several; one that
   // names nothing a question held costs the answer nothing.
   assert.deepEqual(['m7','m7, m12','t2','n0',''].map(item=>readAnswer({changes:[change('t1',[],{item})]})[0]!.item),['m7','m12','','','']);
   for(const bad of [{},{changes:{}},{changes:[{}]},{changes:[change('task-1',['stage'])]},{changes:[change('t1',['color'])]},{changes:[change('t1',['stage'],{priority:'high'})]},
-    {changes:[change('t1',['notes'],{notes:7})]},{changes:[change('t1',[],{item:7})]},
+    {changes:[change('t1',['notes'])]},{changes:[change('t1',[],{item:7})]},{changes:[change('t1',[],{title:7})]},
+    ...['Only the PDF',['Only the PDF'],[{says:'Only the PDF'}],[{...copy,says:' '}],[{...place,to:4}],[{...place,hash:'b'}],[{event:'chat.3'}],Array(21).fill(copy)].map(words=>({changes:[change('t1',['words'],{words})]})),
     {changes:[change('t1',['stage'],{sure:'yes'})]},{changes:[change('t1',['waits_on'],{waits_on:'p1'})]},{changes:Array.from({length:251},()=>change('t1',['stage']))},{changes:[change('n0',[])]},{changes:[change('n100',[])]}])
     assert.throws(()=>readAnswer(bad),{code:'task_read_answer_rejected'},JSON.stringify(bad).slice(0,80));
   // ADR-0476: what a window of a history scan shows holds the changes of several answers, so one out of shape goes alone.
@@ -200,34 +203,42 @@ test('auto update reads each group message once and keeps the project\'s tasks c
 
     // A member starts new work: the task is added to the topic, by Nocheh, from her message. A new task has nothing to
     // keep, so a field the reader filled describes it even when "set" leaves it out; one that names nobody is left out.
-    answer={changes:[change('new',['title','notes'],{title:'Invoice export',stage:'doing',waits_on:['p99'],notes:'Mira builds the invoice export: PDF and CSV.'})]};
+    answer={changes:[change('new',['title'],{title:'Invoice export',words:[{in:'message',says:'the invoice export'}],stage:'doing',waits_on:['p99']})]};
     const started=await say(MEMBER_GP,'I am starting on the invoice export now',5,{name:'Mira'});
     assert.equal(await s.taskReads.run(),1);
     read=await row(started.id);
     assert.equal(read.applied.length,1);
-    assert.deepEqual(read.applied[0].fields,{title:'Invoice export',stage:'doing',notes:'Mira builds the invoice export: PDF and CSV.'});
+    const quote=(event:string,from:number,says:string)=>({event,from,to:from+says.length,hash:digest(says).slice(0,16)}),exported=quote(started.id,17,'the invoice export');
+    assert.deepEqual(read.applied[0].fields,{title:'Invoice export',stage:'doing',said:[exported]});
     const invoice=await s.tasks.get(owner,read.applied[0].task);
     assert.deepEqual([invoice.title,invoice.status,invoice.project_id,invoice.group_id,invoice.created_by,invoice.source_event],
       ['Invoice export','doing',P1,GP1_TOPIC,{kind:'nocheh'},started.id]);
     assert.equal((await db.query('SELECT created_by_account FROM owner_tasks WHERE id=$1',[invoice.id])).rows[0].created_by_account,MEMBER_GP_ACCOUNT,'her words: the task counts as hers');
-    // ADR-0435: a task's notes say what its work is. The reader writes them for a task it adds and may rewrite its own;
-    // each later read is shown them; notes a person wrote stay theirs.
-    assert.equal(invoice.notes,'Mira builds the invoice export: PDF and CSV.');
+    // ADR-0530: a task keeps where the words stand that tell its work, never the words, and a read writes no notes. Each later read is shown
+    // them as their message has them now, with who wrote them and when, beside the notes that people write, and may bring a task more.
+    const keeps=async(id:string)=>(await db.query('SELECT title,said,notes FROM owner_tasks WHERE id=$1',[id])).rows[0];
+    assert.deepEqual(await keeps(invoice.id),{title:'Invoice export',said:[exported],notes:''});
     await s.tasks.update(owner,api.id,{operation_id:key+':api-notes',expected_revision:(await s.tasks.get(owner,api.id)).revision,notes:'Card payments first, wallets later.'});
     answer={get changes(){const shownTasks=asked.at(-1)!.tasks,id=(title:string)=>shownTasks.find((entry:any)=>entry.title===title).id;
-      return [change(id('Invoice export'),['notes'],{notes:'Mira builds the invoice export: PDF only.'}),change(id('Payment API'),['notes'],{notes:'Wallets first.'})];}};
+      return [change(id('Invoice export'),['title','words'],{title:'Invoice export, only the PDF',words:[{in:'message',says:'Only the PDF for the invoice export'}]}),
+        change(id('Payment API'),['words'],{words:[{in:'message',says:'wallets go first for payments'}]})];}};
     const scoped=await say(MEMBER_GP,'Only the PDF for the invoice export, and wallets go first for payments',5,{name:'Mira'});
     assert.equal(await s.taskReads.run(),1);
-    const notesShown=Object.fromEntries(asked.at(-1)!.tasks.map((entry:any)=>[entry.title,entry.notes]));
-    assert.deepEqual([notesShown['Invoice export'],notesShown['Payment API'],notesShown['Login page']],
-      ['Mira builds the invoice export: PDF and CSV.','Card payments first, wallets later.',undefined],'each task is shown with its notes, when it has some');
+    const listedWith=Object.fromEntries(asked.at(-1)!.tasks.map((entry:any)=>[entry.title,[entry.said,entry.notes]]));
+    assert.deepEqual([listedWith['Invoice export'],listedWith['Payment API'],listedWith['Login page']],
+      [[[{at:when(5),from:'Mira',says:'the invoice export'}],undefined],[undefined,'Card payments first, wallets later.'],[undefined,undefined]]);
     // What a read moved says why too, beside since when (ADR-0508), in the form the made-up questions are asked in; what a person moved does not.
     const [moved,byHand]=['Invoice export','Payment API'].map(title=>asked.at(-1)!.tasks.find((entry:any)=>entry.title===title));
-    assert.deepEqual(Object.entries(moved).slice(5),[['blocked_by',[]],['since',when(5)],['because','The message says so.'],['notes','Mira builds the invoice export: PDF and CSV.'],['here',true]]);
+    assert.deepEqual(Object.entries(moved).slice(6),[['blocked_by',[]],['since',when(5)],['because','The message says so.'],['here',true]]);
     assert.ok(byHand.since&&!('because' in byHand));
-    assert.deepEqual((await row(scoped.id)).applied.map((entry:any)=>[entry.title,entry.fields]),[['Invoice export',{notes:'Mira builds the invoice export: PDF only.'}]],
-      'Nocheh rewrites its own notes; the owner\'s stay');
-    assert.deepEqual([(await s.tasks.get(owner,invoice.id)).notes,(await s.tasks.get(owner,api.id)).notes],['Mira builds the invoice export: PDF only.','Card payments first, wallets later.']);
+    const [only,first]=[quote(scoped.id,0,'Only the PDF for the invoice export'),quote(scoped.id,41,'wallets go first for payments')];
+    assert.deepEqual((await row(scoped.id)).applied.map((entry:any)=>[entry.title,entry.fields]),[['Invoice export',{title:'Invoice export, only the PDF',said:[exported,only]}],['Payment API',{said:[first]}]]);
+    assert.deepEqual([await keeps(invoice.id),await keeps(api.id)],[{title:'Invoice export, only the PDF',said:[exported,only],notes:''},{title:'Payment API',said:[first],notes:'Card payments first, wallets later.'}]);
+    // The title and the words it was made from are one change, and one Undo takes back both.
+    const renamed=await s.tasks.get(owner,invoice.id);
+    assert.deepEqual(renamed.activity[0].changes,{title:{from:'Invoice export',to:'Invoice export, only the PDF'},said:true});
+    await s.tasks.revert(owner,invoice.id,{operation_id:key+':undo-title',expected_revision:renamed.revision,activity:renamed.activity[0].id,mode:'undo'});
+    assert.deepEqual(await keeps(invoice.id),{title:'Invoice export',said:[exported],notes:''});
 
     // A new task the reader only guessed waits too; dismissed, it adds nothing.
     answer={changes:[change('new',['title'],{title:'Refund flow',sure:false,why:'It may be new work.'})]};
@@ -711,7 +722,7 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     // ADR-0438: a trial read asks with as much chat as the owner names, and keeps and applies nothing.
     const apiBefore=(await s.tasks.get(owner,api.id)).status,talkBefore=await row(talk.id),taskCount=await count();
     answerFor(()=>[change(named('Payment API'),['stage'],{stage:'done'})]);
-    const trial=await s.taskReads.trial(owner,{event:talk.id,hours:1}) as any;
+    const tries=async(asking:Record<string,unknown>)=>JSON.parse(JSON.stringify(await s.taskReads.trial(owner,asking))),trial=await tries({event:talk.id,hours:1});
     assert.equal(trial.state,'trial');
     assert.deepEqual(trial.changes.map((entry:any)=>entry.stage),['done']);
     assert.equal(trial.question.message.text,'Any news on the payment API?');
@@ -725,12 +736,12 @@ test('auto update reads each group message once and keeps the project\'s tasks c
       'an edited message once, at its newest words, when it was sent');
     assert.ok(!JSON.stringify(trial.question).includes('saffronpass'));
     // At most `most`, the newest; a quiet hour still shows the last `least`.
-    assert.deepEqual(((await s.taskReads.trial(owner,{event:talk.id,hours:0,least:2})) as any).question.chat,chat.slice(-2));
-    assert.deepEqual(((await s.taskReads.trial(owner,{event:talk.id,hours:1,most:3})) as any).question.chat,chat.slice(-3));
-    assert.deepEqual(((await s.taskReads.trial(owner,{event:talk.id,hours:0,least:0})) as any).question.chat,[]);
+    assert.deepEqual((await tries({event:talk.id,hours:0,least:2})).question.chat,chat.slice(-2));
+    assert.deepEqual((await tries({event:talk.id,hours:1,most:3})).question.chat,chat.slice(-3));
+    assert.deepEqual((await tries({event:talk.id,hours:0,least:0})).question.chat,[]);
     assert.deepEqual([(await s.tasks.get(owner,api.id)).status,await row(talk.id),await count()],[apiBefore,talkBefore,taskCount],'nothing kept or applied');
     // Each conversation of a group is shown its own chat alone, whatever a read of another one looked at before it.
-    const words=async(event:string)=>((await s.taskReads.trial(owner,{event,hours:1})) as any).question.chat.map((entry:any)=>entry.text) as string[];
+    const words=async(event:string)=>(await tries({event,hours:1})).question.chat.map((entry:any)=>entry.text) as string[];
     await say(MEMBER_GP,'Lunch is at one today',55,{name:'Mira',topic:null});await say(MEMBER_GP,'The header needs new colours',55,{name:'Mira'});
     const general=await say(MEMBER_GP,'Who is in?',56,{name:'Mira',topic:null}),inTopic=await say(MEMBER_GP,'And the footer too',56,{name:'Mira'});
     for(const [event,own,other] of [[general.id,'Lunch is at one today','The header needs new colours'],[inTopic.id,'The header needs new colours','Lunch is at one today'],

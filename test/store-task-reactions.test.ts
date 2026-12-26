@@ -297,23 +297,23 @@ test('a read, the workflow note and a history scan are shown who put which react
     await db.query('DELETE FROM task_reads');asked.length=0;telegram=null;
     const review='Ali, please review the gift export',gift=(question:any)=>task(question,'Gift export'),merged=(question:any)=>change(['stage'],{task:gift(question),stage:'done'});
     const tells:Record<string,(question:any)=>unknown>={'The gift export is built':()=>change(['title','stage'],{title:'Gift export',stage:'doing'}),
-      [review]:question=>change(['stage','waits_on','notes'],{task:gift(question),stage:'waiting',waits_on:[alias(question)],notes:'One line for each card.',why:'Ali is asked for a review.'}),
+      [review]:question=>change(['stage','waits_on','words'],{task:gift(question),stage:'waiting',waits_on:[alias(question)],words:[{in:'message',says:'review the gift export'}],why:'Ali is asked for a review.'}),
       'It is merged':merged,'{+It is merged+}':merged,'A line is missing':question=>change(['stage'],{task:gift(question),stage:'doing'})};
     answer=question=>question.message.reaction?[change(['stage'],{task:question.about[0].tasks[0],stage:'waiting'})]
       :Object.entries(tells).filter(([words])=>question.message.text.startsWith(words)).map(([,told])=>told(question));
     const again=async()=>{await db.query('UPDATE task_reads SET next_at=now()');await s.taskReads.run(50);};
     const read=async(event:string)=>(await db.query('SELECT state,applied,unsure,tasks FROM task_reads WHERE event_id=$1',[event])).rows[0];
-    const stands=async()=>{const {id}=(await db.query("SELECT id FROM owner_tasks WHERE project_id=$1 AND title='Gift export' AND deleted_at IS NULL",[project])).rows[0],one=await s.tasks.get(owner,id);
-      return [one.status,one.assignees.map((who:any)=>who.name),one.notes];};
+    const stands=async()=>{const {id,said}=(await db.query("SELECT id,said FROM owner_tasks WHERE project_id=$1 AND title='Gift export' AND deleted_at IS NULL",[project])).rows[0],one=await s.tasks.get(owner,id);
+      return [one.status,one.assignees.map((who:any)=>who.name),said.map(({event,from,to}:any)=>[event,from,to])];};
     const thanks=await say(MEMBER_GP,'Mira','Thanks',790),news=await say(MEMBER_GP,'Mira','The gift export is built',800);
     const waits=await live(801,update=>({message:{message_id:update,from:person(OWNER,'Owner'),caption:review,photo:[{file_id:key+update,file_unique_id:'p'+update,width:90,height:90}]}}),review);
     const eyes=await react(OWNER,'Owner',news.message,802,custom('5400000000000000004'));
     await say(OWNER,'Owner','It is merged',803.5);await again();
-    assert.deepEqual([(await read(waits.id)).state,(await read(eyes.id)).state,await stands()],['pending','pending',['done',[],'']]);
+    assert.deepEqual([(await read(waits.id)).state,(await read(eyes.id)).state,await stands()],['pending','pending',['done',[],[]]]);
     await readFileForTest(s,waits,'extracted_text','A table with the cards');telegram=known;await again();
-    assert.deepEqual(await stands(),['done',[],'One line for each card.']);
+    assert.deepEqual(await stands(),['done',[],[[waits.id,12,34]]]);
     const {applied,unsure}=await read(waits.id),left=await read(eyes.id);
-    assert.deepEqual([applied.map((entry:any)=>entry.fields),unsure.map(({shown,was,problem,why}:any)=>[shown,was,problem,why])],[[{notes:'One line for each card.'}],
+    assert.deepEqual([applied.map((entry:any)=>entry.fields),unsure.map(({shown,was,problem,why}:any)=>[shown,was,problem,why])],[[{said:[{event:waits.id,from:12,to:34,hash:digest('review the gift export').slice(0,16)}]}],
       [[{stage:'Waiting',waits_on:['Ali the reviewer']},{stage:'Done',waits_on:[]},'task_moved_on','Ali is asked for a review.']]]);
     assert.deepEqual([left.applied,left.unsure.map((entry:any)=>[entry.fields,entry.problem]),left.tasks],[[],[[{stage:'waiting'},'task_moved_on']],[unsure[0].task]],'it is still about the task');
     assert.deepEqual((await s.taskReads.list(owner,{scope:project})).updates.map(row=>[row.event,row.unsure.map(entry=>entry.problem)]),[[eyes.id,['task_moved_on']]],'the last one read is offered');
