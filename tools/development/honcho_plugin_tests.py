@@ -7,6 +7,7 @@ migrated synthetic database, with no model and no provider. upstream_tests.py st
   PYTHONPATH=<Honcho checkout>:<this repository> DB_CONNECTION_URI=... python -m unittest tools.development.honcho_plugin_tests
 """
 import datetime
+import json
 import logging
 import unittest
 import uuid
@@ -41,6 +42,12 @@ def unreachable(error):
     return is_retryable_error(error) and not is_retryable_db_error(error)
 
 
+def record(words):
+    """A message as Nocheh writes it: a line with its source, then its record (queueDocument, src/stores/native-memory.ts)."""
+    return f'[nocheh:event:{uuid.uuid4().hex*2}]\n' + json.dumps({'kind': 'source_evidence', 'observations': [
+        {'derivatives': [], 'value': {'payload': {'message': {'text': words}}, 'text': words}}]}, separators=(',', ':'))
+
+
 def answered(status, message, **headers):
     response = httpx.Response(status, headers=headers, json={'error': {'message': message}}, request=httpx.Request('POST', 'http://gateway/v1/embeddings'))
     return openai.OpenAI(api_key='test')._make_status_error_from_response(response)
@@ -67,7 +74,7 @@ class Store(unittest.IsolatedAsyncioTestCase):
 
     async def say(self, count, peers=('ada', 'ben'), learned=True):
         """Messages by turns, a minute apart, queued as Honcho's API queues them; ``learned`` marks their tasks done."""
-        made = await crud.create_messages(self.db, [schemas.MessageCreate(content=f'message {n}', peer_id=peers[n % len(peers)],
+        made = await crud.create_messages(self.db, [schemas.MessageCreate(content=record(f'message {n}'), peer_id=peers[n % len(peers)],
                                                                           created_at=DAY+datetime.timedelta(minutes=n)) for n in range(1, count+1)],
                                           self.workspace, self.session)
         messages = [(m.id, m.public_id) for m in made]
@@ -288,7 +295,7 @@ class LearnWhileRemoved(Store):
         self.db.expunge_all()
         await self.db.commit()
         await consumer.process_representation_tasks_batch(list(batch), None, observers=list(peers), observed='ada', queue_item_message_ids=[m[0] for m in messages])
-        return [{n for n in range(1, 20) if f'message {n}<' in prompt or f'message {n}\n' in prompt} for prompt in shown]
+        return [{n for n in range(1, 20) if f'message {n}<' in prompt or f'"message {n}"' in prompt} for prompt in shown]
 
     async def forget(self, *messages, removed=True):
         async with SessionLocal() as db:

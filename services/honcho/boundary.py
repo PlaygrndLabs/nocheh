@@ -136,20 +136,24 @@ def _cut(text):
     flat=' '.join(str(text).split());chars=list(flat)
     return flat if len(chars)<=EARLIER_CHARACTERS else ''.join(chars[:EARLIER_CHARACTERS-1]).rstrip()+'…'
 
+# The line Nocheh writes above every record: its source (queueDocument, src/stores/native-memory.ts).
+SOURCE_LINE=re.compile(r'\A\[nocheh:event:[0-9a-f]{64}\]\n')
+
 def earlier_words(content):
-    # The words of one Nocheh record: the sender's name and each part's text, caption or transcript. A record that
-    # isn't Nocheh's JSON is read as plain text.
-    try: record=json.loads(content)
-    except (TypeError,ValueError): return None,(str(content).strip() or None)
+    # The words of one Nocheh record: the sender's name and each part's text, caption or transcript. Text that is not a
+    # whole record has none: a record over 12,000 characters is stored in pieces, and a piece alone is raw JSON.
+    try: record=json.loads(SOURCE_LINE.sub('',content))
+    except (TypeError,ValueError): return None,None
     if not isinstance(record,dict): return None,None
     words=[]
     for item in record.get('observations') or []:
         value=item.get('value') if isinstance(item,dict) else None
         payload=value.get('payload') if isinstance(value,dict) else None
         message=next((payload[kind] for kind in MESSAGE_KINDS if isinstance(payload,dict) and isinstance(payload.get(kind),dict)),None)
-        for field in ('text','caption'):
-            if message and isinstance(message.get(field),str) and message[field].strip(): words.append(message[field])
-        if not message and isinstance(value,dict) and isinstance(value.get('text'),str) and value['text'].strip(): words.append(value['text'])
+        said=[message[field] for field in ('text','caption') if message and isinstance(message.get(field),str) and message[field].strip()]
+        # A to-do list, or a message with headings or lists, holds its words in the archive's text only (ADR-0514).
+        if not said and isinstance(value,dict) and isinstance(value.get('text'),str) and value['text'].strip(): said=[value['text']]
+        words+=said
         for derivative in (item.get('derivatives') or []) if isinstance(item,dict) else []:
             text=(derivative.get('value') or {}).get('text') if isinstance(derivative,dict) and isinstance(derivative.get('value'),dict) else None
             if isinstance(text,str) and text.strip(): words.append(text)
@@ -162,7 +166,7 @@ def earlier_lines(rows):
     for row in reversed(list(rows)):
         name,words=earlier_words(row.content)
         if not words: continue
-        who=f' name="{_cut(name)}"' if name else ''
+        who=' name="'+_cut(name).replace('<','&lt;').replace('"','&quot;')+'"' if name else ''
         at=row.created_at.strftime('%Y-%m-%d %H:%M:%S')
         lines.append(f'<earlier peer="{row.peer_name}"{who} time="{at}">{_cut(words).replace("<","&lt;")}</earlier>')
     return tuple(lines)
