@@ -258,7 +258,8 @@ Checks and follow-ups:
   [ADR-0495](docs/adr/0495-a-picture-is-shown-by-what-it-shows-first.md) live, since many ticks stand on a picture (the scan
   itself shows them with the words beside them since [ADR-0513](docs/adr/0513-a-scan-reads-a-picture-with-the-words-it-was-sent-with.md)). Check the
   tasks that it finishes, in a group with topics also that their ends stand in the topic of the work
-  ([ADR-0511](docs/adr/0511-a-look-shows-the-talk-of-a-tasks-own-topic.md)). A list that was looked at before
+  ([ADR-0511](docs/adr/0511-a-look-shows-the-talk-of-a-tasks-own-topic.md)), and whether an end that the look missed was shown
+  to it ([ADR-0516](docs/adr/0516-a-look-reads-sixty-messages-on-in-a-topic.md)). A list that was looked at before
   [ADR-0500](docs/adr/0500-a-look-shows-what-was-said-since-a-tasks-stage-was-set.md) was live needs a second look at the tasks
   that still matter (`days`): work that people talked on about after its end stayed open. Last, close the open tasks that nobody
   mentioned for 60 days ([ADR-0497](docs/adr/0497-the-owner-closes-old-open-work-at-once.md)): count first, and only now, since a

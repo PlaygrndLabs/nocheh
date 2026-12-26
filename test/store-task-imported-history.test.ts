@@ -241,17 +241,17 @@ test('a rebuild is shown all it counts of an export: topics Nocheh never saw, by
       assert.match(JSON.stringify(shown[1].replies_to),/The stall needs a roof/);
 
       // ADR-0511: a look at open work shows the talk of the topic it was spoken of in, so what became of it is there however much the
-      // group wrote elsewhere meanwhile.
-      const chatter=Array.from({length:40},(_,index)=>`Chatter ${index+1}`),talk=(question:any)=>question.messages.map((entry:any)=>entry.text);
+      // group wrote elsewhere meanwhile. It goes on for sixty messages of that topic (ADR-0516).
+      const chatter=Array.from({length:70},(_,index)=>`Chatter ${index+1}`),talk=(question:any)=>question.messages.map((entry:any)=>entry.text);
       await bring([[{id:7,...dana,text:'Bring the ladder'}],[{id:8,...dana,text:'Sow the peas',reply_to_message_id:3},3],...chatter.map((text,index):typeof history[number]=>[{id:9+index,...dana,text}]),
-        [{id:49,...dana,text:'The rake is with the seeds',reply_to_message_id:3},3],[{id:50,...dana,text:'The peas are in the ground',reply_to_message_id:3},3]],history.length);
-      Object.assign(work,{'Bring the ladder':'Ladder','Sow the peas':'Peas','Chatter 20':'Rake','Chatter 35':'Broom','The rake is with the seeds':'Rake'});
+        [{id:79,...dana,text:'The rake is with the seeds',reply_to_message_id:3},3],[{id:80,...dana,text:'The peas are in the ground',reply_to_message_id:3},3]],history.length);
+      Object.assign(work,{'Bring the ladder':'Ladder','Sow the peas':'Peas','Chatter 20':'Rake','Chatter 65':'Broom','The rake is with the seeds':'Rake'});
       await s.taskReads.rebuild(owner,{project,group:space,apply:true,operation_id:key+':looks'});
       while(await s.taskReads.scanNext());
       assert.deepEqual(looked.map(question=>[question.look_at.map((task:any)=>task.title),talk(question)]),[
-        [['Ladder','Peas'],['The stall needs a roof','It is up now','Order the beans','Who has the keys?','Bring the ladder','Sow the peas',...chatter.slice(0,30),'The rake is with the seeds','The peas are in the ground']],
+        [['Ladder','Peas'],['The stall needs a roof','It is up now','Order the beans','Who has the keys?','Bring the ladder','Sow the peas',...chatter.slice(0,60),'The rake is with the seeds','The peas are in the ground']],
         // The broom's news came after the talk that the ladder's topic was shown up to, so it has a question of its own.
-        [['Broom'],chatter.slice(29)],
+        [['Broom'],chatter.slice(59)],
         // The rake was asked for in the group's General chat and spoken of last in the topic.
         [['Rake'],['Order the beans','Sow the peas',...chatter.slice(14),'The rake is with the seeds','The peas are in the ground']]]);
 
@@ -259,9 +259,9 @@ test('a rebuild is shown all it counts of an export: topics Nocheh never saw, by
       // message does. What others write in another topic meanwhile does not stand between the two.
       const mira={from:'Mira',from_id:'user9302'},put=(emoji:string,at:number)=>({reactions:[{type:'emoji',emoji,count:1,recent:[{...mira,date:new Date((start+at*60)*1000).toISOString().slice(0,19)}]}]});
       work['The gate is built']='Gate';scanned.length=looked.length=0;
-      await bring([[{id:60,...dana,text:'The gate is built',reply_to_message_id:3},3],[{id:61,...mira,text:'Lunch is here'}],
-        [{id:62,...dana,text:'',photo:'(File not included)',reply_to_message_id:3,...put('✅',180)},3],[{id:63,...dana,text:'',photo:'photos/63.jpg',reply_to_message_id:3,...put('🎉',181)},3,'A green gate'],
-        [{id:64,...mira,text:'It sticks a little',reply_to_message_id:62},3],...chatter.map((text,index):typeof history[number]=>[{id:65+index,...mira,text:'Later: '+text}])],100);
+      await bring([[{id:160,...dana,text:'The gate is built',reply_to_message_id:3},3],[{id:161,...mira,text:'Lunch is here'}],
+        [{id:162,...dana,text:'',photo:'(File not included)',reply_to_message_id:3,...put('✅',180)},3],[{id:163,...dana,text:'',photo:'photos/163.jpg',reply_to_message_id:3,...put('🎉',181)},3,'A green gate'],
+        [{id:164,...mira,text:'It sticks a little',reply_to_message_id:162},3],...chatter.map((text,index):typeof history[number]=>[{id:165+index,...mira,text:'Later: '+text}])],100);
       await db.query('INSERT INTO task_scans(id,project_id,groups,since,until) VALUES($1,$2,$3,to_timestamp($4),to_timestamp($5))',[digest(key+':pictures'),project,[space],start+100*60,start+200*60]);
       while(await s.taskReads.scanNext());
       const on=(question:any)=>question.messages.flatMap((entry:any)=>{const about=entry.about??entry.replies_to;return about?.text?[[entry.reaction?.[0]??entry.text,about.from,about.text,about.tasks?.map((name:string)=>[...question.tasks,...question.look_at??[]].find((task:any)=>task.id===name).title)]]:[];});
