@@ -390,10 +390,12 @@ def main(argv=None):
     marked=sub.add_parser('remove-off-record',help='Count the saved messages that hold an off-the-record hashtag; with --commit, remove them for good.')
     marked.add_argument('--messages',type=Path,metavar='FILE',help='Take the messages this file names instead, one archived id on each line, with or without a hashtag.')
     marked.add_argument('--commit',metavar='CODE',help='The code the count printed: remove exactly what it counted. This cannot be undone.')
+    sub.add_parser('placeholders',help='Count the guarded copies that still hide a secret as ***, and how many could get a placeholder from their own original. Changes nothing.')
     args=parser.parse_args(argv);api=API()
     if args.command=='export': result=export_archive(api,args.directory,args.sources_only)
     elif args.command=='import': result=import_archive(api,args.directory,args.restore_guarded)
     elif args.command=='replay': result=api.call('/v1/replay',{'event_ids':args.event_ids})
+    elif args.command=='placeholders': result=api.call('/v1/guards/placeholders',timeout=1800)
     elif args.command=='remove-off-record':
         from tools.operations.archive.off_record_cleanup import clean_up
         state=Path(os.environ.get('NOCHEH_STATE_DIR',ROOT/'data/local'))

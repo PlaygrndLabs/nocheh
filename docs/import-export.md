@@ -32,7 +32,11 @@ and generated local port configuration; credentials never appear in arguments.
 ./bin/nocheh archive export --sources-only /absolute/new-export-directory
 ./bin/nocheh archive import /absolute/new-export-directory
 ./bin/nocheh archive remove-off-record
+./bin/nocheh archive placeholders
 ```
+
+`placeholders` only counts the guarded copies that still hide a secret as `***` and how many can get
+placeholders from their own original ([ADR-0522](adr/0522-old-copies-are-counted-before-they-get-placeholders.md)).
 
 Both a single-chat Telegram Desktop JSON file and `chats.list` exports are
 supported. Original message/service-event JSON and chat metadata are retained.

@@ -4,6 +4,7 @@ import pg from 'pg';
 import {digest} from '../src/archive.js';
 import {connectStores,initializeStoreDatabases,type StorePasswords} from '../src/stores/connections.js';
 import {literalSpans,mask} from '../src/guard.js';
+import {countRemask} from '../src/stores/placeholder-remask.js';
 import {attachVault,detachVault,flushVault,resetVaultKey,vaultValue,PLACEHOLDER} from '../src/vault.js';
 
 test('the vault keeps each placeholder named in this process, sealed, and gives its value back',
@@ -30,6 +31,12 @@ test('the vault keeps each placeholder named in this process, sealed, and gives 
     mask(text,literalSpans(text,['Kx9mPq22']));await flushVault();
     assert.equal((await stores.derived.query('SELECT count(*)::int AS n FROM secret_vault')).rows[0].n,2);
     assert.equal(await vaultValue(stores.derived,'<pass_aaaaaa>'),null);
+    // The count of copies made before placeholders (ADR-0522) reads the derived store as its own login may.
+    await stores.derived.query(`INSERT INTO guard_sources(id,kind,source_id,reference,input_hash,input,active_revision,state) VALUES('s1','events','e1','{}','h',$1,1,'ready')`,
+      [Buffer.from(JSON.stringify({text:'pin 4821'}))]);
+    await stores.derived.query(`INSERT INTO guard_revisions(id,source_id,revision,content,search_text,input_hash,author,preparation_version,operation_id) VALUES('r1','s1',1,$1,'','h','automatic','fixture','o1')`,
+      [Buffer.from(JSON.stringify({text:'pin ***'}))]);
+    assert.deepEqual(await countRemask(stores.derived),{copies:1,owner_edits:0,with_secrets:1,ready:1,not_lined_up:0,secrets:1});
   } finally {
     detachVault();
     if(before===undefined)delete process.env.NOCHEH_VAULT_KEY;else process.env.NOCHEH_VAULT_KEY=before;resetVaultKey();

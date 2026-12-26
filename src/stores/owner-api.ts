@@ -7,6 +7,7 @@ import type {StorageServices} from './services.js';
 import {portableDerivativeTypes} from './derivative-portability.js';
 import {portableOwnerTables} from './owner-portability.js';
 import {taskQuery} from './tasks.js';
+import {countRemask} from './placeholder-remask.js';
 import {notionTarget} from './notion.js';
 import {sheetsTarget} from './sheets.js';
 import {keyStopRequest} from './keys.js';
@@ -148,6 +149,9 @@ export class OwnerStorageApi {
     if(legacyFile&&method==='POST')return s.legacyImports.upload(principal,legacyFile[1]!,input);
     const legacy=path.match(/^\/v1\/imports\/legacy\/([a-f0-9]{64})$/);
     if(legacy&&method==='GET')return s.legacyImports.inspect(principal,legacy[1]!,q.get('after')??'',limit(q.get('limit'),20,50));
+    // How many guarded copies still hide a secret as ***, and how many could get placeholders from their own original
+    // (ADR-0522). It only counts.
+    if(path==='/v1/guards/placeholders'&&method==='GET')return countRemask(s.stores.derived);
     if(path==='/v1/exports/sources'&&method==='GET')return s.sourcePortability.page(principal,q.get('after')??'',limit(q.get('limit'),20,50));
     if(path==='/v1/imports/sources'&&method==='POST')return s.sourcePortability.import(principal,input);
     if(path==='/v1/exports/derivatives/types'&&method==='GET')return {format:'nocheh-derivatives-v1',types:portableDerivativeTypes};
