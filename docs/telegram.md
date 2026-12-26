@@ -207,10 +207,12 @@ Nocheh reads each message, edit and reaction in a project's groups, and keeps th
 tasks current: the stage, the priority, who a task waits on and what blocks it. It sends no
 message. Only what you and your members write moves a task, and a member's message counts also
 when their talk with Nocheh in the group is off. Each change is in the task's history
-as made by Nocheh, and you can undo it there. Before it changes a task, or when it only guesses at a
-change, it asks its model the same question a second time, and a third time when the two answers
-differ: only what two answers are sure of is done, and finished work is opened again only when none
-of three doubts it ([ADR-0467](adr/0467-a-change-counts-when-two-answers-make-it.md),
+as made by Nocheh, and you can undo it there. A request becomes a task also when it names nobody; an
+idea or a wish does not ([ADR-0507](adr/0507-an-ask-needs-no-name-to-be-work.md)).
+Before it changes a task, or when it only guesses at a change, it asks its model the same question a
+second time, and a third time when the two answers differ: only what two answers are sure of is done,
+and finished work is opened again only when none of three doubts it
+([ADR-0467](adr/0467-a-change-counts-when-two-answers-make-it.md),
 [ADR-0504](adr/0504-an-answer-that-only-guesses-is-asked-for-again.md),
 [ADR-0505](adr/0505-finished-work-opens-again-only-when-no-answer-doubts-it.md)). A change it is not sure of is
 left out. It stands on the Tasks page's **Updates** tab, where you may still apply it. Turn all this
@@ -253,8 +255,8 @@ one, when its file takes longer to read. Then the stage and the turn stay as the
 words the edit brought and when the message was first sent, so correcting a word in an old request does
 not start its work again ([ADR-0506](adr/0506-an-edited-message-shows-what-the-edit-brought.md)).
 It knows finished work for a month, so a
-summary of the week or a release note does not add it once more
-([ADR-0472](adr/0472-work-is-dated-by-its-messages-and-stays-known.md)).
+summary of the week or a release note does not add it once more, and somebody who only asks for it does not
+open it again ([ADR-0472](adr/0472-work-is-dated-by-its-messages-and-stays-known.md)).
 
 Each task's notes say what its work is and what was decided about it. When someone says no to such a
 decision, the notes say that too, so the point does not look settled while people still talk about it

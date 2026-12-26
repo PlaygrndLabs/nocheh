@@ -223,8 +223,10 @@ Checks and follow-ups:
   the company install, read only: news that work is live or went out finishes its task, and work that is posted, or put up to be
   tested, still goes to its review.
 - Less new work is left out ([ADR-0503](docs/adr/0503-one-message-may-add-up-to-five-tasks.md),
-  [ADR-0504](docs/adr/0504-an-answer-that-only-guesses-is-asked-for-again.md)): once live on the company install, read only: a message
-  with several requests gives a task for each, and at most a quarter of the reads take one or two model calls more than before.
+  [ADR-0504](docs/adr/0504-an-answer-that-only-guesses-is-asked-for-again.md),
+  [ADR-0507](docs/adr/0507-an-ask-needs-no-name-to-be-work.md)): once live on the company install, read only: a request becomes a
+  task also when it names nobody, an idea or a wish does not, a message with several requests gives a task for each, and at most a
+  quarter of the reads take one or two model calls more than before.
 - Finished work stays finished ([ADR-0505](docs/adr/0505-finished-work-opens-again-only-when-no-answer-doubts-it.md),
   [ADR-0506](docs/adr/0506-an-edited-message-shows-what-the-edit-brought.md)): once live on the company install, read only: a
   question about finished work, a word of praise for it, or a corrected word in its old request leaves it finished, and work in
