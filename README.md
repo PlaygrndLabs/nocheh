@@ -74,16 +74,16 @@ An example. You run the project **Acme** with two groups, **Design** and **Sales
 flowchart TB
   YOU["<b>Your private chat</b><br/>reads all your groups,<br/>your Notion and Gmail"]
   subgraph ACME["Project Acme"]
-    DES["<b>Design group</b><br/>answers from Design only"]
-    SAL["<b>Sales group</b><br/>answers from Sales only"]
+    DES["<b>Design group</b><br/>answers from Design<br/>and Sales"]
+    SAL["<b>Sales group</b><br/>answers from Sales<br/>and Design"]
   end
   FAM["<b>Family group</b><br/>answers from Family only"]
-  ALEX["<b>Alex's private chat</b><br/>reads only Design"]
+  ALEX["<b>Alex's private chat</b><br/>reads Design and Sales"]
   CLIENT["<b>Client</b> in Design<br/>not a member"]
 
   YOU --> DES & SAL & FAM
   ALEX --> DES
-  DES -. "only a fact or rule<br/>you choose to share" .-> SAL
+  DES <-. "read each other,<br/>unless you keep one apart" .-> SAL
   CLIENT -. "saved and read,<br/>can't ask Nocheh" .-> DES
 ```
 
@@ -92,12 +92,13 @@ Who asks "What did the client decide?":
 | Asked by, where | Answer uses |
 | --- | --- |
 | You, in your private chat | Everything: Design, Sales, Family, Notion, Gmail |
-| You, in Design | Design only, even though you can see more |
-| You, tap **Answer privately** under that answer | All Acme groups, sent to your private chat |
-| Alex, in Design or in Alex's private chat | Design only, the one group Alex joined |
-| A member in Sales | Sales, plus the facts you shared from Design |
+| You, in Design | Design and Sales, even though you can see more |
+| Alex, in Design or in Alex's private chat | Design and Sales: Alex joined one group of Acme, and its groups share what they know |
+| A member in Sales | Sales and Design |
 | The client | No answer: the message is saved, but only members can ask |
 | A stranger writing to Nocheh privately | One short fixed reply a day, never a model |
+
+The groups of a project read each other from the start. To keep one apart, turn off **Shares memory** beside it on the project's page: it then answers only from itself, the other groups no longer read it, and **Answer privately** under an answer there gives you one from all of the project's groups in your private chat. Family is in no project, so it stays apart anyway.
 
 ## Quick start
 
