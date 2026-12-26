@@ -129,7 +129,7 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     // People are named p1, p2 and so on in each question; the answer names Ali as this question did.
     let reviewer='';
     const answers=(build:()=>unknown)=>{answer={get changes(){reviewer=asked.at(-1)!.people.find((person:any)=>person.name==='Ali the reviewer').id;return (build() as any).changes;}};};
-    answers(()=>({changes:[change('t1',['stage','waits_on'],{stage:'doing',waits_on:[reviewer]}),change('t2',['priority'],{priority:4,sure:false,why:'It may be urgent now.'}),
+    answers(()=>({changes:[change('t1',['stage','waits_on'],{stage:'doing',waits_on:[reviewer]}),change('t2',['priority'],{priority:4,sure:false,why:'It looks as if t2 may be urgent.'}),
       change('t2',['priority'],{priority:2}),change('t9',['stage'],{stage:'done'}),change('t2',['stage'],{stage:'shipped'})]}));
     assert.equal(await s.taskReads.run(),1);
     assert.equal(asked.length,2);
@@ -155,7 +155,8 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     assert.deepEqual([read.state,read.project_id],['done',P1]);
     assert.deepEqual(read.applied,[{task:login.id,title:'Login page',created:false,fields:{stage:'doing',waits_on:[ali]},why:'The message says so.',shown:{stage:'In progress',waits_on:['Ali the reviewer']},was:{stage:'To do',waits_on:[]}}],
       'the row keeps the names the question gave, and what the task said before');
-    assert.deepEqual(read.unsure,[{task:api.id,title:'Payment API',created:false,fields:{priority:4},why:'It may be urgent now.',was:{priority:2}}],'a guess is left out; a repeat and an unknown id or stage are dropped');
+    assert.deepEqual(read.unsure,[{task:api.id,title:'Payment API',created:false,fields:{priority:4},why:'It looks as if "Payment API" may be urgent.',was:{priority:2}}],
+      'a guess is left out, and calls its task by its title; a repeat and an unknown id or stage are dropped');
     let task=await s.tasks.get(owner,login.id);
     assert.deepEqual([task.status,task.assignees.map((person:any)=>person.id)],['doing',[ali]]);
     assert.equal((await s.tasks.get(owner,api.id)).priority,2);

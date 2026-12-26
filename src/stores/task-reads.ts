@@ -1713,7 +1713,10 @@ export class TaskReadRepository {
     const writer=sender.actor.kind==='owner'?{owner:true as const}:{account:sender.account,name:sender.actor.kind==='member'?sender.actor.name??null:null};
     let added=0;const made=new Set<string>(),touched=new Map<string,number|null>(),about:{event:string;task:string}[]=[],replaced:{event:string;index:number}[]=[];
     // A to-do list may change one task per item; any other message at most READ_CHANGES.
-    for(const [index,given] of asked.slice(0,list?LIST_ITEMS:scan?SCAN_CHANGES:READ_CHANGES).entries()) {
+    for(const [index,answered] of asked.slice(0,list?LIST_ITEMS:scan?SCAN_CHANGES:READ_CHANGES).entries()) {
+      // The task's short name means nothing outside this one question, so the words that people and later reads see call it by its title.
+      const title=titles.get(aliases.tasks[answered.task]??''),inWords=(words:string)=>title?words.replace(new RegExp(`\\b${answered.task}\\b`,'g'),()=>`"${title}"`):words;
+      const given={...answered,notes:inWords(answered.notes),why:cut(inWords(answered.why),200)};
       // Outside a list read there are no item ids: a new task named like one ("n1") is a plain new task, not lost (ADR-0419).
       const named=!list&&given.task.startsWith('n')&&given.task!=='new'&&!Object.hasOwn(aliases.tasks,given.task)?{...given,task:'new'}:given;
       // A waiting suggestion the message is about (ADR-0428) is added as a new task, by its title unless the change sets
