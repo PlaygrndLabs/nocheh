@@ -9,6 +9,10 @@ from pathlib import Path
 from tools.operations.archive.archive import file_digest
 
 TABLES=('workspaces','peers','sessions','messages','message_embeddings','collections','documents','document_sources','conclusion_source_messages','session_peers')
+# A forgotten fact waits a few minutes for Honcho's own clean-up under the time it went, with its text and what names it. It
+# stays behind (ADR-0531). One Nocheh only hides carries a date thousands of years on (services/honcho), and travels.
+FORGOTTEN="(SELECT id FROM {schema}.documents WHERE deleted_at<'9999-01-01')"
+WITHOUT={'documents':'id','document_sources':'derived_id','conclusion_source_messages':'conclusion_id'}
 IDENTIFIER=re.compile(r'[a-z_][a-z0-9_]{0,62}')
 SNAPSHOT=re.compile(r'[A-Fa-f0-9]+-[A-Fa-f0-9]+-[0-9]+')
 
@@ -63,7 +67,8 @@ class NativeMemoryExport:
                     path.chmod(0o600)
                     # psql prints one JSON object per row; JSON escapes embedded
                     # newlines. No text-mode COPY escaping corrupts string values.
-                    self.query(snapshot,'SELECT row_to_json(t) FROM '+relation+' t ORDER BY row_to_json(t)::text COLLATE "C"',output)
+                    kept=f' WHERE t.{WITHOUT[table]} NOT IN '+FORGOTTEN.format(schema='"'+schema+'"') if table in WITHOUT else ''
+                    self.query(snapshot,'SELECT row_to_json(t) FROM '+relation+' t'+kept+' ORDER BY row_to_json(t)::text COLLATE "C"',output)
                     output.flush();os.fsync(output.fileno())
                 if process.poll() is not None:raise RuntimeError('native_memory_snapshot_lost')
                 with path.open('rb') as source:count=sum(1 for _ in source)
@@ -142,11 +147,15 @@ def restore_honcho(state,directory):
     return NativeMemoryExport(command,environment).restore_inactive(directory)
 
 
-def export_honcho(state,directory):
-    from tools.operations.installation.configuration import load,compose_command,compose_environment
+def configured(state):
+    from tools.operations.installation.configuration import load
     values=load(state)
-    if values.get('NOCHEH_HONCHO_ENABLED')!='true' and not values.get('NOCHEH_HONCHO_DATABASE_VOLUME'):
-        return {'included':False,'reason':'not_configured'}
+    return values.get('NOCHEH_HONCHO_ENABLED')=='true' or bool(values.get('NOCHEH_HONCHO_DATABASE_VOLUME'))
+
+
+def export_honcho(state,directory):
+    from tools.operations.installation.configuration import compose_command,compose_environment
+    if not configured(state):return {'included':False,'reason':'not_configured'}
     result=NativeMemoryExport(compose_command(state),compose_environment(state)).export(directory)
     return {'included':True,**result}
 

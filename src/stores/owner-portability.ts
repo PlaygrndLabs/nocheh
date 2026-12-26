@@ -53,6 +53,8 @@ const tables:Record<string,Table>={
   learning_consent:{key:['event_id']},
   source_retirements:{key:['object_id']},
   source_retirement_history:{key:['object_id','revision']},
+  // The ids of messages removed for good, which every check that a message is hidden goes by once it is gone (ADR-0405).
+  off_record_purged_events:{key:['event_id']},
   owner_prompts:{key:['singleton'],singleton:true},
   connections:{key:['id'],seeded:true},
   background_settings:{key:['singleton'],singleton:true},

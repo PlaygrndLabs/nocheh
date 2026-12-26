@@ -173,6 +173,8 @@ test('owner HTTP manages versions, provenance, corrections, project assignments 
     const exported=await request('/v1/exports/derivatives?type=derived_artifacts&limit=1');assert.equal(exported.format,'nocheh-derivatives-v1');
     assert.equal((await request('/v1/imports/derivatives',{records:exported.records})).activated,false);
     assert.equal((await request('/v1/imports/derivatives/verify',{records:exported.records})).verified,1);
-    assert.equal((await request('/v1/exports/derivative-history?limit=1')).records.length,1);
+    // What the import kept beside the table goes on only once the table has the record no more (ADR-0531).
+    const beside=async()=>(await request('/v1/exports/derivative-history?limit=10')).records;assert.deepEqual(await beside(),[]);
+    await stores.derived.query("INSERT INTO portable_records(id,record_type,record_key,content,content_hash) SELECT $1,record_type,'cleaned up since',content,content_hash FROM portable_records",[digest(key+':cleaned')]);assert.deepEqual(await beside(),exported.records);
   } finally {await new Promise<void>(resolve=>server.close(()=>resolve()));await stores.close();await rm(root,{recursive:true,force:true});}
 });

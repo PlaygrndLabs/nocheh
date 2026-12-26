@@ -83,6 +83,8 @@ export function withoutMessage(value:unknown,chat:string,messageId:string,presse
 const taught=(payload:unknown)=>JSON.stringify(payload,(key,value)=>key==='reply_to_message'||key==='external_reply'?undefined:value);
 const hex=(id:string)=>/^[a-f0-9]{64}$/.test(id);
 const parsed=(bytes:Buffer|null):any=>{try{return bytes?.length?JSON.parse(bytes.toString()):null;}catch{return null;}};
+/** The messages that a saved update or message carries: their chat and number, by archive object. */
+const carriedObjects=(payload:Buffer|null)=>new Map([...carriedIn(parsed(payload))].map(([chat,id])=>[telegramMessageObject(chat,id),{chat,id}]));
 /** Whether any of the needles ($1) is in a column of bytes. */
 const holds=(column:string)=>`EXISTS (SELECT 1 FROM unnest($1::bytea[]) needle WHERE position(needle IN ${column})>0)`;
 /** Whether a list of sources or parents names one of these ids. */
@@ -94,6 +96,32 @@ const STANDING=`d.kind IN ('learned_memory','schedule_definition','scheduled_pro
  *  but not in the text of an import's file ($3), which holds everyone's. */
 const OWN=`(d.kind='memory_input' OR d.artifact_id IS NOT NULL AND NOT coalesce(d.event_id=ANY($3::text[]),false))`;
 type Carrier=Awaited<ReturnType<OffRecordPurge['carriers']>>[number];
+
+/**
+ * What a portable export asks before it reads and once more after (ADR-0531): whether any message was ever removed for
+ * good, the ids of those, which it leaves out with everything made of them, and whether one is still to be removed, so
+ * that copies of it are left in what the export reads: a message hidden for it, one that is back, or one carried again by
+ * what was saved since the worker's last round. `held` says that the archive itself still has such a message, which an
+ * import waits for. `memory_waiting` says it of long-term memory, which forgets after the rest. `revision` moves with
+ * every removal.
+ */
+export async function removals({archive,control}:StorePools):Promise<{removed:boolean;waiting:boolean;held:boolean;memory_waiting:boolean;revision:string;events:string[]}> {
+  const events=(await control.query('SELECT event_id FROM off_record_purged_events ORDER BY event_id')).rows.map(row=>row.event_id as string),known=new Set(events);
+  const now=(await control.query(`SELECT (SELECT count(*)||':'||coalesce(max(purged_at)::text,'') FROM off_record_purges) AS revision,
+    EXISTS (SELECT 1 FROM memory_write_deletions WHERE removed AND state<>'done') OR EXISTS (SELECT 1 FROM memory_ingestion_receipts r
+      WHERE (r.source_reference->>'id'=ANY($1::text[]) OR EXISTS (SELECT 1 FROM jsonb_array_elements(r.source_references) item WHERE item->>'id'=ANY($1::text[])))
+      AND (r.retired_at IS NULL OR EXISTS (SELECT 1 FROM memory_session_deletions d WHERE d.session_id=r.session_id AND d.state<>'done'))) AS memory_waiting,
+    (SELECT capture_sequence FROM off_record_read) AS read`,[events])).rows[0];
+  const removed=new Set((await control.query('SELECT object_id FROM off_record_purges WHERE reach>=$1',[REACH])).rows.map(row=>row.object_id as string));
+  const asked=(await control.query("SELECT object_id FROM source_retirements WHERE retired AND decision_authority='off_record'")).rows
+    .map(row=>row.object_id as string).filter(object=>!removed.has(object)),objects=[...asked,...removed];
+  const held=objects.length>0&&(await archive.query(`SELECT DISTINCT r.object_id,o.event_id FROM source_revisions r JOIN source_observations o ON o.revision_id=r.id
+    WHERE r.object_id=ANY($1::text[])`,[objects])).rows.some(row=>!removed.has(row.object_id)||!known.has(row.event_id));
+  const again=async()=>(await archive.query(`SELECT id,payload FROM events WHERE capture_sequence>$1 AND channel='telegram'
+    AND kind IN ('telegram_update','telegram_delivered_message')`,[now.read])).rows.some(row=>!known.has(row.id)&&[...carriedObjects(row.payload).keys()].some(object=>removed.has(object)));
+  return {removed:objects.length+events.length>0,waiting:asked.length>0||held||removed.size>0&&now.read!==null&&await again(),held,
+    memory_waiting:now.memory_waiting,revision:now.revision+':'+events.length,events};
+}
 
 /**
  * Removing a message marked off the record for good (ADR-0405, ADR-0456). The message was hidden first (ADR-0404), so
@@ -150,8 +178,14 @@ export class OffRecordPurge {
       if(!rows.length)return;
       // A removed message that a journal saved again goes again by its ids, with what it carries.
       const again=new Set((await control.query('SELECT event_id FROM off_record_purged_events WHERE event_id=ANY($1::text[])',[rows.map(row=>row.id)])).rows.map(row=>row.event_id as string));
-      const objects=[...new Set(rows.filter(row=>!again.has(row.id)).flatMap(row=>[...carriedIn(parsed(row.payload))]).map(([chat,id])=>telegramMessageObject(chat,id)))];
-      if(objects.length)await control.query(`UPDATE off_record_purges SET reach=${REACH}-1 WHERE object_id=ANY($1::text[]) AND reach>=${REACH}`,[objects]);
+      const carried=new Map(rows.filter(row=>!again.has(row.id)).flatMap(row=>[...carriedObjects(row.payload)]));
+      if(carried.size) {
+        // What carries a message is found by its chat and number, which a portable package does not bring (ADR-0531).
+        for(const {object_id:object} of (await control.query("SELECT object_id FROM source_retirements WHERE object_id=ANY($1::text[]) AND retired AND decision_authority='off_record'",
+          [[...carried.keys()]])).rows)await archive.query(`INSERT INTO source_objects(id,platform,namespace,kind,external_id)
+          VALUES($1,'telegram',$2,'message',$3) ON CONFLICT DO NOTHING`,[object,canonical(['bot-api','chat',carried.get(object)!.chat]),carried.get(object)!.id]);
+        await control.query(`UPDATE off_record_purges SET reach=${REACH}-1 WHERE object_id=ANY($1::text[]) AND reach>=${REACH}`,[[...carried.keys()]]);
+      }
       read=String(rows.at(-1)!.capture_sequence);
       await control.query('UPDATE off_record_read SET capture_sequence=$1',[read]);
     }
@@ -355,6 +389,8 @@ export class OffRecordPurge {
       for(const revision of revisions)await client.query('UPDATE guard_revisions SET content=$2,search_text=$3,input_hash=$4 WHERE id=$1',
         [revision.id,Buffer.from(canonical(revision.content)),searchText(textValues(revision.content).join('\n')),hash]);
       await client.query('DELETE FROM guard_fragments WHERE source_id=$1',[id]);
+      // What an import kept of these copies beside them holds the message as it came.
+      await client.query('DELETE FROM portable_records WHERE record_key=ANY($1::text[])',[[id,...revisions.map(revision=>revision.id)]]);
     });
   }
 

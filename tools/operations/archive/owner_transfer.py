@@ -69,6 +69,9 @@ def validate_owner(directory):
 # The chats and their app ids (ADR-0252): a portable import brings them before the archive, so each imported
 # original finds the chat its package names and every later record means the same chat here.
 CHAT_TABLES = ('chats', 'chat_ids')
+# What is hidden or was removed for good comes with them, so a message removed there goes here too, before what was made
+# without it arrives (ADR-0531).
+REMOVED_TABLES = ('source_retirements', 'source_retirement_history', 'off_record_purged_events')
 
 
 def import_owner(api, directory, only=None):

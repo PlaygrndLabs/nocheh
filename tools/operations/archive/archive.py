@@ -7,10 +7,12 @@ import gzip
 import hashlib
 import json
 import os
+import shutil
 import unicodedata
 import urllib.parse
 import urllib.request
 import zlib
+from contextlib import contextmanager,nullcontext
 from pathlib import Path
 
 from services.off_record import DEFAULT_TAGS, marked, only_off_record, tag_list
@@ -187,6 +189,46 @@ def removed_messages(api):
     return frozenset(api.call('/v1/off-record/remove',{'apply':False,'events':[],'places':[]},timeout=600)['gone'])
 
 
+def removals(api):
+    """What was removed for good, and whether a message is still being removed (src/stores/off-record-purge.ts removals)."""
+    found=api.call('/v1/exports/removals')
+    if not isinstance(found,dict) or not isinstance(found.get('events'),list) or not isinstance(found.get('revision'),str) \
+            or any(type(found.get(name)) is not bool for name in ('removed','waiting','held','memory_waiting')):
+        raise ValueError('removals_unavailable')
+    return found
+
+
+def holds(directory,events):
+    """Whether an exported archive has one of these messages."""
+    with (Path(directory)/'events.ndjson').open() as source:return bool(events) and any(json.loads(line).get('id') in events for line in source)
+
+
+def without_export_file(record):
+    """The ids of the export files that an import kept with this record, now marked as not held: each has everyone's
+    messages in it, and a removal for good does not open them (ADR-0456)."""
+    files=[artifact for artifact in record['artifacts'] if artifact.get('kind')=='telegram_export' and artifact['state']=='ready']
+    for artifact in files:artifact.update(state='failed',file_hash=None,byte_size=None)
+    return [artifact['id'] for artifact in files]
+
+
+@contextmanager
+def without_removed(api,directory,memory=False):
+    """Run an export that holds no message removed for good (ADR-0531): not while one is being removed, or with `memory`
+    while long-term memory still forgets one; and one that came in between stops it and takes what it wrote with it."""
+    before=removals(api);made=not directory.exists()
+    if before['waiting']:raise ValueError('removal_in_progress')
+    # Memory that the owner disconnected forgets only once it is connected again, so this is not a matter of minutes.
+    if memory and before['memory_waiting']:raise ValueError('memory_still_forgetting')
+    settled=False
+    try:yield before
+    finally:
+        try:
+            after=removals(api);settled=not after['waiting'] and after['revision']==before['revision']
+        finally:
+            if not settled and made:shutil.rmtree(directory,ignore_errors=True)
+        if not settled:raise ValueError('removal_in_progress')
+
+
 def plain_words(text):
     return ' '.join(unicodedata.normalize('NFC',text or '').split())
 
@@ -289,11 +331,18 @@ def send_bytes(api,artifact_id,data,source_only=False,derived=False):
 
 
 def export_archive(api,directory,source_only=False):
+    with without_removed(api,directory) if source_only else nullcontext() as removed:
+        return _export_archive(api,directory,source_only,removed if removed and removed['removed'] else None)
+
+
+def _export_archive(api,directory,source_only,removed):
     directory.mkdir(parents=True,exist_ok=False,mode=0o700)
     (directory/'files').mkdir(mode=0o700)
     manifest={'format':'nocheh-sources-v1' if source_only else 'nocheh-archive-v1','complete':False,'events':0,'files':0}
     if source_only:manifest.update(derivatives_included=False,credentials_included=False,
         consistency='Paginated immutable observations; use coordinated backup for a single recovery point.')
+    gone=frozenset(removed['events'] if removed else ())
+    if removed:manifest['chat_export_files_left_out']=[]
     (directory/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
     (directory/'manifest.json').chmod(0o600)
     after=''
@@ -303,8 +352,11 @@ def export_archive(api,directory,source_only=False):
             page=api.call(('/v1/exports/sources?' if source_only else '/v1/export?')+urllib.parse.urlencode({'after':after,'limit':20}))
             if source_only and page.get('format')!='nocheh-sources-v1':raise ValueError('unexpected_source_export_format')
             for record in page['records']:
+                # A replayed send journal can bring a removed message back for a minute or two (ADR-0456).
+                if record.get('id') in gone:continue
                 if source_only and ('derived' in record or 'guarded' in record or record['event']['origin']=='generated'):
                     raise ValueError('original_source_required')
+                if removed:manifest['chat_export_files_left_out'].extend(without_export_file(record))
                 for artifact in record['artifacts']:
                     if artifact['state']!='ready': continue
                     checksum=artifact['file_hash']
@@ -360,11 +412,14 @@ def validate_archive(directory,restore_guarded=False):
 def import_archive(api,directory,restore_guarded=False):
     directory=Path(directory);manifest=validate_archive(directory,restore_guarded)
     source_only=manifest['format']=='nocheh-sources-v1'
-    count=0
+    separated=getattr(api,'storage_layout','legacy')=='original-only-v1'
+    count=left=0;gone=frozenset(removals(api)['events'] if separated else ());before=holds(directory,gone)
     with (directory/'events.ndjson').open() as source:
         for line in source:
             record=json.loads(line)
-            separated=getattr(api,'storage_layout','legacy')=='original-only-v1'
+            # A message removed for good here does not come back from an export made before (ADR-0531).
+            if record.get('id') in gone:left+=1;continue
+            if before:without_export_file(record)
             route='/v1/imports/sources' if source_only else ('/v1/imports/legacy' if separated else '/v1/import')+('?restore_guarded=true' if restore_guarded else '')
             result=api.call(route,record)
             generated={item['id'] for item in result.get('files',[]) if item.get('store')=='derived'} if isinstance(result,dict) else set()
@@ -374,7 +429,7 @@ def import_archive(api,directory,restore_guarded=False):
                     if len(checksum)!=64 or any(c not in '0123456789abcdef' for c in checksum): raise ValueError('invalid_file_hash')
                     upload(api,artifact['id'],media_path(directory/'files',checksum),checksum,source_only,artifact['id'] in generated)
             count+=1
-    return {'imported':count,'telegram_replies':0}
+    return {'imported':count,'left_out':left,'telegram_replies':0}
 
 
 def main(argv=None):

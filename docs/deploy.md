@@ -505,6 +505,10 @@ reminder arrives skipped ([ADR-0230](adr/0230-portable-export-carries-owner-work
 The chats arrive before the archive, so imported history keeps their ids
 ([ADR-0252](adr/0252-chats-get-nochehs-own-ids.md)).
 The completion manifest includes sizes and SHA-256 hashes.
+Messages removed for good stay out, with everything made of them and the export files that chat imports kept. While one is
+being removed the export stops with `removal_in_progress`, and while long-term memory still holds one with
+`memory_still_forgetting`; try again a few minutes later, with memory connected
+([ADR-0531](adr/0531-a-portable-export-leaves-out-what-was-removed-for-good.md)).
 Operational auth/configuration files are excluded; secrets typed into conversations
 remain part of those original conversations. This read-only export is not one
 global snapshot and does not include every setting, policy or retired custom

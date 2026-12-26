@@ -405,6 +405,10 @@ export function operationError(code: string): string {
   if (code === 'installation_maintenance') return 'A backup is running. Try again when it finishes.';
   if (code === 'operation_denied') return 'That task isn’t allowed.';
   if (code === 'export_not_ready') return 'The export isn’t ready yet.';
+  if (code === 'removal_in_progress')
+    return 'A message is being removed for good right now. Try the export again in a few minutes.';
+  if (code === 'memory_still_forgetting')
+    return 'Long-term memory still holds a message that was removed for good. If it is connected, try the export again in a few minutes; if not, connect it first.';
   if (code === 'dashboard_restarted') return 'Stopped when the dashboard restarted.';
   if (code === 'operation_failed') return 'The task failed. Check services in System › Health for details.';
   if (code in offsiteErrors) return offsiteErrors[code]!;

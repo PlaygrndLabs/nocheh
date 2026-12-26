@@ -88,6 +88,21 @@ hashes, preserves original versus derived content and provenance, and is
 idempotent. Stored event origin is retained, but import transport suppresses
 dispatch.
 
+An export leaves out messages removed for good and everything made of them, and takes their ids
+along ([ADR-0531](adr/0531-a-portable-export-leaves-out-what-was-removed-for-good.md)). The export file that a chat import
+keeps has everyone's messages in it, so it stays out too once anything was removed (`chat_export_files_left_out`); the
+messages imported from it travel. A message that carried a removed one is marked `cut`: what it carried is gone, and
+`input_hash` stays that of what was received.
+
+| Code | What to do |
+| --- | --- |
+| `removal_in_progress` | A message is being removed, or an import met one that is still here. Run it again in a few minutes |
+| `memory_still_forgetting` | Long-term memory still holds a removed message. Try again in a few minutes. If memory is disconnected, connect it first, or export the originals alone with `archive export --sources-only` |
+| `portable_package_holds_removed` | This complete package holds a message that was removed here. Export again from an installation where it was removed too |
+
+An export that stops this way leaves no folder. An import of originals alone leaves out messages that were removed at the
+destination and counts them (`left_out`).
+
 Exports paginate immutable sources and fetch files separately. Pause archive
 writes if an exact point-in-time export is required. Database backup/restore is
 the operational recovery mechanism; the portable format is for exchanging source
@@ -108,6 +123,7 @@ credential without receiving administrative API authority.
 | GET `/v1/events/ID` | Original event, source reference, artifacts and derived text |
 | GET `/v1/artifacts/ID/bytes` | Scoped, hash-verified original bytes |
 | GET `/v1/exports/sources?after=ID&limit=20` | Owner-only source export page |
+| GET `/v1/exports/removals` | Owner-only: the ids an export leaves out, and whether a removal is under way |
 | POST `/v1/import` | Portable record; no historical dispatch |
 | POST `/v1/artifacts/ID/bytes` | Owner upload with required SHA-256 |
 | POST `/v1/imports/sources` | Source-export record; no historical dispatch |

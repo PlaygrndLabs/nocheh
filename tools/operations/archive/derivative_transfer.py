@@ -1,4 +1,5 @@
 """Versioned derivative transfer through the owner API; no runtime activation."""
+import hashlib
 import json
 import re
 import sqlite3
@@ -9,7 +10,103 @@ from urllib.parse import urlencode
 from tools.operations.archive.archive import file_digest
 
 
-def export_derivatives(api,directory):
+# The rows that hold one numbered version of another record, which that one names as its active version.
+VERSIONS={'guard_revisions':'source_id','derivative_selection_revisions':'selection_id','learned_versions':'entry_id','entity_claim_versions':'claim_id'}
+HEADS={'guard_sources':'guard_revisions','derivative_selections':'derivative_selection_revisions','learned_entries':'learned_versions','entity_claims':'entity_claim_versions'}
+# Made again when needed, and they name no message.
+CACHES=('guard_fragments','runtime_prepared_values','runtime_prepared_inputs')
+EMPTY=hashlib.sha256(b'').hexdigest()
+
+
+def names(record):
+    """What the other records call a record by."""
+    kind,value=record['type'],record['value'];yield kind,record['key']
+    if kind in VERSIONS:yield kind+'#',f"{value.get(VERSIONS[kind])}#{value.get('revision')}"
+    if kind=='guard_revisions':yield 'guard_revision_operations',value['operation_id']
+
+
+def needs(record):
+    """The originals and records that a record cannot be without."""
+    kind,value=record['type'],record['value']
+    if kind=='derived_artifacts':
+        if value.get('event_id') is not None:yield 'events',value['event_id']
+        else:yield 'content_operations',(value.get('operation_reference') or {}).get('id')
+        if value.get('artifact_id') is not None:yield 'artifacts',value['artifact_id']
+        for parent in value.get('provenance',{}).get('parents',[]):yield 'derived_artifacts',parent.get('id')
+    elif kind=='guard_sources':
+        yield value.get('kind'),value.get('source_id')
+        if value.get('event_id') is not None:yield 'events',value['event_id']
+    elif kind=='guard_revisions':yield 'guard_sources',value.get('source_id')
+    elif kind=='guard_activations':yield 'guard_revision_operations',value.get('operation_id')
+    elif kind=='derivative_selections':
+        yield 'events',value.get('event_id')
+        if value.get('artifact_id') is not None:yield 'artifacts',value['artifact_id']
+    elif kind=='derivative_selection_revisions':
+        yield 'derivative_selections',value.get('selection_id');yield 'derived_artifacts',value.get('derived_id')
+    elif kind=='derivative_activations':yield 'derivative_selection_revisions',value.get('operation_id')
+    elif kind=='learned_versions':
+        yield 'learned_entries',value.get('entry_id');yield 'derived_artifacts',value.get('derived_id')
+        for evidence in value.get('evidence',[]):yield 'events',evidence.get('id')
+    elif kind=='learned_activations':yield 'learned_versions',value.get('operation_id')
+    elif kind=='memory_entity_suggestions':
+        yield 'events',(value.get('source_reference') or {}).get('id')
+        if value.get('merged_into') is not None:yield 'memory_entity_suggestions',value['merged_into']
+    elif kind=='entity_claim_versions':
+        yield 'entity_claims',value.get('claim_id')
+        for evidence in value.get('evidence',[]):yield 'events',evidence.get('id')
+    if kind in HEADS and value.get('active_revision') is not None:yield HEADS[kind]+'#',f"{record['key']}#{value['active_revision']}"
+
+
+def emptied(record):
+    """Whether a removal for good took what this record said, and left its row (src/stores/off-record-purge.ts forget)."""
+    kind,value=record['type'],record['value']
+    if kind=='derived_artifacts':return not value.get('content') and value.get('content_hash')!=EMPTY
+    return kind=='guard_sources' and not value.get('input') or kind in ('guard_revisions','entity_claim_versions') and not value.get('content')
+
+
+def leave_out(records,history,removed):
+    """Take out of the exported records what cannot stand without what was removed for good (ADR-0531): the ones a removal
+    emptied, the ones that rest on a removed message or file, and in turn every one that needs one of those. A record whose
+    active version goes, goes with all its versions. The records from line `history` on are copies an earlier import kept:
+    they take nothing with them, and one goes as well when what it needs is nowhere, since a removal deletes such copies
+    without those that only name them. Returns how many it took out."""
+    with tempfile.TemporaryDirectory(prefix='nocheh-portable-removed-') as temporary:
+        index=sqlite3.connect(Path(temporary)/'removed.sqlite')
+        try:
+            index.execute('CREATE TABLE names(record integer,kind text,key text)')
+            index.execute('CREATE TABLE needs(record integer,kind text,key text)')
+            index.execute('CREATE TABLE gone(kind text,key text,PRIMARY KEY(kind,key))')
+            index.execute('CREATE TABLE dropped(record integer PRIMARY KEY)')
+            index.executemany('INSERT INTO gone VALUES(?,?)',removed)
+            with records.open() as source:
+                for number,line in enumerate(source):
+                    record=json.loads(line);called=[(number,*name) for name in names(record)]
+                    index.executemany('INSERT INTO names VALUES(?,?,?)',called)
+                    index.executemany('INSERT INTO needs VALUES(?,?,?)',[(number,*need) for need in needs(record)])
+                    if not emptied(record):continue
+                    index.execute('INSERT INTO dropped VALUES(?)',(number,))
+                    if number<history:index.executemany('INSERT OR IGNORE INTO gone VALUES(?,?)',[name[1:] for name in called])
+            index.executescript('CREATE INDEX names_record ON names(record);CREATE INDEX names_name ON names(kind,key);CREATE INDEX needs_name ON needs(kind,key)')
+            index.execute("""INSERT OR IGNORE INTO gone WITH RECURSIVE lost(kind,key) AS (SELECT kind,key FROM gone
+                UNION SELECT n.kind,n.key FROM lost l JOIN needs d ON d.kind=l.kind AND d.key=l.key JOIN names n ON n.record=d.record WHERE d.record<:history)
+                SELECT kind,key FROM lost""",{'history':history})
+            for table in ('names','needs'):index.execute(f'INSERT OR IGNORE INTO dropped SELECT r.record FROM {table} r JOIN gone g ON g.kind=r.kind AND g.key=r.key')
+            while index.execute("""INSERT OR IGNORE INTO dropped SELECT d.record FROM needs d WHERE d.record>=? AND d.kind NOT IN ('events','artifacts')
+                AND d.record NOT IN (SELECT record FROM dropped)
+                AND NOT EXISTS (SELECT 1 FROM names n WHERE n.kind=d.kind AND n.key=d.key AND n.record NOT IN (SELECT record FROM dropped))""",(history,)).rowcount>0:pass
+            left={number for (number,) in index.execute('SELECT record FROM dropped')};kept=records.with_suffix('.kept')
+            with records.open() as source,kept.open('w') as output:
+                kept.chmod(0o600)
+                for number,line in enumerate(source):
+                    if number not in left:output.write(line)
+            kept.replace(records)
+            return len(left)
+        finally:index.close()
+
+
+def export_derivatives(api,directory,removed=None):
+    """`removed` is what was removed for good (archive.py removals), left out with everything that rests on it, and on the
+    `files` of the archive that stayed out with it."""
     directory=Path(directory);directory.mkdir(parents=True,exist_ok=False,mode=0o700)
     types=api.call('/v1/exports/derivatives/types')
     if types.get('format')!='nocheh-derivatives-v1' or not isinstance(types.get('types'),list):raise ValueError('derivative_format_unsupported')
@@ -17,11 +114,12 @@ def export_derivatives(api,directory):
     if len(kinds)!=len(set(kinds)) or any(not re.fullmatch('[a-z_]+',kind) for kind in kinds):raise ValueError('derivative_types_invalid')
     manifest={'format':'nocheh-derivatives-v1','complete':False,'records':0,'types':kinds,'automatic_activation':False}
     metadata=directory/'manifest.json';metadata.write_text(json.dumps(manifest,indent=2)+'\n');metadata.chmod(0o600)
-    records=directory/'records.ndjson'
+    records=directory/'records.ndjson';history=0;removed=removed if removed and removed['removed'] else None
     with records.open('w') as output:
         records.chmod(0o600)
         for kind in [*kinds,None]:
             after=''
+            if kind is None:history=manifest['records']
             while True:
                 route='/v1/exports/derivative-history' if kind is None else '/v1/exports/derivatives'
                 query={'after':after,'limit':20}
@@ -31,11 +129,15 @@ def export_derivatives(api,directory):
                 if page.get('format')!=expected:raise ValueError('derivative_format_unsupported')
                 for record in page['records']:
                     if record.get('format')!='nocheh-derivative-record-v1' or record.get('type') not in kinds:raise ValueError('derivative_record_invalid')
+                    if removed and record['type'] in CACHES:continue
                     output.write(json.dumps(record,ensure_ascii=False,separators=(',',':'))+'\n');manifest['records']+=1
                 cursor=page.get('next')
                 if cursor is None:break
                 if not isinstance(cursor,str) or not cursor or len(cursor)>1024 or cursor==after:raise ValueError('derivative_cursor_invalid')
                 after=cursor
+    if removed:
+        manifest['left_out']=leave_out(records,history,[*(('events',event) for event in removed['events']),*(('artifacts',file) for file in removed.get('files',()))])
+        manifest['records']-=manifest['left_out']
     manifest.update(complete=True,records_sha256=file_digest(records))
     metadata.write_text(json.dumps(manifest,indent=2)+'\n')
     return manifest
@@ -124,7 +226,6 @@ def validate_references(directory,archive):
         index=sqlite3.connect(Path(temporary)/'references.sqlite')
         try:
             index.execute('CREATE TABLE refs(kind text,key text,PRIMARY KEY(kind,key))')
-            index.execute('CREATE TABLE revisions(kind text,key text,revision integer,PRIMARY KEY(kind,key,revision))')
             def add(kind,key):
                 if not isinstance(key,str) or not key:raise ValueError('portable_reference_invalid')
                 index.execute('INSERT OR IGNORE INTO refs VALUES(?,?)',(kind,key))
@@ -134,38 +235,11 @@ def validate_references(directory,archive):
                     for artifact in record['artifacts']:add('artifacts',artifact['id'])
             with (Path(directory)/'records.ndjson').open() as source:
                 for line in source:
-                    record=json.loads(line);kind=record['type'];value=record['value'];add(kind,record['key'])
-                    parent={'guard_revisions':'source_id','derivative_selection_revisions':'selection_id','learned_versions':'entry_id'}.get(kind)
-                    if parent:
-                        index.execute('INSERT OR IGNORE INTO revisions VALUES(?,?,?)',(kind,value.get(parent),value.get('revision')))
-                    if kind=='guard_revisions':add('guard_revision_operations',value['operation_id'])
+                    for name in names(json.loads(line)):add(*name)
             index.commit()
-            def require(kind,key):
-                if not isinstance(key,str) or not index.execute('SELECT 1 FROM refs WHERE kind=? AND key=?',(kind,key)).fetchone():raise ValueError('portable_reference_incomplete')
             with (Path(directory)/'records.ndjson').open() as source:
                 for line in source:
-                    record=json.loads(line);kind=record['type'];value=record['value']
-                    if kind=='derived_artifacts':
-                        if value.get('event_id') is not None:require('events',value['event_id'])
-                        else:require('content_operations',(value.get('operation_reference') or {}).get('id'))
-                        if value.get('artifact_id') is not None:require('artifacts',value['artifact_id'])
-                        for parent in value.get('provenance',{}).get('parents',[]):require('derived_artifacts',parent.get('id'))
-                    elif kind=='guard_sources':
-                        require(value.get('kind'),value.get('source_id'))
-                        if value.get('event_id') is not None:require('events',value['event_id'])
-                    elif kind=='guard_revisions':require('guard_sources',value.get('source_id'))
-                    elif kind=='guard_activations':require('guard_revision_operations',value.get('operation_id'))
-                    elif kind=='derivative_selections':
-                        require('events',value.get('event_id'))
-                        if value.get('artifact_id') is not None:require('artifacts',value['artifact_id'])
-                    elif kind=='derivative_selection_revisions':
-                        require('derivative_selections',value.get('selection_id'));require('derived_artifacts',value.get('derived_id'))
-                    elif kind=='derivative_activations':require('derivative_selection_revisions',value.get('operation_id'))
-                    elif kind=='learned_versions':
-                        require('learned_entries',value.get('entry_id'));require('derived_artifacts',value.get('derived_id'))
-                        for evidence in value.get('evidence',[]):require('events',evidence.get('id'))
-                    elif kind=='learned_activations':require('learned_versions',value.get('operation_id'))
-                    revision_kind={'guard_sources':'guard_revisions','derivative_selections':'derivative_selection_revisions','learned_entries':'learned_versions'}.get(kind)
-                    if revision_kind and value.get('active_revision') is not None:
-                        if not index.execute('SELECT 1 FROM revisions WHERE kind=? AND key=? AND revision=?',(revision_kind,record['key'],value['active_revision'])).fetchone():raise ValueError('portable_history_incomplete')
+                    for kind,key in needs(json.loads(line)):
+                        if not isinstance(key,str) or not index.execute('SELECT 1 FROM refs WHERE kind=? AND key=?',(kind,key)).fetchone():
+                            raise ValueError('portable_history_incomplete' if kind.endswith('#') else 'portable_reference_incomplete')
         finally:index.close()
