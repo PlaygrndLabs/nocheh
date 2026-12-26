@@ -295,10 +295,10 @@ test('a read, the workflow note and a history scan are shown who put which react
     // sent before the task came to stand as it does moves neither its stage nor who it waits on (ADR-0501). The rest of what it says
     // counts, and the owner's list of updates holds what was left out, with the reason.
     await db.query('DELETE FROM task_reads');asked.length=0;telegram=null;
-    const review='Ali, please review the gift export',gift=(question:any)=>task(question,'Gift export');
+    const review='Ali, please review the gift export',gift=(question:any)=>task(question,'Gift export'),merged=(question:any)=>change(['stage'],{task:gift(question),stage:'done'});
     const tells:Record<string,(question:any)=>unknown>={'The gift export is built':()=>change(['title','stage'],{title:'Gift export',stage:'doing'}),
       [review]:question=>change(['stage','waits_on','notes'],{task:gift(question),stage:'waiting',waits_on:[alias(question)],notes:'One line for each card.',why:'Ali is asked for a review.'}),
-      'It is merged':question=>change(['stage'],{task:gift(question),stage:'done'}),'A line is missing':question=>change(['stage'],{task:gift(question),stage:'doing'})};
+      'It is merged':merged,'{+It is merged+}':merged,'A line is missing':question=>change(['stage'],{task:gift(question),stage:'doing'})};
     answer=question=>question.message.reaction?[change(['stage'],{task:question.about[0].tasks[0],stage:'waiting'})]
       :Object.entries(tells).filter(([words])=>question.message.text.startsWith(words)).map(([,told])=>told(question));
     const again=async()=>{await db.query('UPDATE task_reads SET next_at=now()');await s.taskReads.run(50);};

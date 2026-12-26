@@ -125,7 +125,7 @@ test('a rebuild scans what is older than a week and dates work by its messages, 
     assert.deepEqual(looked.map(question=>[question.look_at.map((one:any)=>one.title),talk(question)]),[[['Footer links'],[first,start,'Please add a wish list','Shop work',card,footer,`👍 ${card}`,`🏆 ${card}`,
       'The search page is next','The search page is planned for May','The footer links are live',`👀 ${footer}`]]]);
     assert.deepEqual(asked.map(question=>question.message.text??question.message.reaction??question.message.checklist.title),
-      ['Shop work',['👍'],'The search page is planned','The search page is next','The search page is planned for May','The footer links are live',['👀']]);
+      ['Shop work',['👍'],'The search page is planned','The search page is next','The search page is planned {+for May+}','The footer links are live',['👀']]);
 
     // Work is as old as what tells of it, not as the rebuild: so the group's list shows only what was finished in the last week.
     assert.deepEqual([await dated('Gift card page'),await dated('Footer links')],[[ago(17),ago(17),ago(17)],[ago(16),ago(16),ago(1)]]);

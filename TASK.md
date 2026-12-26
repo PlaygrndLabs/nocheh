@@ -225,9 +225,10 @@ Checks and follow-ups:
 - Less new work is left out ([ADR-0503](docs/adr/0503-one-message-may-add-up-to-five-tasks.md),
   [ADR-0504](docs/adr/0504-an-answer-that-only-guesses-is-asked-for-again.md)): once live on the company install, read only: a message
   with several requests gives a task for each, and at most a quarter of the reads take one or two model calls more than before.
-- Finished work stays finished ([ADR-0505](docs/adr/0505-finished-work-opens-again-only-when-no-answer-doubts-it.md)): once live on the
-  company install, read only: a question about finished work, or a word of praise for it, leaves it finished, and work in which
-  something is wrong or missing is open again.
+- Finished work stays finished ([ADR-0505](docs/adr/0505-finished-work-opens-again-only-when-no-answer-doubts-it.md),
+  [ADR-0506](docs/adr/0506-an-edited-message-shows-what-the-edit-brought.md)): once live on the company install, read only: a
+  question about finished work, a word of praise for it, or a corrected word in its old request leaves it finished, and work in
+  which something is wrong or missing is open again.
 - A rebuild dates work by its messages ([ADR-0472](docs/adr/0472-work-is-dated-by-its-messages-and-stays-known.md)) and reads only
   the last week one by one ([ADR-0473](docs/adr/0473-a-rebuild-reads-only-the-last-week-one-by-one.md)). Its scan counts what three
   of five answers make ([ADR-0476](docs/adr/0476-a-history-scan-counts-what-three-of-five-answers-make.md)), new work also when two

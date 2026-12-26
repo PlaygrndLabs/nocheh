@@ -238,7 +238,8 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     await say(MEMBER_GP,'I am starting on the invoice export tomorrow',6,{name:'Mira',edit:started.message,sent:5});
     const liked=await say(OWNER,'👍',7,{name:'Owner',reaction:started.message});
     assert.equal(await s.taskReads.run(),2);
-    assert.deepEqual([asked.at(-2)!.message.edited,asked.at(-2)!.message.text],[true,'I am starting on the invoice export tomorrow']);
+    // An edited message says when it was edited, when it was first sent, and what the edit brought (ADR-0506).
+    assert.deepEqual([asked.at(-2)!.message.edited,asked.at(-2)!.message.text,asked.at(-2)!.message.at,asked.at(-2)!.message.first_sent],[true,'I am starting on the invoice export {+tomorrow+}',when(6),when(5)]);
     assert.deepEqual([asked.at(-1)!.message.from,asked.at(-1)!.message.reaction,asked.at(-1)!.message.text],['Owner',['👍'],undefined]);
     // That message comes with when it was sent and the task its own read was about, whichever of its versions said so; one
     // the new message answers does too.
@@ -256,7 +257,16 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     assert.deepEqual([(await row(same.id)).state,(await row(same.id)).reason,asked.length],['skipped','edit_unchanged',asking]);
     const reworded=await say(MEMBER_GP,'I am starting on the invoice export on Monday',9,{name:'Mira',edit:started.message,sent:5});
     assert.equal(await s.taskReads.run(),1);
-    assert.deepEqual([(await row(reworded.id)).state,asked.at(-1)!.message.text],['done','I am starting on the invoice export on Monday'],'an edit that changes the words is read');
+    assert.deepEqual([(await row(reworded.id)).state,asked.at(-1)!.message.text],['done','I am starting on the invoice export {+on Monday+}'],'an edit that changes the words is read');
+    // Nocheh cannot say what is new in an edit of a message it never had: that one is read as a new message is.
+    const totals=await say(MEMBER_GP,'The totals come first',9,{name:'Mira',edit:900001,sent:3});
+    await s.taskReads.run();
+    assert.deepEqual([asked.at(-1)!.message.text,asked.at(-1)!.message.edited,asked.at(-1)!.message.at,'first_sent' in asked.at(-1)!.message],['The totals come first',true,when(9),false]);
+    // Neither is anything marked when the read of the version before was given up: all of the message is still news.
+    await db.query(`UPDATE task_reads SET state='failed' WHERE event_id=$1`,[totals.id]);
+    await say(MEMBER_GP,'The totals come first, then the taxes',9,{name:'Mira',edit:900001,sent:3});
+    await s.taskReads.run();
+    assert.deepEqual([asked.at(-1)!.message.text,'first_sent' in asked.at(-1)!.message],['The totals come first, then the taxes',false]);
 
     // Who may not use Nocheh in the group moves no task, and neither does a chat with no project or the owner's private chat.
     const before=asked.length;
