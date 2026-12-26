@@ -36,7 +36,7 @@ ADRs.
 <consequences>
 - What replies, memory and search receive is unchanged. The outside model still reads each text until a later step
   turns its check off.
-- The finder's image adds about 1.1 GB (945 MB of weights) and its process about 0.9 GB of memory.
+- The finder's image adds about 1.1 GB (945 MB of weights). Its process holds about 0.9 GB of memory with the model loaded and 1.1 GB after a 50,000-character text, so it is limited to 1.25 GB; with `NOCHEH_FINDER=off` it loads no model.
 - The model reads about 670 tokens a second on two threads of the test machine, whatever the window size. Short live
   messages are quick, but a batch of 50,000 characters would take about 18 seconds there. The day file records the time
   taken, so the speed on the owner's machines is known before the finder replaces the outside model.

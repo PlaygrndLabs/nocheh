@@ -58,6 +58,25 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(ask(path, b'{"texts": ["otp 4821"]}\n'), {'error': 'model_unavailable'})
         self.assertFalse(server.health(path))
 
+    def test_off_loads_no_model_until_a_text_comes(self):
+        loads = []
+        def counted():
+            loads.append(1)
+            return Stand()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = os.path.join(folder.name, 'finder.sock')
+        finder = server.Finder(counted)
+        finder.idle = True
+        running = server.Server(path, finder)
+        threading.Thread(target=running.serve_forever, daemon=True).start()
+        self.addCleanup(running.server_close)
+        self.addCleanup(running.shutdown)
+        self.assertTrue(server.health(path))
+        self.assertEqual(loads, [])
+        self.assertEqual(ask(path, b'{"texts": ["the blue moon"]}\n')['spans'], [[[4, 13]]])
+        self.assertEqual(loads, [1])
+
     def test_model_ids_and_uuids_are_not_findings(self):
         class Eager:
             def spans(self, text):

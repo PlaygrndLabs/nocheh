@@ -548,11 +548,13 @@ While it is down, files wait and are read once it is back.
 `nocheh-finder` finds secrets with fixed rules and OpenAI's Privacy Filter, a small
 model that runs on the CPU ([ADR-0517](adr/0517-a-local-finder-reads-beside-the-secret-check.md)).
 Its image fetches the model (about 950 MB) once at build from a pinned revision and
-checks it; the service has no network, no key and a read-only root, and uses about
-0.9 GB of memory. `NOCHEH_FINDER_THREADS` (default 2) sets how many CPU threads it
-reads with. For now it only reads each checked text beside the secret check, and
+checks it; the service has no network, no key and a read-only root. It holds about 0.9 GB
+of memory with the model loaded and 1.1 GB after a 50,000-character text, whatever the threads,
+and is limited to 1.25 GB. `NOCHEH_FINDER_THREADS` (default 2) sets how many CPU threads it
+reads with: one reads a 50,000-character text in about 28 s, two in about 18 s. For now it only reads each checked text beside the secret check, and
 Hermes keeps daily counts of how the two compare in `data/local/hermes/finder/side-by-side.json`,
-never a text or a value. `NOCHEH_FINDER=off` stops those reads. Hermes starts
+never a text or a value. `NOCHEH_FINDER=off` stops those reads, and the finder then loads no
+model and holds a few MB; placeholders, `#credential` and the rebuild of old copies don't need it. Hermes starts
 without it, and a finder that is down is only counted.
 
 `NOCHEH_FINDER=on` makes the finder the secret check

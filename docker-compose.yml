@@ -776,10 +776,13 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     pids_limit: 64
-    mem_limit: 2g
+    # Measured: 0.9 GB with the model loaded, 1.1 GB after a 50,000-character text, with one thread or two. Over the
+    # limit only the finder stops. With NOCHEH_FINDER=off it loads no model.
+    mem_limit: 1280m
     environment:
       NOCHEH_FINDER_SOCKET: /run/finder/finder.sock
       NOCHEH_FINDER_THREADS: ${NOCHEH_FINDER_THREADS:-2}
+      NOCHEH_FINDER: ${NOCHEH_FINDER:-shadow}
     volumes:
       - finder_socket:/run/finder
     healthcheck:

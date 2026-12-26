@@ -43,6 +43,9 @@ class Finder:
         self.lock = threading.Lock()
         self.model, self.failed = None, False
         self.load = load or self._load
+        # With NOCHEH_FINDER=off nothing asks it to read, so the model stays unloaded and the service holds a few MB; an
+        # empty request, the health check's, still answers. A text sent anyway loads it then.
+        self.idle = False
 
     @staticmethod
     def _load():
@@ -59,6 +62,8 @@ class Finder:
             return self.model is not None
 
     def find(self, texts):
+        if self.idle and not texts and self.model is None:
+            return {'spans': [], 'ms': 0}
         if not self.ready():
             return {'error': 'model_unavailable'}
         started = time.monotonic()
@@ -113,8 +118,9 @@ def health(path=SOCKET):
 
 def main():
     finder = Finder()
+    finder.idle = os.environ.get('NOCHEH_FINDER') == 'off'
     # Loaded before the socket opens, so the health check passes only once findings can come back.
-    if not finder.ready():
+    if not finder.idle and not finder.ready():
         print('nocheh-finder: the model could not load.', file=sys.stderr, flush=True)
     Server(SOCKET, finder).serve_forever()
 
