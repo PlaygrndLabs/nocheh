@@ -13,23 +13,37 @@ import type {GuardRepository} from './guards.js';
 
 const STARS='***';
 
-/** The secrets `masked` hid of `original`, in order, or null when the two do not line up. */
-export function hiddenValues(original:string,masked:string):string[]|null {
+/**
+ * The secrets `masked` hid of `original`, in order, or null when the two do not line up. A secret whose ends could lie in
+ * more than one place is null: with "a b c" and "*** ***" the check may have hidden "a" and "b c", or "a b" and "c", and
+ * a guessed value would be kept under a name that a later action fills in. The parts are placed as early as they fit and
+ * as late as they fit; every way of lining up lies between those two, so where both agree there is no other.
+ */
+export function hiddenValues(original:string,masked:string):(string|null)[]|null {
   if(!masked.includes(STARS))return [];
   if(original.includes(STARS))return null;
-  const parts=masked.split(STARS),first=parts[0]!,last=parts.at(-1)!;
+  const parts=masked.split(STARS),first=parts[0]!,last=parts.at(-1)!,middle=parts.slice(1,-1);
   if(!original.startsWith(first)||!original.endsWith(last)||original.length<first.length+last.length+parts.length-1)return null;
-  const values:string[]=[],end=original.length-last.length;
-  let at=first.length;
-  for(const part of parts.slice(1,-1)) {
-    // A secret is never empty: the next part starts at least one character on.
+  const end=original.length-last.length;
+  // Where each middle part starts, placed as early as it fits; a secret is never empty, so each starts at least one on.
+  const early:number[]=[];let at=first.length;
+  for(const part of middle) {
     const found=part?original.indexOf(part,at+1):at+1;
-    if(found<0||found>end)return null;
-    values.push(original.slice(at,found));at=found+part.length;
+    if(found<0||found+part.length>=end)return null;
+    early.push(found);at=found+part.length;
   }
-  if(at>=end)return null;
-  values.push(original.slice(at,end));
-  return values;
+  // And as late as it fits, from the end.
+  const late:number[]=[];let to=end;
+  for(const part of [...middle].reverse()) {
+    const from=to-1-part.length;
+    const found=from<0?-1:part?original.lastIndexOf(part,from):from;
+    if(found<0)return null;
+    late.unshift(found);to=found;
+  }
+  const starts=[first.length,...early.map((found,index)=>found+middle[index]!.length)];
+  const ends=[...early,end];
+  const sure=(index:number)=>(index===0||early[index-1]===late[index-1])&&(index===middle.length||early[index]===late[index]);
+  return starts.map((start,index)=>sure(index)?original.slice(start,ends[index]):null);
 }
 
 /** Each text of `masked` beside its text in `original`, walked together; null when their shapes differ. */
@@ -50,7 +64,9 @@ export function pairedTexts(original:unknown,masked:unknown,pairs:[string,string
   return original===masked?pairs:null;
 }
 
-export type RemaskCount={copies:number;owner_edits:number;with_secrets:number;ready:number;not_lined_up:number;secrets:number};
+/** `unsure`: hidden spots that stay `***` because their ends could lie in more than one place; `unsure_only`: copies with
+ *  no other spot, left as they are. */
+export type RemaskCount={copies:number;owner_edits:number;with_secrets:number;ready:number;not_lined_up:number;unsure_only:number;unsure:number;secrets:number};
 
 type Copy={id:string;revision:number;input:unknown;content:unknown;author:string;version:string;expected:number|null};
 /** Every current guarded copy, a page at a time. */
@@ -67,10 +83,11 @@ async function* currentCopies(derived:pg.Pool|pg.PoolClient,page:number):AsyncGe
 }
 
 /** Each `***` of value's texts in turn given its own placeholder, by walking the copy beside its original. */
-function withPlaceholders(original:unknown,masked:unknown,depth=0):unknown {
+export function withPlaceholders(original:unknown,masked:unknown,depth=0):unknown {
   if(typeof masked==='string'&&typeof original==='string') {
+    // A secret whose ends are unsure stays ***.
     const values=hiddenValues(original,masked)!;let index=0;
-    return masked.split(STARS).reduce((text,part)=>text+placeholder(values[index++]!)+part);
+    return masked.split(STARS).reduce((text,part)=>{const value=values[index++];return text+(value===null?STARS:placeholder(value!))+part;});
   }
   if(Array.isArray(masked))return masked.map((item,index)=>withPlaceholders((original as unknown[])[index],item,depth+1));
   if(masked&&typeof masked==='object')return Object.fromEntries(Object.entries(masked).map(([key,item])=>[key,withPlaceholders((original as any)[key],item,depth+1)]));
@@ -79,7 +96,7 @@ function withPlaceholders(original:unknown,masked:unknown,depth=0):unknown {
 
 /** What the rebuild would do (ADR-0522, ADR-0527): the count, and each copy that gets placeholders in place of its `***`. */
 async function planRemask(derived:pg.Pool|pg.PoolClient,page=200) {
-  const count:RemaskCount={copies:0,owner_edits:0,with_secrets:0,ready:0,not_lined_up:0,secrets:0};
+  const count:RemaskCount={copies:0,owner_edits:0,with_secrets:0,ready:0,not_lined_up:0,unsure_only:0,unsure:0,secrets:0};
   const seen=new Set<string>(),ready:Copy[]=[];
   for await(const copy of currentCopies(derived,page)) {
     count.copies++;
@@ -92,9 +109,12 @@ async function planRemask(derived:pg.Pool|pg.PoolClient,page=200) {
     count.with_secrets++;
     const values=hiding?hiding.map(([original,masked])=>hiddenValues(original,masked)):null;
     if(!values||values.some(found=>found===null)){count.not_lined_up++;continue;}
+    const spots=values.flatMap(found=>found!),sure=spots.filter(value=>value!==null);
+    count.unsure+=spots.length-sure.length;
+    if(!sure.length){count.unsure_only++;continue;}
     count.ready++;ready.push(copy);
     // Only a short hash of each, to count them once: never the value.
-    for(const found of values)for(const value of found!)seen.add(createHash('sha256').update(value).digest('base64').slice(0,16));
+    for(const value of sure)seen.add(createHash('sha256').update(value).digest('base64').slice(0,16));
   }
   count.secrets=seen.size;
   // The code names exactly these copies at these revisions, so a commit changes only what the owner read.

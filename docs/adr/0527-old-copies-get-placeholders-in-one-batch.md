@@ -26,12 +26,19 @@ owner merges it.
 - **Undo**: `--undo` counts the rebuilt copies that are still current and prints a code; `--undo --commit CODE` puts
   each one's earlier copy back, in one batch too. The earlier revisions stay in the history.
 - The route `/v1/guards/placeholders` is the host's alone (management API), never the dashboard's.
+- **Unsure spots stay `***`**: where the words between two `***` are short, such as a space or a comma, a secret's ends
+  can lie in more than one place ("a b c" hidden as "*** ***" may be "a" and "b c", or "a b" and "c"). Such a value is
+  never guessed, since an action would later fill in that name: the spot keeps its `***`. The count shows them as
+  `unsure`, and copies with no other spot as `unsure_only`, left as they are.
 - The owner's edits, the originals and long-term memory are never changed. Memory keeps what it learned from the
   copies with `***`.
 </decision>
 
 <consequences>
 - Readers wait for one short publication: about 1,100 copies took 2.5 s in all locally, staging included.
+- Each walk of the copies is quick: 135,000 copies of about 1.4 KB (a 390 MB store) took 3 s locally. A commit walks
+  them twice, beside the count before it. The command waits up to an hour for a commit and 30 minutes for a count;
+  the app sets no limit on how long an answer takes.
 - Copies that do not line up keep their `***` until a fresh check.
 - The vault key lies in `.env`, which backups hold, so a backup holds the sealed values and their key together.
 - Checks: `test/store-secret-vault.test.ts` (code, batch, one epoch, notes kept, no refresh, originals unchanged,

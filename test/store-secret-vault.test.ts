@@ -48,7 +48,7 @@ test('the vault keeps each placeholder named in this process, sealed, and gives 
     await copy('s3',{text:'pin 4821'},{text:'my own words'},'owner');
     await copy('s4',{text:'a *** b 77',payload:{}},{text:'a *** b ***',payload:{}});
     const counted=await countRemask(stores.derived);
-    assert.deepEqual(counted,{copies:4,owner_edits:1,with_secrets:3,ready:2,not_lined_up:1,secrets:2,code:counted.code});
+    assert.deepEqual(counted,{copies:4,owner_edits:1,with_secrets:3,ready:2,not_lined_up:1,unsure_only:0,unsure:0,secrets:2,code:counted.code});
     assert.match(counted.code!,/^[a-f0-9]{12}$/);
 
     // The rebuild (ADR-0527): only with the count's code, in one batch with one epoch move, no memory refresh and every

@@ -40,6 +40,7 @@ own original ([ADR-0522](adr/0522-old-copies-are-counted-before-they-get-placeho
 are some. `placeholders --commit CODE` rebuilds exactly those in one batch: one epoch move, every chat's notes kept, no
 memory refresh; the originals, the owner's edits and memory stay as they are
 ([ADR-0527](adr/0527-old-copies-get-placeholders-in-one-batch.md)). It needs `NOCHEH_VAULT_KEY`, and a backup first.
+A secret whose ends could lie in more than one place keeps its `***` and is counted as `unsure`.
 `placeholders --undo` counts the copies it made, and `placeholders --undo --commit CODE` puts their earlier copies back,
 also in one batch.
 
