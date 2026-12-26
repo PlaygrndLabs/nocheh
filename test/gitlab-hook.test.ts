@@ -117,9 +117,9 @@ test('nocheh-app hands a forwarded call to the store with its secret, and says o
   const calls:unknown[][]=[];let failure:Error|null=null;
   const code={hook:async(...args:unknown[])=>{calls.push(args);if(failure)throw failure;return {changed:2};}};
   const none=async()=>{throw Error('not expected');};
-  const server=memberAppServer({control:{} as never,tasks:{} as never,policy:()=>({owner_id:'4242'}) as never,call:none as never,code:code as never},
+  const server=memberAppServer({control:{} as never,tasks:{} as never,messages:{} as never,policy:()=>({owner_id:'4242'}) as never,call:none as never,code:code as never},
     {botId:'5550001',key:generateKeyPairSync('ed25519').publicKey});
-  const bare=memberAppServer({control:{} as never,tasks:{} as never,policy:()=>({owner_id:'4242'}) as never,call:none as never},{botId:'5550001',key:generateKeyPairSync('ed25519').publicKey});
+  const bare=memberAppServer({control:{} as never,tasks:{} as never,messages:{} as never,policy:()=>({owner_id:'4242'}) as never,call:none as never},{botId:'5550001',key:generateKeyPairSync('ed25519').publicKey});
   const base=await listen(server),bareBase=await listen(bare),path='/v1/code-hooks/gitlab/'+PROJECT;
   const post=(where:string,body:string,headers:Record<string,string>={'x-nocheh-hook-secret':SECRET})=>fetch(where,{method:'POST',headers,body});
   try {

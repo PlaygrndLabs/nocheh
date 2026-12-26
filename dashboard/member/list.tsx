@@ -4,8 +4,9 @@
  * numbered P1 down in the order it was put in here or by the newest to-do list a group posted, each to-do with whose
  * turn it is and its stage. A tick finishes one, its handle moves it (hold and drag, or the arrow keys), Hand on gives
  * the member's turn to someone else, and Add to-dos takes a whole list, one per line. Done this week and the backlog
- * fold away under the list. Tapping a to-do opens a short sheet to hand the turn on, change its stage or move it, with
- * All details for the rest. Statuses go by the names the owner gave them, and people by their Telegram names.
+ * fold away under the list. Tapping a to-do opens a short sheet to hand the turn on, change its stage, move it or read
+ * the chat it comes from, with All details for the rest. Statuses go by the names the owner gave them, and people by
+ * their Telegram names.
  */
 import * as React from 'react';
 import {ArrowDown, ArrowUp, CalendarClock, ChevronRight, Eye, GripVertical, Plus, X} from 'lucide-react';
@@ -37,6 +38,7 @@ import {Skeleton} from '@/components/ui/skeleton';
 import {Textarea} from '@/components/ui/textarea';
 import {cn} from '../lib/utils';
 import {memberApi, operationId} from './api';
+import {MemberChat} from './chat';
 import {readUi, writeUi} from './launch';
 import {MemberTaskDrawer, historyLines} from './drawer';
 import {FormField} from '../ui/form';
@@ -803,7 +805,7 @@ function ListRow({
   );
 }
 
-/** One to-do in a short sheet: whose turn it is, its stage, its place on the list, its notes and latest history. */
+/** One to-do in a short sheet: whose turn it is, its stage, its place, its notes, the chat it comes from, its history. */
 function TodoSheet({
   task: row,
   me,
@@ -977,6 +979,17 @@ function TodoSheet({
             <PartTitle>{t('field_notes')}</PartTitle>
             <Plain text={task.notes} className="text-sm" />
           </section>
+        )}
+        {task && (
+          <MemberChat
+            task={task}
+            frame={chat => (
+              <section className="space-y-2">
+                <PartTitle>{t('chat')}</PartTitle>
+                {chat}
+              </section>
+            )}
+          />
         )}
         {!!latest.length && (
           <section className="space-y-2">

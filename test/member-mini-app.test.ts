@@ -13,6 +13,7 @@ import {memberAppServer,remindersState,type MemberAppServices} from '../src/stor
 import {forgetMemberAppRechecks} from '../src/stores/member-reads.js';
 import {storageServer} from '../src/stores/server.js';
 import {memberChangeRequest} from '../src/stores/member-api.js';
+import {HttpError} from '../src/http.js';
 import {accountIdFor} from '../src/chats.js';
 
 // The members' app's server side (step 5, ADR-0265 D1-D4, D11, D13): the edge's member branch in nocheh-miniapp, and
@@ -67,10 +68,11 @@ test('nocheh-app and nocheh-miniapp refuse to start with a fixture launch key ou
 });
 
 test('nocheh-miniapp serves the member page with Trusted Types and forwards only the members\' routes, with no session, to nocheh-app',async()=>{
-  const forwarded:{method:string;url:string;headers:IncomingHttpHeaders;body:string}[]=[];let dashboardCalls=0;
+  const forwarded:{method:string;url:string;headers:IncomingHttpHeaders;body:string}[]=[];let dashboardCalls=0,file:[number,string,string]=[200,'image/png','a picture'];
   const app=createServer(async(req,res)=>{
     let body='';for await(const chunk of req)body+=chunk;
     forwarded.push({method:req.method!,url:req.url!,headers:req.headers,body});
+    if(req.url!.includes('/files/')){res.writeHead(file[0],{'content-type':file[1],'content-length':file[2].length,'set-cookie':'session=leak','cache-control':'max-age=600'});res.end(file[2]);return;}
     res.writeHead(200,{'content-type':'text/plain','set-cookie':'session=leak','cache-control':'max-age=600'});res.end('{"ok":true}');
   });
   const dashboard=createServer((req,res)=>{dashboardCalls++;res.writeHead(401,{'content-type':'application/json'});res.end('{"error":"mini_app_sign_in_required"}');});
@@ -111,6 +113,17 @@ test('nocheh-miniapp serves the member page with Trusted Types and forwards only
         for(const header of ['x-nocheh-mini-session','cookie','authorization'])assert.equal(item.headers[header],undefined,header);
       }
       assert.equal(dashboardCalls,0,'never the dashboard');
+
+      // A task's messages (ADR-0524) come as JSON, and a file of one of them as a type that a page may show, whatever nocheh-app calls it.
+      const filed='/api/member/tasks/'+task+'/files/'+'d'.repeat(64);
+      for(const [answer,status,type] of [[[200,'image/png','a picture'],200,'image/png'],[[200,'text/html','<script>'],200,'application/octet-stream'],
+        [[404,'application/json; charset=utf-8','{"error":"task_file_not_found"}'],404,'application/json; charset=utf-8']] as [typeof file,number,string][]) {
+        file=answer;const got=await call(filed,{headers:{'x-telegram-init-data':init}});
+        assert.deepEqual([got.status,got.headers.get('content-type'),got.headers.get('cache-control'),got.headers.get('x-content-type-options'),got.headers.get('set-cookie'),await got.text()],
+          [status,type,'no-store','nosniff',null,answer[2]]);
+      }
+      for(const path of ['/messages','/messages/around'])assert.deepEqual(await (await call('/api/member/tasks/'+task+path,{headers:{'x-telegram-init-data':init}})).json(),{ok:true});
+      assert.deepEqual(forwarded.slice(-2).map(item=>item.url),['/v1/member-app/tasks/'+task+'/messages','/v1/member-app/tasks/'+task+'/messages/around']);
       const before=forwarded.length;
 
       // Refused before anything is forwarded.
@@ -118,7 +131,7 @@ test('nocheh-miniapp serves the member page with Trusted Types and forwards only
         const answer=await call(path,init_);assert.equal(answer.status,status,path);
         if(error)assert.deepEqual(await answer.json(),{error},path);
       };
-      for(const path of ['/api/member/settings','/api/member/decisions','/api/member/tasks/'+task+'/audience','/api/member/tasks/'+task+'/delete','/api/member/me?x=1',
+      for(const path of ['/api/member/settings','/api/member/decisions','/api/member/tasks/'+task+'/audience','/api/member/tasks/'+task+'/delete','/api/member/me?x=1',filed+'?x=1',filed+'0','/api/member/tasks/'+task+'/messages?around=1',
         '/api/member/tasks?'+'x'.repeat(600),'/api/member/','/api/member/me/'])
         await refused(path,{headers:{'x-telegram-init-data':init}},404);
       await refused('/api/member/me',{method:'POST',headers:{'x-telegram-init-data':init}},404);
@@ -176,12 +189,14 @@ const identityRow=(changes:Record<string,unknown>={})=>({member:memberId,account
 
 test('the member listener checks every call in order and answers only with fixed codes, never stored',async()=>{
   const calls:{name:string;principal:any;args:unknown[]}[]=[];
-  const tasks=Object.fromEntries(['memberList','memberGet','memberCreate','memberUpdate','memberComment','memberReminders'].map(name=>
-    [name,async(principal:unknown,...args:unknown[])=>{calls.push({name,principal,args});return {done:name};}])) as unknown as MemberAppServices['tasks'];
+  const tasks=Object.fromEntries(['memberList','memberGet','memberCreate','memberUpdate','memberComment','memberReminders','memberSeen'].map(name=>
+    [name,async(principal:unknown,...args:unknown[])=>{calls.push({name,principal,args});if(args[0]==='e'.repeat(64))throw new HttpError(404,'task_not_found');return {done:name};}])) as unknown as MemberAppServices['tasks'];
+  const messages:MemberAppServices['messages']={list:async(...args)=>{calls.push({name:'list',principal:args[1],args});return {messages:[],more:0};},
+    file:async(...args)=>{calls.push({name:'file',principal:args[2],args});return {type:'image/png',bytes:Buffer.from('a picture')};}};
   const runtime:string[]=[];
   const make=(identity:Record<string,unknown>|null,options:{limit?:boolean}={})=>{
     const fake=fakeControl(identity,options);
-    const server=memberAppServer({control:fake.control,tasks,policy:()=>({owner_id:ownerId,owner_chat:ownerId}),
+    const server=memberAppServer({control:fake.control,tasks,messages,policy:()=>({owner_id:ownerId,owner_chat:ownerId}),
       call:async(operation)=>{runtime.push(operation);return {};}},{botId,key:publicKey});
     return {fake,server};
   };
@@ -219,6 +234,15 @@ test('the member listener checks every call in order and answers only with fixed
       await refused(await ask('/tasks',{method:'POST',body:'not json'}),400,'invalid_json');
       for(const route of ['/me','/reminders','/tasks/'+task])assert.equal((await ask(route)).status,200,route);
       assert.deepEqual(calls.map(call=>call.name).slice(-2),['memberReminders','memberGet']);
+      // A task's messages and their files (ADR-0524), once the member is known to see the task: as their accounts and the groups they are in now.
+      const viewer={accounts:[account],groups:[]},before=calls.length;
+      assert.deepEqual(await (await ask('/tasks/'+task+'/messages')).json(),{messages:[],more:0});await ask('/tasks/'+task+'/messages/around');
+      const file=await ask('/tasks/'+task+'/files/'+'d'.repeat(64));
+      assert.deepEqual([file.status,file.headers.get('content-type'),file.headers.get('cache-control'),await file.text()],[200,'image/png','no-store','a picture']);
+      assert.deepEqual(calls.slice(before).map(call=>[call.name,call.args]),[['memberSeen',[task]],['list',[task,viewer,false]],['memberSeen',[task]],['list',[task,viewer,true]],
+        ['memberSeen',[task]],['file',[task,'d'.repeat(64),viewer]]]);
+      for(const path of ['/messages','/files/'+'d'.repeat(64)])await refused(await ask('/tasks/'+'e'.repeat(64)+path),404,'task_not_found');
+      assert.deepEqual(calls.slice(-2).map(call=>call.name),['memberSeen','memberSeen']);
     });
     assert.ok(!logged.includes(init),'the launch data is never logged');
   } finally {server.close();}
@@ -253,7 +277,7 @@ test('the member listener checks every call in order and answers only with fixed
     } finally {other.server.close();}
   }
   assert.equal(calls.length,before);
-  assert.equal(MEMBER_APP_WRITES_PER_10_MIN,60);assert.ok(MEMBER_APP_ROUTES.length===13);
+  assert.equal(MEMBER_APP_WRITES_PER_10_MIN,60);assert.ok(MEMBER_APP_ROUTES.length===16);
 });
 
 test('"Remind me" needs write access, Reminders to themselves, and the member\'s open private chat; the owner can switch reminders',()=>{

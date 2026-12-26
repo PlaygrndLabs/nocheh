@@ -4,7 +4,7 @@ import { mkdir, readFile, readdir, rename, open, rm, stat, statfs, unlink, chmod
 import { resolve, join, dirname } from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { HttpError, json, object, readJson, sendFile, string } from './http.js';
+import { ask, HttpError, json, object, passFile, readJson, sendFile, string } from './http.js';
 import {DOWNLOAD_COOKIE,OwnerSessions,SESSION_COOKIE,SESSION_COOKIE_AGE,csrfFor} from './dashboard-auth.js';
 import {CSP_REPORT_PATH,proxyNative} from './dashboard-proxy.js';
 import {importConfiguration} from './workflows/imports.js';
@@ -399,6 +399,9 @@ export async function startManagement() {
       }
       if(ownerStoragePath('/v1'+route)&&['GET','POST'].includes(req.method??''))return json(res,200,await python({operation:'knowledge.api',path:'/v1'+route+url.search,
         ...(req.method==='POST'?{body:await readJson(req,8*1024*1024)}:{})}));
+      if(req.method==='GET'&&/^\/tasks\/[a-f0-9]{64}\/files\/[a-f0-9]{64}$/.test(route))
+        return await passFile(res,await ask({host:String(archiveConnection.host??'127.0.0.1'),port:Number(archiveConnection.port),path:'/v1'+route,timeout:60_000,
+          headers:{authorization:'Bearer '+string(archiveConnection.token)}}));
       if (req.method === 'GET' && route === '/changes')return live.open(res);
       if (req.method === 'GET' && route === '/monitoring') return json(res,200,await python({operation:'monitoring.status'}));
       if(req.method==='GET'&&route==='/storage')return json(res,200,await python({operation:'storage.report'}));

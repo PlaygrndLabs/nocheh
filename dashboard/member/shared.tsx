@@ -124,16 +124,6 @@ export function groupTitle(me: MemberMe, group: string | null, t: Translate): st
   return found?.title?.trim() || t('unnamed_group');
 }
 
-/** Only http(s) links are ever followed; anything else is shown as text. */
-export function safeHref(value: string): string | null {
-  try {
-    const url = new URL(value);
-    return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : null;
-  } catch {
-    return null;
-  }
-}
-
 /** Text someone wrote, as plain text: never HTML, and its own direction. */
 export function Plain({text, className}: {text: string; className?: string}) {
   return (

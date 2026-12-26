@@ -6,6 +6,7 @@
 import {readBoardStart, type BoardStart} from '../../src/board-link';
 import {MEMBER_APP_STORAGE_KEYS} from '../../src/member-app-wire';
 import {applyLook, toLook, type Look} from '../lib/look';
+import {telegramEvent} from '../lib/telegram';
 
 /** `start`: what a group's "Open board" button asked for (ADR-0398), on the launch that button made and no later one.
  * `address`: what Telegram put in the address for a fresh launch, to hand on to the owner's own page. */
@@ -79,27 +80,6 @@ export const writeUi = (ui: MemberUi) =>
 export function forgetAll() {
   write(() => sessionStorage, MEMBER_APP_STORAGE_KEYS.launch, null);
   write(() => localStorage, MEMBER_APP_STORAGE_KEYS.ui, null);
-}
-
-const telegramWeb = ['https://web.telegram.org', 'https://webk.telegram.org', 'https://webz.telegram.org'];
-type TelegramEvent =
-  | 'web_app_ready'
-  | 'web_app_expand'
-  | 'web_app_close'
-  | 'web_app_set_header_color'
-  | 'web_app_set_background_color'
-  | 'web_app_set_bottom_bar_color';
-/** Tells Telegram something: that the page is ready, to take the full height, to close the app, or which colours to
- * draw around the page. */
-export function telegramEvent(type: TelegramEvent, data: Record<string, string> = {}) {
-  try {
-    const proxy = (window as any).TelegramWebviewProxy;
-    if (proxy?.postEvent) proxy.postEvent(type, JSON.stringify(data));
-    else if (window.parent !== window) {
-      const web = telegramWeb.find(origin => document.referrer.startsWith(origin + '/')) ?? 'https://web.telegram.org';
-      window.parent.postMessage(JSON.stringify({eventType: type, eventData: data}), web);
-    }
-  } catch {}
 }
 
 /** Telegram's own background colour, as this launch gave it; "Match Telegram" follows it. */

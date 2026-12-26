@@ -38,6 +38,7 @@ import {archiveScopes,otherPrivate,parentSpace} from '../src/spaces.js';
 import {chatSchema} from '../src/stores/chat-schema.js';
 import {chatRecordSchema} from '../src/stores/chats.js';
 import {memberAppPreview} from './dashboard-preview-member.js';
+import {previewChatFiles,previewTalk} from './dashboard-preview-chat.js';
 if(process.env.NOCHEH_WORKFLOW_FIXTURE!=='1')throw Error('synthetic_fixture_opt_in_required');
 /*
  * The chat directory the preview serves (ADR-0252). Chats Nocheh knew before step 2b keep their stored value as their
@@ -1141,6 +1142,14 @@ const server=createServer((req,res)=>{void(async()=>{
    return json(res,200,{commands:rows.slice(0,limit),next:rows.length>limit?rows[limit-1].id:null});}
   const taskAudience=route.match(/^\/tasks\/([a-f0-9]{64})\/audience$/);
   if(taskAudience)return json(res,200,await tasks.audience(taskOwner,taskAudience[1]!,{scope:url.searchParams.get('scope'),group:url.searchParams.get('group')}));
+  // The announcement comes from a talk with one of everything, the seed trays from a long one; the other tasks were typed in (ADR-0524).
+  const taskTalk=route.match(/^\/tasks\/([a-f0-9]{64})\/messages(\/around)?$/);
+  if(taskTalk) {
+    const talk=taskTalk[1]===announcement.id?'poster':taskTalk[1]===seedTrays.id?'long':null;
+    return json(res,200,talk?previewTalk(talk,{me:'Lena',group:'Aurora planning',around:!!taskTalk[2],event:'e1'.repeat(32)}):{messages:[],more:0});
+  }
+  const taskFile=route.match(/^\/tasks\/[a-f0-9]{64}\/files\/([a-f0-9]{64})$/)??route.match(/^\/artifacts\/([a-f0-9]{64})\/download$/),chatFile=previewChatFiles.get(taskFile?.[1]??'');
+  if(chatFile){res.writeHead(200,{'content-type':chatFile.type,'cache-control':'no-store'});return res.end(chatFile.bytes);}
   const taskRead=route.match(/^\/tasks\/([a-f0-9]{64})$/);
   if(taskRead)return json(res,200,await tasks.get(taskOwner,taskRead[1]!));
   if(route==='/projects')return json(res,200,{projects:memoryProjects.map(p=>({...p,groups:projectGroups(p.id)})),next:null});

@@ -1,8 +1,8 @@
-import {createServer,request,type IncomingMessage,type ServerResponse} from 'node:http';
+import {createServer,type IncomingMessage,type ServerResponse} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {HttpError,json,sendFile} from './http.js';
+import {ask,HttpError,json,passFile,sendFile} from './http.js';
 import {gitlabEvents} from './gitlab-hook.js';
 import {launchKey,MEMBER_LAUNCH_MAX_AGE,verifyLaunch,verifyLaunchUser,type LaunchCheck} from './telegram-launch.js';
 import {MEMBER_APP_BODY_MAX,MEMBER_APP_CORE_PREFIX,MEMBER_APP_PAGE,MEMBER_APP_PUBLIC_PREFIX,MEMBER_APP_QUERY_MAX,MEMBER_LAUNCH_HEADER,memberAppErrors,
@@ -23,7 +23,8 @@ const routes:[string,RegExp][]=[
   ['GET',/^\/(?:tools\/actions|knowledge\/proposals)\/[a-f0-9]{64}$/],
   // A person or project card offers the other cards waiting, to fold one into another.
   ['GET',/^\/entities\/suggestions$/],
-  ['GET',/^\/tasks\/(?:settings|[a-f0-9]{64}(?:\/audience)?)$/],
+  // A task with the messages it comes from and their files (ADR-0524).
+  ['GET',/^\/tasks\/(?:settings|[a-f0-9]{64}(?:\/(?:audience|messages(?:\/around)?|files\/[a-f0-9]{64}))?)$/],
   ['POST',/^\/tasks(?:\/archive-finished|\/[a-f0-9]{64}(?:\/(?:comments|delete|revert))?)?$/],
   ['POST',/^\/tools\/(?:decide|telegram-decision|resolve|telegram-resolve|grant)$/],
   ['POST',/^\/(?:memory-access\/requests|entities)\/[a-f0-9]{64}\/decide$/],
@@ -35,18 +36,14 @@ export const miniAppRoute=(method:string,route:string):boolean=>routes.some(([m,
 export type DashboardTarget={host:string;port:number};
 
 /** One request to the local dashboard, as the local dashboard page would make it. */
-function send(target:DashboardTarget,method:string,path:string,headers:Record<string,string>,body?:Buffer):Promise<{status:number;headers:IncomingMessage['headers'];body:Buffer}> {
-  return new Promise((resolve,reject)=>{
-    const req=request({host:target.host,port:target.port,method,path,timeout:180000,
-      // The dashboard only answers its own local address.
-      headers:{...headers,host:'127.0.0.1:'+target.port,...(body?{'content-length':String(body.length)}:{})}},res=>{
-      const chunks:Buffer[]=[];let size=0;
-      res.on('data',(chunk:Buffer)=>{size+=chunk.length;if(size>8*1024*1024){req.destroy(Error('dashboard_response_too_large'));return;}chunks.push(chunk);});
-      res.on('end',()=>resolve({status:res.statusCode??502,headers:res.headers,body:Buffer.concat(chunks)}));
-      res.on('error',reject);
-    });
-    req.on('timeout',()=>req.destroy(Error('dashboard_timeout')));req.on('error',reject);req.end(body);
-  });
+const send=(target:DashboardTarget,method:string,path:string,headers:Record<string,string>,body?:Buffer):Promise<IncomingMessage>=>
+  // The dashboard only answers its own local address.
+  ask({host:target.host,port:target.port,method,path,timeout:180000,headers:{...headers,host:'127.0.0.1:'+target.port,...(body?{'content-length':String(body.length)}:{})}},body);
+/** The whole of an answer, at most 8 MB. */
+async function whole(res:IncomingMessage):Promise<{status:number;headers:IncomingMessage['headers'];body:Buffer}> {
+  const chunks:Buffer[]=[];let size=0;
+  for await(const chunk of res as AsyncIterable<Buffer>){size+=chunk.length;if(size>8*1024*1024)throw Error('dashboard_response_too_large');chunks.push(chunk);}
+  return {status:res.statusCode??502,headers:res.headers,body:Buffer.concat(chunks)};
 }
 
 /**
@@ -56,7 +53,9 @@ function send(target:DashboardTarget,method:string,path:string,headers:Record<st
  */
 export class DashboardClient {
   constructor(readonly target:DashboardTarget){}
-  call(method:string,path:string,body?:Buffer,phone?:string,launch?:string) {
+  async call(...asked:Parameters<DashboardClient['open']>) {return whole(await this.open(...asked));}
+  /** The answer as it comes in, for a file. */
+  open(method:string,path:string,body?:Buffer,phone?:string,launch?:string) {
     // A phone call always names a session, even an empty one, so the dashboard answers it as a phone.
     return send(this.target,method,'/api/nocheh'+path,{...(phone!==undefined?{'x-nocheh-mini-session':phone||'none'}:{}),
       ...(launch!==undefined?{'x-telegram-init-data':launch}:{}),...(body?{'content-type':'application/json'}:{})},body);
@@ -82,13 +81,15 @@ export function appTarget(value:string|undefined):AppTarget|null {
  */
 export class AppClient {
   constructor(readonly target:AppTarget){}
-  call(method:string,route:string,launch:string,body?:Buffer) {
+  async call(...asked:Parameters<AppClient['open']>) {return whole(await this.open(...asked));}
+  /** The answer as it comes in, for a file. */
+  open(method:string,route:string,launch:string,body?:Buffer) {
     return send(this.target,method,MEMBER_APP_CORE_PREFIX+route,{[MEMBER_LAUNCH_HEADER]:launch,...(body?{'content-type':'application/json'}:{})},body);
   }
   /** What a project's repository said (ADR-0400): the events the door cut the call down to, with the secret the call
    * came with. nocheh-app checks the secret against the project's own before it keeps anything. */
-  hook(project:string,secret:string,events:unknown[]) {
-    return send(this.target,'POST',CODE_HOOK_CORE_PREFIX+'/'+project,{[CODE_HOOK_SECRET_HEADER]:secret,'content-type':'application/json'},Buffer.from(JSON.stringify({events})));
+  async hook(project:string,secret:string,events:unknown[]) {
+    return whole(await send(this.target,'POST',CODE_HOOK_CORE_PREFIX+'/'+project,{[CODE_HOOK_SECRET_HEADER]:secret,'content-type':'application/json'},Buffer.from(JSON.stringify({events}))));
   }
 }
 
@@ -126,7 +127,7 @@ class MiniAppSessions {
   signIn(password:unknown,launch:string) {return this.lock('sign-in',{password},launch);}
   async signOut(token:string) {await this.lock('sign-out',{token});}
 }
-const CSP="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; "+
+const CSP="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; "+
   "frame-ancestors 'self' https://web.telegram.org https://webk.telegram.org https://webz.telegram.org";
 /** The member page shares the owner page's origin, so it also takes only Trusted Types into its DOM sinks: it never
  * renders raw HTML (ADR-0265 D1). */
@@ -173,6 +174,7 @@ async function handle(options:MiniAppOptions,sessions:MiniAppSessions,req:Incomi
     const route=path.slice('/api/nocheh'.length);
     if(!miniAppRoute(method,route)||url.search.length>600)throw new HttpError(404,'not_found');
     verifyLaunch(String(req.headers['x-telegram-init-data']??''),{...options.check,now:(options.now??Date.now)()});
+    if(/^\/tasks\/[a-f0-9]{64}\/files\//.test(route))return passFile(res,await options.dashboard.open(method,route,undefined,token));
     const body=method==='POST'?await readBody(req):undefined;
     // The dashboard checks the phone's sign-in and refuses any route outside the mini app's.
     const result=await options.dashboard.call(method,route+url.search,body,token);
@@ -216,6 +218,7 @@ async function member(options:MiniAppOptions,req:IncomingMessage,res:ServerRespo
   catch{throw new HttpError(401,memberAppErrors.launchInvalid);}
   if(user===options.check.ownerId)throw new HttpError(403,memberAppErrors.memberRequired);
   if(!options.app)throw new HttpError(503,'member_app_unavailable');
+  if(found.name==='file')return passFile(res,await options.app.open(method,route,launch));
   const body=method==='POST'?await readBody(req,MEMBER_APP_BODY_MAX):undefined;
   const result=await options.app.call(method,route+url.search,launch,body);
   // Only the answer itself goes back: JSON, never stored, and no header nocheh-app might add.

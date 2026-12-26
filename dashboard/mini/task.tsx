@@ -1,6 +1,7 @@
 /**
- * One task on the phone: its status as one tap, the few things changed most often, its comments and history, and
- * Mark done at the bottom. Everything else on a task is edited under "All fields", the dashboard's own task form.
+ * One task on the phone: its status as one tap, the few things changed most often, the chat it comes from, its comments
+ * and history, and Mark done at the bottom. Everything else on a task is edited under "All fields", the dashboard's own
+ * task form.
  */
 import * as React from 'react';
 import {
@@ -28,6 +29,7 @@ import {Skeleton} from '@/components/ui/skeleton';
 import {useChatDirectory} from '../lib/chat-directory';
 import {useResource} from '../lib/resource';
 import {Markdown} from '../lib/markdown';
+import {openInTelegram} from '../lib/telegram';
 import {Action} from '../ui/action';
 import {ChoiceChips} from '../ui/choice';
 import {useFeedback} from '../ui/overlay';
@@ -35,6 +37,7 @@ import {overlayControl, SectionCard, Sheet, ValueRow} from '../ui/phone';
 import {LoadError, Notice} from '../ui/states';
 import {StatusBadge} from '../ui/status';
 import {useCommand} from '../pages/memory/shared';
+import {TaskChat} from '../pages/tasks/chat';
 import {Comments, History, Subtasks} from '../pages/tasks/drawer';
 import {placeOf, TaskPath} from '../pages/tasks/path';
 import {TaskBranches} from '../pages/tasks/code';
@@ -360,6 +363,12 @@ export function PhoneTask({
               )}
             </ul>
           </SectionCard>
+          <TaskChat
+            key={task.id}
+            task={task}
+            frame={chat => <SectionCard label="Chat">{chat}</SectionCard>}
+            openLink={openInTelegram}
+          />
           {task.notes && (
             <Part>
               <Markdown text={task.notes} />

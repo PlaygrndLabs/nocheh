@@ -90,7 +90,8 @@ old Telegram messages to be answered or authorize an external action.
 
 The members' app ([ADR-0265](adr/0265-member-mini-app.md)) is not an owner
 surface and is not served here. Its routes, `/v1/member-app/me`, `tasks`,
-`tasks/:id`, `tasks/:id/comments`, `tasks/:id/revert`, `reminders` and `sign-out`
+`tasks/:id`, `tasks/:id/comments`, `tasks/:id/revert`, `tasks/:id/messages`,
+`tasks/:id/messages/around`, `tasks/:id/files/:file`, `reminders` and `sign-out`
 (`MEMBER_APP_ROUTES` in `src/member-app-wire.ts`), are served only by the
 members' app listener on port 8790, which refuses any `Authorization` header
 (400 `member_app_no_bearer`) and takes Telegram's launch data in
@@ -117,6 +118,12 @@ read of the project's task list by each of its groups
 The owner turns a project's connection on and off with
 `GET` and `POST /v1/tasks/code` on this API; its `repos` name the GitLab projects
 that called.
+
+A task's messages ([ADR-0524](adr/0524-an-opened-task-shows-its-messages-as-a-chat.md))
+are `GET /v1/tasks/<id>/messages` on this API, and with `/around` the chat beside them
+too: `{messages, first, more}`, as `src/task-messages-wire.ts` says. The bytes of a file
+of one of them are `GET /v1/tasks/<id>/files/<file>`; any other file answers 404
+`task_file_not_found`. The members' app has the same three under its own routes.
 </routes>
 
 <cli>

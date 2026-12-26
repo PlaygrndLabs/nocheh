@@ -10,7 +10,7 @@ import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import type {Translate} from './i18n';
-import {safeHref} from './shared';
+import {safeHref} from '../lib/utils';
 
 const BRANCH = /^[A-Za-z0-9_][A-Za-z0-9_./+@#-]{0,199}$/;
 const LIMIT = 10;

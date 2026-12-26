@@ -69,6 +69,7 @@ what several pages share from `dashboard/ui/`, one file per kind:
 | `form`, `setting`, `choice`, `chip`, `toolbar` | Fields and tick lines; a setting as a row or a switch card; pills, cards and tiles to choose from; picked things; search and filters above a table |
 | `stat`, `status`, `pager` | Number tiles and thin bars; status words with their colour; a table's pages |
 | `overlay`, `states`, `action` | Dialogs, side panels, confirmations and toasts; loading, empty and failed; a button that shows it is busy |
+| `chat`, `chat-files` | A talk as a chat app shows it, and the pictures, sounds, videos and files in it; what stands where is worked out in `dashboard/lib/chat.ts` |
 | `phone` | What the two phone apps are laid out with |
 
 The phone app's one list picker is `dashboard/mini/list-picker.tsx`, its Tasks page draws the same lines by place (`by-place.tsx`) or by stage (`board.tsx`), and where a task is (list, group, topic, parent) comes from

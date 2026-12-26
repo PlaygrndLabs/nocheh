@@ -13,6 +13,7 @@ import {ChevronLeft} from 'lucide-react';
 import type {MemberMe} from '../src/member-app-wire';
 import {Button} from '@/components/ui/button';
 import {Skeleton} from '@/components/ui/skeleton';
+import {telegramEvent} from './lib/telegram';
 import {cn} from './lib/utils';
 import {LogoMark} from './ui/logo';
 import {memberApi, MemberApiError, SCREEN_EVENT, screenFor, useLaunch, type Screen} from './member/api';
@@ -24,7 +25,6 @@ import {
   openOwnerPage,
   showLook,
   takeLaunch,
-  telegramEvent,
   writeUi,
   type Launch,
 } from './member/launch';

@@ -133,7 +133,9 @@ Telegram signs each launch, so there is no password; only active members get in.
 
 - **Tasks**: one board per project that holds a group they joined, never your personal tasks.
   With **Read and write** they add, edit, finish, comment, trash and restore, and set
-  **Remind me**. With **Read only** the board has no buttons.
+  **Remind me**. With **Read only** the board has no buttons. An opened task shows the messages
+  it comes from as a chat, only those of groups they are in
+  ([ADR-0524](adr/0524-an-opened-task-shows-its-messages-as-a-chat.md)).
 - **Board**: the topics their project tracks, one line each under its stage, with who it waits
   on and its priority. With **Read and write** the stage changes from the line.
 - **Groups**: their groups, with each group's board and open tasks.
@@ -144,13 +146,14 @@ The app is English only.
 
 ## Mini app
 
-The mini app shows Tasks, Inbox, Schedules and More inside Telegram, from the button next to
-the message box in your private chat. Tasks shows your open tasks in two ways, with one switch: **List**
-puts each under its project and group, **Board** puts the same tasks by stage, and **Move** on a line
-changes its stage. The picker at the top chooses a list, a project or one of its groups. To follow a
-whole topic as one task, tap **Add a task**, then **Track a topic instead**. Only your Telegram account
-gets in, and it asks for your dashboard password once per phone ([sign-in](dashboard.md#sign-in)). It runs as a small service with no
-credentials, reached through a Cloudflare tunnel, so no port opens on your computer.
+The mini app shows Tasks, Inbox, Schedules and More inside Telegram, from the button next to the
+message box in your private chat. Tasks shows your open tasks in two ways, with one switch: **List**
+puts each under its project and group, **Board** puts the same tasks by stage, and **Move** on a
+line changes its stage. The picker at the top chooses a list, a project or one of its groups. An
+opened task shows the messages it comes from as a chat. To follow a whole topic as one task, tap
+**Add a task**, then **Track a topic instead**. Only your Telegram account gets in, and it asks for
+your dashboard password once per phone ([sign-in](dashboard.md#sign-in)). It runs as a small service
+with no credentials, reached through a Cloudflare tunnel, so no port opens on your computer.
 
 1. In Cloudflare Zero Trust, open Networks › Tunnels and create a tunnel of type Cloudflared. Copy its token; skip the install step.
 2. Add a public hostname to the tunnel, such as `nocheh` on your domain, with service type HTTP and URL `nocheh-miniapp:8788`.

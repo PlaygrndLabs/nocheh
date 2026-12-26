@@ -23,6 +23,7 @@ import {
   type MemberTaskRevertRequest,
   type MemberTaskUpdateRequest,
 } from '../../src/member-app-wire';
+import type {TaskMessages} from '../../src/task-messages-wire';
 
 export type Screen = 'reopen' | 'closed' | 'owner';
 export class MemberApiError extends Error {
@@ -48,7 +49,7 @@ export const useLaunch = (data: string) => {
   launch = data;
 };
 
-async function call<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
+async function ask(method: 'GET' | 'POST', path: string, body?: unknown): Promise<Response> {
   let response: Response;
   try {
     response = await fetch(MEMBER_APP_PUBLIC_PREFIX + path, {
@@ -64,13 +65,15 @@ async function call<T>(method: 'GET' | 'POST', path: string, body?: unknown): Pr
   } catch {
     throw new MemberApiError(0, 'unreachable');
   }
+  if (response.ok) return response;
   const value = await response.json().catch(() => null);
-  if (response.ok) return value as T;
   const code = typeof value?.error === 'string' ? value.error : 'http_' + response.status;
   const screen = screenFor(response.status, code);
   if (screen) window.dispatchEvent(new CustomEvent(SCREEN_EVENT, {detail: screen}));
   throw new MemberApiError(response.status, code);
 }
+const call = async <T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> =>
+  (await ask(method, path, body)).json().catch(() => null);
 
 /** One uuid per action; a retry of the same action sends the same one. */
 export function operationId(): string {
@@ -105,6 +108,10 @@ export const memberApi = {
     call<MemberDetail>('POST', '/tasks/' + id + '/comments', request),
   revert: (id: string, request: MemberTaskRevertRequest) =>
     call<MemberDetail>('POST', '/tasks/' + id + '/revert', request),
+  /** The messages a task comes from; with `around`, the chat they stand in too. */
+  messages: (id: string, around = false) =>
+    call<TaskMessages>('GET', '/tasks/' + id + '/messages' + (around ? '/around' : '')),
+  file: async (id: string, file: string) => (await ask('GET', '/tasks/' + id + '/files/' + file)).blob(),
   order: (request: MemberTaskOrderRequest) => call<Record<string, never>>('POST', '/tasks/order', request),
   reminders: () => call<MemberReminder[]>('GET', '/reminders'),
   schedules: () => call<MemberSchedules>('GET', '/schedules'),

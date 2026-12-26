@@ -168,7 +168,8 @@ test('assignees show by their Telegram name, the rest counted, and statuses and 
 test('only http(s) links are followed, list filters are the member route’s own, and reminders carry an offset', async () => {
   // One bundle for both, so the page's error class is the one problem() checks.
   const {safeHref, localMoment, problem, tasksPath, screenFor, MemberApiError} = await loadSource(
-    "export {safeHref, localMoment, problem} from './dashboard/member/shared.tsx';" +
+    "export {safeHref} from './dashboard/lib/utils.ts';" +
+      "export {localMoment, problem} from './dashboard/member/shared.tsx';" +
       "export {tasksPath, screenFor, MemberApiError} from './dashboard/member/api.ts';",
   );
   const {memberTaskQuery} = await load('src/member-app-wire.ts');

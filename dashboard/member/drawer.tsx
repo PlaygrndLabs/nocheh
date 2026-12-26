@@ -1,8 +1,8 @@
 /**
  * One task in the members' app: what the board shows of it from when it joined, its status and shared columns by the
- * board's names, who does it (Telegram names, the rest counted), the member's own reminders and how many others there
- * are (no names), and with write access Edit, Finish or Reopen, Comment, Remind me, and Move to trash
- * or Restore. A version conflict says so and shows the new version.
+ * board's names, who does it (Telegram names, the rest counted), the chat it comes from, the member's own reminders and
+ * how many others there are (no names), and with write access Edit, Finish or Reopen, Comment, Remind me, and Move to
+ * trash or Restore. A version conflict says so and shows the new version.
  */
 import * as React from 'react';
 import {Bell, Check, ExternalLink, Eye, Flag, Pencil, RotateCcw, Trash2, TriangleAlert, Undo2} from 'lucide-react';
@@ -14,9 +14,10 @@ import {Input} from '@/components/ui/input';
 import {NativeSelect, NativeSelectOption} from '@/components/ui/native-select';
 import {Skeleton} from '@/components/ui/skeleton';
 import {Textarea} from '@/components/ui/textarea';
-import {cn} from '../lib/utils';
+import {cn, safeHref} from '../lib/utils';
 import {memberApi, operationId} from './api';
 import type {Translate, WordKey} from './i18n';
+import {MemberChat} from './chat';
 import {Branches} from './code';
 import {boardColumns, ColumnFields, columnPatch, ColumnValue, draftsOf, StatusField} from './columns';
 import {FormField} from '../ui/form';
@@ -32,7 +33,6 @@ import {
   localMoment,
   Plain,
   problem,
-  safeHref,
   Sheet,
   statusName,
   tagList,
@@ -286,6 +286,7 @@ export function MemberTaskDrawer({
           ) : (
             <Overview task={task} me={me} board={board} />
           )}
+          <MemberChat key={task.id} task={task} frame={chat => <Section title={t('chat')}>{chat}</Section>} />
           {(task.children.length > 0 || task.subtasks.total > 0) && (
             <Section title={t('subtasks')}>
               <Linked items={task.children} onOpen={onOpen} />
