@@ -1,20 +1,21 @@
-/** Automatic organizing: the chats Nocheh may make projects from by itself, and what it suggested or changed lately. */
+/** Automatic organizing: the chats Nocheh may make projects from by itself, with the way to what it suggested or changed. */
 import {useState} from 'react';
-import {Plus, Sparkles} from 'lucide-react';
+import {Plus} from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Switch} from '@/components/ui/switch';
 import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table';
 import {refreshResources, useResource} from '../../lib/resource';
-import {decisionLink, proposalState} from '../../lib/supervision';
+import {href} from '../../lib/routes';
 import {Action} from '../../ui/action';
 import {FormField, TickLine} from '../../ui/form';
 import {Dialog, useFeedback} from '../../ui/overlay';
 import {Section, SectionBody, SectionHeader} from '../../ui/section';
-import {EmptyState, LoadError, LoadingRows, Notice} from '../../ui/states';
+import {SettingRow} from '../../ui/setting';
+import {LoadError, LoadingRows, Notice} from '../../ui/states';
 import {Dot, type Tone} from '../../ui/status';
 import {ChatPicker} from '../chats/chat-picker';
-import {useChats, useCommand, when} from '../memory/shared';
+import {useChats, useCommand} from '../memory/shared';
 
 type Delegation = {
   id: string;
@@ -27,7 +28,7 @@ type Delegation = {
   suspended_scopes?: string[];
   expired?: boolean;
 };
-type Proposal = {id: string; kind: string; state: string; created_at: string; proposal?: {reason?: string}};
+type Proposal = {id: string; state: string};
 
 function delegationState(item: Delegation): {label: string; tone: Tone} {
   if (item.expired) return {label: 'Ended', tone: 'neutral'};
@@ -47,7 +48,22 @@ export function AutoOrganize() {
   const proposals = useResource<{proposals: Proposal[]; next: string | null}>('/knowledge/proposals?after=', 30000);
   const [editing, setEditing] = useState<Delegation | 'new' | null>(null);
   const list = delegations.data?.delegations ?? [];
-  const recent = (proposals.data?.proposals ?? []).slice(0, 5);
+  const made = proposals.data?.proposals ?? [];
+  const waiting = made.filter(item => item.state === 'review').length;
+  // What it did is in the Inbox: here only the way there.
+  const record = made.length > 0 && (
+    <span className="flex flex-wrap gap-x-4 gap-y-1">
+      {waiting > 0 && (
+        <a className="link font-medium" href={href('inbox')}>
+          {waiting}
+          {proposals.data?.next ? '+' : ''} {waiting === 1 ? 'waits' : 'wait'} for you
+        </a>
+      )}
+      <a className="link" href={href('inbox', {view: 'history'})}>
+        What it changed: Inbox › History
+      </a>
+    </span>
+  );
 
   const toggle = async (item: Delegation, enabled: boolean) => {
     const result = await command.run('/organization/delegations', {
@@ -62,16 +78,39 @@ export function AutoOrganize() {
     if (result) feedback.toast(enabled ? 'Automatic organizing is on.' : 'Automatic organizing is off.');
   };
 
+  const allow = (
+    <Button variant="outline" size="sm" onClick={() => setEditing('new')}>
+      <Plus aria-hidden /> Allow in chats
+    </Button>
+  );
+  const dialog = editing && (
+    <DelegationDialog item={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />
+  );
+  // Allowed nowhere: one line, not a card of nothing.
+  if (delegations.data && !list.length)
+    return (
+      <Section>
+        <SettingRow
+          title="Automatic organizing"
+          description={
+            <>
+              Off. Nocheh only suggests changes; allow it in chosen chats to create projects without asking.
+              {record && <span className="mt-1 block">{record}</span>}
+            </>
+          }
+        >
+          <div className="sm:text-right">{allow}</div>
+        </SettingRow>
+        {dialog}
+      </Section>
+    );
+
   return (
     <Section>
       <SectionHeader
         title="Automatic organizing"
         description="Let Nocheh create projects by itself from what it learns in the chats you pick. Moving a chat into or out of a project always asks you."
-        action={
-          <Button variant="outline" onClick={() => setEditing('new')}>
-            <Plus aria-hidden /> Allow in chats
-          </Button>
-        }
+        action={allow}
       />
       {delegations.error && (
         <SectionBody>
@@ -83,12 +122,7 @@ export function AutoOrganize() {
           <LoadingRows rows={2} />
         </SectionBody>
       ) : (
-        delegations.data &&
-        (list.length === 0 ? (
-          <EmptyState icon={Sparkles} title="Off" className="py-6">
-            Nocheh only suggests changes. Allow it in chosen chats to create projects without asking.
-          </EmptyState>
-        ) : (
+        delegations.data && (
           <Table stack aria-label="Automatic organizing">
             <TableHeader>
               <TableRow>
@@ -142,57 +176,15 @@ export function AutoOrganize() {
               })}
             </TableBody>
           </Table>
-        ))
+        )
       )}
       {command.error && (
         <SectionBody>
           <Notice tone="bad">{command.error}</Notice>
         </SectionBody>
       )}
-      {recent.length > 0 && (
-        <>
-          <h3 className="border-y px-4 py-2 text-xs font-medium text-muted-foreground">
-            Recent suggestions and changes
-          </h3>
-          <Table stack aria-label="Recent suggestions and changes">
-            <TableHeader className="sr-only">
-              <TableRow>
-                <TableHead scope="col">Change</TableHead>
-                <TableHead scope="col">When</TableHead>
-                <TableHead scope="col">Status</TableHead>
-                <TableHead scope="col">Open</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {recent.map(item => (
-                <TableRow key={item.id} className="text-sm">
-                  <TableCell className="stacked:w-full">{item.proposal?.reason || 'Organizing change'}</TableCell>
-                  <TableCell className="text-xs whitespace-nowrap text-muted-foreground">
-                    {when(item.created_at)}
-                  </TableCell>
-                  <TableCell className="whitespace-nowrap">
-                    {item.state === 'review' ? (
-                      <span className="text-muted-foreground">Waiting for you</span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1.5">
-                        <Dot tone={item.state === 'applied' ? 'good' : item.state === 'failed' ? 'bad' : 'neutral'} />
-                        {proposalState(item.state)}
-                      </span>
-                    )}
-                  </TableCell>
-                  <TableCell className="text-right stacked:ml-auto">
-                    <a className="link font-medium" href={decisionLink('knowledge', item.id)}>
-                      {item.state === 'review' ? 'Review' : 'Open'}
-                    </a>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </>
-      )}
-      {proposals.error && <p className="px-4 py-3 text-xs text-muted-foreground">Couldn’t load recent suggestions.</p>}
-      {editing && <DelegationDialog item={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
+      {record && <div className="border-t px-4 py-2.5 text-sm">{record}</div>}
+      {dialog}
     </Section>
   );
 }

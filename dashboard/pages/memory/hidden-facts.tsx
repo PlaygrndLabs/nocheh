@@ -1,8 +1,9 @@
 /**
- * Memory › Long-term memory › Clean up › Hidden facts: facts a clean-up hid (ADR-0298, ADR-0299) or the owner hid or
- * corrected (ADR-0423). They are kept, never deleted, and Bring back makes one visible again, with its group copies.
+ * Memory › Facts › Hidden: facts a clean-up hid (ADR-0298, ADR-0299) or the owner hid or corrected (ADR-0423). They are
+ * kept, never deleted, and Bring back makes one visible again, with its group copies. Nocheh's own clean-up is switched
+ * here, beside what it hides; Honcho's own is on Long-term memory.
  */
-import {useState} from 'react';
+import {useState, type ReactNode} from 'react';
 import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table';
 import {apiPost} from '../../lib/api';
 import {factsReasonText, type FactsReason} from '../../lib/memory-sources';
@@ -13,7 +14,8 @@ import {Pager} from '../../ui/pager';
 import {Section, SectionBody, SectionHeader} from '../../ui/section';
 import {LoadError, LoadingRows} from '../../ui/states';
 import {useFeedback} from '../../ui/overlay';
-import {errorWords, useCursorPages} from './shared';
+import {HideUnusedRow} from './retire-old-facts';
+import {errorWords, FactsBar, useCursorPages, useTableRows} from './shared';
 
 export type HiddenFact = {
   id: string;
@@ -33,12 +35,12 @@ const why = {
   corrected: 'You corrected it',
 };
 
-export function HiddenFacts() {
+export function HiddenFacts({choice}: {choice: ReactNode}) {
   const cursor = useCursorPages('hidden');
   const page = useResource<HiddenPage>('/memory/hidden?' + new URLSearchParams({after: cursor.after}), 60000);
   const feedback = useFeedback();
   const [busy, setBusy] = useState('');
-  const facts = page.data?.facts ?? [];
+  const {shown: facts, pager} = useTableRows(page.data?.facts ?? [], cursor, page.data?.next, 'hidden');
   const bringBack = async (fact: HiddenFact) => {
     setBusy(fact.id);
     try {
@@ -52,78 +54,79 @@ export function HiddenFacts() {
     }
   };
   return (
-    <Section>
-      <SectionHeader
-        title="Hidden facts"
-        description="Facts hidden by a clean-up, or that you hid or corrected. They are kept, not deleted. Replies don’t use them until you bring one back."
-      />
-      {page.error && !page.data ? (
-        <SectionBody>
-          <LoadError what="hidden facts" error={page.error} onRetry={() => void refreshResources()} />
-        </SectionBody>
-      ) : !page.data ? (
-        <LoadingRows rows={2} />
-      ) : (
-        !facts.length && (
+    <>
+      <FactsBar choice={choice} />
+      <Section>
+        <SectionHeader
+          title="Hidden facts"
+          description="Hidden by a clean-up, or by you. Replies don’t use them. They are kept, so you can bring one back."
+        />
+        <div className="border-b">
+          <HideUnusedRow />
+        </div>
+        {page.error && !page.data ? (
           <SectionBody>
-            <p className="text-sm text-muted-foreground">
-              {page.data.reason ? factsReasonText(page.data.reason, 'list') : 'Nothing is hidden.'}
-            </p>
+            <LoadError what="hidden facts" error={page.error} onRetry={() => void refreshResources()} />
           </SectionBody>
-        )
-      )}
-      {facts.length > 0 && (
-        <Table stack aria-label="Hidden facts">
-          <TableHeader>
-            <TableRow>
-              <TableHead scope="col">Fact</TableHead>
-              <TableHead scope="col">Why hidden</TableHead>
-              <TableHead scope="col">
-                <span className="sr-only">Bring back</span>
-              </TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {facts.map(fact => (
-              <TableRow key={fact.id}>
-                <TableCell dir="auto" className="stacked:w-full break-words sm:w-[46%]">
-                  {fact.text}
-                  <p className="mt-0.5 text-xs text-muted-foreground">
-                    {[
-                      fact.about,
-                      fact.where === 'group' ? 'In a group’s memory' : null,
-                      'Learned ' + sentAt(fact.learned_at),
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')}
-                  </p>
-                </TableCell>
-                <TableCell className="stacked:flex-1 text-xs text-muted-foreground">
-                  <p>{why[fact.reason]}</p>
-                  {fact.hidden_at && <p>Hidden {sentAt(fact.hidden_at)}</p>}
-                </TableCell>
-                <TableCell className="stacked:ml-auto sm:text-right">
-                  <Action
-                    variant="outline"
-                    size="sm"
-                    busy={busy === fact.id}
-                    disabled={!!busy}
-                    onClick={() => void bringBack(fact)}
-                  >
-                    Bring back
-                  </Action>
-                </TableCell>
+        ) : !page.data ? (
+          <LoadingRows rows={2} />
+        ) : (
+          !facts.length && (
+            <SectionBody>
+              <p className="text-sm text-muted-foreground">
+                {page.data.reason ? factsReasonText(page.data.reason, 'list') : 'Nothing is hidden.'}
+              </p>
+            </SectionBody>
+          )
+        )}
+        {facts.length > 0 && (
+          <Table stack aria-label="Hidden facts">
+            <TableHeader>
+              <TableRow>
+                <TableHead scope="col">Fact</TableHead>
+                <TableHead scope="col">Why hidden</TableHead>
+                <TableHead scope="col">
+                  <span className="sr-only">Bring back</span>
+                </TableHead>
               </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      )}
-      <Pager
-        page={cursor.page}
-        hasNext={!!page.data?.next}
-        onPage={next => cursor.go(next, page.data?.next)}
-        labels={['Newer', 'Older']}
-      />
-    </Section>
+            </TableHeader>
+            <TableBody>
+              {facts.map(fact => (
+                <TableRow key={fact.id}>
+                  <TableCell dir="auto" className="stacked:w-full break-words sm:w-[46%]">
+                    {fact.text}
+                    <p className="mt-0.5 text-xs text-muted-foreground">
+                      {[
+                        fact.about,
+                        fact.where === 'group' ? 'In a group’s memory' : null,
+                        'Learned ' + sentAt(fact.learned_at),
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </p>
+                  </TableCell>
+                  <TableCell className="stacked:flex-1 text-xs text-muted-foreground">
+                    <p>{why[fact.reason]}</p>
+                    {fact.hidden_at && <p>Hidden {sentAt(fact.hidden_at)}</p>}
+                  </TableCell>
+                  <TableCell className="stacked:ml-auto sm:text-right">
+                    <Action
+                      variant="outline"
+                      size="sm"
+                      busy={busy === fact.id}
+                      disabled={!!busy}
+                      onClick={() => void bringBack(fact)}
+                    >
+                      Bring back
+                    </Action>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        )}
+        <Pager {...pager} labels={['Newer', 'Older']} />
+      </Section>
+    </>
   );
 }

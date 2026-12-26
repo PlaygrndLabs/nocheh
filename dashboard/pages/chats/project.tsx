@@ -8,7 +8,7 @@ import {NativeSelect, NativeSelectOption} from '@/components/ui/native-select';
 import {Spinner} from '@/components/ui/spinner';
 import {useResource} from '../../lib/resource';
 import {href} from '../../lib/routes';
-import {chatName, parentOf, type Chat} from '../../lib/chats-model';
+import {chatName, type Chat} from '../../lib/chats-model';
 import {Action} from '../../ui/action';
 import {Section, SectionBody, SectionHeader} from '../../ui/section';
 import {Notice} from '../../ui/states';
@@ -21,7 +21,7 @@ import {
   projectTasksWarning,
   relatedGroupsHint,
 } from './rule-dialog';
-import {ActionError, chatHref, useAction, useChatNames} from './shared';
+import {ActionError, useAction, useChatNames} from './shared';
 
 export type Project = {
   id: string;
@@ -31,7 +31,7 @@ export type Project = {
   groups?: string[];
   /** "Share group chats": its groups read each other (ADR-0267). */
   share_chats?: boolean;
-  /** The groups left unticked in "Groups that share memory" (ADR-0287). */
+  /** The groups whose "Shares memory" switch is off (ADR-0287). */
   own_groups?: string[];
   revision?: number;
 };
@@ -197,57 +197,14 @@ export function useJoinQuestion(group: string) {
   };
 }
 
-/** True while a served group has not said which project it joins, which its Project card asks. */
-export function useProjectUnanswered(chat: Chat, served: boolean): boolean {
-  const asks = served && chat.kind === 'group';
-  const effective = useResource<Effective>(
-    asks ? '/projects/effective?space=' + encodeURIComponent(chat.space_id) : null,
-  );
-  const {choices} = useProjectChoices(effective.data?.project);
-  return asks && !!effective.data && !answered(effective.data.own_assignment ?? null) && choices.length > 0;
+/** The project a group is in, for the path above its name; none for a private chat. */
+export function useGroupProject(group: string | null): Project | null {
+  const effective = useResource<Effective>(group ? '/projects/effective?space=' + encodeURIComponent(group) : null);
+  return group ? (effective.data?.project ?? null) : null;
 }
 
+/** The project a group is in, and the choice of another; a topic follows its group, so it has no card (ADR-0247). */
 export function ProjectCard({chat, served}: {chat: Chat; served: boolean}) {
-  if (chat.kind === 'topic') return <TopicProject chat={chat} />;
-  return <GroupProject chat={chat} served={served} />;
-}
-
-/** A topic always follows its group's project: its card only says which (ADR-0247). */
-function TopicProject({chat}: {chat: Chat}) {
-  const parent = parentOf(chat) ?? '';
-  const group = useResource<Effective>('/projects/effective?space=' + encodeURIComponent(parent));
-  const names = useChatNames();
-  const project = group.data?.project ?? null;
-  return (
-    <Section>
-      <SectionHeader title="Project" description="A topic always follows its group’s project." />
-      <SectionBody className="pt-3 text-sm">
-        {group.error && !group.data ? (
-          <p className="text-warning">Projects couldn’t be loaded. Try again shortly.</p>
-        ) : !group.data ? (
-          <p className="text-muted-foreground">Loading…</p>
-        ) : (
-          <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <span>
-              Follows{' '}
-              <a href={chatHref(parent)} className="link font-medium" dir="auto">
-                {names(parent)}
-              </a>
-              ’s project: <strong dir="auto">{project ? project.name : 'none'}</strong>.
-            </span>
-            {project && (
-              <a href={href('projects', {project: project.id})} className="link font-medium">
-                Open project
-              </a>
-            )}
-          </p>
-        )}
-      </SectionBody>
-    </Section>
-  );
-}
-
-function GroupProject({chat, served}: {chat: Chat; served: boolean}) {
   const space = chat.space_id;
   const effective = useResource<Effective>('/projects/effective?space=' + encodeURIComponent(space));
   const data = effective.data;

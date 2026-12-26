@@ -1,7 +1,7 @@
 /**
- * One task in a side panel: every field the task has, edited and saved together
- * from the top of the panel, plus its subtasks, comments and history, which
- * change at once.
+ * One task in a side panel: where it is, what is changed most often, its subtasks and comments, then every other field
+ * folded under a line that says what is set in it, and its history. The fields are saved together from the top of the
+ * panel; subtasks, comments and history change at once.
  */
 import * as React from 'react';
 import {useEffect, useState} from 'react';
@@ -10,7 +10,6 @@ import {
   ArchiveRestore,
   Bell,
   Check,
-  CornerLeftUp,
   ExternalLink,
   Link2,
   MessageSquare,
@@ -28,16 +27,20 @@ import {apiGet} from '../../lib/api';
 import {href} from '../../lib/routes';
 import {Markdown} from '../../lib/markdown';
 import {useResource} from '../../lib/resource';
+import {useChatDirectory} from '../../lib/chat-directory';
 import {cn} from '../../lib/utils';
 import {Action} from '../../ui/action';
+import {Details} from '../../ui/details';
 import {FormField, Segmented} from '../../ui/form';
 import {LoadError, LoadingRows, Notice} from '../../ui/states';
 import {StatusBadge} from '../../ui/status';
+import {useLeaveQuestion} from '../../ui/leave';
 import {Drawer, useFeedback} from '../../ui/overlay';
 import {ChatPicker} from '../chats/chat-picker';
 import {errorWords, useCommand, when} from '../memory/shared';
 import {TaskBranches} from './code';
 import {ListField, PeopleField, TagsField, withPending} from './fields';
+import {placeOf, TaskPath} from './path';
 import {
   actorName,
   codeHost,
@@ -63,6 +66,7 @@ import {
 import {Checkbox} from '@/components/ui/checkbox';
 import {ChoiceToggles} from '../../ui/choice';
 import {RowName} from '../../ui/list';
+import {many} from '../../ui/tree';
 
 type Draft = {
   title: string;
@@ -209,6 +213,14 @@ function changes(before: Draft, after: Draft, pendingTag: string): Record<string
   return body;
 }
 
+/** Whether an address closes this panel: another page, another task, or on the phone the task's own page. */
+const panelOf = (hash: string) => {
+  const [page, query] = hash.split('?');
+  const params = new URLSearchParams(query);
+  return [page, params.get('task'), params.get('edit')].join('|');
+};
+const leavesTask = (hash: string) => panelOf(hash) !== panelOf(location.hash);
+
 export function TaskDrawer({
   id,
   scopes,
@@ -217,6 +229,8 @@ export function TaskDrawer({
   groupName,
   onOpen,
   onClose,
+  placeHref,
+  everyField = false,
 }: {
   id: string;
   scopes: Scope[];
@@ -225,9 +239,14 @@ export function TaskDrawer({
   groupName: (space: string) => string;
   onOpen: (id: string) => void;
   onClose: () => void;
+  /** Where the steps of its path lead; the pages of the dashboard unless the phone app gives its own. */
+  placeHref?: (list: string, space?: string) => string;
+  /** Opens with no field folded, as the phone app's "All fields" asks. */
+  everyField?: boolean;
 }) {
   const detail = useResource<Detail>('/tasks/' + id);
   const task = detail.data;
+  const chats = useChatDirectory(60000);
   const command = useCommand();
   const feedback = useFeedback();
   const [base, setBase] = useState<Draft | null>(null);
@@ -310,6 +329,19 @@ export function TaskDrawer({
     }
   };
 
+  /** Every way out of this task asks once when it has unsaved edits: closing it, a link, or the browser's Back. */
+  const leave = useLeaveQuestion({
+    unsaved: dirty,
+    drops: leavesTask,
+    body: () => 'Your changes to this task will be lost.',
+  });
+  /** A link in the panel asks in every browser; one that opens beside this page takes nothing away. */
+  const followed = (event: React.MouseEvent) => {
+    const link = (event.target as Element).closest('a');
+    if (!dirty || !link?.hash || link.target || event.metaKey || event.ctrlKey || event.shiftKey) return;
+    event.preventDefault();
+    leave(() => (location.hash = link.hash));
+  };
   const trashed = !!task?.deleted_at;
   const actions = draft && task && !trashed && (
     <>
@@ -331,19 +363,7 @@ export function TaskDrawer({
     <Drawer
       open
       wide
-      onOpenChange={open => {
-        if (open) return;
-        if (dirty)
-          void feedback
-            .confirm({
-              title: 'Leave without saving?',
-              body: 'Your changes to this task will be lost.',
-              confirm: 'Leave',
-              danger: true,
-            })
-            .then(ok => ok && onClose());
-        else onClose();
-      }}
+      onOpenChange={open => !open && leave(onClose)}
       title={task ? (trashed ? 'In the trash' : task.archived_at ? 'Archived task' : 'Task') : 'Task'}
       actions={actions}
       footer={
@@ -398,21 +418,26 @@ export function TaskDrawer({
       ) : !task || !draft ? (
         <LoadingRows rows={6} />
       ) : (
-        <TaskForm
-          task={task}
-          draft={draft}
-          set={set}
-          scopes={scopes}
-          knownTags={knownTags}
-          settings={settings}
-          pendingTag={pendingTag}
-          onPendingTag={setPendingTag}
-          groupName={groupName}
-          onOpen={onOpen}
-          error={command.error}
-          readOnly={trashed}
-          editing={dirty}
-        />
+        <div className="space-y-3" onClickCapture={followed}>
+          <TaskPath task={task} scopes={scopes} find={chats.find} {...(placeHref ? {placeHref} : {})} />
+          <TaskForm
+            task={task}
+            draft={draft}
+            set={set}
+            scopes={scopes}
+            knownTags={knownTags}
+            settings={settings}
+            pendingTag={pendingTag}
+            onPendingTag={setPendingTag}
+            groupName={groupName}
+            onOpen={id => leave(() => onOpen(id))}
+            error={command.error}
+            readOnly={trashed}
+            editing={dirty}
+            everyField={everyField}
+            groupInPath={placeOf(task, scopes, chats.find).inside}
+          />
+        </div>
       )}
     </Drawer>
   );
@@ -430,6 +455,58 @@ function Part({title, children, aside}: {title: string; children: React.ReactNod
   );
 }
 
+const MORE_KEY = 'nocheh.task-more-fields';
+/** Whether the less used fields are open: as the owner left them on this device. */
+function useMoreFields(everyField: boolean, error: string): [boolean, (open: boolean) => void] {
+  const [open, setOpen] = useState(() => {
+    if (everyField) return true;
+    try {
+      return localStorage.getItem(MORE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  // A refused save may be about a field in there, such as a reminder in the past.
+  useEffect(() => {
+    if (error) setOpen(true);
+  }, [error]);
+  return [
+    open,
+    next => {
+      setOpen(next);
+      if (everyField) return;
+      try {
+        localStorage.setItem(MORE_KEY, next ? '1' : '0');
+      } catch {}
+    },
+  ];
+}
+
+/** What is set among the folded fields, in a few words. */
+function moreSet(task: Detail, draft: Draft, settings: TaskSettings | undefined, group: string | null): string {
+  const waits = draft.blocked_by.filter(item => item.state === 'open');
+  const unsent = task.reminders.filter(item => item.state === 'failed').length;
+  const columns = (settings?.properties ?? []).filter(item => draft.properties[item.id] !== undefined);
+  return [
+    waits.length && `waits on ${waits.length === 1 ? `“${waits[0]!.title}”` : many(waits.length, 'task')}`,
+    task.blocking.length && `holds up ${many(task.blocking.length, 'task')}`,
+    task.duplicate_of.length && `same as “${task.duplicate_of[0]!.title}”`,
+    draft.start_on && `starts ${day(draft.start_on)}`,
+    draft.repeat && 'repeats ' + repeatText(draft.repeat).replace(/^E/, 'e'),
+    draft.reminders.length && many(draft.reminders.length, 'reminder'),
+    unsent && `${many(unsent, 'reminder')} not sent`,
+    draft.tags.length && many(draft.tags.length, 'tag'),
+    (group || draft.people.length) &&
+      `about ${listed([...(group ? [group] : []), ...draft.people.map(person => person.name)])}`,
+    ...columns.map(item => item.name),
+    (draft.related.length || task.duplicates.length) && `${draft.related.length + task.duplicates.length} related`,
+    draft.attachments.length && many(draft.attachments.length, 'link'),
+    task.branches.length && many(task.branches.length, 'branch', 'branches'),
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
 function TaskForm({
   task,
   draft,
@@ -444,6 +521,8 @@ function TaskForm({
   error,
   readOnly,
   editing,
+  everyField,
+  groupInPath,
 }: {
   task: Detail;
   draft: Draft;
@@ -458,199 +537,227 @@ function TaskForm({
   error: string;
   readOnly: boolean;
   editing: boolean;
+  everyField: boolean;
+  /** Its group stands in the path above, so the folded line need not say it again. */
+  groupInPath: boolean;
 }) {
+  const [more, setMore] = useMoreFields(everyField, error);
   const [writing, setWriting] = useState<'write' | 'preview'>(task.notes ? 'preview' : 'write');
   const zone = settings?.time_zone;
   const stages = statusesOf(settings, draft.scope);
+  const group = draft.group && !(groupInPath && draft.group === task.group_id) ? groupName(draft.group) : null;
   return (
-    <fieldset disabled={readOnly} className="min-w-0 space-y-4">
-      {error && <Notice tone="bad">{error}</Notice>}
-      {task.parent && (
-        <Button
-          variant="link"
-          size="sm"
-          className="h-auto justify-start p-0 text-left whitespace-normal"
-          onClick={() => onOpen(task.parent!.id)}
-        >
-          <CornerLeftUp aria-hidden /> Under “{task.parent.title}”
-        </Button>
-      )}
-      <FormField label="Task" htmlFor="task-panel-title">
-        <Input
-          id="task-panel-title"
-          value={draft.title}
-          maxLength={300}
-          onChange={event => set('title', event.target.value)}
-          dir="auto"
-        />
-      </FormField>
-      <div className="grid gap-4 sm:grid-cols-3">
-        <FormField label="Status" htmlFor="task-panel-status">
-          <NativeSelect
-            id="task-panel-status"
-            value={draft.status}
-            onChange={event => set('status', event.target.value)}
-          >
-            {/* The list the task will be in: a project may have its own stages. A status that list does not name
-                shows until the save, which gives the task that list's status of the same kind. */}
-            {!stages.some(status => status.id === draft.status) && (
-              <NativeSelectOption value={draft.status}>
-                {statusOf(settings, draft.status, task.project_id)?.name ?? draft.status}
-              </NativeSelectOption>
-            )}
-            {stages.map(status => (
-              <NativeSelectOption key={status.id} value={status.id}>
-                {status.name}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
-        </FormField>
-        <FormField label="Priority" htmlFor="task-panel-priority">
-          <NativeSelect
-            id="task-panel-priority"
-            value={String(draft.priority)}
-            onChange={event => set('priority', Number(event.target.value))}
-          >
-            {settings?.priorities.map(priority => (
-              <NativeSelectOption key={priority.level} value={priority.level}>
-                {priority.name}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
-        </FormField>
-        <ListField
-          id="task-panel"
-          scopes={scopes}
-          scope={draft.scope}
-          onScope={value => set('scope', value)}
-          disabled={!!task.parent_id}
-          {...(task.parent_id ? {hint: 'A subtask stays in its parent’s list.'} : {})}
-        />
-      </div>
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-        <FormField label="Start" htmlFor="task-panel-start">
+    <div className="space-y-4">
+      <fieldset disabled={readOnly} className="min-w-0 space-y-4">
+        {error && <Notice tone="bad">{error}</Notice>}
+        <FormField label="Task" htmlFor="task-panel-title">
           <Input
-            id="task-panel-start"
-            type="date"
-            value={draft.start_on}
-            onChange={event => set('start_on', event.target.value)}
-          />
-        </FormField>
-        <FormField label="Start time" htmlFor="task-panel-start-time">
-          <Input
-            id="task-panel-start-time"
-            type="time"
-            value={draft.start_time}
-            disabled={!draft.start_on}
-            onChange={event => set('start_time', event.target.value)}
-          />
-        </FormField>
-        <FormField label="Due" htmlFor="task-panel-due">
-          <Input
-            id="task-panel-due"
-            type="date"
-            value={draft.due_on}
-            onChange={event => set('due_on', event.target.value)}
-          />
-        </FormField>
-        <FormField label="Due time" htmlFor="task-panel-due-time">
-          <Input
-            id="task-panel-due-time"
-            type="time"
-            value={draft.due_time}
-            disabled={!draft.due_on}
-            onChange={event => set('due_time', event.target.value)}
-          />
-        </FormField>
-      </div>
-      {zone && <p className="-mt-2 text-xs text-muted-foreground">Times are in {zone.replace(/_/g, ' ')}.</p>}
-      <RepeatField repeat={draft.repeat} onRepeat={value => set('repeat', value)} />
-      <RemindersField
-        reminders={draft.reminders}
-        sent={task.reminders.filter(item => item.state !== 'pending')}
-        onReminders={value => set('reminders', value)}
-        zone={zone}
-      />
-      <TagsField
-        id="task-panel"
-        tags={draft.tags}
-        onTags={value => set('tags', value)}
-        pending={pendingTag}
-        onPending={onPendingTag}
-        known={knownTags}
-      />
-      <ChatPicker
-        label="Group"
-        value={draft.group ? [draft.group] : []}
-        onChange={value => set('group', value.at(-1) ?? null)}
-        groupsOnly
-        hint={
-          draft.scope === 'personal'
-            ? draft.group
-              ? 'Points to ' + groupName(draft.group) + '.'
-              : 'The group, or a topic in it, this task belongs to.'
-            : draft.group
-              ? 'A label for ' + groupName(draft.group) + '. Every chat in the project sees it.'
-              : 'Every chat in the project sees it. A group is only a label.'
-        }
-      />
-      <div className="grid gap-4 sm:grid-cols-2">
-        <PeopleField
-          id="task-panel-assignees"
-          label="Assigned to"
-          hint="Who does it. Leave empty for you."
-          people={draft.assignees}
-          onPeople={value => set('assignees', value)}
-        />
-        <PeopleField
-          id="task-panel-people"
-          label="People"
-          hint="Who it is about, from Memory › People."
-          people={draft.people}
-          onPeople={value => set('people', value)}
-        />
-      </div>
-      {!!settings?.properties.length && (
-        <PropertiesField settings={settings} values={draft.properties} onValues={value => set('properties', value)} />
-      )}
-      <FormField
-        label="Notes"
-        htmlFor="task-panel-notes"
-        aside={
-          <Segmented
-            label="Notes view"
-            size="sm"
-            value={writing}
-            onChange={setWriting}
-            options={[
-              {value: 'write', label: 'Write'},
-              {value: 'preview', label: 'Preview'},
-            ]}
-          />
-        }
-        hint="Markdown works: **bold**, lists, [links](https://…)."
-      >
-        {writing === 'write' ? (
-          <Textarea
-            id="task-panel-notes"
-            value={draft.notes}
-            maxLength={20000}
-            rows={6}
+            id="task-panel-title"
+            value={draft.title}
+            maxLength={300}
+            onChange={event => set('title', event.target.value)}
             dir="auto"
-            onChange={event => set('notes', event.target.value)}
           />
-        ) : draft.notes.trim() ? (
-          <Markdown text={draft.notes} className="rounded-lg border px-3 py-2" />
-        ) : (
-          <p className="rounded-lg border border-dashed px-3 py-2 text-sm text-muted-foreground">No notes yet.</p>
-        )}
-      </FormField>
-      <LinksField task={task} draft={draft} set={set} />
-      <AttachmentsField attachments={draft.attachments} onAttachments={value => set('attachments', value)} />
-      <TaskBranches task={task} editing={editing} readOnly={readOnly} />
+        </FormField>
+        <div className="grid gap-4 sm:grid-cols-3">
+          <FormField label="Status" htmlFor="task-panel-status">
+            <NativeSelect
+              id="task-panel-status"
+              value={draft.status}
+              onChange={event => set('status', event.target.value)}
+            >
+              {/* The list the task will be in: a project may have its own stages. A status that list does not name
+                shows until the save, which gives the task that list's status of the same kind. */}
+              {!stages.some(status => status.id === draft.status) && (
+                <NativeSelectOption value={draft.status}>
+                  {statusOf(settings, draft.status, task.project_id)?.name ?? draft.status}
+                </NativeSelectOption>
+              )}
+              {stages.map(status => (
+                <NativeSelectOption key={status.id} value={status.id}>
+                  {status.name}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
+          </FormField>
+          <FormField label="Priority" htmlFor="task-panel-priority">
+            <NativeSelect
+              id="task-panel-priority"
+              value={String(draft.priority)}
+              onChange={event => set('priority', Number(event.target.value))}
+            >
+              {settings?.priorities.map(priority => (
+                <NativeSelectOption key={priority.level} value={priority.level}>
+                  {priority.name}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
+          </FormField>
+          <ListField
+            id="task-panel"
+            // An archived project takes no task; one already there still names it.
+            scopes={scopes}
+            scope={draft.scope}
+            onScope={value => set('scope', value)}
+            disabled={!!task.parent_id}
+            {...(task.parent_id ? {hint: 'A subtask stays in its parent’s list.'} : {})}
+          />
+        </div>
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+          <FormField label="Due" htmlFor="task-panel-due">
+            <Input
+              id="task-panel-due"
+              type="date"
+              value={draft.due_on}
+              onChange={event => set('due_on', event.target.value)}
+            />
+          </FormField>
+          <FormField
+            label="Due time"
+            htmlFor="task-panel-due-time"
+            {...(zone && draft.due_time ? {hint: 'In ' + zone.replace(/_/g, ' ') + '.'} : {})}
+          >
+            <Input
+              id="task-panel-due-time"
+              type="time"
+              value={draft.due_time}
+              disabled={!draft.due_on}
+              onChange={event => set('due_time', event.target.value)}
+            />
+          </FormField>
+          <div className="max-sm:col-span-2">
+            <PeopleField
+              id="task-panel-assignees"
+              label="Assigned to"
+              hint="Who does it. Leave empty for you."
+              people={draft.assignees}
+              onPeople={value => set('assignees', value)}
+            />
+          </div>
+        </div>
+        <FormField
+          label="Notes"
+          htmlFor="task-panel-notes"
+          aside={
+            <Segmented
+              label="Notes view"
+              size="sm"
+              value={writing}
+              onChange={setWriting}
+              options={[
+                {value: 'write', label: 'Write'},
+                {value: 'preview', label: 'Preview'},
+              ]}
+            />
+          }
+          hint="Markdown works: **bold**, lists, [links](https://…)."
+        >
+          {writing === 'write' ? (
+            <Textarea
+              id="task-panel-notes"
+              value={draft.notes}
+              maxLength={20000}
+              rows={6}
+              dir="auto"
+              onChange={event => set('notes', event.target.value)}
+            />
+          ) : draft.notes.trim() ? (
+            <Markdown text={draft.notes} className="rounded-lg border px-3 py-2" />
+          ) : (
+            <p className="rounded-lg border border-dashed px-3 py-2 text-sm text-muted-foreground">No notes yet.</p>
+          )}
+        </FormField>
+      </fieldset>
       {!readOnly && <Subtasks task={task} settings={settings} onOpen={onOpen} />}
       <Comments task={task} readOnly={readOnly} />
-      <History task={task} settings={settings} editing={editing} />
+      <Details
+        className="border-t pt-4"
+        open={more}
+        onOpenChange={setMore}
+        summary={
+          <span dir="auto">
+            <span className="font-semibold text-foreground">More fields</span>{' '}
+            <span className="font-normal">
+              {moreSet(task, draft, settings, group) || 'Start, repeat, reminders, tags, group, people, links'}
+            </span>
+          </span>
+        }
+      >
+        <fieldset disabled={readOnly} className="min-w-0 space-y-4">
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+            <FormField label="Start" htmlFor="task-panel-start">
+              <Input
+                id="task-panel-start"
+                type="date"
+                value={draft.start_on}
+                onChange={event => set('start_on', event.target.value)}
+              />
+            </FormField>
+            <FormField
+              label="Start time"
+              htmlFor="task-panel-start-time"
+              {...(zone && draft.start_time ? {hint: 'In ' + zone.replace(/_/g, ' ') + '.'} : {})}
+            >
+              <Input
+                id="task-panel-start-time"
+                type="time"
+                value={draft.start_time}
+                disabled={!draft.start_on}
+                onChange={event => set('start_time', event.target.value)}
+              />
+            </FormField>
+          </div>
+          <RepeatField repeat={draft.repeat} onRepeat={value => set('repeat', value)} />
+          <RemindersField
+            reminders={draft.reminders}
+            sent={task.reminders.filter(item => item.state !== 'pending')}
+            onReminders={value => set('reminders', value)}
+            zone={zone}
+          />
+          <TagsField
+            id="task-panel"
+            tags={draft.tags}
+            onTags={value => set('tags', value)}
+            pending={pendingTag}
+            onPending={onPendingTag}
+            known={knownTags}
+          />
+          <ChatPicker
+            label="Group"
+            value={draft.group ? [draft.group] : []}
+            onChange={value => set('group', value.at(-1) ?? null)}
+            groupsOnly
+            compact
+            hint={
+              draft.scope === 'personal'
+                ? draft.group
+                  ? 'Points to ' + groupName(draft.group) + '.'
+                  : 'The group, or a topic in it, this task belongs to.'
+                : draft.group
+                  ? 'A label for ' + groupName(draft.group) + '. Every chat in the project sees it.'
+                  : 'Every chat in the project sees it. A group is only a label.'
+            }
+          />
+          <PeopleField
+            id="task-panel-people"
+            label="People"
+            hint="Who it is about, from Memory › People."
+            people={draft.people}
+            onPeople={value => set('people', value)}
+          />
+          {!!settings?.properties.length && (
+            <PropertiesField
+              settings={settings}
+              values={draft.properties}
+              onValues={value => set('properties', value)}
+            />
+          )}
+          <LinksField task={task} draft={draft} set={set} onOpen={onOpen} />
+          <AttachmentsField attachments={draft.attachments} onAttachments={value => set('attachments', value)} />
+          <TaskBranches task={task} editing={editing} readOnly={readOnly} />
+        </fieldset>
+      </Details>
+      <History task={task} settings={settings} editing={editing} readOnly={readOnly} />
       {!!Object.keys(task.external).length && (
         <p className="text-xs text-muted-foreground">
           Linked outside Nocheh:{' '}
@@ -659,7 +766,7 @@ function TaskForm({
             .join(', ')}
         </p>
       )}
-    </fieldset>
+    </div>
   );
 }
 
@@ -971,15 +1078,35 @@ function PersonProperty({
   );
 }
 
+/** Other tasks this one has to do with, each a name that opens it. */
+function LinkedNames({label, items, onOpen}: {label: string; items: LinkedTask[]; onOpen: (id: string) => void}) {
+  if (!items.length) return null;
+  return (
+    <p className="text-sm text-muted-foreground sm:col-span-2">
+      {label}:{' '}
+      {items.map((item, index) => (
+        <React.Fragment key={item.id}>
+          {index > 0 && ', '}
+          <RowName className="text-foreground" onClick={() => onOpen(item.id)}>
+            {item.title}
+          </RowName>
+        </React.Fragment>
+      ))}
+    </p>
+  );
+}
+
 /** Tasks this one waits on, and related tasks, picked from the same list. */
 function LinksField({
   task,
   draft,
   set,
+  onOpen,
 }: {
   task: Detail;
   draft: Draft;
   set: <K extends keyof Draft>(key: K, value: Draft[K]) => void;
+  onOpen: (id: string) => void;
 }) {
   const others = useResource<TaskPage>(
     `/tasks?state=open&scope=${encodeURIComponent(task.project_id ?? 'personal')}&limit=200&sort=title`,
@@ -995,14 +1122,13 @@ function LinksField({
               {chosen.map(item => (
                 <li key={item.id} className="flex items-center gap-2 text-sm">
                   <Link2 className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-                  <span
-                    className={cn(
-                      'min-w-0 flex-1 truncate',
-                      item.state !== 'open' && 'text-muted-foreground line-through',
-                    )}
-                    dir="auto"
-                  >
-                    {item.title}
+                  <span className="min-w-0 flex-1">
+                    <RowName
+                      className={cn('font-normal', item.state !== 'open' && 'text-muted-foreground line-through')}
+                      onClick={() => onOpen(item.id)}
+                    >
+                      {item.title}
+                    </RowName>
                   </span>
                   <Button
                     variant="ghost"
@@ -1047,11 +1173,9 @@ function LinksField({
     <div className="grid gap-4 sm:grid-cols-2">
       {picker('blocked_by', 'Waiting on', 'Tasks that must be done first.')}
       {picker('related', 'Related', 'Shown on both tasks.')}
-      {!!task.blocking.length && (
-        <p className="text-xs text-muted-foreground sm:col-span-2">
-          Holding up: {task.blocking.map(item => item.title).join(', ')}
-        </p>
-      )}
+      <LinkedNames label="Holding up" items={task.blocking} onOpen={onOpen} />
+      <LinkedNames label="Same as" items={task.duplicate_of} onOpen={onOpen} />
+      <LinkedNames label="Added again as" items={task.duplicates} onOpen={onOpen} />
     </div>
   );
 }
@@ -1138,7 +1262,7 @@ function AttachmentsField({
   );
 }
 
-function Subtasks({
+export function Subtasks({
   task,
   settings,
   onOpen,
@@ -1168,8 +1292,9 @@ function Subtasks({
       {!!task.subtasks.length && (
         <ul className="space-y-1" aria-label="Subtasks">
           {task.subtasks.map(item => (
-            <li key={item.id} className="flex items-center gap-2">
+            <li key={item.id} className="flex items-center gap-2 pointer-coarse:min-h-11">
               <Checkbox
+                className="relative after:absolute after:-inset-2.5"
                 checked={item.state === 'done'}
                 aria-label={item.state === 'open' ? `Mark “${item.title}” done` : `Reopen “${item.title}”`}
                 disabled={command.busy}
@@ -1180,21 +1305,24 @@ function Subtasks({
                   })
                 }
               />
-              <RowName
-                className={cn(
-                  'min-w-0 flex-1 truncate text-sm font-normal',
-                  item.state !== 'open' && 'text-muted-foreground line-through',
+              {/* Beside a short stage and day the name keeps most of the line; where it can't, they go under it. */}
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 pointer-coarse:py-2">
+                <RowName
+                  className={cn(
+                    'min-w-0 flex-1 basis-48 text-sm font-normal break-words',
+                    item.state !== 'open' && 'text-muted-foreground line-through',
+                  )}
+                  onClick={() => onOpen(item.id)}
+                >
+                  {item.title}
+                </RowName>
+                {item.status !== statusesOf(settings, task.project_id)[0]?.id && item.state === 'open' && (
+                  <StatusBadge tone={statusOf(settings, item.status, task.project_id)?.color ?? 'neutral'}>
+                    {statusOf(settings, item.status, task.project_id)?.name}
+                  </StatusBadge>
                 )}
-                onClick={() => onOpen(item.id)}
-              >
-                {item.title}
-              </RowName>
-              {item.status !== statusesOf(settings, task.project_id)[0]?.id && item.state === 'open' && (
-                <StatusBadge tone={statusOf(settings, item.status, task.project_id)?.color ?? 'neutral'}>
-                  {statusOf(settings, item.status, task.project_id)?.name}
-                </StatusBadge>
-              )}
-              {item.due_on && <span className="text-xs text-muted-foreground">{day(item.due_on)}</span>}
+                {item.due_on && <span className="text-xs text-muted-foreground">{day(item.due_on)}</span>}
+              </div>
             </li>
           ))}
         </ul>
@@ -1352,20 +1480,27 @@ function fromMessage(message: NonNullable<Detail['activity'][number]['message']>
   return `From ${who}${message.place ? ` in ${message.place}` : ''}`;
 }
 
+/** Entries that show before the rest is asked for. */
+const RECENT = 5;
+
 export function History({
   task,
   settings,
   editing = false,
+  readOnly = false,
   openMessage = true,
 }: {
   task: Detail;
   settings: TaskSettings | undefined;
   editing?: boolean;
+  /** Only shows what happened: a task in the trash is restored first, then changed. */
+  readOnly?: boolean;
   /** Whether an entry links to the message it came from: the dashboard's Messages page, which the phone app has not. */
   openMessage?: boolean;
 }) {
   const command = useCommand();
   const feedback = useFeedback();
+  const [all, setAll] = useState(false);
   const revert = async (entry: Detail['activity'][number], mode: 'undo' | 'restore') => {
     if (
       mode === 'restore' &&
@@ -1392,14 +1527,14 @@ export function History({
       )}
       {command.error && <p className="text-xs text-destructive">{command.error}</p>}
       <ul className="space-y-2" aria-label="History">
-        {task.activity.map(entry => (
+        {(all ? task.activity : task.activity.slice(0, RECENT)).map(entry => (
           <li key={entry.id} className="text-xs">
             <span className="flex flex-wrap items-baseline gap-x-3 text-muted-foreground">
               <span>
                 {when(entry.at)} · {actorName(entry.actor)}
                 {!entry.code && originPlace(entry.origin) && ' ' + originPlace(entry.origin)}
               </span>
-              {(entry.undo || entry.restore) && (
+              {!readOnly && (entry.undo || entry.restore) && (
                 <span className="ml-auto flex gap-3">
                   {entry.undo && (
                     <Button
@@ -1462,6 +1597,11 @@ export function History({
           </li>
         ))}
       </ul>
+      {!all && task.activity.length > RECENT && (
+        <Button variant="outline" size="sm" onClick={() => setAll(true)}>
+          Show all {task.activity.length}
+        </Button>
+      )}
       <p className="text-xs text-muted-foreground">
         Added by {actorName(task.created_by)} {when(task.created_at)}
         {task.finished_by && task.done_at

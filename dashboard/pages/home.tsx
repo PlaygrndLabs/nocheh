@@ -1,4 +1,5 @@
-/** Home: one line on how Nocheh is, a few numbers for today, what needs the owner, and what is left to set up. */
+/** Home: one line on how Nocheh is, a few numbers for today, what needs the owner, today's tasks, and what is left to set up. */
+import type {ReactNode} from 'react';
 import {AlertTriangle, ArrowRight, Check, CheckCircle2, Circle, CircleDashed} from 'lucide-react';
 import {Badge} from '@/components/ui/badge';
 import {Skeleton} from '@/components/ui/skeleton';
@@ -7,33 +8,34 @@ import {useResource} from '../lib/resource';
 import {href} from '../lib/routes';
 import {useSettings} from '../lib/settings';
 import {memoryAvailability} from '../lib/supervision';
-import {sendIssue} from '../lib/system-health';
+import {issues, needLook, type Issue} from '../lib/system-health';
+import {cn} from '../lib/utils';
+import {LinkButton} from '../ui/action';
 import {List, ListRow} from '../ui/list';
 import {Page} from '../ui/page';
 import {Section, SectionHeader} from '../ui/section';
 import {Stat} from '../ui/stat';
-import {EmptyState, LoadError, LoadingRows} from '../ui/states';
-import {Dot, type Tone} from '../ui/status';
+import {LoadError} from '../ui/states';
+import {Dot, StatusBadge, type Tone} from '../ui/status';
 import {useDecisionLine} from './inbox/decision-lines';
 import {byNewest, fromNow, type DecisionList} from './inbox/shared';
-import {day, localDay, taskQueries, type TaskPage} from './tasks/model';
-
-type Item = {tone: Tone; text: string; detail?: string; link: string; action: string};
+import {MarkSeen} from './system/mark-seen';
+import {day, localDay, localToday, taskQueries, type Task, type TaskPage} from './tasks/model';
+import {TaskCheck, useTaskActions} from './tasks/row';
 
 const money = (value: number) =>
   value === 0 ? '$0' : value < 0.01 ? '<$0.01' : '$' + value.toFixed(value < 10 ? 2 : 0);
 /** Waiting decisions shown here; the inbox has the rest. */
 const DECISIONS = 5;
-/** Tasks finished this week shown here; the Tasks page has the rest. */
-const FINISHED = 5;
+/** Tasks for today, and tasks finished this week, shown here; the Tasks page has the rest. */
+const TASKS = 5;
 
 export default function Home() {
   const monitoring = useResource<any>('/monitoring', 15000);
-  const status = useResource<any>('/status', 30000);
   const decisions = useResource<DecisionList>('/decisions?limit=' + DECISIONS, 30000);
   const decisionLine = useDecisionLine();
-  const due = useResource<TaskPage>(`/tasks?${taskQueries.today}&scope=all&limit=1`, 60000);
-  const done = useResource<TaskPage>(`/tasks?${taskQueries.done}&scope=all&limit=${FINISHED}`, 60000);
+  const due = useResource<TaskPage>(`/tasks?${taskQueries.today}&scope=all&limit=${TASKS}`, 60000);
+  const done = useResource<TaskPage>(`/tasks?${taskQueries.done}&scope=all&limit=${TASKS}`, 60000);
   const memory = useResource<any>('/memory/longterm', 30000);
   const usage = useResource<any>('/usage?days=1', 60000);
   const settings = useSettings();
@@ -42,59 +44,12 @@ export default function Home() {
   const open = new Set(setup.filter(step => !step.done).map(step => step.id));
 
   const m = monitoring.data;
-  const counts: {state: string; count: number}[] = m?.workflows?.counts ?? [];
-  const sum = (...states: string[]) => counts.filter(c => states.includes(c.state)).reduce((n, c) => n + c.count, 0);
-  const failed = sum('failed', 'retryable_failed');
-  const uncertain = sum('ambiguous');
-  const services: any[] = m?.services ?? [];
-  const down = services.filter(s => s.expected_state === 'running' && !['running', 'healthy'].includes(s.state));
-  const routes: any[] = m?.routes ?? [];
-  // Memory search and voice notes need only a key, which Get started asks for.
-  const noModel =
-    routes.length > 0 && routes.filter(r => !['embedding', 'transcription'].includes(r.part)).some(r => !r.configured);
-  const telegram = m?.runtime?.status?.telegram;
   const waiting = decisions.data?.total ?? 0;
   const availability = memoryAvailability(memory.data, !!memory.error && !memory.data);
-
-  const items: Item[] = [];
-  if (m?.application?.ok === false)
-    items.push({
-      tone: 'bad',
-      text: 'Nocheh isn’t answering',
-      detail: 'Its main service is down.',
-      link: href('system'),
-      action: 'Check system',
-    });
-  if (noModel && !open.has('model'))
-    items.push({
-      tone: 'warn',
-      text: 'No model is set up for every part',
-      detail: 'Messages are kept and answered once a model is chosen.',
-      link: href('settings', {view: 'models'}),
-      action: 'Choose a model',
-    });
-  if (down.length)
-    items.push({
-      tone: 'bad',
-      text:
-        down.length === 1
-          ? `${down[0].purpose || down[0].service} isn’t running`
-          : `${down.length} services aren’t running`,
-      link: href('system'),
-      action: 'Check system',
-    });
-  if (failed || uncertain)
-    items.push({
-      tone: failed ? 'bad' : 'warn',
-      text: [failed && `${failed} background tasks failed`, uncertain && `${uncertain} have an uncertain result`]
-        .filter(Boolean)
-        .join(', '),
-      link: href('system', {view: 'work', tab: 'tasks'}),
-      action: 'Review',
-    });
-  const sends = sendIssue(m);
-  if (sends) items.push(sends);
-  if (telegram === 'disabled' && !open.has('telegram'))
+  // The same list, and so the same count, as System › Health, System's badge and the foot of the menu.
+  const problems = issues(m);
+  const items: Issue[] = problems.filter(item => !item.step || !open.has(item.step));
+  if (m?.runtime?.status?.telegram === 'disabled' && !open.has('telegram'))
     items.push({
       tone: 'neutral',
       text: 'Telegram is turned off',
@@ -110,32 +65,35 @@ export default function Home() {
       action: 'Open memory',
     });
 
-  const broken = items.filter(item => item.tone === 'bad').length;
-  const loading = !m && !monitoring.error;
   // The page's one line: how Nocheh is, then how much waits.
-  const summary: {tone: Tone; text: string} | null = loading
-    ? null
-    : !m
-      ? {tone: 'warn', text: 'Nocheh’s status couldn’t be read. It may be restarting.'}
-      : {
-          tone: broken ? 'bad' : items.length || waiting || open.size ? 'warn' : 'good',
-          text: [
-            m.application?.ok === false
-              ? 'Nocheh isn’t answering.'
-              : broken
-                ? `Nocheh is running, but ${broken === 1 ? 'one thing isn’t' : `${broken} things aren’t`} working.`
-                : 'Nocheh is running.',
-            waiting
-              ? `${waiting === 1 ? '1 decision waits' : `${waiting} decisions wait`} for you.`
-              : items.length || broken
-                ? ''
-                : open.size
-                  ? 'Finish setting it up below.'
-                  : 'Nothing needs you.',
-          ]
-            .filter(Boolean)
-            .join(' '),
-        };
+  const summary: {tone: Tone; text: string} | null =
+    !m && !monitoring.error
+      ? null
+      : !m
+        ? {tone: 'warn', text: 'Nocheh’s status couldn’t be read. It may be restarting.'}
+        : {
+            tone: problems.some(item => item.tone === 'bad')
+              ? 'bad'
+              : items.length || waiting || open.size
+                ? 'warn'
+                : 'good',
+            text: [
+              m.application?.ok === false
+                ? 'Nocheh isn’t answering.'
+                : problems.length
+                  ? `Nocheh is running, but ${needLook(problems.length)}.`
+                  : 'Nocheh is running.',
+              waiting
+                ? `${waiting === 1 ? '1 decision waits' : `${waiting} decisions wait`} for you.`
+                : items.length
+                  ? ''
+                  : open.size
+                    ? 'Finish setting it up below.'
+                    : decisions.data && 'Nothing needs you.',
+            ]
+              .filter(Boolean)
+              .join(' '),
+          };
 
   const rows: any[] = usage.data?.rows ?? [];
   const cost = rows.reduce((n, r) => n + (r.cost_usd ?? 0), 0);
@@ -143,15 +101,26 @@ export default function Home() {
   const replies = rows.filter(r => r.part === 'reply').reduce((n, r) => n + (r.calls ?? 0), 0);
   const number = (known: boolean, failed: unknown, value: string) => (known ? value : failed ? '—' : '…');
   const decided = [...(decisions.data?.items ?? [])].sort(byNewest);
+  const today = due.data?.tasks ?? [];
   const dueCount = due.data?.counts.today ?? 0;
   const week = new Date(Date.now() - 7 * 86400000).toISOString();
   const finished = (done.data?.tasks ?? []).filter(task => (task.done_at ?? '') >= week);
 
+  // Each card shows only when it holds something; the line at the top already says that nothing waits.
+  const unchecked = [
+    monitoring.error && !m && {text: 'What isn’t working couldn’t be checked.', link: 'system', open: 'Open System'},
+    decisions.error &&
+      !decisions.data && {text: 'Waiting decisions couldn’t be checked.', link: 'inbox', open: 'Open inbox'},
+  ].filter(item => !!item) as {text: string; link: 'system' | 'inbox'; open: string}[];
+  const needs = items.length + decided.length + unchecked.length > 0;
+  const main = needs || today.length > 0;
+  const beside = open.size > 0 || finished.length > 0;
+
   return (
     <Page title="Home">
       {summary ? (
-        <p className="flex items-center gap-2.5 text-lg font-medium text-balance">
-          <Dot tone={summary.tone} className="size-2.5" />
+        <p className="flex items-start gap-2.5 text-lg font-medium text-balance">
+          <Dot tone={summary.tone} className="mt-2.25 size-2.5" />
           {summary.text}
         </p>
       ) : (
@@ -174,160 +143,181 @@ export default function Home() {
         <Stat
           label="Replies today"
           value={number(!!usage.data, usage.error, replies.toLocaleString())}
-          href={href('usage')}
+          href={href('usage', {days: '1'})}
         />
         <Stat
           label="Cost today"
           value={number(!!usage.data, usage.error, costKnown ? money(cost) : rows.length ? money(cost) + '+' : '$0')}
           hint={usage.data && !costKnown ? 'Some calls can’t be priced' : undefined}
-          href={href('usage')}
+          href={href('usage', {days: '1'})}
         />
       </div>
 
       {monitoring.error && m && <LoadError what="the latest status" />}
 
-      <div className="grid items-start gap-4 lg:grid-cols-3">
-        <div className="space-y-4 lg:col-span-2">
-          <Section>
-            <SectionHeader
-              title={
-                <>
-                  Needs you
-                  {waiting + items.length > 0 && (
-                    <Badge variant="secondary" className="tabular-nums">
-                      {waiting + items.length}
-                    </Badge>
-                  )}
-                </>
-              }
-              className="border-b"
-            />
-            {loading || (!decisions.data && !decisions.error) ? (
-              <LoadingRows rows={3} />
-            ) : items.length + decided.length === 0 ? (
-              // Without Nocheh's status, or the waiting decisions, nobody can say that nothing needs the owner.
-              m &&
-              decisions.data && (
-                <EmptyState icon={CheckCircle2} title="Nothing needs you right now">
-                  When Nocheh wants to send a message, run something or share a fact, it asks here first.
-                </EmptyState>
-              )
-            ) : (
-              <List aria-label="What needs you">
-                {items.map(item => (
-                  <ListRow
-                    key={item.text}
-                    href={item.link}
-                    icon={AlertTriangle}
-                    tone={item.tone}
-                    title={item.text}
-                    detail={item.detail}
-                    action={item.action}
-                  />
+      <div className={cn('grid items-start gap-4', main && beside && 'lg:grid-cols-3')}>
+        {main && (
+          <div className={cn('space-y-4', beside && 'lg:col-span-2')}>
+            {needs && (
+              <Section>
+                <SectionHeader
+                  title={
+                    <>
+                      Needs you
+                      {waiting + items.length > 0 && (
+                        <Badge variant="secondary" className="tabular-nums">
+                          {waiting + items.length}
+                        </Badge>
+                      )}
+                    </>
+                  }
+                  className="border-b"
+                />
+                {items.length + decided.length > 0 && (
+                  <List aria-label="What needs you">
+                    {items.map(item => (
+                      <ProblemRow key={item.text} item={item} />
+                    ))}
+                    {decided.map(item => {
+                      const {title, summary, where, Icon} = decisionLine(item);
+                      return (
+                        <ListRow
+                          key={item.kind + ':' + item.id}
+                          href={href('inbox', {kind: item.kind, decision: item.id})}
+                          icon={Icon}
+                          title={title}
+                          detail={<span className="line-clamp-1">{summary || where}</span>}
+                          aside={fromNow(item.created_at)}
+                          action="Review"
+                        />
+                      );
+                    })}
+                  </List>
+                )}
+                {waiting > decided.length && decided.length > 0 && (
+                  <More href={href('inbox')}>{waiting - decided.length} more in the inbox</More>
+                )}
+                {unchecked.map(item => (
+                  <p
+                    key={item.link}
+                    className="flex flex-wrap items-center gap-2 border-t px-4 py-3 text-sm text-muted-foreground"
+                  >
+                    <CircleDashed className="size-3.5" aria-hidden /> {item.text}
+                    <a className="link" href={href(item.link)}>
+                      {item.open}
+                    </a>
+                  </p>
                 ))}
-                {decided.map(item => {
-                  const {title, summary, where, Icon} = decisionLine(item);
-                  return (
-                    <ListRow
-                      key={item.kind + ':' + item.id}
-                      href={href('inbox', {kind: item.kind, decision: item.id})}
-                      icon={Icon}
-                      title={title}
-                      detail={<span className="line-clamp-1">{summary || where}</span>}
-                      aside={fromNow(item.created_at)}
-                      action="Review"
-                    />
-                  );
-                })}
-              </List>
+              </Section>
             )}
-            {waiting > decided.length && decided.length > 0 && (
-              <p className="border-t px-4 py-2.5 text-sm">
-                <a className="link" href={href('inbox')}>
-                  {waiting - decided.length} more in the inbox
-                </a>
-              </p>
+            {today.length > 0 && (
+              <Section>
+                <SectionHeader title="Today" className="border-b" action={<All href={href('tasks')}>All tasks</All>} />
+                <List aria-label="Today">
+                  {today.map(task => (
+                    <TodayRow key={task.id} task={task} />
+                  ))}
+                </List>
+                {dueCount > today.length && (
+                  <More href={href('tasks', {view: 'today'})}>{dueCount - today.length} more for today</More>
+                )}
+              </Section>
             )}
-            {monitoring.error && !m && (
-              <p className="flex flex-wrap items-center gap-2 border-t px-4 py-3 text-sm text-muted-foreground first-of-type:border-t-0">
-                <CircleDashed className="size-3.5" aria-hidden /> What isn’t working couldn’t be checked.
-                <a className="link" href={href('system')}>
-                  Open System
-                </a>
-              </p>
-            )}
-            {decisions.error && !decisions.data && (
-              <p className="flex flex-wrap items-center gap-2 border-t px-4 py-3 text-sm text-muted-foreground">
-                <CircleDashed className="size-3.5" aria-hidden /> Waiting decisions couldn’t be checked.
-                <a className="link" href={href('inbox')}>
-                  Open inbox
-                </a>
-              </p>
-            )}
-          </Section>
-        </div>
+          </div>
+        )}
 
-        <div className="space-y-4">
-          {open.size > 0 && <GetStarted steps={setup} />}
-          {finished.length > 0 && (
-            <Section>
-              <SectionHeader
-                title="Done this week"
-                className="border-b"
-                action={
-                  <a className="text-sm link" href={href('tasks', {view: 'done'})}>
-                    All
-                  </a>
-                }
-              />
-              <List aria-label="Done this week">
-                {finished.map(task => (
-                  <ListRow
-                    key={task.id}
-                    href={href('tasks', {view: 'done', task: task.id})}
-                    media={<Check className="size-4 text-success" aria-hidden />}
-                    title={<span className="line-clamp-1 font-normal">{task.title}</span>}
-                    aside={day(localDay(task.done_at!))}
-                    className="py-2.5"
-                  />
-                ))}
-              </List>
-            </Section>
-          )}
-          <Section>
-            <SectionHeader title="What Nocheh keeps" className="border-b" />
-            <List aria-label="What Nocheh keeps">
-              <ListRow
-                href={href('messages')}
-                title={<span className="font-normal">Messages</span>}
-                aside={number(
-                  !!status.data,
-                  status.error,
-                  Number(status.data?.archive?.events ?? 0).toLocaleString() + ' in all',
-                )}
-                className="py-2.5"
-              />
-              <ListRow
-                href={href('memory', {view: 'longterm'})}
-                title={<span className="font-normal">Long-term memory</span>}
-                aside={number(
-                  !!memory.data,
-                  memory.error,
-                  availability.state === 'ready'
-                    ? memory.data?.syncing
-                      ? 'Catching up'
-                      : 'Up to date'
-                    : availability.state === 'disabled'
-                      ? 'Off'
-                      : 'Limited',
-                )}
-                className="py-2.5"
-              />
-            </List>
-          </Section>
-        </div>
+        {beside && (
+          <div className="space-y-4">
+            {open.size > 0 && <GetStarted steps={setup} />}
+            {finished.length > 0 && (
+              <Section>
+                <SectionHeader
+                  title="Done this week"
+                  className="border-b"
+                  action={<All href={href('tasks', {view: 'done'})}>All</All>}
+                />
+                <List aria-label="Done this week">
+                  {finished.map(task => (
+                    <ListRow
+                      key={task.id}
+                      href={href('tasks', {view: 'done', task: task.id})}
+                      media={<Check className="size-4 text-success" aria-hidden />}
+                      title={<span className="line-clamp-1 font-normal">{task.title}</span>}
+                      aside={day(localDay(task.done_at!))}
+                      className="py-2.5"
+                    />
+                  ))}
+                </List>
+              </Section>
+            )}
+          </div>
+        )}
       </div>
     </Page>
+  );
+}
+
+const All = (props: {href: string; children: string}) => <a className="text-sm link" {...props} />;
+/** The last line of a card that shows only the first few. */
+const More = ({href, children}: {href: string; children: ReactNode}) => (
+  <p className="border-t px-4 py-2.5 text-sm">
+    <a className="link" href={href}>
+      {children}
+    </a>
+  </p>
+);
+
+/** Something that isn't right, with the way to where it is fixed and, as on System › Health, Mark as seen. */
+function ProblemRow({item}: {item: Issue}) {
+  const row = {icon: AlertTriangle, tone: item.tone, title: item.text, detail: item.detail};
+  if (!item.seen) return <ListRow {...row} href={item.link} action={item.action} />;
+  return (
+    <ListRow
+      {...row}
+      // On a phone two buttons have no room beside the words, so they go under them.
+      className="max-sm:flex-wrap [&_[data-slot=button]]:rounded-full max-sm:[&>[data-slot=item-actions]]:w-full max-sm:[&>[data-slot=item-actions]]:pl-11"
+      controls={
+        <>
+          <MarkSeen target={item.seen} />
+          {item.link && (
+            <LinkButton href={item.link} size="sm">
+              {item.action}
+            </LinkButton>
+          )}
+        </>
+      }
+    />
+  );
+}
+
+/** A task due today or before: ticked off here, opened by its name. */
+function TodayRow({task}: {task: Task}) {
+  const actions = useTaskActions(task);
+  return (
+    <ListRow
+      media={<TaskCheck task={task} actions={actions} />}
+      title={
+        <a
+          className="font-normal underline-offset-4 hover:underline"
+          href={href('tasks', {view: 'today', task: task.id})}
+        >
+          {task.title}
+        </a>
+      }
+      detail={actions.command.error && <span className="text-destructive">{actions.command.error}</span>}
+      aside={
+        task.due_on && task.due_on < localToday() ? (
+          <StatusBadge tone="bad">
+            <span>
+              Overdue<span className="max-sm:sr-only"> · {day(task.due_on)}</span>
+            </span>
+          </StatusBadge>
+        ) : (
+          task.due_time
+        )
+      }
+      className="py-2.5"
+    />
   );
 }
 

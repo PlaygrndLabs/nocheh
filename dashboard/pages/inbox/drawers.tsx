@@ -1,20 +1,18 @@
 /**
- * The panels the Inbox address can open: one decision (`?kind=&decision=`),
- * one action (`?action=`) or one assistant run (`?run=`). Each keeps the copy
- * the owner first saw, so a change made elsewhere is noticed, not swapped in.
+ * The panels the Inbox address can open: one decision (`?kind=&decision=`)
+ * or one action (`?action=`). Each keeps the copy the owner first saw, so a
+ * change made elsewhere is noticed, not swapped in.
  */
 import {useEffect, useState} from 'react';
 import {refreshResources, useResource} from '../../lib/resource';
 import type {DecisionKind} from '../../lib/supervision';
-import {Technical} from '../../ui/details';
 import {EmptyState, LoadError, LoadingRows, Notice} from '../../ui/states';
-import {StatusBadge} from '../../ui/status';
 import {ActionReview} from './action-review';
 import {IdentityReview} from './identity-review';
 import {KnowledgeReview} from './knowledge-review';
 import {MemoryAccessReview} from './memory-access-review';
-import {Fact, Facts, ReviewDrawer, type ReviewState} from './review-drawer';
-import {fromNow, fullTime, stateLabel, useChatNames, type ActionQueue, type DecisionDetail, type Run} from './shared';
+import {ReviewDrawer, type ReviewState} from './review-drawer';
+import type {ActionQueue, DecisionDetail} from './shared';
 
 /** What identifies one version of a record: any difference means it changed. */
 const version = (record: any) =>
@@ -103,66 +101,4 @@ export function ActionDrawer({id, onClose}: {id: string; onClose: () => void}) {
     onReload: reload,
   };
   return <ActionReview action={shown} review={review} onClose={onClose} />;
-}
-
-export const runName = (run: Run) =>
-  run.channel === 'scheduler' ? run.job_name || 'Scheduled job' : 'Conversation in the browser';
-
-export function RunDrawer({id, onClose}: {id: string; onClose: () => void}) {
-  const status = useResource<{archive?: {managed_runs?: Run[]}}>('/status', 15000);
-  const chat = useChatNames();
-  const run = status.data?.archive?.managed_runs?.find(item => item.event_id === id);
-  if (!run) {
-    if (!status.data && !status.error) return <Loading onClose={onClose} />;
-    return (
-      <ReviewDrawer title="Assistant run" onClose={onClose}>
-        {status.error && !status.data ? (
-          <LoadError what="assistant runs" onRetry={() => void refreshResources()} />
-        ) : (
-          <EmptyState title="Not in the recent list">Only the latest 50 runs are kept here.</EmptyState>
-        )}
-        <OriginalLink id={id} />
-      </ReviewDrawer>
-    );
-  }
-  const [label, tone] = stateLabel(run.state);
-  return (
-    <ReviewDrawer title={runName(run)} onClose={onClose}>
-      <StatusBadge tone={tone} dot>
-        {label}
-      </StatusBadge>
-      {run.error_code && (
-        <Notice tone={run.state === 'failed' ? 'bad' : 'warn'} title="What went wrong">
-          {run.error_code.replaceAll('_', ' ')}
-        </Notice>
-      )}
-      <Facts>
-        <Fact label="Kind">{run.channel === 'scheduler' ? 'Scheduled job' : 'Browser conversation'}</Fact>
-        <Fact label="Chat">{chat(run.scope)}</Fact>
-        <Fact label="Started">
-          <span title={fullTime(run.created_at)}>{fromNow(run.created_at)}</span>
-        </Fact>
-        {run.updated_at && (
-          <Fact label="Last update">
-            <span title={fullTime(run.updated_at)}>{fromNow(run.updated_at)}</span>
-          </Fact>
-        )}
-      </Facts>
-      <OriginalLink id={run.event_id} />
-      {run.channel === 'scheduler' && (
-        <a className="text-sm link" href="#schedules">
-          Manage schedules
-        </a>
-      )}
-      <Technical value={run} />
-    </ReviewDrawer>
-  );
-}
-
-function OriginalLink({id}: {id: string}) {
-  return (
-    <a className="block text-sm link" href={'#messages?source=' + encodeURIComponent(id)}>
-      Open the original message
-    </a>
-  );
 }

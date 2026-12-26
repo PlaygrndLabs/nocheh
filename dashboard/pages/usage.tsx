@@ -1,6 +1,5 @@
 /**
- * Usage: what Nocheh costs and how fast it answers, one sub-tab each so every
- * view fits a screen. Counts come from Nocheh's own usage tracker (counts only,
+ * Usage: what Nocheh costs and how fast it answers, one sub-tab each. Counts come from Nocheh's own usage tracker (counts only,
  * never content); a cost it can't price is shown as unknown, never as zero.
  */
 import {lazy, Suspense, useState, type ComponentProps} from 'react';
@@ -9,24 +8,25 @@ import {Skeleton} from '@/components/ui/skeleton';
 import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table';
 import {useParam, useSubTab} from '../lib/navigation';
 import {useResource} from '../lib/resource';
-import {setParams} from '../lib/routes';
+import {href, setParams} from '../lib/routes';
 import {compact, cost, count, duration, partName} from '../lib/system-format';
 import {cn} from '../lib/utils';
 import {Segmented} from '../ui/form';
-import {Section, SectionHeader, SectionBody} from '../ui/section';
+import {Section, SectionHeader} from '../ui/section';
 import {Stat} from '../ui/stat';
 import {EmptyState, LoadError} from '../ui/states';
-import {Page, SubPanel, SubTabs} from '../ui/page';
+import {Page, Tabs} from '../ui/page';
 import {
   addRow,
   cachedShare,
   emptyTotal,
   failures,
   groupRows as group,
+  type Total,
   type Usage,
   type UsageRow,
 } from '../lib/system-usage';
-import {RecentReplies, ReplyDrawer, ReplySpeed, type TimingSummary} from './usage/reply-speed';
+import {ReplyDrawer, ReplySpeed, type TimingSummary} from './usage/reply-speed';
 import {CellName} from '../ui/list';
 
 const DailyChart = lazy(() => import('./usage/daily-chart'));
@@ -37,7 +37,7 @@ const periods = [
   {value: '30', label: '30 days'},
 ] as const;
 type Period = (typeof periods)[number]['value'];
-const subTabs = ['cost', 'days', 'speed', 'replies'] as const;
+const subTabs = ['cost', 'speed'] as const;
 
 /** "30 days", or "30d" on a phone, where the choice shares the bar with the page's name. */
 function PeriodName({label}: {label: string}) {
@@ -78,37 +78,35 @@ export default function UsagePage() {
       'Refused means the model declined to answer. A text the secret check’s model refuses twice is hidden whole, so nothing unchecked is kept or sent. Try another model for that part in Settings › Models.',
     );
 
-  const median = timings.data?.reply_ms_p50;
   return (
     <Page
       title="Usage"
       description="What Nocheh costs and how fast it answers."
       actions={
-        <Segmented
-          label="Period"
-          value={days}
-          options={periods.map(p => ({value: p.value, label: <PeriodName label={p.label} />}))}
-          onChange={value => setParams({days: value === '7' ? null : value}, true)}
-        />
+        // The reply times are always those of the last replies, whatever the period.
+        tab === 'cost' && (
+          <Segmented
+            label="Period"
+            value={days}
+            options={periods.map(p => ({value: p.value, label: <PeriodName label={p.label} />}))}
+            onChange={value => setParams({days: value === '7' ? null : value}, true)}
+          />
+        )
       }
     >
-      <SubTabs
+      <Tabs
         label="Usage"
         value={tab}
         onChange={setTab}
         tabs={[
           {id: 'cost', label: 'Cost'},
-          {id: 'days', label: 'Calls per day'},
-          {id: 'speed', label: 'Reply speed'},
-          {id: 'replies', label: 'Recent replies'},
+          {id: 'speed', label: 'Speed'},
         ]}
       />
-      {usage.error && (tab === 'cost' || tab === 'days') && (
-        <LoadError what="usage" onRetry={() => location.reload()} />
-      )}
+      {usage.error && tab === 'cost' && <LoadError what="usage" onRetry={() => location.reload()} />}
 
       {tab === 'cost' && (
-        <SubPanel id="cost" current={tab}>
+        <>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             {data ? (
               <>
@@ -132,8 +130,9 @@ export default function UsagePage() {
             )}
             {timings.data || timings.error ? (
               <Stat
-                label="Median reply time"
-                value={timings.data ? duration(median) : '—'}
+                label="Typical reply time"
+                href={href('usage', {tab: 'speed'})}
+                value={timings.data ? duration(timings.data.reply_ms_p50) : '—'}
                 hint={
                   timings.data
                     ? timings.data.messages
@@ -147,49 +146,20 @@ export default function UsagePage() {
             )}
           </div>
 
+          {/* One day has nothing to compare. */}
+          {days !== '1' && data && rows.length > 0 && (
+            <Suspense fallback={<Skeleton className="h-60 rounded-xl" />}>
+              <DailyChart rows={rows} since={data.since} today={data.today} />
+            </Suspense>
+          )}
           <Breakdown data={data} loading={!data && !usage.error} notes={notes} />
-        </SubPanel>
-      )}
-
-      {tab === 'days' && (
-        <SubPanel id="days" current={tab}>
-          <Section>
-            <SectionHeader title="Calls per day" description="Days are counted in UTC." />
-            {!data ? (
-              !usage.error && (
-                <SectionBody>
-                  <Skeleton className="h-72 w-full" />
-                </SectionBody>
-              )
-            ) : days === '1' ? (
-              <EmptyState icon={Gauge} title="Today is one day">
-                Choose 7 days or 30 days at the top to compare days.
-              </EmptyState>
-            ) : !rows.length ? (
-              <EmptyState icon={Gauge} title="No model calls in this period">
-                Calls appear here as Nocheh replies, checks messages for secrets and builds memory.
-              </EmptyState>
-            ) : (
-              <div className="px-2 pt-2 pb-3 sm:px-4">
-                <Suspense fallback={<Skeleton className="h-72 w-full" />}>
-                  <DailyChart rows={rows} since={data.since} today={data.today} />
-                </Suspense>
-              </div>
-            )}
-          </Section>
-        </SubPanel>
+        </>
       )}
 
       {tab === 'speed' && (
-        <SubPanel id="speed" current={tab}>
+        <>
           <ReplySpeed summary={timings.data} error={!!timings.error} />
-        </SubPanel>
-      )}
-
-      {tab === 'replies' && (
-        <SubPanel id="replies" current={tab}>
-          <RecentReplies summary={timings.data} error={!!timings.error} />
-        </SubPanel>
+        </>
       )}
       <ReplyDrawer id={reply} />
     </Page>
@@ -256,13 +226,14 @@ const NumTh = ({className, ...props}: ComponentProps<'th'>) => (
   <TableHead className={cn('text-right', className)} {...props} />
 );
 
+/** What costs most first; those whose price nobody knows by how often they were called. */
+const dearest = ([, a]: [string, Total], [, b]: [string, Total]) => b.cost - a.cost || b.calls - a.calls;
+
 function PartTable({data}: {data: Usage}) {
-  const byPart = group(data.rows, row => row.part);
-  const lines = group(data.rows, row => [row.part, row.provider, row.model].join('\u0000'));
+  const byPart = [...group(data.rows, row => row.part)].sort(dearest);
+  const lines = [...group(data.rows, row => [row.part, row.provider, row.model].join('\u0000'))].sort(dearest);
   const names = new Map(data.rows.map(row => [row.provider + '\u0000' + row.model, row.provider_name || row.provider]));
-  const ids = [...data.parts.map(p => p.id), ...[...byPart.keys()].filter(id => !data.parts.some(p => p.id === id))];
-  const used = ids.filter(id => byPart.has(id));
-  const unused = ids.filter(id => !byPart.has(id));
+  const unused = data.parts.filter(part => !byPart.some(([id]) => id === part.id));
   return (
     <>
       <Table stack aria-label="Usage by part">
@@ -276,9 +247,8 @@ function PartTable({data}: {data: Usage}) {
             <NumTh scope="col">Cost</NumTh>
           </TableRow>
         </TableHeader>
-        {used.map(id => {
-          const total = byPart.get(id)!;
-          const models = [...lines].filter(([key]) => key.startsWith(id + '\u0000'));
+        {byPart.map(([id, total]) => {
+          const models = lines.filter(([key]) => key.startsWith(id + '\u0000'));
           const label = (key: string) => {
             const [, provider = '', model = ''] = key.split('\u0000');
             return (names.get(provider + '\u0000' + model) ?? provider) + ' · ' + model;
@@ -291,7 +261,7 @@ function PartTable({data}: {data: Usage}) {
                 </TableCell>
                 <TableCell
                   className={cn(
-                    'min-w-48 stacked:order-1 stacked:w-full',
+                    'min-w-36 stacked:order-1 stacked:w-full',
                     models.length > 1 && 'text-muted-foreground',
                   )}
                 >
@@ -300,7 +270,11 @@ function PartTable({data}: {data: Usage}) {
                 <Num className="stacked:order-2">
                   <CellName>Calls</CellName>
                   {count(total.calls)}
-                  {failures(total) && <span className="block text-xs text-destructive">{failures(total)}</span>}
+                  {failures(total) && (
+                    <span className="ml-auto block text-xs whitespace-normal text-destructive stacked:ml-0">
+                      {failures(total)}
+                    </span>
+                  )}
                 </Num>
                 <Num className="stacked:order-2">
                   <CellName>In</CellName>
@@ -342,8 +316,7 @@ function PartTable({data}: {data: Usage}) {
       </Table>
       {unused.length > 0 && (
         <p className="px-4 py-3 text-xs text-muted-foreground">
-          Not used in this period: {unused.map(id => partName(id, data.parts.find(p => p.id === id)?.label)).join(', ')}
-          .
+          Not used in this period: {unused.map(part => partName(part.id, part.label)).join(', ')}.
         </p>
       )}
     </>
@@ -351,7 +324,7 @@ function PartTable({data}: {data: Usage}) {
 }
 
 function ModelTable({rows}: {rows: UsageRow[]}) {
-  const byModel = group(rows, row => row.provider + '\u0000' + row.model);
+  const byModel = [...group(rows, row => row.provider + '\u0000' + row.model)].sort(dearest);
   const info = new Map<string, {provider: string; model: string; parts: Set<string>}>();
   for (const row of rows) {
     const key = row.provider + '\u0000' + row.model;
@@ -359,7 +332,6 @@ function ModelTable({rows}: {rows: UsageRow[]}) {
     entry.parts.add(partName(row.part, row.label));
     info.set(key, entry);
   }
-  const sorted = [...byModel].sort((a, b) => b[1].calls - a[1].calls);
   return (
     <Table stack aria-label="Usage by provider and model">
       <TableHeader>
@@ -373,7 +345,7 @@ function ModelTable({rows}: {rows: UsageRow[]}) {
         </TableRow>
       </TableHeader>
       <TableBody>
-        {sorted.map(([key, total]) => {
+        {byModel.map(([key, total]) => {
           const entry = info.get(key)!;
           return (
             <TableRow key={key}>
@@ -385,7 +357,11 @@ function ModelTable({rows}: {rows: UsageRow[]}) {
               <Num className="stacked:order-2">
                 <CellName>Calls</CellName>
                 {count(total.calls)}
-                {failures(total) && <span className="block text-xs text-destructive">{failures(total)}</span>}
+                {failures(total) && (
+                  <span className="ml-auto block text-xs whitespace-normal text-destructive stacked:ml-0">
+                    {failures(total)}
+                  </span>
+                )}
               </Num>
               <Num className="stacked:order-2">
                 <CellName>Tokens</CellName>

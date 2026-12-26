@@ -1,6 +1,6 @@
 /**
  * The tabs of each page, in order; the first one opens without `?view=`.
- * Pages and the sidebar both read them, so the two always list the same tabs.
+ * Pages and the search both read them, so the two always list the same tabs.
  */
 import {href, type PageId} from './routes';
 
@@ -23,7 +23,7 @@ export const pageTitles: Record<PageId, string> = {
 };
 
 /**
- * The pages the owner may take out of the menu in Settings › Features (ADR-0397); the same list as MENU_PAGES in
+ * The pages the owner may take out of the menu in Settings › General (ADR-0397); the same list as MENU_PAGES in
  * tools/operations/installation/configuration.py. Every other page always shows.
  */
 export const menuPages = ['schedules', 'messages', 'members', 'memory', 'connections', 'keys', 'usage'] as const;
@@ -62,14 +62,12 @@ export const pageTabs = {
     backups: 'Backups',
     databases: 'Databases',
   },
-  connections: {yours: 'Yours', projects: 'Projects', github: 'GitHub app'},
+  connections: {connections: 'Connections', github: 'GitHub app'},
   settings: {
     general: 'General',
-    features: 'Features',
     telegram: 'Telegram',
     whatsapp: 'WhatsApp',
     models: 'Models',
-    speed: 'Speed',
     privacy: 'Privacy & data',
     assistant: 'Assistant',
     tasks: 'Tasks',
@@ -77,6 +75,19 @@ export const pageTabs = {
     advanced: 'Advanced',
   },
 } as const satisfies Partial<Record<PageId, Record<string, string>>>;
+
+/**
+ * The Tasks page shows its views as six tabs. A tab with more than one view has them as a switch inside it, and opens on
+ * the first; every view keeps its own address.
+ */
+export const taskTabs = [
+  {id: 'open', label: 'Open', views: ['open', 'backlog']},
+  {id: 'due', label: 'Due', views: ['today', 'upcoming']},
+  {id: 'board', label: 'Board', views: ['board']},
+  {id: 'topics', label: 'Topics', views: ['topics']},
+  {id: 'updates', label: 'Updates', views: ['updates']},
+  {id: 'finished', label: 'Finished', views: ['done', 'dropped', 'archive', 'trash']},
+] as const satisfies {id: string; label: string; views: (keyof typeof pageTabs.tasks)[]}[];
 
 type TabPage = keyof typeof pageTabs;
 export type TabId<P extends TabPage> = keyof (typeof pageTabs)[P] & string;
@@ -89,7 +100,7 @@ export function tabLabel<P extends TabPage>(page: P, id: TabId<P>): string {
   return (pageTabs[page] as Record<string, string>)[id]!;
 }
 
-/** The tabs of a page as sidebar links, or none for a page without tabs. */
+/** The tabs of a page as links, or none for a page without tabs. */
 export function tabLinks(page: PageId): {id: string; label: string; href: string}[] {
   if (!(page in pageTabs)) return [];
   const ids = tabIds(page as TabPage);

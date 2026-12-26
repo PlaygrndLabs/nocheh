@@ -98,7 +98,7 @@ credential without receiving administrative API authority.
 | Method / path | Behavior |
 | --- | --- |
 | POST `/v1/ingest` | Idempotent original event envelope |
-| GET `/v1/search?q=...&limit=20` | Bounded PostgreSQL lexical search, no embeddings |
+| GET `/v1/search?q=...&limit=20` | Bounded PostgreSQL lexical search, no embeddings; `scope` keeps one chat, and `topic` with it one of its topics |
 | GET `/v1/events/ID` | Original event, source reference, artifacts and derived text |
 | GET `/v1/artifacts/ID/bytes` | Scoped, hash-verified original bytes |
 | GET `/v1/exports/sources?after=ID&limit=20` | Owner-only source export page |

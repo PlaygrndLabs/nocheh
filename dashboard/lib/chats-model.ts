@@ -120,6 +120,12 @@ export function chatName(chat: Chat | null | undefined): string {
   return 'Unknown chat';
 }
 
+/** A chat as a place, from the outside in: "Aurora planning › Iceland planning" for a topic, else its name. */
+export const chatPath = (chat: Chat | null | undefined): string =>
+  chat?.kind === 'topic' && chat.parent_name?.trim()
+    ? `${chat.parent_name.trim()} › ${chatName(chat)}`
+    : chatName(chat);
+
 /**
  * '…' and the short id after a group's or a person's name, the same one a send card, a notice or a reminder line adds to
  * tell apart names that read alike (ADR-0254), so the owner can check which chat a card means. A topic's card names its
@@ -166,6 +172,11 @@ export const chatStateLabels: Record<ChatState, string> = {
  */
 export const switchable = (chat: Chat | null | undefined): boolean =>
   chat?.kind === 'group' && (chat.state === 'active' || chat.state === 'off' || chat.state === 'could_not_leave');
+/** Whether another chat of its kind reads the same: two groups may have one name, and then the short id tells which. */
+export const hasTwin = (chat: Chat, chats: Chat[]): boolean =>
+  chats.some(
+    other => other.kind === chat.kind && other.space_id !== chat.space_id && chatName(other) === chatName(chat),
+  );
 /**
  * What a group's state means, for its page. A group the seeder made (from before step 2b, or from imported history)
  * has no add or removal on record, so its text claims neither. Telegram hides who added Nocheh when an admin adds it

@@ -4,7 +4,8 @@ import {build} from 'esbuild';
 
 const compiled = await build({
   stdin: {
-    contents: "export * from './dashboard/lib/system-health.ts'; export * from './dashboard/lib/system-format.ts';",
+    contents:
+      "export * from './dashboard/lib/system-health.ts'; export * from './dashboard/lib/system-format.ts'; export * from './dashboard/lib/system-services.ts';",
     resolveDir: '.',
     loader: 'ts',
   },
@@ -13,9 +14,18 @@ const compiled = await build({
   format: 'esm',
   platform: 'node',
 });
-const {issues, reason, reasonHeading, sendIssue, sendSummary, sendReason, sendState, sendWhat} = await import(
-  'data:text/javascript;base64,' + Buffer.from(compiled.outputFiles[0].text).toString('base64')
-);
+const {
+  issues,
+  needLook,
+  reason,
+  reasonHeading,
+  sendIssue,
+  sendSummary,
+  sendReason,
+  sendState,
+  sendWhat,
+  serviceTree,
+} = await import('data:text/javascript;base64,' + Buffer.from(compiled.outputFiles[0].text).toString('base64'));
 
 // Storage /v1/status reaches the dashboard whole, under monitoring's archive key.
 const row = (state, kind, error_code) => ({
@@ -370,7 +380,10 @@ test('code the dashboard cannot read needs a look and names a few files, as its 
       },
     ],
   );
-  assert.equal(issues({unreadable_code: {count: 1, examples: ['tools/a.py']}})[0].text, 'The dashboard can’t read 1 file of Nocheh’s own code');
+  assert.equal(
+    issues({unreadable_code: {count: 1, examples: ['tools/a.py']}})[0].text,
+    'The dashboard can’t read 1 file of Nocheh’s own code',
+  );
 });
 
 test('a disk or memory near its end needs a look, with the same limits as the problem notice', () => {
@@ -390,11 +403,13 @@ test('a disk or memory near its end needs a look, with the same limits as the pr
   assert.equal(disk.length, 1);
   assert.equal(disk[0].text, 'The disk is 90% full');
   assert.match(disk[0].detail, /^5\.5 GB of 60 GB left\. Backups stop/);
+  assert.equal(disk[0].link, '#system?tab=storage');
   // A small disk warns under 5 GB even when that is over a tenth of it.
   assert.equal(with_({...room, disk_total: 20 * GB, disk_free: 4 * GB}).length, 1);
   const memory = with_({...room, memory_available: 0.2 * GB, swap_free: 0.1 * GB});
   assert.equal(memory.length, 1);
   assert.equal(memory[0].text, 'Memory is nearly used up');
+  assert.equal(memory[0].link, '#system?tab=services');
   // Little free memory with plenty of swap left is normal for a small machine.
   assert.deepEqual(with_({...room, memory_available: 0.2 * GB}), []);
 });
@@ -420,9 +435,134 @@ test('learning long-term memory gave up on stays on Health until it is learned o
   for (const none of [undefined, null, {failed: 0, again: 0}]) assert.deepEqual(found(none), []);
   const [mixed] = found({failed: 202, again: 5});
   assert.equal(mixed.text, 'Long-term memory couldn’t finish 202 learning tasks');
-  assert.equal(mixed.detail, 'Nocheh tries 5 of them again by itself. Run the rest again in Memory. The messages are kept.');
+  assert.equal(
+    mixed.detail,
+    'Nocheh tries 5 of them again by itself. Run the rest again in Memory. The messages are kept.',
+  );
   assert.deepEqual(mixed.seen, {state: 'learning', count: 202});
   assert.equal(found({failed: 1, again: 1})[0].text, 'Long-term memory couldn’t finish 1 learning task');
   assert.equal(found({failed: 1, again: 1})[0].detail, 'Nocheh tries again by itself. The messages are kept.');
   assert.equal(found({failed: 2, again: 0})[0].detail, 'Run them again in Memory. The messages are kept.');
+});
+
+const service = (name, state = 'running') => ({service: name, state});
+const noAgent = {data: null, error: ''};
+
+test('a service that stopped opens the services, where it is checked and restarted', () => {
+  assert.deepEqual(issues({services: [service('honcho-api', 'unhealthy'), service('hermes')]}), [
+    {
+      tone: 'bad',
+      text: 'Long-term memory needs a look',
+      detail: 'It isn’t running as expected.',
+      link: '#system?tab=services',
+      action: 'Services',
+    },
+  ]);
+  for (const broken of [
+    {application: {ok: false}},
+    {workflows: {unavailable: true}},
+    {archive: {archive: {spool_failures: [{}]}}},
+  ])
+    assert.deepEqual(
+      issues(broken).map(row => [row.link, row.action]),
+      [['#system?tab=services', 'Services']],
+      JSON.stringify(broken),
+    );
+});
+
+test('each service sits under what it is a part of, and a group is as well as its worst part', () => {
+  const tree = serviceTree(
+    {
+      services: [
+        service('pgweb-archive', 'optional-stopped'),
+        service('honcho-redis'),
+        service('honcho-api', 'unhealthy'),
+        service('honcho-deriver', 'unhealthy'),
+        service('nocheh-db'),
+        service('made-up-service'),
+        service('nocheh-tunnel', 'optional-stopped'),
+        service('nocheh-telegram'),
+        service('inngest-server'),
+      ],
+    },
+    noAgent,
+  );
+  assert.deepEqual(
+    tree.map(group => [group.name, group.state, group.tone, group.parts.map(part => part.name)]),
+    [
+      // Telegram is turned off in Settings: its container runs, but that is no news.
+      ['Chat apps', 'Off', 'neutral', ['Telegram bot', 'Mini app tunnel']],
+      ['Long-term memory', '2 need a look', 'bad', ['Main service', 'Learning', 'Cache']],
+      ['Background work', 'Running', 'good', ['Scheduler']],
+      // One with no known place still shows, and what is switched off comes last.
+      ['Nocheh itself', 'Running', 'good', ['Database', 'made up service', 'Archive viewer']],
+    ],
+  );
+  assert.deepEqual(tree[1].trouble, ['honcho-api', 'honcho-deriver']);
+  assert.equal(serviceTree({services: null}, noAgent), null, 'Docker couldn’t be asked');
+});
+
+test('a running container says how its work goes: the bot, the agent and the workers', () => {
+  const monitoring = {
+    telegram_enabled: true,
+    services: ['nocheh-telegram', 'hermes', 'inngest-server', 'nocheh-app'].map(name => service(name)),
+    application: {workers: {capture: 'ready', workflows: 'reconnecting'}},
+    runtime: {
+      status: {
+        telegram: 'recovering',
+        telegram_details: {
+          bot_username: 'example_nocheh_bot',
+          error_code: 'telegram_polling_conflict',
+          off_record_skipped: 2,
+        },
+      },
+    },
+  };
+  const parts = agent =>
+    Object.fromEntries(
+      serviceTree(monitoring, agent)
+        .flatMap(group => group.parts)
+        .map(part => [part.id, [part.state, part.tone, part.detail]]),
+    );
+  const good = parts({data: {status: {ok: true, model: 'example-model'}, agent: {name: 'Hermes'}}, error: ''});
+  assert.deepEqual(good['nocheh-telegram'], [
+    'Reconnecting',
+    'warn',
+    '@example_nocheh_bot · Another program may be using this bot token. · 2 off the record, skipped since start',
+  ]);
+  assert.deepEqual(good.hermes, ['Running', 'good', 'Agent: Hermes · Model: example-model']);
+  assert.deepEqual(good['inngest-server'].slice(0, 2), ['Reconnecting', 'warn']);
+  assert.deepEqual(good['nocheh-app'].slice(0, 2), ['Running', 'good']);
+  assert.deepEqual(parts({data: {status: {ok: false}}, error: ''}).hermes.slice(0, 2), ['Not answering', 'bad']);
+  // Not asked yet is no problem.
+  assert.deepEqual(parts(noAgent).hermes.slice(0, 2), ['Running', 'good']);
+});
+
+test('a problem names the Get started step that clears it, and leads to where it is fixed', () => {
+  const found = issues({
+    application: {ok: false},
+    telegram_enabled: true,
+    runtime: {status: {telegram: 'disconnected'}},
+    services: [{name: 'caddy', state: 'unhealthy'}],
+    workflows: {unavailable: true},
+    routes: [{part: 'embedding', label: 'Memory search', configured: false}],
+    archive: {archive: {spool_failures: [{}], workflows: []}},
+    resources: {disk_total: 100e9, disk_free: 1e9},
+  });
+  assert.deepEqual(
+    found.filter(issue => issue.step).map(issue => [issue.text, issue.step]),
+    [
+      ['Telegram isn’t receiving messages', 'token'],
+      ['No model is set up for memory search', 'key'],
+    ],
+  );
+  const link = text => found.find(issue => issue.text.includes(text))?.link;
+  assert.equal(link('main service'), '#system?tab=services');
+  assert.equal(link('needs a look'), '#system?tab=services');
+  assert.equal(link('Background work couldn’t be checked'), '#system?tab=services');
+  assert.equal(link('couldn’t be saved'), '#system?tab=services');
+  assert.equal(link('The disk is'), '#system?tab=storage');
+  assert.equal(needLook(1), '1 thing needs a look');
+  assert.equal(needLook(6), '6 things need a look');
+  assert.equal(issues({routes: [{part: 'default', label: 'Replies', configured: false}]})[0].step, 'model');
 });

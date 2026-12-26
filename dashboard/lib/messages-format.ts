@@ -10,6 +10,8 @@ export type MessageRow = {
   derived_id?: string | null;
   channel?: string;
   scope: string;
+  /** Nocheh's id for the topic it was written in; the scope is the group's. */
+  topic_chat?: string | null;
   kind?: string;
   text?: string | null;
   snippet?: string;

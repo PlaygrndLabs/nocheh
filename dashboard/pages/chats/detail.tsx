@@ -1,15 +1,23 @@
-/** One chat, in four sub-tabs: where Nocheh answers and its members; its role and skills; what it may do and the tools it may use; what it remembers and, for a group or topic, its project. */
-import {ArrowLeft} from 'lucide-react';
-import {Button} from '@/components/ui/button';
+/**
+ * One chat's own page. Its first line says where it sits: its project, and for a topic its group. A group Nocheh is on in
+ * has four short tabs: its switch, project, members and topics; its tasks; its role and tools; what it remembers. Every
+ * other chat has little to set, so it is one page.
+ */
+import {ListChecks, MessagesSquare} from 'lucide-react';
+import {Badge} from '@/components/ui/badge';
 import {refreshResources, useResource} from '../../lib/resource';
-import {setParams} from '../../lib/routes';
-import {useSubTab} from '../../lib/navigation';
+import {href} from '../../lib/routes';
+import {useParam, useSubTab} from '../../lib/navigation';
 import {cn} from '../../lib/utils';
+import {LinkButton} from '../../ui/action';
+import {ItemHeader} from '../../ui/item-header';
 import {SubPanel, SubTabs} from '../../ui/page';
+import {many} from '../../ui/tree';
 import {
   appIdLabel,
   byTopicKey,
   chatName,
+  currentAppId,
   isGroupChat,
   isOn,
   parentOf,
@@ -25,7 +33,7 @@ import {ChatSwitch, ShortId} from './chat-list';
 import {MemoryCard} from './memory';
 import {MembersHere} from './people';
 import {NochehHere} from './presence';
-import {PrivateChatProject, ProjectCard, useProjectUnanswered} from './project';
+import {PrivateChatProject, ProjectCard, useGroupProject} from './project';
 import {GroupStatusMessage} from '../tasks/status-messages';
 import {GroupWorkflow} from '../tasks/workflow';
 import {RoleAndSkills} from './role-skills';
@@ -55,12 +63,12 @@ export type ChatContext = {
 };
 
 const tabs = [
-  {id: 'access', label: 'Access'},
-  {id: 'role', label: 'Role and skills'},
-  {id: 'tools', label: 'Tools and limits'},
-  {id: 'memory', label: 'Memory and project'},
+  {id: 'access', label: 'Overview'},
+  {id: 'tasks', label: 'Tasks'},
+  {id: 'role', label: 'Role and tools'},
+  {id: 'memory', label: 'Memory'},
 ] as const;
-const tabIds = tabs.map(item => item.id);
+type TabId = (typeof tabs)[number]['id'];
 
 export function ChatDetail({space, telegram}: {space: string; telegram: Telegram}) {
   const chat = useChat(space);
@@ -70,9 +78,9 @@ export function ChatDetail({space, telegram}: {space: string; telegram: Telegram
   const parent = parentId ? parentChat : null;
   const {items, find, settled} = useChats();
   const context = useResource<ChatContext>('/conversations/context?space=' + encodeURIComponent(space));
-  const [tab, setTab] = useSubTab(tabIds);
-  // A served group that hasn't said which project it joins is asked on the last tab, which is marked.
-  const asks = useProjectUnanswered(chat, chat.kind === 'group' && isOn(chat));
+  const inGroup = isGroupChat(chat, find);
+  // A topic follows its group's project, so both have the group's.
+  const project = useGroupProject(inGroup ? (parentId ?? space) : null);
   // A chat the directory doesn't know, or hasn't answered for yet, is no private chat, group or topic: nothing is
   // offered for it, as nothing is decided from its id.
   if (chat.kind === 'unknown') return <UnknownChat chat={chat} loading={!settled(space)} />;
@@ -80,173 +88,225 @@ export function ChatDetail({space, telegram}: {space: string; telegram: Telegram
     chat.kind === 'group'
       ? items.filter(item => item.kind === 'topic' && item.parent_space === space).sort(byTopicKey)
       : [];
-  const owner = chat.kind === 'private' && chat.owner === true;
-  const group = chat.kind === 'group';
-  // A group or one of its topics; the owner's private chat has topics too.
-  const inGroup = isGroupChat(chat, find);
-  const on = group && isOn(chat);
-  // Telegram lists no topics to a bot: a forum, or a group topics were already seen in, can have older ones added.
-  const forum = on && (chat.is_forum === true || topics.length > 0);
-  // The owner's own topics follow the private chat, so only its chat, served groups and their topics have switches.
-  const tools = owner || on || (chat.kind === 'topic' && isOn(parent ?? chat));
-  const where = owner ? 'your private chat' : chatName(chat);
-  const label = appIdLabel(chat);
-  const short = shortIdLabel(chat);
-  const profile = telegramProfile(chat);
-
+  const parts = {chat, parent, topics, telegram, context: context.data};
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap-reverse items-start justify-between gap-x-4 gap-y-2">
-        <header className="min-w-0">
-          <div className="flex min-w-0 items-baseline gap-2">
-            <h2 className="truncate text-lg font-semibold" dir="auto">
-              {owner ? 'Your private chat' : chatName(chat)}
-            </h2>
-            {short && <ShortId value={short} />}
-          </div>
-          <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
-            <span>
-              {chat.kind === 'topic' ? (
-                <>
-                  Topic in{' '}
-                  <a href={chatHref(parentId ?? '')} className="link font-medium" dir="auto">
-                    {parent ? chatName(parent) : 'its group'}
-                  </a>
-                </>
-              ) : group ? (
-                topics.length ? (
-                  `Group · ${topics.length} ${topics.length === 1 ? 'topic' : 'topics'}`
-                ) : (
-                  'Group'
-                )
-              ) : (
-                'Private chat'
-              )}
-            </span>
-            {profile && (
-              <>
-                <span aria-hidden>·</span>
-                <a href={profile.href} target="_blank" rel="noreferrer" className="link font-medium" dir="ltr">
-                  {profile.handle}
-                </a>
-              </>
-            )}
-            {label && (
-              <>
-                <span aria-hidden>·</span>
-                <span className="font-mono text-xs">{label}</span>
-              </>
-            )}
-          </p>
-        </header>
-        <BackToChats selected={space} />
-      </div>
+      <ChatHeader chat={chat} parent={parent} topics={topics} project={project} />
       {context.error && !context.data && (
         <LoadError what="this chat’s details" onRetry={() => void refreshResources()} />
       )}
-      {/* Four short screens instead of one long one; every panel stays on the page so its unsaved edits are kept. */}
-      <SubTabs
-        label="This chat"
-        tabs={tabs.map(item => ({...item, count: item.id === 'memory' && asks ? 1 : null}))}
-        value={tab}
-        onChange={setTab}
-      />
-      <SubPanel id="access" current={tab}>
-        {/* Side by side on a wide screen: where Nocheh stands and the topics, then who may talk here. */}
-        <div className={cn('grid items-start gap-5', switchable(chat) && 'lg:grid-cols-2')}>
-          <div className="min-w-0 space-y-5">
-            <NochehHere chat={chat} parent={parent} telegram={telegram} />
-            {forum && <TopicsCard group={chat} topics={topics} />}
-          </div>
-          {/* Who may talk in a group Nocheh is in, read-only: each member's switches are on the Members page. */}
-          {switchable(chat) && <MembersHere group={chat} telegram={telegram} />}
-        </div>
-      </SubPanel>
-      <SubPanel id="role" current={tab}>
-        {owner || on ? (
-          <RoleAndSkills
-            scope={space}
-            where={where}
-            audience={group ? 'group' : 'owner'}
-            description={
-              group
-                ? 'Only you set these. Every topic in this group uses them, on top of its project’s if it has one. Defaults for groups are in Settings › Assistant.'
-                : 'Only you set these. The default for your private chat is in Settings › Assistant; groups never use either.'
-            }
-          />
-        ) : chat.kind === 'topic' ? (
-          <p className="px-1 text-sm text-muted-foreground">
-            This topic uses its group’s role and skills.{' '}
-            <a href={chatHref(parentId ?? '')} className="link font-medium">
-              Open the group
-            </a>
-          </p>
-        ) : (
-          <p className="px-1 text-sm text-muted-foreground">
-            {group
-              ? 'A group gets its own role and skills once Nocheh is on in it.'
-              : 'Only your own private chat has a role and skills of its own.'}
-          </p>
-        )}
-      </SubPanel>
-      <SubPanel id="tools" current={tab}>
-        <AllowedActions chat={chat} group={inGroup} context={context.data} />
-        {tools && (
-          <ToolSwitches
-            space={space}
-            parent={parentId ?? '*'}
-            title="Tools"
-            where={where}
-            description={
-              chat.kind === 'topic'
-                ? 'Only you set these. Default follows its group, one tool at a time.'
-                : group
-                  ? 'Only you set these. Every topic in this group follows them unless it sets its own. Defaults are in Settings › Assistant.'
-                  : 'Only you set these, for this chat and its topics. Defaults for every chat are in Settings › Assistant.'
-            }
-          />
-        )}
-      </SubPanel>
-      <SubPanel id="memory" current={tab}>
-        <div className={cn('grid items-start gap-5', inGroup && 'lg:grid-cols-2')}>
-          <MemoryCard chat={chat} telegram={telegram} context={context.data} />
-          {inGroup ? (
-            <ProjectCard chat={chat} served={on} />
-          ) : (
-            <PrivateChatProject chat={chat} yours={chat.owner === true} />
+      {chat.kind === 'group' && isOn(chat) ? (
+        <ServedGroup {...parts} inProject={project?.state === 'active'} />
+      ) : chat.kind === 'group' ? (
+        // Nothing else can be set until Nocheh is on there, but what was allowed or shared holds again once it is.
+        <>
+          <GroupBasics {...parts} />
+          {!!context.data?.external_actions?.permissions?.length && (
+            <AllowedActions chat={chat} group context={context.data} />
           )}
-        </div>
-        {/* A group of a project can keep its task list pinned (ADR-0402); the card shows only for such a group. */}
-        {chat.kind === 'group' && on && <GroupStatusMessage chat={space} />}
-        {chat.kind === 'group' && on && <GroupWorkflow chat={space} />}
-      </SubPanel>
+          <MemoryCard chat={chat} telegram={telegram} context={context.data} />
+        </>
+      ) : (
+        <SingleChat {...parts} />
+      )}
     </div>
   );
 }
 
-/** Back to the table of chats, and the way straight to another chat. */
-function BackToChats({selected}: {selected: string}) {
+/** Where the chat sits, what it is, and its messages, its tasks and the chats beside it. */
+function ChatHeader({
+  chat,
+  parent,
+  topics,
+  project,
+}: {
+  chat: Chat;
+  parent: Chat | null;
+  topics: Chat[];
+  project: {id: string; name: string; state: string} | null;
+}) {
+  const label = appIdLabel(chat);
+  const short = shortIdLabel(chat);
+  const profile = telegramProfile(chat);
+  // The archive names a chat by its app id. A topic has none of its own, so Messages is given its Nocheh id.
+  const source = chat.kind === 'topic' ? chat.space_id : currentAppId(chat);
   return (
-    <div className="flex shrink-0 items-center gap-2 max-sm:w-full max-sm:justify-between">
-      <Button variant="ghost" size="sm" onClick={() => setParams({chat: null, tab: null})}>
-        <ArrowLeft aria-hidden /> All chats
-      </Button>
-      <ChatSwitch selected={selected} />
+    <ItemHeader
+      path={[
+        {label: 'All chats', href: href('chats')},
+        ...(project ? [{label: project.name, href: href('projects', {project: project.id})}] : []),
+        ...(parent ? [{label: chatName(parent), href: chatHref(parent.space_id)}] : []),
+      ]}
+      title={chat.kind === 'private' && chat.owner ? 'Your private chat' : chatName(chat)}
+      badges={
+        <>
+          {project?.state === 'archived' && <Badge variant="secondary">Project archived</Badge>}
+          {short && <ShortId value={short} />}
+        </>
+      }
+      aside={
+        <>
+          {source && (
+            <LinkButton variant="ghost" href={href('messages', {chat: source})}>
+              <MessagesSquare aria-hidden /> Messages
+            </LinkButton>
+          )}
+          {project?.state === 'active' && (
+            <LinkButton variant="ghost" href={href('tasks', {list: project.id})}>
+              <ListChecks aria-hidden /> Tasks
+            </LinkButton>
+          )}
+          <ChatSwitch chat={chat} />
+        </>
+      }
+    >
+      <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
+        <span>
+          {chat.kind === 'topic'
+            ? 'Topic'
+            : chat.kind === 'group'
+              ? topics.length
+                ? `Group · ${many(topics.length, 'topic')}`
+                : 'Group'
+              : 'Private chat'}
+        </span>
+        {profile && (
+          <>
+            <span aria-hidden>·</span>
+            <a href={profile.href} target="_blank" rel="noreferrer" className="link font-medium" dir="ltr">
+              {profile.handle}
+            </a>
+          </>
+        )}
+        {label && (
+          <>
+            <span aria-hidden>·</span>
+            <span className="font-mono text-xs">{label}</span>
+          </>
+        )}
+      </p>
+    </ItemHeader>
+  );
+}
+
+type Parts = {
+  chat: Chat;
+  parent: Chat | null;
+  topics: Chat[];
+  telegram: Telegram;
+  context: ChatContext | null;
+};
+
+/** A group's first facts: whether Nocheh is on, its project, who may talk there and its topics. */
+function GroupBasics({chat, topics, telegram}: Parts) {
+  const on = isOn(chat);
+  // Telegram lists no topics to a bot: a forum, or a group topics were already seen in, can have older ones added.
+  const forum = on && (chat.is_forum === true || topics.length > 0);
+  return (
+    <div className={cn('grid items-start gap-5', switchable(chat) && 'lg:grid-cols-2')}>
+      <div className="min-w-0 space-y-5">
+        <NochehHere chat={chat} parent={null} telegram={telegram} />
+        <ProjectCard chat={chat} served={on} />
+        {forum && <TopicsCard group={chat} topics={topics} />}
+      </div>
+      {/* Who may talk in a group Nocheh is in. */}
+      {switchable(chat) && <MembersHere group={chat} telegram={telegram} />}
     </div>
+  );
+}
+
+/** A group Nocheh answers in, in four short screens; every panel stays on the page so its unsaved edits are kept. */
+function ServedGroup({inProject, ...parts}: Parts & {inProject: boolean}) {
+  const {chat, telegram, context} = parts;
+  const space = chat.space_id;
+  // Its tasks are its project's, so a group in none has no such tab.
+  const shown = tabs.filter(tab => inProject || tab.id !== 'tasks');
+  // "Tools and limits" was a tab of its own.
+  const asked = useParam('tab');
+  const [tab, setTab] = useSubTab<TabId>(shown.map(item => item.id));
+  const current = asked === 'tools' ? 'role' : tab;
+  return (
+    <>
+      <SubTabs label="This chat" tabs={shown} value={current} onChange={setTab} />
+      <SubPanel id="access" current={current}>
+        <GroupBasics {...parts} />
+      </SubPanel>
+      {inProject && (
+        <SubPanel id="tasks" current={current}>
+          {/* A group of a project can keep its task list pinned (ADR-0402). */}
+          <GroupStatusMessage chat={space} />
+          <GroupWorkflow chat={space} />
+        </SubPanel>
+      )}
+      <SubPanel id="role" current={current}>
+        <RoleAndSkills
+          scope={space}
+          where={chatName(chat)}
+          audience="group"
+          description="Only you set these. Every topic in this group uses them, on top of its project’s if it has one. Defaults for groups are in Settings › Assistant."
+        />
+        <ToolSwitches
+          space={space}
+          parent="*"
+          title="Tools"
+          where={chatName(chat)}
+          description="Only you set these. Every topic in this group follows them unless it sets its own. Defaults are in Settings › Assistant."
+        />
+        <AllowedActions chat={chat} group context={context} />
+      </SubPanel>
+      <SubPanel id="memory" current={current}>
+        <MemoryCard chat={chat} telegram={telegram} context={context} />
+      </SubPanel>
+    </>
+  );
+}
+
+/** A topic or a private chat: it follows its group, or has little to set, so it is one short page. */
+function SingleChat({chat, parent, telegram, context}: Parts) {
+  const {find} = useChats();
+  const owner = chat.kind === 'private' && chat.owner === true;
+  const group = isGroupChat(chat, find);
+  // The owner's own topics follow the private chat, so only its chat, served groups and their topics have switches.
+  const tools = owner || (chat.kind === 'topic' && isOn(parent ?? chat));
+  return (
+    <>
+      <NochehHere chat={chat} parent={parent} telegram={telegram} />
+      {!group && <PrivateChatProject chat={chat} yours={chat.owner === true} />}
+      {owner && (
+        <RoleAndSkills
+          scope={chat.space_id}
+          where="your private chat"
+          audience="owner"
+          description="Only you set these. The default for your private chat is in Settings › Assistant; groups never use either."
+        />
+      )}
+      {tools && (
+        <ToolSwitches
+          space={chat.space_id}
+          parent={parent?.space_id ?? '*'}
+          title="Tools"
+          where={owner ? 'your private chat' : chatName(chat)}
+          description={
+            chat.kind === 'topic'
+              ? 'Only you set these. Default follows its group, one tool at a time.'
+              : 'Only you set these, for this chat and its topics. Defaults for every chat are in Settings › Assistant.'
+          }
+        />
+      )}
+      {(owner || group) && <AllowedActions chat={chat} group={group} context={context} />}
+      <MemoryCard chat={chat} telegram={telegram} context={context} />
+    </>
   );
 }
 
 function UnknownChat({chat, loading}: {chat: Chat; loading: boolean}) {
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap-reverse items-start justify-between gap-x-4 gap-y-2">
-        <header className="min-w-0">
-          <h2 className="truncate text-lg font-semibold" dir="auto">
-            {loading ? 'Loading…' : chatName(chat)}
-          </h2>
-        </header>
-        <BackToChats selected={chat.space_id} />
-      </div>
+      <ItemHeader
+        path={[{label: 'All chats', href: href('chats')}]}
+        title={loading ? 'Loading…' : chatName(chat)}
+        aside={<ChatSwitch chat={chat} />}
+      />
       <Section>
         <SectionHeader title="Nocheh here" />
         <SectionBody className="pt-2 text-sm">

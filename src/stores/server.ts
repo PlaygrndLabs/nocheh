@@ -11,7 +11,8 @@ import {doorUnavailable} from '../frontdoor/doors.js';
 import {canonical,digest,envelope} from '../archive.js';
 import type {Settings} from '../config.js';
 import {HttpError,authorize,failureSummary,json,object,readJson,safeRoute,string} from '../http.js';
-import {archiveFilters,matchesArchiveFilters,privateChatsParams,type ArchiveFilters} from '../archive-filters.js';
+import {archiveFilters,matchesArchiveFilters,privateChatsParams,topicSql,type ArchiveFilters} from '../archive-filters.js';
+import {topicOf} from './relationships.js';
 import {actionReviews} from '../action-review-summary.js';
 import {sourceContentTypes} from '../source-content.js';
 import {reactionPreview} from '../reaction-preview.js';
@@ -655,12 +656,14 @@ export function storageServer(s:StorageServices,config:Settings,call:RuntimeCall
       }
       if(path==='/v1/data') {
         const after=url.searchParams.get('after')??'',filters=await privateScopes(archiveFilters(url.searchParams));if(after&&!/^[a-f0-9]{64}$/.test(after))throw new HttpError(400,'invalid_cursor');
-        const candidates=(await s.stores.archive.query("SELECT e.id,e.channel,e.scope,e.source_id,e.revision,e.kind,e.origin,e.occurred_at,e.received_at,e.original_text,e.payload,(SELECT array_agg(a.kind ORDER BY a.id) FROM artifacts a WHERE a.event_id=e.id) AS artifact_kinds FROM events e WHERE ($1='' OR (e.received_at,e.id)<(SELECT received_at,id FROM events WHERE id=$1)) AND e.origin<>'generated' AND e.kind<>'telegram_wire' AND ($2='' OR e.scope=$2) AND ($3='' OR $3='incoming' AND e.kind IN ("+chatKindsSql()+",'browser_input') OR $3='assistant' AND e.kind LIKE '%_delivered_message') AND ($5::text[] IS NULL OR (e.scope=ANY($5::text[]))=$6) ORDER BY e.received_at DESC,e.id DESC LIMIT $4",[after,filters.scope,filters.kind,filters.reply?201:51,...privateChatsParams(filters)])).rows;
+        const candidates=(await s.stores.archive.query("SELECT e.id,e.channel,e.scope,e.source_id,e.revision,e.kind,e.origin,e.occurred_at,e.received_at,e.original_text,e.payload,(SELECT array_agg(a.kind ORDER BY a.id) FROM artifacts a WHERE a.event_id=e.id) AS artifact_kinds FROM events e WHERE ($1='' OR (e.received_at,e.id)<(SELECT received_at,id FROM events WHERE id=$1)) AND e.origin<>'generated' AND e.kind<>'telegram_wire' AND ($2='' OR e.scope=$2) AND ($3='' OR $3='incoming' AND e.kind IN ("+chatKindsSql()+",'browser_input') OR $3='assistant' AND e.kind LIKE '%_delivered_message') AND ($5::text[] IS NULL OR (e.scope=ANY($5::text[]))=$6)"+topicSql(filters,'$7')+" ORDER BY e.received_at DESC,e.id DESC LIMIT $4",[after,filters.scope,filters.kind,filters.reply?201:51,...privateChatsParams(filters),...filters.topic?[filters.topic]:[]])).rows;
+        // The topic each message is in: its scope is only the group's own id.
+        const places=await s.access.relationships.describeMany(candidates.map(row=>row.id)),topicIn=(id:string)=>topicOf(places.get(id));
         const states=candidates.length?(await s.stores.control.query(`SELECT event_id,state AS assistant_state,runtime_stage AS assistant_stage,
           error_code AS assistant_error,attempts AS assistant_attempts FROM dispatches WHERE event_id=ANY($1::text[])`,[candidates.map(row=>row.id)])).rows:[];
         const stateById=new Map(states.map(state=>[state.event_id,state]));
         const reviews=await actionReviews(s.stores.control,candidates.filter(row=>isChatKind(row.kind)).map(row=>row.id),'separated');
-        const matched=candidates.filter(row=>matchesArchiveFilters(row,stateById.get(row.id)?.assistant_state,filters,reviews.get(row.id)?.state));
+        const matched=candidates.filter(row=>matchesArchiveFilters({...row,topic:topicIn(row.id)?.key},stateById.get(row.id)?.assistant_state,filters,reviews.get(row.id)?.state));
         // The dashboard asks for a page that fits one screen; the cursor is the last message returned, whatever the size.
         const size=limit(url.searchParams.get('limit'),50,50),page=matched.slice(0,size);
         const retiredEvents=await s.retirements.retiredEvents(page.map(row=>row.id)),liveCopies=await s.retirements.liveCopies(page.map(row=>row.id));
@@ -668,6 +671,7 @@ export function storageServer(s:StorageServices,config:Settings,call:RuntimeCall
           archiveReplyPreviews(s.stores.archive,s.stores.control,page),archiveTranscriptPreviews(s.stores.derived,page),agentCopies(s.stores.derived,page.map(row=>row.id))]);
         const records=page.map(({payload,artifact_kinds,original_text,...row})=>{const original=JSON.parse(payload.toString());return {...row,...stateById.get(row.id),retired:retiredEvents.has(row.id),
           ...(liveCopies.has(row.id)?{live_copy:true}:{}),
+          ...(topicIn(row.id)?.chat?{topic_chat:topicIn(row.id)!.chat}:{}),
           sender:messageSender(row.kind,original),agent_copy:copies.get(row.id),
           ...(reviews.has(row.id)?{action_review:reviews.get(row.id)}:{}),
           text:original_text?.toString()??null,content_types:sourceContentTypes(row.kind,original,artifact_kinds??[]),

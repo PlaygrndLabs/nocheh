@@ -38,6 +38,11 @@ const observationColumns=`o.metadata,o.operation,o.adapter,o.adapter_version,o.c
   CASE WHEN o.metadata->'audience'->>'topic_state'='unknown' AND o.completeness='full' THEN e.payload END AS payload,
   s.kind AS object_kind,s.external_id`;
 
+/** The topic a described message is in: `key` is the topic's own id in the app and `chat` its Nocheh chat, null while no
+ * row names it. Null for a message in no topic, or whose topic is unknown. */
+export const topicOf=(described:{audience:ObservedAudience|null;chat:string|null}|undefined)=>
+  described?.audience?.topic_state==='known'?{key:described.audience.topic_id,chat:described.chat}:null;
+
 /** Archive-only joins. Returns references, never unguarded content or an access grant. */
 export class RelationshipRepository {
   constructor(readonly archive:ArchiveRepository){}

@@ -95,13 +95,14 @@ saves and applies at once.
 | --- | --- | --- |
 | Talk to Nocheh in groups they joined | On | Turns in their groups. Under it: **Small jobs**, **Post to their other groups** (with their own card) and **Web pages and outside tools** |
 | Tasks | Read and write | Their project's task list in groups and the members' app; **Read only** changes nothing. **Reminders to themselves** sits under it |
-| Each of their groups | On | A per-group switch, with what Telegram last said about them there |
+| Each of their groups | On | A per-group switch, with what Telegram last said about them there when it is not the usual |
 | Private chat with Nocheh | On | Their own private chat, even when group talk is off |
-| Pause this member | Off | Stops everything, private chat included |
 
-**Daily messages** caps how often each member may ask Nocheh per UTC day across all their
-chats: 200 by default, 1 to 10,000. **Add a member** picks someone seen in your groups or takes a
-Telegram user ID. **Remove** asks first and keeps their tasks and messages.
+**Pause**, in the list and on a member's page, stops everything for them, private chat included,
+until you press **Resume**. **Remove** keeps their tasks and messages. Both ask first. **Limits for
+every member** holds **Messages a day**, how often each member may ask Nocheh per UTC day across all
+their chats (200 by default, 1 to 10,000), and **Schedules each**; the page's **Save** saves both.
+**Add a member** picks someone seen in your groups or takes a Telegram user ID.
 
 What a member asked for is checked again just before it happens, so a pause or a switch turned
 off stops it. A member's web read or outside tool in a group runs without a card only when the
@@ -117,7 +118,8 @@ each private turn Nocheh asks Telegram whether they are still in their groups; a
 left is no longer read.
 
 Nothing in a member's private chat is learned, sent to long-term memory or shown to anyone
-else's turns. You read these chats in **Messages › Members' chats**.
+else's turns. You read these chats in **Messages › Members' chats**, or with **Read this chat** on the
+member's page.
 
 **Asking about a member**: in your private chat, ask what a member said to Nocheh privately,
 by their Telegram name or @username. A separate read-only turn reads only that chat, and its
@@ -142,10 +144,12 @@ The app is English only.
 
 ## Mini app
 
-The mini app shows Tasks, Board, Inbox, Schedules and More inside Telegram, from the button next to
-the message box in your private chat. Board lists the topics you track with their stage; tap a
-stage to change it. Only your Telegram account gets in, and it asks for your dashboard
-password once per phone ([sign-in](dashboard.md#sign-in)). It runs as a small service with no
+The mini app shows Tasks, Inbox, Schedules and More inside Telegram, from the button next to
+the message box in your private chat. Tasks shows your open tasks in two ways, with one switch: **List**
+puts each under its project and group, **Board** puts the same tasks by stage, and **Move** on a line
+changes its stage. The picker at the top chooses a list, a project or one of its groups. To follow a
+whole topic as one task, tap **Add a task**, then **Track a topic instead**. Only your Telegram account
+gets in, and it asks for your dashboard password once per phone ([sign-in](dashboard.md#sign-in)). It runs as a small service with no
 credentials, reached through a Cloudflare tunnel, so no port opens on your computer.
 
 1. In Cloudflare Zero Trust, open Networks › Tunnels and create a tunnel of type Cloudflared. Copy its token; skip the install step.
@@ -215,7 +219,7 @@ and finished work is opened again only when none of three doubts it
 ([ADR-0467](adr/0467-a-change-counts-when-two-answers-make-it.md),
 [ADR-0504](adr/0504-an-answer-that-only-guesses-is-asked-for-again.md),
 [ADR-0505](adr/0505-finished-work-opens-again-only-when-no-answer-doubts-it.md)). A change it is not sure of is
-left out. It stands on the Tasks page's **Updates** tab, where you may still apply it. Turn all this
+left out. It stands on the Tasks page's **Updates** tab, under **Left out**, where you may still apply it. Turn all this
 off with **Update tasks from group messages** in **Settings › Tasks**
 ([ADR-0395](adr/0395-tasks-follow-what-the-groups-say.md)).
 
@@ -280,10 +284,10 @@ it has read them all it looks once more at each task that is still open, up to f
 talk since its stage was last set, and moves the ones whose end or next step it finds. That takes up to
 five more model calls for each of them ([ADR-0498](adr/0498-a-scan-looks-once-more-at-each-open-task.md),
 [ADR-0500](adr/0500-a-look-shows-what-was-said-since-a-tasks-stage-was-set.md)).
-Tasks › Updates shows how far it got, with **Stop**
+While it runs, Tasks › Updates shows on top how far it got, with **Stop**
 ([ADR-0414](adr/0414-a-history-scan-fills-the-backlog.md)).
-Old work whose end nobody told stays open there. To clear it, press **Close old tasks** on the Backlog
-tab: tasks that nobody mentioned for a while move to Dropped, and you can open them all again
+Old work whose end nobody told stays open there. To clear it, press **Close old tasks** in Tasks ›
+Open › Backlog: tasks that nobody mentioned for a while move to Finished › Dropped, and you can open them all again
 ([ADR-0497](adr/0497-the-owner-closes-old-open-work-at-once.md)).
 
 A Telegram to-do list in the group is read too. Each item becomes a task with the item's words as
@@ -296,9 +300,8 @@ list alike ([ADR-0459](adr/0459-the-owner-says-how-a-project-works.md)).
 
 ## Status message in a group
 
-Open the group in **Chats**, go to its **Memory and project** tab and turn on **Pin task list in
-this group**. The same switch is on the Tasks page's **Topics** tab, for every group of the project
-you pick there. Nocheh sends one message there that lists the group's open tasks by stage. The
+Open the group in **Chats**, go to its **Tasks** tab and turn on **Pin task list in
+this group**. The same switch is on the Tasks page's **Topics** tab, on each group's own line. Nocheh sends one message there that lists the group's open tasks by stage. The
 project's name and each stage are bold. Each task has a line with its title and, under it, who it
 waits on, a high priority and what blocks it. Someone with a Telegram username is written as
 @username, so Telegram links them
@@ -320,10 +323,10 @@ one priority in the order of the group's newest to-do list
 ### Open board button
 
 The status message has one button, **Open board**. Anyone in the group taps it and the
-project's board opens on their phone, so a task moves with a tap and nobody has to write. The board
-shows the project's tracked topics by stage, or its open tasks by stage when it tracks no topic. A
-member sees the project's board. You are passed on to your own page. Anyone else sees a closed
-page.
+project's board opens on their phone, so a task moves with a tap and nobody has to write. A member
+sees the project's tracked topics by stage, or its open tasks by stage when it tracks no topic. You
+are passed on to your own page, which shows its current open tasks by stage; quiet ones wait in the
+backlog, under **More**. Anyone else sees a closed page.
 
 Telegram opens a page from a group only through the bot's main Mini App, so set that once:
 
@@ -360,8 +363,9 @@ write in the group as usual, or tap the board. Change the three replies that hav
 
 ## Answer privately
 
-A group answer uses only that group. When Nocheh answers your own question in a group whose
-project has other groups, the answer carries **🔒 Answer privately**. Tap it, and Nocheh answers
+A group answer uses only that group and the groups of its project that share memory with it, which
+is all of them until you keep one apart on the project's page. When you ask in a group that does not
+read all of its project's groups, the answer carries **🔒 Answer privately**. Tap it, and Nocheh answers
 again in your private chat from all the project's groups. Only you can use it, the button lasts a
 day, and the private answer only reads ([ADR-0249](adr/0249-answer-privately.md)).
 

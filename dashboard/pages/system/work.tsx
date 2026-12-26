@@ -1,15 +1,15 @@
-/** System › Background work: the assistant's jobs, the tasks behind the scenes with each one's detail, and their history. */
+/** System › Background work: the tasks behind the scenes with each one's detail, the assistant's jobs, and their history. */
 import {lazy, Suspense, useState, type ReactNode} from 'react';
 import {ArrowUpRight, ListChecks} from 'lucide-react';
 import {NativeSelect, NativeSelectOption} from '@/components/ui/native-select';
 import {Skeleton} from '@/components/ui/skeleton';
 import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table';
+import {Toggle} from '@/components/ui/toggle';
 import {apiPost} from '../../lib/api';
 import {useParam, useSubTab} from '../../lib/navigation';
 import {refreshResources, useResource} from '../../lib/resource';
 import {href, setParams} from '../../lib/routes';
 import {workCounts, workers} from '../../lib/system-health';
-import {cn} from '../../lib/utils';
 import {
   ago,
   controlError,
@@ -25,13 +25,13 @@ import {
   timeZone,
   waitingReason,
 } from '../../lib/system-format';
-import {Action, LinkButton} from '../../ui/action';
-import {Technical} from '../../ui/details';
+import {Action} from '../../ui/action';
+import {Details, Technical} from '../../ui/details';
 import {Segmented} from '../../ui/form';
 import {Pager} from '../../ui/pager';
 import {Section, SectionHeader} from '../../ui/section';
 import {EmptyState, LoadError, LoadingRows, Notice} from '../../ui/states';
-import {StatusBadge, type Tone} from '../../ui/status';
+import {Dot, StatusBadge} from '../../ui/status';
 import {Drawer, useFeedback} from '../../ui/overlay';
 import type {Metrics} from './work-charts';
 import {SubPanel, SubTabs} from '../../ui/page';
@@ -43,14 +43,15 @@ const WorkCharts = lazy(() => import('./work-charts'));
 
 const sentence = (text: string) => (text ? text.charAt(0).toUpperCase() + text.slice(1) : '');
 
-const subTabs = ['jobs', 'tasks', 'history'] as const;
+// Tasks comes first: they are what the number on the tab counts.
+const subTabs = ['tasks', 'jobs', 'history'] as const;
 
 function KindSelect({kind}: {kind: string}) {
   return (
     <NativeSelect
       size="sm"
       aria-label="Kind of work"
-      className="w-44"
+      className="w-44 max-sm:w-36"
       value={kind}
       onChange={e => setParams({kind: e.target.value}, true)}
     >
@@ -89,26 +90,22 @@ export function WorkView() {
         value={tab}
         onChange={setTab}
         tabs={[
-          {id: 'jobs', label: 'Jobs'},
           {id: 'tasks', label: 'Tasks', count: counts.failed + counts.uncertain || null},
+          {id: 'jobs', label: 'Jobs'},
           {id: 'history', label: 'History'},
         ]}
       />
       {/* Only the open sub-tab is on the page: nothing here is edited, and charts can't draw while hidden. */}
+      {tab === 'tasks' && (
+        <SubPanel id="tasks" current={tab}>
+          <RightNow health={health} kind={kind} status={status} />
+          <Runs key={kind + ':' + status} kind={kind} status={status} counts={counts} />
+          <Waiting health={health} />
+        </SubPanel>
+      )}
       {tab === 'jobs' && (
         <SubPanel id="jobs" current={tab}>
           <BackgroundJobs />
-        </SubPanel>
-      )}
-      {tab === 'tasks' && (
-        <SubPanel id="tasks" current={tab}>
-          <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start">
-            <Runs key={kind + ':' + status} kind={kind} status={status} counts={counts} />
-            <div className="space-y-5 max-lg:order-first">
-              <RightNow health={health} loaded={!!monitoring.data} />
-              <Waiting health={health} />
-            </div>
-          </div>
         </SubPanel>
       )}
       {tab === 'history' && (
@@ -121,139 +118,121 @@ export function WorkView() {
   );
 }
 
-/** A small table of a name, a line under it, and a figure at the right. */
-function Figures({
-  label,
-  rows,
-}: {
-  label: string;
-  rows: {name: string; hint?: ReactNode; value: ReactNode; tone?: Tone}[];
-}) {
-  return (
-    <Table aria-label={label}>
-      <TableBody>
-        {rows.map(row => (
-          <TableRow key={row.name}>
-            <TableHead scope="row" className="py-2 font-normal">
-              {row.name}
-              {row.hint && <span className="block text-xs text-muted-foreground">{row.hint}</span>}
-            </TableHead>
-            <TableCell
-              className={cn(
-                'tabular py-2 text-right font-semibold whitespace-nowrap',
-                row.tone === 'bad' && 'text-destructive',
-                row.tone === 'warn' && 'text-warning',
-              )}
-            >
-              {row.value}
-            </TableCell>
-          </TableRow>
-        ))}
-      </TableBody>
-    </Table>
-  );
-}
+/** The states worth a count, with the words after it: what went wrong first, then what waits and what runs. */
+const pills = [
+  ['failed', 'failed'],
+  ['ambiguous', 'uncertain'],
+  ['retryable_failed', 'will retry'],
+  ['waiting', 'waiting'],
+  ['queued', 'queued'],
+  ['running', 'running'],
+] as const;
 
-/** The totals of every kind of work, whatever the list is filtered to. */
-function RightNow({health, loaded}: {health: any; loaded: boolean}) {
-  const counts = workCounts(health);
+/** How many tasks are in each state now, each a press away from the list of them, and whether the workers are there. */
+function RightNow({health, kind, status}: {health: any; kind: string; status: string}) {
+  const {available, seen} = workCounts(health);
+  if (!available) return null;
+  const rows: {family: string; state: string; count: number}[] = health.counts;
+  const of = (state: string) =>
+    rows.filter(row => row.state === state && (!kind || row.family === kind)).reduce((n, row) => n + row.count, 0);
   const team = workers(health);
-  const show = (value: number) => (counts.available ? count(value) : '—');
-  const rows: {family: string; state: string; count: number}[] = counts.available ? health.counts : [];
-  const denied = rows.filter(row => row.state === 'denied').reduce((n, row) => n + row.count, 0);
-  const backlog: number | null = typeof health?.outbox?.pending === 'number' ? health.outbox.pending : null;
+  const backlog = health.outbox?.pending;
   return (
-    <Section>
-      <SectionHeader
-        title="Right now"
-        description="Counts every kind of work."
-        action={
-          <LinkButton href="/inngest/runs" variant="ghost" size="sm" external>
-            Scheduler console <ArrowUpRight aria-hidden />
-          </LinkButton>
-        }
-      />
-      <div className="border-t">
-        {!loaded ? (
-          <LoadingRows rows={5} />
-        ) : (
-          <Figures
-            label="Right now"
-            rows={[
-              {name: 'Running', hint: 'Working on it now', value: show(counts.running)},
-              {
-                name: 'Waiting',
-                hint: `${count(counts.queued)} queued · ${count(counts.waiting)} waiting on something`,
-                value: show(counts.queued + counts.waiting),
-                tone: counts.waiting ? 'warn' : undefined,
-              },
-              {
-                name: 'Failed',
-                hint:
-                  `${count(counts.retrying)} will retry · ${count(counts.uncertain)} uncertain` +
-                  (counts.seen ? ` · ${count(counts.seen)} marked seen` : ''),
-                value: show(counts.failed + counts.retrying),
-                tone: counts.failed ? 'bad' : counts.retrying ? 'warn' : undefined,
-              },
-              {
-                name: 'Last finished',
-                hint: team.total ? `${team.connected} of ${team.total} workers connected` : 'No workers registered',
-                value: counts.available && health?.last_success_at ? ago(health.last_success_at) : '—',
-                tone: team.connected < team.total ? 'warn' : undefined,
-              },
-              {
-                name: 'Backlog',
-                hint: backlog === null ? 'Couldn’t be checked' : 'Not yet handed to the scheduler',
-                value: backlog === null ? '—' : count(backlog),
-                tone: backlog ? 'warn' : undefined,
-              },
-            ]}
-          />
-        )}
+    <div className="space-y-2">
+      <div role="group" aria-label="Tasks right now" className="flex flex-wrap items-center gap-2 empty:hidden">
+        {pills
+          .filter(([state]) => of(state) > 0 || state === status)
+          .map(([state, words]) => (
+            <Toggle
+              key={state}
+              variant="outline"
+              size="sm"
+              className="gap-1.5 rounded-full px-3 data-[state=on]:border-ring"
+              pressed={state === status}
+              onPressedChange={on => setParams({status: on ? state : null}, true)}
+            >
+              <Dot tone={runState(state).tone} />
+              <span className="tabular">{count(of(state))}</span> {words}
+            </Toggle>
+          ))}
       </div>
-      {counts.available && denied > 0 && (
-        <p className="border-t px-4 py-3 text-xs text-muted-foreground">
-          {count(denied)} {denied === 1 ? 'task was' : 'tasks were'} denied or refused. They are closed, not failed.
-        </p>
-      )}
-    </Section>
+      <p className="flex flex-wrap items-center gap-x-3 text-sm text-muted-foreground">
+        <span>
+          <span className={team.connected < team.total ? 'text-warning' : undefined}>
+            {team.total ? `${team.connected} of ${team.total} workers connected` : 'No workers registered'}
+          </span>
+          {[
+            '',
+            health.last_success_at ? `last finished ${ago(health.last_success_at)}` : 'nothing finished yet',
+            backlog > 0 && `${count(backlog)} not yet handed to the scheduler`,
+            seen > 0 && `${count(seen)} marked as seen`,
+          ]
+            .filter(words => words !== false)
+            .join(' · ')}
+        </span>
+        <a className="link" href="/inngest/runs" target="_blank" rel="noreferrer">
+          Scheduler console <ArrowUpRight className="inline size-3.5" aria-hidden />
+        </a>
+      </p>
+    </div>
   );
 }
 
+/** Why work waits, by reason and by kind, folded under the list. */
 function Waiting({health}: {health: any}) {
   const counts = workCounts(health);
   const reasons: any[] = Array.isArray(health?.waiting_reasons) ? health.waiting_reasons : [];
   const byFamily: {family: string; count: number; oldest: string | null}[] = Array.isArray(health?.waiting_families)
     ? health.waiting_families
     : [];
-  if (!(counts.queued + counts.waiting > 0 && reasons.length > 0)) return null;
+  const total = counts.queued + counts.waiting;
+  if (!(total > 0 && reasons.length > 0)) return null;
+  const table = (label: string, rows: {name: string; hint?: string; count: number}[]) =>
+    rows.length > 0 && (
+      <Table aria-label={label}>
+        <TableHeader>
+          <TableRow>
+            <TableHead scope="col">{label}</TableHead>
+            <TableHead scope="col" className="text-right">
+              Tasks
+            </TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {rows.map(row => (
+            <TableRow key={row.name}>
+              <TableHead scope="row" className="py-2 font-normal">
+                {row.name}
+                {row.hint && <span className="block text-xs text-muted-foreground">{row.hint}</span>}
+              </TableHead>
+              <TableCell className="tabular py-2 text-right">{count(row.count)}</TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    );
   return (
-    <Section>
-      <SectionHeader
-        title="Why work is waiting"
-        description={health?.oldest_waiting ? `Oldest has waited since ${dateTime(health.oldest_waiting)}.` : undefined}
-      />
-      <div className="border-t">
-        <Figures
-          label="By reason"
-          rows={reasons.slice(0, 5).map(row => ({name: waitingReason(row), value: count(row.count)}))}
-        />
-      </div>
-      {byFamily.length > 0 && (
-        <div className="border-t">
-          <Figures
-            label="By kind of work"
-            rows={byFamily.slice(0, 5).map(row => ({
+    <Section className="px-4 py-3">
+      <Details summary={total === 1 ? 'Why 1 task is waiting' : `Why ${count(total)} tasks are waiting`}>
+        <div className="-mx-4 grid gap-x-5 md:grid-cols-2 md:items-start">
+          {table(
+            'By reason',
+            reasons.slice(0, 5).map(row => ({name: waitingReason(row), count: row.count})),
+          )}
+          {table(
+            'By kind of work',
+            byFamily.slice(0, 5).map(row => ({
               name: familyName(row.family),
               hint: row.oldest ? `Oldest: ${ago(row.oldest)}` : undefined,
-              value: count(row.count),
-            }))}
-          />
+              count: row.count,
+            })),
+          )}
         </div>
-      )}
-      <p className="border-t px-4 py-3 text-xs text-muted-foreground">
-        These count tasks, not messages: one message can start several tasks.
-      </p>
+        <p className="pt-2 text-xs text-muted-foreground">
+          {health?.oldest_waiting && `The oldest has waited since ${dateTime(health.oldest_waiting)}. `}
+          These count tasks, not messages: one message can start several tasks.
+        </p>
+      </Details>
     </Section>
   );
 }
@@ -331,7 +310,7 @@ function Runs({kind, status, counts}: {kind: string; status: string; counts: Ret
     <Section>
       <SectionHeader
         title="Tasks"
-        description="Newest first. Open one to see its steps, or retry or cancel it."
+        description="Newest first. Open one to see its steps, retry it or cancel it."
         action={
           <>
             {group && group.count > 0 && <MarkSeen target={group} label="Mark all as seen" />}
@@ -339,7 +318,7 @@ function Runs({kind, status, counts}: {kind: string; status: string; counts: Ret
             <NativeSelect
               size="sm"
               aria-label="Status"
-              className="w-44"
+              className="w-44 max-sm:w-36"
               value={status}
               onChange={e => setParams({status: e.target.value}, true)}
             >

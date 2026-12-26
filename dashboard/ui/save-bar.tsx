@@ -6,10 +6,12 @@ import {useEffect, useRef, useState} from 'react';
 import {AlertTriangle, Loader2} from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import {useDraftSources} from '../lib/drafts';
+import {formsOf} from '../lib/routes';
 import {apiGet} from '../lib/api';
 import {discardSettings, memoryRebuildModel, saveSettings, useSettings} from '../lib/settings';
 import {settingLabel} from '../lib/setting-labels';
 import {cn} from '../lib/utils';
+import {useLeaveQuestion} from './leave';
 import {useFeedback} from './overlay';
 
 type SaveState = {
@@ -158,8 +160,28 @@ export function SaveWatcher() {
   useEffect(() => {
     // Development reloads the page when its code changes; it waits while edits are unsaved or saving.
     (window as any).__nochehUnsaved = count > 0 || busy;
+    if (!count) return;
+    const ask = (event: BeforeUnloadEvent) => event.preventDefault();
+    addEventListener('beforeunload', ask);
+    return () => removeEventListener('beforeunload', ask);
   }, [count, busy]);
+  useLeaveGuard();
   return null;
+}
+
+/**
+ * Asks before a step to another page, chat or project that would drop a form's unsaved edits. A form keeps them only
+ * while it is on the page (`.env` settings stay wherever the owner goes), and a link in the menu is one press away.
+ */
+function useLeaveGuard() {
+  const sources = useDraftSources();
+  useLeaveQuestion({
+    unsaved: sources.length > 0,
+    drops: hash => formsOf(hash) !== formsOf(location.hash),
+    body: () => `Not saved yet: ${[...new Set(sources.flatMap(source => source.labels))].join(', ')}.`,
+    // What did not save is given up with the edits, so the next page doesn't say it.
+    onLeave: () => setOther({busy: false, error: ''}),
+  });
 }
 
 /**

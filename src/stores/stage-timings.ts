@@ -260,22 +260,22 @@ export function breakdown(event:string,begin:number|null,archived:number|null,ro
     complete:last!==undefined&&windows.get(last)!.closed,attempts:windows.size,stages,unmeasured_ms:totals.get('unmeasured')?.ms??0};
 }
 
-/** One message's stage breakdown, read from the archive and control stores. */
-export async function eventBreakdown(stores:{archive:Db;control:Db},event:string):Promise<Breakdown> {
+/** One message's stage breakdown, read from the archive and control stores, and the chat it came in. */
+export async function eventBreakdown(stores:{archive:Db;control:Db},event:string):Promise<Breakdown&{scope:string}> {
   if(!/^[a-f0-9]{64}$/.test(event))throw new HttpError(400,'invalid_event_id');
-  const source=(await stores.archive.query('SELECT received_at,occurred_at FROM events WHERE id=$1',[event])).rows[0];
+  const source=(await stores.archive.query('SELECT scope,received_at,occurred_at FROM events WHERE id=$1',[event])).rows[0];
   if(!source)throw new HttpError(404,'event_not_found');
   const rows=(await stores.control.query('SELECT stage,attempt,started_at,duration_ms,calls FROM stage_timings WHERE event_id=$1 ORDER BY started_at,stage',[event])).rows as StageRow[];
   const archived=source.received_at.getTime(),dated=/^\d{9,11}$/.test(String(source.occurred_at??''))?Number(source.occurred_at)*1000:null;
   // Telegram dates have one-second resolution; an implausible date is ignored.
   const begin=dated!==null&&dated<=archived&&archived-dated<86400000?dated:archived;
-  return breakdown(event,begin,archived,rows);
+  return {...breakdown(event,begin,archived,rows),scope:source.scope};
 }
 
 const percentile=(values:number[],p:number)=>{const sorted=[...values].sort((a,b)=>a-b);return sorted[Math.max(0,Math.ceil(p*sorted.length)-1)]!;};
 export type StageSummary={observed_at:string;messages:number;reply_ms_p50:number|null;reply_ms_p95:number|null;
   stages:{stage:string;label:string;category:StageCategory|'unmeasured';messages:number;ms_p50:number;ms_p95:number}[];
-  recent:{event_id:string;started_at:string|null;reply_ms:number|null;unmeasured_ms:number|null;complete:boolean}[]};
+  recent:{event_id:string;scope:string;started_at:string|null;reply_ms:number|null;unmeasured_ms:number|null;complete:boolean}[]};
 
 /** Per-stage p50/p95 across recent replied messages, plus each message's total. */
 export async function stageSummary(stores:{archive:Db;control:Db},limit=50,now=new Date()):Promise<StageSummary> {
@@ -283,7 +283,7 @@ export async function stageSummary(stores:{archive:Db;control:Db},limit=50,now=n
   const ids=(await stores.control.query(`SELECT d.event_id FROM dispatches d WHERE d.state='done'
     AND EXISTS(SELECT 1 FROM stage_timings t WHERE t.event_id=d.event_id AND t.attempt=d.attempts AND t.stage IN ('hermes_delivery','telegram_send'))
     ORDER BY d.updated_at DESC,d.event_id LIMIT $1`,[limit])).rows.map(row=>row.event_id as string);
-  const items:Breakdown[]=[];
+  const items:(Breakdown&{scope:string})[]=[];
   for(const id of ids)try{items.push(await eventBreakdown(stores,id));}catch(error){if(!(error instanceof HttpError))throw error;}
   const complete=items.filter(item=>item.complete&&item.reply_ms!==null);
   const byStage=new Map<string,number[]>();
@@ -294,5 +294,5 @@ export async function stageSummary(stores:{archive:Db;control:Db},limit=50,now=n
   return {observed_at:now.toISOString(),messages:complete.length,
     reply_ms_p50:totals.length?percentile(totals,0.5):null,reply_ms_p95:totals.length?percentile(totals,0.95):null,
     stages:[...byStage].sort((a,b)=>rank(a[0])-rank(b[0])).map(([stage,values])=>({stage,...describe(stage),messages:values.length,ms_p50:percentile(values,0.5),ms_p95:percentile(values,0.95)})),
-    recent:items.map(item=>({event_id:item.event_id,started_at:item.started_at,reply_ms:item.reply_ms,unmeasured_ms:item.unmeasured_ms,complete:item.complete}))};
+    recent:items.map(item=>({event_id:item.event_id,scope:item.scope,started_at:item.started_at,reply_ms:item.reply_ms,unmeasured_ms:item.unmeasured_ms,complete:item.complete}))};
 }

@@ -6,7 +6,7 @@
 import {useEffect, useState} from 'react';
 import {MessageSquareText, NotebookPen} from 'lucide-react';
 import {Button} from '@/components/ui/button';
-import {NativeSelect, NativeSelectOption} from '@/components/ui/native-select';
+import {NativeSelect, NativeSelectOptGroup, NativeSelectOption} from '@/components/ui/native-select';
 import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table';
 import {useParam, useSubTab} from '../../lib/navigation';
 import {setParams} from '../../lib/routes';
@@ -121,13 +121,12 @@ export function Notes() {
   const chats = useChats();
   const profiles = useResource<{profiles: Profile[]; history_profiles?: Profile[]}>('/memory/profiles', 60000);
   const listed = profiles.data?.history_profiles ?? profiles.data?.profiles ?? [];
-  const {list, first} = notesProfiles(listed);
+  const {list, groups, first} = notesProfiles(listed);
   const profile = list.find(p => p.profile === chosen) ?? first;
   // Each private answer has its own profile in your private chat, named by where it was asked, as its first line names
   // it, and the day it ran; one without that receipt by a short tail of its name.
-  // A member's private chat and your questions about a member are named as what they are (step 4), and listed after
-  // your own chat and the groups, so a member's chat is never the one a page opens on; it opens on your private chat's
-  // current notes, never an earlier setup's (notesProfiles).
+  // A member's private chat and your questions about a member are named as what they are (step 4). The page opens on
+  // your private chat's current notes, never a member's or an earlier setup's (notesProfiles).
   const label = (p: Profile) =>
     (memberProfileLabel(p, chats.name) ??
       (p.private_answer ? answerLabel(p) : p.owner ? 'Your private chat' : chats.name(p.scope))) +
@@ -179,10 +178,14 @@ export function Notes() {
             value={profile?.profile ?? ''}
             onChange={event => setParams({profile: event.target.value, session: null}, true)}
           >
-            {list.map(p => (
-              <NativeSelectOption key={p.profile} value={p.profile}>
-                {label(p)}
-              </NativeSelectOption>
+            {groups.map(group => (
+              <NativeSelectOptGroup key={group.label} label={group.label}>
+                {group.profiles.map(p => (
+                  <NativeSelectOption key={p.profile} value={p.profile}>
+                    {label(p)}
+                  </NativeSelectOption>
+                ))}
+              </NativeSelectOptGroup>
             ))}
           </NativeSelect>
         </FormField>

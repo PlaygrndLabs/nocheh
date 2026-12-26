@@ -137,6 +137,10 @@ test('source-only retrieval keeps derivative links, independent relationship loo
     const unprepared=(await archive.capture(event(':off','-321',{message_id:sequence+6,chat:{id:-321,type:'group'},text:'Guard off original'}))).source.reference;
     assert.equal((await sources.read(await principal('-321'),unprepared.id)).event.text,'Guard off original');
     await assert.rejects(sources.read({...await principal('-321'),generation:'00000000-0000-0000-0000-000000000000'},unprepared.id),{code:'audience_context_changed'});
+    // One topic of a busy group: the 200 best matches of the whole group hold none of its own, and it is still found.
+    for(let index=0;index<205;index++)await archive.capture(event(':busy'+index,'-321',{message_id:sequence+100+index,chat:{id:-321,type:'supergroup',is_forum:true},text:'quillmarsh quillmarsh quillmarsh'}));
+    assert.ok(!(await sources.search(owner,'quillmarsh',50)).some(row=>row.id===topic.id));
+    assert.deepEqual((await sources.search(owner,'quillmarsh',50,{kind:'',scope:'-321',topic:'77',reply:''})).map(row=>row.id),[topic.id]);
   } finally {restore();await guards.setMode('on');await stores.close();await rm(root,{recursive:true,force:true});}
 });
 

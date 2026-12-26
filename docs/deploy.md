@@ -437,7 +437,7 @@ Pick the storage under Storage:
 Then type a passphrase if you want one, and Save. See
 [ADR-0236](adr/0236-off-site-storage-from-one-pasted-credential.md).
 
-System › Backups shows the last copy, sends
+System › Backups › Copies and exports shows the last copy, sends
 one now, and tests that the newest copy opens and checks out. A copy is
 written to this disk before upload, so it is skipped while free space is under
 the backup's size plus 1 GiB. On a new machine, install the Python

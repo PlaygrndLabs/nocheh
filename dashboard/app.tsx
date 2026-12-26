@@ -6,7 +6,7 @@ import {Button} from '@/components/ui/button';
 import {SidebarInset, SidebarProvider, useSidebar} from '@/components/ui/sidebar';
 import {Spinner} from '@/components/ui/spinner';
 import {useHash} from './lib/navigation';
-import {resolveRoute, type PageId} from './lib/routes';
+import {placeOf, resolveRoute, type PageId} from './lib/routes';
 import {Login} from './shell/login';
 import {AppSidebar} from './shell/sidebar';
 import {CommandSearch, SearchButton, useSearchShortcut} from './ui/command-search';
@@ -37,8 +37,8 @@ function canonicalPage(): PageId {
   if (hash) history.replaceState(null, '', hash);
   return page;
 }
-// Notion's, Gmail's and GitHub's sign-ins return to `/?connect=…`, Google Sheets' through Gmail's; the Connections page finishes them. Every tab stays on that
-// page; a project's Notion sign-in finishes there too and says to turn it on in the project.
+// Notion's, Google's and GitHub's sign-ins return to `/?connect=…`. The Connections page finishes them, and then opens the
+// service that was connected, a project's on the project's page.
 const connecting = new URLSearchParams(location.search).get('connect') ?? '';
 if (['notion', 'gmail', 'github'].includes(connecting))
   history.replaceState(
@@ -100,9 +100,11 @@ function App() {
     [setSearching],
   );
   const main = React.useRef<HTMLElement>(null);
-  React.useEffect(() => {
+  // Before the page's own effects, which may scroll to what was asked for.
+  const place = placeOf(location.hash);
+  React.useLayoutEffect(() => {
     main.current?.scrollTo({top: 0});
-  }, [page]);
+  }, [place]);
   const Current = pages[page];
   return (
     <SidebarProvider open={menuOpen} onOpenChange={setMenuOpen} className="h-dvh min-h-0">

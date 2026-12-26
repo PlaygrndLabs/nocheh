@@ -3,7 +3,8 @@
  * its group, its app ids, whether it is the owner's), from /conversations. Nothing here works anything out from a
  * chat's id. The first 100 chats are loaded; a chat past them is looked up by itself, once, so it is still named. A
  * lookup that fails is asked again a little later: until one answers, the chat is not settled, which is not the same
- * as unknown.
+ * as unknown. A page that shows chats inside each other reads every page of the list (`useWholeDirectory`), or a group's
+ * topics would be missing from it.
  */
 import {useEffect, useRef, useState, useSyncExternalStore} from 'react';
 import {apiGet} from './api';
@@ -23,7 +24,9 @@ const subscribe = (listener: () => void) => {
   listeners.add(listener);
   return () => void listeners.delete(listener);
 };
-const named = (chat: Chat, key: string) => chat.space_id === key || appIds(chat).includes(key);
+/** Whether an app id is this chat's own: a topic carries its chat's ids too, and is never what they name. */
+const byLabel = (chat: Chat, external: string) => chat.kind !== 'topic' && appIds(chat).includes(external);
+const named = (chat: Chat, key: string) => chat.space_id === key || byLabel(chat, key);
 async function lookUp(key: string) {
   if (asked.has(key)) return;
   asked.add(key);
@@ -50,12 +53,22 @@ if (typeof window !== 'undefined')
 
 export type ChatDirectoryView = ReturnType<typeof useChatDirectory>;
 
-export function useChatDirectory(interval = 30000) {
-  const directory = useResource<Directory>('/conversations?limit=100', interval);
+const directoryPath = '/conversations?limit=100';
+
+/** The directory with every chat in it, for a page that shows groups with their topics. */
+export const useWholeDirectory = (interval = 30000) => useChatDirectory(interval, true);
+
+export function useChatDirectory(interval = 30000, whole = false) {
+  const [directory, all] = useWholeList(directoryPath, interval, whole);
   useSyncExternalStore(subscribe, () => version);
   const misses = useRef(new Set<string>());
-  const items = directory.data?.items ?? [];
-  const more = !!directory.data?.next_cursor;
+  // While the further pages are read again the last whole list stays, so nothing jumps.
+  const kept = useRef<Chat[] | null>(null);
+  if (whole && all.complete) kept.current = all.items;
+  const items = whole ? (all.loading && kept.current) || all.items : (directory.data?.items ?? []);
+  // Chats may be missing from `items`; those a page still being read may bring are not looked up one by one.
+  const partial = !!directory.data?.next_cursor && !(whole && all.complete);
+  const more = partial && !(whole && all.loading);
   const looked = (key: string, match: (chat: Chat) => boolean): Chat | null => {
     const found = lookups.get(key);
     if (found && match(found)) return found;
@@ -70,9 +83,7 @@ export function useChatDirectory(interval = 30000) {
   /** The chat an app id names, current or old: how an archive original's raw scope is named. */
   const byAppId = (external: string | null | undefined): Chat | null => {
     if (!external) return null;
-    return (
-      items.find(item => appIds(item).includes(external)) ?? looked(external, chat => appIds(chat).includes(external))
-    );
+    return items.find(item => byLabel(item, external)) ?? looked(external, chat => byLabel(chat, external));
   };
   useEffect(() => {
     for (const key of misses.current) void lookUp(key);
@@ -88,7 +99,7 @@ export function useChatDirectory(interval = 30000) {
     if (!directory.data) return false;
     const chat = find(space);
     if (chat) return chat.kind !== 'topic' || !chat.parent_space || settled(chat.parent_space);
-    return !more || lookups.has(space);
+    return !partial || lookups.has(space);
   };
   return {
     directory,
@@ -110,8 +121,8 @@ export function useChatDirectory(interval = 30000) {
 
 /** The groups Nocheh is on in (ADR-0253): the server filters before paging, so its pages hold only them. */
 const servedPath = '/conversations?kind=group&state=active&limit=100';
-/** Pages read after the first: enough for any owner's groups, and never an endless loop. */
-const servedPages = 20;
+/** Pages read after the first: enough for any owner's chats, and never an endless loop. */
+const furtherPages = 20;
 
 /** Reads up to `pages` pages of a /conversations list after `cursor`; complete when its last page said so. */
 export async function readPages(
@@ -134,8 +145,8 @@ export async function readPages(
 export type ServedRest = {cursor: string; items: Chat[]; complete: boolean; error: string};
 
 /**
- * The served list now: the first page, then the pages read after its cursor. Pages read after another cursor are never
- * used, since a group that moved between the two would be in neither. `complete` says every served group is in
+ * The list now: the first page, then the pages read after its cursor. Pages read after another cursor are never
+ * used, since a chat that moved between the two would be in neither. `complete` says every chat of the list is in
  * `items`; `loading` that the list is still being read, so an incomplete list is not yet a problem. A read that failed
  * keeps the pages read before, so nothing flickers away, but the list is not complete: a group turned on or off since
  * may be missing or still listed.
@@ -155,19 +166,37 @@ export function servedList(first: Snapshot<Directory>, rest: ServedRest | null) 
   };
 }
 
+/** The newest read of each list's further pages, so whatever shows the list on one screen reads them once. */
+const further = new Map<string, {key: string; read: ReturnType<typeof readPages>; rest: ServedRest | null}>();
+function readFurther(path: string, cursor: string, receivedAt: number | null) {
+  const key = cursor + ' ' + receivedAt;
+  const now = further.get(path);
+  if (now?.key === key) return now;
+  const next = {
+    key,
+    read: readPages(page => apiGet<Directory>(page), path, cursor, furtherPages),
+    rest: null as ServedRest | null,
+  };
+  further.set(path, next);
+  next.read.then(
+    read => (next.rest = {cursor, ...read, error: ''}),
+    () => {},
+  );
+  return next;
+}
+
 /**
- * Every group Nocheh is on in, whatever page of the whole directory each falls on: the groups the import page offers
- * and the name refresh asks Telegram about. The first page is a shared resource; the pages after it, rare, are read
- * again each time it is.
+ * A /conversations list with every page of it, and its first page on its own. The first page is a shared resource; the
+ * pages after it, rare, are read again each time it is, and only when the `whole` list is wanted.
  */
-export function useServedGroups(interval = 60000) {
-  const first = useResource<Directory>(servedPath, interval);
-  const cursor = first.data?.next_cursor ?? null;
-  const [rest, setRest] = useState<ServedRest | null>(null);
+function useWholeList(path: string, interval: number, whole = true) {
+  const first = useResource<Directory>(path, interval);
+  const cursor = (whole && first.data?.next_cursor) || null;
+  const [rest, setRest] = useState<ServedRest | null>(() => further.get(path)?.rest ?? null);
   useEffect(() => {
     if (!cursor) return;
     let live = true;
-    readPages(path => apiGet<Directory>(path), servedPath, cursor, servedPages).then(
+    readFurther(path, cursor, first.receivedAt).read.then(
       read => live && setRest({cursor, ...read, error: ''}),
       (error: unknown) => {
         if (!live) return;
@@ -182,6 +211,12 @@ export function useServedGroups(interval = 60000) {
     return () => {
       live = false;
     };
-  }, [cursor, first.receivedAt]);
-  return servedList(first, rest);
+  }, [path, cursor, first.receivedAt]);
+  return [first, servedList(first, rest)] as const;
 }
+
+/**
+ * Every group Nocheh is on in, whatever page of the whole directory each falls on: the groups the import page offers
+ * and the name refresh asks Telegram about.
+ */
+export const useServedGroups = (interval = 60000) => useWholeList(servedPath, interval)[1];

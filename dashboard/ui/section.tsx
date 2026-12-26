@@ -80,7 +80,7 @@ export function ActionRow({
   return (
     // On a phone the name and its button share a line and what it does sits under them.
     <TableRow>
-      <TableHead scope="row" className="stacked:flex-1">
+      <TableHead scope="row" className="stacked:flex-1 stacked:basis-32">
         {title}
       </TableHead>
       <TableCell className="space-y-1.5 text-muted-foreground stacked:order-3 stacked:w-full">{detail}</TableCell>

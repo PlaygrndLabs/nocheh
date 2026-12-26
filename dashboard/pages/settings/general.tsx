@@ -1,6 +1,5 @@
-/** Settings › General: what every part of Nocheh follows, starting with the owner's time zone, and the dashboard's theme. */
+/** Settings › General: the owner's time zone, the dashboard's theme, what this install uses and the pages of its menu. */
 import {useMemo, useState} from 'react';
-import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';
 import {NativeSelect, NativeSelectOption} from '@/components/ui/native-select';
 import {apiPost} from '../../lib/api';
@@ -8,8 +7,11 @@ import {useDraftSource} from '../../lib/drafts';
 import {refreshResources, useResource} from '../../lib/resource';
 import {setTheme, themeNames, useTheme, type Theme} from '../../lib/theme';
 import {Segmented} from '../../ui/form';
-import {Section, SectionHeader} from '../../ui/section';
+import {Section} from '../../ui/section';
+import {SettingRow} from '../../ui/setting';
 import {LoadError, LoadingRows} from '../../ui/states';
+import {MenuPages, Parts} from './parts';
+import {Unsaved} from './telegram';
 
 export function knownZones(): string[] {
   try {
@@ -52,42 +54,43 @@ function OwnerTimeZone() {
   });
   const pick = (zone: string) => setChoice(zone === saved ? null : zone);
   return (
-    <Section>
-      <SectionHeader
-        title="Your time zone"
-        description="Every part of Nocheh follows it: task dates, Today and Upcoming, and reminders; new schedules; quiet hours; the 4 AM start of each chat’s new day; and the daily backup. Schedules already set keep the time zone they were set in. Members can choose their own for their private chat."
-      />
-      <div className="flex flex-wrap items-center gap-2 border-t px-4 py-4">
-        {error && !data ? (
-          <LoadError what="your time zone" />
-        ) : !saved || !selected ? (
-          <LoadingRows rows={1} />
-        ) : (
-          <>
-            <NativeSelect
-              id="owner-time-zone"
-              aria-label="Your time zone"
-              value={selected}
-              className="sm:w-64"
-              onChange={event => pick(event.target.value)}
-            >
-              {zones.map(zone => (
-                <NativeSelectOption key={zone} value={zone}>
-                  {zoneName(zone)}
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
-            {device && device !== selected && (
-              <Button size="sm" variant="ghost" onClick={() => pick(device)}>
-                Use this device’s ({zoneName(device)})
-              </Button>
-            )}
-            {selected !== saved && <Badge variant="secondary">Not saved</Badge>}
-            <span className="w-full text-xs text-muted-foreground">You can also tell Nocheh in your private chat.</span>
-          </>
-        )}
-      </div>
-    </Section>
+    <SettingRow
+      htmlFor="owner-time-zone"
+      title={
+        <>
+          Your time zone
+          <Unsaved show={!!saved && selected !== saved} />
+        </>
+      }
+      description="Task dates, reminders, new schedules, quiet hours and the daily backup follow it."
+      more="Each chat’s new day starts at 4 AM in it. Schedules already set keep the time zone they were set in. Members can choose their own for their private chat. You can also tell Nocheh yours in your private chat."
+    >
+      {error && !data ? (
+        <LoadError what="your time zone" />
+      ) : !saved || !selected ? (
+        <LoadingRows rows={1} />
+      ) : (
+        <div className="space-y-1.5">
+          <NativeSelect
+            id="owner-time-zone"
+            aria-label="Your time zone"
+            value={selected}
+            onChange={event => pick(event.target.value)}
+          >
+            {zones.map(zone => (
+              <NativeSelectOption key={zone} value={zone}>
+                {zoneName(zone)}
+              </NativeSelectOption>
+            ))}
+          </NativeSelect>
+          {device && device !== selected && (
+            <Button size="sm" variant="ghost" onClick={() => pick(device)}>
+              Use this device’s ({zoneName(device)})
+            </Button>
+          )}
+        </div>
+      )}
+    </SettingRow>
   );
 }
 
@@ -95,12 +98,11 @@ function OwnerTimeZone() {
 function DashboardTheme() {
   const theme = useTheme();
   return (
-    <Section>
-      <SectionHeader
-        title="Theme"
-        description="Light or dark look for the dashboard in this browser. It changes at once. The mini app has its own choice, under More."
-      />
-      <div id="dashboard-theme" className="border-t px-4 py-4">
+    <SettingRow
+      title="Theme"
+      description="For the dashboard in this browser; it changes at once. The mini app has its own, under More."
+    >
+      <div id="dashboard-theme">
         <Segmented<Theme>
           label="Theme"
           value={theme}
@@ -108,15 +110,19 @@ function DashboardTheme() {
           options={(Object.keys(themeNames) as Theme[]).map(value => ({value, label: themeNames[value]}))}
         />
       </div>
-    </Section>
+    </SettingRow>
   );
 }
 
 export function GeneralSettings() {
   return (
-    <div className="space-y-5">
-      <OwnerTimeZone />
-      <DashboardTheme />
-    </div>
+    <>
+      <Section aria-label="Time zone and theme">
+        <OwnerTimeZone />
+        <DashboardTheme />
+      </Section>
+      <Parts />
+      <MenuPages />
+    </>
   );
 }

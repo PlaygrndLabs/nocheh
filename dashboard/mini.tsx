@@ -3,8 +3,6 @@
  * laid out for a phone (dashboard/mini); More holds Health, the backlog, the archive and trash, the look and sign-out. It uses the
  * same owner API as the dashboard; Settings and the rest of System stay on the dashboard at home. Each phone signs in
  * once with the owner's Nocheh password, the same as the dashboard's.
- *
- * Board lists the tracked topics of each project with their stage (ADR-0393).
  */
 import * as React from 'react';
 import {createRoot} from 'react-dom/client';
@@ -18,7 +16,6 @@ import {
   LogOut,
   Monitor,
   MoreHorizontal,
-  SquareKanban,
 } from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import {Badge} from '@/components/ui/badge';
@@ -44,16 +41,14 @@ import {PhoneContext} from './ui/page';
 import {PhonePage, SectionCard} from './ui/phone';
 import {ActionDrawer, DecisionDrawer} from './pages/inbox/drawers';
 import {Waiting} from './pages/inbox/waiting';
-import {PhoneBoard} from './mini/board';
 import {PhoneTasks} from './mini/tasks';
 import Schedules from './pages/schedules';
 import {LogoMark} from './ui/logo';
 
 /** Health is a page of More: its address stays `#problems`, which a problem notice's Open button asks for. */
-type MiniPage = 'tasks' | 'board' | 'inbox' | 'schedules' | 'more' | 'problems';
+type MiniPage = 'tasks' | 'inbox' | 'schedules' | 'more' | 'problems';
 const tabs: {id: MiniPage; title: string; Icon: React.ComponentType<{className?: string}>}[] = [
   {id: 'tasks', title: 'Tasks', Icon: ListChecks},
-  {id: 'board', title: 'Board', Icon: SquareKanban},
   {id: 'inbox', title: 'Inbox', Icon: InboxIcon},
   {id: 'schedules', title: 'Schedules', Icon: CalendarClock},
   {id: 'more', title: 'More', Icon: MoreHorizontal},
@@ -102,7 +97,7 @@ function launchData(): string {
     new URLSearchParams(location.search).get('page') === 'problems'
       ? '#problems'
       : board
-        ? `#${board.tab}?list=${board.project}`
+        ? `#tasks?${board.tab === 'board' ? 'view=board&' : ''}list=${board.project}`
         : '#tasks';
   if (fresh) history.replaceState(null, '', location.pathname + start);
   try {
@@ -479,13 +474,20 @@ function MiniInbox() {
 function MiniApp({launched}: {launched: boolean}) {
   const hash = useHash();
   const key = hash.replace(/^#/, '').split('?')[0];
-  const page: MiniPage =
-    key === 'board' || key === 'inbox' || key === 'schedules' || key === 'more' || key === 'problems' ? key : 'tasks';
+  const page: MiniPage = key === 'inbox' || key === 'schedules' || key === 'more' || key === 'problems' ? key : 'tasks';
   // Health and the archive are reached from More, so More stays lit on them.
   const underMore =
     page === 'problems' || (page === 'tasks' && /[?&]view=(backlog|dropped|archive|trash)(&|$)/.test(hash));
   const lit = (id: MiniPage) => (id === 'more' ? page === 'more' || underMore : page === id && !underMore);
-  const kept = page === 'tasks' || page === 'board' ? new URLSearchParams(hash.split('?')[1] ?? '').get('list') : null;
+  // Back from another page, Tasks shows the list or board it was left on; tapped on itself, it shows every list.
+  const [left, setLeft] = React.useState('');
+  React.useEffect(() => {
+    if (page !== 'tasks' || underMore) return;
+    const shown = new URLSearchParams(hash.split('?')[1]);
+    shown.delete('task');
+    shown.delete('edit');
+    setLeft(shown.size ? '?' + shown : '');
+  }, [hash, page, underMore]);
   const waiting = useInboxCount();
   const monitoring = useResource<any>('/monitoring', 30000);
   const unwell = issues(monitoring.data).length > 0;
@@ -500,14 +502,13 @@ function MiniApp({launched}: {launched: boolean}) {
   return (
     <Locked>
       <div className="flex h-dvh flex-col">
-        {/* Tasks keeps its add button in view and scrolls under it, as Board does; the other pages scroll here. */}
+        {/* Tasks keeps its add button in view and scrolls under it; the other pages scroll here. */}
         <main
           // Each page starts at its top.
           key={page}
-          className={cn('min-h-0 flex-1', page === 'tasks' || page === 'board' ? 'overflow-hidden' : 'overflow-y-auto')}
+          className={cn('min-h-0 flex-1', page === 'tasks' ? 'overflow-hidden' : 'overflow-y-auto')}
         >
           {page === 'tasks' && <PhoneTasks />}
-          {page === 'board' && <PhoneBoard />}
           {page === 'inbox' && <MiniInbox />}
           {page === 'schedules' && (
             <PhoneContext value>
@@ -521,14 +522,7 @@ function MiniApp({launched}: {launched: boolean}) {
           {tabs.map(({id, title, Icon}) => (
             <a
               key={id}
-              // Tasks and Board keep the chosen project between them, so the Board opens on the project you were on.
-              href={
-                '#' +
-                id +
-                (kept && (id === 'tasks' || (id === 'board' && kept !== 'personal'))
-                  ? '?list=' + encodeURIComponent(kept)
-                  : '')
-              }
+              href={'#' + id + (id === 'tasks' && !lit('tasks') ? left : '')}
               aria-current={lit(id) ? 'page' : undefined}
               className={cn(
                 'relative flex flex-1 flex-col items-center gap-0.5 py-2 text-xs font-medium',

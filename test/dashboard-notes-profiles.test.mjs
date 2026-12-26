@@ -23,8 +23,8 @@ test('the page opens on your private chat’s current notes, not an empty or ear
   assert.equal(first.profile, now.profile);
   assert.deepEqual(
     list.map(p => p.profile),
-    [now, older, old, answer, group, ask, member].map(p => p.profile),
-    'current first, earlier ones oldest first, the never-written base left out, members last',
+    [now, group, member, older, old, ask, answer].map(p => p.profile),
+    'chats in use first, then earlier notes oldest first, then answers; the never-written base left out',
   );
   assert.equal(earlierSuffix(now, list), '');
   assert.equal(earlierSuffix(older, list), ' · earlier notes 1');
@@ -51,6 +51,18 @@ test('a private answer listed between earlier setups stays after them', () => {
   assert.deepEqual(list.map(p => p.profile), [current.profile, 'e1', 'e5', answer.profile]);
   assert.equal(earlierSuffix(e1, list), ' · earlier notes 1');
   assert.equal(earlierSuffix(e5, list), ' · earlier notes 2');
+});
+
+test('the picker groups chats in use, earlier notes and answers in private, newest answer first', () => {
+  const monday = {...answer, profile: 'monday', answer_at: '2026-11-09T10:00:00+00:00'};
+  const friday = {...ask, profile: 'friday', answer_at: '2026-11-13T10:00:00+00:00'};
+  const shape = listed => notesProfiles(listed).groups.map(g => [g.label, g.profiles.map(p => p.profile)]);
+  assert.deepEqual(shape([old, answer, monday, member, friday, group, now]), [
+    ['Chats', [now.profile, group.profile, member.profile]],
+    ['Earlier notes', [old.profile]],
+    ['Answers in private', ['friday', 'monday', answer.profile]],
+  ]);
+  assert.deepEqual(shape([now, group]), [['Chats', [now.profile, group.profile]]], 'an empty group is left out');
 });
 
 test('a chat whose only profile was never written is still listed', () => {

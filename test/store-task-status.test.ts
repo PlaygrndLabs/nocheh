@@ -202,7 +202,7 @@ test('a group\'s status message is sent once it is turned on, edited when its ta
     assert.equal((await listed410({scope:P1}))[0].length,6,'without the filter a list holds both');
     // A personal task is never in a backlog, however long it was left alone.
     assert.deepEqual(await listed410({scope:'personal',focus:'backlog'}),[[],1,0]);
-    assert.equal((await s.tasks.list(owner,{scope:P1})).scopes.find((item:any)=>item.id===P1).open,4,'a list\'s open count counts its current tasks, subtasks too');
+    assert.equal((await s.tasks.list(owner,{scope:P1})).scopes.find((item:any)=>item.id===P1).open,3,'a list\'s open count is the page\'s own: its current tasks, without their subtasks');
     await assert.rejects(s.tasks.list(owner,{focus:'old'}),{code:'invalid_task_filter'});
     // Anything that happens to a task brings it back; a comment counts.
     await s.tasks.comment(owner,old.id,{operation_id:key+':old-note',text:'Still wanted'});

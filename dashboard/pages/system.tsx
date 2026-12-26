@@ -26,10 +26,12 @@ export default function SystemPage() {
   return (
     <Page
       title="System"
-      description="Health, background work, what Nocheh sent to chat apps, the machine log, backups and databases."
       actions={
         <LinkButton href={href('usage')} variant="outline" size="sm">
-          <Gauge aria-hidden /> Usage and reply speed
+          <Gauge aria-hidden />
+          <span>
+            Usage<span className="max-sm:hidden"> and reply speed</span>
+          </span>
         </LinkButton>
       }
       tabs={

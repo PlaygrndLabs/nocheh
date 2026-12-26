@@ -144,7 +144,8 @@ export function FeedbackProvider({children}: {children: React.ReactNode}) {
     () => ({
       toast: (text, tone = 'good') => {
         const id = ++counter.current;
-        setToasts(current => [...current.slice(-2), {id, text, tone}]);
+        // The same words again stand once, for as long as the last one.
+        setToasts(current => [...current.filter(toast => toast.text !== text).slice(-2), {id, text, tone}]);
         setTimeout(() => setToasts(current => current.filter(toast => toast.id !== id)), tone === 'bad' ? 8000 : 4000);
       },
       confirm: options =>

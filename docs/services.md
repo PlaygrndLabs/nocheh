@@ -35,7 +35,7 @@ Temporary isolated agent containers are additional.
 | `honcho-postgres` | Memory, vectors and derivation jobs | Docker / running when enabled |
 | `honcho-redis` | Memory cache | Docker / running when enabled |
 | `honcho-provider-gateway` | Controlled model access and embedding spending records | Docker / running when enabled |
-| `nocheh-miniapp` | Telegram mini app (Tasks, Board, Inbox, Schedules and More, and the members' app at `/m/`) and the door a project's GitLab calls ([GitLab](gitlab.md)); holds no credentials | Docker / running when set up |
+| `nocheh-miniapp` | Telegram mini app (Tasks, Inbox, Schedules and More, and the members' app at `/m/`) and the door a project's GitLab calls ([GitLab](gitlab.md)); holds no credentials | Docker / running when set up |
 | `nocheh-tunnel` | Tunnel connector; reaches only the mini app | Docker / running when set up |
 | `pgweb-archive` | Read-only database viewer | Docker / optional-stopped |
 | `honcho-cli` | One-shot memory inspection | Docker / optional-stopped |

@@ -7,20 +7,22 @@
  */
 import {useState} from 'react';
 import {ExternalLink, Plus, Unplug} from 'lucide-react';
+import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
-import {apiPost, type ApiError} from '../../lib/api';
+import {apiPost} from '../../lib/api';
 import {refreshResources, useResource} from '../../lib/resource';
 import {ago} from '../../lib/system-format';
 import {SearchField} from '../../ui/toolbar';
 import {Action} from '../../ui/action';
 import {Segmented, TickLine} from '../../ui/form';
-import {Section, SectionHeader} from '../../ui/section';
+import {Section} from '../../ui/section';
 import {SettingRow} from '../../ui/setting';
 import {Facts} from '../../ui/stat';
 import {LoadError, LoadingRows, Notice} from '../../ui/states';
-import {StatusBadge} from '../../ui/status';
 import {useFeedback} from '../../ui/overlay';
+import {serviceHref} from '../connections/sign-in';
 import {errorWords, useDebounced, when} from '../memory/shared';
+import {disconnectGoogle, GoogleApi, googleFailures, GoogleKeysWindow, googleWords, openGoogle} from './google';
 
 export type SheetsStatus = {
   client: boolean;
@@ -34,37 +36,15 @@ export type SheetsStatus = {
   list?: boolean;
 };
 type Found = {sheets: {sheet: string; name: string; changed_at: string | null}[]};
-type SheetsList = {
+export type SheetsList = {
   connection: string;
   access: 'picked' | 'all';
   revision: number;
   sheets: {sheet: string; name: string; added_at: string}[];
 };
 
-const sheetsApi = 'https://console.cloud.google.com/apis/library/sheets.googleapis.com';
-const driveApi = 'https://console.cloud.google.com/apis/library/drive.googleapis.com';
 /** How many of the account's other sheets the list shows at once; a search narrows them. */
 const shown = 10;
-/** Words for the codes a Google Sheets sign-in, a pasted link or a call can end with. */
-export const sheetsFailures: Record<string, string> = {
-  gmail_client_missing: 'Save your Google keys in Your Gmail first.',
-  sheets_scope_missing: 'Editing your sheets was unticked on Google’s page. Press Connect again and leave it ticked.',
-  sheets_api_off: 'The Google Sheets API is off in your Google project. Turn it on, then try again.',
-  sheets_reconnect_needed: 'Google ended the sign-in. Press Connect again.',
-  sheets_not_connected: 'Sign in with Google first.',
-  sheets_not_allowed: 'Your Google sign-in does not include Sheets yet. Press Allow Google Sheets.',
-  invalid_sheet_link: 'That isn’t a Google Sheets link. Copy the address of the sheet from your browser.',
-  sheet_not_shared: 'This Google account can’t open that sheet. Share it with the account first.',
-  sheet_not_found: 'Google has no sheet at that link.',
-  sheets_unavailable: 'Google could not be reached. Try again in a minute.',
-  drive_api_off: 'The Google Drive API is off in your Google project. Turn it on to list your sheets, then try again.',
-  sheets_list_not_allowed:
-    'Seeing your Drive file names was unticked on Google’s page. Press Connect again and leave it ticked to list your sheets.',
-  invalid_sheet_search: 'Search with up to 100 characters on one line.',
-  sheets_settings_changed: 'These settings changed elsewhere. They are shown again; try once more.',
-};
-const failureWords = (e: unknown) => sheetsFailures[(e as ApiError)?.message ?? ''] ?? errorWords(e);
-const returnAddress = () => window.location.origin + '/?connect=gmail';
 
 /** Your own Google Sheets, or a project's when `project` is given. */
 export function SheetsConnection({project}: {project?: {id: string; name: string}}) {
@@ -76,6 +56,7 @@ export function SheetsConnection({project}: {project?: {id: string; name: string
   const [problem, setProblem] = useState<string | null>(null);
   const [link, setLink] = useState('');
   const [typed, setTyped] = useState('');
+  const [settingUp, setSettingUp] = useState(false);
   const words = useDebounced(typed.trim());
   const connection = project?.id ?? 'own';
   const listing = !!status.data?.connected && !!status.data.list;
@@ -92,32 +73,29 @@ export function SheetsConnection({project}: {project?: {id: string; name: string
     try {
       await work();
     } catch (e) {
-      setProblem(failureWords(e));
+      setProblem(googleWords(e));
     } finally {
       setBusy(null);
       await refreshResources().catch(() => {});
     }
   };
-  const connect = () =>
-    run('connect', async () => {
-      const {url} = await apiPost<{url: string}>('/connections/sheets/start', {
-        redirect: returnAddress(),
-        ...(project ? {project: project.id} : {}),
-      });
-      window.location.assign(url);
-    });
+  const connect = () => run('connect', () => openGoogle('sheets', {service: 'sheets', project: project?.id}));
   const disconnect = async () => {
-    if (!project) return;
-    const ok = await feedback.confirm({
-      title: 'Disconnect Google Sheets?',
-      body: 'Nocheh forgets this project’s Google sign-in and asks Google to end it. The sheets stay as they are, and so does the list.',
-      confirm: 'Disconnect',
-      danger: true,
-    });
+    const ok = await feedback.confirm(
+      project
+        ? {
+            title: 'Disconnect Google Sheets?',
+            body: 'Nocheh forgets this project’s Google sign-in and asks Google to end it. The sheets stay as they are, and so does the list.',
+            confirm: 'Disconnect',
+            danger: true,
+          }
+        : disconnectGoogle,
+    );
     if (!ok) return;
     await run('disconnect', async () => {
-      await apiPost('/connections/sheets/disconnect', {project: project.id});
-      feedback.toast('Google Sheets disconnected.');
+      if (project) await apiPost('/connections/sheets/disconnect', {project: project.id});
+      else await apiPost('/connections/gmail/disconnect', {});
+      feedback.toast(project ? 'Google Sheets disconnected.' : 'Google disconnected.');
     });
   };
   const setAccess = async (access: 'picked' | 'all') => {
@@ -177,237 +155,193 @@ export function SheetsConnection({project}: {project?: {id: string; name: string
       .slice(0, shown)
       .map(item => ({...item, picked: false})),
   ];
-  const title = project ? 'Google Sheets for this project' : 'Your Google Sheets';
-  const id = 'sheets-' + connection;
+  // Before the first sign-in there is nothing to pick from; a list made earlier stays in sight when the sign-in ends.
+  const picking = signedIn || saved.sheets.length > 0 || saved.access === 'all';
   return (
-    <Section aria-labelledby={id}>
-      <SectionHeader
-        id={id}
-        title={title}
+    <Section>
+      {problem && (
+        <div className="px-4 pt-4">
+          <Notice tone="bad">{problem}</Notice>
+        </div>
+      )}
+      <SettingRow
+        title="Google sign-in"
         description={
-          project
-            ? 'Used in this project’s groups and in your private chat; members’ private chats only read. Reads run at once. Each change asks you on a card, where you can allow the person who asked, in that chat, for 12 hours or always.'
-            : 'Used only in your private chat. Reads run at once. Each change asks you on a card, where you can allow it for 12 hours or always.'
-        }
-        action={
-          data.connected ? (
-            <StatusBadge tone="good" dot>
-              Connected{data.email ? ' to ' + data.email : ''}
-            </StatusBadge>
+          !data.client ? (
+            'Make your Google keys, paste them here, then sign in with Google. Personal mode keys sign in only your own Google account.'
+          ) : data.connected ? (
+            <Facts
+              rows={[
+                ['Account', data.email],
+                ['Signed in', data.connected_at ? when(new Date(data.connected_at * 1000).toISOString()) : ''],
+              ]}
+            />
           ) : data.reconnect ? (
-            <StatusBadge tone="warn" dot>
-              Sign in again
-            </StatusBadge>
+            'Google ended the sign-in. Connect again to keep using it.'
+          ) : project ? (
+            'Sign in with your Google account for this project. Turn on the Google Sheets and Google Drive APIs in your Google project first.'
+          ) : data.gmail ? (
+            'Your Gmail sign-in does not include Sheets yet. Sign in again to allow both. Turn on the Google Sheets and Google Drive APIs in your Google project first.'
           ) : (
-            <StatusBadge dot>Not connected</StatusBadge>
+            'Sign in with Google. Turn on the Google Sheets and Google Drive APIs in your Google project first.'
           )
         }
-      />
-      <div className="border-t">
-        {problem && (
-          <div className="px-4 pt-4">
-            <Notice tone="bad">{problem}</Notice>
-          </div>
-        )}
-        <SettingRow
-          title="Google sign-in"
-          description={
-            !data.client ? (
-              <>
-                Save your Google keys in{' '}
-                <a className="underline" href="#connections">
-                  Connections › Yours › Your Gmail
-                </a>{' '}
-                first. Personal mode keys sign in only your own Google account.
-              </>
-            ) : data.connected ? (
-              <Facts
-                rows={[
-                  ['Account', data.email],
-                  ['Signed in', data.connected_at ? when(new Date(data.connected_at * 1000).toISOString()) : ''],
-                ]}
-              />
-            ) : data.reconnect ? (
-              'Google ended the sign-in. Connect again to keep using it.'
-            ) : project ? (
-              'Sign in with your Google account for this project. Turn on the Google Sheets and Google Drive APIs in your Google project first.'
-            ) : data.gmail ? (
-              'Your Gmail sign-in does not include Sheets yet. Sign in again to allow both. Turn on the Google Sheets and Google Drive APIs in your Google project first.'
-            ) : (
-              'Sign in with Google. Turn on the Google Sheets and Google Drive APIs in your Google project first.'
-            )
-          }
-          more={
+        more={
+          data.client && (
             <>
               <p>
-                The{' '}
-                <a className="underline" href={sheetsApi} target="_blank" rel="noreferrer">
-                  Google Sheets API
-                </a>{' '}
-                and the{' '}
-                <a className="underline" href={driveApi} target="_blank" rel="noreferrer">
-                  Google Drive API
-                </a>{' '}
-                must be on in the Google project of your keys. Drive is used only to list your sheets by name, on this
-                page; Nocheh never opens other files.
+                The <GoogleApi api="sheets" /> and the <GoogleApi api="drive" /> must be on in the Google project of
+                your keys. Drive is used only to list your sheets by name, on this page; Nocheh never opens other files.
               </p>
-              {!project && <p>Your own Sheets use your Gmail sign-in: Disconnect in Your Gmail ends both.</p>}
+              {!project && (
+                <p>
+                  Your own Sheets and your Gmail share one sign-in, so Disconnect ends both. To change your Google keys,
+                  open{' '}
+                  <a className="underline" href={serviceHref({service: 'gmail'})}>
+                    Your Gmail
+                  </a>
+                  .
+                </p>
+              )}
             </>
-          }
-        >
-          <div className="flex flex-wrap gap-2 sm:justify-end">
+          )
+        }
+      >
+        <div className="flex flex-wrap gap-2 sm:justify-end">
+          {data.client ? (
             <Action
               variant={data.connected ? 'outline' : 'default'}
               busy={busy === 'connect'}
-              disabled={!data.client || !!busy}
+              disabled={!!busy}
               onClick={() => void connect()}
             >
               <ExternalLink aria-hidden />{' '}
               {signedIn ? 'Connect again' : !project && data.gmail ? 'Allow Google Sheets' : 'Connect Google Sheets'}
             </Action>
-            {project && signedIn && (
-              <Action variant="ghost" busy={busy === 'disconnect'} disabled={!!busy} onClick={() => void disconnect()}>
-                <Unplug aria-hidden /> Disconnect
-              </Action>
-            )}
-          </div>
-        </SettingRow>
-        <SettingRow
-          title="Which sheets"
-          description={
-            saved.access === 'all'
-              ? 'Any sheet this Google account can open, when its link is given.'
-              : 'Only the sheets on the list below.'
-          }
-        >
-          <div className="flex sm:justify-end">
-            <Segmented
-              label="Which sheets"
-              value={saved.access}
-              disabled={!!busy}
-              onChange={value => void setAccess(value)}
-              options={[
-                {value: 'picked', label: 'Picked sheets'},
-                {value: 'all', label: 'All sheets'},
-              ]}
-            />
-          </div>
-        </SettingRow>
-        <div className="grid gap-3 border-t px-4 py-4">
-          {listing && (
-            <SearchField
-              label="Search your sheets"
-              autoComplete="off"
-              placeholder="Search your sheets by name"
-              value={typed}
-              maxLength={100}
-              onChange={event => setTyped(event.target.value)}
-            />
-          )}
-          {saved.access === 'all' && saved.sheets.length > 0 && (
-            <p className="text-sm text-muted-foreground">
-              All sheets are open now. The ticked ones stay picked for Picked sheets.
-            </p>
-          )}
-          {rows.length ? (
-            <ul className="divide-y" aria-label={project ? 'This project’s sheets' : 'Your sheets'}>
-              {rows.map(row => (
-                <li key={row.sheet}>
-                  <TickLine
-                    className="py-2"
-                    checked={row.picked}
-                    disabled={!!busy || (!row.picked && !data.connected)}
-                    onChange={() =>
-                      void (row.picked ? remove(row.sheet, row.name) : add(row.sheet, 'pick:' + row.sheet))
-                    }
-                  >
-                    <span className="block truncate font-medium">{row.name}</span>
-                    {row.changed_at && (
-                      <span className="block text-sm text-muted-foreground">Changed {ago(row.changed_at)}</span>
-                    )}
-                  </TickLine>
-                </li>
-              ))}
-            </ul>
           ) : (
-            (!listing || found.data) && (
-              <p className="text-sm text-muted-foreground">
-                {words
-                  ? 'No sheet has that in its name.'
-                  : listing
-                    ? 'This Google account has no sheets yet.'
-                    : saved.access === 'all'
-                      ? 'No sheet is named here yet.'
-                      : 'No sheet is on the list yet.'}
-              </p>
-            )
+            <Button onClick={() => setSettingUp(true)}>Set up Google Sheets</Button>
           )}
-          {listing &&
-            (found.error && !found.data ? (
-              <Notice tone="bad">{sheetsFailures[found.error] ?? errorWords(found.error)}</Notice>
-            ) : (
-              !found.data && <LoadingRows rows={2} />
-            ))}
-          {data.connected && !data.list && (
-            <p className="text-sm text-muted-foreground">
-              To tick sheets from a list of yours, turn on the Google Drive API, then press Connect again and allow
-              Nocheh to see your Drive file names. Nocheh lists only sheets, only here.
-            </p>
-          )}
-          {listing && <h3 className="mt-2 text-sm font-medium">Or paste a sheet’s link</h3>}
-          <form
-            className="flex flex-wrap gap-2"
-            onSubmit={event => {
-              event.preventDefault();
-              void add(link, 'add');
-            }}
-          >
-            <Input
-              aria-label="Sheet link"
-              autoComplete="off"
-              placeholder="Paste a sheet’s link"
-              value={link}
-              maxLength={500}
-              className="min-w-0 flex-1 basis-64"
-              onChange={event => setLink(event.target.value)}
-            />
-            <Action
-              type="submit"
-              variant="outline"
-              busy={busy === 'add'}
-              disabled={!data.connected || !link.trim() || !!busy}
-            >
-              <Plus aria-hidden /> Add
+          {signedIn && (
+            <Action variant="ghost" busy={busy === 'disconnect'} disabled={!!busy} onClick={() => void disconnect()}>
+              <Unplug aria-hidden /> Disconnect
             </Action>
-          </form>
+          )}
         </div>
-      </div>
+      </SettingRow>
+      <GoogleKeysWindow use="sheets" project={project?.id} open={settingUp} onClose={() => setSettingUp(false)} />
+      {picking && (
+        <>
+          <SettingRow
+            title="Which sheets"
+            description={
+              saved.access === 'all'
+                ? 'Any sheet this Google account can open, when its link is given.'
+                : 'Only the sheets on the list below.'
+            }
+          >
+            <div className="flex sm:justify-end">
+              <Segmented
+                label="Which sheets"
+                value={saved.access}
+                disabled={!!busy}
+                onChange={value => void setAccess(value)}
+                options={[
+                  {value: 'picked', label: 'Picked sheets'},
+                  {value: 'all', label: 'All sheets'},
+                ]}
+              />
+            </div>
+          </SettingRow>
+          <div className="grid gap-3 border-t px-4 py-4">
+            {listing && (
+              <SearchField
+                label="Search your sheets"
+                autoComplete="off"
+                placeholder="Search your sheets by name"
+                value={typed}
+                maxLength={100}
+                onChange={event => setTyped(event.target.value)}
+              />
+            )}
+            {saved.access === 'all' && saved.sheets.length > 0 && (
+              <p className="text-sm text-muted-foreground">
+                All sheets are open now. The ticked ones stay picked for Picked sheets.
+              </p>
+            )}
+            {rows.length ? (
+              <ul className="divide-y" aria-label={project ? 'This project’s sheets' : 'Your sheets'}>
+                {rows.map(row => (
+                  <li key={row.sheet}>
+                    <TickLine
+                      className="py-2"
+                      checked={row.picked}
+                      disabled={!!busy || (!row.picked && !data.connected)}
+                      onChange={() =>
+                        void (row.picked ? remove(row.sheet, row.name) : add(row.sheet, 'pick:' + row.sheet))
+                      }
+                    >
+                      <span className="block truncate font-medium">{row.name}</span>
+                      {row.changed_at && (
+                        <span className="block text-sm text-muted-foreground">Changed {ago(row.changed_at)}</span>
+                      )}
+                    </TickLine>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              (!listing || found.data) && (
+                <p className="text-sm text-muted-foreground">
+                  {words
+                    ? 'No sheet has that in its name.'
+                    : listing
+                      ? 'This Google account has no sheets yet.'
+                      : saved.access === 'all'
+                        ? 'No sheet is named here yet.'
+                        : 'No sheet is on the list yet.'}
+                </p>
+              )
+            )}
+            {listing &&
+              (found.error && !found.data ? (
+                <Notice tone="bad">{googleFailures[found.error] ?? errorWords(found.error)}</Notice>
+              ) : (
+                !found.data && <LoadingRows rows={2} />
+              ))}
+            {data.connected && !data.list && (
+              <p className="text-sm text-muted-foreground">
+                To tick sheets from a list of yours, turn on the Google Drive API, then press Connect again and allow
+                Nocheh to see your Drive file names. Nocheh lists only sheets, only here.
+              </p>
+            )}
+            {listing && <h3 className="mt-2 text-sm font-medium">Or paste a sheet’s link</h3>}
+            <form
+              className="flex flex-wrap gap-2"
+              onSubmit={event => {
+                event.preventDefault();
+                void add(link, 'add');
+              }}
+            >
+              <Input
+                aria-label="Sheet link"
+                autoComplete="off"
+                placeholder="Paste a sheet’s link"
+                value={link}
+                maxLength={500}
+                className="min-w-0 flex-1 basis-64"
+                onChange={event => setLink(event.target.value)}
+              />
+              <Action
+                type="submit"
+                variant="outline"
+                busy={busy === 'add'}
+                disabled={!data.connected || !link.trim() || !!busy}
+              >
+                <Plus aria-hidden /> Add
+              </Action>
+            </form>
+          </div>
+        </>
+      )}
     </Section>
-  );
-}
-
-/** A project's Google Sheets state for the Connections › Projects table. */
-export function ProjectSheets({project}: {project: string}) {
-  const query = '?project=' + encodeURIComponent(project);
-  const status = useResource<SheetsStatus>('/connections/sheets' + query);
-  const list = useResource<SheetsList>('/sheets' + query);
-  if ((status.error && !status.data) || (list.error && !list.data))
-    return <span className="text-muted-foreground">Couldn’t check</span>;
-  if (!status.data || !list.data) return <span className="text-muted-foreground">…</span>;
-  if (status.data.reconnect)
-    return (
-      <StatusBadge tone="warn" dot>
-        Sign in again
-      </StatusBadge>
-    );
-  if (!status.data.connected) return <span className="text-muted-foreground">None</span>;
-  return (
-    <span className="text-sm text-foreground">
-      {list.data.access === 'all'
-        ? 'All sheets'
-        : list.data.sheets.length === 1
-          ? '1 sheet'
-          : list.data.sheets.length + ' sheets'}
-    </span>
   );
 }

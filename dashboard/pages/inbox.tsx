@@ -1,7 +1,7 @@
 /**
  * Inbox: things waiting for the owner's yes or no, what Nocheh may do without
  * asking, and what it did. Any item can be opened from the address:
- * `?kind=<kind>&decision=<id>`, `?action=<id>` or `?run=<event id>`.
+ * `?kind=<kind>&decision=<id>` or `?action=<id>`.
  */
 import {useEffect} from 'react';
 import {useInboxCount} from '../lib/inbox';
@@ -11,7 +11,7 @@ import {setParams} from '../lib/routes';
 import {decisionLabels, type DecisionKind} from '../lib/supervision';
 import {Page, Tabs} from '../ui/page';
 import {Allowed} from './inbox/allowed';
-import {ActionDrawer, DecisionDrawer, RunDrawer} from './inbox/drawers';
+import {ActionDrawer, DecisionDrawer} from './inbox/drawers';
 import {History} from './inbox/history';
 import {Waiting} from './inbox/waiting';
 
@@ -22,7 +22,6 @@ const oldViews: Record<string, View> = {
   decisions: 'waiting',
   approvals: 'waiting',
   permissions: 'allowed',
-  runs: 'history',
 };
 
 export default function Inbox() {
@@ -38,7 +37,6 @@ export default function Inbox() {
   const kind = useParam('kind');
   const decision = useParam('decision');
   const action = useParam('action');
-  const run = useParam('run');
   const validKind = !!kind && Object.hasOwn(decisionLabels, kind);
 
   return (
@@ -70,7 +68,6 @@ export default function Inbox() {
         />
       )}
       {action && !decision && <ActionDrawer key={action} id={action} onClose={() => setParams({action: null}, true)} />}
-      {run && !decision && !action && <RunDrawer key={run} id={run} onClose={() => setParams({run: null}, true)} />}
     </Page>
   );
 }

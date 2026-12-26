@@ -3,11 +3,18 @@
  * settings by their plain names, and how a typed text ranks them. Chats, people, tasks and other data are asked of
  * the server as the owner types (ui/command-search.tsx).
  */
+import {chatName, type Chat} from './chats-model';
 import {href, pageIds, type PageId} from './routes';
-import {pageTabs, pageTitles, tabLinks} from './page-tabs';
+import {pageTabs, pageTitles, tabLinks, taskTabs} from './page-tabs';
 
 /** What to show once an item's page is open: an element by its id, or a label or heading by its exact text. */
-export type SearchTarget = {id: string} | {text: string};
+export type SearchTarget =
+  | {
+      id: string;
+      /** Shown instead where the page leaves the first out: the switch that folds it away. */
+      or?: string;
+    }
+  | {text: string};
 
 export type SearchItem = {
   key: string;
@@ -29,15 +36,15 @@ type Setting = [
   target: SearchTarget,
   keywords?: string,
 ];
-const id = (value: string): SearchTarget => ({id: value});
+const id = (value: string, or?: string): SearchTarget => ({id: value, ...(or ? {or} : {})});
 const text = (value: string): SearchTarget => ({text: value});
 
 /** Settings by plain name. Each target is checked in a real browser (test/dashboard-pages.browser.mjs). */
 const settings: Setting[] = [
   ['Your time zone', 'general', null, id('owner-time-zone'), 'timezone clock time zone'],
   ['Theme', 'general', null, id('dashboard-theme'), 'appearance dark light mode night colours colors look'],
-  ['Parts of Nocheh', 'features', null, text('Parts of Nocheh'), 'features on off what this install uses'],
-  ['Pages in the menu', 'features', null, text('Pages in the menu'), 'hide show sidebar navigation tracker'],
+  ['Parts of Nocheh', 'general', null, text('Parts of Nocheh'), 'features on off what this install uses'],
+  ['Pages in the menu', 'general', null, text('Pages in the menu'), 'hide show sidebar navigation tracker'],
   ['Telegram on/off', 'telegram', null, id('telegram-enabled'), 'bot connect turn on off'],
   ['Bot token', 'telegram', null, id('telegram-token'), 'telegram key botfather'],
   ['Your Telegram user ID', 'telegram', null, id('telegram-owner'), 'owner account'],
@@ -52,9 +59,9 @@ const settings: Setting[] = [
   ['Mini app address', 'telegram', 'miniapp', id('mini-app-url'), 'url link'],
   ['Mini app tunnel token', 'telegram', 'miniapp', id('mini-app-tunnel'), 'cloudflare'],
   ['WhatsApp on/off', 'whatsapp', null, id('whatsapp-enabled'), 'linked device turn on off'],
-  ['Your WhatsApp number', 'whatsapp', null, id('whatsapp-owner'), 'owner phone'],
-  ['Show typing in WhatsApp', 'whatsapp', null, id('whatsapp-typing')],
-  ['React in WhatsApp', 'whatsapp', null, id('whatsapp-reactions'), 'reactions emoji'],
+  ['Your WhatsApp number', 'whatsapp', null, id('whatsapp-owner', 'whatsapp-enabled'), 'owner phone'],
+  ['Show typing in WhatsApp', 'whatsapp', null, id('whatsapp-typing', 'whatsapp-enabled')],
+  ['React in WhatsApp', 'whatsapp', null, id('whatsapp-reactions', 'whatsapp-enabled'), 'reactions emoji'],
   ['Main model', 'models', null, id('main-model'), 'default provider llm'],
   ['Replies model', 'models', null, id('reply-model'), 'answers llm'],
   ['Memory model', 'models', null, id('memory-model'), 'llm'],
@@ -64,9 +71,9 @@ const settings: Setting[] = [
   ['Voice notes model', 'models', null, id('voice-model'), 'transcription audio speech'],
   ['Monthly spending limit', 'models', null, id('monthly-limit'), 'budget cost dollars cap money'],
   ['Providers and API keys', 'models', 'providers', text('Providers'), 'openai anthropic custom key'],
-  ['Chats answered at once', 'speed', null, id('NOCHEH_PARALLEL_REPLIES'), 'parallel'],
-  ['Assistant runs at once', 'speed', null, id('NOCHEH_PARALLEL_RUNS'), 'parallel'],
-  ['Secret checks at once', 'speed', null, id('NOCHEH_PARALLEL_GUARD_CHECKS'), 'parallel'],
+  ['Chats answered at once', 'advanced', null, id('NOCHEH_PARALLEL_REPLIES'), 'speed parallel'],
+  ['Assistant runs at once', 'advanced', null, id('NOCHEH_PARALLEL_RUNS'), 'speed parallel'],
+  ['Secret checks at once', 'advanced', null, id('NOCHEH_PARALLEL_GUARD_CHECKS'), 'speed parallel'],
   ['Change password', 'privacy', null, id('password-current'), 'sign in login'],
   ['Signed in elsewhere', 'privacy', null, text('Signed in elsewhere'), 'sessions sign out devices'],
   ['Secret check', 'privacy', null, text('Hide secrets from the assistant'), 'guard passwords keys'],
@@ -85,7 +92,9 @@ const settings: Setting[] = [
   ['Member jobs spending', 'assistant', 'jobs', id('job-member_notice_usd'), 'background jobs dollars pause'],
   ['Sealed box for jobs', 'assistant', 'jobs', id('job-box-tools'), 'background jobs sandbox'],
   ['Built-in instructions', 'assistant', 'instructions', text('Built-in instructions'), 'prompts wording texts'],
-  ['Task statuses', 'tasks', null, text('Statuses'), 'to do in progress done'],
+  ['Task statuses', 'tasks', null, text('Statuses'), 'to do in progress done stages'],
+  ['Stage in Telegram topic names', 'tasks', null, id('topic-names'), 'forum topics rename'],
+  ['Update tasks from group messages', 'tasks', null, id('auto-update'), 'automatic auto update'],
   ['Task priorities', 'tasks', 'priorities', text('Priorities'), 'urgent high low'],
   ['Task columns', 'tasks', 'columns', text('Your columns'), 'fields'],
   ['Machine control', 'machines', null, id('machine-control'), 'vm ssh computer'],
@@ -102,19 +111,32 @@ const elsewhere: {
   {
     title: 'Hide replaced facts',
     page: 'memory',
-    params: {view: 'longterm', tab: 'cleanup'},
+    params: {view: 'longterm'},
     target: id('memory-retire-old-facts'),
     keywords: 'honcho clean-up',
   },
-  {title: 'Hide unused facts', page: 'memory', params: {}, target: text('Hide unused facts'), keywords: 'clean-up'},
+  {
+    title: 'Hide unused facts',
+    page: 'memory',
+    params: {list: 'hidden'},
+    target: id('memory-hide-unused'),
+    keywords: 'clean-up',
+  },
   {
     title: 'Learn Facts and People facts',
     page: 'memory',
-    params: {},
+    params: {view: 'longterm'},
     target: id('memory-facts-learning'),
     keywords: 'facts learning off switch people facts',
   },
 ];
+
+/** Where a tab is found: on Tasks, inside the tab that holds it, such as "Tasks › Finished". */
+function tabPlace(page: PageId, id: string): string {
+  const holder =
+    page === 'tasks' && taskTabs.find(tab => tab.id !== id && (tab.views as readonly string[]).includes(id));
+  return pageTitles[page] + (holder ? ' › ' + holder.label : '');
+}
 
 const settingsTabLabel = (view: string) => (pageTabs.settings as Record<string, string>)[view]!;
 
@@ -129,7 +151,7 @@ export function staticItems(): SearchItem[] {
         key: `tab:${page}:${tab.id}`,
         group: 'Pages',
         title: tab.label,
-        detail: pageTitles[page],
+        detail: tabPlace(page, tab.id),
         href: tab.href,
       });
     });
@@ -190,4 +212,54 @@ export function rank<T extends Pick<SearchItem, 'title' | 'detail' | 'keywords'>
     .filter(row => row.score > 0)
     .sort((a, b) => b.score - a.score || a.index - b.index)
     .map(row => row.item);
+}
+
+/** Results of one kind, such as chats or tasks. */
+export const LIMIT = 5;
+
+export type FoundProject = {id: string; name: string | null; state?: string; groups?: string[]};
+
+/** The projects a text finds, best name first; archived ones last, since an old one can have a live thing's name. */
+export function projectItems(projects: FoundProject[], query: string): SearchItem[] {
+  const items = (archived: boolean) =>
+    rank(
+      projects
+        .filter(project => (project.state === 'archived') === archived)
+        .map(project => ({
+          key: 'project:' + project.id,
+          group: 'Projects',
+          title: project.name ?? 'Unnamed project',
+          detail: archived ? 'Archived project' : 'Project',
+          href: href('projects', {project: project.id}),
+        })),
+      query,
+    );
+  return [...items(false), ...items(true)].slice(0, LIMIT);
+}
+
+/**
+ * The chats the server found for a text, best name first. It also finds every topic of a group by the group's name, in no
+ * order: those would push the group itself out, and the group's page lists them, so only a topic whose own name matches
+ * shows.
+ */
+export function chatItems(chats: Chat[], query: string, projects: FoundProject[]): SearchItem[] {
+  const found = new Set(chats.map(chat => chat.space_id));
+  const kind = (chat: Chat) => {
+    if (chat.kind === 'topic') return 'Topic' + (chat.parent_name ? ' in ' + chat.parent_name : '');
+    if (chat.kind !== 'group') return 'Private chat';
+    const project = projects.find(item => item.state !== 'archived' && item.groups?.includes(chat.space_id));
+    return 'Group' + (project?.name ? ' in ' + project.name : '');
+  };
+  return chats
+    .map(chat => ({chat, score: score({title: chatName(chat), keywords: chat.username ?? ''}, query)}))
+    .filter(({chat, score}) => score > 0 || chat.kind !== 'topic' || !found.has(chat.parent_space ?? ''))
+    .sort((a, b) => b.score - a.score || Number(a.chat.kind === 'topic') - Number(b.chat.kind === 'topic'))
+    .slice(0, LIMIT)
+    .map(({chat}) => ({
+      key: 'chat:' + chat.space_id,
+      group: 'Chats',
+      title: chatName(chat),
+      detail: kind(chat),
+      href: href('chats', {chat: chat.space_id}),
+    }));
 }

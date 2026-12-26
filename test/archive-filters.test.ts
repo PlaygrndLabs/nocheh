@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {archiveFilters,matchesArchiveFilters,privateChatsParams} from '../src/archive-filters.js';
+import {archiveFilters,matchesArchiveFilters,privateChatsParams,topicSql} from '../src/archive-filters.js';
 
 test('archive filters are explicit, bounded and distinguish retry from uncertain delivery',()=>{
  const filters=archiveFilters(new URLSearchParams({kind:'incoming',scope:'owner',reply:'failed'}));
@@ -67,4 +67,14 @@ test('until its chats are resolved, the split shows nothing either way',()=>{
   for(const scope of ['701','123','-1001000000001'])assert.equal(matchesArchiveFilters({kind:'telegram_update',scope},undefined,filters),false,split+' '+scope);
   assert.deepEqual(privateChatsParams(filters),[[],true],'in SQL: matches no scope');
  }
+});
+
+test('a topic narrows a chosen chat, and is refused without one',()=>{
+ const filters=archiveFilters(new URLSearchParams({scope:'-10042',topic:'7'}));
+ assert.deepEqual(filters,{kind:'',scope:'-10042',topic:'7',reply:''});
+ assert.equal(matchesArchiveFilters({kind:'telegram_update',scope:'-10042',topic:'7'},undefined,filters),true);
+ assert.equal(matchesArchiveFilters({kind:'telegram_update',scope:'-10042',topic:'8'},undefined,filters),false);
+ assert.equal(matchesArchiveFilters({kind:'telegram_update',scope:'-10042'},undefined,filters),false,'a message in no topic');
+ assert.throws(()=>archiveFilters(new URLSearchParams({topic:'7'})),{code:'invalid_archive_filter'});
+ assert.equal(topicSql(archiveFilters(new URLSearchParams({scope:'-10042'})),'$7'),'','without a topic the read is unchanged');
 });

@@ -19,16 +19,19 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet';
 import {cn} from '../lib/utils';
+import {PathLine, type Step} from './item-header';
 import {Dot, type Tone} from './status';
 
 /**
- * A page: its heading with what can be done beside it, one line that sums it up, then its cards. A heading that is a
- * choice itself, such as which list shows, goes in `heading`, and `title` is read out.
+ * A page: the steps above what it shows, if any, its heading with what can be done beside it, one line that sums it up,
+ * then its cards. A heading that is a choice itself, such as which list shows, goes in `heading`, and `title` is read
+ * out.
  */
 export function PhonePage({
   title,
   heading,
   back,
+  path,
   actions,
   summary,
   className,
@@ -38,6 +41,8 @@ export function PhonePage({
   heading?: React.ReactNode;
   /** Where the arrow before the heading leads, for a page inside another. */
   back?: {href: string; label: string};
+  /** The steps above what it shows, each a link. */
+  path?: Step[];
   actions?: React.ReactNode;
   summary?: React.ReactNode;
   className?: string;
@@ -46,6 +51,7 @@ export function PhonePage({
   return (
     <div className={cn('mx-auto w-full max-w-xl space-y-4 px-4 pt-3 pb-8', className)}>
       <header className="space-y-1.5">
+        {!!path?.length && <PathLine path={path} />}
         <div className="flex min-h-10 items-center gap-1">
           {back && (
             <Button variant="ghost" size="icon-lg" className="-ml-2.5" aria-label={back.label} asChild>

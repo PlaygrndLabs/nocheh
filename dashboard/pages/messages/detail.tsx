@@ -39,7 +39,8 @@ import {Drawer, useFeedback} from '../../ui/overlay';
 import {GuardEditor} from './agent-copy';
 import {HideControl} from './hide';
 import {seenRows} from './list';
-import {useChatNames} from './chat-names';
+import {ChatPlace} from './chat-filter';
+import {useMessagePlace} from './chat-names';
 import {useCommand} from './use-command';
 import {LearnedSection, ThreadSection} from './thread';
 import {GeneratedVersions, Reprocess} from './versions';
@@ -67,19 +68,22 @@ export function MessageDrawer({
   onOpen: (id: string) => void;
 }) {
   const record = useResource<any>(id ? '/events/' + id : null, 15000);
-  const chatName = useChatNames();
+  const place = useMessagePlace();
   const data = record.data?.id === id ? record.data : null;
   const kind: string | undefined = data?.event?.kind;
   const row = id ? seenRows.get(id) : undefined;
-  const title = !data
-    ? 'Message'
-    : (isAssistant(kind)
+  const title = !data ? (
+    'Message'
+  ) : (
+    <>
+      {isAssistant(kind)
         ? 'Assistant reply'
         : (data.reaction_preview ?? row?.reaction_preview)
           ? 'Reaction'
-          : 'Message') +
-      ' in ' +
-      chatName(data.event?.scope ?? row?.scope ?? '');
+          : 'Message'}{' '}
+      in <ChatPlace place={place(data.event?.scope ?? row?.scope ?? '', row?.topic_chat)} />
+    </>
+  );
   return (
     <Drawer
       open={!!id}

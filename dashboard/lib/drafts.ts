@@ -3,7 +3,7 @@
  * the same bottom save bar: a form registers its unsaved edits here while it
  * has any, and the bar saves or discards them together with settings.
  */
-import {useEffect, useRef, useSyncExternalStore} from 'react';
+import {createContext, useContext, useEffect, useRef, useSyncExternalStore} from 'react';
 
 export type DraftSource = {
   id: string;
@@ -13,12 +13,15 @@ export type DraftSource = {
   save: () => Promise<void>;
   discard: () => void;
 };
+/** The tab of a page a form is on, so the page can mark that tab and keep it while the form has unsaved edits. */
+export const DraftTab = createContext('');
+type Listed = DraftSource & {tab: string};
 
-let sources: DraftSource[] = [];
+let sources: Listed[] = [];
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach(listener => listener());
 
-function put(source: DraftSource) {
+function put(source: Listed) {
   sources = [...sources.filter(s => s.id !== source.id), source];
   emit();
 }
@@ -32,6 +35,7 @@ function drop(id: string) {
 export function useDraftSource(source: DraftSource | null) {
   const latest = useRef(source);
   latest.current = source;
+  const tab = useContext(DraftTab);
   const id = source?.id;
   const active = !!source && source.labels.length > 0;
   const key = active ? source!.labels.join('\u0000') : '';
@@ -43,15 +47,16 @@ export function useDraftSource(source: DraftSource | null) {
     }
     put({
       id,
+      tab,
       labels: latest.current!.labels,
       save: () => latest.current!.save(),
       discard: () => latest.current!.discard(),
     });
-  }, [id, active, key]);
+  }, [id, active, key, tab]);
   useEffect(() => () => void (id && drop(id)), [id]);
 }
 
-export function useDraftSources(): DraftSource[] {
+export function useDraftSources(): Listed[] {
   return useSyncExternalStore(
     listener => {
       listeners.add(listener);

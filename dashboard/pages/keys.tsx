@@ -1,7 +1,7 @@
 /**
  * Keys (ADR-0307): each person's keys, the owner first and then each member, on or paused, with how many are open and
- * when one was last used; and "Stop everything now", which ends every key and everything waiting on one, then gives the
- * agent a new login. A member's pause stays on the Members page.
+ * when one was last used, by the names the Members page shows; and "Stop everything now", which ends every key and everything waiting on one, then gives the
+ * agent a new login. A member's pause stays on the Members page, which their name opens.
  */
 import {useEffect, useState, useSyncExternalStore} from 'react';
 import {KeyRound, OctagonX} from 'lucide-react';
@@ -18,13 +18,23 @@ import {Dot} from '../ui/status';
 import {useFeedback} from '../ui/overlay';
 import {Page} from '../ui/page';
 import {elapsed} from '../ui/save-bar';
-import {handle} from './members/model';
-import {memberHref} from './members/hooks';
+import {personName} from './members/model';
+import {memberHref, useKnownPeople, useMembers} from './members/hooks';
 
-/** The name a person shows by: "You" for the owner; a member's name, @username, or "Member". */
-function personName(person: KeyPerson): string {
-  if (person.person === 'owner') return 'You';
-  return person.name?.trim() || handle(person.username) || 'Member';
+/** What a person shows by: "You" for the owner, and for a member the name the Members page shows. */
+function useKeyNames() {
+  const members = useMembers();
+  const known = useKnownPeople();
+  return {
+    settled: !!members.data || !!members.error,
+    name: (person: KeyPerson): string =>
+      person.person === 'owner'
+        ? 'You'
+        : personName(
+            members.data?.members.find(member => member.id === person.person) ?? {...person, telegram_id: null},
+            known,
+          ),
+  };
 }
 
 const plural = (count: number, one: string, many = one + 's') =>
@@ -43,11 +53,12 @@ export function lastStopLine(stopped: {at: string} & KeyStopCounts): string {
 }
 
 function People({list, loading}: {list: KeyList | null; loading: boolean}) {
-  const people = list?.people ?? [];
+  const names = useKeyNames();
+  const people = names.settled ? (list?.people ?? []) : [];
   return (
     <Section>
-      {loading && <LoadingRows rows={2} />}
-      {list && !people.length && <EmptyState icon={KeyRound} title="No one has keys yet" />}
+      {(loading || (list && !names.settled)) && <LoadingRows rows={2} />}
+      {list && !list.people.length && <EmptyState icon={KeyRound} title="No one has keys yet" />}
       {people.length > 0 && (
         <Table stack aria-label="People and their keys">
           <TableHeader>
@@ -60,7 +71,7 @@ function People({list, loading}: {list: KeyList | null; loading: boolean}) {
           </TableHeader>
           <TableBody>
             {people.map(person => {
-              const name = personName(person);
+              const name = names.name(person);
               return (
                 <TableRow key={person.person}>
                   <TableCell className="max-w-0 sm:w-[35%] stacked:w-full stacked:max-w-none">
@@ -284,7 +295,7 @@ export default function KeysPage() {
   return (
     <Page
       title="Keys"
-      description="Each reply or run gets its own key, which ends when it is done. Pausing a member ends their keys."
+      description="Each reply or run gets its own key, which ends when it is done. Pausing a member, on their own page, ends their keys."
     >
       {list.error && !list.data && <LoadError what="keys" onRetry={() => void refreshResources()} />}
       <People list={list.data} loading={!list.data && !list.error} />

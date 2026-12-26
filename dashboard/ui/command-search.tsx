@@ -8,20 +8,30 @@ import {Dialog as DialogPrimitive} from 'radix-ui';
 import {CornerDownLeft, Search} from 'lucide-react';
 import {Spinner} from '@/components/ui/spinner';
 import {apiGet} from '../lib/api';
-import {chatName, type Chat, type Directory} from '../lib/chats-model';
+import type {Chat, Directory} from '../lib/chats-model';
 import {href} from '../lib/routes';
-import {rank, scheduleRowId, staticItems, type SearchItem, type SearchTarget} from '../lib/search';
+import {scheduleStateKey} from '../lib/schedule-format';
+import {
+  chatItems,
+  LIMIT,
+  projectItems,
+  rank,
+  scheduleRowId,
+  staticItems,
+  type FoundProject,
+  type SearchItem,
+  type SearchTarget,
+} from '../lib/search';
 import {cn} from '../lib/utils';
 
-const LIMIT = 5;
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 export const searchShortcut = isMac ? '⌘K' : 'Ctrl K';
 
 type Named = {id: string; name: string | null};
 type Lists = {
   members: (Named & {username: string | null})[];
-  projects: (Named & {description?: string})[];
-  schedules: {id: string; profile: string; name: string; schedule: string}[];
+  projects: FoundProject[];
+  schedules: {id: string; profile: string; name: string; state: string; enabled: boolean; saved?: boolean}[];
 };
 
 /** Lists small enough to load whole once the search opens; each is matched here as the owner types. */
@@ -34,31 +44,20 @@ async function loadLists(): Promise<Lists> {
   return {members: members?.members ?? [], projects: projects?.projects ?? [], schedules: schedules?.schedules ?? []};
 }
 
-const chatKind = (chat: Chat) =>
-  chat.kind === 'topic'
-    ? 'Topic' + (chat.parent_name ? ' in ' + chat.parent_name : '')
-    : chat.kind === 'group'
-      ? 'Group'
-      : 'Private chat';
+/** What the server found for a text. Its chats are ranked here, with the projects their groups are in. */
+type Found = {query: string; chats: Chat[]; items: SearchItem[]};
 
 /** Chats, people and tasks are many, so the server finds them by the typed text. */
-async function findOnServer(query: string, signal: AbortSignal): Promise<SearchItem[]> {
+async function findOnServer(query: string, signal: AbortSignal): Promise<Found> {
   const q = encodeURIComponent(query);
   const [chats, people, tasks] = await Promise.all([
-    apiGet<Directory>(`/conversations?limit=${LIMIT}&q=${q}`, {signal}).catch(() => null),
+    apiGet<Directory>(`/conversations?limit=100&q=${q}`, {signal}).catch(() => null),
     apiGet<{entities: Named[]}>(`/entities?kind=person&state=active&after=&q=${q}`, {signal}).catch(() => null),
     apiGet<{tasks: {id: string; title: string; state: string}[]}>(`/tasks?state=all&limit=${LIMIT}&q=${q}`, {
       signal,
     }).catch(() => null),
   ]);
-  return [
-    ...(chats?.items ?? []).slice(0, LIMIT).map(chat => ({
-      key: 'chat:' + chat.space_id,
-      group: 'Chats',
-      title: chatName(chat),
-      detail: chatKind(chat),
-      href: href('chats', {chat: chat.space_id}),
-    })),
+  const items = [
     ...(people?.entities ?? []).slice(0, LIMIT).map(person => ({
       key: 'person:' + person.id,
       group: 'People',
@@ -74,6 +73,7 @@ async function findOnServer(query: string, signal: AbortSignal): Promise<SearchI
       href: href('tasks', {task: task.id}),
     })),
   ];
+  return {query, chats: chats?.items ?? [], items};
 }
 
 function listItems(lists: Lists | null, query: string): SearchItem[] {
@@ -86,22 +86,23 @@ function listItems(lists: Lists | null, query: string): SearchItem[] {
     detail: 'Member',
     href: href('members', {member: member.id}),
   }));
-  const projects = lists.projects.map(project => ({
-    key: 'project:' + project.id,
-    group: 'Projects',
-    title: project.name ?? 'Unnamed project',
-    detail: 'Projects',
-    href: href('projects', {project: project.id}),
-  }));
-  const schedules = lists.schedules.map(row => ({
-    key: 'schedule:' + row.profile + ':' + row.id,
-    group: 'Schedules',
-    title: row.name,
-    detail: 'Schedule',
-    href: href('schedules'),
-    target: {id: scheduleRowId(row)},
-  }));
-  return [members, projects, schedules].flatMap(group => rank(group, query).slice(0, LIMIT));
+  const schedules = lists.schedules.map(row => {
+    // Finished ones are folded away on the page, so they open on their own list.
+    const finished = scheduleStateKey(row) === 'finished';
+    return {
+      key: 'schedule:' + row.profile + ':' + row.id,
+      group: 'Schedules',
+      title: row.name,
+      detail: finished ? 'Finished schedule' : 'Schedule',
+      href: href('schedules', {state: finished ? 'finished' : null}),
+      target: {id: scheduleRowId(row)},
+    };
+  });
+  return [
+    ...rank(members, query).slice(0, LIMIT),
+    ...projectItems(lists.projects, query),
+    ...rank(schedules, query).slice(0, LIMIT),
+  ];
 }
 
 function findTarget(target: SearchTarget): HTMLElement | null {
@@ -110,8 +111,8 @@ function findTarget(target: SearchTarget): HTMLElement | null {
   const visible = (element: Element | null): element is HTMLElement =>
     !!element && element instanceof HTMLElement && !element.closest('[hidden]') && main.contains(element);
   if ('id' in target) {
-    const element = document.getElementById(target.id);
-    return visible(element) ? element : null;
+    const shown = [target.id, target.or].map(id => (id ? document.getElementById(id) : null));
+    return shown.find(visible) ?? null;
   }
   const wanted = target.text.trim();
   for (const element of main.querySelectorAll('h2, h3, label, legend, p'))
@@ -201,7 +202,7 @@ export function CommandSearch({open: shown, onOpenChange}: {open: boolean; onOpe
   const [typed, setTyped] = React.useState('');
   const [active, setActive] = React.useState(0);
   const [lists, setLists] = React.useState<Lists | null>(null);
-  const [found, setFound] = React.useState<{query: string; items: SearchItem[]} | null>(null);
+  const [found, setFound] = React.useState<Found | null>(null);
   const listRef = React.useRef<HTMLDivElement>(null);
   // Once a result is chosen, the cursor goes where the result leads, not back to what opened the search.
   const chosen = React.useRef(false);
@@ -239,8 +240,8 @@ export function CommandSearch({open: shown, onOpenChange}: {open: boolean; onOpe
     if (!shown || !query) return;
     const controller = new AbortController();
     const timer = setTimeout(() => {
-      void findOnServer(query, controller.signal).then(items => {
-        if (!controller.signal.aborted) setFound({query, items});
+      void findOnServer(query, controller.signal).then(answer => {
+        if (!controller.signal.aborted) setFound(answer);
       });
     }, 150);
     return () => {
@@ -255,7 +256,7 @@ export function CommandSearch({open: shown, onOpenChange}: {open: boolean; onOpe
     const local = rank(fixed, query);
     const pages = local.filter(item => item.group === 'Pages').slice(0, 6);
     const settings = local.filter(item => item.group === 'Settings').slice(0, 6);
-    const server = found?.items ?? [];
+    const server = found ? [...chatItems(found.chats, found.query, lists?.projects ?? []), ...found.items] : [];
     const messages: SearchItem = {
       key: 'messages:' + query,
       group: 'Messages',

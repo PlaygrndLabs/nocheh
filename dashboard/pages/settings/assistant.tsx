@@ -1,5 +1,5 @@
 /** Settings › Assistant: how much Nocheh may do without asking, its role and skills for your private chat and for groups, the tools every chat may use, limits for each chat and for background jobs, the sealed box for jobs, and its built-in instructions. */
-import {useEffect, useState} from 'react';
+import {useState} from 'react';
 import {RotateCcw} from 'lucide-react';
 import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';
@@ -126,45 +126,46 @@ type Prefs = {
   origins: Record<string, string>;
 };
 
+type LimitEdits = {revision: string | null; changes: Record<string, any>};
+
 function Limits() {
   const profiles = useResource<any>('/memory/profiles');
   const chats = useChatDirectory();
   const [scope, setScope] = useState('');
   const path = scope ? '/memory/preferences?scope=' + encodeURIComponent(scope) : '/policy';
   const prefs = useResource<Prefs>(path);
-  const [changes, setChanges] = useState<Record<string, any>>({});
-  const [revision, setRevision] = useState<string | null>(null);
-  useEffect(() => {
-    setChanges({});
-    setRevision(null);
-  }, [scope]);
+  // Unsaved edits of each chat, by its scope, so choosing another chat keeps them; '' holds the defaults.
+  const [edits, setEdits] = useState<Record<string, LimitEdits>>({});
+  const changes = edits[scope]?.changes ?? {};
   // Named from the chat directory; a chat it doesn't know is never named by its id (ADR-0252).
   const chatLabel = (id: string, owner: boolean) =>
     owner ? 'Your private chat' : chatName(chats.find(id) ?? unknownChat(id));
   const data = prefs.data && (!scope || prefs.data.scope === scope) ? prefs.data : null;
+  const put = (at: string, next: LimitEdits | null) =>
+    setEdits(({[at]: _old, ...rest}) => (next && Object.keys(next.changes).length ? {...rest, [at]: next} : rest));
   const edit = (key: string, value: any) => {
-    setRevision(current => current ?? data?.revision ?? null);
-    setChanges(current => {
-      const next = {...current};
-      if (value !== null && value === data?.values[key] && data?.origins[key] === (scope ? 'profile' : 'global'))
-        delete next[key];
-      else next[key] = value;
-      return next;
-    });
+    const next = {...changes};
+    if (value !== null && value === data?.values[key] && data?.origins[key] === (scope ? 'profile' : 'global'))
+      delete next[key];
+    else next[key] = value;
+    put(scope, {revision: edits[scope]?.revision ?? data?.revision ?? null, changes: next});
   };
-  const where = scope
-    ? chatLabel(scope, (profiles.data?.profiles ?? []).find((p: any) => p.scope === scope)?.owner)
-    : 'every chat';
+  const where = (at: string) =>
+    at ? chatLabel(at, (profiles.data?.profiles ?? []).find((p: any) => p.scope === at)?.owner) : 'every chat';
+  // A chat's saved version also covers the defaults, so the defaults are saved last.
+  const edited = Object.keys(edits).sort((a, b) => Number(!a) - Number(!b));
   useDraftSource({
-    id: 'assistant-limits:' + (scope || 'global'),
-    labels: Object.keys(changes).map(key => (names[key]?.[0] ?? key) + ' (' + where + ')'),
+    id: 'assistant-limits',
+    labels: edited.flatMap(at =>
+      Object.keys(edits[at]!.changes).map(key => (names[key]?.[0] ?? key) + ' (' + where(at) + ')'),
+    ),
     save: async () => {
       try {
-        if (scope) await apiPost('/memory/preferences', {scope, revision: revision ?? data?.revision, changes});
-        else await apiPost('/policy', {changes, revision: revision ?? data?.revision});
-        setChanges({});
-        setRevision(null);
-        await refreshResources();
+        for (const at of edited) {
+          await apiPost(at ? '/memory/preferences' : '/policy', {...(at ? {scope: at} : {}), ...edits[at]});
+          put(at, null);
+          await refreshResources();
+        }
       } catch (e) {
         throw new Error(
           conflict(e)
@@ -173,10 +174,7 @@ function Limits() {
         );
       }
     },
-    discard: () => {
-      setChanges({});
-      setRevision(null);
-    },
+    discard: () => setEdits({}),
   });
 
   return (
@@ -185,11 +183,15 @@ function Limits() {
         title="Assistant limits"
         description="Defaults apply to every chat; a chat can have its own values. No restart needed."
         action={
-          <NativeSelect aria-label="Which chat" value={scope} onChange={e => setScope(e.target.value)} className="w-56">
-            <NativeSelectOption value="">Defaults for every chat</NativeSelectOption>
+          <NativeSelect aria-label="Which chat" value={scope} onChange={e => setScope(e.target.value)} className="w-72">
+            <NativeSelectOption value="">
+              Defaults for every chat
+              {edits[''] && ' (edited)'}
+            </NativeSelectOption>
             {(profiles.data?.profiles ?? []).map((p: any) => (
               <NativeSelectOption key={p.scope} value={p.scope}>
                 {chatLabel(p.scope, p.owner)}
+                {edits[p.scope] && ' (edited)'}
               </NativeSelectOption>
             ))}
           </NativeSelect>

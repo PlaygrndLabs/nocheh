@@ -35,13 +35,7 @@ export function AllowedActions({chat, group, context}: {chat: Chat; group: boole
     <Section>
       <SectionHeader
         title="Allowed actions"
-        description={
-          chat.kind === 'topic'
-            ? group
-              ? 'Permissions belong to the whole group.'
-              : 'Permissions belong to the whole private chat.'
-            : undefined
-        }
+        description={chat.kind === 'topic' ? 'Permissions belong to the whole group.' : undefined}
       />
       <SectionBody className="pt-3">
         {!context ? (

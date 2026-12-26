@@ -11,15 +11,17 @@ The dashboard, the owner's mini app and the members' app are built from shadcn/u
 `dashboard/tailwind.css` holds one set of colours with shadcn/ui's names: `muted` and
 `accent` are soft fills, quiet text is `text-muted-foreground`, and a status is
 `success`, `warning`, `info` or `destructive`. Appearance follows the system by default; Light, Dark, or Match device
-is persisted locally (`dashboard/lib/theme.ts`), chosen from the sidebar or Settings › General. The sidebar lists each page's tabs under it (from
-`dashboard/lib/page-tabs.ts`, which the pages read too); the open page's tabs show,
-and the chevron beside a page shows or hides its tabs, remembered locally. The
+is persisted locally (`dashboard/lib/theme.ts`), chosen from the sidebar or Settings › General. The sidebar shows the active projects and their
+groups under Projects, and lists any other page's tabs under it once the chevron beside
+the page is pressed (from `dashboard/lib/page-tabs.ts`, which the pages read too); both
+are remembered locally. The
 desktop sidebar collapses to icons, and below 1024px navigation opens in a
 keyboard-accessible drawer. Refresh updates data without remounting
 the page. Hermes keeps its native interface and integration link.
 
-Background work retains global running, waiting, failed, last confirmed success and
-unpublished backlog totals, independent of table pagination and chart filters.
+Background work retains global workers, last confirmed success and unpublished backlog
+totals, independent of table pagination and chart filters. The counts above its task
+list follow the Kind filter, and a count pressed filters the list.
 Workflow history is paginated; its details drawer holds receipts, publication,
 revision-aware retry/cancel, and source links. A task's recorded reason shows
 there under **Waiting for** while the task is open, and under **Note** once it
@@ -61,20 +63,26 @@ what several pages share from `dashboard/ui/`, one file per kind:
 
 | File | Holds |
 | --- | --- |
-| `page`, `save-bar` | A page's bar with its title, actions, Save and Discard; tabs and sub-tabs |
+| `page`, `save-bar`, `leave` | A page's bar with its title, actions, Save and Discard; tabs and sub-tabs; the question before unsaved edits are left |
 | `section`, `list`, `details`, `quote` | A card with its heading and body; rows with a pill at the end; what folds; quoted text |
+| `tree`, `item-header` | Things that sit inside each other, as the rows of one table, each fold remembered; the top of one thing's own page, with the path above it, and that path alone (`PathLine`) |
 | `form`, `setting`, `choice`, `chip`, `toolbar` | Fields and tick lines; a setting as a row or a switch card; pills, cards and tiles to choose from; picked things; search and filters above a table |
 | `stat`, `status`, `pager` | Number tiles and thin bars; status words with their colour; a table's pages |
 | `overlay`, `states`, `action` | Dialogs, side panels, confirmations and toasts; loading, empty and failed; a button that shows it is busy |
 | `phone` | What the two phone apps are laid out with |
 
-Look there before writing a new part. On a phone a table marked `stack` shows each row as lines of its own;
+The phone app's one list picker is `dashboard/mini/list-picker.tsx`, its Tasks page draws the same lines by place (`by-place.tsx`) or by stage (`board.tsx`), and where a task is (list, group, topic, parent) comes from
+`dashboard/pages/tasks/places.tsx` and `path.tsx`. Look there before writing a new part. On a phone a table marked `stack` shows each row as lines of its own;
 `stack="wide"` does so in any card under 58rem, for a table with many columns. Styles for a stacked row use the
 `stacked:` variant. Look at a changed page at 360, 820 and 1024 px, where text is cut first. `npx prettier` runs on `.ts`, `.tsx` and `.css` only: the
 three HTML files are served as they are. The
 owner API client (`dashboard/lib/api.ts`), data subscriptions (`resource.ts`), routes,
 the shared settings draft store (`settings.ts`) and other draft sources (`drafts.ts`)
-live in `dashboard/lib/`. All browser code is TypeScript/TSX checked with
+live in `dashboard/lib/`. A form registers its edits with `useDraftSource`, and the page's one save bar saves them all;
+`DraftTab` keeps a tab with unsaved edits mounted. The save bar also asks before a step to another page drops them:
+`formsOf` in `routes.ts` says which addresses keep the same forms on the screen. A form that saves on its own, such as a
+task's panel, asks the same with `useLeaveQuestion`. A page that shows chats inside each other reads them with
+`useWholeDirectory` (`chat-directory.ts`): the first page of the list alone may lack a group's topics. All browser code is TypeScript/TSX checked with
 `tsconfig.dashboard.json` and formatted with Prettier (`npm run format:dashboard`,
 `npm run check:dashboard-format`). The build removes obsolete chunks and emits a
 separate chart bundle. `npm run test:dashboard` covers routes, request

@@ -4,8 +4,9 @@
  * with a link to the archived question. Read only.
  */
 import {refreshResources, useResource} from '../../lib/resource';
-import {Section, SectionHeader} from '../../ui/section';
-import {LoadError, LoadingRows} from '../../ui/states';
+import {Details} from '../../ui/details';
+import {Section} from '../../ui/section';
+import {LoadError} from '../../ui/states';
 import {StatusBadge, type Tone} from '../../ui/status';
 import {useChats, when} from '../memory/shared';
 
@@ -38,33 +39,29 @@ const reasons: Record<string, string> = {
   not_delivered: 'its answer was not sent',
 };
 
+/** Shown only once a button was offered; folded, as it is a record and nothing waits there. */
 export function PrivateAnswers({project}: {project: string}) {
   const chats = useChats();
   const list = useResource<{answers: PrivateAnswer[]; next: string | null}>(
     '/private-answers?' + new URLSearchParams({project}),
     30000,
   );
+  if (list.error && !list.data)
+    return <LoadError what="private answers" error={list.error} onRetry={() => void refreshResources()} />;
+  if (!list.data?.answers.length) return null;
   return (
-    <Section>
-      <SectionHeader
-        title="Private answers"
-        description="Under your own answer in a group of this project, Answer privately answers the same question in your private chat from all of the project’s groups. Only you can use it, and it only reads."
-        className="border-b"
-      />
-      {list.error && !list.data && (
-        <LoadError className="m-4" what="private answers" error={list.error} onRetry={() => void refreshResources()} />
-      )}
-      {!list.data && !list.error && <LoadingRows rows={2} />}
-      {list.data && !list.data.answers.length && (
-        <p className="px-4 py-4 text-sm text-muted-foreground">No button offered yet.</p>
-      )}
-      {list.data && list.data.answers.length > 0 && (
-        <ul className="divide-y text-sm">
+    <Section className="px-4 py-3">
+      <Details summary={`Private answers (${list.data.answers.length}${list.data.next ? '+' : ''})`}>
+        <p className="mb-2 text-sm text-muted-foreground">
+          Under your own answer in a group of this project, Answer privately answers the same question in your private
+          chat from all of the project’s groups. Only you can use it, and it only reads.
+        </p>
+        <ul className="divide-y text-sm" aria-label="Private answers">
           {list.data.answers.slice(0, 20).map(row => {
             const state = states[row.state] ?? {label: row.state, tone: 'neutral' as Tone};
             const reason = row.refusal_code ? (reasons[row.refusal_code] ?? row.refusal_code.replace(/_/g, ' ')) : '';
             return (
-              <li key={row.id} className="space-y-1 px-4 py-2.5">
+              <li key={row.id} className="space-y-1 py-2.5">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-medium">{chats.name(row.from_chat_id)}</span>
                   <StatusBadge tone={state.tone}>{state.label}</StatusBadge>
@@ -84,10 +81,8 @@ export function PrivateAnswers({project}: {project: string}) {
             );
           })}
         </ul>
-      )}
-      {list.data && list.data.answers.length > 20 && (
-        <p className="border-t px-4 py-2.5 text-xs text-muted-foreground">Showing the latest 20.</p>
-      )}
+        {list.data.answers.length > 20 && <p className="pt-2 text-xs text-muted-foreground">Showing the latest 20.</p>}
+      </Details>
     </Section>
   );
 }

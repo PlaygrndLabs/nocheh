@@ -4,16 +4,18 @@
  */
 import * as React from 'react';
 import {useState} from 'react';
-import {CalendarClock, Flag, Folder, Plus, Tag} from 'lucide-react';
+import {CalendarClock, Flag, Folder, Hash, Plus, Tag} from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {cn} from '../lib/utils';
+import type {Chat} from '../lib/chats-model';
 import {Action} from '../ui/action';
 import {useFeedback} from '../ui/overlay';
 import {FloatingAction, overlayControl, Sheet} from '../ui/phone';
 import {Notice} from '../ui/states';
 import {useCommand} from '../pages/memory/shared';
-import {day, priorityOf, scopeName, type Scope, type TaskSettings} from '../pages/tasks/model';
+import {day, liveScopes, priorityOf, scopeName, type Scope, type TaskSettings} from '../pages/tasks/model';
+import {ownName} from './places';
 
 const LIST_KEY = 'nocheh.mini-add-list';
 /** The list the last task was added to on this phone, for when the page shows every list. */
@@ -58,22 +60,28 @@ function Pick({
 }
 
 export function AddTask({
-  scopes,
+  scopes: known,
   scope,
+  group,
   tags,
   tag,
   settings,
   due: initialDue,
+  onTrack,
 }: {
   scopes: Scope[];
   /** The list the page shows, or 'all'. */
   scope: string;
+  /** The group or topic of that list the page shows: a task added there is about it. */
+  group: Chat | null;
   tags: string[];
   /** The tag the page is filtered by: a task added there gets it. */
   tag: string | null;
   settings: TaskSettings;
   /** Today's tasks start due today, and Upcoming's tomorrow. */
   due: string;
+  /** Leaves this sheet for the one that tracks a whole topic as one task. */
+  onTrack: () => void;
 }) {
   const command = useCommand();
   const feedback = useFeedback();
@@ -83,11 +91,14 @@ export function AddTask({
   const [due, setDue] = useState<string | null>(null);
   const [priority, setPriority] = useState(0);
   const [chosenTag, setChosenTag] = useState<string | null>(null);
+  // An archived project takes no new task.
+  const scopes = liveScopes(known);
   const target = list ?? (scope === 'all' ? lastList(scopes) : scope);
   const dueDay = due ?? initialDue;
   const taskTag = chosenTag ?? tag ?? '';
   const projects = scopes.some(row => row.id !== 'personal');
-  const targetName = scopeName(scopes.find(row => row.id === target));
+  const place = target === scope ? group : null;
+  const targetName = place ? ownName(place) : scopeName(scopes.find(row => row.id === target));
   const close = () => {
     setOpen(false);
     setTitle('');
@@ -102,6 +113,7 @@ export function AddTask({
     const created = await command.run('/tasks', {
       title,
       scope: target,
+      ...(place ? {group: place.space_id} : {}),
       ...(taskTag ? {tags: [taskTag]} : {}),
       ...(dueDay ? {due_on: dueDay} : {}),
       ...(priority ? {priority} : {}),
@@ -222,8 +234,22 @@ export function AddTask({
             )}
           </div>
           {command.error && <Notice tone="bad">{command.error}</Notice>}
-          <div className="flex items-center gap-3">
-            <p className="flex-1 text-sm text-muted-foreground">Only the title is needed.</p>
+          <div className="flex items-center justify-between gap-3">
+            {projects ? (
+              <Button
+                type="button"
+                variant="ghost"
+                className="-ml-3 text-muted-foreground"
+                onClick={() => {
+                  close();
+                  onTrack();
+                }}
+              >
+                <Hash aria-hidden /> Track a topic instead
+              </Button>
+            ) : (
+              <p className="text-sm text-muted-foreground">Only the title is needed.</p>
+            )}
             <Action type="submit" size="lg" busy={command.busy} disabled={!title.trim()}>
               <Plus aria-hidden /> Add
             </Action>

@@ -3,20 +3,33 @@ import * as React from 'react';
 import {ChevronRight} from 'lucide-react';
 import {Collapsible, CollapsibleContent, CollapsibleTrigger} from '@/components/ui/collapsible';
 
-/** Collapsible extra detail, closed by default. What was typed inside stays while it is folded. */
+/**
+ * Collapsible extra detail, closed by default. What was typed inside stays while it is folded. `open` may turn on later,
+ * once the page knows; turning it off leaves the fold as it is. With `onOpenChange` the one who shows it keeps whether
+ * it is open.
+ */
 export function Details({
   summary,
   children,
   className,
   open = false,
+  onOpenChange,
 }: {
   summary: React.ReactNode;
   children: React.ReactNode;
   className?: string;
   open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }) {
+  const [shown, setShown] = React.useState(open);
+  React.useEffect(() => {
+    if (open) setShown(true);
+  }, [open]);
   return (
-    <Collapsible defaultOpen={open} className={className}>
+    <Collapsible
+      {...(onOpenChange ? {open, onOpenChange} : {open: shown, onOpenChange: setShown})}
+      className={className}
+    >
       <CollapsibleTrigger className="group/details flex items-center gap-1 rounded-sm text-left text-sm font-medium text-muted-foreground outline-none select-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50">
         <ChevronRight
           aria-hidden

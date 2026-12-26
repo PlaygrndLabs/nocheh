@@ -21,32 +21,40 @@ export type Profile = {
   latest?: boolean;
 };
 
+/** One part of the picker, such as "Earlier notes", with its profiles in the order shown. */
+export type ProfileGroup = {label: string; profiles: Profile[]};
+
 /**
- * The Notes page's chats in the order shown: your own chats and groups first, then your questions about a member, then
- * members' chats. A chat listed more than once (one per setup) shows its current notes first, its earlier ones after,
- * oldest first, then the rest of that chat (private answers) as listed; one that was never written (not on disk) is left
- * out when the chat has notes from another setup. The page opens on your private chat's current notes.
+ * The Notes page's profiles as its picker groups them. "Chats" holds the notes in use now: your private chat, the groups,
+ * then members' chats. A chat listed more than once (one per setup) keeps its older notes under "Earlier notes", oldest
+ * first; one that was never written (not on disk) is left out when the chat has notes from another setup. "Answers in
+ * private" holds what each private answer, and each of your questions about a member, wrote on its own, newest first. The
+ * page opens on your private chat's current notes.
  */
-export function notesProfiles(listed: Profile[]): {list: Profile[]; first: Profile | null} {
+export function notesProfiles(listed: Profile[]): {list: Profile[]; groups: ProfileGroup[]; first: Profile | null} {
   const usable = listed.filter(
     p => p.exists !== false || !listed.some(q => q !== p && q.scope === p.scope && q.latest),
   );
-  const seen = new Map<string, number>();
-  usable.forEach((p, i) => seen.has(p.scope) || seen.set(p.scope, i));
-  const order = (p: Profile) => (p.member ? 2 : p.member_read ? 1 : 0);
-  const list = usable
-    .map((p, i) => ({p, i}))
-    .sort(
-      (a, b) =>
-        order(a.p) - order(b.p) ||
-        seen.get(a.p.scope)! - seen.get(b.p.scope)! ||
-        Number(b.p.latest === true) - Number(a.p.latest === true) ||
-        Number(a.p.latest !== false) - Number(b.p.latest !== false) ||
-        (a.p.latest === false ? (a.p.guard_epoch ?? 0) - (b.p.guard_epoch ?? 0) : 0) ||
-        a.i - b.i,
-    )
-    .map(({p}) => p);
-  return {list, first: list.find(p => p.owner && p.latest) ?? list[0] ?? null};
+  const answer = (p: Profile) => !!p.private_answer || !!p.member_read;
+  const order = (p: Profile) => (p.owner ? 0 : p.member ? 2 : 1);
+  const asked = (p: Profile) => Date.parse(p.answer_at ?? '') || 0;
+  // A sort keeps the listed order of the ones it finds equal.
+  const own = usable.filter(p => !answer(p)).sort((a, b) => order(a) - order(b));
+  const scopes = [...new Set(own.map(p => p.scope))];
+  const groups = [
+    {label: 'Chats', profiles: own.filter(p => p.latest !== false)},
+    {
+      label: 'Earlier notes',
+      profiles: own
+        .filter(p => p.latest === false)
+        .sort(
+          (a, b) => scopes.indexOf(a.scope) - scopes.indexOf(b.scope) || (a.guard_epoch ?? 0) - (b.guard_epoch ?? 0),
+        ),
+    },
+    {label: 'Answers in private', profiles: usable.filter(answer).sort((a, b) => asked(b) - asked(a))},
+  ].filter(group => group.profiles.length);
+  const list = groups.flatMap(group => group.profiles);
+  return {list, groups, first: list.find(p => p.owner && p.latest) ?? list[0] ?? null};
 }
 
 /** An earlier setup's notes for a chat listed more than once, numbered oldest first: " · earlier notes 1". */

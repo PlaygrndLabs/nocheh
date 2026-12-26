@@ -1,7 +1,8 @@
 /** What the Projects pages share: a project as the server lists it, which groups are in it, and which of them share memory. */
 import {useResource} from '../../lib/resource';
 import type {DecisionKind} from '../../lib/supervision';
-import type {Conversation} from '../memory/shared';
+import {useFeedback} from '../../ui/overlay';
+import {useCommand, type Conversation} from '../memory/shared';
 
 export type Project = {
   id: string;
@@ -12,20 +13,20 @@ export type Project = {
   groups?: string[];
   /** "Share group chats": its groups read each other (ADR-0267). On unless turned off. */
   share_chats?: boolean;
-  /** The groups left unticked in "Groups that share memory": each reads only its own (ADR-0287). */
+  /** The groups whose "Shares memory" switch is off: each reads only its own (ADR-0287). */
   own_groups?: string[];
   revision: number;
 };
 
-/** Whether a group of the project is ticked in "Groups that share memory": sharing on and the group not left out. */
-export const ticked = (project: Pick<Project, 'share_chats' | 'own_groups'>, group: string) =>
+/** Whether a group's "Shares memory" switch in the project is on: sharing on and the group not left out. */
+export const shares = (project: Pick<Project, 'share_chats' | 'own_groups'>, group: string) =>
   project.share_chats !== false && !(project.own_groups ?? []).includes(group);
-/** The project's ticked groups, when at least two are: they read each other. Fewer means no group shares. */
+/** The project's groups that share, when at least two do: they read each other. Fewer means no group shares. */
 export const sharingGroups = (project: Pick<Project, 'share_chats' | 'own_groups'>, groups: string[]) => {
-  const on = groups.filter(group => ticked(project, group));
+  const on = groups.filter(group => shares(project, group));
   return on.length > 1 ? on : [];
 };
-/** One line on who reads what, under the tick list. */
+/** One line on who reads what, under the switches. */
 export function sharingSummary(groups: string[], on: string[], name: (id: string) => string): string {
   if (on.length < 2) return 'No groups share. Each group reads only its own chat.';
   const off = groups.filter(group => !on.includes(group));
@@ -72,3 +73,34 @@ export function useProjects() {
 /** Active projects first, each part by name. */
 export const byName = (a: Project, b: Project) =>
   a.state === b.state ? a.name.localeCompare(b.name) : a.state === 'active' ? -1 : 1;
+
+/** Archiving a project, which asks first, and bringing one back. */
+export function useProjectState() {
+  const feedback = useFeedback();
+  const command = useCommand();
+  const set = async (project: Project, state: Project['state']) => {
+    if (
+      state === 'archived' &&
+      !(await feedback.confirm({
+        title: `Archive ${project.name}?`,
+        body:
+          'It moves to Archived with its history.' +
+          (project.groups?.length
+            ? ` ${project.groups.length === 1 ? 'Its group has' : `Its ${project.groups.length} groups have`} no task list and share no memory until you move them or restore it.`
+            : ' No group can be added until you restore it.'),
+        confirm: 'Archive',
+        danger: true,
+      }))
+    )
+      return;
+    const result = await command.run('/projects', {
+      id: project.id,
+      name: project.name,
+      description: project.description,
+      state,
+      expected_revision: project.revision,
+    });
+    if (result) feedback.toast(state === 'archived' ? 'Project archived.' : 'Project restored.');
+  };
+  return {busy: command.busy, error: command.error, set};
+}

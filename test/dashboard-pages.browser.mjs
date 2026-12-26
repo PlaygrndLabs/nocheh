@@ -76,32 +76,25 @@ const routes = [
     'Projects',
   ]),
   ...['work', 'sends', 'machines', 'backups', 'databases'].map(view => ['system?view=' + view, 'System']),
-  ...[
-    'general',
-    'features',
-    'telegram',
-    'models',
-    'speed',
-    'privacy',
-    'assistant',
-    'tasks',
-    'machines',
-    'advanced',
-  ].map(view => ['settings?view=' + view, 'Settings']),
+  ...['general', 'telegram', 'whatsapp', 'models', 'privacy', 'assistant', 'tasks', 'machines', 'advanced'].map(
+    view => ['settings?view=' + view, 'Settings'],
+  ),
   // The sub-tabs of the two longest pages.
   ...['tools', 'jobs', 'instructions'].map(tab => ['settings?view=assistant&tab=' + tab, 'Settings']),
   ...['role', 'tools', 'memory'].map(tab => ['chats?chat=-10042&tab=' + tab, 'Chats']),
   ...['services', 'storage', 'diagnostics'].map(tab => ['system?tab=' + tab, 'System']),
-  ...['tasks', 'history'].map(tab => ['system?view=work&tab=' + tab, 'System']),
+  ...['jobs', 'history'].map(tab => ['system?view=work&tab=' + tab, 'System']),
   ['system?view=backups&tab=history', 'System'],
-  ...['days', 'speed', 'replies'].map(tab => ['usage?tab=' + tab, 'Usage']),
-  ...['organizing', 'runs'].map(tab => ['inbox?view=history&tab=' + tab, 'Inbox']),
-  ...['actions', 'facts'].map(tab => ['memory?view=longterm&tab=' + tab, 'Memory']),
+  ['usage?tab=speed', 'Usage'],
+  ['inbox?view=history&tab=organizing', 'Inbox'],
+  ['memory?view=longterm&tab=actions', 'Memory'],
+  ...['hidden', 'saved'].map(list => ['memory?list=' + list, 'Memory']),
   ...['activity', 'groups', 'miniapp'].map(tab => ['settings?view=telegram&tab=' + tab, 'Settings']),
   ['settings?view=models&tab=providers', 'Settings'],
   ...['records', 'offsite'].map(tab => ['settings?view=privacy&tab=' + tab, 'Settings']),
   ...['priorities', 'columns'].map(tab => ['settings?view=tasks&tab=' + tab, 'Settings']),
-  ...['projects', 'github'].map(view => ['connections?view=' + view, 'Connections']),
+  ['connections?view=github', 'Connections'],
+  ...['notion', 'gmail', 'sheets'].map(service => ['connections?service=' + service, 'Connections']),
   ['chats?view=rules&tab=defaults', 'Chats'],
   ...['about', 'conversations'].map(tab => ['memory?view=notes&tab=' + tab, 'Memory']),
   ...['chats', 'pause'].map(tab => ['members?member=' + MIRA + '&tab=' + tab, 'Members']),
@@ -166,15 +159,15 @@ after(async () => {
 });
 
 /** A page that records uncaught errors and React/console errors. */
-/** Tasks show ten to a page, so a test finds its own task by searching for it; the search stays on between tabs. */
+/** A task may be in a fold or on another page, so a test finds its own by searching for it; the search stays on between tabs. */
 async function findTask(page, title) {
   await page.getByLabel('Search tasks').fill(title);
   return page.getByRole('row').filter({hasText: title});
 }
 
 /**
- * The table of chats and of members: a row by its name, found on whichever page of the table holds it, and opened
- * from there. From an open chat or member, the way is back to the table first.
+ * The table of members: a row by its name, found on whichever page of the table holds it, and opened from there. From an
+ * open member, the way is back to the table first.
  */
 function tableOf(page, name, back) {
   const table = page.getByRole('table', {name});
@@ -186,7 +179,8 @@ function tableOf(page, name, back) {
     return true;
   };
   const find = async link => {
-    if (await page.getByRole('button', {name: back}).count()) await page.getByRole('button', {name: back}).click();
+    const up = page.getByRole('navigation', {name: 'Where this is'}).getByRole('link', {name: back});
+    if (await up.count()) await up.click();
     await table.waitFor();
     while (await turn('Previous'));
     while (!(await row(link).count()) && (await turn('Next')));
@@ -194,10 +188,47 @@ function tableOf(page, name, back) {
   };
   return {table, row, find, open: async link => (await find(link)).getByRole('link', {name: link}).click()};
 }
-const chatsTable = page => tableOf(page, 'Chats', 'All chats');
+/** The path over an open item's name: "All chats › Aurora field guide › Aurora planning ›", each step a link. */
+const above = page => page.getByRole('navigation', {name: 'Where this is'});
+/**
+ * The tree of chats: a row by its name, found with the search, which also shows what is folded away. From an open chat,
+ * the way is back to the tree first.
+ */
+function chatsTable(page) {
+  const table = page.getByRole('table', {name: 'Chats'});
+  const row = link => table.getByRole('row').filter({has: page.getByRole('link', {name: link})});
+  const find = async (link, words = link) => {
+    const back = above(page).getByRole('link', {name: 'All chats'});
+    if (await back.count()) await back.click();
+    await page.getByLabel('Find a chat').fill(words);
+    await row(link).first().waitFor();
+    return row(link);
+  };
+  const open = async (link, words) => (await find(link, words)).getByRole('link', {name: link}).click();
+  return {table, row, find, open};
+}
 const membersTable = page => tableOf(page, 'Members', 'All members');
-/** An open member's sub-tab: What they can do, Private chat and groups, or Pause or remove. */
-const memberPart = (page, name) => page.getByRole('tablist', {name: 'This member'}).getByRole('tab', {name}).click();
+/** Unfolds the rarely needed detail of a setting. */
+const readMore = (page, title) =>
+  page
+    .locator('[data-setting-row]')
+    .filter({has: page.getByText(title, {exact: true})})
+    .getByRole('button', {name: 'More'})
+    .click();
+/** Pauses a member from their page or their row, answering the question it asks. */
+async function pauseMember(page, name, button) {
+  await button.click();
+  const ask = page.getByRole('alertdialog', {name: `Pause ${name}?`});
+  await ask.getByText('in every group and in their private chat', {exact: false}).waitFor();
+  await ask.getByRole('button', {name: 'Pause'}).click();
+}
+/** Types a new daily message limit and saves it with the page's Save. */
+async function saveDailyMessages(page, value) {
+  const bar = page.getByRole('region', {name: 'Save changes'});
+  await page.getByLabel('Messages a day').fill(value);
+  await bar.getByRole('button', {name: 'Save'}).click();
+  await bar.waitFor({state: 'detached'});
+}
 
 async function open(hash, viewport = {width: 1440, height: 900}) {
   const page = await newPage({viewport});
@@ -237,7 +268,7 @@ test('navigation lists each page once, in order, links to the assistant console 
   const {page} = await open('home');
   const nav = page.getByRole('navigation', {name: 'Main'});
   assert.deepEqual(
-    (await nav.getByRole('link').allTextContents()).map(text => text.trim().replace(/\d+$/, '')),
+    (await nav.locator('[data-sidebar=menu-button]').allTextContents()).map(text => text.trim().replace(/\d+$/, '')),
     pages.map(([, title]) => title),
   );
   // The dashboard chat page is off until Nocheh has its own chat page; Telegram only.
@@ -253,42 +284,136 @@ test('navigation lists each page once, in order, links to the assistant console 
   await page.close();
 });
 
-test('the sidebar lists the open page’s tabs and opens any page’s tab directly', async () => {
+test('the menu shows live projects with their groups, marks the open one, and folds them away for good', async () => {
+  const {page, problems} = await open('home');
+  const nav = page.getByRole('navigation', {name: 'Main'});
+  const tree = nav.getByRole('list', {name: 'Projects and their groups'});
+  const groups = tree.getByRole('list', {name: 'Groups of Aurora field guide'});
+  const link = name => tree.getByRole('link', {name, exact: true});
+  await groups.getByRole('link', {name: 'Aurora planning', exact: true}).waitFor();
+  // Projects and groups only: no topic, nothing archived, and no page's tabs.
+  const addresses = await tree.getByRole('link').evaluateAll(links => links.map(each => each.getAttribute('href')));
+  for (const address of addresses) assert.match(address, /^#(projects\?project=\w+|chats\?chat=[^/%]+)$/);
+  assert.equal(await link('Old apartment move').count(), 0);
+  assert.equal(await nav.getByRole('list', {name: /tabs$/}).count(), 0);
+  // A name opens that very thing, and the thing that is open is the one marked, not the page it is on.
+  const marked = () =>
+    nav.locator('a[aria-current=page]').evaluateAll(links => links.map(each => each.textContent.trim()));
+  await link('Aurora field guide').click();
+  await page.getByRole('main').getByRole('heading', {name: 'Aurora field guide', level: 2}).waitFor();
+  assert.deepEqual(await marked(), ['Aurora field guide']);
+  await link('Aurora planning').click();
+  await page.waitForURL(/#chats\?chat=-10042$/);
+  await page.getByRole('main').getByRole('heading', {name: 'Aurora planning', level: 2}).waitFor();
+  assert.deepEqual(await marked(), ['Aurora planning']);
+  // An open topic marks its group.
+  await page.goto(origin + '/#chats?chat=-10042%2Ftopic%2F7');
+  await page.getByRole('main').getByRole('heading', {level: 2}).first().waitFor();
+  assert.deepEqual(await marked(), ['Aurora planning']);
+  await page.goto(origin + '/#chats');
+  await page.getByRole('table', {name: 'Chats'}).waitFor();
+  assert.deepEqual(await marked(), ['Chats']);
+  // Folded, it stays folded after a reload; the narrow menu of icons never shows it.
+  await nav.getByRole('button', {name: 'Hide the projects'}).click();
+  await tree.waitFor({state: 'detached'});
+  await page.reload();
+  await nav.getByRole('button', {name: 'Show the projects'}).click();
+  await link('Garden redesign').waitFor();
+  await page.getByRole('button', {name: 'Collapse navigation'}).click();
+  await tree.waitFor({state: 'detached'});
+  await page.getByRole('button', {name: 'Expand navigation'}).click();
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
+test('the menu lists any page’s tabs once asked, and opens one directly', async () => {
   const {page, problems} = await open('settings?view=models');
   const nav = page.getByRole('navigation', {name: 'Main'});
+  // The open page shows its tabs itself, so the menu lists none until its chevron is pressed.
+  assert.equal(await nav.getByRole('list', {name: /tabs$/}).count(), 0);
+  await nav.getByRole('button', {name: 'Show Settings tabs'}).click();
   const settingsTabs = nav.getByRole('list', {name: 'Settings tabs'});
   assert.deepEqual(
     (await settingsTabs.getByRole('link').allTextContents()).map(text => text.trim()),
-    [
-      'General',
-      'Features',
-      'Telegram',
-      'WhatsApp',
-      'Models',
-      'Speed',
-      'Privacy & data',
-      'Assistant',
-      'Tasks',
-      'Machines',
-      'Advanced',
-    ],
+    ['General', 'Telegram', 'WhatsApp', 'Models', 'Privacy & data', 'Assistant', 'Tasks', 'Machines', 'Advanced'],
   );
   assert.equal(await settingsTabs.getByRole('link', {name: 'Models'}).getAttribute('aria-current'), 'true');
-  assert.equal(await nav.getByRole('list', {name: 'Memory tabs'}).count(), 0);
   await nav.getByRole('button', {name: 'Show Memory tabs'}).click();
   await nav.getByRole('list', {name: 'Memory tabs'}).getByRole('link', {name: 'Long-term memory'}).click();
   await page.getByRole('tab', {name: 'Long-term memory', selected: true}).waitFor();
   assert.match(page.url(), /#memory\?view=longterm$/);
   await page.getByRole('button', {name: 'Collapse navigation'}).click();
   assert.equal(await nav.getByRole('list', {name: /tabs$/}).count(), 0);
-  await page.getByRole('button', {name: 'Expand navigation'}).click();
-  await page.evaluate(() => localStorage.removeItem('nocheh.sidebar-groups.v1'));
   assert.deepEqual(problems, []);
   await page.close();
 });
 
-test('Settings › Features lists the parts of Nocheh with their state and chooses the pages of the menu', async () => {
-  const {page, problems} = await open('settings?view=features');
+test('the menu lists five projects and leads to the rest, also on a phone', async () => {
+  const {page, problems} = await open('home', {width: 390, height: 844});
+  await page.route('**/api/nocheh/projects?after=', async route => {
+    const response = await route.fetch();
+    const answer = await response.json();
+    const one = answer.projects.find(item => item.state === 'active');
+    const long = 'A very long name for the seventh project that never fits the menu';
+    answer.projects = ['One', 'Two', 'Three', 'Four', 'Five', 'Six', long].map((name, index) => ({
+      ...one,
+      id: String(index + 1).repeat(64),
+      name: name === long ? name : 'Project ' + name,
+      groups: [],
+    }));
+    await route.fulfill({response, json: answer});
+  });
+  await page.reload();
+  await page.locator('main h1').first().waitFor();
+  await page.getByRole('button', {name: 'Open navigation'}).click();
+  const tree = page.getByRole('list', {name: 'Projects and their groups'});
+  await tree.getByRole('link', {name: 'All projects'}).waitFor();
+  assert.equal(await tree.getByRole('listitem').count(), 6);
+  // A long name is cut inside the menu, and pointing at it shows it whole.
+  const long = tree.getByRole('link', {name: /^A very long name/});
+  assert.match(await long.getAttribute('title'), /fits the menu$/);
+  const [inner, outer] = [await long.boundingBox(), await page.getByRole('dialog').boundingBox()];
+  assert.ok(inner.x + inner.width <= outer.x + outer.width, 'the row stays inside the menu');
+  await tree.getByRole('link', {name: 'All projects'}).click();
+  await page.waitForURL(/#projects$/);
+  await page.getByRole('dialog').waitFor({state: 'detached'});
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
+test('something opened from low in a list starts at its top, and the browser’s tab names it', async () => {
+  const {page, problems} = await open('chats', {width: 1440, height: 360});
+  const main = page.locator('#main');
+  const down = () => main.evaluate(element => element.scrollTo({top: element.scrollHeight}));
+  const top = () => main.evaluate(element => element.scrollTop);
+  const last = page.getByRole('table', {name: 'Chats'}).getByRole('link').last();
+  await last.waitFor();
+  await down();
+  assert.ok((await top()) > 0);
+  await last.click();
+  const heading = page.getByRole('main').getByRole('heading', {level: 2}).first();
+  await heading.waitFor();
+  assert.equal(await top(), 0);
+  const name = (await heading.textContent()).trim();
+  await page.waitForFunction(name => document.title.startsWith(name + ' · Chats · '), name);
+  await page.goto(origin + '/#chats');
+  await page.waitForFunction(() => document.title.startsWith('Chats · '));
+  // A side panel is on the same place: the list stays where it was.
+  await page.goto(origin + '/#tasks?view=open');
+  const edit = page.getByRole('button', {name: /^Edit “/}).last();
+  await edit.waitFor();
+  await edit.scrollIntoViewIfNeeded();
+  const before = await top();
+  assert.ok(before > 0);
+  await edit.click();
+  await page.getByRole('dialog').waitFor();
+  assert.equal(await top(), before);
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
+test('Settings › General lists the parts of Nocheh with their state and chooses the pages of the menu', async () => {
+  const {page, problems} = await open('settings');
   const main = page.getByRole('main');
   const nav = page.getByRole('navigation', {name: 'Main'});
   const bar = page.getByRole('region', {name: 'Save changes'});
@@ -296,38 +421,32 @@ test('Settings › Features lists the parts of Nocheh with their state and choos
     await bar.getByRole('button', {name: 'Save'}).click();
     await bar.getByText('No unsaved changes').waitFor();
   };
-  // Each part shows its state and the page that switches it.
-  const parts = main.getByRole('region', {name: 'Parts of Nocheh'});
-  const part = title => parts.locator('[data-setting-row]').filter({has: page.getByText(title, {exact: true})});
+  // Each part shows its state and is a link to the page that switches it.
+  const part = title =>
+    main
+      .getByRole('list', {name: 'Parts of Nocheh'})
+      .getByRole('link')
+      .filter({has: page.getByText(title, {exact: true})});
   await part('Secret check').getByText('On', {exact: true}).waitFor();
   await part('WhatsApp').getByText('Off', {exact: true}).waitFor();
   await part('Machines').getByText('On', {exact: true}).waitFor();
   await part('Acting without asking').getByText('Ask me first').waitFor();
-  assert.equal(
-    await part('Long-term memory').getByRole('link', {name: 'Memory › Long-term memory'}).getAttribute('href'),
-    '#memory?view=longterm',
-  );
-  assert.equal(
-    await part('Machines').getByRole('link', {name: 'Settings › Machines'}).getAttribute('href'),
-    '#settings?view=machines',
-  );
-  // The two task switches are the saved values of Settings › Tasks, saved from the same Save.
-  const stage = parts.getByRole('switch', {name: 'Stage in Telegram topic names'});
-  assert.equal(await parts.getByRole('switch', {name: 'Update tasks from group messages'}).isChecked(), true);
-  assert.equal(await stage.isChecked(), true);
+  assert.equal(await part('Long-term memory').getAttribute('href'), '#memory?view=longterm');
+  assert.equal(await part('Machines').getAttribute('href'), '#settings?view=machines');
+  // The two parts about tasks show the switches of Settings › Tasks, their only home.
+  await part('Update tasks from group messages').getByText('On', {exact: true}).waitFor();
+  await part('Stage in Telegram topic names').getByText('On', {exact: true}).waitFor();
+  await part('Stage in Telegram topic names').click();
+  const stage = main.getByRole('switch', {name: 'Show the stage in Telegram topic names'});
   await stage.click();
-  await bar.getByText('1 unsaved change').waitFor();
   await save();
-  await page.goto(origin + '/#settings?view=tasks');
-  const inTasks = main.getByRole('switch', {name: 'Show the stage in Telegram topic names'});
-  await inTasks.waitFor();
-  assert.equal(await inTasks.isChecked(), false);
-  await page.goto(origin + '/#settings?view=features');
-  await stage.waitFor();
-  assert.equal(await stage.isChecked(), false);
+  await page.goto(origin + '/#settings');
+  await part('Stage in Telegram topic names').getByText('Off', {exact: true}).waitFor();
+  await part('Stage in Telegram topic names').click();
   await stage.click();
   await save();
   assert.equal(await stage.isChecked(), true);
+  await page.goto(origin + '/#settings');
 
   // Pages leave the menu once the choice is saved; the pages that hold what needs the owner are not offered.
   const menu = main.getByRole('region', {name: 'Pages in the menu'});
@@ -337,7 +456,7 @@ test('Settings › Features lists the parts of Nocheh with their state and choos
     ),
     ['Schedules', 'Messages', 'Members', 'Memory', 'Connections', 'Keys', 'Usage'],
   );
-  // The pages of the menu, without the tabs listed under the open page.
+  // The pages of the menu, without the projects listed under Projects.
   const listed = async () =>
     (await nav.locator('[data-sidebar=menu-button]').allTextContents()).map(text => text.trim().replace(/\d+$/, ''));
   await menu.getByRole('button', {name: 'Tracker pages only'}).click();
@@ -358,7 +477,7 @@ test('Settings › Features lists the parts of Nocheh with their state and choos
   await page.locator('main h1', {hasText: 'Keys'}).waitFor();
   assert.equal(await nav.getByRole('link', {name: 'Keys'}).getAttribute('aria-current'), 'page');
   // One switch brings a page back; "Show every page" brings them all.
-  await page.goto(origin + '/#settings?view=features');
+  await page.goto(origin + '/#settings');
   await menu.getByRole('switch', {name: 'Show Usage in the menu'}).click();
   await save();
   assert.deepEqual(await listed(), [...kept.slice(0, 8), 'Usage', ...kept.slice(8)]);
@@ -369,10 +488,10 @@ test('Settings › Features lists the parts of Nocheh with their state and choos
     pages.map(([, title]) => title),
   );
   assert.equal(await menu.getByRole('button', {name: 'Show every page'}).isDisabled(), true);
-  // The choice is no row of Advanced: it has its own place.
+  // Advanced has the Speed card and only what has no other place: not this choice, and no model or spending limit.
   await page.goto(origin + '/#settings?view=advanced');
-  await main.getByRole('heading', {name: 'Advanced'}).waitFor();
-  assert.equal(await main.getByText('NOCHEH_MENU_HIDDEN').count(), 0);
+  await main.getByRole('heading', {name: 'Speed'}).waitFor();
+  assert.deepEqual(await main.locator('[data-setting-row] code').allTextContents(), ['NOCHEH_LOG_MAX_SIZE']);
   assert.deepEqual(problems, []);
   await page.close();
 });
@@ -381,6 +500,7 @@ test('old bookmarks open the page and tab that now hold them', async () => {
   const cases = [
     ['overview', 'Home', null, '#home'],
     ['activity', 'Inbox', null, '#inbox'],
+    ['inbox?view=history&tab=runs&run=r1', 'Schedules', null, '#schedules'],
     ['access', 'Chats', null, '#chats'],
     ['sharing', 'Chats', 'Sharing', '#chats?view=rules'],
     ['archive', 'Messages', null, '#messages'],
@@ -391,12 +511,20 @@ test('old bookmarks open the page and tab that now hold them', async () => {
     ['memoryMap', 'Memory', 'People', '#memory?view=people'],
     ['memoryMap?request=r1', 'Inbox', null, '#inbox?kind=memory_access&decision=r1'],
     ['honcho', 'Memory', 'Long-term memory', '#memory?view=longterm'],
+    ['memory?view=longterm&tab=facts&chat=42', 'Memory', 'Facts', '#memory?view=facts&chat=42'],
+    ['memory?view=longterm&tab=cleanup', 'Memory', 'Facts', '#memory?view=facts&list=hidden'],
     ['monitoring', 'System', 'Health', '#system'],
     ['databases', 'System', 'Databases', '#system?view=databases'],
     ['operations', 'System', 'Backups', '#system?view=backups'],
     ['system?view=usage', 'Usage', null, '#usage'],
-    ['settings?view=connections', 'Connections', 'Yours', '#connections'],
+    ['usage?tab=days&days=30', 'Usage', 'Cost', '#usage?days=30'],
+    ['usage?tab=replies', 'Usage', 'Speed', '#usage?tab=speed'],
+    ['settings?view=connections', 'Connections', 'Connections', '#connections'],
+    ['connections?view=yours', 'Connections', 'Connections', '#connections'],
+    ['connections?view=projects', 'Connections', 'Connections', '#connections'],
     ['settings?view=connections&tab=github', 'Connections', 'GitHub app', '#connections?view=github'],
+    ['settings?view=features', 'Settings', 'General', '#settings'],
+    ['settings?view=speed', 'Settings', 'Advanced', '#settings?view=advanced'],
   ];
   for (const [hash, title, tab, canonical] of cases) {
     const {page, problems} = await open(hash);
@@ -408,12 +536,95 @@ test('old bookmarks open the page and tab that now hold them', async () => {
   }
 });
 
+test('the browser’s tab and history name the open project or chat before its page', async () => {
+  const {page, problems} = await open('projects');
+  const named = start => page.waitForFunction(name => document.title.startsWith(name), start);
+  await named('Projects · ');
+  await page.goto(origin + '/#projects?project=' + 'ab'.repeat(32));
+  await named('Aurora field guide · Projects · ');
+  await page.goto(origin + '/#chats?chat=-10042');
+  await named('Aurora planning · Chats · ');
+  await page.goto(origin + '/#chats');
+  await named('Chats · ');
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
 test('home leads with what needs the owner', async () => {
   const {page, problems} = await open('home');
   const needs = page.getByRole('list', {name: 'What needs you'});
   await needs.getByRole('link').first().waitFor();
   await page.getByRole('link', {name: /^Waiting for you\s*\d+/}).waitFor();
-  await page.getByRole('link', {name: /^Replies today/}).waitFor();
+  // Today's replies and cost open today's usage.
+  for (const name of [/^Replies today/, /^Cost today/])
+    assert.equal(await page.getByRole('link', {name}).getAttribute('href'), '#usage?days=1');
+  // One count of problems: the page's first line, System's badge, the foot of the menu, and System › Health.
+  const line = await page.getByText(/^Nocheh is running, but \d+ things need a look\./).textContent();
+  const count = Number(line.match(/but (\d+) things/)[1]);
+  const nav = page.getByRole('navigation', {name: 'Main'});
+  assert.equal(await nav.getByTitle(`${count} things need a look`).textContent(), String(count));
+  await page.getByRole('link', {name: `${count} things need a look`, exact: true}).click();
+  const health = page.getByRole('table', {name: 'Things that need a look'});
+  await settles(health.locator('tbody tr'), count);
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
+test('Home ticks off a task due today and opens it by its name', async () => {
+  const {page, problems} = await open('home');
+  const title = 'Water the balcony plants';
+  const send = (path, body) =>
+    page.evaluate(
+      async ([path, body]) => {
+        const headers = {'X-Nocheh-CSRF': window.__NOCHEH_CSRF__ ?? '', 'Content-Type': 'application/json'};
+        const answer = await fetch('/api/nocheh' + path, {method: 'POST', headers, body: JSON.stringify(body)});
+        return answer.json();
+      },
+      [path, {operation_id: 'home-' + Math.random(), ...body}],
+    );
+  // Due yesterday, so it is the first of the few Home shows.
+  const due_on = new Date(Date.now() - 864e5).toISOString().slice(0, 10);
+  const task = await send('/tasks', {title, due_on});
+  assert.ok(task.id, JSON.stringify(task));
+  await page.reload();
+  const row = page.getByRole('list', {name: 'Today', exact: true}).getByRole('listitem').filter({hasText: title});
+  await row.getByText(/^Overdue/).waitFor();
+  await row.getByRole('link', {name: title}).click();
+  await page.waitForURL(new RegExp('#tasks\\?view=today&task=' + task.id + '$'));
+  await page.getByRole('dialog').waitFor();
+  await page.goto(origin + '/#home');
+  await row.getByRole('checkbox', {name: `Mark “${title}” done`}).click();
+  await page.getByRole('status').filter({hasText: 'Task done.'}).waitFor();
+  await row.waitFor({state: 'detached'});
+  await page
+    .getByRole('list', {name: 'Done this week'})
+    .getByRole('link', {name: new RegExp(title)})
+    .waitFor();
+  await send('/tasks/' + task.id + '/delete', {});
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
+test('on a quiet day Home says so in one line and shows no empty card', async () => {
+  const {page, problems} = await open('inbox');
+  await page.route('**/api/nocheh/monitoring', route =>
+    route.fulfill({json: {application: {ok: true}, services: [], routes: [], telegram_enabled: true}}),
+  );
+  await page.route('**/api/nocheh/decisions?*', route =>
+    route.fulfill({json: {items: [], total: 0, totals: {}, next_cursor: null}}),
+  );
+  await page.route('**/api/nocheh/tasks?*when=today*', async route => {
+    const response = await route.fetch();
+    const answer = await response.json();
+    await route.fulfill({response, json: {...answer, tasks: [], counts: {...answer.counts, today: 0}}});
+  });
+  await page.goto(origin + '/#home');
+  await page.reload();
+  await page.getByRole('link', {name: /^Waiting for you\s*0/}).waitFor();
+  await page.getByText(/^Nocheh is running\./).waitFor();
+  await page.getByRole('link', {name: 'Everything is running', exact: true}).waitFor();
+  for (const name of [/^Needs you/, 'Today', 'What Nocheh keeps'])
+    assert.equal(await page.getByRole('main').getByRole('heading', {name, exact: true}).count(), 0, String(name));
   assert.deepEqual(problems, []);
   await page.close();
 });
@@ -536,14 +747,23 @@ test('a new installation is guided on Home and finds its Telegram ID without a t
 test('WhatsApp is turned on with the owner’s number, and the spare phone is linked with a code and unlinked', async () => {
   const {page, problems} = await open('settings?view=whatsapp');
   const bar = page.getByRole('region', {name: 'Save changes'});
+  // While it is off there is only its switch; turning it on shows the rest.
+  const on = page.getByRole('switch', {name: 'WhatsApp', exact: true});
+  const owner = page.locator('#whatsapp-owner');
+  await page.getByText('Off: Nocheh gets no WhatsApp messages.', {exact: false}).waitFor();
+  assert.equal(await page.getByRole('main').getByRole('switch').count(), 1);
+  assert.equal(await owner.count(), 0);
+  await on.click();
   // Linking asks the running door, so it waits for WhatsApp to be on and saved.
-  await page.getByText('WhatsApp is off').waitFor();
+  await page.getByText('Link the spare phone after saving').waitFor();
   assert.equal(await page.locator('#whatsapp-spare').count(), 0);
   // The owner types their number as they know it; it is shown with + and saved as the door writes it.
-  const owner = page.locator('#whatsapp-owner');
   await owner.fill('+1 555 000 0001');
   assert.equal(await owner.inputValue(), '15550000001');
-  await page.getByRole('switch', {name: 'WhatsApp', exact: true}).click();
+  // An unsaved number stays in view when WhatsApp is turned off again.
+  await on.click();
+  await owner.waitFor();
+  await on.click();
   await bar.getByRole('button', {name: 'Save'}).click();
   await page.getByRole('status').filter({hasText: 'Saved and applied.'}).waitFor();
   await page.getByText('./bin/nocheh config set WHATSAPP_OWNER_ID <number>').waitFor();
@@ -581,7 +801,7 @@ test('a settings edit survives switching tabs and Save at the top of the page sa
   assert.equal(await save.isDisabled(), true);
   const headerBefore = await page.locator('main header').boundingBox();
   await page.locator('#telegram-names').fill('Nocheh,Helper');
-  await tabs.getByRole('tab', {name: /Speed/}).click();
+  await tabs.getByRole('tab', {name: /Advanced/}).click();
   await tabs.getByRole('tab', {name: /Telegram.*unsaved/}).waitFor();
   const bar = page.getByRole('region', {name: 'Save changes'});
   await bar.getByText('1 unsaved change').waitFor();
@@ -596,6 +816,106 @@ test('a settings edit survives switching tabs and Save at the top of the page sa
   assert.equal(await bar.getByRole('button', {name: 'Save'}).isDisabled(), true);
   await tabs.getByRole('tab', {name: /Telegram/}).click();
   assert.equal(await page.locator('#telegram-names').inputValue(), 'Nocheh,Helper');
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
+test('a step to another page asks before it drops unsaved edits: Cancel keeps them, a sub-tab never asks, and Back asks too', async () => {
+  const {page, problems} = await open('chats?chat=-10042&tab=role');
+  const main = page.getByRole('main');
+  const menu = page.locator('[data-slot="sidebar"]').first();
+  const role = main.getByLabel('Role', {exact: true});
+  const question = page.getByRole('alertdialog', {name: 'Leave without saving?'});
+  await role.fill('Plans the trip.');
+  // The other parts of this group keep the edit.
+  await main.getByRole('tab', {name: 'Overview'}).click();
+  await main.getByRole('tab', {name: 'Role and tools'}).click();
+  assert.equal(await role.inputValue(), 'Plans the trip.');
+  await menu.getByRole('link', {name: 'Members', exact: true}).click();
+  await question.waitFor();
+  await question.getByRole('button', {name: 'Cancel'}).click();
+  await question.waitFor({state: 'detached'});
+  assert.equal(new URL(page.url()).hash, '#chats?chat=-10042&tab=role');
+  assert.equal(await role.inputValue(), 'Plans the trip.');
+  await menu.getByRole('link', {name: 'Members', exact: true}).click();
+  await question.getByRole('button', {name: 'Leave without saving'}).click();
+  await main.getByRole('heading', {name: 'Members', level: 1}).waitFor();
+  // Back to the group: the edit is gone, and nothing unsaved asks any more.
+  await page.goBack();
+  await role.waitFor();
+  assert.equal(await role.inputValue(), '');
+  // The browser's own Back and Forward ask as a link does.
+  await role.fill('Plans the trip.');
+  await page.evaluate(() => history.forward());
+  await question.getByRole('button', {name: 'Leave without saving'}).click();
+  await main.getByRole('heading', {name: 'Members', level: 1}).waitFor();
+  // With nothing unsaved, nothing asks.
+  await page.goto(origin + '/#chats?chat=-10042');
+  await main.getByRole('tab', {name: 'Overview'}).waitFor();
+  await menu.getByRole('link', {name: 'Members', exact: true}).click();
+  await main.getByRole('heading', {name: 'Members', level: 1}).waitFor();
+  assert.equal(await question.count(), 0);
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
+test('edits in General and Assistant wait while another Settings tab shows, marked on their tab, and one Save saves them all', async () => {
+  const {page, problems} = await open('settings');
+  const tabs = page.getByRole('tablist', {name: 'Settings sections'});
+  const bar = page.getByRole('region', {name: 'Save changes'});
+  const main = page.getByRole('main');
+  const zone = main.locator('#owner-time-zone');
+  await zone.waitFor();
+  const before = await zone.inputValue();
+  const next = before === 'Asia/Tokyo' ? 'Europe/Lisbon' : 'Asia/Tokyo';
+  await zone.selectOption(next);
+  await tabs.getByRole('tab', {name: 'Assistant'}).click();
+  await tabs.getByRole('tab', {name: /General.*unsaved/}).waitFor();
+  assert.equal(await zone.isVisible(), false);
+  // The limits of one chat wait while another chat is chosen.
+  await main.getByRole('tab', {name: 'Tools and limits'}).click();
+  const steps = main.locator('[id="pref-agent.max_iterations"]');
+  const chat = main.getByLabel('Which chat');
+  const ofChat = 'Your private chat';
+  await steps.fill('31');
+  await chat.selectOption({label: ofChat});
+  await steps.fill('12');
+  await chat.selectOption({label: 'Defaults for every chat (edited)'});
+  assert.equal(await steps.inputValue(), '31');
+  // Machines saves each change at once, so Save shows there only because of what waits on the other tabs.
+  await tabs.getByRole('tab', {name: 'Machines'}).click();
+  await bar.getByText('3 unsaved changes').waitFor();
+  await tabs.getByRole('tab', {name: /General/}).click();
+  assert.equal(await zone.inputValue(), next, 'the edit is still there');
+  // Discard drops what waits on every tab.
+  await bar.getByRole('button', {name: 'Discard'}).click();
+  await bar.getByText('No unsaved changes').waitFor();
+  assert.equal(await zone.inputValue(), before);
+  assert.equal(await tabs.getByRole('tab', {name: /unsaved/}).count(), 0);
+  // Again, and saved from Machines, where the controls then go away.
+  await tabs.getByRole('tab', {name: 'Assistant'}).click();
+  await main.getByRole('tab', {name: 'Tools and limits'}).click();
+  await steps.fill('31');
+  await chat.selectOption({label: ofChat});
+  await steps.fill('12');
+  await tabs.getByRole('tab', {name: 'Machines'}).click();
+  await tabs.getByRole('tab', {name: /Assistant.*unsaved/}).waitFor();
+  await bar.getByText('2 unsaved changes').waitFor();
+  await bar.getByRole('button', {name: 'Save'}).click();
+  await page.getByRole('status').filter({hasText: 'Saved and applied.'}).waitFor();
+  await bar.waitFor({state: 'detached'});
+  assert.equal(await tabs.getByRole('tab', {name: /unsaved/}).count(), 0);
+  await tabs.getByRole('tab', {name: 'Assistant'}).click();
+  await main.getByRole('tab', {name: 'Tools and limits'}).click();
+  await page.waitForFunction(() => document.getElementById('pref-agent.max_iterations')?.value === '31');
+  await chat.selectOption({label: ofChat});
+  await page.waitForFunction(() => document.getElementById('pref-agent.max_iterations')?.value === '12');
+  // A model setting marks Models, never Advanced.
+  await tabs.getByRole('tab', {name: 'Models'}).click();
+  await main.locator('#monthly-limit').fill('40');
+  await tabs.getByRole('tab', {name: /Models.*unsaved/}).waitFor();
+  assert.equal(await tabs.getByRole('tab', {name: /unsaved/}).count(), 1);
+  await bar.getByRole('button', {name: 'Discard'}).click();
   assert.deepEqual(problems, []);
   await page.close();
 });
@@ -696,9 +1016,15 @@ test('an apply the dashboard lost ends with a clear error and the Save button ba
 });
 
 test('a group’s role and skills are edited on its chat page and saved from the top of the page', async () => {
-  // A chat's page is four sub-tabs; the role and skills are the second.
+  // A group's page is four sub-tabs: its overview, its tasks, its role and tools, and what it remembers.
   const {page, problems} = await open('chats?chat=-10042');
-  await page.getByRole('tab', {name: 'Role and skills'}).click();
+  assert.deepEqual(await page.getByRole('tablist', {name: 'This chat'}).getByRole('tab').allTextContents(), [
+    'Overview',
+    'Tasks',
+    'Role and tools',
+    'Memory',
+  ]);
+  await page.getByRole('tab', {name: 'Role and tools'}).click();
   assert.equal(new URL(page.url()).hash, '#chats?chat=-10042&tab=role');
   const card = page.locator('section', {has: page.getByRole('heading', {name: 'Role and skills'})});
   await card.getByRole('textbox', {name: 'Role'}).fill('You help this group plan stargazing trips.');
@@ -713,7 +1039,7 @@ test('a group’s role and skills are edited on its chat page and saved from the
   const bar = page.getByRole('region', {name: 'Save changes'});
   await bar.getByText('2 unsaved changes').waitFor();
   // An edit made on one sub-tab is kept, and saved, from another.
-  await page.getByRole('tab', {name: 'Access'}).click();
+  await page.getByRole('tab', {name: 'Overview'}).click();
   await bar.getByText('2 unsaved changes').waitFor();
   await bar.getByRole('button', {name: 'Save'}).click();
   // A name Hermes cannot use opens that skill and is explained in place; nothing is saved.
@@ -732,7 +1058,8 @@ test('a group’s role and skills are edited on its chat page and saved from the
     'You help this group plan stargazing trips.',
   );
   const {page: topic} = await open('chats?chat=-10042%2Ftopic%2F7&tab=role');
-  await topic.getByText('This topic uses its group’s role and skills.').waitFor();
+  // A topic uses its group's role and skills: it has none of its own, and its path leads to the group's page.
+  await above(topic).getByRole('link', {name: 'Aurora planning'}).waitFor();
   assert.equal(await topic.getByRole('heading', {name: 'Role and skills'}).count(), 0);
   await topic.close();
   assert.deepEqual(problems, []);
@@ -893,12 +1220,16 @@ test('the reminder lines are a built-in instruction, and a line that drops a val
 
 test('long-term memory is re-run or replaced only after the owner sees what it would send', async () => {
   const {page, problems} = await open('memory?view=longterm');
-  const status = page.locator('section').filter({has: page.getByRole('heading', {name: 'Long-term memory'})});
+  const status = page.getByRole('region', {name: 'Long-term memory'});
   await status.getByText('Engine: Honcho').waitFor();
-  // Re-running and looking share the second sub-tab; the choice is in the address.
-  await page.getByRole('tab', {name: 'Re-run and look'}).click();
-  assert.match(page.url(), /#memory\?view=longterm&tab=actions$/);
+  // Re-running and looking stay folded at the end of the page, and open by themselves here, as learning has failed.
+  const fold = page.getByRole('button', {name: 'Re-run, replace or look inside'});
   await page.getByRole('heading', {name: 'What it remembers'}).waitFor();
+  assert.equal(await fold.getAttribute('aria-expanded'), 'true');
+  assert.equal(
+    await status.getByRole('link', {name: 'Run it again'}).getAttribute('href'),
+    '#memory?view=longterm&tab=actions',
+  );
   const card = page.locator('section').filter({has: page.getByRole('heading', {name: 'Re-run or replace'})});
   // The three actions are rows of one table, so the page needs no scrolling to reach them.
   const actions = card.getByRole('table', {name: 'Re-run or replace'});
@@ -910,6 +1241,7 @@ test('long-term memory is re-run or replaced only after the owner sees what it w
   await actions.getByRole('button', {name: 'Retry failed learning'}).click();
   await page.getByRole('status').filter({hasText: 'Running 3 learning tasks again.'}).waitFor();
   await actions.getByText('Nothing has failed.').waitFor();
+  await status.getByRole('link', {name: 'Run it again'}).waitFor({state: 'detached'});
   assert.equal(await actions.getByRole('button', {name: 'Retry failed learning'}).isDisabled(), true);
 
   // Re-learn opens a dialog that says what it forgets and sends before its button works.
@@ -1086,6 +1418,12 @@ test('the memory search model can be changed after confirming a memory rebuild',
   await page.close();
 });
 
+/** Opens the task panel's fold of the fields fewer tasks use. It stays open on a device once opened. */
+const openMoreFields = async panel => {
+  const fold = panel.getByRole('button', {name: /^More fields/});
+  if ((await fold.getAttribute('aria-expanded')) !== 'true') await fold.click();
+};
+
 test('a task is added, edited, finished and reopened from the Tasks page', async () => {
   const {page, problems} = await open('tasks');
   const title = 'Renew the passport ' + Date.now();
@@ -1094,7 +1432,7 @@ test('a task is added, edited, finished and reopened from the Tasks page', async
   await page.getByRole('button', {name: 'Add'}).click();
   await page.getByRole('status').filter({hasText: 'Task added.'}).waitFor();
   const row = await findTask(page, title);
-  await row.getByText(/Due /).waitFor();
+  await row.getByText('Fri, Jan 4, 2030').waitFor();
   await row.getByRole('button', {name: `Edit “${title}”`}).click();
   const dialog = page.getByRole('dialog');
   // Save and Discard sit at the top, and stay off until something changes.
@@ -1146,16 +1484,54 @@ test('a task is added, edited, finished and reopened from the Tasks page', async
   await row.getByText('Bring two photos').waitFor();
   await row.getByText('High').waitFor();
   await row.getByText('0/1').waitFor();
-  assert.equal(await row.getByText(/Due /).count(), 0, 'clearing the due date removes it');
+  assert.equal(await row.getByText(/2030/).count(), 0, 'clearing the due date removes it');
+  // Its stage changes right in the row.
+  await row.getByLabel(`Status of “${title}”`).selectOption({label: 'In progress'});
+  await page.getByRole('status').filter({hasText: 'Moved to In progress.'}).waitFor();
   await row.getByRole('checkbox', {name: `Mark “${title}” done`}).click();
   await page.getByRole('status').filter({hasText: 'Task done.'}).waitFor();
   await row.waitFor({state: 'detached'});
-  await page.getByRole('tab', {name: /Done/}).click();
+  await page.getByRole('tab', {name: 'Finished'}).click();
   const done = page.getByRole('row').filter({hasText: title});
   await done.getByRole('checkbox', {name: `Reopen “${title}”`}).click();
   await done.waitFor({state: 'detached'});
   await page.getByRole('tab', {name: /^Open/}).click();
   await page.getByRole('row').filter({hasText: title}).waitFor();
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
+test('a page number stays with its own tab and list, and a tree of more than 200 tasks has further pages', async () => {
+  const {page, problems} = await open('tasks?view=done');
+  const asked = [];
+  // The preview has a handful of open tasks: they stand in for the done ones too, and its answers say there are more.
+  await page.route(/\/api\/nocheh\/tasks\?state=(open|done)&parent=top/, async route => {
+    const url = new URL(route.request().url());
+    asked.push([url.searchParams.get('state'), url.searchParams.get('after')]);
+    const after = url.searchParams.get('after');
+    url.searchParams.delete('after');
+    url.searchParams.set('state', 'open');
+    const response = await route.fetch({url: url.href}),
+      list = await response.json();
+    list.next = after ? null : url.searchParams.get('limit');
+    await route.fulfill({response, json: list});
+  });
+  await page.reload();
+  const next = page.getByRole('main').getByRole('button', {name: 'Next'});
+  await next.click();
+  await page.getByRole('main').getByRole('button', {name: 'Previous', disabled: false}).waitFor();
+  assert.deepEqual(asked.at(-1), ['done', '10']);
+  // A link to the open tasks, not the tab: the tree starts at its first task.
+  asked.length = 0;
+  await page.evaluate(() => (location.hash = '#tasks'));
+  await page.getByText(/^Tasks 1 to \d+$/).waitFor();
+  assert.deepEqual(
+    asked.filter(([state]) => state === 'open').map(([, after]) => after),
+    [null],
+  );
+  await next.click();
+  await page.getByText(/^Tasks 201 to \d+$/).waitFor();
+  assert.deepEqual(asked.at(-1), ['open', '200']);
   assert.deepEqual(problems, []);
   await page.close();
 });
@@ -1188,6 +1564,9 @@ test('a reminder a person set says who and where, keeps its exact time and sette
   const dialog = page.getByRole('dialog');
   // The line shows under the reminder still to come and under the one Telegram refused, which reads Not sent.
   const setBy = dialog.getByText(/Set by .*Sam Rivera.*a member in group .*Aurora planning/);
+  // The closed fold says what is set in it, the refused reminder too.
+  await dialog.getByRole('button', {name: /^More fields .*10 reminders · 1 reminder not sent/}).waitFor();
+  await openMoreFields(dialog);
   await setBy.first().waitFor();
   assert.equal(await setBy.count(), 2);
   await dialog.getByText(/^Not sent · /).waitFor();
@@ -1231,8 +1610,11 @@ test('today, upcoming and the board show tasks by date and status', async () => 
     .getByRole('columnheader', {name: /^Today · /})
     .waitFor();
   await page.getByText('Book a dentist checkup').waitFor({state: 'detached'});
-  await page.getByRole('tab', {name: /Upcoming/}).click();
-  await page.getByText('Book the Iceland flights').waitFor();
+  await page.getByRole('radio', {name: /^Upcoming/}).click();
+  // Where a task belongs stands in the List column, each name a link to that very thing.
+  const flights = page.getByRole('row').filter({hasText: 'Book the Iceland flights'});
+  await flights.getByText('Personal › Aurora planning › Iceland planning').waitFor();
+  assert.equal(await flights.getByRole('link', {name: 'Aurora planning'}).getAttribute('href'), '#chats?chat=-10042');
   await page.getByRole('tab', {name: /Board/}).click();
   const board = page.getByLabel('Board');
   await board.getByRole('list', {name: 'In progress tasks'}).getByText('Draft the launch announcement').waitFor();
@@ -1259,20 +1641,20 @@ test('the board shows four cards a column at a time, and an open chat leads back
   assert.equal(await page.getByRole('table', {name: 'Chats'}).count(), 0);
   await page.getByLabel('Open another chat').selectOption(UPGRADED);
   await page.getByRole('heading', {name: 'Garden swap', level: 2}).waitFor();
-  await page.getByRole('tab', {name: 'Tools and limits', selected: true}).waitFor();
-  await page.getByRole('button', {name: 'All chats'}).click();
+  // An older link to the tools opens the sub-tab that has them now.
+  await page.getByRole('tab', {name: 'Role and tools', selected: true}).waitFor();
+  await above(page).getByRole('link', {name: 'All chats'}).click();
   await page.getByRole('table', {name: 'Chats'}).getByRole('link', {name: 'Garden swap'}).waitFor();
   assert.equal(new URL(page.url()).hash, '#chats');
-  // Sharing keeps its rules and its defaults on two sub-tabs; a chat's topic memory link opens the defaults.
+  // Topic memory is a setting of every group, so a chat links to it in Settings; Sharing is one page of rules, with how
+  // Nocheh asks when a fact from another chat could help folded under them.
   await page.goto(origin + '/#chats?chat=-10042&tab=memory');
-  assert.equal(
-    await page.getByRole('link', {name: 'Change topic memory'}).getAttribute('href'),
-    '#chats?view=rules&tab=defaults',
-  );
   await page.getByRole('link', {name: 'Change topic memory'}).click();
   await page.getByRole('radiogroup', {name: 'Topic memory'}).waitFor();
-  assert.equal(await page.getByRole('table', {name: 'Sharing rules'}).isVisible(), false);
-  await page.getByRole('tablist', {name: 'Sharing'}).getByRole('tab', {name: 'Rules'}).click();
+  assert.match(new URL(page.url()).hash, /^#settings\?/);
+  await page.goto(origin + '/#chats?view=rules');
+  await page.getByText('When a fact from another chat could help').waitFor();
+  assert.equal(await page.getByRole('tablist', {name: 'Sharing'}).count(), 0);
   await page
     .getByRole('table', {name: 'Sharing rules'})
     .getByRole('button', {name: 'Trip notes from the topic'})
@@ -1315,6 +1697,7 @@ test('a project gets its own stages in Settings, its board shows them, and it ca
   const garden = await page
     .locator('#status-list option', {hasText: 'Garden redesign (own stages)'})
     .getAttribute('value');
+  assert.equal(new URL(page.url()).hash, '#settings?view=tasks&project=' + garden);
   // Your own statuses are as they were.
   await page.getByLabel('Stages for').selectOption({label: 'Every list (your statuses)'});
   assert.notEqual(
@@ -1328,8 +1711,23 @@ test('a project gets its own stages in Settings, its board shows them, and it ca
   await page.goto(origin + '/#tasks?view=board&list=personal');
   await page.getByLabel('Board').getByRole('list').first().waitFor();
   assert.equal(await page.getByLabel('Board').getByRole('list', {name: 'Planting tasks'}).count(), 0);
-  // Back to your statuses: the project's tasks take the one of the same kind.
+  // An archived project is offered only while it has its own stages, and says that it is archived.
+  const lists = /\/api\/nocheh\/tasks\?limit=1$/;
+  await page.route(lists, async route => {
+    const response = await route.fetch();
+    const json = await response.json();
+    for (const scope of json.scopes) if (scope.id !== 'personal') scope.state = 'archived';
+    await route.fulfill({response, json});
+  });
   await page.goto(origin + '/#settings?view=tasks');
+  await page.locator('#status-list option', {hasText: 'archived'}).waitFor({state: 'attached'});
+  assert.deepEqual(await page.locator('#status-list option').allTextContents(), [
+    'Every list (your statuses)',
+    'Garden redesign (archived, own stages)',
+  ]);
+  await page.unroute(lists);
+  await page.reload();
+  // Back to your statuses: the project's tasks take the one of the same kind.
   await page.getByLabel('Stages for').selectOption({label: 'Garden redesign (own stages)'});
   await page.getByRole('button', {name: 'Use your statuses again'}).click();
   await bar.getByRole('button', {name: 'Save'}).click();
@@ -1339,33 +1737,59 @@ test('a project gets its own stages in Settings, its board shows them, and it ca
   await page.close();
 });
 
+test('a project’s page says which stages its tasks use and leads to them in Settings, and Back returns', async () => {
+  const {page, problems} = await open('projects?project=' + 'ab'.repeat(32) + '&tab=role');
+  const bar = page.getByRole('region', {name: 'Save changes'});
+  await page.getByText('Uses your statuses: ', {exact: false}).waitFor();
+  await page.getByRole('link', {name: 'Change task stages'}).click();
+  await page.getByRole('button', {name: 'Give Aurora field guide its own stages'}).click();
+  const stages = page.getByRole('list', {name: 'Stages of Aurora field guide'});
+  await stages.getByLabel('Status name 1').fill('Idea');
+  await bar.getByRole('button', {name: 'Save'}).click();
+  await bar.getByText('No unsaved changes').waitFor();
+  await page.goBack();
+  await page.getByText('Its own: Idea, ', {exact: false}).waitFor();
+  await page.getByRole('link', {name: 'Change task stages'}).click();
+  await stages.waitFor();
+  await page.getByRole('button', {name: 'Use your statuses again'}).click();
+  await bar.getByRole('button', {name: 'Save'}).click();
+  await bar.getByText('No unsaved changes').waitFor();
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
 test('a topic is tracked from the Topics tab: its row changes stage, opens its task, and stops tracking', async () => {
   const {page, problems} = await open('tasks?view=topics');
-  await page.getByText('No topic is tracked').waitFor();
-  // Tracking is one pick: the project, then a group or one of its topics.
-  await page.locator('#topic-list').selectOption({label: 'Garden redesign'});
-  const search = page.getByPlaceholder('Search by name or Telegram ID');
-  await search.fill('Meteor');
-  const choices = page.getByRole('listbox', {name: 'Track a topic'});
-  await choices.getByRole('option', {name: /Meteor watch/}).click();
-  await page.getByText('Meteor watch is tracked.').waitFor();
+  // Every live project with its groups; a topic that is not tracked waits in its group's fold, and Track is one press.
   const table = page.getByRole('table', {name: 'Topics'});
+  const garden = table.getByRole('link', {name: 'Garden redesign'});
+  assert.equal(await garden.getAttribute('href'), '#projects?project=' + '9'.repeat(64));
+  assert.equal(
+    await table.getByRole('link', {name: 'Night sky club'}).getAttribute('href'),
+    '#chats?chat=' + NEW_GROUP,
+  );
+  assert.equal(await table.getByText('Personal', {exact: true}).count(), 0, 'a topic is always a project’s');
+  await page.getByRole('button', {name: 'Show what is in the topics of Night sky club that are not tracked'}).click();
+  await page.getByRole('button', {name: 'Track Meteor watch'}).click();
+  await page.getByText('Meteor watch is tracked.').waitFor();
   const row = table.getByRole('row', {name: /Meteor watch/});
-  // The row names the topic, its group and its list, and starts at the first stage with nobody to wait on.
-  await row.getByText('Night sky club · Garden redesign').waitFor();
-  const stage = row.getByLabel('Stage of Meteor watch');
+  // The row starts at the first stage; its sign leads to the chat, its name to the task.
+  const stage = row.getByLabel('Status of “Meteor watch”');
+  await stage.waitFor();
   assert.equal(await stage.inputValue(), 'todo');
-  await row.getByText('Nobody').waitFor();
+  assert.equal(
+    await row.getByRole('link', {name: 'Open the chat Meteor watch'}).getAttribute('href'),
+    '#chats?chat=' + encodeURIComponent(chatIdFor('telegram', '-10088', '3')),
+  );
   // The stage changes in the row.
   await stage.selectOption({label: 'In progress'});
-  await page.getByText('Meteor watch is now at In progress.').waitFor();
-  await page.waitForFunction(() => document.querySelector('[aria-label="Stage of Meteor watch"]')?.value === 'doing');
-  // A tracked topic is not offered again for its project.
-  await search.fill('Meteor');
-  await choices.waitFor();
-  assert.equal(await choices.getByRole('option', {name: /Meteor watch/}).count(), 0);
-  await search.fill('');
-  await search.press('Escape');
+  await page.getByText('Moved to In progress.').waitFor();
+  await page.waitForFunction(
+    () => document.querySelector('[aria-label="Status of “Meteor watch”"]')?.value === 'doing',
+  );
+  // A tracked topic is not offered again; the group itself still is.
+  assert.equal(await page.getByRole('button', {name: 'Track Meteor watch'}).count(), 0);
+  await page.getByRole('button', {name: 'Track Night sky club'}).waitFor();
   // A topic Telegram would not let Nocheh rename says what to change (ADR-0394).
   const listed = /\/api\/nocheh\/tasks\?.*topics=1/;
   await page.route(listed, async route => {
@@ -1388,9 +1812,9 @@ test('a topic is tracked from the Topics tab: its row changes stage, opens its t
   // Stopping takes the row away and keeps the task in its list.
   await row.getByRole('button', {name: 'Stop tracking Meteor watch'}).click();
   await page.getByText('Meteor watch is no longer tracked. Its task stays in its list.').waitFor();
-  await page.getByText('No topic is tracked').waitFor();
+  await stage.waitFor({state: 'detached'});
   await page.getByRole('tab', {name: /^Open/}).click();
-  await page.getByRole('table', {name: 'Tasks'}).getByText('Meteor watch', {exact: true}).first().waitFor();
+  await page.getByRole('table', {name: 'Tasks'}).getByRole('button', {name: 'Edit “Meteor watch”'}).waitFor();
   assert.deepEqual(problems, []);
   await page.close();
 });
@@ -1418,50 +1842,62 @@ test('the stage in Telegram topic names is a switch in Settings, on until it is 
 
 test('a group’s pinned task list is one switch, on a project’s Topics tab and on the group’s own page, off until it is turned on', async () => {
   const {page, problems} = await open('tasks?view=topics&list=' + '8'.repeat(64));
-  const row = page
-    .getByRole('list', {name: 'Pinned task lists'})
-    .getByRole('listitem')
-    .filter({hasText: 'Aurora planning'});
+  // The switch is on the group's own line; what a pinned list is, is said once under the table.
+  const row = page.getByRole('table', {name: 'Topics'}).getByRole('row', {name: /Aurora planning/});
   const turn = row.getByRole('switch', {name: 'Pin task list in Aurora planning'});
-  await row.getByText('Off: Nocheh sends no message here.').waitFor();
+  await row.getByTitle('Off: Nocheh sends no message here.').waitFor();
   assert.equal(await turn.isChecked(), false);
   // ADR-0402: one switch. The "Open board" button comes with the message and has no switch of its own.
   assert.equal(await row.getByRole('switch').count(), 1);
   // On: Nocheh pins one message in that group, and the row says what became of it.
   await turn.click();
   await page.getByText('Nocheh will pin the task list in Aurora planning.').waitFor();
-  await row.getByText('On. The task list is pinned in the group.').waitFor();
+  await row.getByTitle('On. The task list is pinned in the group.').waitFor();
   assert.equal(await turn.isChecked(), true);
-  // A message Telegram would not let Nocheh pin says what to change (ADR-0396).
+  // What needs the owner shows as one link, which leads to the group's own page, where it says what to change.
   const listed = /\/api\/nocheh\/tasks\/status-messages\?/;
   const answerWith = change =>
     page.route(listed, async route => {
       const real = await (await route.fetch()).json();
       await route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify(change(real))});
     });
-  await answerWith(real => ({...real, groups: real.groups.map(group => ({...group, state: 'not_pinned'}))}));
+  const look = row.getByRole('link', {name: 'Needs a look'});
+  // Once the bot has its main Mini App and the list is pinned, there is nothing to look at.
+  await answerWith(real => ({...real, app: true}));
   await page.reload();
-  await row.getByText('an admin of the group with the “Pin messages” right', {exact: false}).waitFor();
+  await turn.waitFor();
+  assert.equal(await look.count(), 0);
   await page.unroute(listed);
-  // The button under the message waits for the bot's main Mini App, and the row says where to set it.
+  // A message Telegram would not let Nocheh pin says what to change (ADR-0396).
+  await answerWith(real => ({
+    ...real,
+    app: true,
+    groups: real.groups.map(group => ({...group, state: 'not_pinned'})),
+  }));
+  await page.reload();
+  assert.equal(await look.getAttribute('href'), '#chats?chat=-10042&tab=tasks');
+  await page.goto(origin + '/#chats?chat=-10042&tab=tasks');
+  const card = page.getByRole('region', {name: 'Pin task list in this group'});
+  await card.getByText('an admin of the group with the “Pin messages” right', {exact: false}).waitFor();
+  await page.unroute(listed);
+  // The button under the message waits for the bot's main Mini App, and the group's page says where to set it.
   await answerWith(real => ({...real, app: false}));
   await page.reload();
-  await row
+  await card
     .getByText('Its “Open board” button is not shown yet: the bot has no main Mini App.', {exact: false})
     .waitFor();
   assert.equal(
-    await row.getByRole('link', {name: 'Settings › Telegram › Mini app'}).getAttribute('href'),
+    await card.getByRole('link', {name: 'Settings › Telegram › Mini app'}).getAttribute('href'),
     '#settings?view=telegram&tab=miniapp',
   );
   await page.unroute(listed);
-  // Once the bot has one, the row says who the button serves.
+  // Once the bot has one, it says who the button serves.
   await answerWith(real => ({...real, app: true}));
   await page.reload();
-  await row.getByText('Its “Open board” button opens the project’s board for members', {exact: false}).waitFor();
+  await card.getByText('Its “Open board” button opens the project’s board for members', {exact: false}).waitFor();
   await page.unroute(listed);
   // The same switch is on the group's own page in Chats, under its project.
-  await page.goto(origin + '/#chats?chat=-10042&tab=memory');
-  const card = page.getByRole('region', {name: 'Pin task list in this group'});
+  await page.goto(origin + '/#chats?chat=-10042&tab=tasks');
   const own = card.getByRole('switch', {name: 'Pin task list in Aurora planning'});
   await card.getByText('On. The task list is pinned in the group.').waitFor();
   assert.equal(await own.isChecked(), true);
@@ -1470,25 +1906,24 @@ test('a group’s pinned task list is one switch, on a project’s Topics tab an
   await page.getByText('Nocheh removes its task list from Aurora planning.').waitFor();
   await card.getByText('Off: Nocheh sends no message here.').waitFor();
   await page.goto(origin + '/#tasks?view=topics&list=' + '8'.repeat(64));
-  await row.getByText('Off: Nocheh sends no message here.').waitFor();
+  await row.getByTitle('Off: Nocheh sends no message here.').waitFor();
   assert.equal(await turn.isChecked(), false);
-  // The switches belong to one project's groups: every list together shows none.
-  await page.goto(origin + '/#tasks?view=topics');
-  await page.locator('#topic-list').waitFor();
-  assert.equal(await page.getByRole('list', {name: 'Pinned task lists'}).count(), 0);
   assert.deepEqual(problems, []);
   await page.close();
 });
 
 test('a group’s page shows how the group works, and the owner’s own note is kept until Nocheh is asked to learn it again', async () => {
-  const {page, problems} = await open('chats?chat=-10042&tab=memory');
+  const {page, problems} = await open('chats?chat=-10042&tab=tasks');
   const card = page.getByRole('region', {name: 'How this group works'});
+  const bar = page.getByRole('region', {name: 'Save changes'});
   await card.getByText('Not learned yet.', {exact: false}).waitFor();
   const note = card.getByRole('textbox', {name: 'Workflow note'});
-  assert.equal(await card.getByRole('button', {name: 'Save'}).isDisabled(), true);
+  // The note is saved at the top like every other edit; the card has no Save of its own.
+  assert.equal(await card.getByRole('button', {name: 'Save'}).count(), 0);
   await note.fill('Builders hand work to review; a tick on the plan list means the next person’s turn.');
-  await card.getByRole('button', {name: 'Save'}).click();
-  await page.getByText('Saved. Nocheh reads messages here with your note.').waitFor();
+  await bar.getByText('1 unsaved change').waitFor();
+  await bar.getByRole('button', {name: 'Save'}).click();
+  await bar.getByText('No unsaved changes').waitFor();
   await card.getByText('Written by you', {exact: false}).waitFor();
   if (process.env.NOCHEH_SHOT) await card.screenshot({path: process.env.NOCHEH_SHOT});
   // Learn again hands it back to Nocheh; the note stays until a new one is written.
@@ -1501,8 +1936,8 @@ test('a group’s page shows how the group works, and the owner’s own note is 
   );
   // An emptied note is gone, and the fixture is as it was.
   await note.fill('');
-  await card.getByRole('button', {name: 'Save'}).click();
-  await page.getByText('Cleared. Nocheh learns it again.').waitFor();
+  await bar.getByRole('button', {name: 'Save'}).click();
+  await bar.getByText('No unsaved changes').waitFor();
   await card.getByText('Not learned yet.', {exact: false}).waitFor();
   // Beside the owner’s text on the project, the messages may have nothing to add (ADR-0459): learned, and empty.
   await page.route(/\/api\/nocheh\/tasks\/workflows\?group=/, async route => {
@@ -1519,26 +1954,29 @@ test('a group’s page shows how the group works, and the owner’s own note is 
 
 test('a project’s page holds the owner’s own words on how the project works, empty until the owner writes them', async () => {
   // ADR-0459: each read of a message in one of the project’s groups gets them beside that group’s own note.
-  const {page, problems} = await open('memory?view=projects&project=' + 'ab'.repeat(32));
+  const {page, problems} = await open('projects?tab=role&project=' + 'ab'.repeat(32));
   const card = page.getByRole('region', {name: 'How this project works'});
   const words = card.getByRole('textbox', {name: 'How this project works'});
-  const save = card.getByRole('button', {name: 'Save'});
+  const bar = page.getByRole('region', {name: 'Save changes'});
   await words.waitFor();
-  assert.deepEqual([await words.inputValue(), await save.isDisabled()], ['', true]);
+  assert.equal(await words.inputValue(), '');
+  // One Save, at the top of the page, for these words and the project’s role and skills alike.
+  assert.equal(await page.getByRole('button', {name: 'Save', exact: true}).count(), 1);
   await words.fill('Not this.');
-  await card.getByRole('button', {name: 'Discard'}).click();
+  await bar.getByRole('button', {name: 'Discard'}).click();
   assert.equal(await words.inputValue(), '');
   await words.fill('Mira reviews every change. A task is done once its work is on the site.\n');
-  await save.click();
-  await page.getByText('Saved. Nocheh reads messages in the project’s groups with it.').waitFor();
+  await bar.getByText('1 unsaved change').waitFor();
+  await bar.getByRole('button', {name: 'Save'}).click();
+  await bar.getByText('No unsaved changes').waitFor();
   await page.reload();
   await card.getByText('Written by you on', {exact: false}).waitFor();
   assert.equal(await words.inputValue(), 'Mira reviews every change. A task is done once its work is on the site.');
   if (process.env.NOCHEH_SHOT) await card.screenshot({path: process.env.NOCHEH_SHOT});
   // Emptied, it is gone, and the fixture is as it was.
   await words.fill('');
-  await save.click();
-  await page.getByText('Cleared. Nocheh goes by each group’s own note.').waitFor();
+  await bar.getByRole('button', {name: 'Save'}).click();
+  await bar.getByText('No unsaved changes').waitFor();
   await card.getByText('Written by you on', {exact: false}).waitFor({state: 'detached'});
   assert.deepEqual(problems, []);
   await page.close();
@@ -1568,11 +2006,13 @@ test('old work in the backlog is counted, closed at once and opened again', asyn
   await page.getByText('2 tasks closed. “Close old tasks” can open them again.').waitFor();
   await table.getByText('Compare the old fence quotes').waitFor({state: 'detached'});
   // They are in Dropped with the reason, and the same window takes the closing back.
-  await page.getByRole('tab', {name: /^Dropped/}).click();
+  await page.getByRole('tab', {name: 'Finished'}).click();
+  await page.getByRole('radio', {name: /^Dropped/}).click();
   await table.getByRole('button', {name: 'Compare the old fence quotes'}).click();
   await page.getByText('Reason: Nobody mentioned it for 60 days.').waitFor();
   await page.keyboard.press('Escape');
-  await page.getByRole('tab', {name: /^Backlog/}).click();
+  await page.getByRole('tab', {name: /^Open/}).click();
+  await page.getByRole('radio', {name: /^Backlog/}).click();
   await closing.click();
   await dialog.getByText('No open task is that old.').waitFor();
   await dialog.getByText(/^You closed 2 tasks this way on /).waitFor();
@@ -1640,6 +2080,12 @@ test('a history scan the owner approved shows on the Updates tab with how far it
   await card.getByRole('button', {name: 'Stop'}).click();
   await page.getByText('Stopped. What it wrote stays.').waitFor();
   assert.equal(stopped, true);
+  // A reading that has ended waits in a fold under the changes.
+  Object.assign(scan, {state: 'done', finished_at: '2030-01-01T01:00:00Z'});
+  await page.reload();
+  await page.getByRole('button', {name: 'Past readings of old messages (1)'}).click();
+  await page.getByText('Done: 2 changed, 1 guess left out.', {exact: false}).waitFor();
+  assert.equal(await card.count(), 0);
   assert.deepEqual(problems, []);
   await page.close();
 });
@@ -1673,7 +2119,12 @@ test('auto update is a switch in Settings, on until it is turned off; its Update
   // Level 4 keeps whatever name an earlier test gave it in Settings.
   await priority.getByText(/^Priority: (Urgent|Now)$/).waitFor();
   await priority.getByText('The launch may have moved to this week.').waitFor();
-  await priority.getByText('Aurora planning · Studio launch').waitFor();
+  assert.deepEqual(
+    await Promise.all(
+      ['Studio launch', 'Aurora planning'].map(name => priority.getByRole('link', {name}).getAttribute('href')),
+    ),
+    ['#projects?project=' + '8'.repeat(64), '#chats?chat=-10042'],
+  );
   assert.match(
     await priority.getByRole('link', {name: 'Open the message'}).getAttribute('href'),
     /#messages\?source=(e2){32}$/,
@@ -1693,15 +2144,22 @@ test('auto update is a switch in Settings, on until it is turned off; its Update
   await priority.getByRole('button', {name: 'Apply the change to Draft the launch announcement'}).click();
   await page.getByText('Draft the launch announcement is updated.').waitFor();
   await page.getByText('Nothing left out').waitFor();
-  // All changes keeps every one, with who decided it; a task opens from its row with the change in its history.
-  await page.getByRole('radiogroup', {name: 'Show updates'}).getByText('All changes').click();
+  // What was dismissed stays in a fold.
+  await page.getByRole('button', {name: 'Dismissed or replaced (2)'}).click();
+  await page
+    .getByRole('table', {name: 'Dismissed or replaced'})
+    .getByRole('row', {name: /Order more seed trays/})
+    .getByText('Dismissed', {exact: true})
+    .waitFor();
+  // Changes holds only what was changed: by Nocheh, each with Undo, or by the owner from a guess.
+  await page.getByRole('radiogroup', {name: 'Show updates'}).getByText('Changes').click();
   const made = table.getByRole('row', {name: /Label the seed trays/});
   await made.getByText('Stage: In progress').waitFor();
-  await made.getByText('By Nocheh').waitFor();
+  await made.getByRole('button', {name: 'Undo the change to Label the seed trays'}).waitFor();
   await priority.getByText('Applied by you').waitFor();
-  await added.getByText('Dismissed', {exact: true}).waitFor();
+  assert.equal(await added.count(), 0, 'a guess that was dismissed changed nothing');
   // A change Nocheh made shows in its task's history with the message it read and its reason.
-  await made.getByRole('button', {name: 'Label the seed trays'}).click();
+  await made.getByRole('button', {name: 'Label the seed trays', exact: true}).click();
   const nochehs = page
     .getByRole('dialog')
     .getByRole('list', {name: 'History'})
@@ -1733,15 +2191,15 @@ test('auto update is a switch in Settings, on until it is turned off; its Update
 test('a change read from a pull request names it in Updates and in the task’s history, with a link', async () => {
   // ADR-0458: each group of a project reads the news of its code with its own chat, so a row names the group too.
   const {page, problems} = await open('tasks?view=updates');
-  await page.getByRole('radiogroup', {name: 'Show updates'}).getByText('All changes').click();
   const row = page.getByRole('table', {name: 'Updates'}).getByRole('row', {name: /Check the booking page works/});
-  await row.getByText('Pull request #12 in widgets, approved · Aurora planning · Studio launch').waitFor();
+  await row.getByText('Pull request #12 in widgets, approved', {exact: true}).waitFor();
+  await row.getByText('Studio launch › Aurora planning').waitFor();
   // A stage goes by its name of today: the statuses test above renames this one.
   await row.getByText(/^Stage: (Waiting|On hold)$/).waitFor();
   const address = 'https://github.com/example-org/widgets/pull/12';
   assert.equal(await row.getByRole('link', {name: 'Open on GitHub'}).getAttribute('href'), address);
   assert.equal(await row.getByRole('link', {name: 'Open the message'}).count(), 0);
-  await row.getByRole('button', {name: 'Check the booking page works'}).click();
+  await row.getByRole('button', {name: 'Check the booking page works', exact: true}).click();
   const change = page
     .getByRole('dialog')
     .getByRole('list', {name: 'History'})
@@ -1749,6 +2207,43 @@ test('a change read from a pull request names it in Updates and in the task’s 
     .filter({hasText: 'Reason: The pull request is approved'});
   await change.getByText(/^From pull request #12 in widgets, approved by Sam Reed/).waitFor();
   assert.equal(await change.getByRole('link', {name: 'Open on GitHub'}).getAttribute('href'), address);
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
+test('a change Nocheh made is undone from its row in Updates, and one that can’t be opens its task', async () => {
+  const {page, problems} = await open('home');
+  // The first is a reaction only an export lists: it is read under an id of its own, while the task's history names the
+  // message it is on (ADR-0464).
+  await page.route(/\/api\/nocheh\/tasks\/updates\?show=all/, async route => {
+    const response = await route.fetch(),
+      list = await response.json();
+    for (const row of list.updates)
+      if (row.applied.some(change => change.title === 'Check the booking page works'))
+        Object.assign(row, {message: row.event, event: 'c0'.repeat(32)});
+    await route.fulfill({response, json: list});
+  });
+  await page.goto(origin + '/#tasks?view=updates');
+  const table = page.getByRole('table', {name: 'Updates'});
+  const undo = title => table.getByRole('button', {name: 'Undo the change to ' + title});
+  await undo('Check the booking page works').click();
+  await page.getByRole('status').filter({hasText: 'Change undone.'}).waitFor();
+  await table
+    .getByRole('row', {name: /Check the booking page works/})
+    .getByText('Undone')
+    .waitFor();
+  // The undo is a change of the task like any other; undoing it there leaves the fixture as it was.
+  await table.getByRole('button', {name: 'Check the booking page works', exact: true}).click();
+  const drawer = page.getByRole('dialog');
+  const history = drawer.getByRole('list', {name: 'History'}).getByRole('listitem');
+  await history.filter({hasText: 'Undid a change'}).getByRole('button', {name: /^Undo/}).click();
+  await page.waitForFunction(() => document.querySelector('#task-panel-status')?.value === 'waiting');
+  await drawer.getByRole('button', {name: 'Close'}).click();
+  await drawer.waitFor({state: 'detached'});
+  // This one kept nothing to put back.
+  await undo('Label the seed trays').click();
+  await page.getByText('The task changed again after this. Its history shows what can be undone.').waitFor();
+  await drawer.getByText('Reason: Mira says she started labelling the trays.').waitFor();
   assert.deepEqual(problems, []);
   await page.close();
 });
@@ -1842,34 +2337,86 @@ test('off-site storage connects from one Cloudflare token or a Backblaze key, th
   await page.close();
 });
 
+test('Connections is a tree: you and each live project, with their services under them', async () => {
+  // ADR-0271: a project's own page shows the same rows for that project only.
+  const {page, problems} = await open('connections');
+  const tree = page.getByRole('table', {name: 'Connections', exact: true});
+  await tree.getByRole('link', {name: 'Connect GitLab for Aurora field guide'}).waitFor();
+  const names = await tree
+    .locator('tbody tr')
+    .evaluateAll(rows => rows.map(row => row.querySelector('a, span.font-medium').textContent.trim()));
+  const aurora = names.indexOf('Aurora field guide');
+  assert.deepEqual(names.slice(0, 5), ['You', 'Notion', 'Gmail', 'Google Sheets', 'GitHub']);
+  assert.deepEqual(names.slice(aurora + 1, aurora + 5), ['Notion', 'GitHub', 'Google Sheets', 'GitLab']);
+  // Folding you hides only what is yours.
+  await tree.getByRole('button', {name: 'Hide what is in You'}).click();
+  await tree.getByRole('link', {name: 'Connect Gmail for you'}).waitFor({state: 'detached'});
+  await tree.getByRole('link', {name: 'Connect GitLab for Aurora field guide'}).waitFor();
+  await tree.getByRole('button', {name: 'Show what is in You'}).click();
+  // Nothing here waits for a Save, and a project's name leads to the project.
+  assert.equal(await page.getByRole('region', {name: 'Save changes'}).count(), 0);
+  await tree.getByRole('link', {name: 'Aurora field guide', exact: true}).click();
+  await page.getByRole('tab', {name: 'Connections'}).click();
+  const own = page.getByRole('table', {name: 'This project’s connections'});
+  await own.getByRole('link', {name: 'Connect GitLab for Aurora field guide'}).waitFor();
+  assert.equal(await own.locator('tbody tr').count(), 4);
+  // Without Google keys, Google Sheets starts them right there, for the project the owner is on.
+  await own.getByRole('link', {name: 'Connect Google Sheets for Aurora field guide'}).click();
+  const card = page.getByRole('dialog', {name: 'Google Sheets for Aurora field guide'});
+  await card.getByRole('button', {name: 'Set up Google Sheets'}).click();
+  const setup = page.getByRole('dialog', {name: 'Connect Google Sheets'});
+  await setup.getByRole('link', {name: 'Google Sheets API'}).waitFor();
+  await setup.getByRole('status').filter({hasText: 'Waiting for your Google keys…'}).waitFor();
+  assert.equal(await setup.getByRole('link', {name: 'Gmail API'}).count(), 0);
+  await page.keyboard.press('Escape');
+  await setup.waitFor({state: 'detached'});
+  await card.waitFor();
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
 test('Notion is connected through its sign-in, turned on with an approval choice, and disconnected', async () => {
   const {page, problems} = await open('connections');
-  const card = page.getByRole('region', {name: 'Your Notion'});
+  // ADR-0271: the row's pill opens the service in a panel over the list, and the address names it.
+  await page.getByRole('link', {name: 'Connect Notion for you'}).click();
+  const card = page.getByRole('dialog', {name: 'Your Notion'});
   await card.getByText('Not connected').waitFor();
-  assert.equal(await card.getByRole('switch', {name: 'Use Notion'}).isDisabled(), true);
+  assert.match(page.url(), /#connections\?service=notion$/);
+  // There is nothing to turn on before the sign-in, and nothing here waits for a Save.
+  assert.equal(await card.getByRole('switch', {name: 'Use Notion'}).count(), 0);
+  assert.equal(await page.getByRole('region', {name: 'Save changes'}).count(), 0);
   // Notion's sign-in returns to the dashboard, which finishes it and cleans the address.
   await card.getByRole('button', {name: 'Connect Notion'}).click();
   await page.getByRole('status').filter({hasText: 'Notion is connected.'}).waitFor();
-  await card.getByText('Connected to Synthetic workspace').waitFor();
+  await card.getByText('Connected, off').waitFor();
   assert.equal(new URL(page.url()).search, '');
-  assert.match(page.url(), /#connections$/);
+  assert.match(page.url(), /#connections\?service=notion$/);
   // The switch comes first: while it is off, the sign-in and Ask me first stay folded away.
   await card.getByText('Off: Nocheh keeps the sign-in but makes no Notion calls.').waitFor();
   assert.equal(await card.getByLabel('Ask me first').count(), 0);
-  await card.getByRole('switch', {name: 'Use Notion'}).click();
   await card.getByText('Sample Owner', {exact: true}).waitFor();
   await card.getByText('owner@example.com', {exact: true}).waitFor();
+  // Each change is saved at once; Nothing asks me asks first, and Cancel leaves the choice as it was.
+  await card.getByRole('switch', {name: 'Use Notion'}).click();
+  await card.getByRole('switch', {name: 'Use Notion', checked: true}).waitFor();
+  await card.getByLabel('Ask me first').selectOption({label: 'Nothing asks me'});
+  await page
+    .getByRole('alertdialog', {name: 'Let Nocheh use your Notion without asking?'})
+    .getByRole('button', {name: 'Cancel'})
+    .click();
+  assert.equal(await card.getByLabel('Ask me first').inputValue(), 'changes');
+  const saved = page.waitForResponse(
+    response => response.url().endsWith('/api/nocheh/notion') && response.request().method() === 'POST',
+  );
   await card.getByLabel('Ask me first').selectOption({label: 'Everything asks me'});
-  const bar = page.getByRole('region', {name: 'Save changes'});
-  await bar.getByRole('button', {name: 'Save'}).click();
-  await bar.getByText('No unsaved changes').waitFor();
+  await saved;
   await page.reload();
   await card.getByRole('switch', {name: 'Use Notion', checked: true}).waitFor();
   assert.equal(await card.getByLabel('Ask me first').inputValue(), 'everything');
   await card.getByRole('button', {name: 'Disconnect'}).click();
   await page.getByRole('alertdialog', {name: 'Disconnect Notion?'}).getByRole('button', {name: 'Disconnect'}).click();
   await card.getByText('Not connected').waitFor();
-  await card.getByRole('switch', {name: 'Use Notion', checked: false}).waitFor();
+  await card.getByRole('switch', {name: 'Use Notion'}).waitFor({state: 'detached'});
   // A wrong Business-plan token is refused in plain words.
   await card.getByText('Paste an MCP token instead').click();
   await card.getByLabel('Notion MCP token').fill('wrong-token');
@@ -1881,9 +2428,9 @@ test('Notion is connected through its sign-in, turned on with an approval choice
 });
 
 test('your Gmail takes your Google keys, signs in through Google and disconnects', async () => {
-  // ADR-0272: the owner's own Gmail on Connections › Yours, read only, private chat only.
-  const {page, problems} = await open('connections');
-  const card = page.getByRole('region', {name: 'Your Gmail'});
+  // ADR-0272: the owner's own Gmail, read only, private chat only.
+  const {page, problems} = await open('connections?service=gmail');
+  const card = page.getByRole('dialog', {name: 'Your Gmail'});
   await card.getByText('Not connected').waitFor();
   // Setting up is one window: make the keys, paste them, then sign in, with a status line at the bottom.
   await card.getByRole('button', {name: 'Set up Gmail'}).click();
@@ -1902,12 +2449,15 @@ test('your Gmail takes your Google keys, signs in through Google and disconnects
   // Google's sign-in returns to the dashboard, which finishes it and cleans the address.
   await setup.getByRole('button', {name: 'Connect Gmail'}).click();
   await page.getByRole('status').filter({hasText: 'Gmail is connected.'}).waitFor();
-  await card.getByText('Connected to owner@example.com').waitFor();
+  await card.getByText('On', {exact: true}).waitFor();
   await card.getByText('owner@example.com', {exact: true}).waitFor();
   assert.equal(new URL(page.url()).search, '');
-  assert.match(page.url(), /#connections$/);
+  assert.match(page.url(), /#connections\?service=gmail$/);
+  // The same sign-in lets your own Google Sheets in, so ending it says that both end.
   await card.getByRole('button', {name: 'Disconnect'}).click();
-  await page.getByRole('alertdialog', {name: 'Disconnect Gmail?'}).getByRole('button', {name: 'Disconnect'}).click();
+  const question = page.getByRole('alertdialog', {name: 'Disconnect Google?'});
+  await question.getByText('This ends your Gmail and your own Google Sheets here.', {exact: false}).waitFor();
+  await question.getByRole('button', {name: 'Disconnect'}).click();
   await card.getByText('Not connected').waitFor();
   // With the keys still saved, the button says what the error messages say: Connect Gmail.
   await card.getByRole('button', {name: 'Connect Gmail'}).click();
@@ -1918,8 +2468,8 @@ test('your Gmail takes your Google keys, signs in through Google and disconnects
 });
 
 test('Google Sheets connect for you or a project, each with its own picked sheets or all sheets', async () => {
-  // ADR-0332: your own on Connections › Yours, a project's in its drawer; both sign in with your Google keys.
-  const {page, problems} = await open('connections');
+  // ADR-0332: your own on Connections, a project's on its page too; both sign in with your Google keys.
+  const {page, problems} = await open('connections?service=sheets');
   await page.evaluate(() =>
     fetch('/api/nocheh/connections/gmail/client', {
       method: 'POST',
@@ -1931,14 +2481,16 @@ test('Google Sheets connect for you or a project, each with its own picked sheet
     }),
   );
   await page.reload();
-  const card = page.getByRole('region', {name: 'Your Google Sheets'});
+  const card = page.getByRole('dialog', {name: 'Your Google Sheets'});
   await card.getByText('Not connected').waitFor();
-  await card.getByRole('radio', {name: 'Picked sheets', checked: true}).waitFor();
-  await card.getByText('No sheet is on the list yet.').waitFor();
-  assert.equal(await card.getByRole('button', {name: 'Add', exact: true}).isDisabled(), true);
+  // Before the sign-in there is nothing to pick from.
+  assert.equal(await card.getByRole('radiogroup', {name: 'Which sheets'}).count(), 0);
+  assert.equal(await card.getByLabel('Sheet link').count(), 0);
   await card.getByRole('button', {name: 'Connect Google Sheets'}).click();
   await page.getByRole('status').filter({hasText: 'Google Sheets is connected.'}).waitFor();
   assert.equal(new URL(page.url()).search, '');
+  assert.match(page.url(), /#connections\?service=sheets$/);
+  await card.getByRole('radio', {name: 'Picked sheets', checked: true}).waitFor();
   // ADR-0337: one list to tick: the picked sheets first, then the account's own sheets, last changed first. A search
   // narrows both by name.
   const listed = card.getByRole('list', {name: 'Your sheets'});
@@ -1981,24 +2533,25 @@ test('Google Sheets connect for you or a project, each with its own picked sheet
   await card.getByText('All sheets are open now.', {exact: false}).waitFor();
   await box('Sample budget Made', true).click();
   await box('Sample budget Made').waitFor({state: 'detached'});
-  // A project's has its own sign-in and list, and shows on the Projects tab.
-  const project = 'projects?tab=connections&project=' + 'ab'.repeat(32);
+  // A project's has its own sign-in and list; its sign-in comes back to the project's own page.
+  const project = 'projects?tab=connections&service=sheets&project=' + 'ab'.repeat(32);
   await page.goto(origin + '/#' + project);
-  const sheets = page.getByRole('region', {name: 'Google Sheets for this project'});
+  const sheets = page.getByRole('dialog', {name: 'Google Sheets for Aurora field guide'});
   await sheets.getByText('Not connected').waitFor();
-  await sheets.getByRole('radio', {name: 'Picked sheets', checked: true}).waitFor();
   await sheets.getByRole('button', {name: 'Connect Google Sheets'}).click();
   await page.getByRole('status').filter({hasText: 'Google Sheets is connected for the project.'}).waitFor();
-  await page.goto(origin + '/#' + project);
+  assert.equal(new URL(page.url()).hash, '#projects?project=' + 'ab'.repeat(32) + '&tab=connections&service=sheets');
+  await sheets.getByText('No sheet picked').waitFor();
   const projectSheets = sheets.getByRole('list', {name: 'This project’s sheets'});
   await projectSheets.getByRole('checkbox', {name: 'Team trips 2026', checked: false}).click();
   await projectSheets.getByRole('checkbox', {name: 'Team trips 2026', checked: true}).waitFor();
-  await page.goto(origin + '/#connections?view=projects');
+  // Under the project's name on the Connections page, the same row says what it reads.
+  await page.goto(origin + '/#connections');
   const row = page
-    .getByRole('table', {name: 'Projects’ connections'})
+    .getByRole('table', {name: 'Connections'})
     .getByRole('row')
-    .filter({hasText: 'Aurora field guide'});
-  await row.getByText('1 sheet').waitFor();
+    .filter({has: page.getByRole('link', {name: 'Manage Google Sheets for Aurora field guide'})});
+  await row.getByText('1 sheet').first().waitFor();
   await page.goto(origin + '/#' + project);
   await sheets.getByRole('button', {name: 'Disconnect'}).click();
   await page
@@ -2011,17 +2564,32 @@ test('Google Sheets connect for you or a project, each with its own picked sheet
 });
 
 test('a project has its own Notion: its sign-in and switch are apart from yours, and Nothing asks me is not offered', async () => {
-  // ADR-0268: the project's Notion card in Projects signs in on its own and comes back to Connections.
-  const project = 'projects?tab=connections&project=' + 'ab'.repeat(32);
-  const {page, problems} = await open(project);
-  const card = page.getByRole('region', {name: 'Notion for this project'});
+  // ADR-0268: the project's Notion signs in on its own and comes back to the project's page.
+  const project = '#projects?project=' + 'ab'.repeat(32) + '&tab=connections';
+  const {page, problems} = await open(project.slice(1));
+  await page
+    .getByRole('table', {name: 'This project’s connections'})
+    .getByRole('link', {name: 'Connect Notion for Aurora field guide'})
+    .click();
+  const card = page.getByRole('dialog', {name: 'Notion for Aurora field guide'});
   await card.getByText('Not connected').waitFor();
+  // A sign-in cancelled on Notion comes back here too, and says so.
+  await page.evaluate(
+    id => sessionStorage.setItem('nocheh.sign-in.v1', JSON.stringify({service: 'notion', project: id})),
+    'ab'.repeat(32),
+  );
+  await page.goto(origin + '/?connect=notion&error=access_denied');
+  await card.getByText('Notion sign-in was cancelled.').waitFor();
+  assert.equal(new URL(page.url()).hash, project + '&service=notion');
+  assert.equal(new URL(page.url()).search, '');
   await card.getByRole('button', {name: 'Connect Notion'}).click();
   await page.getByRole('status').filter({hasText: 'The project’s Notion is connected.'}).waitFor();
-  assert.match(page.url(), /#connections$/);
-  await page.getByRole('region', {name: 'Your Notion', exact: true}).getByText('Not connected').waitFor();
-  await page.goto(origin + '/#' + project);
-  await card.getByText('Connected to Synthetic workspace').waitFor();
+  assert.equal(new URL(page.url()).hash, project + '&service=notion');
+  // Yours is another sign-in, still off.
+  await page.goto(origin + '/#connections');
+  await page.getByRole('link', {name: 'Connect Notion for you'}).waitFor();
+  await page.goto(origin + '/' + project + '&service=notion');
+  await card.getByText('Synthetic workspace').waitFor();
   // Each change of a project's card saves at once.
   await card.getByRole('switch', {name: 'Use this project’s Notion'}).click();
   await card.getByRole('switch', {name: 'Use this project’s Notion', checked: true}).waitFor();
@@ -2099,24 +2667,39 @@ test('a repository is linked to a project from Connections or from the project, 
     .getByRole('listitem')
     .filter({hasText: 'example-org/widgets'});
   await widgets.getByText('12 pull requests read for the task lists, checked 3 min ago.').waitFor();
-  // ADR-0271: the Projects tab shows each project's connections; Yours keeps only what no project uses.
-  await page.goto(origin + '/#connections?view=projects');
-  const row = page
-    .getByRole('table', {name: 'Projects’ connections'})
-    .getByRole('row')
-    .filter({hasText: 'Aurora field guide'});
-  await row.getByText('example-org/widgets').waitFor();
-  assert.equal(
-    await row.getByRole('link', {name: 'Open Aurora field guide'}).getAttribute('href'),
-    '#projects?project=' + 'ab'.repeat(32) + '&tab=connections',
-  );
+  // ADR-0271: under the project's name stands what it uses; under yours, how many no project uses.
   await page.goto(origin + '/#connections');
-  const yours = page.getByRole('region', {name: 'Your GitHub repositories'});
-  await yours.getByText('example-org/gadgets', {exact: false}).waitFor();
-  assert.equal(await yours.getByText('example-org/widgets', {exact: false}).count(), 0);
-  const project = 'projects?tab=connections&project=' + 'ab'.repeat(32);
-  await page.goto(origin + '/#' + project);
-  const github = page.getByRole('region', {name: 'GitHub for this project'});
+  const tree = page.getByRole('table', {name: 'Connections'});
+  const github = page.getByRole('dialog', {name: 'GitHub for Aurora field guide'});
+  const ofProject = tree
+    .getByRole('row')
+    .filter({has: page.getByRole('link', {name: 'Manage GitHub for Aurora field guide'})});
+  await ofProject.getByText('example-org/widgets').first().waitFor();
+  assert.equal(
+    await tree.getByRole('link', {name: 'Aurora field guide', exact: true}).getAttribute('href'),
+    '#projects?project=' + 'ab'.repeat(32),
+  );
+  // Your own repositories are all the others the app reads, so their pill leads to the app's tab.
+  assert.equal(
+    await tree.getByRole('link', {name: 'Manage GitHub for you'}).getAttribute('href'),
+    '#connections?view=github',
+  );
+  await ofProject.getByRole('link', {name: 'Manage GitHub for Aurora field guide'}).click();
+  await github.waitFor();
+  assert.equal(new URL(page.url()).hash, '#connections?service=github&project=' + 'ab'.repeat(32));
+  await page.keyboard.press('Escape');
+  await github.waitFor({state: 'detached'});
+  assert.equal(new URL(page.url()).hash, '#connections');
+  // Another project can take it over, but only after a question that says who loses it.
+  await page.goto(origin + '/#projects?tab=connections&service=github&project=' + 'cd'.repeat(32));
+  const other = page.getByRole('dialog', {name: 'GitHub for Garden redesign'});
+  await other.getByLabel('Repository to link').selectOption({label: 'example-org/widgets (now: Aurora field guide)'});
+  await other.getByRole('button', {name: 'Link', exact: true}).click();
+  const move = page.getByRole('alertdialog', {name: 'Move example-org/widgets to Garden redesign?'});
+  await move.getByText('Aurora field guide uses it now and loses it', {exact: false}).waitFor();
+  await move.getByRole('button', {name: 'Cancel'}).click();
+  await other.getByText('No repository is linked to this project yet.').waitFor();
+  await page.goto(origin + '/#projects?tab=connections&service=github&project=' + 'ab'.repeat(32));
   const listed = github.getByRole('list', {name: 'This project’s repositories'});
   await listed.getByText('example-org/widgets').waitFor();
   await github.getByLabel('Repository to link').selectOption({label: 'example-org/gadgets'});
@@ -2338,7 +2921,7 @@ test('a machine is added with its public key, tested, edited, turned off and rem
   await drawer.getByRole('button', {name: 'Close'}).click();
 
   // Background work lists the job with its machine; its drawer shows the plan its card showed and links to its commands.
-  await page.goto(origin + '/#system?view=work');
+  await page.goto(origin + '/#system?view=work&tab=jobs');
   const jobs = page.getByRole('table', {name: 'Background jobs'});
   const job = jobs.getByRole('row').filter({hasText: 'Set up the garden site on build-vm'});
   await job.waitFor();
@@ -2421,6 +3004,11 @@ test('personal tasks and each project keep separate lists, with tags, a group an
   // A task points to a group and to people from its edit dialog.
   await added.getByRole('button', {name: `Edit “${title}”`}).click();
   const dialog = page.getByRole('dialog');
+  // The panel says where the task is, and folds the fields fewer tasks use.
+  await dialog.getByRole('navigation', {name: 'Where this is'}).getByRole('link', {name: 'Garden redesign'}).waitFor();
+  assert.equal(await dialog.getByPlaceholder('Search by name or Telegram ID').isVisible(), false);
+  await openMoreFields(dialog);
+  await dialog.getByPlaceholder('Search by name or Telegram ID').click();
   await dialog.getByRole('option', {name: /Aurora planning\s*Group/}).click();
   await dialog.locator('#task-panel-people').selectOption({label: 'Devon'});
   await dialog.getByRole('button', {name: 'Remove tag Urgent'}).click();
@@ -2430,7 +3018,8 @@ test('personal tasks and each project keep separate lists, with tags, a group an
   assert.equal(await page.getByRole('dialog', {name: /^Move to /}).count(), 0);
   await dialog.getByRole('button', {name: 'Close'}).click();
   await dialog.waitFor({state: 'detached'});
-  await added.getByText('Aurora planning').waitFor();
+  // It stands under that group now.
+  await page.getByRole('table', {name: 'Tasks'}).getByRole('link', {name: 'Aurora planning', exact: true}).waitFor();
   await added.getByText('Devon').waitFor();
   await added.getByText('Urgent').waitFor({state: 'detached'});
   await page.getByLabel('Search tasks').fill('');
@@ -2439,23 +3028,90 @@ test('personal tasks and each project keep separate lists, with tags, a group an
   // A project task stays out of the personal list.
   await page.getByText(title).waitFor({state: 'detached'});
   await lists.getByRole('radio', {name: 'All', exact: true}).click();
-  await page.getByRole('radiogroup', {name: 'Tag'}).getByRole('radio', {name: 'Health'}).click();
+  await page.getByLabel('Tag', {exact: true}).selectOption('Health');
   await page.getByText('Book a dentist checkup').waitFor();
   // A tag narrows the list.
   await page.getByText('Send the garden supplier the measurements').waitFor({state: 'detached'});
-  // The table has the same columns on every row; cards show the same tasks, and the choice is remembered.
-  assert.deepEqual(
-    (await page.getByRole('table', {name: 'Tasks'}).getByRole('columnheader').allInnerTexts()).map(text => text.trim()),
-    ['Done', 'Task', 'Status', 'Priority', 'Due', 'List', 'Actions'],
+  // Another tab keeps the list and the tag, and only a flat table has a List column.
+  const columns = async () =>
+    (await page.getByRole('table', {name: 'Tasks'}).getByRole('columnheader').allInnerTexts()).map(text => text.trim());
+  assert.deepEqual(await columns(), ['Task', 'Status', 'Priority', 'Due', 'Change']);
+  await page.getByLabel('Tag', {exact: true}).selectOption('Money');
+  await page.getByRole('tab', {name: /^Due/}).click();
+  await page.getByRole('row').filter({hasText: 'Pay the rent'}).waitFor();
+  assert.match(page.url(), /tag=Money/);
+  assert.deepEqual((await columns()).slice(0, 7), ['Done', 'Task', 'Status', 'Priority', 'Due', 'List', 'Actions']);
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
+test('open tasks stand in a tree of lists, groups, topics and subtasks, each name a link and each one a fold', async () => {
+  const {page, problems} = await open('tasks');
+  const table = page.getByRole('table', {name: 'Tasks'});
+  const heading = name => table.getByRole('row').filter({has: page.getByRole('link', {name, exact: true})});
+  const studio = heading('Studio launch');
+  await studio.getByText(/^\d+ tasks/).waitFor();
+  assert.equal(
+    await studio.getByRole('link', {name: 'Studio launch'}).getAttribute('href'),
+    '#projects?project=' + '8'.repeat(64),
   );
-  await page.getByRole('radiogroup', {name: 'Show tasks as'}).getByRole('radio', {name: 'Cards'}).click();
-  await page.getByRole('list', {name: 'Tasks'}).getByText('Book a dentist checkup').waitFor();
+  assert.equal(
+    await heading('Aurora planning').last().getByRole('link').first().getAttribute('href'),
+    '#chats?chat=-10042',
+  );
+  // A subtask waits under its task until it is unfolded.
+  const photos = table.getByRole('row').filter({hasText: 'Pick the photos'});
+  const announcement = 'what is in “Draft the launch announcement”';
+  await table.getByRole('button', {name: 'Show ' + announcement}).click();
+  await photos.waitFor();
+  await table.getByRole('button', {name: 'Hide ' + announcement}).click();
+  await photos.waitFor({state: 'detached'});
+  // A folded project hides all that is in it, and stays folded after a reload.
+  await studio.getByRole('button', {name: 'Hide what is in Studio launch'}).click();
+  await table.getByText('Draft the launch announcement').waitFor({state: 'detached'});
   await page.reload();
-  await page
-    .getByRole('radiogroup', {name: 'Show tasks as'})
-    .getByRole('radio', {name: 'Cards', checked: true})
-    .waitFor();
-  await page.evaluate(() => localStorage.removeItem('nocheh.tasks-layout'));
+  await studio.getByRole('button', {name: 'Show what is in Studio launch'}).waitFor();
+  assert.equal(await table.getByText('Draft the launch announcement').count(), 0);
+  // A search opens everything, and a subtask found without its task says what it is part of.
+  await page.getByLabel('Search tasks').fill('Pick the photos');
+  await photos.getByText('Part of').waitFor();
+  await photos.getByRole('button', {name: 'Draft the launch announcement'}).waitFor();
+  await page.getByLabel('Search tasks').fill('');
+  await studio.getByRole('button', {name: 'Show what is in Studio launch'}).click();
+  // One list is not a level of its own; it stays chosen on the other tabs, and Back leads back.
+  await page.getByRole('radiogroup', {name: 'List'}).getByRole('radio', {name: 'Studio launch'}).click();
+  await studio.waitFor({state: 'detached'});
+  await table.getByText('Draft the launch announcement').waitFor();
+  assert.equal(
+    await page.getByRole('link', {name: 'Open project'}).getAttribute('href'),
+    '#projects?project=' + '8'.repeat(64),
+  );
+  await page.getByRole('tab', {name: 'Topics'}).click();
+  await page.getByRole('table', {name: 'Topics'}).getByRole('link', {name: 'Aurora planning'}).waitFor();
+  assert.match(page.url(), /list=8{64}/);
+  await page.goBack();
+  await table.getByText('Draft the launch announcement').waitFor();
+  // An address can name one group, which the page says with a cross to show them all.
+  await page.goto(origin + '/#tasks?group=-10042');
+  await table.getByText('Draft the launch announcement').waitFor();
+  await table.getByText('Pay the rent').waitFor({state: 'detached'});
+  await page.getByRole('button', {name: 'Show every group'}).click();
+  await table.getByText('Pay the rent').waitFor();
+  // What goes to the trash with its subtasks is one row there.
+  await page.goto(origin + '/#tasks');
+  const title = 'Sort the cables ' + Date.now();
+  await page.getByLabel('New task').fill(title);
+  await page.getByRole('button', {name: 'Add'}).click();
+  await (await findTask(page, title)).getByRole('button', {name: `Edit “${title}”`}).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('New subtask').fill('Find the long one');
+  await dialog.getByLabel('New subtask').press('Enter');
+  await dialog.getByRole('list', {name: 'Subtasks'}).getByText('Find the long one').waitFor();
+  await dialog.getByRole('button', {name: /trash/i}).click();
+  await page.goto(origin + '/#tasks?view=trash');
+  await page.getByLabel('Search tasks').fill('');
+  await page.getByRole('row').filter({hasText: title}).waitFor();
+  assert.equal(await page.getByRole('row').filter({hasText: 'Find the long one'}).count(), 0);
   assert.deepEqual(problems, []);
   await page.close();
 });
@@ -2472,7 +3128,9 @@ test('a task’s group in a project is only a label, a subtask’s too', async (
   const added = await findTask(page, title);
   await added.getByRole('button', {name: `Edit “${title}”`}).click();
   const dialog = page.getByRole('dialog').filter({has: page.locator('#task-panel-list')});
+  await openMoreFields(dialog);
   await dialog.getByText('Every chat in the project sees it. A group is only a label.').waitFor();
+  await dialog.getByPlaceholder('Search by name or Telegram ID').click();
   await dialog.getByRole('option', {name: /Aurora planning\s*Group/}).click();
   await dialog.getByText('A label for Aurora planning. Every chat in the project sees it.').waitFor();
   // Every chat of the project sees the task whatever its group (ADR-0276), so a group change saves with no question.
@@ -2487,6 +3145,58 @@ test('a task’s group in a project is only a label, a subtask’s too', async (
   await sub.getByText('A label for Aurora planning. Every chat in the project sees it.').waitFor();
   assert.equal(await sub.getByPlaceholder('Search by name or Telegram ID').isDisabled(), false);
   assert.equal(await sub.getByRole('button', {name: 'Remove Aurora planning'}).isDisabled(), false);
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
+test('a task’s panel says where it is, and asks before unsaved edits are left for another task or a page', async () => {
+  const {page, problems} = await open('tasks');
+  await page
+    .getByRole('radiogroup', {name: 'List'})
+    .getByRole('radio', {name: /Studio launch/})
+    .click();
+  const title = 'Hang the studio sign ' + Date.now();
+  const made = await page.evaluate(
+    async ([title, scope]) => {
+      const headers = {'content-type': 'application/json', 'X-Nocheh-CSRF': window.__NOCHEH_CSRF__ ?? ''};
+      const body = JSON.stringify({operation_id: crypto.randomUUID(), title, scope, group: '-10042'});
+      return (await fetch('/api/nocheh/tasks', {method: 'POST', headers, body})).json();
+    },
+    [title, '8'.repeat(64)],
+  );
+  await page.evaluate(id => (location.hash += '&task=' + id), made.id);
+  const panel = page.getByRole('dialog', {name: 'Task', exact: true});
+  const steps = panel.getByRole('navigation', {name: 'Where this is'}).getByRole('link');
+  await steps.nth(1).waitFor();
+  assert.deepEqual(await steps.allInnerTexts(), ['Studio launch', 'Aurora planning']);
+  await panel.getByLabel('New subtask').fill('Buy the screws');
+  await panel.getByLabel('New subtask').press('Enter');
+  const subtask = panel.getByRole('list', {name: 'Subtasks'}).getByRole('button', {name: 'Buy the screws'});
+  await subtask.waitFor();
+  // An unsaved edit: neither a subtask nor a step of the path takes it away without a question.
+  await panel.locator('#task-panel-title').fill(title + ' by noon');
+  const ask = page.getByRole('alertdialog', {name: 'Leave without saving?'});
+  await subtask.click();
+  await ask.getByRole('button', {name: 'Cancel'}).click();
+  await steps.first().click();
+  await ask.getByRole('button', {name: 'Cancel'}).click();
+  assert.equal(await panel.locator('#task-panel-title').inputValue(), title + ' by noon');
+  // Nor does the browser's Back, or another page chosen in the search.
+  await page.evaluate(() => history.back());
+  await ask.getByRole('button', {name: 'Cancel'}).click();
+  await page.evaluate(() => (location.hash = '#schedules'));
+  await ask.getByRole('button', {name: 'Cancel'}).click();
+  assert.equal(await panel.locator('#task-panel-title').inputValue(), title + ' by noon');
+  await subtask.click();
+  await ask.getByRole('button', {name: 'Leave without saving'}).click();
+  // The subtask's path ends with the task it is part of, and with nothing unsaved the step opens that task at once.
+  await page.waitForFunction(() => document.querySelector('#task-panel-title')?.value === 'Buy the screws');
+  assert.deepEqual(await steps.allInnerTexts(), ['Studio launch', 'Aurora planning', title]);
+  await steps.last().click();
+  await page.waitForFunction(title => document.querySelector('#task-panel-title')?.value === title, title);
+  // The group is a page of its own.
+  await steps.nth(1).click();
+  await page.getByRole('heading', {name: 'Aurora planning', level: 2}).waitFor();
   assert.deepEqual(problems, []);
   await page.close();
 });
@@ -2537,7 +3247,7 @@ test('moving a task into a project’s list names the chats that will see it fir
   await shared.click();
   await share
     .getByText(
-      `People in each project’s chats will see “${effort}” on that project’s tasks, with every value already in it, also what was written before a task joined a project’s list: Studio launch (Aurora planning).`,
+      `People in each project’s chats will see “${effort}” on that project’s tasks, with every value already in it, also what was written before a task joined a project’s list: Garden redesign (Night sky club); Studio launch (Aurora planning).`,
       {exact: false},
     )
     .waitFor();
@@ -2566,27 +3276,205 @@ test('moving a task into a project’s list names the chats that will see it fir
   await page.close();
 });
 
-test('a project ticks the groups that share memory, and a group joins one only after seeing the groups already there', async () => {
-  // No box on a group makes groups share (ADR-0247); the project's tick list does, every group ticked by default
-  // (ADR-0267, ADR-0287). The list and the save are answered here, so the fixture's own project is left as it was.
-  const tickPage = await newPage({viewport: {width: 1440, height: 900}});
+test('Projects is a tree: each project holds its groups, each group its topics, and archived projects stay apart', async () => {
+  // ADR-0523. An archived project may have the name of a group in use: it is folded away, never beside the live ones.
+  const page = await newPage({viewport: {width: 1440, height: 900}});
+  const problems = [];
+  page.on('pageerror', error => problems.push('page error: ' + error.message));
+  let twin = {
+    id: 'cf'.repeat(32),
+    name: 'Aurora planning',
+    description: '',
+    state: 'archived',
+    revision: 2,
+    groups: [],
+  };
+  await page.route(/\/api\/nocheh\/projects\?after=$/, async route => {
+    const real = await (await route.fetch()).json();
+    await route.fulfill({json: {...real, projects: [twin, ...real.projects]}});
+  });
+  await page.goto(origin + '/#projects');
+  const tree = page.getByRole('table', {name: 'Projects'});
+  const names = () =>
+    tree
+      .getByRole('row')
+      .locator('td:first-child')
+      .evaluateAll(cells =>
+        cells.map(cell => cell.querySelector('a, span.font-medium, div.text-sm')?.textContent ?? ''),
+      );
+  await tree.getByRole('link', {name: 'Aurora planning'}).waitFor();
+  await page.getByText(/^2 projects with 1 group and 1 topic\. \d+ open tasks?\.$/).waitFor();
+  const listed = (await names()).filter(name => !name.startsWith('No groups yet.'));
+  assert.deepEqual(listed.slice(0, 5), [
+    'Aurora field guide',
+    'Aurora planning',
+    'Iceland planning',
+    'Garden redesign',
+    'Not in a project',
+  ]);
+  assert.equal(listed.at(-1), 'Archived', 'what is not in use comes last, closed');
+  assert.equal(await tree.getByRole('link', {name: 'Aurora planning'}).count(), 1, 'the archived one is not beside it');
+  // Folding a project hides its groups and their topics, and is remembered.
+  await tree.getByRole('button', {name: 'Hide what is in Aurora field guide'}).click();
+  await tree.getByRole('link', {name: 'Iceland planning'}).waitFor({state: 'detached'});
+  await page.reload();
+  await tree.getByRole('button', {name: 'Show what is in Aurora field guide'}).waitFor();
+  assert.equal(await tree.getByRole('link', {name: 'Aurora planning'}).count(), 0);
+  await tree.getByRole('button', {name: 'Show what is in Aurora field guide'}).click();
+  // A group's name opens the group itself, and the path over it leads back up to its project.
+  assert.equal(
+    await tree.getByRole('link', {name: 'Iceland planning'}).getAttribute('href'),
+    '#chats?chat=-10042%2Ftopic%2F7',
+  );
+  await tree.getByRole('link', {name: 'Aurora planning'}).click();
+  await page.getByRole('heading', {name: 'Aurora planning', level: 2}).waitFor();
+  assert.equal(new URL(page.url()).hash, '#chats?chat=-10042');
+  await above(page).getByRole('link', {name: 'Aurora field guide'}).click();
+  await page.getByRole('heading', {name: 'Aurora field guide', level: 2}).waitFor();
+  await page.getByRole('table', {name: 'Groups and topics'}).getByRole('link', {name: 'Iceland planning'}).waitFor();
+  await above(page).getByRole('link', {name: 'All projects'}).click();
+  // A project without groups says so and offers one; a group in none is put in one from its own row.
+  const garden = tree.getByRole('row').filter({hasText: 'No groups yet.'});
+  await garden.getByRole('button', {name: 'Add a group'}).click();
+  await page.getByRole('menuitem', {name: /Aurora planning.*Aurora field guide/}).waitFor();
+  await page.keyboard.press('Escape');
+  await tree.getByRole('button', {name: 'Add to a project: Garden swap'}).click();
+  await page.getByRole('menuitem', {name: 'Garden redesign'}).click();
+  const ask = page.getByRole('alertdialog', {name: 'Add Garden swap to Garden redesign?'});
+  await ask.getByText('No other group is in Garden redesign yet.').waitFor();
+  await ask.getByRole('button', {name: 'Cancel'}).click();
+  await ask.waitFor({state: 'detached'});
+  // The archived ones, opened: restoring one is one press, right there.
+  await tree.getByRole('button', {name: 'Show what is in the archived projects'}).click();
+  await tree.getByRole('link', {name: 'Old apartment move'}).waitFor();
+  const restored = [];
+  await page.route(/\/api\/nocheh\/projects$/, async route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    const body = route.request().postDataJSON();
+    restored.push([body.id, body.state]);
+    twin = {...twin, state: body.state, revision: twin.revision + 1};
+    await route.fulfill({json: twin});
+  });
+  await tree.getByRole('button', {name: 'Restore Aurora planning'}).click();
+  await tree.getByRole('button', {name: 'Add a group to Aurora planning'}).waitFor();
+  assert.deepEqual(restored, [[twin.id, 'active']]);
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
+test('an archived project’s page says so, shows what is in it and restores it', async () => {
+  const {page, problems} = await open('projects?project=' + 'ce'.repeat(32));
+  await page.getByRole('heading', {name: 'Old apartment move', level: 2}).waitFor();
+  await page.getByText('This project is archived').waitFor();
+  assert.equal(await page.getByRole('tablist', {name: 'This project'}).count(), 0, 'nothing is set on it');
+  assert.equal(await page.getByRole('button', {name: 'Add a group'}).count(), 0);
+  await page.getByRole('button', {name: 'Restore'}).click();
+  await page.getByRole('tablist', {name: 'This project'}).waitFor();
+  // Back again from the menu beside its name, asked first: the fixture is as it was.
+  await page.getByRole('main').getByRole('button', {name: 'More', exact: true}).click();
+  await page.getByRole('menuitem', {name: 'Archive'}).click();
+  const ask = page.getByRole('alertdialog', {name: 'Archive Old apartment move?'});
+  await ask.getByRole('button', {name: 'Archive'}).click();
+  await page.getByText('This project is archived').waitFor();
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
+test('Chats is a tree: your own chat, each group with its topics and its project, then private chats folded', async () => {
+  // Two groups with one name: the short ID after it tells which is which (ADR-0254).
+  const page = await newPage({viewport: {width: 1440, height: 900}});
+  const problems = [];
+  page.on('pageerror', error => problems.push('page error: ' + error.message));
+  await page.route(/\/api\/nocheh\/conversations\?/, async route => {
+    const response = await route.fetch(),
+      view = await response.json();
+    for (const item of view.items ?? []) if (item.space_id === '-10073') item.name = 'Aurora planning';
+    return route.fulfill({response, json: view});
+  });
+  await page.goto(origin + '/#chats');
+  const list = chatsTable(page);
+  await page.getByText(/^Nocheh is on in 2 groups and \d private chats\.$/).waitFor();
+  const rows = await list.table.getByRole('row').allInnerTexts();
+  assert.match(rows[1], /^You\b/, 'your own chat first');
+  for (const chat of ['-10042', '-10073'])
+    await list
+      .row('Aurora planning')
+      .getByText('…' + chatShortId(chat), {exact: true})
+      .waitFor();
+  assert.equal(
+    await list
+      .row('Garden swap')
+      .getByText(/^…[0-9a-f]{4}$/)
+      .count(),
+    0,
+  );
+  // Each group's project is a link; one nobody chose for asks, and leads to the question on its own page.
+  const project = list.table.getByRole('link', {name: 'Aurora field guide'}).first();
+  assert.equal(await project.getAttribute('href'), '#projects?project=' + 'ab'.repeat(32));
+  assert.equal(
+    await list.row('Garden swap').getByRole('link', {name: 'Choose a project'}).getAttribute('href'),
+    '#chats?chat=' + encodeURIComponent(UPGRADED),
+  );
+  // Other people's private chats wait under one line; each says whether Nocheh answers there.
+  assert.equal(await list.row('Mira Chen').count(), 0);
+  await list.table.getByRole('button', {name: 'Show what is in other people’s private chats'}).click();
+  await list.row('Mira Chen').getByText('On', {exact: true}).waitFor();
+  // A search shows what it finds wherever it is folded away, a topic with its group over it.
+  await page.getByLabel('Find a chat').fill('Meteor');
+  await list.row('Meteor watch').waitFor();
+  await list.row('Night sky club').waitFor();
+  assert.equal(await list.row('Garden swap').count(), 0);
+  await page.close();
+  // On a phone the project stands under the group's name, and nothing scrolls sideways.
+  const {page: phone} = await open('chats', {width: 390, height: 844});
+  await phone.getByRole('table', {name: 'Chats'}).getByRole('link', {name: 'Aurora field guide'}).waitFor();
+  assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await phone.close();
+  assert.deepEqual(problems, []);
+});
+
+test('a project’s groups share memory by a switch in their row, asked before one starts to share', async () => {
+  // No box on a group makes groups share (ADR-0247); the switch on its row in the project does, on for every group by
+  // default (ADR-0267, ADR-0287, ADR-0523). The list and the save are answered here, so the fixture's own project is left
+  // as it was.
+  const page = await newPage({viewport: {width: 1440, height: 900}});
+  const problems = [];
+  page.on('pageerror', error => problems.push('page error: ' + error.message));
+  const id = 'ab'.repeat(32);
   const saves = [];
-  let saved = {share_chats: true, own_groups: []};
-  await tickPage.route(/\/api\/nocheh\/projects\?after=$/, async route => {
+  // A group kept to itself, then turned off: what is chosen for the others leaves that choice alone.
+  const off = 'c7'.repeat(32);
+  let saved = {share_chats: true, own_groups: [off]};
+  await page.route(/\/api\/nocheh\/projects\?after=$/, async route => {
     const real = await (await route.fetch()).json();
     for (const project of real.projects)
-      if (project.id === 'ab'.repeat(32)) Object.assign(project, {groups: ['-10042', '-10073'], ...saved});
+      if (project.id === id) Object.assign(project, {groups: ['-10042', '-10073'], ...saved});
     await route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify(real)});
   });
-  await tickPage.route(/\/api\/nocheh\/projects\/(ab)+\/context$/, async route => {
+  await page.route(/\/api\/nocheh\/projects\/assignments\?after=$/, route =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        assignments: ['-10042', '-10073', off].map(space_id => ({
+          space_id,
+          project_id: id,
+          mode: 'assigned',
+          revision: 1,
+        })),
+        next: null,
+      }),
+    }),
+  );
+  await page.route(/\/api\/nocheh\/projects\/(ab)+\/context$/, async route => {
     const real = await (await route.fetch()).json();
     Object.assign(real.project, saved);
     await route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify(real)});
   });
-  await tickPage.route(/\/api\/nocheh\/projects$/, async route => {
+  await page.route(/\/api\/nocheh\/projects$/, async route => {
     if (route.request().method() !== 'POST') return route.fallback();
     const body = route.request().postDataJSON();
-    saves.push(body);
+    saves.push([body.share_chats, body.own_groups]);
     saved = {share_chats: body.share_chats, own_groups: body.own_groups};
     await route.fulfill({
       status: 200,
@@ -2594,65 +3482,98 @@ test('a project ticks the groups that share memory, and a group joins one only a
       body: JSON.stringify({...body, revision: body.expected_revision + 1}),
     });
   });
-  await tickPage.goto(origin + '/#projects?project=' + 'ab'.repeat(32));
-  const tickDrawer = tickPage.getByRole('main');
-  await tickDrawer.getByText('All groups share memory').waitFor();
-  await tickDrawer.getByRole('button', {name: 'Edit'}).click();
-  const tickDialog = tickPage.getByRole('dialog', {name: 'Edit project'});
-  const shares = tickDialog.getByRole('group', {name: 'Groups that share memory'});
-  await shares.getByText('Aurora planning + Weekend notes share one memory.', {exact: false}).waitFor();
-  assert.equal(await shares.getByRole('checkbox', {name: 'Aurora planning'}).isChecked(), true);
-  // Unticking a group leaves it its own; with one ticked, no group shares.
-  await shares.getByRole('checkbox', {name: 'Weekend notes'}).uncheck();
-  await shares.getByText('No groups share. Each group reads only its own chat.').waitFor();
-  await shares.getByRole('button', {name: 'Tick all'}).click();
-  assert.equal(await shares.getByRole('checkbox', {checked: true}).count(), 2);
-  await shares.getByRole('checkbox', {name: 'Weekend notes'}).uncheck();
-  await tickDialog.getByRole('button', {name: 'Save'}).click();
-  await tickDialog.waitFor({state: 'detached'});
-  assert.deepEqual(
-    saves.map(body => [body.share_chats, body.own_groups]),
-    [[true, ['-10073']]],
-  );
-  await tickDrawer.getByText('Groups don’t share memory').waitFor();
-  await tickDrawer.getByRole('listitem').filter({hasText: 'Aurora planning'}).getByText('Own memory only').waitFor();
-  // Clearing every tick turns sharing off.
-  await tickDrawer.getByRole('button', {name: 'Edit'}).click();
-  await shares.getByRole('button', {name: 'Clear'}).click();
-  assert.equal(await shares.getByRole('checkbox', {checked: true}).count(), 0);
-  await tickDialog.getByRole('button', {name: 'Save'}).click();
-  await tickDialog.waitFor({state: 'detached'});
-  assert.deepEqual(saves.at(-1).share_chats, false);
-  assert.deepEqual(saves.at(-1).own_groups, []);
-  await tickPage.close();
-
-  const {page, problems} = await open('projects?project=' + 'ab'.repeat(32));
-  const drawer = page.getByRole('main');
-  await drawer.getByRole('button', {name: 'Edit'}).click();
+  await page.goto(origin + '/#projects?project=' + id);
+  const main = page.getByRole('main');
+  const toast = text => page.getByRole('status').filter({hasText: text}).last().waitFor();
+  const aurora = main.getByRole('switch', {name: 'Share memory: Aurora planning'});
+  const weekend = main.getByRole('switch', {name: 'Share memory: Weekend notes'});
+  await main.getByText('All groups share memory', {exact: false}).waitFor();
+  assert.deepEqual([await aurora.isChecked(), await weekend.isChecked()], [true, true]);
+  // Off is said at once: that group then reads only its own, and with one group left no group shares.
+  await weekend.click();
+  await toast('Weekend notes reads only its own now.');
+  await main.getByText('Groups don’t share memory', {exact: false}).waitFor();
+  // On again asks first, naming the group it shares with and who then sees what.
+  await weekend.click();
+  const ask = page.getByRole('alertdialog', {name: 'Let Weekend notes share memory with Aurora planning?'});
+  await ask
+    .getByText('Everyone in these groups, members or not, can see answers built from all of them.', {exact: false})
+    .waitFor();
+  await ask.getByRole('button', {name: 'Cancel'}).click();
+  await ask.waitFor({state: 'detached'});
+  assert.equal(await weekend.isChecked(), false);
+  await weekend.click();
+  await ask.getByRole('button', {name: 'Share memory'}).click();
+  await toast('Weekend notes shares memory now.');
+  // With every group off, sharing itself is off.
+  await weekend.click();
+  await toast('Weekend notes reads only its own now.');
+  await aurora.click();
+  await toast('Aurora planning reads only its own now.');
+  assert.deepEqual(saves, [
+    [true, ['-10073', off]],
+    [true, [off]],
+    [true, ['-10073', off]],
+    [false, []],
+  ]);
+  // The first one back has none to share with yet, and the page says what is missing.
+  await aurora.click();
+  await toast('Turn on one more group: they then share memory.');
+  assert.deepEqual(saves.at(-1), [true, ['-10073', off]]);
+  // The dialog that renames the project has nothing about sharing.
+  await main.getByRole('button', {name: 'Edit'}).click();
   const dialog = page.getByRole('dialog', {name: 'Edit project'});
   await dialog.getByLabel('Name').waitFor();
-  assert.equal(await dialog.getByRole('checkbox').count(), 0, 'one group has nothing to share with');
-  await dialog.getByRole('button', {name: 'Cancel'}).click();
-  await dialog.waitFor({state: 'detached'});
-  assert.equal(await page.getByText('Shares', {exact: true}).count(), 0);
-  // A topic follows its group, so only a whole group joins.
-  const search = drawer.getByPlaceholder('Search by name or Telegram ID');
-  await search.fill('Meteor watch');
-  await drawer.getByText('Only whole groups can be chosen here.', {exact: false}).waitFor();
-  // Adding a group names the groups already there first, then private answers, then the task list. A group is found
-  // by its Telegram ID too, and chosen from the list: an id is never typed in (ADR-0252).
-  await search.fill('-10073');
-  assert.equal(await drawer.getByRole('button', {name: /Use the ID/}).count(), 0);
-  // Each row says where the group is now, and picking one asks at once: there is no separate Add button.
-  await drawer.getByRole('option', {name: /Weekend notes.*No project/}).click();
-  const ask = page.getByRole('alertdialog', {name: /^Add .+ to Aurora field guide\?$/});
+  assert.equal(await dialog.getByRole('checkbox').count(), 0);
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
+test('Projects never says a project has no groups while the lists that say so can’t be read', async () => {
+  const page = await newPage({viewport: {width: 1440, height: 900}});
+  const assignments = /\/api\/nocheh\/projects\/assignments\?after=$/;
+  await page.route(assignments, route =>
+    route.fulfill({status: 503, contentType: 'application/json', body: JSON.stringify({error: 'storage_unavailable'})}),
+  );
+  const main = page.getByRole('main');
+  for (const [hash, what] of [
+    ['#projects', 'projects'],
+    ['#projects?project=' + 'ab'.repeat(32), 'its groups'],
+  ]) {
+    await page.goto(origin + '/' + hash);
+    await main.getByText('Couldn’t load ' + what, {exact: true}).waitFor();
+    assert.equal(await main.getByText('No groups yet', {exact: false}).count(), 0);
+    assert.equal(await main.getByText('Not in a project').count(), 0);
+  }
+  await page.unroute(assignments);
+  await main.getByRole('button', {name: 'Try again'}).first().click();
+  await main.getByRole('table', {name: 'Groups and topics'}).getByRole('link', {name: 'Aurora planning'}).waitFor();
+  await page.close();
+});
+
+test('a group joins a project only after seeing the groups already there, from the project’s page and its own', async () => {
+  const {page, problems} = await open('projects?project=' + 'ab'.repeat(32));
+  const main = page.getByRole('main');
+  assert.equal(
+    await main.getByRole('switch', {name: /^Share memory/}).count(),
+    0,
+    'one group has nothing to share with',
+  );
+  // Adding a group names the groups already there first, then private answers, then the task list. Only whole groups are
+  // offered, by name and with where each is now: a topic follows its group, and an id is never typed in (ADR-0252).
+  await main.getByRole('button', {name: 'Add a group'}).click();
+  const menu = page.getByRole('menu');
+  await menu.getByRole('menuitem', {name: /Weekend notes.*No project/}).waitFor();
+  assert.equal(await menu.getByRole('menuitem', {name: /Meteor watch|Aurora planning|Mira Chen/}).count(), 0);
+  await menu.getByRole('menuitem', {name: /Weekend notes/}).click();
+  const ask = page.getByRole('alertdialog', {name: 'Add Weekend notes to Aurora field guide?'});
   await ask.getByText('Already in Aurora field guide: Aurora planning.').waitFor();
   const text = await ask.textContent();
   const order = [
     'Already in Aurora field guide',
     'Everyone in these groups, members or not, can see answers built from all of them.',
     'Put only related groups in one project',
-    'members or not, will see every task on the list of Aurora field guide, whatever “Groups that share memory” says. Members can change them where they may write tasks.',
+    'members or not, will see every task on the list of Aurora field guide, whether or not its groups share memory. Members can change them where they may write tasks.',
   ].map(part => text.indexOf(part));
   assert.ok(
     order.every((at, index) => at >= 0 && (!index || at > order[index - 1])),
@@ -2660,17 +3581,14 @@ test('a project ticks the groups that share memory, and a group joins one only a
   );
   await ask.getByRole('button', {name: 'Cancel'}).click();
   await ask.waitFor({state: 'detached'});
-  // Removing a group asks first and says its tasks stay on this project's list, for the project's other chats.
+  // Taking a group out asks first and says its tasks stay on this project's list, for the project's other chats.
   const removed = [];
   page.on('request', request => {
     if (request.method() === 'POST' && request.url().endsWith('/api/nocheh/projects/assignments'))
       removed.push(request);
   });
-  const member = drawer
-    .getByRole('listitem')
-    .filter({hasText: 'Aurora planning'})
-    .getByRole('button', {name: 'Remove', exact: true});
-  await member.click();
+  await main.getByRole('button', {name: 'Move Aurora planning'}).click();
+  await menu.getByRole('menuitem', {name: 'Take out of Aurora field guide'}).click();
   const removing = page.getByRole('alertdialog', {name: 'Remove Aurora planning from Aurora field guide?'});
   await removing
     .getByText(
@@ -2680,7 +3598,7 @@ test('a project ticks the groups that share memory, and a group joins one only a
     .waitFor();
   await removing.getByRole('button', {name: 'Cancel'}).click();
   await removing.waitFor({state: 'detached'});
-  assert.equal(await member.count(), 1, 'cancelled, it stays in the project');
+  await main.getByRole('link', {name: 'Aurora planning'}).waitFor();
   assert.equal(removed.length, 0, 'nothing is saved before the confirm');
   await page.close();
 
@@ -2700,10 +3618,9 @@ test('a project ticks the groups that share memory, and a group joins one only a
     }),
   );
   await moving.goto(origin + '/#projects?project=' + 'ab'.repeat(32));
-  const movingDrawer = moving.getByRole('main');
-  await movingDrawer.getByPlaceholder('Search by name or Telegram ID').fill('Weekend');
-  await movingDrawer.getByRole('option', {name: /Weekend notes.*In Garden redesign/}).click();
-  const moveHere = moving.getByRole('alertdialog', {name: /^Move .+\?$/});
+  await moving.getByRole('main').getByRole('button', {name: 'Add a group'}).click();
+  await moving.getByRole('menuitem', {name: /Weekend notes.*Garden redesign/}).click();
+  const moveHere = moving.getByRole('alertdialog', {name: 'Move Weekend notes to Aurora field guide?'});
   await moveHere.getByText('It is in Garden redesign now.', {exact: false}).waitFor();
   await moveHere
     .getByText(
@@ -2715,7 +3632,7 @@ test('a project ticks the groups that share memory, and a group joins one only a
 
   // A group's card says its project's groups read each other while it shares, and moving it asks first, naming the groups in the
   // other project.
-  const {page: chat, problems: chatProblems} = await open('chats?chat=-10042&tab=memory');
+  const {page: chat, problems: chatProblems} = await open('chats?chat=-10042');
   const card = chat.locator('section', {has: chat.getByRole('heading', {name: 'Project', exact: true})});
   await card
     .getByText('While it shares its group chats, an answer in any of its groups can use all of them.', {
@@ -2764,7 +3681,7 @@ test('a project ticks the groups that share memory, and a group joins one only a
   await chat.close();
 
   // A move can take the group's tasks along instead, when the owner ticks it.
-  const {page: taking} = await open('chats?chat=-10042&tab=memory');
+  const {page: taking} = await open('chats?chat=-10042');
   const takenPosted = [];
   await taking.route(/\/api\/nocheh\/projects\/assignments$/, route => {
     if (route.request().method() !== 'POST') return route.fallback();
@@ -2785,10 +3702,18 @@ test('a project ticks the groups that share memory, and a group joins one only a
   );
   await taking.close();
 
-  // A topic's card only says which project it follows.
-  const {page: topic, problems: topicProblems} = await open('chats?chat=-10042%2Ftopic%2F7&tab=memory');
-  const topicCard = topic.locator('section', {has: topic.getByRole('heading', {name: 'Project', exact: true})});
-  await topicCard.locator('p', {hasText: 'Follows Aurora planning’s project: Aurora field guide.'}).waitFor();
+  // A topic follows its group: the path over its name leads to both, and nothing there chooses a project.
+  const {page: topic, problems: topicProblems} = await open('chats?chat=-10042%2Ftopic%2F7');
+  assert.deepEqual(
+    await above(topic)
+      .getByRole('link')
+      .evaluateAll(links => links.map(link => [link.textContent, link.getAttribute('href')])),
+    [
+      ['All chats', '#chats'],
+      ['Aurora field guide', '#projects?project=' + 'ab'.repeat(32)],
+      ['Aurora planning', '#chats?chat=-10042'],
+    ],
+  );
   assert.equal(await topic.locator('#chat-project').count(), 0, 'a topic has no project of its own');
   await topic.close();
 
@@ -2807,10 +3732,8 @@ test('a project ticks the groups that share memory, and a group joins one only a
     posted.push(route.request().postDataJSON());
     return route.fulfill({status: 200, contentType: 'application/json', body: '{"space_id":"-10042","mode":"none"}'});
   });
-  // The question is on the chat's last sub-tab, which is marked while it waits.
+  // The question is on the first screen of the group's page.
   await unanswered.goto(origin + '/#chats?chat=-10042');
-  const marked = unanswered.getByRole('tab', {name: 'Memory and project 1'});
-  await marked.click();
   const question = unanswered.getByRole('status').filter({hasText: 'Which project does this group join?'});
   await question.waitFor();
   await question.getByRole('button', {name: 'None'}).click();
@@ -2844,7 +3767,7 @@ test('a project ticks the groups that share memory, and a group joins one only a
     followingPosted.push(body);
     return route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify({...body, revision: 4})});
   });
-  await following.goto(origin + '/#chats?chat=-10042&tab=memory');
+  await following.goto(origin + '/#chats?chat=-10042');
   const asked = following.getByRole('status').filter({hasText: 'Which project does this group join?'});
   await asked.getByRole('button', {name: 'None'}).click();
   await following.getByRole('status').filter({hasText: 'Joins no project.'}).waitFor();
@@ -2905,7 +3828,7 @@ test('a project ticks the groups that share memory, and a group joins one only a
     .getByText('Everyone in these groups, members or not, can see answers built from all of them.', {exact: false})
     .waitFor();
   await turnOn
-    .getByText('will see every task on the list of Aurora field guide, whatever “Groups that share memory” says', {
+    .getByText('will see every task on the list of Aurora field guide, whether or not its groups share memory', {
       exact: false,
     })
     .waitFor();
@@ -3008,9 +3931,10 @@ test('a project ticks the groups that share memory, and a group joins one only a
 });
 
 test('a project lists its Answer privately buttons: where, what the answer could read and what became of it', async () => {
-  const {page, problems} = await open('projects?tab=knowledge&project=' + 'ab'.repeat(32));
-  const section = page.locator('section', {has: page.getByRole('heading', {name: 'Private answers'})});
-  const rows = section.getByRole('listitem');
+  // They wait under a line that says how many there are, on the project's first screen.
+  const {page, problems} = await open('projects?project=' + 'ab'.repeat(32));
+  await page.getByText('Private answers (2)').click();
+  const rows = page.getByRole('list', {name: 'Private answers'}).getByRole('listitem');
   await rows.first().waitFor();
   assert.equal(await rows.count(), 2);
   const answered = rows.filter({hasText: 'Answered'});
@@ -3126,7 +4050,7 @@ test('the owner’s private chat stays out of sharing rules and projects', async
   assert.equal(await own.locator('#chat-project').count(), 0);
   await own.getByRole('button', {name: 'Remove it'}).click();
   await own.getByRole('status').filter({hasText: 'Removed from its project.'}).waitFor();
-  await own.getByText('Your private chat never joins a project.', {exact: true}).waitFor();
+  await older.waitFor({state: 'detached'});
   assert.equal(await own.getByRole('button', {name: 'Remove it'}).count(), 0);
   assert.deepEqual([...problems, ...ownProblems], []);
   await own.close();
@@ -3148,7 +4072,7 @@ test('a group first seen after the new ids and a group Telegram upgraded open li
   await page.locator('main header').getByText('Telegram ID -10088').waitFor();
   await list.open('Meteor watch');
   await page.getByRole('heading', {name: 'Meteor watch', level: 2}).waitFor();
-  await page.locator('main header').getByRole('link', {name: 'Night sky club'}).waitFor();
+  await above(page).getByRole('link', {name: 'Night sky club'}).waitFor();
   // A group from before keeps its stored id, and its topic too.
   await list.open('Iceland planning');
   await page.getByRole('heading', {name: 'Iceland planning', level: 2}).waitFor();
@@ -3201,11 +4125,10 @@ test('a group and a person show the short ID a send card adds after their name, 
   const {page, problems} = await open('chats');
   const list = chatsTable(page);
   const header = page.locator('main header');
-  // The same short ID as the server's, the one a card adds to a name that reads like another's (ADR-0254).
-  await list
-    .row('Aurora planning')
-    .getByText('…' + chatShortId('-10042'), {exact: true})
-    .waitFor();
+  // The same short ID as the server's, the one a card adds to a name that reads like another's (ADR-0254). The tree adds
+  // it to such a name only, so here no row has one.
+  await list.row('Aurora planning').waitFor();
+  assert.equal(await list.table.getByText(/^…[0-9a-f]{4}$/).count(), 0);
   await list.open('Aurora planning');
   await page.getByRole('heading', {name: 'Aurora planning', level: 2}).waitFor();
   await header.getByText('…' + chatShortId('-10042'), {exact: true}).waitFor();
@@ -3214,7 +4137,7 @@ test('a group and a person show the short ID a send card adds after their name, 
   await list.open('Iceland planning');
   await page.getByRole('heading', {name: 'Iceland planning', level: 2}).waitFor();
   assert.equal(await header.getByText(/^…[0-9a-f]{4}$/).count(), 0);
-  await list.open(/^You\b/);
+  await list.open(/^You\b/, '');
   await page.getByRole('heading', {name: 'Your private chat', level: 2}).waitFor();
   assert.equal(await header.getByText(/^…[0-9a-f]{4}$/).count(), 0);
   // A person's private chat: their short ID, and their public username linked to their Telegram profile.
@@ -3226,7 +4149,7 @@ test('a group and a person show the short ID a send card adds after their name, 
   await page.close();
 });
 
-test('a group’s Members here card is read-only, links each member, offers Make member, and an older topic is added by its number or link', async () => {
+test('a group’s Members here card has each member’s switch there, links each member, offers Make member, and an older topic is added by its number or link', async () => {
   const page = await newPage({viewport: {width: 1440, height: 900}});
   const problems = [];
   page.on('pageerror', error => problems.push('page error: ' + error.message));
@@ -3253,12 +4176,13 @@ test('a group’s Members here card is read-only, links each member, offers Make
   await page.getByRole('switch', {name: 'Nocheh in this group', checked: true}).waitFor();
   const card = page.locator('section', {has: page.getByRole('heading', {name: 'Members here'})});
   const members = card.getByRole('list', {name: 'Members here'});
-  // You always; Mira writes here and has no switch yet: New here, and she can talk, as a member's group with no switch
-  // is on. Her name links to her page.
+  // You always; Mira writes here and has no switch yet: New here, and on, as a member's group with no switch is. Her
+  // name links to her page, on the tab with her groups.
   await members.getByText('You · always').waitFor();
   const mira = members.getByRole('listitem').filter({has: page.getByRole('link', {name: 'Mira Chen'})});
-  await mira.getByText('Can talk here').waitFor();
+  const talks = mira.getByRole('switch', {name: 'Mira Chen in Garden swap'});
   await mira.getByText('New here').waitFor();
+  assert.equal(await talks.isChecked(), true);
   assert.equal(await mira.getByRole('link', {name: 'Mira Chen'}).getAttribute('href'), '#members?member=' + MIRA);
   await card.getByText('You and 1 member can talk to Nocheh here.').waitFor();
   // Rosa writes here and isn't a member; Sam wrote and left, and Lee's only record is that he left: neither is offered.
@@ -3266,8 +4190,8 @@ test('a group’s Members here card is read-only, links each member, offers Make
   await rosa.waitFor();
   assert.equal(await rosa.getAttribute('href'), '#members?add=' + accountIdFor('telegram', '61'));
   for (const name of ['Sam', 'Lee']) assert.equal(await card.getByText(name, {exact: true}).count(), 0, name);
-  // No switch and no choice here: each lives on the Members page.
-  assert.equal(await card.getByRole('switch').count(), 0);
+  // One switch, for this group; what else a member can do is on their own page.
+  assert.equal(await card.getByRole('switch').count(), 1);
   assert.equal(await card.getByRole('radiogroup').count(), 0);
   assert.equal(await card.getByRole('textbox').count(), 0);
   // Turning the group off and on again changes no setting and no member.
@@ -3277,12 +4201,13 @@ test('a group’s Members here card is read-only, links each member, offers Make
     .getByRole('button', {name: 'Turn off'})
     .click();
   await card.getByText('Nocheh is off in this group, so nobody talks to it here until you turn it on.').waitFor();
+  assert.equal(await talks.isDisabled(), true);
   await page.getByRole('switch', {name: 'Nocheh in this group', checked: false}).click();
   const join = page.getByRole('dialog', {name: 'Which project does this group join?'});
   await join.locator('#join-project').selectOption({label: 'None'});
   await join.getByRole('button', {name: 'Turn on'}).click();
   await page.getByRole('switch', {name: 'Nocheh in this group', checked: true}).waitFor();
-  await mira.getByText('Can talk here').waitFor();
+  await page.getByRole('switch', {name: 'Mira Chen in Garden swap', checked: true, disabled: false}).waitFor();
   assert.deepEqual(
     switched.map(({chat_id, state}) => [chat_id, state]),
     [
@@ -3291,6 +4216,18 @@ test('a group’s Members here card is read-only, links each member, offers Make
     ],
   );
   assert.deepEqual(settings, [], 'the switch saves no setting and changes no member');
+  // Her switch here is the one on her own page: it saves at once, and so does turning it back.
+  const posts = memberPosts(page);
+  await talks.click();
+  await page.getByRole('status').filter({hasText: 'Mira Chen is off here.'}).waitFor();
+  await card.getByText('Only you can talk to Nocheh here, so far.').waitFor();
+  await talks.click();
+  await page.getByRole('status').filter({hasText: 'Mira Chen can talk here.'}).waitFor();
+  await card.getByText('You and 1 member can talk to Nocheh here.').waitFor();
+  assert.deepEqual(
+    posts.map(({path, body}) => [path, body.changes]),
+    [false, true].map(on => ['/members/' + MIRA, {groups: {[UPGRADED]: on}}]),
+  );
   // Make member opens the add flow with that person.
   await rosa.click();
   const add = page.getByRole('dialog', {name: 'Add a member'});
@@ -3363,7 +4300,13 @@ test('a group people were seen in, past the first page of chats, is listed once 
 test('each group says where Nocheh stands, and only a group Nocheh is in has a switch', async () => {
   const {page, problems} = await open('chats');
   const list = chatsTable(page);
-  // The table names each group's state from the chat directory (ADR-0253); On is marked.
+  // The tree names each group's state from the chat directory (ADR-0253). What Nocheh is in comes first; the groups it
+  // left or was removed from are folded away under one line.
+  const gone = list.table.getByRole('row').filter({hasText: 'Nocheh isn’t in these'});
+  await gone.getByText('2 groups').waitFor();
+  assert.equal(await list.row('Choir practice').count(), 0);
+  await gone.getByRole('button', {name: 'Show what is in the groups Nocheh isn’t in'}).click();
+  for (const name of ['Choir practice', 'Hiking crew']) await list.row(name).waitFor();
   for (const [name, state] of [
     ['Aurora planning', 'On'],
     ['Weekend notes', 'Off'],
@@ -3467,10 +4410,11 @@ test('every group Nocheh is on in can be shared with and refreshed, past the fir
     );
     assert.equal(targets.length, 122, 'Aurora planning, 120 clubs and Garden swap');
     assert.ok(['Aurora planning', 'Club 001', 'Club 120'].every(name => targets.includes('Share with ' + name)));
-    // The chat list loads its first 100 chats; a search that finds no group Nocheh is on in still lets Telegram be
-    // asked about all of them.
+    // The chat list reads every page of the chats, so its first line counts them all; a search that finds no group
+    // Nocheh is on in still lets Telegram be asked about all of them.
     await page.goto(origin + '/#chats');
-    await page.getByText('Showing the first 100 chats', {exact: false}).waitFor();
+    await page.getByText('Nocheh is on in 122 groups', {exact: false}).waitFor();
+    assert.equal(await page.getByText('Not every chat could be loaded', {exact: false}).count(), 0);
     await page.getByLabel('Find a chat').fill('Choir');
     await page.getByRole('table', {name: 'Chats'}).getByRole('link', {name: 'Choir practice'}).waitFor();
     assert.equal(await page.getByRole('button', {name: /Refresh group names/}).isEnabled(), true);
@@ -3689,7 +4633,16 @@ test('a share from the private side names where it came from and who will see it
 
 test('usage shows calls, tokens and cost, and never prices an unknown cost as free', async () => {
   const {page, problems} = await open('usage');
-  await page.getByRole('table', {name: 'Usage by part'}).waitFor();
+  const parts = page.getByRole('table', {name: 'Usage by part'});
+  await parts.waitFor();
+  // What costs most comes first; the part whose price nobody knows comes last, however often it was called.
+  const first = await parts.locator('tbody tr:first-child td:first-child').allInnerTexts();
+  assert.equal(first[0].trim(), 'Telegram replies');
+  assert.equal(first.at(-1).trim(), 'Long-term memory');
+  // Each day by its cost first, or by its calls.
+  await page.getByRole('img', {name: 'Cost per day'}).waitFor();
+  await page.getByRole('radiogroup', {name: 'Show per day'}).getByText('Calls').click();
+  await page.getByRole('img', {name: 'Model calls per day'}).waitFor();
   await page
     .getByText(/At least \$|Unknown/)
     .first()
@@ -3698,16 +4651,35 @@ test('usage shows calls, tokens and cost, and never prices an unknown cost as fr
   await page.getByRole('table', {name: 'Usage by part'}).getByText('67% cached').waitFor();
   await page.getByRole('radiogroup', {name: 'Period'}).getByText('Today').click();
   assert.equal(new URL(page.url()).hash, '#usage?days=1');
+  // One day has nothing to compare, and the reply times on Speed do not follow the period.
+  await page.getByRole('img', {name: /per day$/}).waitFor({state: 'detached'});
+  await page.getByRole('tab', {name: 'Speed'}).click();
+  await page.getByRole('table', {name: 'Recent replies'}).waitFor();
+  assert.equal(await page.getByRole('radiogroup', {name: 'Period'}).count(), 0);
+  // Every step is there on request.
+  const steps = page.getByRole('table', {name: 'Reply time by stage'});
+  assert.equal(await steps.isVisible(), false);
+  await page.getByRole('button', {name: 'Every step'}).click();
+  await steps.getByRole('cell', {name: 'Model response'}).waitFor();
   assert.deepEqual(problems, []);
   await page.close();
 });
 
 test('Usage, Messages and Inbox › History are tables of ten rows a page', async () => {
-  // Recent replies have their own sub-tab of Usage.
-  const {page, problems} = await open('usage?tab=replies');
+  // Recent replies stand on the Speed sub-tab of Usage, each by its chat, which opens where its time went.
+  const {page, problems} = await open('usage?tab=speed');
   const replies = page.getByRole('table', {name: 'Recent replies'});
   await replies.locator('tbody tr').first().waitFor();
   assert.equal(await replies.locator('tbody tr').count(), 10);
+  assert.deepEqual(
+    (await replies.getByRole('columnheader').allInnerTexts()).map(text => text.trim()),
+    ['Chat', 'When', 'Reply time'],
+  );
+  await replies.getByRole('button', {name: 'Aurora planning › Iceland planning'}).first().click();
+  const timing = page.getByRole('dialog', {name: 'Reply timing'});
+  await timing.getByText('Aurora planning › Iceland planning').waitFor();
+  await page.keyboard.press('Escape');
+  await timing.waitFor({state: 'detached'});
   await page.getByRole('button', {name: 'Older'}).click();
   await settles(replies.locator('tbody tr'), 2);
   assert.equal(await page.getByRole('table', {name: 'Usage by part'}).count(), 0, 'one sub-tab at a time');
@@ -3725,7 +4697,7 @@ test('Usage, Messages and Inbox › History are tables of ten rows a page', asyn
   await page.getByRole('button', {name: 'Newer'}).click();
   await settles(messages.locator('tbody tr'), 10);
 
-  // Inbox › History: each kind is one table on its own sub-tab, and a row keeps its sub-tab when it opens.
+  // Inbox › History: one table of finished actions; what memory organizing did is behind a chip.
   await page.goto(origin + '/#inbox?view=history');
   const decided = page.getByRole('table', {name: 'Actions'});
   await decided.getByRole('link', {name: 'Send a Telegram message'}).waitFor();
@@ -3735,10 +4707,13 @@ test('Usage, Messages and Inbox › History are tables of ten rows a page', asyn
   await decided.getByText(/^Your rule: weather\.example\.test in /).waitFor();
   await decided.getByText('Your Gmail setting').waitFor();
   await decided.getByText('You approved its card').first().waitFor();
-  await page.getByRole('tab', {name: 'Assistant runs'}).click();
-  await page.getByRole('table', {name: 'Assistant runs'}).getByRole('link', {name: 'Morning aurora check'}).click();
+  // What still waits is in Waiting only.
+  assert.equal(await decided.getByText('printf synthetic-preview').count(), 0);
+  await page.getByRole('radiogroup', {name: 'Show'}).getByRole('radio', {name: 'Organizing'}).click();
+  const organized = page.getByRole('table', {name: 'Memory organizing'});
+  await organized.getByRole('link').first().click();
   await page.getByRole('dialog').waitFor();
-  assert.match(new URL(page.url()).hash, /^#inbox\?view=history&tab=runs&run=/);
+  assert.match(new URL(page.url()).hash, /^#inbox\?view=history&tab=organizing&kind=knowledge&decision=/);
   assert.deepEqual(problems, []);
   await page.close();
 });
@@ -3757,25 +4732,37 @@ test('System pages are sub-tabs of tables: failed tasks open filtered, and a bac
   await tasks.locator('tbody tr').first().waitFor();
   assert.ok((await tasks.locator('tbody tr').count()) <= 10);
   assert.notEqual(await page.getByRole('combobox', {name: 'Status'}).inputValue(), '');
-  await page.getByRole('table', {name: 'Right now'}).getByRole('rowheader', {name: 'Running'}).waitFor();
+  // The number on the tab opens what it counts, and each count above the list shows just those tasks.
+  await page.goto(origin + '/#system?view=work');
+  await page.getByRole('tab', {name: 'Tasks', selected: true}).waitFor();
+  const now = page.getByRole('group', {name: 'Tasks right now'});
+  const running = now.getByRole('button', {name: /^\d+ running$/});
+  await running.click();
+  assert.equal(await running.getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.getByRole('combobox', {name: 'Status'}).inputValue(), 'running');
+  await settles(
+    tasks.locator('tbody tr').filter({hasText: 'Running'}),
+    Math.min(10, parseInt(await running.innerText(), 10)),
+  );
+  await running.click();
+  assert.equal(new URL(page.url()).hash, '#system?view=work');
+  for (const text of await now.getByRole('button').allInnerTexts()) assert.doesNotMatch(text, /^0\b/, 'no zeros');
+  await page.getByRole('button', {name: /^Why \d+ tasks are waiting$/}).click();
+  await page.getByRole('table', {name: 'By kind of work'}).getByRole('rowheader', {name: 'Browser chat'}).waitFor();
   // The charts sit on their own sub-tab; the choice is in the address.
   await page.getByRole('tab', {name: 'History'}).click();
   await page.getByRole('img', {name: 'Activity'}).waitFor();
   assert.match(new URL(page.url()).hash, /tab=history/);
   assert.equal(await tasks.count(), 0);
 
-  // Backups: every action is a table row, and past tasks are on the History sub-tab.
+  // Backups: what else can be done with them is a table row each, and past tasks are on the History sub-tab.
   await page.goto(origin + '/#system?view=backups');
-  const actions = page.getByRole('table', {name: 'Backup and maintenance actions'});
+  const actions = page.getByRole('table', {name: 'Copies and exports'});
   assert.deepEqual(await actions.getByRole('rowheader').allTextContents(), [
-    'Back up now',
-    'Restore a backup',
     'Off-site copy',
     'Test the off-site copy',
     'Export your archive',
     'Export archive and memory',
-    'Check services',
-    'Restart Nocheh',
   ]);
   // Backups and their settings link to each other.
   await page.getByRole('main').getByRole('link', {name: 'Settings', exact: true}).click();
@@ -3799,6 +4786,81 @@ test('System pages are sub-tabs of tables: failed tasks open filtered, and a bac
   const drawer = page.getByRole('dialog', {name: 'Archive export'});
   await drawer.getByText('1,842 messages · 28 files').waitFor();
   await drawer.getByRole('button', {name: 'Download ZIP'}).waitFor();
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
+test('Backups lists every saved backup, and Restore on one opens with that one chosen', async () => {
+  const {page, problems} = await open('system?view=backups');
+  const saved = page.getByRole('table', {name: 'Saved backups'});
+  await saved.getByRole('rowheader').first().waitFor();
+  assert.equal(await saved.locator('tbody tr').count(), 10, 'ten a page');
+  // The newest was the owner's own and went off-site too; the line above says when the last one was and what is next.
+  assert.deepEqual(
+    (await saved.locator('tbody tr').first().locator('td').allInnerTexts()).map(text => text.trim()),
+    ['You', '28', 'Copied', 'Restore…'],
+  );
+  await page.getByText(/^Last backup .+ · next .+, keeping the last 7 · off-site copy sent .+\.$/).waitFor();
+  const second = saved.locator('tbody tr').nth(1);
+  const made = await second.getByRole('rowheader').innerText();
+  await second.getByRole('button', {name: 'Restore… the backup of ' + made, exact: true}).click();
+  const dialog = page.getByRole('dialog', {name: 'Restore a backup'});
+  assert.equal(await dialog.getByLabel('Backup', {exact: true}).inputValue(), 'synthetic-backup-1');
+  assert.equal(await dialog.getByRole('button', {name: 'Restore backup'}).isDisabled(), true);
+  await dialog.getByRole('button', {name: 'Cancel'}).click();
+  await dialog.waitFor({state: 'detached'});
+  // Another row opens with its own backup, not the one looked at before.
+  await saved
+    .locator('tbody tr')
+    .nth(3)
+    .getByRole('button', {name: /^Restore/})
+    .click();
+  assert.equal(await dialog.getByLabel('Backup', {exact: true}).inputValue(), 'synthetic-backup-3');
+  await dialog.getByRole('button', {name: 'Cancel'}).click();
+  await page.getByRole('button', {name: 'Next'}).click();
+  await settles(saved.locator('tbody tr'), 2);
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
+test('services sit under what they are part of: a stopped one opens its group, and is checked there', async () => {
+  const {page, problems} = await open('system');
+  await page
+    .getByRole('table', {name: 'Things that need a look'})
+    .getByRole('row')
+    .filter({hasText: 'Long-term memory needs a look'})
+    .getByRole('link', {name: 'Services'})
+    .click();
+  assert.equal(new URL(page.url()).hash, '#system?tab=services');
+  const tree = page.getByRole('table', {name: 'Services'});
+  const fold = name => tree.getByRole('button', {name: new RegExp(`^(Show|Hide) what is in ${name}$`)});
+  await fold('Long-term memory').waitFor();
+  assert.deepEqual(
+    await Promise.all(
+      ['Chat apps', 'Assistant', 'Long-term memory', 'Background work', 'Nocheh itself'].map(name =>
+        fold(name).getAttribute('aria-expanded'),
+      ),
+    ),
+    ['false', 'false', 'true', 'false', 'false'],
+    'only the group with the stopped service is open',
+  );
+  const row = name => tree.getByRole('row').filter({has: page.getByText(name, {exact: true})});
+  await row('Long-term memory').getByText('Needs a look').waitFor();
+  await row('Main service').getByText('Needs a look').waitFor();
+  await row('Learning').getByText('Running').waitFor();
+  // What is switched off is no problem: its group is quiet and says so when opened.
+  await fold('Chat apps').click();
+  await row('Telegram bot').getByText('Off', {exact: true}).waitFor();
+  await row('Telegram bot').getByText('Nocheh doesn’t receive or answer Telegram messages').waitFor();
+  await fold('Chat apps').click();
+  // A check starts here and says here how it went.
+  await page.getByRole('button', {name: 'Check services'}).click();
+  await page.getByText('Service check: done').waitFor();
+  await page.getByRole('button', {name: 'Details'}).click();
+  await page.getByRole('dialog', {name: 'Service check'}).getByRole('button', {name: 'Close'}).click();
+  // A restart asks first.
+  await page.getByRole('button', {name: 'Restart Nocheh…'}).click();
+  await page.getByRole('alertdialog', {name: 'Restart Nocheh?'}).getByRole('button', {name: 'Cancel'}).click();
   assert.deepEqual(problems, []);
   await page.close();
 });
@@ -3856,6 +4918,13 @@ test('an uncertain task marked as seen stops counting on Health and shows Seen i
 
 test('sent to apps lists each send with its outcome, and Health opens the ones that failed', async () => {
   const {page, problems} = await open('system');
+  // The directory knows this topic's name, as it does once someone wrote there.
+  await page.route('**/api/nocheh/conversations?*', async route => {
+    const response = await route.fetch();
+    const json = await response.json();
+    for (const item of json.items) if (item.space_id === '-10042/topic/7') item.name = 'Iceland';
+    await route.fulfill({response, json});
+  });
   // Health counts the last day's problems, leaving out expected no-ops and attempts a retry delivered, and opens them filtered.
   const issue = page
     .getByRole('table', {name: 'Things that need a look'})
@@ -3879,6 +4948,7 @@ test('sent to apps lists each send with its outcome, and Health opens the ones t
     ],
   );
   // All keeps no-ops and what Nocheh held back, in plain words, and pages back to older sends.
+  await page.getByRole('radio', {name: 'Problems 2', checked: true}).waitFor();
   await page.getByRole('radiogroup', {name: 'Show'}).getByRole('radio', {name: 'All'}).click();
   assert.equal(new URL(page.url()).hash, '#system?view=sends');
   await table.getByText('Reaction cleared').waitFor();
@@ -3890,7 +4960,7 @@ test('sent to apps lists each send with its outcome, and Health opens the ones t
   ])
     await table.getByRole('cell', {name}).waitFor();
   assert.equal(
-    await table.getByRole('link', {name: 'Aurora planning · topic 7'}).first().getAttribute('href'),
+    await table.getByRole('link', {name: 'Aurora planning › Iceland'}).first().getAttribute('href'),
     '#chats?chat=-10042%2Ftopic%2F7',
   );
   // A send names its chat (ADR-0252): a group first seen after step 2b links to its own id.
@@ -3934,34 +5004,41 @@ test('Members lists each member by name with their groups, and a carried member 
   // A table with the same columns on every row.
   assert.deepEqual(
     (await list.table.getByRole('columnheader').allInnerTexts()).map(text => text.trim()),
-    ['Member', 'Telegram', 'State', 'Groups', 'Private chat'],
+    ['Member', 'Groups', 'Private chat', 'State'],
   );
   const rows = await list.table
     .locator('tbody tr')
-    .evaluateAll(found => found.map(row => [...row.cells].slice(0, 4).map(cell => cell.innerText.trim())));
+    .evaluateAll(found => found.map(row => [...row.cells].map(cell => cell.innerText.replace(/\s+/g, ' ').trim())));
   assert.deepEqual(rows, [
-    ['Devon', 'ID 84', 'Paused', '1 of 1 group on'],
-    ['Mira Chen', '@mira · ID 73', 'Active', '2 of 3 groups on · 1 new here'],
+    ['Devon', 'Weekend notes off', 'On', 'Paused Resume'],
+    // Each group by name: on ones first, a new one marked, and one switched off for her said so.
+    ['Mira Chen @mira', 'Aurora planning Garden swap New Weekend notes off', 'On', 'Active Pause'],
     // Carried from the lists before step 3 and never seen writing: Telegram's name for him, from the identities route.
-    ['Omar Haddad', 'ID 95', 'Active', '1 of 1 group on'],
+    ['Omar Haddad', 'Aurora planning', 'On', 'Active Pause'],
   ]);
-  await page.getByText('Each member can talk to Nocheh 200 times a day.').waitFor();
+  assert.equal(
+    await list
+      .row(/^Mira Chen/)
+      .getByRole('link', {name: 'Garden swap'})
+      .getAttribute('href'),
+    '#chats?chat=' + UPGRADED,
+  );
   await list.open(/Omar Haddad/);
   await page.getByRole('heading', {name: 'Omar Haddad', level: 2}).waitFor();
   assert.equal(new URL(page.url()).hash, '#members?member=' + OMAR);
   // The open member names the way back and to any other member.
-  await page.getByRole('button', {name: 'All members'}).waitFor();
+  const way = page.getByRole('navigation', {name: 'Where this is'});
+  assert.equal(await way.getByRole('link', {name: 'All members'}).getAttribute('href'), '#members');
   assert.deepEqual(await page.getByLabel('Open another member').locator('option').allInnerTexts(), [
     'Devon',
     'Mira Chen',
     'Omar Haddad',
   ]);
-  await memberPart(page, 'Private chat and groups');
   const groups = page.locator('section', {has: page.getByRole('heading', {name: 'Groups', exact: true})});
   const aurora = groups.getByRole('listitem').filter({hasText: 'Aurora planning'});
   await aurora.getByText('Nothing from Telegram yet').waitFor();
   assert.equal(await aurora.getByRole('link', {name: 'Aurora planning'}).getAttribute('href'), '#chats?chat=-10042');
-  // A page with no setting has no Save bar.
+  // Its switches save at once, so there is no Save bar.
   assert.equal(await page.getByRole('region', {name: 'Save changes'}).count(), 0);
   assert.deepEqual(problems, []);
   await page.close();
@@ -3980,6 +5057,8 @@ test('Keys lists each person’s keys, and Stop everything now ends them first, 
     (await table.getByRole('columnheader').allInnerTexts()).map(text => text.trim()),
     ['Person', 'State', 'Open keys', 'Last used'],
   );
+  // A member whose account has no name shows by the one Telegram showed, as on the Members page.
+  await table.getByRole('link', {name: 'Omar Haddad'}).waitFor();
   const rows = async () =>
     table.locator('tbody tr').evaluateAll(found => found.map(row => [...row.cells].map(cell => cell.innerText.trim())));
   const before = await rows();
@@ -3993,8 +5072,7 @@ test('Keys lists each person’s keys, and Stop everything now ends them first, 
     before.find(row => row[0] === 'Devon'),
     ['Devon', 'Paused', '0', 'Not in 30 days'],
   );
-  // A member with no name or username is "Member".
-  assert.ok(before.some(row => row[0] === 'Member'));
+  assert.ok(!before.some(row => row[0] === 'Member' || row[0] === 'Unknown person'));
   assert.equal(await page.getByTestId('keys-last-stop').count(), 0);
   const stop = page.getByRole('button', {name: 'Stop everything now'});
   const confirmStop = async () => {
@@ -4145,11 +5223,9 @@ test('each member switch saves at once, the three under talk are off while it is
   await page.getByRole('radiogroup', {name: 'Tasks'}).getByRole('radio', {name: 'Read only'}).click();
   await page.getByRole('radiogroup', {name: 'Tasks'}).getByRole('radio', {name: 'Read only', checked: true}).waitFor();
   // Garden swap: Telegram shows her there and she has no switch yet, so it is New here and on; Weekend notes is off.
-  await memberPart(page, 'Private chat and groups');
   const groups = page.locator('section', {has: page.getByRole('heading', {name: 'Groups', exact: true})});
   const garden = groups.getByRole('listitem').filter({hasText: 'Garden swap'});
   await garden.getByText('New here').waitFor();
-  await garden.getByText('Seen here').waitFor();
   await garden.getByRole('switch', {name: 'Mira Chen in Garden swap', checked: true}).click();
   await garden.getByRole('switch', {name: 'Mira Chen in Garden swap', checked: false}).waitFor();
   assert.equal(await garden.getByText('New here').count(), 0, 'a switch is set there now');
@@ -4174,10 +5250,8 @@ test('each member switch saves at once, the three under talk are off while it is
     'each change has its own operation',
   );
   assert.equal(await page.getByRole('region', {name: 'Save changes'}).count(), 0, 'no Save bar');
-  // Saved: a reload shows the same, on the sub-tab that was open.
+  // Saved: a reload shows the same.
   await page.reload();
-  await page.getByRole('tab', {name: 'Private chat and groups', selected: true}).waitFor();
-  await memberPart(page, 'What they can do');
   await page.getByRole('switch', {name: under[2], checked: false}).waitFor();
   await page.getByRole('radiogroup', {name: 'Tasks'}).getByRole('radio', {name: 'Read only', checked: true}).waitFor();
   assert.deepEqual(problems, []);
@@ -4210,7 +5284,6 @@ test('a member is added from people seen in a group, with one of their groups un
   );
   for (const name of ['Talk to Nocheh in groups they joined', 'Small jobs (no daily limit)'])
     assert.equal(await page.getByRole('switch', {name}).getAttribute('aria-checked'), 'true', name);
-  await memberPart(page, 'Private chat and groups');
   const groups = page.locator('section', {has: page.getByRole('heading', {name: 'Groups', exact: true})});
   await groups.getByRole('switch', {name: 'Nia in Aurora planning', checked: true}).waitFor();
   await groups.getByRole('switch', {name: 'Nia in Night sky club', checked: false}).waitFor();
@@ -4266,7 +5339,6 @@ test('a member is added by Telegram user ID, ticking groups from every group Noc
     groups: Object.fromEntries(joined.map(chat => [chat, chat === UPGRADED])),
   });
   // Telegram never showed them anywhere: their first message proves they are there.
-  await memberPart(page, 'Private chat and groups');
   const groups = page.locator('section', {has: page.getByRole('heading', {name: 'Groups', exact: true})});
   await groups.getByRole('switch', {name: 'Telegram ID 777 in Garden swap', checked: true}).waitFor();
   await groups.getByRole('listitem').filter({hasText: 'Garden swap'}).getByText('Nothing from Telegram yet').waitFor();
@@ -4274,7 +5346,7 @@ test('a member is added by Telegram user ID, ticking groups from every group Noc
   await page.close();
 });
 
-test('Pause this member saves at once, and Remove asks first', async () => {
+test('Resume saves at once from their page, Pause asks first from their row, and so does Remove', async () => {
   const {page, problems} = await open('members?member=' + DEVON);
   const posts = memberPosts(page);
   await page.getByRole('heading', {name: 'Devon', level: 2}).waitFor();
@@ -4282,16 +5354,24 @@ test('Pause this member saves at once, and Remove asks first', async () => {
   // Paused, with read-only tasks and jobs switched off: the switches show what is kept.
   await page.getByRole('radiogroup', {name: 'Tasks'}).getByRole('radio', {name: 'Read only', checked: true}).waitFor();
   await page.getByRole('switch', {name: 'Small jobs (no daily limit)', checked: false}).waitFor();
-  await memberPart(page, 'Pause or remove');
-  await page.getByRole('switch', {name: 'Pause this member', checked: true}).click();
+  await page.getByRole('button', {name: 'Resume', exact: true}).click();
   await page.getByRole('status').filter({hasText: 'Devon is active again.'}).waitFor();
-  await page.getByRole('switch', {name: 'Pause this member', checked: false}).waitFor();
+  await page.getByRole('button', {name: 'Pause', exact: true}).waitFor();
   const list = membersTable(page);
-  await (await list.find(/^Devon/)).getByText('Active').waitFor();
+  const devon = await list.find(/^Devon/);
+  await devon.getByText('Active', {exact: true}).waitFor();
+  // Pausing someone stops what they are doing, so it asks; cancelling changes nothing.
+  await devon.getByRole('button', {name: 'Pause Devon'}).click();
+  await page.getByRole('alertdialog', {name: 'Pause Devon?'}).getByRole('button', {name: 'Cancel'}).click();
+  await page.getByRole('alertdialog').waitFor({state: 'detached'});
+  assert.equal(posts.length, 1);
+  await pauseMember(page, 'Devon', devon.getByRole('button', {name: 'Pause Devon'}));
+  await page.getByRole('status').filter({hasText: 'Devon is paused.'}).waitFor();
+  await devon.getByRole('button', {name: 'Resume Devon'}).click();
+  await devon.getByText('Active', {exact: true}).waitFor();
   // Remove asks first; cancelling sends nothing.
   await list.open(/Omar Haddad/);
   await page.getByRole('heading', {name: 'Omar Haddad', level: 2}).waitFor();
-  await memberPart(page, 'Pause or remove');
   await page.getByRole('button', {name: 'Remove', exact: true}).click();
   const ask = page.getByRole('alertdialog', {name: 'Remove Omar Haddad as a member?'});
   await ask.getByText('Their tasks and reminders stay.', {exact: false}).waitFor();
@@ -4312,6 +5392,8 @@ test('Pause this member saves at once, and Remove asks first', async () => {
     posts.map(({path, body}) => [path, body.changes ?? null]),
     [
       ['/members/' + DEVON, {state: 'active'}],
+      ['/members/' + DEVON, {state: 'paused'}],
+      ['/members/' + DEVON, {state: 'active'}],
       ['/members/' + OMAR + '/remove', null],
     ],
   );
@@ -4319,25 +5401,50 @@ test('Pause this member saves at once, and Remove asks first', async () => {
   await page.close();
 });
 
-test('the daily message cap has its own Save, within 1 to 10,000', async () => {
+test('the limits every member shares are saved together by the page, and a typed one is kept while a member is open', async () => {
   const {page, problems} = await open('members');
   const posts = memberPosts(page);
-  await page.getByText('Switches save at once; the daily cap has its own Save.').waitFor();
-  const input = page.getByLabel('Times each member may ask Nocheh a day');
-  assert.equal(await input.inputValue(), '200');
-  const card = page.locator('section', {has: page.getByRole('heading', {name: 'Daily messages'})});
-  await input.fill('0');
-  await card.getByText('Choose a whole number from 1 to 10,000.').waitFor();
-  assert.equal(await card.getByRole('button', {name: 'Save'}).isDisabled(), true);
-  await input.fill('150');
-  await input.press('Enter');
-  await page.getByRole('status').filter({hasText: 'Each member can talk to Nocheh 150 times a day.'}).waitFor();
-  await card.getByText('Each member can talk to Nocheh 150 times a day.').waitFor();
+  const messages = page.getByLabel('Messages a day'),
+    schedules = page.getByLabel('Schedules each');
+  await messages.waitFor();
+  assert.deepEqual([await messages.inputValue(), await schedules.inputValue()], ['200', '5']);
+  const bar = page.getByRole('region', {name: 'Save changes'});
+  assert.equal(await bar.count(), 0, 'nothing to save yet');
+  // A number out of range says so by its field, and Save sends nothing.
+  await messages.fill('0');
+  await page.getByText('Choose a whole number from 1 to 10,000.', {exact: true}).waitFor();
+  await schedules.fill('51');
+  await page.getByText('Choose a whole number from 1 to 50.', {exact: true}).waitFor();
+  await bar.getByText('2 unsaved changes').waitFor();
+  await bar.getByRole('button', {name: 'Save'}).click();
+  await page.getByText('Messages a day: Choose a whole number from 1 to 10,000.', {exact: false}).first().waitFor();
+  assert.equal(posts.length, 0);
+  await messages.fill('150');
+  await schedules.fill('3');
+  // Opening a member keeps what was typed, and Save is still there.
+  await membersTable(page).open(/^Mira Chen/);
+  await page.getByRole('heading', {name: 'Mira Chen', level: 2}).waitFor();
+  const again = bar.getByRole('button', {name: 'Try again'});
+  await again.waitFor();
+  await page.getByRole('link', {name: 'All members'}).click();
+  assert.deepEqual([await messages.inputValue(), await schedules.inputValue()], ['150', '3']);
+  await again.click();
+  await page.getByRole('status').filter({hasText: 'Saved and applied.'}).waitFor();
+  await bar.waitFor({state: 'detached'});
+  // Discard puts back what is saved; the next save sends only what changed.
+  await schedules.fill('9');
+  await bar.getByRole('button', {name: 'Discard'}).click();
+  assert.equal(await schedules.inputValue(), '3');
+  await schedules.fill('5');
+  await bar.getByRole('button', {name: 'Save'}).click();
+  await bar.waitFor({state: 'detached'});
   assert.deepEqual(
-    posts.map(({path, body}) => [path, body.daily_messages]),
-    [['/members/settings', 150]],
+    posts.map(({path, body: {operation_id, ...body}}) => [path, typeof operation_id, body]),
+    [
+      ['/members/settings', 'string', {daily_messages: 150, member_schedules: 3}],
+      ['/members/settings', 'string', {member_schedules: 5}],
+    ],
   );
-  assert.equal(await page.getByRole('region', {name: 'Save changes'}).count(), 0);
   assert.deepEqual(problems, []);
   await page.close();
 });
@@ -4363,7 +5470,6 @@ test('a new member, a saved switch and the daily cap show at once while the memb
     .getByLabel('Open another member')
     .locator('option', {hasText: 'Telegram ID 778'})
     .waitFor({state: 'attached'});
-  await memberPart(page, 'Private chat and groups');
   const groups = page.locator('section', {has: page.getByRole('heading', {name: 'Groups', exact: true})});
   await groups.getByRole('switch', {name: 'Telegram ID 778 in Garden swap', checked: true}).click();
   await page.getByRole('status').filter({hasText: 'Telegram ID 778 is off in Garden swap.'}).waitFor();
@@ -4371,12 +5477,8 @@ test('a new member, a saved switch and the daily cap show at once while the memb
   // The table has the new member too, and the daily cap under it.
   const list = membersTable(page);
   await (await list.find(/Telegram ID 778/)).waitFor();
-  const input = page.getByLabel('Times each member may ask Nocheh a day');
-  await input.fill('120');
-  await input.press('Enter');
-  await page.getByRole('status').filter({hasText: 'Each member can talk to Nocheh 120 times a day.'}).waitFor();
-  const card = page.locator('section', {has: page.getByRole('heading', {name: 'Daily messages'})});
-  await card.getByText('Each member can talk to Nocheh 120 times a day.').waitFor();
+  const input = page.getByLabel('Messages a day');
+  await saveDailyMessages(page, '120');
   assert.equal(await input.inputValue(), '120');
   // The list catches up and says the same.
   const reloaded = page.waitForResponse(
@@ -4386,7 +5488,6 @@ test('a new member, a saved switch and the daily cap show at once while the memb
   await reloaded;
   assert.equal(await input.inputValue(), '120');
   await list.open(/Telegram ID 778/);
-  await memberPart(page, 'Private chat and groups');
   await groups.getByRole('switch', {name: 'Telegram ID 778 in Garden swap', checked: false}).waitFor();
   assert.deepEqual(problems, []);
   await page.close();
@@ -4404,20 +5505,17 @@ test('a change whose answer was lost is applied when made again after a later ch
     await route.fetch();
     await route.abort('failed');
   });
-  const pause = checked => page.getByRole('switch', {name: 'Pause this member', checked});
-  await memberPart(page, 'Pause or remove');
-  await pause(false).click();
+  const pause = page.getByRole('button', {name: 'Pause', exact: true}),
+    resume = page.getByRole('button', {name: 'Resume', exact: true});
+  await pauseMember(page, 'Mira Chen', pause);
   await page.getByText('Failed to fetch').waitFor();
   // Another change brings the list back: Mira is paused. She is resumed, then paused again.
-  await page.getByRole('button', {name: 'All members'}).click();
-  const input = page.getByLabel('Times each member may ask Nocheh a day');
-  await input.fill('130');
-  await input.press('Enter');
+  await page.getByRole('link', {name: 'All members'}).click();
+  await saveDailyMessages(page, '130');
   await membersTable(page).open(/^Mira Chen/);
-  await memberPart(page, 'Pause or remove');
-  await pause(true).click();
+  await resume.click();
   await page.getByRole('status').filter({hasText: 'Mira Chen is active again.'}).waitFor();
-  await pause(false).click();
+  await pauseMember(page, 'Mira Chen', pause);
   await page.getByRole('status').filter({hasText: 'Mira Chen is paused.'}).waitFor();
   const changes = posts.filter(({path}) => path === '/members/' + MIRA);
   assert.deepEqual(
@@ -4426,10 +5524,10 @@ test('a change whose answer was lost is applied when made again after a later ch
   );
   assert.notEqual(changes[2].body.operation_id, changes[0].body.operation_id, 'the second Pause is a new change');
   await page.reload();
-  await pause(true).waitFor();
+  await resume.waitFor();
   // Back as she was for the tests after this one.
-  await pause(true).click();
-  await pause(false).waitFor();
+  await resume.click();
+  await pause.waitFor();
   assert.deepEqual(problems, []);
   await page.close();
 });
@@ -4455,7 +5553,7 @@ test('the owner reads where group web pages and outside tools skip the card, and
     .getByText('Except web pages and outside tools other than Notion asked for in a group', {exact: false})
     .waitFor();
   // A group's Allowed actions with nothing allowed names the exceptions and what still waits; the private chat has none.
-  await page.goto(origin + '/#chats?chat=-10073&tab=tools');
+  await page.goto(origin + '/#chats?chat=' + encodeURIComponent(UPGRADED) + '&tab=tools');
   const allowed = page.locator('section', {has: page.getByRole('heading', {name: 'Allowed actions'})});
   const groupAllowed =
     'Web pages and outside tools other than Notion run without a card when you ask here, or a member with “Web pages and outside tools” on asks, unless the model built an address or input that could carry data. A message for this chat asked for here goes out without one. Commands still wait for your approval in the Inbox.';
@@ -4489,13 +5587,17 @@ test('the owner reads where group web pages and outside tools skip the card, and
   );
   await page.goto(origin + '/#chats?chat=' + encodeURIComponent(ownerTopic) + '&tab=tools');
   await page.reload();
-  await allowed.getByText('Permissions belong to the whole private chat.').waitFor();
-  await allowed.getByText(privateAllowed).waitFor();
-  assert.equal(await allowed.getByText('run without a card', {exact: false}).count(), 0);
+  await page.getByRole('heading', {name: 'Trip ideas', level: 2}).waitFor();
+  await above(page).getByRole('link', {name: 'You'}).waitFor();
+  assert.equal(await allowed.count(), 0, 'what is allowed belongs to the whole private chat');
+  assert.equal(await page.getByRole('main').getByText('run without a card', {exact: false}).count(), 0);
   // A member's own switch says the same of Notion.
   await page.goto(origin + '/#members?member=' + MIRA);
+  await readMore(page, 'Web pages and outside tools (no approval)');
   await page
-    .getByText('Commands still ask you, Notion is never used in a group, and each chat’s tool switches still apply.')
+    .getByText('Commands still ask you, Notion is never used in a group, and each chat’s tool switches still apply.', {
+      exact: false,
+    })
     .waitFor();
   await page.goto(origin + '/#settings?view=telegram&tab=groups');
   const groups = page.locator('section', {has: page.getByRole('heading', {name: 'In groups'})});
@@ -4559,29 +5661,23 @@ test('a member’s private chat with Nocheh is its own switch, kept apart from g
   const posts = memberPosts(page);
   await page.getByRole('heading', {name: 'Mira Chen', level: 2}).waitFor();
   const toast = text => page.getByRole('status').filter({hasText: text}).last().waitFor();
-  await memberPart(page, 'Private chat and groups');
   const card = page.locator('section', {has: page.getByRole('heading', {name: 'Private chat', exact: true})});
-  await card.getByText('Group talk off doesn’t stop it.').waitFor();
-  await card.getByText('You can read the chat under Messages › Members’ chats.', {exact: false}).waitFor();
+  await card.getByText('Group talk off doesn’t stop it.', {exact: false}).waitFor();
   const privateChat = 'Private chat with Nocheh';
   const talk = 'Talk to Nocheh in groups they joined';
   // Group talk off leaves the private chat switch as it is, and it can still be changed.
-  await memberPart(page, 'What they can do');
   await page.getByRole('switch', {name: talk, checked: true}).click();
   await toast('Mira Chen can’t talk to Nocheh now.');
-  await memberPart(page, 'Private chat and groups');
   assert.equal(await page.getByRole('switch', {name: privateChat, checked: true}).isEnabled(), true);
   await page.getByRole('switch', {name: privateChat, checked: true}).click();
   await toast('Mira Chen can’t talk to Nocheh privately now.');
   // The table says so in its Private chat column.
   const list = membersTable(page);
-  await (await list.find(/^Mira Chen/)).getByText('Off', {exact: true}).waitFor();
+  await (await list.find(/^Mira Chen/)).getByRole('cell', {name: 'Off', exact: true}).waitFor();
   await page.reload();
   await list.open(/^Mira Chen/);
-  await memberPart(page, 'Private chat and groups');
   await page.getByRole('switch', {name: privateChat, checked: false}).click();
   await toast('Mira Chen can talk to Nocheh privately.');
-  await memberPart(page, 'What they can do');
   await page.getByRole('switch', {name: talk, checked: false}).click();
   await page.getByRole('switch', {name: talk, checked: true}).waitFor();
   assert.deepEqual(
@@ -4593,16 +5689,27 @@ test('a member’s private chat with Nocheh is its own switch, kept apart from g
       ['/members/' + MIRA, {talk: true}],
     ],
   );
-  // Pause, and Remove, say the private chat stops too.
-  await memberPart(page, 'Pause or remove');
-  await page.getByText('in every group and in their private chat', {exact: false}).waitFor();
-  await page.getByText('Deletes them and their switches, and their private chat stops.', {exact: false}).waitFor();
-  await page.getByRole('switch', {name: 'Pause this member', checked: false}).click();
+  // Remove, and Pause, say the private chat stops too.
+  await page.getByRole('button', {name: 'Remove', exact: true}).click();
+  const remove = page.getByRole('alertdialog', {name: 'Remove Mira Chen as a member?'});
+  await remove.getByText('or in their private chat with it any more', {exact: false}).waitFor();
+  await remove.getByRole('button', {name: 'Cancel'}).click();
+  await pauseMember(page, 'Mira Chen', page.getByRole('button', {name: 'Pause', exact: true}));
   await page
     .getByText('They can’t talk to Nocheh in any group or in their private chat with it', {exact: false})
     .waitFor();
-  await page.getByRole('switch', {name: 'Pause this member', checked: true}).click();
+  await page.getByRole('button', {name: 'Resume', exact: true}).click();
   await toast('Mira Chen is active again.');
+  // Her chat with Nocheh opens in Messages, with only that chat's messages.
+  await card.getByRole('link', {name: 'Read this chat'}).click();
+  assert.equal(new URL(page.url()).hash, '#messages?chat=73');
+  const rows = page.getByRole('table', {name: 'Messages'}).locator('tbody tr');
+  await rows.first().waitFor();
+  assert.deepEqual(await rows.getByRole('link', {name: 'Mira Chen’s private chat'}).count(), await rows.count());
+  // Someone who never wrote to Nocheh has no chat to read.
+  await page.goto(origin + '/#members?member=' + DEVON);
+  await page.getByRole('heading', {name: 'Devon', level: 2}).waitFor();
+  assert.equal(await page.getByRole('link', {name: 'Read this chat'}).count(), 0);
   assert.deepEqual(problems, []);
   await page.close();
 });
@@ -4611,7 +5718,6 @@ test('the owner sets a member’s own time zone on their page, or gives them the
   const {page, problems} = await open('members?member=' + MIRA);
   const posts = memberPosts(page);
   await page.getByRole('heading', {name: 'Mira Chen', level: 2}).waitFor();
-  await memberPart(page, 'Private chat and groups');
   const zone = page.getByLabel('Time zone', {exact: true});
   assert.equal(await zone.inputValue(), '');
   assert.match(await zone.locator('option').first().textContent(), /^Same as yours/);
@@ -4627,12 +5733,11 @@ test('the owner sets a member’s own time zone on their page, or gives them the
   await page.close();
 });
 
-test('Personal assistant is a member’s own switch under Private chat, and the schedule cap is saved for every member', async () => {
+test('Personal assistant is a member’s own switch under Private chat', async () => {
   const {page, problems} = await open('members?member=' + MIRA);
   const posts = memberPosts(page);
   await page.getByRole('heading', {name: 'Mira Chen', level: 2}).waitFor();
   const toast = text => page.getByRole('status').filter({hasText: text}).last().waitFor();
-  await memberPart(page, 'Private chat and groups');
   const assistant = page.getByRole('switch', {name: 'Personal assistant', checked: false});
   await page.getByText('They set their own schedules by asking in their private chat', {exact: false}).waitFor();
   await assistant.click();
@@ -4656,24 +5761,6 @@ test('Personal assistant is a member’s own switch under Private chat, and the 
   );
   assert.deepEqual(problems, []);
   await page.close();
-  // The cap every member shares, with its own Save.
-  const caps = await open('members');
-  await caps.page.getByRole('heading', {name: 'Schedules per member'}).waitFor();
-  await caps.page.getByText('Each member with Personal assistant can keep 5 schedules.').waitFor();
-  const field = caps.page.getByLabel('Schedules each member may keep');
-  const save = caps.page.locator('form', {has: field}).getByRole('button', {name: 'Save'});
-  const saved = text => caps.page.getByRole('status').filter({hasText: text}).last().waitFor();
-  await field.fill('0');
-  await caps.page.getByText('Choose a whole number from 1 to 50.').waitFor();
-  await field.fill('3');
-  await save.click();
-  await saved('Each member can keep 3 schedules.');
-  await caps.page.getByText('Each member with Personal assistant can keep 3 schedules.').waitFor();
-  await field.fill('5');
-  await save.click();
-  await saved('Each member can keep 5 schedules.');
-  assert.deepEqual(caps.problems, []);
-  await caps.page.close();
 });
 
 test('the Members page shows the owner-only local laws line, from a text the owner can edit', async () => {
@@ -4726,20 +5813,80 @@ test('Messages keeps members’ private chats out of the default list, under the
   await page.close();
 });
 
-test('Notes names a member’s private chat and your question about a member as what they are, after your own chats', async () => {
+test('Messages lists chats by what they are with topics under their group, and a chat’s name opens its page', async () => {
+  const {page, problems} = await open('chats?chat=-10042');
+  const topic = '-10042/topic/7',
+    chat = page.locator('#message-chat'),
+    rows = page.getByRole('table', {name: 'Messages'}).locator('tbody tr');
+  // A group's Messages link opens the group's messages, a topic's only the topic's.
+  await page.getByRole('link', {name: 'Messages', exact: true}).and(page.locator('main a')).click();
+  await rows.nth(3).waitFor();
+  assert.equal(await chat.inputValue(), '-10042');
+  assert.equal(await rows.count(), 4);
+  assert.deepEqual(
+    await chat
+      .locator('optgroup')
+      .evaluateAll(found => found.map(list => [list.label, [...list.children].map(option => option.label.trim())])),
+    [
+      ['Your chat', ['Private chat · 9']],
+      ['Groups Nocheh is in', ['Aurora planning · 4', '› Iceland planning']],
+      ['Members’ chats', ['Mira Chen’s private chat · 2']],
+    ],
+  );
+  await page.goto(origin + '/#chats?chat=' + encodeURIComponent(topic));
+  await page.getByRole('heading', {name: 'Iceland planning', level: 2}).waitFor();
+  await page.getByRole('link', {name: 'Messages', exact: true}).and(page.locator('main a')).click();
+  await settles(rows, 2);
+  assert.equal(await chat.inputValue(), topic);
+  assert.deepEqual(await rows.getByRole('link', {name: 'Iceland planning'}).count(), 2);
+  // The panel names the topic too, and each name goes to that very chat.
+  await rows.getByRole('button', {name: /what is the Kp forecast/}).click();
+  const panel = page.getByRole('dialog', {name: 'Message in Aurora planning › Iceland planning'});
+  assert.equal(
+    await panel.getByRole('link', {name: 'Iceland planning', exact: true}).first().getAttribute('href'),
+    '#chats?' + new URLSearchParams({chat: topic}),
+  );
+  await panel.getByRole('button', {name: 'Close'}).click();
+  await rows.first().getByRole('link', {name: 'Aurora planning'}).click();
+  await page.getByRole('heading', {name: 'Aurora planning', level: 2}).waitFor();
+  assert.equal(new URL(page.url()).hash, '#chats?chat=-10042');
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
+test('a finished import opens the messages of the chat it brought in, under the name in its export', async () => {
+  const {page, problems} = await open('messages?view=import&job=44444444-4444-4444-8444-444444444444');
+  const kept = '#messages?' + new URLSearchParams({chat: 'desktop:private_group:chat-9'});
+  assert.equal(await page.getByRole('link', {name: 'Synthetic book club'}).getAttribute('href'), kept);
+  await page.getByRole('link', {name: 'See imported messages'}).click();
+  assert.equal(new URL(page.url()).hash, kept);
+  await page.locator('#message-chat option:checked', {hasText: 'Synthetic book club'}).waitFor({state: 'attached'});
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
+test('Notes groups its chats: the ones in use, earlier notes, then answers in private, each named as what it is', async () => {
   const {page, problems} = await open('memory?view=notes');
   const select = page.locator('#notes-profile');
   await select.waitFor();
   const labels = (await select.locator('option').allTextContents()).map(label => label.trim());
   const day = await page.evaluate(() => new Date('2026-11-14T09:00:00+00:00').toLocaleDateString());
   assert.equal(labels[0], 'Your private chat', 'the page opens on your own chat');
-  assert.equal(labels[1], 'Your private chat · earlier notes', 'an earlier setup’s notes come after, named as such');
+  // The chats in use come first, then older notes, then what one-off answers wrote.
+  const groups = await select
+    .locator('optgroup')
+    .evaluateAll(all => all.map(group => [group.label, [...group.children].map(option => option.textContent.trim())]));
+  assert.deepEqual(groups.slice(0, 2), [
+    ['Chats', ['Your private chat', 'Aurora planning', 'Member · Mira Chen']],
+    ['Earlier notes', ['Your private chat · earlier notes']],
+  ]);
+  assert.equal(groups[2][0], 'Answers in private');
   assert.equal(
     await select.inputValue(),
     'fixture-owner',
     'opens on the current notes, not the earlier setup listed first',
   );
-  assert.deepEqual(labels.slice(-2), ['Your question about a member · ' + day, 'Member · Mira Chen']);
+  assert.equal(groups[2][1][0], 'Your question about a member · ' + day, 'the newest answer first');
   assert.equal(labels.filter(label => label === 'Mira Chen').length, 0, 'never shown as a bare chat name');
   assert.deepEqual(problems, []);
   await page.close();
@@ -5293,8 +6440,9 @@ test('the owner’s one time zone is set in Settings › General, and Schedules 
 });
 test('Schedules reads when each runs in words and filters by state, chat and name', async () => {
   const {page, problems} = await open('schedules');
-  const table = page.getByRole('table', {name: 'Schedules'});
+  const table = page.getByRole('table', {name: 'Schedules', exact: true});
   const row = name => table.getByRole('row').filter({hasText: name});
+  await page.getByText(/^1 on, next (today|tomorrow) at \d+:\d\d\s[AP]M\.$/).waitFor();
   await row('Morning brief')
     .getByText(/^Weekdays at 8:00\sAM$/)
     .last()
@@ -5303,13 +6451,24 @@ test('Schedules reads when each runs in words and filters by state, chat and nam
     .getByText(/^Fridays at 5:00\sPM$/)
     .last()
     .waitFor();
-  await row('Water the plants').getByText('Once', {exact: true}).last().waitFor();
-  await row('Water the plants').getByText('Private chat of Mira Chen').last().waitFor();
   await row('Open tasks').getByText('Not saved').last().waitFor();
   await row('Open tasks').getByText('Ask again in its chat').last().waitFor();
-  // A schedule that is not saved shows first, a finished one last.
+  // A schedule that is not saved shows first; a finished one is folded away under the table.
   const names = await table.locator('tbody tr > td:first-child > div:first-child').allTextContents();
-  assert.deepEqual(names, ['Open tasks', 'Morning brief', 'Weekly review', 'Water the plants']);
+  assert.deepEqual(names, ['Open tasks', 'Morning brief', 'Weekly review']);
+  const finished = page.getByRole('table', {name: 'Finished schedules'});
+  assert.equal(await finished.isVisible(), false);
+  await page.getByRole('button', {name: 'Finished (1)'}).click();
+  await finished.getByText('Once', {exact: true}).last().waitFor();
+  await finished.getByRole('link', {name: 'Private chat of Mira Chen'}).last().waitFor();
+  // Its results' chat is a link to that chat, and its name opens its runs in place.
+  assert.equal(
+    await row('Morning brief').getByRole('link', {name: 'Your private chat'}).last().getAttribute('href'),
+    '#chats?chat=42',
+  );
+  await table.getByRole('button', {name: 'Morning brief'}).click();
+  await page.getByRole('table', {name: 'Runs of Morning brief'}).waitFor();
+  await table.getByRole('button', {name: 'Morning brief'}).click();
   const states = page.getByRole('radiogroup', {name: 'State'});
   await states.getByRole('radio', {name: /^Paused/}).click();
   await page.waitForURL(/#schedules\?state=paused$/);
@@ -5323,10 +6482,42 @@ test('Schedules reads when each runs in words and filters by state, chat and nam
   await page.getByLabel('Search schedules').fill('morning');
   await page.getByText('Showing 1 of 4 schedules.').waitFor();
   assert.equal(await table.locator('tbody tr').count(), 1);
+  // A finished one shows when it is searched for or chosen.
+  await page.getByLabel('Chat', {exact: true}).selectOption({label: 'All chats'});
+  await page.getByLabel('Search schedules').fill('plants');
+  await finished.getByRole('button', {name: 'Water the plants'}).waitFor();
   await page.getByLabel('Search schedules').fill('nothing like it');
   await page.getByRole('button', {name: 'Show all schedules'}).click();
+  await settles(table.locator('tbody tr'), 3);
+  await states.getByRole('radio', {name: /^Finished/}).click();
   await row('Water the plants').waitFor();
-  assert.equal(await table.locator('tbody tr').count(), 4);
+  assert.equal(await table.locator('tbody tr').count(), 1);
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
+test('a schedule whose last run failed says so on a phone, and its row fits every width', async () => {
+  const {page, problems} = await open('home', {width: 390, height: 844});
+  await page.route('**/api/nocheh/schedules', async route => {
+    const response = await route.fetch();
+    const answer = await response.json();
+    answer.schedules.find(item => item.name === 'Morning brief').last_status = 'error';
+    await route.fulfill({response, json: answer});
+  });
+  await page.goto(origin + '/#schedules');
+  await page.getByText(/^1 on, next .*\. 1 failed last time\.$/).waitFor();
+  const table = page.getByRole('table', {name: 'Schedules', exact: true});
+  const row = table.getByRole('row').filter({hasText: 'Morning brief'});
+  await row.getByText('Failed last time').waitFor();
+  for (const width of [360, 820, 1024, 1280]) {
+    await page.setViewportSize({width, height: 844});
+    const box = await row.getByRole('button', {name: 'Delete'}).boundingBox();
+    assert.ok(box.x + box.width <= width, `${width}: ${box.x + box.width}`);
+    assert.equal(
+      await table.evaluate(element => element.parentElement.scrollWidth - element.parentElement.clientWidth),
+      0,
+    );
+  }
   assert.deepEqual(problems, []);
   await page.close();
 });
@@ -5584,9 +6775,13 @@ test('the owner who presses a group’s “Open board” button is passed on to 
   await page.locator('#mini-password').fill('preview-password');
   await page.getByRole('button', {name: 'Sign in'}).click();
   const nav = page.getByRole('navigation', {name: 'Main'});
-  assert.equal(await nav.getByRole('link', {name: 'Board'}).getAttribute('aria-current'), 'page');
-  assert.equal(new URL(page.url()).pathname + new URL(page.url()).hash, '/mini/#board?list=' + project);
-  await page.getByRole('button', {name: 'Project: Studio launch. Change project'}).waitFor();
+  await nav.waitFor();
+  assert.equal(new URL(page.url()).pathname + new URL(page.url()).hash, '/mini/#tasks?view=board&list=' + project);
+  await page.getByRole('button', {name: 'List: Studio launch. Change list'}).waitFor();
+  assert.equal(
+    await page.getByRole('radiogroup', {name: 'View'}).getByRole('radio', {name: 'Board'}).getAttribute('aria-checked'),
+    'true',
+  );
   assert.deepEqual(
     await page.evaluate(() => [
       sessionStorage.getItem('nocheh.member-launch'),
@@ -5748,10 +6943,11 @@ test('the members’ app is in English only, whatever Telegram’s language, wit
   await page.close();
 });
 
-test('Long-term lists facts newest first with their sources, by chat or person, under the coverage line', async () => {
-  const {page, problems} = await open('memory?view=longterm&tab=facts');
-  const card = page.locator('section', {has: page.getByRole('heading', {name: 'Facts it learned'})});
-  await card.getByText('412 exact · 96 learned with other messages · 7 none', {exact: true}).waitFor();
+test('Memory opens on the facts replies use, newest first with their sources, by chat or person', async () => {
+  const {page, problems} = await open('memory');
+  const card = page.getByRole('region', {name: 'Facts in use'});
+  await card.getByRole('heading', {name: '515 facts, newest first'}).waitFor();
+  await card.getByText('412 exact · 96 learned with other messages · 7 none').waitFor();
   const facts = card.getByRole('table', {name: 'Facts', exact: true});
   const texts = async () =>
     (await facts.locator('tbody > tr > td:first-child').allTextContents()).map(text => text.trim());
@@ -5769,7 +6965,10 @@ test('Long-term lists facts newest first with their sources, by chat or person, 
   await forecast.getByText('“Mira Chen” in “Aurora planning” › Iceland planning', {exact: false}).waitFor();
   assert.equal(await linksTo(forecast, sourceIds.forecast), 1);
   // About one person, then within one group and its topics.
-  await card.locator('#facts-person').selectOption({label: 'Mira Chen'});
+  await page.getByLabel('About person', {exact: true}).click();
+  const people = page.getByRole('listbox', {name: 'About person'});
+  await people.getByRole('option', {name: 'Mira Chen'}).getByRole('button').click();
+  await card.getByRole('heading', {name: 'Facts about Mira Chen, newest first'}).waitFor();
   await facts.getByText('Mira wants to check the Kp forecast before the trip.').waitFor();
   await facts.getByText('You booked the 21:30 aurora tour for Friday.').waitFor({state: 'detached'});
   assert.equal((await texts()).length, 2);
@@ -5782,10 +6981,10 @@ test('Long-term lists facts newest first with their sources, by chat or person, 
   await page.goto(origin + '/#memory?view=longterm&chat=42');
   await facts.getByText('You booked the 21:30 aurora tour for Friday.').waitFor();
   assert.equal((await texts()).length, 2);
-  // A link to one chat's facts opens on the facts; re-running or replacing is one sub-tab away.
-  await page.getByRole('tab', {name: 'Facts it learned', selected: true}).waitFor();
-  await page.getByRole('tab', {name: 'Re-run and look'}).click();
-  await page.getByRole('heading', {name: 'Re-run or replace'}).waitFor();
+  // An older link to one chat's facts, under Long-term memory, opens them here.
+  await page.getByRole('tab', {name: 'Facts', selected: true}).waitFor();
+  assert.match(page.url(), /#memory\?view=facts&chat=42$/);
+  await card.getByRole('heading', {name: 'Facts from Owner, newest first'}).waitFor();
   assert.deepEqual(problems, []);
   await page.close();
 });
@@ -5916,7 +7115,7 @@ test('Facts, People and Inbox review name each original next to its link', async
   await unlinked.getByText('Source not recorded', {exact: true}).waitFor();
   assert.equal(await unlinked.locator('a[href^="#messages?source="]').count(), 0);
   const learned = people.getByRole('link', {name: 'Everything long-term memory learned about Mira Chen'});
-  assert.equal(await learned.getAttribute('href'), '#memory?view=longterm&about=' + '1'.repeat(64));
+  assert.equal(await learned.getAttribute('href'), '#memory?view=facts&about=' + '1'.repeat(64));
   await people.close();
   const {page: inbox, problems: inboxProblems} = await open('inbox?kind=memory_access&decision=' + '4'.repeat(64));
   const drawer = inbox.getByRole('dialog');
@@ -5934,18 +7133,21 @@ test('People says a name the owner set is shown to everyone, and keeps a private
   const people = page.getByRole('table', {name: 'People'});
   const mira = people.getByRole('row', {name: /Mira Chen/});
   const devon = people.getByRole('row', {name: /Devon/});
-  // The phone copy under the name is in the page too, hidden: the last is the one on a wide screen.
-  await mira.getByText('Shown', {exact: true}).last().waitFor();
-  assert.equal(await devon.getByText('Shown').count(), 0);
-  // The owner's own person comes first with a You badge, and says others hear the name Telegram gave (ADR-0328).
+  await mira.getByText('Name you set', {exact: true}).waitFor();
+  assert.equal(await devon.getByText('Name you set').count(), 0);
+  // The owner's own person comes first with a You badge.
   await devon.getByText('You', {exact: true}).waitFor();
-  await devon.getByText('Others hear this name.', {exact: false}).last().waitFor();
   assert.equal(await mira.getByText('You', {exact: true}).count(), 0);
   assert.match(await people.locator('tbody tr').first().innerText(), /Devon/);
   await notice.getByRole('button', {name: 'Got it'}).click();
   await notice.waitFor({state: 'detached'});
-  await mira.click();
   const drawer = page.getByRole('dialog');
+  // Their panel says others hear the name Telegram gave (ADR-0328).
+  await devon.click();
+  await drawer.getByText('Others hear this name.', {exact: false}).waitFor();
+  await page.keyboard.press('Escape');
+  await drawer.waitFor({state: 'detached'});
+  await mira.click();
   await drawer.getByText('Everyone sees this name', {exact: false}).waitFor();
   const note = drawer.getByLabel('Private note');
   await note.fill('Prefers calls after six.');
@@ -6009,30 +7211,43 @@ test('an Inbox proposal names every original of its new projects and moved chats
   await page.close();
 });
 
-test('Long-term’s filters: the chosen person stays chosen while searching, and other people’s private chats aren’t offered', async () => {
+test('Facts’ filters: the chosen person stays chosen while searching, and other people’s private chats aren’t offered', async () => {
   const {page, problems} = await open('memory?view=longterm&about=' + '1'.repeat(64));
-  const card = page.locator('section', {has: page.getByRole('heading', {name: 'Facts it learned'})});
-  const person = card.locator('#facts-person');
-  await card.getByRole('table', {name: 'Facts', exact: true}).getByText('Mira took photos from the ridge.').waitFor();
-  await card.getByRole('searchbox', {name: 'Search people'}).fill('Devon');
-  await card.locator('#facts-person option', {hasText: 'Devon'}).waitFor({state: 'attached'});
-  assert.equal(await person.inputValue(), '1'.repeat(64));
+  const facts = page.getByRole('table', {name: 'Facts', exact: true});
+  await facts.getByText('Mira took photos from the ridge.').waitFor();
+  const person = page.getByRole('list', {name: 'Chosen: About person'});
+  await page.getByRole('searchbox', {name: 'About person'}).fill('Devon');
+  const people = page.getByRole('listbox', {name: 'About person'});
+  await people.getByRole('option', {name: 'Devon'}).waitFor();
+  assert.equal((await person.textContent()).trim(), 'Mira Chen');
   assert.deepEqual(
-    (await card.locator('#facts-person option').allTextContents()).map(text => text.trim()),
-    ['Anyone', 'Devon', 'Mira Chen'],
+    (await people.getByRole('option').allTextContents()).map(text => text.trim()),
+    ['Devon', 'Mira Chen'],
   );
+  assert.equal(
+    await people.getByRole('option', {name: 'Mira Chen'}).getAttribute('aria-selected'),
+    'true',
+    'the chosen one is marked',
+  );
+  await page.keyboard.press('Escape');
+  await people.waitFor({state: 'detached'});
+  assert.equal(await page.getByRole('searchbox', {name: 'About person'}).inputValue(), '');
+  // Taking the person out again shows everyone's facts.
+  await person.getByRole('button', {name: 'Remove Mira Chen'}).click();
+  await facts.getByText('You booked the 21:30 aurora tour for Friday.').waitFor();
+  assert.match(page.url(), /#memory\?view=facts$/);
   // Mira's private chat with Nocheh is hers: long-term memory never learns from it, so it isn't a choice here.
   // The chats open under the search box only while it is in use, so the list takes no room on the page.
-  const chats = card.getByRole('listbox', {name: 'In chat'});
+  const chats = page.getByRole('listbox', {name: 'In chat'});
   assert.equal(await chats.count(), 0);
-  await card.getByPlaceholder('Search by name or Telegram ID').click();
+  await page.getByPlaceholder('Search by name or Telegram ID').click();
   await chats
     .getByRole('option', {name: /^Aurora planning/})
     .first()
     .waitFor();
   assert.equal(await chats.getByRole('option', {name: /Mira Chen/}).count(), 0);
-  await card.getByPlaceholder('Search by name or Telegram ID').fill('Mira');
-  await card.getByText('Other people’s private chats aren’t learned from, so they aren’t listed here.').waitFor();
+  await page.getByPlaceholder('Search by name or Telegram ID').fill('Mira');
+  await page.getByText('Other people’s private chats aren’t learned from, so they aren’t listed here.').waitFor();
   assert.deepEqual(problems, []);
   await page.close();
 });
@@ -6047,7 +7262,8 @@ test('the owner sees Reminders to themselves under Tasks, and where the members�
     await tasks.getByRole('radio', {name: 'Read and write'}).click();
     await toast('Mira Chen can read and change tasks.');
   }
-  await page.getByText('Read and write, in groups and the members’ app', {exact: false}).waitFor();
+  await page.getByText('The whole task list of each project with a group they joined', {exact: false}).waitFor();
+  await readMore(page, 'Tasks');
   await page.getByText('Members open the app from the menu button in their private chat with Nocheh.').waitFor();
   const reminders = 'Reminders to themselves';
   await page.getByRole('switch', {name: reminders, checked: true}).click();
@@ -6056,7 +7272,7 @@ test('the owner sees Reminders to themselves under Tasks, and where the members�
   await toast('Mira Chen can set reminders to themselves.');
   // Read only: reminders can't be set, and the switch keeps its setting.
   await tasks.getByRole('radio', {name: 'Read only'}).click();
-  await page.getByText('Read only, in groups and the members’ app', {exact: false}).waitFor();
+  await toast('Mira Chen can only read tasks now.');
   assert.equal(await page.getByRole('switch', {name: reminders}).isDisabled(), true);
   assert.equal(await page.getByRole('switch', {name: reminders}).getAttribute('aria-checked'), 'true');
   await tasks.getByRole('radio', {name: 'Read and write'}).click();
@@ -6111,7 +7327,7 @@ test('a task from the members’ app says so on its row, its comments and its hi
     .click();
   const title = 'Label the seed trays';
   const row = page.getByRole('row').filter({hasText: title});
-  await row.getByText('Members’ app').waitFor();
+  await row.getByTitle('Added in the members’ app').waitFor();
   await row.getByRole('button', {name: `Edit “${title}”`}).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('list', {name: 'Comments'}).getByText('in the members’ app', {exact: false}).waitFor();
@@ -6119,6 +7335,7 @@ test('a task from the members’ app says so on its row, its comments and its hi
     .getByRole('list', {name: 'History'})
     .getByText('Mira Chen in the members’ app', {exact: false})
     .waitFor();
+  await openMoreFields(dialog);
   await dialog.getByText('Yours are sent to your private chat with Nocheh', {exact: false}).first().waitFor();
   assert.deepEqual(problems, []);
   await page.close();
@@ -6191,14 +7408,27 @@ test('Cmd+K search finds pages, settings, chats, members, people, projects, task
     if (group === 'People') await page.getByRole('dialog', {name: title}).getByRole('heading', {name: title}).waitFor();
     if (group === 'Projects') await page.getByRole('main').getByRole('heading', {name: title}).waitFor();
   }
+  // A name finds the thing itself first and says what it is; its topics are on its own page.
+  await search(page, 'aurora planning');
+  const chats = results(page, 'Chats').getByRole('option');
+  await chats.first().waitFor();
+  assert.match(await chats.first().textContent(), /^Aurora planning\s*Group in Aurora field guide/);
+  assert.equal(await chats.filter({hasText: 'Topic in Aurora planning'}).count(), 0);
+  await page.keyboard.press('Escape');
+  await search(page, 'old apartment');
+  await results(page, 'Projects')
+    .getByRole('option', {name: /Old apartment move\s*Archived project/})
+    .waitFor();
+  await page.keyboard.press('Escape');
   // The arrow keys and Enter pick a result.
   const box = await search(page, 'speed');
   await results(page, 'Settings').getByRole('option').first().waitFor();
-  await box.press('ArrowDown');
   assert.match(await page.getByRole('option', {selected: true}).textContent(), /^Chats answered at once/);
+  await box.press('ArrowDown');
+  assert.match(await page.getByRole('option', {selected: true}).textContent(), /^Assistant runs at once/);
   await box.press('Enter');
-  await page.waitForFunction(() => document.activeElement?.id === 'NOCHEH_PARALLEL_REPLIES');
-  assert.match(page.url(), /#settings\?view=speed$/);
+  await page.waitForFunction(() => document.activeElement?.id === 'NOCHEH_PARALLEL_RUNS');
+  assert.match(page.url(), /#settings\?view=advanced$/);
   assert.deepEqual(problems, []);
   await page.close();
 });
@@ -6231,6 +7461,7 @@ test('a panel that finishes opening after the search stays under it', async () =
 test('every setting the search lists opens its tab and shows that setting', async () => {
   // Off-site and backup settings show only when the installation has them; the preview has no backup schedule.
   const notInPreview = ['Automatic backups'];
+  // The rest of WhatsApp shows once it is on; until then the search marks its switch.
   const settings = (await searchItems()).filter(item => item.group === 'Settings');
   const {page, problems} = await open('home');
   for (const item of settings) {
@@ -6245,8 +7476,9 @@ test('every setting the search lists opens its tab and shows that setting', asyn
       target => {
         const found = document.querySelector('main [data-search-found]');
         if (!found) return false;
+        const holds = id => found.id === id || !!found.querySelector('[id="' + CSS.escape(id) + '"]');
         return 'id' in target
-          ? found.id === target.id || !!found.querySelector('[id="' + CSS.escape(target.id) + '"]')
+          ? holds(target.id) || (!!target.or && holds(target.or))
           : found.textContent.includes(target.text);
       },
       item.target,
@@ -6294,7 +7526,7 @@ test('a table with many columns stacks its rows on a tablet, so what each is abo
     const sizes = await shown.evaluate(element => ({
       over: element.scrollWidth - element.parentElement.clientWidth,
       // Every row's words are at least as wide as a short name; before, the columns beside them took all the room.
-      names: [...element.querySelectorAll('tbody tr')].map(row =>
+      names: [...element.querySelectorAll('tbody tr:has(td)')].map(row =>
         Math.max(...[...row.querySelectorAll('a, button, p, span')].map(item => item.getBoundingClientRect().width)),
       ),
     }));
@@ -6334,8 +7566,12 @@ test('a filter’s All is a choice like the others, and the open tab of a page l
   await all.click();
   await page.waitForURL(url => !url.hash.includes('dir='));
   assert.equal(await all.isChecked(), true);
+  await page.goto(origin + '/#messages?view=import&job=11111111-1111-4111-8111-111111111111');
+  await page.getByRole('tab', {name: /^Import/}).click();
+  await page.waitForURL(url => url.hash === '#messages?view=import');
+  // An open chat has no page tabs over it: its path leads back.
   await page.goto(origin + '/#chats?chat=-10042');
-  await page.getByRole('tab', {name: /^Chats/}).click();
+  await above(page).getByRole('link', {name: 'All chats'}).click();
   await page.waitForURL(url => url.hash === '#chats');
   await page.getByRole('table', {name: 'Chats'}).waitFor();
   assert.deepEqual(problems, []);
@@ -6526,7 +7762,7 @@ async function openMini() {
 
 test('the mini app opens on Tasks: one list picker, short rows, a tick to finish and an add box that needs only a title', async () => {
   const {page, problems, nav} = await openMini();
-  assert.deepEqual(await nav.getByRole('link').allInnerTexts(), ['Tasks', 'Board', 'Inbox', 'Schedules', 'More']);
+  assert.deepEqual(await nav.getByRole('link').allInnerTexts(), ['Tasks', 'Inbox', 'Schedules', 'More']);
   assert.equal(await nav.getByRole('link', {name: 'Tasks'}).getAttribute('aria-current'), 'page');
   const show = page.getByRole('radiogroup', {name: 'Show'});
   assert.deepEqual(
@@ -6540,7 +7776,6 @@ test('the mini app opens on Tasks: one list picker, short rows, a tick to finish
   await lists.getByRole('radio', {name: /^Personal/}).click();
   await page.getByRole('button', {name: 'List: Personal. Change list'}).waitFor();
   assert.match(page.url(), /#tasks\?list=personal$/);
-  assert.equal(await page.getByRole('radiogroup', {name: 'View'}).count(), 0);
 
   // Adding needs only a title; the box stays open for the next one.
   const title = 'Phone task ' + Date.now();
@@ -6567,7 +7802,7 @@ test('the mini app opens on Tasks: one list picker, short rows, a tick to finish
   await page.getByRole('dialog', {name: 'Task', exact: true}).getByLabel('Repeat').waitFor();
   await page.keyboard.press('Escape');
   await task.getByRole('button', {name: 'Back'}).click();
-  await page.getByRole('region', {name: 'In progress'}).getByRole('listitem').filter({hasText: title}).waitFor();
+  await row.getByText('In progress').waitFor();
 
   // The tick finishes it; Done lists it and the tick there reopens it.
   await row.getByRole('checkbox', {name: `Mark “${title}” done`}).click();
@@ -6578,78 +7813,171 @@ test('the mini app opens on Tasks: one list picker, short rows, a tick to finish
   await page.getByText('Task reopened.').waitFor();
   await show.getByRole('radio', {name: /^Open/}).click();
   await row.waitFor();
+
+  // The same sheet lists each project's groups under it, by name. A group says which project holds it, a step back up.
+  await page.getByRole('button', {name: /Change list$/}).click();
+  await lists.getByRole('radio', {name: 'Aurora planning'}).click();
+  await page.getByRole('button', {name: 'List: Aurora planning. Change list'}).waitFor();
+  assert.match(page.url(), /#tasks\?list=8{64}&group=-10042$/);
+  await page.getByRole('listitem').filter({hasText: 'Label the seed trays'}).waitFor();
+  await row.waitFor({state: 'detached'});
+  // A task added here is about this group.
+  const sign = 'Phone sign ' + Date.now();
+  await page.getByRole('button', {name: /^Add a task/}).click();
+  await add.getByRole('textbox', {name: 'Task', exact: true}).fill(sign);
+  await add.getByRole('button', {name: 'Add', exact: true}).click();
+  await page.getByText('Added to Aurora planning.').waitFor();
+  await page.keyboard.press('Escape');
+  await page.getByRole('listitem').filter({hasText: sign}).getByRole('button', {name: sign}).click();
+  const steps = page
+    .getByRole('dialog', {name: sign})
+    .getByRole('navigation', {name: 'Where this is'})
+    .getByRole('link');
+  await steps.nth(1).waitFor();
+  assert.deepEqual(await steps.allInnerTexts(), ['Studio launch', 'Aurora planning']);
+  await steps.first().click();
+  await page.getByRole('button', {name: 'List: Studio launch. Change list'}).waitFor();
+  // It stands under its group there, and the group's name leads back to it.
+  const group = page.getByRole('region', {name: 'Aurora planning', exact: true});
+  await group.getByRole('listitem').filter({hasText: sign}).waitFor();
+  await group.getByRole('link', {name: 'Aurora planning'}).click();
+  await page.getByRole('button', {name: 'List: Aurora planning. Change list'}).waitFor();
   assert.deepEqual(problems, []);
   await page.close();
 });
 
-test('the mini app’s Board lists tracked topics by project and by stage, moves one with a tap, and tracks and stops', async () => {
+test('the mini app shows the same open tasks as a list by place or as a board by stage, and moves, tracks and stops', async () => {
   const {page, problems, nav} = await openMini();
-  await nav.getByRole('link', {name: 'Board'}).click();
-  await nav.locator('a[aria-current="page"]', {hasText: 'Board'}).waitFor();
-  // Every project together: a project that tracks no topic shows its open tasks, so the Board is never empty (ADR-0402).
-  await page.getByText('A project that tracks no topic shows its open tasks.').waitFor();
-  await page
-    .getByRole('region', {name: 'Studio launch'})
-    .getByRole('listitem')
-    .filter({hasText: 'Label the seed trays'})
-    .waitFor();
-  // Tracking is one pick: the project, then a group or one of its topics.
-  await page.getByRole('button', {name: 'Track a topic'}).click();
+  const view = page.getByRole('radiogroup', {name: 'View'});
+  const row = (within, text) => within.getByRole('listitem').filter({hasText: text});
+  // The list: each project with its groups inside it. A task about no group stands right under the project.
+  const studio = page.getByRole('region', {name: 'Studio launch', exact: true});
+  const group = studio.getByRole('region', {name: 'Aurora planning'});
+  await row(group, 'Label the seed trays').waitFor();
+  await row(studio, 'Check the booking page works').waitFor();
+  assert.equal(await row(group, 'Check the booking page works').count(), 0);
+  await row(page.getByRole('region', {name: 'Personal', exact: true}), 'Pay the rent').waitFor();
+
+  // Tracking is one tap in a tree of projects, their groups and the topics nothing tracks yet.
+  await page.getByRole('button', {name: /^Add a task/}).click();
+  await page.getByRole('dialog', {name: 'New task'}).getByRole('button', {name: 'Track a topic instead'}).click();
   const track = page.getByRole('dialog', {name: 'Track a topic'});
-  await track.locator('#topic-list').selectOption({label: 'Garden redesign'});
-  await track.getByPlaceholder('Search by name or Telegram ID').fill('Meteor');
   await track
-    .getByRole('listbox', {name: 'Track a topic'})
-    .getByRole('option', {name: /Meteor watch/})
+    .getByRole('region', {name: 'Studio launch'})
+    .getByRole('button', {name: 'Track Iceland planning'})
     .click();
-  await page.getByText('Meteor watch is tracked.').waitFor();
+  await page.getByText('Iceland planning is tracked.').waitFor();
+  await track.getByRole('button', {name: 'Track Iceland planning'}).waitFor({state: 'detached'});
   await track.getByRole('button', {name: 'Close'}).click();
-  // Every project together: topics under their project, each with who it waits on, its group and its stage.
-  const line = page.getByRole('listitem').filter({hasText: 'Meteor watch'});
-  await page
-    .getByRole('region', {name: 'Garden redesign'})
-    .getByRole('listitem')
-    .filter({hasText: 'Meteor watch'})
-    .waitFor();
-  await line.getByText('waits on nobody · Night sky club').waitFor();
-  // The stage changes from the line.
-  await line.getByRole('button', {name: 'Stage of Meteor watch: To do. Change stage'}).click();
-  const stage = page.getByRole('dialog', {name: 'Stage of Meteor watch'});
+  // It is one more task of its group, and the others stay.
+  const tracked = page.getByRole('listitem').filter({hasText: 'tracked topic'}).filter({hasText: 'Iceland planning'});
+  await row(group, 'tracked topic').waitFor();
+  await row(group, 'Label the seed trays').waitFor();
+
+  // The board: the same tasks, a card for each stage, and each line says where it is.
+  const lines = async () =>
+    (await page.getByRole('main').getByRole('listitem').getByRole('button', {name: /./}).allInnerTexts())
+      .map(text => text.split('\n')[0])
+      .filter(text => text && text !== 'Move')
+      .sort();
+  const listed = await lines();
+  await view.getByRole('radio', {name: 'Board'}).click();
+  assert.match(page.url(), /#tasks\?view=board$/);
+  const todo = page.getByRole('region', {name: 'To do', exact: true});
+  const doing = page.getByRole('region', {name: 'In progress', exact: true});
+  await row(todo, 'Label the seed trays').getByText('Aurora planning').waitFor();
+  assert.deepEqual(await lines(), listed);
+  // Everything on the board is open, so the numbers that choose what shows are the list's.
+  assert.equal(await page.getByRole('radiogroup', {name: 'Show'}).count(), 0);
+  // A line moves to another stage with one tap and a choice.
+  await row(todo, 'tracked topic').getByRole('button', {name: 'Move “Iceland planning” to another stage'}).click();
+  const stage = page.getByRole('dialog', {name: 'Stage of “Iceland planning”'});
   await stage.getByRole('radio', {name: 'In progress'}).click();
-  await page.getByText('Meteor watch is now at In progress.').waitFor();
-  await line.getByRole('button', {name: 'Stage of Meteor watch: In progress. Change stage'}).waitFor();
-  // One project shows its topics by stage.
-  await page.getByRole('button', {name: /Change project$/}).click();
+  await page.getByText('Moved to In progress.').waitFor();
+  await row(doing, 'tracked topic').waitFor();
+
+  // One project's board, and the same place as a list. Back from another page Tasks is as it was left.
+  await page.getByRole('button', {name: /Change list$/}).click();
   await page
-    .getByRole('dialog', {name: 'Show topics of'})
-    .getByRole('radio', {name: /Garden redesign/})
+    .getByRole('dialog', {name: 'Show tasks from'})
+    .getByRole('radio', {name: /^Studio launch/})
     .click();
-  await page
-    .getByRole('region', {name: 'In progress'})
-    .getByRole('listitem')
-    .filter({hasText: 'Meteor watch'})
-    .waitFor();
-  // The line is an ordinary task: it opens with its history.
-  await line.getByRole('button', {name: /^Meteor watch/}).click();
-  const task = page.getByRole('dialog', {name: 'Meteor watch', exact: true});
+  await row(todo, 'Pay the rent').waitFor({state: 'detached'});
+  await nav.getByRole('link', {name: /^Inbox/}).click();
+  await page.getByRole('heading', {name: 'Inbox', level: 1}).waitFor();
+  await nav.getByRole('link', {name: 'Tasks'}).click();
+  await row(doing, 'tracked topic').waitFor();
+  assert.match(page.url(), /#tasks\?view=board&list=8{64}$/);
+  // The line is an ordinary task: it opens with its history, and a step above it shows that place on the board.
+  await row(doing, 'tracked topic')
+    .getByRole('button', {name: /^Iceland planning/})
+    .click();
+  const task = page.getByRole('dialog', {name: 'Iceland planning', exact: true});
   await task.getByText('Status: To do → In progress').waitFor();
-  await task.getByRole('button', {name: 'Back'}).click();
-  // Stopping takes the line away and keeps the task in its list.
-  await line.getByRole('button', {name: /^Stage of Meteor watch/}).click();
+  await task.getByRole('navigation', {name: 'Where this is'}).getByRole('link', {name: 'Aurora planning'}).click();
+  await page.getByRole('button', {name: 'List: Aurora planning. Change list'}).waitFor();
+  assert.match(page.url(), /#tasks\?view=board&list=8{64}&group=-10042$/);
+
+  // Stopping keeps the task and only takes the mark away.
+  await row(doing, 'tracked topic')
+    .getByRole('button', {name: /^Move /})
+    .click();
   await stage.getByRole('button', {name: 'Stop tracking'}).click();
-  await page.getByText('Meteor watch is no longer tracked. Its task stays in its list.').waitFor();
-  // The project tracks no topic now, so its Board shows its open tasks by stage, with no tracking to stop.
-  await page.getByText('No topic is tracked in this project, so its open tasks are shown, by stage.').waitFor();
-  // (An earlier test may have left a task of the same name there, so the first line stands for it.)
-  const plain = page.getByRole('region', {name: 'In progress'}).getByRole('listitem').filter({hasText: 'Meteor watch'});
-  await plain.first().waitFor();
-  await plain
+  await page.getByText('“Iceland planning” is no longer tracked. Its task stays in its list.').waitFor();
+  await tracked.waitFor({state: 'detached'});
+  await row(doing, 'Iceland planning')
     .first()
-    .getByRole('button', {name: /^Stage of Meteor watch/})
+    .getByRole('button', {name: /^Move /})
     .click();
   await stage.getByRole('radio', {name: 'In progress', checked: true}).waitFor();
-  assert.equal(await stage.getByRole('button', {name: 'Stop tracking'}).count(), 0);
+  assert.equal(await stage.getByRole('button', {name: /^Stop tracking/}).count(), 0);
   await page.keyboard.press('Escape');
+  await view.getByRole('radio', {name: 'List'}).click();
+  assert.match(page.url(), /#tasks\?list=8{64}&group=-10042$/);
+  // Tasks tapped while it shows goes back to every list.
+  await nav.getByRole('link', {name: 'Tasks'}).click();
+  await page.getByRole('button', {name: 'List: All lists. Change list'}).waitFor();
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
+test('the mini app folds the tasks of archived projects away, names a project’s own stage and waits for the names of groups', async () => {
+  const {page, problems} = await openMini();
+  const [studio, garden] = ['8'.repeat(64), '9'.repeat(64)];
+  // Studio launch is archived here, and Garden redesign calls the stage of its one task something else.
+  await page.route(/\/api\/nocheh\/tasks\?/, async route => {
+    const response = await route.fetch();
+    const json = await response.json();
+    for (const scope of json.scopes ?? []) if (scope.id === studio) scope.state = 'archived';
+    const stages = json.settings.statuses.map(status => ({...status, name: 'Garden: ' + status.name}));
+    json.settings.project_statuses = {[garden]: stages};
+    await route.fulfill({response, json});
+  });
+  let answer = () => {};
+  const held = new Promise(resolve => (answer = resolve));
+  await page.route(/\/api\/nocheh\/conversations\?/, async route => {
+    await held;
+    await route.continue();
+  });
+  await page.reload();
+  const view = page.getByRole('radiogroup', {name: 'View'});
+  await view.getByRole('radio', {name: 'Board'}).click();
+  await page.getByText(/\d+ (is|are) open\.$/).waitFor();
+  // Until the chats are here nothing is drawn under a made-up name.
+  assert.equal(await page.getByRole('main').getByRole('listitem').count(), 0);
+  answer();
+  const row = (within, text) => within.getByRole('listitem').filter({hasText: text});
+  const todo = page.getByRole('region', {name: 'To do', exact: true});
+  await row(todo, 'Send the garden supplier the measurements').getByText('Garden: To do').waitFor();
+  const label = row(page, 'Label the seed trays');
+  assert.equal(await label.isVisible(), false, 'an archived project’s task is not among those in use');
+  await page.getByRole('button', {name: /^Tasks of archived projects \(\d+\)$/}).click();
+  await label.getByText('Aurora planning').waitFor();
+  await view.getByRole('radio', {name: 'List'}).click();
+  await page.getByRole('region', {name: 'Garden redesign', exact: true}).waitFor();
+  assert.equal(await label.isVisible(), false);
+  await page.getByRole('button', {name: 'Archived projects (1)'}).click();
+  await label.waitFor();
   assert.deepEqual(problems, []);
   await page.close();
 });
@@ -6754,10 +8082,10 @@ test('a project’s GitLab is turned on with an address and a secret shown once,
   // ADR-0400: GitLab calls Nocheh on the mini app’s public address; the owner pastes the address and the secret there.
   const aurora = 'ab'.repeat(32),
     studio = '8'.repeat(64);
-  const {page, problems} = await open('projects?tab=connections&project=' + aurora);
-  const card = page.getByRole('region', {name: 'GitLab for this project'});
+  const {page, problems} = await open('projects?tab=connections&service=gitlab&project=' + aurora);
+  const card = page.getByRole('dialog', {name: 'GitLab for Aurora field guide'});
   // Without a saved public address there is nowhere for GitLab to call.
-  await card.getByText('Off', {exact: true}).waitFor();
+  await card.getByText('Not connected', {exact: true}).waitFor();
   await card.getByText('none is saved yet', {exact: false}).waitFor();
   assert.equal(await card.getByRole('button', {name: 'Turn on'}).isDisabled(), true);
   await page.close();
@@ -6788,8 +8116,8 @@ test('a project’s GitLab is turned on with an address and a secret shown once,
         }).then(answer => answer.json()),
       [path, body],
     );
-  const settings = await withAddress('projects?tab=connections&project=' + aurora);
-  const gitlab = settings.getByRole('region', {name: 'GitLab for this project'});
+  const settings = await withAddress('projects?tab=connections&service=gitlab&project=' + aurora);
+  const gitlab = settings.getByRole('dialog', {name: 'GitLab for Aurora field guide'});
   await gitlab.getByRole('button', {name: 'Turn on'}).click();
   await gitlab.getByText('Waiting for GitLab').waitFor();
   await gitlab.getByText('Copy the secret now').waitFor();
@@ -6801,16 +8129,25 @@ test('a project’s GitLab is turned on with an address and a secret shown once,
   assert.match(secret, /^[A-Za-z0-9_-]{32}$/);
   await gitlab.getByText('Tick Push events and Merge request events', {exact: false}).waitFor();
   await gitlab.getByText('None yet').waitFor();
+  // Closing the panel does not lose the secret; it is there again until the page is left.
+  await gitlab.getByRole('button', {name: 'Close'}).click();
+  await gitlab.waitFor({state: 'detached'});
+  await settings.getByRole('link', {name: 'Manage GitLab for Aurora field guide'}).click();
+  await gitlab.getByText('Copy the secret now').waitFor();
+  assert.equal(await gitlab.getByLabel('Secret', {exact: true}).innerText(), secret);
   // After a reload the secret is gone for good; the address stays.
   await settings.reload();
   await gitlab.getByText('Hidden. It was shown once, when it was made.').waitFor();
   assert.equal(await gitlab.getByText(secret).count(), 0);
   await gitlab.getByLabel('Webhook address').waitFor();
-  // GitLab's first call shows on the card and on the Connections page.
+  // GitLab's first call shows on the card and on the Connections page, and folds the steps away.
   await post(settings, '/preview/gitlab-call', {project: aurora});
   await settings.reload();
-  await gitlab.getByText('Connected', {exact: true}).waitFor();
+  await gitlab.getByText('On', {exact: true}).waitFor();
   assert.equal(await gitlab.getByText('None yet').count(), 0);
+  assert.equal(await gitlab.getByLabel('Webhook address').isVisible(), false);
+  await gitlab.getByRole('button', {name: 'Add it to a GitLab project'}).click();
+  await gitlab.getByLabel('Webhook address').waitFor();
   // A project’s code may be in several GitLab projects: the card names each one that called.
   await gitlab.getByText(/^shop\/site \(.+\), shop\/sensors \(.+\)$/).waitFor();
   // ADR-0401: the group hears of merge requests and pushes only once the owner turns each on; a turn is saved at once.
@@ -6822,15 +8159,15 @@ test('a project’s GitLab is turned on with an address and a secret shown once,
   await settings.reload();
   await gitlab.getByText('On. When a merge request of a branch is opened', {exact: false}).waitFor();
   assert.deepEqual([await merges.isChecked(), await pushes.isChecked()], [true, false]);
-  await settings.goto(origin + '/#connections?view=projects');
+  await settings.goto(origin + '/#connections');
   const row = settings
-    .getByRole('table', {name: 'Projects’ connections'})
+    .getByRole('table', {name: 'Connections'})
     .getByRole('row')
-    .filter({hasText: 'Aurora field guide'});
-  // The GitLab column is the fifth: Project, Notion, GitHub, Google Sheets, GitLab.
-  await row.getByRole('cell').nth(4).getByText('On', {exact: true}).waitFor();
+    .filter({has: settings.getByRole('link', {name: 'Manage GitLab for Aurora field guide'})});
+  await row.getByText('2 GitLab projects').first().waitFor();
+  await row.getByText('On', {exact: true}).waitFor();
   // A new secret replaces the old one, and Disconnect ends it.
-  await settings.goto(origin + '/#projects?tab=connections&project=' + aurora);
+  await settings.goto(origin + '/#projects?tab=connections&service=gitlab&project=' + aurora);
   await gitlab.getByRole('button', {name: 'New secret'}).click();
   await settings
     .getByRole('alertdialog', {name: 'Make a new secret?'})
@@ -6843,7 +8180,7 @@ test('a project’s GitLab is turned on with an address and a secret shown once,
     .getByRole('alertdialog', {name: 'Disconnect GitLab?'})
     .getByRole('button', {name: 'Disconnect'})
     .click();
-  await gitlab.getByText('Off', {exact: true}).waitFor();
+  await gitlab.getByText('Not connected', {exact: true}).waitFor();
   await settings.close();
 
   // A task of a connected project offers the branches GitLab named; one tap puts one on the task.
@@ -6861,6 +8198,7 @@ test('a project’s GitLab is turned on with an address and a secret shown once,
     .filter({hasText: 'Fit the greenhouse door sensor'})
     .getByRole('button', {name: 'Edit “Fit the greenhouse door sensor”'})
     .click();
+  await openMoreFields(tasks.getByRole('dialog'));
   const branches = tasks.getByRole('dialog').getByRole('region', {name: 'Branches'});
   await branches.getByText('Pushed lately and on no task yet. Tap one to put it on this task.').waitFor();
   assert.deepEqual(
@@ -6891,8 +8229,8 @@ test('a project’s GitLab is turned on with an address and a secret shown once,
   await tasks.close();
 });
 
-test('Facts learning turns off and on at once from Memory › Facts (ADR-0422)', async () => {
-  const {page, problems} = await open('memory?view=facts');
+test('Facts learning turns off and on at once from Long-term memory, and Facts says when it is off (ADR-0422)', async () => {
+  const {page, problems} = await open('memory?view=longterm');
   const toggle = page.getByRole('switch', {name: 'Learn Facts and People facts'});
   await toggle.waitFor();
   assert.equal(await toggle.getAttribute('aria-checked'), 'true', 'on by default');
@@ -6907,8 +8245,25 @@ test('Facts learning turns off and on at once from Memory › Facts (ADR-0422)',
   assert.equal(await toggle.getAttribute('aria-checked'), 'false');
   if (process.env.NOCHEH_SCREENSHOT_DIR)
     await page
-      .locator('[aria-labelledby="memory-facts-learning-title"]')
+      .locator('[aria-labelledby="memory-learning-title"]')
       .screenshot({path: process.env.NOCHEH_SCREENSHOT_DIR + '/facts-learning-off.png'});
+  // The list it filled stays under Facts while it holds something, and says since when it doesn't grow.
+  await page.getByRole('tab', {name: 'Facts', exact: true}).click();
+  await page.getByRole('radio', {name: 'Saved by Nocheh itself'}).click();
+  assert.match(page.url(), /#memory\?list=saved$/);
+  await page.getByText(/^Off since /).waitFor();
+  const cabin = page.getByRole('row').filter({hasText: 'the rented cottage near Vík'});
+  assert.equal(
+    await cabin.getByRole('link', {name: 'Aurora planning'}).getAttribute('href'),
+    '#chats?chat=-10042',
+    'the chat it was learned in is a link to that chat',
+  );
+  await cabin.getByRole('button', {name: /The cabin/}).click();
+  await page.getByRole('dialog').getByRole('button', {name: 'Retire'}).waitFor();
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog').waitFor({state: 'detached'});
+  await page.getByRole('radio', {name: 'Saved by Nocheh itself', checked: true}).waitFor();
+  await page.getByRole('link', {name: 'Turn it on'}).click();
   await toggle.click();
   await page.getByText('New messages are learned into Facts and People facts again.', {exact: true}).waitFor();
   assert.equal(await toggle.getAttribute('aria-checked'), 'true');
@@ -6916,21 +8271,19 @@ test('Facts learning turns off and on at once from Memory › Facts (ADR-0422)',
   await page.close();
 });
 
-test('A long-term fact can be hidden or corrected, and both come back from Hidden facts (ADR-0423)', async () => {
-  const {page, problems} = await open('memory?view=longterm&tab=facts');
+test('A long-term fact can be hidden or corrected, and both come back from Hidden (ADR-0423)', async () => {
+  const {page, problems} = await open('memory?view=facts');
   const facts = page.getByRole('table', {name: 'Facts', exact: true});
   const tour = 'You booked the 21:30 aurora tour for Friday.';
   const harbour = 'The aurora tour leaves from the harbour car park.';
   await facts.getByText(tour).waitFor();
-  // Hide: gone from the list at once, kept under Clean up › Hidden facts.
+  // Hide: gone from the list at once, kept under Facts › Hidden.
   const hidden = page.waitForRequest(
     request => request.method() === 'POST' && request.url().endsWith('/memory/facts/hide'),
   );
   await page.getByRole('button', {name: 'Hide: ' + tour}).click();
   assert.deepEqual((await hidden).postDataJSON().ids, ['f1'.repeat(32)]);
-  await page
-    .getByText('Hidden. Replies don’t use it; bring it back from Clean up › Hidden facts.', {exact: true})
-    .waitFor();
+  await page.getByText('Hidden. Replies don’t use it. Bring it back from Facts › Hidden.', {exact: true}).waitFor();
   await facts.getByText(tour).waitFor({state: 'detached'});
   // Correct: the owner's words replace the fact; the old words are kept hidden too.
   await page.getByRole('button', {name: 'Correct: ' + harbour}).click();
@@ -6947,14 +8300,15 @@ test('A long-term fact can be hidden or corrected, and both come back from Hidde
   await page.getByText('Corrected. Replies use your words from now on.', {exact: true}).waitFor();
   await facts.getByText('The aurora tour leaves from the old harbour gate.').waitFor();
   await facts.getByText(harbour).waitFor({state: 'detached'});
-  // Both wait under Hidden facts with why, and Bring back returns the hidden one.
-  await page.goto(origin + '/#memory?view=longterm&tab=cleanup');
+  // Both wait beside the list with why, and Bring back returns the hidden one.
+  const which = page.getByRole('radiogroup', {name: 'Which facts'});
+  await which.getByRole('radio', {name: 'Hidden'}).click();
   const list = page.getByRole('table', {name: 'Hidden facts'});
   await list.getByRole('row').filter({hasText: tour}).getByText('You hid it').waitFor();
   await list.getByRole('row').filter({hasText: harbour}).getByText('You corrected it').waitFor();
   await list.getByRole('row').filter({hasText: tour}).getByRole('button', {name: 'Bring back'}).click();
   await list.getByText(tour).waitFor({state: 'detached'});
-  await page.goto(origin + '/#memory?view=longterm&tab=facts');
+  await which.getByRole('radio', {name: 'In use'}).click();
   await facts.getByText(tour).waitFor();
   assert.deepEqual(problems, []);
   await page.close();
@@ -6978,24 +8332,26 @@ test('A person on People shows what long-term memory learned, with Hide, and say
   assert.deepEqual((await hidden).postDataJSON().ids, ['f4'.repeat(32)]);
   await learned.getByText(photo).waitFor({state: 'detached'});
   // Bring it back, so later pages see the preview as it was.
-  await page.goto(origin + '/#memory?view=longterm&tab=cleanup');
+  await page.goto(origin + '/#memory?list=hidden');
   const list = page.getByRole('table', {name: 'Hidden facts'});
   await list.getByRole('row').filter({hasText: photo}).getByRole('button', {name: 'Bring back'}).click();
   await list.getByText(photo).waitFor({state: 'detached'});
-  // With Facts learning off, the person's own Facts say they no longer grow.
-  await page.goto(origin + '/#memory?view=facts');
+  // With Facts learning off, what Nocheh saved itself is folded under what is in use, and says it no longer grows.
+  await page.goto(origin + '/#memory?view=longterm');
   const toggle = page.getByRole('switch', {name: 'Learn Facts and People facts'});
   await toggle.click();
   await page.getByText('New messages are learned by long-term memory only.', {exact: true}).waitFor();
   await page.goto(origin + '/#memory?view=people&person=' + '1'.repeat(64));
+  const saved = page.getByRole('button', {name: 'Saved by Nocheh itself (1 fact, 1 relationship)'});
+  await saved.waitFor();
+  assert.equal(await saved.getAttribute('aria-expanded'), 'false');
+  await saved.click();
   await page
-    .getByText('Facts learning is off, so this list doesn’t grow. Long-term memory keeps learning below.', {
-      exact: true,
-    })
+    .getByText('Facts learning is off, so this list doesn’t grow. Long-term memory keeps learning.', {exact: true})
     .waitFor();
   if (process.env.NOCHEH_SCREENSHOT_DIR)
     await page.getByRole('dialog').screenshot({path: process.env.NOCHEH_SCREENSHOT_DIR + '/person-long-term.png'});
-  await page.goto(origin + '/#memory?view=facts');
+  await page.goto(origin + '/#memory?view=longterm');
   await toggle.click();
   await page.getByText('New messages are learned into Facts and People facts again.', {exact: true}).waitFor();
   assert.deepEqual(problems, []);

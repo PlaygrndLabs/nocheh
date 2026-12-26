@@ -12,7 +12,7 @@ import {useServedGroups} from '../../lib/chat-directory';
 import {currentAppId, isOn} from '../../lib/chats-model';
 import {useParam} from '../../lib/navigation';
 import {useResource, refreshResources} from '../../lib/resource';
-import {setParams} from '../../lib/routes';
+import {href, setParams} from '../../lib/routes';
 import {useSettings} from '../../lib/settings';
 import {cn} from '../../lib/utils';
 import {
@@ -33,13 +33,13 @@ import {
   voiceCostLabel,
   type ImportJob,
 } from '../../lib/messages-format';
-import {Action} from '../../ui/action';
+import {Action, LinkButton} from '../../ui/action';
 import {Section, SectionBody, SectionHeader} from '../../ui/section';
 import {Stat, Meter} from '../../ui/stat';
 import {EmptyState, LoadError, LoadingRows, Notice} from '../../ui/states';
 import {StatusBadge} from '../../ui/status';
 import {useFeedback} from '../../ui/overlay';
-import {useChatNames} from './chat-names';
+import {importScope, useChatNames} from './chat-names';
 import {List} from '../../ui/list';
 import {TickLine} from '../../ui/form';
 
@@ -274,6 +274,8 @@ function ImportReview({job}: {job: ImportJob}) {
   const groups = [...targets.keys()];
   const groupName = (id: string) => targets.get(id) ?? chatName(id);
   const chosenMapping = resume ? (job.mapping ?? {}) : mapping;
+  /** What its messages are kept under: the chat it was given to, or the import's own. */
+  const keptIn = (chat: {id: string; type?: string}) => chosenMapping[chat.id] || importScope(chat);
   const chosenLearn = resume ? (job.review_approved ?? false) : learn;
   // A chat mapped anywhere but the owner's private chat goes to a group, as the server checks it: the owner confirms
   // sharing whether or not this page has loaded that group.
@@ -410,7 +412,13 @@ function ImportReview({job}: {job: ImportJob}) {
               >
                 <label htmlFor={`map-${chat.id}`} className="min-w-0 text-sm">
                   <span className="block truncate font-medium" dir="auto">
-                    {chat.name}
+                    {job.state === 'complete' ? (
+                      <a href={href('messages', {chat: keptIn(chat)})} className="underline-offset-4 hover:underline">
+                        {chat.name}
+                      </a>
+                    ) : (
+                      chat.name
+                    )}
                   </span>
                   <span className="text-xs text-muted-foreground">
                     {chat.messages.toLocaleString()} messages
@@ -519,9 +527,13 @@ function ImportReview({job}: {job: ImportJob}) {
             </Action>
           )}
           {job.state === 'complete' && (
-            <Button variant="outline" onClick={() => (location.hash = '#messages')}>
+            // One chat opens by itself; of several, each name above opens its own.
+            <LinkButton
+              variant="outline"
+              href={href('messages', {chat: preview.chats.length === 1 ? keptIn(preview.chats[0]!) : undefined})}
+            >
               See imported messages
-            </Button>
+            </LinkButton>
           )}
           <span className="text-xs text-muted-foreground">
             Old messages are archived only; no replies are sent.

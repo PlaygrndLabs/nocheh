@@ -18,9 +18,14 @@ import {Dialog} from '../../ui/overlay';
 import {ActionError, chatHref, useAction} from './shared';
 import {List} from '../../ui/list';
 
+/** A busy group's topics start with this many, so the card stays short. */
+const FEW = 6;
+
 export function TopicsCard({group, topics}: {group: Chat; topics: Chat[]}) {
   const action = useAction();
   const [adding, setAdding] = useState(false);
+  const [all, setAll] = useState(false);
+  const shown = all || topics.length <= FEW + 1 ? topics : topics.slice(0, FEW);
   return (
     <Section>
       <SectionHeader
@@ -35,7 +40,7 @@ export function TopicsCard({group, topics}: {group: Chat; topics: Chat[]}) {
       <SectionBody className="pt-3">
         {topics.length ? (
           <List bordered>
-            {topics.map(topic => (
+            {shown.map(topic => (
               <li key={topic.space_id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5">
                 <Hash className="size-4 shrink-0 text-muted-foreground" aria-hidden />
                 <a
@@ -69,6 +74,13 @@ export function TopicsCard({group, topics}: {group: Chat; topics: Chat[]}) {
                 )}
               </li>
             ))}
+            {shown.length < topics.length && (
+              <li>
+                <Button variant="ghost" size="sm" className="w-full" onClick={() => setAll(true)}>
+                  Show all {topics.length} topics
+                </Button>
+              </li>
+            )}
           </List>
         ) : (
           <p className="text-sm text-muted-foreground">No topics seen yet.</p>

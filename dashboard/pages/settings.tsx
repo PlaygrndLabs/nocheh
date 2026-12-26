@@ -1,82 +1,73 @@
-/** Settings: short sections, each a tab in the address. Every edit is saved from the bottom save bar. */
-import {useSettings} from '../lib/settings';
+/** Settings: short sections, each a tab in the address. Every edit is saved from the page's one Save, at the top. */
+import {DraftTab, useDraftSources} from '../lib/drafts';
+import {loadSettings, useSettings} from '../lib/settings';
 import {useView} from '../lib/navigation';
-import {pageTabs, tabIds} from '../lib/page-tabs';
+import {pageTabs, tabIds, type TabId} from '../lib/page-tabs';
 import {Section} from '../ui/section';
 import {LoadError, LoadingRows} from '../ui/states';
 import {Page, Tabs} from '../ui/page';
-import {ModelSettings} from './settings/models';
+import {ModelSettings, modelKeys} from './settings/models';
 import {TelegramSettings, UnsavedDot, telegramKeys} from './settings/telegram';
 import {WhatsAppSettings, whatsappKeys} from './settings/whatsapp';
-import {SpeedSettings, speedKeys} from './settings/speed';
+import {speedKeys} from './settings/speed';
 import {PrivacySettings, privacyKeys} from './settings/privacy';
 import {AssistantSettings} from './settings/assistant';
 import {TaskSettingsPanel} from './settings/tasks';
 import {GeneralSettings} from './settings/general';
-import {FeatureSettings, featureKeys} from './settings/features';
+import {menuKeys} from './settings/parts';
 import {MachineSettings} from './settings/machines';
 import {AdvancedSettings, advancedKeys} from './settings/advanced';
-import {loadSettings} from '../lib/settings';
 
+type View = TabId<'settings'>;
 const views = tabIds('settings');
 const labels = pageTabs.settings;
-const modelKey = (key: string) =>
-  /^NOCHEH_(PROVIDER|MODEL|PROVIDERS|PROVIDER_KEYS|(REPLY|MEMORY|GUARD|EMBEDDING)_(PROVIDER|MODEL))$/.test(key) ||
-  key === 'OPENAI_API_KEY' ||
-  key === 'ANTHROPIC_API_KEY';
+/** The settings of `.env` each tab edits; Advanced also has those with no other place. */
+const tabKeys: Partial<Record<View, string[]>> = {
+  general: menuKeys,
+  telegram: telegramKeys,
+  whatsapp: whatsappKeys,
+  models: modelKeys,
+  privacy: privacyKeys,
+};
 
-export default function Settings() {
-  const [view, setView] = useView(views);
+function Tab({view}: {view: View}) {
   const settings = useSettings();
-  const edited = Object.keys(settings.changes);
-  const sectionOf = (key: string): (typeof views)[number] =>
-    modelKey(key)
-      ? 'models'
-      : featureKeys.includes(key)
-        ? 'features'
-        : telegramKeys.includes(key)
-          ? 'telegram'
-          : whatsappKeys.includes(key)
-            ? 'whatsapp'
-            : speedKeys.includes(key)
-              ? 'speed'
-              : privacyKeys.includes(key)
-                ? 'privacy'
-                : advancedKeys(settings.data).includes(key)
-                  ? 'advanced'
-                  : 'telegram';
-  const editedIn = new Set(edited.map(sectionOf));
-
-  let body: React.ReactNode;
-  if (view === 'general') body = <GeneralSettings />;
-  else if (view === 'assistant') body = <AssistantSettings />;
-  else if (view === 'tasks') body = <TaskSettingsPanel />;
-  else if (view === 'machines') body = <MachineSettings />;
-  else if (!settings.data)
-    body = settings.error ? (
+  if (view === 'general') return <GeneralSettings />;
+  if (view === 'assistant') return <AssistantSettings />;
+  if (view === 'tasks') return <TaskSettingsPanel />;
+  if (view === 'machines') return <MachineSettings />;
+  if (!settings.data)
+    return settings.error ? (
       <LoadError what="settings" onRetry={() => void loadSettings()} />
     ) : (
       <Section>
         <LoadingRows rows={4} />
       </Section>
     );
-  else
-    body = (
-      <>
-        {settings.error && <LoadError what="the latest settings" onRetry={() => void loadSettings()} />}
-        {view === 'features' && <FeatureSettings />}
-        {view === 'telegram' && <TelegramSettings />}
-        {view === 'whatsapp' && <WhatsAppSettings />}
-        {view === 'models' && <ModelSettings />}
-        {view === 'speed' && <SpeedSettings />}
-        {view === 'privacy' && <PrivacySettings />}
-        {view === 'advanced' && <AdvancedSettings />}
-      </>
-    );
+  return (
+    <>
+      {settings.error && <LoadError what="the latest settings" onRetry={() => void loadSettings()} />}
+      {view === 'telegram' && <TelegramSettings />}
+      {view === 'whatsapp' && <WhatsAppSettings />}
+      {view === 'models' && <ModelSettings />}
+      {view === 'privacy' && <PrivacySettings />}
+      {view === 'advanced' && <AdvancedSettings />}
+    </>
+  );
+}
+
+export default function Settings() {
+  const [view, setView] = useView(views);
+  const settings = useSettings();
+  const drafts = useDraftSources();
+  const keysOf = (id: View) =>
+    id === 'advanced' ? [...speedKeys, ...advancedKeys(settings.data)] : (tabKeys[id] ?? []);
+  const drafted = (id: View) => drafts.some(draft => draft.tab === id);
 
   return (
     <Page
-      saveable
+      // Machines saves each change at once, so there Save shows only for what waits on another tab.
+      saveable={view !== 'machines'}
       title="Settings"
       tabs={
         <Tabs
@@ -88,14 +79,24 @@ export default function Settings() {
             label: (
               <>
                 {labels[id]}
-                <UnsavedDot show={editedIn.has(id)} />
+                <UnsavedDot show={drafted(id) || keysOf(id).some(key => settings.changed(key))} />
               </>
             ),
           }))}
         />
       }
     >
-      {body}
+      {/* Edits of `.env` settings wait in the settings store. Other forms hold their own, so a tab with such an edit
+          stays on the page, hidden, until it is saved or discarded. */}
+      {views
+        .filter(id => id === view || drafted(id))
+        .map(id => (
+          <div key={id} hidden={id !== view} className="space-y-4">
+            <DraftTab value={id}>
+              <Tab view={id} />
+            </DraftTab>
+          </div>
+        ))}
     </Page>
   );
 }

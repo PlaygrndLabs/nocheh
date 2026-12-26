@@ -11,7 +11,7 @@ import {honchoEngine} from '../src/memory/honcho.js';
 import {connectStores,initializeStoreDatabases} from '../src/stores/connections.js';
 import {storageServer} from '../src/stores/server.js';
 import {fixtureServices} from './fixture-agent.js';
-import {BOB,GP1,MEMBER_GP,MEMBER_NG,NG1_TG,OWNER,fixtureChats,fixtureDirectory,GP_GROUP_IDS,NG_GROUP_IDS,seedChats} from './fixture-groups.js';
+import {BOB,GP1,GP1_TOPIC,GP1_TOPIC_KEY,MEMBER_GP,MEMBER_NG,NG1_TG,NG1_TOPIC,NG1_TOPIC_KEY,OWNER,fixtureChats,fixtureDirectory,GP_GROUP_IDS,NG_GROUP_IDS,seedChats} from './fixture-groups.js';
 
 /*
  * Step 4: the dashboard's Messages list (GET /v1/data and /v1/search, admin only) leaves out the private chats of people
@@ -36,12 +36,12 @@ test('the Messages list keeps members\' and strangers\' private chats under thei
   try {
     let serial=0;
     const word='Quillmark'+run;
-    const capture=async(scope:string,from:string,label:string)=>{
+    const capture=async(scope:string,from:string,label:string,extra:Record<string,unknown>={})=>{
       const update=++serial,text=`${word} ${label}`;
       const value={version:1,key:`${key}:${update}`,origin:'live',kind:'telegram_update',bot_id:'123456',scope,source_id:String(update),
         revision:String(update),occurred_at:String(1762179120+update),text,
         payload:{update_id:update,message:{message_id:update,date:1762179120+update,chat:{id:Number(scope),type:Number(scope)<0?'supergroup':'private'},
-          from:{id:Number(from),is_bot:false,first_name:label},text}}} as Envelope;
+          from:{id:Number(from),is_bot:false,first_name:label},text,...extra}}} as Envelope;
       await s.capture.capture(value);return text;
     };
     await seedChats(stores.control,fixtureChats([...GP_GROUP_IDS,...NG_GROUP_IDS]));
@@ -86,6 +86,25 @@ test('the Messages list keeps members\' and strangers\' private chats under thei
     const lone=await capture(GP1,MEMBER_GP,crowd+' group');
     const found=await get('/v1/search?q='+encodeURIComponent(crowd)+'&private_chats=hide&limit=50');
     assert.deepEqual((Array.isArray(found)?found:found.results??found.hits??[]).map((hit:any)=>hit.text),[lone]);
+    // A topic's messages are kept under its group's id. The list and search say which topic each is in, and show one topic
+    // of a chosen group; a reaction is in the topic of the message it reacts to.
+    for(const [scope,topic,topicKey] of [[GP1,GP1_TOPIC,GP1_TOPIC_KEY],[NG1_TG,NG1_TOPIC,NG1_TOPIC_KEY]] as const) {
+      const named='Topicmark'+run+topicKey+scope.slice(-1),query='scope='+scope+'&topic='+topicKey;
+      const inside=await capture(scope,OWNER,named,{message_thread_id:Number(topicKey),is_topic_message:true}),target=serial;
+      const outside=await capture(scope,OWNER,named+' general');
+      const update=++serial;
+      await s.capture.capture({version:1,key:key+':reaction:'+scope,origin:'live',kind:'telegram_update',bot_id:'123456',scope,source_id:String(target),revision:String(update),
+        occurred_at:null,text:null,payload:{update_id:update,message_reaction:{chat:{id:Number(scope),type:'supergroup'},message_id:target,date:1762190000,user:{id:Number(OWNER)},
+          old_reaction:[],new_reaction:[{type:'emoji',emoji:'\u{1F44D}'}]}}} as Envelope);
+      const rows=(await get('/v1/data?limit=3&scope='+scope)).records;
+      assert.deepEqual(rows.map((row:any)=>[row.text,row.topic_chat??null]),[[null,topic],[outside,null],[inside,topic]]);
+      assert.deepEqual((await get('/v1/data?'+query)).records.map((row:any)=>row.text),[null,inside],'only that topic');
+      const hits=async(path:string)=>(await get('/v1/search?q='+encodeURIComponent(named)+path)).map((hit:any)=>[hit.text,hit.topic_chat??null]).sort();
+      assert.deepEqual(await hits('&'+query),[[inside,topic]]);
+      assert.deepEqual(await hits('&scope='+scope),[[inside,topic],[outside,null]].sort());
+      assert.deepEqual((await get('/v1/data?scope='+scope+'&topic=9999')).records,[],'a topic nobody wrote in');
+    }
+    await get('/v1/data?topic='+GP1_TOPIC_KEY,400);
   } finally {
     restore();
     await new Promise<void>(resolve=>server.close(()=>resolve()));

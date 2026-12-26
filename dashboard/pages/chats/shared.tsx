@@ -4,7 +4,7 @@ import {apiPost} from '../../lib/api';
 import {refreshResources, useResource} from '../../lib/resource';
 import {href} from '../../lib/routes';
 import {useSettings} from '../../lib/settings';
-import {useChatDirectory} from '../../lib/chat-directory';
+import {useWholeDirectory} from '../../lib/chat-directory';
 import {
   appIds,
   chatError,
@@ -21,11 +21,11 @@ import {useFeedback} from '../../ui/overlay';
 export const chatHref = (space: string) => href('chats', {chat: space});
 export const rulesHref = (params: Record<string, string> = {}) => href('chats', {view: 'rules', ...params});
 export const telegramSettingsHref = href('settings', {view: 'telegram'});
+export const topicMemoryHref = href('settings', {view: 'telegram', tab: 'groups'});
 export const memoryRequestsHref = href('inbox', {kind: 'memory_access'});
 
 /**
- * The Telegram settings that decide how Nocheh answers in a group. Changes are drafts in the shared settings store; the
- * bottom save bar saves and applies them. Which groups Nocheh is on in is no setting: it is each group's state, which its
+ * The Telegram settings that decide how Nocheh answers in a group. They are set in Settings › Telegram. Which groups Nocheh is on in is no setting: it is each group's state, which its
  * switch changes at once (ADR-0253). Who may talk there is no setting either: members are kept on the Members page, where
  * every switch saves at once (step 3).
  */
@@ -45,17 +45,13 @@ export function useTelegram() {
       .map(name => name.trim())
       .filter(Boolean),
     topicMemory: settings.value('TELEGRAM_TOPIC_MEMORY') || 'group',
-    topicMemoryChanged: settings.changed('TELEGRAM_TOPIC_MEMORY'),
-    setTopicMemory(value: 'group' | 'topic') {
-      settings.set('TELEGRAM_TOPIC_MEMORY', value);
-    },
   };
 }
 export type Telegram = ReturnType<typeof useTelegram>;
 
 /** Every chat Nocheh knows: the directory plus groups people were seen in but not listed yet. */
 export function useChats(query = '') {
-  const chats = useChatDirectory(30000);
+  const chats = useWholeDirectory(30000);
   // Past the first page, a search asks the server instead of filtering what is loaded.
   const remote = useResource<Directory>(
     query.trim() && chats.more ? '/conversations?limit=100&q=' + encodeURIComponent(query.trim()) : null,

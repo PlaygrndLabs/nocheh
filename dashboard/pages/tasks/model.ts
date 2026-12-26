@@ -172,7 +172,7 @@ export type TaskSettings = {
   title_language?: string;
 };
 /** A list: 'personal', or a project's own list, with the groups and topics that see it. */
-export type Scope = {id: string; name: string | null; open: number; chats?: string[]};
+export type Scope = {id: string; name: string | null; state?: 'active' | 'archived'; open: number; chats?: string[]};
 export type TaskPage = {
   tasks: Task[];
   next: string | null;
@@ -183,6 +183,10 @@ export type TaskPage = {
   settings: TaskSettings;
   today: string;
 };
+
+/** The lists a task can be added to: an archived project takes none, and shows apart from the others. */
+export const liveScopes = (scopes: Scope[]) => scopes.filter(scope => scope.state !== 'archived');
+export const archivedScopes = (scopes: Scope[]) => scopes.filter(scope => scope.state === 'archived');
 
 export const scopeName = (scope: Scope | undefined) =>
   !scope ? 'Personal' : scope.id === 'personal' ? 'Personal' : scope.name || 'Project';
@@ -239,6 +243,17 @@ export const statusOf = (settings: TaskSettings | undefined, id: string, project
     ...(settings?.statuses ?? []),
     ...Object.values(settings?.project_statuses ?? {}).flat(),
   ].find(status => status.id === id);
+/** The columns of a board of one list, or of every list together, and the one a task stands in. */
+export function boardColumns(settings: TaskSettings, scope: string) {
+  const columns = statusesOf(settings, scope).filter(status => status.category !== 'cancelled');
+  return {
+    columns,
+    /** A task of a list with other stages sits in the first column of the same kind as its own stage. */
+    columnOf: (task: Task) =>
+      columns.find(column => column.id === task.status)?.id ??
+      columns.find(column => column.category === statusOf(settings, task.status, task.project_id)?.category)?.id,
+  };
+}
 export const priorityOf = (settings: TaskSettings | undefined, level: number) =>
   settings?.priorities.find(priority => priority.level === level);
 
@@ -258,8 +273,8 @@ export const taskQueries: Record<TaskView, string> = {
   updates: 'state=open&parent=top',
   done: 'state=done&parent=top',
   dropped: 'state=dropped&parent=top',
-  archive: 'state=all&in=archive',
-  trash: 'state=all&in=trash',
+  archive: 'state=all&in=archive&parent=top',
+  trash: 'state=all&in=trash&parent=top',
 };
 export const emptyTasks: Record<TaskView, string> = {
   open: 'Nothing to do',

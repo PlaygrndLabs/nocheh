@@ -116,22 +116,18 @@ export function WhatsAppSettings() {
   const ownerFixed = !!s.saved('WHATSAPP_OWNER_ID');
   return (
     <>
-      {!enabled && (
-        <Notice tone="warn" title="WhatsApp is off">
-          Nocheh doesn’t receive or answer WhatsApp messages until you turn it on and save.
-        </Notice>
-      )}
       <ToggleCard
         id="whatsapp-enabled"
         title="WhatsApp"
         label="WhatsApp"
         badge={<Unsaved show={s.changed('WHATSAPP_ENABLED')} />}
         description="Nocheh answers on WhatsApp from a spare number, linked like WhatsApp Web. It only replies; it never writes to anyone first."
+        offText="Off: Nocheh gets no WhatsApp messages. Turning it on asks for your number."
         checked={enabled}
         disabled={s.busy}
         onChange={on => s.set('WHATSAPP_ENABLED', on ? 'true' : 'false')}
-        // Your number is set before WhatsApp can be turned on, so it stays in view.
-        open
+        // An unsaved edit stays in view when WhatsApp is turned off again.
+        open={whatsappKeys.some(key => key !== 'WHATSAPP_ENABLED' && s.changed(key))}
       >
         <SettingRow
           title={

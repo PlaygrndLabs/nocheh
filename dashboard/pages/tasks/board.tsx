@@ -12,8 +12,8 @@ import {cn} from '../../lib/utils';
 import {ChevronLeft, ChevronRight} from 'lucide-react';
 import {Dot} from '../../ui/status';
 import {useFeedback} from '../../ui/overlay';
-import {TaskRow} from './row';
-import {statusOf, statusesOf, type Task, type TaskSettings} from './model';
+import {TaskCard} from './row';
+import {boardColumns, statusOf, statusesOf, type Task, type TaskSettings} from './model';
 
 /** Cards shown in a column at once. */
 const SHOWN = 4;
@@ -22,14 +22,15 @@ export function Board({
   tasks,
   settings,
   scope,
-  describe,
+  listName,
   onOpen,
 }: {
   tasks: Task[];
   settings: TaskSettings;
   /** The list shown: a project with its own stages gets them as its columns (ADR-0392). */
   scope: string;
-  describe: (task: Task) => {list: string | null; group: string | null};
+  /** What a card says of its task's list, or null where only one shows. */
+  listName: (task: Task) => string | null;
   onOpen: (task: Task) => void;
 }) {
   const command = useCommand();
@@ -38,11 +39,7 @@ export function Board({
   const [over, setOver] = useState<string | null>(null);
   /** The page each column is on; a column not listed is on its first. */
   const [pages, setPages] = useState<Record<string, number>>({});
-  const columns = statusesOf(settings, scope).filter(status => status.category !== 'cancelled');
-  /** A task of a list with other stages sits in the first column of the same kind as its own stage. */
-  const columnOf = (task: Task) =>
-    columns.find(column => column.id === task.status)?.id ??
-    columns.find(column => column.category === statusOf(settings, task.status, task.project_id)?.category)?.id;
+  const {columns, columnOf} = boardColumns(settings, scope);
   /** The stage of the task's own list that a column means for it: the same one, else its first of the column's kind. */
   const ownStatus = (task: Task, column: string) => {
     const own = statusesOf(settings, task.project_id);
@@ -114,13 +111,11 @@ export function Board({
               </h3>
               <ul className="flex min-h-12 flex-col gap-2" aria-label={status.name + ' tasks'}>
                 {cards.map(task => (
-                  <TaskRow
+                  <TaskCard
                     key={task.id}
                     task={task}
-                    card
-                    compact
                     settings={settings}
-                    {...describe(task)}
+                    list={listName(task)}
                     onOpen={() => onOpen(task)}
                     itemProps={{
                       draggable: true,

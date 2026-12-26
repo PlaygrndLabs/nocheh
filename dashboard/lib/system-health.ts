@@ -1,5 +1,6 @@
 /** Pure reading of `GET /monitoring`: work counts and the list of things that need a look. */
 import type {Tone} from '../ui/status';
+import type {SetupStep} from './get-started';
 import {href} from './routes';
 import {
   count,
@@ -52,8 +53,10 @@ export function workers(health: any): {connected: number; total: number} {
   return {connected: list.filter(w => w.connected).length, total: list.length};
 }
 
-/** `seen` names the task state the owner can mark seen from this line, all at once (ADR-0388). */
+/** `seen` names the task state the owner can mark seen from this line, all at once (ADR-0388); `step` the Get started
+ * step that clears it, so Home does not say it twice while that step is open. */
 export type Issue = {
+  step?: SetupStep['id'];
   tone: Tone;
   text: string;
   detail?: string;
@@ -61,6 +64,9 @@ export type Issue = {
   action?: string;
   seen?: {state: 'failed' | 'ambiguous' | 'learning'; count: number};
 };
+
+/** "6 things need a look": the one count of problems, the same on Home, in the menu and on System › Health. */
+export const needLook = (count: number) => `${count} ${count === 1 ? 'thing needs' : 'things need'} a look`;
 
 /** One send as storage lists it: codes and ids only, never what was said. */
 export type ChatSend = {
@@ -187,16 +193,21 @@ export function backupIssues(m: any): Issue[] {
 export function issues(m: any): Issue[] {
   if (!m) return [];
   const list: Issue[] = [];
+  // Where a stopped service is seen, checked and restarted.
+  const services = href('system', {tab: 'services'});
   if (m.application?.ok === false || m.application?.unavailable)
     list.push({
       tone: 'bad',
       text: 'Nocheh’s main service isn’t answering',
       detail: 'Messages may not be saved or answered.',
+      link: services,
+      action: 'Services',
     });
   const telegram = m.runtime?.status?.telegram;
   if (m.telegram_enabled && telegram && telegram !== 'connected') {
     const state = telegramStates[telegram];
     list.push({
+      step: 'token',
       tone: 'bad',
       text: 'Telegram isn’t receiving messages',
       detail: telegramReason(m.runtime?.status?.telegram_details?.error_code) || state?.label,
@@ -206,18 +217,22 @@ export function issues(m: any): Issue[] {
   }
   const whatsapp = whatsappIssue(m);
   if (whatsapp) list.push(whatsapp);
-  const services: any[] = Array.isArray(m.services) ? m.services : [];
-  const down = services.filter(s => s.state === 'unhealthy');
+  const rows: any[] = Array.isArray(m.services) ? m.services : [];
+  const down = rows.filter(s => s.state === 'unhealthy');
   if (down.length)
     list.push({
       tone: 'bad',
       text: down.length === 1 ? `${serviceName(down[0])} needs a look` : `${down.length} services need a look`,
       detail: down.length > 1 ? down.map(serviceName).join(', ') : 'It isn’t running as expected.',
+      link: services,
+      action: 'Services',
     });
   const routes: any[] = Array.isArray(m.routes) ? m.routes : [];
   const missing = routes.filter(r => !r.configured);
   if (missing.length)
     list.push({
+      // Memory search and voice notes need only a key.
+      step: missing.every(r => ['embedding', 'transcription'].includes(r.part)) ? 'key' : 'model',
       tone: 'warn',
       text: `No model is set up for ${missing.map(r => routeName(r.part, r.label).toLowerCase()).join(', ')}`,
       detail: 'That work waits until a model is chosen.',
@@ -251,6 +266,8 @@ export function issues(m: any): Issue[] {
       tone: 'warn',
       text: 'Background work couldn’t be checked',
       detail: 'Counts and failures are unknown right now.',
+      link: services,
+      action: 'Services',
     });
   const team = workers(m.workflows);
   if (team.total && team.connected < team.total)
@@ -351,8 +368,10 @@ export function issues(m: any): Issue[] {
   if (Array.isArray(spool) && spool.length)
     list.push({
       tone: 'bad',
-      text: `${spool.length} incoming messages couldn’t be saved`,
-      detail: 'Run a service check in Backups.',
+      text: `${spool.length} incoming ${spool.length === 1 ? 'message' : 'messages'} couldn’t be saved`,
+      detail: 'Check services to see what stopped.',
+      link: services,
+      action: 'Services',
     });
   const sends = sendIssue(m);
   if (sends) list.push(sends);
@@ -426,6 +445,8 @@ export function resourceIssues(m: any): Issue[] {
       tone: 'bad',
       text: `The disk is ${Math.floor(100 - (r.disk_free * 100) / r.disk_total)}% full`,
       detail: `${gb(r.disk_free, 1)} GB of ${gb(r.disk_total, 0)} GB left. Backups stop when it is too full. Free some space, such as Docker’s old build files, or make the disk bigger.`,
+      link: href('system', {tab: 'storage'}),
+      action: 'Storage',
     });
   const left = (r.memory_available ?? 0) + (r.swap_free ?? 0);
   if (r.memory_total && left < r.memory_total * 0.1)
@@ -433,6 +454,8 @@ export function resourceIssues(m: any): Issue[] {
       tone: 'bad',
       text: 'Memory is nearly used up',
       detail: `${gb(left, 1)} GB of ${gb(r.memory_total, 1)} GB left, swap included. Services may be stopped. Give the machine more memory or stop what you don’t need.`,
+      link: href('system', {tab: 'services'}),
+      action: 'Services',
     });
   return list;
 }

@@ -1,8 +1,8 @@
 /**
- * Messages › list: search and filter every kept message in a table that fits one screen; a row opens its detail. Other
- * people's private chats with Nocheh
- * (members', and those of people who wrote privately without being one) are left out of the default list and kept under
- * their own "Members' chats" filter, so they never show when the owner shares their screen (step 4).
+ * Messages › list: search and filter every kept message in a table that fits one screen; a row opens its detail, its
+ * chat's name opens that chat. Other people's private chats with Nocheh (members', and those of people who wrote
+ * privately without being one) are left out of the default list and kept under their own "Members' chats" filter, so
+ * they never show when the owner shares their screen (step 4).
  */
 import {useEffect, useState, type ComponentType} from 'react';
 import {
@@ -19,7 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import {Button} from '@/components/ui/button';
-import {NativeSelect, NativeSelectOptGroup, NativeSelectOption} from '@/components/ui/native-select';
+import {NativeSelect, NativeSelectOption} from '@/components/ui/native-select';
 import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table';
 import {useParam} from '../../lib/navigation';
 import {useResource, refreshResources} from '../../lib/resource';
@@ -48,7 +48,8 @@ import {Pager} from '../../ui/pager';
 import {Section} from '../../ui/section';
 import {EmptyState, LoadError, LoadingRows} from '../../ui/states';
 import {Dot, StatusBadge} from '../../ui/status';
-import {chatFilter, membersChats, useChatNames, useOtherPrivate} from './chat-names';
+import {ChatFilter, ChatPlace, useChatFilter} from './chat-filter';
+import {useMessagePlace, type Place} from './chat-names';
 
 /** Rows seen in the list, so the detail can show a message's reply state. */
 export const seenRows = new Map<string, MessageRow>();
@@ -82,9 +83,8 @@ export function MessageListView({onOpen}: {onOpen: (id: string) => void}) {
   const direction = (useParam('dir') ?? '') as Direction;
   const chat = useParam('chat') ?? '';
   const reply = useParam('reply') ?? '';
-  const chatName = useChatNames();
-  const otherPrivate = useOtherPrivate();
-  const scopes = useResource<{scopes?: {scope: string; events: number}[]}>('/scopes', 60000);
+  const place = useMessagePlace();
+  const chatChoice = useChatFilter();
 
   const [draft, setDraft] = useState(q);
   useEffect(() => setDraft(q), [q]);
@@ -94,11 +94,6 @@ export function MessageListView({onOpen}: {onOpen: (id: string) => void}) {
     return () => clearTimeout(timer);
   }, [draft]);
 
-  // A chat the directory hasn't named yet counts as a member's, so it never shows in the main list by mistake.
-  const allScopes = scopes.data?.scopes ?? [];
-  const ownScopes = allScopes.filter(item => otherPrivate(item.scope) === false);
-  const memberScopes = allScopes.filter(item => otherPrivate(item.scope) !== false);
-
   const filterKey = [q, direction, chat, reply].join('|');
   const [cursors, setCursors] = useState<{key: string; pages: string[]}>({key: filterKey, pages: ['']});
   const pages = cursors.key === filterKey ? cursors.pages : [''];
@@ -107,11 +102,11 @@ export function MessageListView({onOpen}: {onOpen: (id: string) => void}) {
     ...(q ? {q} : {limit: ASKED}),
     ...(after && !q ? {after} : {}),
     ...(direction ? {kind: direction} : {}),
-    ...chatFilter(chat),
+    ...chatChoice.asks,
     ...(reply ? {reply} : {}),
   });
   const path = (q ? '/search' : '/data') + (params.size ? '?' + params : '');
-  const list = useResource<MessageList | MessageRow[]>(path, 10000);
+  const list = useResource<MessageList | MessageRow[]>(chatChoice.asks ? path : null, 10000);
   const all = rows(list.data);
   for (const row of all) {
     seenRows.set(rowId(row), row);
@@ -120,6 +115,7 @@ export function MessageListView({onOpen}: {onOpen: (id: string) => void}) {
         seenRows.set(message.id, {
           id: message.id,
           scope: row.scope,
+          topic_chat: row.topic_chat,
           kind: 'telegram_delivered_message',
           text: message.text,
           received_at: message.received_at,
@@ -190,36 +186,7 @@ export function MessageListView({onOpen}: {onOpen: (id: string) => void}) {
             ]}
           />
           <div className="flex w-full min-w-0 gap-2 sm:w-auto">
-            <label htmlFor="message-chat" className="sr-only">
-              Chat
-            </label>
-            <NativeSelect
-              size="sm"
-              id="message-chat"
-              value={chat}
-              onChange={event => setParams({chat: event.target.value || null}, true)}
-              className="min-w-0 flex-1 sm:w-52 sm:flex-none"
-            >
-              <NativeSelectOption value="">Your chats and groups</NativeSelectOption>
-              <NativeSelectOption value={membersChats}>Members’ chats</NativeSelectOption>
-              {chat && chat !== membersChats && !scopes.data?.scopes?.some(item => item.scope === chat) && (
-                <NativeSelectOption value={chat}>{chatName(chat)}</NativeSelectOption>
-              )}
-              {ownScopes.map(item => (
-                <NativeSelectOption key={item.scope} value={item.scope}>
-                  {chatName(item.scope)} · {item.events}
-                </NativeSelectOption>
-              ))}
-              {memberScopes.length > 0 && (
-                <NativeSelectOptGroup label="Members’ chats">
-                  {memberScopes.map(item => (
-                    <NativeSelectOption key={item.scope} value={item.scope}>
-                      {chatName(item.scope)} · {item.events}
-                    </NativeSelectOption>
-                  ))}
-                </NativeSelectOptGroup>
-              )}
-            </NativeSelect>
+            <ChatFilter filter={chatChoice} />
             <label htmlFor="message-reply" className="sr-only">
               Reply state
             </label>
@@ -279,7 +246,7 @@ export function MessageListView({onOpen}: {onOpen: (id: string) => void}) {
           </TableHeader>
           <TableBody>
             {visible.map(row => (
-              <MessageItem key={rowId(row)} row={row} chat={chatName(row.scope)} onOpen={onOpen} />
+              <MessageItem key={rowId(row)} row={row} place={place(row.scope, row.topic_chat)} onOpen={onOpen} />
             ))}
           </TableBody>
         </Table>
@@ -301,18 +268,19 @@ export function MessageListView({onOpen}: {onOpen: (id: string) => void}) {
   );
 }
 
-function MessageItem({row, chat, onOpen}: {row: MessageRow; chat: string; onOpen: (id: string) => void}) {
+function MessageItem({row, place, onOpen}: {row: MessageRow; place: Place; onOpen: (id: string) => void}) {
   const id = rowId(row);
   const Icon = typeIcon(row);
   const text = row.reaction_preview ? reactionText(row)! : messageText(row);
   const words = !!row.text?.trim();
   const status = replyStatus(row);
   const action = row.action_review ? actionStatus(row.action_review) : null;
-  const sender = rowSender(row);
+  // A private chat's name says who writes there.
+  const sender = place[0]?.private ? null : rowSender(row);
   return (
     // On a phone the message takes the first line and its chat, time and state share the next.
     <TableRow>
-      <TableCell className="max-w-0 sm:w-[32%] stacked:w-full stacked:max-w-none">
+      <TableCell className="max-w-0 sm:w-[29%] stacked:w-full stacked:max-w-none">
         <button
           type="button"
           onClick={() => onOpen(id)}
@@ -355,18 +323,21 @@ function MessageItem({row, chat, onOpen}: {row: MessageRow; chat: string; onOpen
           </a>
         )}
       </TableCell>
-      <TableCell className="max-w-0 sm:w-[24%] stacked:w-full stacked:max-w-none stacked:pl-6">
+      <TableCell className="max-w-0 sm:w-[19%] stacked:w-full stacked:max-w-none stacked:pl-6">
         {(row.reply_messages ?? []).map(message => (
           <ReplyItem key={message.id} message={message} onOpen={onOpen} />
         ))}
       </TableCell>
-      <TableCell className="max-w-48 truncate text-sm whitespace-nowrap text-muted-foreground stacked:max-w-none">
+      <TableCell className="max-w-0 text-sm sm:w-[28%] stacked:w-auto stacked:max-w-full">
+        <ChatPlace place={place} className="text-foreground/80" />
         {sender && (
-          <span className="text-foreground/80" dir="auto">
-            {sender} <span aria-hidden>in</span>{' '}
+          <span
+            className="block truncate text-xs text-muted-foreground stacked:inline stacked:before:content-['_·_']"
+            dir="auto"
+          >
+            {sender}
           </span>
         )}
-        <span className="text-foreground/80">{chat}</span>
       </TableCell>
       <TableCell className="text-sm whitespace-nowrap text-muted-foreground">
         <time dateTime={row.received_at} title={fullTime(row.received_at)}>

@@ -1,42 +1,37 @@
 /** System › Health: is everything running, and if not, what needs a look. */
 import {useState, type ReactNode} from 'react';
-import {AlertTriangle, ArrowRight, ArrowUpRight, CheckCircle2, XCircle} from 'lucide-react';
+import {AlertTriangle, CheckCircle2, XCircle} from 'lucide-react';
 import {Skeleton} from '@/components/ui/skeleton';
 import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table';
 import {useSubTab} from '../../lib/navigation';
 import {useResource} from '../../lib/resource';
 import {href} from '../../lib/routes';
-import {issues, workCounts, workers} from '../../lib/system-health';
-import {MarkSeen} from './mark-seen';
+import {issues} from '../../lib/system-health';
+import {serviceTree} from '../../lib/system-services';
 import {
   ago,
   bytes,
+  capabilityName,
   count,
   dateTime,
-  expectedState,
-  capabilityName,
   readable,
-  routeName,
-  serviceName,
-  servicePurpose,
-  serviceState,
   storeName,
   telegramReason,
-  telegramStates,
-  waitingReason,
   whatsappReason,
-  whatsappStates,
 } from '../../lib/system-format';
 import {cn} from '../../lib/utils';
-import {LinkButton} from '../../ui/action';
+import {Action, LinkButton} from '../../ui/action';
 import {Details, Technical} from '../../ui/details';
 import {Segmented} from '../../ui/form';
 import {Pager} from '../../ui/pager';
-import {Section, SectionHeader, SectionBody} from '../../ui/section';
+import {Section, SectionHeader} from '../../ui/section';
 import {LoadError, LoadingRows, Notice} from '../../ui/states';
 import {Dot, StatusBadge, type Tone} from '../../ui/status';
 import {SubPanel, SubTabs} from '../../ui/page';
 import {Meter} from '../../ui/stat';
+import {many, Tree, TreeRow} from '../../ui/tree';
+import {MarkSeen} from './mark-seen';
+import {JobDrawer, OperationNotices, useOperations} from './operations';
 
 const subTabs = ['status', 'services', 'storage', 'diagnostics'] as const;
 
@@ -52,7 +47,7 @@ export function HealthView() {
         onChange={setTab}
         tabs={[
           {id: 'status', label: 'Status', count: issues(m).length || null},
-          {id: 'services', label: 'Services and connections'},
+          {id: 'services', label: 'Services'},
           {id: 'storage', label: 'Storage'},
           {id: 'diagnostics', label: 'Diagnostics'},
         ]}
@@ -61,18 +56,11 @@ export function HealthView() {
       {tab === 'status' && (
         <SubPanel id="status" current={tab}>
           <StatusCard m={m} error={!!monitoring.error} />
-          <WorkSummary m={m} />
         </SubPanel>
       )}
       {tab === 'services' && (
         <SubPanel id="services" current={tab}>
-          <div className="grid gap-5 lg:grid-cols-2 lg:items-start">
-            <Services m={m} error={!!monitoring.error} />
-            <div className="space-y-5">
-              <Connections m={m} />
-              <Models m={m} />
-            </div>
-          </div>
+          <Services m={m} error={!!monitoring.error} />
         </SubPanel>
       )}
       {tab === 'storage' && (
@@ -197,325 +185,83 @@ function StatusCard({m, error}: {m: any; error: boolean}) {
   );
 }
 
+/** The services as a tree: what each is a part of, folded until something in it needs a look. */
 function Services({m, error}: {m: any; error: boolean}) {
-  const services: any[] | null = Array.isArray(m?.services) ? m.services : null;
-  // What needs a look first, then what runs, then the optional services that are off.
-  const rank = (s: any) =>
-    s.state === 'unhealthy' ? 0 : s.state === 'running' ? 1 : s.state === 'optional-stopped' ? 3 : 2;
-  const rows = [...(services ?? [])].sort((a, b) => rank(a) - rank(b));
+  const agent = useResource<any>('/runtime', 30000);
+  const operations = useOperations();
+  const groups = serviceTree(m, agent);
+  const on = (groups ?? []).flatMap(group => group.parts).filter(part => part.on);
+  const well = on.filter(part => part.tone !== 'bad' && part.tone !== 'warn').length;
+  const button = (action: 'diagnose' | 'restart', label: string) => (
+    <Action
+      variant="outline"
+      size="sm"
+      busy={operations.busy === action}
+      disabled={!!operations.busy || !!operations.active}
+      onClick={() => void operations.start(action)}
+    >
+      {label}
+    </Action>
+  );
   return (
-    <Section>
-      <SectionHeader title="Services" description="The programs that make up Nocheh on this machine." />
-      <div className="border-t">
+    <>
+      <OperationNotices operations={operations} />
+      {operations.problem && <Notice tone="bad">{operations.problem.text}</Notice>}
+      <Section>
+        <SectionHeader
+          title="Services"
+          description={
+            groups &&
+            (well === on.length
+              ? `All ${count(on.length)} are running.`
+              : `${count(well)} of ${count(on.length)} are running.`)
+          }
+          action={
+            <>
+              {button('diagnose', 'Check services')}
+              {button('restart', 'Restart Nocheh…')}
+            </>
+          }
+        />
         {!m && !error ? (
           <LoadingRows rows={5} />
-        ) : !services ? (
-          <div className="p-4">
-            <LoadError what="services" />
-          </div>
+        ) : !groups ? (
+          <LoadError what="services" className="m-4" />
         ) : (
-          <Table stack aria-label="Services">
-            <TableHeader>
-              <TableRow>
-                <TableHead scope="col">Service</TableHead>
-                <TableHead scope="col">Runs</TableHead>
-                <TableHead scope="col">State</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {rows.map(row => {
-                const state = serviceState(row.state);
-                const runs = [
-                  row.location === 'docker'
-                    ? 'In a container'
-                    : row.location === 'host'
-                      ? 'On this computer'
-                      : row.location,
-                  expectedState(row.expected_state),
-                ]
-                  .filter(Boolean)
-                  .join(' · ');
-                return (
-                  <TableRow key={row.service}>
-                    <TableCell className="stacked:w-full">
-                      <p className="font-medium">{serviceName(row)}</p>
-                      <p className="text-sm text-muted-foreground">{servicePurpose(row)}</p>
-                    </TableCell>
-                    <TableCell className="text-sm text-muted-foreground stacked:order-last">{runs}</TableCell>
-                    <TableCell>
-                      <State tone={state.tone}>{state.label}</State>
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
+          <Tree label="Services" columns={['Part', 'State']}>
+            {groups.map(group => {
+              const off = group.parts.filter(part => !part.on).length;
+              return (
+                <TreeRow
+                  key={group.id}
+                  // A group folded in quiet times, or over one problem, opens by itself for the next.
+                  id={['services', group.id, ...group.trouble].join(':')}
+                  name={group.name}
+                  title={<span className="font-medium">{group.name}</span>}
+                  holds={many(group.parts.length, 'part') + (off && off < group.parts.length ? `, ${off} off` : '')}
+                  detail={group.detail}
+                  cells={[<State tone={group.tone}>{group.state}</State>]}
+                  open={group.trouble.length > 0}
+                >
+                  {group.parts.map(part => (
+                    <TreeRow
+                      key={part.id}
+                      id={'services:' + part.id}
+                      name={part.name}
+                      title={part.name}
+                      detail={<span className="whitespace-normal">{part.detail}</span>}
+                      cells={[<State tone={part.tone}>{part.state}</State>]}
+                      quiet={!part.on}
+                    />
+                  ))}
+                </TreeRow>
+              );
+            })}
+          </Tree>
         )}
-      </div>
-    </Section>
-  );
-}
-
-function WorkSummary({m}: {m: any}) {
-  const health = m?.workflows;
-  const counts = workCounts(health);
-  const team = workers(health);
-  const reasons: any[] = Array.isArray(health?.waiting_reasons) ? health.waiting_reasons : [];
-  const figure = (label: string, value: number, tone?: Tone) => (
-    <div className="rounded-lg bg-muted px-3 py-2.5">
-      <p className="text-xs text-muted-foreground">{label}</p>
-      <p
-        className={cn(
-          'tabular text-xl font-semibold',
-          tone === 'bad' && value > 0 && 'text-destructive',
-          tone === 'info' && value > 0 && 'text-info',
-        )}
-      >
-        {counts.available ? count(value) : '—'}
-      </p>
-    </div>
-  );
-  return (
-    <Section>
-      <SectionHeader
-        title="Background work"
-        description="Replies, imports, memory updates and other tasks Nocheh runs in the background."
-        action={
-          <LinkButton href={href('system', {view: 'work', tab: 'tasks'})} variant="ghost" size="sm">
-            Open <ArrowRight aria-hidden />
-          </LinkButton>
-        }
-      />
-      <SectionBody className="space-y-3">
-        {!m ? (
-          <Skeleton className="h-16 w-full" />
-        ) : !counts.available ? (
-          <p className="text-sm text-muted-foreground">Background work couldn’t be checked right now.</p>
-        ) : (
-          <>
-            <div className="grid grid-cols-3 gap-2">
-              {figure('Running', counts.running, 'info')}
-              {figure('Waiting', counts.queued + counts.waiting)}
-              {figure('Failed', counts.failed + counts.retrying, 'bad')}
-            </div>
-            <p className="text-sm text-muted-foreground">
-              {team.total ? `${team.connected} of ${team.total} workers connected` : 'No workers registered'}
-              {' · '}
-              {health.last_success_at ? `last finished ${ago(health.last_success_at)}` : 'nothing finished yet'}
-            </p>
-            {counts.queued + counts.waiting > 0 && reasons.length > 0 && (
-              <ul className="space-y-1 text-sm">
-                {reasons.slice(0, 3).map((row, index) => (
-                  <li key={index} className="flex justify-between gap-3">
-                    <span className="text-muted-foreground">{waitingReason(row)}</span>
-                    <span className="tabular font-medium">{count(row.count)}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </>
-        )}
-      </SectionBody>
-    </Section>
-  );
-}
-
-function ConnectionRow({name, tone, state, detail}: {name: string; tone: Tone; state: string; detail?: ReactNode}) {
-  return (
-    <TableRow>
-      <TableHead scope="row">
-        {name}
-        {detail && <span className="block text-sm font-normal break-words text-muted-foreground">{detail}</span>}
-      </TableHead>
-      <TableCell className="text-right">
-        <State tone={tone}>{state}</State>
-      </TableCell>
-    </TableRow>
-  );
-}
-
-function Connections({m}: {m: any}) {
-  const runtime = useResource<any>('/runtime', 30000);
-  const status = m?.runtime?.status ?? {};
-  const telegram = m?.telegram_enabled
-    ? (telegramStates[status.telegram] ?? {label: readable(status.telegram) || 'Unknown', tone: 'neutral' as Tone})
-    : {label: 'Turned off', tone: 'neutral' as Tone};
-  const whatsapp = m?.whatsapp_enabled
-    ? (whatsappStates[status.whatsapp] ?? {label: readable(status.whatsapp) || 'Unknown', tone: 'neutral' as Tone})
-    : {label: 'Turned off', tone: 'neutral' as Tone};
-  const linked = status.whatsapp_details ?? {};
-  // What the connected agent offers; Nocheh's own helper services are not listed.
-  const agent = runtime.data?.agent;
-  const capabilities = Object.entries(agent?.capabilities ?? {}).filter(([, v]) => typeof v === 'boolean');
-  const worker = (value: string | undefined) =>
-    ['ready', 'connected', 'running'].includes(String(value))
-      ? {tone: 'good' as Tone, label: 'Working'}
-      : value
-        ? {tone: 'warn' as Tone, label: readable(value)}
-        : {tone: 'neutral' as Tone, label: 'Unknown'};
-  const capture = worker(m?.application?.workers?.capture);
-  const scheduler = worker(m?.application?.workers?.workflows);
-  return (
-    <Section>
-      <SectionHeader
-        title="Connections"
-        description="Telegram, WhatsApp, the assistant and the workers behind them."
-        action={
-          <LinkButton href="/hermes/nocheh" variant="ghost" size="sm" external>
-            Assistant console <ArrowUpRight aria-hidden />
-          </LinkButton>
-        }
-      />
-      <div className="border-t">
-        {!m ? (
-          <LoadingRows rows={4} />
-        ) : (
-          <Table aria-label="Connections">
-            <TableBody>
-              <ConnectionRow
-                name="Telegram"
-                tone={telegram.tone}
-                state={telegram.label}
-                detail={
-                  !m.telegram_enabled
-                    ? 'Nocheh doesn’t receive or answer Telegram messages.'
-                    : [
-                        status.telegram_details?.bot_username ? '@' + status.telegram_details.bot_username : '',
-                        telegramReason(status.telegram_details?.error_code) ||
-                          (status.telegram_details?.last_poll_at
-                            ? `Last checked for messages ${ago(status.telegram_details.last_poll_at)}`
-                            : ''),
-                        // Messages marked off the record are never kept; only their number since the bot started shows (ADR-0404).
-                        status.telegram_details?.off_record_skipped
-                          ? `${status.telegram_details.off_record_skipped} off the record, skipped since start`
-                          : '',
-                      ]
-                        .filter(Boolean)
-                        .join(' · ') || undefined
-                }
-              />
-              <ConnectionRow
-                name="WhatsApp"
-                tone={whatsapp.tone}
-                state={whatsapp.label}
-                detail={
-                  !m.whatsapp_enabled
-                    ? 'Nocheh doesn’t receive or answer WhatsApp messages.'
-                    : [
-                        linked.account_name ?? '',
-                        whatsappReason(linked.error_code) ||
-                          (status.whatsapp === 'paused' && linked.retry_at
-                            ? `Tries again at ${dateTime(linked.retry_at)}`
-                            : linked.last_message_at
-                              ? `Last message ${ago(linked.last_message_at)}`
-                              : ''),
-                      ]
-                        .filter(Boolean)
-                        .join(' · ') || undefined
-                }
-              />
-              <ConnectionRow
-                name="Assistant"
-                tone={runtime.data ? (runtime.data.status?.ok ? 'good' : 'bad') : runtime.error ? 'warn' : 'neutral'}
-                state={
-                  runtime.data
-                    ? runtime.data.status?.ok
-                      ? 'Connected'
-                      : 'Not answering'
-                    : runtime.error
-                      ? 'Unknown'
-                      : 'Checking…'
-                }
-                detail={
-                  [
-                    agent?.name && `Agent: ${agent.name}`,
-                    runtime.data?.status?.model && `Model: ${runtime.data.status.model}`,
-                  ]
-                    .filter(Boolean)
-                    .join(' · ') || undefined
-                }
-              />
-              <ConnectionRow name="Message capture" tone={capture.tone} state={capture.label} />
-              <ConnectionRow name="Background work scheduler" tone={scheduler.tone} state={scheduler.label} />
-            </TableBody>
-          </Table>
-        )}
-        {capabilities.length > 0 && (
-          <Details summary="What the assistant can do" className="border-t px-4 py-3">
-            <ul className="grid gap-1 sm:grid-cols-2">
-              {capabilities.map(([name, on]) => (
-                <li key={name} className="flex items-center gap-2 text-sm">
-                  <Dot tone={on ? 'good' : 'neutral'} />
-                  <span className={cn(!on && 'text-muted-foreground')}>{capabilityName(name)}</span>
-                </li>
-              ))}
-            </ul>
-          </Details>
-        )}
-      </div>
-    </Section>
-  );
-}
-
-function Models({m}: {m: any}) {
-  const routes: any[] | null = Array.isArray(m?.routes) ? m.routes : null;
-  return (
-    <Section>
-      <SectionHeader
-        title="Models"
-        description="The model each part uses."
-        action={
-          <LinkButton href={href('settings', {view: 'models'})} variant="ghost" size="sm">
-            Settings › Models <ArrowRight aria-hidden />
-          </LinkButton>
-        }
-      />
-      <div className="border-t">
-        {!m ? (
-          <LoadingRows rows={4} />
-        ) : !routes ? (
-          <p className="px-4 py-4 text-sm text-muted-foreground">Model settings couldn’t be read.</p>
-        ) : (
-          <Table aria-label="Models">
-            <TableBody>
-              {routes.map(route => (
-                <TableRow key={route.part}>
-                  <TableHead scope="row" className="py-2 font-normal">
-                    {routeName(route.part, route.label)}
-                  </TableHead>
-                  <TableCell className="py-2 text-right text-sm text-muted-foreground">
-                    {route.configured ? (
-                      `${route.provider_name || route.provider} · ${route.model || 'default model'}`
-                    ) : (
-                      <State tone="warn">Not set up</State>
-                    )}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        )}
-        {Array.isArray(m?.keys) && m.keys.length > 0 && (
-          <Details summary="Internal keys" className="border-t px-4 py-3">
-            <p className="mb-2 text-sm text-muted-foreground">
-              Nocheh makes these for its own services. Their values never leave the installation.
-            </p>
-            <ul className="space-y-2">
-              {m.keys.map((key: {name: string; service: string; usage: string; present: boolean}) => (
-                <li key={key.name} className="flex items-start justify-between gap-3 text-sm">
-                  <span className="min-w-0">
-                    <span className="block font-medium">{key.service}</span>
-                    <span className="block text-muted-foreground">{key.usage}</span>
-                    <code className="text-xs break-all text-muted-foreground">{key.name}</code>
-                  </span>
-                  <StatusBadge tone={key.present ? 'good' : 'bad'}>{key.present ? 'Set' : 'Missing'}</StatusBadge>
-                </li>
-              ))}
-            </ul>
-          </Details>
-        )}
-      </div>
-    </Section>
+      </Section>
+      <JobDrawer tasks={operations.tasks} />
+    </>
   );
 }
 
@@ -724,6 +470,11 @@ const updateStates: Record<string, {label: string; tone: Tone}> = {
 const UPDATES = 10;
 
 function Diagnostics({m}: {m: any}) {
+  const agent = useResource<any>('/runtime', 30000);
+  // What the connected agent offers; Nocheh's own helper services are not listed.
+  const capabilities = Object.entries(agent.data?.agent?.capabilities ?? {}).filter(([, v]) => typeof v === 'boolean');
+  const keys: {name: string; service: string; usage: string; present: boolean}[] = Array.isArray(m.keys) ? m.keys : [];
+  const missing = keys.filter(key => !key.present).length;
   const archive = m.archive?.archive ?? {};
   const updates: any[] = Array.isArray(archive.workflows) ? archive.workflows : [];
   const [filter, setFilter] = useState<'all' | 'attention'>('all');
@@ -825,9 +576,40 @@ function Diagnostics({m}: {m: any}) {
             </>
           )}
         </div>
-        <div className="border-t px-4 py-3">
-          <Technical value={m} summary="Full status data" />
-        </div>
+      </Section>
+      <Section className="divide-y *:px-4 *:py-3">
+        {capabilities.length > 0 && (
+          <Details summary="What the assistant can do">
+            <ul className="grid gap-1 sm:grid-cols-2">
+              {capabilities.map(([name, on]) => (
+                <li key={name} className="flex items-center gap-2 text-sm">
+                  <Dot tone={on ? 'good' : 'neutral'} />
+                  <span className={cn(!on && 'text-muted-foreground')}>{capabilityName(name)}</span>
+                </li>
+              ))}
+            </ul>
+          </Details>
+        )}
+        {keys.length > 0 && (
+          <Details summary={'Internal keys' + (missing ? `, ${missing} missing` : '')}>
+            <p className="mb-2 text-sm text-muted-foreground">
+              Nocheh makes these for its own services. Their values never leave the installation.
+            </p>
+            <ul className="space-y-2">
+              {keys.map(key => (
+                <li key={key.name} className="flex items-start justify-between gap-3 text-sm">
+                  <span className="min-w-0">
+                    <span className="block font-medium">{key.service}</span>
+                    <span className="block text-muted-foreground">{key.usage}</span>
+                    <code className="text-xs break-all text-muted-foreground">{key.name}</code>
+                  </span>
+                  <StatusBadge tone={key.present ? 'good' : 'bad'}>{key.present ? 'Set' : 'Missing'}</StatusBadge>
+                </li>
+              ))}
+            </ul>
+          </Details>
+        )}
+        <Technical value={m} summary="Full status data" />
       </Section>
     </>
   );

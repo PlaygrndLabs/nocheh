@@ -4,6 +4,7 @@ import {Badge} from '@/components/ui/badge';
 import {Tabs as TabsRoot, TabsList, TabsTrigger} from '@/components/ui/tabs';
 import {useChosenInView} from '../lib/in-view';
 import {cn} from '../lib/utils';
+import {OpenItemContext} from './item-header';
 import {PhonePage} from './phone';
 import {SaveControls, useSaveState} from './save-bar';
 
@@ -52,10 +53,11 @@ export function Page({
   children: React.ReactNode;
   className?: string;
 }) {
+  const [item, setItem] = React.useState('');
   React.useEffect(() => {
     if (typeof title === 'string')
-      document.title = [title, window.__NOCHEH_WORKSPACE__, 'Nocheh'].filter(Boolean).join(' · ');
-  }, [title]);
+      document.title = [item, title, window.__NOCHEH_WORKSPACE__, 'Nocheh'].filter(Boolean).join(' · ');
+  }, [item, title]);
   const save = useSaveState();
   if (React.useContext(PhoneContext))
     return (
@@ -66,7 +68,7 @@ export function Page({
         className={className}
       >
         {tabs}
-        {children}
+        <OpenItemContext value={setItem}>{children}</OpenItemContext>
       </PhonePage>
     );
   return (
@@ -91,7 +93,7 @@ export function Page({
       <div className={cn(width, 'space-y-4 pt-4 pb-10', className)}>
         {description && <p className="text-sm text-muted-foreground">{description}</p>}
         {tabs}
-        {children}
+        <OpenItemContext value={setItem}>{children}</OpenItemContext>
       </div>
     </>
   );

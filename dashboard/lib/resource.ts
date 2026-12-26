@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useRef, useState, useSyncExternalStore} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react';
 import {fetchJSON} from './api';
 import {createResourceStore, type Snapshot} from './resource-store';
 export type {Snapshot} from './resource-store';
@@ -21,6 +21,31 @@ export function useResource<T = any>(path: string | null, interval = 0, revision
   );
   useEffect(() => (value ? store.observe(value, interval) : undefined), [value, interval, revision]);
   return snapshot;
+}
+/** Several addresses at once, for a list that reads one or more for each thing in it, such as every project's services. */
+export function useResources(paths: string[]): (path: string) => Snapshot<any> {
+  const key = paths.join('\n');
+  const values = useMemo(() => (key ? key.split('\n').map(path => store.get(path)) : []), [key]);
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      const ends = values.map(value => store.subscribe(value, listener));
+      return () => ends.forEach(end => end());
+    },
+    [values],
+  );
+  // One array for as long as no answer changed, which is how React tells that nothing did.
+  const last = useRef<Snapshot<any>[]>([]);
+  const snapshots = useSyncExternalStore(subscribe, () => {
+    const next = values.map(value => value.snapshot);
+    if (next.length !== last.current.length || next.some((snapshot, index) => snapshot !== last.current[index]))
+      last.current = next;
+    return last.current;
+  });
+  useEffect(() => {
+    const ends = values.map(value => store.observe(value, 0));
+    return () => ends.forEach(end => end());
+  }, [values]);
+  return path => snapshots[paths.indexOf(path)] ?? empty;
 }
 export function useLoad(path: string | null, revision = 0): [any, string] {
   const {data, error} = useResource(path, 0, revision);

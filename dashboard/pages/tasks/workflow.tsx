@@ -7,6 +7,7 @@
 import * as React from 'react';
 import {Button} from '@/components/ui/button';
 import {Textarea} from '@/components/ui/textarea';
+import {useDraftSource} from '../../lib/drafts';
 import {useResource} from '../../lib/resource';
 import {Section, SectionHeader} from '../../ui/section';
 import {useFeedback} from '../../ui/overlay';
@@ -43,20 +44,21 @@ function origin(flow: Workflow): string {
   return `Learned by Nocheh from ${flow.messages} messages${day ? ` on ${day}` : ''}. It learns it again about once a week.`;
 }
 
-/** The text of a group or a project, with Save and Discard. `more` is a button of its own beside them. */
+/** The text of a group or a project. Its edits are saved with the page's own Save; `more` is a button under it. */
 function Editor({
   of,
   text,
   label,
+  what,
   placeholder,
-  saved,
   more,
 }: {
   of: {group: string} | {project: string};
   text: {note: string; revision: number};
   label: string;
+  /** What the Save bar calls it. */
+  what: string;
   placeholder: string;
-  saved: (note: string) => string;
   more?: {label: string; body: Record<string, unknown>; done: string};
 }) {
   const command = useCommand();
@@ -64,12 +66,19 @@ function Editor({
   const [draft, setDraft] = React.useState<string | null>(null);
   const shown = draft ?? text.note;
   const changed = draft !== null && draft.trim() !== text.note;
-  const save = async (body: Record<string, unknown>, done: string) => {
-    if (await command.run('/tasks/workflows', {...of, expected_revision: text.revision, ...body})) {
-      setDraft(null);
-      feedback.toast(done);
-    } else feedback.toast('That did not save. Reload the page and try again.');
+  const send = async (body: Record<string, unknown>) => {
+    const saved = await command.run('/tasks/workflows', {...of, expected_revision: text.revision, ...body});
+    if (saved) setDraft(null);
+    return !!saved;
   };
+  useDraftSource({
+    id: 'workflow:' + Object.values(of)[0],
+    labels: changed ? [what] : [],
+    save: async () => {
+      if (!(await send({note: shown}))) throw new Error('The note did not save. Reload the page and try again.');
+    },
+    discard: () => setDraft(null),
+  });
   return (
     <>
       <Textarea
@@ -81,25 +90,20 @@ function Editor({
         placeholder={placeholder}
         onChange={event => setDraft(event.target.value)}
       />
-      <div className="flex flex-wrap gap-2">
+      {more && (
         <Button
           variant="outline"
-          disabled={!changed || command.busy}
-          onClick={() => void save({note: shown}, saved(shown.trim()))}
+          size="sm"
+          disabled={command.busy}
+          onClick={() =>
+            void send(more.body).then(done =>
+              feedback.toast(done ? more.done : 'That did not work. Reload the page and try again.'),
+            )
+          }
         >
-          Save
+          {more.label}
         </Button>
-        {changed && (
-          <Button variant="ghost" disabled={command.busy} onClick={() => setDraft(null)}>
-            Discard
-          </Button>
-        )}
-        {more && (
-          <Button variant="outline" disabled={command.busy} onClick={() => void save(more.body, more.done)}>
-            {more.label}
-          </Button>
-        )}
-      </div>
+      )}
     </>
   );
 }
@@ -119,10 +123,8 @@ export function GroupWorkflow({chat}: {chat: string}) {
           of={{group: flow.group}}
           text={flow}
           label="Workflow note"
-          placeholder="No note yet."
-          saved={note =>
-            note ? 'Saved. Nocheh reads messages here with your note.' : 'Cleared. Nocheh learns it again.'
-          }
+          what="How this group works"
+          placeholder="No note yet. If you clear it, Nocheh learns it again."
           more={{
             label: 'Learn again',
             body: {learn: true},
@@ -151,12 +153,8 @@ export function ProjectWorkflow({project}: {project: string}) {
           of={{project: flow.project}}
           text={flow}
           label="How this project works"
+          what="How this project works"
           placeholder="Empty: Nocheh goes by each group’s own note."
-          saved={note =>
-            note
-              ? 'Saved. Nocheh reads messages in the project’s groups with it.'
-              : 'Cleared. Nocheh goes by each group’s own note.'
-          }
         />
       </div>
     </Section>

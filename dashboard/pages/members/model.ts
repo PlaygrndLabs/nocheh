@@ -1,6 +1,6 @@
 /**
- * Pure helpers for the Members page and a group's "Members here" card (step 3): names, group counts, what a member may do
- * in one group, and the groups an add sends. Nothing here reads a chat's or a person's id for its meaning.
+ * Pure helpers for the Members page and a group's "Members here" card (step 3): names, a member's groups, what a member
+ * may do in one group, and the groups an add sends. Nothing here reads a chat's or a person's id for its meaning.
  */
 import type {
   MemberGroup,
@@ -54,14 +54,16 @@ export function personName(person: Named, known?: ReadonlyMap<string, Person>): 
   );
 }
 
-/** "@mira · ID 73": the @username when the name isn't already it, and the Telegram user ID. */
-export function personMeta(person: Named, known?: ReadonlyMap<string, Person>): string {
+/** A person's @username, when the name shown isn't already it. */
+export function memberHandle(person: Named, known?: ReadonlyMap<string, Person>): string | null {
   const found = person.telegram_id ? known?.get(person.telegram_id) : undefined;
   const name = handle(person.username) ?? handle(found?.username);
-  return [
-    name && name !== personName(person, known) ? name : null,
-    person.telegram_id ? 'ID ' + person.telegram_id : null,
-  ]
+  return name === personName(person, known) ? null : name;
+}
+
+/** "@mira · ID 73": the @username when the name isn't already it, and the Telegram user ID. */
+export function personMeta(person: Named, known?: ReadonlyMap<string, Person>): string {
+  return [memberHandle(person, known), person.telegram_id ? 'ID ' + person.telegram_id : null]
     .filter(Boolean)
     .join(' · ');
 }
@@ -72,29 +74,29 @@ export function byName<T extends Named & {account_id: string}>(known?: ReadonlyM
     personName(a, known).localeCompare(personName(b, known)) || (a.account_id < b.account_id ? -1 : 1);
 }
 
-/** What Telegram last said of a member in a group, as the Members page shows it. */
-export function presenceLabel(telegram: MemberPresence | null): [string, Tone] {
-  if (telegram === 'in') return ['Seen here', 'good'];
-  if (telegram === 'left') return ['Left the group (Telegram says)', 'warn'];
-  return ['Nothing from Telegram yet', 'neutral'];
+/** What Telegram last said of a member in a group, when it is not simply that they are there. */
+export function presenceNote(telegram: MemberPresence | null): string | null {
+  if (telegram === 'in') return null;
+  return telegram === 'left' ? 'Left the group (Telegram says)' : 'Nothing from Telegram yet';
 }
 
-/** How many of a member's groups are on, of how many listed, and how many are new (Telegram shows them, no switch yet). */
-export function groupCounts(member: Pick<MemberItem, 'groups'>): {on: number; total: number; fresh: number} {
+/**
+ * A member's groups as the pages list them: those they can talk in first, then those switched off. `gone` are the groups
+ * they left, or Nocheh isn't in any more, which only keep their switch.
+ */
+export function memberGroups(member: Pick<MemberItem, 'groups'>): {here: MemberGroup[]; gone: MemberGroup[]} {
+  const left = (group: MemberGroup) =>
+    group.telegram === 'left' || ['left', 'removed', 'archived'].includes(group.state);
+  const here = member.groups.filter(group => !left(group));
   return {
-    on: member.groups.filter(group => group.on).length,
-    total: member.groups.length,
-    fresh: member.groups.filter(group => group.new).length,
+    here: [...here.filter(talksIn), ...here.filter(group => !talksIn(group))],
+    gone: member.groups.filter(left),
   };
 }
 
-/** "2 of 3 groups on · 1 new here", for the list. */
-export function groupSummary(member: Pick<MemberItem, 'groups'>): string {
-  const {on, total, fresh} = groupCounts(member);
-  return [`${on} of ${total} ${total === 1 ? 'group' : 'groups'} on`, fresh ? `${fresh} new here` : null]
-    .filter(Boolean)
-    .join(' · ');
-}
+/** Whether Nocheh is on in a member's group and their switch there is too. */
+export const talksIn = (group: MemberGroup): boolean => group.on && group.state === 'active';
+export const groupTitle = (group: MemberGroup): string => group.title?.trim() || 'Unnamed group';
 
 /**
  * What a member may do in one group, as its "Members here" card says it: gone from the group by Telegram's word, paused
@@ -114,16 +116,21 @@ export function memberHere(member: MemberItem, chat: string): {label: string; to
 /**
  * The members and the people who are not members that a group's card lists. A member is there when Telegram shows them in
  * the group, or when their switch there is on and Telegram never said they left: a switched-off group Telegram never
- * showed them in (one the lists before step 3 carried, or one left unticked on an add) is not theirs to list.
+ * showed them in (one the lists before step 3 carried, or one left unticked on an add) is not theirs to list. `kept`
+ * names members to list all the same: one just switched off there keeps their row, so it can be taken back.
  */
 export function inGroup(
   list: MemberList | null | undefined,
   chat: string,
+  kept: readonly string[] = [],
 ): {members: MemberItem[]; people: MemberPerson[]} {
   const here = (group: MemberGroup) =>
     group.chat_id === chat && (group.telegram === 'in' || (group.on && group.telegram !== 'left'));
   return {
-    members: (list?.members ?? []).filter(member => member.groups.some(here)),
+    members: (list?.members ?? []).filter(
+      member =>
+        member.groups.some(here) || (kept.includes(member.id) && member.groups.some(group => group.chat_id === chat)),
+    ),
     people: (list?.people ?? []).filter(person => person.groups.some(group => group.chat_id === chat)),
   };
 }

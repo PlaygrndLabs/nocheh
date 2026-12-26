@@ -4,6 +4,7 @@ import {ShieldCheck} from 'lucide-react';
 import {Badge} from '@/components/ui/badge';
 import {refreshResources, useResource} from '../../lib/resource';
 import {useChatDirectory} from '../../lib/chat-directory';
+import {href} from '../../lib/routes';
 import {Action} from '../../ui/action';
 import {Details} from '../../ui/details';
 import {Section, SectionHeader} from '../../ui/section';
@@ -82,6 +83,7 @@ function PermissionRow({permission: p, disabled}: {permission: Permission; disab
   const {toast, confirm} = useFeedback();
   const chat = useChatNames();
   const chats = useChatDirectory(60000);
+  const place = chats.find(p.scope);
   const command = useCommand();
   const [done, setDone] = useState(false);
   const active = isActive(p) && !done;
@@ -119,7 +121,14 @@ function PermissionRow({permission: p, disabled}: {permission: Permission; disab
         </p>
         <p className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
           <span>
-            In {chat(p.scope)}
+            In{' '}
+            {place ? (
+              <a href={href('chats', {chat: p.scope})} className="underline-offset-4 hover:underline" dir="auto">
+                {chat(p.scope)}
+              </a>
+            ) : (
+              chat(p.scope)
+            )}
             {p.grain === 'chat' && chats.find(p.space_id)?.kind === 'topic' ? ', in one topic' : ''}
           </span>
           {p.grain === 'chat' && <Badge variant="secondary">Chat rule</Badge>}

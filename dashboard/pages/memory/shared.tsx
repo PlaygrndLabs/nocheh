@@ -1,5 +1,5 @@
 /** Small pieces shared by the Memory tabs: saving, plain error words, chat names and evidence links. */
-import {useCallback, useEffect, useRef, useState} from 'react';
+import {useCallback, useEffect, useRef, useState, type ReactNode} from 'react';
 import {apiPost} from '../../lib/api';
 import {currentAppId, privateChatErrors, type Chat} from '../../lib/chats-model';
 import {useChatDirectory} from '../../lib/chat-directory';
@@ -201,7 +201,6 @@ export function when(value: string | null | undefined): string {
       });
 }
 
-/** Cursor pages: the stack of `after` values seen so far. */
 /** The value once it has stopped changing for `ms`, so typing doesn't send a request per key. */
 export function useDebounced(value: string, ms = 300) {
   const [current, setCurrent] = useState(value);
@@ -212,6 +211,7 @@ export function useDebounced(value: string, ms = 300) {
   return current;
 }
 
+/** Cursor pages: the stack of `after` values seen so far. */
 export function useCursorPages(reset: string) {
   const [state, setState] = useState<{reset: string; pages: string[]}>({reset, pages: ['']});
   const pages = state.reset === reset ? state.pages : [''];
@@ -226,8 +226,53 @@ export function useCursorPages(reset: string) {
   };
 }
 
+/** How many rows a Memory table shows at once. */
+const ROWS = 10;
+/** More tables than one server page makes, so its first table's number is never another page's. */
+const SPAN = 100;
+
+/**
+ * One server page of a list cut into tables of ROWS, so the list stays near one screen: the rows to show, and what the
+ * pager needs to step through both the tables and the server's pages. A new `reset` starts at the first table.
+ */
+export function useTableRows<T>(
+  rows: readonly T[],
+  cursor: ReturnType<typeof useCursorPages>,
+  next: string | null | undefined,
+  reset: string,
+) {
+  const [at, setAt] = useState({reset, page: 0, index: 0});
+  const parts = Math.max(1, Math.ceil(rows.length / ROWS));
+  const index = at.reset === reset && at.page === cursor.page ? Math.min(at.index, parts - 1) : 0;
+  const number = cursor.page * SPAN + index;
+  return {
+    shown: rows.slice(index * ROWS, (index + 1) * ROWS),
+    pager: {
+      page: number,
+      hasNext: index + 1 < parts || !!next,
+      onPage: (to: number) => {
+        const step = to > number ? 1 : -1;
+        if (index + step >= 0 && index + step < parts) return setAt({reset, page: cursor.page, index: index + step});
+        cursor.go(cursor.page + step, next);
+        // Stepping back lands on the last rows of the page before, which is where the owner came from.
+        setAt({reset, page: cursor.page + step, index: step > 0 ? 0 : SPAN - 1});
+      },
+    },
+  };
+}
+
 export const certainty: Record<string, {label: string; tone: 'good' | 'info' | 'warn'}> = {
   explicit: {label: 'Stated', tone: 'good'},
   supported: {label: 'Likely', tone: 'info'},
   uncertain: {label: 'Unsure', tone: 'warn'},
 };
+
+/** The row over each list on Memory › Facts: which list on the left, its own filters on the right. */
+export function FactsBar({choice, children}: {choice: ReactNode; children?: ReactNode}) {
+  return (
+    <div className="flex flex-col gap-3 md:flex-row md:flex-wrap md:items-end md:justify-between">
+      <div className="min-w-0">{choice}</div>
+      {children}
+    </div>
+  );
+}

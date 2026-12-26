@@ -112,7 +112,7 @@ export class MemoryDashboard {
   }
 
   /**
-   * Memory › Long-term's Facts list: newest first, OWNER_FACT_PAGE a page (`after` is the page's `next`), within one
+   * Memory › Facts: newest first, OWNER_FACT_PAGE a page (`after` is the page's `next`), within one
    * chat's memory (its sessions and its topics') or about one person (People's card: that participant's facts about
    * itself), or both.
    */

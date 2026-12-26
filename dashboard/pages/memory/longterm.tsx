@@ -1,7 +1,7 @@
 /**
- * Memory › Long-term: whether long-term memory is connected, up to date and
- * usable; connecting it; its monthly spending limit; re-running or replacing
- * it; the facts it learned with where each came from; and a look at what it holds.
+ * Memory › Long-term memory, on one page: whether it is connected and up to date, and connecting it; its monthly spending
+ * limits; the switches for learning and clean-up; and, folded, re-running or replacing it and a look at what it holds.
+ * What it learned is on Memory › Facts.
  */
 import {useEffect, useRef, useState, type ReactNode} from 'react';
 import {Button} from '@/components/ui/button';
@@ -12,23 +12,22 @@ import {Switch} from '@/components/ui/switch';
 import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table';
 import {apiPost} from '../../lib/api';
 import {useParam} from '../../lib/navigation';
-import {refreshResources, useResource} from '../../lib/resource';
-import {setParams} from '../../lib/routes';
+import {refreshResources, useResource, type Snapshot} from '../../lib/resource';
+import {href} from '../../lib/routes';
 import {Action} from '../../ui/action';
-import {Technical} from '../../ui/details';
+import {Details, Technical} from '../../ui/details';
 import {FormField, TickLine} from '../../ui/form';
 import {Section, SectionBody, SectionHeader} from '../../ui/section';
 import {LoadError, LoadingRows, Notice} from '../../ui/states';
-import {StatusBadge, type Tone} from '../../ui/status';
+import {Dot, StatusBadge, type Tone} from '../../ui/status';
 import {Dialog, useFeedback} from '../../ui/overlay';
-import {SubPanel, SubTabs} from '../../ui/page';
-import {HiddenFacts} from './hidden-facts';
-import {LongTermFacts} from './longterm-facts';
-import {Rebuild} from './rebuild';
-import {RetireOldFactsCard} from './retire-old-facts';
-import {CONFLICT_TEXT, errorWords, useCommand} from './shared';
 import {Meter} from '../../ui/stat';
 import {List} from '../../ui/list';
+import {many} from '../../ui/tree';
+import {FactsLearningRow} from './facts-learning';
+import {Rebuild} from './rebuild';
+import {RetireOldFactsRow} from './retire-old-facts';
+import {CONFLICT_TEXT, errorWords, useCommand} from './shared';
 
 type MemoryStatus = {
   connection: {attached: boolean; verified: boolean; revision?: number; include_history?: boolean};
@@ -79,87 +78,94 @@ const usd = (value: number) =>
     maximumFractionDigits: value > 0 && value < 0.01 ? 4 : 2,
   }).format(value);
 
-const subTabs = ['status', 'actions', 'facts', 'cleanup'] as const;
-
 export function LongTerm() {
   const memory = useResource<MemoryStatus>('/memory/longterm', 10000);
   const service = useResource<ServiceStatus>('/honcho/status', 30000);
-  const attached = !!memory.data?.connection.attached;
-  // Memory that is on can have its limits changed (ADR-0338).
-  const budgetEditable = attached;
-  // A link to one chat's or one person's facts opens on the facts.
-  const chosen = useParam('tab');
-  const chat = useParam('chat'),
-    about = useParam('about');
-  const filtered = !!chat || !!about;
-  const tab = subTabs.find(id => id === chosen) ?? (filtered ? 'facts' : 'status');
+  const budget = useResource<Budget>('/honcho/budget', 15000);
+  const learning = useResource<{failed_learning: number | null}>('/memory/longterm/rebuild', 30000);
+  const failed = learning.data?.failed_learning ?? 0;
+  // System › Health links here with `tab=actions` when learning failed.
+  const asked = useParam('tab') === 'actions';
+  const settled = [memory, budget, learning].every(part => part.data || part.error);
+  const actions = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (asked && settled) actions.current?.scrollIntoView({block: 'start'});
+  }, [asked, settled]);
   return (
     <>
-      <SubTabs
-        label="Long-term memory"
-        value={tab}
-        onChange={next => setParams({tab: next})}
-        tabs={[
-          {id: 'status', label: 'Status and limits'},
-          {id: 'actions', label: 'Re-run and look'},
-          {id: 'facts', label: 'Facts it learned'},
-          {id: 'cleanup', label: 'Clean up'},
-        ]}
-      />
-      <SubPanel id="status" current={tab}>
-        <div className="grid items-start gap-5 xl:grid-cols-[3fr_2fr]">
-          <StatusCard memory={memory} service={service} />
-          <div className="grid gap-5">
-            <BudgetCard editable={budgetEditable} />
+      <StatusCard memory={memory} service={service} budget={budget.data} failed={failed} />
+      {/* Memory that is on can have its limits changed (ADR-0338). */}
+      <BudgetCard budget={budget} editable={!!memory.data?.connection.attached} />
+      <Section aria-labelledby="memory-learning-title">
+        <SectionHeader id="memory-learning-title" title="Learning and clean-up" />
+        <FactsLearningRow />
+        <RetireOldFactsRow />
+      </Section>
+      {/* The page's own bar stays over the top of it. */}
+      <div ref={actions} className="scroll-mt-18">
+        <Details summary="Re-run, replace or look inside" open={asked || failed > 0}>
+          <div className="grid items-start gap-5 xl:grid-cols-[3fr_2fr]">
+            {memory.data && (
+              <Rebuild revision={memory.data.connection.revision ?? 0} attached={memory.data.connection.attached} />
+            )}
+            {memory.data?.engine?.capabilities?.inspect && (
+              <Browse running={!!service.data?.running} workspace={memory.data.workspace?.id ?? ''} />
+            )}
           </div>
-        </div>
-      </SubPanel>
-      <SubPanel id="actions" current={tab}>
-        <div className="grid items-start gap-5 xl:grid-cols-[3fr_2fr]">
-          {memory.data && <Rebuild revision={memory.data.connection.revision ?? 0} attached={attached} />}
-          {memory.data?.engine?.capabilities?.inspect && (
-            <Browse running={!!service.data?.running} workspace={memory.data.workspace?.id ?? ''} />
-          )}
-        </div>
-      </SubPanel>
-      <SubPanel id="facts" current={tab}>
-        {memory.data && <LongTermFacts />}
-      </SubPanel>
-      {/* Honcho's clean-up on top, the hidden facts from either clean-up below it at full width (ADR-0298, ADR-0299). */}
-      <SubPanel id="cleanup" current={tab}>
-        <div className="grid gap-5">
-          <RetireOldFactsCard />
-          {memory.data && <HiddenFacts />}
-        </div>
-      </SubPanel>
+        </Details>
+      </div>
     </>
   );
 }
 
-/** One line of the status table: what is checked, how it stands, and what that means. */
-function StatusRow({label, tone, value, detail}: {label: string; tone: Tone; value: string; detail?: ReactNode}) {
+/** One thing long-term memory needs, how it stands, and what that means. */
+type Check = {label: string; tone: Tone; value: string; detail: ReactNode};
+
+function CheckTable({label, checks}: {label: string; checks: Check[]}) {
   return (
-    // On a phone the check and its status share a line and what it means sits under them.
-    <TableRow>
-      <TableHead scope="row" className="font-normal stacked:flex-1">
-        {label}
-      </TableHead>
-      <TableCell className="whitespace-nowrap">
-        <StatusBadge tone={tone} dot>
-          {value}
-        </StatusBadge>
-      </TableCell>
-      <TableCell className="text-xs text-muted-foreground stacked:w-full">{detail}</TableCell>
-    </TableRow>
+    <Table stack aria-label={label} className="table-fixed">
+      <TableHeader className="sr-only">
+        <TableRow>
+          <TableHead scope="col">Check</TableHead>
+          <TableHead scope="col">Status</TableHead>
+          <TableHead scope="col">What it means</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {checks.map(check => (
+          // On a phone the check and its status share a line and what it means sits under them.
+          <TableRow key={check.label}>
+            <TableHead scope="row" className="font-normal stacked:flex-1">
+              {check.label}
+            </TableHead>
+            <TableCell className="whitespace-nowrap">
+              <StatusBadge tone={check.tone} dot>
+                {check.value}
+              </StatusBadge>
+            </TableCell>
+            <TableCell className="text-sm text-muted-foreground stacked:w-full">{check.detail}</TableCell>
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
   );
 }
 
+/**
+ * How long-term memory stands in one line, then only the checks that need a look; the ones that are fine are folded.
+ * While it is disconnected, the way to connect it.
+ */
 function StatusCard({
   memory,
   service,
+  budget,
+  failed: failedLearning,
 }: {
   memory: {data: MemoryStatus | null; error: string};
   service: {data: ServiceStatus | null; error: string};
+  budget: Budget | null;
+  /** Learning tasks that ended without learning. */
+  failed: number;
 }) {
   const feedback = useFeedback();
   const command = useCommand();
@@ -176,13 +182,12 @@ function StatusCard({
 
   if (!data)
     return (
-      <Section>
-        <SectionHeader title="Long-term memory" />
+      <Section aria-label="Long-term memory">
         <SectionBody>
           {memory.error ? (
             <LoadError what="long-term memory" onRetry={() => void refreshResources()} />
           ) : (
-            <Skeleton className="h-48" />
+            <Skeleton className="h-12" />
           )}
         </SectionBody>
       </Section>
@@ -193,35 +198,79 @@ function StatusCard({
   const total = receipts.reduce((sum, row) => sum + row.count, 0);
   const done = receipts.filter(row => row.state === 'done').reduce((sum, row) => sum + row.count, 0);
   const failed = receipts.filter(row => /fail|error/.test(row.state)).reduce((sum, row) => sum + row.count, 0);
-  const catching = !!data.syncing || (attached && total > done + failed);
+  const broken = failed > 0 || !!data.workspace?.error_code;
+  const catching = !!data.syncing || total > done + failed;
+  const ready = data.limited_memory === false;
 
-  const connected: [Tone, string, string] = !attached
-    ? ['neutral', 'Not connected', 'Nocheh uses its notes and message search instead.']
-    : ['good', 'Connected', 'Learns from chats you allowed.'];
-  const fresh: [Tone, string, ReactNode] = !attached
-    ? ['neutral', 'Paused', 'Nothing is sent while disconnected.']
-    : failed > 0 || data.workspace?.error_code
-      ? ['bad', 'Some items failed', failed ? `${failed} couldn’t be saved.` : 'The last update failed.']
+  const checks: Check[] = [];
+  if (attached) {
+    checks.push({label: 'Connected', tone: 'good', value: 'Connected', detail: 'Learns from chats you allowed.'});
+    if (broken)
+      checks.push({
+        label: 'Up to date',
+        tone: 'bad',
+        value: 'Some items failed',
+        detail: failed ? `${failed.toLocaleString()} couldn’t be saved.` : 'The last update failed.',
+      });
+    // Catching up is its ordinary work: the line at the top says so, and nothing needs a look.
+    else if (!catching)
+      checks.push({label: 'Up to date', tone: 'good', value: 'Up to date', detail: 'Nothing waiting.'});
+    checks.push(
+      ready
+        ? {label: 'Usable', tone: 'good', value: 'Ready', detail: 'The assistant can recall from it now.'}
+        : {
+            label: 'Usable',
+            tone: 'warn',
+            value: 'Limited',
+            detail: 'Until it’s ready, replies use notes and message search.',
+          },
+    );
+    if (failedLearning)
+      checks.push({
+        label: 'Learning',
+        tone: 'bad',
+        value: `${failedLearning.toLocaleString()} failed`,
+        detail: (
+          <a className="link" href={href('memory', {view: 'longterm', tab: 'actions'})}>
+            Run it again
+          </a>
+        ),
+      });
+  }
+  checks.push(...serviceChecks(service));
+  const look = checks.filter(check => check.tone !== 'good');
+  const fine = checks.filter(check => check.tone === 'good');
+
+  const title = !attached
+    ? 'Not connected'
+    : broken
+      ? 'Connected, but some items failed'
       : catching
-        ? [
-            'info',
-            'Catching up',
-            total ? (
-              <div className="space-y-1.5">
-                <Meter value={(100 * done) / total} label="Saved to long-term memory" />
-                <span>
-                  {done.toLocaleString()} of {total.toLocaleString()} saved
-                </span>
-              </div>
-            ) : (
-              'Preparing what it learned.'
-            ),
-          ]
-        : ['good', 'Up to date', total ? `${done.toLocaleString()} items saved.` : 'Nothing waiting.'];
-  const usable: [Tone, string, string] =
-    data.limited_memory === false
-      ? ['good', 'Ready', 'The assistant can recall from it now.']
-      : ['warn', 'Limited', 'Until it’s ready, replies use notes and message search.'];
+        ? 'Connected and catching up'
+        : ready
+          ? 'Connected and up to date'
+          : 'Connected, but not ready yet';
+  const tone: Tone = look.some(check => check.tone === 'bad')
+    ? 'bad'
+    : look.length
+      ? 'warn'
+      : attached
+        ? 'good'
+        : 'neutral';
+  // The trial limit of memory search runs once, not by the month.
+  const spent = budget && budget.thinking_spent_usd + (budget.mode === 'monthly' ? budget.counted_toward_cap_usd : 0);
+  const summary = !attached
+    ? 'Nocheh uses its notes and message search instead, and sends nothing to long-term memory.'
+    : [
+        total === done
+          ? `${done.toLocaleString()} ${done === 1 ? 'item' : 'items'} saved`
+          : `${done.toLocaleString()} of ${total.toLocaleString()} items saved`,
+        spent !== null && `${usd(spent)} spent this month`,
+        // Another engine can replace it later.
+        data.engine && `Engine: ${data.engine.name}`,
+      ]
+        .filter(Boolean)
+        .join(' · ');
 
   const change = async (attach: boolean) => {
     if (
@@ -245,15 +294,19 @@ function StatusCard({
   };
 
   return (
-    <Section>
+    <Section aria-label="Long-term memory">
       <SectionHeader
-        title="Long-term memory"
-        description="Remembers across chats and months, beyond the assistant’s short notes."
+        title={
+          <>
+            <Dot tone={tone} /> {title}
+          </>
+        }
+        description={summary}
         action={
-          data.engine && (
-            <StatusBadge tone="neutral" title="The memory engine Nocheh uses. Another engine can replace it later.">
-              Engine: {data.engine.name}
-            </StatusBadge>
+          attached && (
+            <Action variant="outline" size="sm" busy={command.busy} onClick={() => void change(false)}>
+              Disconnect
+            </Action>
           )
         }
       />
@@ -262,119 +315,156 @@ function StatusCard({
           <LoadError what="the latest status" onRetry={() => void refreshResources()} />
         </div>
       )}
-      <Table stack aria-label="Long-term memory status" className="table-fixed">
-        <TableHeader>
-          <TableRow>
-            <TableHead scope="col" className="w-2/5 sm:w-1/4">
-              Check
-            </TableHead>
-            <TableHead scope="col" className="sm:w-1/4">
-              Status
-            </TableHead>
-            <TableHead scope="col">What it means</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          <StatusRow label="Connected" tone={connected[0]} value={connected[1]} detail={connected[2]} />
-          <StatusRow label="Up to date" tone={fresh[0]} value={fresh[1]} detail={fresh[2]} />
-          <StatusRow label="Usable" tone={usable[0]} value={usable[1]} detail={usable[2]} />
-          <ServiceChecks service={service} />
-        </TableBody>
-      </Table>
-      <SectionBody className="space-y-3">
-        {!attached && (
-          <fieldset className="space-y-2">
-            <legend className="mb-1 text-sm font-medium">When connecting</legend>
-            <TickLine checked={history} onChange={setHistory}>
-              Include older history you already agreed to share
-            </TickLine>
-            <TickLine checked={catchUp} onChange={setCatchUp}>
-              Catch up on messages that arrived while it was disconnected
-            </TickLine>
-            <p className="text-xs text-muted-foreground">
-              This doesn’t allow learning from anything you haven’t already allowed.
-            </p>
-          </fieldset>
-        )}
-        {command.error && (
-          <Notice
-            tone={command.error === CONFLICT_TEXT ? 'warn' : 'bad'}
-            action={
-              command.error === CONFLICT_TEXT && (
-                <Button variant="outline" size="sm" onClick={() => void refreshResources().then(command.clear)}>
-                  Reload
-                </Button>
-              )
-            }
-          >
-            {command.error}
-          </Notice>
-        )}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <Technical value={data} />
-          {attached ? (
-            <Action variant="destructive" size="sm" busy={command.busy} onClick={() => void change(false)}>
-              Disconnect
-            </Action>
-          ) : (
+      {look.length > 0 && <CheckTable label="Needs a look" checks={look} />}
+      {(command.error || !attached) && (
+        <SectionBody className="space-y-3">
+          {!attached && (
+            <fieldset className="space-y-2">
+              <legend className="mb-1 text-sm font-medium">When connecting</legend>
+              <TickLine checked={history} onChange={setHistory}>
+                Include older history you already agreed to share
+              </TickLine>
+              <TickLine checked={catchUp} onChange={setCatchUp}>
+                Catch up on messages that arrived while it was disconnected
+              </TickLine>
+              <p className="text-xs text-muted-foreground">
+                This doesn’t allow learning from anything you haven’t already allowed.
+              </p>
+            </fieldset>
+          )}
+          {command.error && (
+            <Notice
+              tone={command.error === CONFLICT_TEXT ? 'warn' : 'bad'}
+              action={
+                command.error === CONFLICT_TEXT && (
+                  <Button variant="outline" size="sm" onClick={() => void refreshResources().then(command.clear)}>
+                    Reload
+                  </Button>
+                )
+              }
+            >
+              {command.error}
+            </Notice>
+          )}
+          {!attached && (
             <Action busy={command.busy} onClick={() => void change(true)}>
               Connect long-term memory
             </Action>
           )}
+        </SectionBody>
+      )}
+      <Details
+        summary={
+          !fine.length
+            ? 'Details'
+            : look.length
+              ? `${many(fine.length, 'other check is', 'other checks are')} fine`
+              : `All ${fine.length} checks are fine`
+        }
+        className="border-t px-4 py-2.5"
+      >
+        {fine.length > 0 && (
+          <div className="-mx-4 border-y">
+            <CheckTable label="Checks that are fine" checks={fine} />
+          </div>
+        )}
+        <div className="pt-2.5">
+          <Technical value={data} />
         </div>
-      </SectionBody>
+      </Details>
     </Section>
   );
 }
 
-/** The memory service's own checks, as rows of the status table. */
-function ServiceChecks({service}: {service: {data: ServiceStatus | null; error: string}}) {
-  if (!service.data)
-    return (
-      <TableRow>
-        <TableCell colSpan={3} className="text-sm text-muted-foreground">
-          {service.error ? 'Couldn’t check the memory service.' : 'Checking the memory service…'}
-        </TableCell>
-      </TableRow>
-    );
-  const rows: [string, boolean, string, ReactNode][] = [
-    [
-      'Memory service',
-      service.data.running,
-      service.data.running ? 'Running' : 'Stopped',
-      'The program that stores and learns.',
-    ],
-    [
-      'Model for memory',
-      service.data.reasoning_provider_configured,
-      service.data.reasoning_provider_configured ? 'Chosen' : 'Not chosen',
-      service.data.reasoning_provider_configured ? (
+/** The memory service's own checks; none until they are known. */
+function serviceChecks(service: {data: ServiceStatus | null; error: string}): Check[] {
+  const data = service.data;
+  if (!data)
+    return service.error
+      ? [{label: 'Memory service', tone: 'warn', value: 'Not checked', detail: 'Couldn’t check the memory service.'}]
+      : [];
+  const running = data.running,
+    model = data.reasoning_provider_configured,
+    key = data.embedding_credential;
+  return [
+    {
+      label: 'Memory service',
+      tone: running ? 'good' : 'warn',
+      value: running ? 'Running' : 'Stopped',
+      detail: 'The program that stores and learns.',
+    },
+    {
+      label: 'Model for memory',
+      tone: model ? 'good' : 'warn',
+      value: model ? 'Chosen' : 'Not chosen',
+      detail: model ? (
         'The model that learns facts from messages.'
       ) : (
-        <a className="link" href="#settings?view=models">
+        <a className="link" href={href('settings', {view: 'models'})}>
           Choose
         </a>
       ),
-    ],
-    [
-      'Key for memory search',
-      service.data.embedding_credential,
-      service.data.embedding_credential ? 'Added' : 'Missing',
-      'Lets memory find facts by meaning.',
-    ],
+    },
+    {
+      label: 'Key for memory search',
+      tone: key ? 'good' : 'warn',
+      value: key ? 'Added' : 'Missing',
+      detail: 'Lets memory find facts by meaning.',
+    },
   ];
+}
+
+/** One limit as a row: what is used of it, how much is left, and changing it. */
+function LimitRow({
+  label,
+  used,
+  limit,
+  left,
+  onChange,
+}: {
+  label: string;
+  used: number;
+  /** Null while there is no limit. */
+  limit: number | null;
+  left: number | null;
+  onChange?: () => void;
+}) {
   return (
-    <>
-      {rows.map(([label, ok, value, detail]) => (
-        <StatusRow key={label} label={label} tone={ok ? 'good' : 'warn'} value={value} detail={detail} />
-      ))}
-    </>
+    // On a phone the button stays beside the name, and what is used takes a line of its own.
+    <TableRow>
+      <TableHead scope="row" className="font-normal stacked:flex-1">
+        {label}
+      </TableHead>
+      <TableCell className="stacked:order-last stacked:w-full">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <p className="tabular text-sm sm:w-36">
+            <span className="font-semibold">{usd(used)}</span>
+            <span className="text-muted-foreground">{limit === null ? ', no limit' : ` of ${usd(limit)}`}</span>
+          </p>
+          {limit !== null && limit > 0 && left !== null && (
+            <Meter
+              value={(100 * used) / limit}
+              tone={left <= 0 ? 'bad' : used / limit > 0.8 ? 'warn' : 'neutral'}
+              label={label + ': limit used'}
+              className="w-40"
+            />
+          )}
+          {left !== null && <p className="text-xs text-muted-foreground">{usd(left)} left</p>}
+        </div>
+      </TableCell>
+      <TableCell className="text-right">
+        {onChange && (
+          <Button variant="outline" size="sm" aria-label={'Change: ' + label} onClick={onChange}>
+            Change
+          </Button>
+        )}
+      </TableCell>
+    </TableRow>
   );
 }
 
 /** This month's two limits as one small table; each limit is changed in its own dialog. */
-function BudgetCard({editable}: {editable: boolean}) {
-  const budget = useResource<Budget>('/honcho/budget', 15000);
+function BudgetCard({budget, editable}: {budget: Snapshot<Budget>; editable: boolean}) {
   const data = budget.data;
   const [editing, setEditing] = useState<'search' | 'thinking' | null>(null);
   const monthly = data?.mode === 'monthly';
@@ -382,7 +472,7 @@ function BudgetCard({editable}: {editable: boolean}) {
     <Section>
       <SectionHeader
         title="Limits this month"
-        description="Memory search and memory thinking each have their own spending limit. Thinking has none until you set one."
+        description={editable ? undefined : 'Connect long-term memory to change the limits.'}
       />
       {budget.error && (
         <div className="px-4 pb-3">
@@ -392,96 +482,35 @@ function BudgetCard({editable}: {editable: boolean}) {
       {!data && !budget.error && <LoadingRows rows={2} />}
       {data && (
         <>
-          <Table aria-label="Limits this month" className="table-fixed">
-            <TableHeader>
+          <Table stack aria-label="Limits this month">
+            <TableHeader className="sr-only">
               <TableRow>
                 <TableHead scope="col">Limit</TableHead>
                 <TableHead scope="col">Used</TableHead>
-                <TableHead scope="col" className="w-28">
-                  <span className="sr-only">Change</span>
-                </TableHead>
+                <TableHead scope="col">Change</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              <TableRow>
-                <TableHead scope="row" className="align-top font-normal">
-                  Memory search spending
-                </TableHead>
-                <TableCell className="space-y-1.5">
-                  <p className="tabular text-sm">
-                    <span className="font-semibold">{usd(data.counted_toward_cap_usd)}</span>
-                    <span className="text-muted-foreground"> of {usd(data.limit_usd)}</span>
-                  </p>
-                  {data.limit_usd > 0 && (
-                    <Meter
-                      value={(100 * data.counted_toward_cap_usd) / data.limit_usd}
-                      tone={
-                        data.remaining_usd <= 0
-                          ? 'bad'
-                          : data.counted_toward_cap_usd / data.limit_usd > 0.8
-                            ? 'warn'
-                            : 'neutral'
-                      }
-                      label="Spending limit used"
-                    />
-                  )}
-                  <p className="text-xs text-muted-foreground">{usd(data.remaining_usd)} left</p>
-                </TableCell>
-                <TableCell className="text-right">
-                  {editable && (
-                    <Button variant="outline" size="sm" onClick={() => setEditing('search')}>
-                      Change
-                    </Button>
-                  )}
-                </TableCell>
-              </TableRow>
-              <TableRow>
-                <TableHead scope="row" className="align-top font-normal">
-                  Memory thinking spending
-                </TableHead>
-                <TableCell className="space-y-1.5">
-                  <p className="tabular text-sm">
-                    <span className="font-semibold">{usd(data.thinking_spent_usd)}</span>
-                    <span className="text-muted-foreground">
-                      {data.thinking_limit_usd === null ? ', no limit' : ` of ${usd(data.thinking_limit_usd)}`}
-                    </span>
-                  </p>
-                  {data.thinking_limit_usd !== null && data.thinking_remaining_usd !== null && (
-                    <>
-                      {data.thinking_limit_usd > 0 && (
-                        <Meter
-                          value={(100 * data.thinking_spent_usd) / data.thinking_limit_usd}
-                          tone={
-                            data.thinking_remaining_usd <= 0
-                              ? 'bad'
-                              : data.thinking_spent_usd / data.thinking_limit_usd > 0.8
-                                ? 'warn'
-                                : 'neutral'
-                          }
-                          label="Thinking spending limit used"
-                        />
-                      )}
-                      <p className="text-xs text-muted-foreground">{usd(data.thinking_remaining_usd)} left</p>
-                    </>
-                  )}
-                  <p className="text-xs text-muted-foreground">{data.reasoning_requests.toLocaleString()} requests</p>
-                </TableCell>
-                <TableCell className="text-right">
-                  {editable && (
-                    <Button variant="outline" size="sm" onClick={() => setEditing('thinking')}>
-                      Change
-                    </Button>
-                  )}
-                </TableCell>
-              </TableRow>
+              <LimitRow
+                label="Memory search spending"
+                used={data.counted_toward_cap_usd}
+                limit={data.limit_usd}
+                left={data.remaining_usd}
+                onChange={editable ? () => setEditing('search') : undefined}
+              />
+              <LimitRow
+                label="Memory thinking spending"
+                used={data.thinking_spent_usd}
+                limit={data.thinking_limit_usd}
+                left={data.thinking_remaining_usd}
+                onChange={editable ? () => setEditing('thinking') : undefined}
+              />
             </TableBody>
           </Table>
-          <SectionBody className="space-y-1.5 text-xs text-muted-foreground">
-            <p>
-              Estimated search cost so far: {usd(data.estimated_embedding_cost_usd)} for{' '}
-              {data.embedding_requests.toLocaleString()} searches ({data.embedding_tokens.toLocaleString()} tokens
-              reported). Thinking is counted at the model’s list price. Both are estimates, not your provider’s bill.
-            </p>
+          <SectionBody className="space-y-1.5 border-t py-2.5 text-xs text-muted-foreground">
+            {!monthly && (
+              <p>Memory search has a one-time trial limit of {usd(data.limit_usd)} until you set a monthly limit.</p>
+            )}
             {!!data.thinking_unpriced_requests && (
               <p className="text-warning">
                 {data.thinking_unpriced_requests.toLocaleString()} thinking{' '}
@@ -490,27 +519,33 @@ function BudgetCard({editable}: {editable: boolean}) {
                 model without a known price can’t think.
               </p>
             )}
-            {!!data.embedding_unreported_requests && (
-              <p className="text-warning">
-                {data.embedding_unreported_requests.toLocaleString()}{' '}
-                {data.embedding_unreported_requests === 1 ? 'search came' : 'searches came'} back without a usage
-                report, so each still counts its full reserved amount.
-              </p>
-            )}
-            {(!!data.released_error_holds_usd || !!data.legacy_error_exposure_unverified_usd) && (
-              <p>
-                {usd(data.released_error_holds_usd ?? 0)} reserved for failed searches was given back this month
-                {data.legacy_error_exposure_unverified_usd
-                  ? `; ${usd(data.legacy_error_exposure_unverified_usd)} of older failures can’t be checked and isn’t counted as spending`
-                  : ''}
-                .
-              </p>
-            )}
-            {!monthly && (
-              <p>Memory search has a one-time trial limit of {usd(data.limit_usd)} until you set a monthly limit.</p>
-            )}
-            {!editable && <p>Connect long-term memory to change the limits.</p>}
-            {monthly && <p>Both reset each month.</p>}
+            <Details summary="How this is counted">
+              <div className="space-y-1.5">
+                <p>
+                  Search so far: about {usd(data.estimated_embedding_cost_usd)} for{' '}
+                  {data.embedding_requests.toLocaleString()} searches ({data.embedding_tokens.toLocaleString()} tokens
+                  reported). Thinking so far: {data.reasoning_requests.toLocaleString()} requests, at the model’s list
+                  price. Both are estimates, not your provider’s bill
+                  {monthly ? ', and both start again each month' : ''}.
+                </p>
+                {!!data.embedding_unreported_requests && (
+                  <p>
+                    {data.embedding_unreported_requests.toLocaleString()}{' '}
+                    {data.embedding_unreported_requests === 1 ? 'search came' : 'searches came'} back without a usage
+                    report, so each still counts its full reserved amount.
+                  </p>
+                )}
+                {(!!data.released_error_holds_usd || !!data.legacy_error_exposure_unverified_usd) && (
+                  <p>
+                    {usd(data.released_error_holds_usd ?? 0)} reserved for failed searches was given back this month
+                    {data.legacy_error_exposure_unverified_usd
+                      ? `; ${usd(data.legacy_error_exposure_unverified_usd)} of older failures can’t be checked and isn’t counted as spending`
+                      : ''}
+                    .
+                  </p>
+                )}
+              </div>
+            </Details>
           </SectionBody>
           <Dialog
             open={editing === 'search'}

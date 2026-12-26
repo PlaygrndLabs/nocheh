@@ -10,8 +10,9 @@ import {Input} from '@/components/ui/input';
 import {NativeSelect, NativeSelectOption} from '@/components/ui/native-select';
 import {apiPost, type ApiError} from '../../lib/api';
 import {useDraftSource} from '../../lib/drafts';
-import {useSubTab} from '../../lib/navigation';
+import {useParam, useSubTab} from '../../lib/navigation';
 import {refreshResources, useResource} from '../../lib/resource';
+import {setParams} from '../../lib/routes';
 import {chatName} from '../../lib/chats-model';
 import {useChatDirectory} from '../../lib/chat-directory';
 import {Section, SectionHeader} from '../../ui/section';
@@ -22,6 +23,8 @@ import {useFeedback} from '../../ui/overlay';
 import {SubPanel, SubTabs} from '../../ui/page';
 import {errorWords} from '../memory/shared';
 import {
+  archivedScopes,
+  liveScopes,
   scopeName,
   type TaskStatus,
   type PropertyType,
@@ -236,7 +239,8 @@ export function TaskSettingsPanel() {
     !!lists.data && (lists.data.scopes ?? []).every(scope => (scope.chats ?? []).every(space => chats.settled(space)));
   const [draft, setDraft] = useState<TaskSettings | null>(null);
   const [revision, setRevision] = useState<string | null>(null);
-  const [list, setList] = useState('');
+  // The project whose stages show, in the address, so its own page can link to them.
+  const list = useParam('project') ?? '';
   const data = saved.data;
   const value = draft ?? data ?? null;
   const edit = (next: TaskSettings) => {
@@ -320,10 +324,18 @@ export function TaskSettingsPanel() {
         <LoadingRows rows={4} />
       </Section>
     );
-  // Each project can have its own stages (ADR-0392); one list is edited at a time.
+  // Each project can have its own stages (ADR-0392); one list is edited at a time. An archived project is offered only
+  // while it has stages of its own.
+  const stagesOf = (id: string) => value.project_statuses?.[id];
   const projects = (lists.data?.scopes ?? []).filter(scope => scope.id !== 'personal');
-  const chosen = projects.find(project => project.id === list);
-  const own = chosen ? value.project_statuses?.[chosen.id] : undefined;
+  const offered = [
+    ...liveScopes(projects),
+    ...archivedScopes(projects).filter(project => stagesOf(project.id) ?? data?.project_statuses?.[project.id]),
+  ];
+  const chosen = offered.find(project => project.id === list);
+  const own = chosen && stagesOf(chosen.id);
+  const about = (project: Scope) =>
+    [project.state === 'archived' && 'archived', stagesOf(project.id) && 'own stages'].filter(Boolean).join(', ');
   return (
     <div className="space-y-5">
       <SubTabs
@@ -349,14 +361,14 @@ export function TaskSettingsPanel() {
             <NativeSelect
               id="status-list"
               className="w-72"
-              value={list}
-              onChange={event => setList(event.target.value)}
+              value={chosen?.id ?? ''}
+              onChange={event => setParams({project: event.target.value || null})}
             >
               <NativeSelectOption value="">Every list (your statuses)</NativeSelectOption>
-              {projects.map(project => (
+              {offered.map(project => (
                 <NativeSelectOption key={project.id} value={project.id}>
                   {scopeName(project)}
-                  {value.project_statuses?.[project.id] ? ' (own stages)' : ''}
+                  {about(project) && ` (${about(project)})`}
                 </NativeSelectOption>
               ))}
             </NativeSelect>
@@ -373,7 +385,9 @@ export function TaskSettingsPanel() {
               </Button>
             )}
           </div>
-          {chosen && !own ? (
+          {list && !lists.data && !lists.error ? (
+            <LoadingRows rows={4} />
+          ) : chosen && !own ? (
             <div className="space-y-3 px-4 py-4">
               <p className="text-sm text-muted-foreground">
                 {scopeName(chosen)} uses your statuses. Give it its own stages when its work goes through other steps,

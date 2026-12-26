@@ -1,22 +1,29 @@
 /**
- * The owner's switch for Nocheh's own learning (ADR-0422), on Memory › Facts: saved at once. Off, new messages are
- * learned by long-term memory only; Facts and People facts already saved stay as they are.
+ * The owner's switch for Nocheh's own learning (ADR-0422), a row of Long-term memory › Learning and clean-up: saved at
+ * once. Off, new messages are learned by long-term memory only; Facts and People facts already saved stay as they are.
  */
+import {Switch} from '@/components/ui/switch';
 import {useResource} from '../../lib/resource';
-import {ToggleCard} from '../../ui/setting';
+import {SettingRow} from '../../ui/setting';
 import {Notice} from '../../ui/states';
 import {useFeedback} from '../../ui/overlay';
 import {useCommand} from './shared';
 
-export type FactsLearning = {enabled: boolean; changed_at: string | null; revision: number};
+type FactsLearning = {enabled: boolean; changed_at: string | null; revision: number};
 
-const day = (value: string) => new Date(value).toLocaleDateString(undefined, {dateStyle: 'medium'});
+export const useFactsLearning = () => useResource<FactsLearning>('/memory/facts-learning', 60000);
 
-export function FactsLearningCard() {
-  const setting = useResource<FactsLearning>('/memory/facts-learning', 60000);
+/** "Off since Dec 24, 2026", for the switch and for the list that stopped growing. */
+export const offSince = (learning: {changed_at: string | null}) =>
+  'Off' +
+  (learning.changed_at
+    ? ' since ' + new Date(learning.changed_at).toLocaleDateString(undefined, {dateStyle: 'medium'})
+    : '');
+
+export function FactsLearningRow() {
+  const {data} = useFactsLearning();
   const feedback = useFeedback();
   const command = useCommand();
-  const data = setting.data;
   if (!data) return null;
   const save = async (enabled: boolean) => {
     const result = await command.run<FactsLearning>('/memory/facts-learning', {
@@ -32,24 +39,25 @@ export function FactsLearningCard() {
   };
   return (
     <>
-      <ToggleCard
-        id="memory-facts-learning"
+      <SettingRow
         title="Learn Facts and People facts"
-        label="Learn Facts and People facts"
-        description="Nocheh asks the model about each new message and saves what it learns here and on People, with “Remember?” cards for new people. Long-term memory learns every message either way, and replies read long-term memory."
-        offText={
-          <>
-            Off{data.changed_at ? ` since ${day(data.changed_at)}` : ''}: new messages are learned by long-term memory
-            only. Facts and People facts already saved stay, and notes reviews read only the rules you wrote. Costs
-            nothing while off.
-          </>
+        htmlFor="memory-facts-learning"
+        description={
+          data.enabled
+            ? 'Beside long-term memory, which learns every message either way, Nocheh asks the model about each new message and keeps its own list of facts and people, with “Remember?” cards.'
+            : `${offSince(data)}: new messages are learned by long-term memory only. Facts and People facts already saved stay, and notes reviews read only the rules you wrote. Costs nothing while off.`
         }
-        checked={data.enabled}
-        disabled={command.busy}
-        onChange={on => void save(on)}
-      />
+      >
+        <Switch
+          id="memory-facts-learning"
+          aria-label="Learn Facts and People facts"
+          checked={data.enabled}
+          disabled={command.busy}
+          onCheckedChange={on => void save(on)}
+        />
+      </SettingRow>
       {command.error && (
-        <Notice tone="bad" className="mt-2">
+        <Notice tone="bad" className="mx-4 mb-3.5">
           {command.error}
         </Notice>
       )}

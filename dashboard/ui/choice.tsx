@@ -235,12 +235,15 @@ export function ChoiceRow({
   icon: Icon,
   children,
   note,
+  inside,
 }: {
   chosen: boolean;
   onChoose: () => void;
   icon?: React.ComponentType<{className?: string}>;
   children: React.ReactNode;
   note?: React.ReactNode;
+  /** How many steps in it stands: 1 for a choice inside the one above it, such as a project's group. */
+  inside?: 0 | 1 | 2;
 }) {
   return (
     <button
@@ -251,6 +254,9 @@ export function ChoiceRow({
       className={cn(
         'flex min-h-11 w-full items-center gap-3 rounded-md px-3 text-left text-sm outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50',
         chosen && 'bg-accent font-medium',
+        // A step is the icon and its gap, so a name inside another starts under that one's name.
+        inside === 1 && 'pl-10',
+        inside === 2 && 'pl-17',
       )}
     >
       {Icon && <Icon className="size-4 shrink-0 text-muted-foreground" />}

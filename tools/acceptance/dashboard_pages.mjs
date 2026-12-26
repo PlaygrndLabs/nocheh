@@ -37,7 +37,7 @@ const routes = [
   ['messages?view=import', 'Messages'],
   ...['people', 'notes', 'longterm', 'facts'].map(view => ['memory?view=' + view, 'Memory']),
   ...['work', 'sends', 'machines', 'backups', 'databases'].map(view => ['system?view=' + view, 'System']),
-  ...['projects', 'github'].map(view => ['connections?view=' + view, 'Connections']),
+  ['connections?view=github', 'Connections'],
   ...['telegram', 'models', 'speed', 'privacy', 'assistant', 'tasks', 'machines', 'advanced'].map(view => ['settings?view=' + view, 'Settings']),
   // Connections was a Settings tab; its old address opens the Connections page (ADR-0271).
   ['settings?view=connections', 'Connections'],

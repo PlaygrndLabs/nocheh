@@ -2,7 +2,7 @@
 // these as types, and the values here are the only spelling of each member word.
 import type {ChatState} from './chat-wire.js';
 
-/** 'paused' stops everything a member does (Pause this member); Remove deletes the member. */
+/** 'paused' stops everything a member does; Remove deletes the member. */
 export const memberStates=['active','paused'] as const;
 export type MemberState=typeof memberStates[number];
 /** Tasks: read and write, or read only. */

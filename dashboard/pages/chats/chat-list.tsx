@@ -1,22 +1,25 @@
-/** The table of every chat: search, private chats, then groups with their topics, ten a page. */
+/**
+ * Every chat, as a tree: your own, then each group Nocheh is in with its topics under it and the project it belongs to.
+ * Other people's private chats, and groups Nocheh is no longer in, are folded away at the end.
+ */
 import {useDeferredValue, useState} from 'react';
-import {Hash, RefreshCw, Search} from 'lucide-react';
+import {FolderX, Hash, RefreshCw, Search, User, Users, UsersRound} from 'lucide-react';
 import {NativeSelect, NativeSelectOption} from '@/components/ui/native-select';
-import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table';
 import {apiPost} from '../../lib/api';
 import {useServedGroups} from '../../lib/chat-directory';
 import {refreshResources} from '../../lib/resource';
-import {setParams} from '../../lib/routes';
+import {href, setParams} from '../../lib/routes';
 import {
   chatError,
   chatName,
   chatStateLabels,
   chatTree,
-  kindLabel,
+  hasTwin,
+  isOn,
   shortIdLabel,
+  switchable,
   type Chat,
 } from '../../lib/chats-model';
-import {cn} from '../../lib/utils';
 import {SearchField} from '../../ui/toolbar';
 import {Action} from '../../ui/action';
 import {Pager} from '../../ui/pager';
@@ -24,23 +27,42 @@ import {Section} from '../../ui/section';
 import {EmptyState, LoadError, LoadingRows} from '../../ui/states';
 import {Dot} from '../../ui/status';
 import {useFeedback} from '../../ui/overlay';
-import {useChats} from './shared';
+import {FEW_TOPICS, many, Tree, TreeLink, TreeRow} from '../../ui/tree';
+import {answersPrivately, useChatMember} from '../members/hooks';
+import {useProjects, type Project} from '../projects/shared';
+import {chatHref, useChats} from './shared';
 
-/** Chats on one page of the table. */
+/** Chats on one page of the table, not counting the topics under them. */
 const PAGE = 10;
 
-type Listed = {chat: Chat; nested?: boolean; state?: Chat['state']};
+type Group = ReturnType<typeof chatTree>['groups'][number];
+/** One line at the top of the tree: a chat, or a fold of the chats that need no attention. */
+type Entry = {chat: Chat} | Group | {fold: 'private'; chats: Chat[]} | {fold: 'gone'; groups: Group[]};
 
-/** Every chat in the order the table and the switcher list it: private chats, then each group with its topics. */
-function listed(tree: ReturnType<typeof chatTree>): Listed[] {
+/** A group Nocheh is in, or is on its way out of. */
+const here = (group: Chat) => switchable(group) || group.state === 'pending' || !group.state;
+
+function entries({privates, groups}: ReturnType<typeof chatTree>): Entry[] {
+  const others = privates.filter(chat => !chat.owner),
+    gone = groups.filter(({group}) => !here(group));
   return [
-    // Where Nocheh stands: your own private chat is on, another person's is off.
-    ...tree.privates.map(chat => ({chat, state: chat.owner ? ('active' as const) : ('off' as const)})),
-    ...tree.groups.flatMap(({group, topics}) => [
-      {chat: group, state: group.state},
-      ...topics.map(chat => ({chat, nested: true})),
-    ]),
+    ...privates.filter(chat => chat.owner).map(chat => ({chat})),
+    ...groups.filter(({group}) => here(group)),
+    ...(others.length ? [{fold: 'private' as const, chats: others}] : []),
+    ...(gone.length ? [{fold: 'gone' as const, groups: gone}] : []),
   ];
+}
+
+/** The page's first line: "Nocheh is on in 2 groups and 5 private chats." */
+export function ChatSummary() {
+  const {items, more} = useChats();
+  const memberOf = useChatMember();
+  const groups = items.filter(chat => chat.kind === 'group' && isOn(chat)).length;
+  const people = items.filter(
+    chat => chat.kind === 'private' && (chat.owner || answersPrivately(memberOf(chat))),
+  ).length;
+  if (!items.length || more) return 'Every chat Nocheh is in, and what each one may do.';
+  return `Nocheh is on in ${many(groups, 'group')} and ${many(people, 'private chat')}.`;
 }
 
 export function ChatList() {
@@ -52,7 +74,16 @@ export function ChatList() {
   const [page, setPage] = useState(0);
   const {toast} = useFeedback();
 
-  const rows = listed(chatTree(items, identities.data?.groups ?? [], deferred));
+  const {projects, own, assignments} = useProjects();
+  /** The project a group is in, as its own choice says; a topic follows its group. */
+  const projectOf = (group: Chat): Project | 'ask' | undefined => {
+    const mine = own.find(row => row.space_id === group.space_id);
+    if (mine?.mode === 'assigned') return projects.find(project => project.id === mine.project_id);
+    // "None" is an answer too, so only a group nobody answered for is asked about.
+    const choice = projects.some(project => project.state === 'active');
+    return isOn(group) && !!assignments.data && mine?.mode !== 'none' && choice ? 'ask' : undefined;
+  };
+  const rows = entries(chatTree(items, identities.data?.groups ?? [], deferred));
   const last = Math.max(0, Math.ceil(rows.length / PAGE) - 1);
   const current = Math.min(page, last);
   const shown = rows.slice(current * PAGE, (current + 1) * PAGE);
@@ -125,21 +156,56 @@ export function ChatList() {
                 : 'Message the bot in Telegram, or add it to a group, and the chat shows up here.'}
             </EmptyState>
           ) : (
-            <Table stack aria-label="Chats">
-              <TableHeader>
-                <TableRow>
-                  <TableHead scope="col">Chat</TableHead>
-                  <TableHead scope="col">Kind</TableHead>
-                  <TableHead scope="col">Nocheh here</TableHead>
-                  <TableHead scope="col">Short ID</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {shown.map(row => (
-                  <Row key={row.chat.space_id} {...row} />
-                ))}
-              </TableBody>
-            </Table>
+            <Tree label="Chats" columns={['Chat', 'Project', 'Nocheh here']} openAll={!!deferred.trim()}>
+              {shown.map(entry =>
+                'chat' in entry ? (
+                  <ChatRow key={entry.chat.space_id} chat={entry.chat} />
+                ) : 'group' in entry ? (
+                  <GroupRow
+                    key={entry.group.space_id}
+                    {...entry}
+                    project={projectOf(entry.group)}
+                    twin={hasTwin(entry.group, items)}
+                  />
+                ) : entry.fold === 'private' ? (
+                  <TreeRow
+                    key="private"
+                    id="private-chats"
+                    name="other people’s private chats"
+                    icon={UsersRound}
+                    open={false}
+                    title={<span className="font-medium">Private chats</span>}
+                    holds={many(entry.chats.length, 'person', 'people')}
+                    cells={[null, null]}
+                  >
+                    {entry.chats.map(chat => (
+                      <ChatRow key={chat.space_id} chat={chat} />
+                    ))}
+                  </TreeRow>
+                ) : (
+                  <TreeRow
+                    key="gone"
+                    id="gone-groups"
+                    name="the groups Nocheh isn’t in"
+                    icon={FolderX}
+                    open={false}
+                    quiet
+                    title={<span className="font-medium">Nocheh isn’t in these</span>}
+                    holds={many(entry.groups.length, 'group')}
+                    cells={[null, null]}
+                  >
+                    {entry.groups.map(item => (
+                      <GroupRow
+                        key={item.group.space_id}
+                        {...item}
+                        project={projectOf(item.group)}
+                        twin={hasTwin(item.group, items)}
+                      />
+                    ))}
+                  </TreeRow>
+                ),
+              )}
+            </Tree>
           )}
           <Pager
             page={current}
@@ -147,9 +213,9 @@ export function ChatList() {
             onPage={setPage}
             summary={
               more && !deferred
-                ? 'Showing the first 100 chats. Search to find others.'
+                ? 'Not every chat could be loaded. Search to find others.'
                 : rows.length > PAGE
-                  ? `${rows.length} chats · page ${current + 1} of ${last + 1}`
+                  ? `Page ${current + 1} of ${last + 1}`
                   : undefined
             }
           />
@@ -159,77 +225,127 @@ export function ChatList() {
   );
 }
 
-function Row({chat, nested, state}: Listed) {
-  const short = shortIdLabel(chat);
-  const none = <span className="text-muted-foreground max-sm:hidden">—</span>;
+/** Where Nocheh stands in a chat: your own private chat is on, a member's follows their switches. */
+function Here({chat}: {chat: Chat}) {
+  const memberOf = useChatMember();
+  const member = chat.kind === 'private' && !chat.owner ? memberOf(chat) : undefined;
+  if (member === null) return <span className="text-muted-foreground">Not a member</span>;
+  const state =
+    chat.kind !== 'private'
+      ? chat.state
+      : chat.owner || answersPrivately(member)
+        ? 'active'
+        : member && ('off' as const);
+  if (!state) return null;
   return (
-    <TableRow>
-      <TableCell className="max-w-0 py-2 sm:w-[46%] stacked:w-full stacked:max-w-none">
-        <a
-          href={'#chats?chat=' + encodeURIComponent(chat.space_id)}
-          onClick={event => {
-            event.preventDefault();
-            setParams({chat: chat.space_id});
-          }}
-          className={cn('flex min-w-0 items-center gap-2 hover:underline', nested && 'sm:pl-6')}
-        >
-          {nested && <Hash className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />}
-          <span dir="auto" className={cn('min-w-0 truncate', nested ? 'text-sm' : 'font-medium')}>
-            {chatName(chat)}
-          </span>
-          {chat.closed && <span className="shrink-0 text-xs text-muted-foreground">Closed</span>}
-        </a>
-      </TableCell>
-      <TableCell className="py-2 text-sm whitespace-nowrap text-muted-foreground">
-        {nested && chat.parent_name ? (
-          <>
-            Topic in <span dir="auto">{chat.parent_name}</span>
-          </>
-        ) : (
-          kindLabel(chat)
-        )}
-      </TableCell>
-      <TableCell className="py-2 text-sm whitespace-nowrap">
-        {state ? (
-          <span className="inline-flex items-center gap-1.5">
-            <Dot tone={state === 'active' ? 'good' : 'neutral'} />
-            <span className={state === 'active' ? undefined : 'text-muted-foreground'}>{chatStateLabels[state]}</span>
-          </span>
-        ) : (
-          none
-        )}
-      </TableCell>
-      <TableCell className="py-2 whitespace-nowrap">{short ? <ShortId value={short} /> : none}</TableCell>
-    </TableRow>
+    <span className="inline-flex items-center gap-1.5">
+      <Dot tone={state === 'active' ? 'good' : 'neutral'} />
+      <span className={state === 'active' ? undefined : 'text-muted-foreground'}>{chatStateLabels[state]}</span>
+    </span>
+  );
+}
+
+function ChatRow({chat}: {chat: Chat}) {
+  const topic = chat.kind === 'topic';
+  return (
+    <TreeRow
+      id={chat.space_id}
+      name={chatName(chat)}
+      icon={topic ? Hash : User}
+      title={
+        <TreeLink strong={!!chat.owner} href={chatHref(chat.space_id)}>
+          {chatName(chat)}
+        </TreeLink>
+      }
+      holds={chat.owner ? 'your private chat' : chat.closed && 'closed'}
+      cells={[null, !topic && <Here chat={chat} />]}
+    />
+  );
+}
+
+function GroupRow({group, topics, project, twin}: Group & {project?: Project | 'ask'; twin: boolean}) {
+  const where =
+    project === 'ask' ? (
+      <a href={chatHref(group.space_id)} className="text-warning underline-offset-4 hover:underline">
+        Choose a project
+      </a>
+    ) : (
+      project && (
+        <>
+          <a
+            href={href('projects', {project: project.id})}
+            className="truncate underline-offset-4 hover:text-foreground hover:underline"
+            dir="auto"
+          >
+            {project.name}
+          </a>
+          {project.state === 'archived' && <span className="text-xs">archived</span>}
+        </>
+      )
+    );
+  return (
+    <TreeRow
+      id={group.space_id}
+      name={chatName(group)}
+      icon={Users}
+      open={topics.length <= FEW_TOPICS}
+      title={
+        <>
+          <TreeLink strong={isOn(group)} href={chatHref(group.space_id)}>
+            {chatName(group)}
+          </TreeLink>
+          {twin && <ShortId value={shortIdLabel(group) ?? ''} />}
+        </>
+      }
+      holds={topics.length > 0 && many(topics.length, 'topic')}
+      // On a phone the project stands under the name.
+      detail={where && <span className="hidden items-baseline gap-1.5 stacked:flex">{where}</span>}
+      cells={[
+        where && (
+          <span className="flex max-w-56 items-baseline gap-1.5 text-muted-foreground stacked:hidden">{where}</span>
+        ),
+        <Here chat={group} />,
+      ]}
+    >
+      {topics.map(topic => (
+        <ChatRow key={topic.space_id} chat={topic} />
+      ))}
+    </TreeRow>
   );
 }
 
 /**
- * Another chat, chosen from the open chat's page: the same chats in the same order as the table, so going from one
- * chat to the next does not need the table in between.
+ * Another chat, chosen from the open chat's page: the ones beside it. From a topic, its group's other topics; from a
+ * private chat, the others; from a group, the groups Nocheh is in.
  */
-export function ChatSwitch({selected}: {selected: string}) {
+export function ChatSwitch({chat}: {chat: Chat}) {
   const {identities, items} = useChats();
-  const rows = listed(chatTree(items, identities.data?.groups ?? [], ''));
+  const {privates, groups} = chatTree(items, identities.data?.groups ?? [], '');
+  const beside =
+    chat.kind === 'topic'
+      ? (groups.find(({group}) => group.space_id === chat.parent_space)?.topics ?? [])
+      : chat.kind === 'private'
+        ? privates
+        : groups.map(({group}) => group).filter(group => here(group) || group.space_id === chat.space_id);
+  const listed = beside.some(item => item.space_id === chat.space_id);
+  if (beside.length < (listed ? 2 : 1)) return null;
   return (
     <NativeSelect
       size="sm"
-      aria-label="Open another chat"
-      value={rows.some(row => row.chat.space_id === selected) ? selected : ''}
-      className="w-auto max-w-64"
+      aria-label={chat.kind === 'topic' ? 'Open another topic' : 'Open another chat'}
+      value={listed ? chat.space_id : ''}
+      className="w-auto max-w-56"
       onChange={event => event.target.value && setParams({chat: event.target.value})}
     >
       <NativeSelectOption value="" disabled>
         Open another chat
       </NativeSelectOption>
-      {rows.map(({chat, nested}) => {
-        const short = shortIdLabel(chat);
-        return (
-          <NativeSelectOption key={chat.space_id} value={chat.space_id}>
-            {(nested ? '\u00a0\u00a0# ' : '') + chatName(chat) + (short ? ' ' + short : '')}
-          </NativeSelectOption>
-        );
-      })}
+      {beside.map(item => (
+        <NativeSelectOption key={item.space_id} value={item.space_id}>
+          {chatName(item)}
+          {hasTwin(item, beside) && ` ${shortIdLabel(item) ?? ''}`}
+        </NativeSelectOption>
+      ))}
     </NativeSelect>
   );
 }

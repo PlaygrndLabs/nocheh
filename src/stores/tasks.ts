@@ -1650,9 +1650,10 @@ export class TaskRepository {
     if(input.topics){if(input.topics!=='1')throw new HttpError(400,'invalid_task_filter');filters.push('tracks_topic');}
     if(input.priority){const level=Number(input.priority);if(!Number.isSafeInteger(level)||level<0||level>4)throw new HttpError(400,'invalid_task_priority');filters.push(`priority=${p(level)}::int`);}
     const topLevel='parent_id IS NULL';
-    // The trash's top also holds a subtask trashed on its own, under a task that is not in the trash: listed nowhere
-    // else, it is found and restored there.
-    const trashTop=`(${topLevel} OR NOT EXISTS (SELECT 1 FROM owner_tasks u WHERE u.id=owner_tasks.parent_id AND u.deleted_at IS NOT NULL))`;
+    // The top of the trash and of the archive also holds a subtask put there on its own, under a task that is not there:
+    // listed nowhere else, it is found and brought back there.
+    const alone=(gone:string)=>`(${topLevel} OR NOT EXISTS (SELECT 1 FROM owner_tasks u WHERE u.id=owner_tasks.parent_id AND u.${gone} IS NOT NULL))`;
+    const trashTop=alone('deleted_at'),archiveTop=alone('archived_at');
     if(input.parent&&input.parent!=='top'&&!hex.test(input.parent))throw new HttpError(400,'invalid_task_parent');
     if(input.q){const words=p('%'+string(input.q,200).trim().replace(/[\\%_]/g,'\\$&')+'%');filters.push(`(title ILIKE ${words}::text OR notes ILIKE ${words}::text)`);}
     const base=filters.join(' AND ');
@@ -1677,10 +1678,10 @@ export class TaskRepository {
     const counts=member?null:(await this.control.query(`SELECT count(*) FILTER (WHERE ${top} AND state='open' AND ${current})::int AS open,
       count(*) FILTER (WHERE ${top} AND NOT ${current})::int AS backlog,count(*) FILTER (WHERE ${top} AND state='done')::int AS done,
       count(*) FILTER (WHERE ${top} AND state='dropped')::int AS dropped,count(*) FILTER (WHERE ${live} AND state='open' AND ${isToday})::int AS today,
-      count(*) FILTER (WHERE ${live} AND state='open' AND ${isUpcoming})::int AS upcoming,count(*) FILTER (WHERE ${topLevel} AND ${places.archive})::int AS archive,
+      count(*) FILTER (WHERE ${live} AND state='open' AND ${isUpcoming})::int AS upcoming,count(*) FILTER (WHERE ${archiveTop} AND ${places.archive})::int AS archive,
       count(*) FILTER (WHERE ${trashTop} AND ${places.trash})::int AS trash FROM owner_tasks WHERE ${base}`,values.slice())).rows[0];
     // The parent and state bind after the counts, which take neither.
-    const parent=input.parent==='top'?(place==='trash'?trashTop:topLevel):input.parent?`parent_id=${p(input.parent)}::text`:'true';
+    const parent=input.parent==='top'?(place==='trash'?trashTop:place==='archive'?archiveTop:topLevel):input.parent?`parent_id=${p(input.parent)}::text`:'true';
     const chosen=state==='all'?'true':state==='closed'?`state<>'open'`:`state=${p(state)}::text`;
     const rows=(await this.control.query(`SELECT ${seen?seenFields(view,seen):fields} FROM owner_tasks WHERE ${base} AND ${parent} AND ${places[place as keyof typeof places]} AND ${chosen} AND ${window} AND ${focus}
       ORDER BY ${orders[sort]} LIMIT ${p(count+1)}::int OFFSET ${p(offset)}::int`,values)).rows;
@@ -1691,14 +1692,15 @@ export class TaskRepository {
       // In the app, whose turn a task may be, by name and token (ADR-0452); the member reading first.
       ...(app?{turns:(await this.projectPeople(view.project,MEMBER_PEOPLE,member)).sort((a,b)=>Number(b.me)-Number(a.me)||a.name.localeCompare(b.name))
         .map(person=>({id:personToken(key,person.id),name:person.name,...(person.me?{me:true as const}:{})}))}:{})};}
-    // Every list with its open count: personal first, then each active project with the chats that see its list. A
-    // project's chat counts only its own list.
-    const open=`count(t.id) FILTER (WHERE t.state='open' AND t.deleted_at IS NULL AND t.archived_at IS NULL AND ${currentSql('t.',settings.current_days,today)})::int AS open`;
+    // Every list with its open count: personal first, then each active project with the chats that see its list, and an
+    // archived one while tasks are still on it. A project's chat counts only its own list. As above, a list's count is
+    // of the tasks at its top.
+    const open=`count(t.id) FILTER (WHERE t.parent_id IS NULL AND t.state='open' AND t.deleted_at IS NULL AND t.archived_at IS NULL AND ${currentSql('t.',settings.current_days,today)})::int AS open`;
     const scopes=view?(await this.control.query(`SELECT p.id,p.name,${open} FROM projects p LEFT JOIN owner_tasks t ON ${seesSql('t.','p.id')} WHERE p.id=$1 GROUP BY p.id,p.name`,
       [view.project])).rows
-      :(await this.control.query(`SELECT 'personal' AS id,NULL AS name,${open},'{}'::text[] AS chats FROM (SELECT 1) one LEFT JOIN owner_tasks t ON t.project_id IS NULL
-      UNION ALL SELECT * FROM (SELECT p.id,p.name,${open},${projectChats('p.id','$1')} AS chats FROM projects p
-        LEFT JOIN owner_tasks t ON t.project_id=p.id WHERE p.state='active' OR t.id IS NOT NULL GROUP BY p.id,p.name ORDER BY lower(p.name),p.id) listed`,[groupSpaces()])).rows;
+      :(await this.control.query(`SELECT 'personal' AS id,NULL AS name,'active' AS state,${open},'{}'::text[] AS chats FROM (SELECT 1) one LEFT JOIN owner_tasks t ON t.project_id IS NULL
+      UNION ALL SELECT * FROM (SELECT p.id,p.name,p.state,${open},${projectChats('p.id','$1')} AS chats FROM projects p
+        LEFT JOIN owner_tasks t ON t.project_id=p.id WHERE p.state='active' OR t.id IS NOT NULL GROUP BY p.id,p.name,p.state ORDER BY lower(p.name),p.id) listed`,[groupSpaces()])).rows;
     const tagged=await this.tagsSeen(every,project,view);
     // A project's chat learns the names of the shared columns only.
     const listed=rows.slice(0,count).map(value=>row(value,view));

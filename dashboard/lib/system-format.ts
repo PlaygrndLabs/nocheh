@@ -88,6 +88,7 @@ const serviceNames: Record<string, [string, string]> = {
   'nocheh-whatsapp': ['WhatsApp link', 'Receives and sends every WhatsApp message, as a linked device'],
   'hermes-agent-sb': ['Tool sandbox', 'Starts isolated containers for tools'],
   'nocheh-machines': ['Machine control', 'Runs approved jobs on your machines over SSH'],
+  'nocheh-reader': ['File reader', 'Reads the files people send, away from every key'],
   'inngest-server': ['Background work scheduler', 'Schedules, retries and waits for background work'],
   'inngest-redis': ['Background work queue', 'Holds queued background work'],
   'honcho-api': ['Long-term memory', 'Remembers people and facts across chats'],
@@ -112,10 +113,6 @@ export function serviceState(state: string): {label: string; tone: Tone} {
   if (state === 'unhealthy') return {label: 'Needs a look', tone: 'bad'};
   return {label: readable(state) || 'Unknown', tone: 'neutral'};
 }
-
-export const expectedState = (state: string): string =>
-  ({running: 'Should be running', completed: 'Runs once, then stops', 'optional-stopped': 'Optional'})[state] ??
-  readable(state);
 
 /* ---------- Background work ---------- */
 
@@ -308,14 +305,14 @@ export function jobOutcome(job: {kind: string; state: string; error?: string | n
     if (result.status === 'apply_failed')
       return result.rolled_back
         ? 'Didn’t apply; the previous settings were put back.'
-        : 'Didn’t apply. Run a service check.';
+        : 'Didn’t apply. Check services in System › Health.';
     return job.error ? operationError(job.error) : 'It failed.';
   }
   if (job.state === 'interrupted') return 'Stopped when the dashboard restarted.';
   if (job.state === 'running') return 'In progress…';
   if (Array.isArray(result.containers)) {
     const bad = result.containers.filter((c: any) => c.state === 'unhealthy').length;
-    return bad ? `${bad} service${bad === 1 ? '' : 's'} need a look.` : 'All services are fine.';
+    return bad ? `${bad} ${bad === 1 ? 'service needs' : 'services need'} a look.` : 'All services are fine.';
   }
   switch (result.status) {
     case 'backed_up':
@@ -346,7 +343,7 @@ export function jobOutcome(job: {kind: string; state: string; error?: string | n
     case 'apply_failed':
       return result.rolled_back
         ? 'Didn’t apply; the previous settings were put back.'
-        : 'Didn’t apply. Run a service check.';
+        : 'Didn’t apply. Check services in System › Health.';
   }
   return 'Finished.';
 }
@@ -399,7 +396,7 @@ const backupErrors: Record<string, string> = {
     'A file link outside a command workspace stopped the backup. Remove the link that System › Backups names, then back up again.',
   backup_disk_full: 'The disk filled up during the backup. Free some space, then back up again.',
   backup_interrupted: 'The backup was stopped before it finished, for example by a restart.',
-  backup_failed: 'The backup didn’t finish. Run a service check for details.',
+  backup_failed: 'The backup didn’t finish. Check services in System › Health for details.',
 };
 
 export function operationError(code: string): string {
@@ -409,7 +406,7 @@ export function operationError(code: string): string {
   if (code === 'operation_denied') return 'That task isn’t allowed.';
   if (code === 'export_not_ready') return 'The export isn’t ready yet.';
   if (code === 'dashboard_restarted') return 'Stopped when the dashboard restarted.';
-  if (code === 'operation_failed') return 'The task failed. Run a service check for details.';
+  if (code === 'operation_failed') return 'The task failed. Check services in System › Health for details.';
   if (code in offsiteErrors) return offsiteErrors[code]!;
   if (code.startsWith('offsite_storage_'))
     return 'The storage refused the request (' + code.slice(16) + '). Check the address, bucket and keys.';

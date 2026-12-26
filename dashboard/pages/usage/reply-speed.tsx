@@ -1,22 +1,24 @@
 /**
  * Reply speed: how long replies take and where the time goes, split into
- * Nocheh's own work, waiting in line, outside services and the model. Stages of
- * one reply never overlap; time nothing explains is shown as not measured.
+ * Nocheh's own work, waiting in line, outside services and the model, then the
+ * latest replies by chat. Stages of one reply never overlap; time nothing
+ * explains is shown as not measured.
  */
 import {useState} from 'react';
 import {ArrowUpRight, Timer} from 'lucide-react';
 import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table';
 import {useResource} from '../../lib/resource';
 import {href, setParams} from '../../lib/routes';
-import {dateTime, duration, stageName, timingCategories, timingCategory} from '../../lib/system-format';
-import {cn} from '../../lib/utils';
+import {ago, dateTime, duration, stageName, timingCategories, timingCategory} from '../../lib/system-format';
 import {LinkButton} from '../../ui/action';
+import {Details} from '../../ui/details';
 import {Pager} from '../../ui/pager';
 import {Section, SectionHeader} from '../../ui/section';
 import {EmptyState, LoadError, LoadingRows, Notice} from '../../ui/states';
 import {Drawer} from '../../ui/overlay';
-import {CellName, List, RowName} from '../../ui/list';
+import {List, RowName} from '../../ui/list';
 import {Meter} from '../../ui/stat';
+import {useChatNames} from '../messages/chat-names';
 
 type Stage = {stage: string; label: string; category: string; messages: number; ms_p50: number; ms_p95: number};
 export type TimingSummary = {
@@ -27,14 +29,16 @@ export type TimingSummary = {
   stages: Stage[];
   recent: {
     event_id: string;
+    /** The chat the message came in, by the app's own id. */
+    scope: string;
     started_at: string | null;
     reply_ms: number | null;
-    unmeasured_ms: number | null;
     complete?: boolean;
   }[];
 };
 type Breakdown = {
   event_id: string;
+  scope: string;
   started_at: string | null;
   reply_ms: number | null;
   complete: boolean;
@@ -100,8 +104,18 @@ const NoReplies = () => (
   </EmptyState>
 );
 
-/** How long a reply takes and which stages the time goes to. */
+/** How long a reply takes and which kinds of work the time goes to, the latest replies, and every step on request. */
 export function ReplySpeed({summary, error}: {summary: TimingSummary | null; error: boolean}) {
+  return (
+    <>
+      <Typical summary={summary} error={error} />
+      {!!summary?.recent.length && <RecentReplies summary={summary} />}
+      {!!summary?.stages.length && <EveryStep summary={summary} />}
+    </>
+  );
+}
+
+function Typical({summary, error}: {summary: TimingSummary | null; error: boolean}) {
   return (
     <Section>
       <SectionHeader
@@ -122,82 +136,82 @@ export function ReplySpeed({summary, error}: {summary: TimingSummary | null; err
         ) : !summary.messages && !summary.recent.length ? (
           <NoReplies />
         ) : (
-          <>
-            <div className="grid gap-4 p-4 sm:grid-cols-[auto_1fr] sm:gap-8">
-              <dl className="flex gap-6">
-                <div>
-                  <dt className="text-sm text-muted-foreground">Typical</dt>
-                  <dd className="tabular text-2xl font-semibold tracking-tight">{duration(summary.reply_ms_p50)}</dd>
-                </div>
-                <div>
-                  <dt className="text-sm text-muted-foreground">Slow replies</dt>
-                  <dd className="tabular text-2xl font-semibold tracking-tight">{duration(summary.reply_ms_p95)}</dd>
-                  <p className="text-xs text-muted-foreground">1 in 20 take longer</p>
-                </div>
-              </dl>
-              <div className="min-w-0">
-                <p className="mb-2 text-sm text-muted-foreground">Where a typical reply’s time goes</p>
-                <SplitBar
-                  label="Typical reply time by kind"
-                  parts={summary.stages.map(stage => ({category: stage.category, ms: stage.ms_p50}))}
-                />
+          <div className="grid gap-4 p-4 sm:grid-cols-[auto_1fr] sm:gap-8">
+            <dl className="flex gap-6">
+              <div>
+                <dt className="text-sm text-muted-foreground">Typical</dt>
+                <dd className="tabular text-2xl font-semibold tracking-tight">{duration(summary.reply_ms_p50)}</dd>
               </div>
+              <div>
+                <dt className="text-sm text-muted-foreground">Slow replies</dt>
+                <dd className="tabular text-2xl font-semibold tracking-tight">{duration(summary.reply_ms_p95)}</dd>
+                <p className="text-xs text-muted-foreground">1 in 20 take longer</p>
+              </div>
+            </dl>
+            <div className="min-w-0">
+              <p className="mb-2 text-sm text-muted-foreground">Where a typical reply’s time goes</p>
+              <SplitBar
+                label="Typical reply time by kind"
+                parts={summary.stages.map(stage => ({category: stage.category, ms: stage.ms_p50}))}
+              />
             </div>
-
-            {summary.stages.length > 0 && (
-              <Table aria-label="Reply time by stage">
-                <TableHeader>
-                  <TableRow>
-                    <TableHead scope="col">Stage</TableHead>
-                    <TableHead scope="col" className="hidden sm:table-cell">
-                      Kind
-                    </TableHead>
-                    <TableHead scope="col" className="text-right">
-                      Typical
-                    </TableHead>
-                    <TableHead scope="col" className="text-right">
-                      Slow
-                    </TableHead>
-                    <TableHead scope="col" className="hidden text-right sm:table-cell">
-                      Replies
-                    </TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {summary.stages.map(stage => (
-                    <TableRow key={stage.stage}>
-                      <TableCell className="py-2 sm:min-w-44">
-                        {stageName(stage.stage)}
-                        <span className="mt-1 block sm:hidden">
-                          <Kind category={stage.category} />
-                        </span>
-                      </TableCell>
-                      <TableCell className="hidden py-2 sm:table-cell">
-                        <Kind category={stage.category} />
-                      </TableCell>
-                      <TableCell className="tabular py-2 text-right whitespace-nowrap">
-                        {duration(stage.ms_p50)}
-                      </TableCell>
-                      <TableCell className="tabular py-2 text-right whitespace-nowrap">
-                        {duration(stage.ms_p95)}
-                      </TableCell>
-                      <TableCell className="tabular hidden py-2 text-right text-muted-foreground sm:table-cell">
-                        {stage.messages}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            )}
-            <p className="px-4 py-3 text-xs text-muted-foreground">
-              {Object.entries(timingCategories)
-                .filter(([id]) => id !== 'unmeasured')
-                .map(([id, kind]) => `${kind.label}: ${kindNote[id]}`)
-                .join(' · ')}
-            </p>
-          </>
+          </div>
         )}
       </div>
+    </Section>
+  );
+}
+
+function EveryStep({summary}: {summary: TimingSummary}) {
+  return (
+    <Section className="px-4 py-3">
+      <Details summary="Every step">
+        <Table aria-label="Reply time by stage">
+          <TableHeader>
+            <TableRow>
+              <TableHead scope="col">Stage</TableHead>
+              <TableHead scope="col" className="hidden sm:table-cell">
+                Kind
+              </TableHead>
+              <TableHead scope="col" className="text-right">
+                Typical
+              </TableHead>
+              <TableHead scope="col" className="text-right">
+                Slow
+              </TableHead>
+              <TableHead scope="col" className="hidden text-right sm:table-cell">
+                Replies
+              </TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {summary.stages.map(stage => (
+              <TableRow key={stage.stage}>
+                <TableCell className="py-2 sm:min-w-44">
+                  {stageName(stage.stage)}
+                  <span className="mt-1 block sm:hidden">
+                    <Kind category={stage.category} />
+                  </span>
+                </TableCell>
+                <TableCell className="hidden py-2 sm:table-cell">
+                  <Kind category={stage.category} />
+                </TableCell>
+                <TableCell className="tabular py-2 text-right whitespace-nowrap">{duration(stage.ms_p50)}</TableCell>
+                <TableCell className="tabular py-2 text-right whitespace-nowrap">{duration(stage.ms_p95)}</TableCell>
+                <TableCell className="tabular hidden py-2 text-right text-muted-foreground sm:table-cell">
+                  {stage.messages}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+        <p className="px-4 py-3 text-xs text-muted-foreground">
+          {Object.entries(timingCategories)
+            .filter(([id]) => id !== 'unmeasured')
+            .map(([id, kind]) => `${kind.label}: ${kindNote[id]}`)
+            .join(' · ')}
+        </p>
+      </Details>
     </Section>
   );
 }
@@ -205,72 +219,56 @@ export function ReplySpeed({summary, error}: {summary: TimingSummary | null; err
 const REPLIES = 10;
 
 /** The latest replies, ten a page; a row opens that reply's timing. */
-export function RecentReplies({summary, error}: {summary: TimingSummary | null; error: boolean}) {
+function RecentReplies({summary}: {summary: TimingSummary}) {
   const [page, setPage] = useState(0);
-  const recent = summary?.recent ?? [];
+  const chatName = useChatNames();
+  const recent = summary.recent;
   const shown = recent.slice(page * REPLIES, (page + 1) * REPLIES);
   return (
     <Section>
       <SectionHeader title="Recent replies" description="Open a reply to see where its time went." />
-      <div className="border-t">
-        {error && !summary ? (
-          <div className="p-4">
-            <LoadError what="reply timing" />
-          </div>
-        ) : !summary ? (
-          <LoadingRows rows={3} />
-        ) : !recent.length ? (
-          <NoReplies />
-        ) : (
-          <>
-            <Table stack aria-label="Recent replies">
-              <TableHeader>
-                <TableRow>
-                  <TableHead scope="col">Message arrived</TableHead>
-                  <TableHead scope="col">Note</TableHead>
-                  <TableHead scope="col" className="text-right">
-                    Not measured
-                  </TableHead>
-                  <TableHead scope="col" className="text-right">
-                    Reply time
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {shown.map(item => (
-                  <TableRow key={item.event_id} className="hover:bg-accent/50">
-                    <TableCell className="stacked:flex-1">
-                      <RowName onClick={() => setParams({reply: item.event_id})}>{dateTime(item.started_at)}</RowName>
-                    </TableCell>
-                    <TableCell className="text-muted-foreground stacked:order-1 stacked:w-full stacked:empty:hidden">
-                      {item.complete === false ? 'Incomplete' : slow(item.reply_ms, summary) ? 'Slower than usual' : ''}
-                    </TableCell>
-                    <TableCell className="tabular text-right whitespace-nowrap text-muted-foreground stacked:order-1">
-                      <CellName>Not measured</CellName>
-                      {duration(item.unmeasured_ms)}
-                    </TableCell>
-                    <TableCell
-                      className={cn(
-                        'tabular text-right font-medium whitespace-nowrap',
-                        slow(item.reply_ms, summary) && 'text-warning',
-                      )}
-                    >
-                      {duration(item.reply_ms)}
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-            <Pager
-              page={page}
-              hasNext={(page + 1) * REPLIES < recent.length}
-              onPage={setPage}
-              summary={`${recent.length} replies`}
-              labels={['Newer', 'Older']}
-            />
-          </>
-        )}
-      </div>
+      <Table stack aria-label="Recent replies">
+        <TableHeader>
+          <TableRow>
+            <TableHead scope="col">Chat</TableHead>
+            <TableHead scope="col">When</TableHead>
+            <TableHead scope="col" className="text-right">
+              Reply time
+            </TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {shown.map(item => {
+            const long = slow(item.reply_ms, summary);
+            const note = item.complete === false ? 'Incomplete' : long ? 'Slower than usual' : '';
+            return (
+              <TableRow key={item.event_id} className="hover:bg-accent/50">
+                <TableCell className="py-2 stacked:flex-1">
+                  <RowName onClick={() => setParams({reply: item.event_id})}>{chatName(item.scope)}</RowName>
+                </TableCell>
+                <TableCell className="py-2 whitespace-nowrap text-muted-foreground stacked:order-1 stacked:w-full stacked:pt-0">
+                  {item.started_at && (
+                    <time dateTime={item.started_at} title={dateTime(item.started_at)}>
+                      {ago(item.started_at)}
+                    </time>
+                  )}
+                </TableCell>
+                <TableCell className="tabular py-2 text-right whitespace-nowrap">
+                  <span className={long ? 'font-medium text-warning' : 'font-medium'}>{duration(item.reply_ms)}</span>
+                  {note && <span className="block text-xs text-muted-foreground">{note}</span>}
+                </TableCell>
+              </TableRow>
+            );
+          })}
+        </TableBody>
+      </Table>
+      <Pager
+        page={page}
+        hasNext={(page + 1) * REPLIES < recent.length}
+        onPage={setPage}
+        summary={`${recent.length} replies`}
+        labels={['Newer', 'Older']}
+      />
     </Section>
   );
 }
@@ -285,6 +283,9 @@ const kindNote: Record<string, string> = {
 const slow = (ms: number | null, summary: TimingSummary) =>
   ms != null && summary.reply_ms_p95 != null && ms >= summary.reply_ms_p95;
 
+/** Its own part, so that the chats are read only once a reply is open. */
+const ChatName = ({scope}: {scope: string}) => <bdi>{useChatNames()(scope)}</bdi>;
+
 export function ReplyDrawer({id}: {id: string | null}) {
   const valid = !!id && /^[a-f0-9]{64}$/.test(id);
   const {data, error} = useResource<Breakdown>(valid ? '/workflows/timings/' + id : null);
@@ -294,7 +295,14 @@ export function ReplyDrawer({id}: {id: string | null}) {
       open={!!id}
       onOpenChange={open => !open && setParams({reply: null})}
       title="Reply timing"
-      description={data?.started_at ? dateTime(data.started_at) : undefined}
+      description={
+        data && (
+          <>
+            <ChatName scope={data.scope} />
+            {data.started_at && ' · ' + dateTime(data.started_at)}
+          </>
+        )
+      }
       footer={
         valid && (
           <LinkButton href={href('messages', {source: id})} variant="outline">

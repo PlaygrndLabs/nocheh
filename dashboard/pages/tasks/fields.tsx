@@ -2,10 +2,10 @@
 import {NativeSelect, NativeSelectOption} from '@/components/ui/native-select';
 import {useResource} from '../../lib/resource';
 import {FormField} from '../../ui/form';
-import {scopeName, type Person, type Scope} from './model';
+import {archivedScopes, liveScopes, scopeName, type Person, type Scope} from './model';
 import {Chip, ChipList} from '../../ui/chip';
 
-/** The list a task belongs to: personal, or one project's own list. */
+/** The list a task belongs to: personal, or a project's own. An archived project takes no task, so only the one the task is in shows. */
 export function ListField({
   id,
   scopes,
@@ -21,13 +21,15 @@ export function ListField({
   disabled?: boolean;
   hint?: string;
 }) {
-  if (!scopes.some(row => row.id !== 'personal')) return null;
+  const offered = [...liveScopes(scopes), ...archivedScopes(scopes).filter(row => row.id === scope)];
+  if (!offered.some(row => row.id !== 'personal')) return null;
   return (
     <FormField label="List" htmlFor={id + '-list'} className="w-44" {...(hint ? {hint} : {})}>
       <NativeSelect id={id + '-list'} value={scope} disabled={disabled} onChange={event => onScope(event.target.value)}>
-        {scopes.map(row => (
+        {offered.map(row => (
           <NativeSelectOption key={row.id} value={row.id}>
             {scopeName(row)}
+            {row.state === 'archived' && ' (archived)'}
           </NativeSelectOption>
         ))}
       </NativeSelect>

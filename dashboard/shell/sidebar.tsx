@@ -1,4 +1,7 @@
-/** The side menu: every page with its tabs, how Nocheh is doing, and the links that belong to no page. */
+/**
+ * The side menu: every page, the live projects with their groups under Projects, how Nocheh is doing, and the links that
+ * belong to no page. A page's tabs are on the page itself; the menu lists them too once its chevron is pressed.
+ */
 import * as React from 'react';
 import {
   Activity,
@@ -45,15 +48,18 @@ import {
 } from '@/components/ui/sidebar';
 import {Spinner} from '@/components/ui/spinner';
 import {apiPost} from '../lib/api';
+import {useChatDirectory} from '../lib/chat-directory';
+import {chatName, type Chat} from '../lib/chats-model';
 import {useInboxCount} from '../lib/inbox';
 import {useParam} from '../lib/navigation';
 import {hiddenPages, pageTitles, tabLinks, type MenuPage} from '../lib/page-tabs';
 import {useResource} from '../lib/resource';
-import type {PageId} from '../lib/routes';
+import {href, type PageId} from '../lib/routes';
 import {useSettings} from '../lib/settings';
-import {issues} from '../lib/system-health';
+import {issues, needLook} from '../lib/system-health';
 import {setTheme, themeNames, useTheme} from '../lib/theme';
 import {cn} from '../lib/utils';
+import type {Project} from '../pages/projects/shared';
 import {SearchButton} from '../ui/command-search';
 import {LogoMark, Wordmark} from '../ui/logo';
 import {Dot, type Tone} from '../ui/status';
@@ -81,25 +87,71 @@ const groups: {label?: string; pages: PageId[]}[] = [
   {label: 'Setup and health', pages: ['connections', 'keys', 'usage', 'system', 'settings']},
 ];
 
-/** Which pages show their tabs in the menu; the open page does unless the owner folded it. */
-function useOpenGroups(page: PageId): [(id: PageId) => boolean, (id: PageId) => void] {
+/** Projects the menu lists; the Projects page has the rest. */
+const PROJECTS = 5;
+type MenuProject = {id: string; name: string; groups: Chat[]};
+
+/**
+ * The live projects with the groups Nocheh is on in, and which of them is open: a project's own page, or the page of a
+ * group or of one of its topics.
+ */
+function useMenuProjects(page: PageId): {projects: MenuProject[]; more: boolean; current: string | null} {
+  const {data} = useResource<{projects: Project[]}>('/projects?after=', 60000);
+  const chats = useChatDirectory(60000);
+  const project = useParam('project');
+  const chat = useParam('chat');
+  const live = (data?.projects ?? [])
+    .filter(item => item.state === 'active')
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const projects = live.slice(0, PROJECTS).map(item => ({
+    id: item.id,
+    name: item.name,
+    groups: (item.groups ?? [])
+      .map(group => chats.find(group))
+      .filter((group): group is Chat => !!group)
+      .sort((a, b) => chatName(a).localeCompare(chatName(b))),
+  }));
+  const open = page === 'projects' ? project : page === 'chats' ? chats.groupOf(chat) : null;
+  const listed = projects.some(item => item.id === open || item.groups.some(group => group.space_id === open));
+  return {projects, more: live.length > PROJECTS, current: listed ? open : null};
+}
+
+/** Which pages show their tabs in the menu: none until the owner opens one, kept in this browser. */
+function useOpenTabs(): [(id: PageId) => boolean, (id: PageId) => void] {
   const [chosen, setChosen] = React.useState<Partial<Record<PageId, boolean>>>(() => {
     try {
-      return JSON.parse(localStorage.getItem('nocheh.sidebar-groups.v1') || '{}');
+      return JSON.parse(localStorage.getItem('nocheh.menu-tabs.v1') || '{}');
     } catch {
       return {};
     }
   });
-  const isOpen = (id: PageId) => chosen[id] ?? id === page;
   const toggle = (id: PageId) =>
     setChosen(current => {
-      const next = {...current, [id]: !(current[id] ?? id === page)};
+      const next = {...current, [id]: !current[id]};
       try {
-        localStorage.setItem('nocheh.sidebar-groups.v1', JSON.stringify(next));
+        localStorage.setItem('nocheh.menu-tabs.v1', JSON.stringify(next));
       } catch {}
       return next;
     });
-  return [isOpen, toggle];
+  return [id => !!chosen[id], toggle];
+}
+
+/** Whether the owner folded the projects away, kept in this browser. */
+function useFolded(): [boolean, () => void] {
+  const [folded, setFolded] = React.useState(() => {
+    try {
+      return localStorage.getItem('nocheh.menu-projects.v1') === 'folded';
+    } catch {
+      return false;
+    }
+  });
+  const toggle = () => {
+    try {
+      localStorage.setItem('nocheh.menu-projects.v1', folded ? 'open' : 'folded');
+    } catch {}
+    setFolded(!folded);
+  };
+  return [folded, toggle];
 }
 
 /** How many things wait behind a page: a number beside its name, or a dot on its icon while the menu is folded. */
@@ -124,7 +176,22 @@ function Waiting({count, what, tone}: {count: number; what: string; tone: 'info'
   );
 }
 
-function PageItem({page, id, open, onToggle}: {page: PageId; id: PageId; open: boolean; onToggle: () => void}) {
+function PageItem({
+  id,
+  page,
+  active = page === id,
+  open,
+  onToggle,
+  children,
+}: {
+  id: PageId;
+  page: PageId;
+  active?: boolean;
+  open: boolean;
+  onToggle: () => void;
+  /** What the page holds, in place of its tabs. */
+  children?: React.ReactNode;
+}) {
   const {state, isMobile, setOpenMobile} = useSidebar();
   const inbox = useInboxCount();
   // Everything System › Health says needs a look, so a problem is seen without a Telegram notice.
@@ -133,31 +200,36 @@ function PageItem({page, id, open, onToggle}: {page: PageId; id: PageId; open: b
   const title = pageTitles[id];
   const Icon = icons[id];
   const close = () => setOpenMobile(false);
-  const tabs = state === 'collapsed' && !isMobile ? [] : tabLinks(id);
+  const folded = state === 'collapsed' && !isMobile;
+  const tabs = folded || children ? [] : tabLinks(id);
   const activeTab = page === id ? (tabs.find(tab => tab.id === view) ?? tabs[0])?.id : undefined;
+  const what = children ? 'the projects' : `${title} tabs`;
   return (
     <SidebarMenuItem>
-      <SidebarMenuButton asChild isActive={page === id} tooltip={title}>
-        <a href={'#' + id} onClick={close} aria-current={page === id ? 'page' : undefined}>
+      <SidebarMenuButton asChild isActive={active} tooltip={title}>
+        <a href={'#' + id} onClick={close} aria-current={active ? 'page' : undefined}>
           <Icon />
           <span>{title}</span>
           {id === 'inbox' && !!inbox && <Waiting count={inbox} what="waiting" tone="info" />}
           {id === 'system' && !!problems && (
-            <Waiting count={problems} what={problems === 1 ? 'needs a look' : 'need a look'} tone="bad" />
+            <Waiting count={problems} what={problems === 1 ? 'thing needs a look' : 'things need a look'} tone="bad" />
           )}
         </a>
       </SidebarMenuButton>
-      {tabs.length > 0 && (
+      {!folded && (children || tabs.length > 0) && (
         <SidebarMenuAction
           onClick={onToggle}
+          // The page shows the same tabs, so theirs waits for the pointer or the keyboard and the menu stays calm.
+          showOnHover={!children && !open}
           aria-expanded={open}
-          aria-label={`${open ? 'Hide' : 'Show'} ${title} tabs`}
+          aria-label={`${open ? 'Hide' : 'Show'} ${what}`}
           className="text-muted-foreground"
         >
           <ChevronRight aria-hidden className={cn('transition-transform', open && 'rotate-90')} />
         </SidebarMenuAction>
       )}
-      {tabs.length > 0 && open && (
+      {!folded && open && children}
+      {open && tabs.length > 0 && (
         <SidebarMenuSub aria-label={`${title} tabs`} className="mt-1 mr-0 gap-0.5 pr-0">
           {tabs.map(tab => (
             <SidebarMenuSubItem key={tab.id}>
@@ -174,22 +246,76 @@ function PageItem({page, id, open, onToggle}: {page: PageId; id: PageId; open: b
   );
 }
 
-/** Whether Nocheh's services answer, shown at the foot of the menu. */
+/** A project or a group in the menu: its name opens its own page. A long name is cut; pointing at it shows it whole. */
+function TreeItem({
+  href,
+  name,
+  icon: Icon,
+  active,
+  children,
+}: {
+  href: string;
+  name: string;
+  icon?: React.ComponentType<{className?: string}>;
+  active?: boolean;
+  children?: React.ReactNode;
+}) {
+  const {setOpenMobile} = useSidebar();
+  return (
+    <SidebarMenuSubItem>
+      <SidebarMenuSubButton asChild isActive={active} className="max-lg:h-8 data-[active=true]:font-medium">
+        <a href={href} title={name} onClick={() => setOpenMobile(false)} aria-current={active ? 'page' : undefined}>
+          {Icon && <Icon aria-hidden className="text-muted-foreground!" />}
+          <span dir="auto">{name}</span>
+        </a>
+      </SidebarMenuSubButton>
+      {children}
+    </SidebarMenuSubItem>
+  );
+}
+
+function ProjectTree({projects, more, current}: ReturnType<typeof useMenuProjects>) {
+  return (
+    <SidebarMenuSub aria-label="Projects and their groups" className="mt-0.5 mr-0 gap-0.5 pr-0">
+      {projects.map(project => (
+        <TreeItem
+          key={project.id}
+          href={href('projects', {project: project.id})}
+          name={project.name}
+          icon={FolderKanban}
+          active={current === project.id}
+        >
+          {project.groups.length > 0 && (
+            <SidebarMenuSub aria-label={`Groups of ${project.name}`} className="mt-0.5 mr-0 ml-[15px] gap-0.5 pr-0">
+              {project.groups.map(group => (
+                <TreeItem
+                  key={group.space_id}
+                  href={href('chats', {chat: group.space_id})}
+                  name={chatName(group)}
+                  icon={Users}
+                  active={current === group.space_id}
+                />
+              ))}
+            </SidebarMenuSub>
+          )}
+        </TreeItem>
+      ))}
+      {more && <TreeItem href={href('projects')} name="All projects" />}
+    </SidebarMenuSub>
+  );
+}
+
+/** How Nocheh is doing, at the foot of the menu: the same count as System's badge, Home and System › Health. */
 function HealthLink() {
   const {setOpenMobile} = useSidebar();
   const {data, error} = useResource<any>('/monitoring', 15000);
-  // The container list reads {unavailable: true} when Docker cannot be asked; never let that break every page.
-  const listed = data?.containers ?? data?.services;
-  const services: any[] = Array.isArray(listed) ? listed : [];
-  const unhealthy = services.filter(
-    row => row.expected_state === 'running' && !['running', 'healthy'].includes(String(row.state)),
-  ).length;
+  const list = issues(data);
   let tone: Tone = 'neutral';
   let text = 'Checking…';
-  if (error || (listed && !Array.isArray(listed))) [tone, text] = ['warn', 'Status unavailable'];
-  else if (data?.application?.ok === false) [tone, text] = ['bad', 'Nocheh is down'];
-  else if (unhealthy)
-    [tone, text] = ['warn', unhealthy === 1 ? '1 service needs a look' : `${unhealthy} services need a look`];
+  if (data?.application?.ok === false) [tone, text] = ['bad', 'Nocheh is down'];
+  else if (list.length) [tone, text] = [list.some(item => item.tone === 'bad') ? 'bad' : 'warn', needLook(list.length)];
+  // The services can't be listed when Docker can't be asked: then nobody can say that everything runs.
+  else if (error || (data && !Array.isArray(data.services))) [tone, text] = ['warn', 'Status unavailable'];
   else if (data) [tone, text] = ['good', 'Everything is running'];
   return (
     <SidebarMenuItem>
@@ -208,9 +334,12 @@ function HealthLink() {
 export function AppSidebar({page, onSearch}: {page: PageId; onSearch: () => void}) {
   const {state, isMobile, setOpenMobile, toggleSidebar} = useSidebar();
   const folded = state === 'collapsed' && !isMobile;
-  // Pages the owner took out of the menu in Settings › Features (ADR-0397); the page that is open always shows.
+  // Pages the owner took out of the menu in Settings › General (ADR-0397); the page that is open always shows.
   const hidden = hiddenPages(useSettings().saved('NOCHEH_MENU_HIDDEN'));
-  const [isOpen, toggleGroup] = useOpenGroups(page);
+  const tree = useMenuProjects(page);
+  const [treeFolded, toggleTree] = useFolded();
+  const [tabsOpen, toggleTabs] = useOpenTabs();
+  const treeShown = !folded && !treeFolded && tree.projects.length > 0;
   const theme = useTheme();
   const cycleTheme = () => setTheme(theme === 'system' ? 'light' : theme === 'light' ? 'dark' : 'system');
   const ThemeIcon = theme === 'dark' ? Moon : theme === 'light' ? Sun : Monitor;
@@ -254,9 +383,30 @@ export function AppSidebar({page, onSearch}: {page: PageId; onSearch: () => void
               <SidebarGroup key={index} className="py-1">
                 {label && <SidebarGroupLabel className="h-7">{label}</SidebarGroupLabel>}
                 <SidebarMenu className="gap-0.5">
-                  {shown.map(id => (
-                    <PageItem key={id} id={id} page={page} open={isOpen(id)} onToggle={() => toggleGroup(id)} />
-                  ))}
+                  {shown.map(id =>
+                    id === 'projects' && tree.projects.length > 0 ? (
+                      <PageItem
+                        key={id}
+                        id={id}
+                        page={page}
+                        // The open project or group is marked itself, not the page it is listed on.
+                        active={id === page && !(treeShown && tree.current)}
+                        open={!treeFolded}
+                        onToggle={toggleTree}
+                      >
+                        <ProjectTree {...tree} />
+                      </PageItem>
+                    ) : (
+                      <PageItem
+                        key={id}
+                        id={id}
+                        page={page}
+                        active={id === page && !(treeShown && tree.current)}
+                        open={tabsOpen(id)}
+                        onToggle={() => toggleTabs(id)}
+                      />
+                    ),
+                  )}
                 </SidebarMenu>
               </SidebarGroup>
             );

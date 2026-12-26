@@ -12,12 +12,12 @@ import {useEffect, useRef, useState} from 'react';
 import {Copy, ExternalLink, RefreshCw, Trash2, Unplug} from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
-import {NativeSelect, NativeSelectOption} from '@/components/ui/native-select';
+import {NativeSelect, NativeSelectOptGroup, NativeSelectOption} from '@/components/ui/native-select';
 import {apiPost, type ApiError} from '../../lib/api';
 import {copyingRow, offersDisconnect, pullsLine, type PullReads} from '../../lib/github';
 import {refreshResources, useResource} from '../../lib/resource';
 import {ago, dateTime} from '../../lib/system-format';
-import {Action} from '../../ui/action';
+import {Action, LinkButton} from '../../ui/action';
 import {Details} from '../../ui/details';
 import {Section, SectionHeader} from '../../ui/section';
 import {SettingRow} from '../../ui/setting';
@@ -40,10 +40,10 @@ type Copied = {
   copied_at: string;
   missing: boolean;
 };
-type RepoLink = {repo: string; project_id: string; pulls?: PullReads | null};
+export type RepoLink = {repo: string; project_id: string; pulls?: PullReads | null};
 type ProjectChoice = {id: string; name: string; state: string};
 type GithubApp = {name: string; account: string; install_url: string; settings_url: string};
-type GithubStatus = {
+export type GithubStatus = {
   connected: boolean;
   app: GithubApp | null;
   connected_at: number | null;
@@ -92,6 +92,19 @@ const removeText =
   'Cards still waiting for your approval are withdrawn and jobs waiting to start are stopped. Running jobs lose their box within a minute and go on without it. Copying it again later does not give it back to them. What jobs already read from it stays in their records, their history and backups; Remove does not erase it.';
 const missingText =
   'Nocheh makes a new copy. Cards still waiting for the missing one are withdrawn, jobs waiting to start are stopped, and jobs that read it never get the new one.';
+
+/** Every repository the app reads or keeps a copy of: its name by its lower-case name, as projects link it. */
+export function repositoryNames(status: GithubStatus | null): Map<string, string> {
+  const names = new Map<string, string>();
+  for (const listed of status?.listed ?? []) names.set(listed.name.toLowerCase(), listed.name);
+  for (const copy of status?.copies ?? []) names.set(copy.repo.toLowerCase(), copy.repo);
+  return names;
+}
+/** The project that uses a repository, by name; an archived one says so. */
+const projectLabel = (projects: ProjectChoice[], id: string) => {
+  const project = projects.find(item => item.id === id);
+  return project ? project.name + (project.state === 'active' ? '' : ', archived') : 'Another project';
+};
 
 /** A time github.py wrote, in epoch seconds. */
 const isoOf = (value: number | null) => (value === null ? null : new Date(value * 1000).toISOString());
@@ -277,7 +290,8 @@ export function GithubConnection() {
   }
   const linked = new Map((links.data?.repos ?? []).map(link => [link.repo, link.project_id]));
   const pullReads = new Map((links.data?.repos ?? []).map(link => [link.repo, link.pulls]));
-  const active = (projects.data?.projects ?? []).filter(project => project.state === 'active');
+  const everyProject = projects.data?.projects ?? [];
+  const active = everyProject.filter(project => project.state === 'active');
   const link = (repo: string, project: string) =>
     act('link:' + repo, async () => {
       await apiPost('/github-projects', {repo, project: project || null});
@@ -402,129 +416,134 @@ export function GithubConnection() {
             </div>
           )}
         </SettingRow>
-        <div className="border-t px-4 py-4">
-          <h3 className="text-sm font-medium">Repositories</h3>
-          {data.copies === null && (
-            <Notice tone="warn" className="mt-3">
-              Nocheh could not read its copies right now. Try again in a minute.
-            </Notice>
-          )}
-          {!rows.length ? (
-            <p className="mt-2 text-sm text-muted-foreground">
-              {data.connected
-                ? 'The app reads no repository yet. Choose repositories on GitHub, then refresh the list.'
-                : 'Connect GitHub to list the repositories its app reads.'}
-            </p>
-          ) : (
-            <ul className="mt-2 divide-y" aria-label="Repositories">
-              {rows.map(row => {
-                const saved = row.copy;
-                return (
-                  <li key={row.name} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
-                    <div className="min-w-0">
-                      <p className="truncate font-medium">
-                        {row.name}
-                        {row.listed && (
-                          <span className="ml-2 text-xs font-normal text-muted-foreground">
-                            {row.listed.private ? 'Private' : 'Public'}
-                          </span>
-                        )}
-                      </p>
-                      <p className="text-sm text-muted-foreground">
-                        {copyingName === row.name
-                          ? 'Copying… this can take a few minutes'
-                          : !saved
-                            ? 'Not copied'
-                            : saved.missing
-                              ? 'The copy is missing on this computer'
-                              : `${saved.branch} at ${saved.commit.slice(0, 7)}, copied ${ago(saved.copied_at)}, ${megabytes(saved.bytes)} MB, ${saved.files.toLocaleString('en-US')} files`}
-                      </p>
-                      {linked.has(row.name.toLowerCase()) && (
-                        <PullsLine reads={pullReads.get(row.name.toLowerCase())} settings={data.app?.settings_url} />
-                      )}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <NativeSelect
-                        size="sm"
-                        aria-label={'Who uses ' + row.name}
-                        className="w-auto"
-                        value={linked.get(row.name.toLowerCase()) ?? ''}
-                        disabled={busy === 'link:' + row.name}
-                        onChange={event => void link(row.name, event.target.value)}
-                      >
-                        <NativeSelectOption value="">You only</NativeSelectOption>
-                        {active.map(project => (
-                          <NativeSelectOption key={project.id} value={project.id}>
-                            Project: {project.name}
-                          </NativeSelectOption>
-                        ))}
-                        {(() => {
-                          const id = linked.get(row.name.toLowerCase());
-                          return id && !active.some(project => project.id === id) ? (
-                            <NativeSelectOption value={id}>An archived project</NativeSelectOption>
-                          ) : null;
-                        })()}
-                      </NativeSelect>
-                      {data.connected && (
-                        <Action
-                          size="sm"
-                          variant="outline"
-                          busy={copyingName === row.name}
-                          disabled={!!copying}
-                          onClick={() => void copy(row.name, !!saved?.missing)}
-                        >
-                          <Copy aria-hidden /> {saved ? 'Copy again' : 'Copy'}
-                        </Action>
-                      )}
-                      {saved && (
-                        <Action
-                          size="sm"
-                          variant="ghost"
-                          busy={busy === 'remove:' + row.name}
-                          onClick={() => void remove(row.name)}
-                        >
-                          <Trash2 aria-hidden /> Remove
-                        </Action>
-                      )}
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-          {data.connected && (
-            <div className="mt-3 flex flex-wrap gap-2 border-t pt-3">
-              <Action variant="ghost" busy={busy === 'list'} onClick={() => void refreshList()}>
-                <RefreshCw aria-hidden /> Refresh list
-              </Action>
-              <form
-                className="flex min-w-0 flex-1 basis-64 flex-wrap justify-end gap-2"
-                onSubmit={event => {
-                  event.preventDefault();
-                  void copy(other.trim()).then(copied => copied && setOther(''));
-                }}
-              >
-                <Input
-                  aria-label="Repository to copy"
-                  placeholder="owner/name"
-                  autoComplete="off"
-                  value={other}
-                  maxLength={140}
-                  className="min-w-0 flex-1 basis-48"
-                  onChange={event => setOther(event.target.value)}
-                />
-                <Action type="submit" variant="outline" busy={copyingElsewhere} disabled={!other.trim() || !!copying}>
-                  Copy
-                </Action>
-              </form>
-              {copyingElsewhere && (
-                <p className="basis-full text-right text-sm text-muted-foreground">
-                  Copying… this can take a few minutes
+        {/* Without the app there is nothing to list, unless copies or a failed read of them stayed. */}
+        {(data.connected || rows.length > 0 || data.copies === null) && (
+          <div className="border-t px-4 py-4">
+            <h3 className="text-sm font-medium">Repositories</h3>
+            {data.copies === null && (
+              <Notice tone="warn" className="mt-3">
+                Nocheh could not read its copies right now. Try again in a minute.
+              </Notice>
+            )}
+            {!rows.length ? (
+              data.connected && (
+                <p className="mt-2 text-sm text-muted-foreground">
+                  The app reads no repository yet. Choose repositories on GitHub, then refresh the list.
                 </p>
-              )}
-            </div>
-          )}
-        </div>
+              )
+            ) : (
+              <ul className="mt-2 divide-y" aria-label="Repositories">
+                {rows.map(row => {
+                  const saved = row.copy;
+                  return (
+                    <li key={row.name} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+                      <div className="min-w-0">
+                        <p className="truncate font-medium">
+                          {row.name}
+                          {row.listed && (
+                            <span className="ml-2 text-xs font-normal text-muted-foreground">
+                              {row.listed.private ? 'Private' : 'Public'}
+                            </span>
+                          )}
+                        </p>
+                        <p className="text-sm text-muted-foreground">
+                          {copyingName === row.name
+                            ? 'Copying… this can take a few minutes'
+                            : !saved
+                              ? 'Not copied'
+                              : saved.missing
+                                ? 'The copy is missing on this computer'
+                                : `${saved.branch} at ${saved.commit.slice(0, 7)}, copied ${ago(saved.copied_at)}, ${megabytes(saved.bytes)} MB, ${saved.files.toLocaleString('en-US')} files`}
+                        </p>
+                        {linked.has(row.name.toLowerCase()) && (
+                          <PullsLine reads={pullReads.get(row.name.toLowerCase())} settings={data.app?.settings_url} />
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <NativeSelect
+                          size="sm"
+                          aria-label={'Who uses ' + row.name}
+                          className="w-auto"
+                          value={linked.get(row.name.toLowerCase()) ?? ''}
+                          disabled={busy === 'link:' + row.name}
+                          onChange={event => void link(row.name, event.target.value)}
+                        >
+                          <NativeSelectOption value="">You only</NativeSelectOption>
+                          {active.map(project => (
+                            <NativeSelectOption key={project.id} value={project.id}>
+                              Project: {project.name}
+                            </NativeSelectOption>
+                          ))}
+                          {(() => {
+                            const id = linked.get(row.name.toLowerCase());
+                            return id && !active.some(project => project.id === id) ? (
+                              <NativeSelectOption value={id}>
+                                Project: {projectLabel(everyProject, id)}
+                              </NativeSelectOption>
+                            ) : null;
+                          })()}
+                        </NativeSelect>
+                        {data.connected && (
+                          <Action
+                            size="sm"
+                            variant="outline"
+                            busy={copyingName === row.name}
+                            disabled={!!copying}
+                            onClick={() => void copy(row.name, !!saved?.missing)}
+                          >
+                            <Copy aria-hidden /> {saved ? 'Copy again' : 'Copy'}
+                          </Action>
+                        )}
+                        {saved && (
+                          <Action
+                            size="sm"
+                            variant="ghost"
+                            busy={busy === 'remove:' + row.name}
+                            onClick={() => void remove(row.name)}
+                          >
+                            <Trash2 aria-hidden /> Remove
+                          </Action>
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            {data.connected && (
+              <div className="mt-3 flex flex-wrap gap-2 border-t pt-3">
+                <Action variant="ghost" busy={busy === 'list'} onClick={() => void refreshList()}>
+                  <RefreshCw aria-hidden /> Refresh list
+                </Action>
+                <form
+                  className="flex min-w-0 flex-1 basis-64 flex-wrap justify-end gap-2"
+                  onSubmit={event => {
+                    event.preventDefault();
+                    void copy(other.trim()).then(copied => copied && setOther(''));
+                  }}
+                >
+                  <Input
+                    aria-label="Repository to copy"
+                    placeholder="owner/name"
+                    autoComplete="off"
+                    value={other}
+                    maxLength={140}
+                    className="min-w-0 flex-1 basis-48"
+                    onChange={event => setOther(event.target.value)}
+                  />
+                  <Action type="submit" variant="outline" busy={copyingElsewhere} disabled={!other.trim() || !!copying}>
+                    Copy
+                  </Action>
+                </form>
+                {copyingElsewhere && (
+                  <p className="basis-full text-right text-sm text-muted-foreground">
+                    Copying… this can take a few minutes
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </Section>
   );
@@ -548,11 +567,12 @@ function PullsLine({reads, settings}: {reads: PullReads | null | undefined; sett
   );
 }
 
-/** A project's GitHub repositories on its page (ADR-0269): linked by name, used in its groups' code jobs and lookups.
- *  Each change saves at once. */
+/** A project's GitHub repositories (ADR-0269): linked by name, used in its groups' code jobs and lookups. Each change
+ *  saves at once. */
 export function ProjectGithub({project}: {project: {id: string; name: string}}) {
   const status = useResource<GithubStatus>('/connections/github');
   const links = useResource<{repos: RepoLink[]}>('/github-projects', 30000);
+  const projects = useResource<{projects: ProjectChoice[]; next: string | null}>('/projects?after=', 30000);
   const feedback = useFeedback();
   const [busy, setBusy] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -571,78 +591,135 @@ export function ProjectGithub({project}: {project: {id: string; name: string}}) 
       await refreshResources().catch(() => {});
     }
   };
-  const all = links.data?.repos ?? [];
-  const mine = all.filter(link => link.project_id === project.id).map(link => link.repo);
-  const taken = new Set(all.map(link => link.repo));
-  const names = new Map<string, string>();
-  for (const listed of status.data?.listed ?? []) names.set(listed.name.toLowerCase(), listed.name);
-  for (const copy of status.data?.copies ?? []) names.set(copy.repo.toLowerCase(), copy.repo);
-  const free = [...names.entries()].filter(([key]) => !taken.has(key)).sort((a, b) => a[0].localeCompare(b[0]));
+  if ((status.error && !status.data) || (links.error && !links.data))
+    return <LoadError what="this project’s GitHub" onRetry={() => void refreshResources()} />;
+  if (!status.data || !links.data)
+    return (
+      <Section>
+        <LoadingRows rows={2} />
+      </Section>
+    );
+  const data = status.data;
+  const mine = links.data.repos.filter(link => link.project_id === project.id);
+  const users = new Map(links.data.repos.map(link => [link.repo, link.project_id]));
+  const names = repositoryNames(data);
+  const others = [...names.entries()]
+    .filter(([key]) => users.get(key) !== project.id)
+    .sort((a, b) => a[0].localeCompare(b[0]));
+  const free = others.filter(([key]) => !users.has(key));
+  const taken = others.filter(([key]) => users.has(key));
+  const holder = (repo: string) => projectLabel(projects.data?.projects ?? [], users.get(repo.toLowerCase())!);
+  const link = async (repo: string) => {
+    if (
+      users.has(repo.toLowerCase()) &&
+      !(await feedback.confirm({
+        title: `Move ${repo} to ${project.name}?`,
+        body: `${holder(repo)} uses it now and loses it: a repository belongs to one project. Code jobs still waiting to start there with it are withdrawn.`,
+        confirm: 'Move it here',
+      }))
+    )
+      return;
+    await save(repo, true);
+  };
   return (
-    <Section aria-labelledby={'project-github-' + project.id}>
-      <SectionHeader
-        id={'project-github-' + project.id}
-        title="GitHub for this project"
-        description="Nocheh looks these repositories up in this project’s groups, and code jobs you start there read only these. Other projects and groups in no project never use them."
-      />
-      <div className="mt-3 grid gap-3 border-t px-4 py-4">
-        {problem && <Notice tone="bad">{problem}</Notice>}
-        {!status.data?.connected && (
-          <p className="text-sm text-muted-foreground">
-            Connect GitHub in Connections › GitHub app first.{' '}
-            <a className="underline" href="#connections?view=github">
-              Open it
-            </a>
-          </p>
-        )}
-        {mine.length ? (
-          <ul className="divide-y" aria-label="This project’s repositories">
-            {mine.map(repo => (
-              <li key={repo} className="flex items-center justify-between gap-2 py-2">
-                <div className="min-w-0">
-                  <p className="truncate font-medium">{names.get(repo) ?? repo}</p>
-                  <PullsLine
-                    reads={all.find(link => link.repo === repo)?.pulls}
-                    settings={status.data?.app?.settings_url}
-                  />
-                </div>
-                <Action size="sm" variant="ghost" busy={busy === repo} onClick={() => void save(repo, false)}>
-                  <Unplug aria-hidden /> Unlink
-                </Action>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="text-sm text-muted-foreground">No repository is linked to this project yet.</p>
-        )}
-        {free.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2">
-            <NativeSelect
-              size="sm"
-              aria-label="Repository to link"
-              className="w-auto"
-              value={choice}
-              onChange={event => setChoice(event.target.value)}
-            >
-              <NativeSelectOption value="">Choose a repository</NativeSelectOption>
-              {free.map(([key, name]) => (
-                <NativeSelectOption key={key} value={name}>
-                  {name}
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
-            <Action
-              size="sm"
-              variant="outline"
-              disabled={!choice}
-              busy={busy === choice}
-              onClick={() => void save(choice, true)}
-            >
-              Link
-            </Action>
+    <Section>
+      {problem && (
+        <div className="px-4 pt-4">
+          <Notice tone="bad">{problem}</Notice>
+        </div>
+      )}
+      {!data.connected && (
+        <SettingRow
+          title="GitHub app"
+          description={
+            data.reconnect
+              ? 'GitHub refused Nocheh’s app. Connect GitHub again to read these repositories.'
+              : 'Nocheh reads repositories through its own GitHub app. Connect it once, for every project.'
+          }
+        >
+          <div className="flex sm:justify-end">
+            <LinkButton size="default" variant="default" href="#connections?view=github">
+              Connect GitHub
+            </LinkButton>
           </div>
-        )}
-      </div>
+        </SettingRow>
+      )}
+      {(data.connected || mine.length > 0) && (
+        <div className="grid gap-3 border-t px-4 py-4 first:border-t-0">
+          {mine.length ? (
+            <ul className="divide-y" aria-label="This project’s repositories">
+              {mine.map(({repo, pulls}) => (
+                <li key={repo} className="flex items-center justify-between gap-2 py-2">
+                  <div className="min-w-0">
+                    <p className="truncate font-medium">{names.get(repo) ?? repo}</p>
+                    <PullsLine reads={pulls} settings={data.app?.settings_url} />
+                  </div>
+                  <Action size="sm" variant="ghost" busy={busy === repo} onClick={() => void save(repo, false)}>
+                    <Unplug aria-hidden /> Unlink
+                  </Action>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-sm text-muted-foreground">No repository is linked to this project yet.</p>
+          )}
+          {!free.length && taken.length > 0 && (
+            <p className="text-sm text-muted-foreground">
+              Every other repository belongs to another project. Linking one moves it here.
+            </p>
+          )}
+          {others.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <NativeSelect
+                size="sm"
+                aria-label="Repository to link"
+                className="w-auto max-w-full"
+                value={choice}
+                onChange={event => setChoice(event.target.value)}
+              >
+                <NativeSelectOption value="">Choose a repository</NativeSelectOption>
+                {free.map(([key, name]) => (
+                  <NativeSelectOption key={key} value={name}>
+                    {name}
+                  </NativeSelectOption>
+                ))}
+                {taken.length > 0 && (
+                  <NativeSelectOptGroup label="Used by another project">
+                    {taken.map(([key, name]) => (
+                      <NativeSelectOption key={key} value={name}>
+                        {name} (now: {holder(name)})
+                      </NativeSelectOption>
+                    ))}
+                  </NativeSelectOptGroup>
+                )}
+              </NativeSelect>
+              <Action
+                size="sm"
+                variant="outline"
+                disabled={!choice}
+                busy={!!choice && busy === choice}
+                onClick={() => void link(choice)}
+              >
+                Link
+              </Action>
+            </div>
+          ) : (
+            data.connected && (
+              <p className="text-sm text-muted-foreground">
+                The app reads no {names.size ? 'other ' : ''}repository. Add one on GitHub with{' '}
+                <a className="underline" href={data.app?.install_url}>
+                  Choose repositories
+                </a>
+                , then refresh the list in{' '}
+                <a className="underline" href="#connections?view=github">
+                  Connections › GitHub app
+                </a>
+                .
+              </p>
+            )
+          )}
+        </div>
+      )}
     </Section>
   );
 }

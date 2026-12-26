@@ -117,7 +117,7 @@ test('stage timings persist idempotently, bind provider waits and Inngest steps 
     await assert.rejects(eventBreakdown(stores,'0'.repeat(64)),{code:'event_not_found'});
     await control.query("INSERT INTO dispatches(event_id,source_reference,state,attempts) VALUES($1,'{}','done',1)",[id]);
     const summary=await stageSummary(stores,200);
-    assert.ok(summary.recent.some(item=>item.event_id===id));assert.ok(summary.stages.some(s=>s.stage==='llm'&&s.ms_p50>0));
+    assert.equal(summary.recent.find(item=>item.event_id===id)?.scope,result.scope);assert.ok(result.scope,'a reply names its chat');assert.ok(summary.stages.some(s=>s.stage==='llm'&&s.ms_p50>0));
 
     await control.query("UPDATE stage_timings SET recorded_at=now()-interval '15 days' WHERE event_id=$1 AND stage<>'llm'",[id]);
     assert.equal(await expireStageTimings(control,Date.now(),0),0,'zero days keeps every row');

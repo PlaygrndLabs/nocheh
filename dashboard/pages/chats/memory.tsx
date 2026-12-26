@@ -2,13 +2,16 @@
 import {ArrowRight} from 'lucide-react';
 import {Badge} from '@/components/ui/badge';
 import {useResource} from '../../lib/resource';
+import {setParams} from '../../lib/routes';
 import {type Chat} from '../../lib/chats-model';
 import {Action} from '../../ui/action';
 import {Details} from '../../ui/details';
 import {Section, SectionBody, SectionHeader} from '../../ui/section';
 import {StatusBadge, type Tone} from '../../ui/status';
 import {useFeedback} from '../../ui/overlay';
-import {ActionError, memoryRequestsHref, rulesHref, useAction, type Telegram} from './shared';
+import {answersPrivately, useChatMember} from '../members/hooks';
+import {ActionError, memoryRequestsHref, rulesHref, topicMemoryHref, useAction, type Telegram} from './shared';
+import {OpenRule} from './sharing';
 import {ChatSuggestions} from './suggestions';
 import type {ChatContext} from './detail';
 import {List} from '../../ui/list';
@@ -42,12 +45,16 @@ function Subhead({children, action}: {children: React.ReactNode; action?: React.
 export function MemoryCard({chat, telegram, context}: {chat: Chat; telegram: Telegram; context: ChatContext | null}) {
   const space = chat.space_id;
   const owner = chat.kind === 'private' && chat.owner === true;
+  const memberOf = useChatMember();
   const state = context?.memory?.availability;
   const badge = state ? availability[state] : null;
 
   let recall: string;
   if (owner) recall = 'Can recall everything Nocheh knows, from every chat.';
-  else if (chat.kind === 'private') recall = 'Nocheh doesn’t answer here, so nothing is recalled.';
+  else if (chat.kind === 'private')
+    recall = answersPrivately(memberOf(chat))
+      ? 'Can look up this chat, the groups they are in and the groups that share memory with those. Never your private chat.'
+      : 'Nocheh doesn’t answer here, so nothing is recalled.';
   else
     recall =
       (telegram.topicMemory === 'topic'
@@ -55,7 +62,7 @@ export function MemoryCard({chat, telegram, context}: {chat: Chat; telegram: Tel
           ? 'Recalls only this topic’s messages. Assistant notes are shared across the group.'
           : 'Each topic recalls only its own messages. Assistant notes are shared across the group.'
         : 'The whole group shares one memory: its main chat and every topic.') +
-      ' It never sees your private chat or other groups, except what you share below.';
+      ' It sees the groups of its project that share memory with it, and never your private chat or any other group, except what you share below.';
 
   return (
     <Section>
@@ -64,7 +71,7 @@ export function MemoryCard({chat, telegram, context}: {chat: Chat; telegram: Tel
         <p className="text-sm">
           {recall}{' '}
           {chat.kind !== 'private' && (
-            <a href={rulesHref({tab: 'defaults'})} className="link font-medium">
+            <a href={topicMemoryHref} className="link font-medium">
               Change topic memory
             </a>
           )}
@@ -176,9 +183,11 @@ function RulesInto({context}: {context: ChatContext | null}) {
         <List bordered>
           {rules.map(rule => (
             <li key={rule.id}>
-              <a
-                href={rulesHref({rule: rule.id})}
-                className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 hover:bg-accent/50"
+              {/* The rule opens over this chat, so closing it stays here. */}
+              <button
+                type="button"
+                onClick={() => setParams({rule: rule.id})}
+                className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 text-left outline-none hover:bg-accent/50 focus-visible:ring-[3px] focus-visible:ring-ring/50"
               >
                 <span className="min-w-0 flex-1 truncate text-sm font-medium" dir="auto">
                   {rule.name}
@@ -188,13 +197,14 @@ function RulesInto({context}: {context: ChatContext | null}) {
                   {rule.through_group ? ' · through its group' : ''}
                 </span>
                 <StatusBadge tone={rule.enabled ? 'good' : 'neutral'}>{rule.enabled ? 'On' : 'Off'}</StatusBadge>
-              </a>
+              </button>
             </li>
           ))}
         </List>
       ) : (
         <p className="text-sm text-muted-foreground">No other chat shares into this one.</p>
       )}
+      <OpenRule />
     </section>
   );
 }

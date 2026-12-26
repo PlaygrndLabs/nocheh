@@ -1,10 +1,11 @@
 /**
- * Schedules: every chat's schedules, set by asking in a chat, in one table (ADR-0266, ADR-0290). Each row can be paused,
- * resumed, run now or deleted, each press with Nocheh's grant for it; one Nocheh did not save shows as not running and can
- * only be deleted. The same page is a tab of the mini app.
+ * Schedules: every chat's schedules, set by asking in a chat, in one table (ADR-0266, ADR-0290), with the finished ones
+ * folded away under it. A schedule's name opens its runs. Each row can be paused, resumed, run now or deleted, each press
+ * with Nocheh's grant for it; one Nocheh did not save shows as not running and can only be deleted. The same page is a tab
+ * of the mini app.
  */
 import * as React from 'react';
-import {CalendarClock, History, Pause, Play, PlayCircle, Trash2} from 'lucide-react';
+import {CalendarClock, Pause, Play, PlayCircle, Trash2} from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import {NativeSelect, NativeSelectOption} from '@/components/ui/native-select';
 import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table';
@@ -15,14 +16,17 @@ import {refreshResources, useResource} from '../lib/resource';
 import {scheduleRowId} from '../lib/search';
 import {nextRunText, scheduleStateKey, scheduleWhen, type ScheduleStateKey} from '../lib/schedule-format';
 import {ago, dateTime, duration} from '../lib/system-format';
+import {cn} from '../lib/utils';
 import {SearchField, Toolbar} from '../ui/toolbar';
 import {ChoiceChips} from '../ui/choice';
-import {Action, LinkButton} from '../ui/action';
+import {Action} from '../ui/action';
+import {Details} from '../ui/details';
+import {RowName} from '../ui/list';
 import {Section} from '../ui/section';
 import {EmptyState, LoadError, LoadingRows} from '../ui/states';
 import {StatusBadge, type Tone} from '../ui/status';
 import {useFeedback} from '../ui/overlay';
-import {Page} from '../ui/page';
+import {Page, PhoneContext} from '../ui/page';
 import {href, setParams} from '../lib/routes';
 import {zoneName} from './settings/general';
 
@@ -139,6 +143,22 @@ function byState(a: Schedule, b: Schedule): number {
   return next(a) - next(b) || a.name.localeCompare(b.name);
 }
 
+/** The page's first line: how many run, when the next one does, and whether a last run failed. */
+function summaryOf(live: Schedule[]): string | undefined {
+  if (!live.length) return undefined;
+  const on = live.filter(row => scheduleStateKey(row) === 'on');
+  const next = on.map(row => row.next_run_at).filter((at): at is string => !!at);
+  const soonest = next.sort((a, b) => Date.parse(a) - Date.parse(b))[0];
+  const when = soonest && nextRunText(soonest).replace(/^(Today|Tomorrow), /, (_, day) => day.toLowerCase() + ' at ');
+  const failed = live.filter(row => lastResult(row).tone === 'bad').length;
+  return [
+    on.length ? `${on.length} on${when ? `, next ${when}` : ''}.` : 'None is on now.',
+    failed && `${failed} failed last time.`,
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
 export default function Schedules({settingsLink = true}: {settingsLink?: boolean}) {
   // While a run starts or runs, the page follows it every two seconds, so its result shows without a reload.
   const [poll, setPoll] = React.useState(15000);
@@ -170,6 +190,9 @@ export default function Schedules({settingsLink = true}: {settingsLink?: boolean
     .filter(row => !words || row.name.toLocaleLowerCase().includes(words))
     .sort(byState);
   const filtered = state !== 'all' || !!chat || !!words;
+  // Finished ones are kept out of the way, unless they are what was asked for.
+  const live = state === 'finished' ? shown : shown.filter(row => scheduleStateKey(row) !== 'finished');
+  const finished = state === 'finished' ? [] : shown.filter(row => scheduleStateKey(row) === 'finished');
   const stateOptions = (['all', 'on', 'paused', 'finished', 'not_saved'] as StateFilter[])
     .filter(key => key !== 'not_saved' || counts[key] > 0 || key === state)
     .map(key => ({
@@ -178,11 +201,7 @@ export default function Schedules({settingsLink = true}: {settingsLink?: boolean
       count: counts[key],
     }));
   return (
-    <Page
-      title="Schedules"
-      description="Things Nocheh does at a set time. Ask in your private chat to add one. Your private chat's results come with no card; a group's wait for your yes."
-    >
-      <OwnerTimeZone settingsLink={settingsLink} />
+    <Page title="Schedules" description={summaryOf(rows.filter(row => scheduleStateKey(row) !== 'finished'))}>
       {rows.length > 0 && (
         <Toolbar>
           <ChoiceChips
@@ -220,92 +239,138 @@ export default function Schedules({settingsLink = true}: {settingsLink?: boolean
           </div>
         </Toolbar>
       )}
-      <Section>
-        {error ? (
-          <div className="p-4">
-            <LoadError what="the schedules" />
-          </div>
-        ) : !data ? (
-          <LoadingRows rows={4} />
-        ) : !rows.length ? (
-          <EmptyState icon={CalendarClock} title="No schedules yet">
-            Ask in your private chat, for example “every weekday at 8, send me a short brief”.
-          </EmptyState>
-        ) : !shown.length ? (
-          <EmptyState icon={CalendarClock} title="No schedules match">
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                setSearch('');
-                setParams({state: null, chat: null});
-              }}
-            >
-              Show all schedules
-            </Button>
-          </EmptyState>
-        ) : (
-          <Table aria-label="Schedules">
-            <TableHeader>
-              <TableRow>
-                <TableHead scope="col">Name</TableHead>
-                <TableHead scope="col" className="hidden md:table-cell">
-                  Chat
-                </TableHead>
-                <TableHead scope="col" className="hidden sm:table-cell">
-                  When
-                </TableHead>
-                <TableHead scope="col" className="hidden sm:table-cell">
-                  State
-                </TableHead>
-                <TableHead scope="col" className="hidden sm:table-cell">
-                  Next run
-                </TableHead>
-                <TableHead scope="col" className="hidden sm:table-cell">
-                  Last result
-                </TableHead>
-                <TableHead scope="col">
-                  <span className="sr-only">Actions</span>
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {shown.map(row => (
-                <ScheduleRow key={row.profile + ':' + row.id} row={row} zone={zone} />
-              ))}
-            </TableBody>
-          </Table>
-        )}
-      </Section>
+      {(error || !filtered || live.length > 0 || !finished.length) && (
+        <Section>
+          {error ? (
+            <div className="p-4">
+              <LoadError what="the schedules" />
+            </div>
+          ) : !data ? (
+            <LoadingRows rows={4} />
+          ) : !rows.length ? (
+            <EmptyState icon={CalendarClock} title="No schedules yet">
+              Ask in your private chat, for example “every weekday at 8, send me a short brief”.
+            </EmptyState>
+          ) : !shown.length ? (
+            <EmptyState icon={CalendarClock} title="No schedules match">
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setSearch('');
+                  setParams({state: null, chat: null});
+                }}
+              >
+                Show all schedules
+              </Button>
+            </EmptyState>
+          ) : live.length ? (
+            <ScheduleTable label="Schedules" rows={live} zone={zone} />
+          ) : (
+            <EmptyState icon={CalendarClock} title="Nothing is scheduled now">
+              Ask in your private chat to add one, for example “every weekday at 8, send me a short brief”.
+            </EmptyState>
+          )}
+        </Section>
+      )}
+      {finished.length > 0 && (
+        // What was searched for shows, folded or not, and so does all that a chosen chat has.
+        <Details
+          key={words + (chat ?? '')}
+          summary={`Finished (${finished.length})`}
+          open={!!words || (filtered && !live.length)}
+        >
+          <Section>
+            <ScheduleTable label="Finished schedules" rows={finished} zone={zone} />
+          </Section>
+        </Details>
+      )}
       {filtered && shown.length > 0 && (
         <p className="text-xs text-muted-foreground">
           Showing {shown.length} of {rows.length} schedules.
         </p>
       )}
+      {data && <HowTheyRun settingsLink={settingsLink} />}
     </Page>
   );
 }
 
-/**
- * The owner's time zone, read only: it is set once in Settings › General (ADR-0312), and new schedules set in the owner's
- * private chat run in it. Schedules already set keep theirs. The mini app has no settings, so it names where to change it.
- */
-function OwnerTimeZone({settingsLink}: {settingsLink: boolean}) {
-  const {data} = useResource<{time_zone: string}>('/tasks/settings');
-  const value = data?.time_zone;
-  if (!value) return null;
+function ScheduleTable({label, rows, zone}: {label: string; rows: Schedule[]; zone: string | null}) {
   return (
-    <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
-      <span>
-        New schedules run in your time zone, <span className="font-medium text-foreground">{zoneName(value)}</span>.
-        {!settingsLink && ' Change it in the dashboard’s Settings › General, or tell Nocheh in your private chat.'}
-      </span>
-      {settingsLink && (
-        <LinkButton href={href('settings', {view: 'general'})} variant="ghost">
-          Change in Settings › General
-        </LinkButton>
+    <Table aria-label={label}>
+      <TableHeader>
+        <TableRow>
+          <TableHead scope="col">Name</TableHead>
+          <TableHead scope="col" className="hidden xl:table-cell">
+            Chat
+          </TableHead>
+          <TableHead scope="col" className="hidden xl:table-cell">
+            When
+          </TableHead>
+          <TableHead scope="col" className="hidden xl:table-cell">
+            State
+          </TableHead>
+          <TableHead scope="col" className="hidden xl:table-cell">
+            Next run
+          </TableHead>
+          <TableHead scope="col" className="hidden xl:table-cell">
+            Last result
+          </TableHead>
+          <TableHead scope="col">
+            <span className="sr-only">Actions</span>
+          </TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {rows.map(row => (
+          <ScheduleRow key={row.profile + ':' + row.id} row={row} zone={zone} />
+        ))}
+      </TableBody>
+    </Table>
+  );
+}
+
+/**
+ * What a schedule does and how to add one, under the table, with the owner's time zone, read only: it is set once in
+ * Settings › General (ADR-0312), and new schedules set in the owner's private chat run in it. Schedules already set keep
+ * theirs. The mini app has no settings, so it names where to change it.
+ */
+function HowTheyRun({settingsLink}: {settingsLink: boolean}) {
+  const {data} = useResource<{time_zone: string}>('/tasks/settings');
+  const zone = data?.time_zone;
+  return (
+    <div className="space-y-1 text-sm text-muted-foreground">
+      <p>
+        Ask in your private chat to add one. Results in your private chat come with no card; a group’s wait for your
+        yes.
+      </p>
+      {zone && (
+        <p>
+          New schedules run in your time zone, <span className="font-medium text-foreground">{zoneName(zone)}</span>.{' '}
+          {settingsLink ? (
+            <a href={href('settings', {view: 'general'})} className="link">
+              Change in Settings › General
+            </a>
+          ) : (
+            'Change it in the dashboard’s Settings › General, or tell Nocheh in your private chat.'
+          )}
+        </p>
       )}
-    </p>
+    </div>
+  );
+}
+
+/** Where a schedule's results go: that chat's page, except in the mini app, which has none. */
+function ChatLink({row, className}: {row: Schedule; className?: string}) {
+  const name = scheduleChat(row);
+  if (React.useContext(PhoneContext)) return <span className={className}>{name}</span>;
+  return (
+    <a
+      href={href('chats', {chat: row.scope})}
+      className={cn('underline-offset-4 hover:text-foreground hover:underline', className)}
+    >
+      {name}
+    </a>
   );
 }
 
@@ -354,43 +419,59 @@ function ScheduleRow({row, zone}: {row: Schedule; zone: string | null}) {
     <>
       <TableRow id={scheduleRowId(row)} className={stateKey === 'finished' ? 'text-muted-foreground' : undefined}>
         <TableCell>
-          <div className="font-medium" dir="auto">
-            {row.name || 'Unnamed schedule'}
+          <div>
+            <RowName aria-expanded={log} title="Its runs" onClick={() => setLog(open => !open)}>
+              {row.name || 'Unnamed schedule'}
+            </RowName>
           </div>
-          <div className="text-xs text-muted-foreground md:hidden" dir="auto">
-            {scheduleChat(row)}
+          <div className="text-xs text-muted-foreground xl:hidden" dir="auto">
+            <ChatLink row={row} />
           </div>
-          {/* On a phone the row's other columns fold in here. */}
-          <div className="text-xs text-muted-foreground sm:hidden">
+          {/* Where the other columns have no room, they fold in here. */}
+          <div className="text-xs text-muted-foreground xl:hidden">
             {when}
+            {ownZone && ' · ' + ownZone}
             {stateKey === 'on' && nextRun(row) !== '—' && ' · Next: ' + nextRun(row)}
           </div>
-          <div className="mt-1 sm:hidden">
+          <div className="mt-1 flex flex-wrap items-center gap-1.5 xl:hidden">
             <StatusBadge tone={state.tone} dot title={state.hint}>
               {state.label}
             </StatusBadge>
-            {stateKey === 'not_saved' && <span className="ml-2 text-xs text-muted-foreground">{nextRun(row)}</span>}
+            {result.tone === 'bad' || result.tone === 'warn' ? (
+              <StatusBadge tone={result.tone} title={row.last_run_at ? dateTime(row.last_run_at) : undefined}>
+                {result.label} last time
+              </StatusBadge>
+            ) : row.running || row.pending ? (
+              <StatusBadge tone={result.tone}>{result.label}</StatusBadge>
+            ) : (
+              row.last_run_at && (
+                <span className="text-xs text-muted-foreground" title={dateTime(row.last_run_at)}>
+                  Last run {ago(row.last_run_at)}
+                </span>
+              )
+            )}
+            {stateKey === 'not_saved' && <span className="text-xs text-muted-foreground">{nextRun(row)}</span>}
           </div>
         </TableCell>
-        <TableCell className="hidden md:table-cell" dir="auto">
-          {scheduleChat(row)}
+        <TableCell className="hidden xl:table-cell" dir="auto">
+          <ChatLink row={row} />
         </TableCell>
-        <TableCell className="hidden whitespace-nowrap sm:table-cell" title={row.schedule || undefined}>
+        <TableCell className="hidden whitespace-nowrap xl:table-cell" title={row.schedule || undefined}>
           <span>{when}</span>
           {ownZone && <div className="text-xs text-muted-foreground">{ownZone}</div>}
         </TableCell>
-        <TableCell className="hidden whitespace-nowrap sm:table-cell">
+        <TableCell className="hidden whitespace-nowrap xl:table-cell">
           <StatusBadge tone={state.tone} dot title={state.hint}>
             {state.label}
           </StatusBadge>
         </TableCell>
         <TableCell
-          className="hidden whitespace-nowrap sm:table-cell"
+          className="hidden whitespace-nowrap xl:table-cell"
           title={row.next_run_at ? dateTime(row.next_run_at) : undefined}
         >
           {nextRun(row)}
         </TableCell>
-        <TableCell className="hidden whitespace-nowrap sm:table-cell">
+        <TableCell className="hidden whitespace-nowrap xl:table-cell">
           <span className="inline-flex items-center gap-2">
             <StatusBadge tone={result.tone} dot title={row.last_run_at ? dateTime(row.last_run_at) : undefined}>
               {result.label}
@@ -403,16 +484,6 @@ function ScheduleRow({row, zone}: {row: Schedule; zone: string | null}) {
         </TableCell>
         <TableCell className="whitespace-nowrap text-right">
           <div className="inline-flex gap-1">
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              onClick={() => setLog(open => !open)}
-              aria-label="Runs"
-              aria-expanded={log}
-              title="Runs"
-            >
-              <History aria-hidden />
-            </Button>
             {row.state !== 'completed' && row.saved !== false && (
               <Action
                 size="icon-sm"

@@ -27,6 +27,21 @@ type Provider = ProviderRow & {unsaved?: boolean; newKey?: boolean};
 type Listing = {models: string[]; url?: string; error?: string; loading?: boolean; retry?: () => void};
 
 const PRESET_KEY: Record<string, string> = {openai: 'OPENAI_API_KEY', anthropic: 'ANTHROPIC_API_KEY'};
+/** Every setting this tab edits, so that its unsaved edits mark this tab and Advanced doesn't list them again. */
+export const modelKeys = [
+  'NOCHEH_PROVIDER',
+  'NOCHEH_MODEL',
+  'NOCHEH_PROVIDERS',
+  'NOCHEH_PROVIDER_KEYS',
+  ...Object.values(PRESET_KEY),
+  ...['REPLY', 'MEMORY', 'GUARD', 'IMAGE', 'EMBEDDING', 'TRANSCRIPTION'].flatMap(part => [
+    `NOCHEH_${part}_PROVIDER`,
+    `NOCHEH_${part}_MODEL`,
+  ]),
+  'NOCHEH_REPLY_BACKUP_MODEL',
+  'NOCHEH_MEMORY_LOOKUP_MODEL',
+  'NOCHEH_MONTHLY_LIMIT_USD',
+];
 const PART_TEXT: Record<string, {title: string; hint: string}> = {
   reply: {title: 'Replies', hint: 'Writes every answer in Telegram.'},
   memory: {title: 'Memory', hint: 'Learns from messages and answers questions about what Nocheh remembers.'},

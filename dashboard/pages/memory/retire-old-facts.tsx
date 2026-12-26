@@ -1,8 +1,8 @@
 /**
- * The two ways long-term memory hides facts, both off by default; a hidden fact can be brought back. "Hide replaced
- * facts" is Honcho's own clean-up, its dreams (ADR-0298), on Memory › Long-term memory › Clean up: saved with the page
- * and applied by restarting long-term memory. "Hide unused facts" is Nocheh's own rule (ADR-0299), on Memory › Facts:
- * saved at once in its dialog.
+ * The two ways long-term memory hides facts, both off by default and kept apart as the owner chose (ADR-0299); a hidden
+ * fact can be brought back from Facts › Hidden. "Hide replaced facts" is Honcho's own clean-up, its dreams (ADR-0298):
+ * a row of Long-term memory › Learning and clean-up, saved with the page and applied by restarting long-term memory.
+ * "Hide unused facts" is Nocheh's own rule: a row of Facts › Hidden, saved at once in its dialog.
  */
 import {useState} from 'react';
 import {Button} from '@/components/ui/button';
@@ -12,8 +12,7 @@ import {useResource} from '../../lib/resource';
 import {useSettings} from '../../lib/settings';
 import {Action} from '../../ui/action';
 import {FormField} from '../../ui/form';
-import {Section, SectionHeader} from '../../ui/section';
-import {ToggleCard} from '../../ui/setting';
+import {SettingRow} from '../../ui/setting';
 import {Notice} from '../../ui/states';
 import {Dialog, useFeedback} from '../../ui/overlay';
 import {Unsaved} from '../settings/telegram';
@@ -32,69 +31,66 @@ export type CleanUp = {
 
 const day = (value: string) => new Date(value).toLocaleDateString(undefined, {dateStyle: 'medium'});
 
-export function RetireOldFactsCard() {
+export function RetireOldFactsRow() {
   const s = useSettings();
   const field = s.field(retireKey);
   if (!field) return null;
   return (
-    <ToggleCard
-      id="memory-retire-old-facts"
-      title="Hide replaced facts"
-      label="Hide replaced facts"
-      badge={<Unsaved show={s.changed(retireKey)} />}
-      description={
+    <SettingRow
+      title={
         <>
-          Honcho’s own clean-up. It rereads what it learned and hides a fact once a newer one replaces it, such as
-          “lives in Paris” after “moved to Berlin”. A hidden fact is not deleted; bring it back from Hidden facts.
-          <span className="mt-1 block">
-            Costs extra: up to about 22 memory-model calls a run, at most every 8 hours, counted in the memory thinking
-            limit.
-          </span>
+          Hide replaced facts <Unsaved show={s.changed(retireKey)} />
         </>
       }
-      checked={s.value(retireKey) === 'true'}
-      disabled={s.busy}
-      onChange={on => s.set(retireKey, on ? 'true' : 'false')}
-    />
+      htmlFor="memory-retire-old-facts"
+      description="Honcho’s own clean-up: it hides a fact once a newer one replaces it. Costs extra: up to about 22 memory-model calls a run, at most every 8 hours, counted in the memory thinking limit."
+    >
+      <Switch
+        id="memory-retire-old-facts"
+        aria-label="Hide replaced facts"
+        checked={s.value(retireKey) === 'true'}
+        disabled={s.busy}
+        onCheckedChange={on => s.set(retireKey, on ? 'true' : 'false')}
+      />
+    </SettingRow>
   );
 }
 
-/** Nocheh's own rule for long-term memory's facts, on Memory › Facts. */
-export function HideUnusedCard() {
+export function HideUnusedRow() {
   const rule = useResource<CleanUp>('/memory/clean-up', 60000);
   const [editing, setEditing] = useState(false);
   const data = rule.data;
   if (!data) return null;
   const days = data.hide_unused_days;
   const waiting = days !== null && data.starts_at !== null && Date.parse(data.starts_at) > Date.now();
+  const last =
+    waiting || days === null || data.last_hidden === null || !data.swept_at
+      ? ''
+      : ` Last check ${day(data.swept_at)}: ${data.last_hidden.toLocaleString()} hidden.`;
   return (
-    <Section>
-      <SectionHeader
-        title="Hide unused facts"
-        description="Nocheh’s own rule for facts in long-term memory, off until you turn it on. It hides a fact when no reply used it and no chat mentioned it again for the number of days you choose. Free: it only compares dates, once a day. Hidden facts are listed under Long-term memory › Clean up, where you can bring them back."
-      />
-      <div className="flex items-start justify-between gap-4 border-t px-4 py-4">
-        <p className="min-w-0 text-sm">
-          {days === null ? 'Off' : `On: after ${days.toLocaleString()} days`}
-          {waiting && (
-            <span className="text-muted-foreground">
-              {' '}
-              · Nocheh started counting on {day(data.tracking_since)}, so nothing is hidden before{' '}
-              {day(data.starts_at!)}
-            </span>
-          )}
-          {!waiting && days !== null && data.last_hidden !== null && data.swept_at && (
-            <span className="text-muted-foreground">
-              {' '}
-              · Last check {day(data.swept_at)}: {data.last_hidden.toLocaleString()} hidden
-            </span>
-          )}
-        </p>
-        <div className="shrink-0">
-          <Button variant="outline" size="sm" onClick={() => setEditing(true)}>
-            Change
-          </Button>
-        </div>
+    <SettingRow
+      title="Hide unused facts"
+      htmlFor="memory-hide-unused"
+      description={
+        'Nocheh’s own rule: it hides a fact no reply used and no chat mentioned again for the days you choose. Free: it only compares dates, once a day.' +
+        (waiting
+          ? ` Nocheh started counting on ${day(data.tracking_since)}, so nothing is hidden before ${day(data.starts_at!)}.`
+          : last)
+      }
+    >
+      <div className="flex items-center gap-3 sm:justify-end">
+        <span className="text-sm text-muted-foreground">
+          {days === null ? 'Off' : `After ${days.toLocaleString()} days`}
+        </span>
+        <Button
+          id="memory-hide-unused"
+          variant="outline"
+          size="sm"
+          aria-label="Change Hide unused facts"
+          onClick={() => setEditing(true)}
+        >
+          Change
+        </Button>
       </div>
       <Dialog
         open={editing}
@@ -104,7 +100,7 @@ export function HideUnusedCard() {
       >
         <HideUnusedForm rule={data} onSaved={() => setEditing(false)} />
       </Dialog>
-    </Section>
+    </SettingRow>
   );
 }
 

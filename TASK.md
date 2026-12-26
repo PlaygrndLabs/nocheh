@@ -102,10 +102,12 @@ Nocheh is in development mode and not yet released. Everything below is built an
   hiding replaced facts.
 - Dashboard: every page, the owner's mini app and the members' app are built from shadcn/ui parts in one neutral look;
   the menu has three groups, and Projects is a page of its own
-  ([ADR-0466](docs/adr/0466-the-whole-dashboard-is-built-from-shadcn-ui-parts.md)); checked in the preview, not yet on
-  a live install or in a real Telegram app.
-- Mini app: light by default with a Look choice; opens on a Tasks page made for a phone (one list picker, number
-  tiles, short rows with a tick, an add sheet that needs only a title, a full-page task); Health, archive and trash and signing out are
+  ([ADR-0466](docs/adr/0466-the-whole-dashboard-is-built-from-shadcn-ui-parts.md)). Projects, groups and topics show as
+  a tree in the menu and on every page that lists them, a name opens the thing itself, and each page was put in order
+  again ([ADR-0523](docs/adr/0523-things-inside-each-other-show-as-a-tree.md)); checked in the preview, not yet on a
+  live install or in a real Telegram app.
+- Mini app: light by default with a Look choice; opens on a Tasks page made for a phone (one list picker, a
+  List / Board switch, number tiles, short rows with a tick, an add sheet that needs only a title, a full-page task); Health, archive and trash and signing out are
   under More ([ADR-0391](docs/adr/0391-the-mini-apps-tasks-page-is-made-for-a-phone.md)). The members' app opens on
   one numbered to-do list with a menu, adds many to-dos at once, and lets members with write access reorder the list
   and hand a task's turn ([ADR-0452](docs/adr/0452-the-members-app-is-one-to-do-list.md)), built from shadcn/ui parts
@@ -124,7 +126,7 @@ Nocheh is in development mode and not yet released. Everything below is built an
   workspace's groups. A project can have its own stages ([ADR-0392](docs/adr/0392-a-project-can-have-its-own-stages.md)).
   A task can track its topic, and the dashboard's Tasks page lists the tracked topics with their stage, who they wait
   on and their priority ([ADR-0393](docs/adr/0393-a-task-tracks-its-topic.md)); the members' app reads and writes the
-  same tasks. The owner's mini app and the members' app each have a Board tab for them. A tracked topic's stage shows at the end of its Telegram topic name,
+  same tasks. The members' app has a Board page for them, and the owner's mini app marks them in its task list. A tracked topic's stage shows at the end of its Telegram topic name,
   with no message ([ADR-0394](docs/adr/0394-a-tracked-topics-stage-shows-in-its-name.md)); not yet checked on a live
   group. Tasks follow what the groups say ([ADR-0395](docs/adr/0395-tasks-follow-what-the-groups-say.md)): the reader,
   its switch in Settings › Tasks, on by default, and the Tasks › Updates tab are built. `tools/acceptance/task_read_eval.py`

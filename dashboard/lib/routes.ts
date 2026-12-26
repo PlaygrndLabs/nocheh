@@ -47,6 +47,12 @@ const viewAliases: Partial<Record<PageId, Record<string, string>>> = {
   messages: {messages: '', imports: 'import'},
   memory: {working: 'notes', learned: 'facts', relations: 'people', graph: 'people', honcho: 'longterm'},
   system: {health: '', connections: '', maintenance: 'backups'},
+  settings: {features: '', speed: 'advanced'},
+  connections: {connections: '', yours: '', projects: ''},
+};
+/** The same for a page's sub-tabs, in `?tab=`. */
+const tabAliases: Partial<Record<PageId, Record<string, string>>> = {
+  usage: {days: '', replies: 'speed'},
 };
 
 /**
@@ -75,6 +81,9 @@ export function resolveRoute(hash: string): {page: PageId; hash: string | null} 
   // Connections was a Settings tab, with Notion and GitHub sub-tabs; it is its own page now (ADR-0271).
   if (page === 'settings' && view === 'connections')
     return {page: 'connections', hash: params.get('tab') === 'github' ? '#connections?view=github' : '#connections'};
+  // Runs were an Inbox tab; a schedule's runs are on the Schedules page.
+  if (page === 'inbox' && (view === 'runs' || params.get('tab') === 'runs' || params.has('run')))
+    return {page: 'schedules', hash: '#schedules'};
   // Projects was a Memory tab; it is its own page now (ADR-0466).
   if (page === 'memory' && view === 'projects') {
     params.delete('view');
@@ -87,9 +96,47 @@ export function resolveRoute(hash: string): {page: PageId; hash: string | null} 
     else params.delete('view');
     changed = true;
   }
+  // What long-term memory learned and its hidden facts were sub-tabs of it; they are Memory › Facts now. One chat's or
+  // one person's facts were linked without naming the sub-tab.
+  if (page === 'memory' && params.get('view') === 'longterm') {
+    const tab = params.get('tab');
+    if (tab === 'facts' || tab === 'cleanup' || (!tab && (params.has('chat') || params.has('about')))) {
+      params.set('view', 'facts');
+      params.delete('tab');
+      if (tab === 'cleanup') params.set('list', 'hidden');
+      changed = true;
+    }
+  }
+  const renamedTab = tabAliases[page]?.[params.get('tab') ?? ''];
+  if (renamedTab !== undefined) {
+    if (renamedTab) params.set('tab', renamedTab);
+    else params.delete('tab');
+    changed = true;
+  }
   if (!changed) return {page, hash: null};
   const query = params.toString();
   return {page, hash: '#' + page + (query ? '?' + query : '')};
+}
+
+/** The one thing a page opens in place of its list. */
+const openItem: Partial<Record<PageId, string>> = {projects: 'project', chats: 'chat', members: 'member'};
+/**
+ * What the page shows, for starting at its top: the page, its tab, and the open project, chat or member. A side panel, a
+ * filter and the next page of a table are the same place.
+ */
+export function placeOf(hash: string): string {
+  const {page} = resolveRoute(hash);
+  const params = new URLSearchParams(hash.split('?')[1] ?? '');
+  return [page, ...['view', 'tab', openItem[page]].map(name => (name && params.get(name)) || '')].join('|');
+}
+
+/**
+ * Where a page keeps the same forms on the screen: its sub-tabs stay mounted, Settings keeps a tab that has unsaved edits,
+ * and Members keeps its list behind an open member. Another page, tab, project or chat drops them.
+ */
+export function formsOf(hash: string): string {
+  const [page, view, , item] = placeOf(hash).split('|');
+  return page === 'settings' || page === 'members' ? page : [page, view, item].join('|');
 }
 
 export function currentParams(): URLSearchParams {

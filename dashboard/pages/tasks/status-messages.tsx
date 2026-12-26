@@ -5,8 +5,9 @@
  *
  * The message has an "Open board" button (ADR-0398) that opens the project's board on the phone. It comes with the
  * message, with no switch of its own, and shows in the group only while the bot has a main Mini App, which the owner
- * sets in BotFather. The switch is on the project's Topics tab and on the group's own page in Chats.
+ * sets in BotFather. The switch is on the group's line in Tasks › Topics and on the group's own page in Chats.
  */
+import {Pin} from 'lucide-react';
 import {Switch} from '@/components/ui/switch';
 import {useResource} from '../../lib/resource';
 import {href} from '../../lib/routes';
@@ -36,36 +37,42 @@ const states: Record<StatusState, {text: string; problem?: boolean}> = {
   },
 };
 
-const about =
+export const aboutPinned =
   'One message in the group that lists its open tasks by stage, with who each waits on. Nocheh pins it and edits it in place as tasks change, without sound. It is the only message Nocheh sends for this, and only where you turn it on. Its “Open board” button opens the project’s board on the phone. Nocheh must be an admin of the group that can pin messages.';
 
-/** One group's switch, what became of its message, and what its button still waits for. */
-function GroupSwitch({group, app, title}: {group: StatusGroup; app: boolean | null; title?: string}) {
+const groupName = (group: StatusGroup) => group.name?.trim() || 'Group';
+
+/** Turns a group's message on or off, and says so. */
+function usePinTurn() {
   const command = useCommand();
   const feedback = useFeedback();
-  const name = group.name?.trim() || 'Group';
-  const state = states[group.state] ?? states.off;
-  const turn = async (on: boolean) => {
+  const set = async (group: StatusGroup, on: boolean) => {
+    const name = groupName(group);
     if (await command.run('/tasks/status-messages', {group: group.id, on}))
       feedback.toast(on ? `Nocheh will pin the task list in ${name}.` : `Nocheh removes its task list from ${name}.`);
     else feedback.toast('That did not save. Try again.');
   };
+  return {busy: command.busy, set};
+}
+
+/** One group's switch, what became of its message, and what its button still waits for. */
+function GroupSwitch({group, app}: {group: StatusGroup; app: boolean | null}) {
+  const turn = usePinTurn();
+  const state = states[group.state] ?? states.off;
   return (
     <div className="space-y-1.5">
       <div className="flex items-center justify-between gap-4">
         <div className="min-w-0">
-          <p className="font-medium break-words" dir="auto">
-            {title ?? name}
-          </p>
+          <p className="font-medium">Pinned task list</p>
           <p className={state.problem ? 'mt-0.5 text-xs text-warning' : 'mt-0.5 text-xs text-muted-foreground'}>
             {state.text}
           </p>
         </div>
         <Switch
           checked={group.on}
-          disabled={command.busy}
-          aria-label={`Pin task list in ${name}`}
-          onCheckedChange={on => void turn(on)}
+          disabled={turn.busy}
+          aria-label={`Pin task list in ${groupName(group)}`}
+          onCheckedChange={on => void turn.set(group, on)}
         />
       </div>
       {group.on && app === false && (
@@ -86,22 +93,41 @@ function GroupSwitch({group, app, title}: {group: StatusGroup; app: boolean | nu
   );
 }
 
-/** Every Telegram group of one project, on the project's Topics tab. */
-export function StatusMessages({scope}: {scope: string}) {
-  const list = useResource<StatusList>(`/tasks/status-messages?scope=${encodeURIComponent(scope)}`, 15000);
-  const groups = list.data?.groups ?? [];
-  if (!groups.length) return null;
+/** The pinned lists of one project's groups. */
+export const usePinned = (project: string) =>
+  useResource<StatusList>(`/tasks/status-messages?scope=${encodeURIComponent(project)}`, 15000).data;
+
+/** A group's switch on its own line in the Topics tab. What it means is said once, under the table; a problem beside it. */
+export function PinSwitch({group: id, pinned}: {group: string; pinned: StatusList | null}) {
+  const group = pinned?.groups.find(item => item.id === id);
+  const turn = usePinTurn();
+  if (!group) return null;
+  const state = states[group.state] ?? states.off;
+  const button = group.on && pinned?.app === false;
   return (
-    <Section>
-      <SectionHeader title="Pin the task list in a group" description={about} />
-      <ul className="divide-y border-t" aria-label="Pinned task lists">
-        {groups.map(group => (
-          <li key={group.id} className="px-4 py-3">
-            <GroupSwitch group={group} app={list.data?.app ?? null} />
-          </li>
-        ))}
-      </ul>
-    </Section>
+    <span
+      className="mr-2 inline-flex items-center gap-2 text-xs whitespace-nowrap text-muted-foreground"
+      title={state.text}
+    >
+      {(state.problem || button) && (
+        <a
+          href={href('chats', {chat: id, tab: 'tasks'})}
+          className="link text-warning"
+          title={state.problem ? state.text : 'Its “Open board” button is not shown yet: the bot has no main Mini App.'}
+        >
+          Needs a look
+        </a>
+      )}
+      <Pin aria-hidden className="hidden size-3.5 stacked:block" />
+      <span className="stacked:hidden">Pinned list</span>
+      <Switch
+        size="sm"
+        checked={group.on}
+        disabled={turn.busy}
+        aria-label={`Pin task list in ${groupName(group)}`}
+        onCheckedChange={on => void turn.set(group, on)}
+      />
+    </span>
   );
 }
 
@@ -112,9 +138,9 @@ export function GroupStatusMessage({chat}: {chat: string}) {
   if (!group) return null;
   return (
     <Section aria-label="Pin task list in this group">
-      <SectionHeader title="Pin task list in this group" description={about} />
+      <SectionHeader title="Pin task list in this group" description={aboutPinned} />
       <div className="border-t px-4 py-3">
-        <GroupSwitch group={group} app={list.data?.app ?? null} title="Pinned task list" />
+        <GroupSwitch group={group} app={list.data?.app ?? null} />
       </div>
     </Section>
   );

@@ -1,6 +1,6 @@
 import {admin,boundReader,sharedReads,type Reader} from '../access.js';
 import {HttpError,string} from '../http.js';
-import {matchesArchiveFilters,privateChatsParams,type ArchiveFilters} from '../archive-filters.js';
+import {matchesArchiveFilters,privateChatsParams,topicParams,topicSql,type ArchiveFilters} from '../archive-filters.js';
 import {actionReviews} from '../action-review-summary.js';
 import {sourceContentTypes} from '../source-content.js';
 import {reactionPreview} from '../reaction-preview.js';
@@ -15,7 +15,7 @@ import type {SourceReference} from './archive.js';
 import {afterEpoch,jobRun,type GuardBinding} from './guards.js';
 import {evidenceNodeLabel,graphChatType,graphGroupLabel,graphUserLabel} from '../graph-labels.js';
 import {ProjectRepository} from './projects.js';
-import type {RelationshipAudience} from './relationships.js';
+import {topicOf,type RelationshipAudience} from './relationships.js';
 import {archiveReplyPreviews} from './archive-reply-links.js';
 import {archiveTranscriptPreviews} from './archive-transcript-previews.js';
 import {agentCopies,messageSender} from './archive-row-details.js';
@@ -518,14 +518,15 @@ export class SourceRepository {
     string(query,2000);limit(count);if(!query.trim())throw new HttpError(400,'empty_query');
     const binding=principal.admin?null:await this.audience.assert(principal);
     // A reader tied to a chat searches only the chats it may read, and the private-chat split (step 4) only the side asked,
-    // so other chats' hits never crowd theirs out of the first 200; canRead and matchesArchiveFilters still decide each.
-    const narrowed=binding?this.boundScopes(principal):null,split=privateChatsParams(filters);
+    // and the owner's only the chat or topic asked, so other chats' hits never crowd theirs out of the first 200; canRead
+    // and matchesArchiveFilters still decide each.
+    const narrowed=binding?this.boundScopes(principal):filters.scope?[filters.scope]:null,split=privateChatsParams(filters);
     const messages=binding?.mode==='on'?await this.checkedMatches(query,narrowed,split):
-      (await this.stores.archive.query(`SELECT id FROM events WHERE ${lexical('search_text')} @@ ${lexicalQuery('$1')}
-        AND ($2::text[] IS NULL OR scope=ANY($2::text[])) AND ($3::text[] IS NULL OR (scope=ANY($3::text[]))=$4)
-        ORDER BY ts_rank(${lexical('search_text')},${lexicalQuery('$1')}) DESC,id LIMIT 200`,[query,narrowed,...split])).rows.map(row=>row.id as string);
+      (await this.stores.archive.query(`SELECT id FROM events e WHERE ${lexical('search_text')} @@ ${lexicalQuery('$1')}
+        AND ($2::text[] IS NULL OR scope=ANY($2::text[])) AND ($3::text[] IS NULL OR (scope=ANY($3::text[]))=$4)${topicSql(filters,'$5')}
+        ORDER BY ts_rank(${lexical('search_text')},${lexicalQuery('$1')}) DESC,id LIMIT 200`,[query,narrowed,...split,...topicParams(filters)])).rows.map(row=>row.id as string);
     // Messages whose files' read text has the words come after those whose own text does, newest first (ADR-0425).
-    const fileHits=new Set(await this.fileMatches(query,binding,narrowed,split)),found=new Set(messages);
+    const fileHits=new Set(await this.fileMatches(query,binding,narrowed,split,filters)),found=new Set(messages);
     const rows={rows:[...messages,...[...fileHits].filter(id=>!found.has(id))].map(id=>({id}))};
     const stateRows=principal.admin&&rows.rows.length?(await this.stores.control.query('SELECT event_id,state FROM dispatches WHERE event_id=ANY($1::text[])',[rows.rows.map(row=>row.id)])).rows:[];
     const states=new Map(stateRows.map(row=>[row.event_id,row.state]));
@@ -534,6 +535,8 @@ export class SourceRepository {
     const liveCopies=await this.access.retirements?.liveCopies(rows.rows.map(row=>row.id))??new Set<string>();
     // An edited message is found only as it is now, by its last revision's words; the owner finds every revision (ADR-0451).
     const versions=await this.versions(principal,rows.rows.map(row=>row.id));
+    // The owner's hits say which topic each is in, and may be only one topic's.
+    const places=principal.admin?await this.access.relationships.describeMany(rows.rows.map(row=>row.id)):null;
     const hits:any[]=[],references:SourceReference[]=[],shown=new Map<string,unknown>();
     // A turn's own message is never evidence for its answer, so a search never spends a hit on it.
     const asking=(principal.purpose??'assistant')==='assistant'?principal.turnEvent:undefined;
@@ -542,7 +545,8 @@ export class SourceRepository {
       const captured=await this.access.archive.captured(candidate.id),reference=captured.reference;
       if(binding&&!await this.access.canRead(principal,reference,binding))continue;
       const original=(await this.stores.archive.query('SELECT scope,source_id,revision,kind,origin,occurred_at,original_text,payload FROM events WHERE id=$1',[reference.id])).rows[0];
-      if(!matchesArchiveFilters(original,states.get(reference.id),filters,reviews.get(reference.id)?.state))continue;
+      const topic=topicOf(places?.get(reference.id));
+      if(!matchesArchiveFilters({...original,topic:topic?.key},states.get(reference.id),filters,reviews.get(reference.id)?.state))continue;
       const value=binding?.mode==='on'?await (async()=>{const guarded=(await this.access.guards.read('events:'+reference.id,binding)).value as any;
         return scopedObservation(guarded,await this.hiddenQuote(reference.id,guarded?.payload));})():{text:original.original_text?.toString()??''};
       // The lexical index includes payload metadata, but a scoped hit must also match the independent message text and
@@ -566,7 +570,7 @@ export class SourceRepository {
         derived_id:null,text:text.slice(0,2000),truncated:text.length>2000,...file?{file}:{},
         content_types:sourceContentTypes(original.kind,binding?.mode==='on'?(value as {payload?:unknown}).payload:JSON.parse(payload.toString()),artifactKinds),
         ...(principal.admin?{reaction_preview:reactionPreview(original.kind,JSON.parse(payload.toString())),sender:messageSender(original.kind,JSON.parse(payload.toString())),
-          ...(liveCopies.has(reference.id)?{live_copy:true}:{})}:{})});
+          ...(topic?.chat?{topic_chat:topic.chat}:{}),...(liveCopies.has(reference.id)?{live_copy:true}:{})}:{})});
       references.push(reference);if(binding?.mode==='on')shown.set(reference.id,(value as {payload?:unknown}).payload??null);
       if(hits.length===count)break;
     }
@@ -621,17 +625,19 @@ export class SourceRepository {
     }
     return [...texts.slice(0,200),...names.slice(0,200)];
   }
-  /** Of these messages, the ones in the chats asked, in the order given, each with its kind. */
-  private async inChats(ids:readonly string[],narrowed:string[]|null,split:unknown[]):Promise<{id:string;kind:string}[]> {
+  /** Of these messages, the ones in the chats asked, and in the topic when `filters` names one, in the order given, each
+   *  with its kind. */
+  private async inChats(ids:readonly string[],narrowed:string[]|null,split:unknown[],filters?:ArchiveFilters):Promise<{id:string;kind:string}[]> {
     if(!ids.length)return [];
-    const kinds=new Map((await this.stores.archive.query(`SELECT id,kind FROM events WHERE id=ANY($1::text[])
-      AND ($2::text[] IS NULL OR scope=ANY($2::text[])) AND ($3::text[] IS NULL OR (scope=ANY($3::text[]))=$4)`,[ids,narrowed,...split])).rows.map(row=>[row.id as string,row.kind as string]));
+    const kinds=new Map((await this.stores.archive.query(`SELECT id,kind FROM events e WHERE id=ANY($1::text[])
+      AND ($2::text[] IS NULL OR scope=ANY($2::text[])) AND ($3::text[] IS NULL OR (scope=ANY($3::text[]))=$4)${filters?topicSql(filters,'$5'):''}`,
+      [ids,narrowed,...split,...(filters?topicParams(filters):[])])).rows.map(row=>[row.id as string,row.kind as string]));
     return ids.flatMap(id=>kinds.has(id)?[{id,kind:kinds.get(id)!}]:[]);
   }
   /** Messages whose files' read text (a document's text, a recording's transcript) has every query word, newest first, in
    *  the chats asked (ADR-0425). A scoped reader's search reads the checked copies, the owner's the texts as read. Rank is
    *  not computed: it would make each long text's search words again. */
-  private async fileMatches(query:string,binding:GuardBinding|null,narrowed:string[]|null,split:unknown[]):Promise<string[]> {
+  private async fileMatches(query:string,binding:GuardBinding|null,narrowed:string[]|null,split:unknown[],filters:ArchiveFilters):Promise<string[]> {
     const ids=(await (binding?.mode==='on'?this.stores.derived.query(`SELECT s.event_id AS id FROM derivative_selections s
       JOIN derivative_selection_revisions v ON v.selection_id=s.id AND v.revision=s.active_revision
       JOIN guard_sources g ON g.kind='derived_artifacts' AND g.source_id=v.derived_id AND g.state='ready'
@@ -642,7 +648,7 @@ export class SourceRepository {
       JOIN derivative_selection_revisions v ON v.selection_id=s.id AND v.revision=s.active_revision JOIN derived_artifacts d ON d.id=v.derived_id
       WHERE s.kind IN ('transcript','extracted_text') AND ${lexical('d.search_text')} @@ ${lexicalQuery('$1')}
       GROUP BY s.event_id ORDER BY max(d.created_at) DESC,s.event_id LIMIT $2`,[query,LOOKED_THROUGH]))).rows.map(row=>row.id as string);
-    return (await this.inChats(ids,narrowed,split)).slice(0,100).map(message=>message.id);
+    return (await this.inChats(ids,narrowed,split,filters)).slice(0,100).map(message=>message.id);
   }
   /** Messages another index found, such as memory search by meaning, read back through the reader's own access. Those in
    *  `tagged` name their source (ADR-0261); the rest keep today's fields alone. */

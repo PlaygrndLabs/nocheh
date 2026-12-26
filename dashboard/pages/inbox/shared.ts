@@ -101,18 +101,6 @@ export type Permission = {
   space_id?: string | null;
 };
 export type ActionQueue = {actions: Action[]; telegram?: Action[]; permissions: Permission[]};
-export type Run = {
-  event_id: string;
-  state: string;
-  created_at: string;
-  updated_at?: string;
-  channel: string;
-  job_name?: string;
-  job_id?: string;
-  profile?: string;
-  scope: string;
-  error_code?: string | null;
-};
 export type DecisionItem = {
   kind: DecisionKind;
   id: string;
@@ -332,7 +320,7 @@ export function useChatNames(): (space: string | null | undefined) => string {
     const row = chats.find(space);
     if (!row) return 'Unknown chat';
     if (row.owner && row.kind === 'private') return 'your private chat';
-    if (row.name) return row.kind === 'topic' && row.parent_name ? `${row.name} · ${row.parent_name}` : row.name;
+    if (row.name) return row.kind === 'topic' && row.parent_name ? `${row.parent_name} › ${row.name}` : row.name;
     if (row.kind === 'topic') return 'A topic in a group';
     return row.kind === 'group' ? 'A group chat' : 'A private chat';
   };

@@ -352,7 +352,14 @@ test('tasks carry statuses, priority, dates, repeats, subtasks, links, columns, 
     list=await s.tasks.list(owner,{state:'all'});
     assert.ok(!list.tasks.some((item:any)=>item.state!=='open'));assert.equal(list.counts.archive,2);
     assert.equal((await s.tasks.list(owner,{state:'all',in:'archive'})).tasks.length,2);
-    const trashed=await edit(parent,{trashed:true});
+    // A subtask archived on its own is listed in the archive, as its task is not there; with its task there, only the task.
+    const filed=await edit(await edit(child,{state:'done'}),{archived:true}),top={state:'all',in:'archive',parent:'top'};
+    const alone=await s.tasks.list(owner,top);
+    assert.equal(alone.counts.archive,3);assert.ok(alone.tasks.some((item:any)=>item.id===child.id));
+    const away=await edit(await s.tasks.get(owner,parent.id),{archived:true}),both=await s.tasks.list(owner,top);
+    assert.equal(both.counts.archive,3);assert.ok(both.tasks.some((item:any)=>item.id===parent.id)&&!both.tasks.some((item:any)=>item.id===child.id));
+    await edit(await s.tasks.get(owner,away.id),{archived:false});await edit(await s.tasks.get(owner,filed.id),{state:'open'});
+    const trashed=await edit(await s.tasks.get(owner,parent.id),{trashed:true});
     assert.ok(trashed.deleted_at);
     assert.deepEqual((await s.tasks.list(owner,{in:'trash'})).tasks.map((item:any)=>item.id).sort(),[child.id,parent.id].sort(),'trashing a task trashes its subtasks');
     await assert.rejects(edit(trashed,{title:'Edit in trash'}),{code:'task_in_trash'});

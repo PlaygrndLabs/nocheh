@@ -1,6 +1,6 @@
 /**
- * Memory: what Nocheh knows, and correcting it. Facts it learned, the people
- * it knows, the assistant's own notes, and the long-term memory service.
+ * Memory: what Nocheh knows, and correcting it. The facts replies use, the
+ * people it knows, the assistant's own notes, and the service that learns.
  */
 import {useView} from '../lib/navigation';
 import {pageTabs, tabIds} from '../lib/page-tabs';

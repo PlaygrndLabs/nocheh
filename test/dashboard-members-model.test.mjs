@@ -13,14 +13,15 @@ const load = async entry => {
 };
 const {
   addGroups,
-  groupSummary,
   inGroup,
   knownPeople,
   memberError,
+  memberGroups,
+  memberHandle,
   memberHere,
   personMeta,
   personName,
-  presenceLabel,
+  presenceNote,
   withAnswers,
 } = await load('dashboard/pages/members/model.ts');
 const {replyStatus} = await load('dashboard/lib/messages-format.ts');
@@ -65,6 +66,7 @@ test('a member or person is named by their own name, then Telegram’s, then the
   const carried = {name: null, username: null, telegram_id: '702'};
   assert.equal(personName(carried, known), 'Omar Haddad', 'a carried member who never wrote shows by name');
   assert.equal(personMeta(carried, known), '@omar · ID 702');
+  assert.equal(memberHandle(carried, known), '@omar', 'the line under a name in the list');
   assert.equal(personName({name: ' ', username: 'mira', telegram_id: '701'}), '@mira');
   assert.equal(
     personMeta({name: null, username: '@mira', telegram_id: '701'}),
@@ -76,8 +78,6 @@ test('a member or person is named by their own name, then Telegram’s, then the
 });
 
 test('a group with no switch is on, so New here is information only', () => {
-  assert.equal(groupSummary(member()), '2 of 3 groups on · 1 new here');
-  assert.equal(groupSummary(member({groups: [group(GP1)]})), '1 of 1 group on');
   assert.deepEqual(memberHere(member(), GP3), {label: 'Can talk here', tone: 'good', group: group(GP3, {new: true})});
   assert.equal(memberHere(member(), GP2).label, 'Off here');
   assert.equal(memberHere(member(), 'f'.repeat(64)), null, 'no switch and no Telegram row there: not listed');
@@ -93,8 +93,24 @@ test('a group with no switch is on, so New here is information only', () => {
     memberHere(member({state: 'paused', groups: [group(GP1, {telegram: 'left'})]}), GP1).label,
     'Left the group',
   );
-  assert.deepEqual(presenceLabel('left'), ['Left the group (Telegram says)', 'warn']);
-  assert.deepEqual(presenceLabel(null), ['Nothing from Telegram yet', 'neutral']);
+  assert.deepEqual(['in', 'left', null].map(presenceNote), [
+    null,
+    'Left the group (Telegram says)',
+    'Nothing from Telegram yet',
+  ]);
+});
+
+test('a member’s groups are listed on ones first, and those they or Nocheh left by themselves', () => {
+  const gone = [group('1', {telegram: 'left'}), group('2', {state: 'removed'}), group('3', {state: 'left', on: false})];
+  const {here, gone: left} = memberGroups(
+    member({groups: [gone[0], group(GP1, {on: false}), group(GP2, {state: 'off'}), gone[1], group(GP3), gone[2]]}),
+  );
+  // Off for them, or with Nocheh off there: neither can be used, and both can be again.
+  assert.deepEqual(
+    here.map(item => item.chat_id),
+    [GP3, GP1, GP2],
+  );
+  assert.deepEqual(left, gone);
 });
 
 test('a group’s card lists the members and the people Telegram or a switch puts there', () => {

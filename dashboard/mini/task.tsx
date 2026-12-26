@@ -8,7 +8,6 @@ import {
   ArrowLeft,
   ArchiveRestore,
   Ban,
-  ChevronRight,
   Flag,
   MoreHorizontal,
   RotateCcw,
@@ -26,7 +25,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {Skeleton} from '@/components/ui/skeleton';
-import {cn} from '../lib/utils';
+import {useChatDirectory} from '../lib/chat-directory';
 import {useResource} from '../lib/resource';
 import {Markdown} from '../lib/markdown';
 import {Action} from '../ui/action';
@@ -36,24 +35,24 @@ import {overlayControl, SectionCard, Sheet, ValueRow} from '../ui/phone';
 import {LoadError, Notice} from '../ui/states';
 import {StatusBadge} from '../ui/status';
 import {useCommand} from '../pages/memory/shared';
-import {Comments, History} from '../pages/tasks/drawer';
+import {Comments, History, Subtasks} from '../pages/tasks/drawer';
+import {placeOf, TaskPath} from '../pages/tasks/path';
 import {TaskBranches} from '../pages/tasks/code';
 import {
   day,
   priorityOf,
   repeatText,
-  scopeName,
   statusesOf,
   type Detail,
   type Scope,
   type TaskSettings,
 } from '../pages/tasks/model';
+import {placeHref, placeName} from './places';
 
 export function PhoneTask({
   id,
   scopes,
   settings,
-  groupName,
   onOpen,
   onEdit,
   onClose,
@@ -61,7 +60,6 @@ export function PhoneTask({
   id: string;
   scopes: Scope[];
   settings: TaskSettings | undefined;
-  groupName: (space: string) => string;
   /** Opens another task, such as one under this one. */
   onOpen: (id: string) => void;
   /** Opens the form with every field. */
@@ -70,6 +68,7 @@ export function PhoneTask({
 }) {
   const detail = useResource<Detail>('/tasks/' + id);
   const task = detail.data;
+  const chats = useChatDirectory(60000);
   const command = useCommand();
   const feedback = useFeedback();
   /** One change, saved at once; `then` runs after it is saved. */
@@ -101,14 +100,8 @@ export function PhoneTask({
   const statuses = statusesOf(settings, task?.project_id).filter(
     status => status.category !== 'cancelled' || status.id === task?.status,
   );
-  const where =
-    task &&
-    [
-      scopeName(scopes.find(row => row.id === (task.project_id ?? 'personal'))),
-      task.group_id && groupName(task.group_id),
-    ]
-      .filter(Boolean)
-      .join(' · ');
+  // A group of another project, or of the personal list, is what the task is about and not a step above it.
+  const about = task?.group_id && !placeOf(task, scopes, chats.find).inside ? task.group_id : null;
   return (
     <Sheet
       open
@@ -121,9 +114,6 @@ export function PhoneTask({
           <Button variant="ghost" size="icon-lg" aria-label="Back" onClick={onClose}>
             <ArrowLeft aria-hidden />
           </Button>
-          <span className="min-w-0 truncate text-sm text-muted-foreground" dir="auto">
-            {where}
-          </span>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button variant="ghost" size="icon-lg" aria-label="More actions" disabled={!task}>
@@ -144,9 +134,6 @@ export function PhoneTask({
                   </>
                 ) : (
                   <>
-                    <MenuRow icon={SlidersHorizontal} onSelect={onEdit}>
-                      All fields
-                    </MenuRow>
                     {open && (
                       <MenuRow icon={Ban} onSelect={() => void change({state: 'dropped'}, 'Task dropped.', onClose)}>
                         Drop it
@@ -225,9 +212,12 @@ export function PhoneTask({
         </div>
       ) : (
         <div className="space-y-4 pt-1">
-          <h1 className="text-xl leading-snug font-semibold tracking-tight break-words" dir="auto">
-            {task.title}
-          </h1>
+          <div className="space-y-1">
+            <TaskPath task={task} scopes={scopes} find={chats.find} placeHref={placeHref} />
+            <h1 className="text-xl leading-snug font-semibold tracking-tight break-words" dir="auto">
+              {task.title}
+            </h1>
+          </div>
           {(trashed || task.archived_at) && (
             <Notice
               tone="info"
@@ -265,13 +255,14 @@ export function PhoneTask({
           )}
           <SectionCard>
             <ul>
-              {!!waiting.length && (
-                <ValueRow label="Waits on" onOpen={onEdit}>
-                  {waiting.map(item => (
-                    <StatusBadge key={item.id} tone="warn">
-                      <span dir="auto">{item.title}</span>
-                    </StatusBadge>
-                  ))}
+              {waiting.map((item, index) => (
+                <ValueRow key={item.id} label={index ? '' : 'Waits on'} onOpen={() => onOpen(item.id)}>
+                  {item.title}
+                </ValueRow>
+              ))}
+              {about && (
+                <ValueRow label="About" onOpen={onEdit}>
+                  {placeName(chats.find(about))}
                 </ValueRow>
               )}
               {!!task.assignees.length && (
@@ -374,31 +365,10 @@ export function PhoneTask({
               <Markdown text={task.notes} />
             </Part>
           )}
-          {!!task.subtasks.length && (
-            <SectionCard title="Under this task" count={task.subtasks.length}>
-              <ul>
-                {task.subtasks.map(item => (
-                  <li key={item.id} className="border-b last:border-b-0">
-                    <button
-                      type="button"
-                      className="flex min-h-11 w-full items-center gap-3 px-4 py-2 text-start text-sm outline-none focus-visible:bg-accent"
-                      onClick={() => onOpen(item.id)}
-                    >
-                      <span
-                        className={cn(
-                          'min-w-0 flex-1 break-words',
-                          item.state !== 'open' && 'text-muted-foreground line-through',
-                        )}
-                        dir="auto"
-                      >
-                        {item.title}
-                      </span>
-                      <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </SectionCard>
+          {!trashed && (
+            <Part>
+              <Subtasks task={task} settings={settings} onOpen={onOpen} />
+            </Part>
           )}
           <Part>
             <Comments task={task} readOnly={trashed} />

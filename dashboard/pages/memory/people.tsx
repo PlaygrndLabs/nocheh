@@ -1,9 +1,9 @@
 /**
- * Memory › People: the people Nocheh knows, what it knows about each, how they
- * relate, and which chats may use a fact about them.
+ * Memory › People: the people Nocheh knows and what it knows about each: what long-term memory learned, then what
+ * Nocheh saved itself, with how they relate and which chats may use a fact about them.
  */
 import {useState, type ReactNode} from 'react';
-import {ChevronRight, Eye, Pencil, Share2, UserRound} from 'lucide-react';
+import {ChevronRight, Pencil, Share2, UserRound} from 'lucide-react';
 import {Badge} from '@/components/ui/badge';
 import {Avatar, AvatarFallback} from '@/components/ui/avatar';
 import {Button} from '@/components/ui/button';
@@ -25,9 +25,20 @@ import {Section} from '../../ui/section';
 import {EmptyState, LoadError, LoadingRows, Notice} from '../../ui/states';
 import {StatusBadge} from '../../ui/status';
 import {Drawer, useFeedback} from '../../ui/overlay';
+import {List, RowName} from '../../ui/list';
+import {many} from '../../ui/tree';
+import {useFactsLearning} from './facts-learning';
 import {FactButtons, useFactEditing} from './longterm-facts';
-import {CONFLICT_TEXT, certainty, EvidenceLinks, useChats, useCommand, useCursorPages, useDebounced} from './shared';
-import {RowName} from '../../ui/list';
+import {
+  CONFLICT_TEXT,
+  certainty,
+  EvidenceLinks,
+  useChats,
+  useCommand,
+  useCursorPages,
+  useDebounced,
+  useTableRows,
+} from './shared';
 
 type Entity = {
   id: string;
@@ -109,6 +120,7 @@ export function People() {
   const renamed = people.filter(entity => entity.people_name);
   // The owner first, then everyone by name.
   const sorted = [...people].sort((a, b) => Number(!!b.owner) - Number(!!a.owner) || a.name.localeCompare(b.name));
+  const {shown, pager} = useTableRows(sorted, paging, list.data?.next, query);
 
   return (
     <>
@@ -153,19 +165,16 @@ export function People() {
           </EmptyState>
         ) : (
           <Table aria-label="People">
-            <TableHeader>
+            <TableHeader className="sr-only">
               <TableRow>
                 <TableHead scope="col">Person</TableHead>
-                <TableHead scope="col" className="max-sm:hidden">
-                  Name
-                </TableHead>
                 <TableHead scope="col" className="w-8">
                   <span className="sr-only">Open</span>
                 </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {sorted.map(entity => (
+              {shown.map(entity => (
                 <TableRow
                   key={entity.id}
                   onClick={() => setParams({person: entity.id})}
@@ -184,13 +193,12 @@ export function People() {
                           You
                         </StatusBadge>
                       )}
+                      {entity.people_name && (
+                        <Badge variant="secondary" title="Everyone sees this name.">
+                          Name you set
+                        </Badge>
+                      )}
                     </div>
-                    <div className="mt-1 pl-9.5 text-sm text-muted-foreground sm:hidden">
-                      <NameSource entity={entity} />
-                    </div>
-                  </TableCell>
-                  <TableCell className="align-middle text-sm text-muted-foreground max-sm:hidden">
-                    <NameSource entity={entity} />
                   </TableCell>
                   <TableCell className="w-8 align-middle">
                     <ChevronRight className="size-4 text-muted-foreground" aria-hidden />
@@ -201,27 +209,19 @@ export function People() {
           </Table>
         )}
         <Pager
-          page={paging.page}
-          hasNext={!!list.data?.next}
-          onPage={page => paging.go(page, list.data?.next)}
-          summary={list.data ? `${people.length} ${people.length === 1 ? 'person' : 'people'}` : undefined}
+          {...pager}
+          summary={
+            !list.data || paging.page > 0
+              ? undefined
+              : list.data.next
+                ? `More than ${people.length} people. Search to find one by name.`
+                : many(people.length, 'person', 'people')
+          }
         />
       </Section>
       <PersonDrawer id={person} onClose={() => setParams({person: null})} />
     </>
   );
-}
-
-/** Where a person's name comes from, and for the owner that others hear it (ADR-0318, ADR-0328). */
-function NameSource({entity}: {entity: Entity}) {
-  if (entity.people_name)
-    return (
-      <Badge variant="secondary" title="You set this name. Everyone sees it.">
-        <Eye aria-hidden className="size-3" /> Shown
-      </Badge>
-    );
-  if (entity.owner) return <>From Telegram. Others hear this name.</>;
-  return <>From Telegram</>;
 }
 
 function PersonDrawer({id, onClose}: {id: string | null; onClose: () => void}) {
@@ -258,7 +258,7 @@ function PersonDetail({
 }) {
   const names = useNames();
   const grants = useResource<{grants: Grant[]}>('/memory-access/grants?after=', 30000);
-  const learning = useResource<{enabled: boolean}>('/memory/facts-learning', 60000);
+  const learning = useFactsLearning();
   const facts = claims.filter(claim => !claim.object_entity_id);
   const relationships = claims.filter(claim => claim.object_entity_id);
   const sharedFor = (claim: Claim) =>
@@ -266,65 +266,74 @@ function PersonDetail({
       grant => grant.fact_id === claim.id && ['active', 'suspended'].includes(grant.state),
     );
 
+  const off = learning.data?.enabled === false;
+
   return (
     <div className="space-y-6">
       <NameEditor entity={entity} mergedInto={names(entity.merged_into)} />
       {entity.state === 'active' && data.note && (
         <NoteEditor key={data.note.revision} entity={entity} saved={data.note} />
       )}
-
-      <section>
-        <h3 className="mb-2 text-sm font-semibold">What Nocheh knows</h3>
-        {learning.data?.enabled === false && (
-          <p className="mb-2 text-sm text-muted-foreground">
-            Facts learning is off, so this list doesn’t grow. Long-term memory keeps learning below.
-          </p>
-        )}
-        {facts.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No facts about this person yet.</p>
-        ) : (
-          <ul className="space-y-3">
-            {facts.map(claim => (
-              <ClaimItem key={claim.id + ':' + claim.revision} claim={claim} grants={sharedFor(claim)} shareable />
-            ))}
-          </ul>
-        )}
-      </section>
-
       {entity.state === 'active' && <PersonLongTermFacts entity={entity} />}
 
-      <section>
-        <h3 className="mb-2 text-sm font-semibold">Relationships</h3>
-        {relationships.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No known relationships.</p>
-        ) : (
-          <ul className="space-y-3">
-            {relationships.map(claim => {
-              const outgoing = claim.subject_entity_id === entity.id;
-              const other = names(outgoing ? claim.object_entity_id : claim.subject_entity_id);
-              return (
-                <ClaimItem
-                  key={claim.id + ':' + claim.revision}
-                  claim={claim}
-                  grants={[]}
-                  heading={
-                    <>
-                      {claim.relationship_kind
-                        ? (relationshipLabel[claim.relationship_kind] ?? words(claim.relationship_kind))
-                        : words(claim.predicate)}
-                      {' · '}
-                      {other ?? 'someone else'}
-                    </>
-                  }
-                />
-              );
-            })}
-          </ul>
-        )}
-      </section>
+      {claims.length > 0 && (
+        <Details
+          open={learning.data?.enabled}
+          summary={`Saved by Nocheh itself (${[
+            facts.length > 0 && many(facts.length, 'fact'),
+            relationships.length > 0 && many(relationships.length, 'relationship'),
+          ]
+            .filter(Boolean)
+            .join(', ')})`}
+        >
+          <div className="space-y-4">
+            {off && (
+              <p className="text-sm text-muted-foreground">
+                Facts learning is off, so this list doesn’t grow. Long-term memory keeps learning.
+              </p>
+            )}
+            {facts.length > 0 && (
+              <List bordered aria-label="Saved facts">
+                {facts.map(claim => (
+                  <ClaimItem key={claim.id + ':' + claim.revision} claim={claim} grants={sharedFor(claim)} shareable />
+                ))}
+              </List>
+            )}
+            {relationships.length > 0 && (
+              <section>
+                <h3 className="mb-2 text-sm font-semibold">Relationships</h3>
+                <List bordered>
+                  {relationships.map(claim => {
+                    const outgoing = claim.subject_entity_id === entity.id;
+                    const other = names(outgoing ? claim.object_entity_id : claim.subject_entity_id);
+                    return (
+                      <ClaimItem
+                        key={claim.id + ':' + claim.revision}
+                        claim={claim}
+                        grants={[]}
+                        heading={
+                          <>
+                            {claim.relationship_kind
+                              ? (relationshipLabel[claim.relationship_kind] ?? words(claim.relationship_kind))
+                              : words(claim.predicate)}
+                            {' · '}
+                            {other ?? 'someone else'}
+                          </>
+                        }
+                      />
+                    );
+                  })}
+                </List>
+              </section>
+            )}
+            {data.partial && <Notice>Only the first 200 facts are shown.</Notice>}
+            {grants.error && (
+              <p className="text-sm text-muted-foreground">Couldn’t check which chats may use these facts.</p>
+            )}
+          </div>
+        </Details>
+      )}
 
-      {data.partial && <Notice>Only the first 200 facts are shown.</Notice>}
-      {grants.error && <p className="text-sm text-muted-foreground">Couldn’t check which chats may use these facts.</p>}
       <MergePerson entity={entity} />
       <Technical value={{entity, bindings: data.bindings}} />
     </div>
@@ -335,7 +344,7 @@ function PersonDetail({
 const PERSON_FACTS = 5;
 
 /** What long-term memory learned about this person, newest first: the facts replies read. Hide and Correct work as on
- *  Long-term › Facts (ADR-0423). */
+ *  Memory › Facts (ADR-0423). */
 function PersonLongTermFacts({entity}: {entity: Entity}) {
   const page = useResource<FactsPage>(
     '/memory/facts?' + new URLSearchParams({chat: '', person: entity.id, after: ''}),
@@ -367,7 +376,7 @@ function PersonLongTermFacts({entity}: {entity: Entity}) {
           ))}
         </ul>
       )}
-      <a className="mt-2 block text-sm link" href={href('memory', {view: 'longterm', about: entity.id})}>
+      <a className="mt-2 block text-sm link" href={href('memory', {view: 'facts', about: entity.id})}>
         Everything long-term memory learned about {entity.name}
       </a>
       {editing.dialog}
@@ -492,13 +501,13 @@ function NameEditor({entity, mergedInto}: {entity: Entity; mergedInto: string | 
   if (!editing)
     return (
       <div className="space-y-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <Badge variant="secondary">Person</Badge>
-          <Button size="sm" variant="ghost" onClick={() => setEditing(true)}>
-            <Pencil aria-hidden /> Rename
-          </Button>
-        </div>
-        {entity.people_name && <p className="text-sm text-muted-foreground">{SHOWN_NAME}</p>}
+        <Button size="sm" variant="outline" onClick={() => setEditing(true)}>
+          <Pencil aria-hidden /> Rename
+        </Button>
+        {/* Where the name comes from, and for the owner that others hear it (ADR-0318, ADR-0328). */}
+        <p className="text-sm text-muted-foreground">
+          {entity.people_name ? SHOWN_NAME : 'From Telegram.' + (entity.owner ? ' Others hear this name.' : '')}
+        </p>
       </div>
     );
   return (
@@ -566,7 +575,7 @@ function ClaimItem({
   const [mode, setMode] = useState<'view' | 'edit' | 'share'>('view');
   const sure = certainty[claim.uncertainty];
   return (
-    <li className="rounded-xl border p-4">
+    <li className="px-4 py-3">
       {heading && <p className="mb-1 text-sm font-medium text-muted-foreground">{heading}</p>}
       <p className="text-sm break-words" dir="auto">
         {claim.content}

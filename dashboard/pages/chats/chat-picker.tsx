@@ -106,7 +106,13 @@ export function ChatPicker({
       <div
         className="relative"
         onBlur={event => !event.currentTarget.contains(event.relatedTarget) && setOpen(false)}
-        onKeyDown={event => event.key === 'Escape' && setOpen(false)}
+        onKeyDown={event => {
+          if (event.key !== 'Escape') return;
+          // The browser would clear the search box by itself, and that change would open the list again.
+          event.preventDefault();
+          setQuery('');
+          setOpen(false);
+        }}
       >
         <Input
           id={id}

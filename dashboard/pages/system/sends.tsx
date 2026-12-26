@@ -4,8 +4,10 @@
  */
 import {useState} from 'react';
 import {Send} from 'lucide-react';
+import {Badge} from '@/components/ui/badge';
 import {Skeleton} from '@/components/ui/skeleton';
 import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table';
+import {useChatDirectory} from '../../lib/chat-directory';
 import {useParam} from '../../lib/navigation';
 import {useResource} from '../../lib/resource';
 import {href, setParams} from '../../lib/routes';
@@ -28,7 +30,7 @@ export function SendsView() {
     <Section>
       <SectionHeader
         title="Sent to apps"
-        description="Replies, cards, notices and reactions Nocheh sent to your chat apps, newest first. Only what kind it was, where and how it went is kept, never the words."
+        description="Replies, cards, notices and reactions, newest first. Their words are never kept here."
         action={
           <Segmented
             size="sm"
@@ -37,7 +39,19 @@ export function SendsView() {
             onChange={value => setParams({filter: value === 'all' ? null : value}, true)}
             options={[
               {value: 'all', label: 'All'},
-              {value: 'problems', label: 'Problems'},
+              {
+                value: 'problems',
+                label: (
+                  <>
+                    Problems
+                    {!!summary?.problems && (
+                      <Badge variant="secondary" className="h-4.5 min-w-4.5 px-1 tabular-nums">
+                        {summary.problems}
+                      </Badge>
+                    )}
+                  </>
+                ),
+              },
             ]}
           />
         }
@@ -56,11 +70,19 @@ export function SendsView() {
   );
 }
 
-/** Where a send went: the chat's name when Nocheh knows it, with its topic, linked to that chat (ADR-0252). */
+/**
+ * Where a send went, outside in and linked to that chat (ADR-0252): a topic by its group and its own name, or by its
+ * number while the directory doesn't know it.
+ */
 function ChatName({row}: {row: ChatSend}) {
+  const chat = useChatDirectory(60000).find(row.chat_id);
   if (!row.chat) return <span className="text-muted-foreground">—</span>;
+  const title = row.chat_title ?? row.chat;
   const topic = row.thread ?? row.topic;
-  const name = (row.chat_title ?? row.chat) + (topic != null ? ` · topic ${topic}` : '');
+  const name =
+    topic == null
+      ? title
+      : `${chat?.parent_name ?? title} › ${(chat?.kind === 'topic' && chat.name) || `Topic ${topic}`}`;
   if (!row.chat_id) return <>{name}</>;
   return (
     <a className="hover:underline" href={href('chats', {chat: row.chat_id})} dir="auto">
@@ -116,7 +138,7 @@ function Sends({filter}: {filter: Filter}) {
                 <TableHead scope="col" className="hidden sm:table-cell">
                   When
                 </TableHead>
-                <TableHead scope="col" className="hidden md:table-cell">
+                <TableHead scope="col" className="hidden xl:table-cell">
                   App
                 </TableHead>
                 <TableHead scope="col" className="hidden sm:table-cell">
@@ -140,8 +162,8 @@ function Sends({filter}: {filter: Filter}) {
                         {ago(row.at)}
                       </time>
                     </TableCell>
-                    <TableCell className="hidden md:table-cell">{sendApp(row.channel)}</TableCell>
-                    <TableCell className="hidden max-w-56 truncate sm:table-cell">
+                    <TableCell className="hidden xl:table-cell">{sendApp(row.channel)}</TableCell>
+                    <TableCell className="hidden max-w-48 truncate xl:max-w-56 sm:table-cell">
                       <ChatName row={row} />
                     </TableCell>
                     <TableCell className="min-w-28">

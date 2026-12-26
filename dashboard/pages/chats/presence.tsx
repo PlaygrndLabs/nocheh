@@ -13,6 +13,7 @@ import {
   switchable,
   type Chat,
 } from '../../lib/chats-model';
+import {answersPrivately, memberHref, useChatMember} from '../members/hooks';
 import {JoinNotes, JoinProjectDialog, useJoinQuestion} from './project';
 import {ActionError, chatHref, telegramSettingsHref, useAction, useChatNames, type Telegram} from './shared';
 
@@ -46,19 +47,7 @@ function ReplyMode({telegram}: {telegram: Telegram}) {
 export function NochehHere({chat, parent, telegram}: {chat: Chat; parent: Chat | null; telegram: Telegram}) {
   const problem = telegramProblem(chat.kind === 'topic' && parent ? parent : chat);
 
-  if (chat.kind === 'private') {
-    const owner = chat.owner === true;
-    return (
-      <Section>
-        <SectionHeader title="Nocheh here" />
-        <SectionBody className="pt-2 text-sm">
-          {owner
-            ? 'Always on. Only you talk to Nocheh here.'
-            : 'Off. Nocheh only answers you in private chats, so it doesn’t reply to this person.'}
-        </SectionBody>
-      </Section>
-    );
-  }
+  if (chat.kind === 'private') return <PrivatePresence chat={chat} />;
 
   if (chat.kind === 'topic') {
     const group = chat.parent_space ?? '';
@@ -96,6 +85,40 @@ export function NochehHere({chat, parent, telegram}: {chat: Chat; parent: Chat |
   }
 
   return <GroupPresence chat={chat} problem={problem} telegram={telegram} />;
+}
+
+/** A private chat: yours is always on, a member's follows their own switches, and Nocheh answers nobody else. */
+function PrivatePresence({chat}: {chat: Chat}) {
+  const memberOf = useChatMember();
+  const member = chat.owner ? null : memberOf(chat);
+  const name = chatName(chat);
+  return (
+    <Section>
+      <SectionHeader
+        title="Nocheh here"
+        action={
+          member && (
+            <a href={memberHref(member.id)} className="link text-sm font-medium">
+              Change on their member page
+            </a>
+          )
+        }
+      />
+      <SectionBody className="pt-2 text-sm">
+        {chat.owner
+          ? 'Always on. Only you talk to Nocheh here.'
+          : member === undefined
+            ? 'Loading…'
+            : !member
+              ? `Off. ${name} isn’t a member, so Nocheh doesn’t answer here.`
+              : answersPrivately(member)
+                ? `On. ${name} is a member and can talk to Nocheh here.`
+                : member.state === 'paused'
+                  ? `Off. ${name} is a member, and paused.`
+                  : `Off. ${name} is a member, with the private chat turned off.`}
+      </SectionBody>
+    </Section>
+  );
 }
 
 /**
