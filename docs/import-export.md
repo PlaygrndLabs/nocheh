@@ -35,8 +35,13 @@ and generated local port configuration; credentials never appear in arguments.
 ./bin/nocheh archive placeholders
 ```
 
-`placeholders` only counts the guarded copies that still hide a secret as `***` and how many can get
-placeholders from their own original ([ADR-0522](adr/0522-old-copies-are-counted-before-they-get-placeholders.md)).
+`placeholders` counts the guarded copies that still hide a secret as `***` and how many can get placeholders from their
+own original ([ADR-0522](adr/0522-old-copies-are-counted-before-they-get-placeholders.md)), and prints a code when there
+are some. `placeholders --commit CODE` rebuilds exactly those in one batch: one epoch move, every chat's notes kept, no
+memory refresh; the originals, the owner's edits and memory stay as they are
+([ADR-0527](adr/0527-old-copies-get-placeholders-in-one-batch.md)). It needs `NOCHEH_VAULT_KEY`, and a backup first.
+`placeholders --undo` counts the copies it made, and `placeholders --undo --commit CODE` puts their earlier copies back,
+also in one batch.
 
 Both a single-chat Telegram Desktop JSON file and `chats.list` exports are
 supported. Original message/service-event JSON and chat metadata are retained.

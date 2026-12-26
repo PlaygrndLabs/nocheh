@@ -29,6 +29,8 @@ test('the count reads every current copy a page at a time, skips the owner\'s ed
   ].map(row=>({...row,input:Buffer.from(JSON.stringify(row.input)),content:row.content?Buffer.from(JSON.stringify(row.content)):Buffer.alloc(0)}));
   const asked:unknown[][]=[];
   const db={query:async(_sql:string,params:unknown[])=>{asked.push(params);const [after,page]=params as [string,number];return {rows:rows.filter(row=>row.id>after).slice(0,page)};}};
-  assert.deepEqual(await countRemask(db as any,4),{copies:6,owner_edits:1,with_secrets:3,ready:2,not_lined_up:1,secrets:1});
+  const counted=await countRemask(db as any,4);
+  assert.deepEqual(counted,{copies:6,owner_edits:1,with_secrets:3,ready:2,not_lined_up:1,secrets:1,code:counted.code});
+  assert.match(counted.code!,/^[a-f0-9]{12}$/);
   assert.deepEqual(asked.map(params=>params[0]),['','d','f']);
 });

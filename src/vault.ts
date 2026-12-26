@@ -32,6 +32,9 @@ function vaultKeys() {
   }
   return keys;
 }
+/** Whether this process holds a vault key, so secrets get placeholders and not `***`. */
+export const vaultKeyReady=():boolean=>vaultKeys()!==null;
+
 /** Read the key again, for tests that set or clear it. */
 export function resetVaultKey():void {keys=undefined;}
 
@@ -106,6 +109,11 @@ export async function flushVault():Promise<void> {
   })();
   try {await writing;} finally {writing=null;}
   if(waiting.size&&!timer){timer=setTimeout(()=>{timer=null;void flushVault();},waiting.size>=1000?0:5000);timer.unref?.();}
+}
+
+/** Write every waiting placeholder now, a thousand at a time, until none is left or a write fails. */
+export async function flushAll():Promise<void> {
+  for(let left=Infinity;waiting.size&&waiting.size<left;) {left=waiting.size;await flushVault();}
 }
 
 /** The value behind a placeholder, or null when the vault does not hold it. */

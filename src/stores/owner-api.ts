@@ -7,7 +7,7 @@ import type {StorageServices} from './services.js';
 import {portableDerivativeTypes} from './derivative-portability.js';
 import {portableOwnerTables} from './owner-portability.js';
 import {taskQuery} from './tasks.js';
-import {countRemask} from './placeholder-remask.js';
+import {countRemask,countUndo,remask,undoRemask} from './placeholder-remask.js';
 import {listSecrets,setSecretPlaces} from './secrets.js';
 import {notionTarget} from './notion.js';
 import {sheetsTarget} from './sheets.js';
@@ -22,8 +22,9 @@ export class OwnerStorageApi {
   constructor(readonly services:StorageServices){}
   owns(path:string):boolean {
     // The GitHub copies and the pull requests read from GitHub (ADR-0450) are management's alone, and the removal of marked
-    // messages (ADR-0457) the host's: never an ownerStoragePath, which a browser reaches through the dashboard.
-    return /^\/v1\/imports\/legacy(?:\/[a-f0-9]{64}|\/files\/[a-f0-9]{64}\/bytes)?$/.test(path)||ownerStoragePath(path)||/^\/v1\/(?:exports\/(?:sources|derivatives(?:\/types)?|derivative-history|owner-data(?:\/tables)?)|imports\/(?:sources|derivatives(?:\/verify)?|owner-data)|original-files\/[a-f0-9]{64}\/bytes)$/.test(path)||path==='/v1/background-jobs/copies'||path==='/v1/github/pulls'||path==='/v1/off-record/remove';
+    // messages (ADR-0457) and the placeholders rebuild (ADR-0527) the host's: never an ownerStoragePath, which a browser
+    // reaches through the dashboard.
+    return /^\/v1\/imports\/legacy(?:\/[a-f0-9]{64}|\/files\/[a-f0-9]{64}\/bytes)?$/.test(path)||ownerStoragePath(path)||/^\/v1\/(?:exports\/(?:sources|derivatives(?:\/types)?|derivative-history|owner-data(?:\/tables)?)|imports\/(?:sources|derivatives(?:\/verify)?|owner-data)|original-files\/[a-f0-9]{64}\/bytes)$/.test(path)||path==='/v1/background-jobs/copies'||path==='/v1/github/pulls'||path==='/v1/off-record/remove'||path==='/v1/guards/placeholders';
   }
   async request(principal:Reader,method:string,url:URL,input?:unknown):Promise<unknown> {
     admin(principal);const path=url.pathname,s=this.services,q=url.searchParams;
@@ -158,8 +159,12 @@ export class OwnerStorageApi {
     const legacy=path.match(/^\/v1\/imports\/legacy\/([a-f0-9]{64})$/);
     if(legacy&&method==='GET')return s.legacyImports.inspect(principal,legacy[1]!,q.get('after')??'',limit(q.get('limit'),20,50));
     // How many guarded copies still hide a secret as ***, and how many could get placeholders from their own original
-    // (ADR-0522). It only counts.
-    if(path==='/v1/guards/placeholders'&&method==='GET')return countRemask(s.stores.derived);
+    // (ADR-0522); with the count's code, the rebuild in one batch (ADR-0527). `undo` counts or puts back the copies it made.
+    if(path==='/v1/guards/placeholders') {
+      if(method==='GET')return q.get('undo')==='1'?countUndo(s.stores.derived):countRemask(s.stores.derived);
+      const body=exact(input,['commit','undo']);
+      return body.undo===true?undoRemask(s.stores.derived,s.guards,body.commit):remask(s.stores.derived,s.guards,body.commit);
+    }
     if(path==='/v1/exports/sources'&&method==='GET')return s.sourcePortability.page(principal,q.get('after')??'',limit(q.get('limit'),20,50));
     if(path==='/v1/imports/sources'&&method==='POST')return s.sourcePortability.import(principal,input);
     if(path==='/v1/exports/derivatives/types'&&method==='GET')return {format:'nocheh-derivatives-v1',types:portableDerivativeTypes};

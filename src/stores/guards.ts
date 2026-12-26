@@ -12,6 +12,7 @@ import {OperationRepository} from './operations.js';
 import type {Reader} from '../access.js';
 import type {PreparedContextRepository} from './prepared-context.js';
 import {refreshChatsOnEpoch} from '../chats.js';
+import {keepNotes} from './notes-epochs.js';
 import {searchText} from './search-words.js';
 
 export type GuardReference=SourceReference|FileReference|DerivativeReference;
@@ -244,6 +245,60 @@ export class GuardRepository {
       }
     }
     return primary;
+  }
+
+  /**
+   * Publish many new automatic revisions as one change (ADR-0527), for revisions that say what the copy said before in
+   * another form, such as a placeholder where it had `***`: each is staged, then one epoch move revokes them all at once,
+   * with every chat's Hermes notes kept and no memory refresh, and then each is activated. A copy that changed meanwhile
+   * is left as it is and counted. Safe to run again with the same items: a staged or published one is not repeated.
+   */
+  async publishBatch(items:{id:string;expected:number;content:unknown;operation_id:string}[],version:string):Promise<{published:number;changed:number;epoch:number|null}> {
+    const staged:GuardRevision[]=[];let changed=0;
+    for(const item of items) {
+      try {staged.push(await this.stage(item.id,item.expected,item.content,'automatic',version,item.operation_id));}
+      catch(error) {if(!(error instanceof HttpError)||error.code!=='guard_revision_conflict')throw error;changed++;}
+    }
+    if(!staged.length)return {published:0,changed,epoch:null};
+    const client=await this.stores.control.connect();let epoch:number;
+    try {
+      await client.query('BEGIN');
+      const state=(await client.query('SELECT epoch FROM guard_state WHERE singleton FOR UPDATE')).rows[0];
+      const known=new Set((await client.query('SELECT id FROM guard_publications WHERE id=ANY($1::text[])',[staged.map(revision=>revision.operation_id)])).rows.map(row=>row.id));
+      const fresh=staged.filter(revision=>!known.has(revision.operation_id));
+      epoch=Number(state.epoch);
+      if(fresh.length) {
+        epoch=Number((await client.query('UPDATE guard_state SET epoch=epoch+1 WHERE singleton RETURNING epoch')).rows[0].epoch);
+        await keepNotes(client,epoch,'all');
+        await client.query(`INSERT INTO guard_publications(id,operation_kind,source_id,revision,expected_revision,epoch)
+          SELECT id,'guard',source_id,revision,expected,$5 FROM unnest($1::text[],$2::text[],$3::int[],$4::int[]) AS t(id,source_id,revision,expected)`,
+          [fresh.map(r=>r.operation_id),fresh.map(r=>r.source_id),fresh.map(r=>r.revision),fresh.map(r=>r.expected_revision),epoch]);
+        await client.query('INSERT INTO guard_invalidations(source_id,epoch) SELECT unnest($1::text[]),$2',[fresh.map(r=>r.source_id),epoch]);
+      }
+      await client.query('COMMIT');
+    } catch(error) {await client.query('ROLLBACK');throw error;}
+    finally {client.release();}
+    // All are activated in one transaction, so the moment every reader waits for them is short; one already done by an
+    // earlier run stays done, and a copy that moved on meanwhile is a conflict, as finishPublication would record it.
+    const ids=staged.map(revision=>revision.operation_id),derived=await this.stores.derived.connect();let done:string[]=[],conflicts:string[]=[];
+    try {
+      await derived.query('BEGIN');
+      const rows=(await derived.query(`SELECT r.operation_id,r.source_id,r.revision,r.expected_revision,s.active_revision,a.operation_id IS NOT NULL AS activated
+        FROM guard_revisions r JOIN guard_sources s ON s.id=r.source_id LEFT JOIN guard_activations a ON a.operation_id=r.operation_id
+        WHERE r.operation_id=ANY($1::text[]) ORDER BY r.source_id FOR UPDATE OF s`,[ids])).rows;
+      const fresh=rows.filter(row=>!row.activated&&row.active_revision===row.expected_revision);
+      conflicts=rows.filter(row=>!row.activated&&row.active_revision!==row.expected_revision).map(row=>row.operation_id);
+      done=rows.filter(row=>row.activated).map(row=>row.operation_id).concat(fresh.map(row=>row.operation_id));
+      await derived.query(`UPDATE guard_sources s SET active_revision=t.revision,state='ready' FROM unnest($1::text[],$2::int[]) AS t(id,revision) WHERE s.id=t.id`,
+        [fresh.map(row=>row.source_id),fresh.map(row=>row.revision)]);
+      await derived.query('INSERT INTO guard_activations(operation_id,source_id,revision) SELECT * FROM unnest($1::text[],$2::text[],$3::int[])',
+        [fresh.map(row=>row.operation_id),fresh.map(row=>row.source_id),fresh.map(row=>row.revision)]);
+      await derived.query('COMMIT');
+    } catch(error) {await derived.query('ROLLBACK');throw error;}
+    finally {derived.release();}
+    await this.stores.control.query(`UPDATE guard_publications SET state=CASE WHEN id=ANY($2::text[]) THEN 'conflict' ELSE 'done' END,completed_at=now()
+      WHERE id=ANY($1::text[]) AND state='pending'`,[ids,conflicts]);
+    return {published:done.length,changed:changed+conflicts.length,epoch};
   }
 
   async edit(id:string,expected:number|null,content:unknown,operationId:string):Promise<GuardRevision> {
