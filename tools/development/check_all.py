@@ -7,7 +7,7 @@ Sections, in this order:
   node     every compiled Node test file, each against a freshly reset synthetic Postgres with the storage fixture
            switch on, so the storage tests run too. Tests that need the Inngest acceptance fixture stay skipped.
   browser  the dashboard page tests in Chromium, against the same Postgres
-  python   the Python unit tests of services/hermes, services/telegram, services/reader, services/honcho and test/
+  python   the Python unit tests of services/hermes, services/telegram, services/reader, services/finder, services/honcho and test/
 
 --part 2/3 runs the second of three parts of each section, so that several machines share it, as GitHub's checks do:
 every third Node test file, browser test, Python test module and compiled Python file, from the second on.
@@ -224,6 +224,7 @@ PYTHON_SUITES = (
     ('hermes', HERMES_PYTHON, [HERMES], ['--start', 'services/hermes']),
     ('telegram', HERMES_PYTHON, [HERMES], ['--start', 'services/telegram']),
     ('reader', HERMES_PYTHON, [HERMES], ['--start', 'services/reader']),
+    ('finder', HERMES_PYTHON, [HERMES], ['--start', 'services/finder']),
     # services/honcho has no __init__.py, and its tests import their module relatively.
     ('honcho', HONCHO_PYTHON, [], ['--modules'] + sorted('services.honcho.' + path.stem
                                                            for path in (ROOT / 'services/honcho').glob('test_*.py'))),

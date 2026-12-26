@@ -25,6 +25,7 @@ Temporary isolated agent containers are additional.
 | `nocheh-whatsapp` | The WhatsApp front door: a linked device of a spare number and the only service holding its keys; receives messages, shows typing and reactions, sends replies ([whatsapp.md](whatsapp.md)) | Docker / running (idle while WhatsApp is off) |
 | `hermes` | The agent behind the agent socket, with its native dashboard; the helper services for voice notes, images and the secret check | Docker / running |
 | `nocheh-reader` | Parses the files people send (documents to text, pictures and recordings encoded again), each in a login of its own, with no network, no key and no state ([ADR-0285](adr/0285-files-are-parsed-by-a-separate-reader.md)) | Docker / running |
+| `nocheh-finder` | Finds secrets in text with fixed rules and a small local model, with no network, no key and no state; for now it only reads beside the secret check and Hermes keeps counts of how the two compare ([ADR-0517](adr/0517-a-local-finder-reads-beside-the-secret-check.md)) | Docker / running |
 | `hermes-agent-sb` | Launch sealed turn containers and job boxes; only agent infrastructure container mounting the Docker socket | Docker / running |
 | `nocheh-machines` | Run the commands of jobs the owner approved on the owner's machines over SSH; the only service holding their keys | Docker / running |
 | `inngest-server` | Workflow scheduling, retries, waits and inspection UI | Docker / running |
@@ -99,6 +100,7 @@ flowchart TB
         Hermes["hermes<br/>the agent · native dashboard"]
         Launcher[hermes-agent-sb]
         Reader["nocheh-reader<br/>reads files · no network, no key"]
+        Finder["nocheh-finder<br/>finds secrets · no network, no key"]
         Security["nocheh-security<br/>broker and guard"]
         Machines["nocheh-machines :8789<br/>machine keys · SSH commands"]
         Memory[honcho-api]
@@ -125,6 +127,7 @@ flowchart TB
     App -->|prepared work| Hermes
     Hermes --> Launcher
     Hermes -->|files to read| Reader
+    Hermes -->|texts to check| Finder
     Launcher --> Agents[Temporary isolated Docker agents]
     Launcher --> Box[Sealed job boxes · no network]
     Agents --> Security

@@ -43,6 +43,19 @@ class ServiceCatalogTests(unittest.TestCase):
         # The logins its children use are not Hermes's own.
         self.assertNotIn(str(hermes['user']).split(':')[0].strip('${}'),reader['environment']['NOCHEH_READER_UIDS'].split(','))
 
+    def test_the_secret_finder_has_no_network_no_key_no_capability_and_no_state(self):
+        import yaml
+        from tools.operations.installation.configuration import ROOT
+        compose=yaml.safe_load((ROOT/'docker-compose.yml').read_text())['services']
+        finder,hermes=compose['nocheh-finder'],compose['hermes']
+        self.assertEqual((finder['network_mode'],finder['read_only'],finder['cap_drop'],finder.get('cap_add'),finder['security_opt']),
+                         ('none',True,['ALL'],None,['no-new-privileges:true']))
+        self.assertEqual(finder['volumes'],['finder_socket:/run/finder'])
+        self.assertEqual(set(finder['environment']),{'NOCHEH_FINDER_SOCKET','NOCHEH_FINDER_THREADS'})
+        self.assertEqual(hermes['environment']['NOCHEH_FINDER_SOCKET'],finder['environment']['NOCHEH_FINDER_SOCKET'])
+        # While it only runs beside the secret check, Hermes starts without it.
+        self.assertNotIn('nocheh-finder',hermes['depends_on'])
+
     def test_hermes_runs_locked_down_and_mounts_only_the_state_it_uses(self):
         import yaml
         from tools.operations.installation.configuration import ROOT
@@ -56,7 +69,8 @@ class ServiceCatalogTests(unittest.TestCase):
         state='${NOCHEH_STATE_DIR:-./data/local}'
         self.assertEqual(hermes['volumes'],[state+'/admin/dashboard/home:/dashboard-state/home',
                                             state+'/hermes:/workspace/data/local/hermes',state+'/reports:/reports',
-                                            state+'/spool/agent-turns:/data/spool/agent-turns','reader_socket:/run/reader'])
+                                            state+'/spool/agent-turns:/data/spool/agent-turns','reader_socket:/run/reader',
+                                            'finder_socket:/run/finder'])
         # Not the dashboard's token beside its home, nor the rest of the spool, such as incoming Telegram updates, nor
         # the stored files: a turn reads only its own pictures, through nocheh-security with its pass.
         sources={volume.split(':')[0].removeprefix(state+'/') for volume in hermes['volumes']}

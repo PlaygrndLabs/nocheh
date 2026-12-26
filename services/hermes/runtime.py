@@ -16,7 +16,8 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from .subscription import resolve_credentials, detect_literals, DetectorContractError, ProviderNotConfigured, part_model
+from .finder_client import SIDE_BY_SIDE
+from .subscription import FIELD, FRAGMENT, resolve_credentials, detect_literals, DetectorContractError, ProviderNotConfigured, part_model
 from .usage import NO_CREDIT, error_out_of_credit
 
 MODEL = os.environ.get("NOCHEH_MODEL", "claude-sonnet-5-5")
@@ -262,7 +263,12 @@ class Handler(BaseHTTPRequestHandler):
             text = body["text"]
             if not isinstance(text, str) or len(text) > 100000:
                 raise ValueError("invalid_text")
-            return chat(text) if self.path.endswith("chat") else {"literals": detect_literals(text, resolve_credentials("guard"), part_model("guard"), body.get("prompts"))}
+            if self.path.endswith("chat"):
+                return chat(text)
+            literals = detect_literals(text, resolve_credentials("guard"), part_model("guard"), body.get("prompts"))
+            # The local finder reads the same text beside it, after the answer is ready (ADR-0516).
+            SIDE_BY_SIDE.submit(text.split(FRAGMENT if FRAGMENT in text else FIELD), literals)
+            return {"literals": literals}
         raise ValueError("unknown_route")
 
 

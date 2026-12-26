@@ -22,7 +22,7 @@ def dev_images(project):
     return project + '-dev'
 SERVICES = ('nocheh-db', 'nocheh-app', 'nocheh-dashboard', 'nocheh-executor', 'nocheh-machines',
             'nocheh-security', 'hermes-agent-sb', 'inngest-redis', 'inngest-server',
-            'nocheh-reader', 'hermes', 'nocheh-telegram', 'nocheh-whatsapp', 'honcho-postgres', 'honcho-redis',
+            'nocheh-reader', 'nocheh-finder', 'hermes', 'nocheh-telegram', 'nocheh-whatsapp', 'honcho-postgres', 'honcho-redis',
             'honcho-provider-gateway', 'honcho-api', 'honcho-deriver')
 PORTS = (8780, 8783, 8785)
 FIXTURE_PROJECT = re.compile(r'nocheh-installation-[0-9a-f]{12}')
@@ -346,6 +346,11 @@ def main(action, rest):
     if released:
         print(f'Released {len(released)} networks of stopped rehearsal fixtures', flush=True)
     build_flag = '--build' if build_needed(env) else '--no-build'
+    # The finder's image holds its model, fetched once at build (ADR-0516): built here when this workspace has none yet.
+    if build_flag == '--no-build' and subprocess.run(['docker', 'image', 'inspect', env['NOCHEH_IMAGES'] + '-finder:local'],
+                                                     cwd=root, env=env, capture_output=True).returncode:
+        if result := subprocess.call(cmd + ['build', 'nocheh-finder'], cwd=root, env=env):
+            return result
     print(f"Live development: http://127.0.0.1:{ports['dashboard']}/", flush=True)
     print(f'Source checkout: {ROOT}\nOperating state: {root / "data/local"}', flush=True)
     marker = root / 'data/local' / configuration.RESTART_MARKER

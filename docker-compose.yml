@@ -702,6 +702,9 @@ services:
       GUARD_URL: http://nocheh-security:8786
       # Documents, pictures and recordings are parsed by nocheh-reader, never here (ADR-0285).
       NOCHEH_READER_SOCKET: /run/reader/reader.sock
+      # The local secret finder (ADR-0516): it reads what the secret check reads, beside it; off stops that.
+      NOCHEH_FINDER_SOCKET: /run/finder/finder.sock
+      NOCHEH_FINDER: ${NOCHEH_FINDER:-shadow}
     # Only the folders Hermes uses: the dashboard's look (not its token) and its own agent-turn journal (not the
     # rest of the spool). ./bin/nocheh makes them at 0700, so Docker never makes them as root. Stored files are not
     # mounted: a turn reads only its own pictures, through nocheh-security with its pass.
@@ -711,6 +714,7 @@ services:
       - ${NOCHEH_STATE_DIR:-./data/local}/reports:/reports
       - ${NOCHEH_STATE_DIR:-./data/local}/spool/agent-turns:/data/spool/agent-turns
       - reader_socket:/run/reader
+      - finder_socket:/run/finder
     depends_on:
       nocheh-app: {condition: service_healthy}
       nocheh-security: {condition: service_healthy}
@@ -750,6 +754,38 @@ services:
       interval: 5s
       timeout: 5s
       retries: 12
+
+  # Finds secrets in text on this machine (ADR-0516): fixed rules and a small model, no network, no key, no state.
+  # Hermes reaches it only through the socket in finder_socket. Root only to own that socket's folder; no capability.
+  # Hermes does not wait for it: while it only runs beside the secret check, a finder that is down changes no reply.
+  nocheh-finder:
+    logging: *logging
+    image: ${NOCHEH_IMAGES:-nocheh}-finder:local
+    build:
+      context: .
+      dockerfile: deploy/finder.Dockerfile
+    command: [python, -m, services.finder.server]
+    user: "0:0"
+    init: true
+    restart: unless-stopped
+    network_mode: none
+    read_only: true
+    tmpfs: ['/tmp:size=64m']
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 64
+    mem_limit: 2g
+    environment:
+      NOCHEH_FINDER_SOCKET: /run/finder/finder.sock
+      NOCHEH_FINDER_THREADS: ${NOCHEH_FINDER_THREADS:-2}
+    volumes:
+      - finder_socket:/run/finder
+    healthcheck:
+      test: [CMD, python, -m, services.finder.server, health]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
 
   # The only Telegram poller and sender, and the only service given the bot token in its environment: long polling,
   # durable capture, the outbound journal and every message sent. It waits for the app, not Hermes, so an agent restart
@@ -868,6 +904,7 @@ volumes:
     name: ${NOCHEH_HONCHO_REDIS_VOLUME:-${COMPOSE_PROJECT_NAME:-nocheh}_honcho_redis}
   postgres_data:
   reader_socket:
+  finder_socket:
 
 networks:
   honcho-isolated:

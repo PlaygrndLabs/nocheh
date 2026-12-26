@@ -537,6 +537,18 @@ and a read-only root; each file is read under one of the logins in
 service. Hermes reaches it only through the socket in the `reader_socket` volume.
 While it is down, files wait and are read once it is back.
 
+### The secret finder
+
+`nocheh-finder` finds secrets with fixed rules and OpenAI's Privacy Filter, a small
+model that runs on the CPU ([ADR-0517](adr/0517-a-local-finder-reads-beside-the-secret-check.md)).
+Its image fetches the model (about 950 MB) once at build from a pinned revision and
+checks it; the service has no network, no key and a read-only root, and uses about
+0.9 GB of memory. `NOCHEH_FINDER_THREADS` (default 2) sets how many CPU threads it
+reads with. For now it only reads each checked text beside the secret check, and
+Hermes keeps daily counts of how the two compare in `data/local/hermes/finder/side-by-side.json`,
+never a text or a value. `NOCHEH_FINDER=off` stops those reads. Hermes starts
+without it, and a finder that is down is only counted.
+
 ## Pauses, backlogs and release checks
 
 `diagnose` shows container health, model provider configuration, Telegram state,
