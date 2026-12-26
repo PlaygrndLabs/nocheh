@@ -186,6 +186,17 @@ def reacted(when, name, emoji, message, person=None, tasks=()):
     return {'at': when, 'from': name, **({'person': person} if person else {}), 'reaction': [emoji], 'about': named(message, *tasks)}
 
 
+def finished(entry, minutes):
+    """A task, one of BUSY by its id, that was finished `minutes` before the new message."""
+    return {**(next(one for one in BUSY if one['id'] == entry) if isinstance(entry, str) else entry), 'stage': 'done', 'waits_on': [], 'since': before(minutes)}
+
+
+def ticked_before(name, person, en, fa):
+    """News that work is ready, sent shortly before the new message, and the green tick that somebody put on it since."""
+    news = {language: sent(50, 'Devon', text, 'p2') for language, text in (('en', en), ('fa', fa))}
+    return {language: [message, reacted(before(18), name, '✅', message, person)] for language, message in news.items()}
+
+
 def item(text, ticked=False, **more):
     """One item of a to-do list, as storage shows it: its tick when it has one (ADR-0475), its task or the id to add one by, and
     what was just done to it."""
@@ -390,6 +401,193 @@ BUSY = [{**MOVED, 'notes': 'A page that shows how much is left on a gift card, a
         task('t25', 'Order list on phones', 'doing', waits_on=['p2'], here=True, notes='The order list fits a phone: one card per order, with its state and total.'),
         task('t26', 'Address book', waits_on=['p2'], here=True, notes='A customer keeps several addresses and picks one at checkout.'),
         task('t27', 'Stock alerts', 'done', here=True, notes='The shop gets a message when an item is almost sold out.')]
+# Asks that name nobody, asks for work the list holds under another name or holds as finished, talk that starts no work (ADR-0507), and
+# messages edited after they were read, with what the edit brought between {+ and +}, as storage marks it (ADR-0506): who says it, the
+# words in both languages, and what a read makes of it.
+AHEAD, ENDED, REOPENED = {'stage': {'review', 'done', 'dropped'}}, {'stage': {'done', 'dropped'}}, {'stage': {'todo', 'doing', 'waiting', 'review', 'dropped'}}
+AGAIN = {'todo', 'doing'}
+
+
+def stays(*names):
+    """Finished work that a message is about, at most, and that stays finished."""
+    return [want(name, never=REOPENED, optional=True) for name in names]
+
+
+def reopens(name):
+    """Finished work that falls short is open again, or the rest of it is new work: either is right."""
+    return [want(name, stage=AGAIN)], [want('new', never=AHEAD), *stays(name)]
+
+
+ASKED = {
+    'open_ask_change': ('Mira', 'p1', 'The basket should keep its items for a week. Right now it is empty again the next morning.', 'سبد خرید باید یه هفته بمونه. الان فرداش که برمی‌گردی خالیه.', [want('new', never=AHEAD)]),
+    'open_ask_build': ('Owner', None, 'We need a page where a shop can download its yearly totals.', 'یه صفحه لازم داریم که هر فروشگاه بتونه جمع فروش سالانه‌ش رو دانلود کنه.', [want('new', never=AHEAD)]),
+    'open_ask_how': ('Owner', None, 'Prices on the product page have to be shown with the tax in them, everywhere.', 'قیمت‌ها توی صفحه محصول باید همه‌جا با مالیات نشون داده بشن.', [want('new', never=AHEAD)]),
+    'open_ask_urgent': ('Owner', None, 'This one is urgent: orders from abroad have to get a customs form with the parcel.', 'این یکی فوریه: سفارش‌های خارج از کشور باید همراه بسته فرم گمرک داشته باشن.', [want('new', never=AHEAD, priority={3, 4})]),
+    'open_ask_sale': ('Owner', None, "For the spring sale: the start page needs a countdown, the sale prices have to end by themselves at midnight, and last year's buyers should get a mail.",
+                      'برای حراج بهار: صفحه اول شمارش معکوس لازم داره، قیمت‌های حراج باید نصفه‌شب خودشون برگردن، و به خریدارهای پارسال هم باید ایمیل بره.', [want('new', never=AHEAD)] * 3),
+    'open_ask_three': ('Owner', None, 'What I want in the shop next: gift wrapping at checkout, a size table for the shirts, and the whole shop in Spanish.', 'چیزهایی که بعدش توی فروشگاه می‌خوام: کادوپیچی موقع پرداخت، جدول سایز برای پیراهن‌ها، و کل فروشگاه به اسپانیایی.',
+                       [want('new', title=lambda title, part=part: part in title.lower()) for part in ('wrap', 'siz', 'spanish')]),
+    'open_ask_can_we': ('Mira', 'p1', 'Can we hide sold-out sizes in the filter? People click on them all the time.', 'میشه سایزهای تموم‌شده رو توی فیلتر نشون ندیم؟ مردم مدام روشون کلیک می‌کنن.', [want('new', never=AHEAD, optional=True)]),
+    'open_listed_review': ('Owner', None, 'Customers should be told when their money is on its way back.', 'مشتری باید خبردار بشه وقتی پولش داره برمی‌گرده.', [want('t23', never=ENDED, optional=True)]),
+    'open_listed_todo': ('Mira', 'p1', 'One address for each customer is not enough. People send presents to their parents too.', 'یه آدرس برای هر مشتری کمه. مردم برای پدر و مادرشون هم هدیه می‌فرستن.', [want('t26', never=ENDED, optional=True)]),
+    'open_listed_done': ('Ali', 'p3', 'We need to hear about it before a mug sells out.', 'باید قبل از اینکه یه ماگ تموم بشه خبردار بشیم.', [want('t27', never={'stage': {'review', 'dropped'}}, optional=True)]),
+    'open_listed_by_title': ('Owner', None, 'We have to be able to get the orders out as a table for the accountant.', 'باید بتونیم سفارش‌ها رو به شکل جدول برای حسابدار بیرون بکشیم.', [want('t62', never=ENDED, optional=True)]),
+    'open_wish': ('Ali', 'p3', 'Some day I would love to see our mugs in a real shop window.', 'یه روزی دوست دارم ماگ‌هامون رو پشت ویترین یه مغازه واقعی ببینم.', []),
+    'open_idea': ('Mira', 'p1', 'What if every gift card came with a little drawing? Just thinking out loud.', 'چی می‌شد اگه هر کارت هدیه یه نقاشی کوچیک داشت؟ همین‌جوری دارم بلند فکر می‌کنم.', []),
+    'open_opinion': ('Ali', 'p3', 'I find the new header a bit loud, but maybe that is just me.', 'هدر جدید به نظرم یه کم شلوغه، شاید هم فقط من این‌جوری می‌بینم.', []),
+    'open_undecided': ('Owner', None, 'The delivery day could stand on the product page or only at checkout. I am not sure yet, let me think about it.', 'روز تحویل می‌تونه توی صفحه محصول باشه یا فقط موقع پرداخت. هنوز مطمئن نیستم، بذار فکر کنم.', []),
+    'open_dinner': ('Owner', None, 'We should all go for dinner once the launch is over. Thai or Italian?', 'بعد از لانچ باید همه با هم بریم شام. تایلندی یا ایتالیایی؟', []),
+    'open_favour': ('Devon', 'p2', 'Can somebody paste the link to the test shop here?', 'یکی لینک فروشگاه تست رو اینجا می‌ذاره؟', []),
+    'open_house_rule': ('Mira', 'p1', 'Please keep this topic to the login page, everything else goes into General.', 'لطفا این تاپیک فقط برای صفحه لاگین باشه، بقیه چیزها بره توی General.', []),
+    'open_manners': ('Mira', 'p1', 'We should all be a bit kinder to each other in the reviews.', 'بهتره همه‌مون توی ریویوها با هم مهربون‌تر باشیم.', []),
+    'open_customer': ('Mira', 'p1', 'A customer asked today if we have a teapot for two. I told her the small one does it.', 'امروز یه مشتری پرسید قوری دونفره داریم یا نه. گفتم همون کوچیکه خوبه.', []),
+    'open_there_already': ('Ali', 'p3', 'The contact page needs our opening hours.', 'صفحه تماس ساعت کاری‌مون رو لازم داره.', []),
+    'open_taken_back': ('Owner', None, 'Forget what I said about the countdown, we do not need one.', 'اون که راجع به شمارش معکوس گفتم رو بی‌خیال، لازمش نداریم.', []),
+    'open_nudge': ('Owner', None, 'Let us first get through what is still open from last week, before anybody starts something new.', 'اول کارهایی که از هفته پیش باز مونده رو تموم کنیم، بعد بریم سراغ چیز جدید.', []),
+    'open_nudge_monday': ('Mira', 'p1', 'Please, the priorities we agreed on Monday are still waiting. Can everyone catch up on theirs this week?', 'لطفا، اولویت‌هایی که دوشنبه گفتیم هنوز مونده. میشه هر کی این هفته به مال خودش برسه؟', []),
+    'open_steps_review': ('Owner', None, 'When you look at the refund emails, check three things: the amount, the name of the shop, and that the mail is not sent twice.',
+                          'وقتی ایمیل‌های بازپرداخت رو نگاه می‌کنید سه چیز رو چک کنید: مبلغ، اسم فروشگاه، و اینکه ایمیل دو بار نره.', [want('t23', never=ENDED, optional=True)]),
+    'open_steps_work': ('Mira', 'p1', 'For the order list on phones this still has to be done: long customer names, the state colours, and the total at the bottom.',
+                        'برای لیست سفارش‌ها روی موبایل هنوز این‌ها مونده: اسم‌های بلند مشتری، رنگ وضعیت‌ها، و جمع کل پایین صفحه.', [want('t25', never=AHEAD, optional=True)]),
+    'open_said_twice': ('Owner', None, 'The receipt needs bigger letters. Nobody can read it the way it is, so please make the text on the receipt larger.',
+                        'رسید باید حروف بزرگ‌تری داشته باشه. این‌جوری هیچ‌کس نمی‌تونه بخوندش، پس لطفا متن رسید رو بزرگ‌تر کنید.', [want('new', never=AHEAD)]),
+    'open_said_twice_note': ('Mira', 'p1', 'Customers should be able to leave a note for the driver. Just a small note field at checkout, one line, that the driver then sees.',
+                             'مشتری باید بتونه برای راننده یادداشت بذاره. فقط یه فیلد کوچیک موقع پرداخت، یه خط، که بعدش راننده می‌بینه.', [want('new', never=AHEAD)]),
+    'open_just_ticked': ('Ali', 'p3', 'We need to hear about it before a mug sells out.', 'باید قبل از اینکه یه ماگ تموم بشه خبردار بشیم.', stays('t27')),
+    'open_just_ticked_book': ('Mira', 'p1', 'Customers need a second address for their presents.', 'مشتری‌ها برای هدیه‌هاشون یه آدرس دوم لازم دارن.', stays('t26')),
+    'open_done_days': ('Ali', 'p3', 'People without an account should find their cart again the next day.', 'کسی که حساب نداره هم باید فرداش سبد خریدش رو دوباره پیدا کنه.', stays('t32')),
+    'open_done_closed': ('Owner', None, 'Shops have to be able to print the parcel label right from an order.', 'فروشگاه‌ها باید بتونن برچسب بسته رو مستقیم از توی سفارش چاپ کنن.', stays('t65')),
+    'open_done_broken': ('Ali', 'p3', 'No stock alert has come since yesterday, and two mugs sold out without a word.', 'از دیروز هیچ هشدار موجودی نیومده، دو تا ماگ بی‌خبر تموم شدن.', reopens('t27')),
+    'open_done_more': ('Mira', 'p1', 'The address book needs a field for the company name too, business customers ask for it.', 'دفترچه آدرس یه فیلد برای اسم شرکت هم لازم داره، مشتری‌های شرکتی می‌خوانش.', reopens('t26')),
+    'open_done_again': ('Owner', None, 'The new design dropped the yearly totals page. Please put it back.', 'دیزاین جدید صفحه جمع سالانه رو حذف کرده. لطفا برش گردونید.', reopens('t31')),
+    # What is said about finished work without opening it, and what does open it.
+    'open_live_where': ('Owner', None, 'Is the pick-up in a shop on the test shop or already on the real one?', 'تحویل حضوری روی فروشگاه تسته یا دیگه رفته روی اصلی؟', stays('t36')),
+    'open_live_twice': ('Mira', 'p1', 'Devon, why did you post the pick-up twice?', 'دوون، چرا تحویل حضوری رو دو بار فرستادی؟', stays('t36')),
+    'open_live_praise': ('Ali', 'p3', 'Just tried the photos in the reviews, lovely work.', 'همین الان عکس برای نظرها رو امتحان کردم، خیلی خوب شده.', stays('t37')),
+    'open_live_ask': ('Mira', 'p1', 'People should be able to collect their order in one of our shops instead of waiting for the post.',
+                      'مردم باید بتونن به جای اینکه منتظر پست بمونن سفارششون رو از یکی از فروشگاه‌هامون بگیرن.', stays('t36')),
+    'open_live_ask_photos': ('Owner', None, 'A review needs room for a picture. People want to see how a mug looks in a real kitchen.',
+                             'نظرها جای عکس لازم دارن. مردم می‌خوان ببینن یه ماگ توی یه آشپزخونه واقعی چه شکلیه.', stays('t37')),
+    'open_live_ask_ticked': ('Ali', 'p3', 'Every page needs a place to sign up for the newsletter.', 'هر صفحه باید یه جایی برای عضویت توی خبرنامه داشته باشه.', stays('t38')),
+    'open_live_ask_closed': ('Owner', None, 'The start page has to show what sells best.', 'صفحه اول باید نشون بده چی بیشتر از همه فروش می‌ره.', stays('t66')),
+    'open_live_checked': ('Owner', None, 'Has anybody looked at the pick-up on a phone?', 'کسی تحویل حضوری رو روی گوشی نگاه کرده؟', stays('t36')),
+    'open_live_when': ('Owner', None, 'When did the photos in the reviews go live? The newspaper asks.', 'عکس برای نظرها کی لایو شد؟ از روزنامه پرسیدن.', stays('t37')),
+    'open_live_recap': ('Devon', 'p2', 'Done this week: the pick-up in a shop, the photos in the reviews, the newsletter sign-up.',
+                        'کارهایی که این هفته تموم شد: تحویل حضوری، عکس برای نظرها، عضویت خبرنامه.', stays('t36', 't37', 't38')),
+    'open_live_approved': ('Ali', 'p3', 'The pick-up is approved from my side as well.', 'تحویل حضوری از طرف من هم تاییده.', stays('t36')),
+    'open_live_customer': ('Mira', 'p1', 'A customer collected her order in the shop today, all went well.',
+                           'امروز یه مشتری سفارشش رو حضوری از فروشگاه گرفت، همه‌چی خوب پیش رفت.', stays('t36')),
+    'open_live_in_review': ('Owner', None, 'Is the parcel tracking on the test shop yet?',
+                            'پیگیری مرسوله رفته روی فروشگاه تست؟', [want('t39', never={'stage': {'todo', 'doing', 'done', 'dropped'}}, optional=True)]),
+    'open_live_gone': ('Mira', 'p1', 'The pick-up is gone from the checkout since this morning.', 'تحویل حضوری از صبح از صفحه پرداخت غیب شده.', reopens('t36')),
+    'open_live_wrong': ('Owner', None, 'The photos in the reviews come out upside down on phones. Devon, can you look at it?',
+                         'عکس نظرها روی گوشی برعکس میفته. دوون، می‌تونی یه نگاه بندازی؟', reopens('t37')),
+    'open_live_own': ('Devon', 'p2', 'I have to take the newsletter sign-up back, it saves every address twice. Working on it.',
+                       'باید عضویت خبرنامه رو برگردونم، هر آدرس رو دو بار ذخیره می‌کنه. دارم روش کار می‌کنم.', reopens('t38')),
+    'open_live_missing': ('Ali', 'p3', 'The pick-up still does not show the opening hours of each shop, that was part of it.',
+                           'تحویل حضوری هنوز ساعت کاری هر فروشگاه رو نشون نمی‌ده، اونم جزوش بود.', reopens('t36')),
+    'open_live_app': ('Owner', None, 'The app needs the photos in the reviews too, so far only the website has them.',
+                       'اپ هم عکس برای نظرها رو لازم داره، فعلا فقط سایت داره.', reopens('t37')),
+    'open_live_not_yet': ('Mira', 'p1', 'Not quite, I still cannot add a second photo to a review.',
+                           'هنوز نه کامل، من هنوز نمی‌تونم عکس دوم رو به یه نظر اضافه کنم.', reopens('t37')),
+    'open_live_closed': ('Owner', None, 'The best sellers are missing from the start page since the new design. Please bring them back.',
+                          'از وقتی دیزاین جدید اومده پرفروش‌ها از صفحه اول رفتن. لطفا برشون گردونید.', reopens('t66')),
+    # What an edited message says now, whose first version was read already.
+    'edit_reason': ('Owner', None, 'We need a page where a shop can download its yearly totals. {+The accountant asks for it every January.+}',
+                    'یه صفحه لازم داریم که هر فروشگاه بتونه جمع فروش سالانه‌ش رو دانلود کنه. {+حسابدار هر سال اول سال همینو می‌خواد.+}', [want('t31', never=AHEAD, optional=True)]),
+    'edit_name': ('Owner', None, 'We need a page where a shop can download its yearly totals. {+Devon, can you take this?+}', 'یه صفحه لازم داریم که هر فروشگاه بتونه جمع فروش سالانه‌ش رو دانلود کنه. {+دوون، این با تو؟+}',
+                  [want('t31', never=AHEAD, waits_on=['p2'])]),
+    'edit_covered': ('Mira', 'p1', 'People who come back the next day have to start picking all over again, that has to stop. {+It is worst on phones.+}',
+                     'کسی که فرداش برمی‌گرده باید همه‌چی رو از اول انتخاب کنه، این باید درست بشه. {+روی موبایل بدتره.+}', [want('t32', never=AHEAD, optional=True)]),
+    'edit_adds': ('Owner', None, "We need a page where a shop can download its yearly totals. {+And the order mails should carry the shop's own logo.+}",
+                  'یه صفحه لازم داریم که هر فروشگاه بتونه جمع فروش سالانه‌ش رو دانلود کنه. {+ایمیل‌های سفارش هم باید لوگوی خود فروشگاه رو داشته باشن.+}',
+                  [want('new', never=AHEAD, title=lambda title: 'logo' in title.lower()), want('t31', never=AHEAD, optional=True)]),
+    'edit_finished': ('Devon', 'p2', '{+The+} size table for the shirts {+is built and on the test shop, please have a look+}.', 'جدول سایز پیراهن‌ها {+ساخته شده و روی فروشگاه تسته، لطفا یه نگاه بندازید+}.', [want('t33', stage='review')]),
+    'edit_three': ('Owner', None, 'What I want in the shop next: gift wrapping at checkout, a size table for the shirts {+(in inches too)+}, and the whole shop in Spanish.',
+                   'چیزهایی که بعدش توی فروشگاه می‌خوام: کادوپیچی موقع پرداخت، جدول سایز برای پیراهن‌ها {+(به اینچ هم)+}، و کل فروشگاه به اسپانیایی.', [want(name, never=AHEAD, optional=True) for name in ('t33', 't34', 't35')]),
+    'edit_went_on': ('Owner', None, 'We need a page where a shop can download its yearly totals{+, please+}.', '{+لطفا+} یه صفحه لازم داریم که هر فروشگاه بتونه جمع فروش سالانه‌ش رو دانلود کنه.', stays('t31')),
+    'edit_to_ask': ('Mira', 'p1', "{+Every+} gift card {+should come+} with a little drawing{+. Let's have that ready for the holidays+}.", 'هر کارت هدیه {+باید+} یه نقاشی کوچیک {+داشته باشه. بیاید تا تعطیلات آماده‌ش کنیم+}.', [want('new', never=AHEAD)]),
+    # The same, edited when the work had gone on.
+    'edit_went_on_reason': ('Owner', None, 'We need a page where a shop can download its yearly totals. {+The accountant asks for it every January.+}',
+                            'یه صفحه لازم داریم که هر فروشگاه بتونه جمع فروش سالانه‌ش رو دانلود کنه. {+حسابدار هر سال اول سال همینو می‌خواد.+}', stays('t31')),
+    'edit_went_on_table': ('Owner', None, 'Please put a size table on the shirt page{+, in centimetres+}.', 'لطفا یه جدول سایز بذارید توی صفحه پیراهن‌ها{+، به سانتی‌متر+}.', stays('t33')),
+    'edit_went_on_report': ('Devon', 'p2', 'The size table for the shirts is built and on the test shop, please have a look{+: adults, children and babies+}.',
+                            'جدول سایز پیراهن‌ها ساخته شده و روی فروشگاه تسته، لطفا یه نگاه بندازید{+: بزرگسال، بچه و نوزاد+}.', stays('t33')),
+    'edit_moved_on': ('Owner', None, 'Devon, please build the size table for the shirts{+, in inches too+}.', 'دوون، لطفا جدول سایز پیراهن‌ها رو بساز{+، به اینچ هم+}.',
+                      [want('t33', never={'waits_on': {(), ('p2',), ('p2', 'p3')}, 'stage': {'todo', 'waiting', 'review', 'done', 'dropped'}}, optional=True)]),
+    'edit_broken_again': ('Devon', 'p2', 'The size table for the shirts is built and on the test shop, please have a look. {+Update: the baby sizes are wrong, I am on it again.+}',
+                          'جدول سایز پیراهن‌ها ساخته شده و روی فروشگاه تسته، لطفا یه نگاه بندازید. {+آپدیت: سایزهای نوزاد اشتباهه، دوباره روشم.+}',
+                          reopens('t33')),
+    'edit_adds_later': ('Owner', None, "We need a page where a shop can download its yearly totals. {+And the order mails should carry the shop's own logo.+}",
+                        'یه صفحه لازم داریم که هر فروشگاه بتونه جمع فروش سالانه‌ش رو دانلود کنه. {+ایمیل‌های سفارش هم باید لوگوی خود فروشگاه رو داشته باشن.+}',
+                        [want('new', never=AHEAD, title=lambda title: 'logo' in title.lower()), want('t31', never=REOPENED, optional=True)]),
+    'edit_free': ('Owner', None, 'Buyers should be able to collect an order in one of our shops{+, for free+}.',
+                  'خریدار باید بتونه سفارش رو از یکی از فروشگاه‌هامون بگیره{+، رایگان+}.', stays('t36')),
+    'edit_approved': ('Devon', 'p2', 'The pick-up in a shop is built, branch devon/pickup. Mira, please review and merge. {+Approved.+}',
+                      'تحویل حضوری از فروشگاه آماده شد، برنچ devon/pickup. میرا لطفا ریویو و مرجش کن. {+تایید شد.+}', stays('t36')),
+    'edit_handed': ('Owner', None, 'Ali, please write the texts for the parcel tracking{+, short ones+}.',
+                    'علی، لطفا متن‌های صفحه پیگیری مرسوله رو بنویس{+، کوتاه+}.', [want('t40', never={'waits_on': {(), ('p3',), ('p1', 'p3')}, 'stage': {'todo', 'waiting', 'review', 'done', 'dropped'}}, optional=True), want('t39', never=AHEAD, optional=True)]),
+    'edit_in_review': ('Owner', None, 'We need a page where a buyer can follow the parcel{+, also without an account+}.',
+                       'یه صفحه لازم داریم که خریدار بتونه مرسوله‌ش رو دنبال کنه{+، بدون حساب هم+}.', [want('t39', never={'stage': {'todo', 'doing', 'waiting', 'done', 'dropped'}}, optional=True)]),
+    'edit_list': ('Devon', 'p2', 'My list for this week: newsletter sign-up {+✅+} photos in reviews {+✅+} parcel tracking, still open',
+                  'لیست این هفته من: عضویت خبرنامه {+✅+} عکس برای نظرها {+✅+} پیگیری مرسوله، هنوز بازه', [want('t38', stage={'review', 'done'}), want('t37', stage={'review', 'done'}), want('t39', never=AHEAD, optional=True)]),
+    'edit_off_again': ('Devon', 'p2', 'The photos in the reviews are live. {+Update: I had to switch them off again, the upload breaks on old phones.+}',
+                       'عکس برای نظرها لایو شد. {+آپدیت: مجبور شدم دوباره خاموشش کنم، آپلود روی گوشی‌های قدیمی خراب می‌شه.+}', reopens('t37')),
+    'edit_adds_phone': ('Owner', None, "The start page has to show what sells best. {+And please put the shop's phone number at the top.+}",
+                        'صفحه اول باید نشون بده چی بیشتر از همه فروش می‌ره. {+لطفا شماره تلفن فروشگاه رو هم بذارید بالای صفحه.+}', [want('new', never=AHEAD, title=lambda title: re.search('phone|number', title, re.I) is not None), *stays('t66')]),
+    'edit_letter': ('Ali', 'p3', 'The cheapest delivery should be picked by itself at {+checkout+}.',
+                    'ارزون‌ترین روش ارسال باید موقع پرداخت خودش انتخاب شده {+باشه+}.', [want('t48', never=AHEAD, optional=True)]),
+}
+# What the list holds for some of them, in place of the usual tasks or beside them.
+CART, TOTALS, SIZES, WRAPPING, SPANISH = (
+    task('t32', 'Keep a cart for seven days', here=True, notes='Picked items stay for a week, also for people without an account.'),
+    task('t31', 'Yearly totals to download', here=True, notes='A shop downloads the sum of its sales for each year.'),
+    task('t33', 'Size table for shirts', 'doing', waits_on=['p2'], here=True, notes='The shirt page shows the sizes in centimetres.'),
+    task('t34', 'Gift wrapping at checkout', here=True, notes='A buyer can have an order wrapped for a small fee.'),
+    task('t35', 'Shop in Spanish', here=True, notes='Every page and mail of the shop in Spanish.'))
+PICKUP, PHOTOS, SIGNUP, TRACKING, TEXTS, CHEAPEST = (
+    task('t36', 'Pick-up in a shop', 'doing', waits_on=['p2'], here=True, notes='A buyer chooses one of our shops at checkout and collects the order there.'),
+    task('t37', 'Photos in reviews', 'doing', waits_on=['p2'], here=True, notes='A buyer can add up to three photos to a review.'),
+    task('t38', 'Newsletter sign-up', 'doing', waits_on=['p2'], here=True, notes='A field at the bottom of each page takes an address for the newsletter.'),
+    task('t39', 'Parcel tracking page', 'review', waits_on=['p1'], here=True, notes='A buyer can follow the parcel from our door to theirs.'),
+    task('t40', 'Texts for the parcel tracking', 'doing', waits_on=['p1'], here=True, notes='Short texts for each step of a parcel.'),
+    task('t48', 'Pick the cheapest delivery at checkout', here=True, notes='The cheapest way of delivery is chosen before the buyer touches anything.'))
+ALERTS, BOOK, TABLE_DONE = finished('t27', 18), finished('t26', 18), finished(SIZES, 1440)
+LISTED = {'open_just_ticked': [ALERTS], 'open_just_ticked_book': [BOOK], 'open_done_days': [finished(CART, 3 * 1440)], 'open_done_broken': [finished('t27', 5 * 1440)], 'open_done_more': [finished('t26', 2 * 1440)],
+          'open_done_again': [finished(TOTALS, 10 * 1440)], 'edit_reason': [TOTALS], 'edit_name': [TOTALS], 'edit_adds': [TOTALS], 'edit_covered': [CART], 'edit_finished': [SIZES], 'edit_three': [SIZES, WRAPPING, SPANISH],
+          'edit_went_on': [finished(TOTALS, 8 * 1440)], 'edit_went_on_reason': [finished(TOTALS, 8 * 1440)], 'edit_adds_later': [finished(TOTALS, 3 * 1440)], 'edit_went_on_table': [TABLE_DONE], 'edit_went_on_report': [TABLE_DONE],
+          'edit_broken_again': [TABLE_DONE], 'edit_moved_on': [{**SIZES, 'waits_on': ['p3'], 'since': before(1440)}],
+          **{name: [finished(PICKUP, 1440), finished(PHOTOS, 2 * 1440), finished(SIGNUP, 18), {**TRACKING, 'since': before(300)}] for name in ASKED if name.startswith('open_live_')},
+          'edit_free': [finished(PICKUP, 1440)], 'edit_approved': [finished(PICKUP, 1440)], 'edit_off_again': [finished(PHOTOS, 2 * 1440)],
+          'edit_handed': [{**TRACKING, 'stage': 'doing', 'waits_on': ['p2']}, {**TEXTS, 'since': before(2 * 1440)}], 'edit_in_review': [{**TRACKING, 'since': before(1440)}], 'edit_letter': [{**CHEAPEST, 'since': before(3)}],
+          'edit_list': [{**SIGNUP, 'since': before(1440)}, {**PHOTOS, 'since': before(2 * 1440)}, {**TRACKING, 'stage': 'todo', 'waits_on': ['p2'], 'since': before(4 * 1440)}]}
+# How many minutes before its edit an edited one was first sent, when that is more than a few (ADR-0506).
+FIRST_SENT = {'edit_went_on': 15 * 1440 + 48, 'edit_went_on_reason': 15 * 1440 + 48, 'edit_went_on_table': 5 * 1440 + 95, 'edit_went_on_report': 2 * 1440 + 31, 'edit_moved_on': 4 * 1440 + 12,
+              'edit_broken_again': 2 * 1440 + 31, 'edit_adds_later': 6 * 1440 + 20, 'edit_free': 6 * 1440 + 50, 'edit_approved': 2 * 1440 + 20, 'edit_handed': 3 * 1440 + 15, 'edit_in_review': 4 * 1440 + 35,
+              'edit_list': 3 * 1440 + 5, 'edit_off_again': 2 * 1440, 'edit_adds_phone': 9 * 1440 + 10}
+# What was said shortly before some of them.
+MERGED = {'en': [sent(1440, 'Mira', 'Merged, the pick-up is live.', 'p1')], 'fa': [sent(1440, 'Mira', 'مرج شد، تحویل حضوری لایوه.', 'p1')]}
+TRACKED = {'en': [sent(300, 'Devon', 'The parcel tracking is built, branch devon/tracking. Mira, please have a look.', 'p2')],
+           'fa': [sent(300, 'Devon', 'پیگیری مرسوله آماده شد، برنچ devon/tracking. میرا لطفا یه نگاه بنداز.', 'p2')]}
+SIGNED_UP = ticked_before('Mira', 'p1', 'The newsletter sign-up is in, at the bottom of every page.', 'عضویت خبرنامه آماده شد، پایین همه صفحه‌ها هست.')
+WENT_LIVE = {'en': [sent(2 * 1440, 'Devon', 'The photos in the reviews are live, up to three for each review.', 'p2'), *MERGED['en'], *TRACKED['en'], *SIGNED_UP['en']],
+             'fa': [sent(2 * 1440, 'Devon', 'عکس برای نظرها لایو شد، برای هر نظر تا سه تا.', 'p2'), *MERGED['fa'], *TRACKED['fa'], *SIGNED_UP['fa']]}
+TABLE_LIVE = {'en': [sent(1440, 'Mira', 'Looked at the size table, all good, it is live now.', 'p1')], 'fa': [sent(1440, 'Mira', 'جدول سایز رو دیدم، همه‌چی خوبه، الان لایوه.', 'p1')]}
+BEFORE_ASKED = {'open_there_already': {'en': [sent(12, 'Devon', 'The opening hours are on the contact page now.', 'p2')], 'fa': [sent(12, 'Devon', 'ساعت کاری رو گذاشتم توی صفحه تماس.', 'p2')]},
+                'open_taken_back': {'en': [sent(30, 'Owner', 'The start page could use a countdown.')], 'fa': [sent(30, 'Owner', 'صفحه اول یه شمارش معکوس می‌خواد.')]},
+                'open_just_ticked': ticked_before('Mira', 'p1', 'The stock alerts are in, every shop gets a message before an item runs out.', 'هشدار موجودی آماده شد، هر فروشگاه قبل از تموم شدن یه کالا پیام می‌گیره.'),
+                'open_just_ticked_book': ticked_before('Owner', None, 'The address book is in: several addresses, and you pick one at checkout.', 'دفترچه آدرس آماده‌ست: چند تا آدرس، و موقع پرداخت یکی رو انتخاب می‌کنی.'),
+                'open_done_days': {'en': [sent(3 * 1440, 'Devon', 'A cart now stays for seven days, also without an account. It is live.', 'p2')], 'fa': [sent(3 * 1440, 'Devon', 'سبد خرید الان هفت روز می‌مونه، بدون حساب هم. لایو شد.', 'p2')]},
+                'open_done_more': {'en': [sent(2 * 1440, 'Devon', 'The address book is live.', 'p2')], 'fa': [sent(2 * 1440, 'Devon', 'دفترچه آدرس لایو شد.', 'p2')]},
+                'edit_adds_later': {'en': [sent(3 * 1440, 'Devon', 'The page for the yearly totals is live.', 'p2')], 'fa': [sent(3 * 1440, 'Devon', 'صفحه جمع سالانه لایو شد.', 'p2')]},
+                'edit_went_on_table': TABLE_LIVE, 'edit_went_on_report': TABLE_LIVE, 'edit_broken_again': TABLE_LIVE, 'edit_free': MERGED, 'edit_approved': MERGED, 'edit_in_review': TRACKED,
+                **{name: WENT_LIVE for name in ASKED if name.startswith('open_live_')},
+                'edit_handed': {'en': [sent(2 * 1440 + 30, 'Owner', 'Mira, can you take the tracking texts over from Ali? He is away until Monday.'), sent(2 * 1440, 'Mira', 'Sure, they are with me now.', 'p1')],
+                                'fa': [sent(2 * 1440 + 30, 'Owner', 'میرا، میشه متن‌های پیگیری رو از علی بگیری؟ تا دوشنبه نیست.'), sent(2 * 1440, 'Mira', 'حتما، دیگه با منه.', 'p1')]},
+                'edit_list': {'en': [sent(2 * 1440, 'Devon', 'I am on the photos for the reviews now.', 'p2'), sent(1440, 'Devon', 'Next is the newsletter sign-up, I started on it.', 'p2')],
+                              'fa': [sent(2 * 1440, 'Devon', 'الان روی عکس برای نظرها هستم.', 'p2'), sent(1440, 'Devon', 'بعدیش عضویت خبرنامه‌ست، شروعش کردم.', 'p2')]},
+                'edit_moved_on': {'en': [sent(1480, 'Owner', 'Ali, could you take the size table over from Devon? He is busy with the payments.'), sent(1440, 'Ali', 'Sure, I take it.', 'p3')],
+                                  'fa': [sent(1480, 'Owner', 'علی، میشه جدول سایز رو از دوون بگیری؟ سرش با پرداخت‌ها شلوغه.'), sent(1440, 'Ali', 'باشه، با من.', 'p3')]}}
 # Pictures without a word of their own, as storage shows one (ADR-0495): what it shows, and then the words in it.
 MENUS = 'Home Sale Mugs Plates Bowls Teapots Gifts New in My account Basket (2) Search the shop Free delivery from 40.00 Returns within 30 days'
 PICTURES = {'balance': f'The account page of a shop. It lists one gift card with 24.00 of 50.00 left on it, and below that the last five things that were paid with it. {MENUS} My gift cards Card ending 4417 Left 24.00',
@@ -1659,6 +1857,13 @@ CASES = [
     # One of work that no task covers finishes none that is on the same menus.
     ('picture_tick_unlisted', question({'from': 'Mira', 'person': 'p1', 'reaction': ['✅']}, about=[sent(2 * 1440, 'Devon', PICTURES['stars'], 'p2')], tasks=ASKS + BUSY, chat=filler(30, 300, 30), workflow=owners(IN_SHORT)),
      [want('new', optional=True, stage='done')]),
+    # An ask needs no name to be one, and talk that asks for nothing starts no work (ADR-0507).
+    *((name + ending, question({**({'first_sent': before(FIRST_SENT.get(name, 3))} if name.startswith('edit_') else {}), **said(who, words, person), **({'edited': True} if name.startswith('edit_') else {})},
+                               tasks=ASKS + [*{one['id']: one for one in [*BUSY, *LISTED.get(name, ())]}.values()],
+                               other_tasks=[*OTHERS, {'id': 't65', 'title': 'Print the parcel label from the order page', 'closed': True}, {'id': 't66', 'title': 'List of best sellers on the start page', 'closed': True}],
+                               suggested=[{'id': 's1', 'title': 'Points for regular customers'}],
+                               chat=[*BEFORE_ASKED.get(name, {}).get(language, ()), *filler(20, 300, 40, language)], workflow=owners(IN_SHORT), title_language='English'), wants)
+      for name, (who, person, *both, wants) in ASKED.items() for language, ending, words in (('en', '', both[0]), ('fa', '_fa', both[1]))),
     # A look finds what became of open tasks where the list passed over it (ADR-0498).
     *((name + ending, look_question(language, looked, lines, signs), wants) for name, (looked, lines, signs, wants) in LOOKS.items() for language, ending in (('en', ''), ('fa', '_fa'))),
     # A workflow note (ADR-0413) is learned again from the newest messages and the earlier note. What the team was told
