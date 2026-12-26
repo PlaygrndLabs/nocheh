@@ -2,7 +2,7 @@ import unittest
 from contextvars import ContextVar
 from threading import Barrier
 from unittest.mock import patch
-from .second_opinion import agreed, settle
+from .second_opinion import agreed, opening, settle
 
 
 def change(task, why='', sure=True, item='', **sets):
@@ -11,10 +11,10 @@ def change(task, why='', sure=True, item='', **sets):
             'sure': sure, 'why': why, **sets}
 
 
-def settled(*answers):
+def settled(*answers, **rules):
     """What `settle` makes of these answers, and how many it asked for."""
     waiting = list(answers)
-    return settle(lambda: waiting.pop(0)), len(answers) - len(waiting)
+    return settle(lambda: waiting.pop(0), **rules), len(answers) - len(waiting)
 
 
 def made(answer):
@@ -61,6 +61,31 @@ class SecondOpinionTests(unittest.TestCase):
         self.assertEqual(made(settled([change('t1', stage='done')], [change('t1', stage='doing')], [])[0]), [])
         # An answer that is unsure has no say.
         self.assertEqual(made(settled([change('t1', stage='done')], [change('t1', sure=False, stage='done')], [])[0]), [])
+
+    def test_finished_work_is_opened_again_only_when_no_answer_doubts_it(self):
+        opens = opening({'stages': [{'id': 'todo', 'kind': 'not_started'}, {'id': 'doing', 'kind': 'active'}, {'id': 'done', 'kind': 'done'}, {'id': 'dropped', 'kind': 'cancelled'}],
+                         'tasks': [{'id': 't1', 'stage': 'done'}, {'id': 't2', 'stage': 'dropped'}, {'id': 't3', 'stage': 'doing'}],
+                         'other_tasks': [{'id': 't4', 'title': 'Dome', 'closed': True}, {'id': 't5', 'title': 'Lens'}]})
+        for task in ('t1', 't2', 't4'):
+            again = change(task, 'The lens fell out.', stage='doing')
+            # Two answers alike are not enough: a third is asked for, and it has to see the need too, be it as new work.
+            for third in ([change(task, stage='doing', waits_on=['p2'])], [change('new', title='Fix the lens')]):
+                answer, asked = settled([again], [again], third, opens=opens)
+                self.assertEqual((made(answer), asked), ([(task, {'stage': 'doing'})], 3))
+            for third in ([], [change(task, notes='It fell out once.')], [change(task, sure=False, stage='doing')], [change('t3', notes='The lens fell out.')]):
+                answer, asked = settled([again], [again], third, opens=opens)
+                self.assertEqual((made(answer), asked), ([], 3))
+                self.assertIn((task, 'The lens fell out.'), [(entry['task'], entry['why']) for entry in answer if not entry['sure']])
+            # New work that the others add as well says nothing for it.
+            paint = change('new', title='Paint the dome white')
+            answer, _ = settled([again, paint], [change('new', title='Paint the white dome')], [again, change('new', title='Paint the dome')], opens=opens)
+            self.assertEqual([entry['task'] for entry in answer if entry['sure']], ['new'])
+        # What leaves finished work finished, and any change of open work, takes two answers as before.
+        for one in (change('t1', stage='dropped'), change('t1', notes='A lens for the dome.'), change('t3', stage='todo'), change('t5', stage='doing'), change('new', stage='doing', title='Paint the dome')):
+            self.assertEqual(settled([one], [one], opens=opens), ([one], 2))
+            self.assertEqual(made(settled([one], [], [one], opens=opens)[0]), made([one]))
+        # A question that names no stages or tasks, such as one for a note, has no finished work.
+        self.assertFalse(opening({})(change('t1', stage='doing')))
 
     def test_asked_at_once_what_three_of_five_answers_make_counts_each_under_the_callers_pass(self):
         done, slip, given = change('t1', stage='done'), change('t2', 'A slip.', stage='done'), ContextVar('pass', default='none')

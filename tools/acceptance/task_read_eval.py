@@ -27,7 +27,7 @@ import urllib.request
 from tools.acceptance.model_rehearsal import read_upstream
 from tools.paths import ROOT
 from services.hermes.prompts import DEFAULTS
-from services.hermes.second_opinion import settle
+from services.hermes.second_opinion import opening, settle
 from services.hermes.subscription import held_to
 from services.hermes.task_reads import ANSWER_FORMAT, LOOK_FORMAT, NOTE_FORMAT, SECONDS, answer_of, changes_of, note_of
 
@@ -1766,7 +1766,7 @@ def ask(url, key, model, effort, body, timeout):
         return says(given['changes'], body)
     try:
         many = body.get('_mode') in ('scan', 'look')
-        changes = taken(settle(once, at_once=many, stages=[stage['id'] for stage in body['stages']]), many)
+        changes = taken(settle(once, at_once=many, stages=[stage['id'] for stage in body['stages']], opens=opening(body)), many)
         result = {'changes': changes, 'answers': [given['changes'] for given in answers if 'changes' in given]}
     except Unanswered as error:
         result = {'error': str(error)}

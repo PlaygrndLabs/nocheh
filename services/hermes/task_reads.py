@@ -2,7 +2,7 @@
 import json
 import re
 from collections import Counter
-from .second_opinion import EMPTY, settle
+from .second_opinion import EMPTY, opening, settle
 from .subscription import _call_subscription, embedded, held_to
 from .prompts import text
 
@@ -92,7 +92,8 @@ def read_tasks(credentials, model, body):
             # An answer to a look names each task it was asked about, so one that stands right is there with nothing to set, which is no
             # say on it.
             return [change for change in changes if change['set']] if look else changes
-        changes, spent = settle(ask, at_once=mode in ('scan', 'look'), stages=[stage['id'] for stage in question.get('stages') or []]), Counter()
+        changes = settle(ask, at_once=mode in ('scan', 'look'), stages=[stage['id'] for stage in question.get('stages') or []], opens=opening(question))
+        spent = Counter()
         for usage in used:
             spent.update(usage)
         # The tokens it took go back with the answer, for a trial read to report (ADR-0438).

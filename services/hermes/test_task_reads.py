@@ -143,6 +143,13 @@ class TaskReadTests(unittest.TestCase):
             self.assertEqual([(change['task'], change['sure']) for change in result['changes']], [('t1', True), ('t2', False)])
             self.assertEqual({name: result['usage'][name] for name in ('calls', 'input_tokens', 'output_tokens')}, {'calls': asked, 'input_tokens': 900 * asked, 'output_tokens': 40 * asked})
             self.assertEqual([(one.args[0], one.args[1]['input_tokens'], one.args[3]) for one in record.call_args_list], [('task_updates', 900, False)] * asked)
+        # Two answers that open finished work again are checked by a third (ADR-0505).
+        question = {**self.question, 'stages': [{'id': 'doing', 'kind': 'active'}, {'id': 'done', 'kind': 'done'}], 'tasks': [{'id': 't1', 'title': 'Order the lens', 'stage': 'done'}]}
+        for third, sure in (([], False), ([{**done, 'stage': 'doing'}], True)):
+            with patch('services.hermes.task_reads._call_subscription', side_effect=[reply({'changes': changes}) for changes in (*[[{**done, 'stage': 'doing'}]] * 2, third)]) as call, \
+                    patch('services.hermes.usage.record'):
+                result = read_tasks(self.credentials, 'fixture-model', {'question': question})
+            self.assertEqual((call.call_count, [(change['task'], change['sure']) for change in result['changes']]), (3, [('t1', sure)]))
         # With no second answer the read has none: Nocheh asks it all again later.
         with patch('services.hermes.task_reads._call_subscription', side_effect=[reply({'changes': [done]}), RuntimeError('provider down')]), \
                 patch('services.hermes.usage.record') as record:

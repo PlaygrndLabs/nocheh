@@ -209,9 +209,10 @@ message. Only what you and your members write moves a task, and a member's messa
 when their talk with Nocheh in the group is off. Each change is in the task's history
 as made by Nocheh, and you can undo it there. Before it changes a task, or when it only guesses at a
 change, it asks its model the same question a second time, and a third time when the two answers
-differ: only what two answers are sure of is done
-([ADR-0467](adr/0467-a-change-counts-when-two-answers-make-it.md),
-[ADR-0504](adr/0504-an-answer-that-only-guesses-is-asked-for-again.md)). A change it is not sure of is
+differ: only what two answers are sure of is done, and finished work is opened again only when none
+of three doubts it ([ADR-0467](adr/0467-a-change-counts-when-two-answers-make-it.md),
+[ADR-0504](adr/0504-an-answer-that-only-guesses-is-asked-for-again.md),
+[ADR-0505](adr/0505-finished-work-opens-again-only-when-no-answer-doubts-it.md)). A change it is not sure of is
 left out. It stands on the Tasks page's **Updates** tab, where you may still apply it. Turn all this
 off with **Update tasks from group messages** in **Settings › Tasks**
 ([ADR-0395](adr/0395-tasks-follow-what-the-groups-say.md)).

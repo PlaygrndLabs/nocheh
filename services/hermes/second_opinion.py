@@ -17,10 +17,11 @@ WORDS = ('title', 'notes')
 EMPTY = {'title': '', 'stage': '', 'priority': 0, 'waits_on': [], 'blocked_by': [], 'due': '', 'notes': ''}
 
 
-def settle(ask, at_once=False, stages=()):
+def settle(ask, at_once=False, stages=(), opens=lambda change: False):
     """Each call of `ask` gives one answer, a list of changes. The first stands when it sees nothing to change, as most do. One that
     sees something, though it may only guess (ADR-0504), is asked for again, and a third time when the two are not sure of the
-    same: what two answers make is sure, and the rest is a guess, which changes nothing. With `at_once`, for a question whose
+    same: what two answers make is sure, and the rest is a guess, which changes nothing. A third is also asked for before a change
+    that `opens` finished work again, and none of the three may doubt that one (ADR-0505). With `at_once`, for a question whose
     answer nearly always changes something, AT_ONCE answers are asked for at the same time, and what most of them make is sure
     (ADR-0476), as is new work that FOUND of them add. `stages` are the ids of the project's stages, from the first to the last."""
     if at_once:
@@ -29,7 +30,26 @@ def settle(ask, at_once=False, stages=()):
     if not seen(first):
         return first
     second = ask()
-    return first if makes(first) == makes(second) else agreed([first, second, ask()])
+    if makes(first) == makes(second) and not any(change.get('sure') is True and opens(change) for change in first):
+        return first
+    return agreed([first, second, ask()], opens=opens)
+
+
+def opening(question):
+    """Tells of a change whether it opens work again that the list in `question` has as finished."""
+    ends = {stage['id'] for stage in question.get('stages') or [] if stage['kind'] in ('done', 'cancelled')}
+    finished = {task['id'] for task in question.get('tasks') or [] if task.get('stage') in ends} | {
+        task['id'] for task in question.get('other_tasks') or [] if task.get('closed')}
+    return lambda change: change['task'] in finished and 'stage' in change['set'] and change['stage'] not in ends
+
+
+def doubted(task, answers, opens):
+    """Whether one of the answers sees no need to open the finished `task` again. One that adds new work, which none of the others does,
+    sees the same need and puts it in its own way."""
+    says = [[change for change in answer if change.get('sure') is True] for answer in answers]
+    return not all(any(change['task'] == task and opens(change) for change in mine)
+                   or any(change['task'] == 'new' and not any(alike(change, other) for place, theirs in enumerate(says) if place != own for other in theirs) for change in mine)
+                   for own, mine in enumerate(says))
 
 
 def together(ask):
@@ -115,11 +135,12 @@ def joined(changes, groups):
     return list(rest.values())
 
 
-def agreed(answers, found=None, stages=()):
+def agreed(answers, found=None, stages=(), opens=lambda change: False):
     """The changes most of the answers make, each field with the value most of them give it; then the others, as guesses. New work
     stands already when `found` answers add it, with two exceptions (ADR-0479). An answer that changes nothing at all says no to
     it. And where a change that stands names one of its messages, most answers took that message for other work, listed or new.
-    With `stages`, new work whose answers give it different ones is as far as more than half of them say it is at the least."""
+    With `stages`, new work whose answers give it different ones is as far as more than half of them say it is at the least. What
+    `opens` finished work again stands only when no answer doubts it."""
     most, groups = len(answers) // 2 + 1, []
     for answer in answers:
         # An answer has one say on each change.
@@ -130,6 +151,7 @@ def agreed(answers, found=None, stages=()):
     for group in groups:
         said, own = [fields(change) for change in group], group[0]['task'].startswith('t')
         enough = len(group) >= most or few and not own and len(group) >= found and told.isdisjoint(change.get('item') for change in group)
+        enough = enough and not (any(map(opens, group)) and doubted(group[0]['task'], answers, opens))
         # What a listed task is changed to is what most answers say. Once enough of them make new work, the ones that do settle its fields.
         needed = most if own else len(group) // 2 + 1
         both = [{field for field, value in mine.items() if sum(theirs.get(field) == value for theirs in said) >= needed} for mine in said]
