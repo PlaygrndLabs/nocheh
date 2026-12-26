@@ -11,6 +11,7 @@ import {ownerNames} from './entities.js';
 import {agentOperation} from '../agent/agent.js';
 import {runtimeStoreGroups} from './runtime-pools.js';
 import {storageServices} from './services.js';
+import {attachVault} from '../vault.js';
 import {storageServer} from './server.js';
 import {startStorageCapture} from './worker.js';
 import {startStorageWorkflows} from './workflow-service.js';
@@ -34,6 +35,8 @@ const options={dataDir:config.dataDir,detectorVersion:config.detectorVersion,ser
   policy:servedPolicy(()=>config.assistant),runtime:call,agent:agentWithPrompts(agent(config),pools.api.control,()=>ownerNames(pools.api.control,config.assistant)),memoryEngine:memoryEngine(config)};
 // In development nothing reads or runs before the store setup of this build has finished (dev-schema.ts).
 await schemaReady(pools.api.control);
+// Placeholders this process names are kept in the derived store (ADR-0518).
+attachVault(pools.api.derived);
 const services=storageServices(pools.api,options),workflowServices=storageServices(pools.workflow,options);
 // Every chat already stored gets its row and the directory loads before anything captures or runs.
 const stopChatRecords=await startChatRecords(pools.api,services.chats,()=>config.assistant);

@@ -27,6 +27,8 @@ x-service: &service
     NOCHEH_DERIVED_PASSWORD: ${NOCHEH_DERIVED_PASSWORD:?Run ./bin/nocheh init}
     NOCHEH_CONTROL_PASSWORD: ${NOCHEH_CONTROL_PASSWORD:?Run ./bin/nocheh init}
     SERVICE_TOKEN: ${SERVICE_TOKEN:?Run ./bin/nocheh init}
+    # Names and seals the secrets the check hides (ADR-0518); without it they are hidden as ***. Never in Hermes.
+    NOCHEH_VAULT_KEY: ${NOCHEH_VAULT_KEY:-}
     NOCHEH_DATA_DIR: /data
     HERMES_URL: http://hermes:8781
     HONCHO_URL: http://honcho-memory:8000

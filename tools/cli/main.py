@@ -110,7 +110,8 @@ def development_box_token():
     from tools.operations.installation.workspaces import images
     root = operating_root(); values = operating_config(root); path = root / '.env'; saved = read_env(path)
     changed = cut_over(saved)
-    missing = tuple(name for name in ('SERVICE_TOKEN', 'NOCHEH_BOX_TOKEN', 'NOCHEH_MACHINE_TOKEN', 'AGENT_KEY', 'NOCHEH_HERMES_SESSION_TOKEN')
+    missing = tuple(name for name in ('SERVICE_TOKEN', 'NOCHEH_BOX_TOKEN', 'NOCHEH_MACHINE_TOKEN', 'AGENT_KEY', 'NOCHEH_HERMES_SESSION_TOKEN',
+                                      'NOCHEH_VAULT_KEY')
                     if not saved.get(name))
     if missing: write_env(path, generate(saved, missing))
     if changed:

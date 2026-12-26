@@ -311,7 +311,9 @@ def validate(values):
 
 
 GENERATED = ('POSTGRES_PASSWORD','SERVICE_TOKEN','NOCHEH_BOX_TOKEN','NOCHEH_MACHINE_TOKEN','INNGEST_EVENT_KEY','INNGEST_SIGNING_KEY','INNGEST_POSTGRES_PASSWORD','NOCHEH_ARCHIVE_PASSWORD','NOCHEH_DERIVED_PASSWORD','NOCHEH_CONTROL_PASSWORD',
-             'AGENT_KEY','NOCHEH_HERMES_SESSION_TOKEN')
+             'AGENT_KEY','NOCHEH_HERMES_SESSION_TOKEN','NOCHEH_VAULT_KEY')
+# NOCHEH_VAULT_KEY names and seals the secrets the check hides (ADR-0518): it is never rotated, since a new one could
+# open no secret kept before and would name each one anew.
 # The bearer and signing keys; no two may be equal (ADR-0295).
 KEYS = ('SERVICE_TOKEN','AGENT_KEY','NOCHEH_HERMES_SESSION_TOKEN','NOCHEH_BOX_TOKEN','NOCHEH_MACHINE_TOKEN')
 # What rotate-keys renews, and what a cutover makes anew.

@@ -1,6 +1,7 @@
 import type pg from 'pg';
 import { canonical, digest } from './archive.js';
 import { HttpError, object, string } from './http.js';
+import { placeholder } from './vault.js';
 
 export type GuardMode='off'|'on';
 export const DETECTOR_VERSION='gpt-literals-v2+patterns-v1';
@@ -101,7 +102,8 @@ export function mergeSpans(text:string,spans:readonly Span[]):Span[] {
 }
 export function mask(text:string,spans:readonly Span[]):{text:string;spans:Span[]} {
   const merged=mergeSpans(text,spans);let offset=0,output='';
-  for (const span of merged) {output+=text.slice(offset,span.start)+'***';offset=span.end;}
+  // Each secret becomes its placeholder, or *** without a vault key (ADR-0518).
+  for (const span of merged) {output+=text.slice(offset,span.start)+placeholder(text.slice(span.start,span.end));offset=span.end;}
   return {text:output+text.slice(offset),spans:merged};
 }
 

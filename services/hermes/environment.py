@@ -30,6 +30,9 @@ def refuse_master_key():
     """Nocheh's master key signs every pass and is its admin bearer; Hermes's processes must never hold it."""
     if 'SERVICE_TOKEN' in os.environ or 'SERVICE_TOKEN_FILE' in os.environ:
         raise SystemExit('SERVICE_TOKEN must not reach Hermes; run ./bin/nocheh up to recreate its containers')
+    # The vault key opens every secret the check hid (ADR-0518).
+    if 'NOCHEH_VAULT_KEY' in os.environ:
+        raise SystemExit('NOCHEH_VAULT_KEY must not reach Hermes; run ./bin/nocheh up to recreate its containers')
 
 
 def session_token():

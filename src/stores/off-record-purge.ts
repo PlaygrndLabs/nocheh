@@ -42,10 +42,10 @@ function* carriedIn(value:unknown,pressed=false):Generator<[string,string]> {
   }
 }
 /** The longest run of a text's words that a saved copy would hold as it is, to find copies that do not name its id. The
- *  secret check writes *** over what it finds, so a run ends there. */
+ *  secret check writes *** or a placeholder over what it finds, so a run ends there. */
 export function wordsToFind(text:string|null):string|null {
   if(!text)return null;
-  const runs=text.split(/[\n\r\t"\\☐☑]+|\*{3}/).map(run=>run.trim()).filter(run=>run.length>=24).sort((a,b)=>b.length-a.length);
+  const runs=text.split(/[\n\r\t"\\☐☑]+|\*{3}|<(?:pass|key|phrase)_[a-km-np-z2-9]{6}>/).map(run=>run.trim()).filter(run=>run.length>=24).sort((a,b)=>b.length-a.length);
   return runs[0]?Array.from(runs[0]).slice(0,80).join(''):null;
 }
 /** The words of a Telegram message: its text or caption, and those of its rich message, to-do list or poll. */

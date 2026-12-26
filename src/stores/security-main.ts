@@ -15,10 +15,13 @@ import {storageServices} from './services.js';
 import {storageGuardService} from './guard-service.js';
 import {servedPolicy,startChatDirectory} from './chats.js';
 import {assertStorageActive,assertGuardConfiguration,restoredInactive,storageHealth,storageHeartbeat} from './lifecycle.js';
+import {attachVault} from '../vault.js';
 
 const config=settings(),stores=runtimeStores(),call=withPrompts(runtimeCall(combinedAdapter(frontDoors({telegram:telegramAdapter({url:config.telegramUrl,token:config.token}),whatsapp:whatsappAdapter({url:config.whatsappUrl,token:config.token})}),hermesAdapter({url:config.hermesUrl,token:config.agentKey}))),stores.control);
 // In development nothing reads before the store setup of this build has finished (dev-schema.ts).
 await schemaReady(stores.control);
+// Placeholders the broker names in model requests are kept in the derived store (ADR-0518).
+attachVault(stores.derived);
 const services=storageServices(stores,{dataDir:config.dataDir,detectorVersion:config.detectorVersion,serviceToken:config.token,
   policy:servedPolicy(()=>config.assistant),runtime:call,agent:agentWithPrompts(agent(config),stores.control,()=>ownerNames(stores.control,config.assistant)),memoryEngine:memoryEngine(config)});
 // The security service reads chats as the app records them (ADR-0252); a newer guard epoch reloads them.

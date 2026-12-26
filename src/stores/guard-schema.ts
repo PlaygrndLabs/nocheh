@@ -1,4 +1,5 @@
 import {lexical} from './search-words.js';
+import {VAULT_TABLE} from '../vault.js';
 
 export const derivedGuardSchema=`
 CREATE TABLE IF NOT EXISTS guard_sources (
@@ -25,7 +26,7 @@ CREATE TABLE IF NOT EXISTS guard_activations (
 CREATE TABLE IF NOT EXISTS guard_fragments (
  id text PRIMARY KEY,source_id text NOT NULL REFERENCES guard_sources(id),input_hash text NOT NULL,
  preparation_version text NOT NULL,content bytea NOT NULL,created_at timestamptz NOT NULL DEFAULT now()
-);
+);${VAULT_TABLE}
 `;
 
 export const controlGuardSchema=`

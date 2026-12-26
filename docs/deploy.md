@@ -285,6 +285,12 @@ and the dashboard reads it from `.env`. Both have at least 32 characters, and no
 `NOCHEH_MACHINE_TOKEN` may be equal. Settings neither shows nor counts them, so a new
 one never asks for Apply. See [ADR-0295](adr/0295-agent-login-replaces-the-master-key-in-hermes.md).
 
+The generated `NOCHEH_VAULT_KEY` names each secret the check hides with its placeholder,
+such as `<pass_k3f9qa>`, and seals its value in the vault; only `nocheh-app` and
+`nocheh-security` get it ([ADR-0518](adr/0518-a-secret-is-hidden-behind-a-placeholder.md)).
+It is made once and never rotated: a new key opens no secret kept before. A backup of
+the database without `.env` holds the vault's values sealed only.
+
 The `.env` is ignored by Git, excluded from image builds and written with mode 0600.
 Environment values are visible to someone who can inspect Docker containers. The
 previous file-based Compose secrets were another storage choice, not encrypted
