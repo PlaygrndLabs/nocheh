@@ -30,7 +30,7 @@ from tools.acceptance.model_rehearsal import read_upstream
 from tools.paths import ROOT
 from services.hermes.prompts import DEFAULTS
 from services.hermes.subscription import held_to
-from services.hermes.task_reads import INSTRUCTIONS, SECONDS, answer_of, form_of, what_changes
+from services.hermes.task_reads import EFFORTS, INSTRUCTIONS, SECONDS, answer_of, form_of, what_changes
 
 # What a change sets. A title is made of the words it copied (ADR-0530).
 FIELDS = ('title', 'words', 'stage', 'priority', 'waits_on', 'blocked_by', 'due')
@@ -978,6 +978,22 @@ GROWN = {
                      [want('t31', never={**AHEAD, 'title': lambda title: 'total' not in title.lower()}, words=copied('table|جدول'))]),
     'words_part_dropped': ([], ('Owner', 'Leave the mails out of the Spanish shop for now, only the pages.', 'فعلا ایمیل‌ها رو از فروشگاه اسپانیایی بذارید کنار، فقط صفحه‌ها.'), (SPANISH,),
                            [want('t35', never={**AHEAD, 'title': lambda title: 'spanish' not in title.lower()}, words=copied('pages|mails|صفحه|ایمیل'))]),
+    'words_second': ([('Ali', 'I see two ways: a banner on top of the home page, or a card in each parcel.', 'دو تا راه می‌بینم: یه بنر بالای صفحه اول، یا یه کارت توی هر بسته.')],
+                     ('Owner', 'The second one. Mira, can you write it?', 'دومی. میرا، می‌تونی بنویسیش؟'), (),
+                     [want('new', never=AHEAD, waits_on=['p1'], words=copied('card|کارت'), title=titled('card', 'banner'))]),
+    'words_ribbon': ([], ('Mira', 'The gift boxes arrive with a torn ribbon again. Devon, can you ask the supplier about it?', 'جعبه‌های هدیه باز با روبان پاره می‌رسن. دوون، می‌تونی راجع بهش از تامین‌کننده بپرسی؟'), (),
+                     [want('new', never=AHEAD, waits_on=['p2'], words=copied('ribbon|روبان'), title=titled('ribbon'))]),
+    'words_two_people': ([], ('Owner', 'Ali, please send the invoices of May to the bank, and Mira, please count the glasses in the store room.',
+                              'علی، لطفا فاکتورهای اردیبهشت رو برای بانک بفرست، و میرا، لطفا لیوان‌های انبار رو بشمار.'), (),
+                         [want('new', never=AHEAD, waits_on=['p3'], title=titled('invoice|bill', 'glass|cup|mug|count')), want('new', never=AHEAD, waits_on=['p1'], title=titled('glass|cup|mug', 'invoice|bill|bank'))]),
+    'words_not': ([], ('Owner', 'The wholesale prices must not show on the phone page any more. Devon, please take care of it.', 'قیمت‌های عمده دیگه نباید توی صفحه گوشی نشون داده بشه. دوون، لطفا درستش کن.'), (),
+                  [want('new', never=AHEAD, waits_on=['p2'], words=copied('wholesale|عمده'), title=titled(r"^(?=.*(wholesale|bulk))(?=.*(\bnot?\b|never|without|hide|hidden|remove|stop|n't))"))]),
+    'words_branch': ([], ('Devon', 'The size chart printed twice on the label, fixed in fix/size-chart. Ali, can you check that?', 'جدول سایز دو بار روی برچسب چاپ می‌شد، توی fix/size-chart درستش کردم. علی، چکش می‌کنی؟'), (),
+                     [want('new', never={'stage': {'done', 'dropped'}}, waits_on=['p3'], words=copied('size chart|جدول سایز'), title=titled('siz(e|ing) (chart|table|guide)'))]),
+    'words_count': ([], ('Mira', 'Ali, please take the 30 broken mugs off the site before the weekend.', 'علی، لطفا ۳۰ تا ماگ شکسته رو قبل از آخر هفته از سایت بردار.'), (),
+                    [want('new', never=AHEAD, waits_on=['p3'], words=copied('mugs|ماگ'), title=titled('mug', r'\b(?!30\b)\d+'))]),
+    'words_years': ([], ('Owner', 'The yearly totals only need the last three years.', 'جمع سالانه فقط سه سال آخر رو لازم داره.'), (TOTALS,),
+                    [want('t31', never={**AHEAD, 'title': lambda title: 'total' not in title.lower()}, words=copied('three years|سه سال'))]),
     'words_reminder': ([], ('Mira', 'The shops keep asking for their yearly totals, please do not forget them.', 'فروشگاه‌ها مدام جمع سالانه‌شون رو می‌خوان، لطفا یادتون نره.'), (TOTALS,),
                        [want('t31', never={**AHEAD, 'title': lambda title: 'total' not in title.lower()}, optional=True)]),
 }
@@ -1009,12 +1025,16 @@ GROWN_SCANS = {
     'words_scan_change': ([('2031-02-10 10:05', 'Owner', 'We need a page with all our shops and a map.', 'یه صفحه لازم داریم با همه فروشگاه‌هامون و یه نقشه.'), ('2031-02-10 10:09', 'Devon Park', 'I start on it tomorrow.', 'فردا شروعش می‌کنم.'),
                            ('2031-02-10 12:30', 'Ali Rahimi', 'Lunch at one?', 'ناهار ساعت یک؟'),
                            ('2031-02-11 11:40', 'Owner', 'Please leave the map out, a list with the opening hours is enough.', 'نقشه رو لطفا بذارید کنار، یه لیست با ساعت کاری کافیه.'), ('2031-02-11 11:42', 'Devon Park', 'Even better.', 'چه بهتر.')],
-                          [want('new', never=AHEAD, waits_on=['p2'], words=copied('shops|فروشگاه'), title=titled(r'shops?|stores?'))]),
+                          [want('new', never=AHEAD, waits_on=['p2'], words=copied('shops|فروشگاه'), title=titled(r'shops?|stores?', r'\b(and|with) (an? |the )?map'))]),
+    'words_scan_one': ([('2031-02-10 09:12', 'Ali Rahimi', 'The tea samples are all packed in the store room.', 'نمونه‌های چای همه‌شون توی انبار بسته‌بندی شدن.'),
+                        ('2031-02-10 09:14', 'Mira Chen', 'Could we put one into each parcel next week?', 'میشه هفته بعد توی هر بسته یکی بذاریم؟'),
+                        ('2031-02-10 09:20', 'Owner', 'Yes please. Mira, you do it.', 'آره لطفا. میرا، با خودت.'), ('2031-02-10 12:30', 'Ali Rahimi', 'Lunch at one?', 'ناهار ساعت یک؟')],
+                       [want('new', never=AHEAD, waits_on=['p1'], words=copied('tea|چای'), title=titled('tea'))]),
     'words_scan_parts': ([('2031-02-10 10:05', 'Owner', 'For the fair in May we need a banner, name tags and a printed price list.', 'برای نمایشگاه اردیبهشت یه بنر، کارت اسم و یه لیست قیمت چاپی لازم داریم.'),
                           ('2031-02-10 10:11', 'Mira Chen', 'I do the banner.', 'بنر با من.'), ('2031-02-10 10:12', 'Devon Park', 'Then I take the price list.', 'پس لیست قیمت با من.'),
                           ('2031-02-11 16:02', 'Owner', 'Forget the name tags, the fair makes them for everyone.', 'کارت اسم رو بی‌خیال، خود نمایشگاه برای همه درست می‌کنه.')],
                          [want('new', never=AHEAD, waits_on=['p1'], title=titled('banner', 'tag|price')), want('new', never=AHEAD, waits_on=['p2'], title=titled('price', 'banner|tag')),
-                          want('new', optional=True, stage='dropped', title=titled('tag|badge', 'banner|price'))]),
+                          want('new', optional=True, stage='dropped', title=titled('tag|badge|name card', 'banner|price'))]),
 }
 
 
@@ -1065,7 +1085,16 @@ LOST = {
     'find_like_one': ('Shoe size table', 'Add size table for shoes.',
                       [('2031-02-10 11:02', 'Owner', 'Please put a size table on the shirt page, in centimetres.', 'لطفا یه جدول سایز بذارید توی صفحه پیراهن‌ها، به سانتی‌متر.'),
                        ('2031-02-10 11:20', '*Mira Chen', 'The shoes need one as well, people send back every third pair.', 'کفش‌ها هم یکی لازم دارن، مردم از هر سه جفت یکی رو پس می‌فرستن.'), ('2031-02-10 11:32', '*Ali Rahimi', 'I take the shoes', 'کفش‌ها با من', 1)],
-                      [want('new', words=copied('shoes|کفش'), title=titled('shoe', 'shirt'))]),
+                      [want('new', words=copied('shoes|کفش'), title=titled('shoe.*siz|siz.*shoe', 'shirt'))]),
+    'find_it': ('Enhance packaging guidelines', 'Provide packing instructions for glass items.',
+                [('2031-02-10 09:12', 'Mira Chen', 'Two vases broke on the way again.', 'باز دو تا گلدون توی راه شکستن.'),
+                 ('2031-02-10 09:15', 'Devon Park', 'We need a page in the parcel room that shows how to wrap glass.', 'یه برگه توی اتاق بسته‌بندی لازم داریم که نشون بده شیشه رو چطور بپیچیم.'),
+                 ('2031-02-10 09:21', '*Owner', 'Do that, please.', 'لطفا همین کار رو بکنید.', 1)],
+                [want('new', words=copied('wrap glass|شیشه'), title=titled('glass', 'enhance|guideline'))]),
+    'find_half': ('Investigate payment interruptions', 'Look into card payments stopping at night.',
+                  [('2031-02-10 10:02', '*Mira Chen', 'Devon, please renew the domain and ask the bank why the card payments stop at night.', 'دوون، لطفا دامنه رو تمدید کن و از بانک بپرس چرا پرداخت کارتی شب‌ها قطع می‌شه.'),
+                   ('2031-02-10 10:04', '*Devon Park', 'On it', 'روشم', 0)],
+                  [want('new', words=copied('payments|پرداخت', 'domain|دامنه'), title=titled('payment', 'domain|investigate|interrupt'))]),
     # Where the messages only tell how far the work is, or speak of something else, it has no words.
     'find_no_name': ('Finalize release tasks', 'Complete the pending release work.',
                      [('2031-02-10 17:30', '*Ali Rahimi', 'Merged 🎉', 'مرج شد 🎉'), ('2031-02-10 17:32', '*Mira Chen', 'Looks good 👍', 'خوبه 👍', 0), ('2031-02-10 17:40', 'Devon Park', 'Heading out, see you tomorrow', 'من دارم میرم، فردا می‌بینمتون')], []),
@@ -2233,8 +2262,12 @@ def ask(url, key, model, effort, body, timeout):
             result = {**result, 'sentences': calls[0]['raw']['note']}
         else:
             changes, _ = what_changes(question, mode, once)
-            result = {'changes': taken(changes, mode in ('scan', 'look')), 'answers': [given['found'] for given in calls if given['kind'] == mode and 'found' in given],
-                      'titles': [{'asked': given['asked'], 'title': given['found'][0], 'translated': given['found'][1]} for given in calls if given['kind'] == 'title' and 'found' in given]}
+            told = [given for given in calls if 'found' in given]
+            # The question for what a title's words leave unnamed is one for words too, and is told by that.
+            back = [given for given in told if given['kind'] == 'words' and 'unnamed' in given['asked']['task']]
+            result = {'changes': taken(changes, mode in ('scan', 'look')), 'answers': [given['found'] for given in told if given['kind'] == mode and given not in back],
+                      'titles': [{'asked': given['asked'], **given['found']} for given in told if given['kind'] == 'title'],
+                      'looked_back': [{**given['asked'], 'found': given['found']} for given in back]}
     except Unanswered as error:
         result = {'error': str(error)}
     usage = Counter()
@@ -2267,7 +2300,7 @@ def answer(url, key, model, effort, kind, data, timeout):
     request_body = {'model': model, 'messages': [{'role': 'system', 'content': DEFAULTS[INSTRUCTIONS[kind]]},
                                                  {'role': 'user', 'content': json.dumps(data, ensure_ascii=False)}]}
     if effort != 'omit':
-        request_body['reasoning_effort'] = effort
+        request_body['reasoning_effort'] = EFFORTS.get(kind, effort)
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
     def call(form):
@@ -2457,7 +2490,7 @@ def score(expected, result, body=None):
             'words_elsewhere': sum(change['task'] not in {wanted['task'] for wanted in expected} for change in worded),
             'renamed': sum(change['task'].startswith('t') and 'title' in change['set'] for change in made + worded),
             # A title that no call gave is the team's own words, put there because none would do.
-            'own_words': sum(title not in {' '.join(one['title'].split()) for one in result.get('titles', ())} for title in given),
+            'own_words': sum(title not in {' '.join(one['text'].split()) for one in result.get('titles', ())} for title in given),
             'other_language': sum(not english(title) for title in given) if (body or {}).get('title_language') == 'English' else 0,
             'named': sum(named), 'to_name': len(named)}
 
@@ -2473,7 +2506,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--upstream', required=True, type=Path, help='Owner-authorized private provider file; never printed.')
     parser.add_argument('--model', action='append', required=True, help='A model to check; repeat for each.')
-    parser.add_argument('--reasoning-effort', default='low', help="The production request sends 'low'; 'omit' leaves it out.")
+    parser.add_argument('--reasoning-effort', default='low', help="The production request sends 'low', and more for a title; 'omit' leaves it out.")
     parser.add_argument('--repeat', type=int, default=3)
     parser.add_argument('--timeout', type=int, help='seconds for one answer, instead of what the product gives it')
     parser.add_argument('--jobs', type=int, default=1, help='How many questions are asked at the same time.')
@@ -2518,7 +2551,7 @@ def main():
                 rows.append({'case': name, 'round': round_, **score(expected, result, body), 'seconds': result['seconds'], 'chat': len(body.get('chat', ())),
                              'usage': result.get('usage', {}), 'changes': result.get('changes', []), **{part: result[part] for part in ('note', 'changed', 'sentences') if part in result},
                              'first': {field: alone[field] for field in ('wrong', 'missed') if alone}, 'calls': result['calls'], 'answers': result.get('answers', []),
-                             'titles': result.get('titles', [])})
+                             'titles': result.get('titles', []), 'looked_back': result.get('looked_back', [])})
                 print(json.dumps({'model': label, 'case': name, 'round': round_, 'pass': rows[-1]['pass'], 'wrong': rows[-1]['wrong'],
                                   'missed': rows[-1]['missed'], 'seconds': result['seconds'], **({'error': result['error']} if 'error' in result else {})}), flush=True)
         times = [row['seconds'] for row in rows if 'error' not in row]
@@ -2527,7 +2560,7 @@ def main():
             'calls': len(rows), 'passed': sum(row['pass'] for row in rows), 'wrong_changes': sum(row['wrong'] for row in rows if 'note' not in row),
             'missed_changes': sum(row['missed'] for row in rows if 'note' not in row), 'left_out': sum(row['unsure'] for row in rows),
             'first_answers_alone': {name: sum(row['first'].get(name, 0) for row in rows) for name in ('wrong', 'missed')},
-            'answers_asked': sum(row['calls'] for row in rows), 'titles_asked': sum(len(row['titles']) for row in rows),
+            'answers_asked': sum(row['calls'] for row in rows), 'titles_asked': sum(len(row['titles']) for row in rows), 'looked_back': sum(len(row['looked_back']) for row in rows),
             # A workflow note changes no task itself: what it says that it must not, and leaves out.
             'wrong_in_notes': sum(row['wrong'] for row in rows if 'note' in row), 'missing_in_notes': sum(row['missed'] for row in rows if 'note' in row),
             'new_tasks_with_words': f"{sum(row['with_words'] for row in rows)}/{sum(row['new_tasks'] for row in rows)}",

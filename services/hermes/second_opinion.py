@@ -122,6 +122,12 @@ def shared(one, other):
     return len(a & b) / min(len(a), len(b)) if a and b else 0
 
 
+def overlap(one, other):
+    """How much of all the words that two changes copied they have in common."""
+    a, b = vocabulary(one), vocabulary(other)
+    return len(a & b) / len(a | b) if a and b else 0
+
+
 def alike(one, other):
     """How much two changes have in common: nothing when they are about other work. New work has no id, so it is the same when
     both name the same message, or their words are half the same."""
@@ -140,11 +146,10 @@ def common(answers):
     changes = [change for answer in answers for change in answer]
 
     def near(change):
-        return [vocabulary(other) for other in changes if shared(change, other) >= .5]
+        return [other for other in changes if shared(change, other) >= .5]
 
     def likeness(change):
-        own = vocabulary(change)
-        return len(near(change)), sum(len(own & words) / len(own | words) for words in near(change))
+        return len(near(change)), sum(overlap(change, other) for other in near(change))
     best = max(changes, key=likeness, default=None)
     return [best] if best and len(near(best)) > len(answers) // 2 else []
 
@@ -180,8 +185,9 @@ def agreed(answers, found=None, stages=(), opens=lambda change: False):
         # What a listed task is changed to is what most answers say. Once enough of them make new work, the ones that do settle its fields.
         needed = most if own else len(group) // 2 + 1
         both = [{field for field, value in mine.items() if sum(theirs.get(field) == value for theirs in said) >= needed} for mine in said]
-        # The change that holds most of what they agree on gives the words, the reason and the message.
-        best = max(range(len(group)), key=lambda index: len(both[index]))
+        # The change that holds most of what they agree on, and of those the one whose words are most like the others', gives the words,
+        # the reason and the message.
+        best = max(range(len(group)), key=lambda index: (len(both[index]), sum(overlap(group[index], other) for other in group)))
         held = {**{field: change[field] for change, names in zip(reversed(group), reversed(both)) for field in names},
                 **{field: group[best][field] for field in both[best]}}
         if stages and not own and 'stage' not in held:

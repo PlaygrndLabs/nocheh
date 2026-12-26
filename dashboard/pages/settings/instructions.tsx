@@ -219,12 +219,12 @@ export const instructions: {key: string; title: string; hint: string}[] = [
   {
     key: 'tasks.title',
     title: 'Giving a task its title',
-    hint: 'Used for each task that Nocheh adds, and when new messages change what a task’s work is. The model is shown only the words of the messages the task comes from, and makes a short title of them. Nocheh checks the title: one that says something nobody said is asked for again, and after three tries a new task goes by the team’s own words. Keep the JSON answer it asks for: Nocheh checks that answer and drops anything else.',
+    hint: 'Used for each task that Nocheh adds, and when new messages change what a task’s work is. The model is shown only the words that were copied out of the messages the task comes from. It says what they leave unnamed, puts them into one line, and makes the title of that. Nocheh checks the title: one that says something nobody said is asked for again, and after three tries a new task goes by the team’s own words. Keep the JSON answer it asks for: Nocheh checks that answer and drops anything else.',
   },
   {
     key: 'tasks.words',
-    title: 'Finding the words of an older task',
-    hint: 'Used only in the one run that gives older tasks the team’s own words. The model is shown one task and the chat it comes from, and copies out what says the work; the title is then made of that. Keep the JSON answer it asks for: Nocheh checks that answer and drops anything else.',
+    title: 'Finding a task’s words in its chat',
+    hint: 'Used in the one run that gives older tasks the team’s own words, and when the words of a new task only point at something, such as “it”. The model is shown the task and its chat, and copies out what says the work, or what names the thing that “it” stands for; the title is then made of that. Keep the JSON answer it asks for: Nocheh checks that answer and drops anything else.',
   },
   {
     key: 'tasks.group_texts',

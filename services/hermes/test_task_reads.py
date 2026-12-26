@@ -13,6 +13,11 @@ LOOKED = {'task': '', 'set': [], 'words': [], 'stage': '', 'priority': 0, 'waits
 WHOLE = {**LOOKED, 'title': ''}
 
 
+def made(text, **steps):
+    """A title as its answer holds it, with the steps it was made by."""
+    return {'language': 'English', 'unnamed': [], 'line': text, 'text': text, **steps}
+
+
 def reply(value):
     """One answer: a value as JSON, or its text as it stands."""
     return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=value if isinstance(value, str) else json.dumps(value)))])
@@ -32,7 +37,7 @@ class TaskReadTests(unittest.TestCase):
     def test_the_question_goes_as_data_with_the_owners_instruction_and_the_answer_schema(self):
         before, seen = ARCHIVE_CREDENTIAL.get(), {}
 
-        def call(credentials, model, messages, response_format=None, timeout=90):
+        def call(credentials, model, messages, response_format=None, timeout=90, effort='low'):
             seen.update(credential=ARCHIVE_CREDENTIAL.get(), model=model, messages=messages, format=response_format)
             return reply({'changes': [{'task': 't1', 'set': [], 'sure': True}]})
         with patch('services.hermes.task_reads._call_subscription', side_effect=call), patch('services.hermes.usage.record') as record:
@@ -49,7 +54,7 @@ class TaskReadTests(unittest.TestCase):
     def test_the_default_instruction_treats_the_messages_as_data_and_an_answer_in_a_fence_or_a_sentence_is_read(self):
         seen = {}
 
-        def call(credentials, model, messages, response_format=None, timeout=90):
+        def call(credentials, model, messages, response_format=None, timeout=90, effort='low'):
             seen.update(system=messages[0]['content'], format=response_format)
             return reply({'changes': []})
         credentials = SimpleNamespace(provider='openai', api_mode='chat_completions', base_url='https://models.example/v1')
@@ -69,7 +74,7 @@ class TaskReadTests(unittest.TestCase):
             """The formats one read asks a provider for, which refuses those `refuses` holds for, and the code of a read that fails."""
             asked = []
 
-            def call(credentials, model, messages, response_format=None, timeout=90):
+            def call(credentials, model, messages, response_format=None, timeout=90, effort='low'):
                 asked.append(response_format)
                 if refuses(response_format):
                     error = RuntimeError('refused')
@@ -172,7 +177,7 @@ class TaskReadTests(unittest.TestCase):
         # Measured in characters: escaped, these Persian words alone would be past the limit.
         question = {'project': 'Observatory', 'messages': [{'from': 'Ana', 'text': 'لنز رسید، بفرستم برای بررسی؟'}] * 800}
 
-        def call(credentials, model, messages, response_format=None, timeout=90):
+        def call(credentials, model, messages, response_format=None, timeout=90, effort='low'):
             seen.update(system=messages[0]['content'], format=response_format)
             return reply({'note': [{'says': said, 'stands': stands} for said, stands in answer]})
         # Only what adds to the owner's text on the project is kept, and, apart from it, what the team changed since.
@@ -199,7 +204,7 @@ class TaskReadTests(unittest.TestCase):
     def test_a_scan_question_asks_by_its_own_instruction_for_changes_in_the_reads_shape(self):
         seen, passes, together = {}, [], Barrier(5, timeout=20)
 
-        def call(credentials, model, messages, response_format=None, timeout=90):
+        def call(credentials, model, messages, response_format=None, timeout=90, effort='low'):
             # Its five answers are asked for at the same time, each under the pass Nocheh sent (ADR-0476).
             together.wait()
             passes.append(ARCHIVE_CREDENTIAL.get())
@@ -232,7 +237,7 @@ class TaskReadTests(unittest.TestCase):
     def test_news_of_the_code_is_asked_by_its_own_instruction_for_changes_in_the_reads_shape(self):
         seen = {}
 
-        def call(credentials, model, messages, response_format=None, timeout=90):
+        def call(credentials, model, messages, response_format=None, timeout=90, effort='low'):
             seen.update(system=messages[0]['content'], question=json.loads(messages[1]['content']), format=response_format)
             return reply({'changes': [{'task': 't1', 'set': ['stage'], 'stage': 'doing'}]})
         question = {'project': 'Observatory', 'news': {'push': {'repo': 'dome', 'branch': 'feature/lens', 'by': 'Ana', 'commits': 1, 'messages': ['Start the lens']}}}
@@ -250,10 +255,10 @@ class TaskReadTests(unittest.TestCase):
                     'chat': [{'at': '2031-03-14 08:50', 'from': 'Bo', 'text': 'The bank called about the loan.'}]}
         squeak = {'task': 'new', 'set': ['words', 'stage'], 'words': ['the dome squeaks when it turns'], 'stage': 'todo', 'sure': True, 'why': 'Ana says so.'}
 
-        def call(credentials, model, messages, response_format=None, timeout=90):
-            asked = {'credential': ARCHIVE_CREDENTIAL.get(), 'system': messages[0]['content'], 'question': json.loads(messages[1]['content']), 'timeout': timeout}
+        def call(credentials, model, messages, response_format=None, timeout=90, effort='low'):
+            asked = {'credential': ARCHIVE_CREDENTIAL.get(), 'system': messages[0]['content'], 'question': json.loads(messages[1]['content']), 'timeout': timeout, 'effort': effort}
             (titles if response_format == TITLE_FORMAT else read).append(asked)
-            answer = {'title': {'text': 'Dome squeaks when it turns', 'translated': False}} if response_format == TITLE_FORMAT else {'changes': [squeak]}
+            answer = {'title': made('Dome squeaks when it turns')} if response_format == TITLE_FORMAT else {'changes': [squeak]}
             return SimpleNamespace(choices=reply(answer).choices, usage=usage)
         with patch('services.hermes.task_reads._call_subscription', side_effect=call), patch('services.hermes.usage.record') as record:
             result = read_tasks(self.credentials, 'fixture-model', {'question': question, 'archive_credential': 'fixture-key', 'prompts': {'tasks.title': 'Word it as they did.'}})
@@ -261,22 +266,23 @@ class TaskReadTests(unittest.TestCase):
                                               'words': [{'in': 'message', 'says': 'The dome squeaks when it turns'}]}])
         # The reader is not told of a language for titles, and the title's call sees nothing of the rest of the talk.
         self.assertEqual([one['question'] for one in read], [{name: value for name, value in question.items() if name != 'title_language'}] * 2)
-        self.assertEqual(titles, [{'credential': 'fixture-key', 'system': 'Word it as they did.', 'timeout': 30, 'question': {
-            'said': [{'at': '2031-03-14 09:00', 'from': 'Ana', 'words': ['The dome squeaks when it turns'], 'message': question['message']['text']}], 'title_language': 'English'}}])
+        self.assertEqual({one['effort'] for one in read}, {'low'})
+        self.assertEqual(titles, [{'credential': 'fixture-key', 'system': 'Word it as they did.', 'timeout': 30, 'effort': 'medium',
+                                   'question': {'said': [{'words': ['The dome squeaks when it turns']}], 'title_language': 'English'}}])
         self.assertEqual((result['usage']['calls'], result['usage']['input_tokens'], [one.args[0] for one in record.call_args_list]), (3, 2700, ['task_updates'] * 3))
 
     def test_a_title_in_another_shape_fails_the_read_and_one_held_to_no_schema_is_read(self):
         def titled(*answers):
             given = iter(answers)
-            call = lambda credentials, model, messages, response_format=None, timeout=90: reply(
+            call = lambda credentials, model, messages, response_format=None, timeout=90, effort='low': reply(
                 next(given) if response_format == TITLE_FORMAT else {'changes': [{'task': 'new', 'set': ['words'], 'words': ['The lens came.'], 'sure': True}]})
             with patch('services.hermes.task_reads._call_subscription', side_effect=call), patch('services.hermes.usage.record'), patch('services.hermes.second_opinion.time.sleep'):
                 return read_tasks(self.credentials, 'fixture-model', {'question': self.question})['changes'][0]['title']
-        self.assertEqual([titled(answer) for answer in ({'title': 'Lens came'}, {'title': {'text': ' Lens \n came '}}, 'Here it is:\n{"title": {"text": "Lens came", "translated": false}}')], ['Lens came'] * 3)
+        self.assertEqual([titled(answer) for answer in ({'title': 'Lens came'}, {'title': {'text': ' Lens \n came '}}, 'Here it is:\n{"title": {"text": "Lens came", "line": "Lens came"}}')], ['Lens came'] * 3)
         # One bad answer is asked for once more, as a failed call is, and with none the read is asked again later.
-        self.assertEqual(titled({'text': 'Lens came'}, {'title': {'text': 'Lens came', 'translated': False}}), 'Lens came')
+        self.assertEqual(titled({'text': 'Lens came'}, {'title': made('Lens came')}), 'Lens came')
         with self.assertRaisesRegex(ValueError, 'task_title_contract_rejected'):
-            titled({'title': {'translated': False}}, {'title': ['Lens came']})
+            titled({'title': {'line': 'Lens came'}}, {'title': made('Lens came', unnamed='it')})
 
     def test_a_task_from_before_is_given_the_words_that_most_answers_find_and_a_title_only_when_one_will_do(self):
         """A task whose words were not kept yet (ADR-0530): its title and notes only tell the reader which work is meant."""
@@ -288,16 +294,16 @@ class TaskReadTests(unittest.TestCase):
         def found(answers, title):
             asked, given = [], iter(answers)
 
-            def call(credentials, model, messages, response_format=None, timeout=90):
-                asked.append((messages[0]['content'][:8], json.loads(messages[1]['content']), response_format, timeout))
-                return reply({'title': {'text': title, 'translated': False}} if response_format == TITLE_FORMAT else {'words': next(given)})
+            def call(credentials, model, messages, response_format=None, timeout=90, effort='low'):
+                asked.append((messages[0]['content'][:8], json.loads(messages[1]['content']), response_format, timeout, effort))
+                return reply({'title': made(title)} if response_format == TITLE_FORMAT else {'words': next(given)})
             with patch('services.hermes.task_reads._call_subscription', side_effect=call), patch('services.hermes.usage.record'):
                 return read_tasks(self.credentials, 'fixture-model', {'mode': 'words', 'question': {**question, 'title_language': 'English'}})['changes'], asked
         changes, asked = found([squeaks, bank, squeaks, [], ['dome squeaks when it turns.']], 'Dome squeaks when it turns')
         words = [{'in': 'messages.0', 'says': 'The dome squeaks when it turns'}]
         self.assertEqual(changes, [{**WHOLE, 'task': 'new', 'set': ['title', 'words'], 'title': 'Dome squeaks when it turns', 'words': words, 'sure': True}])
-        self.assertEqual(asked[:5], [('You find', question, WORDS_FORMAT, 60)] * 5)
-        self.assertEqual([one[1]['said'] for one in asked[5:]], [[{'at': '2031-03-14 09:00', 'from': 'Ana', 'words': ['The dome squeaks when it turns'], 'message': question['messages'][0]['text']}]])
+        self.assertEqual(asked[:5], [('You find', question, WORDS_FORMAT, 60, 'medium')] * 5)
+        self.assertEqual([one[1]['said'] for one in asked[5:]], [[{'words': ['The dome squeaks when it turns']}]])
         # It keeps its title when each try has something that nobody said, and stays as it is when most answers do not find the same.
         self.assertEqual(found([squeaks] * 5, 'Implement noise reduction')[0], [{**WHOLE, 'task': 'new', 'set': ['words'], 'title': '', 'words': words, 'sure': True}])
         self.assertEqual([found(answers, 'Dome squeaks')[0] for answers in ([squeaks, squeaks, bank, [], []], [[]] * 5, [['The roof leaks']] * 5)], [[], [], []])

@@ -113,7 +113,8 @@ Nocheh is in development mode and not yet released. Everything below is built an
   install or in a real Telegram app.
 - What a task says is copied out of its messages, and its title is made of these words alone, in a call of its own whose
   answer code checks; Nocheh writes no notes any more. Open tasks from before get theirs in one run that the owner asks for
-  ([ADR-0530](docs/adr/0530-a-task-says-what-its-messages-say.md)). Free tests only so far.
+  ([ADR-0530](docs/adr/0530-a-task-says-what-its-messages-say.md)). Not on a live install: a first run with a real model did
+  not hold, and the call for titles was built anew after it.
 - Mini app: light by default with a Look choice; opens on a Tasks page made for a phone (one list picker, a
   List / Board switch, number tiles, short rows with a tick, an add sheet that needs only a title, a full-page task); Health, archive and trash and signing out are
   under More ([ADR-0391](docs/adr/0391-the-mini-apps-tasks-page-is-made-for-a-phone.md)). The members' app opens on

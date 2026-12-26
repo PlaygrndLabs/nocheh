@@ -49,6 +49,8 @@ INSTRUCTIONS = {'read': 'tasks.auto_update', 'workflow': 'tasks.workflow', 'scan
 # How many seconds one answer may take. A window of a history scan holds up to 40 messages, and nobody waits for it (ADR-0488), nor
 # for a look at the tasks it leaves open. A title is made of a few sentences.
 SECONDS = {'read': 90, 'workflow': 90, 'scan': 150, 'look': 150, 'code': 90, 'words': 60, 'title': 30}
+# How much a model thinks before it answers: 'low', but for the short questions whose answer is what the team reads.
+EFFORTS = {'words': 'medium', 'title': 'medium'}
 
 
 def answer_of(content, name):
@@ -125,7 +127,7 @@ def what_changes(question, mode, ask):
         changes = settle(answer, at_once=mode in ('scan', 'look'), stages=[stage['id'] for stage in question.get('stages') or []], opens=opening(question))
     if not look:
         # Where no title will do, new work goes by the team's own words, and a task from before keeps the title it has.
-        changes = talk.titled(changes, lambda said: again(lambda: ask('title', said)), None if mode == 'words' else spare)
+        changes = talk.titled(changes, lambda kind, data: again(lambda: ask(kind, data)), None if mode == 'words' else spare)
     return changes, answers
 
 
@@ -141,7 +143,7 @@ def answered(credentials, model, kind, messages):
     base_url, (schema, name, take) = getattr(credentials, 'base_url', ''), form_of(kind)
     response, failed, usage = None, True, None
     try:
-        response = held_to(schema, lambda form: _call_subscription(credentials, model, messages, form, SECONDS[kind]))
+        response = held_to(schema, lambda form: _call_subscription(credentials, model, messages, form, SECONDS[kind], EFFORTS.get(kind, 'low')))
         usage = response_usage(response, model, base_url)
         found = take(answer_of(response.choices[0].message.content, name))
         failed = False
@@ -181,12 +183,12 @@ def words_of(result):
 
 
 def title_of(result):
-    """A title, and whether it is a translation. A model held to no schema may leave that out, which says nothing against one."""
+    """A title, with the steps it was made by. A model held to no schema may leave those out, which says nothing against it."""
     title = result.get('title') if isinstance(result, dict) and set(result) == {'title'} else None
-    title = {'text': title} if isinstance(title, str) else title
-    if not isinstance(title, dict) or not isinstance(title.get('text'), str):
+    title = {'language': '', 'unnamed': [], 'line': '', **({'text': title} if isinstance(title, str) else title if isinstance(title, dict) else {})}
+    if not all(isinstance(title.get(part), str) for part in ('language', 'line', 'text')) or not isinstance(title['unnamed'], list) or not all(isinstance(word, str) for word in title['unnamed']):
         raise ValueError('task_title_contract_rejected')
-    return title['text'], title.get('translated') is not False
+    return {part: title[part] for part in ('language', 'unnamed', 'line', 'text')}
 
 
 def heard(answers):
