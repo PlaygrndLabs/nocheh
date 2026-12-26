@@ -1,5 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
 import {mkdir,mkdtemp,readdir,rm,writeFile} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
 import {tmpdir} from 'node:os';
@@ -302,5 +303,59 @@ test('an edited reply whose edit says nothing new once the message it answers is
     const work=storageWorkflowOperations(s,async()=>{throw Error('no_runtime_call_expected');}),authority={owner:'inngest' as const,epoch:1};
     await work.honcho!(asked[0].job_id,authority);
     assert.deepEqual(await held(),[reply.id],'and written as it now stands, once');
+  }finally{await f.close();}
+});
+
+test('a removal finds what was saved of the learning prompts that showed the message before a later one, however short it was or changed there (ADR-0528)',fixture,async()=>{
+  const f=await installation('shown'),{s,stores,say,detect}=f;
+  const prepared=async(prompt:string)=>{
+    const sent=(await s.memory.prepareRequest({workspace,route:'/v1/messages',background:true,payload:{model:'fixture',max_tokens:100,messages:[{role:'user',content:prompt}]}})).payload;
+    await s.prepared.settled();return JSON.stringify(sent);
+  };
+  // Honcho's learning prompt for `later`, built by Nocheh's Honcho service from the records memory wrote, and sent on to be prepared.
+  const learned=async(earlier:SourceReference[],later:SourceReference)=>{
+    const record=async(source:SourceReference)=>(await stores.derived.query("SELECT content FROM derived_artifacts WHERE event_id=$1 AND kind='memory_input'",[source.id])).rows[0].content.toString() as string;
+    const built=spawnSync('python3',['-c',`import datetime,json,sys
+from types import SimpleNamespace
+from services.honcho.boundary import MESSAGES_MARK,earlier_lines,with_earlier
+earlier,later=json.load(sys.stdin)
+rows=[SimpleNamespace(peer_name='p1',content=content,created_at=datetime.datetime(2026,1,5,10)) for content in reversed(earlier)]
+print(json.dumps(with_earlier('Rules.\\n\\n'+MESSAGES_MARK+'\\n'+later+'\\n</messages>',earlier_lines(rows))))`],
+      {input:JSON.stringify([await Promise.all(earlier.map(record)),await record(later)]),encoding:'utf8'});
+    assert.equal(built.status,0,built.stderr);
+    const prompt=JSON.parse(built.stdout) as string;return {prompt,sent:await prepared(prompt)};
+  };
+  // Every saved copy that holds the mark. A message's text alone, as the secret check keeps each value it read, is no prompt's copy.
+  const holding=async(mark:string)=>{
+    const counts:Record<string,number>={};
+    for(const [table,column] of [['derived_artifacts','content'],['guard_sources','input'],['guard_revisions','content'],['guard_fragments','content'],['runtime_prepared_values','content'],['portable_records','content']] as const)
+      counts[table]=Number((await stores.derived.query(`SELECT count(*) AS n FROM ${table} WHERE position(convert_to($1,'UTF8') IN ${column})>0 AND ${column}<>ALL($2::bytea[])`,
+        [mark,texts.flatMap(text=>[text,JSON.stringify(text).slice(1,-1)]).map(text=>Buffer.from(text))])).rows[0].n);
+    return counts;
+  };
+  // Short, over two lines, with a mark the prompt writes otherwise, with double spaces, and too long to be shown whole.
+  const texts=['the code is zq71','the code\nis zq72','zq73 <b>opens</b> the back entrance since Monday','zq74 opens  the back  entrance  since  Monday','zq75 '+'and then the back entrance '.repeat(20)];
+  let workspace='';
+  try {
+    assert.equal((await s.memory.attachByDefault()).connection.attached,true);
+    const marked:SourceReference[]=[];for(const [index,text] of texts.entries())marked.push(await say(index+1,text,index));
+    const kept=await say(20,'lunch is\nat noon zq99',10),later=await say(21,'and dinner?',12);
+    // An owner's change starts a new epoch. Memory's requests name `kept` as their turn from then on.
+    const change=async(id:number)=>s.retirements.set(f.owner,(await say(id,'noted',id)).id,{retired:true,expected_revision:0,operation_id:f.key+':'+id});
+    workspace=(await s.memory.queueSource(kept))[0]!.workspace;await change(30);
+    for(const source of [...marked,kept,later])await s.memory.queueSource(source);
+    const first=await learned([...marked,kept],later);
+    // A new epoch knows none of the texts, so the same prompt is prepared anew.
+    await change(31);
+    const second=await learned([...marked,kept],later);
+    for(const {prompt,sent} of [first,second])for(const mark of ['zq71','zq72','zq73','zq74','zq75','zq99'])assert.ok(prompt.includes(mark)&&sent.includes(mark),mark+' is shown to learning');
+    for(const source of marked)await f.mark(source);
+    assert.equal(await f.purge.run(),marked.length);
+    for(const mark of ['zq71','zq72','zq73','zq74','zq75'])assert.deepEqual(Object.values(await holding(mark)),[0,0,0,0,0,0],mark+' is left nowhere');
+    // Honcho holds them for some minutes more. A prompt that still shows them goes on without them, and saves nothing of them.
+    const late=await prepared(second.prompt);assert.ok(late.includes('lunch is at noon zq99')&&late.includes('and dinner?')&&!/zq7/.test(late));
+    for(const mark of ['zq71','zq72','zq73','zq74','zq75'])assert.deepEqual(Object.values(await holding(mark)),[0,0,0,0,0,0],mark+' is not saved again');
+    // Learning goes on without them, from what the other message says.
+    const next=await learned([kept],later);assert.ok(next.sent.includes('lunch is at noon zq99')&&!/zq7/.test(next.sent));
   }finally{await f.close();}
 });

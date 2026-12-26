@@ -1140,15 +1140,24 @@ test('forwards and files the owner sent are kept apart from the owner\'s own wor
     for(const source of [unread,archived])
       await assert.rejects(services.memory.queueSource(source),{code:'derivative_selection_pending'},'a transcript may still come');
     assert.deepEqual(await services.memory.queueSource(forward),queued.filter(item=>item.receipts.includes(kept!.id)),'queued again, the same writes');
-    // Learning a later message, Honcho's service reads the words of these very writes (ADR-0369): what is written here and
-    // what is read there are one form. A list's words are the archive's text (ADR-0514); a long file's pieces have none.
+    // Learning a later message, Honcho's service shows the words of these very writes, each with its id and whose words they
+    // are (ADR-0369, ADR-0528): what is written here and what is read there are one form. A list's words are the archive's
+    // text (ADR-0514), a caption shows once beside its file, a quote is left to the message it repeats, and a long file's
+    // pieces show nothing. In a group, a member's caption and file are one record, whose two parts stay apart.
     const trip=await say('123',123,{rich_message:{blocks:[{type:'paragraph',text:'LISTMARK trip'},{type:'paragraph',text:'tickets'}]}});queued.push(...await services.memory.queueSource(trip));
-    const stored=[...(await Promise.all([typed,voice,document,trip].map(written))).flat().map(row=>row.content),...bookPieces];
-    const words=spawnSync('python3',['-c','import json,sys; from services.honcho.boundary import earlier_words; print(json.dumps([earlier_words(content) for content in json.load(sys.stdin)]))'],
-      {input:JSON.stringify(stored),encoding:'utf8'});
-    assert.equal(words.status,0,words.stderr);
-    assert.deepEqual(JSON.parse(words.stdout),[['Alice','OWNMARK I prefer the window seat.'],['Alice','VOICEMARK call the hotel'],['Alice','my CV FILEMARK resume text'],['Alice','my CV'],
-      ['Alice','LISTMARK trip\ntickets'],...bookPieces.map(()=>[null,null])]);
+    const plan=await say(group,456,{caption:'the plan',document:{file_id:key+':plan',file_unique_id:'p',file_name:'plan.pdf'}});await read(plan,'extracted_text','PLANMARK draft');
+    const agreed=await say(group,456,{text:'agreed',quote:{text:'QUOTEMARK May works',position:0},external_reply:{origin:sara}});
+    for(const source of [plan,agreed])queued.push(...await services.memory.queueSource(source));
+    const recorded=(await Promise.all([typed,voice,forward,document,quote,clip,trip,plan,agreed].map(written))).flat();
+    const shown=spawnSync('python3',['-c','import json,sys; from services.honcho.boundary import earlier_words; print(json.dumps([earlier_words(content) for content in json.load(sys.stdin)]))'],
+      {input:JSON.stringify([...recorded.map(row=>row.content),...bookPieces]),encoding:'utf8'});
+    assert.equal(shown.status,0,shown.stderr);
+    const said=honchoSource({part:'own'}),filePart=(name:string)=>honchoSource({part:'file',name});
+    const lines:([string,string,string|null]|null)[]=[[said,'OWNMARK I prefer the window seat.',null],[honchoSource({part:'recording'}),'VOICEMARK call the hotel',null],
+      [honchoSource({part:'forward',forward:{from:'person',name:'Sara'}}),'FORWARDMARK the trip is in May',null],[honchoPointer('person').source,honchoPointer('person').text,null],
+      [filePart('cv.pdf'),'FILEMARK resume text',null],[said,'my CV',null],null,[said,'Sounds good',null],[honchoSource({part:'audio'}),'VIDEOMARK welcome to the demo',null],
+      [said,'CLIPCAPTION the demo',null],[said,'LISTMARK trip\ntickets',null],[said+'; '+filePart('plan.pdf'),'the plan','PLANMARK draft'],[said,'agreed',null]];
+    assert.deepEqual(JSON.parse(shown.stdout),[...lines.map((line,index)=>line&&[/^\[(.+)\]\n/.exec(recorded[index]!.content)![1],recorded[index]!.value.sender_name??null,...line]),...bookPieces.map(()=>null)]);
     // A pin carries the message it pinned: the owner's pin of their own forward of someone else's message is kept as that
     // forward is, and a pin of their own message stays theirs. The owner's quote of Nocheh's own learned reply is the
     // owner's words alone: Nocheh's message is learned as Nocheh's where it was sent.

@@ -55,6 +55,9 @@ export function ownIds(value:unknown,key='',found=new Set<string>(),depth=0):Set
 export interface PrepareOptions {
   /** The value is a model request: its role, type, name and model fields and its tool ids are structure (ADR-0251). */
   request?:boolean;
+  /** Ids of messages whose words the value may show otherwise than their saved copies do: shortened, or with other marks.
+   *  What is saved of the value names them, so removing one for good finds it (ADR-0528). */
+  sources?:readonly string[];
 }
 
 /** `earlier`: an earlier try saved the text's runtime context row, and may have published its guarded copy. `recorded`: the row is saved. */
@@ -122,6 +125,7 @@ export class PreparedContextRepository {
     // A copy emptied with a message removed for good as off the record is never one to use again: each removal starts fresh
     // copies, as a new epoch does, and texts whose copies still hold their words reuse those (ADR-0456).
     const removed=(await this.guards.stores.control.query('SELECT max(purged_at)::text AS at FROM off_record_purges')).rows[0].at as string|null;
+    const sources=[...new Set(options.sources)].sort();
     const replacements=new Map<string,string>(),plans=new Map<string,{text:string;prepared:boolean}[]>(),fresh=new Map<string,string>(),outputs=new Map<string,string>();
     for(const original of new Set(textValues(value))) {
       if(!original||knownSet.has(original)){replacements.set(original,original);continue;}
@@ -131,7 +135,7 @@ export class PreparedContextRepository {
       });
       plans.set(original,parts);
       // The detector is part of the key: a secret-check model chosen mid-epoch starts fresh copies instead of conflicting with earlier ones.
-      for(const part of parts)if(!part.prepared&&part.text.trim())fresh.set(part.text,digest(canonical([scope,binding,this.detectorVersion,part.text,...(removed?[removed]:[])])));
+      for(const part of parts)if(!part.prepared&&part.text.trim())fresh.set(part.text,digest(canonical([scope,binding,this.detectorVersion,part.text,...(removed?[removed]:[]),...(sources.length?[sources]:[])])));
     }
     // Fresh text this request carries only as structure, which a finding never masks here, spends no single-text check.
     const keep=structureOnly(value,options.request?requestFields:undefined);
@@ -148,7 +152,7 @@ export class PreparedContextRepository {
       }
       let saving:Promise<void>|undefined;
       try {
-        ({saving}=await this.guard(principal,binding,root,scope,owned,outputs,detect,structural));
+        ({saving}=await this.guard(principal,binding,root,scope,owned,outputs,detect,structural,sources));
         for(const [text,{result}] of owned)result.resolve(outputs.get(text)!);
       } catch(error) {
         for(const {result} of owned.values())result.reject(error);throw error;
@@ -186,7 +190,7 @@ export class PreparedContextRepository {
   /** Guards `owned` into `outputs`. What the guarded copies need no longer, such as the copies' own records, is saved after
    *  the request goes on: the returned `saving`, which never rejects (ADR-0359). A promise returned bare would be awaited. */
   private async guard(principal:Reader,binding:GuardBinding,root:SourceReference|OperationReference,scope:string,
-    owned:Map<string,{key:string}>,outputs:Map<string,string>,detect:(text:string,background?:boolean)=>Promise<unknown>,structural:ReadonlySet<string>):Promise<{saving?:Promise<void>}> {
+    owned:Map<string,{key:string}>,outputs:Map<string,string>,detect:(text:string,background?:boolean)=>Promise<unknown>,structural:ReadonlySet<string>,sources:readonly string[]):Promise<{saving?:Promise<void>}> {
     const candidates=[...owned.entries()].map(([text,{key}])=>[text,key] as [string,string]),pending:[string,string][]=[];
     // The guarded copy depends only on the text, the detector and its shared result, so the epoch is not part of this key.
     const textKey=(text:string)=>digest(canonical([scope,binding.generation,binding.mode,this.detectorVersion,text]));
@@ -217,7 +221,7 @@ export class PreparedContextRepository {
     // The records each batch leaves to save once its guarded copies are known, in order (ADR-0359).
     const later:(()=>Promise<void>)[]=[];
     const context=(input:Input)=>({operation_id:'guard-context:'+input.key,source:root,kind:'runtime_context',content:Buffer.from(input.text),
-      producer:'nocheh-context',producer_version:this.detectorVersion,configuration:{audience:scope,binding},provenance:{purpose:principal.purpose??'assistant'}});
+      producer:'nocheh-context',producer_version:this.detectorVersion,configuration:{audience:scope,binding},provenance:{purpose:principal.purpose??'assistant',...(sources.length?{sources}:{})}});
     const record=async(input:Input)=>{if(!input.recorded){await this.derived.record(context(input));input.recorded=true;}};
     // A batch that fails after an earlier batch of this request was checked still leaves the earlier one to be saved.
     let failure:{error:unknown}|undefined;

@@ -132,43 +132,59 @@ EARLIER_HEADING=('Earlier messages in this chat, oldest first, for understanding
 MESSAGES_MARK='Messages to analyze:\n<messages>'
 MESSAGE_KINDS=('message','edited_message','channel_post','edited_channel_post')
 
-def _cut(text):
+def _cut(text,limit=EARLIER_CHARACTERS):
     flat=' '.join(str(text).split());chars=list(flat)
-    return flat if len(chars)<=EARLIER_CHARACTERS else ''.join(chars[:EARLIER_CHARACTERS-1]).rstrip()+'…'
+    return flat if len(chars)<=limit else ''.join(chars[:limit-1]).rstrip()+'…'
 
-# The line Nocheh writes above every record: its source (queueDocument, src/stores/native-memory.ts).
-SOURCE_LINE=re.compile(r'\A\[nocheh:event:[0-9a-f]{64}\]\n')
+def _escaped(text): return text.replace('<','&lt;').replace('"','&quot;')
+
+# The line Nocheh writes above every record, with its source's id (queueDocument, src/stores/native-memory.ts).
+SOURCE_LINE=re.compile(r'\A\[(nocheh:event:[0-9a-f]{64})\]\n')
+# How a record's `source` names what is not the sender's own words (honchoSource, src/source-labels.ts). One that begins so
+# names nothing else, yet its payload still has the text or caption, which the sender's own record shows.
+FILE=('text of a file','a transcript of an audio file')
+QUOTE="a quote of another person's message inside the sender's reply"
+
+def _said(*texts): return [text for text in texts if isinstance(text,str) and text.strip()]
 
 def earlier_words(content):
-    # The words of one Nocheh record: the sender's name and each part's text, caption or transcript. Text that is not a
-    # whole record has none: a record over 12,000 characters is stored in pieces, and a piece alone is raw JSON.
-    try: record=json.loads(SOURCE_LINE.sub('',content))
-    except (TypeError,ValueError): return None,None
-    if not isinstance(record,dict): return None,None
-    words=[]
+    # What one Nocheh record shows as an earlier message: its id, the sender's name, whose words they are, the words, and
+    # the text of a file sent with them. None for a record with no words, and for a piece of one over 12,000 characters,
+    # which alone is raw JSON. A quote is left out: it is another message's words, which this one's id does not find.
+    line=SOURCE_LINE.match(content or '')
+    try: record=json.loads(content[line.end():]) if line else None
+    except ValueError: record=None
+    if not isinstance(record,dict): return None
+    name,source=(next(iter(_said(record.get(field))),None) for field in ('sender_name','source'))
+    source=(source or '').removesuffix(QUOTE).removesuffix('; ')
+    # Nocheh's note that something was forwarded or pinned is one text.
+    words,read=_said(record.get('text')),[]
     for item in record.get('observations') or []:
-        value=item.get('value') if isinstance(item,dict) else None
-        payload=value.get('payload') if isinstance(value,dict) else None
-        message=next((payload[kind] for kind in MESSAGE_KINDS if isinstance(payload,dict) and isinstance(payload.get(kind),dict)),None)
-        said=[message[field] for field in ('text','caption') if message and isinstance(message.get(field),str) and message[field].strip()]
+        value=item.get('value') if isinstance(item.get('value'),dict) else {}
+        payload=value.get('payload') if isinstance(value.get('payload'),dict) else {}
+        message=next((payload[kind] for kind in MESSAGE_KINDS if isinstance(payload.get(kind),dict)),{})
         # A to-do list, or a message with headings or lists, holds its words in the archive's text only (ADR-0514).
-        if not said and isinstance(value,dict) and isinstance(value.get('text'),str) and value['text'].strip(): said=[value['text']]
-        words+=said
-        for derivative in (item.get('derivatives') or []) if isinstance(item,dict) else []:
-            text=(derivative.get('value') or {}).get('text') if isinstance(derivative,dict) and isinstance(derivative.get('value'),dict) else None
-            if isinstance(text,str) and text.strip(): words.append(text)
-    name=record.get('sender_name') if isinstance(record.get('sender_name'),str) else None
-    return name,(' '.join(words).strip() or None)
+        words+=_said(message.get('text'),message.get('caption')) or _said(value.get('text'))
+        read+=_said(*(derivative['value'].get('text') for derivative in item.get('derivatives') or [] if isinstance(derivative.get('value'),dict)))
+    if record.get('source')==QUOTE or source.startswith(FILE): words=[]
+    # A file's text stays apart from the words it was sent with; a voice note's transcript is the sender's own.
+    if not words or not any('; '+part in source for part in FILE): words,read=words+read,[]
+    return (line[1],name,source or None,' '.join(words),' '.join(read) or None) if words else None
 
 def earlier_lines(rows):
-    # Oldest first; a message with no words is left out.
+    # Oldest first; a message with no words is left out. Its `source` keeps other people's words from passing for the
+    # sender's, as in the messages below. Its id is what a removal finds a saved copy of the prompt by, and what the app
+    # leaves out a hidden message by (ADR-0528).
     lines=[]
     for row in reversed(list(rows)):
-        name,words=earlier_words(row.content)
-        if not words: continue
-        who=' name="'+_cut(name).replace('<','&lt;').replace('"','&quot;')+'"' if name else ''
+        shown=earlier_words(row.content)
+        if not shown: continue
+        identifier,name,source,words,read=shown
+        named=''.join(f' {field}="{_escaped(_cut(value))}"' for field,value in (('name',name),('source',source)) if value)
+        words=_cut(words);left=EARLIER_CHARACTERS-len(words)
+        file=f' <file>{_cut(read,left).replace("<","&lt;")}</file>' if read and left>1 else ''
         at=row.created_at.strftime('%Y-%m-%d %H:%M:%S')
-        lines.append(f'<earlier peer="{row.peer_name}"{who} time="{at}">{_cut(words).replace("<","&lt;")}</earlier>')
+        lines.append(f'<earlier id="{identifier}" peer="{row.peer_name}" time="{at}"{named}>{words.replace("<","&lt;")}{file}</earlier>')
     return tuple(lines)
 
 def with_earlier(prompt,lines):
