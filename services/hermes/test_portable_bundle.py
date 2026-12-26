@@ -8,7 +8,7 @@ from tools.operations.memory.honcho_portable import TABLES,validate_honcho
 class API:
     storage_layout='original-only-v1'
     def __init__(self):
-        self.calls=[];self.fail=False
+        self.calls=[];self.fail=False;self.removals={'removed':False,'waiting':False,'held':False,'memory_waiting':False,'revision':'0::0','events':[]}
         self.bytes=b'original media\x00\xff\r\n';self.event={'origin':'import','key':'fixture'}
         self.record={'id':'a'*64,'event':self.event,'artifacts':[{'id':'b'*64,'state':'ready','file_hash':digest(self.bytes),'byte_size':len(self.bytes)}]}
         value={'id':'c'*64,'content':'owner-edited guarded history','source_id':'events:'+self.record['id'],'revision':1,'operation_id':'fixture'}
@@ -19,6 +19,7 @@ class API:
         self.chat={'format':'nocheh-owner-record-v1','table':'chats','key':['group',chat['id']],'row':chat,'sha256':digest(canonical({'table':'chats','key':['group',chat['id']],'row':chat}))}
         self.derived={'format':'nocheh-derivative-record-v1','type':'guard_revisions','key':value['id'],'value':value,'sha256':digest(canonical({'type':'guard_revisions','key':value['id'],'value':value}))}
     def call(self,path,body=None,binary=False):
+        if path=='/v1/exports/removals':return self.removals
         if path.startswith('/v1/exports/sources?'):return {'format':'nocheh-sources-v1','records':[self.record],'next':None}
         if path.endswith('/bytes') and body is None:return self.bytes
         if path.endswith('/types'):return {'format':'nocheh-derivatives-v1','types':['guard_sources','guard_revisions']}
@@ -153,6 +154,63 @@ class PortableBundleTests(unittest.TestCase):
             def unavailable(*_):raise RuntimeError('native store unavailable')
             with self.assertRaisesRegex(RuntimeError,'native store unavailable'):export_all(root/'state',root/'package',API(),honcho_export=unavailable)
             self.assertFalse(json.loads((root/'package/manifest.json').read_text())['complete'])
+
+    def test_an_export_that_takes_memory_along_waits_until_memory_has_forgotten(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary);api=API();api.removals={**api.removals,'removed':True,'memory_waiting':True}
+            with self.assertRaisesRegex(ValueError,'memory_still_forgetting'):export_all(root/'state',root/'package',api,honcho_export=native_honcho)
+            self.assertFalse((root/'package').exists())
+
+    def test_a_package_that_holds_a_message_removed_here_is_refused_before_anything_is_written(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary);api,_=self.prepare(root);api.removals={**api.removals,'removed':True,'events':['a'*64]}
+            with self.assertRaisesRegex(ValueError,'portable_package_holds_removed'):import_all(root/'package',root/'inactive',api)
+            self.assertEqual(api.calls,[]);self.assertFalse((root/'inactive').exists())
+
+    def test_an_import_goes_on_once_a_message_removed_at_the_source_is_gone_here_too(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary);api,_=self.prepare(root);api.removals={**api.removals,'removed':True,'waiting':True,'held':True}
+            with self.assertRaisesRegex(ValueError,'removal_in_progress'):import_all(root/'package',root/'inactive',api)
+            self.assertFalse([path for path,body in api.calls if path!='/v1/imports/owner-data'],'only what is hidden, and the chats, came first')
+            self.assertFalse(json.loads((root/'inactive/import.json').read_text())['complete'])
+            # One still to be looked for in the archive, but not there, is no reason to wait.
+            api.removals={**api.removals,'held':False};self.assertTrue(import_all(root/'package',root/'inactive',api)['complete'])
+
+    def test_the_exported_copy_of_a_chats_history_and_notes_is_brought_current_and_rewritten(self):
+        # The profile's own files stay as they are: its next turn brings them current. SQLite keeps words that were taken
+        # out in free pages and in its search index, so the copy is rewritten.
+        from services.hermes.retired_history import DEPENDENCIES,load_dependencies,save_dependencies
+        from services.hermes.note_sources import key
+        from services.hermes.test_retired_history import SCHEMA,marker
+        gone,other='b'*64,'c'*64;words='kestrel4471 rotates on Friday'
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary);home=root/'state/hermes/profiles'/('nocheh-'+'a'*24);(home/'memories').mkdir(parents=True);(home/'.memory.lock').touch()
+            notes=['Lunch is at noon.',f'{words} nocheh:event:{gone}','Carried from kestrel4471.']
+            (home/'memories/MEMORY.md').write_text('\n§\n'.join(notes))
+            save_dependencies(home,'0:',{key('memory',notes[2]):{'turn':[gone],'sources':[]},key('memory',notes[0]):{'turn':[other],'sources':[]}})
+            database=sqlite3.connect(home/'state.db');database.executescript(SCHEMA)
+            for role,text in (('user',words+marker(gone)),('assistant','Noted: '+words),('user','Lunch?'+marker(other)),('assistant','At noon.')):
+                database.execute("INSERT INTO messages(session_id,role,content,timestamp) VALUES('chat',?,?,1)",(role,text))
+            database.commit();database.close();before={path:path.read_bytes() for path in home.rglob('*') if path.is_file()}
+            api=API();api.removals={**api.removals,'removed':True,'events':[gone]};asked=[]
+            def answer(path,body=None,binary=False,call=api.call):
+                if path!='/internal/sources/retired':return call(path,body,binary)
+                asked.append(body);ids=[event for event in body['event_ids'] if event==gone]
+                return {'revision':'1:now','retired':ids,'answered':{event:[event] for event in ids}}
+            api.call=answer;manifest=export_all(root/'state',root/'package',api,honcho_export=native_honcho)
+            self.assertTrue(asked);self.assertEqual({path:path.read_bytes() for path in home.rglob('*') if path.is_file()},before)
+            copy=root/'package/native'/home.name
+            self.assertIn(b'kestrel',before[home/'state.db']);self.assertNotIn(b'kestrel',(copy/'state.db').read_bytes())
+            self.assertEqual((copy/'memories/MEMORY.md').read_text(),'Lunch is at noon.')
+            self.assertEqual(load_dependencies(copy),{'checked':None,'entries':{key('memory',notes[0]):{'turn':[other],'sources':[]}}})
+            self.assertEqual(sorted(name for name in manifest['files'] if name.startswith('native/')),
+                ['native/'+home.name+'/'+name for name in ('memories/MEMORY.md',DEPENDENCIES,'state.db')])
+            database=sqlite3.connect(copy/'state.db')
+            try:
+                self.assertEqual([row[0] for row in database.execute("SELECT content FROM messages WHERE id>2 ORDER BY id")],['Lunch?'+marker(other),'At noon.'])
+                self.assertEqual(database.execute("SELECT count(*) FROM messages_fts WHERE messages_fts MATCH 'noon'").fetchone()[0],1)
+            finally:database.close()
+            self.assertEqual(validate_package(root/'package'),manifest)
 
     def test_legacy_bundle_routes_generated_files_and_trusted_history_separately(self):
         class LegacyAPI(API):

@@ -40,9 +40,10 @@ export function originalEnvelope(input:unknown):Envelope {
 export class ArchiveRepository {
   constructor(readonly pool:pg.Pool){}
 
-  /** One archive transaction: source evidence only; no workflow or guard writes. */
-  async capture(input:unknown,imported?:{received_at?:string;manifests:OriginalManifest[]}):Promise<{source:CapturedSource;duplicate:boolean}> {
-    const {value,id,inputHash}=sourceIdentity(input),channel=value.channel;
+  /** One archive transaction: source evidence only; no workflow or guard writes. `input_hash` is that of what was received,
+   *  for an imported message that a removal cut since (SourcePortabilityRepository.import). */
+  async capture(input:unknown,imported?:{received_at?:string;manifests:OriginalManifest[];input_hash?:string}):Promise<{source:CapturedSource;duplicate:boolean}> {
+    const {value,id,inputHash:computed}=sourceIdentity(input),channel=value.channel,inputHash=imported?.input_hash??computed;
     if(imported&&(imported.received_at!==undefined&&!Number.isFinite(Date.parse(imported.received_at))||imported.manifests.length>1000))throw new HttpError(400,'invalid_original_import');
     // Every chat app's front door writes media in the one chat message shape, so its files are found alike.
     const observed:OriginalManifest[]=channel===undefined||isDoorApp(channel)?attachmentRefs(value.payload).map(r=>({id:digest(`${id}:${r.ref}`),source_ref:r.ref,kind:r.kind,metadata:r.metadata})):browserManifests(id,value);

@@ -6,6 +6,9 @@ import {sourceIdentity,type OriginalManifest} from './archive.js';
 import {CaptureCoordinator} from './capture.js';
 import {AttachmentRepository} from './attachments.js';
 
+/** What a removal for good cuts a carried message out of (off-record-purge.ts), so its hash is of what was received. */
+const cutKinds=new Set(['telegram_update','telegram_delivered_message']);
+
 /** Original-only transfer. Intake transport never rewrites observed origin. */
 export class SourcePortabilityRepository {
   constructor(readonly capture:CaptureCoordinator,readonly attachments:AttachmentRepository){}
@@ -18,7 +21,9 @@ export class SourcePortabilityRepository {
       ...(row.wire?{wire_base64:row.wire.toString('base64')}:{}),...(row.source_descriptor?{source:JSON.parse(row.source_descriptor.toString())}:{})};
     const artifacts=(await archive.pool.query('SELECT id,source_ref,kind,metadata,file_hash,byte_size FROM artifacts WHERE event_id=$1 ORDER BY id',[id])).rows
       .map(a=>({...a,byte_size:a.byte_size===null?null:Number(a.byte_size),state:a.file_hash?'ready':'pending'}));
-    return {id,source:'nocheh:event:'+id,reference:source.reference,received_at:row.received_at.toISOString(),event,artifacts};
+    // A message that lost one it carried says so: its hash cannot be computed again from what is left of it.
+    const cut=cutKinds.has(row.kind)&&sourceIdentity(event).inputHash!==row.payload_hash;
+    return {id,source:'nocheh:event:'+id,reference:source.reference,received_at:row.received_at.toISOString(),...(cut?{cut:true}:{}),event,artifacts};
   }
   async page(principal:Reader,after='',count=20) {
     admin(principal);limit(count,20,50);if(after&&!/^[a-f0-9]{64}$/.test(after))throw new HttpError(400,'invalid_export_cursor');
@@ -31,12 +36,14 @@ export class SourcePortabilityRepository {
     return {format:'nocheh-sources-v1',records,next:records.length<rows.length||rows.length===count?records.at(-1)!.id:null};
   }
   async import(principal:Reader,input:unknown) {
-    admin(principal);const record=object(input),{value,id,inputHash}=sourceIdentity(record.event);
+    admin(principal);const record=object(input),{value,id,inputHash:computed}=sourceIdentity(record.event);let inputHash=computed;
     // Refuse lossy routing. Complete/legacy bundles are handled by their own importer.
     if(record.guarded!=null||record.derived!=null&&(!Array.isArray(record.derived)||record.derived.length))throw new HttpError(400,'complete_import_required');
     if(record.id!==undefined&&record.id!==id)throw new HttpError(409,'source_identity_conflict');
     if(record.reference!==undefined) {
       const reference=object(record.reference);
+      // One that lost a message it carried keeps the hash of what was received, by which everything made of it names it.
+      if(record.cut===true&&cutKinds.has(value.kind)&&/^[a-f0-9]{64}$/.test(String(reference.input_hash)))inputHash=String(reference.input_hash);
       if(reference.store!=='archive'||reference.kind!=='event'||reference.id!==id||reference.revision!==value.revision||reference.input_hash!==inputHash)
         throw new HttpError(409,'source_reference_conflict');
     }
@@ -62,7 +69,7 @@ export class SourcePortabilityRepository {
       VALUES($1,$2,$3,'import','pending') ON CONFLICT DO NOTHING`,[id,value.revision,inputHash]);
     const intake=(await this.capture.control.query('SELECT * FROM source_intakes WHERE event_id=$1',[id])).rows[0];
     if(intake.source_revision!==value.revision||intake.input_hash!==inputHash)throw new HttpError(409,'source_intake_conflict');
-    const result=await this.capture.archive.capture(value,{...(received===undefined?{}:{received_at:received}),manifests});
+    const result=await this.capture.archive.capture(value,{...(received===undefined?{}:{received_at:received}),manifests,input_hash:inputHash});
     await this.attachments.settleMissing(id,absent);
     await this.capture.control.query("UPDATE source_intakes SET state='ready' WHERE event_id=$1 AND transport='import'",[id]);
     await this.capture.handoff(result.source);

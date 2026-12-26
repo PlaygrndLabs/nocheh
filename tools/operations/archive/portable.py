@@ -9,7 +9,7 @@ import shutil
 import tempfile
 from datetime import datetime,timezone
 from pathlib import Path
-from tools.operations.archive.archive import API,export_archive,import_archive,validate_archive
+from tools.operations.archive.archive import API,export_archive,holds,import_archive,removals,validate_archive,without_removed
 from tools.operations.installation.operations import sha
 
 
@@ -63,7 +63,29 @@ def dependencies_ok(path):
             and isinstance(value['entries'],dict) and load_dependencies(Path(path).parent)['entries']==value['entries'])
 
 
-def export_native(root,directory):
+def write_dependencies(home,entries):
+    """A profile's note dependencies as an export carries them: checked again on the first turn after a restore."""
+    path=home/DEPENDENCIES;path.unlink(missing_ok=True)
+    if entries:path.write_text(json.dumps({'version':1,'checked':None,'entries':entries},sort_keys=True),encoding='utf-8');path.chmod(0o600)
+
+
+def bring_current(home,lookup):
+    """Withhold in a profile's copied history and notes what rested on a removed message, as its next turn does in its own,
+    and rewrite the copied database, which keeps words taken out of it in its free pages and its search index (ADR-0531)."""
+    from services.hermes.retired_history import load_dependencies,withhold_retired
+    withhold_retired(home/'state.db',lookup,home/'memories')
+    for lock in home.glob('memories/*.lock'):lock.unlink()
+    write_dependencies(home,load_dependencies(home)['entries'])
+    if not (home/'state.db').is_file():return
+    database=sqlite3.connect(home/'state.db',isolation_level=None)
+    try:
+        for (name,) in database.execute("SELECT name FROM sqlite_master WHERE type='table' AND sql LIKE 'CREATE VIRTUAL TABLE%USING fts5%'").fetchall():
+            database.execute('INSERT INTO "'+name+'"("'+name+"\") VALUES('optimize')")
+        database.execute('VACUUM')
+    finally:database.close()
+
+
+def export_native(root,directory,lookup=None):
     from services.hermes.native_memory import registered_profiles
     from services.hermes.isolated_profile import database_path
     profiles=[];directory.mkdir(parents=True,exist_ok=False,mode=0o700)
@@ -86,11 +108,9 @@ def export_native(root,directory):
                 if name==SIDECAR and not sidecar_ok(source,root):continue
                 target=destination/name;target.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
                 if name==DEPENDENCIES:
-                    # What each carried note rests on travels with it, checked again on the first turn after a restore (ADR-0292).
+                    # What each carried note rests on travels with it (ADR-0292).
                     from services.hermes.retired_history import load_dependencies
-                    entries=load_dependencies(profile)['entries']
-                    if entries:target.write_text(json.dumps({'version':1,'checked':None,'entries':entries},sort_keys=True),encoding='utf-8');target.chmod(0o600)
-                    continue
+                    write_dependencies(destination,load_dependencies(profile)['entries']);continue
                 shutil.copyfile(source,target);target.chmod(0o600)
                 if name.startswith('memories/'):item['notes'].append(name)
             database=database_path(profile)
@@ -101,13 +121,21 @@ def export_native(root,directory):
                 (destination/'state.db').chmod(0o600);item['sessions']=True
         finally:
             if lock:lock.close()
+        if lookup:bring_current(destination,lookup)
         profiles.append(item)
     return profiles
 
 
 def export_all(state,directory,api=None,*,honcho_export=None):
-    api=api or API();separated=getattr(api,'storage_layout','legacy')=='original-only-v1'
-    directory=Path(directory).resolve();directory.mkdir(parents=True,exist_ok=False,mode=0o700)
+    api=api or API();directory=Path(directory).resolve()
+    if getattr(api,'storage_layout','legacy')!='original-only-v1':return _export_all(state,directory,api,None,None)
+    from tools.operations.memory.honcho_portable import configured,export_honcho
+    with without_removed(api,directory,memory=honcho_export is not None or configured(state)) as removed:
+        return _export_all(state,directory,api,removed,honcho_export or export_honcho)
+
+
+def _export_all(state,directory,api,removed,honcho_export):
+    separated=removed is not None;directory.mkdir(parents=True,exist_ok=False,mode=0o700)
     manifest={'format':'nocheh-portable-v2' if separated else 'nocheh-portable-v1','complete':False,'started_at':datetime.now(timezone.utc).isoformat(),
         'consistency':'Sources, derivative histories and each native store are read separately; use a quiesced backup for a single recovery point.',
         'credentials_included':False,'automatic_activation':False}
@@ -116,11 +144,11 @@ def export_all(state,directory,api=None,*,honcho_export=None):
     if separated:
         from tools.operations.archive.derivative_transfer import export_derivatives
         from tools.operations.archive.owner_transfer import export_owner
-        from tools.operations.memory.honcho_portable import export_honcho
-        manifest['derivatives']=export_derivatives(api,directory/'derivatives')
+        manifest['derivatives']=export_derivatives(api,directory/'derivatives',{**removed,'files':manifest['archive'].get('chat_export_files_left_out',[])})
         manifest['owner']=export_owner(api,directory/'owner')
-        manifest['honcho']=(honcho_export or export_honcho)(state,directory/'honcho')
-    manifest['native_profiles']=export_native(Path(state)/'hermes',directory/'native')
+        manifest['honcho']=honcho_export(state,directory/'honcho')
+    manifest['native_profiles']=export_native(Path(state)/'hermes',directory/'native',
+        (lambda ids:api.call('/internal/sources/retired',{'event_ids':list(ids)})) if removed and removed['removed'] else None)
     manifest['files']={}
     for path in sorted(directory.rglob('*')):
         if path.is_symlink():raise ValueError('portable_path_denied')
@@ -232,6 +260,8 @@ def import_all(directory,native_output,api=None,*,restore_guarded=False):
     if target.is_symlink():raise ValueError('portable_path_denied')
     target=target.resolve()
     if target==directory or target.is_relative_to(directory) or directory.is_relative_to(target):raise ValueError('portable_destination_overlaps_source')
+    # What was made of a message travels beside it, so a package that still holds one removed for good here stays out whole.
+    if holds(directory/'archive',set(removals(api)['events'])):raise ValueError('portable_package_holds_removed')
     bundle=sha(directory/'manifest.json');receipt=target/'import.json'
     if target.exists():
         if receipt.is_symlink() or not receipt.is_file():raise ValueError('portable_destination_exists')
@@ -273,11 +303,14 @@ def import_all(directory,native_output,api=None,*,restore_guarded=False):
             try:os.fsync(descriptor)
             finally:os.close(descriptor)
     from tools.operations.archive.derivative_transfer import import_derivatives
-    from tools.operations.archive.owner_transfer import CHAT_TABLES,import_owner
+    from tools.operations.archive.owner_transfer import CHAT_TABLES,REMOVED_TABLES,import_owner
     legacy=manifest['format']=='nocheh-portable-v1'
     # The package's chats and their app ids come first, so each imported original finds the chat the package names
     # (ADR-0252); a package from before them names chats by the values the archive import gives them.
-    if not legacy:import_owner(api,directory/'owner',only=CHAT_TABLES)
+    if not legacy:
+        import_owner(api,directory/'owner',only=CHAT_TABLES+REMOVED_TABLES)
+        # One that an earlier package brought here, and that was removed there since: the same import goes on once it is gone.
+        if removals(api)['held']:raise ValueError('removal_in_progress')
     sources=import_archive(api,directory/'archive',restore_guarded=restore_guarded if legacy else False)
     derivatives={'included_with_legacy_records':True,'automatic_activation':False} if legacy else import_derivatives(api,directory/'derivatives')
     owner=None if legacy else import_owner(api,directory/'owner')

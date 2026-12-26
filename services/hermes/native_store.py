@@ -56,13 +56,17 @@ def session_row(store, session_id):
     return None if record is None else record.as_session_row()
 
 
+# Hermes's own words (session_rules.turns MAX_ITERATIONS_SUMMARY_REQUEST), kept here too: a portable export brings copied
+# history current where Hermes is not installed (ADR-0531). A test holds the two equal.
+CLOSING_REQUEST=("You've reached the maximum number of tool-calling iterations allowed. Please provide a final response "
+                 "summarizing what you've found and accomplished so far, without calling any more tools.")
+
+
 def closing_request(message):
     """Whether a stored row is Hermes's own request for a closing answer at its step limit. Hermes saves it as a user
     message, but nobody sent it: a later turn would read "without calling any more tools" as said to it, and the answer
     after it belongs to the message before it (ADR-0481)."""
-    if message.get('role') != 'user': return False
-    from session_rules.turns import MAX_ITERATIONS_SUMMARY_REQUEST
-    return message.get('content') == MAX_ITERATIONS_SUMMARY_REQUEST
+    return message.get('role') == 'user' and message.get('content') == CLOSING_REQUEST
 
 
 def no_closing_answer(text):

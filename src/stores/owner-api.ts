@@ -7,6 +7,7 @@ import type {StorageServices} from './services.js';
 import {portableDerivativeTypes} from './derivative-portability.js';
 import {portableOwnerTables} from './owner-portability.js';
 import {taskQuery} from './tasks.js';
+import {removals} from './off-record-purge.js';
 import {countRemask,countUndo,remask,undoRemask} from './placeholder-remask.js';
 import {listSecrets,setSecretPlaces} from './secrets.js';
 import {notionTarget} from './notion.js';
@@ -24,7 +25,7 @@ export class OwnerStorageApi {
     // The GitHub copies and the pull requests read from GitHub (ADR-0450) are management's alone, and the removal of marked
     // messages (ADR-0457) and the placeholders rebuild (ADR-0527) the host's: never an ownerStoragePath, which a browser
     // reaches through the dashboard.
-    return /^\/v1\/imports\/legacy(?:\/[a-f0-9]{64}|\/files\/[a-f0-9]{64}\/bytes)?$/.test(path)||ownerStoragePath(path)||/^\/v1\/(?:exports\/(?:sources|derivatives(?:\/types)?|derivative-history|owner-data(?:\/tables)?)|imports\/(?:sources|derivatives(?:\/verify)?|owner-data)|original-files\/[a-f0-9]{64}\/bytes)$/.test(path)||path==='/v1/background-jobs/copies'||path==='/v1/github/pulls'||path==='/v1/off-record/remove'||path==='/v1/guards/placeholders';
+    return /^\/v1\/imports\/legacy(?:\/[a-f0-9]{64}|\/files\/[a-f0-9]{64}\/bytes)?$/.test(path)||ownerStoragePath(path)||/^\/v1\/(?:exports\/(?:removals|sources|derivatives(?:\/types)?|derivative-history|owner-data(?:\/tables)?)|imports\/(?:sources|derivatives(?:\/verify)?|owner-data)|original-files\/[a-f0-9]{64}\/bytes)$/.test(path)||path==='/v1/background-jobs/copies'||path==='/v1/github/pulls'||path==='/v1/off-record/remove'||path==='/v1/guards/placeholders';
   }
   async request(principal:Reader,method:string,url:URL,input?:unknown):Promise<unknown> {
     admin(principal);const path=url.pathname,s=this.services,q=url.searchParams;
@@ -165,6 +166,7 @@ export class OwnerStorageApi {
       const body=exact(input,['commit','undo']);
       return body.undo===true?undoRemask(s.stores.derived,s.guards,body.commit):remask(s.stores.derived,s.guards,body.commit);
     }
+    if(path==='/v1/exports/removals'&&method==='GET')return removals(s.stores);
     if(path==='/v1/exports/sources'&&method==='GET')return s.sourcePortability.page(principal,q.get('after')??'',limit(q.get('limit'),20,50));
     if(path==='/v1/imports/sources'&&method==='POST')return s.sourcePortability.import(principal,input);
     if(path==='/v1/exports/derivatives/types'&&method==='GET')return {format:'nocheh-derivatives-v1',types:portableDerivativeTypes};

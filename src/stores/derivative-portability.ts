@@ -93,15 +93,24 @@ export class DerivativePortabilityRepository {
     }
     return {format:'nocheh-derivatives-v1',type,records,next:records.length<rows.length||rows.length===count?records.at(-1)!.key:null};
   }
+  /** What an import kept beside the tables. A copy of a record that is exported from its own table stays out: it says what
+   *  the record was then, and an import refuses two that differ. */
   async history(principal:Reader,after='',count=50) {
     admin(principal);limit(count,50,100);if(after&&!/^[a-f0-9]{64}$/.test(after))throw new HttpError(400,'invalid_export_cursor');
-    const rows=(await this.stores.derived.query('SELECT id FROM portable_records WHERE id>$1 ORDER BY id LIMIT $2',[after,count])).rows;
-    const records:PortableRecord[]=[];let size=0,cursor=after;
-    for(const row of rows) {
-      const saved=(await this.stores.derived.query('SELECT content FROM portable_records WHERE id=$1',[row.id])).rows[0].content as Buffer;
-      if(records.length&&size+saved.length>8*1024*1024)break;records.push(JSON.parse(saved.toString()));size+=saved.length;cursor=row.id;
+    const rows=(await this.stores.derived.query('SELECT id,record_type AS type,record_key AS key FROM portable_records WHERE id>$1 ORDER BY id LIMIT $2',[after,count])).rows as {id:string;type:string;key:string}[];
+    const current=new Set<string>(),records:PortableRecord[]=[];let size=0,read=0;
+    for(const type of new Set(rows.map(row=>row.type))) {
+      const definition=Object.hasOwn(shapes,type)?shapes[type]!:undefined;if(!definition||definition.historyOnly)continue;
+      for(const row of (await this.stores[definition.store].query(`SELECT ${definition.key} AS key FROM ${type} WHERE ${definition.key}=ANY($1::text[])`,[rows.filter(row=>row.type===type).map(row=>row.key)])).rows)current.add(type+':'+row.key);
     }
-    return {format:'nocheh-derivative-history-v1',records,next:records.length<rows.length||rows.length===count?cursor:null};
+    for(const row of rows) {
+      if(!current.has(row.type+':'+row.key)) {
+        const saved=(await this.stores.derived.query('SELECT content FROM portable_records WHERE id=$1',[row.id])).rows[0].content as Buffer;
+        if(records.length&&size+saved.length>8*1024*1024)break;records.push(JSON.parse(saved.toString()));size+=saved.length;
+      }
+      read++;
+    }
+    return {format:'nocheh-derivative-history-v1',records,next:read<rows.length||rows.length===count?rows[read-1]!.id:null};
   }
   /** Persist before materialization. A rejected/conflicting import cannot lose
    * owner history, and cache records are inspectable without being reusable. */
@@ -253,7 +262,6 @@ export class DerivativePortabilityRepository {
     }
     if(type==='memory_entity_bindings') {
       if(!(await this.stores.control.query('SELECT 1 FROM memory_entities WHERE id=$1',[row.entity_id])).rowCount)throw new HttpError(409,'portable_entity_pending');
-      if(row.binding_kind==='source_identity'&&!(await this.stores.archive.query('SELECT 1 FROM source_objects WHERE id=$1',[row.source_object_id])).rowCount)throw new HttpError(409,'portable_source_identity_pending');
     }
     if(type==='memory_entity_binding_moves') {
       if(!(await this.stores.control.query('SELECT 1 FROM memory_entity_bindings WHERE id=$1',[row.binding_id])).rowCount)throw new HttpError(409,'portable_entity_binding_pending');

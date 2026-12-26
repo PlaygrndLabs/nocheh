@@ -24,8 +24,10 @@ async def main():
         parent=models.Document(content='Contextual native meaning',embedding=vector,workspace_name='fixture',source_ids=[message.public_id],
             source_message_ids=[message.public_id],observer='owner',observed='owner',session_name='conversation')
         db.add(parent);await db.flush()
-        db.add(models.Document(content='Retired native interpretation',embedding=vector,workspace_name='fixture',source_ids=[parent.id],
-            observer='owner',observed='owner',session_name='conversation',deleted_at=datetime.datetime(2026,9,1,tzinfo=datetime.timezone.utc)))
+        # One that Nocheh hides, and one that Honcho forgot and has still to clean up, which an export leaves out (ADR-0531).
+        for content,deleted in (('Retired native interpretation',datetime.datetime(9999,12,31)),('Forgotten native interpretation',datetime.datetime(2026,9,1))):
+            db.add(models.Document(content=content,embedding=vector,workspace_name='fixture',source_ids=[parent.id],
+                observer='owner',observed='owner',session_name='conversation',deleted_at=deleted.replace(tzinfo=datetime.timezone.utc)))
         await db.execute(models.session_peers_table.insert().values(workspace_name='fixture',session_name='conversation',peer_name='owner'))
         await db.commit()
     print(json.dumps({'seeded':True,'embedding_dimensions':1536,'provider_calls':0}))

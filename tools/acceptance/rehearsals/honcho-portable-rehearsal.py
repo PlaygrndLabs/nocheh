@@ -16,10 +16,17 @@ database='portable_native_'+uuid.uuid4().hex
 target='portable_target_'+uuid.uuid4().hex
 query('nocheh','CREATE DATABASE '+database);query('nocheh','CREATE DATABASE '+target)
 try:
+    # What a forgotten fact is told by, and what names one (tools/operations/memory/honcho_portable.py WITHOUT).
+    named={'documents':',deleted_at timestamptz','document_sources':',derived_id text','conclusion_source_messages':',conclusion_id text'}
     for table in TABLES:
-        columns='(id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,content text,embedding jsonb)' if table=='messages' else '(id text PRIMARY KEY,content text,embedding jsonb)'
+        columns='(id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,content text,embedding jsonb)' if table=='messages' else '(id text PRIMARY KEY,content text,embedding jsonb'+named.get(table,'')+')'
         query(database,'CREATE TABLE '+table+columns);query(target,'CREATE TABLE '+table+columns)
         query(database,'INSERT INTO '+table+"(content,embedding) VALUES('Exact native fact','[0.5,0.75]')" if table=='messages' else 'INSERT INTO '+table+" VALUES('synthetic','Exact native fact', '[0.5,0.75]')")
+    # A fact forgotten a moment ago stays behind with what names it; one Nocheh only hides travels.
+    query(database,"INSERT INTO documents VALUES('hidden','Exact native fact','[0.5,0.75]','9999-12-31'),('forgotten','Forgotten native fact','[0.5,0.75]',now())")
+    query(database,"UPDATE document_sources SET derived_id='hidden'; UPDATE conclusion_source_messages SET conclusion_id='synthetic'")
+    query(database,"INSERT INTO document_sources VALUES('of forgotten','Forgotten native fact','[0.5,0.75]','forgotten')")
+    query(database,"INSERT INTO conclusion_source_messages VALUES('of forgotten','Forgotten native fact','[0.5,0.75]','forgotten')")
     query(target,'CREATE TABLE queue(secret text); CREATE TABLE webhook_endpoints(url text)')
     query(database,"CREATE TABLE queue(secret text); INSERT INTO queue VALUES('never-export-operational-work'); CREATE TABLE webhook_endpoints(url text)")
     class ConcurrentExport(NativeMemoryExport):
@@ -38,7 +45,8 @@ try:
         assert query(database,'SELECT content FROM peers')=='Later native fact'
         assert not (directory/'queue.ndjson').exists() and not (directory/'webhook_endpoints.ndjson').exists()
         for table in TABLES:
-            row=json.loads((directory/(table+'.ndjson')).read_text());assert row['embedding']==[0.5,0.75]
+            rows=[json.loads(line) for line in (directory/(table+'.ndjson')).read_text().splitlines()]
+            assert len(rows)==(2 if table=='documents' else 1) and all(row['content']=='Exact native fact' and row['embedding']==[0.5,0.75] for row in rows),table
         restored=NativeMemoryExport(command,os.environ,service='database',database=target,user='nocheh')
         def must_fail(folder):
             try:restored.restore_inactive(folder)
@@ -62,6 +70,6 @@ try:
         except RuntimeError:pass
         else:raise AssertionError('conflicting destination must fail')
         assert query(target,'SELECT content FROM peers')=='Owner destination change'
-        print(json.dumps({'late_failure_atomic':True,'active_work_rejected':True,'schema_mismatch_rejected':True,'round_trip':True,'idempotent_replay':True,'destination_conflict_preserved':True,'identity_sequence_advanced':True,'passed':True,'tables':len(TABLES),'consistent_snapshot':True,'native_queues_exported':False,'provider_calls':0}))
+        print(json.dumps({'late_failure_atomic':True,'active_work_rejected':True,'schema_mismatch_rejected':True,'round_trip':True,'idempotent_replay':True,'destination_conflict_preserved':True,'identity_sequence_advanced':True,'passed':True,'tables':len(TABLES),'consistent_snapshot':True,'forgotten_facts_exported':False,'native_queues_exported':False,'provider_calls':0}))
 finally:
     query('nocheh','DROP DATABASE '+database);query('nocheh','DROP DATABASE '+target)
