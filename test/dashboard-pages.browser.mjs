@@ -871,7 +871,7 @@ test('edits in General and Assistant wait while another Settings tab shows, mark
   await zone.selectOption(next);
   await tabs.getByRole('tab', {name: 'Assistant'}).click();
   await tabs.getByRole('tab', {name: /General.*unsaved/}).waitFor();
-  assert.equal(await zone.isVisible(), false);
+  await zone.waitFor({state: 'hidden'});
   // The limits of one chat wait while another chat is chosen.
   await main.getByRole('tab', {name: 'Tools and limits'}).click();
   const steps = main.locator('[id="pref-agent.max_iterations"]');
@@ -4216,18 +4216,6 @@ test('a group’s Members here card has each member’s switch there, links each
     ],
   );
   assert.deepEqual(settings, [], 'the switch saves no setting and changes no member');
-  // Her switch here is the one on her own page: it saves at once, and so does turning it back.
-  const posts = memberPosts(page);
-  await talks.click();
-  await page.getByRole('status').filter({hasText: 'Mira Chen is off here.'}).waitFor();
-  await card.getByText('Only you can talk to Nocheh here, so far.').waitFor();
-  await talks.click();
-  await page.getByRole('status').filter({hasText: 'Mira Chen can talk here.'}).waitFor();
-  await card.getByText('You and 1 member can talk to Nocheh here.').waitFor();
-  assert.deepEqual(
-    posts.map(({path, body}) => [path, body.changes]),
-    [false, true].map(on => ['/members/' + MIRA, {groups: {[UPGRADED]: on}}]),
-  );
   // Make member opens the add flow with that person.
   await rosa.click();
   const add = page.getByRole('dialog', {name: 'Add a member'});
@@ -4237,6 +4225,22 @@ test('a group’s Members here card has each member’s switch there, links each
   await add.getByRole('button', {name: 'Cancel'}).click();
   await add.waitFor({state: 'detached'});
   assert.equal(new URL(page.url()).hash, '#members');
+  // Her switch is the one on her own page: it saves at once, and so does turning it back. This is done in a group where
+  // hers is set already, so Garden swap stays New here for the test of her page.
+  await page.goto(origin + '/#chats?chat=-10042');
+  await card.getByText('You and 2 members can talk to Nocheh here.').waitFor();
+  const posts = memberPosts(page);
+  const hers = card.getByRole('switch', {name: 'Mira Chen in Aurora planning'});
+  await hers.click();
+  await page.getByRole('status').filter({hasText: 'Mira Chen is off here.'}).waitFor();
+  await card.getByText('You and 1 member can talk to Nocheh here.').waitFor();
+  await hers.click();
+  await page.getByRole('status').filter({hasText: 'Mira Chen can talk here.'}).waitFor();
+  await card.getByText('You and 2 members can talk to Nocheh here.').waitFor();
+  assert.deepEqual(
+    posts.map(({path, body}) => [path, body.changes]),
+    [false, true].map(on => ['/members/' + MIRA, {groups: {'-10042': on}}]),
+  );
   await page.goto(origin + '/#chats?chat=' + encodeURIComponent(NEW_GROUP));
   const topicsCard = page.locator('section', {has: page.getByRole('heading', {name: 'Topics', exact: true})});
   await topicsCard.getByRole('link', {name: 'Meteor watch'}).waitFor();
@@ -7525,8 +7529,9 @@ test('a table with many columns stacks its rows on a tablet, so what each is abo
     await shown.getByRole('row').nth(1).waitFor();
     const sizes = await shown.evaluate(element => ({
       over: element.scrollWidth - element.parentElement.clientWidth,
-      // Every row's words are at least as wide as a short name; before, the columns beside them took all the room.
-      names: [...element.querySelectorAll('tbody tr:has(td)')].map(row =>
+      // Every row's words are at least as wide as a short name; before, the columns beside them took all the room. A row
+      // with nothing beside its name, such as a list's own in the tree of tasks, is as short as that name.
+      names: [...element.querySelectorAll('tbody tr:has(td + td:not(:empty))')].map(row =>
         Math.max(...[...row.querySelectorAll('a, button, p, span')].map(item => item.getBoundingClientRect().width)),
       ),
     }));
