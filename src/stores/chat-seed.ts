@@ -68,6 +68,7 @@ export const chatSeedColumns:readonly SeedColumn[]=[
   column('control','workflow_schedules','scope'),
   column('derived','learned_entries','scope_id','text',`scope_kind='conversation'`),
   column('derived','runtime_prepared_inputs','audience'),column('derived','runtime_prepared_values','audience'),
+  column('derived','secret_vault','chats','text_array'),
 ];
 const ident=(name:string)=>{if(!/^[a-z_][a-z0-9_]*$/.test(name))throw Error('invalid_seed_column');return '"'+name+'"';};
 function distinct(source:SeedColumn):string {
