@@ -230,7 +230,7 @@ test('a rebuild scans what is older than a week and dates work by its messages, 
       'Old message 26':'Print the labels','Old message 28':'Pack the boxes','Old message 30':'Sweep the floor','Old message 32':'Water the plants','Old message 34':'Wash the windows'};
     // One message starts work on the desk, and one before it is about the desk and changes nothing. So does a late one about the windows.
     const goes:Record<string,[string,string]>={'Old message 42':['Clean the desk','todo'],'Later message 18':['Wash the windows','todo'],'I clean the desk':['Clean the desk','doing']};
-    scanAnswer=question=>question.messages.flatMap((entry:any)=>brings[entry.text]?[change('new',['title','stage'],{title:brings[entry.text]!,stage:'todo',item:entry.id})]
+    scanAnswer=question=>question.messages.flatMap((entry:any,index:number)=>brings[entry.text]?[change('new',['title','stage','words'],{title:brings[entry.text]!,stage:'todo',item:entry.id,words:[{in:'messages.'+index,says:entry.text}]})]
       :goes[entry.text]?[change(task(question,goes[entry.text]![0]).id,['stage'],{stage:goes[entry.text]![1],item:entry.id})]:[]);
     const moved=(title:string,stage:string,words:string)=>(question:any)=>change(task(question,title).id,['stage'],{stage,item:question.messages[talk(question).indexOf(words)].id});
     const told:((question:any)=>unknown)[][]=[
@@ -268,6 +268,8 @@ test('a rebuild scans what is older than a week and dates work by its messages, 
     // On a message that brought the task, but not in the talk, only what was put since its last news.
     assert.deepEqual(talk(looked[2]).slice(0,8),[...range(27,31,'Later message'),'I clean the desk','It is done now','✅ Old message 2']);
     assert.ok(!talk(looked[2]).includes('✅ Old message 42'));
+    // Each comes with the words that the scan copied out of its message (ADR-0530).
+    assert.deepEqual(looked[0]!.look_at.map((one:any)=>one.said.map(({from,says}:any)=>[from,says])),['Old message 10','Please order paper','Old message 22','Old message 24','Old message 26'].map(says=>[['Dana',says]]));
     // The tasks it asks about stand apart from the others, right before the messages, which name the tasks they were about.
     assert.deepEqual(Object.keys(looked[0]!).slice(-2),['look_at','messages']);
     assert.deepEqual([looked[0]!.look_at[0].stage,looked[0]!.tasks.map((one:any)=>one.title).sort()],['todo',['Call the landlord','Clean the desk','Pack the boxes','Sweep the floor','Wash the windows','Water the plants']]);
@@ -325,7 +327,7 @@ test('a rebuild scans what is older than a week and dates work by its messages, 
     for(let tries=1;tries<=5;tries++){const [state,,,due]=await again(':scan-5');tried.push(state==='running'?due:state);}
     assert.deepEqual(tried,[0,0,0,40,'failed']);
     // The answer to a window may take longer than the one about a new message (ADR-0488).
-    assert.deepEqual([...limits].sort(),['look 180000','read 120000','scan 180000']);
+    assert.deepEqual([...limits].sort(),['look 180000','read 120000','scan 240000']);
   } finally {
     // What this test wrote outside the archive goes, so a later test finds no project or read of it.
     await db.query('DELETE FROM task_reads WHERE project_id=$1 OR group_id=$2',[project,A]);

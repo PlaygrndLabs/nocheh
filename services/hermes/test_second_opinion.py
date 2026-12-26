@@ -2,13 +2,18 @@ import unittest
 from contextvars import ContextVar
 from threading import Barrier
 from unittest.mock import patch
-from .second_opinion import agreed, opening, settle
+from .second_opinion import agreed, common, opening, settle
 
 
-def change(task, why='', sure=True, item='', **sets):
-    """One change as the answer's schema has it: every field present, and "set" naming the ones it changes."""
-    return {'task': task, 'set': list(sets), 'title': '', 'stage': '', 'priority': 0, 'waits_on': [], 'blocked_by': [], 'due': '', 'notes': '', 'item': item,
-            'sure': sure, 'why': why, **sets}
+def change(task, why='', sure=True, item='', words='', **sets):
+    """One change as the answer's schema has it: every field present, and "set" naming the ones it changes; `words` as one message has them."""
+    return {'task': task, 'set': [*(['words'] if words else []), *sets], 'words': [{'in': 'message', 'says': words}] if words else [], 'stage': '', 'priority': 0, 'waits_on': [],
+            'blocked_by': [], 'due': '', 'item': item, 'sure': sure, 'why': why, **sets}
+
+
+def said(entry):
+    """The words a change gives its task."""
+    return ' '.join(one['says'] for one in entry['words'])
 
 
 def settled(*answers, **rules):
@@ -19,7 +24,7 @@ def settled(*answers, **rules):
 
 def made(answer):
     """The sure changes, each as its task and what it sets."""
-    return [(entry['task'], {field: entry[field] for field in entry['set']}) for entry in answer if entry['sure']]
+    return [(entry['task'], {field: said(entry) if field == 'words' else entry[field] for field in entry['set']}) for entry in answer if entry['sure']]
 
 
 class SecondOpinionTests(unittest.TestCase):
@@ -30,7 +35,7 @@ class SecondOpinionTests(unittest.TestCase):
             self.assertEqual(settled(answer), (answer, 1))
 
     def test_a_guess_is_asked_about_again_and_made_when_two_answers_are_sure_of_it(self):
-        guess, sure = change('new', sure=False, title='Order the lens'), change('new', 'Mira asks for it.', title='Order a lens')
+        guess, sure = change('new', sure=False, words='Order the lens'), change('new', 'Mira asks for it.', words='Order a lens')
         # A second answer that is not sure either ends it, and what the first one guessed is kept.
         for second in ([], [guess], [change('t1', sure=False, stage='done')]):
             self.assertEqual(settled([guess], second), ([guess], 2))
@@ -38,15 +43,15 @@ class SecondOpinionTests(unittest.TestCase):
         self.assertEqual((answer, asked), ([sure], 3))
         # One sure answer of three is a guess too, and the work is held once.
         answer, _ = settled([guess], [sure], [])
-        self.assertEqual([(entry['title'], entry['sure']) for entry in answer], [('Order a lens', False)])
+        self.assertEqual([(said(entry), entry['sure']) for entry in answer], [('Order a lens', False)])
         # What the first one guesses beside that stays, also of a listed task.
-        dome, moved = change('new', sure=False, title='Paint the dome'), change('t1', sure=False, stage='done')
+        dome, moved = change('new', sure=False, words='Paint the dome'), change('t1', sure=False, stage='done')
         answer, _ = settled([guess, dome, moved], [sure], [sure])
-        self.assertEqual([(entry['task'], entry['title'], entry['sure']) for entry in answer], [('new', 'Order a lens', True), ('new', 'Paint the dome', False), ('t1', '', False)])
+        self.assertEqual([(entry['task'], said(entry), entry['sure']) for entry in answer], [('new', 'Order a lens', True), ('new', 'Paint the dome', False), ('t1', '', False)])
 
     def test_two_answers_alike_need_no_third_and_the_first_ones_words_stand(self):
-        first = [change('t1', 'The lens came.', stage='done', waits_on=['p2', 'p1'], notes='A lens for the dome.'), change('t2')]
-        second = [change('t1', 'It is here.', waits_on=['p1', 'p2'], stage='done', notes='The new lens.')]
+        first = [change('t1', 'The lens came.', stage='done', waits_on=['p2', 'p1'], words='A lens for the dome.'), change('t2')]
+        second = [change('t1', 'It is here.', waits_on=['p1', 'p2'], stage='done', words='The new lens.')]
         self.assertEqual(settled(first, second), (first, 2))
 
     def test_a_change_only_one_answer_makes_is_a_guess(self):
@@ -69,19 +74,19 @@ class SecondOpinionTests(unittest.TestCase):
         for task in ('t1', 't2', 't4'):
             again = change(task, 'The lens fell out.', stage='doing')
             # Two answers alike are not enough: a third is asked for, and it has to see the need too, be it as new work.
-            for third in ([change(task, stage='doing', waits_on=['p2'])], [change('new', title='Fix the lens')]):
+            for third in ([change(task, stage='doing', waits_on=['p2'])], [change('new', words='Fix the lens')]):
                 answer, asked = settled([again], [again], third, opens=opens)
                 self.assertEqual((made(answer), asked), ([(task, {'stage': 'doing'})], 3))
-            for third in ([], [change(task, notes='It fell out once.')], [change(task, sure=False, stage='doing')], [change('t3', notes='The lens fell out.')]):
+            for third in ([], [change(task, words='It fell out once.')], [change(task, sure=False, stage='doing')], [change('t3', words='The lens fell out.')]):
                 answer, asked = settled([again], [again], third, opens=opens)
                 self.assertEqual((made(answer), asked), ([], 3))
                 self.assertIn((task, 'The lens fell out.'), [(entry['task'], entry['why']) for entry in answer if not entry['sure']])
             # New work that the others add as well says nothing for it.
-            paint = change('new', title='Paint the dome white')
-            answer, _ = settled([again, paint], [change('new', title='Paint the white dome')], [again, change('new', title='Paint the dome')], opens=opens)
+            paint = change('new', words='Paint the dome white')
+            answer, _ = settled([again, paint], [change('new', words='Paint the white dome')], [again, change('new', words='Paint the dome')], opens=opens)
             self.assertEqual([entry['task'] for entry in answer if entry['sure']], ['new'])
         # What leaves finished work finished, and any change of open work, takes two answers as before.
-        for one in (change('t1', stage='dropped'), change('t1', notes='A lens for the dome.'), change('t3', stage='todo'), change('t5', stage='doing'), change('new', stage='doing', title='Paint the dome')):
+        for one in (change('t1', stage='dropped'), change('t1', words='A lens for the dome.'), change('t3', stage='todo'), change('t5', stage='doing'), change('new', stage='doing', words='Paint the dome')):
             self.assertEqual(settled([one], [one], opens=opens), ([one], 2))
             self.assertEqual(made(settled([one], [], [one], opens=opens)[0]), made([one]))
         # A question that names no stages or tasks, such as one for a note, has no finished work.
@@ -112,8 +117,8 @@ class SecondOpinionTests(unittest.TestCase):
             answer = together([done, slip], [done], [slip], [done], [])
             self.assertEqual((made(answer), [entry['task'] for entry in answer if not entry['sure']]), ([('t1', {'stage': 'done'})], ['t2']))
             # New work needs two of them (ADR-0479).
-            lens = change('new', item='m2', title='Order the lens')
-            self.assertEqual(made(together([done, lens], [done], [slip, lens], [done], [slip])), [('t1', {'stage': 'done'}), ('new', {'title': 'Order the lens'})])
+            lens = change('new', item='m2', words='Order the lens')
+            self.assertEqual(made(together([done, lens], [done], [slip, lens], [done], [slip])), [('t1', {'stage': 'done'}), ('new', {'words': 'Order the lens'})])
             self.assertEqual(together([], [], [], [], []), [])
             # One that fails soon, as a busy provider refuses it, is asked for once more a little later.
             down = RuntimeError('provider down')
@@ -131,29 +136,29 @@ class SecondOpinionTests(unittest.TestCase):
             given.reset(held)
 
     def test_each_field_takes_the_value_two_answers_give_it(self):
-        answer, _ = settled([change('t1', 'one', stage='done', due='2031-03-20')], [change('t1', 'two', stage='review', waits_on=['p1'], notes='Ana checks it.')],
+        answer, _ = settled([change('t1', 'one', stage='done', due='2031-03-20')], [change('t1', 'two', stage='review', waits_on=['p1'], words='Ana checks it.')],
                             [change('t1', 'three', stage='review', waits_on=['p1'], priority=3)])
         self.assertEqual(made(answer), [('t1', {'stage': 'review', 'waits_on': ['p1']})])
         # The words come from an answer that says what counts, and what one answer alone set is gone.
-        self.assertEqual((answer[0]['why'], answer[0]['due'], answer[0]['priority'], answer[0]['notes']), ('two', '', 0, ''))
+        self.assertEqual((answer[0]['why'], answer[0]['due'], answer[0]['priority'], answer[0]['words']), ('two', '', 0, []))
 
     def test_most_of_five_answers_change_a_listed_task_and_most_of_those_that_make_new_work_settle_it(self):
         review, done = change('t1', stage='review', waits_on=['p1']), change('t1', stage='review', waits_on=['p2'])
         self.assertEqual(made(agreed([[review], [review], [done], [], []])), [('t1', {'stage': 'review'})])
         self.assertEqual(made(agreed([[review], [review], [], [], []])), [])
         # Three make the new work, and two of them know who does it.
-        named, unnamed = change('new', item='m2', title='Order the lens', stage='todo', waits_on=['p1']), change('new', item='m2', title='Lens', stage='todo')
-        self.assertEqual(made(agreed([[named], [], [unnamed], [named], []])), [('new', {'title': 'Order the lens', 'stage': 'todo', 'waits_on': ['p1']})])
-        self.assertEqual(made(agreed([[named], [unnamed], [unnamed], [named], []])), [('new', {'title': 'Order the lens', 'stage': 'todo'})])
+        named, unnamed = change('new', item='m2', words='Order the lens', stage='todo', waits_on=['p1']), change('new', item='m2', words='Lens', stage='todo')
+        self.assertEqual(made(agreed([[named], [], [unnamed], [named], []])), [('new', {'words': 'Order the lens', 'stage': 'todo', 'waits_on': ['p1']})])
+        self.assertEqual(made(agreed([[named], [unnamed], [unnamed], [named], []])), [('new', {'words': 'Order the lens', 'stage': 'todo'})])
         self.assertEqual(made(agreed([[named], [], [], [named], []])), [])
 
     def test_new_work_stands_with_fewer_answers_when_the_others_passed_over_it(self):
-        page, other = change('new', item='m4', title='Make the sale page', stage='todo', waits_on=['p2']), change('t9', item='m1', stage='doing')
+        page, other = change('new', item='m4', words='Make the sale page', stage='todo', waits_on=['p2']), change('t9', item='m1', stage='doing')
         sure = lambda *answers: [work for work in made(agreed(list(answers), 2)) if work[0] != 't9']
         # Two that find it are enough, each by the message it read, with what both say of it. One alone is a guess, as is a change
         # of a listed task that fewer than three make.
-        later = change('new', item='m6', title='Sale page', stage='todo', due='2031-03-17')
-        self.assertEqual(sure([page], [other], [later], [other], [other]), [('new', {'title': 'Make the sale page', 'stage': 'todo'})])
+        later = change('new', item='m6', words='Sale page', stage='todo', due='2031-03-17')
+        self.assertEqual(sure([page], [other], [later], [other], [other]), [('new', {'words': 'Make the sale page', 'stage': 'todo'})])
         self.assertEqual(sure([page], [other], [other], [other], [other]), [])
         self.assertEqual(sure([change('t1', stage='done')], [change('t1', stage='done')], [other], [other], [other]), [])
         # An answer that changes nothing passed over nothing: it says there is no work here. Saying what is talked about changes nothing.
@@ -164,31 +169,40 @@ class SecondOpinionTests(unittest.TestCase):
         self.assertEqual(sure([page, other], [listed], [later], [listed], [listed]), [('t3', {'stage': 'doing'})])
         self.assertEqual(sure([page], [change('t3', item='m6'), other], [later], [change('t3', item='m6'), other], [change('t3', item='m6'), other]), [('t3', {})])
         # Nor is it when they made one task of what these two took apart.
-        whole, part = change('new', item='m4', title='Sale prices and page'), change('new', item='m4', title='Sale prices')
-        self.assertEqual(sure([whole], [whole], [whole], [part, page], [part, page]), [('new', {'title': 'Sale prices and page'})])
+        whole, part = change('new', item='m4', words='Sale prices and page'), change('new', item='m4', words='Sale prices')
+        self.assertEqual(sure([whole], [whole], [whole], [part, page], [part, page]), [('new', {'words': 'Sale prices and page'})])
 
     def test_new_work_is_as_far_as_more_than_half_of_its_answers_say_at_the_least(self):
-        stages, lens = ['todo', 'doing', 'review', 'done', 'dropped'], lambda stage='': change('new', item='m2', title='Order the lens', **({'stage': stage} if stage else {}))
+        stages, lens = ['todo', 'doing', 'review', 'done', 'dropped'], lambda stage='': change('new', item='m2', words='Order the lens', **({'stage': stage} if stage else {}))
         far = lambda *said: agreed([[lens(stage)] for stage in said] + [[]] * (5 - len(said)), stages=stages)[0]
         self.assertEqual([far(*said)['stage'] for said in (('done', 'review', 'todo'), ('done', 'doing', 'done', 'doing'), ('doing', '', 'review'))], ['review', 'doing', 'doing'])
         # What most of them say stands as it is, and work that is no further than the first stage needs none.
         self.assertEqual([far(*said)['stage'] for said in (('done', 'todo', 'done'), ('done', '', ''), ('todo', '', 'review', ''))], ['done', '', ''])
-        self.assertEqual(far('done', 'review', 'todo')['set'], ['title', 'stage'])
+        self.assertEqual(far('done', 'review', 'todo')['set'], ['words', 'stage'])
         # Two that add it are both right at the least at the earlier one. Answers that move a listed task to different stages leave it.
         both = lambda *changes: made(agreed([[one, change('t9', item='m1', stage='doing')] for one in changes] + [[change('t9', item='m1', stage='doing')]] * 3, 2, stages))
-        self.assertEqual(both(lens('done'), lens('review'))[-1], ('new', {'title': 'Order the lens', 'stage': 'review'}))
+        self.assertEqual(both(lens('done'), lens('review'))[-1], ('new', {'words': 'Order the lens', 'stage': 'review'}))
         self.assertEqual(made(agreed([[change('t1', stage=stage)] for stage in ('done', 'review', 'doing')], stages=stages)), [])
 
-    def test_new_work_is_the_same_by_its_message_or_its_title(self):
+    def test_new_work_is_the_same_by_its_message_or_its_words(self):
         # One message asks for one thing, whatever each answer calls it. A field of new work counts though "set" leaves it out.
-        first = {**change('new', title='Order the lens', stage='todo'), 'waits_on': ['p1']}
-        answer, asked = settled([first], [change('new', title='Buy a lens for the dome', stage='doing', waits_on=['p1'])], [change('new', title='Lens', stage='doing')])
-        self.assertEqual((made(answer), asked), ([('new', {'title': 'Buy a lens for the dome', 'stage': 'doing', 'waits_on': ['p1']})], 3))
-        # A scan reads many messages: by the message, or by half the title's words when each names another message.
-        lens, dome = change('new', item='m2', title='Order the lens'), change('new', item='m5', title='Paint the dome')
-        answer, _ = settled([lens, dome], [change('new', item='m2', title='Lens order')], [change('new', item='m6', title='Paint dome'), change('new', item='m9', title='Call the bank')])
-        self.assertEqual(made(answer), [('new', {'title': 'Order the lens'}), ('new', {'title': 'Paint the dome'})])
-        self.assertEqual([entry['title'] for entry in answer if not entry['sure']], ['Call the bank'])
+        first = {**change('new', words='Order the lens', stage='todo'), 'waits_on': ['p1']}
+        answer, asked = settled([first], [change('new', words='Buy a lens for the dome', stage='doing', waits_on=['p1'])], [change('new', words='Lens', stage='doing')])
+        self.assertEqual((made(answer), asked), ([('new', {'words': 'Buy a lens for the dome', 'stage': 'doing', 'waits_on': ['p1']})], 3))
+        # A scan reads many messages: by the message, or by half of the words when each names another message.
+        lens, dome = change('new', item='m2', words='Order the lens'), change('new', item='m5', words='Paint the dome')
+        answer, _ = settled([lens, dome], [change('new', item='m2', words='Lens order')], [change('new', item='m6', words='Paint dome'), change('new', item='m9', words='Call the bank')])
+        self.assertEqual(made(answer), [('new', {'words': 'Order the lens'}), ('new', {'words': 'Paint the dome'})])
+        self.assertEqual([said(entry) for entry in answer if not entry['sure']], ['Call the bank'])
+
+    def test_of_words_copied_for_one_task_the_ones_most_like_the_others_stand_when_most_answers_have_them(self):
+        sign, longer, longest, paint = ([change('new', words=words)] for words in (
+            'the sign at the gate', 'the sign at the gate is hard to read', 'Hi all, the sign at the gate is hard to read from the road', 'order the red paint'))
+        self.assertEqual(common([sign, longest, longer, paint, []]), longer)
+        # Two of five are not most of them, nor are five that each copied something else, and an answer without words has none to share.
+        self.assertEqual(common([sign, longer, paint, [], []]), [])
+        self.assertEqual(common([sign, paint, [change('new', words='call Eve')], [change('new', words='lunch is here')], []]), [])
+        self.assertEqual(common([[], [], []]), [])
 
     def test_a_scan_keeps_two_changes_of_one_task_apart(self):
         moved, done = change('t1', item='m3', stage='review'), change('t1', item='m8', stage='done')
@@ -203,9 +217,9 @@ class SecondOpinionTests(unittest.TestCase):
         moved, done = change('t1', item='m3', stage='doing'), change('t1', item='m9', stage='done')
         self.assertEqual(made(agreed([[done], [moved, done], [moved, done], [done], []])), [('t1', {'stage': 'done'})])
         # One message asks for three things, and an answer that leaves one out counts for the other two.
-        lens, dome, bank = (change('new', item='m2', title=title, waits_on=[who]) for title, who in (('Order the lens', 'p1'), ('Paint the dome', 'p2'), ('Call the bank', 'p3')))
+        lens, dome, bank = (change('new', item='m2', words=words, waits_on=[who]) for words, who in (('Order the lens', 'p1'), ('Paint the dome', 'p2'), ('Call the bank', 'p3')))
         answer = agreed([[dome, bank], [lens, dome, bank], [lens, dome], [lens, bank], [lens, dome, bank]])
-        self.assertEqual(sorted((entry['title'], entry['waits_on']) for entry in answer if entry['sure']), [('Call the bank', ['p3']), ('Order the lens', ['p1']), ('Paint the dome', ['p2'])])
+        self.assertEqual(sorted((said(entry), entry['waits_on']) for entry in answer if entry['sure']), [('Call the bank', ['p3']), ('Order the lens', ['p1']), ('Paint the dome', ['p2'])])
 
     def test_a_list_item_is_its_own_task_until_two_answers_name_a_listed_one(self):
         # "new" with an item's id is that item's task, and a listed task that covers an item is another claim.

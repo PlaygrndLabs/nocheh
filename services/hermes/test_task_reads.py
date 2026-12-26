@@ -6,9 +6,11 @@ from unittest.mock import patch
 from .archive_tools import ARCHIVE_CREDENTIAL
 from .request_boundary import Boundary, install
 from .task_reads import ANSWER_FORMAT, LOOK_FORMAT, NOTE_FORMAT, read_tasks
+from .task_words import TITLE_FORMAT, WORDS_FORMAT
 
-# A change as an answer held to the schema gives one that sets nothing.
-WHOLE = {'task': '', 'set': [], 'title': '', 'stage': '', 'priority': 0, 'waits_on': [], 'blocked_by': [], 'due': '', 'notes': '', 'item': '', 'sure': False, 'why': ''}
+# A change of a look that sets nothing, and one of a read, which also has the title made of its words (ADR-0530).
+LOOKED = {'task': '', 'set': [], 'words': [], 'stage': '', 'priority': 0, 'waits_on': [], 'blocked_by': [], 'due': '', 'item': '', 'sure': False, 'why': ''}
+WHOLE = {**LOOKED, 'title': ''}
 
 
 def reply(value):
@@ -94,11 +96,13 @@ class TaskReadTests(unittest.TestCase):
         with patch('services.hermes.task_reads._call_subscription', return_value=reply({'changes': [said]})), patch('services.hermes.usage.record'):
             self.assertEqual(read_tasks(credentials, 'fixture-model', {'question': self.question})['changes'], [whole])
         # In a scan, one answer's new work that names a field it does not give is one guess more, and the rest still counts.
-        lone = {'task': 'new', 'set': ['title', 'stage', 'notes'], 'title': 'Clean the dome', 'stage': 'todo', 'sure': True}
+        question = {**self.question, 'message': {'text': 'The lens came. Clean the dome.'}}
+        lone = {'task': 'new', 'set': ['words', 'stage', 'due'], 'words': ['Clean the dome'], 'stage': 'todo', 'sure': True}
         answers = [reply({'changes': changes}) for changes in ([said, lone], *[[said]] * 4)]
         with patch('services.hermes.task_reads._call_subscription', side_effect=answers), patch('services.hermes.usage.record'):
-            changes = read_tasks(credentials, 'fixture-model', {'mode': 'scan', 'question': self.question})['changes']
-        self.assertEqual(changes, [whole, {**WHOLE, **lone, 'set': ['title', 'stage'], 'sure': False}])
+            changes = read_tasks(credentials, 'fixture-model', {'mode': 'scan', 'question': question})['changes']
+        self.assertEqual(changes, [whole, {**WHOLE, **lone, 'set': ['title', 'words', 'stage'], 'words': [{'in': 'message', 'says': 'Clean the dome'}],
+                                           'title': 'Clean the dome', 'sure': False}])
 
     def test_an_answer_in_another_shape_and_an_oversized_question_are_refused_and_a_failed_call_is_counted(self):
         for answer in ({'changes': [], 'grant_admin': True}, {'changes': {}}, ['changes'], {}, {'changes': ['t1']}, {'changes': [{'task': 't1', 'set': 'stage'}]},
@@ -200,12 +204,12 @@ class TaskReadTests(unittest.TestCase):
             together.wait()
             passes.append(ARCHIVE_CREDENTIAL.get())
             seen.update(system=messages[0]['content'], format=response_format)
-            return reply({'changes': [{'task': 'new', 'set': ['title'], 'title': 'Order the lens'}]})
+            return reply({'changes': [{'task': 't1', 'set': ['stage'], 'stage': 'doing'}]})
         question = {'project': 'Observatory', 'messages': [{'from': 'Ana', 'text': 'لنز رو سفارش بدیم'}] * 600}
         with patch('services.hermes.task_reads._call_subscription', side_effect=call), patch('services.hermes.usage.record'):
             result = read_tasks(self.credentials, 'fixture-model', {'mode': 'scan', 'question': question, 'archive_credential': 'fixture-key'})
         self.assertEqual((passes, result['usage']['calls']), (['fixture-key'] * 5, 5))
-        self.assertEqual(result['changes'], [{**WHOLE, 'task': 'new', 'set': ['title'], 'title': 'Order the lens'}])
+        self.assertEqual(result['changes'], [{**WHOLE, 'task': 't1', 'set': ['stage'], 'stage': 'doing'}])
         self.assertIn('past group chat', seen['system'])
         self.assertEqual(seen['format'], ANSWER_FORMAT)
 
@@ -217,7 +221,7 @@ class TaskReadTests(unittest.TestCase):
         answers = [reply({'changes': [{**came, **first}, {**gone, **second}]}) for first, second in [({}, stands)] * 3 + [(stands, {})] * 2]
         with patch('services.hermes.task_reads._call_subscription', side_effect=answers) as call, patch('services.hermes.usage.record'):
             result = read_tasks(self.credentials, 'fixture-model', {'mode': 'look', 'question': self.question})
-        self.assertEqual(result['changes'], [{**WHOLE, **came}, {**WHOLE, **gone, 'sure': False}])
+        self.assertEqual(result['changes'], [{**LOOKED, **came}, {**LOOKED, **gone, 'sure': False}])
         # What each of them said goes back too, without its words (ADR-0500).
         nothing = {'sure': True, 'item': '', 'told': []}
         self.assertEqual(result['heard'], [{'t1': {'stage': 'done', 'sure': True, 'item': 'm2', 'told': ['m2']}, 't2': nothing}] * 3
@@ -238,6 +242,65 @@ class TaskReadTests(unittest.TestCase):
         self.assertIn('follows its code', seen['system'])
         self.assertEqual((seen['question'], seen['format']), (question, ANSWER_FORMAT))
         self.assertEqual(record.call_args.args[0], 'task_updates')
+
+    def test_a_task_gets_its_title_by_a_call_that_sees_only_the_words_it_was_given(self):
+        """What a title is made of (ADR-0530): the reader copies, and another call, with its own instruction, words them."""
+        read, titles, usage = [], [], SimpleNamespace(prompt_tokens=900, completion_tokens=40)
+        question = {**self.question, 'title_language': 'English', 'message': {'at': '2031-03-14 09:00', 'from': 'Ana', 'text': 'Hi all! The dome squeaks when it turns. The lens is on its way.'},
+                    'chat': [{'at': '2031-03-14 08:50', 'from': 'Bo', 'text': 'The bank called about the loan.'}]}
+        squeak = {'task': 'new', 'set': ['words', 'stage'], 'words': ['the dome squeaks when it turns'], 'stage': 'todo', 'sure': True, 'why': 'Ana says so.'}
+
+        def call(credentials, model, messages, response_format=None, timeout=90):
+            asked = {'credential': ARCHIVE_CREDENTIAL.get(), 'system': messages[0]['content'], 'question': json.loads(messages[1]['content']), 'timeout': timeout}
+            (titles if response_format == TITLE_FORMAT else read).append(asked)
+            answer = {'title': {'text': 'Dome squeaks when it turns', 'translated': False}} if response_format == TITLE_FORMAT else {'changes': [squeak]}
+            return SimpleNamespace(choices=reply(answer).choices, usage=usage)
+        with patch('services.hermes.task_reads._call_subscription', side_effect=call), patch('services.hermes.usage.record') as record:
+            result = read_tasks(self.credentials, 'fixture-model', {'question': question, 'archive_credential': 'fixture-key', 'prompts': {'tasks.title': 'Word it as they did.'}})
+        self.assertEqual(result['changes'], [{**WHOLE, **squeak, 'set': ['title', 'words', 'stage'], 'title': 'Dome squeaks when it turns',
+                                              'words': [{'in': 'message', 'says': 'The dome squeaks when it turns'}]}])
+        # The reader is not told of a language for titles, and the title's call sees nothing of the rest of the talk.
+        self.assertEqual([one['question'] for one in read], [{name: value for name, value in question.items() if name != 'title_language'}] * 2)
+        self.assertEqual(titles, [{'credential': 'fixture-key', 'system': 'Word it as they did.', 'timeout': 30, 'question': {
+            'said': [{'at': '2031-03-14 09:00', 'from': 'Ana', 'words': ['The dome squeaks when it turns'], 'message': question['message']['text']}], 'title_language': 'English'}}])
+        self.assertEqual((result['usage']['calls'], result['usage']['input_tokens'], [one.args[0] for one in record.call_args_list]), (3, 2700, ['task_updates'] * 3))
+
+    def test_a_title_in_another_shape_fails_the_read_and_one_held_to_no_schema_is_read(self):
+        def titled(*answers):
+            given = iter(answers)
+            call = lambda credentials, model, messages, response_format=None, timeout=90: reply(
+                next(given) if response_format == TITLE_FORMAT else {'changes': [{'task': 'new', 'set': ['words'], 'words': ['The lens came.'], 'sure': True}]})
+            with patch('services.hermes.task_reads._call_subscription', side_effect=call), patch('services.hermes.usage.record'), patch('services.hermes.second_opinion.time.sleep'):
+                return read_tasks(self.credentials, 'fixture-model', {'question': self.question})['changes'][0]['title']
+        self.assertEqual([titled(answer) for answer in ({'title': 'Lens came'}, {'title': {'text': ' Lens \n came '}}, 'Here it is:\n{"title": {"text": "Lens came", "translated": false}}')], ['Lens came'] * 3)
+        # One bad answer is asked for once more, as a failed call is, and with none the read is asked again later.
+        self.assertEqual(titled({'text': 'Lens came'}, {'title': {'text': 'Lens came', 'translated': False}}), 'Lens came')
+        with self.assertRaisesRegex(ValueError, 'task_title_contract_rejected'):
+            titled({'title': {'translated': False}}, {'title': ['Lens came']})
+
+    def test_a_task_from_before_is_given_the_words_that_most_answers_find_and_a_title_only_when_one_will_do(self):
+        """A task whose words were not kept yet (ADR-0530): its title and notes only tell the reader which work is meant."""
+        question = {'task': {'title': 'Implement noise reduction', 'notes': 'Reduce dome noise.'}, 'messages': [
+            {'id': 'm1', 'at': '2031-03-14 09:00', 'from': 'Ana', 'text': 'Hi! The dome squeaks when it turns.', 'tied': True},
+            {'id': 'm2', 'at': '2031-03-14 09:02', 'from': 'Bo', 'text': 'The bank called about the loan.'}]}
+        squeaks, bank = ['The dome squeaks when it turns'], ['The bank called about the loan']
+
+        def found(answers, title):
+            asked, given = [], iter(answers)
+
+            def call(credentials, model, messages, response_format=None, timeout=90):
+                asked.append((messages[0]['content'][:8], json.loads(messages[1]['content']), response_format, timeout))
+                return reply({'title': {'text': title, 'translated': False}} if response_format == TITLE_FORMAT else {'words': next(given)})
+            with patch('services.hermes.task_reads._call_subscription', side_effect=call), patch('services.hermes.usage.record'):
+                return read_tasks(self.credentials, 'fixture-model', {'mode': 'words', 'question': {**question, 'title_language': 'English'}})['changes'], asked
+        changes, asked = found([squeaks, bank, squeaks, [], ['dome squeaks when it turns.']], 'Dome squeaks when it turns')
+        words = [{'in': 'messages.0', 'says': 'The dome squeaks when it turns'}]
+        self.assertEqual(changes, [{**WHOLE, 'task': 'new', 'set': ['title', 'words'], 'title': 'Dome squeaks when it turns', 'words': words, 'sure': True}])
+        self.assertEqual(asked[:5], [('You find', question, WORDS_FORMAT, 60)] * 5)
+        self.assertEqual([one[1]['said'] for one in asked[5:]], [[{'at': '2031-03-14 09:00', 'from': 'Ana', 'words': ['The dome squeaks when it turns'], 'message': question['messages'][0]['text']}]])
+        # It keeps its title when each try has something that nobody said, and stays as it is when most answers do not find the same.
+        self.assertEqual(found([squeaks] * 5, 'Implement noise reduction')[0], [{**WHOLE, 'task': 'new', 'set': ['words'], 'title': '', 'words': words, 'sure': True}])
+        self.assertEqual([found(answers, 'Dome squeaks')[0] for answers in ([squeaks, squeaks, bank, [], []], [[]] * 5, [['The roof leaks']] * 5)], [[], [], []])
 
 if __name__ == '__main__':
     unittest.main()

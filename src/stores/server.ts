@@ -288,7 +288,7 @@ export function storageServer(s:StorageServices,config:Settings,call:RuntimeCall
     if(req.method==='POST'&&path==='/v1/owner/tasks/scans')return withIds(await s.actionCommands.offer('task',
       await s.tasks.chatScan(principal,await readJson(req,4*1024),(project,since)=>s.taskReads.scanPlan(project,since))));
     const chatTask=path.match(/^\/v1\/owner\/tasks\/([a-f0-9]{64})(\/comments)?$/);
-    if(req.method==='GET'&&chatTask&&!chatTask[2])return withIds(await s.tasks.chatGet(principal,chatTask[1]!));
+    if(req.method==='GET'&&chatTask&&!chatTask[2])return withIds(await s.taskReads.withSaid(principal,chatTask[1]!,await s.tasks.chatGet(principal,chatTask[1]!)));
     if(req.method==='POST'&&chatTask)return withIds(await s.actionCommands.offer('task',
       await (chatTask[2]?s.tasks.chatComment:s.tasks.chatUpdate).call(s.tasks,principal,chatTask[1]!,await readJson(req,64*1024))));
     // The owner may read all of their own data from a live owner-private turn, and a schedule's run there, such as a morning

@@ -1424,6 +1424,7 @@ export function Comments({task, readOnly}: {task: Detail; readOnly: boolean}) {
 
 const fieldNames: Record<string, string> = {
   title: 'Title',
+  said: 'The words from the chat',
   notes: 'Notes',
   status_id: 'Status',
   priority: 'Priority',

@@ -217,6 +217,16 @@ export const instructions: {key: string; title: string; hint: string}[] = [
     hint: 'Used when “Update tasks from group messages” is on in Settings › Tasks and a project has its GitLab or its GitHub repositories connected. It tells the model how to read a push, or what just happened to a pull request, together with the group’s chat, and decide what it changes in the task list. Write how your team works in “How this project works” on the project’s page, or in the group’s own note, not here. Keep the JSON answer it asks for: Nocheh checks that answer and drops anything else.',
   },
   {
+    key: 'tasks.title',
+    title: 'Giving a task its title',
+    hint: 'Used for each task that Nocheh adds, and when new messages change what a task’s work is. The model is shown only the words of the messages the task comes from, and makes a short title of them. Nocheh checks the title: one that says something nobody said is asked for again, and after three tries a new task goes by the team’s own words. Keep the JSON answer it asks for: Nocheh checks that answer and drops anything else.',
+  },
+  {
+    key: 'tasks.words',
+    title: 'Finding the words of an older task',
+    hint: 'Used only in the one run that gives older tasks the team’s own words. The model is shown one task and the chat it comes from, and copies out what says the work; the title is then made of that. Keep the JSON answer it asks for: Nocheh checks that answer and drops anything else.',
+  },
+  {
     key: 'tasks.group_texts',
     title: 'Task tracker words in a group',
     hint: 'One “name: text” line each. board is the button under a group’s status message, which opens the project’s board on the phone; it shows up to 40 characters. That message is the group’s pinned list: open follows the count of open tasks, turn heads each person’s tasks, with {name} where their name goes, nobody heads the tasks no one has, with comes before the others a task waits on, blocked is written before the tasks that block one, done heads the folded tasks finished in the last 7 days, none is shown when the group has no open task, and backlog is written before the count of the open tasks that wait in the backlog. /status answers with blocked, none and backlog too. The others answer the group commands: no_project when the group is in no project, read_only to a member who may only read tasks, track_usage when /track has nothing to add, todo_added above the to-dos /todo added, todo_usage when /todo has nothing to add, and list_button is the button under the answer to /list and /todo, which opens the project’s list on the phone; it shows up to 40 characters. merge_opened, merge_merged and merge_closed say what became of a merge request when a project’s GitLab tells its group. A line you remove keeps its default.',

@@ -659,6 +659,14 @@ test('the members\' app undoes a change and restores a version: only fields a me
     await assert.rejects(revert(mira,seen,entry(seen,'assignees').id!,'undo'),{status:409,code:'task_version_unavailable'});
     await assert.rejects(revert(mira,seen,seen.activity[2]!.id!,'restore'),{status:409,code:'task_version_unavailable'});
     assert.equal((await revert(mira,seen,seen.activity[2]!.id!,'undo')).title,'Paint the door','a field she sets still goes back on its own');
+    // The words of the chat that a title was made of go back with it, though a member never sets them (ADR-0530).
+    const said=[{event:digest('member-app-revert:message'),from:0,to:14,hash:'0'.repeat(16)}],held=async()=>(await db.query('SELECT said FROM owner_tasks WHERE id=$1',[made.id])).rows[0].said;
+    await ownerEdit(made.id,{title:'Paint the gate',said});
+    seen=await s.tasks.memberGet(mira,made.id);
+    assert.deepEqual([marks(seen)[0],seen.activity[0]!.changes.said,await held()],[['said,title',true,false],true,said]);
+    await assert.rejects(memberEdit(made.id,{said:[]}),{status:400});
+    assert.equal((await revert(mira,seen,seen.activity[0]!.id!,'undo')).title,'Paint the door');
+    assert.deepEqual(await held(),[]);
     await ownerEdit(made.id,{properties:{Secret:'OWNERCOLMARK 2',Effort:7}});
     seen=await s.tasks.memberGet(mira,made.id);
     assert.deepEqual(marks(seen)[0],['properties',false,false]);

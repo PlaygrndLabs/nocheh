@@ -266,9 +266,12 @@ It knows finished work for a month, so a
 summary of the week or a release note does not add it once more, and somebody who only asks for it does not
 open it again ([ADR-0472](adr/0472-work-is-dated-by-its-messages-and-stays-known.md)).
 
-Each task's notes say what its work is and what was decided about it. When someone says no to such a
-decision, the notes say that too, so the point does not look settled while people still talk about it
-([ADR-0471](adr/0471-a-no-to-a-decision-changes-a-tasks-notes.md)).
+What a task says is what your team said. Nocheh copies the words that tell the work out of the messages,
+from several when nobody says it in one, and makes the title of them and of nothing else. A later
+message that changes the work, or somebody's no to a decision, is added to these words, and the title
+follows. It writes no notes: those are yours. You can write a title yourself, and only what is said
+after that may change it. Open a task to see the messages it comes from
+([ADR-0530](adr/0530-a-task-says-what-its-messages-say.md)).
 
 When the project's code is connected, on [GitLab](gitlab.md) or GitHub, each push and pull request is
 read the same way with the group's chat, so a task moves also when nobody writes about it

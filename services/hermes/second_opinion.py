@@ -11,10 +11,10 @@ AT_ONCE, FOUND = 5, 2
 # One that failed within SOON seconds, as when the provider is busy, is asked for once more after PAUSE seconds. Both leave a
 # whole call its time within the read's own.
 SOON, PAUSE = 20, 5
-FIELDS = ('title', 'stage', 'priority', 'waits_on', 'blocked_by', 'due', 'notes')
-# Free words: two answers never put them alike, so they agree once both write the field.
-WORDS = ('title', 'notes')
-EMPTY = {'title': '', 'stage': '', 'priority': 0, 'waits_on': [], 'blocked_by': [], 'due': '', 'notes': ''}
+# What a change can set. Its "words" are the parts of the messages that tell the work, each {'in': message, 'says': words} (ADR-0530):
+# two answers seldom take the very same ones, so they agree once both give some.
+FIELDS = ('words', 'stage', 'priority', 'waits_on', 'blocked_by', 'due')
+EMPTY = {'words': [], 'stage': '', 'priority': 0, 'waits_on': [], 'blocked_by': [], 'due': ''}
 
 
 def settle(ask, at_once=False, stages=(), opens=lambda change: False):
@@ -97,7 +97,7 @@ def fields(change):
     counts, whether "set" names it or not (ADR-0435)."""
     own = change['task'].startswith('t')
     named = [field for field in FIELDS if field in change['set'] or not own and change.get(field)]
-    return {**{field: True if field in WORDS else sorted(change.get(field), key=str) if isinstance(change.get(field), list) else change.get(field) for field in named},
+    return {**{field: True if field == 'words' else sorted(change.get(field), key=str) if isinstance(change.get(field), list) else change.get(field) for field in named},
             **({'item': listed(change)} if own and listed(change) else {})}
 
 
@@ -111,17 +111,42 @@ def makes(answer):
     return sorted(((work(change), sorted((field, repr(value)) for field, value in fields(change).items())) for change in seen(answer) if change.get('sure') is True), key=repr)
 
 
+def vocabulary(change):
+    """The words of three letters or more in what a change copied."""
+    return set(re.findall(r'\w{3,}', ' '.join(said['says'] for said in change.get('words') or []).casefold()))
+
+
+def shared(one, other):
+    """How much of the words that two changes copied they have in common, as a part of the shorter ones."""
+    a, b = vocabulary(one), vocabulary(other)
+    return len(a & b) / min(len(a), len(b)) if a and b else 0
+
+
 def alike(one, other):
     """How much two changes have in common: nothing when they are about other work. New work has no id, so it is the same when
-    both name the same message, or their titles share half their words."""
+    both name the same message, or their words are half the same."""
     if work(one) != work(other):
         return 0
-    a, b = (set(re.findall(r'\w{3,}', (change.get('title') or '').casefold())) for change in (one, other))
-    shared, place = len(a & b) / min(len(a), len(b)) if a and b else 0, (one.get('item') or '') == (other.get('item') or '')
-    if one['task'] == 'new' and not place and shared < .5:
+    same, place = shared(one, other), (one.get('item') or '') == (other.get('item') or '')
+    if one['task'] == 'new' and not place and same < .5:
         return 0
     theirs = fields(other)
-    return 1 + place + shared + sum(theirs.get(field) == value for field, value in fields(one).items())
+    return 1 + place + same + sum(theirs.get(field) == value for field, value in fields(one).items())
+
+
+def common(answers):
+    """What most of the answers copied for one piece of work, each of them a list of one change or of none: of those that have half their
+    words the same, the change that is most like the others. An empty list when most answers copied something else, or nothing."""
+    changes = [change for answer in answers for change in answer]
+
+    def near(change):
+        return [vocabulary(other) for other in changes if shared(change, other) >= .5]
+
+    def likeness(change):
+        own = vocabulary(change)
+        return len(near(change)), sum(len(own & words) / len(own | words) for words in near(change))
+    best = max(changes, key=likeness, default=None)
+    return [best] if best and len(near(best)) > len(answers) // 2 else []
 
 
 def joined(changes, groups):
@@ -155,7 +180,7 @@ def agreed(answers, found=None, stages=(), opens=lambda change: False):
         # What a listed task is changed to is what most answers say. Once enough of them make new work, the ones that do settle its fields.
         needed = most if own else len(group) // 2 + 1
         both = [{field for field, value in mine.items() if sum(theirs.get(field) == value for theirs in said) >= needed} for mine in said]
-        # The change that holds most of what they agree on gives the words: its title, its notes, its reason and its message.
+        # The change that holds most of what they agree on gives the words, the reason and the message.
         best = max(range(len(group)), key=lambda index: len(both[index]))
         held = {**{field: change[field] for change, names in zip(reversed(group), reversed(both)) for field in names},
                 **{field: group[best][field] for field in both[best]}}
