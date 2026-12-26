@@ -105,7 +105,9 @@ Nocheh is in development mode and not yet released. Everything below is built an
   ([ADR-0466](docs/adr/0466-the-whole-dashboard-is-built-from-shadcn-ui-parts.md)). Projects, groups and topics show as
   a tree in the menu and on every page that lists them, a name opens the thing itself, and each page was put in order
   again ([ADR-0523](docs/adr/0523-things-inside-each-other-show-as-a-tree.md)); checked in the preview, not yet on a
-  live install or in a real Telegram app.
+  live install or in a real Telegram app. A task is dragged to its place in its list, and each list has one order on
+  every page, in the members' app and in the pinned list
+  ([ADR-0525](docs/adr/0525-a-list-has-one-order-changed-by-dragging.md)); not yet tried in a real Telegram app.
 - An opened task shows the messages it comes from as a chat, on the dashboard, in the mini app and in the members' app
   ([ADR-0524](docs/adr/0524-an-opened-task-shows-its-messages-as-a-chat.md)); checked in the preview, not yet on a live
   install or in a real Telegram app.

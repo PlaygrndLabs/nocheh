@@ -1,16 +1,19 @@
 /**
  * Open tasks where they belong: each list, the groups of a project, their topics, and the tasks under them, with each
  * task's subtasks a step further in. A task that tracks a topic (ADR-0393) is that topic's own line, so nothing stands
- * twice. Tasks of archived projects wait in a fold at the end.
+ * twice. Tasks of archived projects wait in a fold at the end. A task is dragged among those it stands with, which changes
+ * its place in its list (ADR-0525).
  */
 import * as React from 'react';
 import {Archive, FolderKanban, Hash, User, Users} from 'lucide-react';
 import type {FindChat} from '../../lib/chats-model';
 import {useResource} from '../../lib/resource';
 import {href} from '../../lib/routes';
+import {lineProps, useDragLines} from '../../ui/drag';
 import {many, Tree, TreeLink, TreeNote, TreeRow} from '../../ui/tree';
 import {chatHref} from '../chats/shared';
 import {archivedScopes, liveScopes, scopeName, type Scope, type Task, type TaskPage, type TaskSettings} from './model';
+import type {Put} from './order';
 import {byPlace, PlacePath, tasksIn, type Place, type Spot} from './places';
 import {DueCell, PartOf, PriorityCell, RowActions, StageCell, TaskCheck, TaskWords, useTaskActions} from './row';
 
@@ -24,6 +27,8 @@ type Shared = {
   /** Tasks found by a search under the task they are part of; null when nothing is searched for. */
   found: Map<string, Task[]> | null;
   topicsOpen: boolean;
+  /** What a task is dragged by. */
+  handle: (task: Task) => React.ReactNode;
   onOpen: (task: string) => void;
 };
 const SharedContext = React.createContext<Shared | null>(null);
@@ -37,8 +42,9 @@ export function TaskTree({
   scope,
   group,
   searching,
+  put,
   ...shared
-}: Omit<Shared, 'found' | 'topicsOpen'> & {
+}: Omit<Shared, 'found' | 'topicsOpen' | 'handle'> & {
   tasks: Task[];
   scopes: Scope[];
   /** The list shown: 'all', or one of them, which is then not a level of its own. */
@@ -46,7 +52,20 @@ export function TaskTree({
   /** The one group or topic shown, or null. */
   group: string | null;
   searching: boolean;
+  put: (task: Task, change: Put) => void;
 }) {
+  const drag = useDragLines<HTMLDivElement>({
+    onDrop: (id, {before, after}) => {
+      const task = tasks.find(item => item.id === id);
+      if (task) put(task, {before, after});
+    },
+  });
+  const handle = (task: Task) =>
+    drag.handle(task.id, {
+      label: `Move “${task.title}”`,
+      hint: 'Drag to change the order',
+      className: 'size-8',
+    });
   // A search finds subtasks too: one stands under its task when that was found as well.
   const found = searching ? new Map<string, Task[]>(tasks.map(task => [task.id, []])) : null;
   const tops = tasks.filter(task => {
@@ -89,10 +108,12 @@ export function TaskTree({
       </>
     );
   return (
-    <SharedContext.Provider value={{...shared, found, topicsOpen: tasks.length <= MANY_TASKS}}>
-      <Tree label="Tasks" columns={columns} openAll={searching} wide>
-        {rows}
-      </Tree>
+    <SharedContext.Provider value={{...shared, handle, found, topicsOpen: tasks.length <= MANY_TASKS}}>
+      <div ref={drag.root}>
+        <Tree label="Tasks" columns={columns} openAll={searching} wide lines="tasks">
+          {rows}
+        </Tree>
+      </div>
     </SharedContext.Provider>
   );
 }
@@ -135,13 +156,11 @@ function ListRow({scope, tasks}: {scope: Scope; tasks: Task[]}) {
 /** What is in a list. A personal task is nobody's group's: a group on it is only said after its name. */
 function ListTasks({personal, tasks}: {personal: boolean; tasks: Task[]}) {
   const {find} = useShared();
-  if (personal) return tasks.map(task => <TaskLine key={task.id} task={task} placed />);
+  if (personal) return <Lines tasks={tasks} run="personal" placed />;
   const {whole, groups} = byPlace(tasks, find);
   return (
     <>
-      {whole.map(task => (
-        <TaskLine key={task.id} task={task} />
-      ))}
+      <Lines tasks={whole} run={whole[0]?.project_id ?? ''} />
       {groups.map(place => (
         <PlaceRow key={place.spot.id} place={place} icon={Users} />
       ))}
@@ -177,18 +196,23 @@ function PlaceRow({place, icon}: {place: Place; icon: typeof Hash}) {
   );
 }
 
-function PlaceTasks({place: {tracked, tasks, topics}}: {place: Place}) {
+function PlaceTasks({place: {spot, tracked, tasks, topics}}: {place: Place}) {
   return (
     <>
       {tracked && <TaskLine task={tracked} />}
-      {tasks.map(task => (
-        <TaskLine key={task.id} task={task} />
-      ))}
+      <Lines tasks={tasks} run={`${tasks[0]?.project_id}:${spot.id}`} />
       {topics.map(topic => (
         <PlaceRow key={topic.spot.id} place={topic} icon={Hash} />
       ))}
     </>
   );
+}
+
+/** The tasks that stand together in one place, `run`, dragged among each other. A search shows no order to change. */
+function Lines({tasks, run, placed}: {tasks: Task[]; run: string; placed?: boolean}) {
+  const {found} = useShared();
+  const some = tasks.length > 1 && !found;
+  return tasks.map(task => <TaskLine key={task.id} task={task} placed={placed} run={some ? run : undefined} />);
 }
 
 /**
@@ -202,6 +226,7 @@ function TaskLine({
   open,
   rest = [],
   placed,
+  run,
   children,
 }: {
   task: Task;
@@ -211,9 +236,11 @@ function TaskLine({
   rest?: Task[];
   /** Its group is said after its name, where no level above says it. */
   placed?: boolean;
+  /** The tasks it can be dragged among. */
+  run?: string;
   children?: React.ReactNode;
 }) {
-  const {settings, today, find, found, onOpen} = useShared();
+  const {settings, today, find, found, handle, onOpen} = useShared();
   const actions = useTaskActions(task);
   const parts = found?.get(task.id);
   // A subtask that a search found without its task.
@@ -267,7 +294,13 @@ function TaskLine({
         <PriorityCell key="priority" task={task} settings={settings} />,
         <DueCell key="due" task={task} today={today} />,
       ]}
-      actions={<RowActions task={task} actions={actions} onOpen={() => onOpen(task.id)} />}
+      actions={
+        <>
+          <RowActions task={task} actions={actions} onOpen={() => onOpen(task.id)} />
+          {run !== undefined ? handle(task) : !found && <span className="w-8" />}
+        </>
+      }
+      line={run === undefined ? undefined : lineProps(task.id, run)}
     >
       {found
         ? parts?.map(part => <TaskLine key={part.id} task={part} />)

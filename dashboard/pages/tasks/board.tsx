@@ -1,19 +1,18 @@
 /**
  * The board: one column for each status, cards dragged between columns to
- * change status and within a column to change their order. Dropped tasks stay
- * off the board; finished ones sit in their column until archived. A column shows
- * a few cards at a time, so the board fits one screen.
+ * change status and within a column to change their order in their list (ADR-0525).
+ * Dropped tasks stay off the board; finished ones sit in their column until archived.
+ * A column shows a few cards at a time, so the board fits one screen.
  */
 import {useState} from 'react';
 import {Button} from '@/components/ui/button';
 import {NativeSelect, NativeSelectOption} from '@/components/ui/native-select';
-import {useCommand} from '../memory/shared';
 import {cn} from '../../lib/utils';
 import {ChevronLeft, ChevronRight} from 'lucide-react';
 import {Dot} from '../../ui/status';
-import {useFeedback} from '../../ui/overlay';
 import {TaskCard} from './row';
-import {boardColumns, statusOf, statusesOf, type Task, type TaskSettings} from './model';
+import {boardColumns, statusesOf, type Task, type TaskSettings} from './model';
+import type {Put} from './order';
 
 /** Cards shown in a column at once. */
 const SHOWN = 4;
@@ -23,6 +22,7 @@ export function Board({
   settings,
   scope,
   listName,
+  put,
   onOpen,
 }: {
   tasks: Task[];
@@ -31,54 +31,37 @@ export function Board({
   scope: string;
   /** What a card says of its task's list, or null where only one shows. */
   listName: (task: Task) => string | null;
+  put: (task: Task, change: Put) => void;
   onOpen: (task: Task) => void;
 }) {
-  const command = useCommand();
-  const feedback = useFeedback();
   const [dragging, setDragging] = useState<string | null>(null);
   const [over, setOver] = useState<string | null>(null);
   /** The page each column is on; a column not listed is on its first. */
   const [pages, setPages] = useState<Record<string, number>>({});
-  const {columns, columnOf} = boardColumns(settings, scope);
-  /** The stage of the task's own list that a column means for it: the same one, else its first of the column's kind. */
-  const ownStatus = (task: Task, column: string) => {
-    const own = statusesOf(settings, task.project_id);
-    const kind = columns.find(item => item.id === column)?.category;
-    return own.find(item => item.id === column)?.id ?? own.find(item => item.category === kind)?.id ?? column;
-  };
-  const byStatus = (id: string) =>
-    tasks
-      .filter(task => columnOf(task) === id)
-      .sort((a, b) => a.position - b.position || a.created_at.localeCompare(b.created_at));
-  /** Move a card to a status, before another card or at the end of the column. */
-  const move = async (task: Task, status: string, before: Task | null) => {
-    const column = byStatus(status).filter(item => item.id !== task.id);
-    const index = before ? column.findIndex(item => item.id === before.id) : column.length;
-    const previous = column[index - 1]?.position;
-    const next = column[index]?.position;
-    const position =
-      previous === undefined && next === undefined
-        ? task.position
-        : previous === undefined
-          ? next! - 1
-          : next === undefined
-            ? previous + 1
-            : (previous + next) / 2;
-    const body: Record<string, unknown> = {expected_revision: task.revision};
-    if (status !== columnOf(task)) body.status = ownStatus(task, status);
-    if (position !== task.position) body.position = position;
-    if (Object.keys(body).length === 1) return;
-    const saved = await command.run('/tasks/' + task.id, body);
-    if (saved && body.status)
-      feedback.toast(`Moved to ${statusOf(settings, String(body.status), task.project_id)?.name ?? status}.`);
+  const {columns, columnOf, stageIn} = boardColumns(settings, scope);
+  const inColumn = (id: string) => tasks.filter(task => columnOf(task) === id);
+  /**
+   * Puts a card in a column before another card, or at its end. Its place is one in its own list, so it goes by the cards
+   * of that list there, and a finished task or a subtask has none.
+   */
+  const drop = (task: Task, column: string, before: Task | null) => {
+    const stage = column === columnOf(task) ? task.status : stageIn(task, column);
+    if (!stage) return;
+    const status = {status: stage};
+    const finished = columns.find(item => item.id === column)?.category === 'done';
+    if (finished || task.parent_id) return put(task, status);
+    const cards = inColumn(column).filter(item => item.id !== task.id);
+    const at = before ? cards.indexOf(before) : cards.length;
+    const own = (item: Task) => item.project_id === task.project_id && !item.parent_id;
+    const next = cards.slice(at).find(own);
+    put(task, {...status, ...(next ? {before: next.id} : {after: cards.slice(0, at).filter(own).at(-1)?.id})});
   };
   const dragged = tasks.find(task => task.id === dragging);
   return (
-    <div className="space-y-2">
-      {command.error && <p className="text-sm text-destructive">{command.error}</p>}
+    <div>
       <div className="-mx-4 flex gap-3 overflow-x-auto px-4 pb-2 sm:mx-0 sm:px-0" aria-label="Board">
         {columns.map(status => {
-          const all = byStatus(status.id);
+          const all = inColumn(status.id);
           const last = Math.max(0, Math.ceil(all.length / SHOWN) - 1);
           const page = Math.min(pages[status.id] ?? 0, last);
           const cards = all.slice(page * SHOWN, (page + 1) * SHOWN);
@@ -92,7 +75,7 @@ export function Board({
                 over === status.id && 'border-primary',
               )}
               onDragOver={event => {
-                if (!dragging) return;
+                if (!dragged || (columnOf(dragged) !== status.id && !stageIn(dragged, status.id))) return;
                 event.preventDefault();
                 setOver(status.id);
               }}
@@ -100,7 +83,7 @@ export function Board({
               onDrop={event => {
                 event.preventDefault();
                 setOver(null);
-                if (dragged) void move(dragged, status.id, null);
+                if (dragged) drop(dragged, status.id, null);
                 setDragging(null);
               }}
             >
@@ -129,14 +112,11 @@ export function Board({
                         setDragging(null);
                         setOver(null);
                       },
-                      onDragOver: event => {
-                        if (dragging && dragging !== task.id) event.preventDefault();
-                      },
                       onDrop: event => {
                         event.preventDefault();
                         event.stopPropagation();
                         setOver(null);
-                        if (dragged && dragged.id !== task.id) void move(dragged, status.id, task);
+                        if (dragged && dragged.id !== task.id) drop(dragged, status.id, task);
                         setDragging(null);
                       },
                     }}
@@ -146,8 +126,7 @@ export function Board({
                         value={task.status}
                         size="sm"
                         className="mt-1.5"
-                        disabled={command.busy}
-                        onChange={event => void move(task, event.target.value, null)}
+                        onChange={event => put(task, {status: event.target.value})}
                       >
                         {statusesOf(settings, task.project_id).map(option => (
                           <NativeSelectOption key={option.id} value={option.id}>

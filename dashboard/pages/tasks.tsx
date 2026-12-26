@@ -43,6 +43,7 @@ import {
   archivedScopes,
   day,
   emptyTasks,
+  listByList,
   liveScopes,
   scopeName,
   taskQueries,
@@ -52,6 +53,7 @@ import {
   type TaskPage,
   type TaskSettings,
 } from './tasks/model';
+import {useTaskOrder} from './tasks/order';
 import {PlacePath} from './tasks/places';
 import {TaskTableRow} from './tasks/row';
 import {Topics} from './tasks/topics';
@@ -93,7 +95,7 @@ export default function Tasks() {
   const page = turned.shown === shown ? turned.page : 0;
   const setPage = (next: number) => setTurned({shown, page: next});
   const within = `scope=${encodeURIComponent(scope)}` + (group ? `&group=${encodeURIComponent(group)}` : '');
-  const list = useResource<TaskPage>(
+  const path =
     view === 'topics'
       ? // Every tracked topic, whatever is searched for: the others are those left to track.
         `/tasks?${taskQueries.topics}&scope=${encodeURIComponent(scope)}&limit=${LIMIT}`
@@ -103,8 +105,9 @@ export default function Tasks() {
           `&limit=${paged(view)}` +
           (tag ? `&tag=${encodeURIComponent(tag)}` : '') +
           (query ? `&q=${encodeURIComponent(query)}` : '') +
-          (page ? `&after=${page * paged(view)}` : ''),
-  );
+          (page ? `&after=${page * paged(view)}` : '');
+  const list = useResource<TaskPage>(path);
+  const {tasks: listed, put} = useTaskOrder(path ?? '', list.data);
   // Topics lists only the tasks that track one, and Updates none, so their counts are asked for on their own.
   const counted = useResource<TaskPage>(projectsOnly ? `/tasks?${taskQueries.open}&${within}&limit=1` : null);
   const latest = projectsOnly ? counted.data : list.data;
@@ -126,7 +129,6 @@ export default function Tasks() {
   const choose = (patch: Record<string, string | null>) => setParams(patch, true);
   const openTask = (id: string | null) => setParams({task: id});
   const scopeOf = (task: Task) => scopes.find(row => row.id === (task.project_id ?? 'personal'));
-  const listed = list.data?.tasks ?? [];
   /** The table: every task of the page with the same columns, under a line for its day where the tab groups by day. */
   const table = (groups: {title: string | null; tasks: Task[]}[]) => {
     const finished = isFinished(view);
@@ -243,10 +245,14 @@ export default function Tasks() {
   else if (view === 'board')
     body = listed.some(task => task.state !== 'dropped') ? (
       <Board
-        tasks={listed.filter(task => task.state !== 'dropped')}
+        tasks={listByList(
+          listed.filter(task => task.state !== 'dropped'),
+          scopes,
+        )}
         settings={list.data.settings}
         scope={scope}
         listName={task => (scope === 'all' ? scopeName(scopeOf(task)) : null)}
+        put={(task, change) => void put(task, change)}
         onOpen={task => openTask(task.id)}
       />
     ) : (
@@ -284,6 +290,7 @@ export default function Tasks() {
           settings={list.data.settings}
           today={list.data.today}
           find={chats.find}
+          put={(task, change) => void put(task, change)}
           onOpen={openTask}
         />
         <Pager

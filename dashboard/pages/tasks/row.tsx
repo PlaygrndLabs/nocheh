@@ -64,12 +64,13 @@ export function useTaskActions(task: Task) {
   const feedback = useFeedback();
   // Two changes in a row: the second goes by the first one's answer, as the list may not have loaded again yet.
   const latest = React.useRef(0);
-  const change = async (body: Record<string, unknown>, done: string) => {
+  const change = async (body: Record<string, unknown>, done: string): Promise<boolean> => {
     const expected_revision = Math.max(task.revision, latest.current);
     const saved = await command.run<Task>('/tasks/' + task.id, {expected_revision, ...body});
-    if (!saved) return;
+    if (!saved) return false;
     latest.current = saved.revision;
     feedback.toast(done);
+    return true;
   };
   const remove = async () => {
     const ok = await feedback.confirm({

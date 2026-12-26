@@ -166,7 +166,7 @@ export function SectionCard({
     <Card asChild className={cn('block gap-0 overflow-hidden py-0 shadow-xs', className)}>
       <section aria-label={label}>
         {title && (
-          <div className="flex min-h-11 items-center gap-2 border-b px-4 py-2">
+          <div className="flex min-h-11 items-center gap-2 border-b px-4 py-2 has-[+ul:empty]:border-b-0">
             {tone && <Dot tone={tone} />}
             <h2 className="min-w-0 text-sm font-semibold break-words" dir="auto">
               {title}
@@ -197,6 +197,7 @@ export function TaskLine({
   done,
   faded,
   tick,
+  line,
   onOpen,
 }: {
   title: string;
@@ -209,6 +210,8 @@ export function TaskLine({
   faded?: boolean;
   /** The tick; none for a task that can't be finished from here, such as one in the trash. */
   tick?: {label: string; busy?: boolean; onTick: () => void};
+  /** What a line that can be dragged carries (ui/drag.tsx). */
+  line?: Record<`data-${string}`, string>;
   onOpen: () => void;
 }) {
   return (
@@ -220,7 +223,7 @@ export function TaskLine({
         tick ? 'pl-1.5' : 'pl-4',
       )}
     >
-      <li>
+      <li {...line}>
         {tick && (
           <ItemMedia className="size-9">
             <Checkbox

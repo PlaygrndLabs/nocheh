@@ -278,12 +278,22 @@ ALTER TABLE owner_task_requests ADD COLUMN IF NOT EXISTS group_id text;
 -- A scan of a project's past messages (ADR-0414) waits for the owner's card like a change.
 ALTER TABLE owner_task_requests DROP CONSTRAINT IF EXISTS owner_task_requests_action_check;
 ALTER TABLE owner_task_requests ADD CONSTRAINT owner_task_requests_action_check CHECK(action IN ('add','update','comment','scan'));
--- A project's list in the order someone put it in the members' app (ADR-0452): its tasks top to bottom, and the newest
--- to-do list each group had then, by message id. The order holds until a group posts a newer to-do list of the project.
+-- A project's list in the order someone put it in: a member in the members' app (ADR-0452) or the owner by dragging
+-- (ADR-0525). Its tasks top to bottom, who ordered it last and when, and the newest to-do list each group had then, by
+-- message id. The order holds until a group posts a newer to-do list of the project.
 CREATE TABLE IF NOT EXISTS task_list_orders (
  project_id text PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
- tasks text[] NOT NULL CHECK(cardinality(tasks)<=500),
+ tasks text[] NOT NULL,
  lists jsonb NOT NULL DEFAULT '{}'::jsonb CHECK(jsonb_typeof(lists)='object'),
+ ordered_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE task_list_orders ADD COLUMN IF NOT EXISTS ordered_by jsonb CHECK(ordered_by IS NULL OR jsonb_typeof(ordered_by)='object');
+-- An order holds the whole open list, however long (ADR-0525).
+ALTER TABLE task_list_orders DROP CONSTRAINT IF EXISTS task_list_orders_tasks_check;
+-- The owner's personal list in the order they dragged it into (ADR-0525). No group posts a to-do list of it.
+CREATE TABLE IF NOT EXISTS personal_task_order (
+ singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton),
+ tasks text[] NOT NULL,
  ordered_at timestamptz NOT NULL DEFAULT now()
 );
 ${taskCodeSchema}
@@ -756,12 +766,26 @@ type ListInput={state?:string;scope?:string;tag?:string;group?:string;person?:st
 const listSpotSql=(a:string):string=>`(SELECT min(coalesce((item.value->>'n')::int,0)) FROM task_checklists list CROSS JOIN LATERAL jsonb_each(list.items) item
   WHERE item.value->>'task'=${a||'owner_tasks.'}id AND NOT EXISTS (SELECT 1 FROM task_checklists later WHERE later.group_id=list.group_id
     AND (length(later.message_id),later.message_id)>(length(list.message_id),list.message_id)))`;
-/** A task's place in the order its project's list was put in in the members' app (ADR-0452), counted from 1; null for a
- * task left out of it, and for every task once one of the project's groups posted a to-do list newer than that order:
- * the newest of the two orders the list. `a` names the task. */
-const appSpotSql=(a:string):string=>`(SELECT array_position(o.tasks,${a||'owner_tasks.'}id) FROM task_list_orders o WHERE o.project_id=${a||'owner_tasks.'}project_id
-  AND NOT EXISTS (SELECT 1 FROM task_checklists c WHERE (length(c.message_id),c.message_id)>(length(coalesce(o.lists->>c.group_id,'')),coalesce(o.lists->>c.group_id,''))
-    AND EXISTS (SELECT 1 FROM jsonb_each(c.items) item JOIN owner_tasks x ON x.id=item.value->>'task' WHERE x.project_id=o.project_id)))`;
+/** What the order of a list goes by, joined to owner_tasks: `order_map`, the place of each task in the order its list was put
+ * in, by the owner (ADR-0525) or in the members' app (ADR-0452), counted from 1, and `list_map`, the place of each on the
+ * newest to-do list of a group (listSpotSql). A project has no `order_map` once one of its groups posted a to-do list newer
+ * than that order: the newest of the two orders the list. Each is made once, however many tasks are read. */
+const listedJoin=`LEFT JOIN (WITH posted AS MATERIALIZED (SELECT DISTINCT x.project_id,c.group_id,c.message_id FROM task_checklists c CROSS JOIN LATERAL jsonb_each(c.items) item
+    JOIN owner_tasks x ON x.id=item.value->>'task'),
+  kept AS (SELECT NULL::text AS project_id,tasks FROM personal_task_order UNION ALL SELECT o.project_id,o.tasks FROM task_list_orders o
+    WHERE NOT EXISTS (SELECT 1 FROM posted c WHERE c.project_id=o.project_id
+      AND (length(c.message_id),c.message_id)>(length(coalesce(o.lists->>c.group_id,'')),coalesce(o.lists->>c.group_id,'')))),
+  orders AS MATERIALIZED (SELECT kept.project_id AS order_project,jsonb_object_agg(put.task,put.at) AS order_map FROM kept
+    CROSS JOIN LATERAL unnest(kept.tasks) WITH ORDINALITY put(task,at) GROUP BY 1)
+  SELECT * FROM orders) orders ON order_project IS NOT DISTINCT FROM owner_tasks.project_id
+  LEFT JOIN (WITH newest AS MATERIALIZED (SELECT jsonb_object_agg(task,at) AS list_map FROM (SELECT item.value->>'task' AS task,min(coalesce((item.value->>'n')::int,0)) AS at
+      FROM task_checklists list CROSS JOIN LATERAL jsonb_each(list.items) item WHERE item.value->>'task' IS NOT NULL AND NOT EXISTS (SELECT 1 FROM task_checklists later
+        WHERE later.group_id=list.group_id AND (length(later.message_id),later.message_id)>(length(list.message_id),list.message_id)) GROUP BY 1) spot)
+    SELECT * FROM newest) newest ON true`;
+/** The order of a list (`sort=listed`), with listedJoin: as someone put it, while no newer to-do list was posted (ADR-0452,
+ * ADR-0525); then, and for the tasks left out of that order, by priority, and within one priority in the order of the
+ * group's newest to-do list (ADR-0412). */
+const listedSql='(order_map->>id)::int ASC NULLS LAST,priority DESC,(list_map->>id)::int ASC NULLS LAST,due_on ASC NULLS LAST,position,created_at,id';
 const currentSql=(a:string,days:number,today:string):string=>{
   if(!Number.isSafeInteger(days)||days<0||!/^\d{4}-\d{2}-\d{2}$/.test(today))throw new HttpError(500,'task_clock_unavailable');
   if(!days)return 'true';
@@ -774,9 +798,11 @@ const currentSql=(a:string,days:number,today:string):string=>{
 export const taskQuery=(params:URLSearchParams):ListInput=>Object.fromEntries(
   ['state','scope','tag','group','person','status','priority','parent','topics','in','when','sort','q','after','limit','focus'].map(key=>[key,key==='limit'?params.get(key):params.get(key)??''])) as ListInput;
 
+/** Where a task goes in its list: directly before or after another one. */
+type Place={side:'before'|'after';task:string};
 /** What the owner's edit asks for, read and checked against the task settings. */
 type Patch={title?:string;notes?:string;status_id?:string;priority?:number;start_on?:string|null;start_time?:string|null;due_on?:string|null;due_time?:string|null;
-  repeat?:unknown;parent_id?:string|null;position?:number;project_id?:string|null;group_id?:string|null;tags?:string[];branches?:string[];properties?:Record<string,unknown>;
+  repeat?:unknown;parent_id?:string|null;place?:Place;project_id?:string|null;group_id?:string|null;tags?:string[];branches?:string[];properties?:Record<string,unknown>;
   external?:Record<string,string>;people?:string[];assignees?:string[];reminders?:string[];blocked_by?:string[];related?:string[];duplicate_of?:string[];
   attachments?:Attachment[];archived?:boolean;trashed?:boolean;state?:TaskState;tracks_topic?:boolean};
 /** What auto update reads of a project (TaskRepository.autoView, ADR-0395). A person carries their accounts so the
@@ -814,7 +840,8 @@ export const AUTO_DONE_DAYS=2,AUTO_PAST_DAYS=30;
  *  that a list built from old messages is dated by them (ADR-0472), never later than now; any other is made now. */
 const madeAtSql=(at:string):string=>`least(now(),coalesce(to_timestamp(${at}::double precision),now()))`;
 /** The most people a board offers whose turn a task may be, and the most tasks one order of a list names (ADR-0452). */
-const MEMBER_PEOPLE=100,MEMBER_ORDER_MOST=500;
+const MEMBER_PEOPLE=100;
+const ORDER_MOST=500;
 /** A group's pinned list folds the tasks done in this many last days (ADR-0449). */
 const SEEN_DONE_DAYS=7;
 const editable=['title','notes','status','state','priority','start_on','start_time','due_on','due_time','repeat','parent','scope','group','people','assignees','tags',
@@ -931,7 +958,8 @@ export class TaskRepository {
    * Puts one board's list in an order (POST /tasks/order, MemberTaskOrderRequest, ADR-0452): `tasks` top to bottom, each
    * a task of the project at most once (400 invalid_task_order otherwise). The order is the board's, not a task's: no
    * task changes, nor its revision or history. It holds until one of the project's groups posts a newer to-do list of
-   * the project, so it notes the newest each group has now; the tasks it leaves out come after, in the list's own order.
+   * the project, so it notes the newest each group has now. The open tasks it leaves out, such as those in the backlog,
+   * stay where they stood among the others (ADR-0525).
    */
   async memberOrder(principal:MemberAppPrincipal,input:unknown):Promise<Record<string,never>> {
     this.memberWrites(principal);
@@ -939,17 +967,55 @@ export class TaskRepository {
     const view=this.memberView(principal,body.project);
     this.memberOperation(principal,body.operation_id);
     const tasks=body.tasks;
-    if(!Array.isArray(tasks)||!tasks.length||tasks.length>MEMBER_ORDER_MOST||tasks.some(item=>typeof item!=='string'||!hex.test(item))||new Set(tasks).size!==tasks.length)
+    if(!Array.isArray(tasks)||!tasks.length||tasks.length>ORDER_MOST||tasks.some(item=>typeof item!=='string'||!hex.test(item))||new Set(tasks).size!==tasks.length)
       throw new HttpError(400,'invalid_task_order');
     const found=Number((await this.control.query('SELECT count(*)::int AS n FROM owner_tasks WHERE id=ANY($1::text[]) AND project_id=$2',[tasks,view.project])).rows[0].n);
     if(found!==tasks.length)throw new HttpError(400,'invalid_task_order');
-    // The newest to-do list of the project each group has now: a newer one in any group ends this order (appSpotSql).
-    await this.control.query(`INSERT INTO task_list_orders(project_id,tasks,lists,ordered_at)
+    const db=await this.control.connect();
+    try {
+      await db.query('BEGIN');
+      const ids=await this.openList(db,view.project),named=new Set(tasks as string[]),open=new Set(ids);
+      const next=(tasks as string[]).filter(item=>open.has(item));
+      if(next.length)await this.saveOrder(db,view.project,ids.map(item=>named.has(item)?next.shift()!:item),this.memberContext(principal,view).actor);
+      await db.query('COMMIT');
+    }catch(error){await db.query('ROLLBACK');throw error;}finally{db.release();}
+    return {};
+  }
+  /** Until this change ends, no other one orders the list: an order is read, changed and kept as a whole. */
+  private async holdOrder(db:pg.PoolClient,project:string|null) {
+    await db.query(`SELECT pg_advisory_xact_lock(hashtextextended('task-order:'||$1::text,0))`,[project??'personal']);
+  }
+  /** The open tasks at the top of a list, the backlog included, in its order, held for this change to put in another. */
+  private async openList(db:pg.PoolClient,project:string|null):Promise<string[]> {
+    await this.holdOrder(db,project);
+    return (await db.query(`SELECT id FROM owner_tasks ${listedJoin} WHERE project_id IS NOT DISTINCT FROM $1 AND parent_id IS NULL AND state='open'
+      AND archived_at IS NULL AND deleted_at IS NULL ORDER BY ${listedSql}`,[project])).rows.map(item=>item.id as string);
+  }
+  /** Keeps a list's order, top to bottom, with who made it and when. */
+  private async saveOrder(db:pg.PoolClient,project:string|null,tasks:string[],by:TaskActor) {
+    if(!project){
+      await db.query(`INSERT INTO personal_task_order(tasks) VALUES($1::text[])
+        ON CONFLICT(singleton) DO UPDATE SET tasks=EXCLUDED.tasks,ordered_at=now()`,[tasks]);
+      return;
+    }
+    // The newest to-do list of the project each group has now: a newer one in any group ends this order (listedJoin).
+    await db.query(`INSERT INTO task_list_orders(project_id,tasks,lists,ordered_at,ordered_by)
       SELECT $1,$2::text[],coalesce((SELECT jsonb_object_agg(newest.group_id,newest.message_id) FROM (SELECT DISTINCT ON (c.group_id) c.group_id,c.message_id
         FROM task_checklists c WHERE EXISTS (SELECT 1 FROM jsonb_each(c.items) item JOIN owner_tasks x ON x.id=item.value->>'task' WHERE x.project_id=$1)
-        ORDER BY c.group_id,length(c.message_id) DESC,c.message_id DESC) newest),'{}'::jsonb),now()
-      ON CONFLICT(project_id) DO UPDATE SET tasks=EXCLUDED.tasks,lists=EXCLUDED.lists,ordered_at=EXCLUDED.ordered_at`,[view.project,tasks]);
-    return {};
+        ORDER BY c.group_id,length(c.message_id) DESC,c.message_id DESC) newest),'{}'::jsonb),now(),$3::jsonb
+      ON CONFLICT(project_id) DO UPDATE SET tasks=EXCLUDED.tasks,lists=EXCLUDED.lists,ordered_at=EXCLUDED.ordered_at,ordered_by=EXCLUDED.ordered_by`,
+      [project,tasks,JSON.stringify(by)]);
+  }
+  /**
+   * Puts an open task at the top of its list directly before or after another one there (ADR-0525), and keeps the whole
+   * open list as it then stands, the backlog included, so no other task moves. The order is the list's: the task gets no
+   * new revision and no history.
+   */
+  private async place(db:pg.PoolClient,id:string,project:string|null,{side,task}:Place,by:TaskActor) {
+    const ids=await this.openList(db,project);
+    if(task===id||!ids.includes(id)||!ids.includes(task))throw new HttpError(400,'invalid_task_order');
+    const rest=ids.filter(item=>item!==id),at=rest.indexOf(task)+(side==='after'?1:0);
+    await this.saveOrder(db,project,[...rest.slice(0,at),id,...rest.slice(at)],by);
   }
   /** The people a member's `assignees` stand for (ADR-0452): each a token of the board's `turns` (403
    * task_person_not_allowed for any other value). On task `id`, the assignees the member does not see stay. */
@@ -1055,11 +1121,11 @@ export class TaskRepository {
   async list(principal:Reader,input:ListInput={}) {admin(principal);return this.page(input);}
   async get(principal:Reader,id:string) {admin(principal);return this.detail(id,null,undefined,true);}
   async create(principal:Reader,input:unknown) {
-    admin(principal);const body=exact(input,['operation_id',...editable,'position','external']);
+    admin(principal);const body=exact(input,['operation_id',...editable,'external']);
     return this.insert(string(body.operation_id,200),body,{origin:'dashboard',actor:{kind:'owner'},source:null,within:null,chat:false,setter:OWNER_HERE});
   }
   async update(principal:Reader,id:string,input:unknown) {
-    admin(principal);const body=exact(input,['operation_id','expected_revision',...editable,'position','external','archived','trashed']);
+    admin(principal);const body=exact(input,['operation_id','expected_revision',...editable,'place','external','archived','trashed']);
     return this.change(string(body.operation_id,200),id,body,{origin:'dashboard',actor:{kind:'owner'},source:null,within:null,chat:false,setter:OWNER_HERE});
   }
   /** Undo one history entry, or restore the task to how it was right after one (POST /v1/tasks/:id/revert, ADR-0390). */
@@ -1621,7 +1687,9 @@ export class TaskRepository {
     const state=input.state||'open',count=limit(input.limit,100,200),offset=input.after?Number(input.after):0;
     if(state!=='all'&&state!=='closed'&&!states.includes(state))throw new HttpError(400,'invalid_task_state');
     if(!Number.isSafeInteger(offset)||offset<0)throw new HttpError(400,'invalid_cursor');
-    const place=input.in||'active',when=input.when||'',sort=input.sort||(state==='open'?'due':'finished');
+    // The order set by hand is the list's; of the subtasks of one task it is their own (`position`).
+    const wanted=input.sort||(state==='open'?'due':'finished'),sort=wanted==='manual'&&!hex.test(input.parent||'')?'listed':wanted;
+    const place=input.in||'active',when=input.when||'';
     if(!['active','archive','trash'].includes(place))throw new HttpError(400,'invalid_task_place');
     if(!['','today','upcoming'].includes(when))throw new HttpError(400,'invalid_task_when');
     if(!['due','manual','priority','listed','created','updated','title','finished'].includes(sort))throw new HttpError(400,'invalid_task_sort');
@@ -1667,10 +1735,10 @@ export class TaskRepository {
     const orders:Record<string,string>={
       due:`coalesce(least(due_on,start_on),due_on,start_on) ASC NULLS LAST,coalesce(due_time,start_time) ASC NULLS LAST,priority DESC,position,created_at,id`,
       manual:'position,created_at,id',priority:'priority DESC,due_on ASC NULLS LAST,position,created_at,id',
-      // In the order someone put the list in in the members' app while no newer to-do list was posted (ADR-0452); then,
-      // and for the tasks left out of it, by priority, and within one priority in the order of the group's newest to-do
-      // list (ADR-0412).
-      listed:`${appSpotSql('')} ASC NULLS LAST,priority DESC,${listSpotSql('')} ASC NULLS LAST,due_on ASC NULLS LAST,position,created_at,id`,
+      // Where closed tasks are listed too, as on the board, they come after the open ones, the newest first. A place is one
+      // in its own list, so with several lists the first of each come first, then the second of each.
+      listed:`(state<>'open'),CASE WHEN state<>'open' THEN coalesce(done_at,updated_at) END DESC NULLS LAST,
+        row_number() OVER (PARTITION BY project_id ORDER BY (state<>'open'),${listedSql}),priority DESC,due_on ASC NULLS LAST,id`,
       created:'created_at DESC,id',updated:'updated_at DESC,id',title:'lower(title),id',
       finished:`CASE state WHEN 'open' THEN 0 ELSE 1 END,coalesce(done_at,updated_at) DESC,id`};
     // Lists count the tasks at the top of each list; Today and Upcoming count subtasks too, as they show them.
@@ -1683,7 +1751,7 @@ export class TaskRepository {
     // The parent and state bind after the counts, which take neither.
     const parent=input.parent==='top'?(place==='trash'?trashTop:place==='archive'?archiveTop:topLevel):input.parent?`parent_id=${p(input.parent)}::text`:'true';
     const chosen=state==='all'?'true':state==='closed'?`state<>'open'`:`state=${p(state)}::text`;
-    const rows=(await this.control.query(`SELECT ${seen?seenFields(view,seen):fields} FROM owner_tasks WHERE ${base} AND ${parent} AND ${places[place as keyof typeof places]} AND ${chosen} AND ${window} AND ${focus}
+    const rows=(await this.control.query(`SELECT ${seen?seenFields(view,seen):fields} FROM owner_tasks ${sort==='listed'?listedJoin:''} WHERE ${base} AND ${parent} AND ${places[place as keyof typeof places]} AND ${chosen} AND ${window} AND ${focus}
       ORDER BY ${orders[sort]} LIMIT ${p(count+1)}::int OFFSET ${p(offset)}::int`,values)).rows;
     const next=rows.length>count?String(offset+count):null;
     await this.assigneesSeen(this.control,rows.slice(0,count),view,member,handles);
@@ -1808,7 +1876,11 @@ export class TaskRepository {
     if('due_time' in body)patch.due_time=clock(body.due_time);
     if('repeat' in body)patch.repeat=readRepeat(body.repeat);
     if('parent' in body)patch.parent_id=body.parent===null||body.parent===''?null:ids([body.parent],'invalid_task_parent',1)[0]!;
-    if(body.position!==undefined){if(typeof body.position!=='number'||!Number.isFinite(body.position)||Math.abs(body.position)>1e12)throw new HttpError(400,'invalid_task_position');patch.position=body.position;}
+    if(body.place!==undefined){
+      const given=object(body.place),[side,...others]=Object.keys(given),task=side?given[side]:null;
+      if(others.length||side!=='before'&&side!=='after'||typeof task!=='string'||!hex.test(task))throw new HttpError(400,'invalid_task_order');
+      patch.place={side,task};
+    }
     if(body.scope!==undefined)patch.project_id=scope(body.scope);
     if('group' in body){
       patch.group_id=group(body.group);
@@ -1900,7 +1972,7 @@ export class TaskRepository {
       // A new task in a project's list is seen by the chats that will see it there.
       const gate=await this.gate(db,context,project,grouped,true);
       const id=digest('task:'+operation);
-      const position=patch.position??Number((await db.query(`SELECT coalesce(max(position),0)+1 AS next FROM owner_tasks WHERE project_id IS NOT DISTINCT FROM $1
+      const position=Number((await db.query(`SELECT coalesce(max(position),0)+1 AS next FROM owner_tasks WHERE project_id IS NOT DISTINCT FROM $1
         AND parent_id IS NOT DISTINCT FROM $2`,[project,patch.parent_id??null])).rows[0].next);
       this.checkDates({start_on:patch.start_on??null,start_time:patch.start_time??null,due_on:patch.due_on??null,due_time:patch.due_time??null});
       const finished=status.category==='done'||status.category==='cancelled',made=madeAtSql('$26');
@@ -2007,7 +2079,6 @@ export class TaskRepository {
       if(patch.priority!==undefined)scalar('priority',patch.priority);
       for(const column of ['start_on','start_time','due_on','due_time'] as const)if(patch[column]!==undefined)scalar(column,patch[column]);
       if(patch.repeat!==undefined)scalar('repeat',patch.repeat);
-      if(patch.position!==undefined&&patch.position!==Number(current.position))set.position=patch.position;
       if(patch.tags!==undefined)scalar('tags',patch.tags,false);
       if(patch.branches!==undefined)scalar('branches',patch.branches,false);
       if(patch.external!==undefined)scalar('external',patch.external,false);
@@ -2097,6 +2168,7 @@ export class TaskRepository {
       // A move to another list or under another task changes who sees the task, so it is never put back from history.
       if(Object.keys(changes).length)await this.record(db,id,context.actor,context.origin,{...changes,...mark},since,
         'scope' in back||'parent' in back||!Object.keys(back).length?null:back,readSource(context));
+      if(patch.place)await this.place(db,id,project,patch.place,context.actor);
       if(status&&next==='done'&&opened&&!current.repeated_to&&('repeat' in set?set.repeat:current.repeat))await this.repeat(db,id,settings);
       await db.query('INSERT INTO owner_task_operations(operation_id,task_id,request_hash) VALUES($1,$2,$3)',[operation,id,hash]);
       if(gate){const preview={...await this.preview(db,id,gate,joining),task_title:current.title};await db.query('ROLLBACK');
@@ -2123,6 +2195,9 @@ export class TaskRepository {
     await db.query(`INSERT INTO owner_tasks(id,title,notes,status_id,state,priority,start_on,start_time,due_on,due_time,repeat,parent_id,position,project_id,group_id,tags,
       properties,external,origin,source_event,created_by,project_since,created_by_account) SELECT $2,title,notes,$3,'open',priority,$4,start_time,$5,due_time,repeat,parent_id,position,project_id,group_id,tags,
       properties,'{}'::jsonb,'repeat',source_event,created_by,CASE WHEN project_id IS NULL THEN NULL ELSE now() END,created_by_account FROM owner_tasks WHERE id=$1 ON CONFLICT(id) DO NOTHING`,[id,copy,first.id,move(task.start_day),anchor?move(task.due_day):next]);
+    // The next one stands where this one stood, in a list somebody put in order.
+    await this.holdOrder(db,task.project_id);
+    await db.query(`UPDATE ${task.project_id?'task_list_orders':'personal_task_order'} SET tasks=array_replace(tasks,$1,$2) WHERE $1=ANY(tasks) AND NOT $2=ANY(tasks)`,[id,copy]);
     await db.query('INSERT INTO owner_task_people(task_id,entity_id,role) SELECT $2,entity_id,role FROM owner_task_people WHERE task_id=$1 ON CONFLICT DO NOTHING',[id,copy]);
     await db.query('INSERT INTO owner_task_links(task_id,other_id,kind) SELECT $2,other_id,kind FROM owner_task_links WHERE task_id=$1 AND other_id<>$2 ON CONFLICT DO NOTHING',[id,copy]);
     await db.query('INSERT INTO owner_task_attachments(task_id,position,kind,event_id,url,title) SELECT $2,position,kind,event_id,url,title FROM owner_task_attachments WHERE task_id=$1 ON CONFLICT DO NOTHING',[id,copy]);

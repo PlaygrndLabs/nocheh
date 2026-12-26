@@ -369,11 +369,10 @@ test('tasks carry statuses, priority, dates, repeats, subtasks, links, columns, 
     await s.tasks.remove(owner,(await edit(restored,{trashed:true})).id);
     await assert.rejects(s.tasks.get(owner,child.id),{status:404},'deleting for good removes the subtasks too');
 
-    // Outside IDs wait for a later sync; manual order sticks.
-    const synced=await edit(now,{external:{notion:'page-123'},position:0.5});
+    // Outside IDs wait for a later sync.
+    const synced=await edit(now,{external:{notion:'page-123'}});
     assert.deepEqual(synced.external,{notion:'page-123'});
     await assert.rejects(edit(synced,{external:{'Bad Name':'x'}}),{code:'invalid_task_external'});
-    assert.equal((await s.tasks.list(owner,{sort:'manual'})).tasks[0].id,now.id);
     await assert.rejects(s.tasks.chatUpdate(member,now.id,{expected_revision:synced.revision,external:{}}),{code:'unknown_task_field'},'the assistant cannot set outside IDs');
   }finally{restore();await stores.close();await rm(root,{recursive:true,force:true});}
 });

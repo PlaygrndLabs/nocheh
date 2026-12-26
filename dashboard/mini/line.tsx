@@ -1,8 +1,8 @@
 /** One task as a line of the phone's Tasks page: what is set on it in a few words, its priority and its due day. */
 import * as React from 'react';
 import {Flag} from 'lucide-react';
-import {Button} from '@/components/ui/button';
 import {cn} from '../lib/utils';
+import {lineProps} from '../ui/drag';
 import {TaskLine} from '../ui/phone';
 import {Dot, toneText} from '../ui/status';
 import {when} from '../pages/memory/shared';
@@ -15,7 +15,8 @@ export function Line({
   place,
   part,
   column,
-  onMove,
+  handle,
+  run,
   onOpen,
 }: {
   task: Task;
@@ -24,10 +25,11 @@ export function Line({
   place: string;
   /** What it is part of, where a subtask is listed without that task. */
   part?: React.ReactNode;
-  /** The stage it stands under on the board; null where no stage stands over it. */
-  column?: TaskStatus | null;
-  /** On the board a line moves to another stage; in a list it is ticked. */
-  onMove?: () => void;
+  /** The stage it stands under on the board, where a line moves to another stage; in a list it is ticked. */
+  column?: TaskStatus;
+  /** What it is dragged by, and the tasks it stays among (ui/drag.tsx). */
+  handle?: React.ReactNode;
+  run?: string;
   onOpen: () => void;
 }) {
   const actions = useTaskActions(task);
@@ -40,10 +42,9 @@ export function Line({
   const own = open ? statusOf(page.settings, task.status, task.project_id) : undefined;
   // Where it stands, unless its heading says so, or, in a list, it only waits to be started. A project's own stage may
   // have the id of one of yours under another name (ADR-0392).
-  const said =
-    column === undefined
-      ? own?.id === statusesOf(page.settings, task.project_id)[0]?.id
-      : own?.id === column?.id && own?.name === column?.name;
+  const said = column
+    ? own?.id === column.id && own.name === column.name
+    : own?.id === statusesOf(page.settings, task.project_id)[0]?.id;
   const stage = said ? undefined : own;
   const details = [
     task.assignees.map(person => person.name).join(', '),
@@ -93,7 +94,7 @@ export function Line({
       }
       done={task.state === 'done'}
       faded={!open}
-      {...(kept || onMove
+      {...(kept || column
         ? {}
         : {
             tick: {
@@ -111,21 +112,8 @@ export function Line({
         !!task.priority &&
         priority && <Flag className={cn('size-4 shrink-0', toneText[priority.color])} aria-label={priority.name} />
       }
-      actions={
-        onMove ? (
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-9 rounded-full px-3.5 font-normal"
-            aria-label={`Move “${task.title}” to another stage`}
-            onClick={onMove}
-          >
-            Move
-          </Button>
-        ) : (
-          kept && <RowActions task={task} actions={actions} onOpen={onOpen} />
-        )
-      }
+      actions={handle ?? (kept && <RowActions task={task} actions={actions} onOpen={onOpen} />)}
+      line={handle ? lineProps(task.id, run) : undefined}
       onOpen={onOpen}
     />
   );

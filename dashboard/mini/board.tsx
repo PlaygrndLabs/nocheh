@@ -1,114 +1,128 @@
 /**
  * The same open tasks as the list, as a board (ADR-0523): a card for each stage, in the order of the stages, so what is
- * under way stands together whatever list it is in. A line moves to another stage with one tap and a choice. The stages
- * are those of the dashboard's Tasks › Board.
+ * under way stands together whatever list it is in. A task is dragged by its handle, up or down or into another stage's
+ * card (ADR-0525), so an empty stage has a card too. Tasks of several lists stand list by list in a stage, as each list
+ * has its own order. The stages are those of the dashboard's Tasks › Board.
  */
 import * as React from 'react';
-import {useState} from 'react';
-import {Button} from '@/components/ui/button';
-import {ChoiceChips} from '../ui/choice';
 import {Details} from '../ui/details';
-import {useFeedback} from '../ui/overlay';
-import {SectionCard, Sheet} from '../ui/phone';
-import {useCommand} from '../pages/memory/shared';
-import {boardColumns, statusesOf, type Task, type TaskSettings, type TaskStatus} from '../pages/tasks/model';
+import {useDragLines} from '../ui/drag';
+import {SectionCard} from '../ui/phone';
+import {TreeLink} from '../ui/tree';
+import {
+  boardColumns,
+  listByList,
+  scopeName,
+  type Scope,
+  type Task,
+  type TaskSettings,
+  type TaskStatus,
+} from '../pages/tasks/model';
+import type {Put} from '../pages/tasks/order';
+import {MoveSheet} from './move';
+import {placeHref} from './places';
 
 export function PhoneBoard({
   tasks: all,
-  archived,
+  scopes,
   settings,
   scope,
   line,
+  put,
 }: {
   tasks: Task[];
-  /** Whether a task's list is archived: with every list shown, those tasks are folded away at the end. */
-  archived: (task: Task) => boolean;
+  scopes: Scope[];
   settings: TaskSettings;
   /** The list the page shows, or 'all': a project may have stages of its own (ADR-0392). */
   scope: string;
-  line: (task: Task, column: TaskStatus | null, onMove: () => void) => React.ReactNode;
+  /** The line of a task, which says its list unless `named`: then that stands over it. */
+  line: (
+    task: Task,
+    at: {column?: TaskStatus; handle?: React.ReactNode; run?: string; named?: boolean},
+  ) => React.ReactNode;
+  put: (task: Task, change: Put) => void;
 }) {
-  const command = useCommand();
-  const feedback = useFeedback();
-  const [moving, setMoving] = useState<string | null>(null);
-  const {columns, columnOf} = boardColumns(settings, scope);
-  const tasks = scope === 'all' ? all.filter(task => !archived(task)) : all;
-  const kept = scope === 'all' ? all.filter(archived) : [];
-  const moved = all.find(task => task.id === moving);
-  const stages = moved ? statusesOf(settings, moved.project_id) : [];
-  const save = async (body: Record<string, unknown>, said: string) => {
-    if (!moved || !(await command.run('/tasks/' + moved.id, {expected_revision: moved.revision, ...body}))) return;
-    feedback.toast(said);
-    setMoving(null);
-  };
-  const lines = (some: Task[], column: TaskStatus | null) =>
-    some.map(task =>
-      line(task, column, () => {
-        command.clear();
-        setMoving(task.id);
-      }),
-    );
+  const [moving, setMoving] = React.useState<string | null>(null);
+  const {columns, columnOf, stageIn} = boardColumns(settings, scope);
+  // With every list shown, the tasks of archived projects are folded away at the end.
+  const archived = (task: Task) =>
+    scope === 'all' && scopes.find(row => row.id === task.project_id)?.state === 'archived';
+  const tasks = listByList(
+    all.filter(task => !archived(task)),
+    scopes,
+  );
+  const kept = all.filter(archived);
+  const listOf = (task: Task) => task.project_id ?? 'personal';
+  const named = scope === 'all' && new Set(tasks.map(listOf)).size > 1;
+  // A stage that is gone from the settings has no card of its own; its tasks stand in the first.
+  const standsIn = (task: Task) => columnOf(task) ?? columns[0]!.id;
+  const drag = useDragLines<HTMLDivElement>({
+    into: (id, list) => {
+      const task = tasks.find(item => item.id === id);
+      return !!task && !!stageIn(task, list);
+    },
+    runs: scopes.map(row => row.id),
+    onDrop: (id, {list, before, after}) => {
+      const task = tasks.find(item => item.id === id);
+      if (!task) return;
+      const finished = columns.find(column => column.id === list)?.category === 'done';
+      put(task, {
+        status: standsIn(task) === list ? task.status : (stageIn(task, list) ?? task.status),
+        // A finished task has no place among the open ones.
+        ...(finished ? {} : {before, after}),
+      });
+    },
+  });
   return (
-    <>
+    <div ref={drag.root} className="space-y-4">
       {columns.map(column => {
-        // A stage that is gone from the settings has no card of its own; its tasks stand in the first.
-        const inside = tasks.filter(task => (columnOf(task) ?? columns[0]!.id) === column.id);
+        const inside = tasks.filter(task => standsIn(task) === column.id);
         return (
-          !!inside.length && (
-            <SectionCard
-              key={column.id}
-              title={column.name}
-              label={column.name}
-              tone={column.color}
-              count={inside.length}
-            >
-              <ul>{lines(inside, column)}</ul>
-            </SectionCard>
-          )
+          <SectionCard
+            key={column.id}
+            title={column.name}
+            label={column.name}
+            tone={column.color}
+            count={inside.length || undefined}
+            className="data-over:border-primary"
+            action={!inside.length && <span className="text-xs text-muted-foreground">Drag a task here</span>}
+          >
+            <ul data-lines={column.id}>
+              {inside.map((task, index) => (
+                <React.Fragment key={task.id}>
+                  {named && (!index || listOf(inside[index - 1]!) !== listOf(task)) && (
+                    <li className="border-b bg-muted/40 px-4 text-xs text-muted-foreground">
+                      <TreeLink className="inline-block py-1.5" href={placeHref(listOf(task))}>
+                        {scopeName(scopes.find(row => row.id === listOf(task)))}
+                      </TreeLink>
+                    </li>
+                  )}
+                  {line(task, {
+                    column,
+                    named,
+                    run: listOf(task),
+                    handle: drag.handle(task.id, {label: `Move “${task.title}”`, onTap: () => setMoving(task.id)}),
+                  })}
+                </React.Fragment>
+              ))}
+            </ul>
+          </SectionCard>
         );
       })}
       {!!kept.length && (
         <Details className="px-1" summary={`Tasks of archived projects (${kept.length})`}>
           <SectionCard className="-mx-1">
-            <ul>{lines(kept, null)}</ul>
+            <ul>{kept.map(task => line(task, {}))}</ul>
           </SectionCard>
         </Details>
       )}
-      <Sheet open={!!moved} onOpenChange={() => setMoving(null)} title={moved ? `Stage of “${moved.title}”` : 'Stage'}>
-        {moved && (
-          <div className="space-y-2">
-            <ChoiceChips
-              label="Stage"
-              value={moved.status}
-              disabled={command.busy}
-              options={stages.map(stage => ({value: stage.id, label: stage.name, tone: stage.color}))}
-              onChange={stage =>
-                stage === moved.status
-                  ? setMoving(null)
-                  : void save({status: stage}, `Moved to ${stages.find(item => item.id === stage)?.name ?? stage}.`)
-              }
-            />
-            {command.error && <p className="text-xs text-destructive">{command.error}</p>}
-            {moved.tracks_topic && (
-              <div className="pt-2">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={command.busy}
-                  onClick={() =>
-                    void save(
-                      {tracks_topic: false},
-                      `“${moved.title}” is no longer tracked. Its task stays in its list.`,
-                    )
-                  }
-                >
-                  Stop tracking
-                </Button>
-              </div>
-            )}
-          </div>
-        )}
-      </Sheet>
-    </>
+      <MoveSheet
+        task={tasks.find(task => task.id === moving)}
+        settings={settings}
+        put={put}
+        step={drag.step}
+        onClose={() => setMoving(null)}
+      />
+    </div>
   );
 }

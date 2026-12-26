@@ -6047,6 +6047,25 @@ test('Settings lists the member private chat texts and the local laws line, each
   await page.close();
 });
 
+/** Takes a line by its handle over `target`, `part` of the way down it, and lets go. */
+async function dragLine(page, title, target, {part = 0.2, drop = true} = {}) {
+  const from = await page.getByRole('button', {name: `Move “${title}”`, exact: true}).boundingBox();
+  const to = await target.boundingBox();
+  const x = from.x + from.width / 2,
+    y = from.y + from.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  for (let step = 1; step <= 10; step++) await page.mouse.move(x, y + ((to.y + to.height * part - y) * step) / 10);
+  if (drop) await page.mouse.up();
+}
+/** Polls until the lines of a list read so, top to bottom. */
+async function reads(list, expected) {
+  const now = async () => (await list.locator('[data-line]').allInnerTexts()).map(text => text.trim().split('\n')[0]);
+  for (let tries = 0; tries < 50 && JSON.stringify(await now()) !== JSON.stringify(expected); tries++)
+    await list.page().waitForTimeout(100);
+  assert.deepEqual(await now(), expected);
+}
+
 /*
  * The members' app (ADR-0265) at /m/, against the preview's in-memory member API (test/dashboard-preview-member.ts):
  * Lena (201) reads and writes, Ravi (202) only reads, Sana (203) has her private chat off, Tom (204) is paused, Noor
@@ -6752,13 +6771,7 @@ test('the members’ app moves a to-do by its handle or from its sheet, keeps th
   await settles(list.getByRole('listitem'), 5);
   await page.getByText('Hold a to-do by its handle and drag it to change the order.').waitFor();
   // Hold and drag: Proof the banner up to the second place (ADR-0452).
-  const from = await list.getByRole('button', {name: 'Move “Proof the banner”'}).boundingBox();
-  const to = await list.getByRole('button', {name: 'Move “Pick the paper”'}).boundingBox();
-  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
-  await page.mouse.down();
-  for (let step = 1; step <= 10; step++)
-    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2 + ((to.y - from.y - 10) * step) / 10);
-  await page.mouse.up();
+  await dragLine(page, 'Proof the banner', list.getByRole('button', {name: 'Move “Pick the paper”'}));
   const seed = '<img src=x onerror=alert(1)> Label the seed trays';
   assert.deepEqual(await memberTitles(list), [
     'Print the launch posters',
@@ -8010,7 +8023,7 @@ test('the mini app opens on Tasks: one list picker, short rows, a tick to finish
   await row.waitFor();
 
   // The task opens as its own page: a tap on a status changes it.
-  await row.getByRole('button', {name: title}).click();
+  await row.getByRole('button', {name: new RegExp('^' + title)}).click();
   const task = page.getByRole('dialog', {name: title});
   const status = task.getByRole('radiogroup', {name: 'Status'});
   await status.getByRole('radio', {name: 'In progress'}).click();
@@ -8047,7 +8060,11 @@ test('the mini app opens on Tasks: one list picker, short rows, a tick to finish
   await add.getByRole('button', {name: 'Add', exact: true}).click();
   await page.getByText('Added to Aurora planning.').waitFor();
   await page.keyboard.press('Escape');
-  await page.getByRole('listitem').filter({hasText: sign}).getByRole('button', {name: sign}).click();
+  await page
+    .getByRole('listitem')
+    .filter({hasText: sign})
+    .getByRole('button', {name: new RegExp('^' + sign)})
+    .click();
   const steps = page
     .getByRole('dialog', {name: sign})
     .getByRole('navigation', {name: 'Where this is'})
@@ -8134,7 +8151,7 @@ test('the mini app shows the same open tasks as a list by place or as a board by
   const lines = async () =>
     (await page.getByRole('main').getByRole('listitem').getByRole('button', {name: /./}).allInnerTexts())
       .map(text => text.split('\n')[0])
-      .filter(text => text && text !== 'Move')
+      .filter(Boolean)
       .sort();
   const listed = await lines();
   await view.getByRole('radio', {name: 'Board'}).click();
@@ -8145,9 +8162,9 @@ test('the mini app shows the same open tasks as a list by place or as a board by
   assert.deepEqual(await lines(), listed);
   // Everything on the board is open, so the numbers that choose what shows are the list's.
   assert.equal(await page.getByRole('radiogroup', {name: 'Show'}).count(), 0);
-  // A line moves to another stage with one tap and a choice.
-  await row(todo, 'tracked topic').getByRole('button', {name: 'Move “Iceland planning” to another stage'}).click();
-  const stage = page.getByRole('dialog', {name: 'Stage of “Iceland planning”'});
+  // The handle of a line, tapped, offers the other stages.
+  await row(todo, 'tracked topic').getByRole('button', {name: 'Move “Iceland planning”'}).click();
+  const stage = page.getByRole('dialog', {name: 'Move “Iceland planning”'});
   await stage.getByRole('radio', {name: 'In progress'}).click();
   await page.getByText('Moved to In progress.').waitFor();
   await row(doing, 'tracked topic').waitFor();
@@ -8195,6 +8212,211 @@ test('the mini app shows the same open tasks as a list by place or as a board by
   await page.getByRole('button', {name: 'List: All lists. Change list'}).waitFor();
   assert.deepEqual(problems, []);
   await page.close();
+});
+
+/** Three tasks of your own under a tag of their own: One, Two and Three. */
+async function threeTasks(tag) {
+  const {page} = await open('tasks');
+  const post = (path, body) =>
+    page.evaluate(
+      async ([path, body]) => {
+        const headers = {'X-Nocheh-CSRF': window.__NOCHEH_CSRF__ ?? '', 'Content-Type': 'application/json'};
+        const answer = await fetch('/api/nocheh' + path, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({...body, operation_id: crypto.randomUUID()}),
+        });
+        if (!answer.ok) throw Error(await answer.text());
+        return answer.json();
+      },
+      [path, body],
+    );
+  const ids = {};
+  for (const name of ['One', 'Two', 'Three'])
+    ids[name] = (await post('/tasks', {title: `${name} of ${tag}`, scope: 'personal', tags: [tag]})).id;
+  /** Changes one of them from another page than the one a test looks at. */
+  const change = async (name, body) => {
+    const {revision} = await page.evaluate(
+      async id =>
+        (await fetch('/api/nocheh/tasks/' + id, {headers: {'X-Nocheh-CSRF': window.__NOCHEH_CSRF__ ?? ''}})).json(),
+      ids[name],
+    );
+    await post('/tasks/' + ids[name], {expected_revision: revision, ...body});
+  };
+  /** Puts them in the trash, so no other test finds them. */
+  const away = async () => {
+    await page.reload();
+    for (const name of Object.keys(ids)) await change(name, {trashed: true});
+    await page.close();
+  };
+  return {ids, away, change, names: (...some) => some.map(name => `${name} of ${tag}`)};
+}
+/** What each change of a task asked the server for. */
+function changesOf(page) {
+  const sent = [];
+  page.on('request', request => {
+    if (request.method() !== 'POST' || !/\/api\/nocheh\/tasks\/[a-f0-9]{64}$/.test(request.url())) return;
+    const {operation_id, expected_revision, ...change} = request.postDataJSON();
+    sent.push(change);
+  });
+  return sent;
+}
+
+test('on the phone a task is dragged to its place in its list or into another stage, and its handle offers that too', async () => {
+  const {ids, away, names} = await threeTasks('phone drag');
+  const {page, problems} = await openMini();
+  const sent = changesOf(page);
+  await page.evaluate(() => (location.hash = '#tasks?view=board&list=personal&tag=phone+drag'));
+  const card = name => page.getByRole('region', {name, exact: true});
+  const line = name => page.getByRole('listitem').filter({hasText: `${name} of phone drag`});
+  await reads(card('To do'), names('One', 'Two', 'Three'));
+  // Up in its stage. The order is the list's, and holds when the page opens again.
+  await dragLine(page, 'Three of phone drag', line('One'));
+  await reads(card('To do'), names('Three', 'One', 'Two'));
+  // Into an empty stage, then into one with a task: its stage and its place there in one change.
+  await card('In progress').getByText('Drag a task here').waitFor();
+  await dragLine(page, 'One of phone drag', card('In progress'));
+  await page.getByText('Moved to In progress.').waitFor();
+  await reads(card('In progress'), names('One'));
+  await dragLine(page, 'Two of phone drag', line('One'));
+  await reads(card('In progress'), names('Two', 'One'));
+  assert.deepEqual(sent, [{place: {before: ids.One}}, {status: 'doing'}, {status: 'doing', place: {before: ids.One}}]);
+  await page.reload();
+  await reads(card('To do'), names('Three'));
+  await reads(card('In progress'), names('Two', 'One'));
+  // Escape gives a drag up, and nothing of it stays on the page.
+  await dragLine(page, 'Two of phone drag', card('Done'), {drop: false});
+  assert.equal(await page.locator('body > [inert]').count(), 1);
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  assert.equal(await page.locator('body > [inert]').count(), 0);
+  await reads(card('In progress'), names('Two', 'One'));
+  assert.equal(await page.getByRole('dialog').count(), 0, 'the end of a drag is no tap');
+  // The same without dragging: a tap on the handle, or the arrow keys on it.
+  await page.getByRole('button', {name: 'Move “Two of phone drag”'}).click();
+  await page
+    .getByRole('dialog', {name: 'Move “Two of phone drag”'})
+    .getByRole('button', {name: 'To the bottom'})
+    .click();
+  await reads(card('In progress'), names('One', 'Two'));
+  await page.getByRole('button', {name: 'Move “Two of phone drag”'}).press('ArrowUp');
+  await reads(card('In progress'), names('Two', 'One'));
+  // The list shows that order too, and changes it.
+  await page.getByRole('radio', {name: 'List'}).click();
+  const main = page.getByRole('main');
+  await reads(main, names('Three', 'Two', 'One'));
+  await dragLine(page, 'One of phone drag', line('Three'));
+  await reads(main, names('One', 'Three', 'Two'));
+
+  // With every list shown, each list's name stands over its tasks, and a task stays among those of its list.
+  await page.evaluate(() => (location.hash = '#tasks?view=board'));
+  const todo = card('To do');
+  await todo.getByRole('link', {name: 'Garden redesign'}).waitFor();
+  const before = sent.length;
+  await dragLine(page, 'Send the garden supplier the measurements', todo.getByRole('link', {name: 'Personal'}));
+  // Finished by dragging: it leaves the board.
+  await dragLine(page, 'Three of phone drag', card('Done'));
+  await page.getByText('Moved to Done.').waitFor();
+  await line('Three').waitFor({state: 'detached'});
+  assert.deepEqual(sent.slice(before), [{status: 'done'}]);
+  assert.deepEqual(problems, []);
+  await page.close();
+  await away();
+});
+
+test('moves made while an earlier one is still being saved all hold, and one beside a task that is gone reads the list again', async () => {
+  const {ids, away, change, names} = await threeTasks('slow drag');
+  const {page, problems} = await openMini();
+  const sent = changesOf(page);
+  await page.evaluate(() => (location.hash = '#tasks?view=board&list=personal&tag=slow+drag'));
+  const card = name => page.getByRole('region', {name, exact: true});
+  const line = name => page.getByRole('listitem').filter({hasText: `${name} of slow drag`});
+  await reads(card('To do'), names('One', 'Two', 'Three'));
+  // The first move takes its time; the page shows all three at once, and the server gets one after another.
+  let go;
+  const held = new Promise(done => (go = done));
+  await page.route(
+    url => url.pathname.endsWith('/tasks/' + ids.Three),
+    async route => (await held, route.continue()),
+    {times: 1},
+  );
+  await dragLine(page, 'Three of slow drag', card('In progress'));
+  await dragLine(page, 'Two of slow drag', line('Three'));
+  await dragLine(page, 'Three of slow drag', line('Two'));
+  await reads(card('In progress'), names('Three', 'Two'));
+  assert.deepEqual(sent, [{status: 'doing'}]);
+  go();
+  await page.getByText('Moved to In progress.').first().waitFor();
+  for (let tries = 0; tries < 50 && sent.length < 3; tries++) await page.waitForTimeout(100);
+  await page.waitForLoadState('networkidle');
+  await page.reload();
+  await reads(card('In progress'), names('Three', 'Two'));
+  assert.deepEqual(sent.slice(1), [{status: 'doing', place: {before: ids.Three}}, {place: {before: ids.Two}}]);
+
+  // Someone finished One since the page was read.
+  await change('One', {state: 'done'});
+  await dragLine(page, 'Two of slow drag', line('One'));
+  await page.getByText('This list changed in the meantime. Here is the latest.').waitFor();
+  await line('One').waitFor({state: 'detached'});
+  await reads(card('In progress'), names('Three', 'Two'));
+  assert.deepEqual(
+    problems.filter(text => !text.includes('400')),
+    [],
+  );
+  await page.close();
+  await away();
+});
+
+test('the open tasks and the board of the Tasks page show and change the order of a list', async () => {
+  const {ids, away, names} = await threeTasks('desk drag');
+  const {page, problems} = await open('tasks?list=personal&tag=desk+drag');
+  const sent = changesOf(page);
+  const tree = page.getByRole('table', {name: 'Tasks'});
+  const row = name => tree.getByRole('row').filter({hasText: `${name} of desk drag`});
+  await reads(tree, names('One', 'Two', 'Three'));
+  await dragLine(page, 'Three of desk drag', row('Two'));
+  await reads(tree, names('One', 'Three', 'Two'));
+  await page.getByRole('button', {name: 'Move “One of desk drag”'}).press('ArrowDown');
+  await reads(tree, names('Three', 'One', 'Two'));
+  assert.equal(
+    await page.evaluate(() => document.activeElement?.getAttribute('aria-label')),
+    'Move “One of desk drag”',
+    'the handle keeps the focus, to go on with',
+  );
+  // The board's columns stand in that order, and dropping a card changes it.
+  await page.getByRole('tab', {name: 'Board'}).click();
+  const cards = name => page.getByLabel('Board').getByRole('list', {name: `${name} tasks`});
+  const titles = async name =>
+    (await cards(name).getByRole('listitem').allInnerTexts()).map(text => text.trim().split('\n')[0]);
+  await cards('To do').getByRole('listitem').nth(2).waitFor();
+  assert.deepEqual(await titles('To do'), names('Three', 'One', 'Two'));
+  await cards('To do').getByRole('listitem').nth(2).dragTo(cards('To do').getByRole('listitem').nth(0));
+  await settles(cards('To do').getByRole('listitem').first().getByText('Two of desk drag'), 1);
+  await cards('To do').getByRole('listitem').nth(2).dragTo(cards('Waiting'));
+  await cards('Waiting').getByText('One of desk drag').waitFor();
+  await cards('To do').getByRole('listitem').nth(1).dragTo(cards('Waiting').getByRole('listitem').first());
+  await settles(cards('Waiting').getByRole('listitem'), 2);
+  assert.deepEqual(await titles('Waiting'), names('Three', 'One'));
+  assert.deepEqual(sent, [
+    {place: {before: ids.Two}},
+    {place: {before: ids.Two}},
+    {place: {before: ids.Three}},
+    {status: 'waiting'},
+    {status: 'waiting', place: {before: ids.One}},
+  ]);
+  await page.reload();
+  await settles(cards('Waiting').getByRole('listitem'), 2);
+  assert.deepEqual(await titles('Waiting'), names('Three', 'One'));
+  // What a search finds stands in no order to change.
+  await page.getByRole('tab', {name: /^Open/}).click();
+  await page.getByRole('searchbox', {name: 'Search tasks'}).fill('desk drag');
+  await page
+    .getByRole('button', {name: /^Move “/})
+    .first()
+    .waitFor({state: 'detached'});
+  assert.deepEqual(problems, []);
+  await page.close();
+  await away();
 });
 
 test('the mini app folds the tasks of archived projects away, names a project’s own stage and waits for the names of groups', async () => {
@@ -8248,7 +8470,7 @@ test('the mini app keeps Health, the archive and trash, the look and signing out
   await page.getByText(/^(Added to .+|Task added)\.$/).waitFor();
   await page.keyboard.press('Escape');
   const row = page.getByRole('listitem').filter({hasText: title});
-  await row.getByRole('button', {name: title}).click();
+  await row.getByRole('button', {name: new RegExp('^' + title)}).click();
   await page.getByRole('dialog', {name: title}).getByRole('button', {name: 'More actions'}).click();
   await page.getByRole('menuitem', {name: 'Move to trash'}).click();
   await page.getByText('Task moved to the trash.').waitFor();

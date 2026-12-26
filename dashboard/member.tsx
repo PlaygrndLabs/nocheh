@@ -217,3 +217,5 @@ if (root)
   );
 telegramEvent('web_app_ready');
 telegramEvent('web_app_expand');
+// Else a to-do dragged down would close the app (ADR-0525).
+telegramEvent('web_app_setup_swipe_behavior', {allow_vertical_swipe: false});

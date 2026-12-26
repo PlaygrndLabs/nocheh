@@ -5,13 +5,14 @@ type TelegramEvent =
   | 'web_app_expand'
   | 'web_app_close'
   | 'web_app_open_tg_link'
+  | 'web_app_setup_swipe_behavior'
   | 'web_app_set_header_color'
   | 'web_app_set_background_color'
   | 'web_app_set_bottom_bar_color';
 
-/** Tells Telegram something: that the page is ready, to take the full height, to close the app, or which colours to
- * draw around the page. */
-export function telegramEvent(type: TelegramEvent, data: Record<string, string> = {}) {
+/** Tells Telegram something: that the page is ready, to take the full height, to close the app, that a swipe down is the
+ * page's own, or which colours to draw around the page. */
+export function telegramEvent(type: TelegramEvent, data: Record<string, string | boolean> = {}) {
   try {
     const proxy = (window as any).TelegramWebviewProxy;
     if (proxy?.postEvent) proxy.postEvent(type, JSON.stringify(data));

@@ -68,6 +68,7 @@ what several pages share from `dashboard/ui/`, one file per kind:
 | `tree`, `item-header` | Things that sit inside each other, as the rows of one table, each fold remembered; the top of one thing's own page, with the path above it, and that path alone (`PathLine`) |
 | `form`, `setting`, `choice`, `chip`, `toolbar` | Fields and tick lines; a setting as a row or a switch card; pills, cards and tiles to choose from; picked things; search and filters above a table |
 | `stat`, `status`, `pager` | Number tiles and thin bars; status words with their colour; a table's pages |
+| `drag` | Dragging a line to another place in its list or into another list, with the arrow keys as well ([ADR-0525](adr/0525-a-list-has-one-order-changed-by-dragging.md)) |
 | `overlay`, `states`, `action` | Dialogs, side panels, confirmations and toasts; loading, empty and failed; a button that shows it is busy |
 | `chat`, `chat-files` | A talk as a chat app shows it, and the pictures, sounds, videos and files in it; what stands where is worked out in `dashboard/lib/chat.ts` |
 | `phone` | What the two phone apps are laid out with |

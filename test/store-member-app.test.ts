@@ -434,6 +434,97 @@ test('a member puts a board\'s list in an order that holds, with no task changed
   } finally {await close();}
 });
 
+test('the owner drags a task to its place in a list, and the members\' app, the group\'s list and the owner\'s pages show the same order (ADR-0525)',fixture,async()=>{
+  const {stores,s,close}=await open(),db=stores.control;
+  try {
+    const op=(name:string)=>'owner-order:'+name;
+    const add=(name:string,body:Record<string,unknown>)=>s.tasks.create(owner,{operation_id:op(name),scope:P1,group:GP1,...body});
+    const put=async(id:string,name:string,body:Record<string,unknown>)=>s.tasks.update(owner,id,{operation_id:op(name),expected_revision:(await s.tasks.get(owner,id)).revision,...body});
+    const a=await add('a',{title:'Dragged A'}),b=await add('b',{title:'Dragged B',priority:3}),c=await add('c',{title:'Dragged C'}),d=await add('d',{title:'Dragged D'});
+    const mira=await principal(db,MEMBER_GP_ID,MEMBER_GP_ACCOUNT,MEMBER_GP_CHAT);
+    let ours=[a.id,b.id,c.id,d.id];
+    const only=(tasks:{id:string}[])=>tasks.map(task=>task.id).filter(id=>ours.includes(id));
+    const owned=async(scope:string)=>only((await s.tasks.list(owner,{scope,sort:'listed',parent:'top',limit:'200'})).tasks);
+    const same=async(order:string[],why:string)=>{
+      assert.deepEqual(await owned(P1),order,why);assert.deepEqual(await owned('all'),order,why+', with every list shown');
+      assert.deepEqual(only((await s.tasks.memberList(mira,{project:P1})).tasks),order,why+', in the members\' app');
+    };
+    await same([b.id,a.id,c.id,d.id],'by priority until someone orders it');
+    // Directly before or after another one; no other task moves, and no task gets a revision or history.
+    await put(d.id,'1',{place:{before:a.id}});await same([b.id,d.id,a.id,c.id],'before');
+    await put(b.id,'2',{place:{after:c.id}});await same([d.id,a.id,c.id,b.id],'after, to the end');
+    const still=await s.tasks.get(owner,b.id);
+    assert.equal(still.revision,b.revision);assert.equal(still.activity.length,(await s.tasks.get(owner,c.id)).activity.length);
+    // The same request again changes nothing.
+    await put(c.id,'3',{place:{before:d.id}});await put(b.id,'4',{place:{before:d.id}});
+    await s.tasks.update(owner,c.id,{operation_id:op('3'),expected_revision:c.revision,place:{before:d.id}});
+    await same([c.id,b.id,d.id,a.id],'each once');
+    const kept=async()=>(await db.query('SELECT ordered_by,ordered_at FROM task_list_orders WHERE project_id=$1',[P1])).rows[0];
+    const mine=await kept();assert.deepEqual(mine.ordered_by,{kind:'owner'});
+    // To another stage at a place there: one change, one line of history for the stage.
+    const moved=await put(a.id,'5',{status:'doing',place:{before:c.id}});
+    assert.equal(moved.status,'doing');assert.equal(moved.revision,a.revision+1);await same([a.id,c.id,b.id,d.id],'with its new stage');
+    // The last one to order the list wins, and it says who that was.
+    await s.tasks.memberOrder(mira,{operation_id:op('member'),project:P1,tasks:[d.id,c.id,b.id,a.id]});
+    await same([d.id,c.id,b.id,a.id],'as the member put it');
+    const hers=await kept();assert.equal(hers.ordered_by.kind,'member');assert.ok(hers.ordered_at>mine.ordered_at);
+    // A task in the backlog keeps its place too: the whole open list is kept.
+    await db.query(`UPDATE owner_tasks SET updated_at=now()-interval '400 days' WHERE id=$1`,[c.id]);
+    await put(a.id,'6',{place:{before:b.id}});await db.query('UPDATE owner_tasks SET updated_at=now() WHERE id=$1',[c.id]);
+    await same([d.id,c.id,a.id,b.id],'with the backlog');
+    // A member's order leaves out what their list does not show, and that stays where it stood.
+    await s.tasks.memberOrder(mira,{operation_id:op('left-out'),project:P1,tasks:[b.id,a.id,d.id]});
+    await same([b.id,c.id,a.id,d.id],'left out');
+    await s.tasks.memberOrder(mira,{operation_id:op('back'),project:P1,tasks:[d.id,c.id,a.id,b.id]});
+    // Refused, with nothing changed: itself, one of another list, a subtask, a finished one, no such field.
+    const other=await s.tasks.create(owner,{operation_id:op('p2'),title:'Elsewhere',scope:P2,group:null}),part=await add('part',{title:'A part',parent:a.id}),shut=await add('shut',{title:'Finished',state:'done'});
+    for(const place of [{before:a.id},{before:other.id},{after:part.id},{after:shut.id},{},{before:b.id,after:d.id},{over:b.id},{before:'x'},null,[b.id]])
+      await assert.rejects(put(a.id,'bad',{place}),{status:400},JSON.stringify(place));
+    for(const id of [part.id,shut.id])await assert.rejects(put(id,'bad',{place:{before:b.id}}),{status:400,code:'invalid_task_order'});
+    await same([d.id,c.id,a.id,b.id],'refused');
+    // The next of a repeating task stands where the finished one stood.
+    await put(c.id,'7',{due_on:'2030-01-01',repeat:{every:1,unit:'week'}});await put(c.id,'8',{state:'done'});
+    const next=(await s.tasks.list(owner,{scope:P1,sort:'listed',q:'Dragged C'})).tasks[0];
+    assert.notEqual(next.id,c.id);ours=[a.id,b.id,next.id,d.id];await same([d.id,next.id,a.id,b.id],'the next one');
+    // Your own list has an order of its own.
+    const mineToo=[];for(const name of ['x','y','z'])mineToo.push(await s.tasks.create(owner,{operation_id:op(name),title:'Own '+name}));
+    const [x,y,z]=mineToo as [any,any,any];ours=[x.id,y.id,z.id];
+    await put(z.id,'9',{place:{before:x.id}});await put(x.id,'10',{place:{after:y.id}});
+    assert.deepEqual(await owned('personal'),[z.id,y.id,x.id]);
+    await assert.rejects(put(z.id,'11',{place:{before:d.id}}),{status:400,code:'invalid_task_order'},'never across lists');
+    assert.deepEqual(only((await s.tasks.list(owner,{scope:'personal',sort:'manual'})).tasks),[z.id,y.id,x.id],'the order set by hand, as the agent asks for it');
+  } finally {await close();}
+});
+
+test('an order holds a list of any length, two at once lose nothing, and each list gets its share where all of them show (ADR-0525)',fixture,async()=>{
+  const {stores,s,close}=await open(),db=stores.control;
+  const fill=(project:string|null,name:string,count:number,age:string)=>db.query(`INSERT INTO owner_tasks(id,title,status_id,state,project_id,project_since,origin,created_by,position,created_at,updated_at)
+    SELECT md5($2||n)||md5(n||$2),$2||' '||n,'todo','open',$1,now(),'dashboard','{"kind":"owner"}',n,now()-$4::interval,now()-$4::interval FROM generate_series(1,$3::int) n RETURNING id`,[project,name,count,age]);
+  try {
+    const op=(name:string)=>'long-order:'+name;
+    // Far more in the backlog than one screen shows, all of it before the tasks people work on.
+    await fill(P1,'Long quiet',700,'400 days');await fill(P1,'Long live',12,'1 minute');
+    const mira=await principal(db,MEMBER_GP_ID,MEMBER_GP_ACCOUNT,MEMBER_GP_CHAT);
+    const live=async(scope=P1)=>(await s.tasks.list(owner,{scope,sort:'listed',parent:'top',focus:'current',limit:'200'})).tasks.filter((task:any)=>task.title.startsWith('Long live'));
+    const titles=async()=>(await live()).map((task:any)=>Number(task.title.split(' ')[2]));
+    const [first,,third]=await live();
+    await s.tasks.update(owner,third.id,{operation_id:op('1'),expected_revision:third.revision,place:{before:first.id}});
+    assert.deepEqual(await titles(),[3,1,2,4,5,6,7,8,9,10,11,12]);
+    const now=await live();
+    await s.tasks.memberOrder(mira,{operation_id:op('member'),project:P1,tasks:[...now].reverse().map((task:any)=>task.id)});
+    assert.deepEqual(await titles(),[12,11,10,9,8,7,6,5,4,2,1,3]);
+    // Six at once, each to the top: every one of them gets there.
+    const moved=(await live()).slice(6),top=(await live())[0];
+    await Promise.all(moved.map((task:any)=>s.tasks.update(owner,task.id,{operation_id:op('at-once:'+task.id),expected_revision:task.revision,place:{before:top.id}})));
+    assert.deepEqual((await titles()).slice(0,6).sort((a:number,b:number)=>a-b),[1,2,3,4,5,6]);
+    assert.deepEqual((await titles()).slice(6),[12,11,10,9,8,7]);
+    // A list nobody put in order is not pushed off the first page by one with an order.
+    await fill(null,'Long own',3,'1 minute');
+    const page=(await s.tasks.list(owner,{scope:'all',sort:'listed',parent:'top',limit:'60'})).tasks;
+    assert.equal(page.filter((task:any)=>task.title.startsWith('Long own')).length,3);
+  } finally {await db.query(`DELETE FROM owner_tasks WHERE title LIKE 'Long %'`);await close();}
+});
+
 test('the members\' app names an assignee by their People name (ADR-0274) only when they are in a group of the board\'s project; every other is counted, never named',fixture,async()=>{
   const {stores,s,close}=await open(),db=stores.control;
   try {

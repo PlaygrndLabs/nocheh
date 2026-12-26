@@ -38,7 +38,6 @@ export type Task = {
   repeat: Repeat | null;
   repeated_to: string | null;
   parent_id: string | null;
-  position: number;
   project_id: string | null;
   /** When it joined its project's list; that project's chats see its comments and history only from then. */
   project_since: string | null;
@@ -252,7 +251,28 @@ export function boardColumns(settings: TaskSettings, scope: string) {
     columnOf: (task: Task) =>
       columns.find(column => column.id === task.status)?.id ??
       columns.find(column => column.category === statusOf(settings, task.status, task.project_id)?.category)?.id,
+    /**
+     * The stage of the task's own list that a column means for it: the same one, else its first of the column's kind. Null
+     * where its list has no such stage and the task is in one of that kind already, which it would only lose.
+     */
+    stageIn: (task: Task, column: string): string | null => {
+      const own = statusesOf(settings, task.project_id),
+        kind = columns.find(item => item.id === column)?.category;
+      if (own.some(item => item.id === column)) return column;
+      if (own.find(item => item.id === task.status)?.category === kind) return null;
+      return own.find(item => item.category === kind)?.id ?? null;
+    },
   };
+}
+/**
+ * Tasks of several lists: list after list as the lists stand, each in its own order (ADR-0525), then the closed ones as
+ * they came. A task's place is one in its own list, so tasks of two lists have no order between them.
+ */
+export function listByList(tasks: Task[], scopes: Scope[]): Task[] {
+  const at = new Map(scopes.map((scope, index) => [scope.id, index]));
+  const rank = (task: Task) =>
+    task.state === 'open' ? (at.get(task.project_id ?? 'personal') ?? scopes.length) : scopes.length + 1;
+  return [...tasks].sort((a, b) => rank(a) - rank(b));
 }
 export const priorityOf = (settings: TaskSettings | undefined, level: number) =>
   settings?.priorities.find(priority => priority.level === level);
@@ -261,13 +281,14 @@ export const priorityOf = (settings: TaskSettings | undefined, level: number) =>
 export type TaskView =
   'open' | 'today' | 'upcoming' | 'backlog' | 'board' | 'topics' | 'updates' | 'done' | 'dropped' | 'archive' | 'trash';
 /** What each of them asks the owner API for. Open and the board hold the current part of a list; a project's open
- * tasks that were left alone for long are under Backlog (ADR-0410). */
+ * tasks that were left alone for long are under Backlog (ADR-0410). All three stand in the list's own order, as someone
+ * dragged it (ADR-0525). */
 export const taskQueries: Record<TaskView, string> = {
-  open: 'state=open&parent=top&focus=current',
+  open: 'state=open&parent=top&sort=listed&focus=current',
   today: 'state=open&when=today',
   upcoming: 'state=open&when=upcoming',
-  backlog: 'state=open&parent=top&focus=backlog',
-  board: 'state=all&parent=top&sort=manual&focus=current',
+  backlog: 'state=open&parent=top&sort=listed&focus=backlog',
+  board: 'state=all&parent=top&sort=listed&focus=current',
   topics: 'state=all&parent=top&topics=1&sort=priority',
   // The Updates tab lists what auto update read, not tasks; the page still asks for its lists and settings.
   updates: 'state=open&parent=top',

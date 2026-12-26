@@ -12,6 +12,8 @@ type Folds = {
 };
 const FoldContext = React.createContext<Folds>({isOpen: (_, byDefault) => byDefault});
 const LevelContext = React.createContext(0);
+/** What the rows in a row that can be dragged carry: they go with it (ui/drag.tsx). */
+const UnderContext = React.createContext<{'data-under'?: ''}>({});
 
 /** A group with more topics than this starts folded, so one busy group does not fill the page. */
 export const FEW_TOPICS = 6;
@@ -36,6 +38,7 @@ export function Tree({
   columns,
   openAll,
   wide,
+  lines: list,
   children,
 }: {
   label: string;
@@ -43,6 +46,8 @@ export function Tree({
   openAll?: boolean;
   /** Its cells need room, so rows stack on a tablet too, as `stack="wide"` does for a table. */
   wide?: boolean;
+  /** Its name for ui/drag.tsx, where its rows can be dragged. */
+  lines?: string;
   children: React.ReactNode;
 }) {
   const [chosen, setChosen] = React.useState(saved);
@@ -70,7 +75,7 @@ export function Tree({
           </TableHead>
         </TableRow>
       </TableHeader>
-      <TableBody>
+      <TableBody data-lines={list}>
         <FoldContext.Provider value={folds}>
           <LevelContext.Provider value={0}>{children}</LevelContext.Provider>
         </FoldContext.Provider>
@@ -111,6 +116,7 @@ export function TreeRow({
   actions,
   open: byDefault = true,
   quiet,
+  line,
   children,
 }: {
   id: string;
@@ -129,15 +135,20 @@ export function TreeRow({
   open?: boolean;
   /** Something that is not in use, such as an archived project. */
   quiet?: boolean;
+  /** What a row that can be dragged carries (ui/drag.tsx). */
+  line?: Record<`data-${string}`, string>;
   children?: React.ReactNode;
 }) {
   const level = React.useContext(LevelContext);
+  const under = React.useContext(UnderContext);
   const folds = React.useContext(FoldContext);
   const folder = React.Children.toArray(children).length > 0;
   const open = folder && folds.isOpen(id, byDefault);
   return (
     <>
       <TableRow
+        {...under}
+        {...line}
         className={cn(
           row(level),
           quiet && 'text-muted-foreground',
@@ -148,7 +159,7 @@ export function TreeRow({
         <TableCell
           className={cn(
             'w-full max-w-0 py-0 pl-3 stacked:w-auto stacked:max-w-none stacked:min-w-0 stacked:flex-1',
-            below ? 'stacked:-ml-(--in) stacked:basis-[calc(100%+var(--in)-3rem)]' : 'stacked:basis-36',
+            below ? 'stacked:-ml-(--in) stacked:basis-[calc(100%+var(--in)-5rem)]' : 'stacked:basis-36',
           )}
         >
           <div className="flex items-stretch gap-2">
@@ -199,7 +210,11 @@ export function TreeRow({
           {actions && <div className="-mr-2 flex items-center justify-end">{actions}</div>}
         </TableCell>
       </TableRow>
-      {open && <LevelContext.Provider value={level + 1}>{children}</LevelContext.Provider>}
+      {open && (
+        <UnderContext.Provider value={line ? {'data-under': ''} : under}>
+          <LevelContext.Provider value={level + 1}>{children}</LevelContext.Provider>
+        </UnderContext.Provider>
+      )}
     </>
   );
 }
@@ -222,8 +237,9 @@ export function TreeLink({strong, className, ...props}: React.ComponentProps<'a'
 /** A line inside a tree that is no thing of its own, such as what an empty project says. */
 export function TreeNote({children, columns}: {children: React.ReactNode; columns: number}) {
   const level = React.useContext(LevelContext);
+  const under = React.useContext(UnderContext);
   return (
-    <TableRow className={cn(row(level), 'hover:bg-transparent')}>
+    <TableRow {...under} className={cn(row(level), 'hover:bg-transparent')}>
       <TableCell colSpan={columns + 1} className="py-0 pl-3 stacked:w-full">
         <div className="flex items-stretch gap-2">
           {lines(level)}

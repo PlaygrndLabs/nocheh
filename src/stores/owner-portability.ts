@@ -43,6 +43,8 @@ const tables:Record<string,Table>={
   owner_task_comments:{key:['id']},
   owner_task_activity:{key:['id'],serial:'id'},
   owner_task_attachments:{key:['task_id','position']},
+  task_list_orders:{key:['project_id']},
+  personal_task_order:{key:['singleton']},
   project_assignments:{key:['space_id']},
   sharing_rules:{key:['id']},
   learning_consent:{key:['event_id']},
@@ -229,6 +231,7 @@ export class OwnerPortabilityRepository {
       return cleared;
     }
     if(table==='owner_task_writers')return {...row,name:null};
+    if(table==='task_list_orders'&&row.ordered_by&&typeof row.ordered_by==='object')return {...row,ordered_by:{kind:(row.ordered_by as {kind?:unknown}).kind}};
     // The name Telegram showed for who wrote the message an auto update change read (ADR-0433) stays out too.
     if(table==='owner_task_activity'&&row.source&&typeof row.source==='object')return {...row,source:{...row.source as object,name:null}};
     return row;

@@ -148,8 +148,9 @@ The app is English only.
 
 The mini app shows Tasks, Inbox, Schedules and More inside Telegram, from the button next to the
 message box in your private chat. Tasks shows your open tasks in two ways, with one switch: **List**
-puts each under its project and group, **Board** puts the same tasks by stage, and **Move** on a
-line changes its stage. The picker at the top chooses a list, a project or one of its groups. An
+puts each under its project and group, **Board** puts the same tasks by stage. Drag a task by the
+dots at its end to change its place in its list, or to another stage on the Board; tap the dots for
+the same without dragging. The picker at the top chooses a list, a project or one of its groups. An
 opened task shows the messages it comes from as a chat. To follow a whole topic as one task, tap
 **Add a task**, then **Track a topic instead**. Only your Telegram account gets in, and it asks for
 your dashboard password once per phone ([sign-in](dashboard.md#sign-in)). It runs as a small service
@@ -318,7 +319,9 @@ the message stays unpinned and the switch says so; once the bot has the right, N
 message by itself within 10 minutes. A group with no task of its own is shown its project's open
 tasks. The list holds the current tasks only: an open task nobody touched for 30 days (Settings ›
 Tasks sets the days) waits in the backlog, and the list's last line counts those, such as
-"Backlog: 12" ([ADR-0410](adr/0410-quiet-tasks-wait-in-a-backlog.md)). Tasks show by priority, and within
+"Backlog: 12" ([ADR-0410](adr/0410-quiet-tasks-wait-in-a-backlog.md)). Tasks show in the order you
+or a member dragged them into, until the group posts a newer to-do list
+([ADR-0525](adr/0525-a-list-has-one-order-changed-by-dragging.md)); otherwise by priority, and within
 one priority in the order of the group's newest to-do list
 ([ADR-0412](adr/0412-a-groups-newest-to-do-list-orders-its-tasks.md)). Turn the switch off and Nocheh removes the message
 ([ADR-0396](adr/0396-a-group-keeps-one-pinned-status-message.md)).

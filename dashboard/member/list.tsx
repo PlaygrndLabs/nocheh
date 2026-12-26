@@ -9,7 +9,7 @@
  * their Telegram names.
  */
 import * as React from 'react';
-import {ArrowDown, ArrowUp, CalendarClock, ChevronRight, Eye, GripVertical, Plus, X} from 'lucide-react';
+import {ArrowDown, ArrowUp, CalendarClock, ChevronRight, Eye, Plus, X} from 'lucide-react';
 import type {
   MemberDetail,
   MemberMe,
@@ -41,6 +41,7 @@ import {memberApi, operationId} from './api';
 import {MemberChat} from './chat';
 import {readUi, writeUi} from './launch';
 import {MemberTaskDrawer, historyLines} from './drawer';
+import {lineProps, useDragLines} from '../ui/drag';
 import {FormField} from '../ui/form';
 import {ChoiceChips, ChoiceRow, ChoiceTiles, PickerButton, type Tile} from '../ui/choice';
 import {FloatingAction, SectionCard} from '../ui/phone';
@@ -232,6 +233,13 @@ export function MemberList({
     void saveOrder(next);
   };
 
+  const drag = useDragLines<HTMLElement>({
+    onDrop: (id, {before, after}) => {
+      const rest = order.filter(item => item !== id);
+      move(id, before ? rest.indexOf(before) : rest.indexOf(after ?? '') + 1);
+    },
+  });
+
   const showMore = async () => {
     const list = query(pill === 'done' ? {state: 'done'} : {});
     const current = pill === 'done' ? done : page;
@@ -325,13 +333,15 @@ export function MemberList({
       board={board}
       me={mine}
       place={index}
-      count={listed.length}
       write={write}
-      movable={movable && index !== null}
+      handle={
+        movable &&
+        index !== null &&
+        drag.handle(task.id, {label: t('move_handle', {title: task.title}), onTap: () => setOpen(task.id)})
+      }
       // On the member's own turn, the line hands it on: only where that is what the list is about.
       handTo={write && pill === 'turn' && index !== null ? turns : null}
       onOpen={() => setOpen(task.id)}
-      onMove={to => move(task.id, to)}
       onChanged={refresh}
       onMe={onMe}
     />
@@ -385,13 +395,13 @@ export function MemberList({
             <AlertDescription>{t('read_only_line')}</AlertDescription>
           </Alert>
         )}
-        <section aria-label={projectName} className="space-y-4">
+        <section ref={drag.root} aria-label={projectName} className="space-y-4">
           {failed && <p className="text-sm text-destructive">{t('failed')}</p>}
           {!page && !failed && <Skeleton className="h-40 w-full rounded-xl" />}
           {page && (
             <SectionCard title={listName} count={shown.length}>
               {shown.length ? (
-                <ol aria-label={listName}>
+                <ol aria-label={listName} data-lines="open">
                   {shown.map(task => row(task, pill === 'done' ? null : listed.indexOf(task)))}
                 </ol>
               ) : (
@@ -587,12 +597,10 @@ function ListRow({
   board,
   me,
   place,
-  count,
   write,
-  movable,
+  handle,
   handTo,
   onOpen,
-  onMove,
   onChanged,
   onMe,
 }: {
@@ -601,13 +609,12 @@ function ListRow({
   me: MemberTurnPerson | undefined;
   /** Its place on the open list from 0, shown as P1, P2…; null off that list (done, the backlog). */
   place: number | null;
-  count: number;
   write: boolean;
-  movable: boolean;
+  /** What it is dragged by, where the list has an order. */
+  handle?: React.ReactNode;
   /** The people the member's own turn can go to from the line (Hand on); null where the line offers none. */
   handTo?: MemberTurnPerson[] | null;
   onOpen: () => void;
-  onMove: (to: number) => void;
   onChanged: () => void;
   onMe: () => void;
 }) {
@@ -615,8 +622,6 @@ function ListRow({
   const {t} = words;
   const toast = useToast();
   const [busy, setBusy] = React.useState(false);
-  const [dragging, setDragging] = React.useState(false);
-  const line = React.useRef<HTMLLIElement>(null);
   const open = task.state === 'open';
   const due = dueText(task, words);
   /** One change from the line itself: says so, and the list is read again either way. */
@@ -637,49 +642,15 @@ function ListRow({
     }
   };
   const tick = () => change({state: open ? 'done' : 'open'}, t(open ? 'finished' : 'reopened'));
-  /** Hold and drag: while the handle is held, the line goes where the finger is among its neighbours. */
-  const drag = (event: React.PointerEvent<HTMLButtonElement>) => {
-    if (place === null) return;
-    event.preventDefault();
-    const handle = event.currentTarget;
-    handle.setPointerCapture(event.pointerId);
-    setDragging(true);
-    let at = place;
-    const follow = (moving: PointerEvent) => {
-      const list = line.current?.parentElement;
-      if (!list) return;
-      const lines = [...list.children].filter(item => item !== line.current);
-      const to = lines.filter(item => {
-        const box = item.getBoundingClientRect();
-        return box.top + box.height / 2 < moving.clientY;
-      }).length;
-      at = to;
-      line.current!.style.transform = `translateY(${moving.clientY - event.clientY}px)`;
-    };
-    const drop = () => {
-      handle.removeEventListener('pointermove', follow);
-      handle.removeEventListener('pointerup', drop);
-      handle.removeEventListener('pointercancel', drop);
-      if (line.current) line.current.style.transform = '';
-      setDragging(false);
-      if (at !== place) onMove(at);
-    };
-    handle.addEventListener('pointermove', follow);
-    handle.addEventListener('pointerup', drop);
-    handle.addEventListener('pointercancel', drop);
-  };
   const others = (handTo ?? []).filter(person => !person.me);
   const hands = !!handTo && open && onMyTurn(task, me);
   return (
     <Item
       asChild
       size="sm"
-      className={cn(
-        'flex-nowrap gap-1 rounded-none border-x-0 border-t-0 border-border py-1.5 pr-2 pl-1.5 last:border-b-0',
-        dragging && 'relative z-10 bg-card shadow-lg',
-      )}
+      className="flex-nowrap gap-1 rounded-none border-x-0 border-t-0 border-border py-1.5 pr-2 pl-1.5 last:border-b-0"
     >
-      <li ref={line}>
+      <li {...(handle ? lineProps(task.id) : {})}>
         {write && !task.trashed && task.state !== 'dropped' ? (
           <ItemMedia className="size-9">
             <Checkbox
@@ -737,7 +708,7 @@ function ListRow({
             </span>
           </button>
         </ItemContent>
-        {(hands || movable) && (
+        {(hands || handle) && (
           <ItemActions className="gap-0.5">
             {hands && (
               <DropdownMenu>
@@ -777,27 +748,7 @@ function ListRow({
                 </DropdownMenuContent>
               </DropdownMenu>
             )}
-            {movable && (
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label={t('move_handle', {title: task.title})}
-                onPointerDown={drag}
-                onKeyDown={event => {
-                  if (place === null) return;
-                  if (event.key === 'ArrowUp' && place > 0) {
-                    event.preventDefault();
-                    onMove(place - 1);
-                  } else if (event.key === 'ArrowDown' && place < count - 1) {
-                    event.preventDefault();
-                    onMove(place + 1);
-                  }
-                }}
-                className="cursor-grab touch-none text-muted-foreground active:cursor-grabbing"
-              >
-                <GripVertical aria-hidden />
-              </Button>
-            )}
+            {handle}
           </ItemActions>
         )}
       </li>
@@ -1183,11 +1134,8 @@ export function MemberTrash({me, onMe}: {me: MemberMe; onMe: () => void}) {
                   board={board}
                   me={undefined}
                   place={null}
-                  count={0}
                   write={false}
-                  movable={false}
                   onOpen={() => setOpen(task.id)}
-                  onMove={() => {}}
                   onChanged={() => setVersion(value => value + 1)}
                   onMe={onMe}
                 />

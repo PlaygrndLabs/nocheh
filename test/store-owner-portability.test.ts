@@ -42,6 +42,9 @@ test('owner data travels with its types, and nothing imported acts by itself',
     await source.query(`INSERT INTO owner_task_reminders(id,task_id,remind_at,state,set_by,set_by_account_id,set_by_name,set_in_chat_id,set_in_group_id,batch_id,tries)
       VALUES($1,$2,'2099-01-02T00:00:00Z','pending','person',$3,'Mira','-10042/topic/7','-10042',$4,3)`,['e'.repeat(64),parent,'f'.repeat(64),'b'.repeat(64)]);
     await source.query("INSERT INTO owner_task_writers(task_id,field,by,account_id,name,chat_id,group_id) VALUES($1,'title','person',$2,'Mira','-10042','-10042')",[parent,'f'.repeat(64)]);
+    // The order somebody put a list in (ADR-0525), without the name a member has here.
+    await source.query(`INSERT INTO task_list_orders(project_id,tasks,ordered_by) VALUES($1,$2,'{"kind":"member","name":"Mira"}')`,[project,[parent]]);
+    await source.query('INSERT INTO personal_task_order(tasks) VALUES($1)',[[child]]);
     await source.query("INSERT INTO owner_task_reminder_batches(id,group_id,message) VALUES($1,'-10042','Two reminders')",['b'.repeat(64)]);
     await source.query("INSERT INTO owner_task_activity(task_id,actor,origin,changes) VALUES($1,'{\"kind\":\"owner\"}','dashboard','{\"title\":\"Plan the beds\"}')",[parent]);
     // Twelve history entries: as text, 10 would sort before 2.
@@ -80,6 +83,8 @@ test('owner data travels with its types, and nothing imported acts by itself',
       [{set_by:'person',set_by_account_id:'f'.repeat(64),set_by_name:null,set_in_chat_id:'-10042/topic/7',set_in_group_id:'-10042',batch_id:null,tries:0}]);
     assert.deepEqual((await target.query('SELECT task_id,field,by,account_id,name,chat_id,group_id FROM owner_task_writers')).rows,
       [{task_id:parent,field:'title',by:'person',account_id:'f'.repeat(64),name:null,chat_id:'-10042',group_id:'-10042'}]);
+    assert.deepEqual((await target.query('SELECT project_id,tasks,ordered_by FROM task_list_orders')).rows,[{project_id:project,tasks:[parent],ordered_by:{kind:'member'}}]);
+    assert.deepEqual((await target.query('SELECT tasks FROM personal_task_order')).rows,[{tasks:[child]}]);
     assert.ok(!records.some(r=>r.table==='owner_task_reminder_batches'));
     assert.equal((await target.query('SELECT count(*)::int AS count FROM owner_task_reminder_batches')).rows[0].count,0);
     // A changed setting on the target wins; an untouched one takes the imported value.

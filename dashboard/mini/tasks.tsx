@@ -5,6 +5,7 @@
  * a button adds one, and a task opens as its own page. The backlog and the dropped, archived and trashed tasks are
  * reached from More.
  */
+import * as React from 'react';
 import {useDeferredValue, useRef, useState} from 'react';
 import {ListChecks, ListFilter, ListTree, Search, SquareKanban, Tag, X} from 'lucide-react';
 import {Button} from '@/components/ui/button';
@@ -35,6 +36,7 @@ import {
   type TaskSettings,
   type TaskStatus,
 } from '../pages/tasks/model';
+import {useTaskOrder} from '../pages/tasks/order';
 import {AddTask} from './add';
 import {PhoneBoard} from './board';
 import {ByPlace} from './by-place';
@@ -72,13 +74,14 @@ export function PhoneTasks() {
   const [searching, setSearching] = useState(false);
   const [sheet, setSheet] = useState<'list' | 'tag' | 'track' | null>(null);
   const query = useDeferredValue(search.trim());
-  const list = useResource<TaskPage>(
-    // The board shows the very tasks of the open list.
+  // The board shows the very tasks of the open list.
+  const path =
     `/tasks?${taskQueries[view === 'board' ? 'open' : view]}&scope=${encodeURIComponent(scope)}&limit=${LIMIT}` +
-      (group ? `&group=${encodeURIComponent(group)}` : '') +
-      (tag ? `&tag=${encodeURIComponent(tag)}` : '') +
-      (query ? `&q=${encodeURIComponent(query)}` : ''),
-  );
+    (group ? `&group=${encodeURIComponent(group)}` : '') +
+    (tag ? `&tag=${encodeURIComponent(tag)}` : '') +
+    (query ? `&q=${encodeURIComponent(query)}` : '');
+  const list = useResource<TaskPage>(path);
+  const {tasks, put} = useTaskOrder(path, list.data);
   // The lists, tags and statuses stay on screen while another view of the tasks loads.
   const known = useRef<TaskPage | null>(null);
   if (list.data) known.current = list.data;
@@ -98,7 +101,6 @@ export function PhoneTasks() {
         : 'Tasks';
 
   let groups: Group[] = [];
-  const tasks = list.data?.tasks ?? [];
   if (list.data && view === 'today') {
     const today = list.data.today;
     groups = [
@@ -124,7 +126,7 @@ export function PhoneTasks() {
   const line = (
     task: Task,
     shown: {scope: string; group: string | null},
-    moves?: {column: TaskStatus | null; onMove: () => void},
+    moves?: {column?: TaskStatus; handle?: React.ReactNode; run?: string},
   ) => (
     <Line
       key={task.id}
@@ -288,15 +290,20 @@ export function PhoneTasks() {
               scopes={scopes}
               shown={place}
               find={chats.find}
-              lines={(some, shown) => some.map(task => line(task, shown))}
+              settings={list.data.settings}
+              line={(task, shown, handle) => line(task, shown, {handle})}
+              put={(task, change) => void put(task, change)}
             />
           ) : view === 'board' ? (
             <PhoneBoard
               tasks={tasks}
-              archived={task => scopes.find(row => row.id === task.project_id)?.state === 'archived'}
+              scopes={scopes}
               settings={list.data.settings}
               scope={scope}
-              line={(task, column, onMove) => line(task, place, {column, onMove})}
+              line={(task, {named, ...moves}) =>
+                line(task, named ? {scope: task.project_id ?? 'personal', group: null} : place, moves)
+              }
+              put={(task, change) => void put(task, change)}
             />
           ) : (
             groups.map(group => (
