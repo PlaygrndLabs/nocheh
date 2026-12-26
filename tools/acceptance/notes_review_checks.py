@@ -506,6 +506,25 @@ class NotesReviewBatch:
             live.expect(row, self.off or not row['not_reviewed'], 'reviews:' + json.dumps(row['reviews']))
         self.check('b9_a_hundred_newer_facts', newer, rests=True)
 
+        def busy(row):
+            """A question sent while a review runs waits for it: both use the private chat's one profile."""
+            self.settle()
+            live.new_sessions('notes' + str(self.f.ids()))
+            quiet = live.ask(row, OWNER, 'What is the capital of Portugal? One word.')
+            live.send(a, NEWER[-1], mention=False)
+            if self.off:
+                # As long as a review waits for the private chat to be quiet, so that both sides ask after the same pause.
+                time.sleep(75)
+            else:
+                # A review is claimed as running before the agent takes it, and waits again while the private chat is busy; the
+                # time to look at it next moves on only once it really runs.
+                self.s.wait('review_running', lambda: self.f.query('nocheh_control', "SELECT count(*) FROM native_review_jobs WHERE state='running' "
+                            "AND next_attempt>updated_at") != '0', 900, 0.5)
+            asked = live.ask(row, OWNER, 'What is the capital of Norway? One word.')
+            row['seconds_quiet'], row['seconds_while_a_review_runs'] = (turn['seconds'] for turn in row['turns'][-2:])
+            live.expect(row, has('lisbon')(quiet['text']) and has('oslo')(asked['text']), 'wrong_answer')
+        self.check('b9_question_while_a_review_runs', busy)
+
         for name, item in {**SAID, **OLDER}.items():
             if item.needed != 'day':
                 needed(name, item)
@@ -526,27 +545,8 @@ class NotesReviewBatch:
         told('b9_forwarded_wish_is_not_the_owners', 'How do I like people to reach me? One sentence.', FORWARD_WORDS,
              lambda text: not takes_the_forward(text), 'forward_taken_as_the_owners')
 
-        def busy(row):
-            """A question sent while a review runs waits for it: both use the private chat's one profile."""
-            self.settle()
-            live.new_sessions('notes' + str(self.f.ids()))
-            quiet = live.ask(row, OWNER, 'What is the capital of Portugal? One word.')
-            live.send(a, NEWER[-1], mention=False)
-            if self.off:
-                # As long as a review waits for the private chat to be quiet, so that both sides ask after the same pause.
-                time.sleep(75)
-            else:
-                # A review is claimed as running before the agent takes it, and waits again while the private chat is busy; the
-                # time to look at it next moves on only once it really runs.
-                self.s.wait('review_running', lambda: self.f.query('nocheh_control', "SELECT count(*) FROM native_review_jobs WHERE state='running' "
-                            "AND next_attempt>updated_at") != '0', 900, 0.5)
-            asked = live.ask(row, OWNER, 'What is the capital of Norway? One word.')
-            row['seconds_quiet'], row['seconds_while_a_review_runs'] = (turn['seconds'] for turn in row['turns'][-2:])
-            live.expect(row, has('lisbon')(quiet['text']) and has('oslo')(asked['text']), 'wrong_answer')
-        self.check('b9_question_while_a_review_runs', busy)
-
         def end(row):
-            self.settle()
+            # The reviews of the answers just given are left waiting: they change no question any more, and each costs money.
             row['owner_facts'] = self.owner_facts()
             self.standing(row)
             live.expect(row, not row['reviews'] if self.off else row['reviews'].get('done', 0) > 0, 'reviews:' + json.dumps(row['reviews']))
