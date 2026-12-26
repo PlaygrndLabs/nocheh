@@ -2,6 +2,7 @@ import {admin,type Reader} from '../access.js';
 import {canonical,digest} from '../archive.js';
 import {HttpError,object,string} from '../http.js';
 import {observedSource} from '../observed-source.js';
+import {messageText} from '../rich-message.js';
 import {sourceObjectId} from '../source-model.js';
 import type {SourceAccessRepository} from './access.js';
 import type {SourcePortabilityRepository} from './source-portability.js';
@@ -39,10 +40,12 @@ export class ImportRepository {
    * One message of a Telegram Desktop export (ADR-0464). What the archive holds already is not stored again, whether Nocheh
    * received it itself or an earlier export brought it: it counts as a duplicate and only the reactions on it are taken over.
    * A copy is kept all the same when the export has a photo or file that the archive lacks: of a message Nocheh received, as
-   * evidence beside the live one (ADR-0156), and of an imported one as its newer version.
+   * evidence beside the live one (ADR-0156), and of an imported one as its newer version. A rich message gets its words as
+   * its text (ADR-0514).
    */
   private async exported(principal:Reader,body:Record<string,unknown>,job?:any){
-    const {value,id}=sourceIdentity(body.event),place=exportedPlace(body.export),control=this.control,own=observedSource(value).object;
+    const {value:offered,id}=sourceIdentity(body.event),value={...offered,text:messageText(offered.text,offered.payload)};
+    const place=exportedPlace(body.export),control=this.control,own=observedSource(value).object;
     const held=await heldMessage(this.access.stores.archive,value,id,place),again=held?.events.has(id)===true;
     const supplied=Array.isArray(body.artifacts)&&body.artifacts.some(item=>object(item).state==='pending'&&!String(object(item).source_ref).startsWith('desktop:thumbnail:'));
     let result:{id:string;reference:SourceReference;duplicate:boolean;telegram_replies:number;held?:true;live_copy?:true};
@@ -51,7 +54,7 @@ export class ImportRepository {
       // The same record again finishes an import that was cut short, also when its chat has another name by now. A copy of a
       // message that is held stands with it: under its number, and in its topic, which an export only tells by replies.
       const known=held&&{...value,source_id:held.identity.external_id,payload:{...value.payload as object,topic_id:held.topic}};
-      const event=again?(await this.sources.record(principal,id)).event:known?{...known,source:{...observedSource(known),object:held.identity}}:body.event;
+      const event=again?(await this.sources.record(principal,id)).event:known?{...known,source:{...observedSource(known),object:held.identity}}:value;
       result=await this.sources.import(principal,{...body,event});
       if((await this.access.retirements?.liveCopies([result.id]))?.has(result.id))result={...result,live_copy:true};
     }

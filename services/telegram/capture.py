@@ -43,7 +43,8 @@ def checklist_text(checklist):
 
 
 def message_text(message):
-    """The words of a message: its text, else its caption, else a checklist's title and tasks."""
+    """The words of a message: its text, else its caption, else a checklist's title and tasks. None for a rich message,
+    whose words the archive reads from its blocks (ADR-0514)."""
     return message.get('text', message.get('caption')) if 'text' in message or 'caption' in message else checklist_text(message.get('checklist'))
 
 

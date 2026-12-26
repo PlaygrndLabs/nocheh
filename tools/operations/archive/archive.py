@@ -87,7 +87,8 @@ def message_text(value):
 
 def desktop_text(message):
     """An exported message's words: its text, else a to-do list's title and items (ADR-0354). An export does not say
-    which items are done, so each item is a plain "- " line, never a ticked or empty box."""
+    which items are done, so each item is a plain "- " line, never a ticked or empty box. A rich message's words are read
+    from its blocks when the archive takes it in (ADR-0514)."""
     text=message_text(message.get('text'))
     todo=message.get('todo_list')
     if text or not isinstance(todo,dict): return text

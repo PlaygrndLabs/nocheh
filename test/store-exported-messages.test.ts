@@ -187,6 +187,25 @@ test('the older messages of a group that became a supergroup are found or stored
   }finally{await close();}
 });
 
+// ADR-0514. An export writes the words of a rich message in its blocks, and none as its text.
+test('an exported rich message brings its words, and one an earlier import stored without them stays as it is',fixture,async()=>{
+  const {s,stores,after,tail,live,bring,count,close}=await open('exported-rich'),chat={id:tail,type:'private_supergroup'};
+  const rich=(...lines:string[])=>({rich_message:{part:false,rtl:false,blocks:lines.map(text=>({type:'paragraph',text:{type:'plain',text}}))}});
+  const words=async(id:string)=>(await stores.archive.query('SELECT original_text FROM events WHERE id=$1',[id])).rows[0].original_text?.toString()??null;
+  try{
+    const page:Exported[]=[{id:5,at:0,...rich('Open day','Bring gloves')},{id:6,at:1,...rich('Water the beds')},{id:7,at:2,...rich('Dana weighs')}],{message,revision,key}=written(chat,page[1]!);
+    const older=(await s.capture.capture({version:1,key,origin:'import',bot_id:'desktop-export',kind:'telegram_desktop_message',scope:after,source_id:'6',revision,occurred_at:message.date_unixtime,
+      text:'',payload:{chat:{...chat,name:'Garden club'},message}})).source.reference.id,received=await live(after,7,2,null,{rich_message:{blocks:[{type:'paragraph',text:'Dana weighs'}]}});
+    const results=await bring(after,chat,page);
+    assert.deepEqual([results.map(result=>result.duplicate),ids(results).slice(1),await count(after)],[[false,true,true],[older,received],3]);
+    assert.deepEqual([await words(results[0].id),await words(older)],['Open day\nBring gloves','']);
+    assert.deepEqual([ids(await bring(after,chat,page)),await count(after)],[ids(results),3]);
+    // Edited since, it is stored as its newer version, which has them.
+    const [newer]=ids(await bring(after,chat,[{id:6,at:1,edited:local(9),...rich('Water the beds','And the pots')}])) as [string];
+    assert.deepEqual([await words(newer),await count(after)],['Water the beds\nAnd the pots',4]);
+  }finally{await close();}
+});
+
 test('the reactions an export lists are kept beside their message, as the last import showed them',fixture,async()=>{
   const {stores,basic,tail,live,bring,count,close}=await open('exported-reactions'),chat={id:tail,type:'private_group'};
   const by=(...people:[number|string,number][])=>people.map(([who,at])=>({from:'Person '+who,from_id:typeof who==='number'?'user'+who:who,date:local(at)}));

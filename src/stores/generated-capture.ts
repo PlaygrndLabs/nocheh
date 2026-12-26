@@ -1,5 +1,6 @@
 import {canonical,digest,envelope,type Envelope} from '../archive.js';
 import {HttpError} from '../http.js';
+import {messageText} from '../rich-message.js';
 import {originalEnvelope,type CapturedSource} from './archive.js';
 import {DerivedRepository} from './derived.js';
 import {OperationRepository} from './operations.js';
@@ -11,11 +12,12 @@ const messageMethods=new Set(['sendMessage','sendRichMessage','sendPhoto','sendA
   'editMessageMedia','editMessageLiveLocation','stopMessageLiveLocation','editMessageReplyMarkup']);
 const record=(value:unknown):Record<string,unknown>=>value!==null&&typeof value==='object'&&!Array.isArray(value)?value as Record<string,unknown>:{};
 
-/** Only observed Telegram Message responses count as evidence of delivered speech.
+/** The originals an observation brings. A message that came in as a rich message gets its words as its text (ADR-0514).
+ * Only observed Telegram Message responses count as evidence of delivered speech.
  * Boolean/MessageId-only responses cannot reconstruct a message from its draft. */
 export function captureEvidence(input:unknown):{value:Envelope;originals:Envelope[];generated:boolean} {
   const value=envelope(input);
-  if(value.origin!=='generated')return {value,originals:[originalEnvelope(value)],generated:false};
+  if(value.origin!=='generated')return {value,originals:[originalEnvelope({...value,text:messageText(value.text,value.payload)})],generated:false};
   const originals:Envelope[]=[];
   if((value.channel??'telegram')!=='telegram'||value.kind!=='outbound_result')return {value,originals,generated:true};
   const payload=value.payload;

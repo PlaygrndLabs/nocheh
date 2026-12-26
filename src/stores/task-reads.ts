@@ -5,6 +5,7 @@ import {appAccount} from '../assistant-policy.js';
 import {chatHistorySql,chats as directory,isChatApp,isChatMessage} from '../chats.js';
 import {attachmentRefs,canonical,digest} from '../archive.js';
 import {HttpError,object} from '../http.js';
+import {messageText} from '../rich-message.js';
 import type {RuntimeCall} from '../runtime.js';
 import {archiveScopes,groupSpace,parentSpace} from '../spaces.js';
 import type {ArchiveRepository,CapturedSource} from './archive.js';
@@ -247,6 +248,8 @@ const saidIn=(where:string|null,{space,whole}:Audience):where is string=>where==
 type Spoken={object:string;space:string;message:ShownMessage;seen:string[]};
 /** One message of a chat: who sent it and what it answers are `by`. */
 type Part={object:string;at:number;by:string[]|null};
+/** The version of an edited message before the edit: as its app sent it, and its words. */
+type Earlier={message:Record<string,unknown>;words:string};
 /** What a trial read answered, with the question it was asked, applying nothing (ADR-0438). */
 export type TrialRead={state:'trial';changes:Asked[];question:Record<string,unknown>;chat:number;characters:number;seconds:number;usage:unknown};
 
@@ -666,7 +669,7 @@ export class TaskReadRepository {
       const {name,own}=sender(message,bots);
       if(own)continue;
       const list=checklistOf(payload);
-      const words=list?cut([list.title,...list.items.slice(0,12).map(item=>(item.done?'[x] ':'[ ] ')+item.text)].join(' | '),WORKFLOW_TEXT*2):cut(value?.text,WORKFLOW_TEXT);
+      const words=list?cut([list.title,...list.items.slice(0,12).map(item=>(item.done?'[x] ':'[ ] ')+item.text)].join(' | '),WORKFLOW_TEXT*2):cut(messageText(value?.text,payload),WORKFLOW_TEXT);
       if(!words)continue;
       const topic=topicName(space,group);
       const entry={at:minute(Number(row.at)),...(topic?{topic}:{}),...(name?{from:name}:{}),...(list?{checklist:true}:{}),text:words};
@@ -1229,17 +1232,18 @@ export class TaskReadRepository {
     await this.s.control.query('UPDATE task_reads SET state=$2,reason=$3,updated_at=now() WHERE event_id=$1 AND round=$4',[id,state,reason,round]);
   }
 
-  /** The version of a message before the edit `id`, as its app sent it, or null when Nocheh has none. */
-  private async versionBefore(id:string):Promise<{id:string;message:Record<string,unknown>}|null> {
-    const before=(await this.s.archive.pool.query(`SELECT e.id,convert_from(e.payload,'UTF8') AS payload FROM events e
+  /** The version of a message before the edit `id`, or null when Nocheh has none. */
+  private async versionBefore(id:string):Promise<Earlier&{id:string}|null> {
+    const before=(await this.s.archive.pool.query(`SELECT e.id,convert_from(e.payload,'UTF8') AS payload,e.original_text FROM events e
         JOIN source_observations o ON o.event_id=e.id JOIN source_revisions r ON r.id=o.revision_id
       WHERE r.object_id=(SELECT r2.object_id FROM source_observations o2 JOIN source_revisions r2 ON r2.id=o2.revision_id WHERE o2.event_id=$1 LIMIT 1)
         AND e.id<>$1 AND e.kind='telegram_update' AND e.revision ~ '^[0-9]{1,18}$'
         AND e.revision::numeric<(SELECT revision::numeric FROM events WHERE id=$1 AND revision ~ '^[0-9]{1,18}$')
       ORDER BY e.revision::numeric DESC,e.id DESC LIMIT 1`,[id])).rows[0];
     if(!before)return null;
-    let earlier:unknown=null;try{const payload=JSON.parse(before.payload);earlier=payload?.edited_message??payload?.message;}catch{return null;}
-    return earlier&&typeof earlier==='object'?{id:before.id,message:earlier as Record<string,unknown>}:null;
+    let payload:any;try{payload=JSON.parse(before.payload);}catch{return null;}
+    const message=payload?.edited_message??payload?.message;
+    return message&&typeof message==='object'?{id:before.id,message,words:messageText(before.original_text?.toString(),payload)??''}:null;
   }
 
   /** Whether nothing of this message reached the list: its read still waits, or was given up. */
@@ -1317,7 +1321,7 @@ export class TaskReadRepository {
       // The message it answers or is put on comes with the tasks that one was about when it was read: the words of a branch's post
       // need not be the task's. What a chat leaves out, such as Nocheh's own message, comes from what memory reads with this one.
       const told=await this.tasksOf(context.observations.map(item=>item.source.id));
-      const built=this.question(source,space,project.name,view,context,found?{version:Number(found.version),items:found.items}:null,workflow,suggested,chat,at,pulls,names,told,await this.reasons(view,at??Math.floor(Date.now()/1000)),on&&await this.under(on,view),before&&!await this.unread(before.id)?before.message:null);
+      const built=this.question(source,space,project.name,view,context,found?{version:Number(found.version),items:found.items}:null,workflow,suggested,chat,at,pulls,names,told,await this.reasons(view,at??Math.floor(Date.now()/1000)),on&&await this.under(on,view),before&&!await this.unread(before.id)?before:null);
       if('skip' in built)return {state:'skipped',reason:built.skip};
       aliases=built.aliases;list=built.list;
       const started=Date.now(),response=await this.call(id,space,binding,built.payload,built.seen);
@@ -1478,7 +1482,7 @@ export class TaskReadRepository {
       const value=guarded.value as any,payload=value?.payload??{},edited=payload.edited_message&&typeof payload.edited_message==='object',message=edited?payload.edited_message:payload.message??{};
       // An export names its sender by name and account id alone, and brings Nocheh's own messages too, which are left out (ADR-0447).
       const {name,account,own}=sender(message,bots);
-      const list=own?null:checklistOf(payload),words=[typeof value?.text==='string'?value.text:''];let worded=!!list||!!words[0]!.trim();
+      const list=own?null:checklistOf(payload),words=[messageText(value?.text,payload)??''];let worded=!!list||!!words[0]!.trim();
       // A voice note is read by what it says, a file by its text, which starts with its summary (ADR-0425), and a picture by what it
       // shows and the text in it.
       const selected=own||list?[]:(await s.access.stores.derived.query(`SELECT artifact_id,kind FROM derivative_selections WHERE event_id=$1
@@ -1598,17 +1602,17 @@ export class TaskReadRepository {
    */
   private question(source:CapturedSource,space:string,project:string,view:AutoView,context:PreparedLearningContext,state:ListState|null,workflow:HowItWorks,
     suggested:readonly {event:string;index:number;title:string}[],chat:{messages:Record<string,unknown>[];seen:string[]},sent:number|null,pulls:readonly Record<string,unknown>[],names:EmojiNames,
-    told:ReadonlyMap<string,string[]>,reasons:ReadonlyMap<string,string>,under:{entry:Record<string,unknown>;seen:string[]}|null,before:Record<string,unknown>|null=null):{payload:Record<string,unknown>;aliases:Aliases;seen:string[];list:ListKept|null}|{skip:string} {
+    told:ReadonlyMap<string,string[]>,reasons:ReadonlyMap<string,string>,under:{entry:Record<string,unknown>;seen:string[]}|null,before:Earlier|null=null):{payload:Record<string,unknown>;aliases:Aliases;seen:string[];list:ListKept|null}|{skip:string} {
     const app=isChatApp(source.channel)?source.channel:'telegram',chats=directory();
     const {aliases,taskName,byAccount}=named(view);
     const seen:string[]=[...chat.seen,...under?.seen??[]];
-    const brief=(item:PreparedLearningContext['observations'][number],limit:number,before:Record<string,unknown>|null=null)=>{
+    const brief=(item:PreparedLearningContext['observations'][number],limit:number,was:string|null=null)=>{
       const value=item.value as any,payload=value?.payload??{};
       const kind=['message','edited_message','channel_post','edited_channel_post','message_reaction'].find(name=>payload[name]&&typeof payload[name]==='object');
       const message=kind?payload[kind]:null,from=message?.from??message?.user??null;
       const name=cut([from?.first_name,from?.last_name].filter(part=>typeof part==='string').join(' '),100);
       const known=from?.id===undefined||from?.id===null?undefined:byAccount.get(appAccount(app,String(from.id))??'');
-      const said=before&&typeof value?.text==='string'?withEdit(typeof before.text==='string'?before.text:typeof before.caption==='string'?before.caption:'',value.text):value?.text;
+      const now=messageText(value?.text,payload),said=was!==null&&now!==null?withEdit(was,now):now;
       const words=[said,...item.derivatives.map(derivative=>(derivative.value as any)?.text)].filter(text=>typeof text==='string'&&text.trim()).join('\n');
       const text=cut(words,limit);if(text)seen.push(text);if(name)seen.push(name);
       const reaction=kind==='message_reaction'?reactionWords(message.new_reaction,names):[];seen.push(...reaction);
@@ -1628,7 +1632,7 @@ export class TaskReadRepository {
       return [...kept.values()];
     };
     const replied=new Set(context.replied_to??[]);
-    let message:Record<string,unknown>=brief(own,4000,before),list:ListKept|null=null;
+    let message:Record<string,unknown>=brief(own,4000,before?.words),list:ListKept|null=null;
     const event=checklistOf((own.value as any)?.payload),again=new Set<string>();
     if(event) {
       // An update of the list older than one already read says nothing new.
@@ -1687,7 +1691,7 @@ export class TaskReadRepository {
     const place=chats.get(space),group=place?.kind==='topic'?chats.get(chats.parentOf(space)??''):place;
     // An edited message also says when it was first sent (ADR-0506): all but what the edit brought was said then, and the work may
     // have gone on since. The items of a to-do list say themselves what was just done to them.
-    const first=before&&!event&&Number.isSafeInteger(before.date)?before.date as number:null;
+    const first=before&&!event&&Number.isSafeInteger(before.message.date)?before.message.date as number:null;
     // Waiting new-task suggestions go by short names, so the reader can say a message is about one instead of adding it twice.
     if(suggested.length)aliases.suggested=Object.fromEntries(suggested.map((entry,index)=>['s'+(index+1),entry]));
     const payload={

@@ -79,14 +79,14 @@ test('auto update reads each group message once and keeps the project\'s tasks c
   let serial=1000;const start=(Math.floor(Date.now()/86400000)+21)*86400+8*3600;
   const when=(minute:number)=>new Date((start+minute*60)*1000).toISOString().slice(0,16).replace('T',' '),day=when(0).slice(0,10);
   // One Telegram update of GP1's topic 7 (or of another chat), `at` minutes after the start. An edit keeps the minute its
-  // message was `sent`, as Telegram does.
-  const say=async(from:string,text:string,at:number,{chat=GP1,topic=GP1_TOPIC_KEY as string|null,name='Person',edit=0,reaction=0,reply=0,sent=at,checked=true}:{chat?:string;topic?:string|null;name?:string;edit?:number;reaction?:number;reply?:number;sent?:number;checked?:boolean}={})=>{
+  // message was `sent`, as Telegram does. A `rich` one is kept without its words, as each was before ADR-0514.
+  const say=async(from:string,text:string,at:number,{chat=GP1,topic=GP1_TOPIC_KEY as string|null,name='Person',edit=0,reaction=0,reply=0,sent=at,checked=true,rich=false}:{chat?:string;topic?:string|null;name?:string;edit?:number;reaction?:number;reply?:number;sent?:number;checked?:boolean;rich?:boolean}={})=>{
     const update=++serial,id=edit||update,group=chat.startsWith('-');
     const base={date:start+sent*60,chat:{id:Number(chat),type:group?'supergroup':'private',...(group?{title:'Fixture group'}:{})}};
     const payload=reaction?{update_id:update,message_reaction:{...base,message_id:reaction,user:{id:Number(from),is_bot:false,first_name:name},old_reaction:[],new_reaction:[{type:'emoji',emoji:text}]}}
-      :{update_id:update,[edit?'edited_message':'message']:{...base,message_id:id,...(edit?{edit_date:start+at*60}:{}),...(topic?{message_thread_id:Number(topic),is_topic_message:true}:{}),from:{id:Number(from),is_bot:false,first_name:name},text,...(reply?{reply_to_message:{...base,message_id:reply}}:{})}};
+      :{update_id:update,[edit?'edited_message':'message']:{...base,message_id:id,...(edit?{edit_date:start+at*60}:{}),...(topic?{message_thread_id:Number(topic),is_topic_message:true}:{}),from:{id:Number(from),is_bot:false,first_name:name},...(rich?{rich_message:{blocks:text.split('\n').map(line=>({type:'paragraph',text:line}))}}:{text}),...(reply?{reply_to_message:{...base,message_id:reply}}:{})}};
     const envelope:Envelope={version:1,key:key+':'+update,origin:'live',bot_id:key,kind:'telegram_update',scope:chat,source_id:String(reaction?update:id),revision:String(update),
-      occurred_at:String(start+at*60),text:reaction?null:text,payload};
+      occurred_at:String(start+at*60),text:reaction||rich?null:text,payload};
     const reference=(await s.capture.capture(envelope)).source.reference;if(checked)await s.guards.prepare(reference,'fixture',s.detect);return {...reference,message:id};
   };
   const row=async(id:string)=>(await db.query('SELECT state,reason,tries,project_id,applied,unsure FROM task_reads WHERE event_id=$1',[id])).rows[0];
@@ -272,6 +272,16 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     await say(MEMBER_GP,'The totals come first, then the taxes',9,{name:'Mira',edit:900001,sent:3});
     await s.taskReads.run();
     assert.deepEqual([asked.at(-1)!.message.text,'first_sent' in asked.at(-1)!.message],['The totals come first, then the taxes',false]);
+    // ADR-0514: a rich message is read by what its blocks say, and so is what an edit of it brought, also in the chat of a later read.
+    const headed=await say(MEMBER_GP,'Release plan\nInvoices come first',9,{name:'Mira',rich:true});
+    await s.taskReads.run();
+    assert.equal(asked.at(-1)!.message.text,'Release plan Invoices come first');
+    await say(MEMBER_GP,'Release plan\nInvoices come first\nRefunds after them',9,{name:'Mira',rich:true,edit:headed.message});
+    await s.taskReads.run();
+    assert.equal(asked.at(-1)!.message.text,'Release plan Invoices come first {+Refunds after them+}');
+    await say(OWNER,'A good plan',9,{name:'Owner'});
+    await s.taskReads.run();
+    assert.ok(asked.at(-1)!.chat.some((entry:any)=>entry.text==='Release plan Invoices come first Refunds after them'));
 
     // Who may not use Nocheh in the group moves no task, and neither does a chat with no project or the owner's private chat.
     const before=asked.length;
@@ -460,12 +470,13 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     assert.equal(await s.taskReads.learnWorkflows(10),0,'too few messages yet');
     assert.deepEqual([(await flow()).note,learned.length],['',0]);
     assert.equal(await s.taskReads.learnWorkflows(10),0,'looked at again a day later, not at once');
-    for(let index=0;index<30;index++)await say(index%2?MEMBER_GP:OWNER,'Step '+index+' goes to review',20+index,{name:index%2?'Mira':'Owner',topic:index%3?GP1_TOPIC_KEY:null});
+    for(let index=0;index<30;index++)await say(index%2?MEMBER_GP:OWNER,'Step '+index+' goes to review',20+index,{name:index%2?'Mira':'Owner',topic:index%3?GP1_TOPIC_KEY:null,rich:index===4});
     await db.query(`DELETE FROM task_reads WHERE state='pending'`);
     await db.query(`UPDATE task_workflows SET next_at=now() WHERE group_id=$1`,[GP1]);
     assert.equal(await s.taskReads.learnWorkflows(10),1);
     const lesson=learned[0]!;
     assert.deepEqual([lesson.project,lesson.messages.at(-1).text,lesson.messages.at(-1).from],['P1','Step 29 goes to review','Mira'],'newest last');
+    assert.ok(lesson.messages.some((entry:any)=>entry.text==='Step 4 goes to review'),'a rich message too (ADR-0514)');
     assert.ok(lesson.messages.length>=30&&lesson.messages.some((entry:any)=>entry.topic)&&lesson.messages.some((entry:any)=>!entry.topic),'the group and its topics');
     assert.ok(!JSON.stringify(lesson).includes('saffronpass')&&!/[a-f0-9]{64}/.test(JSON.stringify(lesson)),'secret-checked, and no ids');
     let noted=await flow();
@@ -673,7 +684,7 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     while(await s.taskReads.scanNext());
     assert.equal(scanned.length,1,'one window holds them all');
     const window=scanned[0]!;
-    assert.ok(window.messages.some((entry:any)=>entry.text==='Step 0 goes to review')&&window.messages.some((entry:any)=>entry.text==='Step 29 goes to review'));
+    assert.ok([0,4,29].every(step=>window.messages.some((entry:any)=>entry.text==='Step '+step+' goes to review')),'the rich one too (ADR-0514)');
     assert.ok(!window.messages.some((entry:any)=>entry.text==='Liked the plan'),'what auto update read is not read again');
     assert.deepEqual([window.workflow,window.today.slice(0,10),window.history.from<window.history.to],[undefined,day,true],'read on the day of its last message');
     assert.ok(!JSON.stringify(window).includes('saffronpass')&&!/[a-f0-9]{64}/.test(JSON.stringify(window)),'secret-checked, and no ids');
