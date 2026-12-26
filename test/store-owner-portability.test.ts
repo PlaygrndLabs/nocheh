@@ -45,6 +45,12 @@ test('owner data travels with its types, and nothing imported acts by itself',
     // The order somebody put a list in (ADR-0525), without the name a member has here.
     await source.query(`INSERT INTO task_list_orders(project_id,tasks,ordered_by) VALUES($1,$2,'{"kind":"member","name":"Mira"}')`,[project,[parent]]);
     await source.query('INSERT INTO personal_task_order(tasks) VALUES($1)',[[child]]);
+    // One that a newer to-do list of its project ended stays behind.
+    const shed='8'.repeat(64),roof='7'.repeat(64);
+    for(const pool of pools)await pool.query("INSERT INTO projects(id,name,state,revision) VALUES($1,'Shed','active',1)",[shed]);
+    await source.query("INSERT INTO owner_tasks(id,title,status_id,origin,project_id) VALUES($1,'Mend the roof','todo','chat',$2)",[roof,shed]);
+    await source.query("INSERT INTO task_checklists(group_id,message_id,items) VALUES('-10042','90',$1)",[JSON.stringify({x:{task:roof,n:1}})]);
+    await source.query('INSERT INTO task_list_orders(project_id,tasks) VALUES($1,$2)',[shed,[roof]]);
     await source.query("INSERT INTO owner_task_reminder_batches(id,group_id,message) VALUES($1,'-10042','Two reminders')",['b'.repeat(64)]);
     await source.query("INSERT INTO owner_task_activity(task_id,actor,origin,changes) VALUES($1,'{\"kind\":\"owner\"}','dashboard','{\"title\":\"Plan the beds\"}')",[parent]);
     // Twelve history entries: as text, 10 would sort before 2.
@@ -60,7 +66,7 @@ test('owner data travels with its types, and nothing imported acts by itself',
       let after:string|null=null;
       do {const page=await from.page(owner,table,after,1);records.push(...page.records);after=page.next;} while(after);
     }
-    assert.equal(records.filter(r=>r.table==='owner_tasks').length,2);
+    assert.equal(records.filter(r=>r.table==='owner_tasks').length,3);
     // Import the way the Python side does: tasks whose parent is missing wait for another pass.
     let waiting=records;
     while(waiting.length) {

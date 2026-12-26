@@ -2195,9 +2195,6 @@ export class TaskRepository {
     await db.query(`INSERT INTO owner_tasks(id,title,notes,status_id,state,priority,start_on,start_time,due_on,due_time,repeat,parent_id,position,project_id,group_id,tags,
       properties,external,origin,source_event,created_by,project_since,created_by_account) SELECT $2,title,notes,$3,'open',priority,$4,start_time,$5,due_time,repeat,parent_id,position,project_id,group_id,tags,
       properties,'{}'::jsonb,'repeat',source_event,created_by,CASE WHEN project_id IS NULL THEN NULL ELSE now() END,created_by_account FROM owner_tasks WHERE id=$1 ON CONFLICT(id) DO NOTHING`,[id,copy,first.id,move(task.start_day),anchor?move(task.due_day):next]);
-    // The next one stands where this one stood, in a list somebody put in order.
-    await this.holdOrder(db,task.project_id);
-    await db.query(`UPDATE ${task.project_id?'task_list_orders':'personal_task_order'} SET tasks=array_replace(tasks,$1,$2) WHERE $1=ANY(tasks) AND NOT $2=ANY(tasks)`,[id,copy]);
     await db.query('INSERT INTO owner_task_people(task_id,entity_id,role) SELECT $2,entity_id,role FROM owner_task_people WHERE task_id=$1 ON CONFLICT DO NOTHING',[id,copy]);
     await db.query('INSERT INTO owner_task_links(task_id,other_id,kind) SELECT $2,other_id,kind FROM owner_task_links WHERE task_id=$1 AND other_id<>$2 ON CONFLICT DO NOTHING',[id,copy]);
     await db.query('INSERT INTO owner_task_attachments(task_id,position,kind,event_id,url,title) SELECT $2,position,kind,event_id,url,title FROM owner_task_attachments WHERE task_id=$1 ON CONFLICT DO NOTHING',[id,copy]);
@@ -2217,6 +2214,10 @@ export class TaskRepository {
       FROM owner_task_writers WHERE task_id=$1 AND field<>'closed' ON CONFLICT DO NOTHING`,[id,copy]);
     await db.query('UPDATE owner_tasks SET repeated_to=$2 WHERE id=$1',[id,copy]);
     await this.record(db,copy,{kind:'nocheh'},'repeat',{repeated_from:id});
+    // The next one stands where this one stood, in a list somebody put in order. Last, so that a change that holds an order
+    // never waits for another task, such as one linked above.
+    await this.holdOrder(db,task.project_id);
+    await db.query(`UPDATE ${task.project_id?'task_list_orders':'personal_task_order'} SET tasks=array_replace(tasks,$1,$2) WHERE $1=ANY(tasks) AND NOT $2=ANY(tasks)`,[id,copy]);
   }
 
   /**

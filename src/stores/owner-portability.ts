@@ -28,7 +28,8 @@ import {assertChatDirectory,bumpChatRevision,ensureConnection,reloadChats} from 
  * each chat it names gets its row the way the seeder gives one, and a topic name becomes that topic's row.
  */
 // `seeded`: a table whose rows start with defaults, replaced by a record only while nobody has changed them (revision 0).
-type Table={key:string[];singleton?:boolean;seeded?:boolean;serial?:string};
+// `only`: which rows, as `t`, are exported.
+type Table={key:string[];singleton?:boolean;seeded?:boolean;serial?:string;only?:string};
 // Parents before children. Projects and people arrive earlier, with the derivatives. Chats come in kind order, so a
 // topic follows its chat.
 const tables:Record<string,Table>={
@@ -43,7 +44,9 @@ const tables:Record<string,Table>={
   owner_task_comments:{key:['id']},
   owner_task_activity:{key:['id'],serial:'id'},
   owner_task_attachments:{key:['task_id','position']},
-  task_list_orders:{key:['project_id']},
+  // An order that a newer to-do list ended (ADR-0525) stays behind: without those lists it would hold again.
+  task_list_orders:{key:['project_id'],only:`NOT EXISTS (SELECT 1 FROM task_checklists c CROSS JOIN LATERAL jsonb_each(c.items) item JOIN owner_tasks x ON x.id=item.value->>'task'
+    WHERE x.project_id=t.project_id AND (length(c.message_id),c.message_id)>(length(coalesce(t.lists->>c.group_id,'')),coalesce(t.lists->>c.group_id,'')))`},
   personal_task_order:{key:['singleton']},
   project_assignments:{key:['space_id']},
   sharing_rules:{key:['id']},
@@ -117,7 +120,8 @@ export class OwnerPortabilityRepository {
     }
     // A log keeps its numeric order, so the destination numbers its rows in the same order.
     const keys=definition.serial?[`t.${quote(definition.serial)}`]:definition.key.map(name=>`t.${quote(name)}::text COLLATE "C"`),
-      where=cursor?`WHERE (${keys.join(',')})>(${cursor.map((_,i)=>definition.serial?`$${i+2}::bigint`:`$${i+2}::text COLLATE "C"`).join(',')})`:'',
+      later=cursor?`(${keys.join(',')})>(${cursor.map((_,i)=>definition.serial?`$${i+2}::bigint`:`$${i+2}::text COLLATE "C"`).join(',')})`:'true',
+      where=`WHERE ${later} AND ${definition.only??'true'}`,
       rows=(await this.stores.control.query(`SELECT row_to_json(t)::text AS row FROM ${table} t ${where} ORDER BY ${keys.join(',')} LIMIT $1`,[count,...(cursor??[])])).rows;
     const records=rows.map(r=>{const row=JSON.parse(r.row as string) as Record<string,unknown>;return seal(table,definition.key.map(name=>String(row[name])),row);});
     return {format:'nocheh-owner-data-v1',table,records,next:rows.length===count?JSON.stringify(records.at(-1)!.key):null};
