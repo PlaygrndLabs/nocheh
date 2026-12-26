@@ -162,8 +162,8 @@ export const REACTIONS=60,EARLIER_TEXT=200;
 export type ChatWindow={hours:number;least:number;most?:number};
 /** At most this many of a chat's messages are looked at for one read; what each one shows a read is kept for the next. */
 const CHAT_ROWS=1500,CHAT_KEPT=6000;
-/** The newest version of each message that `which` names, each with the second it was sent. */
-const newestOf=(which:string)=>`SELECT DISTINCT ON (r.object_id) e.id,r.object_id,e.scope,e.revision,e.payload_hash,e.payload,e.received_at,e.occurred_at::bigint AS at
+/** The newest version of each message that `which` names, each with the second it was sent and its topic when it has one. */
+const newestOf=(which:string)=>`SELECT DISTINCT ON (r.object_id) e.id,r.object_id,e.scope,e.revision,e.payload_hash,e.payload,e.received_at,e.occurred_at::bigint AS at,o.metadata->'audience'->>'topic_id' AS topic
   FROM events e JOIN source_observations o ON o.event_id=e.id JOIN source_revisions r ON r.id=o.revision_id
   WHERE ${which} AND ${chatHistorySql('e')} AND e.origin<>'generated' AND e.occurred_at ~ '^[0-9]{1,12}$'
   ORDER BY r.object_id,e.received_at DESC,e.id DESC`;
@@ -891,12 +891,13 @@ export class TaskReadRepository {
    *  from the second `since` up to `until`, and how many are `left`; and the talk to look at them in, which is what was said of each since
    *  its stage was last set (ADR-0500): the messages of the group around that moment and around its last news, and, while there are less
    *  than `room`, around each one since that is about it or answers one that is, the newest first; with the reactions on all of these,
-   *  also a late one on a message that brought it. Another task joins while its last news lies in the talk after that of the one before. */
+   *  also a late one on a message that brought it. In a group with topics each stretch is the talk of one topic (ADR-0511). Another task
+   *  joins while its last news lies in the talk after that of each one before. */
   private async nextWork(project:string,after:{at:number;id:string},since:number,until:number,most:number,room:number,to:Audience):
     Promise<{left:number;tasks:OpenWork[];rows:Record<string,any>[];puts:ReactedOn[];cursor:{at:number;id:string}}> {
     const s=this.s,left=(await this.openWork(project,to.space)).filter(({id,at})=>at>=since&&at<=until&&(at>after.at||at===after.at&&id>after.id)),tasks:OpenWork[]=[],near=new Set<string>(),own=new Set<string>();
     if(!left.length)return {left:0,tasks,rows:[],puts:[],cursor:after};
-    const sent=(await s.archive.pool.query(`SELECT id,object_id,revision,payload_hash,at FROM (${LATEST}) latest WHERE convert_from(payload,'UTF8')::jsonb ?| $2::text[] AND at<=$3 ORDER BY at,id`,
+    const sent=(await s.archive.pool.query(`SELECT id,object_id,revision,payload_hash,at,topic FROM (${LATEST}) latest WHERE convert_from(payload,'UTF8')::jsonb ?| $2::text[] AND at<=$3 ORDER BY at,id`,
       [archiveScopes([to.space]),['message','edited_message'],until])).rows;
     const replies=new Map<string,string[]>(),object=new Map(sent.map(row=>[row.id as string,row.object_id as string]));
     for(const row of (await s.archive.pool.query(`SELECT event_id,target_id FROM source_relations WHERE kind='reply_to' AND event_id=ANY($1::text[])`,[[...object.keys()]])).rows)
@@ -913,20 +914,23 @@ export class TaskReadRepository {
       }
       return at;
     };
-    const around=async(at:number,later:number)=>{
-      const next=sent.findIndex(row=>Number(row.at)>at),spot=next<0?sent.length:next;
-      await take(sent.slice(0,spot).reverse(),LOOK_BEFORE+1);
-      return await take(sent.slice(spot),later)||at;
+    // The talk around a moment is that of the topic of `said`, the message that tells of the work then; without one, the whole group's.
+    const around=async(at:number,said:typeof sent[number]|undefined,later:number)=>{
+      const talk=said?sent.filter(row=>row.topic===said.topic):sent,next=talk.findIndex(row=>Number(row.at)>at),spot=next<0?talk.length:next;
+      await take(talk.slice(0,spot).reverse(),LOOK_BEFORE+1);
+      return await take(talk.slice(spot),later)||at;
     };
-    let end=0;
+    // How far the talk is shown after the last news in each topic.
+    const ends=new Map<string|null|undefined,number>();
     for(const task of left.slice(0,most)) {
-      if(tasks.length&&(task.at>end||near.size>=room))break;
+      if(tasks.length&&(task.at>Math.min(...ends.values())||near.size>=room))break;
       const about=new Set(task.from);
       // An answer to a message about it is about it too, and so is an answer to that one.
       for(const one of about)for(const answer of replies.get(one)??[])about.add(answer);
-      if(task.set<task.at)await around(task.set,LOOK_AFTER);
-      end=await around(task.at,LOOK_AFTER);
-      for(const row of sent.filter(row=>about.has(row.object_id)&&Number(row.at)>task.set).reverse())if(near.size<room)await around(Number(row.at),LOOK_BESIDE);
+      const told=sent.filter(row=>about.has(row.object_id)),by=(at:number)=>told.filter(row=>Number(row.at)<=at).at(-1)??told[0],last=by(task.at);
+      if(task.set<task.at)await around(task.set,by(task.set),LOOK_AFTER);
+      ends.set(last?.topic,await around(task.at,last,LOOK_AFTER));
+      for(const row of told.filter(row=>Number(row.at)>task.set).reverse())if(near.size<room)await around(Number(row.at),row,LOOK_BESIDE);
       for(const one of about)own.add(one);
       tasks.push(task);
     }

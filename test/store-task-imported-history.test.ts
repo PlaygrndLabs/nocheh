@@ -168,14 +168,20 @@ test('a rebuild is shown all it counts of an export: topics Nocheh never saw, by
   const passwords={archive:digest('archive-fixture'),derived:digest('derived-fixture'),control:digest('control-fixture')};await initializeStoreDatabases(config,passwords);
   const stores=connectStores(config,passwords),db=stores.control,root=await mkdtemp(join(tmpdir(),'nocheh-task-topics-')),key='task-topics:'+Date.now();
   const group='-100'+Number(String(Date.now()).slice(-9)),project=digest(key+':project'),policy={enabled:true,owner_id:OWNER,owner_chat:OWNER,group_ids:[group]};
-  const scanned:Record<string,any>[]=[];
+  const scanned:Record<string,any>[]=[],looked:Record<string,any>[]=[],work:Record<string,string>={};
   const s=fixtureServices(stores,{dataDir:root,detectorVersion:'fixture',serviceToken:digest('task-topics-token'),policy:()=>policy,
     runtime:async(operation,input:any)=>{
       if(operation==='guard.detect')return {literals:[]};
       if(operation==='telegram.notice'||operation==='telegram.approval')return {state:'done'};
       assert.equal(operation,'tasks.read');
-      if(input.mode==='scan')scanned.push(JSON.parse(JSON.stringify(input.question)));
-      return {changes:[]};
+      const question=JSON.parse(JSON.stringify(input.question));
+      if(input.mode!=='scan'){if(input.mode==='look')looked.push(question);return {changes:[]};}
+      scanned.push(question);
+      // A message is about the work it names here: it starts it, or changes nothing of it when it is on the list.
+      return {changes:question.messages.flatMap((entry:any)=>{
+        const title=work[entry.text],known=question.tasks.find((task:any)=>task.title===title)?.id;
+        return title?[known?change(known,[],{item:entry.id}):change('new',['title','stage'],{title,stage:'todo',item:entry.id})]:[];
+      })};
     },memoryEngine:honchoEngine(async()=>{throw Error('no memory provider');})});
   const start=1_800_000_000,restoreChats=installChatsForTest(chatDirectory(fixtureChats([])));
   try {
@@ -193,10 +199,13 @@ test('a rebuild is shown all it counts of an export: topics Nocheh never saw, by
       const history:[Parameters<typeof desktop>[1],number?][]=[[{id:-999_000_900,...dana,text:'The stall needs a roof'}],[{id:-999_000_899,...dana,text:'It is up now',reply_to_message_id:-999_000_900}],
         [{id:3,type:'service',action:'topic_created',title:'Seeds',...opener},3],[{id:4,...dana,text:'Order the beans',reply_to_message_id:3},3],
         [{id:5,type:'service',action:'topic_edit',new_title:'Seed orders',reply_to_message_id:3,...opener},3],[{id:6,...dana,text:'Who has the keys?'}]];
-      for(const [index,[message,topic]] of history.entries()) {
-        const result=await s.imports.record(owner,{event:desktop(group,message,start+index*60,topic),artifacts:[],derived:[]}) as any;
-        await s.guards.prepare((await s.access.archive.captured(result.id)).reference,'fixture',s.detect);
-      }
+      const bring=async(entries:typeof history,from=0)=>{
+        for(const [index,[message,topic]] of entries.entries()) {
+          const result=await s.imports.record(owner,{event:desktop(group,message,start+(from+index)*60,topic),artifacts:[],derived:[]}) as any;
+          await s.guards.prepare((await s.access.archive.captured(result.id)).reference,'fixture',s.detect);
+        }
+      };
+      await bring(history);
       const plan=await s.taskReads.rebuild(owner,{project,group:space,apply:false}) as any;
       assert.deepEqual([plan.reads,plan.scan.messages],[0,4]);
       await s.taskReads.rebuild(owner,{project,group:space,apply:true,operation_id:key+':all'});
@@ -204,8 +213,24 @@ test('a rebuild is shown all it counts of an export: topics Nocheh never saw, by
       const shown=scanned.flatMap(question=>question.messages as any[]);
       assert.deepEqual(shown.map(entry=>[entry.topic,entry.text]),[[undefined,'The stall needs a roof'],[undefined,'It is up now'],['Seed orders','Order the beans'],[undefined,'Who has the keys?']]);
       assert.match(JSON.stringify(shown[1].replies_to),/The stall needs a roof/);
+
+      // ADR-0511: a look at open work shows the talk of the topic it was spoken of in, so what became of it is there however much the
+      // group wrote elsewhere meanwhile.
+      const chatter=Array.from({length:40},(_,index)=>`Chatter ${index+1}`),talk=(question:any)=>question.messages.map((entry:any)=>entry.text);
+      await bring([[{id:7,...dana,text:'Bring the ladder'}],[{id:8,...dana,text:'Sow the peas',reply_to_message_id:3},3],...chatter.map((text,index):typeof history[number]=>[{id:9+index,...dana,text}]),
+        [{id:49,...dana,text:'The rake is with the seeds',reply_to_message_id:3},3],[{id:50,...dana,text:'The peas are in the ground',reply_to_message_id:3},3]],history.length);
+      Object.assign(work,{'Bring the ladder':'Ladder','Sow the peas':'Peas','Chatter 20':'Rake','Chatter 35':'Broom','The rake is with the seeds':'Rake'});
+      await s.taskReads.rebuild(owner,{project,group:space,apply:true,operation_id:key+':looks'});
+      while(await s.taskReads.scanNext());
+      assert.deepEqual(looked.map(question=>[question.look_at.map((task:any)=>task.title),talk(question)]),[
+        [['Ladder','Peas'],['The stall needs a roof','It is up now','Order the beans','Who has the keys?','Bring the ladder','Sow the peas',...chatter.slice(0,30),'The rake is with the seeds','The peas are in the ground']],
+        // The broom's news came after the talk that the ladder's topic was shown up to, so it has a question of its own.
+        [['Broom'],chatter.slice(29)],
+        // The rake was asked for in the group's General chat and spoken of last in the topic.
+        [['Rake'],['Order the beans','Sow the peas',...chatter.slice(14),'The rake is with the seeds','The peas are in the ground']]]);
     } finally {loader.stop();}
   } finally {
+    await db.query('DELETE FROM owner_tasks WHERE project_id=$1',[project]);
     await db.query('DELETE FROM task_scans WHERE project_id=$1',[project]);
     await db.query('DELETE FROM project_assignments WHERE project_id=$1',[project]);
     await db.query(`UPDATE projects SET state='archived' WHERE id=$1`,[project]);
