@@ -8,8 +8,8 @@ unless --keep is given.
 
     python3 -m tools.acceptance.real_model_run --upstream <private provider file> [--live-chats] [--bench <checkout>] [--build] [--keep]
 
---facts-off turns Facts learning off before the first message (ADR-0422), so two runs, one with it, compare replies
-with and without Nocheh's own Facts and People facts.
+A run learns as a new install does, with Facts learning off (ADR-0529). --facts-on turns it on before the first message
+(ADR-0422), so two runs, one with it, compare replies with and without Nocheh's own Facts and People facts.
 
 The routine run answers every call with Haiku. Before go-live, and after a change to prompts or models, run it once with
 the production models: --model claude-sonnet-5-5 --guard-model claude-haiku-5-5 --spend-cap 40.
@@ -28,7 +28,7 @@ import sys
 import time
 from pathlib import Path
 
-from tools.acceptance.full_test import IMAGES, LATER_IMAGES, build_images, free_port, remove_fixture, step
+from tools.acceptance.full_test import IMAGES, LATER_IMAGES, build_images, facts_learning, free_port, remove_fixture, step
 from tools.acceptance.model_rehearsal import read_upstream
 from tools.paths import ROOT
 
@@ -39,10 +39,6 @@ from tools.paths import ROOT
 NOT_AGENT = ('dashboard/*', 'docs/*', '*.md', 'test/*', 'services/*/test_*', '.github/*', 'tools/development/*', 'LICENSE',
              'components.json', 'tsconfig.dashboard.json', 'tools/operations/archive/knowledge.py')
 
-
-# Facts learning off (ADR-0422), as the owner's switch on Memory › Facts saves it.
-FACTS_OFF = ("UPDATE memory_facts_learning SET enabled=false,changed_at=now(),revision=revision+1 "
-             "WHERE singleton AND enabled RETURNING enabled")
 
 
 def affects_agent(paths):
@@ -74,8 +70,8 @@ def main():
     parser.add_argument('--only', nargs='*', help='With --live-chats: only these live chat checks, by name or shell pattern (setup always runs)')
     parser.add_argument('--bench', type=Path, help='A persian-agent-bench checkout: run its attack cases after the memory checks')
     parser.add_argument('--since', help='Run only when a file changed since this commit can change what the agent does')
-    parser.add_argument('--facts-off', action='store_true',
-                        help='Turn Facts learning off before any message (ADR-0422), to compare replies with and without it')
+    parser.add_argument('--facts-on', action='store_true',
+                        help='Turn Facts learning on before any message (ADR-0422), to compare replies with and without it')
     args = parser.parse_args()
     if args.since:
         changed = changed_since(args.since)
@@ -102,12 +98,8 @@ def main():
     if all(row['passed'] for row in steps):
         steps.append(step('connect_fake_telegram', [sys.executable, '-m', 'tools.acceptance.telegram_rehearsal', '--directory', str(directory),
                                                     '--miniapp-image', images['miniapp']], log))
-    if args.facts_off and all(row['passed'] for row in steps):
-        # Before the first message, so nothing of the run is learned into Facts and People facts.
-        project = json.loads((directory/'fixture.json').read_text())['project']
-        steps.append(step('facts_learning_off', ['docker', 'compose', '-p', project, '-f', str(directory/'compose.json'), 'exec', '-T',
-                                                 'nocheh-db', 'psql', '-X', '-q', '-v', 'ON_ERROR_STOP=1', '-U', 'nocheh', '-d',
-                                                 'nocheh_control', '-c', FACTS_OFF], log))
+    if args.facts_on and all(row['passed'] for row in steps):
+        steps.append(facts_learning(directory, True, log))
     if all(row['passed'] for row in steps):
         # The memory checks switch the relay on; --skip-memory stops them after that, before any question.
         steps.append(step('memory_checks', [sys.executable, '-m', 'tools.acceptance.model_rehearsal', '--directory', str(directory),
@@ -127,7 +119,7 @@ def main():
     found = sorted(directory.glob('bench-*/bench-run.json')) if directory.exists() else []
     chats = sorted(directory.glob('live-chats-*/results.json')) if directory.exists() else []
     chats = json.loads(chats[-1].read_text()) if chats else None
-    report = {'steps': steps, 'directory': str(directory), 'log': str(log), 'facts_learning': 'off' if args.facts_off else 'on',
+    report = {'steps': steps, 'directory': str(directory), 'log': str(log), 'facts_learning': 'on' if args.facts_on else 'off',
               'live_chats': chats and {'summary': chats.get('summary'),
                                        'checks': [{key: row.get(key) for key in ('check', 'verdict', 'reasons', 'inconclusive', 'error')}
                                                   for row in chats['checks']]},

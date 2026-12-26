@@ -62,7 +62,7 @@ test('the unused-facts rule: off by default, saved with its revision, and a dail
   }
 });
 
-test('Facts learning: on by default, the owner only, saved with its revision (ADR-0422)',
+test('Facts learning: off on a new install, the owner only, saved with its revision (ADR-0422, ADR-0529)',
  {skip:process.env.NOCHEH_STORES_FIXTURE!=='1',timeout:120000},async()=>{
   const config:pg.PoolConfig={host:process.env.PGHOST!,user:'nocheh',database:'nocheh',password:process.env.PGPASSWORD!};
   const passwords={archive:digest('archive-fixture'),derived:digest('derived-fixture'),control:digest('control-fixture')};await initializeStoreDatabases(config,passwords);
@@ -70,24 +70,29 @@ test('Facts learning: on by default, the owner only, saved with its revision (AD
   const dashboard=new MemoryDashboard(stores,{} as any,null as any,()=>({}) as any);
   const admin:Reader={admin:true,scope:null};
   try {
-    await stores.control.query('UPDATE memory_facts_learning SET enabled=true,changed_at=NULL');
+    // The row setup writes on a new install, before the owner chose anything.
+    await stores.control.query('DELETE FROM memory_facts_learning');
+    await initializeStoreDatabases(config,passwords);
     const start=await dashboard.factsLearning(admin);
-    assert.deepEqual([start.enabled,start.changed_at],[true,null],'on by default');
-    assert.equal(await factsLearningOn(stores.control),true);
-    await assert.rejects(dashboard.factsLearning({admin:false,scope:null} as Reader),/owner_required/,'the owner only');
-    await assert.rejects(dashboard.saveFactsLearning({admin:false,scope:null} as Reader,{enabled:false,expected_revision:start.revision}),/owner_required/);
-    for(const bad of [{enabled:'false',expected_revision:start.revision},{enabled:false},{enabled:false,expected_revision:start.revision,more:1},null])
-      await assert.rejects(dashboard.saveFactsLearning(admin,bad),/invalid_facts_learning_request/,JSON.stringify(bad));
-    const off=await dashboard.saveFactsLearning(admin,{enabled:false,expected_revision:start.revision,operation_id:'op'});
-    assert.deepEqual([off.enabled,off.revision],[false,start.revision+1]);assert.ok(off.changed_at,'when it was turned off');
+    assert.deepEqual([start.enabled,start.changed_at],[false,null],'off by default');
     assert.equal(await factsLearningOn(stores.control),false);
-    await assert.rejects(dashboard.saveFactsLearning(admin,{enabled:true,expected_revision:start.revision}),/facts_learning_revision_conflict/);
-    const same=await dashboard.saveFactsLearning(admin,{enabled:false,expected_revision:off.revision});
-    assert.equal(same.changed_at,off.changed_at,'saving the same choice keeps when it changed');
-    const on=await dashboard.saveFactsLearning(admin,{enabled:true,expected_revision:same.revision});
-    assert.equal(on.enabled,true);assert.equal(await factsLearningOn(stores.control),true);
+    await assert.rejects(dashboard.factsLearning({admin:false,scope:null} as Reader),/owner_required/,'the owner only');
+    await assert.rejects(dashboard.saveFactsLearning({admin:false,scope:null} as Reader,{enabled:true,expected_revision:start.revision}),/owner_required/);
+    for(const bad of [{enabled:'true',expected_revision:start.revision},{enabled:true},{enabled:true,expected_revision:start.revision,more:1},null])
+      await assert.rejects(dashboard.saveFactsLearning(admin,bad),/invalid_facts_learning_request/,JSON.stringify(bad));
+    const on=await dashboard.saveFactsLearning(admin,{enabled:true,expected_revision:start.revision,operation_id:'op'});
+    assert.deepEqual([on.enabled,on.revision],[true,start.revision+1]);assert.ok(on.changed_at,'when it was turned on');
+    assert.equal(await factsLearningOn(stores.control),true);
+    await assert.rejects(dashboard.saveFactsLearning(admin,{enabled:false,expected_revision:start.revision}),/facts_learning_revision_conflict/);
+    const same=await dashboard.saveFactsLearning(admin,{enabled:true,expected_revision:on.revision});
+    assert.equal(same.changed_at,on.changed_at,'saving the same choice keeps when it changed');
+    // Setup run again keeps the owner's choice.
+    await initializeStoreDatabases(config,passwords);
+    assert.equal(await factsLearningOn(stores.control),true,'an install keeps its setting');
+    const off=await dashboard.saveFactsLearning(admin,{enabled:false,expected_revision:same.revision});
+    assert.equal(off.enabled,false);assert.equal(await factsLearningOn(stores.control),false);
   } finally {
-    await stores.control.query('UPDATE memory_facts_learning SET enabled=true');
+    await stores.control.query('UPDATE memory_facts_learning SET enabled=false');
     await stores.close();
   }
 });

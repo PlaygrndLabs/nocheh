@@ -4,22 +4,22 @@ import {HttpError} from '../http.js';
 /**
  * The owner's switch for Nocheh's own learning (ADR-0422): whether a new message is learned into Facts and People facts,
  * with their "Remember?" cards. Long-term memory learns every message either way. Off, no learning question is asked, a
- * stale one is not asked again, and notes reviews read only the rules the owner wrote. On by default.
+ * stale one is not asked again, and notes reviews read only the rules the owner wrote. Off by default (ADR-0529).
  */
 export type FactsLearning={enabled:boolean;changed_at:string|null;revision:number};
 
 type Queryable=Pick<pg.Pool,'query'>|pg.PoolClient;
 
-const view=(row:any):FactsLearning=>({enabled:row.enabled!==false,changed_at:row.changed_at?new Date(row.changed_at).toISOString():null,
+const view=(row:any):FactsLearning=>({enabled:row.enabled===true,changed_at:row.changed_at?new Date(row.changed_at).toISOString():null,
   revision:Number(row.revision)});
 
-/** Whether new messages are learned into Facts and People facts. A missing row reads as on. */
+/** Whether new messages are learned into Facts and People facts. A missing row reads as off, the default. */
 export async function factsLearningOn(db:Queryable):Promise<boolean> {
-  return (await db.query('SELECT enabled FROM memory_facts_learning WHERE singleton')).rows[0]?.enabled!==false;
+  return (await db.query('SELECT enabled FROM memory_facts_learning WHERE singleton')).rows[0]?.enabled===true;
 }
 
 export async function readFactsLearning(db:Queryable):Promise<FactsLearning> {
-  return view((await db.query('SELECT * FROM memory_facts_learning WHERE singleton')).rows[0]??{enabled:true,changed_at:null,revision:0});
+  return view((await db.query('SELECT * FROM memory_facts_learning WHERE singleton')).rows[0]??{enabled:false,changed_at:null,revision:0});
 }
 
 /** Turns learning on or off under the revision the owner saw. A change applies to the next message learned. */

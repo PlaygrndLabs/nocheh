@@ -31,6 +31,8 @@ test('a reworded fact starts no sweep, sweeps keep their place, and a twice-name
   const passwords={archive:digest('archive-fixture'),derived:digest('derived-fixture'),control:digest('control-fixture')};
   await initializeStoreDatabases(config,passwords);
   const stores=connectStores(config,passwords),archive=new ArchiveRepository(stores.archive),derived=new DerivedRepository(stores.derived,archive),guards=new GuardRepository(stores,archive);
+  // This learns as an install whose owner turned Facts learning on does; a new install starts with it off (ADR-0529).
+  await stores.control.query('UPDATE memory_facts_learning SET enabled=true');
   const key='learning-epochs:'+Date.now(),group=String(-Date.now()),space=group;
   const policy:AssistantPolicy={enabled:true,owner_id:'42',group_ids:[group]},access=new SourceAccessRepository(stores,archive,guards,()=>policy);
   t.after(installChatsForTest(seededDirectory(()=>policy)));

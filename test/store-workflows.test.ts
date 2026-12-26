@@ -209,6 +209,8 @@ test('workflow engine prepares originals, learns silently, reconciles effects an
   const check=new pg.Client(config);await check.connect();try{assert.equal((await check.query("SELECT current_setting('cluster_name') AS name")).rows[0].name,'nocheh-stores-fixture');}finally{await check.end();}
   const passwords={archive:digest('archive-fixture'),derived:digest('derived-fixture'),control:digest('control-fixture')};await initializeStoreDatabases(config,passwords);
   const stores=connectStores(config,passwords),root=await mkdtemp(join(tmpdir(),'nocheh-workflow-')),key='workflows:'+Date.now(),group='-'+Date.now(),owner='123';
+  // This learns as an install whose owner turned Facts learning on does; a new install starts with it off (ADR-0529).
+  await stores.control.query('UPDATE memory_facts_learning SET enabled=true');
   let sends=0,reviews=0,reasoning=0,engines=0,loseReply=true,sequence=0,targetIds:string[]=[],duringObserve:(()=>Promise<void>)|undefined;
   const remote=new Map<string,any[]>(),runtimeCalls:string[]=[];let reviewRunning=false,reviewObservations=0,honchoReading=false;
   const archived=new Set<string>(),removed=new Set<string>(),honchoQueue=()=>{for(const session of archived)removed.add(session);archived.clear();};

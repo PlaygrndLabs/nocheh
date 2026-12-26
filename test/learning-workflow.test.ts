@@ -171,6 +171,8 @@ test('a pin of Nocheh\'s card alone asks for no learning, and its long-term memo
     if(sql.includes('pg_try_advisory_lock_shared'))return {rows:[{locked:true}]};
     if(sql.includes('FROM workflow_owners'))return {rows:[{owner:'inngest',admission:true,epoch:1}]};
     if(sql.includes('FROM memory_engine_connection'))return {rows:[{attached:true}]};
+    // The owner turned Facts learning on (ADR-0529), so a message is asked about unless something else stops it.
+    if(sql.includes('FROM memory_facts_learning'))return {rows:[{enabled:true}]};
     return {rows:[]};
   }};
   const pin=digest('synthetic-card-pin'),binding={generation:'1',epoch:1,mode:'on'};let asked:string|null=null;const requests:string[]=[];
@@ -226,11 +228,12 @@ test('with Facts learning off, long-term memory still learns a message and no le
   const off=await operations.honcho!('source:'+source,authority);
   assert.deepEqual([off.state,off.waiting_reason],['completed','facts_off']);safeMetadata(off);
   assert.deepEqual([written,requests],[[source],[]],'written to long-term memory, nothing asked');
-  // On again, or never set: the message is learned as before.
-  for(const value of [true,null]) {
-    enabled=value;
-    const on=await operations.honcho!('source:'+source,authority);
-    assert.deepEqual([on.state,on.waiting_reason],['completed',null]);
-  }
-  assert.deepEqual(requests,[source,source]);
+  // Never set reads as off, the default (ADR-0529); on, the message is learned as before.
+  enabled=null;
+  const unset=await operations.honcho!('source:'+source,authority);
+  assert.deepEqual([unset.state,unset.waiting_reason],['completed','facts_off']);
+  enabled=true;
+  const on=await operations.honcho!('source:'+source,authority);
+  assert.deepEqual([on.state,on.waiting_reason],['completed',null]);
+  assert.deepEqual(requests,[source]);
 });

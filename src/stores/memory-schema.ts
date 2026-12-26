@@ -17,11 +17,11 @@ CREATE TABLE IF NOT EXISTS memory_clean_up (
  tracking_since timestamptz NOT NULL DEFAULT now(),swept_at timestamptz,last_hidden integer,revision integer NOT NULL DEFAULT 0
 );
 INSERT INTO memory_clean_up(singleton) VALUES(true) ON CONFLICT DO NOTHING;
--- Whether new messages are learned into Nocheh's own Facts and People facts (ADR-0422): on unless the owner turns it off.
--- Long-term memory learns every message either way.
+-- Whether new messages are learned into Nocheh's own Facts and People facts (ADR-0422): off unless the owner turns it on
+-- (ADR-0529). An install that has the row keeps its setting. Long-term memory learns every message either way.
 CREATE TABLE IF NOT EXISTS memory_facts_learning (
  singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton),
- enabled boolean NOT NULL DEFAULT true,changed_at timestamptz,revision integer NOT NULL DEFAULT 0
+ enabled boolean NOT NULL DEFAULT false,changed_at timestamptz,revision integer NOT NULL DEFAULT 0
 );
 INSERT INTO memory_facts_learning(singleton) VALUES(true) ON CONFLICT DO NOTHING;
 CREATE TABLE IF NOT EXISTS memory_generations (

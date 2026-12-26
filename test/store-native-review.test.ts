@@ -455,6 +455,8 @@ test('people not allowed there stay out of the owner\'s notes, with the rules, q
   const passwords:StorePasswords={archive:digest('archive-fixture'),derived:digest('derived-fixture'),control:digest('control-fixture')};
   await initializeStoreDatabases(config,passwords);
   const stores=connectStores(config,passwords),root=await mkdtemp(join(tmpdir(),'nocheh-store-review-senders-')),key='review-senders:'+Date.now();
+  // This learns as an install whose owner turned Facts learning on does; a new install starts with it off (ADR-0529).
+  await stores.control.query('UPDATE memory_facts_learning SET enabled=true');
   const group='-'+Date.now(),unserved='-'+(Date.now()+7),other='-'+(Date.now()+11),owner:Reader={admin:true,scope:null},bot=1000+Date.now()%1000;
   // Alice (123) owns Nocheh, Bob (456) is a member who talks in the group and in another one, and Sara (789) is no member.
   const policy:AssistantPolicy={enabled:true,owner_id:'123',group_ids:[group,other]};

@@ -378,6 +378,18 @@ def keep_logs(project, directory):
             for service, row in zip(services, rows) if row['Status'] == 'exited' and row['ExitCode'] != 0]
 
 
+def facts_learning(directory, enabled, log):
+    """Set the owner's Facts learning switch (ADR-0422) as Memory › Facts saves it, before the first message, so nothing of
+    the run is learned the other way. A new install starts with it off (ADR-0529)."""
+    project = json.loads((directory/'fixture.json').read_text())['project']
+    value = 'true' if enabled else 'false'
+    return step('facts_learning_' + ('on' if enabled else 'off'),
+                ['docker', 'compose', '-p', project, '-f', str(directory/'compose.json'), 'exec', '-T', 'nocheh-db', 'psql', '-X', '-q',
+                 '-v', 'ON_ERROR_STOP=1', '-U', 'nocheh', '-d', 'nocheh_control', '-c',
+                 f'UPDATE memory_facts_learning SET enabled={value},changed_at=now(),revision=revision+1 '
+                 f'WHERE singleton AND enabled IS DISTINCT FROM {value}'], log)
+
+
 def remove_fixture(project, directory, log):
     """Remove the fixture's containers, networks and volumes, and say so if anything stays."""
     # The data is thrown away, so services need no long graceful stop; a Honcho
@@ -496,6 +508,9 @@ def main():
         if steps[-1]['passed']:
             steps.append(step('connect_fake_telegram', [sys.executable, '-m', 'tools.acceptance.telegram_rehearsal', '--directory', str(directory),
                                                         '--miniapp-image', args.miniapp_image], log))
+        if steps[-1]['passed']:
+            # The scenarios also check Facts, People facts and "Remember?" cards, which stay in the product behind the switch.
+            steps.append(facts_learning(directory, True, log))
     scenarios = []
     if all(row['passed'] for row in steps):
         summary, _ = run(directory, [name for name in order if name != 'dashboard_pages'], ProductScenarios)
