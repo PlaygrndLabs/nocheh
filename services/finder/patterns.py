@@ -1,4 +1,4 @@
-"""The finder's fixed rules (ADR-0516): key formats providers publish, and a secret value written after its label.
+"""The finder's fixed rules (ADR-0517): key formats providers publish, and a secret value written after its label.
 
 Labels are English, Persian and Persian typed in Latin letters ("ramz"). A label takes the first word after it, within
 WINDOW characters, that looks like a value and not a plain word: a 4 to 8 digit code, or a word with letters and digits,

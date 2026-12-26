@@ -702,7 +702,7 @@ services:
       GUARD_URL: http://nocheh-security:8786
       # Documents, pictures and recordings are parsed by nocheh-reader, never here (ADR-0285).
       NOCHEH_READER_SOCKET: /run/reader/reader.sock
-      # The local secret finder (ADR-0516): it reads what the secret check reads, beside it; off stops that.
+      # The local secret finder (ADR-0517): it reads what the secret check reads, beside it; off stops that.
       NOCHEH_FINDER_SOCKET: /run/finder/finder.sock
       NOCHEH_FINDER: ${NOCHEH_FINDER:-shadow}
     # Only the folders Hermes uses: the dashboard's look (not its token) and its own agent-turn journal (not the
@@ -755,7 +755,7 @@ services:
       timeout: 5s
       retries: 12
 
-  # Finds secrets in text on this machine (ADR-0516): fixed rules and a small model, no network, no key, no state.
+  # Finds secrets in text on this machine (ADR-0517): fixed rules and a small model, no network, no key, no state.
   # Hermes reaches it only through the socket in finder_socket. Root only to own that socket's folder; no capability.
   # Hermes does not wait for it: while it only runs beside the secret check, a finder that is down changes no reply.
   nocheh-finder:

@@ -266,7 +266,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path.endswith("chat"):
                 return chat(text)
             literals = detect_literals(text, resolve_credentials("guard"), part_model("guard"), body.get("prompts"))
-            # The local finder reads the same text beside it, after the answer is ready (ADR-0516).
+            # The local finder reads the same text beside it, after the answer is ready (ADR-0517).
             SIDE_BY_SIDE.submit(text.split(FRAGMENT if FRAGMENT in text else FIELD), literals)
             return {"literals": literals}
         raise ValueError("unknown_route")

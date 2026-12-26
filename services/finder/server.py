@@ -1,4 +1,4 @@
-"""nocheh-finder: finds secrets in text on this machine, so no outside model has to read them (ADR-0516).
+"""nocheh-finder: finds secrets in text on this machine, so no outside model has to read them (ADR-0517).
 
 Two parts find a secret: fixed rules (services/finder/patterns.py) and a small model (services/finder/model.py). The
 service has no network, no key, no token and no state, and its root file system is read-only. Hermes asks it over a

@@ -1,4 +1,4 @@
-"""The finder's fixed rules (ADR-0516): made-up values only. Keys are built from parts, so no file holds a whole one."""
+"""The finder's fixed rules (ADR-0517): made-up values only. Keys are built from parts, so no file holds a whole one."""
 import unittest
 
 from services.finder.patterns import spans

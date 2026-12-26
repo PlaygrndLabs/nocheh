@@ -1,4 +1,4 @@
-"""The local finder beside the model's secret check (ADR-0516): only counts and shapes are kept, never a text or a value,
+"""The local finder beside the model's secret check (ADR-0517): only counts and shapes are kept, never a text or a value,
 a finder that is down or busy is counted and never waited for, and off stops it."""
 import json
 import os

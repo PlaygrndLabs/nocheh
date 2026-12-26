@@ -1,4 +1,4 @@
-# nocheh-finder (ADR-0516): finds secrets in text with fixed rules and OpenAI's Privacy Filter (Apache-2.0), its 4-bit
+# nocheh-finder (ADR-0517): finds secrets in text with fixed rules and OpenAI's Privacy Filter (Apache-2.0), its 4-bit
 # ONNX build, so no outside model has to read them. The weights are fetched at build from a pinned revision and checked.
 FROM ghcr.io/astral-sh/uv:0.13.7@sha256:96f40d3904aad8d0bd010539001d36c8e2188b981e1334471a90c4a1d93bb490 AS uv
 FROM python:3.14.10-slim-trixie@sha256:9aaa474097d094040649f2162a627c0049b408f52138d980916788d80f04802f AS model

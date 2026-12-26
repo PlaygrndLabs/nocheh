@@ -1,4 +1,4 @@
-"""Hermes's side of nocheh-finder (ADR-0516), and the side-by-side run beside the model's secret check.
+"""Hermes's side of nocheh-finder (ADR-0517), and the side-by-side run beside the model's secret check.
 
 While the outside model still finds secrets, each text it checked is also sent to the local finder in the background,
 after the check has answered, so a reply never waits for it. Only how the two compare is kept, per UTC day: how many

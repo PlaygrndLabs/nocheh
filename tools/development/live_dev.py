@@ -346,7 +346,7 @@ def main(action, rest):
     if released:
         print(f'Released {len(released)} networks of stopped rehearsal fixtures', flush=True)
     build_flag = '--build' if build_needed(env) else '--no-build'
-    # The finder's image holds its model, fetched once at build (ADR-0516): built here when this workspace has none yet.
+    # The finder's image holds its model, fetched once at build (ADR-0517): built here when this workspace has none yet.
     if build_flag == '--no-build' and subprocess.run(['docker', 'image', 'inspect', env['NOCHEH_IMAGES'] + '-finder:local'],
                                                      cwd=root, env=env, capture_output=True).returncode:
         if result := subprocess.call(cmd + ['build', 'nocheh-finder'], cwd=root, env=env):

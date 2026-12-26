@@ -1,4 +1,4 @@
-"""The finder's model (ADR-0516): OpenAI's Privacy Filter, its 4-bit ONNX build, run on the CPU with no network.
+"""The finder's model (ADR-0517): OpenAI's Privacy Filter, its 4-bit ONNX build, run on the CPU with no network.
 
 It tags each token with BIOES labels; only `secret` spans are findings, since names, phones and emails stay readable.
 The weights are baked into the finder image at a pinned revision (deploy/finder.Dockerfile). A long text is read in

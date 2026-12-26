@@ -1,4 +1,4 @@
-"""nocheh-finder's socket (ADR-0516): answers in order, refuses what it cannot take, and a model that cannot load fails
+"""nocheh-finder's socket (ADR-0517): answers in order, refuses what it cannot take, and a model that cannot load fails
 the health check. The model is a stand-in here; the image's own check loads the real one."""
 import json
 import os

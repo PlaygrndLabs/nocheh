@@ -1,4 +1,4 @@
-# The finder's libraries (ADR-0516): ONNX Runtime and the tokenizer for its model. Hash-pinned for Python 3.14 on
+# The finder's libraries (ADR-0517): ONNX Runtime and the tokenizer for its model. Hash-pinned for Python 3.14 on
 # x86_64 and arm64; installed without dependencies, since running a model needs no other library.
 numpy==2.5.5 \
     --hash=sha256:08f1b9abf1707fa89c125aaa17e78389c063fb20ce37a141b47821e996f4a1db \
