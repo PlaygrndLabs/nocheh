@@ -314,6 +314,8 @@ const result=await response.json();if(!response.ok)throw Error(JSON.stringify({s
     # live report to the public verification endpoint or touch live control.
     assert query('nocheh_control', "SELECT current_setting('cluster_name')") == 'nocheh-installation-fixture'
     query('nocheh_control', "UPDATE memory_engine_connection SET attached=true,verified=true,include_history=true,attached_at=now(),acceptance='{\"fixture_only\":true,\"live_acceptance\":false}'::jsonb WHERE singleton")
+    # The checks below follow a message through Nocheh's own learning too, which a new install starts with off (ADR-0529).
+    query('nocheh_control', 'UPDATE memory_facts_learning SET enabled=true WHERE singleton')
     text = 'In this chat, the telescope mark means reviewed. Password: fixture-secret-ORCHID-2718'
     event = {'version': 1, 'key': 'installation-fixture:edited:1', 'origin': 'live', 'bot_id': 'synthetic',
         'kind': 'telegram_update', 'scope': '123', 'source_id': '1', 'revision': '2', 'occurred_at': None, 'text': text,
@@ -338,6 +340,8 @@ const result=await response.json();if(!response.ok)throw Error(JSON.stringify({s
     http('/v1/ingest', reaction)
     wait('reaction_state_learned', lambda: query('nocheh_derived', "SELECT count(*) FROM learned_entries WHERE kind='state' AND active_revision IS NOT NULL") != '0', 300)
     assert query('nocheh_control', "SELECT count(*) FROM dispatches WHERE state<>'suppressed' OR attempts<>0") == '0', 'reaction learning must remain silent'
+    # Back to a new install's setting, untouched by the owner, so what runs on this fixture next learns as one does.
+    query('nocheh_control', 'UPDATE memory_facts_learning SET enabled=false WHERE singleton')
     # No agent turn here: the dashboard chat page is off until Nocheh has its own (Telegram only), and the tester's
     # Telegram scenarios run the agent's turns.
     # Admission must remain available when every PostgreSQL store and the
