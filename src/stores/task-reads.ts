@@ -848,7 +848,9 @@ export class TaskReadRepository {
     if(!last)return {view:now,rows:count,messages,cursor,question:null,said:new Map<string,Said>(),last:{id:'',space:group,at:0},binding};
     listed.sort((a,b)=>a.at-b.at);
     // What an earlier window, or a read, found the message to be about that one of these answers or is put on (ADR-0465).
-    const on=earlier.map(item=>item.object),tied=work?.tasks.map(task=>task.id)??await this.tasksOn(on),view=tied.length?await listWith(tied,work?.cursor.at)??now:now;
+    const on=earlier.map(item=>item.object),tied=work?.tasks.map(task=>task.id)??await this.tasksOn(on);
+    // The first window begins at its first message.
+    const from=work?.cursor.at??(Number(scan.after_at)||listed[0]!.at),view=tied.length||from!==Number(scan.after_at)?await listWith(tied,from)??now:now;
     const {aliases,taskName}=named(view),tasks=await this.tasksNamed(on,taskName);
     for(const {object,says} of earlier)if(tasks.has(object))says.tasks=tasks.get(object);
     // The talk goes on from the messages right before the window, so a short "done" at its start is read by what it answers.
