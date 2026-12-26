@@ -60,7 +60,7 @@ export function useDragLines<T extends HTMLElement>({
   runs = [],
   onDrop,
 }: {
-  /** Whether a line may go into another list; it may not where this is missing. */
+  /** Whether a line may go into another list. Without this a line stays in its own. */
   into?: (id: string, list: string) => boolean;
   /** The runs in the order they stand in a list, for a line that is the first of its run there. */
   runs?: string[];
@@ -182,15 +182,27 @@ export function useDragLines<T extends HTMLElement>({
       // Everything is measured where it stands without the gap, so opening one never changes what is aimed at.
       const gap = grown?.getBoundingClientRect().top ?? Infinity;
       const rest = (y: number) => (y > gap ? y - size : y);
-      const open = lists()
-        .filter(list => list === home || latest.current.into?.(id, list.dataset.lines!))
+      const {into} = latest.current;
+      const near = lists()
+        .filter(list => list === home || into)
         .map(list => {
           const card = list.closest('section') ?? list,
             box = card.getBoundingClientRect();
           return {list, card, off: Math.max(rest(box.top) - pointer, pointer - rest(box.bottom), 0)};
-        });
-      const near = open.sort((a, b) => a.off - b.off)[0];
+        })
+        .sort((a, b) => a.off - b.off)[0];
       if (!near) return;
+      // Over a list it may not enter it goes back to its place, never into the next list beside that one.
+      if (near.list !== home && !into!(id, near.list.dataset.lines!)) {
+        spot = null;
+        mark(null);
+        const lines = linesOf(home);
+        return part(
+          home,
+          lines.filter(item => item !== line),
+          lines.indexOf(line),
+        );
+      }
       const lines = linesOf(near.list),
         others = lines.filter(item => item !== line);
       const [first, last] = range(run, others);
@@ -218,6 +230,8 @@ export function useDragLines<T extends HTMLElement>({
     };
     const follow = (moving: PointerEvent) => {
       if (moving.pointerId !== event.pointerId) return;
+      // Let go where the page did not see it, such as over another window.
+      if (!moving.buttons) return end(false);
       pointer = moving.clientY;
       if (!ghost) {
         if (Math.hypot(moving.clientX - clientX, pointer - clientY) < TAP) return;

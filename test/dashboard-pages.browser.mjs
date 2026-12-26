@@ -1666,18 +1666,29 @@ test('the board shows four cards a column at a time, and an open chat leads back
 
 test('task statuses, priorities and columns are edited in Settings', async () => {
   const {page, problems} = await open('settings?view=tasks');
-  const statuses = page.getByRole('list', {name: 'Statuses'});
-  await statuses.getByLabel('Status name 3').fill('On hold');
-  // Priorities are on the next sub-tab; the status edit is kept while it is shown.
-  await page.getByRole('tab', {name: 'Priorities', exact: true}).click();
+  const status = page.getByRole('list', {name: 'Statuses'}).getByLabel('Status name 3');
+  const priority = page.getByLabel('Priority name Level 4');
+  const bar = page.getByRole('region', {name: 'Save changes'});
+  /** Names both, and answers what they were called. */
+  const rename = async (column, level) => {
+    const before = [await status.inputValue()];
+    await status.fill(column);
+    // Priorities are on the next sub-tab; the status edit is kept while it is shown.
+    await page.getByRole('tab', {name: 'Priorities', exact: true}).click();
+    before.push(await priority.inputValue());
+    await priority.fill(level);
+    await bar.getByRole('button', {name: 'Save'}).click();
+    await bar.getByText('No unsaved changes').waitFor();
+    return before;
+  };
+  const before = await rename('On hold', 'Now');
   // The time zone is in Settings › General only.
   assert.equal(await page.getByLabel('Time zone', {exact: true}).count(), 0);
-  await page.getByLabel('Priority name Level 4').fill('Now');
-  const bar = page.getByRole('region', {name: 'Save changes'});
-  await bar.getByRole('button', {name: 'Save'}).click();
-  await bar.getByText('No unsaved changes').waitFor();
   await page.goto(origin + '/#tasks?view=board');
   await page.getByLabel('Board').getByRole('list', {name: 'On hold tasks'}).waitFor();
+  // Other tests go by the names there were.
+  await page.goto(origin + '/#settings?view=tasks');
+  await rename(...before);
   assert.deepEqual(problems, []);
   await page.close();
 });
@@ -2117,8 +2128,7 @@ test('auto update is a switch in Settings, on until it is turned off; its Update
   await page.getByRole('radiogroup', {name: 'Show updates'}).getByText('Left out').click();
   const table = page.getByRole('table', {name: 'Updates'});
   const priority = table.getByRole('row', {name: /Draft the launch announcement/});
-  // Level 4 keeps whatever name an earlier test gave it in Settings.
-  await priority.getByText(/^Priority: (Urgent|Now)$/).waitFor();
+  await priority.getByText('Priority: Urgent', {exact: true}).waitFor();
   await priority.getByText('The launch may have moved to this week.').waitFor();
   assert.deepEqual(
     await Promise.all(
@@ -2196,7 +2206,7 @@ test('a change read from a pull request names it in Updates and in the task’s 
   await row.getByText('Pull request #12 in widgets, approved', {exact: true}).waitFor();
   await row.getByText('Studio launch › Aurora planning').waitFor();
   // A stage goes by its name of today: the statuses test above renames this one.
-  await row.getByText(/^Stage: (Waiting|On hold)$/).waitFor();
+  await row.getByText('Stage: Waiting', {exact: true}).waitFor();
   const address = 'https://github.com/example-org/widgets/pull/12';
   assert.equal(await row.getByRole('link', {name: 'Open on GitHub'}).getAttribute('href'), address);
   assert.equal(await row.getByRole('link', {name: 'Open the message'}).count(), 0);
@@ -3039,6 +3049,8 @@ test('personal tasks and each project keep separate lists, with tags, a group an
   assert.deepEqual(await columns(), ['Task', 'Status', 'Priority', 'Due', 'Change']);
   await page.getByLabel('Tag', {exact: true}).selectOption('Money');
   await page.getByRole('tab', {name: /^Due/}).click();
+  // The tree shows the same task, so the flat table is known by its own column.
+  await page.getByRole('columnheader', {name: 'List', exact: true}).waitFor();
   await page.getByRole('row').filter({hasText: 'Pay the rent'}).waitFor();
   assert.match(page.url(), /tag=Money/);
   assert.deepEqual((await columns()).slice(0, 7), ['Done', 'Task', 'Status', 'Priority', 'Due', 'List', 'Actions']);
@@ -6834,6 +6846,80 @@ test('the members’ app moves a to-do by its handle or from its sheet, keeps th
     'Pick the paper',
     seed,
   ]);
+  // Quick moves are saved one after another, so the last one holds also where the first one is slow.
+  await page.route(
+    url => url.pathname === '/api/member/tasks/order',
+    async route => (await page.waitForTimeout(400), route.continue()),
+    {times: 1},
+  );
+  const down = page.getByRole('button', {name: 'Move “Proof the banner”'});
+  const saved = orders.length;
+  const ordered = () => answers.filter(({path, request}) => path === '/api/member/tasks/order' && request);
+  for (let times = 0; times < 3; times++) await down.press('ArrowDown');
+  for (let tries = 0; tries < 50 && ordered().length < saved + 3; tries++) await page.waitForTimeout(100);
+  assert.equal(ordered().length, saved + 3);
+  await openMember(201, {page});
+  assert.deepEqual(await memberTitles(page.getByRole('list', {name: 'To-do list'})), [
+    'Print the launch posters',
+    'Book the venue',
+    'Pick the paper',
+    'Proof the banner',
+    seed,
+  ]);
+  assert.deepEqual(problems, []);
+  await page.close();
+  await resetMembers();
+});
+
+test('the members’ app keeps the last move where the list is read again while it is saved', async () => {
+  await resetMembers();
+  const {page, problems, answers} = await openMember(201);
+  const list = page.getByRole('list', {name: 'To-do list'});
+  await settles(list.getByRole('listitem'), 5);
+  const seed = '<img src=x onerror=alert(1)> Label the seed trays';
+  // The first of three quick moves is slow, and finishing a to-do reads the list again meanwhile.
+  await page.route(
+    url => url.pathname === '/api/member/tasks/order',
+    async route => (await page.waitForTimeout(400), route.continue()),
+    {times: 1},
+  );
+  const posters = list.getByRole('button', {name: 'Move “Print the launch posters”'});
+  for (let times = 0; times < 3; times++) await posters.press('ArrowDown');
+  const moved = (await memberTitles(list)).filter(title => title !== 'Pick the paper');
+  assert.equal(moved.indexOf('Print the launch posters'), 2);
+  await list.getByRole('checkbox', {name: 'Finish “Pick the paper”'}).click();
+  await page.getByText('Finished.').waitFor();
+  await settles(list.getByRole('listitem'), 4);
+  assert.deepEqual(await memberTitles(list), moved);
+
+  // A move made after the list was asked for isn't in the answer.
+  let go,
+    asked = 0;
+  const held = new Promise(done => (go = done));
+  await page.route(
+    url => url.pathname === '/api/member/tasks',
+    async route => {
+      const response = await route.fetch();
+      asked++;
+      await held;
+      await route.fulfill({response});
+    },
+    {times: 2},
+  );
+  await list.getByRole('checkbox', {name: 'Finish “Book the venue”'}).click();
+  for (let tries = 0; tries < 50 && asked < 2; tries++) await page.waitForTimeout(100);
+  const orders = () => answers.filter(({path, request}) => path === '/api/member/tasks/order' && request);
+  assert.equal(orders().length, 3);
+  await posters.press('ArrowUp');
+  for (let tries = 0; tries < 50 && orders().length < 4; tries++) await page.waitForTimeout(100);
+  const last = (await memberTitles(list)).filter(title => title !== 'Book the venue');
+  go();
+  await settles(list.getByRole('listitem'), 3);
+  assert.deepEqual(await memberTitles(list), last);
+  assert.deepEqual([...last].sort(), [seed, 'Print the launch posters', 'Proof the banner'].sort());
+  await openMember(201, {page});
+  await settles(list.getByRole('listitem'), 3);
+  assert.deepEqual(await memberTitles(list), last);
   assert.deepEqual(problems, []);
   await page.close();
   await resetMembers();
@@ -8087,7 +8173,7 @@ test('a task in the mini app shows its chat, a long one from how it began, and o
   await page
     .getByRole('listitem')
     .filter({hasText: 'Label the seed trays'})
-    .getByRole('button', {name: 'Label the seed trays'})
+    .getByRole('button', {name: /^Label the seed trays/})
     .click();
   const task = page.getByRole('dialog', {name: 'Label the seed trays'});
   const messages = task.getByRole('list', {name: 'Messages'}).locator(':scope > li');
@@ -8292,6 +8378,13 @@ test('on the phone a task is dragged to its place in its list or into another st
   assert.equal(await page.locator('body > [inert]').count(), 0);
   await reads(card('In progress'), names('Two', 'One'));
   assert.equal(await page.getByRole('dialog').count(), 0, 'the end of a drag is no tap');
+  // So does a mouse that comes back with its button up: the page did not see it let go.
+  await dragLine(page, 'Two of phone drag', card('Done'), {drop: false});
+  assert.equal(await page.locator('body > [inert]').count(), 1);
+  await page.evaluate(() => window.dispatchEvent(new PointerEvent('pointermove', {pointerId: 1, buttons: 0})));
+  assert.equal(await page.locator('body > [inert]').count(), 0);
+  await page.mouse.up();
+  await reads(card('In progress'), names('Two', 'One'));
   // The same without dragging: a tap on the handle, or the arrow keys on it.
   await page.getByRole('button', {name: 'Move “Two of phone drag”'}).click();
   await page
@@ -8303,23 +8396,43 @@ test('on the phone a task is dragged to its place in its list or into another st
   await reads(card('In progress'), names('Two', 'One'));
   // The list shows that order too, and changes it.
   await page.getByRole('radio', {name: 'List'}).click();
+  await card('In progress').waitFor({state: 'detached'});
   const main = page.getByRole('main');
   await reads(main, names('Three', 'Two', 'One'));
   await dragLine(page, 'One of phone drag', line('Three'));
   await reads(main, names('One', 'Three', 'Two'));
 
   // With every list shown, each list's name stands over its tasks, and a task stays among those of its list.
+  await page.route(/\/api\/nocheh\/tasks\?/, async route => {
+    const response = await route.fetch();
+    const json = await response.json();
+    const stages = json.settings.statuses.filter(status => status.id !== 'waiting');
+    json.settings.project_statuses = {['9'.repeat(64)]: stages};
+    await route.fulfill({response, json});
+  });
   await page.evaluate(() => (location.hash = '#tasks?view=board'));
   const todo = card('To do');
   await todo.getByRole('link', {name: 'Garden redesign'}).waitFor();
   const before = sent.length;
-  await dragLine(page, 'Send the garden supplier the measurements', todo.getByRole('link', {name: 'Personal'}));
+  const supplier = 'Send the garden supplier the measurements';
+  await dragLine(page, supplier, todo.getByRole('link', {name: 'Personal'}));
   // Finished by dragging: it leaves the board.
   await dragLine(page, 'Three of phone drag', card('Done'));
   await page.getByText('Moved to Done.').waitFor();
   await line('Three').waitFor({state: 'detached'});
-  assert.deepEqual(sent.slice(before), [{status: 'done'}]);
+  // Garden redesign has no Waiting stage here: over that card its task goes back, not on into Done below it.
+  await page.evaluate(() => (location.hash = '#tasks?view=board&tag=Suppliers'));
+  await todo.getByRole('link', {name: 'Personal'}).waitFor({state: 'detached'});
+  await dragLine(page, supplier, card('In progress'));
+  await page.getByText('Moved to In progress.').waitFor();
+  await dragLine(page, supplier, card('Waiting'), {part: 0.8});
+  await reads(card('In progress'), [supplier]);
+  await page.getByRole('button', {name: `Move “${supplier}”`}).click();
+  await page.getByRole('dialog').getByRole('radio', {name: 'To do'}).click();
+  await page.getByText('Moved to To do.').waitFor();
+  assert.deepEqual(sent.slice(before), [{status: 'done'}, {status: 'doing'}, {status: 'todo'}]);
   assert.deepEqual(problems, []);
+  await page.unrouteAll({behavior: 'wait'});
   await page.close();
   await away();
 });
@@ -8353,16 +8466,82 @@ test('moves made while an earlier one is still being saved all hold, and one bes
   await reads(card('In progress'), names('Three', 'Two'));
   assert.deepEqual(sent.slice(1), [{status: 'doing', place: {before: ids.Three}}, {place: {before: ids.Two}}]);
 
-  // Someone finished One since the page was read.
-  await change('One', {state: 'done'});
-  await dragLine(page, 'Two of slow drag', line('One'));
-  await page.getByText('This list changed in the meantime. Here is the latest.').waitFor();
-  await line('One').waitFor({state: 'detached'});
+  // A list asked for before a move was saved lacks that move, so it is not shown. Nor does a move that was saved look
+  // undone where reading the list again fails.
+  const reading = [];
+  let holding = true;
+  await page.route(
+    url => url.pathname.endsWith('/api/nocheh/tasks'),
+    async route => {
+      if (!holding) return route.continue();
+      const response = await route.fetch();
+      const answer = await new Promise(done => reading.push(done));
+      await (answer ? route.fulfill({response}) : route.abort());
+    },
+  );
+  const asks = async count => {
+    for (let tries = 0; tries < 50 && reading.length < count; tries++) await page.waitForTimeout(100);
+    assert.equal(reading.length, count);
+  };
+  await dragLine(page, 'Two of slow drag', line('Three'));
+  await asks(1);
+  const second = page.waitForResponse(answer => answer.request().method() === 'POST');
+  await dragLine(page, 'Three of slow drag', line('Two'));
+  await (await second).finished();
+  reading[0](true);
+  await asks(2);
   await reads(card('In progress'), names('Three', 'Two'));
+  reading[1](false);
+  await page.waitForLoadState('networkidle');
+  await reads(card('In progress'), names('Three', 'Two'));
+
+  // Someone finished One since the page was read. Of two quick moves only the one beside it is taken back, also where
+  // reading the list again fails.
+  await change('One', {state: 'done'});
+  let later;
+  const waits = new Promise(done => (later = done));
+  await page.route(
+    url => url.pathname.endsWith('/tasks/' + ids.Two),
+    async route => (await waits, route.continue()),
+    {times: 1},
+  );
+  await dragLine(page, 'Two of slow drag', card('Waiting'));
+  await dragLine(page, 'Three of slow drag', line('One'));
+  await reads(card('In progress'), []);
+  later();
+  await page.getByText('This list changed in the meantime. Here is the latest.').waitFor();
+  await asks(3);
+  const kept = async () => {
+    await reads(card('In progress'), names('Three'));
+    await reads(card('Waiting'), names('Two'));
+  };
+  await kept();
+  reading[2](false);
+  await page.waitForLoadState('networkidle');
+  await kept();
+  holding = false;
+  await dragLine(page, 'Three of slow drag', line('One'));
+  await line('One').waitFor({state: 'detached'});
+  await kept();
+
+  // A task can be finished right after its stage changed, before the list was read again.
+  await page.getByRole('radio', {name: 'List'}).click();
+  await card('In progress').waitFor({state: 'detached'});
+  await line('Two').waitFor();
+  holding = true;
+  await page.getByRole('button', {name: 'Move “Two of slow drag”'}).click();
+  await page.getByRole('dialog').getByRole('radio', {name: 'In progress'}).click();
+  await asks(4);
+  await page.getByRole('checkbox', {name: 'Mark “Two of slow drag” done'}).click();
+  await page.getByText('Task done.').waitFor();
+  holding = false;
+  reading[3](true);
+  await line('Two').waitFor({state: 'detached'});
   assert.deepEqual(
-    problems.filter(text => !text.includes('400')),
+    problems.filter(text => !/400|ERR_FAILED/.test(text)),
     [],
   );
+  await page.unrouteAll({behavior: 'wait'});
   await page.close();
   await away();
 });

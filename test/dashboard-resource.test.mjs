@@ -46,7 +46,9 @@ test('a refresh while a request runs asks again once it ends, so a change is nev
  await flush();assert.equal(answers.length,1,'one request at a time');
  answers[0]({listed:[]});await first;await flush();await flush();
  assert.equal(answers.length,2,'the refreshes share one new request');
+ const before=Date.now();while(Date.now()===before);
  answers[1]({listed:['example-org/widgets']});await refreshed;await again;
  assert.deepEqual(entry.snapshot.data,{listed:['example-org/widgets']});
+ assert.ok(entry.snapshot.askedAt<=before&&entry.snapshot.receivedAt>before,'an answer says when it was asked for, and when it came');
  const last=store.update(entry);assert.equal(answers.length,3,'a plain update asks when nothing runs');answers[2]({listed:[]});await last;stop();
 });

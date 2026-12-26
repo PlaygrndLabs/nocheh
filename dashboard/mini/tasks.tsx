@@ -81,7 +81,7 @@ export function PhoneTasks() {
     (tag ? `&tag=${encodeURIComponent(tag)}` : '') +
     (query ? `&q=${encodeURIComponent(query)}` : '');
   const list = useResource<TaskPage>(path);
-  const {tasks, put} = useTaskOrder(path, list.data);
+  const {tasks, put} = useTaskOrder(path, list);
   // The lists, tags and statuses stay on screen while another view of the tasks loads.
   const known = useRef<TaskPage | null>(null);
   if (list.data) known.current = list.data;

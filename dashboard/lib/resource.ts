@@ -8,7 +8,7 @@ export async function refreshResources() {
   window.dispatchEvent(new Event('nocheh:refresh'));
   await request;
 }
-const empty: Snapshot<any> = {data: null, error: '', loading: false, receivedAt: null};
+const empty: Snapshot<any> = {data: null, error: '', loading: false, askedAt: null, receivedAt: null};
 export function useResource<T = any>(path: string | null, interval = 0, revision = 0): Snapshot<T> {
   const value = path ? store.get(path) : null;
   const subscribe = useCallback(

@@ -123,6 +123,8 @@ export function MemberList({
   const [turns, setTurns] = React.useState<MemberTurnPerson[]>([]);
   /** The open list's order on this screen, top first: what the server sent, or where the member just moved things. */
   const [order, setOrder] = React.useState<string[]>([]);
+  /** How often the member moved something here. */
+  const moves = React.useRef(0);
   const [failed, setFailed] = React.useState(false);
   const [more, setMore] = React.useState(false);
   const [open, setOpen] = React.useState<string | null>(null);
@@ -156,10 +158,13 @@ export function MemberList({
       finished = query({state: 'done'});
     if (!list || !finished) return;
     let live = true;
+    const moved = moves.current;
     setFailed(false);
     Promise.all([memberApi.tasks(list), memberApi.tasks(finished)]).then(
       ([value, closed]) => {
         if (!live) return;
+        // Moved since the list was asked for: this answer lacks that move.
+        if (moved !== moves.current) return refresh();
         setPage(value);
         setDone(closed);
         setOrder(value.tasks.map(task => task.id));
@@ -208,9 +213,10 @@ export function MemberList({
   // The order is the whole list's: it moves only while the whole list shows.
   const movable = write && pill === 'all' && !filtered;
 
-  /** Saves the open list in this order (ADR-0452); on a refusal the list is read again. */
+  /** Saves the open list in this order (ADR-0452). When the last one is refused the list is read again. */
   const saveOrder = async (ids: string[]) => {
     if (!project) return;
+    const turn = ++moves.current;
     try {
       await memberApi.order({operation_id: operationId(), project, tasks: ids});
     } catch (error) {
@@ -219,7 +225,7 @@ export function MemberList({
         toast(t(found.word), true);
         if (found.reload) onMe();
       }
-      refresh();
+      if (turn === moves.current) refresh();
     }
   };
   /** Moves one to-do to place `to` (from 0) and saves the order. */

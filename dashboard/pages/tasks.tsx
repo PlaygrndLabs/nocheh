@@ -107,7 +107,7 @@ export default function Tasks() {
           (query ? `&q=${encodeURIComponent(query)}` : '') +
           (page ? `&after=${page * paged(view)}` : '');
   const list = useResource<TaskPage>(path);
-  const {tasks: listed, put} = useTaskOrder(path ?? '', list.data);
+  const {tasks: listed, put} = useTaskOrder(path ?? '', list);
   // Topics lists only the tasks that track one, and Updates none, so their counts are asked for on their own.
   const counted = useResource<TaskPage>(projectsOnly ? `/tasks?${taskQueries.open}&${within}&limit=1` : null);
   const latest = projectsOnly ? counted.data : list.data;

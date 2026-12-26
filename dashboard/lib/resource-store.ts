@@ -1,4 +1,11 @@
-export type Snapshot<T> = {data: T | null; error: string; loading: boolean; receivedAt: number | null};
+export type Snapshot<T> = {
+  data: T | null;
+  error: string;
+  loading: boolean;
+  /** When `data` was asked for: it holds every change saved before that. */
+  askedAt: number | null;
+  receivedAt: number | null;
+};
 export type Entry = {
   snapshot: Snapshot<any>;
   listeners: Set<() => void>;
@@ -22,7 +29,7 @@ export function createResourceStore(fetcher: (path: string, options: {signal: Ab
     if (!value) {
       value = {
         path,
-        snapshot: {data: null, error: '', loading: false, receivedAt: null},
+        snapshot: {data: null, error: '', loading: false, askedAt: null, receivedAt: null},
         listeners: new Set(),
         intervals: new Map(),
         sequence: 0,
@@ -49,13 +56,15 @@ export function createResourceStore(fetcher: (path: string, options: {signal: Ab
   }
   async function load(value: Entry) {
     const controller = new AbortController(),
-      sequence = ++value.sequence;
+      sequence = ++value.sequence,
+      askedAt = Date.now();
     value.controller = controller;
     value.snapshot = {...value.snapshot, loading: true};
     emit(value);
     try {
       const data = await fetcher(value.path, {signal: controller.signal});
-      if (sequence === value.sequence) value.snapshot = {data, error: '', loading: false, receivedAt: Date.now()};
+      if (sequence === value.sequence)
+        value.snapshot = {data, error: '', loading: false, askedAt, receivedAt: Date.now()};
     } catch (error) {
       if (!controller.signal.aborted && sequence === value.sequence)
         value.snapshot = {

@@ -46,13 +46,16 @@ Accepted once the owner merges it.
   other lines make room where it would go, the page scrolls near its top and bottom, and Escape gives up. The arrow keys
   on a handle move its line one place. The members' app, the owner's phone app and Tasks › Open use it; the computer's
   Board keeps dragging whole cards.
-- A task is shown in its new place at once (`dashboard/pages/tasks/order.ts`), while moves are saved one after another.
-  Where the server refuses one, as when the task beside it was finished meanwhile, a word says so and the list is read
-  again.
+- A task is shown in its new place at once (`dashboard/pages/tasks/order.ts`), while moves are saved one after another,
+  as in the members' app. It stays there until the list was read that was asked for after the last move was saved: an
+  older answer lacks that move, so it is not drawn. Where the server refuses a move, as when the task beside it was
+  finished meanwhile, a word says so, only that move is taken back, and the list is read again.
+- The members' app asks for a list only after the orders before it were saved (`dashboard/member/api.ts`), and asks again
+  where a to-do was moved meanwhile, so finishing a to-do right after a move never brings the old order back.
 - The phone's Board has a card for every stage, also an empty one, to drop a task into. Dropping one on another stage
   changes its stage, and its place when that stage has tasks of its list. Dropping it on Done finishes it. A task of a
   project with its own stages cannot be dropped on a stage of the same kind that its project does not have: it would only
-  lose the one it is in.
+  lose the one it is in. Over that card it goes back to its place, never into the card beside it.
 - A tap on a handle on the phone opens a sheet with the stages, "To the top" and "To the bottom": the same without
   dragging. Move as a button is gone.
 - With every list shown, tasks stand list by list, each list named over its tasks, and a task stays among those of its

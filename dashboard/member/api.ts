@@ -98,9 +98,13 @@ export function tasksPath(query: MemberTaskQuery): string {
   return '/tasks?' + params.toString();
 }
 
+/** The list orders being saved: each goes after the ones before it, so the last one holds. */
+let ordering: Promise<unknown> = Promise.resolve();
+
 export const memberApi = {
   me: () => call<MemberMe>('GET', '/me'),
-  tasks: (query: MemberTaskQuery) => call<MemberTaskPage>('GET', tasksPath(query)),
+  /** A list is asked for after the orders before it were saved, so it holds them. */
+  tasks: (query: MemberTaskQuery) => ordering.then(() => call<MemberTaskPage>('GET', tasksPath(query))),
   task: (id: string) => call<MemberDetail>('GET', '/tasks/' + id),
   create: (request: MemberTaskCreateRequest) => call<MemberDetail>('POST', '/tasks', request),
   update: (id: string, request: MemberTaskUpdateRequest) => call<MemberDetail>('POST', '/tasks/' + id, request),
@@ -112,7 +116,11 @@ export const memberApi = {
   messages: (id: string, around = false) =>
     call<TaskMessages>('GET', '/tasks/' + id + '/messages' + (around ? '/around' : '')),
   file: async (id: string, file: string) => (await ask('GET', '/tasks/' + id + '/files/' + file)).blob(),
-  order: (request: MemberTaskOrderRequest) => call<Record<string, never>>('POST', '/tasks/order', request),
+  order: (request: MemberTaskOrderRequest) => {
+    const saved = ordering.then(() => call<Record<string, never>>('POST', '/tasks/order', request));
+    ordering = saved.catch(() => {});
+    return saved;
+  },
   reminders: () => call<MemberReminder[]>('GET', '/reminders'),
   schedules: () => call<MemberSchedules>('GET', '/schedules'),
   schedule: (id: string, request: MemberScheduleRequest) =>
