@@ -19,6 +19,8 @@ export interface ObservedReaction {
 const messageIdentity=(chat:string,id:string,platform:ChatApp='telegram'):SourceIdentity=>({platform,namespace:canonical(['bot-api','chat',chat]),kind:'message',external_id:id});
 /** The archive's object for a live Bot API message, by its chat and the id Telegram gives it there. */
 export const telegramMessageObject=(chat:string,id:string):string=>sourceObjectId(messageIdentity(chat,id));
+/** The archive's object for a forum topic of a live Telegram chat, which each message sent in it names. */
+export const telegramTopicObject=(chat:string,topic:string):string=>sourceObjectId({...messageIdentity(chat,topic),kind:'thread'});
 /** The archive's object for a live message of a chat app, by its chat and the id the app gives it there. */
 export const chatMessageObject=(app:ChatApp,chat:string,id:string):string=>sourceObjectId(messageIdentity(chat,id,app));
 const conversation=(id:string,platform:ChatApp='telegram'):SourceIdentity=>({platform,namespace:'bot-api',kind:'conversation',external_id:id});

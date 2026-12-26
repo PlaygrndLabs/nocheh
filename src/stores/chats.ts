@@ -9,6 +9,7 @@ import {isTelegramChat,legacyChat,legacyChatValue} from '../chats-telegram.js';
 import {telegramUpdateFacts,type TelegramBotStatus,type TelegramChatFacts,type TelegramPerson} from '../chats-telegram-updates.js';
 import {HttpError,object,string} from '../http.js';
 import {freshMembers} from '../members.js';
+import {telegramTopicObject} from '../observed-source.js';
 import type {CapturedSource} from './archive.js';
 import {bumpMemberRevision} from './member-schema.js';
 import {OwnerCommands} from './owner-commands.js';
@@ -18,11 +19,11 @@ import {writeAssignment,writeProject} from './projects.js';
  * Chat records that the directory itself does not decide on (ADR-0252), next to the contract's chat tables:
  * - chat_details: what the owner's directory shows of a chat and never decides access with. seen_at is the latest
  *   captured message in the chat (in a topic, in that topic), closed whether a topic's latest open or close message
- *   closed it, username the chat's public name, observed_title the last name an update showed (kept beside a topic
- *   name the owner gave, which it never replaces), and refreshed_* the owner's last explicit refresh from the app
- *   (refreshed_to: the id Telegram moved a group to; refreshed_title and refreshed_username: the name and public
- *   username it answered with, which name runtime profiles and send destinations as before step 2b, whatever later
- *   updates show). seq, seq_bot and seq_at are the update that last set the title,
+ *   closed it, username the chat's public name, observed_title the last name an update or, for a topic, an export
+ *   showed (kept beside a topic name the owner gave, which it never replaces), and refreshed_* the owner's last
+ *   explicit refresh from the app (refreshed_to: the id Telegram moved a group to; refreshed_title and
+ *   refreshed_username: the name and public username it answered with, which name runtime profiles and send
+ *   destinations as before step 2b, whatever later updates show). seq, seq_bot and seq_at are the update that last set the title,
  *   closed or username (its update_id, the bot that took it in and when it was taken in), so an older update, or the
  *   capture replay, never undoes a newer one (see newerUpdate).
  * - chat_seed_state: how far the seeder (chat-seed.ts) and the membership backfill have read the archive, and where
@@ -62,9 +63,11 @@ CREATE TABLE IF NOT EXISTS chat_recorded_events (
 
 type Db=Pick<pg.PoolClient,'query'>;
 const appId=/^[A-Za-z0-9._:-]{1,128}$/;
-/** The chat app originals that name a chat: updates (messages, member changes, reactions) and Nocheh's own replies. */
+const isExported=(source:{channel:string;kind:string})=>source.channel==='telegram'&&source.kind.startsWith('telegram_desktop_');
+/** The chat app originals that name a chat: updates (messages, member changes, reactions) and Nocheh's own replies, and a message
+ *  of a Telegram Desktop export added to its own chat, which names a topic there (ADR-0509). */
 export const keepsChatRecord=(source:{channel:string;kind:string;scope:string}):source is {channel:ChatApp;kind:string;scope:string}=>
-  isChatMessage(source,true)&&appIds[source.channel as ChatApp].isChat(source.scope);
+  (isChatMessage(source,true)||isExported(source))&&appIds[source.channel as ChatApp].isChat(source.scope);
 
 /** Adds a chat or chat id, or changes a chat's state: the directory snapshot is stale until reloaded. */
 export const bumpChatRevision=(db:Db)=>db.query('UPDATE chat_directory_state SET revision=revision+1 WHERE singleton');
@@ -201,6 +204,17 @@ export const newerUpdate=(old:string,next:string,[seq,bot,at]:readonly [string,s
     ELSE ${next}.${at}>${old}.${at}+interval '7 days' OR ${next}.${at}>=${old}.${at}-interval '7 days' AND ${old}.${seq}<${next}.${seq} END)`;
 
 /**
+ * Writes the name Telegram shows a chat by, only where it has none with `fill`, and returns how many chat rows that changed. An
+ * owner's own topic name is never replaced by it; it is kept beside that one, for when the owner removes theirs.
+ */
+async function observedTitle(db:Db,chat:string,title:string,fill=false):Promise<number> {
+  await db.query(`INSERT INTO chat_details(chat_id,observed_title) VALUES($1,$2) ON CONFLICT(chat_id) DO UPDATE SET observed_title=excluded.observed_title
+    WHERE chat_details.observed_title IS DISTINCT FROM excluded.observed_title AND ($3::boolean IS NOT TRUE OR chat_details.observed_title IS NULL)`,[chat,title,fill]);
+  return (await db.query(`UPDATE chats SET title=$2,title_source='observed',updated_at=now() WHERE id=$1 AND title IS DISTINCT FROM $2
+    AND title_source IS DISTINCT FROM 'owner' AND ($3::boolean IS NOT TRUE OR title IS NULL)`,[chat,title,fill])).rowCount??0;
+}
+
+/**
  * Writes the presentation an update carries, unless a later update already did. Returns whether the chat row the
  * directory loads changed (its name, its app's word for it or whether it has topics), so the directory reloads.
  */
@@ -215,14 +229,7 @@ async function present(db:Db,chat:string,order:UpdateOrder|null,values:{title?:s
     SET seq=excluded.seq,seq_bot=excluded.seq_bot,seq_at=excluded.seq_at WHERE ${newerUpdate('chat_details','excluded',['seq','seq_bot','seq_at'])} RETURNING chat_id`,
     [chat,order.seq,order.bot,order.at])).rowCount;
   if(!newer)return false;
-  let changed=0;
-  // An owner's own topic name is never replaced by one Telegram shows; that one is kept, for when the owner removes theirs.
-  if(values.title) {
-    const fill=values.first_title===true;
-    await db.query('UPDATE chat_details SET observed_title=$2 WHERE chat_id=$1 AND observed_title IS DISTINCT FROM $2 AND ($3::boolean IS NOT TRUE OR observed_title IS NULL)',[chat,values.title,fill]);
-    changed+=(await db.query(`UPDATE chats SET title=$2,title_source='observed',updated_at=now() WHERE id=$1 AND title IS DISTINCT FROM $2
-      AND title_source IS DISTINCT FROM 'owner' AND ($3::boolean IS NOT TRUE OR title IS NULL)`,[chat,values.title,fill])).rowCount??0;
-  }
+  let changed=values.title?await observedTitle(db,chat,values.title,values.first_title===true):0;
   if(values.app_type||typeof values.is_forum==='boolean')changed+=(await db.query(`UPDATE chats SET app_type=coalesce($2,app_type),is_forum=coalesce($3,is_forum),updated_at=now()
     WHERE id=$1 AND (app_type IS DISTINCT FROM coalesce($2,app_type) OR is_forum IS DISTINCT FROM coalesce($3,is_forum))`,[chat,values.app_type??null,values.is_forum??null])).rowCount??0;
   if(values.username!==undefined&&values.username!==null||typeof values.closed==='boolean')await db.query(`UPDATE chat_details SET username=coalesce($2,username),closed=coalesce($3,closed)
@@ -272,10 +279,11 @@ export class ChatRepository {
    * had, as the seeder gives one, so the derivatives and owner records imported with it name it (ADR-0252).
    */
   private async record(db:Db,source:CapturedSource,transport:'capture'|'import'):Promise<{chats:boolean;members:boolean}> {
-    const event=(await this.stores.archive.query(`SELECT e.payload,e.received_at,e.bot_id,e.capture_sequence,(SELECT o.metadata->'audience'->>'topic_id' FROM source_observations o
+    const event=(await this.stores.archive.query(`SELECT e.payload,e.occurred_at,e.received_at,e.bot_id,e.capture_sequence,(SELECT o.metadata->'audience'->>'topic_id' FROM source_observations o
       WHERE o.event_id=e.id AND o.metadata->'audience'->>'topic_state'='known' AND o.metadata->'audience'->>'chat_id'=e.scope LIMIT 1) AS topic
       FROM events e WHERE e.id=$1`,[source.reference.id])).rows[0];
     if(!event)return {chats:false,members:false};
+    if(isExported(source))return {chats:typeof event.topic==='string'&&await this.exportedTopic(db,source,event.topic,event.occurred_at),members:false};
     let payload:unknown={};try{payload=JSON.parse(Buffer.from(event.payload).toString('utf8'));}catch{}
     // Every front door writes its app's messages in one shape (src/chat-wire.ts); the app's own ids are read as its own.
     const app=source.channel as ChatApp;
@@ -321,6 +329,35 @@ export class ChatRepository {
     }
     if(changed)await bumpChatRevision(db);
     return {chats:changed,members};
+  }
+
+  /**
+   * The topic an exported message was sent in (ADR-0509). Nocheh may have seen nothing of it live, and what was said in a topic with
+   * no row is in no chat that anyone reads, so the topic gets its row here as a live message gives it one. An export makes no
+   * chat and shows no person this way.
+   */
+  private async exportedTopic(db:Db,source:CapturedSource,key:string,sent:string|null):Promise<boolean> {
+    const connection=await ensureConnection(db),chat=await chatOfApp(db,connection,source.scope);
+    if(!chat)return false;
+    const known=(await db.query('SELECT id FROM chats WHERE parent_id=$1 AND topic_key=$2',[chat.id,key])).rows[0]?.id as string|undefined;
+    const id=known??await this.createTopic(db,connection,chat,source.scope,key,null,'observed',true);
+    // It was said when it was sent, not when it came in.
+    if(/^[0-9]{1,12}$/.test(sent??''))await present(db,id,null,{seen_at:new Date(Number(sent)*1000)});
+    // Service messages tell a topic's name: its opening and its renames.
+    const title=source.kind==='telegram_desktop_service'?await this.topicTitle(source.scope,key):null;
+    const changed=(title?await observedTitle(db,id,title):0)>0||!known;
+    if(changed)await bumpChatRevision(db);
+    return changed;
+  }
+  /** The name that the newest opening or rename in the archive gives a topic, whether Nocheh received it or an export brought it:
+   *  the one with the highest number, since Telegram numbers the messages of a group with topics once for everyone. */
+  private async topicTitle(scope:string,key:string):Promise<string|null> {
+    const name=(await this.stores.archive.query(`SELECT name FROM (SELECT coalesce(m#>>'{forum_topic_edited,name}',m#>>'{forum_topic_created,name}',
+        CASE m->>'action' WHEN 'topic_created' THEN m->>'title' WHEN 'topic_edit' THEN m->>'new_title' END) AS name,coalesce(m->>'message_id',m->>'id')::bigint AS number
+      FROM source_relations r JOIN events e ON e.id=r.event_id CROSS JOIN LATERAL (SELECT CASE WHEN pg_input_is_valid(convert_from(e.payload,'UTF8'),'jsonb')
+        THEN convert_from(e.payload,'UTF8')::jsonb->'message' END AS m) told WHERE r.target_id=$1 AND r.kind='in_thread') named
+      WHERE btrim(name)<>'' ORDER BY number DESC LIMIT 1`,[telegramTopicObject(scope,key)])).rows[0]?.name;
+    return typeof name==='string'?name.replace(/\s+/g,' ').trim().slice(0,128)||null:null;
   }
 
   /**

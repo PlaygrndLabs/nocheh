@@ -353,6 +353,72 @@ test('an imported archive keeps its chats\' old ids, so the derivatives and owne
   }finally{await stores.close();}
 });
 
+test('an export gives a topic Nocheh never saw its place, and a topic its newest name, which the owner\'s own name and a later rename win over',fixture,async()=>{
+  const stores=await open(),base=Date.now(),group='-100'+base,policy:AssistantPolicy={enabled:true,owner_id:OWNER,group_ids:[]};
+  const repository=new ChatRepository(stores,()=>policy),archive=new ArchiveRepository(stores.archive),coordinator=new CaptureCoordinator(archive,stores.control,undefined,repository);
+  const live=(n:number,message:Record<string,unknown>)=>coordinator.capture({version:1,key:`topics:${base}:${n}`,origin:'live',kind:'telegram_update',bot_id:'777',scope:group,source_id:String(n),
+    revision:'1',occurred_at:null,text:null,payload:{update_id:base*100+n,message:{message_id:n,date:n,chat:{id:Number(group),type:'supergroup',title:'Garden club',is_forum:true},
+      from:{id:7,first_name:'Alice'},is_topic_message:true,...message}}} as Envelope);
+  const handed:Awaited<ReturnType<ArchiveRepository['capture']>>['source'][]=[];
+  // A message of a Telegram Desktop export, as the importer brings it to `scope`: number `id`, said at that second, in `topic`.
+  const exported=async(id:number,topic:number|null,message:Record<string,unknown>={},scope=group)=>{
+    const {source}=await archive.capture({version:1,key:`telegram-desktop:topics:${scope}:${id}`,origin:'import',kind:'telegram_desktop_'+(message.action?'service':'message'),bot_id:'desktop-export',scope,
+      source_id:String(id),revision:'1',occurred_at:String(id),text:null,payload:{chat:{id:Number(scope.replace(/^-100|^\D+/,'')),type:'private_supergroup',name:'Garden club'},
+        message:{id,type:message.action?'service':'message',date_unixtime:String(id),...message},...(topic?{topic_id:topic}:{})}} as Envelope,{received_at:new Date().toISOString(),manifests:[]});
+    await stores.control.query(`INSERT INTO source_intakes(event_id,source_revision,input_hash,transport,state) VALUES($1,$2,$3,'import','ready')`,
+      [source.reference.id,source.reference.revision,source.reference.input_hash]);
+    await coordinator.handoff(source);handed.push(source);
+  };
+  const opened=(name:string)=>({action:'topic_created',title:name}),renamed=(name:string)=>({action:'topic_edit',new_title:name});
+  const topics=async():Promise<Record<string,Record<string,unknown>>>=>Object.fromEntries((await stores.control.query(`SELECT c.topic_key,c.title,c.state,extract(epoch FROM d.seen_at)::int AS seen,d.closed FROM chats c LEFT JOIN chat_details d ON d.chat_id=c.id
+    WHERE c.parent_id=$1 ORDER BY c.topic_key`,[chatIdFor('telegram',group)])).rows.map(row=>[row.topic_key,row]));
+  const names=async()=>Object.fromEntries(Object.entries(await topics()).map(([key,row])=>[key,row.title]));
+  const loader=await startChatDirectory(stores.control,()=>policy);
+  try {
+    // Live, topic 5 tells the name it was created with, topic 6 tells none and is closed, and topic 7 has the owner's own.
+    await live(40,{message_thread_id:5,reply_to_message:{message_id:5,forum_topic_created:{name:'Seeds'}},text:'hi'});
+    await live(41,{message_thread_id:6,forum_topic_closed:{}});
+    await live(42,{message_thread_id:7,text:'hi'});
+    await stores.control.query(`UPDATE chats SET title='The paths',title_source='owner' WHERE parent_id=$1 AND topic_key='7'`,[chatIdFor('telegram',group)]);
+    assert.deepEqual(await names(),{5:'Seeds',6:null,7:'The paths'});
+
+    // The topic only the export tells of has its place from its first message on, whichever comes first, in the state of its group.
+    await exported(12,3);
+    assert.deepEqual((await topics())[3],{topic_key:'3',title:null,state:'off',seen:12,closed:null},'last said something when the message was sent, not when it came in');
+    assert.equal(chats().resolve('telegram',group,'3'),chatIdFor('telegram',group,'3'),'this process finds it at once');
+    // The newest name stands, in whatever order the export brings them, and also for a topic renamed before Nocheh joined.
+    await exported(20,3,renamed('Tool orders'));await exported(3,3,opened('Tools'));
+    await exported(5,5,opened('Seeds'));await exported(21,5,renamed('Seed orders'));
+    await exported(6,6,opened('Beds'));
+    await exported(7,7,opened('Paths'));
+    assert.deepEqual(await names(),{3:'Tool orders',5:'Seed orders',6:'Beds',7:'The paths'});
+    assert.equal((await topics())[6]!.closed,true,'a closed topic stays closed');
+    const observed=async(key:string)=>(await stores.control.query('SELECT observed_title FROM chat_details d JOIN chats c ON c.id=d.chat_id WHERE c.parent_id=$1 AND c.topic_key=$2',[chatIdFor('telegram',group),key])).rows[0].observed_title;
+    assert.equal(await observed('7'),'Paths','kept beside the owner\'s own name, for when the owner removes theirs');
+
+    // A new icon is no name. What was said in no topic, before the group had any, in an export not matched to its chat, or in a chat Nocheh
+    // does not have, makes nothing.
+    const saved=await records(stores.control,[chatIdFor('telegram',group)]);
+    await exported(11,3,{action:'topic_edit',new_icon_emoji_id:'1'});
+    await exported(30,null);await exported(-999_000_900,null);
+    await exported(31,9,{},'desktop:private_supergroup:'+base);await exported(32,9,{},'-100'+(base+1));
+    assert.deepEqual(await records(stores.control,[chatIdFor('telegram',group)]),saved);
+    assert.equal((await stores.control.query('SELECT 1 FROM chat_ids WHERE external_id=$1',['-100'+(base+1)])).rowCount,0);
+
+    // A live message in the topic lands in the same place, and the name it repeats does not undo the rename; a live rename does replace it, and
+    // stays when an older one is imported after it.
+    await live(50,{message_thread_id:3,reply_to_message:{message_id:3,forum_topic_created:{name:'Tools'}},text:'hi'});
+    assert.deepEqual(await names(),{3:'Tool orders',5:'Seed orders',6:'Beds',7:'The paths'});
+    await live(51,{message_thread_id:3,forum_topic_edited:{name:'Tool shed'}});await exported(23,3,renamed('Old tools'));
+    assert.deepEqual(await names(),{3:'Tool shed',5:'Seed orders',6:'Beds',7:'The paths'});
+
+    // A sweep that hands every original off again changes nothing.
+    const before=await records(stores.control,[chatIdFor('telegram',group)]);
+    for(const source of handed)await coordinator.handoff(source);
+    assert.deepEqual(await records(stores.control,[chatIdFor('telegram',group)]),before);
+  }finally{loader.stop();await stores.close();}
+});
+
 test('the spool hands Telegram updates off in update order, so an upgrade read after the new group\'s messages keeps one chat',fixture,async()=>{
   const stores=await open(),base=Date.now(),old='-4'+String(base).slice(-12),next='-100'+(base+7),root=await mkdtemp(join(tmpdir(),'nocheh-chat-spool-'));
   const policy:AssistantPolicy={enabled:true,owner_id:OWNER,group_ids:[old]},repository=new ChatRepository(stores,()=>policy);

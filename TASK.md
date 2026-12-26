@@ -214,6 +214,9 @@ Checks and follow-ups:
   for two members ([ADR-0470](docs/adr/0470-an-exported-message-is-found-a-few-seconds-apart.md); on both exports the new
   matching finds them all). Next, read only: the next export of that group stores none twice, and a rebuild's count names the
   reactions it reads.
+- An export gives a topic its place and its name ([ADR-0509](docs/adr/0509-an-export-gives-a-topic-its-place-and-its-name.md)):
+  during the company install's first import of a group with topics, read only: each topic that its messages name has an entry
+  with a name, and the rebuild after it is shown as many messages as it counted.
 - Old news moves no task back ([ADR-0468](docs/adr/0468-a-task-says-since-when-it-stands-as-it-does.md),
   [ADR-0508](docs/adr/0508-a-task-says-why-it-stands-as-it-does.md)), and a no to a decision goes into a task's notes
   ([ADR-0471](docs/adr/0471-a-no-to-a-decision-changes-a-tasks-notes.md)): once live on the company install, read only: reports

@@ -9,13 +9,22 @@ import type {Reader} from '../src/access.js';
 import {chatDirectory,chatIdFor,installChatsForTest} from '../src/chats.js';
 import {installMembersForTest} from '../src/members.js';
 import {honchoEngine} from '../src/memory/honcho.js';
-import {ensureConnection} from '../src/stores/chats.js';
+import {ChatSeeder} from '../src/stores/chat-seed.js';
+import {ensureConnection,startChatDirectory} from '../src/stores/chats.js';
 import {connectStores,initializeStoreDatabases} from '../src/stores/connections.js';
 import {fixtureServices} from './fixture-agent.js';
 import {ALI,GP1,GP_GROUP_IDS,NG_GROUP_IDS,OWNER,fixtureChats,memberAppMembers,seedAssignee,seedChats,seedMembers,type FixtureChats} from './fixture-groups.js';
 
 const owner:Reader={admin:true,scope:null};
 const change=(task:string,set:string[],values:Record<string,unknown>={})=>({task,set,title:'',stage:'',priority:0,waits_on:[],blocked_by:[],due:'',sure:true,why:'The message says so.',...values});
+/** One message of a Telegram Desktop export of a group, sent at the second `at`, as the archive import writes it: the sender by name and `from_id`
+ *  alone, the send time as the event's time, and the forum topic it was sent in, `topic`, beside it. */
+const desktop=(group:string,fields:{id:number;type?:string;text:string}&Record<string,unknown>,at:number,topic?:number):Envelope=>{
+  const chat={id:Number(group.replace(/^-100/,'')),type:'private_supergroup',name:'Fixture group'};
+  const message={type:'message',date:new Date(at*1000).toISOString().slice(0,19),date_unixtime:String(at),...fields},revision=digest(JSON.stringify(message));
+  return {version:1,key:`telegram-desktop:${chat.type}:${chat.id}:${message.id}:${revision}`,origin:'import',bot_id:'desktop-export',kind:'telegram_desktop_'+message.type,scope:group,
+    source_id:String(message.id),revision,occurred_at:String(at),text:message.text,payload:{chat,message,...(topic?{topic_id:topic}:{})}};
+};
 
 // ADR-0447: a group's imported history, a Telegram Desktop export of its messages from before, is its chat for the
 // task tracker too: reads are shown it, the workflow note and a history scan read it, and a rebuild counts it. The
@@ -60,13 +69,9 @@ test('the task tracker reads a group\'s imported history but not Nocheh\'s own e
       occurred_at:String(start+at*60),text,payload};
     const reference=(await s.capture.capture(envelope)).source.reference;await s.guards.prepare(reference,'fixture',s.detect);return reference;
   };
-  // One message of a Telegram Desktop export of a group, sent `at` minutes after the start, as the archive import
-  // writes it: the sender by name and `from_id` alone, and the send time as the event's time.
+  // One exported message, sent `at` minutes after the start.
   const imported=async(user:number,name:string,text:string,at:number,chat=A_TG)=>{
-    const id=++serial,chatFields={id:Number(chat.replace(/^-100/,'')),type:'private_supergroup',name:'Fixture group'};
-    const message={type:'message',id,date:new Date((start+at*60)*1000).toISOString().slice(0,19),date_unixtime:String(start+at*60),from:name,from_id:'user'+user,text};
-    const event:Envelope={version:1,key:`telegram-desktop:${chatFields.type}:${chatFields.id}:${id}:${digest(JSON.stringify(message))}`,origin:'import',bot_id:'desktop-export',
-      kind:'telegram_desktop_message',scope:chat,source_id:String(id),revision:digest(JSON.stringify(message)),occurred_at:String(start+at*60),text,payload:{chat:chatFields,message}};
+    const event=desktop(chat,{id:++serial,from:name,from_id:'user'+user,text},start+at*60);
     const result=await s.imports.record(owner,{event,artifacts:[],derived:[]}) as any;
     const source=(await s.access.archive.captured(result.id)).reference;await s.guards.prepare(source,'fixture',s.detect);return source;
   };
@@ -151,5 +156,59 @@ test('the task tracker reads a group\'s imported history but not Nocheh\'s own e
     await db.query(`UPDATE projects SET state='archived' WHERE id=$1`,[project]);
     await db.query("UPDATE chat_connections SET bot_user_id=NULL,account=NULL WHERE app='telegram'");
     restoreMembers();restoreChats();await s.prepared.settled();await stores.close();await rm(root,{recursive:true,force:true});
+  }
+});
+
+// ADR-0509: what was said in a forum topic is read as that topic's chat. The chat list here is the product's own, not one a test installs, so a topic
+// has a place only where something gave it one.
+test('a rebuild is shown all it counts of an export: topics Nocheh never saw, by their name now, and what was said before the group had topics',
+ {skip:process.env.NOCHEH_STORES_FIXTURE!=='1',timeout:300000},async()=>{
+  const config:pg.PoolConfig={host:process.env.PGHOST!,user:'nocheh',database:'nocheh',password:process.env.PGPASSWORD!};
+  const check=new pg.Client(config);await check.connect();try{assert.equal((await check.query("SELECT current_setting('cluster_name') AS name")).rows[0].name,'nocheh-stores-fixture');}finally{await check.end();}
+  const passwords={archive:digest('archive-fixture'),derived:digest('derived-fixture'),control:digest('control-fixture')};await initializeStoreDatabases(config,passwords);
+  const stores=connectStores(config,passwords),db=stores.control,root=await mkdtemp(join(tmpdir(),'nocheh-task-topics-')),key='task-topics:'+Date.now();
+  const group='-100'+Number(String(Date.now()).slice(-9)),project=digest(key+':project'),policy={enabled:true,owner_id:OWNER,owner_chat:OWNER,group_ids:[group]};
+  const scanned:Record<string,any>[]=[];
+  const s=fixtureServices(stores,{dataDir:root,detectorVersion:'fixture',serviceToken:digest('task-topics-token'),policy:()=>policy,
+    runtime:async(operation,input:any)=>{
+      if(operation==='guard.detect')return {literals:[]};
+      if(operation==='telegram.notice'||operation==='telegram.approval')return {state:'done'};
+      assert.equal(operation,'tasks.read');
+      if(input.mode==='scan')scanned.push(JSON.parse(JSON.stringify(input.question)));
+      return {changes:[]};
+    },memoryEngine:honchoEngine(async()=>{throw Error('no memory provider');})});
+  const start=1_800_000_000,restoreChats=installChatsForTest(chatDirectory(fixtureChats([])));
+  try {
+    // Nocheh serves the group and has heard nothing in it.
+    await new ChatSeeder(stores,policy).values([group]);
+    const loader=await startChatDirectory(db,()=>policy);
+    try {
+      const space=(await loader.current()).resolve('telegram',group)!;
+      await s.guards.reconcile();await s.guards.setMode('on');
+      for(const table of ['task_reads','task_scans'])await db.query(`DELETE FROM ${table}`);
+      await db.query(`INSERT INTO projects(id,name,description,state,revision,share_chats) VALUES($1,'Topics','','active',1,false)`,[project]);
+      await db.query(`INSERT INTO project_assignments(space_id,project_id,mode,revision) VALUES($1,$2,'assigned',1)`,[space,project]);
+      const dana={from:'Dana',from_id:'user9301'},opener={actor:'Dana',actor_id:'user9301',text:''};
+      // An export numbers what was said before the group became a supergroup below zero.
+      const history:[Parameters<typeof desktop>[1],number?][]=[[{id:-999_000_900,...dana,text:'The stall needs a roof'}],[{id:-999_000_899,...dana,text:'It is up now',reply_to_message_id:-999_000_900}],
+        [{id:3,type:'service',action:'topic_created',title:'Seeds',...opener},3],[{id:4,...dana,text:'Order the beans',reply_to_message_id:3},3],
+        [{id:5,type:'service',action:'topic_edit',new_title:'Seed orders',reply_to_message_id:3,...opener},3],[{id:6,...dana,text:'Who has the keys?'}]];
+      for(const [index,[message,topic]] of history.entries()) {
+        const result=await s.imports.record(owner,{event:desktop(group,message,start+index*60,topic),artifacts:[],derived:[]}) as any;
+        await s.guards.prepare((await s.access.archive.captured(result.id)).reference,'fixture',s.detect);
+      }
+      const plan=await s.taskReads.rebuild(owner,{project,group:space,apply:false}) as any;
+      assert.deepEqual([plan.reads,plan.scan.messages],[0,4]);
+      await s.taskReads.rebuild(owner,{project,group:space,apply:true,operation_id:key+':all'});
+      while(await s.taskReads.scanNext());
+      const shown=scanned.flatMap(question=>question.messages as any[]);
+      assert.deepEqual(shown.map(entry=>[entry.topic,entry.text]),[[undefined,'The stall needs a roof'],[undefined,'It is up now'],['Seed orders','Order the beans'],[undefined,'Who has the keys?']]);
+      assert.match(JSON.stringify(shown[1].replies_to),/The stall needs a roof/);
+    } finally {loader.stop();}
+  } finally {
+    await db.query('DELETE FROM task_scans WHERE project_id=$1',[project]);
+    await db.query('DELETE FROM project_assignments WHERE project_id=$1',[project]);
+    await db.query(`UPDATE projects SET state='archived' WHERE id=$1`,[project]);
+    restoreChats();await s.prepared.settled();await stores.close();await rm(root,{recursive:true,force:true});
   }
 });
