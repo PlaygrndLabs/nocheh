@@ -51,7 +51,10 @@ class ServiceCatalogTests(unittest.TestCase):
         self.assertEqual((finder['network_mode'],finder['read_only'],finder['cap_drop'],finder.get('cap_add'),finder['security_opt']),
                          ('none',True,['ALL'],None,['no-new-privileges:true']))
         self.assertEqual(finder['volumes'],['finder_socket:/run/finder'])
-        self.assertEqual(set(finder['environment']),{'NOCHEH_FINDER_SOCKET','NOCHEH_FINDER_THREADS'})
+        # The mode too: with NOCHEH_FINDER=off it loads no model. Its limit is over the 1.1 GB measured after a long text.
+        self.assertEqual(set(finder['environment']),{'NOCHEH_FINDER_SOCKET','NOCHEH_FINDER_THREADS','NOCHEH_FINDER'})
+        self.assertEqual(finder['environment']['NOCHEH_FINDER'],hermes['environment']['NOCHEH_FINDER'])
+        self.assertEqual(finder['mem_limit'],'1280m')
         self.assertEqual(hermes['environment']['NOCHEH_FINDER_SOCKET'],finder['environment']['NOCHEH_FINDER_SOCKET'])
         # While it only runs beside the secret check, Hermes starts without it.
         self.assertNotIn('nocheh-finder',hermes['depends_on'])
