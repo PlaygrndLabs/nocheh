@@ -113,6 +113,9 @@ test('a rebuild scans what is older than a week and dates work by its messages, 
     const plan=await s.taskReads.rebuild(owner,{project,apply:false}) as any;
     assert.deepEqual([plan.reads,plan.scan,plan.model_calls],[kept.length+1,{messages:4,windows:1},'13 to 29']);
     assert.deepEqual([await reads(),before.length],[before,kept.length+3],'a count changes nothing');
+    // Asked to read fewer days one by one (ADR-0510), the rebuild leaves what came before them to the scan as well.
+    const short=await s.taskReads.rebuild(owner,{project,days:2,apply:false}) as any;
+    assert.deepEqual([short.reads,short.scan],[[stranger,list,liked,shipped].length+1,{messages:6,windows:1}]);
     scanAnswer=question=>[change('new',['title','stage'],{title:'Gift card page',stage:'done',item:question.messages.find((entry:any)=>entry.text===card).id}),
       change('new',['title','stage'],{title:'Footer links',stage:'doing',item:question.messages.find((entry:any)=>entry.text===footer).id})];
     answer=question=>question.message.text==='The footer links are live'?[change(task(question,'Footer links').id,['stage'],{stage:'done'})]:[];

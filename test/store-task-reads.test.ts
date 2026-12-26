@@ -755,7 +755,7 @@ test('auto update reads each group message once and keeps the project\'s tasks c
     assert.deepEqual([(await row(tracking.id)).state,(await row(tracking.id)).reason],['skipped','task_command']);
     const beforeRebuild=await liveTasks();
     await assert.rejects(s.taskReads.rebuild({admin:false,scope:GP1} as any,{project:P1,apply:false}),{status:403});
-    for(const bad of [{project:P1},{project:P1,apply:true},{project:'p1',apply:false},{project:P1,apply:false,extra:1},{project:P1,apply:false,keep_hand_made:'yes'}])
+    for(const bad of [{project:P1},{project:P1,apply:true},{project:'p1',apply:false},{project:P1,apply:false,extra:1},{project:P1,apply:false,keep_hand_made:'yes'},{project:P1,apply:false,days:0},{project:P1,apply:false,days:'3'}])
       await assert.rejects(s.taskReads.rebuild(owner,bad),{code:'invalid_task_rebuild'},JSON.stringify(bad));
     const plan=await s.taskReads.rebuild(owner,{project:P1,apply:false}) as any;
     assert.deepEqual([plan.apply,plan.groups>=1,plan.tasks.total,plan.tasks.topics>=1,plan.tasks.by_hand>=1,plan.reads>0,plan.scan.messages>=30,plan.model_calls],
