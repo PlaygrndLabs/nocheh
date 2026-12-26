@@ -63,6 +63,7 @@ const routes = [
     'Tasks',
   ]),
   ['chats?view=rules', 'Chats'],
+  ['keys?view=secrets', 'Keys'],
   ['chats?chat=-10042', 'Chats'],
   ['chats?chat=-10042%2Ftopic%2F7', 'Chats'],
   ['chats?chat=42', 'Chats'],
@@ -6997,6 +6998,62 @@ test('the members’ app is closed to strangers and paused members, asks for a n
     ]),
     [null, null],
   );
+  await page.close();
+});
+
+test('Saved secrets lists each secret without its value, and keeps one to the sites and tools picked', async () => {
+  const {page, problems} = await open('keys?view=secrets');
+  const posts = [];
+  page.on('request', request => {
+    if (request.method() === 'POST' && new URL(request.url()).pathname.startsWith('/api/nocheh/secrets'))
+      posts.push({path: new URL(request.url()).pathname.replace('/api/nocheh', ''), body: request.postDataJSON()});
+  });
+  const table = page.getByRole('table', {name: 'Saved secrets'});
+  await table.waitFor();
+  const rows = async () =>
+    table.locator('tbody tr').evaluateAll(found => found.map(row => [...row.cells].map(cell => cell.innerText.trim())));
+  const listed = await rows();
+  assert.deepEqual(
+    listed.map(row => [row[0], row[2]]),
+    [
+      ['shop login\n<pass_k3f9qa>', 'Anywhere you approve'],
+      ['deploy token\n<key_m7tz4c>', 'Commands'],
+      ['Password\n<pass_wq82hn>', 'example.com'],
+    ],
+  );
+  // The filter keeps to those sent with #credential.
+  await page.getByLabel('Show', {exact: true}).selectOption('check');
+  await table.locator('tbody tr').nth(1).waitFor({state: 'detached'});
+  assert.deepEqual(
+    (await rows()).map(row => row[0]),
+    ['Password\n<pass_wq82hn>'],
+  );
+  await page.getByLabel('Show', {exact: true}).selectOption('');
+  await table.locator('tbody tr').nth(2).waitFor();
+  // A secret opens with the chat it was sent from, by its name.
+  await table.getByText('shop login').click();
+  const drawer = page.getByRole('dialog', {name: 'shop login'});
+  await drawer.getByRole('link', {name: 'Aurora planning'}).waitFor();
+  // A wrong site is refused in place; a right one and a tool are kept as unsaved until Save.
+  await drawer.getByLabel('Sites').fill('not a site');
+  await drawer.getByRole('button', {name: 'Add'}).click();
+  await drawer.getByText('Type a site’s address, such as login.example.com.').waitFor();
+  await drawer.getByLabel('Sites').fill('https://Login.Example.com/path');
+  await drawer.getByRole('button', {name: 'Add'}).click();
+  await drawer.getByRole('button', {name: 'Take off login.example.com'}).waitFor();
+  await drawer.getByRole('checkbox', {name: 'GitHub'}).click();
+  await drawer.getByText('Not saved yet. Save at the top of the page.').waitFor();
+  assert.deepEqual(posts, []);
+  // Closing the secret keeps its edit for the Save bar.
+  await page.keyboard.press('Escape');
+  await drawer.waitFor({state: 'hidden'});
+  await table.getByText('Not saved').waitFor();
+  await page.getByRole('button', {name: 'Save', exact: true}).click();
+  await table.getByText('Not saved').waitFor({state: 'detached'});
+  assert.deepEqual(posts, [{path: '/secrets/pass_k3f9qa', body: {allowed: ['github', 'login.example.com']}}]);
+  assert.equal((await rows())[0][2], 'GitHub, login.example.com');
+  assert.ok(!(await page.locator('body').innerText()).match(/Quartz|Tulip/));
+  assert.deepEqual(problems, []);
   await page.close();
 });
 

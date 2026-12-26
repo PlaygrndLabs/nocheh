@@ -14,7 +14,7 @@ import {sheetsRunRefusal} from './sheets.js';
 import {chatToolAllowed} from './chat-tools.js';
 import {ownerChat,ownerIds} from '../assistant-policy.js';
 import {freshMembers} from '../members.js';
-import {vaultValues} from '../vault.js';
+import {actionPlace,vaultValues} from '../vault.js';
 import {currentChats} from './chats.js';
 
 const protocol='controlled-execution-v2';
@@ -175,11 +175,13 @@ export class ControlledExecutionRepository {
       const decision=await evaluate(db,this.actions.effect(row),row.permission_id??row.authority??'exact_owner_approval',true);
       // A saved secret it names is let in only by the owner: their press on its card, or a rule they set from one, and
       // only one the vault holds (ADR-0519). The executor puts the values in as it runs and hides them in what comes back.
-      // One saved from a chat by #credential is given only to that chat's actions and the owner's own (ADR-0520).
+      // One saved from a chat by #credential is given only to that chat's actions and the owner's own (ADR-0520), and one
+      // with a list of sites and tools only to an action on it (ADR-0526).
       const secrets=blocked||decision.outcome!=='allow'?{values:{}}:await vaultValues(this.actions.access.stores.derived,args,
-        {chat:String(row.scope),owner:ownerChat(this.actions.access.policy())});
+        {chat:String(row.scope),owner:ownerChat(this.actions.access.policy()),where:actionPlace(row.kind,args)});
       if('unknown' in secrets)blocked='unknown_secret';
       else if('elsewhere' in secrets)blocked='secret_other_chat';
+      else if('notHere' in secrets)blocked='secret_not_allowed_here';
       else if(Object.keys(secrets.values).length&&!row.owner_decided&&!row.permission_id)blocked='secret_needs_owner_approval';
       if(blocked||decision.outcome!=='allow') {
         await recordEffect(db,this.actions.effect(row),'blocked',blocked?{...decision,outcome:'deny',origin:'mandatory',rule:blocked}:decision,row.source_reference,row.permission_id??undefined);

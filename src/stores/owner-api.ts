@@ -8,6 +8,7 @@ import {portableDerivativeTypes} from './derivative-portability.js';
 import {portableOwnerTables} from './owner-portability.js';
 import {taskQuery} from './tasks.js';
 import {countRemask} from './placeholder-remask.js';
+import {listSecrets,setSecretPlaces} from './secrets.js';
 import {notionTarget} from './notion.js';
 import {sheetsTarget} from './sheets.js';
 import {keyStopRequest} from './keys.js';
@@ -15,7 +16,7 @@ import {memberAddRequest,memberChangeRequest,memberRemoveRequest,memberSettingsR
 
 const identity=(value:unknown):string=>{const id=string(value,64);if(!/^[a-f0-9]{64}$/.test(id))throw new HttpError(400,'invalid_identity');return id;};
 const exact=(body:unknown,keys:string[])=>{const value=object(body);if(Object.keys(value).some(key=>!keys.includes(key)))throw new HttpError(400,'unknown_operation_field');return value;};
-export const ownerStoragePath=(path:string):boolean=>/^\/v1\/(?:private-answers|owner-autonomy|notion|sheets(?:\/(?:all|links))?|github-projects|chat-tools|background-jobs(?:\/settings|\/member-pause|\/[a-f0-9]{64}\/stop)?|machines(?:\/(?:settings|commands)|\/[a-f0-9]{32}(?:\/(?:test|forget-host-key|remove))?)?|tasks(?:\/(?:settings|time-zone|archive-finished|close-old(?:\/undo)?|updates(?:\/[a-f0-9]{64})?|update-cards\/remove|rebuild|look-again|reads\/trial|status-messages|workflows|scans(?:\/[a-f0-9]{64}\/stop)?|code)|\/[a-f0-9]{64}(?:\/(?:comments|delete|audience|revert|messages(?:\/around)?))?)?|prompts|chat-sends|chats\/state|members(?:\/settings|\/[a-f0-9]{64}(?:\/remove)?)?|keys(?:\/stop)?|telegram\/chats\/refresh|telegram\/topics|conversations(?:\/context)?|decisions(?:\/(?:controlled_action|telegram_action|memory_access|entity|knowledge)\/[a-f0-9]{64})?|organization\/delegations|knowledge\/proposals(?:\/[a-f0-9]{64}(?:\/(?:decide|undo))?)?|memory-map|memory-access\/(?:settings|requests(?:\/[a-f0-9]{64}\/decide)?|grants(?:\/[a-f0-9]{64}\/revoke)?)|entities(?:\/suggestions|\/claims\/[a-f0-9]{64}\/(?:correct|history|audience)|\/[a-f0-9]{64}(?:\/(?:decide|fold|split|merge|unmerge|rename|note|correct))?)?|projects(?:\/assignments|\/effective|\/[a-f0-9]{64}\/context)?|sharing\/(?:rules|preview|previews(?:\/[a-f0-9]{64}(?:\/approve)?)?|releases(?:\/[a-f0-9]{64}\/revoke)?)|learned(?:\/[a-f0-9]{64}(?:\/history|\/correct)?)?|sources\/[a-f0-9]{64}\/(?:derivatives|reprocess|prepare|learning-consent|retirement)|derivatives\/[a-f0-9]{64}(?:\/activate)?|derivation-engines|reprocessing\/[a-f0-9]{64}|guards\/(?:events|artifacts|derived_artifacts)\/[a-f0-9]{64}(?:\/history|\/revisions\/\d+)?|memory\/provenance)$/.test(path);
+export const ownerStoragePath=(path:string):boolean=>/^\/v1\/(?:private-answers|owner-autonomy|notion|sheets(?:\/(?:all|links))?|github-projects|chat-tools|background-jobs(?:\/settings|\/member-pause|\/[a-f0-9]{64}\/stop)?|machines(?:\/(?:settings|commands)|\/[a-f0-9]{32}(?:\/(?:test|forget-host-key|remove))?)?|tasks(?:\/(?:settings|time-zone|archive-finished|close-old(?:\/undo)?|updates(?:\/[a-f0-9]{64})?|update-cards\/remove|rebuild|look-again|reads\/trial|status-messages|workflows|scans(?:\/[a-f0-9]{64}\/stop)?|code)|\/[a-f0-9]{64}(?:\/(?:comments|delete|audience|revert|messages(?:\/around)?))?)?|prompts|chat-sends|chats\/state|members(?:\/settings|\/[a-f0-9]{64}(?:\/remove)?)?|keys(?:\/stop)?|secrets(?:\/(?:pass|key|phrase)_[a-km-np-z2-9]{6})?|telegram\/chats\/refresh|telegram\/topics|conversations(?:\/context)?|decisions(?:\/(?:controlled_action|telegram_action|memory_access|entity|knowledge)\/[a-f0-9]{64})?|organization\/delegations|knowledge\/proposals(?:\/[a-f0-9]{64}(?:\/(?:decide|undo))?)?|memory-map|memory-access\/(?:settings|requests(?:\/[a-f0-9]{64}\/decide)?|grants(?:\/[a-f0-9]{64}\/revoke)?)|entities(?:\/suggestions|\/claims\/[a-f0-9]{64}\/(?:correct|history|audience)|\/[a-f0-9]{64}(?:\/(?:decide|fold|split|merge|unmerge|rename|note|correct))?)?|projects(?:\/assignments|\/effective|\/[a-f0-9]{64}\/context)?|sharing\/(?:rules|preview|previews(?:\/[a-f0-9]{64}(?:\/approve)?)?|releases(?:\/[a-f0-9]{64}\/revoke)?)|learned(?:\/[a-f0-9]{64}(?:\/history|\/correct)?)?|sources\/[a-f0-9]{64}\/(?:derivatives|reprocess|prepare|learning-consent|retirement)|derivatives\/[a-f0-9]{64}(?:\/activate)?|derivation-engines|reprocessing\/[a-f0-9]{64}|guards\/(?:events|artifacts|derived_artifacts)\/[a-f0-9]{64}(?:\/history|\/revisions\/\d+)?|memory\/provenance)$/.test(path);
 
 export class OwnerStorageApi {
   constructor(readonly services:StorageServices){}
@@ -42,6 +43,10 @@ export class OwnerStorageApi {
     }
     // The Keys list and "Stop everything now" (ADR-0307).
     if(path==='/v1/keys'){if(method!=='GET')throw new HttpError(405,'method_not_allowed');return s.keys.list(principal);}
+    // Saved secrets, never their values, and the sites and tools each may be used on (ADR-0526).
+    if(path==='/v1/secrets'){if(method!=='GET')throw new HttpError(405,'method_not_allowed');return listSecrets(s.stores.derived,q);}
+    const secret=path.match(/^\/v1\/secrets\/((?:pass|key|phrase)_[a-km-np-z2-9]{6})$/);
+    if(secret){if(method!=='POST')throw new HttpError(405,'method_not_allowed');return setSecretPlaces(s.stores.derived,secret[1]!,input);}
     if(path==='/v1/keys/stop'){if(method!=='POST')throw new HttpError(405,'method_not_allowed');return s.keys.stop(principal,keyStopRequest(input));}
     if(path==='/v1/owner-autonomy')return method==='GET'?s.ownerAutonomy.get(principal):s.ownerAutonomy.save(principal,input);
     // A Notion connection's settings: the owner's own, or a project's named by ?project= (ADR-0268).

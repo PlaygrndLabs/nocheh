@@ -16,7 +16,10 @@ import {Section} from '../ui/section';
 import {EmptyState, LoadError, LoadingRows, Notice} from '../ui/states';
 import {Dot} from '../ui/status';
 import {useFeedback} from '../ui/overlay';
-import {Page} from '../ui/page';
+import {Page, Tabs} from '../ui/page';
+import {useView} from '../lib/navigation';
+import {pageTabs, tabIds} from '../lib/page-tabs';
+import {SavedSecrets} from './keys/secrets';
 import {elapsed} from '../ui/save-bar';
 import {personName} from './members/model';
 import {memberHref, useKnownPeople, useMembers} from './members/hooks';
@@ -290,16 +293,40 @@ function StopEverything({stopped}: {stopped: KeyList['stopped']}) {
   );
 }
 
-export default function KeysPage() {
+const views = tabIds('keys');
+
+function AccessKeys() {
   const list = useResource<KeyList>('/keys', 30000);
   return (
-    <Page
-      title="Keys"
-      description="Each reply or run gets its own key, which ends when it is done. Pausing a member, on their own page, ends their keys."
-    >
+    <>
       {list.error && !list.data && <LoadError what="keys" onRetry={() => void refreshResources()} />}
       <People list={list.data} loading={!list.data && !list.error} />
       <StopEverything stopped={list.data?.stopped ?? null} />
+    </>
+  );
+}
+
+/** Access keys, and Saved secrets (ADR-0526): the passwords and keys Nocheh keeps and where each may be used. */
+export default function KeysPage() {
+  const [view, setView] = useView(views);
+  return (
+    <Page
+      title="Keys"
+      description={
+        view === 'keys'
+          ? 'Each reply or run gets its own key, which ends when it is done. Pausing a member, on their own page, ends their keys.'
+          : undefined
+      }
+      tabs={
+        <Tabs
+          label="Keys sections"
+          value={view}
+          onChange={setView}
+          tabs={views.map(id => ({id, label: pageTabs.keys[id]}))}
+        />
+      }
+    >
+      {view === 'keys' ? <AccessKeys /> : <SavedSecrets />}
     </Page>
   );
 }

@@ -63,6 +63,7 @@ export const pageTabs = {
     databases: 'Databases',
   },
   connections: {connections: 'Connections', github: 'GitHub app'},
+  keys: {keys: 'Access keys', secrets: 'Saved secrets'},
   settings: {
     general: 'General',
     telegram: 'Telegram',

@@ -16,6 +16,7 @@ import {honchoEngine} from '../src/memory/honcho.js';
 import {setOwnerGroupToolsForTest} from '../src/stores/controlled-actions.js';
 import {attachVault,detachVault,flushVault,placeholder,resetVaultKey,vaultValues} from '../src/vault.js';
 import {saveCredential} from '../src/stores/credentials.js';
+import {listSecrets,setSecretPlaces} from '../src/stores/secrets.js';
 
 test('a saved secret goes into an action only on the owner\'s approval, and an unknown one stops it (ADR-0519)',
  {skip:process.env.NOCHEH_STORES_FIXTURE!=='1',timeout:180000},async()=>{
@@ -118,6 +119,34 @@ test('a saved secret goes into an action only on the owner\'s approval, and an u
     const elsewhere=await ask(await message('elsewhere'),'shell',{command:`login --password ${night}`});await tap(elsewhere,'na');
     const kept=await run(elsewhere.id);
     assert.deepEqual([(kept.start as any)?.started,(kept.start as any)?.reason],[false,'secret_other_chat'],'saved in the owner\'s chat, it is not the group\'s');
+
+    // The Keys page (ADR-0526): the saved secrets with their names and chats, never a value, and where each may be used.
+    const listed=await listSecrets(stores.derived,new URLSearchParams());
+    assert.ok(!JSON.stringify(listed).includes('Quartz-Lantern-77')&&!JSON.stringify(listed).includes('Tulip-Harbor-58'),'no value');
+    const row=listed.secrets.find(item=>item.placeholder===shop)!;
+    assert.deepEqual([row.label,row.kind,row.allowed,row.chats.length],['shop login','pass',[],1]);
+    assert.deepEqual((await listSecrets(stores.derived,new URLSearchParams({from:'credential'}))).secrets.map(item=>item.placeholder).sort(),[shop,night].sort());
+    assert.deepEqual((await listSecrets(stores.derived,new URLSearchParams({from:'check'}))).secrets.map(item=>item.placeholder),[name]);
+    assert.deepEqual((await listSecrets(stores.derived,new URLSearchParams({q:'SHOP'}))).secrets.map(item=>item.placeholder),[shop]);
+    await assert.rejects(listSecrets(stores.derived,new URLSearchParams({after:'nope'})),{code:'invalid_secret_query'});
+    const first=await listSecrets(stores.derived,new URLSearchParams());assert.equal(first.next,null);
+    // A list lets the secret only into actions on it: here commands and one site with its own subdomains.
+    const set=await setSecretPlaces(stores.derived,name.slice(1,-1),{allowed:['https://Shop.Example.com/login','commands','commands']});
+    assert.deepEqual(set.allowed,['commands','shop.example.com']);
+    await assert.rejects(setSecretPlaces(stores.derived,name.slice(1,-1),{allowed:['localhost']}),{code:'invalid_secret_place'});
+    await assert.rejects(setSecretPlaces(stores.derived,'pass_zzzzzz',{allowed:[]}),{code:'secret_not_found'});
+    await assert.rejects(setSecretPlaces(stores.derived,name.slice(1,-1),{allowed:[],other:1}),{code:'invalid_secret_places'});
+    const at=(where:string)=>vaultValues(stores.derived,{x:name},{chat:group,owner:'123',where});
+    assert.deepEqual([await at('commands'),await at('pay.shop.example.com'),await at('example.com'),await at('notion'),await vaultValues(stores.derived,{x:name})],
+      [{values:{[name]:'Tulip-Harbor-58'}},{values:{[name]:'Tulip-Harbor-58'}},{notHere:name},{notHere:name},{notHere:name}]);
+    await setSecretPlaces(stores.derived,name.slice(1,-1),{allowed:['notion']});
+    const notHere=await ask(await message('not here'),'shell',{command:`login --password ${name}`});await tap(notHere,'na');
+    const away=await run(notHere.id);
+    assert.deepEqual([(away.start as any)?.started,(away.start as any)?.reason,away.state],[false,'secret_not_allowed_here','failed']);
+    // An empty list lets it in anywhere the owner approves again.
+    await setSecretPlaces(stores.derived,name.slice(1,-1),{allowed:[]});
+    const back=await ask(await message('back'),'shell',{command:`login --password ${name}`});await tap(back,'na');
+    assert.equal((await run(back.id)).state,'done');
   } finally {
     detachVault();if(before===undefined)delete process.env.NOCHEH_VAULT_KEY;else process.env.NOCHEH_VAULT_KEY=before;resetVaultKey();
     ownerTools();await stores.close();await rm(root,{recursive:true,force:true});

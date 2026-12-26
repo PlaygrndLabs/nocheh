@@ -55,6 +55,7 @@ REFUSALS={
     'machine_admin_changed':"The login's admin rights on the machine are not what the owner approved, so nothing ran and the job stops."+STOP,
     'machine_files_unavailable':"Nocheh could not read the machine's start-up files.",
     'secret_other_chat':'This command names a secret that was saved in another chat, so nothing ran.',
+    'secret_not_allowed_here':'This command names a secret the owner allows only on other sites and tools, so nothing ran.',
     'unknown_secret':'This command names a secret placeholder Nocheh does not keep, so nothing ran. Use only placeholders as they appear in the chat.'
 }
 REFUSED='Nocheh could not run this command on the machine.'

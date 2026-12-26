@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {literalSpans,mask,patternSpans} from '../src/guard.js';
-import {OutputHider,placeholder,resetVaultKey,secretKind,seal,spellings,unseal,PLACEHOLDER} from '../src/vault.js';
+import {OutputHider,actionPlace,placeAllows,placeholder,resetVaultKey,secretKind,secretPlace,seal,spellings,unseal,PLACEHOLDER} from '../src/vault.js';
 import {wordsToFind} from '../src/stores/off-record-purge.js';
 
 function withKey<T>(key:string|undefined,run:()=>T):T {
@@ -69,4 +69,21 @@ test('a command\'s output hides each value in its common spellings, also when it
     assert.equal(Buffer.concat(parts).toString(),`token=${name} b64=${name} hex=${name} done`,`parts of ${size}`);
   }
   assert.equal(new OutputHider({}).push(Buffer.from('plain')).toString(),'plain');
+});
+
+test('a secret\'s list names sites by their host and tools by fixed words (ADR-0526)',()=>{
+  assert.deepEqual(['Example.COM','https://login.example.com/path?x=1','*.shop.example.org','commands','GitHub','machine:'+'a'.repeat(32)].map(secretPlace),
+    ['example.com','login.example.com','shop.example.org','commands','github','machine:'+'a'.repeat(32)]);
+  for(const bad of ['','localhost','192.168.1.2','example','ftp://example.com','machine:abc','a b.com','-x.example.com'])assert.equal(secretPlace(bad),null,bad);
+  assert.equal(placeAllows('example.com','example.com'),true);
+  assert.equal(placeAllows('example.com','login.example.com'),true);
+  assert.equal(placeAllows('example.com','badexample.com'),false);
+  assert.equal(placeAllows('login.example.com','example.com'),false);
+  assert.equal(placeAllows('commands','commands'),true);
+  assert.equal(placeAllows('github','notion'),false);
+  assert.equal(actionPlace('browser',{url:'https://Login.Example.com/a'}),'login.example.com');
+  assert.equal(actionPlace('mcp',{url:'https://tools.example.net/mcp',tool:'x',input:{}}),'tools.example.net');
+  assert.equal(actionPlace('mcp',{connection:'notion',tool:'x',input:{}}),'notion');
+  assert.equal(actionPlace('shell',{command:'ls'}),'commands');
+  assert.equal(actionPlace('browser',{url:'not a url'}),'');
 });

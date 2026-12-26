@@ -68,7 +68,7 @@ ALTER TABLE background_jobs ADD CONSTRAINT background_jobs_machine_box CHECK(mac
  *  machine_cleanup_failed when the cleanup ran there but did not end the programs (no ps, say). */
 export const machineErrors=new Set(['invalid_machine_request','machine_not_allowed','machine_off','machine_changed','machine_time_up','machine_unavailable',
   'machine_unreachable','machine_auth_failed','machine_host_key_changed','machine_host_key_unknown','machine_script_too_long','machine_timeout',
-  'machine_key_missing','machine_cleanup_failed','machine_files_unavailable','machine_admin_changed','unknown_secret','secret_other_chat']);
+  'machine_key_missing','machine_cleanup_failed','machine_files_unavailable','machine_admin_changed','unknown_secret','secret_other_chat','secret_not_allowed_here']);
 const NAME=/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$/,ADDRESS=/^[A-Za-z0-9][A-Za-z0-9.:-]{0,252}$/,LOGIN=/^[a-z_][a-z0-9_-]{0,31}$/,ID=/^[a-f0-9]{32}$/,HOST_KEY=/^SHA256:[A-Za-z0-9+/]{43}$/;
 // A command's script goes as one remote argument; what it reads comes on its stdin. Frames as tools/runtime/box_server.py writes them.
 const SCRIPT_MAX=96*1024,STDIN_MAX=4*1024*1024,FRAME_MAX=1024*1024,COMMAND_MAX=4000,CLEANUP_TRIES=3;
@@ -439,9 +439,11 @@ export class MachineRepository {
     const pin=job.machine as MachinePin,timeout=Math.min(body.timeout,left,COMMAND_SECONDS);
     // Saved secrets (ADR-0519): the owner approved the job on its card, so a placeholder its commands name gets its value as
     // the command goes to the machine. The log keeps the command as the agent wrote it, and what it prints comes back hidden.
-    const found=await vaultValues(this.access.stores.derived,[body.script,body.stdin],{chat:String(job.scope),owner:ownerChat(this.access.policy())});
+    const found=await vaultValues(this.access.stores.derived,[body.script,body.stdin],
+      {chat:String(job.scope),owner:ownerChat(this.access.policy()),where:'machine:'+(job.machine as MachinePin).id});
     if('unknown' in found)throw new HttpError(409,'unknown_secret');
     if('elsewhere' in found)throw new HttpError(409,'secret_other_chat');
+    if('notHere' in found)throw new HttpError(409,'secret_not_allowed_here');
     const secrets=found.values,hider=Object.keys(secrets).length?new OutputHider(secrets):null;
     const putIn=(text:string)=>Object.entries(secrets).reduce((value,[name,secret])=>value.split(name).join(secret),text);
     // Before its first command: the login still acts as admin as its card said, and its start-up files are read.

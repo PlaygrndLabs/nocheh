@@ -2,6 +2,7 @@ import {useRef, useState} from 'react';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {addOffRecordTags, offRecordTags} from '../../lib/off-record';
+import {href} from '../../lib/routes';
 import {useSettings} from '../../lib/settings';
 import {Section, SectionHeader} from '../../ui/section';
 import {SettingRow} from '../../ui/setting';
@@ -40,7 +41,16 @@ export function OffRecordSettings() {
     <Section>
       <SectionHeader
         title="Off the record"
-        description="Nocheh never saves, reads or answers a Telegram message with one of these hashtags."
+        description={
+          <>
+            Nocheh never saves, reads or answers a Telegram message with one of these hashtags. A #credential message
+            saves its secret instead, which shows under{' '}
+            <a className="link" href={href('keys', {view: 'secrets'})}>
+              Keys › Saved secrets
+            </a>
+            .
+          </>
+        }
       />
       <div className="border-t">
         <SettingRow

@@ -30,6 +30,8 @@ import type {MemberGroup,MemberGroupRef,MemberItem,MemberList,MemberPerson} from
 import {memberAddRequest,memberChangeRequest,memberRemoveRequest,memberSettingsRequest} from '../src/stores/member-api.js';
 import type {KeyList,KeyStopCounts,KeyStopResult} from '../src/key-wire.js';
 import {keyStopRequest} from '../src/stores/keys.js';
+import {secretPlace} from '../src/vault.js';
+import type {SavedSecret} from '../src/secret-wire.js';
 import type {ChatState} from '../src/chat-wire.js';
 import {labeledPlaceholders,memberPrivateDailyLimitReply,memberReadFrame,memberReadTexts,membersLocalLaws,notAllowedPrivateReply,promptProblem,promptSchema,reminderTexts,scheduleNoticeTexts,sourceTexts,taskGroupTexts} from '../src/prompts.js';
 import {matchesArchiveFilters} from '../src/archive-filters.js';
@@ -169,6 +171,13 @@ function memberRoute(route:string,body:unknown):unknown {
   memberRevision++;return {revision:memberRevision,member:memberItem(member)};
  });
 }
+/** Saved secrets (ADR-0526), made up: two sent with #credential, one in a group and one in the owner's chat, and one
+ *  the check found in a message, already kept to one site. No value is ever in the list. */
+const savedSecrets:SavedSecret[]=[
+  {placeholder:'<pass_k3f9qa>',kind:'pass',label:'shop login',saved_at:'2026-01-12T09:30:00.000Z',chats:['-10042'],allowed:[]},
+  {placeholder:'<key_m7tz4c>',kind:'key',label:'deploy token',saved_at:'2026-01-10T16:05:00.000Z',chats:['42'],allowed:['commands']},
+  {placeholder:'<pass_wq82hn>',kind:'pass',label:null,saved_at:'2026-01-08T11:00:00.000Z',chats:[],allowed:['example.com']},
+];
 /*
  * The Keys list and "Stop everything now" (ADR-0307), in memory, with the real body check (src/stores/keys.ts): the owner
  * with two keys open, then each member as storage lists them, Mira with one open. Stop ends them all and is kept as the
@@ -936,6 +945,14 @@ const server=createServer((req,res)=>{void(async()=>{
  if(route==='/owner-lock/password'&&req.method==='POST'){const body=await readJson(req) as any;const {token}=await ownerLock.changePassword(body.current,body.password);return json(res,200,{...await ownerLock.status(token),csrf:sessions.authorize(req).csrf});}
  if(route==='/owner-lock/sign-out-others'&&req.method==='POST'){await ownerLock.signOutOthers('');return json(res,200,await ownerLock.status());}
  if(route==='/schedules'&&req.method==='POST'){await readJson(req);return json(res,200,{ok:true});}
+  // Saved secrets (ADR-0526): the new list of where one may be used.
+  const secret=route.match(/^\/secrets\/((?:pass|key|phrase)_[a-km-np-z2-9]{6})$/);
+  if(secret&&req.method==='POST'){
+    const row=savedSecrets.find(item=>item.placeholder==='<'+secret[1]+'>');if(!row)return json(res,404,{error:'secret_not_found'});
+    const places=((await readJson(req) as any).allowed as string[]).map(entry=>secretPlace(entry));
+    if(places.some(place=>!place))return json(res,400,{error:'invalid_secret_place'});
+    row.allowed=[...new Set(places as string[])].sort();return json(res,200,row);
+  }
  if(req.method==='GET'){
   if(route==='/health')return json(res,200,{ok:true});
   if(route==='/spending')return json(res,200,{month:new Date().toISOString().slice(0,7),spent_usd:4.12,unpriced:0,last_month:'',last_month_usd:18.4,last_month_unpriced:1,paused:false});
@@ -977,6 +994,11 @@ const server=createServer((req,res)=>{void(async()=>{
   if(route==='/settings')return json(res,200,settingsView(mode));
   if(route==='/members')return json(res,200,memberList());
   if(route==='/keys')return json(res,200,keyList());
+  if(route==='/secrets'){
+    const from=url.searchParams.get('from')??'',q=(url.searchParams.get('q')??'').toLowerCase();
+    return json(res,200,{secrets:savedSecrets.filter(row=>(!from||(from==='credential')===(row.chats.length>0))&&
+      (!q||(row.label??'').toLowerCase().includes(q)||row.placeholder.includes(q))),next:null});
+  }
   if(route==='/whatsapp/link')return json(res,200,whatsappLinkView());
   if(route==='/telegram/identities')return json(res,200,{groups:[
     // Omar is a member carried from the lists before step 3 who never wrote: Telegram named him (member true), and he is

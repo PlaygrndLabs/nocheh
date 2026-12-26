@@ -37,6 +37,8 @@ export async function saveCredential(control:pg.Pool,derived:pg.Pool,policy:Assi
   await flushVault();
   for(const name of names)if(await vaultValue(derived,name)===null)return {reply:line.secret_not_saved};
   // Each value is put back only in actions from this chat, or from the owner's private chat (ADR-0520).
-  await derived.query(`UPDATE secret_vault SET chats=ARRAY(SELECT DISTINCT unnest(chats||ARRAY[$2::text]) ORDER BY 1) WHERE placeholder=ANY($1::text[])`,[names,chat]);
+  // Its name, when the message gave one, shows on the Keys page (ADR-0526).
+  await derived.query(`UPDATE secret_vault SET chats=ARRAY(SELECT DISTINCT unnest(chats||ARRAY[$2::text]) ORDER BY 1),label=COALESCE($3,label)
+    WHERE placeholder=ANY($1::text[])`,[names,chat,label||null]);
   return {reply:fillTemplate(label?line.secret_saved_named:line.secret_saved,{name:names.join(', '),label:label??''})};
 }

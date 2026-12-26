@@ -73,7 +73,8 @@ const reasons:Record<string,ApprovalText>={notion_not_connected:'reason_sign_in'
   remote_unauthorized:'reason_refused',remote_response_rejected:'reason_refused',
   destination_not_served:'reason_not_served',action_context_changed:'reason_changed',action_delivery_denied:'reason_changed',
   member_changed:'reason_member_changed',destination_app_unavailable:'reason_app_unavailable',
-  unknown_secret:'reason_unknown_secret',secret_needs_owner_approval:'reason_secret_approval',secret_other_chat:'reason_secret_other_chat'};
+  unknown_secret:'reason_unknown_secret',secret_needs_owner_approval:'reason_secret_approval',secret_other_chat:'reason_secret_other_chat',
+  secret_not_allowed_here:'reason_secret_not_here'};
 /** A fixed code's reason in the owner's words; an unknown code shows no text of its own. */
 const why=(line:Record<ApprovalText,string>,code:string|null|undefined)=>line[code&&Object.hasOwn(reasons,code)?reasons[code]!:'reason_other'];
 /** An approval that fails because what the operation used changed since it was asked. */

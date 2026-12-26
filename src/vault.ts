@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type pg from 'pg';
+import {SECRET_TOOLS} from './secret-wire.js';
 
 /**
  * The secret vault (ADR-0518): a secret the check finds is replaced, in what models read, with a short placeholder such
@@ -14,7 +15,10 @@ CREATE TABLE IF NOT EXISTS secret_vault (
  placeholder text PRIMARY KEY,sealed bytea NOT NULL,kind text NOT NULL,created_at timestamptz NOT NULL DEFAULT now()
 );
 -- The chats a #credential message saved it from (ADR-0520); empty for a secret the check found in any text.
-ALTER TABLE secret_vault ADD COLUMN IF NOT EXISTS chats text[] NOT NULL DEFAULT '{}';`;
+ALTER TABLE secret_vault ADD COLUMN IF NOT EXISTS chats text[] NOT NULL DEFAULT '{}';
+-- The name a #credential message gave it, and the sites and tools the owner lets it be used on (ADR-0526).
+ALTER TABLE secret_vault ADD COLUMN IF NOT EXISTS label text;
+ALTER TABLE secret_vault ADD COLUMN IF NOT EXISTS allowed text[] NOT NULL DEFAULT '{}';`;
 const ALPHABET='abcdefghijkmnpqrstuvwxyz23456789';
 export const PLACEHOLDER=/<(?:pass|key|phrase)_[a-km-np-z2-9]{6}>/g;
 const PROVIDER=/^(?:sk-|gh[pousr]_|github_pat_|xox[abprs]-|[sr]k_(?:live|test)_|AIza|hf_|AKIA|eyJ|-----BEGIN|\d{8,10}:AA)/;
@@ -121,18 +125,47 @@ export function placeholdersIn(value:unknown,found=new Set<string>(),depth=0):st
 
 /** The value of each placeholder value names, or the first one the vault does not hold. A secret saved from chats
  *  (ADR-0520) is given only to an action of one of them or of the owner's private chat: `place` names the action's chat
- *  and the owner's, and a secret of another chat is `elsewhere`. */
-export async function vaultValues(database:pg.Pool|pg.PoolClient,value:unknown,place?:{chat:string;owner:string|null}):
-  Promise<{values:Record<string,string>}|{unknown:string}|{elsewhere:string}> {
+ *  and the owner's, and a secret of another chat is `elsewhere`. A secret with a list of places (ADR-0526) is given only
+ *  to an action whose own place, `place.where`, is on it, and is `notHere` anywhere else. */
+export async function vaultValues(database:pg.Pool|pg.PoolClient,value:unknown,place?:{chat:string;owner:string|null;where?:string}):
+  Promise<{values:Record<string,string>}|{unknown:string}|{elsewhere:string}|{notHere:string}> {
   const names=placeholdersIn(value);if(!names.length)return {values:{}};
-  const rows=(await database.query('SELECT placeholder,sealed,chats FROM secret_vault WHERE placeholder=ANY($1::text[])',[names])).rows;
+  const rows=(await database.query('SELECT placeholder,sealed,chats,allowed FROM secret_vault WHERE placeholder=ANY($1::text[])',[names])).rows;
   const values:Record<string,string>={};
   for(const row of rows) {
     if(row.chats.length&&!(place&&(row.chats.includes(place.chat)||place.chat===place.owner)))return {elsewhere:row.placeholder};
+    if(row.allowed.length&&!(place?.where&&row.allowed.some((entry:string)=>placeAllows(entry,place.where!))))return {notHere:row.placeholder};
     values[row.placeholder]=unseal(row.sealed);
   }
   const missing=names.find(name=>!(name in values));
   return missing?{unknown:missing}:{values};
+}
+
+const SITE=/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/,MACHINE=/^machine:[a-f0-9]{32}$/;
+
+/** One entry of a secret's list, as the owner typed it, in the form it is kept; null when it is neither a site nor a tool.
+ *  A site may be given as an address: only its host is kept. */
+export function secretPlace(value:string):string|null {
+  let entry=value.trim().toLowerCase();
+  if((SECRET_TOOLS as readonly string[]).includes(entry)||MACHINE.test(entry))return entry;
+  if(/^https?:\/\//.test(entry)){try{entry=new URL(entry).hostname;}catch{return null;}}
+  entry=entry.replace(/^\*\./,'').replace(/\.$/,'');
+  return SITE.test(entry)?entry:null;
+}
+
+/** Whether an entry of a secret's list lets it into an action at where: the same tool, or a site that is where's host or
+ *  one of its parents, so `example.com` covers `login.example.com`. */
+export function placeAllows(entry:string,where:string):boolean {
+  return entry===where||(!entry.includes(':')&&SITE.test(entry)&&where.endsWith('.'+entry));
+}
+
+/** Where an action runs, as a secret's list names it: the host of the site it opens or calls, the connected service, or
+ *  commands. */
+export function actionPlace(kind:string,args:unknown):string {
+  const value=(args&&typeof args==='object'?args:{}) as Record<string,unknown>;
+  if(kind==='mcp'&&typeof value.connection==='string')return value.connection;
+  if((kind==='browser'||kind==='mcp')&&typeof value.url==='string'){try{return new URL(value.url).hostname.toLowerCase();}catch{return '';}}
+  return kind==='shell'?'commands':'';
 }
 
 // Shorter values are hidden only as written: their encodings are too short to be told from ordinary text.
